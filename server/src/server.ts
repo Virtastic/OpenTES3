@@ -3779,6 +3779,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       giveItem(p, playerStore, item, 1, coded('note', msg('srv.questloot.taken'))); // finding 735
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
     },
+    // Finding 1389: Sigvatr hands Pinetear over and is killed: his body has none. The journal says so, however the item went
+    // since; where a stage can be written without the item (or the item given back), what the pack holds does.
+    hadInTalk: (charId, recordId, item) => {
+      const stages = contentTable.handOverStages(recordId, item);
+      if (!stages) return false;
+      const doc = playerStore.getCached(charId);
+      const said = stages.some((s) => {
+        const at = s.lastIndexOf(':'), q = s.slice(0, at), i = Number(s.slice(at + 1));
+        return (contentTable.effectTables?.stageItems?.get(s)?.[item] ?? 0) > 0
+          && (Object.entries(doc?.journal ?? {}).some(([k, v]) => v === i && k.toLowerCase() === q) || (doc?.journalLog ?? []).some((e) => e.i === i && e.q.toLowerCase() === q));
+      });
+      const had = said || (doc?.inventory ?? []).some((i) => i.n > 0 && i.id.toLowerCase() === item);
+      if (had) log('info', 'quest.corpse_loot_had', { charId, recordId, item, by: said ? 'journal' : 'pack' });
+      return had;
+    },
     metric: (result) => metrics.questCorpseLoot.inc({ result }),
     schedule: (fn, ms) => { guardedTimeout('quest_loot', fn, ms).unref(); },
     now: () => Date.now(),

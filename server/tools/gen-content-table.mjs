@@ -22,7 +22,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
-import { dialogueCastsOf, dialogueFightsOf, questAttacksOf, scriptsStartedBy, calmLinesOf, rankRaisesOf } from './dialogue-fights.mjs';
+import { dialogueCastsOf, dialogueFightsOf, questAttacksOf, scriptsStartedBy, calmLinesOf, rankRaisesOf, handOversOf } from './dialogue-fights.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
 // `questContainers` (who holds them); OT3-445: `rewardArtifacts` (bound at once, binding.ts).
 const questState = newState();
@@ -95,6 +95,7 @@ const questAttacks = new Set(); // finding 1379
 const resultCalms = new Set();
 // Finding 621: [result, speaker, the INFO's faction filter] of each result that raises a rank, and NPC -> faction.
 const rankResults = [];
+const itemResults = []; // finding 1389: [result, speaker]
 const npcFaction = {};
 // Finding 056: the scripts dialogue results start, and every script's text (dialogueCalms).
 const dialogueStarted = new Set();
@@ -202,6 +203,7 @@ function scan(path) {
       // Finding 620: and what the result itself calms, on anybody but its speaker.
       const talker = zstr(sub(rec, 'ONAM')).toLowerCase();
       if (talker) for (const [actor, what, value] of calmLinesOf(result)) if (actor !== talker) resultCalms.add([`@dialogue:${talker}`, actor, what, value].join('\0'));
+      if (/(add|remove)item/i.test(result)) itemResults.push([result, zstr(sub(rec, 'ONAM')).toLowerCase()]);
       if (/pcraiserank/i.test(result)) rankResults.push([result, zstr(sub(rec, 'ONAM')).toLowerCase(), zstr(sub(rec, 'FNAM')).toLowerCase()]);
       const m = scriptMagicOf(result);
       if (m.cast.size === 0 && m.remove.size === 0) continue;
@@ -369,9 +371,21 @@ for (const [result, speaker, filter] of rankResults) {
 }
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
+// Finding 1389: carrier -> quest item it hands to the player in talk -> the stages those lines write. No stages: a line
+// can put it back on them (Sottilde's code book), so a stage says nothing about where it is.
+const handsOver = {};
+{
+  const lines = itemResults.map(([result, speaker]) => handOversOf(result, speaker));
+  const back = new Set(lines.flatMap((l) => l.back.map((b) => b.join('\0'))));
+  for (const [actor, item, stages] of lines.flatMap((l) => l.over)) {
+    if (!quest.questCarriers[actor]?.includes(item)) continue;
+    const row = ((handsOver[actor] ??= {})[item] ??= []);
+    if (!back.has(`${actor}\0${item}`)) for (const s of stages) if (!row.includes(s)) row.push(s);
+  }
+}
 Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, factionSteps, effects, objectEffects, dialogueEffects,
   dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCasts: [...dialogueCasts].sort().map((k) => k.split('\0')), questAttacks: [...questAttacks].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, itemMax, itemValues, ownKinds,
-  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
+  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, handsOver, npcNames,
   rewardArtifacts: quest.rewardArtifacts, respawnQuestActors: quest.respawnQuestActors, killedOnce: quest.killedOnce, keyItems: quest.keyItems, soldKept: quest.soldKept, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);

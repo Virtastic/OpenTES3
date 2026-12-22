@@ -67,7 +67,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'questAttacks', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
-  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'soldKept', 'magic']);
+  'questCarriers', 'questContainers', 'handsOver', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'soldKept', 'magic']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -75,6 +75,8 @@ interface ContentTableDoc {
   // quest items it holds (lowercase). Carriers drive the per-character corpse loot.
   questCarriers?: Record<string, string[]>;
   questContainers?: Record<string, string[]>;
+  /** Finding 1389: carrier -> quest item it hands over in talk -> the stages ("quest:index") those lines write. */
+  handsOver?: Record<string, Record<string, string[]>>;
   uniqueActors?: string[];
   notableItems?: string[];
   // OT3-450 (tools/gen-content-table.mjs): every NPC display name exactly one NPC record carries
@@ -1608,6 +1610,11 @@ export class ContentTable {
   }
 
   /** OT3-278: the quest items an actor record carries (questCarriers), lowercased; [] = none. */
+  /** Finding 1389: the stages of the lines in which this actor hands this item to the player; undefined: it never does. */
+  handOverStages(recordId: string, item: string): string[] | undefined {
+    const row = this.doc.handsOver?.[recordId.toLowerCase()]?.[item.toLowerCase()];
+    return Array.isArray(row) ? row.filter((s) => typeof s === 'string') : undefined;
+  }
   questItemsCarriedBy(recordId: string): string[] {
     const list = this.doc.questCarriers?.[recordId.toLowerCase()];
     return Array.isArray(list) ? list.filter((i) => typeof i === 'string').map((i) => i.toLowerCase()) : [];

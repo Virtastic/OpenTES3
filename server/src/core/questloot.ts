@@ -17,7 +17,7 @@
 export const MAX_QUEST_LOOT = 512; // taken/granted keys kept per character
 export const MAX_QUEST_LOOT_OWED = 64; // owed bodies kept per character (oldest go first)
 
-export interface OwedLoot { cell: string; ref: string; items: string[]; due: number }
+export interface OwedLoot { cell: string; ref: string; items: string[]; due: number; rec?: string }
 
 export interface QuestLootDoc { questLoot?: string[]; questLootOwed?: OwedLoot[] }
 
@@ -30,7 +30,9 @@ export interface QuestLootDeps<P> {
   /** The character's in-world, non-system player, or undefined. */
   online(charId: string): P | undefined;
   give(p: P, cellKey: string, refKey: string, item: string): void;
-  metric(result: 'granted' | 'owed' | 'offline'): void;
+  /** Finding 1389: this character had the item from that actor in talk before: the body has none for them. */
+  hadInTalk?(charId: string, recordId: string, item: string): boolean;
+  metric(result: 'granted' | 'owed' | 'offline' | 'had'): void;
   schedule(fn: () => void, ms: number): void;
   now(): number;
   /** OT3-758: take a private kill's body off its members' screens (the loot was just paid). */
@@ -77,7 +79,7 @@ export class QuestLoot<P> {
         const owed = (doc.questLootOwed ??= []);
         const at = owed.findIndex((o) => o.cell === cellKey && o.ref === refKey);
         if (at >= 0) owed.splice(at, 1);
-        owed.push({ cell: cellKey, ref: refKey, items: [...items], due });
+        owed.push({ cell: cellKey, ref: refKey, items: [...items], due, rec: recordId.toLowerCase() });
         if (owed.length > MAX_QUEST_LOOT_OWED) owed.splice(0, owed.length - MAX_QUEST_LOOT_OWED);
       });
       this.d.metric('owed');
@@ -112,6 +114,7 @@ export class QuestLoot<P> {
         const key = `${o.cell}|${o.ref}|${item}`;
         if (this.has(charId, key)) continue; // looted it themselves, or already given
         this.note(charId, key);
+        if (o.rec !== undefined && this.d.hadInTalk?.(charId, o.rec, item) === true) { this.d.metric('had'); continue; } // finding 1389
         this.d.give(p, o.cell, o.ref, item);
         this.d.metric('granted');
       }

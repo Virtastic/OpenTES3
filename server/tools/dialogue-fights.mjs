@@ -131,3 +131,25 @@ export function rankRaisesOf(result, own) {
   }
   return out;
 }
+
+// Finding 1389: WHAT A PERSON HANDS OVER IN TALK. Sigvatr's line takes Pinetear off him and gives it to the player: his
+// body has none after that, and the server, which pays a killed NPC's quest items, must not pay another.
+const ITEM_RE = new RegExp(String.raw`^\s*(?:` + ARG + String.raw`\s*->\s*)?"?(additem|removeitem)"?\s*,?\s*` + ARG + String.raw`(?:[\s,]+\S+)?\s*$`, 'i');
+const HANDOVER_JOURNAL_RE = new RegExp(String.raw`^\s*(?:` + ARG + String.raw`\s*->\s*)?"?journal"?\s*,?\s*` + ARG + String.raw`\s*,?\s*(-?\d+)`, 'i');
+
+/** One dialogue result, lower case. over: [actor, item, ["<quest>:<stage>", ...]] for each item it takes off an actor and
+ *  gives to the player; back: [actor, item] for each it puts on an actor. An implicit actor is the speaker. */
+export function handOversOf(result, speaker) {
+  const sp = String(speaker ?? '').toLowerCase();
+  const got = new Set(), off = [], back = [], stages = [];
+  for (const raw of String(result).split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '');
+    const j = HANDOVER_JOURNAL_RE.exec(line);
+    if (j) { stages.push(`${(j[3] ?? j[4]).toLowerCase()}:${Number(j[5])}`); continue; }
+    const m = ITEM_RE.exec(line);
+    if (!m) continue;
+    const actor = (m[1] ?? m[2] ?? sp).toLowerCase(), adds = m[3].toLowerCase() === 'additem', item = (m[4] ?? m[5]).toLowerCase();
+    if (actor === 'player') { if (adds) got.add(item); } else if (actor) (adds ? back : off).push([actor, item]);
+  }
+  return { over: off.filter(([, item]) => got.has(item)).map(([actor, item]) => [actor, item, stages]), back };
+}
