@@ -1081,6 +1081,54 @@ test('a ref-qualified credit local mirrors only that ref\'s write (finding 395)'
   await w.close();
 });
 
+// Finding 885: Sotha Sil's body opens a message box before it sets its `state`, and a client files no local while a box
+// waits for its answer (finding 172). The journal line goes out at once, so the credit waited 5 s for a write that comes
+// when the writer has read the box. A local named with its object can wait: nothing else writes it.
+test('a credited object local waits for the writer to answer the message box (finding 885)', async () => {
+  let now = 1_800_000_000_000;
+  const real = Date.now; Date.now = () => now;
+  try {
+    const at = (index: number, name: string, value: number) =>
+      new Map<string, unknown>([['ref', { __refnum: { index, contentFile: 0 } }], ['cellKey', '0,0'], ['name', name], ['value', value]]) as never;
+    const tables = buildEffectTables({}, { tr_sothasil: { stages: [20, 50], creditLocals: { 50: ['state@c:4242:0', 'givenreward'] } } });
+    const w = harness({ party: ['lead', 'mate'], rule: 'any', stages: { TR_SothaSil: [20, 50] }, locals: (q, i) => tables.stageLocals?.get(`${q}:${i}`) });
+    const lead = w.add('lead');
+    (w.add('mate') as { lastInputAt?: number }).lastInputAt = now;
+    w.setJournal('lead', 'TR_SothaSil', 20); w.setJournal('mate', 'TR_SothaSil', 20);
+    const mate = (ref: string, name: string): number | undefined => w.players.getCached('mate')?.memberVars?.['0,0']?.[ref]?.[name];
+    w.quests.handleEvent(lead, 'JournalEntry', entry('TR_SothaSil', 50));
+    now += 40_000; // the box is read, and closed
+    w.quests.handleEvent(lead, 'MemberVarUpdate', at(9999, 'state', 3));
+    w.quests.handleEvent(lead, 'MemberVarUpdate', at(7777, 'givenreward', 1));
+    w.quests.handleEvent(lead, 'MemberVarUpdate', at(4242, 'state', 1));
+    assert.equal(mate('c:4242:0', 'state'), 1, 'the body\'s state, 40 s after the journal line');
+    assert.equal(mate('c:9999:0', 'state'), undefined, 'another object\'s stays the writer\'s');
+    assert.equal(mate('c:7777:0', 'givenreward'), undefined, 'a bare name still has its 5 s only: any object could have it');
+    now += 20_000;
+    w.quests.handleEvent(lead, 'MemberVarUpdate', at(4242, 'state', 2));
+    assert.equal(mate('c:4242:0', 'state'), 1, 'handed on: what the writer does with the object later is their own');
+    await w.close();
+  } finally { Date.now = real; }
+});
+
+test('a credited object local that came with the stage is not waited for (finding 885)', async () => {
+  let now = 1_800_000_000_000;
+  const real = Date.now; Date.now = () => now;
+  try {
+    const at = (value: number) => new Map<string, unknown>([['ref', { __refnum: { index: 4242, contentFile: 0 } }], ['cellKey', '0,0'], ['name', 'state'], ['value', value]]) as never;
+    const w = harness({ party: ['lead', 'mate'], rule: 'any', stages: { TR_SothaSil: [20, 50] }, locals: (q, i) => (`${q}:${i}` === 'tr_sothasil:50' ? ['state@c:4242:0'] : undefined) });
+    const lead = w.add('lead');
+    (w.add('mate') as { lastInputAt?: number }).lastInputAt = now;
+    w.setJournal('lead', 'TR_SothaSil', 20); w.setJournal('mate', 'TR_SothaSil', 20);
+    w.quests.handleEvent(lead, 'MemberVarUpdate', at(1));
+    w.quests.handleEvent(lead, 'JournalEntry', entry('TR_SothaSil', 50));
+    now += 20_000;
+    w.quests.handleEvent(lead, 'MemberVarUpdate', at(2));
+    assert.equal(w.players.getCached('mate')?.memberVars?.['0,0']?.['c:4242:0']?.state, 1);
+    await w.close();
+  } finally { Date.now = real; }
+});
+
 // Finding 466: Raven Rock's ColonyTimer counts the colony's days AND moves its settlers about, so the
 // "keeps its own state only" rule (097) never started it for a friend credited CO_1 50: their colony
 // stayed at its first day. An order to a named NPC on the friend's own engine is safe; one with no ref

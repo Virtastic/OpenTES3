@@ -134,6 +134,9 @@ const MAX_OPEN_MENUS = 16; // OT3-1849: unanswered choice menus kept per charact
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
 const MAX_CREDITED_ITEMS = 2000; // OT3-1063 finding 096: retail has 436 item stages
 const LOCAL_CREDIT_MS = 5_000; // OT3-1063 finding 096: a result's Set and its Journal land together
+// Finding 885: a local named with its object (`state@c:14127:2`) is waited for this long. Its script may open a message
+// box before the Set (Sotha Sil's body), and a client files no local until the box is answered (finding 172).
+const LOCAL_CREDIT_BOX_MS = 600_000;
 /** OT3-1063 (finding 395): a credit-local entry is a bare name (finding 096: the speaker's local, any
  *  ref) or `name@refKey` (finding 394: the activator's own local, that ref only -- another object's
  *  same-named `state` set in the window stays the writer's). */
@@ -2029,17 +2032,22 @@ export class Quests {
       if (!creditWants(p.names, lower, ref.key)) continue;
       const m = this.ctx.roster.inWorld().find((h) => h.system !== true && h.charId === p.charId);
       if (m) this.mirrorLocal(m, cellKey, ref, name, value, body);
+      p.until = Math.min(p.until, now + LOCAL_CREDIT_MS); // finding 885: it came; what the writer does with the object later is theirs
     }
   }
 
   private creditLocals(writer: Player, m: Player, names: readonly string[]): void {
     const now = Date.now();
     const want = new Set(names.map((n) => n.toLowerCase()));
+    const came = new Set<string>();
     for (const w of this.recentOwnLocals.get(writer.id) ?? []) {
-      if (now - w.at <= LOCAL_CREDIT_MS && creditWants(want, w.lower, w.ref.key)) this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
+      if (now - w.at > LOCAL_CREDIT_MS || !creditWants(want, w.lower, w.ref.key)) continue;
+      this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
+      came.add(`${w.lower}@${w.ref.key.toLowerCase()}`);
     }
     const pend = (this.pendingLocalCredit.get(writer.id) ?? []).filter((p) => p.until >= now);
-    pend.push({ names: want, charId: m.charId, until: now + LOCAL_CREDIT_MS });
+    // One wait per name, so that one object's write ends its own wait only (finding 885).
+    for (const n of want) pend.push({ names: new Set([n]), charId: m.charId, until: now + (n.includes('@') && !came.has(n) ? LOCAL_CREDIT_BOX_MS : LOCAL_CREDIT_MS) });
     this.pendingLocalCredit.set(writer.id, pend.slice(-32));
     if (this.pendingLocalCredit.size > 1024) for (const [k, v] of this.pendingLocalCredit) if (v.every((p) => p.until < now)) this.pendingLocalCredit.delete(k);
     if (this.recentOwnLocals.size > 1024) for (const [k, v] of this.recentOwnLocals) if (v.every((x) => now - x.at > LOCAL_CREDIT_MS)) this.recentOwnLocals.delete(k);
