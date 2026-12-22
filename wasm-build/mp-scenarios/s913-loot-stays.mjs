@@ -14,15 +14,26 @@
 // Asserted: the looted item is in the pack right after and still 10 s later; every reported take
 // is of the item that moved; nothing looted is reported as dropped.
 //
+// THE KILL IS A REAL FIGHT (2026-12-22). With the production checks on, the server refuses the
+// hitn: hook's relayed blow (the peer owns that body), so from 2026-11-12 on no mudcrab died here:
+// every logged run said "loot: no-corpse", took that for an empty corpse and passed. Now the player
+// goes to the placed mudcrab west of Seyda Neen by two cell changes (a same-cell jump past 1024 u is
+// refused too), kills it with a sword as s401 does, and no corpse is a failure.
+//
 // RETAIL DATA REQUIRED.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { armMelee, focus, leashed, probeOf, swingUntil } from './_realfight.mjs';
+import { SEYDA, deadExpr } from './_phase.mjs';
+import { heldByPeer, snapTo } from './_dayone.mjs';
 
 export const managedPeer = true;
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const bootTimeoutMs = 420_000;
+const CRAB = 'mudcrab', CRAB_AT = { x: -15218, y: -67712, z: 200 }, CRAB_LEASH = 900; // the placed one (s401)
+const NEXT_CELL = { x: -15218, y: -65000, z: 400 }; // -2,-8, across the border north of it
 
 // OT3-278 (false-positives F14): honest play with the production checks ON (testhost.ts).
 export const serverEnv = { HARNESS_REAL_CHECKS: '1' };
@@ -34,16 +45,25 @@ export default async function run(ctx) {
   const a = await ctx.launchClient('looter', '', { retail: true, joinTimeoutMs: 420_000 });
   await ctx.sleep(5000);
   const count = async (id) => { await a.cmd(`count:${id}`); await ctx.sleep(400); return Number(await a.eval('window.omw.state.count||"-1"')); };
-  await a.cmd('hitn:mudcrab:200');
-  // The blow goes to the peer and the death comes back: a fixed 5 s was the whole budget for
-  // that round trip under software rendering. Wait for the probe to show the body (soft: the
-  // probe lists own-cell actors only), then the old settle.
-  await a.waitFor('((JSON.parse(window.omw.state.actorProbe||"{}")["mudcrab"]||{}).dead === true)', 60_000, 'the mudcrab died')
-    .catch((e) => ctx.log(`(no dead mudcrab in the probe: ${e.message}; looting anyway)`));
-  await ctx.sleep(5000);
+  await snapTo(ctx, a, NEXT_CELL, { cell: '-2,-8', what: 'the next cell' });
+  await snapTo(ctx, a, { ...CRAB_AT, x: CRAB_AT.x + 200 }, { cell: SEYDA, within: 600, what: 'the shore west of Seyda Neen' });
+  await heldByPeer(a, 'Seyda Neen');
+  const crab = leashed(() => probeOf(a, CRAB), CRAB_AT, CRAB_LEASH);
+  for (const until = Date.now() + 120_000; ; await ctx.sleep(1_000)) {
+    const row = await crab();
+    if (row && row.dead !== true) break;
+    assert.ok(Date.now() < until, `no living ${CRAB} on the shore: ${JSON.stringify(await probeOf(a, CRAB))}`);
+  }
+  await focus(a); await armMelee(a);
+  const dead = async () => (await a.eval(deadExpr(CRAB))) === true;
+  const fight = await swingUntil(ctx, a, crab, dead, { budgetMs: 240_000 });
+  assert.ok(fight.done, `the ${CRAB} never died from ${fight.swings} real swing(s): there is no corpse to loot`);
+  ctx.log(`the ${CRAB} died to ${fight.swings} real swing(s)`);
+  await ctx.sleep(5_000); // the canonical loot replaces this engine's own roll
   await a.cmd('loot:mudcrab:*');
   await a.waitFor('String(window.omw.state.lootTest||"").length > 0', 30_000, 'the loot command ran');
   const res = String(await a.eval('window.omw.state.lootTest'));
+  assert.match(res, /^moved:/, `the ${CRAB} is dead on the screen and the loot command found no corpse (${res})`);
   const item = String(await a.eval('window.omw.state.lootItem||""'));
   // moveInto zeroes the moved object's own count, so 'moved:N' can read 0 after a real move;
   // the item id is set only when something actually moved.
