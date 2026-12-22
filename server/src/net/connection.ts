@@ -2272,6 +2272,7 @@ export class Connection implements Peer {
     if (!this.isSystem) this.ctx.busy?.arrived(player, oldCell !== undefined && oldCell !== cellKey); // OT3-278 arrival grace
     if (oldCell !== cellKey) {
       this.ctx.social.onCellChange(player, oldCell, cellKey); // OT3-73 party finder
+      this.ctx.quests.leftArenaPit(player, cellKey); // finding 697: a lost arena duel can be fought again
       if (!this.isSystem) this.ctx.hooks.playerCellChange({ id: player.id, name: player.name, rank: player.rank }, oldCell, cellKey); // OT3-198
     }
     // OT3-147: a crowd leaving the census office is spread round the doorstep, not stacked on it.

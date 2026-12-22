@@ -428,6 +428,10 @@ export const DIALOGUE_IDLE_MS = 5 * 60_000;
 // is credited to the starter even though that diff carries no `by`.
 const CAUSED_QUEST_EVENTS = new Set(['JournalEntry', 'GlobalVarUpdate', 'GlobalScriptsUpdate']);
 
+/** Finding 697: the arena's duelling ground, and the global that says a duel is on (vivecArenaScript). */
+const ARENA_PIT = 'vivec, arena pit';
+const DUEL_ACTIVE = 'DuelActive';
+
 // OT3-800: AN MWSCRIPT GLOBAL IS ONE VARIABLE, WHATEVER ITS CASE. The engine looks names up
 // case-insensitively, but a doc keyed by the name as sent kept "Rent_Vos_Varo" (a Lua-side write)
 // and "rent_vos_varo" (the engine's own spelling: mwscript and the store's pairs lowercase it)
@@ -2052,6 +2056,37 @@ export class Quests {
     return undefined;
   }
 
+  /** A character's own (not world-shared) global: into their record, and to the peer unless it is a
+   *  quest's with the class table on. */
+  private storeOwnGlobal(player: Player, name: string, value: number): void {
+    const lower = name.toLowerCase();
+    this.ctx.players.update(player.charId, (doc) => {
+      putDocGlobal((doc.globals ??= {}), name, value); // OT3-800: one key per global, whatever its case
+    });
+    if (this.isStoryGlobal(lower)) return;
+    for (const pr of this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined)) pr.peer.sendEvent('GlobalVarUpdate', { name, value });
+    // OT3-278: the peer hears a character's story write live (its NPCs act for whoever plays
+    // now), but it is never its seed: one player's ending (HeartDestroyed) would otherwise be
+    // the peer's truth for every later player, across restarts.
+    if (this.isIsolatedStory(lower)) { this.notePeerStory(lower, name, player.charId); this.yieldPeerStory(lower, name, value, player.charId); } // OT3-670
+    else this.noteCampaignGlobal(name, value); // the peer's seed
+  }
+
+  /** Finding 697 (OT3-2050): A LOST ARENA DUEL CAN BE FOUGHT AGAIN. vivecArenaScript brings the opponent into
+   *  the Arena Pit, makes him hostile and sets DuelActive 1; at 1 it does nothing, and only his death (or
+   *  Garding's yielding) sets it back. In the original a dead challenger loads a save, and one who walks
+   *  out finds him still hostile. Here the hostile copy goes away with the challenger and the next one
+   *  stands there calm: a respawned challenger could only strike him unprovoked, a crime. So the duel is
+   *  over for a character who is not in the pit; on their return the script sets it up afresh. Inside
+   *  the pit it is left alone: Vatinius's and Trebonius's death scripts pay nothing at 0. */
+  leftArenaPit(player: Player, cellKey: string | undefined): void {
+    if (player.system === true || player.bot === true || cellKey === undefined || cellKey.toLowerCase() === ARENA_PIT) return;
+    if ((this.storedGlobal(player.charId, DUEL_ACTIVE) ?? 0) === 0) return;
+    this.storeOwnGlobal(player, DUEL_ACTIVE, 0);
+    player.peer.sendEvent('GlobalVarUpdate', { name: DUEL_ACTIVE, value: 0 });
+    log('info', 'quest.arena_duel_ended', { from: player.name, cellKey });
+  }
+
   private globalVar(player: Player, body: LTable): void {
     const name = str(body.get('name'));
     const value = finite(body.get('value'));
@@ -2179,16 +2214,7 @@ export class Quests {
         else if (!story) this.noteCampaignGlobal(name, value);
         return;
       }
-      this.ctx.players.update(player.charId, (doc) => {
-        putDocGlobal((doc.globals ??= {}), name, value); // OT3-800: one key per global, whatever its case
-      });
-      if (story) return;
-      for (const pr of this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined)) pr.peer.sendEvent('GlobalVarUpdate', { name, value });
-      // OT3-278: the peer hears a character's story write live (its NPCs act for whoever plays
-      // now), but it is never its seed: one player's ending (HeartDestroyed) would otherwise be
-      // the peer's truth for every later player, across restarts.
-      if (isolated) { this.notePeerStory(lower, name, player.charId); this.yieldPeerStory(lower, name, value, player.charId); } // OT3-670
-      else this.noteCampaignGlobal(name, value); // the peer's seed
+      this.storeOwnGlobal(player, name, value);
       return;
     }
 
@@ -2335,6 +2361,7 @@ export class Quests {
   // ran the other way on the very engine that simulates it.
   sendGlobalSync(player: Player): void {
     const source = player.charId;
+    this.leftArenaPit(player, this.ctx.players.getCached(source)?.position?.cellKey); // finding 697
     // The peer's own doc is throwaway; the shared campaign map is its seed (1.7.1).
     const globals = player.system === true
       ? { ...(this.ctx.cells.worldShared().campaignGlobals ?? {}) }
