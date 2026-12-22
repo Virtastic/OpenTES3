@@ -7705,6 +7705,9 @@ export class WorldState {
     const reply = (ok: boolean, reason: string | undefined, stateSeq: number) => {
       // OT3-1063 finding 040: a take or put that did not land, for settleDroppedBarter.
       if (!ok && !isGold && !player.system) player.containerOpFailed = { key: ref.key, at: Date.now() };
+      // Finding 902: the client puts a refused sale back into the pack, as it does a refused drop
+      // (059): credited up to what the record held (pre.n), classification only.
+      if (!ok && op === 'put' && !player.system && pre?.debited && pre.n) itemSources.credit(player, 'returned', itemId, pre.n, player.cellKey, Date.now(), true);
       player.peer.sendEvent('ContainerOpResult', { opId, ok, ...(reason ? { reason } : {}), stateSeq });
     };
     // OT3-503 slice 7: an overflow copy of a hub cell writes nothing back, so nothing changes hands.
