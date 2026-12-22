@@ -63,6 +63,18 @@ test('a face covered by others of its texture goes, one that shows somewhere sta
   assert.deepEqual(coveredFaces(drawnModel(apart)), []);
 });
 
+test('of two faces in one place the one lit from outside stays, else the one drawn last', () => {
+  const up = [0, 0, 1], down = [0, 0, -1], side = [1, 0, 0], four = (n: number[]) => [n, n, n, n];
+  const pair = (first: number[], second: number[]) => { const nif = nifOf({ verts: [...quad(), ...quad()], uvs: [...square, ...square.map(([u, v]) => [v!, u!])], normals: [...four(first), ...four(second)], tris: [[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]] }); return coveredFaces(drawnModel(nif), { nif }).sort(); };
+  assert.deepEqual(pair(up, up), [0, 1], 'the later one is what the original shows');
+  assert.deepEqual(pair(up, side), [2, 3]);
+  assert.deepEqual(pair(side, up), [0, 1]);
+  assert.deepEqual(pair(up, down), [0, 1], 'the cleanup turns the inverted one round, so it is as good');
+  // A small sound face in a big one that is lit from the side: either loss shows, so both stay.
+  const small = nifOf({ verts: [...quad(), [10, 10, 0], [50, 10, 0], [10, 50, 0]], uvs: [...square, [0, 0], [1, 0], [0, 1]], normals: [...four(side), up, up, up], tris: [[0, 1, 2], [0, 2, 3], [4, 5, 6]] });
+  assert.deepEqual(coveredFaces(drawnModel(small), { nif: small }), []);
+});
+
 const noise = { w: 32, h: 32, rgba: Uint8Array.from({ length: 4 * 32 * 32 }, (_, i) => ((i >> 2) * 2654435761 >>> 7) % 251) };
 test('a smeared face is laid out like the rest; sound faces and every position stay', () => {
   // A big sound floor, and a wall on its edge whose texture has no height.
@@ -103,13 +115,15 @@ test('the shipped repairs: each entry is for the retail file, moves nothing, and
     if (nifHashHex(buf) !== e.hash) { bad.push(`${path}: not this file`); return; }
     earlier(path, nif, buf);
     const M = drawnModel(nif), was: Map<string, any[]> = new Map(e.fixes.map((f: any) => [f.shape, corners(nif, f.shape)]));
-    const covered = new Set<string>(); if (e.fixes.some((f: any) => f.patch.some(([w]: any) => w === 'drop'))) for (const k of coveredFaces(M)) covered.add(`${M.shapes[M.shape[k]].name}|${M.tri[k]}`);
+    const covered = new Set<string>(); if (e.fixes.some((f: any) => f.patch.some(([w]: any) => w === 'drop'))) for (const k of coveredFaces(M, { nif })) covered.add(`${M.shapes[M.shape[k]].name}|${M.tri[k]}`);
     for (const f of e.fixes) if (!M.shapes.some((s: any) => s.name === f.shape && patchable(nif, s))) bad.push(`${path}: ${f.shape} cannot be patched`);
-    const sure = (m: any, k: number) => cleanedAway(nif, m.shapes[m.shape[k]]).has(m.tri[k]);
-    for (const f of e.fixes) for (const [w, t] of f.patch) if (w === 'drop' && cleanedAway(nif, M.shapes.find((s: any) => s.name === f.shape)).has(t)) bad.push(`${path}: ${f.shape} ${t} is a repeat the cleanup drops by itself`);
+    // A repeat is a step only where its first copy goes too; else the cleanup drops it.
+    for (const f of e.fixes) { const drops = f.patch.filter(([w]: any) => w === 'drop').map(([, t]: any) => t), away = cleanedAway(nif, M.shapes.find((s: any) => s.name === f.shape)), was0 = was.get(f.shape)!;
+      for (const t of drops) if (away.has(t) && !drops.some((q: number) => !away.has(q) && key(was0[q].p) === key(was0[t].p))) bad.push(`${path}: ${f.shape} ${t} is a repeat the cleanup drops by itself`); }
     applyGeometryFixes(nif, e.fixes);
     const made = drawnModel(nif);
-    if (covered.size) for (const k of coveredFaces(made)) if (e.fixes.some((f: any) => f.shape === made.shapes[made.shape[k]].name) && !sure(made, k)) bad.push(`${path}: ${made.shapes[made.shape[k]].name} ${made.tri[k]} still lies in others`);
+    const away = covered.size ? made.shapes.map((x: any) => cleanedAway(nif, x)) : [], sure = (m: any, k: number) => away[m.shape[k]].has(m.tri[k]);
+    if (covered.size) for (const k of coveredFaces(made, { nif, gone: Array.from({ length: made.n }, (_, q) => q).filter((q) => sure(made, q)) })) if (e.fixes.some((f: any) => f.shape === made.shapes[made.shape[k]].name) && !sure(made, k)) bad.push(`${path}: ${made.shapes[made.shape[k]].name} ${made.tri[k]} still lies in others`);
     for (const f of e.fixes) {
       const old = was.get(f.shape)!, now = corners(nif, f.shape), dropped = new Set(f.patch.filter(([w]: any) => w === 'drop').map(([, t]: any) => t));
       for (const t of dropped) if (!covered.has(`${f.shape}|${t}`)) bad.push(`${path}: ${f.shape} ${t} is not covered by others`);

@@ -18,6 +18,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ALPHA, openWorld, placedRotation, trianglesOf, TWO_SIDED } from './mesh-scene.mjs';
 import { nifHashHex, repeatedTrianglePlan, replaceBlock } from './mesh-cost.mjs';
+import { repairPlan } from './mop-broken.mjs';
 import { smearPlan } from './mesh-smear.mjs';
 import { entryLines, shippedEditor } from './mesh-fixlist.mjs';
 
@@ -66,11 +67,31 @@ export function patchable(nif, s) {
 const minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-/** Triangles of a drawn model that lie in others of the same texture and are covered by them, every point: [k], smallest first. */
-export function coveredFaces(M, { gap = 0.012 } = {}) {
+/**
+ * How far each triangle of a drawn model is lit from outside, 1 to -1: its vertex normals against its
+ * front, after the engine's own cleanup turned the inverted ones round (Nif::repairGeometry).
+ */
+function lighting(M, nif) {
+  const plan = nif ? repairPlan(nif) : [], N = M.shapes.map((s) => { const n = s.d.normals && Float32Array.from(s.d.normals); for (const [v, x] of plan.find((p) => p.block === s.block)?.normals ?? []) n?.set(x, 3 * v); return n; });
+  return (k) => {
+    const i = M.shape[k], s = M.shapes[i], n = N[i]; if (!n?.length || M.tri[k] < 0) return 1;
+    const T = s.d.tris, V = s.d.verts, v = [0, 1, 2].map((x) => T[3 * M.tri[k] + x]), at = (a, j) => [a[3 * j], a[3 * j + 1], a[3 * j + 2]];
+    const c = cross(minus(at(V, v[1]), at(V, v[0])), minus(at(V, v[2]), at(V, v[0]))), side = (s.clockwise ? -1 : 1) / (Math.hypot(...c) || 1);
+    return v.reduce((a, j) => a + side * dot(at(n, j), c) / (Math.hypot(...at(n, j)) || 1), 0) / 3;
+  };
+}
+
+/**
+ * Triangles of a drawn model that lie in others of the same texture and are covered by them, every
+ * point: [k]. Of two alike the one lit from outside stays, then the one drawn last, which is the one
+ * the original shows (its depth test passes on equal); a face goes only for others lit as well as it.
+ * `gone`: faces the cleanup takes out anyway.
+ */
+export function coveredFaces(M, { gap = 0.012, nif = null, gone: before = [] } = {}) {
+  const lit = lighting(M, nif);
   const F = Array.from({ length: M.n }, (_, k) => {
     const P = [0, 3, 6].map((o) => [M.pos[9 * k + o], M.pos[9 * k + o + 1], M.pos[9 * k + o + 2]]), c = cross(minus(P[1], P[0]), minus(P[2], P[0])), l = Math.hypot(...c), n = c.map((x) => x / (l || 1));
-    return { k, P, n, area: l / 2, off: dot(n, P[0]), s: M.shapes[M.shape[k]] };
+    return { k, P, n, lit: lit(k), area: l / 2, off: dot(n, P[0]), s: M.shapes[M.shape[k]] };
   }).filter((f) => f.area > 0.01 && !(M.flag[f.k] & (ALPHA | TWO_SIDED)) && f.s.tex && !f.s.animated);
   F.sort((a, b) => a.off - b.off);
   const uvAt = (f, p) => { // the texture coordinate of f's plane at p
@@ -80,9 +101,12 @@ export function coveredFaces(M, { gap = 0.012 } = {}) {
   };
   const points = (f) => { const out = []; for (let i = 0; i <= 6; i++) for (let j = 0; i + j <= 6; j++) { const u = 0.01 + (0.97 * i) / 6, v = 0.01 + (0.97 * j) / 6, w = 1 - u - v; out.push([0, 1, 2].map((x) => u * f.P[0][x] + v * f.P[1][x] + w * f.P[2][x])); } return out; };
   const near = F.map((f, i) => { const out = []; for (const step of [-1, 1]) for (let j = i + step; F[j] && Math.abs(F[j].off - f.off) < gap; j += step) if (dot(F[j].n, f.n) > 0.9999 && F[j].s.tex.toLowerCase() === f.s.tex.toLowerCase()) out.push(F[j]); return out; });
-  const gone = new Set(), order = F.map((f, i) => [f, near[i]]).filter(([, n]) => n.length).sort(([a], [b]) => a.area - b.area || b.k - a.k);
+  const alike = (a, b) => Math.abs(a.area - b.area) < 0.005 * Math.max(a.area, b.area);
+  const gone = new Set(before), order = F.map((f, i) => [f, near[i]]).filter(([f, n]) => n.length && !gone.has(f.k)).sort(([a], [b]) => a.area - b.area || a.k - b.k);
+  // Among faces of one size: the worse lit goes first, then the earlier.
+  for (let i = 0; i < order.length;) { let j = i + 1; while (j < order.length && alike(order[i][0], order[j][0])) j++; order.splice(i, j - i, ...order.slice(i, j).sort(([a], [b]) => (Math.abs(a.lit - b.lit) > 0.15 ? a.lit - b.lit : a.k - b.k))); i = j; }
   for (const [f, others] of order) {
-    const kept = others.filter((o) => !gone.has(o.k));
+    const kept = others.filter((o) => !gone.has(o.k) && o.lit > f.lit - 0.15);
     if (kept.length && points(f).every((p) => kept.some((o) => uvAt(o, p).inside))) gone.add(f.k);
   }
   return [...gone];
@@ -174,8 +198,11 @@ if (isMain) {
     const ok = M.shapes.map((s) => patchable(nif, s)), by = M.shapes.map(() => ({ uvs: [], drops: [], backs: [], adds: [] }));
     const why = [];
     const cleaned = M.shapes.map((s, i) => (scan.twins.has(path) && ok[i] ? cleanedAway(nif, s) : new Set()));
-    const covered = scan.twins.has(path) ? coveredFaces(M).filter((k) => ok[M.shape[k]]) : [], gone = new Set(covered);
-    const twins = covered.filter((k) => !cleaned[M.shape[k]].has(M.tri[k]));
+    const repeats = []; for (let k = 0; k < M.n; k++) if (cleaned[M.shape[k]].has(M.tri[k])) repeats.push(k);
+    const covered = scan.twins.has(path) ? coveredFaces(M, { nif, gone: repeats }).filter((k) => ok[M.shape[k]]) : [], gone = new Set(covered);
+    // The cleanup drops a repeat only while the first copy is there: where that one goes, the repeat is a step too.
+    const place = (k) => M.shape[k] + ':' + [0, 1, 2].map((x) => [0, 1, 2].map((y) => M.pos[9 * k + 3 * x + y].toFixed(3)).join()).sort().join('|');
+    const again = new Set(repeats), lost = new Set(covered.filter((k) => !again.has(k)).map(place)), twins = covered.filter((k) => !again.has(k) || lost.has(place(k)));
     for (const k of twins) by[M.shape[k]].drops.push(M.tri[k]);
     // Backs.
     let backs = [...((BACKS[path] && scan.backs.get(path)) || [])].filter(([, e]) => e.w >= minBack - 1e-9).map(([k, e]) => [to(k), e]).filter(([k]) => k !== undefined && ok[M.shape[k]] && !gone.has(k));

@@ -2541,8 +2541,7 @@ meshes:
     # 24 faces lying in others: dropped
     fixes:
       - {shape: Box80, patch: "drop 11; drop 10; drop 9; drop 8; drop 7; drop 6; drop 5; drop 4; drop 3; drop 2; drop 1; drop 0"}
-      - {shape: Box81, patch: "drop 11; drop 10; drop 9; drop 7; drop 6; drop 5; drop 2"}
-      - {shape: new support, patch: "drop 20; drop 16; drop 15; drop 13; drop 12"}
+      - {shape: Box81, patch: "drop 11; drop 10; drop 9; drop 8; drop 7; drop 6; drop 5; drop 4; drop 3; drop 2; drop 1; drop 0"}
   - mesh: meshes/i/in_bm_t_int_entrance_01.nif
     hash: 3f8c2fed1e7c51a46bc042dad7719139
     # 1 faces with a smeared texture: laid out again
@@ -2630,11 +2629,11 @@ meshes:
   - mesh: meshes/i/in_dae_room_r_corner_02.nif
     hash: 471fc4522dc05e8202eca66df6cf4926
     drawn_only: true
-    # 2 faces lying in others: dropped
+    # 1 face lying in others: dropped
     # 14 faces with a smeared texture: laid out again
     fixes:
       - {shape: Tri In_DAE_room_R_corner_02 0, patch: "uv 137 -0.0656 0.9736; uv 141 1.2837 0.9121; uv 145 -0.0586 0.9521; uv 146 -0.0719 0.9801; uv 308 0.1667 -0.4371; uv 309 0.0586 -0.4093; uv 313 -0.0623 0.7948; uv 317 1.2707 0.8513; uv 321 -0.0623 0.7948"}
-      - {shape: Tri In_DAE_room_R_corner_02 4, patch: "uv 49 0.1887 1.0624; uv 50 0.0693 1.112; uv 51 0.033 1.0955; uv 70 0.289 1.0523; copy 69 1.2689 0; copy 3 0.9155 0.0295; tri 49 75 119 120; drop 57; drop 56"}
+      - {shape: Tri In_DAE_room_R_corner_02 4, patch: "uv 49 0.1887 1.0624; uv 50 0.0693 1.112; uv 51 0.033 1.0955; uv 70 0.289 1.0523; copy 69 1.2689 0; copy 3 0.9155 0.0295; tri 49 75 119 120; drop 56"}
   - mesh: meshes/i/in_dae_room_ruin_side_01.nif
     hash: 6b3ed192c07346e1e9f7cd5a8b5aed05
     # 12 faces with a smeared texture: laid out again
@@ -2658,7 +2657,7 @@ meshes:
     drawn_only: true
     # 89 faces lying in others: dropped
     fixes:
-      - {shape: Tri In_Hlaalu_HallT_Corner_01 1, patch: "drop 642; drop 640; drop 638; drop 637; drop 634; drop 633; drop 632; drop 631; drop 630; drop 629; drop 628; drop 627; drop 626; drop 625; drop 624; drop 623; drop 620; drop 619; drop 618; drop 617; drop 616; drop 614; drop 610; drop 609; drop 608; drop 607; drop 606; drop 605; drop 604; drop 603; drop 602; drop 601; drop 600; drop 599; drop 598; drop 597; drop 596; drop 595; drop 594; drop 591; drop 590; drop 589; drop 588; drop 584; drop 582; drop 581; drop 580; drop 579; drop 576; drop 575; drop 574; drop 573; drop 572; drop 571; drop 570; drop 569; drop 568; drop 567; drop 566; drop 565; drop 562; drop 561; drop 560; drop 559; drop 558; drop 556; drop 554; drop 553; drop 552; drop 551; drop 550; drop 549; drop 548; drop 547; drop 546; drop 545; drop 544; drop 543; drop 542; drop 541; drop 540; drop 539; drop 538; drop 537; drop 536; drop 533; drop 532; drop 531; drop 530"}
+      - {shape: Tri In_Hlaalu_HallT_Corner_01 1, patch: "drop 472; drop 470; drop 468; drop 467; drop 464; drop 463; drop 462; drop 461; drop 460; drop 459; drop 458; drop 457; drop 456; drop 455; drop 454; drop 453; drop 450; drop 449; drop 448; drop 447; drop 446; drop 444; drop 440; drop 439; drop 438; drop 437; drop 436; drop 435; drop 434; drop 433; drop 432; drop 431; drop 430; drop 429; drop 428; drop 427; drop 426; drop 425; drop 424; drop 421; drop 420; drop 419; drop 418; drop 224; drop 222; drop 221; drop 220; drop 219; drop 216; drop 215; drop 214; drop 213; drop 212; drop 211; drop 210; drop 209; drop 208; drop 207; drop 206; drop 205; drop 202; drop 201; drop 200; drop 199; drop 198; drop 196; drop 194; drop 193; drop 192; drop 191; drop 190; drop 189; drop 188; drop 187; drop 186; drop 185; drop 184; drop 183; drop 182; drop 181; drop 180; drop 179; drop 178; drop 177; drop 176; drop 173; drop 172; drop 171; drop 170"}
   - mesh: meshes/i/in_hlaalu_room_side.nif
     hash: 3bcfa3d4586627bd72de687bb84ee287
     drawn_only: true
@@ -2678,7 +2677,7 @@ meshes:
     drawn_only: true
     # 2 faces lying in others: dropped
     fixes:
-      - {shape: Tri Apparatus_G_Calcinator_01 1, patch: "drop 241; drop 240"}
+      - {shape: Tri Apparatus_G_Calcinator_01 1, patch: "drop 13; drop 12"}
   - mesh: meshes/x/ex_dae_buttress_ruin_01.nif
     hash: 0990294a11ec45a36c323f60a3cc0207
     drawn_only: true
@@ -2704,7 +2703,7 @@ meshes:
     drawn_only: true
     # 13 faces lying in others: dropped
     fixes:
-      - {shape: Tri Ex_MH_Platform_03 1, patch: "drop 427; drop 426; drop 381; drop 380; drop 321; drop 320; drop 275; drop 274; drop 131; drop 130; drop 125; drop 21; drop 20"}
+      - {shape: Tri Ex_MH_Platform_03 1, patch: "drop 383; drop 382; drop 381; drop 380; drop 277; drop 276; drop 275; drop 274; drop 23; drop 22; drop 21; drop 20; drop 11"}
   - mesh: meshes/x/terrain_ashland_rock_06.nif
     hash: f577cca730b0c47866ba5b01448f25a0
     drawn_only: true

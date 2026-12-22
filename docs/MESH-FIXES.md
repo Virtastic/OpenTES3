@@ -226,7 +226,7 @@ so walking, picking and the sim peer do not change. The whole kind follows `[Mod
 | repair | what a player saw | meshes | how it is decided |
 |---|---|---|---|
 | back | a wall or beam seen through from behind | 7, the table `BACKS` | seen from behind in the scan, no path crosses it, and looked at before and after |
-| twin | two faces of one texture in one place, flickering | 7, every one the scan saw | the others cover all of it; exact repeats are left to the cleanup pass (OT3-1015) |
+| twin | two faces of one texture in one place, cut differently: they flicker (the Raven Rock bar, smith and Factor's Estate, the Godsreach platform; tiny in the daedric corner and the calcinator). The 89 of the Hlaalu hall corner lie corner on corner, so the later one always won: dropping the other only saves its drawing | 7, every one the scan saw | the others cover all of it; the one lit from outside stays (normals as the cleanup leaves them), then the one drawn last, which the original shows; exact repeats are left to the cleanup pass (OT3-1015) |
 | smear | the texture runs out in streaks | 21, the table `SMEARS` | stretch and texture roughness by numbers, then looked at before and after |
 
 What was looked at and left alone:
@@ -247,7 +247,10 @@ drawn position moves, a dropped face is covered by others, an added face is the 
 face is smeared worse) and the gtests `parsesAndRejectsPatches`, `aDrawnOnlyPatchLeavesTheCollisionData`,
 `aPatchStepThatDoesNotMatchIsSkipped`.
 
-An engine from before this kind refuses the whole list, so the list and the engine ship together.
+An engine from before this kind refuses the whole list, so the list and the engine ship together. An engine that
+refuses the list or does not find it says so in one error line, `Mesh fix list ... ignored, error: ...`; the server passes
+the sim peer's on to its log, and the harness fails any scenario in which a client or the peer said it. s2005 with
+`S2005_LOOKS=...,meshes` takes the engine's own pictures of three repairs and checks the list's size.
 
 ## Not covered
 
