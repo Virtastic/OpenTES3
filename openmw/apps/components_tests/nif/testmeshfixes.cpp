@@ -709,7 +709,7 @@ meshes:
             EXPECT_EQ(remaps, 3u);
             ASSERT_NE(shipped.find("meshes/r/greatbonewalker.nif"), nullptr);
             EXPECT_TRUE(shipped.find("meshes/r/greatbonewalker.nif")->front().mFixes.front().mUV);
-            // OT3-1126: the Bitter Coast trees, one whole-mesh alpha fix at 64, keyed by the retail hash.
+            // OT3-1126: the Bitter Coast trees, one whole-mesh alpha fix at 160, keyed by the retail hash.
             for (const char* tree : { "meshes/f/flora_bc_tree_01.nif", "meshes/f/flora_bc_tree_02.nif" })
             {
                 const auto* entries = shipped.find(tree);
@@ -719,7 +719,7 @@ meshes:
                 EXPECT_EQ(entry.mHash.size(), 32u) << tree;
                 ASSERT_EQ(entry.mFixes.size(), 1u) << tree;
                 ASSERT_TRUE(entry.mFixes.front().mAlphaTest.has_value()) << tree;
-                EXPECT_EQ(*entry.mFixes.front().mAlphaTest, 64) << tree;
+                EXPECT_EQ(*entry.mFixes.front().mAlphaTest, 160) << tree;
                 EXPECT_TRUE(entry.mFixes.front().mShape.empty()) << tree;
             }
         }

@@ -319,12 +319,12 @@ export const TICKETS = [
   },
   {
     // OT3-1126: the Bitter Coast trees (flora_bc_tree_01/02: 58 sorted blended leaf and moss cards each,
-    // texture alpha 26% soft, 60 draws a copy) get alpha-test entries at threshold 64 in the mesh fix
+    // texture alpha 26% soft, 60 draws a copy) get alpha-test entries at threshold 160 in the mesh fix
     // list, so the cards merge. Before = ?meshalpha=0 (every alpha entry off: for these views the
     // bc trees are the ones that change), after = the default page; both count GL calls (glDrawsDelta
     // must be negative) and the look is judged at range (bc-tree, ~28 m) and near (bctree-near, ~5 m
     // under the canopy): no holes, no dark halos at the cut edges. Shares its boots with OT3-964.
-    id: 'OT3-1126', what: 'Bitter Coast trees: soft-alpha leaves alpha-tested at threshold 64 (before ?meshalpha=0 / after)',
+    id: 'OT3-1126', what: 'Bitter Coast trees: soft-alpha leaves alpha-tested at threshold 160 (before ?meshalpha=0 / after)',
     weather: 'clear', views: ['bc-tree', 'bctree-near'],
     variants: [
       { name: 'high-meshalpha0', tier: 'high', params: { meshalpha: 0, glcount: 1 } },
