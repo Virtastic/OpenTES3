@@ -75,6 +75,7 @@
 #include "../mwmechanics/spellcasting.hpp"
 
 #include "../mwrender/animation.hpp"
+#include "../mwmp/netmanager.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 
@@ -395,6 +396,7 @@ namespace MWScript
                 runtime.pop();
 
                 MWBase::Environment::get().getWindowManager()->playVideo(name, allowSkipping);
+                MWMP::NetManager::instance().movieStarted(name); // finding 1306: the world goes on, nobody is hurt meanwhile
             }
         };
 

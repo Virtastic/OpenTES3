@@ -237,6 +237,7 @@ set(BUILTIN_DATA_FILES
     shaders/bloomlinear.omwfx
     shaders/debug.omwfx
     shaders/edgeaa.omwfx
+    shaders/smaa.omwfx
     shaders/contact.omwfx
     shaders/ssao.omwfx
     shaders/godrays.omwfx
@@ -334,6 +335,7 @@ set(BUILTIN_DATA_FILES
     mygui/skins.xml
     meshfixes/meshfixes.yaml
     materials/materials.yaml
+    materials/materials-old.yaml
 )
 
 foreach (f ${BUILTIN_DATA_FILES})

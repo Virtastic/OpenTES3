@@ -957,8 +957,7 @@ namespace MWRender
         // goes before it (anti-aliasing works on the finished picture, and a pass after it would
         // bring the jagged edges back).
         if (!mTechniques.empty() && pos == mTechniques.size()
-            && mTechniques.back()->getName() == sEdgeAntialiasingTechnique
-            && technique->getName() != sEdgeAntialiasingTechnique)
+            && isEdgeAntialiasing(mTechniques.back()->getName()) && !isEdgeAntialiasing(technique->getName()))
             --pos;
 
         mTechniques.insert(mTechniques.begin() + pos, technique);
@@ -984,14 +983,21 @@ namespace MWRender
     }
 
     // OT3-1822 (web, R6): SSAO and god rays, with their half-size targets, for this session. The saved
-    // chain is not touched.
+    // chain is not touched. OT3-2069: SMAA gives its two full-size targets back the same way, edgeaa takes its place.
     void PostProcessor::dropScreenEffects()
     {
         const auto end = std::remove_if(mTechniques.begin(), mTechniques.end(),
             [](const auto& t) { return t->getName() == "ssao" || t->getName() == "godrays"; });
-        if (end == mTechniques.end())
+        const bool smaa = std::any_of(
+            mTechniques.begin(), end, [](const auto& t) { return t->getName() == sSmaaTechnique; });
+        if (end == mTechniques.end() && !smaa)
             return;
         mTechniques.erase(end, mTechniques.end());
+        if (smaa)
+        {
+            std::erase_if(mTechniques, [](const auto& t) { return isEdgeAntialiasing(t->getName()); });
+            mTechniques.push_back(edgeAntialiasingTechnique());
+        }
         dirtyTechniques();
     }
 
@@ -1099,7 +1105,10 @@ namespace MWRender
         if (Settings::postProcessing().mEdgeAntialiasing)
         {
             auto edgeAA = edgeAntialiasingTechnique();
-            std::erase(mTechniques, edgeAA);
+            std::erase_if(mTechniques, [](const auto& t) { return isEdgeAntialiasing(t->getName()); });
+#ifdef __EMSCRIPTEN__
+            Log(Debug::Info) << "[pp] anti-aliasing pass " << edgeAA->getName(); // OT3-2069
+#endif
             mTechniques.push_back(std::move(edgeAA));
         }
 #ifdef __EMSCRIPTEN__
@@ -1113,7 +1122,10 @@ namespace MWRender
 
     std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()
     {
-        auto technique = loadTechnique(sEdgeAntialiasingTechnique);
+        // OT3-2069: SMAA in the same slot on the high tier, unless the graphics memory ran out (R6).
+        auto technique = loadTechnique(Settings::postProcessing().mWebSmaa && !WebRtCaps::sNoScreenEffects
+                ? sSmaaTechnique
+                : sEdgeAntialiasingTechnique);
         technique->setInternal(true);
         return technique;
     }

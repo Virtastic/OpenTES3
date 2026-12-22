@@ -237,6 +237,7 @@ namespace MWRender
             config.mBudgetBytes = static_cast<std::size_t>(Settings::shaders().mWebGeneratedMapsBudget) << 20;
             config.mFrameMsTarget = Settings::shaders().mWebGeneratedMapsFrameMs;
             config.mPainted = Settings::shaders().mPbrPainted;
+            config.mOldRelief = !Settings::shaders().mWebNewRelief;
             config.mNormalPattern = Settings::shaders().mNormalMapPattern;
             config.mSpecularPattern = Settings::shaders().mSpecularMapPattern;
             Resource::ImageManager* imageManager = resourceSystem->getImageManager();

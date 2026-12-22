@@ -87,17 +87,6 @@ export const LOOKS = {
       { name: 'shore-dusk', ...BEACH, yaw: 180, pitch: 14, hour: 18, weather: 'clear', region: BC, what: 'the beach west of Seyda Neen (cell -3,-10) at 18:00: the tint must not glow' },
     ],
   },
-  seastate: {
-    ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
-    what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
-    scenes: [
-      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, clip: 6, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
-      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
-      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
-      { name: 'sea-far', ...HEIGHT, yaw: 210, pitch: 6, hour: 12, weather: 'clear', region: BC, what: 'from the top of the coast hills west of Seyda Neen: the far sea' },
-      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
-    ],
-  },
   watercut: { // the pictures must be ALIKE: what is saved is drawn where the water covers it
     ticket: 'OT3-2486', decides: true, line: 'web refraction sky = false', what: 'a saving: before and after must look the same (the sky is no longer drawn under the water). Water moves: hold the difference against that of the two frames of one side',
     scenes: [
@@ -112,6 +101,17 @@ export const LOOKS = {
     scenes: [
       { name: 'rain-shore', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks in rain: down at the rings close by; three frames 0.7 s apart' },
       { name: 'rain-sea', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'the same place out over the open sea in rain' },
+    ],
+  },
+  seastate: {
+    ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
+    what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
+    scenes: [
+      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, clip: 6, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
+      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
+      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
+      { name: 'sea-far', ...HEIGHT, yaw: 210, pitch: 6, hour: 12, weather: 'clear', region: BC, what: 'from the top of the coast hills west of Seyda Neen: the far sea' },
+      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
     ],
   },
   stars: {
@@ -130,6 +130,17 @@ export const LOOKS = {
       { name: 'far-coast', ...from('hill-coast'), hour: 12, weather: 'clear', region: AI, what: 'from the hill, south-west over Seyda Neen and the Bitter Coast' },
       { name: 'far-ash', ...from('ash-vista'), hour: 12, weather: 'clear', region: ASH, what: 'from the slope of Red Mountain west over the Ashlands' },
       { name: 'far-street', ...from('inland'), hour: 12, weather: 'clear', region: BC, what: 'from the Seyda Neen street inland to the horizon' },
+    ],
+  },
+  smaa: {
+    ticket: 'OT3-2069', line: 'web smaa = true', what: 'roof lines, posts, branches and hair without stairs (high tier; before = the pass the game has today). Open the pictures at full size and look along the edges',
+    scenes: [
+      { name: 'edge-roofs', x: -21319, y: -18232, z: 1300, yaw: -5, pitch: 14, hour: 12, weather: 'clear', region: WG, what: 'Balmora from the strider port: the long roof lines and the canal walls' },
+      { name: 'edge-trees', ...from('isles-trees'), hour: 12, weather: 'clear', region: AI, what: 'the hillside north of the saltrice paddy: branches and leaves against the sky' },
+      { name: 'edge-fence', ...from('street'), hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen down the street: the fence, the lamp posts and the eaves against the sky' },
+      { name: 'edge-leaves', ...from('bctree-near'), hour: 12, weather: 'clear', region: BC, what: 'up into a Bitter Coast tree: leaves against the sky' },
+      { name: 'edge-hair', ...from('coast'), npc: { rec: 'fargoth', distance: 110 }, hour: 12, weather: 'clear', region: BC, what: 'Fargoth from close by: his hair and ears against the sky and the water (he may look another way in the second picture)' },
+      { name: 'edge-night', ...from('street'), hour: 23, weather: 'clear', region: BC, what: 'the street again at 23:00: dark roofs against a dark sky' },
     ],
   },
   ownstage: {
@@ -160,6 +171,16 @@ export const LOOKS = {
       { name: 'grain-ground', x: -11080, y: -69707, z: 220, yaw: 0, pitch: 55, hour: 12, weather: 'clear', region: BC, close: true, what: 'Seyda Neen, moss at the feet; the border between two pieces of ground (y -69632, half a cell) runs across the middle: no seam' },
     ],
   },
+  relief: {
+    ticket: 'OT3-2511', made: true, base: '&genframems=200', line: 'web new relief = true', what: 'paint is no longer taken for depth: house walls lie flat, stones stand out of their joints, the face of a stone is calm. Look for a wall that looks like foil, or stones that stick out too far',
+    scenes: [
+      { name: 'relief-adobe', differs: 0.01, x: -17108, y: -16551, z: 304, yaw: 265.9, pitch: -6.9, hour: 12, weather: 'clear', region: WG, what: 'Balmora, the wall of a house at 300 units, the noon sun along it (tx_hlaalu_wall2_03): was rough stone, is plaster. The biggest change' },
+      { name: 'relief-street', differs: 0.01, ...from('balmora-street'), hour: 12, weather: 'clear', region: WG, what: 'Balmora down the street: the same walls as a player passes them' },
+      { name: 'relief-dwemer', x: 69042, y: 103031, z: 1960, yaw: 337.7, pitch: 4.1, hour: 12, weather: 'clear', region: GL, what: 'Nchuleft, a Dwemer wall at 280 units (tx_dwrv_wall11): the control among the materials, only a little calmer' },
+      { name: 'relief-telvanni', differs: 0.01, x: 104096, y: 43344, z: 710, yaw: 11.1, pitch: 1.3, hour: 12, weather: 'clear', region: GL, what: 'Grazelands, cell 12,5: the stones of the Telvanni roofs at arm\'s length (tx_telv_roof01); their light joints lie in, not out. The likeliest to be too strong' },
+      { name: 'relief-fort', differs: 0.01, x: -15287, y: 43056, z: 2560, yaw: 90, pitch: -6.4, hour: 14, weather: 'clear', region: ASH, close: true, what: 'Buckmoth, the wall of an Imperial fort at 96 units (tx_imp_wall_01 fills the picture): the blocks stand out, their faces are calm' },
+    ],
+  },
 };
 export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
 
@@ -172,6 +193,9 @@ export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
  *   todease + blizzard: at noon the one changes nothing, under a clear sky the other.
  *   shore + ownstage: no water in the stronghold scenes, no stronghold in the shore scenes.
  * grasstint has a client pair of its own: its pictures need ?grass=1, the others are taken as the page ships.
+ * relief too: `made` scenes are visited, left and entered again, for a wall gets its generated map when it loads the
+ * second time; ?genframems=200 has the maps made on slow frames as well, so both sides have all of them.
+ * `differs`: the least share of pixels that must differ, or the pair shows nothing (0.01 is a guess until the first run prints the shares).
  */
 export const SHARE = [['seastate', 'wind'], ['todease', 'blizzard'], ['shore', 'ownstage']];
 /** Where a weather is entered from: a teleport into another region sets that region's weather at once. */
@@ -186,7 +210,7 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
   for (const l of looks) if (!LOOKS[l]) throw new Error(`unknown look "${l}" (${Object.keys(LOOKS).join(', ')})`);
   for (const t of tiers) if (!/^(low|mid|high)$/.test(t)) throw new Error(`unknown tier "${t}"`);
   const wanted = Object.entries(LOOKS).filter(([look]) => !looks.length || looks.includes(look))
-    .map(([look, l]) => ({ look, ...l, scenes: l.scenes.filter((s) => !scenes.length || scenes.includes(s.name)).map((s) => ({ ...s, look })) }));
+    .map(([look, l]) => ({ look, ...l, scenes: l.scenes.filter((s) => !scenes.length || scenes.includes(s.name)).map((s) => ({ ...s, look, ...(l.made ? { made: true } : {}) })) }));
   for (const n of scenes) if (!wanted.some((l) => l.scenes.some((s) => s.name === n))) throw new Error(`unknown scene "${n}" (${wanted.flatMap((l) => l.scenes.map((s) => s.name)).join(', ')})`);
   const all = wanted.filter((l) => l.scenes.length);
   const groupsOf = (ls) => {
@@ -222,11 +246,11 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
   return clients;
 }
 
-const minutes = (clients, boot, group, scene) => clients.reduce((t, c) => t + boot + c.groups.reduce((u, g) => u + group + g.scenes.length * scene, 0), 0);
+const minutes = (clients, boot, group, scene, made) => clients.reduce((t, c) => t + boot + c.groups.reduce((u, g) => u + group + g.scenes.length * scene + g.scenes.filter((s) => s.made).length * made, 0), 0);
 /** Minutes a plan may take before it is stopped: every wait at its cap. */
-export const outdoorMinutes = (clients) => Math.ceil(10 + minutes(clients, 7, 5, 2.5));
-/** Minutes it should take: a boot 3, an hour and weather 1, a scene 0.8 (15 s of settling, 5 of measuring, the way there). */
-export const outdoorExpected = (clients) => Math.ceil(minutes(clients, 3, 1, 0.8));
+export const outdoorMinutes = (clients) => Math.ceil(10 + minutes(clients, 7, 5, 2.5, 10));
+/** Minutes it should take: a boot 3, an hour and weather 1, a scene 0.8 (15 s of settling, 5 of measuring, the way there), 2 more to have its maps made. */
+export const outdoorExpected = (clients) => Math.ceil(minutes(clients, 3, 1, 0.8, 2));
 /** The rows of the page: `fresh` in place of the same rows of the last run, which keep theirs when only some scenes were taken again. */
 export function mergeRows(old, fresh) {
   const key = (r) => `${r.look} ${r.tier} ${r.scene}`, now = new Map(fresh.map((r) => [key(r), r]));

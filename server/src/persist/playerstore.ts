@@ -478,6 +478,9 @@ export interface PlayerDoc {
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
   // restart resumes the time left from it.
   deathWait?: { at: number; until: number };
+  // OT3-1063 finding 1306: the story movies this character was protected in (core/storymovie.ts): movie ->
+  // the night (0 for a story movie) and how often there.
+  movies?: Record<string, { at: number; n: number }>;
 }
 
 /** OT3-265: rewrites every content-ref key in the doc's per-character maps through `idxMap`, IN

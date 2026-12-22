@@ -35,7 +35,7 @@ test('what a marker means to the next boot', opts, () => {
 
 // A page with a clock and events of its own.
 const dflt = { webgpu: 'default', webgpuFor: ['chrome-desktop'] };
-async function page(o: { ls?: Map<string, string>; ss?: Map<string, string>; at?: number } = {}) {
+async function page(o: { ls?: Map<string, string>; ss?: Map<string, string>; at?: number; locks?: Any } = {}) {
   let now = o.at ?? NOW, frames = 0;
   const every: (() => void)[] = [], on: Record<string, (() => void)[]> = {};
   const listen = (t: string, f: () => void) => { (on[t] ||= []).push(f); };
@@ -43,6 +43,7 @@ async function page(o: { ls?: Map<string, string>; ss?: Map<string, string>; at?
     globals: { Date: class extends Date { static override now() { return now; } }, addEventListener: listen,
       setInterval: (f: () => void) => every.push(f), clearInterval: (i: number) => { every[i - 1] = () => {}; } } });
   b.g.document.addEventListener = listen; b.g.document.hidden = false;
+  if (o.locks) { b.g.navigator.locks = o.locks; b.g.setTimeout = (f: () => void, ms = 0) => { if (ms !== 15000) setImmediate(f); }; } // later, not at once: a race with the locks' answer
   const r = await b.g.omwSelectRenderer();
   const start = () => b.g.omwRendererEngineReady({ canvas: 'orig', __omwRuntimeUp: true, _omw_webgpu_start: () => 1, _omw_webgpu_frames: () => frames });
   return { b, r, start, pass: (s: number, fps = 60) => { for (let i = 0; i < s; i += 3) { now += 3000; frames += 3 * fps; every.forEach((f) => f()); } },
@@ -105,4 +106,27 @@ test('a reload the page starts itself is no death', opts, async () => {
   assert.equal(f.marker(), null);
   const s = await page(); s.start(); s.b.g.omwSetRenderer('webgl2');
   assert.equal(s.marker(), null);
+});
+
+test('1396: a tab duplicated while the game starts is not a dead start', opts, async () => {
+  // The browser's locks: a tab that dies takes its own with it.
+  const held = new Set<string>();
+  const locks = { request: (n: string) => { held.add(n); return new Promise(() => {}); }, query: async () => ({ held: [...held].map((name) => ({ name })) }) };
+  const a = await page({ locks }); a.start(); a.pass(9);
+  // "Duplicate tab" into a window beside it: the copy has the tab's own storage, the tab's id with it.
+  const copy = await page({ ls: a.b.ls, ss: new Map(a.b.ss), at: a.now() + 1000, locks });
+  assert.equal(copy.r.chosen, 'webgpu'); assert.equal(copy.b.g.__omwRt.mask, 0, 'not lighter');
+  assert.ok(!copy.b.logs.some(([t]) => /boot-pending/.test(t)));
+  assert.notEqual(copy.b.ss.get('opentes3.tabId'), a.b.ss.get('opentes3.tabId'), 'a tab of its own from here on');
+  assert.equal(copy.b.ss.get('opentes3.gpuFallback'), undefined);
+  // The tab itself, crashed and reloaded within the same seconds: its lock went with it.
+  const b = await page({ locks }); b.start(); b.pass(9); held.clear();
+  const again = await page({ ls: b.b.ls, ss: b.b.ss, at: b.now() + 2000, locks });
+  assert.equal(again.b.g.__omwRt.mask, bits(2, 4)); assert.equal(again.marker().n, 1);
+  // No locks, or a browser that does not answer: as before.
+  const c = await page(); c.start(); c.pass(9);
+  assert.equal((await page({ ls: c.b.ls, ss: c.b.ss, at: c.now() + 2000 })).b.g.__omwRt.mask, bits(2, 4));
+  const mute = { request: () => new Promise(() => {}), query: () => new Promise(() => {}) };
+  const d = await page({ locks: mute }); d.start(); d.pass(9);
+  assert.equal((await page({ ls: d.b.ls, ss: d.b.ss, at: d.now() + 2000, locks: mute })).b.g.__omwRt.mask, bits(2, 4));
 });

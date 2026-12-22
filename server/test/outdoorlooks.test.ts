@@ -14,11 +14,12 @@ const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 /** name -> the setting it writes, its value when on, the tiers it is on for, and whether a capped iGPU keeps it. */
 const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean; only?: string }> = {
   lampamb: { key: 'Shaders/web lamp ambient', on: '0.08', tiers: ['low', 'mid', 'high'], igpu: true }, // no GPU name here: no HDR scene
-  lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
+  lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: [], igpu: true }, // off for Christmas: next to nothing to see in s2005's rooms
   moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: ['mid', 'high'], igpu: true }, // the maintainer's yes, 2026-12-22
   suncap: { key: 'Shaders/web sun cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   daycolour: { key: 'Post Processing/web day colour', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   contact: { key: 'Post Processing/web contact shadows', on: 'true', tiers: ['mid', 'high'], igpu: false },
+  smaa: { key: 'Post Processing/web smaa', on: 'true', tiers: ['high'], igpu: false },
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
   seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: ['low', 'mid', 'high'], igpu: true }, // the maintainer's yes of 2026-12-22
   shore: { key: 'Water/web shore tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
@@ -26,6 +27,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   grasstint: { key: 'Groundcover/web ground tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes
   wind: { key: 'Shaders/web wind sway', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   grain: { key: 'Shaders/web self grain', on: 'true', tiers: ['mid', 'high'], igpu: false }, // row 67; not on an iGPU: up to 8 reads a ground pixel, not measured
+  relief: { key: 'Shaders/web new relief', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   ownstage: { key: 'Terrain/object paging script state', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   todease: { key: 'Game/web ease time of day', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   blizzard: { key: 'Game/web blizzard anchor', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
@@ -34,6 +36,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   plume: { key: 'Shaders/web plume light', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   watercut: { key: 'Water/web refraction sky', on: 'false', tiers: [], igpu: true }, // a saving; off until its pictures are alike
   rainlite: { key: 'Water/rain ripple detail', on: '1', tiers: [], igpu: true, only: 'low' }, // a saving on low; off until its picture is judged
+  animblend: { key: 'Game/smooth animation transitions', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (seen in motion first)
 };
 
 test('the page and this file name the same looks, and the server can switch each off', opts, () => {
@@ -62,6 +65,12 @@ for (const [name, l] of Object.entries(LOOKS)) {
 test('mirror (OT3-2417): land and buildings come into the reflection with the distance, and ?refldetail= still wins', opts, () => {
   const v = (q: string) => boot(q).cfg.get('Water/reflection detail');
   assert.deepEqual([v('?stream&tier=high'), v('?stream&tier=high&mirror=1'), v('?stream&tier=high&mirror=1&norefl=1'), v('?stream&tier=high&mirror=1&refldetail=1')], ['0', '2', '0', '1']);
+});
+
+test('relief (OT3-2511): ?relief=old is the relief before, and maps can be made on slow frames for a picture', opts, () => {
+  const v = (q: string, k: string) => boot(q).cfg.get(`Shaders/${k}`);
+  assert.deepEqual(['', '&relief=old', '&relief=0', '&relief=1'].map((q) => v(`?stream&tier=high${q}`, 'web new relief')), ['true', 'false', 'false', 'true']);
+  assert.deepEqual(['', '&genframems=200', '&genframems=x'].map((q) => v(`?stream&tier=high${q}`, 'web generated maps frame ms')), ['18', '200', '18']);
 });
 
 test('distland (OT3-2065): the three values move together, the QA switches win, the other tiers keep theirs', opts, () => {

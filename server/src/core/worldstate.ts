@@ -860,7 +860,7 @@ export function noteStockShort(cont: CellDoc['containers'][string], itemId: stri
  *  Quest items are never touched. `seen` is what was over at the previous restock and has not been
  *  bought since (noteSoldTaken); returns the units removed and what is still over, after the trim.
  *  Finding 917: UNITS, NOT IDS. `seen` named the ids only, so at a trader where others sell the same
- *  thing every day a sale of a minute ago went with yesterday's (a list stored so names none here). */
+ *  thing every day a sale of a minute ago went with yesterday's (an older build's list, `soldSeen`, counts for nothing). */
 export function expireSoldStock(items: ContainerItems, origin: ContainerItems, seen: Readonly<Record<string, number>> | undefined,
   keep: (id: string) => boolean = () => false): { removed: number; seen: Record<string, number> } {
   const base = new Map<string, number>();
@@ -892,13 +892,13 @@ export function expireSoldStock(items: ContainerItems, origin: ContainerItems, s
 
 /** Finding 917: some of `itemId` just left a merchant's row: of what was over its first-seen stock at the last restock,
  *  no more is left than is over it now. */
-export function noteSoldTaken(cont: Pick<CellDoc['containers'][string], 'items' | 'origin' | 'soldSeen'>, itemId: string): void {
+export function noteSoldTaken(cont: Pick<CellDoc['containers'][string], 'items' | 'origin' | 'soldOver'>, itemId: string): void {
   const k = itemId.toLowerCase();
-  if (cont.soldSeen?.[k] === undefined) return;
+  if (cont.soldOver?.[k] === undefined) return;
   const count = (list: ContainerItems | undefined): number => (list ?? []).reduce((n, i) => n + (i.id.toLowerCase() === k ? i.n : 0), 0);
   const over = count(cont.items) - count(cont.origin);
-  if (over > 0) cont.soldSeen[k] = Math.min(cont.soldSeen[k], over); else delete cont.soldSeen[k];
-  if (Object.keys(cont.soldSeen).length === 0) delete cont.soldSeen;
+  if (over > 0) cont.soldOver[k] = Math.min(cont.soldOver[k], over); else delete cont.soldOver[k];
+  if (Object.keys(cont.soldOver).length === 0) delete cont.soldOver;
 }
 
 /** Finding 788: A TRADER WHO DIED IS A BODY. The purse is what makes a row one shop for everybody (containerView), and
@@ -913,7 +913,7 @@ export function traderToBody(cont: CellDoc['containers'][string]): boolean {
   for (const i of cont.items) own.set(i.id.toLowerCase(), (own.get(i.id.toLowerCase()) ?? 0) - i.n);
   const rolled = levStockIds(cont.levStock); // a restock's fresh roll is the trader's own
   for (const [id, left] of own) if (left < 0 && !rolled.has(id)) return false;
-  for (const k of ['gold', 'goldOrigin', 'goldRestockAt', 'purses', 'restock', 'soldSeen', 'fixedOutAt', 'levStock'] as const) delete cont[k];
+  for (const k of ['gold', 'goldOrigin', 'goldRestockAt', 'purses', 'restock', 'soldSeen', 'soldOver', 'fixedOutAt', 'levStock'] as const) delete cont[k];
   cont.origin = cont.items.map((i) => ({ ...i }));
   cont.stateSeq += 1;
   return true;
@@ -8112,8 +8112,9 @@ export class WorldState {
         }
         // OT3-367: what players sold in, still there a restock later, goes (stock stays bounded).
         if (cont.origin) {
-          const exp = expireSoldStock(cont.items, cont.origin, cont.soldSeen, (k) => this.questItems.has(k));
-          if (Object.keys(exp.seen).length) cont.soldSeen = exp.seen; else delete cont.soldSeen;
+          const exp = expireSoldStock(cont.items, cont.origin, cont.soldOver, (k) => this.questItems.has(k));
+          if (Object.keys(exp.seen).length) cont.soldOver = exp.seen; else delete cont.soldOver;
+          delete cont.soldSeen; // the list an older build left
           this.cells.markDirty(cellKey);
           if (exp.removed > 0) {
             changed = true;

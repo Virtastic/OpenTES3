@@ -29,3 +29,16 @@ test('734: the engine says so from the movie\'s first moment to its last, and ru
   srcMatch(frame, /isPlayingVideo\(\)\)\s*\{\s*mGuiWindowManager->updateVideoPlayback\(frametime\);[\s\S]*?return true;/);
   assert.ok(frame.indexOf('isPlayingVideo()') < frame.indexOf('mInputManager->update('), 'before anything else of the frame');
 });
+
+test('1306: a script\'s movie is said at once, ahead of the frames held for it; nothing else says it', { skip }, () => {
+  const net = readFileSync(at('mwmp/netmanager.cpp'), 'utf8');
+  const say = net.slice(net.indexOf('void NetManager::movieStarted('), net.indexOf('void NetManager::flushOutbound()'));
+  srcMatch(say, /if \(!mSocket\.isOpen\(\) \|\| !movieUp\(\)\)\s*return;/);
+  srcMatch(say, /"\{\\"t\\":\\"MovieStart\\",\\"video\\":\\""[\s\S]*mSocket\.sendText\(json\)/);
+  assert.ok(!say.includes('mOutbound'), 'the held queue would keep it until the movie is over');
+  const op = readFileSync(at('mwscript/miscextensions.cpp'), 'utf8');
+  srcMatch(op.slice(op.indexOf('class OpPlayBink')), /playVideo\(name, allowSkipping\);\s*MWMP::NetManager::instance\(\)\.movieStarted\(name\);/);
+  for (const f of ['engine.cpp', 'mwworld/worldimp.cpp', 'mwgui/mainmenu.cpp', 'mwgui/windowmanagerimp.cpp']) { // the logos, the intro, the credits
+    assert.ok(!readFileSync(at(f), 'utf8').includes('movieStarted'), f);
+  }
+});

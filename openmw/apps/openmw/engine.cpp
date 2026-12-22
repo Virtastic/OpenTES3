@@ -1156,7 +1156,8 @@ void OMW::Engine::prepareEngine()
     // thread (PBR-lite, generated maps), a main-thread caller would spin on the once flag while the
     // loader's VFS read waits on the main thread (wasm threads): a boot hang. One exists() check
     // when the file is absent, so it is warmed whatever the PBR / generated-map switches say.
-    Resource::sharedMaterials(mVFS.get());
+    Resource::sharedMaterials(mVFS.get(),
+        Settings::shaders().mWebNewRelief ? "materials/materials.yaml" : "materials/materials-old.yaml");
 
     mWorkQueue = new SceneUtil::WorkQueue(Settings::cells().mPreloadNumThreads);
     mUnrefQueue = std::make_unique<SceneUtil::UnrefQueue>();

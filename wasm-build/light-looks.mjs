@@ -63,8 +63,8 @@ export const BOOTS = {
   low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
   lowcap: { query: `&tier=low${ROOM}&indoorshadow=1&suncap=1`, cfg: { 'Shaders/web sun cap': 'true' } },
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },
-  grainoff: { query: `&tier=high${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
-  grainon: { query: `&tier=high${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
+  grainoff: { query: `&tier=high&wet=0${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
+  grainon: { query: `&tier=high&wet=0${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
@@ -79,7 +79,7 @@ export const LOOKS = [
     what: "low tier: by day the light stops where the original's did (?tier=low&suncap=1)", look: 'Faces, snow and pale walls show their texture instead of burning out; everything in the sun is darker, the shade is as it was. Is it too dark?' },
   { name: 'daycolour', ticket: 'OT3-2529', on: false, a: 'after', b: 'colour', views: ['docks-noon', 'balmora-noon', 'balmora-moon', 'mages'],
     what: 'colours as strong as the original draws them (?daycolour=1)', look: 'By day a bluer sky and greener moss, no brighter glare on pale stone. By night and in the room: is it still light enough, and are lamps too orange?' },
-  { name: 'lampshadow', ticket: 'OT3-1178', on: true, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',
+  { name: 'lampshadow', ticket: 'OT3-1178', on: false, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',
     what: 'indoor shadows fall away from the lamps (?lampshadow=0|1)', look: 'The shadow lies on the far side of the lamp. Look for a hard line across a face turned from the lamp.' },
   { name: 'lampamb', ticket: 'OT3-2059', on: true, a: 'before', b: 'after', views: ['arrille', 'mages', 'waistworks'],
     what: 'a lamp warms what faces away from it (?lampamb=0|1)', look: 'Warmer corners and turned faces; no wall beside a lamp burnt out.' },

@@ -18,7 +18,7 @@ const plan = async (): Promise<Any> => import(FILE);
 
 test('the outdoor looks have their pairs, and the ones waiting for a yes stand first and are off by default', opts, async () => {
   const m = await plan(), page = outdoorLooksOf();
-  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume', 'grain', 'watercut', 'rainlite']) assert.ok(m.LOOKS[name], `${name} has a pair`);
+  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'smaa', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume', 'grain', 'relief', 'watercut', 'rainlite']) assert.ok(m.LOOKS[name], `${name} has a pair`);
   for (const name of Object.keys(m.LOOKS)) assert.ok(page[name], `${name} is a look of the page`); // the lamp and moon looks have pairs of their own
   const decides = Object.values(m.LOOKS).map((l: Any) => !!l.decides);
   assert.deepEqual(decides, [...decides].sort((a, b) => Number(b) - Number(a)), 'waiting ones first');
@@ -54,7 +54,7 @@ test('the plan: shared clients, yet every picture has its pair and differs in on
   assert.equal(new Set(files).size, files.length, 'no picture written twice');
   assert.throws(() => m.outdoorPlan({ looks: ['nope'] }), /unknown look/);
   // one surface fills these: s2009 judges them by a rule of their own, and no other scene may use it
-  assert.deepEqual(Object.values<Any>(m.LOOKS).flatMap((l) => l.scenes).filter((x: Any) => x.close).map((x: Any) => x.name), ['grain-wall', 'grain-post', 'grain-planks', 'grain-ground']);
+  assert.deepEqual(Object.values<Any>(m.LOOKS).flatMap((l) => l.scenes).filter((x: Any) => x.close).map((x: Any) => x.name), ['grain-wall', 'grain-post', 'grain-planks', 'grain-ground', 'relief-fort']);
   // the spawn's region is entered from another one, whose weather a teleport sets at once
   for (const c of clients) for (const g of c.groups) {
     const r = g.scenes.map((s: Any) => s.region === m.SPAWN_REGION);
@@ -78,6 +78,23 @@ test('dawn, dusk and blizzard: one client pair, half an hour, and the pictures o
   for (const s of m.LOOKS.todease.scenes) assert.ok(s.weather !== 'blizzard', s.name);
   const page = m.outdoorSheet([{ look: 'blizzard', scene: 'x', tier: 'high', hour: 5.75, before: { file: 'a.png', files: ['a.png', 'b.png'], p50: 1 }, after: null, diff: null }], 'webgpu');
   assert.ok(page.includes('a.png') && page.includes('b.png') && page.includes('5:45,'));
+});
+
+test('OT3-2511: the relief pair is entered twice, for a wall shows its generated map when it loads the second time', opts, async () => {
+  const m = await plan(), pair = m.outdoorPlan({ looks: ['relief'] });
+  assert.deepEqual(pair.map((c: Any) => [c.name, c.query]), [['before relief', '&tier=high&genframems=200&relief=0'], ['after relief', '&tier=high&genframems=200&relief=1']]);
+  for (const c of pair) for (const s of c.groups.flatMap((g: Any) => g.scenes)) assert.equal(s.made, true, s.name);
+  assert.ok(!m.outdoorPlan({ looks: ['grain'] }).some((c: Any) => c.groups.some((g: Any) => g.scenes.some((s: Any) => s.made))));
+  assert.deepEqual(m.LOOKS.relief.scenes.filter((x: Any) => !x.differs).map((x: Any) => x.name), ['relief-dwemer'], 'only the control may look alike');
+  assert.ok(m.outdoorExpected(pair) < 42, String(m.outdoorExpected(pair)));
+  const s2009 = readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', 's2009-outdoor-looks-ab.mjs'), 'utf8');
+  const made = s2009.indexOf('await makeMaps(ctx, c, s)');
+  assert.ok(made > 0 && made < s2009.indexOf('await snapToSpot(ctx, c, s);', made), 'made first, then entered again');
+  // a map made after the second entry is one the wall does not show, and a full budget empties the queue
+  assert.ok(s2009.indexOf('await mapsHeld(ctx, c, s, made.maps)') < s2009.indexOf('await shoot(c'));
+  assert.ok(s2009.includes('Generated maps: budget of') && readFileSync(join(ROOT, 'openmw', 'components', 'resource', 'generatedmaps.cpp'), 'utf8').includes('"Generated maps: budget of "'));
+  // far enough from every scene that its cells are dropped: the next cell but one, at least
+  for (const s of m.LOOKS.relief.scenes) assert.ok(Math.max(Math.abs(s.x - m.HOP.x), Math.abs(s.y - m.HOP.y)) > 3 * 8192, s.name);
 });
 
 test('OUTDOOR_SCENES: only the pictures asked for are taken again, and the page keeps the others', opts, async () => {

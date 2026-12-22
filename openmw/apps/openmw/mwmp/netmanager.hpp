@@ -106,6 +106,11 @@ namespace MWMP
         // Drains the outbound queue into WS sends (1:1 frame:message for M0).
         void flushOutbound();
 
+        // Finding 1306: a script of the game just started this movie. The one thing said while it plays, ahead of
+        // the frames held for it (flushOutbound, finding 734): the server keeps the character from harm until the
+        // next frame arrives, which is the movie's end. Nothing without a server, nothing on the sim peer.
+        void movieStarted(std::string_view name);
+
         // OT3-764: the arrival of each SessionPong, stamped in the socket's message callback
         // (in the browser a main-thread task between frames, so it never waits for the Lua
         // frame that handles the pong) on the steady clock core.getRealTime reads. `waitMs` is

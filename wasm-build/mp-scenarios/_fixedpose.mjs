@@ -104,6 +104,16 @@ export async function reachPose(ctx, c, want, { snap = true, tries = POSE_TRIES,
     + `measured ${JSON.stringify(chk?.measured)}: ${chk?.off.join('; ')}`);
 }
 
+/** The player `npc.distance` units in front of an NPC, looking at it along `yaw` (a SetPos run in the NPC's own context: the peer owns NPCs). Returns [before, after]. */
+export async function standBeforeNpc(ctx, c, { npc, yaw }) {
+  const p = await poseNow(c), a = (yaw * Math.PI) / 180;
+  await runLine(ctx, c, npc.rec, `Player->SetPos X, ( GetPos X + ${-Math.round(npc.distance * Math.sin(a))} )`);
+  await runLine(ctx, c, npc.rec, `Player->SetPos Y, ( GetPos Y + ${-Math.round(npc.distance * Math.cos(a))} )`);
+  await runLine(ctx, c, npc.rec, 'Player->SetPos Z, ( GetPos Z )');
+  await ctx.sleep(3000);
+  return [p, await poseNow(c)];
+}
+
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
 const hourOf = async (c) => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"').catch(() => '{}')) || '{}').gameHour);
 

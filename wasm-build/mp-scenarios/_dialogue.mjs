@@ -93,9 +93,15 @@ export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3, 
     await ctx.sleep(ctx.hopMs ?? 500);
     await look();
   }
-  if (!s?.ok && t && !s?.fell) {
+  // A speaker who walks (Stentus Tullius: 180 units between the warp and the look) is followed: each warp
+  // goes to where the body is now, a little ahead of it, until it is within reach or stands still.
+  for (let warps = 0, was = null; !s?.ok && t && !s?.fell && warps < 8; warps++) {
     await look();
-    ctx.log(`  (${c.name}: WARP beside "${npc}" after ${tries} approaches: ${describeStanding(t, me)})`);
+    const ahead = was ? { x: Math.max(-120, Math.min(120, (t.x - was.x) / 2)), y: Math.max(-120, Math.min(120, (t.y - was.y) / 2)) } : { x: 0, y: 0 };
+    if (was && Math.hypot(t.x - was.x, t.y - was.y) < 30 && warps > 1) break; // it stands: another warp lands where the last did
+    was = { x: t.x, y: t.y };
+    if (warps) t = { ...t, x: t.x + ahead.x, y: t.y + ahead.y };
+    if (!warps) ctx.log(`  (${c.name}: WARP beside "${npc}" after ${tries} approaches: ${describeStanding(t, me)})`);
     const spot = { x: Math.round(t.x + 35 * Math.cos(side)), y: Math.round(t.y + 35 * Math.sin(side)), z: Math.round(t.z + 8) };
     await c.cmd(`snapto:${spot.x},${spot.y},${spot.z}`);
     await c.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${spot.x}),p.y-(${spot.y}),p.z-(${spot.z}))<80;})()`, 10_000, 'the warp landed').catch(() => {});

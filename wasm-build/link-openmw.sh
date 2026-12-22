@@ -158,6 +158,7 @@ cp "$ROOT/openmw/files/data/meshfixes/meshfixes.yaml" "$ROOT/fsroot/resources/vf
 # OT3-1181: the material classes (PBR-lite, wetness, the generated normal maps), at materials/materials.yaml.
 mkdir -p "$ROOT/fsroot/resources/vfs/materials"
 cp "$ROOT/openmw/files/data/materials/materials.yaml" "$ROOT/fsroot/resources/vfs/materials/materials.yaml"
+cp "$ROOT/openmw/files/data/materials/materials-old.yaml" "$ROOT/fsroot/resources/vfs/materials/materials-old.yaml" # ?relief=old
 
 # fsroot/defaults.bin is the engine's built-in default settings: the base64 of
 # openmw/files/settings-default.cfg, exactly what CMake's pack_resource_file writes for a native

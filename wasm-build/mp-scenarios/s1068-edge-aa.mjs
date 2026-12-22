@@ -21,9 +21,9 @@
 //   view distance (vdpin:max) under a Clear sky (awaitSky):
 //     on    a settled shot (pass.shot: <renderer>-<tier>-<view>-on.png), then EDGEAA_SAMPLE_S (8)
 //           of displayed frames with the GPU process's engine-busy share (gpu-memory.mjs cpuUsage);
-//     off   pp:off:edgeaa (pptoggle.lua, the post-processor HUD's own calls: no reload, same
+//     off   pp:off:<edgeaa, or smaa on high> (pptoggle.lua, the post-processor HUD's own calls: no reload, same
 //           world), the pose read back, the shot (-off.png) and the same window;
-//     on2   pp:on:edgeaa, the same window again (the cost is on1+on2 against off, so a scene still
+//     on2   the pass on again, the same window again (the cost is on1+on2 against off, so a scene still
 //           settling does not land on one side) and a frame that must be the first one again
 //           (webgpu-accept.mjs toggleSame: the toggle undid itself).
 //   Read per view (edge-aa.mjs): the hard luma steps of each frame (hardSteps), where the pass
@@ -53,6 +53,9 @@
 // provisional look thresholds (edge-aa.mjs EDGE: hard steps down >= 15%, flat pixels changed
 // <= 3%) and EDGEAA_COST_GATE=<ms> on a tier whose median p50 rises more than that.
 //
+// OT3-2069: the high tier runs smaa.omwfx in edgeaa's place; EDGEAA_QUERY='&smaa=0' takes the same views with
+// edgeaa (its own run: the files have the same names), which gives the cost of the one against the other.
+//
 //   MEASURE_ON=1 SCENARIOS="s1068" [EDGEAA_TIERS=high] [HARNESS_RENDERER=both HARNESS_GPU=intel] \
 //     ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 bash ci/jenkins/run-harness.sh
 //
@@ -64,7 +67,7 @@ import { BOOT, RETAIL } from './_phase.mjs';
 import { measuring } from './_measure.mjs';
 import { runLine } from './_trib.mjs';
 import { awaitSky, envNum, openPass } from './_webgpuab.mjs';
-import { forceWeather, pinHour, poseNow, reachPose, setupCamera } from './_fixedpose.mjs';
+import { forceWeather, pinHour, poseNow, reachPose, setupCamera, standBeforeNpc } from './_fixedpose.mjs';
 import { compareImages, decodePng, encodePng } from '../image-diff.mjs';
 import { SERVER_RULES, poseCheck } from '../look-ab.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
@@ -72,8 +75,8 @@ import { sampleExpr } from '../webgpu-accept-sky.mjs';
 import { POST_NO_MODULE_RE, toggleSame } from '../webgpu-accept.mjs';
 import { chromeCpuSnapshot, cpuUsage } from '../gpu-memory.mjs';
 import { AB_HOUR, AB_WEATHER } from '../renderer-ab.mjs';
-import { BOOT_LINE_RE, COST_VIEWS, PP_OFF, PP_ON, TIERS, backSame, bootState, costSummary, edgeAaPlan, edgeAaSheet, edgeChange, fixedZoomBox, hardSteps, hudCheck, runMinutes,
-  shotName, sideBySide, viewCost, viewVerdict, zoomBox } from '../edge-aa.mjs';
+import { BOOT_LINE_RE, COST_VIEWS, PASS_LINE_RE, TIERS, backSame, bootState, costSummary, edgeAaPlan, edgeAaSheet, edgeChange, fixedZoomBox, hardSteps, hudCheck, ppToggle, runMinutes,
+  shotName, sideBySide, techniqueOf, viewCost, viewVerdict, zoomBox } from '../edge-aa.mjs';
 import { enterDoor } from './_journey.mjs';
 
 const list = (k, d) => {
@@ -112,7 +115,7 @@ export default async function run(ctx) {
   const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
   const rows = [];
   const names = [];
-  let hud = null;
+  let hud = null, PP = ppToggle('edgeaa');
   ctx.log(`pass ${R} (SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); tiers ${PLAN.runs.map((r) => `${r.tier} (${r.views.map((v) => v.key).join(',')})`).join('; ')}; `
     + `${SAMPLE_S} s a window, toggle ${TOGGLE_S} s; switch boot ${SWITCH ? 'on' : 'off'}; budget ${Math.round(timeoutMs / 60_000)} min`);
 
@@ -145,7 +148,7 @@ export default async function run(ctx) {
   async function checkHud(c, tier) {
     const f = (k) => `${R}-${tier}-hud-${k}.png`;
     const hudOn = await shotPng(c, f('shown-on'));
-    await toggle(c, PP_OFF);
+    await toggle(c, PP.off);
     const hudOff = await shotPng(c, f('shown-off'));
     await runLine(ctx, c, 'fargoth', 'ToggleMenus');
     await ctx.sleep(1500);
@@ -157,7 +160,7 @@ export default async function run(ctx) {
     await runLine(ctx, c, 'fargoth', 'ToggleMenus');
     await ctx.sleep(1500);
     const bareOff2 = await shotPng(c, f('hidden-off2'));
-    await toggle(c, PP_ON);
+    await toggle(c, PP.on);
     const bareOn = await shotPng(c, f('hidden-on'));
     const r = hudCheck({ hudOn, hudOff, bareOn, bareOff, hudOff2, bareOff2 });
     ctx.log(`HUD [${R}]: ${r.maskPx} static HUD pixels, ${r.changedPx} changed with the pass${r.ok ? ': pixel-exact' : ` -- ${r.reason}`}`);
@@ -168,19 +171,6 @@ export default async function run(ctx) {
   /** What pass.shot judges a view by: night and interiors on the dim rule, water and sky on the sparse one. */
   const judge = (v) => ({ night: v.night, dim: v.dim, sparse: v.sparse });
 
-  /** OT3-1300: the player 1.5 m in front of the NPC, looking at it (a SetPos run in the NPC's own context). */
-  async function standBeforeNpc(c, v) {
-    const p = await poseNow(c);
-    const yaw = (v.yaw * Math.PI) / 180;
-    const dx = -Math.round(v.npc.distance * Math.sin(yaw)), dy = -Math.round(v.npc.distance * Math.cos(yaw));
-    await runLine(ctx, c, v.npc.rec, `Player->SetPos X, ( GetPos X + ${dx} )`);
-    await runLine(ctx, c, v.npc.rec, `Player->SetPos Y, ( GetPos Y + ${dy} )`);
-    await runLine(ctx, c, v.npc.rec, 'Player->SetPos Z, ( GetPos Z )');
-    await ctx.sleep(3000);
-    const q = await poseNow(c);
-    ctx.log(`  ${v.key}: stood before ${v.npc.rec}: ${Math.round(p?.x)},${Math.round(p?.y)} -> ${Math.round(q?.x)},${Math.round(q?.y)}, ${v.npc.distance} u away`);
-  }
-
   async function doView(c, tier, v) {
     const row = { tier, key: v.key, what: v.what, look: v.look };
     const fail = (m) => { failures.push(`${tier} ${v.key}: ${m}`); ctx.log(`  ${tier} ${v.key}: FAIL ${m}`); };
@@ -190,14 +180,14 @@ export default async function run(ctx) {
       names.push(nOn);
       row.onFile = a.shot.file;
       const on1 = await measure(c, SAMPLE_S * 1000);
-      await toggle(c, PP_OFF);
+      await toggle(c, PP.off);
       const chk = v.free ? { ok: true } : poseCheck(v, await poseNow(c));
       if (!chk.ok) await reachPose(ctx, c, v, { snap: chk.moved, rec: v.ref });
       const b = await pass.shot(c, nOff, { what: `${v.what} -- edge AA off`, settle: false, sample: 1, ...judge(v) });
       names.push(nOff);
       row.offFile = b.shot.file;
       const off = await measure(c, SAMPLE_S * 1000);
-      await toggle(c, PP_ON);
+      await toggle(c, PP.on);
       const on2 = await measure(c, SAMPLE_S * 1000);
       const backFile = `${R}-${tier}-${v.key}-back.png`;
       const back = await shotPng(c, backFile);
@@ -222,7 +212,7 @@ export default async function run(ctx) {
     } catch (e) {
       row.error = errMsg(e);
       fail(row.error);
-      await c.cmd(PP_ON).catch(() => {}); // never leave the next view with the pass off
+      await c.cmd(PP.on).catch(() => {}); // never leave the next view with the pass off
     }
     return row;
   }
@@ -230,13 +220,20 @@ export default async function run(ctx) {
   async function doRun(run) {
     let c = null;
     try {
-      c = await ctx.launchClient(`aa-${run.tier}`, `&tier=${run.tier}`, { ...BOOT, chromeArgs });
+      c = await ctx.launchClient(`aa-${run.tier}`, `&tier=${run.tier}${process.env.EDGEAA_QUERY ?? ''}`, { ...BOOT, chromeArgs });
       await c.dismissTour().catch(() => {});
       pass.client(c);
       await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
       const st = bootState(c.logMatches(BOOT_LINE_RE));
       manifest.checks[`boot-${run.tier}`] = st;
       ctx.log(`  ${c.name}: chain load says edge antialiasing ${st ?? 'NOTHING'}`);
+      // OT3-2069: the high tier has another pass (smaa) in the same place; the toggle needs its name.
+      const technique = techniqueOf(c.logMatches(PASS_LINE_RE));
+      PP = ppToggle(technique);
+      manifest.checks[`pass-${run.tier}`] = technique;
+      ctx.log(`  ${c.name}: the anti-aliasing pass is ${technique}`);
+      const query = process.env.EDGEAA_QUERY ?? '', want = run.tier === 'high' && !/[?&]smaa=0\b/.test(query) ? 'smaa' : 'edgeaa';
+      if (technique !== want) failures.push(`${run.tier}: the anti-aliasing pass is ${technique}, not ${want}`);
       if (st !== 'on') failures.push(`${run.tier}: the default page's chain load ${st ? 'says off' : 'never said "[pp] edge antialiasing" (an engine without OT3-1068: rebake)'}`);
       await c.eval(HIDE_PAGE_NOTES).catch(() => {});
       const h = await pinHour(ctx, c, AB_HOUR);
@@ -270,7 +267,10 @@ export default async function run(ctx) {
               if (sky.mirror && !sky.arrived) failures.push(`${run.tier} ${v.key}: the sky is not Clear after ${sky.waitedS} s: ${sky.reason}`);
               await reachPose(ctx, c, v, { snap: false, rec: v.ref });
             }
-            if (v.npc) await standBeforeNpc(c, v);
+            if (v.npc) { // OT3-1300
+              const [p, q] = await standBeforeNpc(ctx, c, v);
+              ctx.log(`  ${v.key}: stood before ${v.npc.rec}: ${Math.round(p?.x)},${Math.round(p?.y)} -> ${Math.round(q?.x)},${Math.round(q?.y)}, ${v.npc.distance} u away`);
+            }
           }
           if (!hudDone) {
             hudDone = true;

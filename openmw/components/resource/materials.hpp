@@ -100,7 +100,8 @@ namespace Resource
 
     /// The table the engine loaded once from the VFS (materials/materials.yaml); an absent or
     /// malformed file logs and gives the built-in default (everything shades as today).
-    const MaterialTable& sharedMaterials(const VFS::Manager* vfs);
+    /// `file` counts on the first call only (engine.cpp, before any other thread runs).
+    const MaterialTable& sharedMaterials(const VFS::Manager* vfs, const char* file = "materials/materials.yaml");
 }
 
 #endif

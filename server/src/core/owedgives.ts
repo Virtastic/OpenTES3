@@ -20,7 +20,8 @@
 // without being owed, and so were a helper's gold, a plugin's reward and what staff hand out: lost with the page.
 //
 // Finding 1161: A SERVER KILLED OUTRIGHT runs no logout. What is owed stands in the character's row too (`owed`, on disk only:
-// folded into the pack when the row is read), written by giveItem before the item is sent.
+// folded into the pack when the row is read), written by giveItem before the item is sent and
+// by oweLineItem (737) with the note that the line has given it.
 import type { JsLike } from '../proto/lser';
 import type { Player } from './players';
 
@@ -44,23 +45,42 @@ export function oweGive(p: Player, id: string, n: number, base: number, now = Da
   list.push({ id, n, base, at: now });
 }
 
-/** Puts `n` of `id` into the pack of `p` and owes it until the client shows it, on disk from here on. `note`: more
- *  fields for the event (the coded notice). */
-export function giveItem(p: Player, store: GiveStore | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
+/** How many of `id` the record holds, with what the page reported since. */
+function heldOf(p: Player, store: GiveStore | undefined, id: string): number {
   const lc = id.toLowerCase();
   let base = 0;
   for (const i of store?.getCached(p.charId)?.inventory ?? []) if (i.id.toLowerCase() === lc) base += i.n;
   for (const [k, c] of p.pendingAcquired ?? []) if (k.toLowerCase() === lc) base += c;
-  oweGive(p, id, n, base);
+  return base;
+}
+
+/** Puts `n` of `id` into the pack of `p` and owes it until the client shows it, on disk from here on. `note`: more
+ *  fields for the event (the coded notice). */
+export function giveItem(p: Player, store: GiveStore | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
+  oweGive(p, id, n, heldOf(p, store, id));
   store?.update(p.charId, () => undefined, 'now');
   p.peer.sendEvent('AdminGive', { recordId: id, count: n, ...note });
 }
 
+/** Finding 737: the item a quest line gives the one who talked. Their page has it and is given nothing; it is owed until
+ *  the page shows it, since the page tells the stage at once and looks at its pack up to a quarter of a second later. What
+ *  it reported in the seconds before the stage was this item. */
+export function oweLineItem(p: Player, store: GiveStore | undefined, id: string, n: number, now = Date.now()): number {
+  const came = p.gainedLately?.get(id.toLowerCase());
+  const left = n - (came && now - came.at < SETTLE_MS ? came.n : 0);
+  if (left > 0) oweGive(p, id, left, heldOf(p, store, id), now);
+  store?.update(p.charId, () => undefined, 'now'); // with the ledger's note (quests.ts lineItems)
+  return Math.max(0, left);
+}
+
 /** The client reports `n` of `id` in its pack: from here Player.pendingAcquired carries them to the record, and a session
  *  that ends before the next declaration must not fold them in a second time (finding 735). */
-export function owedArrived(p: Player, id: string, n: number): void {
+export function owedArrived(p: Player, id: string, n: number, now = Date.now()): void {
   const lc = id.toLowerCase();
   let left = n;
+  const lately = (p.gainedLately ??= new Map());
+  for (const [k, g] of lately) if (now - g.at >= SETTLE_MS) lately.delete(k);
+  if (lately.size < MAX_OWED) lately.set(lc, { n: (lately.get(lc)?.n ?? 0) + n, at: now });
   for (const g of p.owedGives ?? []) {
     if (left <= 0) break;
     if (g.id.toLowerCase() !== lc) continue;

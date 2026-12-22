@@ -1934,6 +1934,25 @@ function M.downedRevive(id, data)
     setUnharmed(id, true)
     print(string.format('[mp] downed: #%s revived, protected %.1f s', tostring(id), ms / 1000))
 end
+-- Finding 1306 (server core/storymovie.ts): a story movie plays for this player and their game stands
+-- still, as the original's world does; ours goes on. The revive's protection, without the revive: no
+-- blow, no spell, no new fight, a running one on them ends. Said again while the movie plays; ms 0 =
+-- it is over. A peer that holds no body of theirs keeps nothing.
+function M.movieProtect(id, ms)
+    if ms <= 0 then
+        if protectSet[id] then toBody(id, { kind = 'protect', protectMs = 0 }) end
+        endProtect(id, 'the movie')
+        return
+    end
+    local o = bodyOf(id)
+    if not o then return end
+    local now = core.getRealTime()
+    protectSet[id] = { untilT = now + math.min(ms / 1000, PROTECT_MAX_S), sweptAt = now, movie = true }
+    toBody(id, { kind = 'protect', protectMs = ms })
+    pcall(mp.setAvatarBusy, o, true)
+    setUnharmed(id, true)
+    sweepFoes(o)
+end
 -- OT3-278: a player who LEFT the world (global.lua MP_PlayerLeaveWorld): every per-player row
 -- here that nothing else clears. Ids are reused, and a stale row (a dirty doc, a retry count)
 -- would land on the next player to get the id.
@@ -2000,6 +2019,10 @@ end
 M.downedTick = downedTick
 M.handlers = {
     MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end end,
+    MP_AvatarProtect = function(data) -- finding 1306
+        if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
+        M.movieProtect(data.id, tonumber(data.ms) or 0)
+    end,
     MP_AvatarCalms = function(data) -- finding 620
         if not mp.isSystem() or type(data) ~= 'table' then return end
         avatarCalms = {}
@@ -2022,6 +2045,9 @@ M.handlers = {
                 avatarDryObj[id], avatarWaterSent[id] = nil, nil -- said again by their next tick
                 if downedSet[id] or protectSet[id] then setUnharmed(id, true) end
                 if protectSet[id] or respawnGrace[id] then pcall(mp.setAvatarBusy, p.obj, true) end
+                if protectSet[id] and protectSet[id].movie then -- finding 1306: a new body knows nothing of the movie
+                    toBody(id, { kind = 'protect', protectMs = (protectSet[id].untilT - core.getRealTime()) * 1000 })
+                end
                 return
             end
         end

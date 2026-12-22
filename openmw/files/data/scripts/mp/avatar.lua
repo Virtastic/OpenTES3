@@ -182,6 +182,7 @@ function dn.holdProtected()
         -- never raised: the resurrect's full bar can still read here the frame the revive's hp lands
         if dn.floorHp and hp.current < dn.floorHp then hp.current = dn.floorHp end
     end)
+    if dn.movie then return end -- finding 1306: the world only stands still: a poison is there after it
     pcall(function()
         local actives = types.Actor.activeSpells(self)
         local drop = {}
@@ -973,8 +974,14 @@ return guard.script({
                 dn.holdDowned()
             elseif ev.kind == 'off' then
                 dn.on = false
+            elseif ev.kind == 'protect' then -- finding 1306: a story movie plays for them (said again while it does; 0 = over)
+                local left = (tonumber(ev.protectMs) or 0) / 1000
+                if left > 0 and not dn.protectedNow() then
+                    dn.movie, dn.floorHp = true, types.Actor.stats.dynamic.health(self).current
+                end
+                dn.protectUntil = left > 0 and now + math.min(left, dn.PROTECT_MAX_S) or 0
             elseif ev.kind == 'revive' then
-                dn.on = false
+                dn.on, dn.movie = false, nil
                 local okd, dead = pcall(types.Actor.isDead, self)
                 if okd and dead then
                     print('[mp] downed: revive reached a body still dead; bars left to the resurrect')

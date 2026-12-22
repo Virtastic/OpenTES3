@@ -131,7 +131,7 @@ add_component_dir (vfs
 
 add_component_dir (resource
     scenemanager keyframemanager imagemanager animblendrulesmanager bulletshapemanager bulletshape niffilemanager nifstats objectcache multiobjectcache resourcesystem
-    resourcemanager stats animation foreachbulletobject errormarker selectionmarker cachestats bgsmfilemanager imagerelease s3tcdecode normalgen generatedmaps materials materialsvfs
+    resourcemanager stats animation foreachbulletobject errormarker selectionmarker cachestats bgsmfilemanager imagerelease s3tcdecode normalgen normalgenold generatedmaps materials materialsvfs
     )
 
 add_component_dir (shader

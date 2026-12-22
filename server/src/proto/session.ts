@@ -97,6 +97,12 @@ interface SessionPing {
   t: 'SessionPing';
   clientTime: number;
 }
+/** Finding 1306: a script of the game started this movie on the page, which sends nothing more until it
+ *  is over (finding 734). Goes ahead of the frames held for it. */
+interface MovieStart {
+  t: 'MovieStart';
+  video: string;
+}
 export type ClientSessionMsg =
   | SessionHello
   | SessionRegister
@@ -106,7 +112,8 @@ export type ClientSessionMsg =
   | SessionReady
   | ProfileSetup
   | CharacterCreate
-  | SessionPing;
+  | SessionPing
+  | MovieStart;
 
 export type DisconnectCode =
   | 'BAD_PROTO'
@@ -241,6 +248,8 @@ export function parseSessionMessage(text: string): ClientSessionMsg | null {
         ...(o['marketingOptIn'] === true ? { marketingOptIn: true } : {}),
       };
     }
+    case 'MovieStart':
+      return { t, video: str(o, 'video').slice(0, 64) };
     case 'SessionPing':
       return { t, clientTime: num(o, 'clientTime') };
     default:

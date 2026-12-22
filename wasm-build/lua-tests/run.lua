@@ -19393,6 +19393,30 @@ do
     check('a protectMs beyond the config maximum is capped at 60 s: on at 59.9 s', onHit(npcHit) == false)
     now = now + 0.2
     check('...and off at 60.1 s (no permanent invulnerability)', onHit(npcHit) == nil)
+    -- Finding 1306: a story movie. The original stands still: nothing lands, nothing is lost, nothing is healed.
+    local gone = #removed
+    hp.current = 33
+    av.eventHandlers.mpAvatarDowned({ kind = 'protect', protectMs = 25000 })
+    check('1306: a blow during the movie is vetoed', onHit(npcHit) == false)
+    hp.current = 30
+    av.eventHandlers.mpAvatarInput({ seq = 4, id = 1, move = 0, side = 0, yaw = 0, pitch = 0, flags = 8 + 16 })
+    av.engineHandlers.onUpdate(0.05)
+    check('1306: health held where the movie began (poison, drowning)', hp.current == 33, tostring(hp.current))
+    check('1306: a poison is not cured by it', #removed == gone, tostring(#removed - gone))
+    check('1306: the body does not swing', me.controls.use == 0)
+    now = now + 10
+    hp.current = 20
+    av.eventHandlers.mpAvatarDowned({ kind = 'protect', protectMs = 25000 })
+    av.engineHandlers.onUpdate(0.05)
+    check('1306: said again, it goes on from where the movie began', hp.current == 33, tostring(hp.current))
+    now = now + 20
+    check('1306: ...and lasts from the last word', onHit(npcHit) == false)
+    av.eventHandlers.mpAvatarDowned({ kind = 'protect', protectMs = 0 })
+    check('1306: over at once with the movie', onHit(npcHit) == nil)
+    av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 3000 })
+    av.engineHandlers.onUpdate(0.05)
+    check('1306: a revive after it takes harmful effects off as before', #removed == gone + 1, tostring(#removed - gone))
+    now = now + 3.1
     dead = true; hp.current = 0
     av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 3000 })
     check('a revive that reaches a body still dead does not write bars onto the corpse', hp.current == 0)
@@ -19528,9 +19552,39 @@ do
     local wk = last('mpAvatarDowned')
     check('a weakened respawn: the body is told to come back at half, and the stat report holds',
       wk.d.kind == 'revive' and wk.d.weakened == true and not wk.d.hp and (avs.statsHoldUntil[1] or 0) > env.now() and not avs.isProtected(1))
+    -- Finding 1306: a story movie plays for them.
+    env.advance(6)
+    avs.downedTick(env.now())
+    local nNpc = #npcEv
+    avs.handlers.MP_AvatarProtect({ id = 1, ms = 25000 })
+    local mv = last('mpAvatarDowned')
+    check('1306: the body is told, no new fight picks it, a running one on it ends', mv.d.kind == 'protect' and mv.d.protectMs == 25000
+      and avs.isProtected(1) and busy[#busy].b == true and npcEv[nNpc + 1] and npcEv[nNpc + 1].d.kind == 'stopcombat' and npcEv[nNpc + 1].d.target == body2)
+    env.advance(10)
+    avs.downedTick(env.now())
+    avs.handlers.MP_AvatarProtect({ id = 1, ms = 25000 })
+    env.advance(20)
+    avs.downedTick(env.now())
+    check('1306: said again, it lasts from the last word', avs.isProtected(1))
+    local body3 = mkBody('av3')
+    puppets[1] = { obj = body3 }
+    avs.handlers.mpAvatarActive({ obj = body3 })
+    check('1306: a body rebuilt during the movie is told too', last('mpAvatarDowned').body == 'av3' and last('mpAvatarDowned').d.kind == 'protect'
+      and last('mpAvatarDowned').d.protectMs <= 5000 and last('mpAvatarDowned').d.protectMs > 0)
+    avs.handlers.MP_AvatarProtect({ id = 1, ms = 0 })
+    check('1306: over with the movie: the body and the switch at once', not avs.isProtected(1) and busy[#busy].b == false
+      and last('mpAvatarDowned').d.kind == 'protect' and last('mpAvatarDowned').d.protectMs == 0)
+    avs.handlers.MP_AvatarProtect({ id = 1, ms = 25000 })
+    env.advance(25.2)
+    avs.downedTick(env.now())
+    check('1306: a server that says no more leaves nobody untouchable', not avs.isProtected(1) and busy[#busy].b == false)
+    avs.handlers.MP_AvatarProtect({ id = 7, ms = 25000 })
+    check('1306: a player with no body on this peer: nothing kept', not avs.isProtected(7))
     -- A client ignores all of it.
     env.mp.isSystem = function() return false end
     avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
+    avs.handlers.MP_AvatarProtect({ id = 1, ms = 25000 })
+    check('1306: a client (not the peer) ignores AvatarProtect', not avs.isProtected(1))
     check('a client (not the peer) ignores PlayerDowned here', not avs.isDowned(1))
   end
   for _, m in ipairs({ 'scripts.mp.avatars', 'scripts.mp.net', 'scripts.mp.objects', 'scripts.mp.actors', 'scripts.mp.world', 'scripts.mp.quests', 'scripts.mp.reconcile' }) do package.loaded[m] = nil end
@@ -33415,7 +33469,8 @@ do
   identity.tick(21.5)
   env.skills.longblade.base = 33 -- the skill's own event ran a frame after the gold
   identity.tick(21.65)
-  check('finding 738: ...or a frame later', (sent('PlayerSkills')) == 1, tostring((sent('PlayerSkills'))))
+  local _, late = sent('PlayerSkills')
+  check('finding 738: ...or a frame later', late and late.longblade == 33, tostring(late and late.longblade))
 end
 
 -- OT3-1063 finding 556: A RECONNECT TOOK BACK WHAT THE PLAYER HAD JUST LEARNED. The link dies silently

@@ -51,7 +51,8 @@ if 'llvmpipe' not in renderer and 'softpipe' not in renderer:
 job = json.load(sys.stdin)
 W, H = job['width'], job['height']
 RGBA16F, R32F, R16F = (0x881A, 0x1908, 0x140B), (0x822E, 0x1903, 0x1406), (0x822D, 0x1903, 0x140B)
-FORMATS = {'rgba16f': RGBA16F, 'r16f': R16F, 'r32f': R32F}
+RGBA8 = (0x8058, 0x1908, 0x1401)
+FORMATS = {'rgba8': RGBA8, 'rgba16f': RGBA16F, 'r16f': R16F, 'r32f': R32F}
 
 
 def fail(what):

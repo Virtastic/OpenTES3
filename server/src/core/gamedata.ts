@@ -302,6 +302,9 @@ export function buildPeerSettings(opts: { meshCleanup?: boolean; meshCollisionFi
     '[Game]',
     'NPCs avoid collisions = true',
     'NPCs give way = true',
+    // OT3-2570: easing between movements (?animblend=1) is for eyes. An arrow leaves from the drawn hand, and the
+    // peer's is the one that hits: its hand must be where the animation has it.
+    'smooth animation transitions = false',
     '',
   ].join('\n');
 }

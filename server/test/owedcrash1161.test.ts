@@ -68,13 +68,13 @@ async function credited(t: { after(fn: () => unknown): void }) {
   await bo.c.waitEvent('AdminGive');
   return { dataDir, bo: bo.c };
 }
-/** Bo signs in to what the disk held at this instant. */
-async function crash(t: { after(fn: () => unknown): void }, dataDir: string): Promise<{ c: TestClient; w: Json; server: RunningServer; dir: string }> {
+/** Bo (or `who`) signs in to what the disk held at this instant. */
+async function crash(t: { after(fn: () => unknown): void }, dataDir: string, who = 'Bo'): Promise<{ c: TestClient; w: Json; server: RunningServer; dir: string }> {
   const dir = tmpDataDir();
   cpSync(dataDir, dir, { recursive: true });
   const server = await boot(dir);
   t.after(() => server.close());
-  const { c, w } = await enter(server.port, 'Bo', 'login');
+  const { c, w } = await enter(server.port, who, 'login');
   t.after(() => c.close());
   return { c, w, server, dir };
 }
@@ -111,4 +111,10 @@ test('finding 1161: the same page outlives the crash and says again that it has 
   c.sendEvent('PlayerItemAcquired', { id: 'wraithguard', n: 1, oseq: 1 });
   await c.waitUntil(() => c.inbox.json.some((m) => m.t === 'Ack' && Number(m['seq']) >= 1), 'Ack');
   assert.equal(count((await crash(t, dir)).w, 'wraithguard'), 1);
+});
+
+test('finding 1161 with 737: the one who talked has the item of the line after a crash, before their page has shown it: once', async (t) => {
+  const { dataDir } = await credited(t);
+  const { w } = await crash(t, dataDir, 'Ada');
+  assert.equal(count(w, 'wraithguard'), 1);
 });

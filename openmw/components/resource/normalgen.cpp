@@ -467,20 +467,26 @@ namespace Resource::NormalGen
         Wrap wrap;
         if (w < 4 || h < 4)
             return wrap;
-        auto lum = [&](int x, int y) { return luminance(rgba + (static_cast<std::size_t>(y) * w + x) * 4); };
+        // Each texel's brightness once, row by row: this reads the whole diffuse on the main thread.
         double edgeU = 0, innerU = 0, edgeV = 0, innerV = 0;
+        const std::size_t n = static_cast<std::size_t>(w);
+        std::vector<float> first(n), above(n), row(n);
         for (int y = 0; y < h; ++y)
         {
-            edgeU += std::abs(lum(w - 1, y) - lum(0, y));
-            for (int x = 0; x + 1 < w; ++x)
-                innerU += std::abs(lum(x + 1, y) - lum(x, y));
+            for (std::size_t x = 0; x < n; ++x)
+                row[x] = luminance(rgba + (y * n + x) * 4);
+            edgeU += std::abs(row[n - 1] - row[0]);
+            for (std::size_t x = 0; x + 1 < n; ++x)
+                innerU += std::abs(row[x + 1] - row[x]);
+            if (y == 0)
+                first = row;
+            else
+                for (std::size_t x = 0; x < n; ++x)
+                    innerV += std::abs(row[x] - above[x]);
+            above.swap(row);
         }
-        for (int x = 0; x < w; ++x)
-        {
-            edgeV += std::abs(lum(x, h - 1) - lum(x, 0));
-            for (int y = 0; y + 1 < h; ++y)
-                innerV += std::abs(lum(x, y + 1) - lum(x, y));
-        }
+        for (std::size_t x = 0; x < n; ++x)
+            edgeV += std::abs(above[x] - first[x]);
         edgeU /= h;
         innerU /= static_cast<double>(h) * (w - 1);
         edgeV /= w;

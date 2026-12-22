@@ -176,3 +176,26 @@ test('the scenario: the tiers and filters choose the plans, off without QUEST_MA
   await s.default({ log: (x: string) => said.push(x) });
   assert.match(said.join(), /^SKIP/);
 });
+
+test('a speaker who walks away from every approach is followed (Stentus Tullius, 180 units between the warp and the look)', { skip }, async () => {
+  const { moveNear } = await load('_dialogue.mjs');
+  // The page draws him where he was: he walks 200 units between one look and the next, away from every side we come from.
+  const scene = (stride: number, high = 0) => {
+    const npc = { x: 1000, y: 0, z: 0 }, me = { x: 0, y: 0, z: 0 };
+    let warps = 0;
+    const c = {
+      name: 'a',
+      eval: async (e: string) => runInNewContext(e, { window: { omw: { state: { clientAuthority: 'true', pose: JSON.stringify(me), actorProbe: JSON.stringify({ npc: { ...npc, z: npc.z + high, dead: false } }) } } } }),
+      cmd: async (s: string) => { const m = /^snapto:(-?\d+),(-?\d+),(-?\d+)/.exec(s); if (!m) return; warps++; Object.assign(me, { x: Number(m[1]), y: Number(m[2]), z: 0 }); npc.x += stride; },
+      waitFor: async () => true,
+    };
+    return { c, warps: () => warps };
+  };
+  const ctx = { log: () => {}, sleep: async () => {} };
+  const walks = scene(-200);
+  assert.ok(await moveNear(ctx, walks.c, 'npc') <= 160);
+  // One who stands where nobody can come near is still a failure, and soon.
+  const perched = scene(0, 140);
+  await assert.rejects(moveNear(ctx, perched.c, 'npc', { reach: 100 }), /could not get within 100 u/);
+  assert.ok(perched.warps() <= 6, `${perched.warps()} warps`);
+});

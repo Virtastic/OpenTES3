@@ -2647,14 +2647,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // (localStorage opentes3.gpuBootPending = { n, beat, tab, hidden }; RENDERER_BOOT writes it). Returns how
  // many starts in a row ended without a word: the browser or the driver killed the tab. 0 when the
  // marker is old, from a hidden tab (phones kill those for memory all the time), or another tab's that
- // is still beating.
+ // is still beating. Finding 1396: a duplicated tab has the first one's id; alive: the start that left the
+ // marker still holds its lock, so it is another tab's.
  var OMW_BOOT_PENDING_MS = 15 * 60 * 1000;
- function omwBootPending(raw, now, tab){
+ function omwBootPending(raw, now, tab, alive){
    var r = null; try { r = JSON.parse(String(raw || 'null')); } catch (e) { r = null; }
    if (!r || !(r.n > 0) || r.hidden) return 0;
    var age = now - r.beat;
    if (!(age >= 0 && age < OMW_BOOT_PENDING_MS)) return 0;
-   return r.tab !== tab && age < 10000 ? 0 : r.n;
+   return (r.tab !== tab || alive) && age < 10000 ? 0 : r.n;
  }
  // OT3-1823: 'Requested allocation size (16035840) is smaller than the image requires (17104896)'
  // (NVIDIA, Linux/Vulkan, a 2784x1437 canvas): the browser's side of the canvas texture has 1440 rows,
@@ -2796,11 +2797,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  function omwOutdoorLooks(){
    return {
      lampamb:    { q: /[?&]lampamb=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp ambient = 0\.\d*[1-9]/m },
-     lampshadow: { q: /[?&]lampshadow=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp shadow = true$/m },
+     lampshadow: { q: /[?&]lampshadow=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web lamp shadow = true$/m },
      moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web moon light = true$/m },
      suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sun cap = true$/m },
      daycolour:  { q: /[?&]daycolour=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web day colour = true$/m },
      contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
+     smaa:       { q: /[?&]smaa=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^web smaa = true$/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
      seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web sea state = [12]$/m },
      shore:    { q: /[?&]shore=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web shore tint = true$/m },
@@ -2808,6 +2810,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
      wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
      grain: { q: /[?&]grain=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web self grain = true$/m },
+     relief: { q: /[?&]relief=(1|0|old)(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web new relief = true$/m },
      ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m },
      todease: { q: /[?&]todease=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ease time of day = true$/m },
      blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m },
@@ -2815,7 +2818,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      farlamps: { q: /[?&]farlamps=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^object paging lamps = true$/m },
      plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m },
      watercut: { q: /[?&]watercut=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web refraction sky = false$/m },
-     rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^rain ripple detail = 1$/m }
+     rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^rain ripple detail = 1$/m },
+     animblend: { q: /[?&]animblend=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^smooth animation transitions = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -3163,7 +3167,18 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    window.__omwRefreshRendererPolicy = fetchPolicy;
    // OT3-1732 (W6): the boot-pending marker (omwBootPending). One timer while a start is unproven:
    // it keeps the marker alive and clears it after 20 s in the world with frames on the screen.
-   var PENDING_KEY = 'opentes3.gpuBootPending', pendingDeaths = 0, pendingTimer = 0;
+   var PENDING_KEY = 'opentes3.gpuBootPending', pendingDeaths = 0, pendingTimer = 0, pendingLock = '';
+   // Finding 1396: is the start that left a marker with this tab's id still running? The browser drops a page's locks
+   // with its process. Only then a promise: a marker is rare, and every other start decides at once.
+   var pendingAlive = false;
+   var pendingTwin = function(){
+     var r = null; try { r = JSON.parse(store('get', PENDING_KEY) || 'null'); } catch (e) {}
+     if (!r || !r.lock || r.tab !== sess('get', 'opentes3.tabId') || !navigator.locks || !navigator.locks.query) return null;
+     return Promise.race([navigator.locks.query(), new Promise(function(ok){ setTimeout(ok, 1000); })]).then(function(q){
+       pendingAlive = !!(q && q.held || []).some(function(l){ return l.name === r.lock; });
+       if (pendingAlive) sess('del', 'opentes3.tabId'); // the copy is a tab of its own
+     }, function(){});
+   };
    var tabId = function(){
      var id = sess('get', 'opentes3.tabId');
      if (!id) { id = Math.random().toString(36).slice(2, 12); sess('set', 'opentes3.tabId', id); }
@@ -3178,8 +3193,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (typeof setInterval !== 'function' || typeof window.addEventListener !== 'function') return;
      var worldAt = 0;
      var beat = function(){
-       store('set', PENDING_KEY, JSON.stringify({ n: pendingDeaths + 1, beat: Date.now(), tab: tabId(), hidden: !!document.hidden }));
+       store('set', PENDING_KEY, JSON.stringify({ n: pendingDeaths + 1, beat: Date.now(), tab: tabId(), hidden: !!document.hidden, lock: pendingLock }));
      };
+     if (navigator.locks && navigator.locks.request) {
+       var name = 'opentes3.gpuBoot.' + Math.random().toString(36).slice(2, 10);
+       try { navigator.locks.request(name, function(){ return new Promise(function(){}); }).catch(function(){}); pendingLock = name; } catch (e) {}
+     }
      pendingTimer = setInterval(function(){
        if (!pendingTimer) return;
        var cross = globalThis.__omwCross; // counts the cells entered (scene.cpp): the player is in the world
@@ -3222,6 +3241,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // Called by the engine loader with the versioned engine dir. Returns the decision directly
    // for a WebGL2 boot (the default: nothing awaited, nothing probed) or a Promise of it.
    window.omwSelectRenderer = function(){
+     var twin = pendingTwin();
+     if (!twin) return selectRenderer();
+     // The loader looks for the server's [fx] list at once, before this has asked for it: wait for it here (fetchPolicy ends itself).
+     return twin.then(selectRenderer).then(function(d){ return Promise.resolve(window.__omwFxReady).then(function(){ return d; }, function(){ return d; }); });
+   };
+   var selectRenderer = function(){
      var family = omwBrowserFamily(navigator.userAgent), stored = store('get', 'opentes3.renderer');
      var policy = cachedPolicy();
      var req = omwRendererRequest(location.search, stored, policy, family);
@@ -3245,7 +3270,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var softwareForced = omwGpuFallbackForced(location.search);
      window.__omwAllowSoftwareGpu = softwareForced;
      // OT3-1732: two WebGPU starts in a row that killed the tab: WebGL2 for this session, and only this one.
-     pendingDeaths = !tabFailed && req.want === 'webgpu' ? omwBootPending(store('get', PENDING_KEY), Date.now(), tabId()) : 0;
+     pendingDeaths = !tabFailed && req.want === 'webgpu' ? omwBootPending(store('get', PENDING_KEY), Date.now(), tabId(), pendingAlive) : 0;
      if (pendingDeaths >= 2) {
        tabFailed = 'boot-killed';
        markTab(tabFailed);
@@ -5271,6 +5296,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // MP: 7168 so a friend stays drawn across a cell (backlog 348); solo keeps 4096 on mid/high.
            'actors processing range = ' + (ENV.OPENMW_MP_URL ? TIER.actors : (TIER.actors === '7168' ? '4096' : TIER.actors)) + '\n' +
            (__outdoor('todease') ? 'web ease time of day = true\n' : '') + // OT3-1515: dawn and dusk without bends (off until the maintainer's yes; ?todease=1)
+           (__outdoor('animblend') ? 'smooth animation transitions = true\n' : '') + // OT3-2570: people ease from one movement into the next (off until the maintainer's yes; ?animblend=1)
            (__outdoor('blizzard') ? 'web blizzard anchor = true\n' : '') + // OT3-1651: flakes stay put as you walk (off until the maintainer's yes; ?blizzard=1)
            // 347: waitdialog.cpp:193 autosaves on every Rest/Wait and statemanagerimp refuses
            // in MP with a "Saving is disabled in multiplayer" message box. Off at the baseline
@@ -5402,14 +5428,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // lookups, so ?nomaps=1 also turns them off).
            (__genNormals > 0 ? 'web generated normal maps = ' + __genNormals + '\n' +
               'web generated maps budget = ' + TIER.genBudget + '\n' +
-              'web generated maps frame ms = ' + TIER.genFrameMs + '\n' : '') +
+              // ?genframems=N (QA): make them on slower frames too, so a picture has them all.
+              'web generated maps frame ms = ' + (/[?&]genframems=(\d{2,3})(?:&|#|$)/.test(location.search) ? RegExp.$1 : TIER.genFrameMs) + '\n' : '') +
            // OT3-2059: interior lamps warm what faces away from them, every tier: a term the shader already adds.
            // Less without the HDR scene (low, an integrated GPU), where nothing rolls a bright wall off.
            // ?lampamb=0|1, or the share itself for one boot: ?lampamb=0.05..0.3.
            ((function () { var m = /[?&]lampamb=(0?\.\d{1,3})(?:&|#|$)/.exec(__fxQ);
                            var k = m ? Math.min(+m[1], 0.3) : __outdoor('lampamb') ? (__hdrPick.fs === true ? 0.12 : 0.08) : 0;
                            return k > 0 ? 'web lamp ambient = ' + k + '\n' : ''; })()) +
-           // OT3-1178: indoors, shadows fall away from the lamps near the player. The same shadow pass, turned.
+           // OT3-1178: indoors, shadows fall away from the lamps near the player. The same shadow pass, turned. Off: next to
+           // nothing to see in the s2005 pictures of 2026-12-22, and passing a lamp swings every shadow in about a second.
            (__outdoor('lampshadow') ? 'web lamp shadow = true\n' : '') +
            // OT3-1142: by night the light comes from Masser. No pass more; with no moon up, the shadow pass less.
            // On for mid and high, an integrated GPU too (the maintainer, 2026-12-22). ?moonlight=0 = the old night.
@@ -5424,6 +5452,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
               ? 'actor skin = true\n' : '') +
            (__outdoor('stars') ? 'web star field = true\n' : '') + // OT3-2068: small stars and the Milky Way
            (__outdoor('wind') ? 'web wind sway = true\n' : '') + // OT3-1253: plants bend in the wind (off until the maintainer's yes; ?wind=1)
+           // OT3-2511: ?relief=old: the generated relief and the material classes before 2026-12-22, to compare with.
+           'web new relief = ' + __outdoor('relief') + '\n' +
            (__outdoor('grain') ? 'web self grain = true\n' : '') + // OT3-2213: grain up close (row 67, 2026-12-22: mid and high)
            // OT3-1199: PBR-lite (see __pbr above).
            (__pbr ? 'pbr lite = true\n' + 'pbr ambient specular = ' + __pbr.ambient + '\n' + 'pbr wetness = ' + __pbr.wet + '\n' +
@@ -5495,6 +5525,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                 // OT3-2529: the last pass keeps colours as strong as drawn, and dims noon less. No pass more. Off until the
                 // maintainer has seen the pair (s2005).
                 (__outdoor('daycolour') ? 'web day colour = true\n' : '') +
+                // OT3-2069: smooth edges on high (shaders/smaa.omwfx in edgeaa's place; the chain stays as it is).
+                (__outdoor('smaa') ? 'web smaa = true\n' : '') +
                 // OT3-1110 (QA only; nothing is written without the parameter, so the engine default
                 // stands: off): ?floatscene=1 renders the scene to RGBA16F for one boot (WebGPU, or WebGL2 with
                 // EXT_color_buffer_float; the engine logs "[pp] scene target ..."), ?floatscene=0

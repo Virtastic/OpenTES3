@@ -306,6 +306,8 @@ export interface QuestCtx {
   /** Finding 1261: PCVampire or VampClan was stored for this character. */
   vampireChanged?(player: Player): void;
   creditSpells?(m: Player, add: readonly string[], remove: readonly string[], questId: string, idx: number): void;
+  /** Finding 737: the item a line gave the one who talked is owed until their page shows it. Nothing is sent. */
+  oweLineItem?(p: Player, item: string, count: number, questId: string, idx: number): void;
   /** Finding 736: what the stage's writer adds to the player's reputation, attributes and skills with it, and the hook
    *  that puts it on the record. `told`: this character's page did not run the line, and is told. */
   stageRaises?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
@@ -1513,6 +1515,9 @@ export class Quests {
       const sp = this.ctx.stageSpells?.(questId.toLowerCase(), idx);
       if (sp && (sp.add.length > 0 || sp.remove.length > 0)) this.ctx.creditSpells?.(player, sp.add, sp.remove, questId, idx);
       this.creditRaise(player, questId, idx, body.get('stored') === true); // finding 736
+      // Finding 737: their page has the item, and shows it up to a quarter of a second after the stage. Not for a stage an
+      // earlier page left behind: that page's own report of the item is stored too and follows (finding 1159).
+      if (body.get('stored') !== true) for (const [item, count] of this.lineItems(player, questId, idx)) this.ctx.oweLineItem?.(player, item, count, questId, idx);
       this.creditParty(player, questId, idx, speaker, current);
     }
   }
@@ -1921,27 +1926,9 @@ export class Quests {
       // (Athyn Sarethi's Hortator package writes B5_RedoranHort 50 and B8_MeetVivec 1: two credits,
       // one ring), and a quest whose journal may move back is credited again: the ledger on the
       // member's doc keeps each line's item to the one copy the line itself gives.
-      const items = Object.entries(this.ctx.stageItems?.(ql, idx) ?? {});
-      if (items.length > 0) {
-        const writers = this.ctx.stageWriters?.(ql, idx)?.filter((w) => w.length > 0) ?? [];
-        const keys = writers.length > 0 ? writers : [`stage:${ql}:${idx}`];
-        const give: Array<[string, number]> = [];
-        this.ctx.players.update(m.charId, (doc) => {
-          const had = new Set(doc.creditedItems ?? []);
-          for (const [item, count] of items) {
-            if (keys.some((k) => had.has(`${k}|${item}`))) {
-              log('info', 'quest.party_credit_item_had', { questId, index: idx, to: m.name, item });
-              continue;
-            }
-            for (const k of keys) had.add(`${k}|${item}`);
-            give.push([item, count]);
-          }
-          if (give.length > 0) doc.creditedItems = [...had].slice(-MAX_CREDITED_ITEMS);
-        }); // written by creditItem below, together with the debt (finding 1161)
-        for (const [item, count] of give) {
-          this.ctx.creditItem?.(m, item, count, questId, idx);
-          log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
-        }
+      for (const [item, count] of this.lineItems(m, questId, idx)) {
+        this.ctx.creditItem?.(m, item, count, questId, idx);
+        log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
       }
       // OT3-1063 (finding 109): the spells the line gives or takes with the stage. Divayth Fyr's potion
       // (A2_3_CorprusCure 50) is the only cure for Corprus: a member moved past it by a friend's drink
@@ -1979,6 +1966,27 @@ export class Quests {
       }
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
+  }
+
+  /** The items a stage's line gives that this character has not had from that line (finding 096); noted as given. */
+  private lineItems(p: Player, questId: string, idx: number): Array<[string, number]> {
+    const q = questId.toLowerCase();
+    const items = Object.entries(this.ctx.stageItems?.(q, idx) ?? {});
+    if (items.length === 0) return [];
+    const writers = this.ctx.stageWriters?.(q, idx)?.filter((w) => w.length > 0) ?? [];
+    const keys = writers.length > 0 ? writers : [`stage:${q}:${idx}`];
+    const had = new Set(this.ctx.players.getCached(p.charId)?.creditedItems ?? []);
+    const give: Array<[string, number]> = [];
+    for (const [item, count] of items) {
+      if (keys.some((k) => had.has(`${k}|${item}`))) {
+        log('info', 'quest.party_credit_item_had', { questId, index: idx, to: p.name, item });
+        continue;
+      }
+      for (const k of keys) had.add(`${k}|${item}`);
+      give.push([item, count]);
+    }
+    if (give.length > 0) this.ctx.players.update(p.charId, (doc) => { doc.creditedItems = [...had].slice(-MAX_CREDITED_ITEMS); }); // on disk with the debt: creditItem or oweLineItem writes the row (finding 1161)
+    return give;
   }
 
   /** Finding 736: the reputation or the skill the line gives (A2_6_Incarnate 50's +5), once per line, on the ledger the

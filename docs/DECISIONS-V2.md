@@ -1461,3 +1461,13 @@ cell, so a relog or a restart serves the same, already-looted copy.
 **Unchanged.** A unique actor's death in the shared world (no fork: a guard, a fall, a creature) is still stripped for
 everyone (`ActorStripLoot`), and so is a relocated copy's corpse (OT3-678): neither is a character's story kill.
 **Proof.** `server/test/phasefork.test.ts` 'OT3-1103 wired' x2 (fail on the old code); scenario s1480 (Trebonius Artorius; OT3-1455: Vivec carries only the Wraithguard quest item, and no Muatra record exists).
+
+## Finding 1306 Nothing hurts a character while a story movie plays for them (2026-12-22, maintainer)
+
+**Context.** The original stops the world while a movie plays. Here it goes on, and an NPC could kill a character whose
+player was watching (worst: the werewolf change, outdoors at nightfall).
+**Decision.** The maintainer: "yes protect players while story movies play". Only movies a quest script starts, only out of
+combat, two minutes at most, over when the movie is over, skipped, or the page closes. Friends beside them are not
+protected, and nothing is shown on the screen.
+**Unchanged.** A window the player opens is still no protection (OT3-535 decision 4).
+**How.** The revive's protection, decided by the server: docs/sp-with-friends/1306-hurt-while-a-movie-plays.md.

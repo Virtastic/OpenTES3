@@ -87,7 +87,8 @@
    "ssao": "ssao.omwfx",
    "godrays": "godrays.omwfx",
    "bloom": "bloomlinear.omwfx",
-   "postaa": "edgeaa.omwfx",
+   "postaa": "edgeaa.omwfx or smaa.omwfx",
+   "smaa": "smaa.omwfx",
    "adapt": "eyeadapt.omwfx"
   },
   "dev": {
@@ -174,6 +175,7 @@
    "perfkeys",
    "perfstats",
    "plume",
+   "animblend",
    "pfarea",
    "pftravel",
    "preload",

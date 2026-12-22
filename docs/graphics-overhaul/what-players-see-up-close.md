@@ -15,7 +15,7 @@ numbers. *Read*: from the code. *Estimated*: neither. No new frame was taken in 
 | 3 | Invisibility, chameleon, ghosts | right strength; you see the far arm through the chest, and coloured gear turns white | keep the colours, then draw one clean shell | under 0.1 ms | P2 |
 | 4 | God rays indoors | none any more (OT3-2146), rightly | **withdraw the approved draft (row 47)**; shafts as part of the window models later | 1-2 weeks | P3 |
 | 5 | Text and icons | sharp at 1080p and 1440p; soft on 4K | HU1, to be rebased | under 0.1 ms | P2 |
-| 6 | Faces and hair | faces good since OT3-1736; hair edges hard | SMAA on high (approved, to be rebased) | 0.3 ms est. | P2 |
+| 6 | Faces and hair | faces good since OT3-1736; hair edges hard | SMAA on high (code done 2026-12-22, OT3-2069; pictures to come) | 0.3 ms est. | P2 |
 | 7 | Enchantment glow | right in the dark since OT3-1170; too weak for the bloom | one shared set of glow pictures, then a small gain on high | 0 | P3 |
 | 8 | Spell effects | every shader is there; many pieces per effect | measure first | - | P3 |
 | 9 | Blood | on the body, and friends' blows bleed (OT3-1202, 1220) | spray away from the blow (BL2) | 0 | P3 |
@@ -133,7 +133,7 @@ directions (by hand or from the models), one more shader, and rooms that know wh
 
 Faces are the sharpest thing in the game: at talking distance their texture is stretched 1.3 times, a wall's 2 to 10. Skin has its soft shading on all tiers
 (OT3-1736, not live yet), and the hard line across a face turned from a lamp is gone (OT3-1178). What is left are **hair edges**: strands are cut
-out of a texture, one sample a pixel. SMAA on high (row 43, approved) helps most; **`hf16-43-smaa.diff` no longer applies in 22 places**, so it needs a day. Next, P3: the
+out of a texture, one sample a pixel. SMAA on high (row 43, approved) helps most; done 2026-12-22 as a new shader (OT3-2069), not yet seen in the game. Next, P3: the
 highlight along the strands (K2) and a glint in the eye (K3), [`archive/skin-hair-eyes-heads.md`](archive/skin-hair-eyes-heads.md). Better head models stay bring-your-own.
 
 ## 7. Enchantment glow

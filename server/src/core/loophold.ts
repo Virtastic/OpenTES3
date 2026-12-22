@@ -10,6 +10,7 @@
 // The delay is read as the metric reads it: a timer every 20 ms, so an idle loop shows about 20 ms, not 0.
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { log } from '../log';
+import { guardedInterval } from './beat';
 
 export const WINDOW_MS = 10_000;
 export const WINDOWS = 3;
@@ -52,7 +53,7 @@ export class LoopHold {
     if (this.markMs <= 0) return () => undefined;
     const delay = monitorEventLoopDelay({ resolution: 20 });
     delay.enable();
-    const tick = setInterval(() => {
+    const tick = guardedInterval('loop.hold', () => {
       if (delay.count > 0) this.feed(delay.percentile(99) / 1e6, heads());
       delay.reset();
     }, WINDOW_MS);

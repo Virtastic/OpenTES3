@@ -463,6 +463,22 @@ namespace MWMP
         return true;
     }
 
+    void NetManager::movieStarted(std::string_view name)
+    {
+        if (!mSocket.isOpen() || !movieUp())
+            return;
+        std::string json = "{\"t\":\"MovieStart\",\"video\":\"";
+        for (const char c : name.substr(0, 64)) // a file name: nothing in it needs escaping, and nothing else goes out
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')
+                json += c;
+        json += "\"}";
+        if (mSocket.sendText(json))
+        {
+            mStats.mBytesOut += json.size();
+            ++mStats.mMsgsOut;
+        }
+    }
+
     void NetManager::flushOutbound()
     {
         if (!mSocket.isOpen())
