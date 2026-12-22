@@ -304,7 +304,7 @@ function castReaches(t: Who, record: number[], claim: { id: string; beneficial: 
   const api = { config: { rules: { pvp: false, duels: true, pvpZone: 'all', safeCells: [] } }, log: () => {}, partyIdOf: party,
     pvpConsent: (a: number, v: number) => (agreed(a, v) ? 'duel' : undefined), cellOfPlayer: () => '0,0', levelOfPlayer: () => 20 } as unknown as PluginApi;
   const combat = new Combat({
-    roster, maxHitDamage: 1000, worldPeer: () => undefined, holderOf: () => undefined, epochOf: () => 1, knowsSource: () => (at.unknown ? undefined : 'spell' as const),
+    roster, maxHitDamage: 1000, worldPeer: () => undefined, holderOf: () => undefined, epochOf: () => 1, knowsSource: () => (at.unknown ? false : 'spell' as const),
     allowPlayerHit: (a, v, name) => pvp.onPlayerHit!(api, { id: a.id, name: a.name } as never, v, name) !== false,
     effectsOf: () => record, sameParty: (a, b) => party(a) !== undefined && party(a) === party(b),
   });
