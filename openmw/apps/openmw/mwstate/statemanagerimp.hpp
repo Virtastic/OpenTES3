@@ -37,6 +37,7 @@ namespace MWState
         // said Yes to past the prompt it already passed.
         std::optional<PendingLoadPrompt> mPendingLoadPrompt;
         std::filesystem::path mConfirmedLoadPath;
+        bool mRescueSave = false; // saveGame draws nothing: the graphics card is gone (rescueSave)
         State mState;
         CharacterManager mCharacterManager;
         double mTimePlayed;
@@ -92,6 +93,9 @@ namespace MWState
         /** This is mostly used for quicksaving and autosaving, for they use the same name over and over again
             \param name Name of save, defaults to "Quicksave"**/
         void quickSave(std::string name = "Quicksave") override;
+
+        bool rescueSave() override;
+        ///< Finding 1086: see MWBase::StateManager.
 
         /// Loads the last saved file
         /** Used for quickload **/

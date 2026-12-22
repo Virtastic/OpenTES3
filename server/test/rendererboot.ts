@@ -55,6 +55,7 @@ export function boot(search: string, opt: { stored?: string | null; gpu?: unknow
     Event: class { type: string; constructor(t: string) { this.type = t; } },
     append: (t: string, c?: string) => logs.push([t, c]),
     fatalOverlay: (t: string) => overlays.push(t),
+    omwGpuOverlay: (t: string) => overlays.push(t),
     setTimeout: (f: () => void) => f(),
     __omwSync: () => { synced++; },
   };

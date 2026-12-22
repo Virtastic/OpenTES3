@@ -2130,6 +2130,24 @@ function omwBootResourceMarks(entries){
    go();
  };
  /*END GPURELOAD*/
+ /*GPUSAVE*/
+ // Finding 1086: the panel shown before that reload. Online the server keeps the character. In single
+ // player the reload goes back to the last save, so the game is saved first (the engine is whole, only its
+ // drawing is gone), and the panel says what the player comes back to. Not inside this call: a lost WebGPU
+ // device is told during a frame.
+ function omwGpuOverlay(title, detail){
+   var M = window.Module, playing = !window.__omwMPEnabled && !!(M && M.__omwRunning); // fatalOverlay stops the engine
+   fatalOverlay(title, detail);
+   if (!playing) return;
+   setTimeout(function(){
+     var saved = 0;
+     try { if (M._omw_rescue_save) saved = M._omw_rescue_save(); } catch (e) { append('[gpu] save before the reload: ' + e, 'err'); }
+     append('[gpu] before the reload: ' + (saved ? 'saved as Autosave' : 'no save could be made here'), 'err');
+     var d = document.getElementById('omw-fatal-d');
+     if (d) d.textContent = d.textContent.replace('Your game is safe.', saved ? 'Your game was saved as “Autosave”.' : 'The game goes back to your last save.');
+   }, 0);
+ }
+ /*END GPUSAVE*/
  /*SHOTSAVE*/
  // OT3-1063 finding 170 (OT3-1644): the engine's screenshot key (F12 by default) wrote a PNG into
  // the tab's IndexedDB (/userdata/.../screenshots), where the player can never open it and where it
@@ -2163,7 +2181,7 @@ function omwBootResourceMarks(entries){
      e.preventDefault();
      try { if (window.__omwSync) window.__omwSync(); } catch(ex){}
      append('GPU context lost', 'err');
-     fatalOverlay('Graphics context lost',
+     omwGpuOverlay('Graphics context lost',
        'The browser lost the graphics card for a moment. Your game is safe. Reloading…');
      // OT3-1063 finding 168: a reload the page starts itself must not meet its own "Leave site?"
      // guard (armed while the engine runs), and it waits for the save flush to land (OT3-999).
@@ -3067,7 +3085,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
      append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
        + ' -- reloading on webgl2', 'err');
-     fatalOverlay(title || 'Switching graphics to WebGL2',
+     omwGpuOverlay(title || 'Switching graphics to WebGL2',
        'WebGPU stopped working in this browser (' + why + '). Your game is safe. '
        + 'Reloading with WebGL2 for this tab…');
      setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 2500); // OT3-1063 finding 168
@@ -3123,7 +3141,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      failing = true;
      pendingClear();
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
-     fatalOverlay(title, detail);
+     omwGpuOverlay(title, detail);
      setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 1500);
    };
    // The engine: a render target could not be made (kind 'oom' or 'validation'; ms = the samples asked

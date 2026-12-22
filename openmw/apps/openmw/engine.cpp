@@ -1480,6 +1480,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_save_settings()
     }
 }
 
+// Finding 1086 (single player): the page calls this before it reloads for a lost graphics card. 1 = the game
+// was saved. Never during a frame: the state is half stepped then.
+extern "C" EMSCRIPTEN_KEEPALIVE int omw_rescue_save()
+{
+    if (g_inTick || g_emTick == nullptr)
+        return 0;
+    try
+    {
+        return MWBase::Environment::get().getStateManager()->rescueSave() ? 1 : 0;
+    }
+    catch (const std::exception& e)
+    {
+        printf("omw_rescue_save: %s\n", e.what());
+        return 0;
+    }
+}
+
 // Change the render resolution at runtime (Options -> Video Apply, and the harness's debounced
 // browser-window-resize handler). Goes through SDL so the canvas drawing buffer resizes and
 // SDL_WINDOWEVENT_SIZE_CHANGED fires -> OpenMW::windowResized() resizes viewport/FBOs/GUI —
