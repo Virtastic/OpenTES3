@@ -141,3 +141,12 @@ test('finding 1360: a line that sends the speaker across the room sends the one 
   await a.c.waitUntil(() => h.told(a) === 1, 'arrived', 4000);
   assert.equal(h.told(b), 0);
 });
+
+test('finding 1360: with script classes off, where his script\'s walk comes as a claim of the page, a stranger\'s Fargoth stays too', async (t) => {
+  const h = await town(t, { config: { sharing: { scriptClasses: false } } });
+  const a = await h.join('Watcher'), b = await h.join('Other');
+  a.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(FARGOTH), travel: { x: 5000, y: 5000, z: 0 } }); // no conversation: a script's
+  await h.peer.waitUntil(() => evs(h.peer, 'ActorAI').some((e) => e['travel']), 'the walk reaches the peer', 4000);
+  assert.ok(evs(h.peer, 'ActorAI').filter((e) => e['travel']).every((e) => e['vphase'] !== undefined), 'only a copy walks');
+  assert.equal(h.fact(b, FARGOTH), undefined);
+});

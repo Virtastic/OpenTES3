@@ -43,7 +43,7 @@ game it stays where it walked to.
 
 **Proof.** `server/test/strangerwalk1360.test.ts`, on a real server with a scripted peer connection: five strangers at
 different legs with a sixth talking to him; a logout in the middle; the copy's world changing under it; following and leaving
-the cell; a full cell; a line of dialogue. All fail without the fix. `forkorders.test.ts`: a stranger's walk beside a
+the cell; a full cell; a line of dialogue; script classes off. The first five were run without the fix and fail there. `forkorders.test.ts`: a stranger's walk beside a
 private fight. Not played: `s2156` (two watchers) is written and unrun, and `s184` now looks at the watcher's own screen.
 
 Needs a server rebuild.

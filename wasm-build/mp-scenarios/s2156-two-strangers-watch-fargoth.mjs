@@ -18,7 +18,7 @@ import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 10 * 60_000;
+export const timeoutMs = 15 * 60_000; // counted from the start: two boots and the climbs too
 export const serverRules = `restSky = "personal"${SCRIPT_CLASSES_RULES}`; // the night is each watcher's own (s184)
 export const serverEnv = scriptClassesEnv;
 
@@ -50,7 +50,8 @@ export default async function run(ctx) {
         await waitClasses(c);
         await c.waitFor('!!JSON.parse(window.omw.state.actorProbe||"{}").fargoth', 300_000, `${c.name} sees Fargoth`);
       }
-      await Promise.all([climb(ctx, a, { errand: false }), climb(ctx, b, { errand: false })]);
+      await climb(ctx, a, { errand: false }); // one after the other: both are set down on the same spot
+      await climb(ctx, b, { errand: false });
     });
     await v.need('A\'s Fargoth sets out', async () => {
       await a.cmd('quest:ms_lookout:20');
