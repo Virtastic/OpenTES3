@@ -30,7 +30,9 @@ test('s1580: one scenario of that id, both sides struck, both negatives, both re
   const s = readFileSync(FILE, 'utf8');
   srcMatch(s, /export const managedPeer = true/);
   srcMatch(s, /for \(const side of \['east', 'west'\]\)/);
-  srcMatch(s, /S1580_RENDERER === 'webgpu'/);
+  srcMatch(s, /process\.env\.S1580_RENDERER \|\| process\.env\.SMOKE_GL/); // a WebGPU batch runs it on WebGPU
+  srcMatch(s, /export const WEAPON = 'chitin dagger'/); // 3 to 4 a blow: the 38 health guar outlives six of them
+  srcMatch(s, /assert\.ok\(spHit,/); // no blood from a spell that never landed proves nothing
   assert.ok(s.indexOf('a.cmd(`castat:') > s.indexOf("for (const side of"), 'the spell comes after the blows');
   assert.ok(s.indexOf("launchClient('bot-c'") > s.indexOf('a.cmd(`castat:'), 'the joiner comes last');
   assert.ok(s.indexOf('-pre`)') < s.indexOf('swingUntil(ctx, a'), 'a control frame before each blow');

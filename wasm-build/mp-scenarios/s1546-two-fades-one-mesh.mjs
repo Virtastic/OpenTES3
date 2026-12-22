@@ -50,14 +50,14 @@
 // the record. CONTROL_D stays 6: a burst is 2.2 s, and the strip now measures the scene within it.
 //
 // PASS:
-//   - each region's mask >= MIN_MASK px, the control box (the wall right of C, CONTROL_BOX) within CONTROL_D of the
+//   - each region's mask >= MIN_MASK px, the control box (the wall between the casters, CONTROL_BOX) within CONTROL_D of the
 //     run's reference in every frame, the measured stagger (C onset - A onset) in [250, 900] ms (else the timing
 //     did not happen as planned: a retime, not a verdict)
 //   - noise <= NOISE_MAX (0.10): the burst is repeatable enough to judge
 //   - err(A) = mean |pairA(t) - soloA(t)| over WINDOW <= PAIR_MAX (0.15); the same for C
 //     (old code: >= 0.25 in at least one region)
 //   - no shader compile/link errors in B's console
-// WebGPU by S1546_RENDERER=webgpu (the bridge reads the per-instance uniform through leafUniform).
+// On the run's own renderer, or S1546_RENDERER's (the bridge reads the per-instance uniform through leafUniform).
 //
 // Out, in wasm-build/harness-out/two-fades/: plate.png, <run>-<n>.png per burst frame (prunable),
 // <run>-ref.png (each run's reference), masks.png, index.json (the four curves, onsets, noise, errors, control drift, poses).
@@ -72,11 +72,12 @@ import { runLine } from './_trib.mjs';
 import { RETAIL } from './_phase.mjs';
 import { FIRE_BITE, prepareCast } from './_spell.mjs';
 import { decodePng, encodePng } from '../image-diff.mjs';
-import { SERVER_RULES, SPOTS, faceCommand, shaderErrors } from '../look-ab.mjs';
+import { SERVER_RULES, faceCommand, shaderErrors } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'two-fades');
-const RENDERER = process.env.S1546_RENDERER === 'webgpu' ? 'webgpu' : 'webgl2';
+// The run's own renderer (HARNESS_RENDERER, which the container sees as SMOKE_GL) unless S1546_RENDERER names one.
+const RENDERER = (process.env.S1546_RENDERER || process.env.SMOKE_GL || '').startsWith('webgpu') ? 'webgpu' : 'webgl2';
 const QUERY = RENDERER === 'webgpu' ? 'renderer=webgpu' : '';
 const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen' };
 
@@ -95,14 +96,18 @@ export const SPELL_X = FIRE_BITE;
 const STAGGER_MS = 500, BURST_MS = 2_200, COOLDOWN_MS = 4_000;
 const MASK_D = 60, MIN_MASK = 800, CONTROL_D = 6, ONSET = 0.2;
 const WINDOW = [0.45, 1.1]; // seconds after a region's onset: the overlap, where the old code diverges
-const NOISE_MAX = 0.10, PAIR_MAX = 0.15;
+const NOISE_MAX = 0.10, PAIR_MAX = 0.15, OVERLAP_MAX = 0.2;
 export const WEATHER_SETTLE_MS = 90_000; // s990's MEASURE_LOOK_WEATHER_S: a weather transition runs ~67 s
 
-// B at the spawn looking along the street yaw; A and C GAP u ahead, SIDE u either side of the axis.
+// B on the canal's north bank looking south over the water at the north wall of Arrille's Tradehouse (y -69726);
+// A and C on the street in front of it, GAP u ahead, SIDE u either side of the axis.
+// B stood at the spawn looking along that street until 2026-12-22. The street is 200 u wide: 220 u to its right is
+// the inside of the tradehouse (C behind its corner, and in the old control box), 220 u to its left the canal bed,
+// 54 u under water. Heights and walls are Morrowind.esm's (LAND of -2,-9, the wall's windows).
 // OT3-1538 (hotfix 13 run): at GAP 350 / SIDE 90 (180 u apart) A's additive burst spilled into C's half and C read
 // 0.398 off its curve while A stayed on it. Spread: 440 u apart, 450 u out, each burst in its own part of the frame.
-export const YAW = 78.7, GAP = 450, SIDE = 220;
-const B_AT = { ...SPOTS.spawn };
+export const YAW = 180, GAP = 690, SIDE = 220;
+export const B_AT = { x: -12030, y: -68960, z: 60 };
 // Facing yaw (clockwise from north), forward is (sin, cos) and B's RIGHT is (cos, -sin): side > 0 is right.
 // (The hotfix 10 proof, 4af9ae17, had the sign the other way: A stood on the right and C on the left, so
 // the left-half mask "A" held C's cast and the run judged the wrong copy in each region.)
@@ -129,12 +134,12 @@ async function place(ctx, c, at) {
 const d3 = (a, b, o) => Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]);
 const load = (f) => decodePng(readFileSync(f));
 
-// The control box: the stone wall on the right of B's fixed view (the spawn, yaw 78.7), a static
-// surface beyond C. Proof 16cdd7c5 (OT3-1538): the old box, the top-middle strip, was sky and tree
+// The control box: the tradehouse wall between the two casters, above the heads of whoever walks the street. A
+// static surface. Proof 16cdd7c5 (OT3-1538): the old box, the top-middle strip, was sky and tree
 // leaves, and the clouds scroll: within one 2.2 s burst it read 3.1-3.6 on the first frame and 5.7-8.8
 // on the last in all 8 bursts of both tries, so the bar of 6 failed a still scene. The same frames read
-// 0.05-0.18 on the wall, where a camera move or a weather change still reads tens.
-export const CONTROL_BOX = { x0: 0.72, x1: 0.92, y0: 0.15, y1: 0.6 };
+// 0.05-0.18 on that wall, where a camera move or a weather change still reads tens.
+export const CONTROL_BOX = { x0: 0.43, x1: 0.57, y0: 0.2, y1: 0.36 };
 /** The control box: mean RGB distance of img from ref. */
 export function stripDrift(img, ref, box = CONTROL_BOX) {
   const W = ref.width, H = ref.height;
@@ -156,10 +161,11 @@ export function dropCalm(mask, calmFrames, calmRef, d = MASK_D) {
   return dropped;
 }
 
-/** Pixels set in both masks (the regions must be disjoint: one burst's rim inside the other's region sums). */
-export function maskOverlap(m1, m2) {
+/** Pixels set in both masks: taken out of both (somebody walking by is in both solo bursts, and one burst's rim
+ *  inside the other's region sums) and counted. */
+export function dropShared(m1, m2) {
   let n = 0;
-  for (let i = 0; i < m1.length; i++) if (m1[i] && m2[i]) n++;
+  for (let i = 0; i < m1.length; i++) if (m1[i] && m2[i]) { m1[i] = 0; m2[i] = 0; n++; }
   return n;
 }
 
@@ -251,7 +257,7 @@ export default async function run(ctx) {
   await once('pairX', a, c);
 
   // Masks: each region from its OWN solo runs only (OT3-1538: the old half-frame masks over every run took A's rim
-  // into C's region), less what moved in the calm burst; the regions must not overlap. The control box is the wall
+  // into C's region), less what moved in the calm burst; what two regions share is in neither. The control box is the wall
   // (CONTROL_BOX; the sky strip scrolled with the clouds).
   const W = plate.width, H = plate.height, N = W * H;
   const imgs = Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.frames.map((f) => ({ t: f.t, img: load(f.file) }))]));
@@ -261,9 +267,9 @@ export default async function run(ctx) {
   for (const [region, names] of Object.entries(MASK_RUNS)) for (const k of names) for (const { img } of imgs[k]) for (let i = 0; i < N; i++) {
     if (d3(img, refs[k], i * 4) > MASK_D) mask[region][i] = 1;
   }
+  const overlap = { AC: dropShared(mask.A, mask.C), XC: dropShared(mask.X, mask.C) };
   const calmDropped = dropCalm(mask, calm.frames.map((f) => load(f.file)), load(calm.ref));
   const size = { A: mask.A.reduce((s, v) => s + v, 0), C: mask.C.reduce((s, v) => s + v, 0), X: mask.X.reduce((s, v) => s + v, 0) };
-  const overlap = { AC: maskOverlap(mask.A, mask.C), XC: maskOverlap(mask.X, mask.C) };
   const mimg = { width: W, height: H, data: Buffer.alloc(N * 4) };
   for (let i = 0; i < N; i++) mimg.data.set([mask.A[i] ? 255 : 0, mask.C[i] ? 255 : 0, mask.X[i] ? 255 : 0, 255], i * 4);
   writeFileSync(join(OUT, `${RENDERER}-masks.png`), encodePng(mimg));
@@ -308,7 +314,7 @@ export default async function run(ctx) {
 
   assert.ok(bEnd && bPose && Math.abs(bEnd.x - bPose.x) < 8 && Math.abs(bEnd.y - bPose.y) < 8, `B's camera moved: ${JSON.stringify({ bPose, bEnd })}`);
   assert.ok(size.A >= MIN_MASK && size.C >= MIN_MASK && size.X >= MIN_MASK, `a cast covers too little of B's frame (A ${size.A}, C ${size.C}, X ${size.X} < ${MIN_MASK} px): not in view or no cast seen`);
-  assert.ok(overlap.AC === 0 && overlap.XC === 0, `the casters' regions overlap (A/C ${overlap.AC}, X/C ${overlap.XC} px): one burst lights the other's region, spread SIDE/GAP, no verdict`);
+  assert.ok(overlap.AC <= OVERLAP_MAX * size.C && overlap.XC <= OVERLAP_MAX * size.C, `the casters' regions overlap (A/C ${overlap.AC}, X/C ${overlap.XC} px of C's ${size.C}): one burst lights the other's region, spread SIDE/GAP, no verdict`);
   for (const [k, v] of Object.entries(drifts)) assert.ok(v <= CONTROL_D, `the control strip moved ${v} in ${k} (> ${CONTROL_D}): the scene changed`);
   assert.equal(shaders.length, 0, `shader errors in B's console: ${shaders.slice(0, 3).join(' | ')}`);
   assert.ok(stagger !== null && stagger >= 250 && stagger <= 900, `the two casts landed ${stagger} ms apart (want 250-900): retime STAGGER_MS, no verdict`);
