@@ -249,3 +249,22 @@ test('581: sounds that ended before the first click are not all played on it', o
   assert.equal(al.heard(late), 1, 'and so does one that would still be sounding');
   assert.equal(al.heard(al.play(1)), 1, 'everything after the click is heard');
 });
+
+test('582: a new character meets the game when the opening movie ends, not a loading screen over its first words', opts, () => {
+  const p = page();
+  p.window.__omwNewGame = true;
+  p.window.__omwBootParam = () => 'wss://x/w/';
+  // The page's own rule for "still being placed".
+  new Function('window', 'cmd', 'Date', cut('var isMp = !!(window.__omwBootParam', '(function watchCellLoad(){'))(p.window, () => {}, Date);
+  const al = p.openAL();
+  p.ld.done(); // first frame
+  assert.equal(p.ld.up(), true, 'the movie has not started yet');
+  p.window.Module = { __omwVideo: 1 };
+  p.pass(3);
+  p.window.Module.__omwVideo = 0; // skipped; not joined yet
+  p.pass(0.5);
+  assert.equal(p.ld.up(), false, 'Jiub speaks one second after the movie');
+  p.pass(0.5);
+  assert.equal(al.heard(), 1);
+  assert.notEqual(p.els.loading!.style.display, '', 'and nothing covers him');
+});

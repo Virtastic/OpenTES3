@@ -1604,9 +1604,10 @@ function omwBootResourceMarks(entries){
      var v = !!(window.Module && window.Module.__omwVideo === 1);
      if (v !== videoUp) {
        videoUp = v;
-       if (!done) el.style.display = v ? 'none' : '';
        if (v && window.__omwMark) window.__omwMark('videoStart');
        if (!v && window.__omwMark) window.__omwMark('videoEnd');
+       if (!v && window.__omwNewGame) finish(); // finding 582: a new game starts here, there is nothing to wait for
+       if (!done) el.style.display = v ? 'none' : '';
      }
      hush();
      var s = (window.omw && window.omw.state) || {}, n = s.state || '';
@@ -10387,6 +10388,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // Held at ProfileNeeded: the server is waiting on the PLAYER, not on us. Keeping the boot
     // screen up here hides the very picker that unblocks it.
     if (String(window.omw.state.profileRequired || '') === 'true') return false;
+    // Finding 582: a new character is placed by the game's own opening, which starts when the movie
+    // ends (Jiub speaks one second later). Held for a record that never comes, the screen covered
+    // his first words for 3 to 6 s in 8 of 9 live boots.
+    if (window.__omwNewGame && window.__omwBoot && window.__omwBoot.videoEnd !== undefined) return false;
     if (restoreDeadline === 0) restoreDeadline = Date.now() + 20000;
     if (Date.now() > restoreDeadline) return false;           // never strand the player
     var mp = window.omw.state;
