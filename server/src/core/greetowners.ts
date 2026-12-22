@@ -39,7 +39,8 @@ export interface FoughtRow {
 export class GreetOwners {
   static MEMORY_MS = 6 * 3600_000;
   static MAX_ROWS = 2048;
-  static MAX_OWNERS = 32;
+  /** Finding 513: at 32 the 33rd fighter pushed out the first, whose greeting was then blocked. */
+  static MAX_OWNERS = 1024;
   private rows = new Map<string, FoughtRow>();
 
   private static keyOf(cellKey: string, refKey: string, vphase?: string): string {

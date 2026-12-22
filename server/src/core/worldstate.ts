@@ -55,7 +55,9 @@ const MAX_RECORD_ID = 64;
 // Kill credit (killeffects.ts): the players the PEER saw land a blow on the actor in its last
 // 30 s (ActorDeath `hitters`: melee, arrows, their summons and followers -- none of which reach
 // the server). Only a sim peer's list is believed: a degraded-mode human holder could name anyone.
-const MAX_HITTERS = 32;
+// Finding 513: the peer lists ids in ascending order, so a cap below the fighters there can be
+// dropped the players who joined last (at 32: 29 of 61 fighters had no kill). Room for a whole world.
+const MAX_HITTERS = 1024;
 function hittersOf(from: Player, body: LTable): number[] | undefined {
   if (from.system !== true) return undefined;
   const v = body.get('hitters');
@@ -97,7 +99,9 @@ const MAX_CONTAINER_ENTRIES = 512;
 // (Creeper, Mudcrab) is 5,000-10,000. Stacks are bounded by MAX_CONTAINER_ENTRIES only
 // (backlog 344): a 64-stack cap silently refused every bigger merchant or corpse forever.
 const MAX_FIRST_OPEN_GOLD = 50_000;
-// OT3-278 (containers): openers / ops one container's pending seed ask holds (askSeed).
+// OT3-278 (containers): ops ONE PLAYER may park on a container's pending seed ask (parkOnSeed).
+// Finding 513: it was 32 for everyone together, openers included, so in a crowd the 33rd opener of a
+// fresh chest or corpse was never answered. An opener is parked once per player: no cap needed.
 const SEED_ASK_MAX_PARKED = 32;
 // OT3-678: how long past the seed wait the holder's read of a copy it was asked about at its
 // death is still taken (the copy itself is gone from the registry by then).
@@ -6177,7 +6181,7 @@ export class WorldState {
     const k = `${cellKey}|${refKey}`;
     const ask = this.seedAsks.get(k);
     if (ask) {
-      if (!ask.waiters.some((w) => w.player === player) && ask.waiters.length < SEED_ASK_MAX_PARKED) ask.waiters.push({ player, body });
+      if (!ask.waiters.some((w) => w.player === player)) ask.waiters.push({ player, body });
       return;
     }
     const timer = setTimeout(() => this.enqueue(() => this.seedTimedOut(k, cellKey), cellKey), this.seedWaitMs);
@@ -6371,7 +6375,7 @@ export class WorldState {
     if (p.system === true || !p.charId) return false;
     for (const [k, ask] of this.forkCorpseAsks) {
       if (!k.startsWith(`${cellKey}|${refKey}|`) || !ask.chars.includes(p.charId)) continue;
-      if (!ask.waiters.some((w) => w.player === p) && ask.waiters.length < SEED_ASK_MAX_PARKED) ask.waiters.push({ player: p, body });
+      if (!ask.waiters.some((w) => w.player === p)) ask.waiters.push({ player: p, body });
       return true;
     }
     return false;
@@ -6402,7 +6406,7 @@ export class WorldState {
   /** A take/put/gold op on a container whose seed is being asked for waits for it. */
   private parkOnSeed(player: Player, body: LTable, cellKey: string, refKey: string): boolean {
     const ask = player.system ? undefined : this.seedAsks.get(`${cellKey}|${refKey}`);
-    if (!ask || ask.ops.length >= SEED_ASK_MAX_PARKED) return false;
+    if (!ask || ask.ops.filter((o) => o.player === player).length >= SEED_ASK_MAX_PARKED) return false;
     ask.ops.push({ player, body });
     return true;
   }

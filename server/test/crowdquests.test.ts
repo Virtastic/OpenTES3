@@ -21,11 +21,16 @@ type Body = Record<string, unknown>;
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 
-async function crowdWorld(t: test.TestContext, opts: { strangers?: number; content?: Body; config?: Record<string, unknown> } = {}) {
+async function crowdWorld(t: test.TestContext, opts: { strangers?: number; content?: Body; config?: Record<string, unknown>;
+  phaseRefs?: Record<string, Record<string, { id: string }>>; storyKills?: Record<string, { quest: string; index: number }[]> } = {}) {
   const dataDir = tmpDataDir();
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify(opts.content ?? {}));
   const saved = process.env.OMW_PHASE_TABLES;
-  process.env.OMW_PHASE_TABLES = pathJoin(dataDir, 'no-tables');
+  if (opts.phaseRefs) {
+    writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify(opts.phaseRefs));
+    writeFileSync(pathJoin(dataDir, 'story-kills.json'), JSON.stringify(opts.storyKills ?? {}));
+    process.env.OMW_PHASE_TABLES = dataDir;
+  } else process.env.OMW_PHASE_TABLES = pathJoin(dataDir, 'no-tables');
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS, maxPlayers: 400 }, limits: { harness: true, maxConnsPerIp: 1000, loginPerMinPerIp: 100_000 }, time: { scale: 0 }, ...(opts.config ?? {}) },
@@ -85,4 +90,33 @@ test('finding 511: 100 characters with 100 different worlds over 20 places: the 
   await settle(300);
   const asBase = strangers.filter((s, i) => server.phases.keyOf(s.charId, cellOf(i)) === undefined);
   assert.equal(asBase.length, 0, 'characters the peer simulates in a world that is not theirs');
+});
+
+test('finding 513: a boss 60 strangers and the questing character bring down together counts for every one of them', async (t) => {
+  const { peer, epoch, join, strangers } = await crowdWorld(t, { strangers: 60 });
+  const q = await join('Quester'); // the last to arrive: the highest player id
+  peer.sendEvent('ActorDeath', { ref: R(60), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'smuggler boss',
+    killerPlayerId: strangers[0]!.id, hitters: [...strangers.map((s) => s.id), q.id].sort((a, b) => a - b) });
+  await settle(400);
+  const uncounted = [...strangers, q].filter((p) => evs(p.c, 'WorldKillCount').length === 0).map((p) => p.name);
+  assert.deepEqual(uncounted.length, 0, `${uncounted.length} fighters without the kill, e.g. ${uncounted.slice(0, 3).join(', ')}`);
+});
+
+test('finding 513: 100 strangers open the same chest at once; the questing character, 101st, sees what is in it and takes the quest item', async (t) => {
+  const { peer, join, strangers } = await crowdWorld(t);
+  const q = await join('Quester');
+  const seed = { ref: R(70), cellKey: CELL, contents: [{ id: 'quest_ring', n: 1 }] };
+  for (const s of [...strangers, q]) s.c.sendEvent('ContainerOpen', { ref: R(70), cellKey: CELL, contents: [] });
+  await peer.waitEvent('ContainerSeedAsk');
+  await settle(300);
+  peer.sendEvent('ContainerOpen', seed);
+  await settle(600);
+  const blind = [...strangers, q].filter((p) => evs(p.c, 'ContainerState').length === 0).map((p) => p.name);
+  assert.equal(blind.length, 0, `${blind.length} openers were never shown the chest, e.g. ${blind.slice(0, 3).join(', ')}`);
+  const take = (p: typeof q, opId: number) => p.c.sendEvent('ContainerOpRequest', { ref: R(70), cellKey: CELL, opId, op: 'take', itemId: 'quest_ring', n: 1 });
+  strangers.forEach((s, i) => take(s, i + 1));
+  await settle(300);
+  take(q, 999);
+  const res = (await q.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === 999)).value as Body;
+  assert.equal(res['ok'], true, JSON.stringify(res));
 });
