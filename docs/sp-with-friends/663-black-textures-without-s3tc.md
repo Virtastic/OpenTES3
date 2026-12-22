@@ -18,5 +18,7 @@
   server log.
 - **Proof:** four tests failed first. The decoder itself is OT3-1070's. Not run in a browser. Needs an engine
   rebake. OT3-1151. Proof run: any scenario with `HARNESS_GPU=0` and WebGL2, before and after.
-- **Left:** WebGPU could run on these GPUs: its bridge can decode too, but the page and the engine still
-  require the format.
+- **Left (OT3-2037):** WebGPU could run on these GPUs: its bridge can decode too, but that has never run in a
+  browser, so the page and the engine still require the format. `?wgnobc=1` hides it from the engine, so the
+  decoder can be run on any GPU: boot `?renderer=webgpu&wgnobc=1`, compare the picture, measure the GPU memory on
+  the Seyda Neen walk, then make the format optional in both places (`docs/WEBGPU.md`).

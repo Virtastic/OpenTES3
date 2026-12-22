@@ -72,6 +72,17 @@ test('engine and page require and offer the same adapter features', opts, () => 
   srcMatch(cpp, /EMSCRIPTEN_KEEPALIVE int omw_webgpu_start\(\)/);
 });
 
+// OT3-2037: 4.5% of live sessions (Mali phones) are refused for having no BC textures, though the upload
+// decodes them. ?wgnobc=1 hides the feature from the engine, so that path can be proved on any GPU.
+test('?wgnobc=1: the engine runs as on a GPU without BC: not asked for, not counted as had, not refused', opts, () => {
+  const cpp = readFileSync(CPP, 'utf8');
+  const loop = cpp.slice(cpp.indexOf('WGPUFeatureName want[kFeatureCount];'), cpp.indexOf('[gpu] features: have='));
+  srcMatch(loop, /const bool noBc = EM_ASM_INT\(\{ return \/\[\?&\]wgnobc=1\(&\|\$\)\/\.test\(location\.search\)/);
+  srcMatch(loop, /const bool masked = noBc && f\.name == WGPUFeatureName_TextureCompressionBC;/);
+  srcMatch(loop, /const bool ok = !masked && wgpuAdapterHasFeature\(adapter, f\.name\);/);
+  srcMatch(loop, /if \(!ok && f\.required && !masked\)/);
+});
+
 // OT3-253 (WG11): the opt-in bake compiles the engine with -DOMW_WEBGPU (the MyGUI hook at the end
 // of myguirendermanager.cpp); every other configure produces exactly the flags it did before.
 const CONFIGURE = join(ROOT, 'configure-openmw.sh');

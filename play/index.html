@@ -2107,8 +2107,9 @@ function omwBootResourceMarks(entries){
  // there (omwWebGpuFail). docs/WEBGPU.md.
  /*RENDERER*/
  // The adapter features the engine needs, in ONE place (WG4 logs the same list engine-side).
- // required: Morrowind's textures are BC (DXT) DDS and there is no CPU decode path yet (WG6),
- // so an adapter without texture-compression-bc (most mobile/ARM) stays on WebGL2.
+ // required: Morrowind's textures are BC (DXT) DDS. The engine can decode them on upload, but that has
+ // not been run in a browser yet and takes 4 to 8 times the GPU memory, so an adapter without
+ // texture-compression-bc (most mobile/ARM) stays on WebGL2 (OT3-2037; ?wgnobc=1 is the test for it).
  // optional: used when present, with a WebGL2-style fallback otherwise (WG8 clip planes, WG9
  // depth formats, WG15 GPU timing).
  // wgsl: WGSL language features the baked modules need (navigator.gpu.wgslLanguageFeatures).

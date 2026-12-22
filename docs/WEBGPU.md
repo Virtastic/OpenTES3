@@ -717,8 +717,10 @@ when all three filters are linear (WebGPU rule), clamped to 1..16.
 **The page keeps refusing WebGPU without `texture-compression-bc`** (WG13 `OMW_GPU_FEATURES`
 required list, `kFeatures` in omw_webgpu.cpp). The CPU decode is host-tested against known
 blocks but has never run on an adapter without the feature, and it costs 4x (BC3) to 8x (BC1)
-GPU memory for every texture. To lift the refusal: run the decode path in a browser (a
-`?renderer=webgpu` boot with the feature masked), measure GPU memory on the Seyda Neen walk, then
+GPU memory for every texture. Live it sends 4.5% of sessions to WebGL2, nearly all Mali phones
+(OT3-2037). To lift the refusal: run the decode path in a browser with the feature masked
+(`?renderer=webgpu&wgnobc=1`; the log says `[gpu] features: ... missing=texture-compression-bc`
+and `[gpu] BC decoded on the CPU`), measure GPU memory on the Seyda Neen walk, then
 move `texture-compression-bc` to the optional list in both places (renderer-select.test.ts keeps
 them equal). Until then the decode only serves non-multiple-of-4 BC images and RGB DXT1 images
 that use the punch-through index.

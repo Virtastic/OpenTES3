@@ -397,10 +397,13 @@ namespace
         std::size_t n = 0;
         std::string have, missing;
         g.features = 0;
+        // OT3-2037: a GPU without BC textures (Mali), on any GPU: every DXT texture is decoded on upload.
+        const bool noBc = EM_ASM_INT({ return /[?&]wgnobc=1(&|$)/.test(location.search) ? 1 : 0; }) != 0;
         for (std::size_t i = 0; i < kFeatureCount; ++i)
         {
             const Feature& f = kFeatures[i];
-            const bool ok = wgpuAdapterHasFeature(adapter, f.name);
+            const bool masked = noBc && f.name == WGPUFeatureName_TextureCompressionBC;
+            const bool ok = !masked && wgpuAdapterHasFeature(adapter, f.name);
             if (ok)
             {
                 want[n++] = f.name;
@@ -409,7 +412,7 @@ namespace
             std::string& list = ok ? have : missing;
             list += list.empty() ? "" : ",";
             list += f.label;
-            if (!ok && f.required)
+            if (!ok && f.required && !masked)
                 return fail("required feature missing", f.label);
         }
         std::printf("[gpu] features: have=%s missing=%s\n", have.empty() ? "none" : have.c_str(),
