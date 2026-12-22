@@ -3088,6 +3088,11 @@ export function ownEngineStages(writers, scripts, classes, globals, infoOf = () 
   for (const list of Object.values(out)) list.sort((a, b) => a - b);
   return out;
 }
+/** Finding 1287: stages after which the speaker talks on in that conversation and turns everybody away in the next:
+ *  Sinyaramen once he has the potion ("I will not speak with your kind"), and Mastrius, who has greetings for a vampire
+ *  below VA_VampCurse 20 and above it, but none at 20. A friend party credit put there never had the conversation.
+ *  Read off the retail lines by test/sametalk1287.test.ts, which fails when another one is missing here. */
+export const SAME_TALK_STAGES = { va_vampchild: [70], va_vampcurse: [20] };
 export const CHOICE_FN = '50'; // SCVR function code of `Choice`
 /** OT3-1063 finding 230: the stages written by the answers to the Choice `info`'s result offers:
  *  INFOs of `dial` by the same speaker (any, when the question names none) filtered `Choice == v`
@@ -3993,6 +3998,11 @@ export function scan(files, opts = {}) {
   for (const [q, list] of Object.entries(vowStages(db.dials, quests))) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.journey = [...new Set([...(row.journey ?? []), ...list])].sort((a, b) => a - b);
+  }
+  // Finding 1287: and the stages whose next line can only be said in the same talk.
+  for (const [q, list] of Object.entries(SAME_TALK_STAGES)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.journey = [...new Set([...(row.journey ?? []), ...list.filter((i) => row.stages?.includes(i))])].sort((a, b) => a - b);
   }
   report.journeyStages = Object.values(journey).reduce((n, l) => n + l.length, 0);
   // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
