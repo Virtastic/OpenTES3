@@ -1124,7 +1124,8 @@ namespace Resource
             // OT3-211: before filtering, shaders and the optimizer, so the atlas texture is filtered
             // like any other and the now-identical state sets get shared and merged. Only where the
             // optimizer runs: without MERGE_GEOMETRY the atlas would cost memory and save nothing.
-            if (mTextureAtlas && canOptimize(path.value()))
+            // Finding 1350: nor with a stand-in for a texture still to come, whose purple would stay in the atlas.
+            if (mTextureAtlas && canOptimize(path.value()) && transientLoadFailures() == failures)
             {
                 // OT3-1069: a texture the shader visitor will pair with a namesake normal or specular
                 // map (found by its file name, which an atlas does not have) stays as it is.

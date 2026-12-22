@@ -977,6 +977,7 @@ namespace MWRender
 #endif
 
         mResourceSystem->getSceneManager()->getShaderManager().update(*mViewer);
+        mResourceSystem->getImageManager()->refillCutOff();
 
         // OT3-1157: one generated map at most, on a frame under the tier's target (idle time).
         if (mGeneratedMaps != nullptr)
