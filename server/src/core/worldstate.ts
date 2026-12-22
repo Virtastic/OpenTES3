@@ -1463,8 +1463,9 @@ export class WorldState {
    *  undefined = the tables cannot say (no table, or one scanned before the flag was recorded). */
   contentOrganic?: (cellKey: string, refKey: string) => boolean | undefined;
   /** OT3-1607 (finding 137): this character's own roll of a plant (organic-loot.json at their
-   *  level); undefined = the tables do not know the ref, so the copy is the shared row's. */
-  organicRoll?: (cellKey: string, refKey: string, player: Player) => ContainerItems | undefined;
+   *  level); undefined = the tables do not know the ref, so the copy is the shared row's. `claim`:
+   *  what their engine shows in it, which is their roll when the plant could give it (finding 451). */
+  organicRoll?: (cellKey: string, refKey: string, player: Player, claim?: ContainerItems) => ContainerItems | undefined;
   /** OT3-1608 (finding 138): a merchant ref's restocking levelled entries (organic-loot.json restock);
    *  the first-seen units they spawned (seedLevStock); the 24h restock's re-roll at the opener's
    *  level (restockLevelled), returning the units added. Unset = levelled stock refills as fixed stock. */
@@ -6719,7 +6720,7 @@ export class WorldState {
       // rolls a plant at each regrowth. The shared row stays as the peer rolled it.
       if (cont.organic && !cont.stash && own && !cont.views?.[own.charId]
           && (this.viewAs?.(player, cellKey)?.charId ?? player.charId) === own.charId) {
-        const roll = this.organicRoll?.(cellKey, ref.key, player);
+        const roll = this.organicRoll?.(cellKey, ref.key, player, parseItems(body.get('contents')) ?? []);
         if (roll) {
           containerView(cont, own.charId, false, true, own.nowH, roll); this.cells.markDirty(cellKey);
           // s1561: each character's roll, beside the shared row it leaves alone.

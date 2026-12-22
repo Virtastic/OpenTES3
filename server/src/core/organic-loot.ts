@@ -192,3 +192,21 @@ export function restockLevelled(items: ContainerItems, origin: ContainerItems | 
   }
   return added;
 }
+
+/** Finding 451: THE PLANT THE PLAYER SAW IS THE PLANT THEY PICKED. Their engine rolled its own copy
+ *  before the server is asked, and a pick puts the item in the pack at once; a second, independent
+ *  roll here came up empty for one first pick in eight and took the item back. So the contents an
+ *  opener shows are their roll when the record could have given them: every entry of it is levelled
+ *  (a supply chest's fixed goods are not a plant), every item is in its lists, no more of it than
+ *  the entries hold. undefined = not such a claim, the server rolls; so is an EMPTY one, since a
+ *  plant that regrew still stands picked in the engine that picked it. */
+export function claimedRoll(entries: readonly [number, string][], lists: Record<string, LevList>, claim: ContainerItems): ContainerItems | undefined {
+  if (claim.length === 0 || !entries.every(([, id]) => lists[id.toLowerCase()])) return undefined;
+  const gives = entries.map(([count, id]) => ({ n: Math.abs(count), ids: reachableItems(lists, id) }));
+  if (claim.reduce((n, i) => n + i.n, 0) > gives.reduce((n, g) => n + g.n, 0)) return undefined;
+  for (const i of claim) {
+    const k = i.id.toLowerCase();
+    if (i.n <= 0 || i.n > gives.reduce((n, g) => n + (g.ids.has(k) ? g.n : 0), 0)) return undefined;
+  }
+  return claim.map((i) => ({ id: i.id.toLowerCase(), n: i.n }));
+}
