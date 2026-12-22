@@ -32698,6 +32698,16 @@ do
     line('caius cosades', 'report to caius cosades', '21', 'Journal, "A1_1_FindSpymaster", 14\r\nPCJoinFaction "Blades"')
     check('finding 436: ...and its answer clears it', menus['caius cosades'] == nil and #sent == 5 and sent[5].m == nil)
     check('finding 436: an NPC giving up its own item is no reason to keep a menu', not cm.parse('RemoveItem "x" 1\nChoice "a" 1').takes)
+    -- Finding 884: the menu names its payment, so that the server can tell a paid one from one whose pack came back.
+    env.count = function(item) return item == 'gold_001' and 500 or nil end
+    line('galms seles', 'game of shells', '30', 'set "galms seles".PCBet to 1000\r\nplayer->RemoveItem "Gold_001" 1000\r\nAddItem "Gold_001" 1000\r\nChoice "Continue" 7')
+    check('finding 884: a menu asked after taking an item says which, and what the pack held after it',
+      sent[#sent].m.item == 'gold_001' and sent[#sent].m.left == 500, tostring(sent[#sent].m.item) .. ' ' .. tostring(sent[#sent].m.left))
+    line('galms seles', 'game of shells', '31', 'Choice "Sure?" 8')
+    check('finding 884: ...and so does the next question of that talk', sent[#sent].m.info == '31' and sent[#sent].m.item == 'gold_001' and sent[#sent].m.left == 500)
+    check('finding 884: a bare item id is read too', cm.parse('player->removeitem p_levitation_b 1\nChoice "a" 1').takes == 'p_levitation_b')
+    line('alusaron', 'get that contract', '32', 'Player->RemoveItem "Gold_001" 5\n' .. OFFER)
+    check('finding 884: a menu with a stage names no item (the stage says where it stands)', sent[#sent].m.stage == 20 and sent[#sent].m.item == nil)
   end
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')

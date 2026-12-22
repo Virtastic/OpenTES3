@@ -147,6 +147,8 @@ export interface StateCtx {
   /** OT3-1063 finding 222: the pack's gold moved while talking (a trainer, a spell, a repair, a
    *  barter): the conversation is going on (quests.touchTalk on the last-talked NPC). */
   touchTalk?(refKey: string, playerId: number): void;
+  /** Finding 884: the pack this player declared is in the record (quests.packDeclared). */
+  packDeclared?(player: Player): void;
   // #359: a custom record's body (m7 RecordStore), so an active-effect add can be budgeted by
   // the magnitude it actually carries. Absent = every effect is priced at the nominal value.
   recordOf?(id: string): { data: unknown; byAccount?: string } | undefined;
@@ -2346,6 +2348,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   player.pendingAcquired?.clear();
   player.serverCredited?.clear(); // OT3-278
   { const sum = new Map<string, number>(); for (const i of out) sum.set(i.id, (sum.get(i.id) ?? 0) + i.n); settleOwedGives(player, sum); } // OT3-1063 (finding 098)
+  ctx.packDeclared?.(player); // finding 884
   // OT3-278 (wire F4): a slot left out for want of the item gets its answer now.
   if (player.equipClaim && (player.equipClaim.stripped > 0 || player.equipClaim.deferred)) applyEquipment(ctx, player, player.equipClaim.timer === undefined && !player.equipClaim.deferred);
   return true;

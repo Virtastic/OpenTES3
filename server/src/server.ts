@@ -1575,6 +1575,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Same sink the movement envelope feeds: anomalies are what moderation acts on.
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind),
     touchTalk: (refKey, playerId) => quests.touchTalk(refKey, playerId), // OT3-1063 finding 222 (quests is made below; called later)
+    packDeclared: (player) => quests.packDeclared(player), // finding 884
     // Finding 102: the slots, then the names other characters still in creation have taken (no
     // slot is written until ChargenComplete, so two friends in creation at once both got one name).
     characterNameRefusal: (player, name) => accounts.characterNameRefusalMsg(name, player.accountKey)

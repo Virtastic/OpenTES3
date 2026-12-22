@@ -13,14 +13,19 @@
 -- to a credited friend, and to the engine (mp.setOpenMenu): the next talk with that NPC opens it in
 -- place of the greeting, while the quest is still at the menu's stage (dialoguemanagerimp.cpp).
 --
+-- Finding 884: such a menu names the item and what the pack held after it (item, left). This event goes
+-- out at once and outlives the page, the pack is a 2 s diff that does not: a page closed in between
+-- left the character with the item AND the menu it paid for. The server keeps the menu only with its
+-- payment (quests.ts packDeclared).
+--
 -- Global-script context only (the outbox lives there). player.lua hands every greeting and topic
 -- line over as mpDialogueLine.
 
 local M = {}
 
-local menus = {} -- speaker record id -> { topic, info, quest =, stage = } (no quest: an item was taken)
+local menus = {} -- speaker record id -> { topic, info, quest =, stage = } (no quest: an item was taken: item =, left =)
 
---- (pure) What a result script does to a menu: { menu =, quest =, stage =, takes = the player's item }.
+--- (pure) What a result script does to a menu: { menu =, quest =, stage =, takes = the player's item, lower case }.
 function M.parse(script)
     local out = { menu = false }
     if type(script) ~= 'string' then return out end
@@ -29,7 +34,8 @@ function M.parse(script)
         local l = raw:gsub(';.*$', ''):lower()
         if l:match('^%s*choice[%s,"]') then out.menu = true end
         if l:match('^%s*goodbye%s*$') then bye = true end
-        if l:match('^%s*"?player"?%s*%->%s*removeitem[%s,]') then out.takes = true end
+        local took = l:match('^%s*"?player"?%s*%->%s*removeitem[%s,]+"([^"]+)"') or l:match('^%s*"?player"?%s*%->%s*removeitem[%s,]+([^%s,"]+)')
+        out.takes = out.takes or took
         local q, n = l:match('^%s*journal[%s,]+"([^"]+)"[%s,]+(%d+)')
         if not q then q, n = l:match('^%s*journal[%s,]+([^%s,"]+)[%s,]+(%d+)') end
         if q and not out.quest then out.quest, out.stage = q, tonumber(n) end
@@ -48,7 +54,9 @@ function M.line(kept, env, l)
     if p.menu and p.quest then
         m = { topic = l.topic, info = l.info, quest = p.quest, stage = p.stage }
     elseif p.menu and (cur or p.takes) then
-        m = { topic = l.topic, info = l.info, quest = cur and cur.quest, stage = cur and cur.stage }
+        m = { topic = l.topic, info = l.info, quest = cur and cur.quest, stage = cur and cur.stage, item = cur and cur.item, left = cur and cur.left }
+        if p.takes and not m.quest then m.item, m.left = p.takes, env.count and env.count(p.takes) end
+        if not m.left then m.item = nil end
     end
     if m == nil and cur == nil then return end
     if m and cur and m.topic == cur.topic and m.info == cur.info and m.quest == cur.quest and m.stage == cur.stage then return end
@@ -65,6 +73,13 @@ end
 
 local env = {
     set = setEngine,
+    -- Read a frame after the line's script ran: what the payment left.
+    count = function(item)
+        local ok, n = pcall(function()
+            return require('openmw.types').Actor.inventory(require('openmw.world').players[1]):countOf(item)
+        end)
+        return ok and n or nil
+    end,
     send = function(npc, m) require('scripts.mp.outbox').send('DialogueMenu', { npc = npc, menu = m }) end,
 }
 

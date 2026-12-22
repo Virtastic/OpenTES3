@@ -249,8 +249,9 @@ import type { FollowerPack } from '../phase/followerpack';
 
 /** OT3-1849 (finding 436): one unanswered choice menu: the INFO that offers it, under its topic
  *  (or greeting), and the journal stage the menu belongs to. Quest and topic are lower case. A menu
- *  whose line took an item from the player (Caius's package) has no stage: quest and stage are absent. */
-export type OpenMenu = { topic: string; info: string; quest?: string; stage?: number };
+ *  whose line took an item from the player (Caius's package) has no stage: quest and stage are absent.
+ *  Finding 884: `item` and `left` (what the pack held after it) stand until the record's pack shows the payment. */
+export type OpenMenu = { topic: string; info: string; quest?: string; stage?: number; item?: string; left?: number };
 
 /** Finding 481: where a script placed a kill target (PlayerDoc.owedSpawns). */
 export interface OwedSpawn { cellKey: string; x: number; y: number; z: number }

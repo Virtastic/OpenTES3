@@ -1622,7 +1622,11 @@ export class Quests {
     if (!topic || !info) { this.drop(player, 'DialogueMenu', 'bad menu'); return; }
     // A line that took an item before it asked (Caius's package) has no stage of its own.
     if ((t?.get('quest') ?? undefined) === undefined && (t?.get('stage') ?? undefined) === undefined) {
-      this.setOpenMenus(player, (menus) => { delete menus[npc]; menus[npc] = { topic, info }; });
+      const item = str(t?.get('item'), MAX_TOPIC_ID)?.toLowerCase();
+      const left = t?.get('left');
+      const due = item && typeof left === 'number' && Number.isInteger(left) && left >= 0
+        && this.packHolds(player.charId, item) > left ? { item, left } : {};
+      this.setOpenMenus(player, (menus) => { delete menus[npc]; menus[npc] = { topic, info, ...due }; });
       return;
     }
     const quest = str(t?.get('quest'), MAX_TOPIC_ID)?.toLowerCase();
@@ -1639,8 +1643,29 @@ export class Quests {
     }
   }
 
+  private packHolds(charId: string, item: string): number {
+    return (this.ctx.players.getCached(charId)?.inventory ?? []).reduce((n, i) => (i.id.toLowerCase() === item ? n + i.n : n), 0);
+  }
+
+  /** Finding 884: a menu asked after taking an item goes out at once and outlives the page (the outbox); the pack is a
+   *  2 s diff that does neither. A page closed between the two left the record with both: the menu open and the item
+   *  still there (Galms Seles's last question for 1000 gold, and the 1000 gold). So such a menu stands only with its
+   *  payment: this declaration shows it, or the line never took anything and the speaker asks for it again. */
+  packDeclared(player: Player): void {
+    const due = Object.entries(this.ctx.players.getCached(player.charId)?.openMenus ?? {}).filter(([, m]) => m.item !== undefined);
+    if (due.length === 0) return;
+    this.setOpenMenus(player, (menus) => {
+      for (const [npc, { item, left, ...menu }] of due) {
+        if (this.packHolds(player.charId, item!) <= (left ?? 0)) { menus[npc] = menu; continue; }
+        delete menus[npc];
+        log('info', 'quest.open_menu_unpaid', { npc, item, left, from: player.name });
+      }
+    });
+  }
+
   /** At join: the menus still open for this character. One whose quest has moved on is dropped. */
   sendOpenMenus(player: Player): void {
+    this.packDeclared(player); // the record's pack is what the client gets back
     const menus = Object.entries(this.ctx.players.getCached(player.charId)?.openMenus ?? {});
     if (player.system === true || menus.length === 0) return;
     const live = menus.filter(([, m]) => m.quest === undefined || this.storedStage(player.charId, m.quest) === m.stage);
