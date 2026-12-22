@@ -661,6 +661,21 @@ export function readsOwnContents(text) {
   return text.split(/\r?\n/).some((l) => { const s = stripComment(l).trim(); return !s.includes('->') && /\bgetitemcount\b/i.test(s); });
 }
 
+/** OT3-1063 finding 700 (OT3-1943): an object's script that reads GetWaterLevel and touches no other object.
+ *  A lever's water is the character's who pulled it (DECISIONS-V2 OT3-943): only their client's water moves
+ *  and the peer's copy of the cell keeps the content's level, so on the peer raiseWaterToOpen (the Forgotten
+ *  Sewer's trap doors) never saw the water rise and stayed shut for everybody. It runs where the water is.
+ *  Not for an actor's script (the caller checks): an actor in the water is the shared one. */
+export function watchesWater(text) {
+  let reads = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = stripComment(raw).trim().replace(/"[^"]*"(?!\s*(->|\.))/g, '""'); // a text is no command
+    if (line.includes('->') || /^set\s+("[^"]*"|[^\s"]+)\.[^\s]/i.test(line)) return false;
+    if (/\bgetwaterlevel\b/i.test(line)) reads = true;
+  }
+  return reads;
+}
+
 /** OT3-777: a world-only script that is a DAY COUNTER: it reads the calendar (Day, Month, Year,
  *  DaysPassed; never GameHour) and does nothing but write its own locals -- no player read, no
  *  global write, no ref write, no StartScript, no command on another ref, no OnActivate /
@@ -1943,7 +1958,8 @@ export function phaseLocks(placed, refs) {
  *           global (why: story-global -- any GLOB that is not a time or world global, see
  *           TIME_GLOBALS / WORLD_GLOBALS; a declared local of the same name shadows it), or it is
  *           started by a dialogue result, directly or through a StartScript chain from one (why:
- *           dialogue-started). These evaluate against one character's quest state, which only that
+ *           dialogue-started), or it watches the cell's water (why: own-water, finding 700: a crank's
+ *           water is the character's own). These evaluate against one character's quest state, which only that
  *           character's client has; the peer has a dummy player and no story globals.
  *   both    (OT3-307, why: ambient) a world-only script whose only effects are sounds or
  *           animation groups on its own object (isAmbient): the 30-odd sound_* loops, a waving
@@ -2059,6 +2075,8 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (fromDialogue.has(id)) why.push('dialogue-started');
       // finding 129 (OT3-1593): a container's own contents are the character's own copy.
       if (e.attachedTo.length && e.attachedTo.every((o) => db.kinds.get(o) === 'CONT') && readsOwnContents(db.scripts.get(id) ?? '')) why.push('container-view');
+      // finding 700 (OT3-1943): the water a crank moves is the character's own.
+      if (e.attachedTo.length && !db.actorAttached.has(id) && watchesWater(db.scripts.get(id) ?? '')) why.push('own-water');
       if (why.length) run = 'client';
       else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = [a.hazard ? 'hazard' : 'ambient']; }
       else {
