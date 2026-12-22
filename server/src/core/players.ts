@@ -25,6 +25,8 @@ export interface Peer {
   redirect?(wsPath: string, reason: string): void;
   /** Bytes this client has not read yet (Connection). Absent on test fakes. */
   readonly bufferedBytes?: number;
+  /** When this client last said anything (Connection). Absent on test fakes. */
+  readonly heardAt?: number;
 }
 
 // How recently a client must have sent PlayerInput to count as DRIVING the input tier --

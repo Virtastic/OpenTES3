@@ -2066,6 +2066,9 @@ function quests.applyStoredTail()
         end
     end
     guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
+    -- Finding 1162: and the locals of the objects the closed page's lines and scripts set.
+    if deps and deps.memberTailFn then deps.memberTailFn(outbox.pendingMembers(nil, true)) end
+    outbox.storedTaken('MemberVarUpdate')
 end
 
 handlers.MP_GlobalScriptsSync = function(data)
@@ -2729,6 +2732,7 @@ function quests.tick(now)
         stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 -- finding 1156
         local player = playerObj()
         if player then pcall(function() player:sendEvent('MP_BodyNow', {}) end) end -- finding 987
+        for _, watch in pairs(memberWatch) do watch.nextPoll = 0 end -- finding 1162
     end
     if now >= nextDiffAt then
         nextDiffAt = shared.nextBeat(now, 'diffs')

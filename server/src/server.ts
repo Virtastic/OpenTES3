@@ -27,7 +27,7 @@ import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-route
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
 import { applyRaises } from './core/stageraises'; // finding 736
-import { giveItem, oweLineItem } from './core/owedgives'; // OT3-1063 findings 098, 735
+import { giveItem, oweLineItem, owedOnDisk, SETTLE_MS as OWED_SETTLE_MS } from './core/owedgives'; // OT3-1063 findings 098, 735, 1161
 import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
@@ -573,6 +573,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   // OT3-1063 (finding 557): a reward acknowledged to the client is on disk with its acknowledgement.
   playerStore.setLiveGainsProvider((key) => roster.activeForChar(key)?.pendingAcquired);
+  playerStore.setLiveOwedProvider((key) => owedOnDisk(roster.activeForChar(key))); // finding 1161
 
   // M7 needs the hook bus (map sharing policy) and the bus's api needs M7 (gui/world
   // actions), so the reference is closed over lazily — both are live before any hook or
@@ -674,7 +675,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     setMuted: (acct, muted, until, reason) => socialRef?.setServerMuted(acct, muted, until, reason), // OT3-185
     ledger: (e) => tradeLedger.write(e), // OT3-181
-    recordOf: (key) => playerStore.getCached(key), // finding 735
+    records: playerStore, // finding 735
     chars: { // OT3-180..182
       async resolve(who) {
         const account = await accounts.get(accounts.keyForUsername(who) ?? who.toLowerCase());
@@ -836,7 +837,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         a: { char: `server:${source}`, name: source, gave: [{ id: recordId, n: count }] },
         b: { char: p.charId, name: p.name, gave: [] },
       });
-      giveItem(p, playerStore.getCached(p.charId), recordId, count, coded('note', note));
+      giveItem(p, playerStore, recordId, count, coded('note', note));
     },
     regionOf: (playerId) => m7.weather.regionOf(playerId), // OT3-200: as the client declared it
     spawnNear: (playerId, recordId, count) => {
@@ -1784,7 +1785,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     give: (p, gold, note) => {
       hintGold(p, 'quest');
       itemSources.credit(p, 'reward', GOLD_ID, gold); // OT3-278
-      giveItem(p, playerStore.getCached(p.charId), GOLD_ID, gold, coded('note', note));
+      giveItem(p, playerStore, GOLD_ID, gold, coded('note', note));
     },
     ledger: (e) => tradeLedger.write(e),
     history: (ts) => tradeLedger.since(ts, 'server:helper'),
@@ -1880,7 +1881,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,
         a: { char: 'server:questcredit', name: 'party quest credit', gave: [{ id: item, n: count }] }, b: { char: m.charId, name: m.name, gave: [] } });
       // OT3-1063 (finding 098): owed until a declaration shows it; a logout before that folds it into the doc.
-      giveItem(m, playerStore.getCached(m.charId), item, count);
+      giveItem(m, playerStore, item, count);
     },
     stageSpells: (q, i) => contentTable.effectTables?.stageSpells?.get(`${q}:${i}`), // OT3-1063 finding 109
     vampireChanged: (p) => vampireChanged(stateCtx, p), // finding 1261
@@ -1905,7 +1906,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (removed.length > 0) peerForImpl(m.cellKey)?.peer.sendEvent('AvatarRestore', { id: m.id, cure: removed });
       log('info', 'quest.stage_spells_applied', { to: m.name, questId: q, index: i, removed });
     },
-    oweLineItem: (p, item, count) => { oweLineItem(p, playerStore.getCached(p.charId), item, count); }, // finding 737
+    oweLineItem: (p, item, count) => { // finding 737
+      if (oweLineItem(p, playerStore, item, count) > 0) // finding 1161: the row stops saying so once the debt is over (owedOnDisk)
+        guardedTimeout('line_debt', () => { if (playerStore.getCached(p.charId)) playerStore.update(p.charId, () => undefined, 'soon'); }, OWED_SETTLE_MS + 1_500).unref();
+    },
     stageRaises: (q, i) => contentTable.effectTables?.stageRaises?.get(`${q}:${i}`), // finding 736
     creditRaises: (p, raises, told, q, i) => {
       let gave: Record<string, number> = {};
@@ -3771,7 +3775,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       itemSources.credit(p, 'reward', item, 1);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: 'quest corpse loot',
         a: { char: 'server:questloot', name: 'quest loot', gave: [{ id: item, n: 1 }] }, b: { char: p.charId, name: p.name, gave: [] } });
-      giveItem(p, playerStore.getCached(p.charId), item, 1, coded('note', msg('srv.questloot.taken'))); // finding 735
+      giveItem(p, playerStore, item, 1, coded('note', msg('srv.questloot.taken'))); // finding 735
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
     },
     metric: (result) => metrics.questCorpseLoot.inc({ result }),

@@ -13,5 +13,5 @@
 - **Fix (OT3-2482):** one helper gives and owes, for every gift. What the page reports is taken off what is owed.
 - **Proof:** `giveowed735.test.ts`, on the wire: the lost item failed before; with the report's guard switched off the second copy is there.
   A test keeps any other code from sending the event by itself. Not played.
-- **Left:** a server killed outright (not restarted) within those seconds still loses the item, as in 915.
+- **Left:** nothing: a server killed outright within those seconds lost the item; finding 1161 puts what is owed on disk.
 - **Needs:** a server rebuild.

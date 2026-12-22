@@ -18,11 +18,21 @@
 //
 // Finding 735: EVERY give goes through giveItem. The quest item from a killed NPC's body was marked as paid and sent
 // without being owed, and so were a helper's gold, a plugin's reward and what staff hand out: lost with the page.
+//
+// Finding 1161: A SERVER KILLED OUTRIGHT runs no logout. What is owed stands in the character's row too (`owed`, on disk only:
+// folded into the pack when the row is read), written by giveItem before the item is sent and
+// by oweLineItem (737) with the note that the line has given it.
 import type { JsLike } from '../proto/lser';
 import type { Player } from './players';
 
 export const SETTLE_MS = 5_000;
 const MAX_OWED = 64;
+
+/** The records (PlayerStore). */
+export interface GiveStore {
+  getCached(key: string): { inventory?: { id: string; n: number }[] } | undefined;
+  update(key: string, fn: () => void, flush: 'now'): unknown;
+}
 
 export type OwedGive = { id: string; n: number; base: number; at: number; line?: true };
 
@@ -30,32 +40,36 @@ export type OwedGive = { id: string; n: number; base: number; at: number; line?:
 export function oweGive(p: Player, id: string, n: number, base: number, now = Date.now(), line = false): void {
   const list = (p.owedGives ??= []);
   if (list.length >= MAX_OWED) return;
+  const lc = id.toLowerCase();
+  for (const g of list) if (g.id.toLowerCase() === lc) base += g.n; // two of one kind: the first to arrive settles one
   list.push({ id, n, base, at: now, ...(line ? { line } : {}) });
 }
 
 /** How many of `id` the record holds, with what the page reported since. */
-function heldOf(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string): number {
+function heldOf(p: Player, store: GiveStore | undefined, id: string): number {
   const lc = id.toLowerCase();
   let base = 0;
-  for (const i of doc?.inventory ?? []) if (i.id.toLowerCase() === lc) base += i.n;
+  for (const i of store?.getCached(p.charId)?.inventory ?? []) if (i.id.toLowerCase() === lc) base += i.n;
   for (const [k, c] of p.pendingAcquired ?? []) if (k.toLowerCase() === lc) base += c;
   return base;
 }
 
-/** Puts `n` of `id` into the pack of `p` (`doc`: their record), and owes it until the client shows it. `note`: more fields
- *  for the event (the coded notice). */
-export function giveItem(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
-  oweGive(p, id, n, heldOf(p, doc, id));
+/** Puts `n` of `id` into the pack of `p` and owes it until the client shows it, on disk from here on. `note`: more
+ *  fields for the event (the coded notice). */
+export function giveItem(p: Player, store: GiveStore | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
+  oweGive(p, id, n, heldOf(p, store, id));
+  store?.update(p.charId, () => undefined, 'now');
   p.peer.sendEvent('AdminGive', { recordId: id, count: n, ...note });
 }
 
 /** Finding 737: the item a quest line gives the one who talked. Their page has it and is given nothing; it is owed until
  *  the page shows it, since the page tells the stage at once and looks at its pack up to a quarter of a second later. What
  *  it reported in the seconds before the stage was this item. */
-export function oweLineItem(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string, n: number, now = Date.now()): number {
+export function oweLineItem(p: Player, store: GiveStore | undefined, id: string, n: number, now = Date.now()): number {
   const came = p.gainedLately?.get(id.toLowerCase());
   const left = n - (came && now - came.at < SETTLE_MS ? came.n : 0);
-  if (left > 0) oweGive(p, id, left, heldOf(p, doc, id), now, true);
+  if (left > 0) oweGive(p, id, left, heldOf(p, store, id), now, true);
+  store?.update(p.charId, () => undefined, 'now'); // with the ledger's note (quests.ts lineItems)
   return Math.max(0, left);
 }
 
@@ -87,6 +101,13 @@ export function settleOwedGives(p: Player, declared: ReadonlyMap<string, number>
   if (p.owedGives.length === 0) delete p.owedGives;
 }
 
+/** What the character's row says is owed (finding 1161). A line's item its page was heard long enough without is not (as in
+ *  foldOwedGives, where `heardAt` is explained), or a killed server would hand out a second one. */
+export function owedOnDisk(p: Pick<Player, 'owedGives' | 'peer'> | undefined): OwedGive[] | undefined {
+  return p?.owedGives?.filter((g) => !lineOver(g, p.peer.heardAt ?? 0));
+}
+const lineOver = (g: OwedGive, heardAt: number): boolean => g.line === true && heardAt - g.at >= SETTLE_MS;
+
 /** The logout flush: what is still owed goes into `inv`; returns the ids it changed. `heardAt`: when the page last said
  *  anything. A line's item (finding 737) is on the page from the start, so a page heard SETTLE_MS after the line without a
  *  word of it had shown it before (a line that dropped: the pack first, the replayed stage after), and it is not added twice. */
@@ -96,7 +117,7 @@ export function foldOwedGives(p: Player, inv: { id: string; n: number }[], heard
   if (!list || list.length === 0) return [];
   const ids: string[] = [];
   for (const g of list) {
-    if (g.line && heardAt - g.at >= SETTLE_MS) continue;
+    if (lineOver(g, heardAt)) continue;
     const lc = g.id.toLowerCase();
     const have = inv.find((i) => i.id.toLowerCase() === lc);
     if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });

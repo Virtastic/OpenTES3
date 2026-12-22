@@ -593,6 +593,7 @@ export class Connection implements Peer {
   private serverCloseCode?: string;
   private stateAtClose?: SessionState;
   private lastInAt = Date.now();
+  get heardAt(): number { return this.lastInAt; }
   // Harness link shaping (netdelay.ts, OMWMP_NET_DELAY_MS / OMWMP_NET_STALL); undefined in
   // production, so the hot paths cost one branch.
   static netDelay = netDelayFromEnv();

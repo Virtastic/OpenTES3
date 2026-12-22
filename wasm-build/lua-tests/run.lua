@@ -3845,6 +3845,25 @@ do
   quests.onGlobalWritten('StoryStep', 3)
   quests.tick(100.6)
   check('finding 987: ...not any global', asked == 2, tostring(asked))
+  -- Finding 1162: and an NPC's own local the line sets (looked at every 0.25 s, 1 s for the rest of a cell).
+  do
+    local st2 = page()
+    local cell = { isExterior = false, name = 'Raven Rock, Factor\'s Office' }
+    st2.player = { id = 'me', cell = cell, sendEvent = function() end }
+    local vars = { factorestate = 0 }
+    local aldam = { id = '0x2002c8d', recordId = 'aldam berendus', contentFile = 'bloodmoon.esm', isValid = function() return true end, cell = cell }
+    cell.getAll = function() return { aldam } end
+    env.world.mwscript.getLocalScript = function(o) if o == aldam then return { recordId = 'aldamscript', variables = vars } end end
+    quests.handlers.MP_ScriptClasses({ world = {}, client = { 'aldamscript' }, both = {} })
+    quests.handlers.MP_JournalSync({ quests = {} })
+    quests.cellStateHere("raven rock, factor's office"); env.advance(2)
+    quests.tick(env.now())
+    vars.factorestate = 2
+    quests.onQuestUpdate('co_estate', 40)
+    env.advance(0.02); quests.tick(env.now())
+    local mv = st2.sent('MemberVarUpdate')
+    check('finding 1162: an NPC\'s local goes out in the frame its stage does', #mv == 1 and mv[1].value == 2, tostring(#mv))
+  end
 end
 
 -- ============================================================ quests.lua: the bot's talk activates the NPC it measured (s717)
@@ -26788,6 +26807,66 @@ do
       and s.net.playerRecord.statSpells == nil)
     s.ob.send('PlayerSpellbook', { add = { '$dynamic3' }, remove = {} })
     check('finding 987: a book of nothing but this engine\'s own ids is not stored', noEntries(store['c1']), tostring(store['c1']))
+  end
+
+  -- Finding 1162: AN NPC'S OWN LOCAL, SET WITH A STAGE. CO_Estate 40: `set "Aldam Berendus".factorestate to 2`,
+  -- which ColonyEstateTimer builds the factor's estate by. The stage was stored and the local was not (its body
+  -- names an engine object): the next page had the stage, and the line that sets the local is never said again.
+  do
+    local store = {}
+    local KEY, CELL = 'c:11405:2', 'raven rock, factor\'s office'
+    local aldam = { id = '0x2002c8d', recordId = 'aldam berendus', contentFile = 'bloodmoon.esm', isValid = function() return true end }
+    local vars
+    local function pre(e)
+      e.mp.setOutboxJournal = function(char, str) store[char] = (str ~= '' and str) or nil end
+      e.mp.getOutboxJournal = function(char) return store[char] or '' end
+      e.mp.runningGlobalScripts = function() return {} end
+      e.types.Weapon = e.types.Weapon or {}
+      e.types.Weapon.TYPE = e.types.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+      vars = { factorestate = 0 } -- a page's engine starts with the script's own numbers
+      e.core.contentFiles.list = { 'morrowind.esm', 'tribunal.esm', 'bloodmoon.esm' }
+      e.core.getFormId = function(name, index) return name .. '#' .. tostring(index) end
+      e.world.getObjectByFormId = function(id) if id == 'bloodmoon.esm#11405' then return aldam end error('no such object') end
+      e.world.mwscript.getLocalScript = function(o) if o == aldam then return { recordId = 'aldamScript', variables = vars } end end
+    end
+    local function boot()
+      local s = session(5, { pre = pre })
+      package.loaded['scripts.mp.objects'] = nil
+      local q, o = require('scripts.mp.quests'), require('scripts.mp.objects')
+      local function me() return { id = 'me' } end
+      o.init({ playerFn = me, ownCellKeyFn = function() return CELL end, noticeFn = function() end,
+        memberVarFn = function(d) q.handlers.MP_MemberVarUpdate(d) end })
+      q.init({ playerFn = me, memberTailFn = o.applyMemberTail })
+      return s, q, o
+    end
+    local function sync(q)
+      q.restoreStanding({ factions = {} }, 5)
+      q.handlers.MP_JournalSync({ quests = {}, oseq = 5 })
+      q.applyStoredTail()
+    end
+    local s, q, o = boot()
+    s.net.onClose() -- the link is dead; the line still plays
+    s.ob.send('MemberVarUpdate', { ref = aldam, name = 'factorestate', value = 1, cellKey = CELL })
+    s.ob.send('JournalEntry', { questId = 'co_estate', index = 40 })
+    s.ob.send('MemberVarUpdate', { ref = aldam, name = 'factorestate', value = 2, cellKey = CELL })
+    s.ob.send('MemberVarUpdate', { ref = { id = '@0x7' }, net = 12, name = 'state', value = 3, cellKey = CELL })
+    s, q, o = boot() -- F5
+    local got = s.events('MemberVarUpdate')
+    check('finding 1162: the next page tells the server the local, by a name that outlives a page', #got == 1 and got[1].key == KEY
+      and got[1].ref == nil and got[1].value == 2 and got[1].cellKey == CELL, tostring(#got))
+    sync(q)
+    check('finding 1162: ...and gives it to the script on its own engine', vars.factorestate == 2, tostring(vars.factorestate))
+    -- The login's view and cell state were built before the server heard it.
+    o.handlers.MP_PhaseView({ full = true, cells = {}, members = { [CELL] = { [KEY] = { factorestate = 0 } } } })
+    for _ = 1, 5 do o.viewTick() end
+    check('finding 1162: an older view does not put it back', vars.factorestate == 2, tostring(vars.factorestate))
+    -- Played on, and the link drops again before the server confirmed it.
+    vars.factorestate = 3
+    q.reset(); sync(q)
+    check('finding 1162: a second drop does not put it back either', vars.factorestate == 3, tostring(vars.factorestate))
+    if got[1] then s.ob.ack(got[1].oseq) end
+    s, q, o = boot()
+    check('finding 1162: confirmed, it is not told again', #s.events('MemberVarUpdate') == 0)
   end
 
   -- Finding 1157: THE RELOADED PAGE HEARS ITS OWN TAIL. 405 replays it to the server; but the page is new, its

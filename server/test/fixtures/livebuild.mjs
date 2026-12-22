@@ -98,6 +98,8 @@ async function plant(chars) {
     players.update(key, (d) => lay(d, named(set)));
   }
   const gains = new Map(Object.entries(spec.plantGains ?? {}).map(([a, g]) => [chars[a], new Map(g)]));
+  const owed = new Map(Object.entries(spec.plantOwed ?? {}).map(([a, g]) => [chars[a], g]));
+  if (owed.size > 0) players.setLiveOwedProvider((key) => owed.get(key)); // finding 1161
   if (gains.size > 0) { // what a session holds and its record does not count yet, when the process dies
     players.setLiveGainsProvider((key) => gains.get(key));
     for (const key of gains.keys()) { await players.get(key); players.update(key, () => {}); }
