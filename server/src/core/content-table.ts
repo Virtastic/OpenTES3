@@ -1138,6 +1138,8 @@ export class ContentTable {
   private rawPhaseLocks: Record<string, Record<string, { level?: unknown; key?: unknown; trap?: unknown }>> = {};
   /** The scanner's content file names in its index order (phase-load-order.json); undefined = old tables. */
   scanOrder: string[] | undefined = undefined;
+  /** effectTables.stageLocals as scanned (finding 1002). */
+  private rawStageLocals: ReadonlyMap<string, string[]> | undefined = undefined;
   /** scanner file index -> the world's contentFile index; undefined = no list yet (keys as scanned). */
   private scanIdxMap: Map<number, number> | undefined = undefined;
 
@@ -1166,6 +1168,11 @@ export class ContentTable {
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
+    // Finding 1002: the credited locals name their object too (`state@c:14127:1`, finding 395).
+    if (this.effectTables?.stageLocals) {
+      this.rawStageLocals ??= this.effectTables.stageLocals;
+      this.effectTables.stageLocals = remapStageLocals(this.rawStageLocals, map);
+    }
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
     }
@@ -1840,6 +1847,21 @@ function remapTableKeys<T>(table: Record<string, Record<string, T>>, map: Map<nu
       if (r !== null) o[r] = row;
     }
     out[cell] = o;
+  }
+  return out;
+}
+
+/** Finding 1002: `<local>@<refKey>` with the key re-indexed through `map`; a bare local as it is. */
+function remapStageLocals(raw: ReadonlyMap<string, string[]>, map: Map<number, number>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [stage, names] of raw) {
+    const to = names.flatMap((n) => {
+      const at = n.indexOf('@');
+      if (at < 0) return [n];
+      const key = remapRefKey(n.slice(at + 1), map);
+      return key === null ? [] : [`${n.slice(0, at)}@${key}`];
+    });
+    if (to.length > 0) out.set(stage, to);
   }
   return out;
 }
