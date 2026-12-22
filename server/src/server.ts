@@ -57,6 +57,7 @@ import { Combat } from './core/combat';
 import { Quests, presentForCredit } from './core/quests';
 import { clockOffsetHours } from './core/worldtime';
 import { KillEffects } from './core/killeffects';
+import { RecentBlows } from './core/blows';
 import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
 import { PeerQuarantine } from './core/peerquarantine';
@@ -1008,6 +1009,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onOrderedFight = (refKey, target, playerId) => killEffects.noteOrderedFight(refKey, target, playerId); // finding 054
   world.orderedFightOf = (refKey) => killEffects.orderedFightOf(refKey); // finding 136
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
+  RecentBlows.WINDOW_MS = KillEffects.ASSIST_MS;
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
   world.viewAs = (p, cellKey) => {
     if (p.system || p.bot) return undefined;
@@ -1620,6 +1622,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     roster,
     actorHit: (p, ck, refKey) => {
       killEffects.noteFight(refKey, p.id); // OT3-319 assists
+      world.noteBlow(p, ck, refKey); // finding 860
       // OT3-715: a relayed spell's blow makes its caster a fighter of the actor (forced greetings).
       const ref = parseRefKey(refKey);
       if (ref) quests.noteFought(p, ck, ref, world.variantRouteFor(p, ck, refKey));
@@ -1909,6 +1912,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return out;
     },
     killEffects,
+    recentHitters: (refKey, vphase) => world.recentHitters(refKey, vphase), // finding 860
     globalDefault: (name) => contentTable.globalDefaults?.get(name), // OT3-616
     peerJournalFallback: () => config.sharing.peerJournalFallback, // OT3-319
     memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319

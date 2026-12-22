@@ -2593,7 +2593,36 @@ function actors.noteHitBy(actor, attacker, now)
         hitBy[key], hitByN = {}, hitByN + 1
     end
     hitBy[key][pid] = now or core.getRealTime()
+    actors.reportBlow(actor, key, pid, hitBy[key][pid])
     actors.reportFought(actor, key, pid, hitBy[key][pid])
+end
+-- Finding 860 (peer): the server keeps who struck what as well. This list dies with the engine: after
+-- a crash, a restart or a hand-over to another peer the kill credited only who had struck since. Every
+-- actor, the first blow at once, then every BLOW_REPORT_S per player while the fight goes on.
+local BLOW_REPORT_S = 5
+local blowSent, blowSentN = {}, 0 -- refKey -> {[playerId] = real time reported}
+-- The actor as the server knows it: a private copy goes as its original plus `vphase`.
+local function struckAddr(actor)
+    local orig, ck = variants.originalOf(actor)
+    if orig then return { ref = orig, cellKey = ck, vphase = variants.phaseOf(actor) } end
+    local addr = actorAddr(actor)
+    if not addr then return nil end
+    return { ref = addr.ref, net = addr.net, cellKey = cellKeyOf(actor.cell) }
+end
+function actors.reportBlow(actor, key, pid, now)
+    if not mp.isSystem() then return end
+    local sent = blowSent[key]
+    if sent and sent[pid] and now - sent[pid] < BLOW_REPORT_S then return end
+    local body = struckAddr(actor)
+    if not (body and body.cellKey) then return end
+    if not sent then
+        if blowSentN >= 2048 then blowSent, blowSentN = {}, 0 end
+        sent = {}
+        blowSent[key], blowSentN = sent, blowSentN + 1
+    end
+    sent[pid] = now
+    body.by = pid
+    mp.sendEvent('ActorHitBy', body)
 end
 -- OT3-715 (peer): tell the server `pid` fought `actor` (see FOUGHT_REPORT_S). A fork's variant
 -- goes as its original plus `vphase`, as a knockout does.
@@ -2604,16 +2633,8 @@ function actors.reportFought(actor, key, pid, now)
     if last and now - last < FOUGHT_REPORT_S then return end
     local okS, script = pcall(world.mwscript.getLocalScript, actor)
     if not (okS and script) then return end
-    local body
-    local orig, ck = variants.originalOf(actor)
-    if orig then
-        body = { ref = orig, cellKey = ck, vphase = variants.phaseOf(actor) }
-    else
-        local addr = actorAddr(actor)
-        if not addr then return end
-        body = { ref = addr.ref, net = addr.net, cellKey = cellKeyOf(actor.cell) }
-    end
-    if not body.cellKey then return end
+    local body = struckAddr(actor)
+    if not (body and body.cellKey) then return end
     body.by = pid
     if not last then
         if foughtSent.n >= 4096 then foughtSent.at, foughtSent.n = {}, 0 end
@@ -2664,6 +2685,7 @@ end
 function actors.forgetHits(actor)
     local key = refKeyOf(actor)
     if hitBy[key] then hitBy[key], hitByN = nil, hitByN - 1 end
+    if blowSent[key] then blowSent[key], blowSentN = nil, blowSentN - 1 end
 end
 
 -- OT3-271: an escort's variant follows its player like a recruit (carried through doors with the

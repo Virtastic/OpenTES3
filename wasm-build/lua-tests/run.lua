@@ -4999,6 +4999,28 @@ do
       and f[2].by == 4, string.format('%d reports', #f))
   actors.noteHitBy(dandras, { id = 'b3' }, 261)
   check('...and again a minute later (the server\'s memory is refreshed)', #fought() == 3 and fought()[3].by == 3)
+  -- Finding 860: every actor's blows are reported (the server keeps the list this engine loses when
+  -- it dies or hands the actor over), the first at once, then every 5 s per player and actor.
+  local function blows(id)
+    local out = {}
+    for _, c in ipairs(package.loaded['openmw.mp']._calls.events) do
+      if c.name == 'ActorHitBy' and c.body.net == 42 and c.body.cellKey == id then out[#out + 1] = c.body end
+    end
+    return out
+  end
+  local rat = { id = 'rat', cell = { isExterior = false, name = 'Rat Cellar' } }
+  actors.noteHitBy(rat, { id = 'b3' }, 300)
+  actors.noteHitBy(rat, { id = 'b3' }, 302)
+  actors.noteHitBy(rat, { id = 'scamp' }, 303)
+  actors.noteHitBy(rat, { id = 'npc' }, 303)
+  local r = blows('rat cellar')
+  check('finding 860: the peer reports a blow on an actor without a script, once per player at first',
+    #r == 2 and r[1].by == 3 and r[2].by == 4, string.format('%d reports', #r))
+  actors.noteHitBy(rat, { id = 'b3' }, 306)
+  check('...and again after 5 s of the same fight', #blows('rat cellar') == 3)
+  actors.forgetHits(rat)
+  actors.noteHitBy(rat, { id = 'b3' }, 307)
+  check('...and at once after the actor died and stood up again', #blows('rat cellar') == 4)
   world.mwscript.getLocalScript = oldLocal
   mp.summonerOf = oldSummoner
   package.loaded['scripts.mp.combat'] = nil

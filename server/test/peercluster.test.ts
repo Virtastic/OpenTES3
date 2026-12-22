@@ -217,6 +217,28 @@ test('on the wire: a spell effect reaches every peer when it is cast, so a borde
   assert.deepEqual([heard(west), heard(east)], [['+shield_probe', '-shield_probe'], ['+shield_probe', '-shield_probe']]);
 });
 
+// Finding 860: the list of who struck an NPC stayed with the peer it walked away from.
+test('on the wire: an NPC struck on one peer\'s side of a border and killed on the other\'s credits both fighters (finding 860)', async (t) => {
+  const { server, p, west, east, westEpoch } = await twoRegions(t, 'peer-secret-blows');
+  const q = await TestClient.connect(server.port);
+  t.after(() => q.close());
+  q.playerId = (await q.joinAsNew('Finisher')).playerId;
+  await q.waitEvent('PlayerList');
+  q.sendCellChange('0,0', 100, 10, 0);
+  await until('both in world', () => server.roster.get(q.playerId!)?.cellKey === '0,0');
+  const ref = { __refnum: { index: 860, contentFile: 0 } };
+  west.sendEvent('ActorHitBy', { ref, cellKey: '-1,0', by: p.playerId! });
+  east.sendEvent('ActorHitBy', { ref, cellKey: '-1,0', by: q.playerId! }); // not its cell: a puppet's blow is nobody's
+  west.sendEvent('ActorCellChange', { ref, cellKey: '-1,0', epoch: westEpoch, toCellKey: '0,0', x: 10, y: 10, z: 0, rotZ: 0 });
+  await west.waitEvent('ActorHandoff', undefined, 5_000);
+  const kill = (deathNo: number) => east.sendEvent('ActorDeath', { ref, cellKey: '0,0', epoch: server.world.epochOf('0,0')!, killerPlayerId: east.playerId!,
+    deathNo, killedRecordId: 'probe860', hitters: [q.playerId!] });
+  kill(1);
+  await until('the finisher is credited', () => q.inbox.events.some((e) => e.name === 'WorldKillCount' && (e.value as { refId: string }).refId === 'probe860'), 5_000);
+  await until('and so is who fought it across the border', () => p.inbox.events.some((e) => e.name === 'WorldKillCount'
+    && (e.value as { refId: string }).refId === 'probe860'), 3_000);
+});
+
 test('on the wire: a blow on a non-canonical avatar goes to the canonical peer, flagged border', async (t) => {
   const { server, p, west, east } = await twoRegions(t, 'peer-secret-border');
   // east drives an avatar of the player but does not own -1,0: it is told so.

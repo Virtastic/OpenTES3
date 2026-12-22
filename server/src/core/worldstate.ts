@@ -36,6 +36,7 @@ import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
+import { RecentBlows } from './blows';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
 import { packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
 import { VariantRegistry, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
@@ -351,7 +352,7 @@ const ACTOR_RELAY_EVENTS = new Set([
 ]);
 // ActorRevive (#293) is ActorDeath's inverse: the doc forgets the death, then it relays.
 // ActorRerolled (OT3-664): the holder's answer to an ActorReroll (a levelled list re-rolled, or not).
-const ACTOR_EVENTS = new Set([...ACTOR_RELAY_EVENTS, 'ActorSnapshot', 'ActorDeath', 'ActorRevive', 'ActorRerolled']);
+const ACTOR_EVENTS = new Set([...ACTOR_RELAY_EVENTS, 'ActorSnapshot', 'ActorDeath', 'ActorRevive', 'ActorRerolled', 'ActorHitBy']);
 
 function coord(v: LValue | undefined): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_ABS_COORD ? v : undefined;
@@ -1948,6 +1949,7 @@ export class WorldState {
       grant: (playerId, cellKey, epoch, snapshot) => {
         const withHomes = snapshotWithHomes(snapshot, cellKey, this.contentActorCell); // OT3-1063 (finding 048)
         this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityGrant', { cellKey, epoch, snapshot: withHomes });
+        this.blows.cellHeld(cellKey); // finding 860
         if (withHomes !== snapshot) this.enqueue(() => this.fileAwayFromGrant(cellKey, withHomes), cellKey);
         this.replayFollows(playerId, cellKey); // a new holder (a restarted peer) learns who follows whom
         if (this.peerMayHold !== undefined) this.replayFights(playerId, cellKey, epoch, withHomes); // finding 615
@@ -1974,6 +1976,7 @@ export class WorldState {
         const doc = await this.cells.get(cellKey);
         doc.actorOverrides = snapshot;
         this.cells.markDirty(cellKey);
+        this.blows.cellLost(cellKey); // finding 860: the fights there stand still until a peer holds it again
       },
     }, {
       // SERVER-AUTHORITATIVE ONLY: the sole entity that may hold a cell's actor authority is
@@ -2637,7 +2640,8 @@ export class WorldState {
       if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.tallyKill(p, cellKey, ref.key, recordId) });
     }
     const vfoe = this.combatOf.get(ref.key); // OT3-319
-    const vhitters = hittersOf(player, body);
+    const vhitters = this.hittersFor(player, body, ref.key, vphase);
+    this.blows.forget(ref.key, vphase);
     const vkill = { recordId: (recordId ?? '').toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
       refKey: ref.key, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) };
     // OT3-269/292: OnDeath for the phase's credited only; before onKill, which forgets the fights.
@@ -3188,6 +3192,25 @@ export class WorldState {
   // crossing hands the actor to another peer, whose copy was an AI-off puppet that may never
   // have heard the fight start; the new holder is told again so the chase goes on.
   private readonly combatOf = new Map<string, number>();
+  /** Finding 860: who landed blows on which actor, kept past the peer that saw them. */
+  private readonly blows = new RecentBlows();
+
+  /** Finding 860: a relayed spell's blow (server.ts combat actorHit). */
+  noteBlow(p: Player, cellKey: string, refKey: string): void {
+    if (p.charId) this.blows.note(cellKey, refKey, this.variantRouteFor(p, cellKey, refKey), p.charId);
+  }
+
+  /** The players online who struck this actor in its last 30 s: what the server heard (finding 860). */
+  recentHitters(refKey: string, vphase?: string): number[] {
+    return this.blows.of(refKey, vphase).flatMap((c) => this.roster.activeForChar(c)?.id ?? []);
+  }
+
+  /** The hitters of a death: the peer's own list and the blows an earlier peer reported (finding 860). */
+  private hittersFor(from: Player, body: LTable, refKey: string, vphase?: string): number[] | undefined {
+    if (from.system !== true) return undefined;
+    const all = new Set([...(hittersOf(from, body) ?? []), ...this.recentHitters(refKey, vphase)]);
+    return all.size > 0 ? [...all] : undefined;
+  }
   // OT3-634: content actors whose shared death the server just FORGOT (liveDeaths: a `reset`
   // unique's 2 h, an open-world mob's 72 h, a legacy story death) but whose body the holder may
   // still have dead. Nothing else stands them up: the engine's own respawn is for Respawn-flagged
@@ -3864,6 +3887,14 @@ export class WorldState {
       this.onActorSnapshot?.(player, cellKey);
       return;
     }
+    if (name === 'ActorHitBy') { // finding 860: a player landed a blow on an actor the peer simulates
+      const cellKey = str(body.get('cellKey'), MAX_CELL_KEY), ref = parseObjRef(body), by = finite(body.get('by'));
+      if (player.system !== true || !cellKey || !ref || by === undefined) { this.invalid(player, name); return; }
+      const fighter = this.roster.get(by);
+      if (this.authority.holderOf(cellKey) !== player.id || !fighter?.inWorld || fighter.system === true || fighter.bot === true || !fighter.charId) return;
+      this.blows.note(cellKey, ref.key, str(body.get(VARIANT_FIELD), MAX_RECORD_ID), fighter.charId);
+      return;
+    }
     // OT3-278: A CHARACTER IN CREATION TALKS ONLY TO ITS OWN ACTORS. It never holds a cell
     // (authorityEnter) and its engine runs the opening's actors locally, so every claim it
     // makes about one (escort follow, a dialogue AITravel, a script Position, a disposition)
@@ -4152,6 +4183,7 @@ export class WorldState {
       // the peer never sent from one it sent that never stood the viewer's copy up.
       log('info', 'world.revive_done', { cellKey, refKey: ref.key, from: player.name });
       this.reviveDone(cellKey, ref.key); // OT3-634
+      this.blows.forget(ref.key, undefined);
       const doc = await this.cells.get(cellKey);
       if (doc.actorDeaths?.[ref.key] !== undefined) {
         delete doc.actorDeaths[ref.key];
@@ -4189,6 +4221,7 @@ export class WorldState {
         if (x !== undefined && y !== undefined && z !== undefined) await this.noteActorAway(cellKey, toCellKey, ref.key, { x, y, z, rotZ: finite(body.get('rotZ')) ?? 0 });
       }
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
+      this.blows.moved(ref.key, toCellKey);
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
         await this.storeFollow(f.cellKey, ref.key);
@@ -4611,6 +4644,8 @@ export class WorldState {
       return;
     }
     this.reviveDone(cellKey, ref.key); // OT3-634: it died again; nothing to stand up
+    const hitters = this.hittersFor(player, body, ref.key); // every player a peer saw land a blow (finding 860)
+    this.blows.forget(ref.key, undefined);
     // OT3-265: the death of a script kill just captured as a character's fact is theirs, not the
     // world's: not recorded in the shared doc and not relayed (the tally below still counts it).
     let phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
@@ -4641,11 +4676,11 @@ export class WorldState {
       return enableTarget && this.refPresentFor(p, cellKey, ref.key);
     };
     const inBase = !phased && player.system === true && this.phaseCapture !== undefined && this.refInBase(cellKey, ref.key);
-    const copyKill = inBase && [finite(body.get('killerPlayerId')), ...(hittersOf(player, body) ?? [])]
+    const copyKill = inBase && [finite(body.get('killerPlayerId')), ...(hitters ?? [])]
       .some((id) => id !== undefined && copyHeld(this.roster.get(id)));
     if (!phased && player.system === true && this.phaseCapture && (!inBase || copyKill)) {
       const killerId = finite(body.get('killerPlayerId'));
-      const hit = hittersOf(player, body) ?? [];
+      const hit = hitters ?? [];
       let n = 0;
       const took: Player[] = [];
       // OT3-1472 (s1344 on 91d737a5): who sees the copy is read BEFORE any death is written. A party
@@ -4697,7 +4732,7 @@ export class WorldState {
         // hide waits DEATH_SHOW_MS (sendDeadHide): a disabled ref's local script does not run. They are
         // this death's witnesses in the tally below (kill count, OnDeath credit), as a variant's phase is.
         const out = lToJs(body) as Record<string, JsLike>;
-        const alt = this.deathMuteAlt(cellKey, ref.key, body, out, this.combatOf.get(ref.key), hittersOf(player, body));
+        const alt = this.deathMuteAlt(cellKey, ref.key, body, out, this.combatOf.get(ref.key), hitters);
         for (const p of took.concat(shownOnly)) {
           copyDeathSeen.add(p.id);
           p.peer.sendEvent('ActorDeath', alt && alt.to(p) ? alt.body : out);
@@ -4746,7 +4781,6 @@ export class WorldState {
     this.followedBy.delete(ref.key);
     this.followWaiters.delete(ref.key); // a corpse is free for nobody
     const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
-    const hitters = hittersOf(player, body); // ...and every player the peer saw land a blow
     if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
     this.combatOf.delete(ref.key);
     delete doc.follows?.[ref.key];

@@ -356,6 +356,8 @@ export interface QuestCtx {
   storyFighters?(lowerGlobal: string): Player[];
   // OT3-292: kill-reached effects from bystanders ([sharing] killEffectCheck, core/killeffects.ts).
   killEffects?: KillEffects;
+  /** Finding 860: who struck this actor in its last 30 s, blows an earlier sim peer saw included. */
+  recentHitters?(refKey: string, vphase?: string): number[];
   /** OT3-616: the content's value of a global (lowercased id; global-defaults.json): what the
    *  engine of a character with no stored value holds. Unset / undefined = not known. */
   globalDefault?(name: string): number | undefined;
@@ -937,6 +939,7 @@ export class Quests {
         if (typeof x === 'number' && Number.isInteger(x) && x > 0 && !hitters.includes(x)) hitters.push(x);
       }
     }
+    for (const id of this.ctx.recentHitters?.(ref.key, vphase) ?? []) if (!hitters.includes(id)) hitters.push(id); // finding 860
     const witnesses: Player[] = [];
     for (const p of this.ctx.roster.inWorld()) {
       if (p.system === true || p.bot || !cellsVisible(p.cellKey, cellKey)) continue;
