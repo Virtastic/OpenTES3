@@ -121,7 +121,14 @@ export default async function run(ctx) {
   const start = { x: 11200, y: -100650, z: 1332 };
   await snap(a, start);
   await talk(ctx, a, rec, `travel:${rec}:${start.x},${start.y},${start.z}`);
-  await ctx.sleep(15_000);
+  // It must stand EAST of B before it follows, or leg 2 is over before it has passed anybody. On its way there it
+  // passes B once too.
+  let dS = Infinity;
+  for (const until = Date.now() + 90_000; dS >= ARRIVED_U && Date.now() < until; await ctx.sleep(1_000)) {
+    const q = (await probeOf(a))[rec];
+    if (q) dS = dist2(q, start);
+  }
+  assert.ok(dS < ARRIVED_U, `leg 2: "${rec}" never got past B's idle avatar to the spot it follows from within 90 s (${Math.round(dS)} u off)`);
   await talk(ctx, a, rec, `follow:${rec}`);
   await snap(a, BEYOND);
   const t1 = Date.now(), track2 = [];
