@@ -8315,6 +8315,46 @@ do
   local sent = math.floor(n / 8)
   check('a 9 fps client plays every jump its friend made, once', jumps >= sent - 1 and jumps <= sent,
     string.format('%d jumps played of %d sent', jumps, sent))
+  -- OT3-1063 finding 577: AS HIGH AS THE FRIEND. The pose of a jump carries their take-off speed where the others
+  -- carry the walk ratio (nothing reads that on a friend's copy); the engine jumps the copy with it.
+  do
+    local wire = function(x) return math.floor(math.min(2, x) * 127.5 + 0.5) / 127.5 end -- netmanager.cpp: one byte
+    local set, at = {}, nil
+    package.loaded['openmw.mp'] = mpStub({ set = function() end, setPuppetJump = function(o, v) set[#set + 1] = v; at = me.controls.jump; check('finding 577: ...of this body', o == me.object) end })
+    local function hop(vel, init)
+      package.loaded['scripts.mp.interp'] = nil
+      local fr, played = dofile('./openmw/files/data/scripts/mp/puppet.lua'), 0
+      fr.engineHandlers.onInit(init or { playerId = 9 })
+      set, at = {}, nil
+      local t0, np, k = now, now, 0
+      while now < t0 + 2 do
+        while np <= now do
+          k = k + 1
+          fr.eventHandlers.MP_Pose({ x = 0, y = 0, z = 0, yaw = 0, pitch = 0, flags = k == 15 and 4 or 0, animVel = k == 15 and vel or 0.5, t = np })
+          np = np + 0.066
+        end
+        fr.engineHandlers.onUpdate(1 / 60)
+        if me.controls.jump then played = played + 1 end
+        now = now + 1 / 60
+      end
+      return played
+    end
+    local shr = require('scripts.mp.shared')
+    for _, c in ipairs({ { 261, 'Acrobatics 35' }, { 438, 'Acrobatics 75' }, { 865, 'Jump 20 points' }, { 4090, 'a Scroll of Icarian Flight' } }) do
+      local n = hop(shr.hopCode and wire(shr.hopCode(c[1])) or 0)
+      check('finding 577: a friend with ' .. c[2] .. ' jumps as high on your screen', n == 1 and #set == 1 and math.abs(set[1] - c[1]) <= 8.1 and not at, n .. ' jumps, speed ' .. tostring(set[1]) .. ' for ' .. c[1])
+    end
+    check('finding 577: control: a pose without a speed is still a jump', hop(0) == 1 and #set == 0)
+    hop(0.5, { actorKey = 'k' })
+    check('finding 577: control: an NPC\'s copy jumps with its own legs', #set == 0)
+    package.loaded['openmw.mp'] = mpStub({ set = function() end })
+    now = 10
+    local npc = io.open('./openmw/apps/openmw/mwclass/npc.cpp'):read('*a')
+    local j = npc:find('float Npc::getJump(', 1, true)
+    local body = npc:sub(j, npc:find('\n    }\n', j, true))
+    check('finding 577: the engine jumps the copy at that speed, unless it cannot jump at all (npc.cpp)',
+      body:find('return 0.f;\n\n        // MULTIPLAYER, finding 577.-if %(const float speed = MWMP::puppetJump%(ptr%.getCellRef%(%)%.getRefNum%(%)%); speed > 0%.f%)\n            return speed;') ~= nil)
+  end
   -- A respawn 3000 u away in the same cell. Before: the render-delayed target swept the line
   -- between the two spots, the distance snap landed on it, and the cooldown held it there.
   now, nextPose, snaps = 20, 20, {}
@@ -30741,6 +30781,26 @@ do
     check('finding 432: control: a held attack adds one pose a press, not one a frame', sent <= 53 * 15 + 60 + 5, sent .. ' poses')
     seen = run(60, 3, true)
     check('finding 432: control: a click in a menu is no swing (finding 381)', seen == 0, tostring(seen))
+    -- OT3-1063 finding 577: the pose of a jump says how fast we leave the ground; no pose more than before.
+    do
+      local out, vmt = {}, {}
+      vmt.__sub = function() return setmetatable({}, vmt) end
+      vmt.__index = { length2 = function() return 9 end }
+      local me = { controls = { use = 0 }, position = setmetatable({}, vmt), rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+      setfenv(chunk, setmetatable({ self = me, shared = require('scripts.mp.shared'), forceUseUntil = 0, lastSend = 0, wasMoving = false,
+        SEND_INTERVAL = 1 / 15, uiModeOpen = function() return false end, useLatches = {}, core = { getRealTime = function() return 100 end },
+        mp = { set = function() end, jumpSpeed = function() return 438 end, sendMove = function(p) out[#out + 1] = p end },
+        types = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return 0 end,
+          getWalkSpeed = function() return 100 end, getCurrentSpeed = function() return 180 end } } }, { __index = _G }))
+      local tick = chunk()
+      for i = 1, 60 do me.controls.jump = i > 30 and i <= 36; tick(10 + i / 60) end
+      local jumpsSent, other = {}, true
+      for _, p in ipairs(out) do if math.floor(p.flags / 4) % 2 == 1 then jumpsSent[#jumpsSent + 1] = p.animVel elseif p.animVel ~= 1.8 then other = false end end
+      check('finding 577: the pose of a jump carries its take-off speed', #jumpsSent == 1 and math.abs(jumpsSent[1] * 2048 - 438) < 0.01, tostring(jumpsSent[1]))
+      check('finding 577: control: the other poses are as they were, and there are no more of them', other and #out <= 17, #out .. ' poses')
+      local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+      check('finding 577: the engine has both halves', lb:find('api["jumpSpeed"]', 1, true) ~= nil and lb:find('api["setPuppetJump"]', 1, true) ~= nil)
+    end
     -- OT3-1063 finding 570: the same pose says WHICH attack it is (bits 6-7), decided at the press as the
     -- engine decides it, so turning a strafe into a charge under a held button neither changes it nor costs a pose.
     local function kinds(moveAt)

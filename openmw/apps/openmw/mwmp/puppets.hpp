@@ -55,6 +55,11 @@ namespace MWMP
     void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId = 0);
     bool isPlayerPuppet(ESM::RefNum ref);
 
+    /** OT3-1063 finding 577: the take-off speed (u/s) of the last jump of the player behind this
+     *  copy, as their own engine worked it out; Npc::getJump uses it for the copy. 0: none yet. */
+    void setPuppetJump(ESM::RefNum ref, float speed);
+    float puppetJump(ESM::RefNum ref);
+
     /** Finding 533, clients: an item another player carries (it is on this client's puppet of them).
      *  Its local script is not run here: OnPCEquip is ours alone, so the script would say "not
      *  worn" for our own copy too (itemscript.hpp). False on the peer. */

@@ -864,6 +864,16 @@ namespace MWMP
                 return;
             setPlayerPuppet(obj.as<MWLua::Object>().id(), on, playerId.value_or(0));
         };
+        // Finding 577: how fast our own body would leave the ground now (0: it cannot jump), and the
+        // speed a friend's copy is to jump with (puppet.lua, from the pose of the friend's jump).
+        api["jumpSpeed"] = []() -> float {
+            const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+            return player.isEmpty() ? 0.f : player.getClass().getJump(player);
+        };
+        api["setPuppetJump"] = [](const sol::object& obj, float speed) {
+            if (obj.is<MWLua::Object>())
+                setPuppetJump(obj.as<MWLua::Object>().id(), speed);
+        };
         // OT3-1063 (finding 022), client: our own player id, for getPlayer() in the party table.
         api["setLocalPlayer"] = [](int playerId) { setLocalPlayer(playerId); };
         api["clearPuppets"] = []() { clearPuppets(); };

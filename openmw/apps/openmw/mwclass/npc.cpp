@@ -1074,6 +1074,10 @@ namespace MWClass
         if (stats.isParalyzed() || stats.getKnockedDown() || stats.isDead())
             return 0.f;
 
+        // MULTIPLAYER, finding 577: a friend's copy jumps as its friend did, not with its own Acrobatics of 5.
+        if (const float speed = MWMP::puppetJump(ptr.getCellRef().getRefNum()); speed > 0.f)
+            return speed;
+
         const GMST& gmst = getGmst();
         const MWMechanics::MagicEffects& mageffects = stats.getMagicEffects();
         const float encumbranceTerm = gmst.fJumpEncumbranceBase->mValue.getFloat()

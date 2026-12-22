@@ -99,6 +99,12 @@ namespace MWMP
             static std::unordered_map<ESM::RefNum, PuppetAiState, RefNumHash, RefNumEq> s;
             return s;
         }
+        // Finding 577: friend's copy -> the take-off speed of its friend's last jump.
+        std::unordered_map<ESM::RefNum, float, RefNumHash, RefNumEq>& puppetJumps()
+        {
+            static std::unordered_map<ESM::RefNum, float, RefNumHash, RefNumEq> s;
+            return s;
+        }
     }
 
     void setPuppet(ESM::RefNum ref, bool on)
@@ -112,6 +118,7 @@ namespace MWMP
         {
             puppets().erase(ref);
             playerPuppets().erase(ref);
+            puppetJumps().erase(ref);
             puppetAi().erase(ref);
         }
     }
@@ -178,6 +185,21 @@ namespace MWMP
         return localPlayerId();
     }
 
+    void setPuppetJump(ESM::RefNum ref, float speed)
+    {
+        // 4096: the most the pose's byte can say (shared.lua hopCode).
+        if (speed > 0.f && isPlayerPuppet(ref))
+            puppetJumps()[ref] = std::min(speed, 4096.f);
+        else
+            puppetJumps().erase(ref);
+    }
+
+    float puppetJump(ESM::RefNum ref)
+    {
+        const auto it = puppetJumps().find(ref);
+        return it == puppetJumps().end() ? 0.f : it->second;
+    }
+
     bool isPlayerPuppet(ESM::RefNum ref)
     {
         return !playerPuppets().empty() && playerPuppets().find(ref) != playerPuppets().end();
@@ -209,6 +231,7 @@ namespace MWMP
     {
         puppets().clear();
         playerPuppets().clear();
+        puppetJumps().clear();
         puppetAi().clear();
         pending().clear();
     }

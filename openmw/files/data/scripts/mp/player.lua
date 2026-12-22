@@ -327,6 +327,10 @@ local function sendPose(now)
     local walkSpeed = types.Actor.getWalkSpeed(self)
     local animVel = walkSpeed > 0 and (types.Actor.getCurrentSpeed(self) / walkSpeed) or 0
     local flags = poseFlags()
+    if jumpQueued and mp.jumpSpeed then -- finding 577: how high our copies are to jump
+        local okJ, v = pcall(mp.jumpSpeed)
+        if okJ then animVel = shared.hopCode(v) end
+    end
     mp.sendMove({
         x = pos.x,
         y = pos.y,
