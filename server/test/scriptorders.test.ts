@@ -58,7 +58,7 @@ function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, 
   const toPeer = () => peer.sent.filter((s) => s.name === 'ScriptOrder');
   return { orders, peer, add, tick, toPeer, owned };
 }
-const o = (kind: string, args: Record<string, JsLike>, ref = REF, script = 'ambushscript'): OrderInput =>
+const o = (kind: string, args: Record<string, JsLike>, ref: ObjRef = REF, script = 'ambushscript'): OrderInput =>
   ({ kind, cellKey: '0,0', ref, args: { ...args, order: true }, script });
 
 test('ScriptOrders: forwarded to the holder with by = the reporter, never the order flag', async () => {
@@ -804,4 +804,30 @@ test('ScriptOrders: finding 514: two characters at the same quest step order the
   // The shared original (nobody's copy) still takes the same order once, whoever sends it.
   assert.equal(await r.orders.handle(c, walk()), 'forwarded');
   assert.equal(await r.orders.handle(d, walk()), 'idempotent');
+});
+
+// Finding 672: the order meter kept a row per (character, actor, kind) for as long as the world ran.
+// Runtime actors get a new id each, so on a world up for weeks the map never stopped growing.
+test('ScriptOrders: the rate meter forgets what is over a minute old, and nothing newer', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const size = (): number => (r.orders as unknown as { rates: Map<string, number[]> }).rates.size;
+  let most = 0;
+  for (let i = 0; i < 40_000; i++) { // one order on a new actor every 1.5 s: seventeen hours
+    r.tick(1_500);
+    await r.orders.handle(a, o('combat', { on: true, target: 'player' }, { kind: 'net', netId: i, key: `n:${i}` } as unknown as ObjRef));
+    most = Math.max(most, size());
+  }
+  assert.ok(most <= 4_200, `the meter reached ${most} rows`);
+  // A meter still counting is never dropped, or the limit would lift: fill one actor's minute, crowd
+  // the map with others past the point where it is swept, and the next order is still refused.
+  const b = r.add(8, 'Bo');
+  for (let i = 0; i < ScriptOrders.MAX_PER_REF_KIND_PER_MIN; i++) {
+    assert.equal(await r.orders.handle(b, o('ai', { package: 'travel', x: i * 10, y: 5, z: 0 })), 'forwarded');
+  }
+  for (let i = 0; i < 9_000; i++) {
+    const c = r.add(100 + i, `C${i}`);
+    await r.orders.handle(c, o('combat', { on: true, target: 'player' }, { kind: 'net', netId: 50_000 + i, key: `n:${50_000 + i}` } as unknown as ObjRef));
+  }
+  assert.equal(await r.orders.handle(b, o('ai', { package: 'travel', x: 990, y: 5, z: 0 })), 'rate');
 });

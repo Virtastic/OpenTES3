@@ -243,6 +243,7 @@ export class ScriptOrders {
   /** Finding 124: one-shot relative stat orders, key -> { net, first } (see the header). */
   private readonly modNet = new Map<string, { net: number; first: number }>();
   private readonly rates = new Map<string, number[]>(); // rate key -> times
+  private ratesSweepAt = ScriptOrders.MAX_REMEMBERED;
   /** OT3-1652: (holder session, phase copy, actor) -> the werewolf state last forwarded. */
   private readonly werewolf = new Map<string, boolean>();
   /** OT3-357: refKey -> the travel / wander order waiting for another player's conversation. */
@@ -264,6 +265,13 @@ export class ScriptOrders {
     if (times.length >= max) { this.rates.set(key, times); return false; }
     times.push(at);
     this.rates.set(key, times);
+    if (this.rates.size >= this.ratesSweepAt) {
+      // Finding 672: a row whose newest order is over a minute old counts for nothing (the filter
+      // above empties it), so only those go. The next sweep waits for the map to double: a crowd
+      // of live rows is not walked again on every order.
+      for (const [k, ts] of this.rates) if (at - (ts[ts.length - 1] ?? 0) >= 60_000) this.rates.delete(k);
+      this.ratesSweepAt = Math.max(ScriptOrders.MAX_REMEMBERED, this.rates.size * 2);
+    }
     return true;
   }
 
