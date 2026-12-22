@@ -131,12 +131,17 @@ namespace MWMP::Aggro
         float threatOf(Key who) const;
         bool empty() const { return mEntries.empty(); }
         std::size_t size() const { return mEntries.size(); }
+        /** The actor really fights a player side in this table (it has a Combat package for one).
+         *  Only such a fight can end: see Registry::endFight. */
+        void noteFight() { mFought = true; }
+        bool fought() const { return mFought; }
         Key current() const { return mCurrent; }
         void setCurrent(Key who) { mCurrent = who; }
         void clear()
         {
             mEntries.clear();
             mCurrent = 0;
+            mFought = false;
         }
         const std::unordered_map<Key, Entry>& entries() const { return mEntries; }
 
@@ -145,6 +150,7 @@ namespace MWMP::Aggro
 
         std::unordered_map<Key, Entry> mEntries;
         Key mCurrent = 0;
+        bool mFought = false;
     };
 
     /** One table per actor copy. */
@@ -154,6 +160,11 @@ namespace MWMP::Aggro
         Table* find(Key actor);
         Table& get(Key actor);
         void erase(Key actor);
+        /** `actor` is out of combat: its table is forgotten. True when a fight it really fought
+         *  ended under it (its last target vanished): the actor then resets. False for one that
+         *  took a blow and never fought back, or that an effect over time still burns after its
+         *  reset: healing those made them impossible to kill (finding 531). */
+        bool endFight(Key actor);
         void clear() { mTables.clear(); }
         std::size_t size() const { return mTables.size(); }
 

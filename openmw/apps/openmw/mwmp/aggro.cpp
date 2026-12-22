@@ -303,6 +303,16 @@ namespace MWMP::Aggro
         mTables.erase(actor);
     }
 
+    bool Registry::endFight(Key actor)
+    {
+        const auto it = mTables.find(actor);
+        if (it == mTables.end())
+            return false;
+        const bool ended = !it->second.empty() && it->second.fought();
+        mTables.erase(it);
+        return ended;
+    }
+
     int Registry::support(Key healer, Key ally, float amount, const Tunables& t)
     {
         if (healer == 0 || ally == 0 || !(amount > 0.f) || !(t.heal > 0.f))

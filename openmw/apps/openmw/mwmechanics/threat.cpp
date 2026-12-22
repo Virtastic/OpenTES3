@@ -317,6 +317,8 @@ namespace MWMechanics::Threat
         // It attacked on sight: those players are engaged without a hit.
         for (const auto& [owner, s] : sides)
             table.engage(owner, s.dist, t);
+        if (!sides.empty())
+            table.noteFight(); // finding 531: this fight can end, and reset the actor
 
         const bool had = !table.empty();
         const auto dropped = table.tick(
@@ -415,16 +417,15 @@ namespace MWMechanics::Threat
         if (reg.size() == 0)
             return;
         const Key self = keyOf(actor);
-        MWMP::Aggro::Table* t = reg.find(self);
-        if (t == nullptr)
-            return;
         // The fight ended under the table (its last target vanished, died, or the engine gave
         // up the chase): the table has emptied, so the actor resets as it does after a drop.
-        const bool had = !t->empty();
-        reg.erase(self);
+        // Finding 531: only a fight it fought. An actor that takes blows and does not fight back
+        // (Fight 0 with an OnPCHitMe local) is out of combat with its attacker in the table every
+        // frame: resetting it healed it to full after each blow, and it could not be killed.
+        const bool ended = reg.endFight(self);
         // Never a guard or a pursuer: their fights are vanilla (no table is kept for them; this
         // only guards a table left from before the actor turned to pursuit).
-        if (had && !seq.isInPursuit() && !actor.getClass().isClass(actor, "Guard"))
+        if (ended && !seq.isInPursuit() && !actor.getClass().isClass(actor, "Guard"))
             reset(actor, seq);
     }
 

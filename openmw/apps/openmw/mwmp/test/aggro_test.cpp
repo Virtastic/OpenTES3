@@ -262,6 +262,39 @@ static void testPlayerIds()
     CHECK(reg.playerOf(A, 0) == 4);
 }
 
+// OT3-1063 finding 531: the reset ("everyone left: forgive and heal to full") is for a fight that
+// was fought. An actor that takes a blow and does not fight back (Fight 0 with an OnPCHitMe local:
+// vampire cattle, Hroldar) is out of combat on its next AI frame with the attacker still in its table:
+// it was healed to full after every blow and could not be killed. Live 2026-12-18: a dead player's
+// spark enchantment re-entered the bear's table each frame, 15 resets in a row.
+static void testIdleReset()
+{
+    Tunables t;
+    Registry reg;
+    // Struck, never in combat: no reset, however often it is struck.
+    for (int blow = 0; blow < 3; ++blow)
+    {
+        reg.get(NPC).hit(A, 100.f, t);
+        reg.get(NPC).damage(A, 8.f, false, t);
+        CHECK(!reg.endFight(NPC));
+        CHECK(reg.find(NPC) == nullptr);
+    }
+    // A fight that ended under the table (its last target vanished) still resets, once.
+    reg.get(NPC).hit(A, 100.f, t);
+    reg.get(NPC).noteFight();
+    CHECK(reg.endFight(NPC));
+    CHECK(!reg.endFight(NPC));
+    // An effect over time that outlives the reset pulls again, and heals nothing.
+    reg.get(NPC).damage(A, 0.4f, true, t);
+    CHECK(!reg.endFight(NPC));
+    // A fought table that emptied on its own was reset where it emptied (chooseTarget).
+    reg.get(NPC).hit(A, 100.f, t);
+    reg.get(NPC).noteFight();
+    reg.get(NPC).remove(A);
+    CHECK(!reg.endFight(NPC));
+    CHECK(!reg.endFight(0));
+}
+
 static void testParse()
 {
     Tunables t;
@@ -292,6 +325,7 @@ int main()
     testSupport();
     testPerCopy();
     testPlayerIds();
+    testIdleReset();
     testParse();
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
