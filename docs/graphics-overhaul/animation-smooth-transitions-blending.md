@@ -6,7 +6,7 @@ engine code, `openmw/files/settings-default.cfg` and `fsroot/resources/vfs/`.
 ## Where this stands (OT3-2570, 2026-12-22)
 
 **The switch is in: `?animblend=1`, off on every tier,** on the live `[fx] off` list. Page and server only, no engine rebake. **Never seen in the game yet**; scenario s2570 films
-the same movements without and with it. On for everybody is the maintainer's question (row 72), after seeing the films.
+the same movements without and with it. On for everybody is the maintainer's question (row 72), after seeing the films. **Not for Christmas** (pass 330): the two engine fixes of OT3-2571 are not written, so the switch stays off.
 
 What is below was measured outside the game: the engine's own blend code and loader, built natively, on all 162 retail animation files (people, beast races, creatures, first-person
 hands, werewolf).

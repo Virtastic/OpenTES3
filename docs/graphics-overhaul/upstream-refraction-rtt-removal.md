@@ -2,6 +2,8 @@
 
 > **Rebuild (pass 328): obsolete, step 2.** !5501 was worth it for the second walk through the scene on the CPU. From a list that walk costs next to nothing. The graphics time of the pass stays, so look again at low.
 
+> **Pass 330: how much is drawn twice is now computed,** and a distance limit is the cheap half of the gain: [`water-refraction-distance.md`](water-refraction-distance.md).
+
 Pass 60 (2026-12-04). Run-free: upstream MR text, our `openmw/` tree and `play/index.html`. Priority **P1**
 (the largest CPU saving upstream made since our fork), **effort L**, port only after a look A/B.
 

@@ -208,6 +208,8 @@ SSAO, HDR, god rays, generated maps (memory and passes).
 s989 with `MEASURE_TIER=low`, 1 lane, off/on per item: `?lampamb=0.08`, `?skin=1`, `?indoorshadow=0`, `?volfog=1`,
 `?shadowdist=768`. Views: Balmora street, a tavern, Seyda Neen. The Arc decides items 1 and 3 (CPU).
 
+**Out of date from here on (pass 330):** the next build fills `gpuMs=` on WebGPU (OT3-1893, `5dd422188`), and `?aniso=` exists (OT3-2487). What is still missing is a small laptop to read it on.
+
 **Item 2 cannot be judged yet** (pass 322: `g1-gpu-time.diff` is the way, [`webgpu-gpu-time.md`](webgpu-gpu-time.md)). It needs GPU time on an integrated GPU, and WebGPU reports none: `gpuMs=-` by code
 (`play/index.html:612`), on all 11318 live WebGPU lines that carry the field (OT3-1893). The device already asks for `timestamp-query`
 (`omw_webgpu.cpp:79`); nothing uses it. Two timestamps a pass, read back every 60th frame, would fill the field (est.

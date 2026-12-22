@@ -3382,3 +3382,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - INDEX: OT3-1127 (lower resolution) enters low's list, stars leave it; mid unchanged; high's rebuild row has a computed share.
 - Next: the first build with 1320 to 1322 (s2097, s2005, s2581 on an idle machine), then the reasons outdoors, then a week of live `gpuMs=`.
 - Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 330 (one hour with the pictures; step 1 on low and mid; the water's second picture)
+
+- `christmas-look-review.md` (new): ten looks, five of them questions, for the build of 23 December. Two gaps found on the way and closed by the scenario agent: contact shadows (on, never judged on dry ground) and the lighter rain had no picture planned.
+  Read: s2096 records low with the old rain water only, so a yes needs low recorded after the answer; the plan now does that. Sun cap, day colours and indoor shadows need no new pipelines.
+- `webgpu-step1-low-mid.md` (new), computed: the rebuild's cull model at the pose of the Balmora street, live draws on low (93 windows), ranges for the costs. Net: low 34% (28 to 41), mid 24% (19 to 30), high 21%. Pass 329's 27 to 29% for high used 1,762 draws; one outdoor log of
+  `fa9f1157` shows 2,115 to 2,556. The counting needs a build of `ot3-fan-wgen`, not the Christmas one.
+- `water-refraction-distance.md` (new), read and computed: the refraction has no distance limit; on high 304 merged parts are drawn again in Vivec, 177 of them beyond 8,192 units.
+- Corrected: `perf-kept-draws-what-moves.md`, `low-tier-looks.md` (GPU time and `?aniso=` exist now), `pictures-2026-12-22.md` (lamp shadows are merged off), rows 63 and 72.
+- Next: judge the pictures of 23 December; read the outdoor `draws=` on mid from them; then s2581's count on a build of `ot3-fan-wgen`.
+- Notes only; no bake, sweep, push or deploy. The two models ran for ten seconds each; no test was needed.

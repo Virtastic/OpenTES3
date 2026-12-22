@@ -61,6 +61,7 @@ Times are for an idle machine, computed with 4.3 µs saved a draw (bench differe
 ## For the rebuild
 
 - **No baseline from `fa9f1157` or `e737b718`.** Measure on the next build, 20 s or more after a load.
-- **Step 1 takes mostly cheap draws.** Computed for Balmora on high, idle: 431 draws, about 6 µs of recording and 4.2 µs of cull each, 4.4 ms of the 15 to 16.5 ms the plan expects: 27 to 29%, where the gate asks for 25%. The cull figure is older
-  than 1320 and may be too high. So the gate is within reach, without margin.
+- **Corrected by pass 330 ([`webgpu-step1-low-mid.md`](webgpu-step1-low-mid.md)): high about 21%, not 27 to 29; low about 34, mid about 24.** The sum below divides by a frame of 1,762 draws, and today's high tier draws over 2,000 outdoors.
+- **Step 1 takes mostly cheap draws.** Pass 329's sum, for Balmora on high, idle: 431 draws, about 6 µs of recording and 4.2 µs of cull each, 4.4 ms of the 15 to 16.5 ms the plan expects: 27 to 29%, where the gate asks for 25%. The cull figure is older
+  than 1320 and may be too high. The gate judges low and mid, not high.
 - A review for correctness by another agent (OT3-2628) found no refusal that has to be added, so these costs stand. `[fx] off = ["wgkeep"]` turns keeping off for everybody.
