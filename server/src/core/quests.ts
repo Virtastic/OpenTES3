@@ -2132,6 +2132,13 @@ export class Quests {
           h.peer.sendEvent('GlobalVarUpdate', { name, value });
           first ??= h;
         }
+        // Finding 616: THE OTHER PEERS HEAR IT, as they hear a player's own write below: each engine has its
+        // own copy of the variable, and a script in a town another peer runs kept reading the old one.
+        // The same rules as there: never a `story` one, and an isolated one only once it is somebody's.
+        // No loop: the receiver files the value before it writes it (quests.lua), so it is not sent back.
+        if (!story && (!isolated || first)) {
+          for (const pr of this.ctx.allPeers?.() ?? []) if (pr.id !== player.id) pr.peer.sendEvent('GlobalVarUpdate', { name, value });
+        }
         // OT3-278: a story value the peer holds is one character's, for as long as they play.
         // OT3-670: ...unless someone else is fighting an actor whose script reads it.
         if (isolated) { if (first) { this.notePeerStory(lower, name, first.charId); this.yieldPeerStory(lower, name, value, first.charId); } }

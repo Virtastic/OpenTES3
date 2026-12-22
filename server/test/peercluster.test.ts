@@ -184,6 +184,22 @@ test('on the wire: the owner\'s actor stream for a border cell reaches the other
   assert.ok(!west.inbox.actorBatches.some((b) => b.batch.epoch === westEpoch), 'the holder is not sent its own stream');
 });
 
+// Finding 616: a script variable an NPC's script changes on one peer was stored and told to the player it
+// belongs to, and to no other peer. A script reading it in a town another peer runs kept the old value.
+test('on the wire: a global one peer\'s script wrote reaches the other peers, once, and never comes back (finding 616)', async (t) => {
+  const { server, p, west, east } = await twoRegions(t, 'peer-secret-globals');
+  const charId = server.roster.get(p.playerId!)!.charId;
+  const heard = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'GlobalVarUpdate')
+    .map((e) => e.value as { name: string; value: number }).filter((v) => v.name.startsWith('Probe616')).map((v) => `${v.name}=${v.value}`);
+  west.sendEvent('GlobalVarUpdate', { name: 'Probe616World', value: 5 });            // nobody's: the world's own state
+  west.sendEvent('GlobalVarUpdate', { name: 'Probe616Mine', value: 7, charId });     // caused by this player
+  await until('east hears both', () => heard(east).length >= 2, 3_000);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(heard(east), ['Probe616World=5', 'Probe616Mine=7']);
+  assert.deepEqual(heard(west), [], 'the writer is not told its own value');
+  assert.deepEqual(heard(p), ['Probe616Mine=7'], 'the player hears what is theirs, as before');
+});
+
 test('on the wire: a blow on a non-canonical avatar goes to the canonical peer, flagged border', async (t) => {
   const { server, p, west, east } = await twoRegions(t, 'peer-secret-border');
   // east drives an avatar of the player but does not own -1,0: it is told so.
