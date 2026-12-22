@@ -15,7 +15,7 @@
 // is Seyda Neen, where an ex_nord_door_01 stands for the trip back.
 // RETAIL DATA + managed peer + TEST_HOOKS. Needs a peer rebuild. Unrun.
 import assert from 'node:assert/strict';
-import { toughen } from './_journey.mjs';
+import { barsOf, toughen } from './_journey.mjs';
 import { scriptMove } from './_contract.mjs';
 import { globalNow } from './_house.mjs';
 import { RETAIL, killUntil, realTables, standingExpr } from './_phase.mjs';
@@ -28,7 +28,7 @@ export const timeoutMs = 30 * 60_000;
 const VARUS = 'varus vatinius', QUEST = 'il_grandmaster';
 const COUNCIL = 'Ebonheart, Grand Council Chambers', PIT = 'Vivec, Arena Pit', PIT_AT = '15 640 -315';
 const inPit = `String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(PIT.toLowerCase())}`;
-const hp = async (c) => Number(await c.eval('window.omw.state.health ?? 0'));
+const hp = async (c) => (await barsOf(c))?.c ?? 0; // the peer's report (selfStats)
 
 async function intoPit(ctx, c, via) {
   seam(ctx, c, 'into the Arena Pit by PositionCell (the walk is not played)');
@@ -59,7 +59,7 @@ export default async function run(ctx) {
   ctx.log('ok: A fell, respawned outside the pit, and the duel is over for them');
 
   // --- 3. The second try: he fights without being struck first.
-  await a.waitFor('Number(window.omw.state.health ?? 0) > 0', 60_000, 'A is up again');
+  await a.waitFor('Number(String(window.omw.state.selfStats||"0").split("/")[0]) > 0', 60_000, 'A is up again');
   await toughen(ctx, a, 5);
   await intoPit(ctx, a, 'ex_nord_door_01');
   await duelReads(ctx, a, 1, 30_000, 'the second duel');
