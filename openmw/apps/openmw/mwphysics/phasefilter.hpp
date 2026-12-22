@@ -102,7 +102,8 @@ namespace MWPhysics
     // blocked each other, so a body standing in a doorway held everyone on the peer and each
     // owner was pulled back to it. Both bodies avatars and the rule off (mp.setPlayerCollision,
     // from the server's flags): they pass. MOVEMENT ONLY -- projectiles and melee keep
-    // phasesCollide, so a duel's bolts and a party heal still land.
+    // phasesCollide, so a duel's bolts and a party heal still land. Finding 688: the same on a client,
+    // where a party friend's copy is not tagged (ghosts.lua) and blocked our way.
     inline bool avatarBodiesPass(const btCollisionObject* me, const btCollisionObject* other)
     {
         const auto* mine = static_cast<const PtrHolder*>(me->getUserPointer());

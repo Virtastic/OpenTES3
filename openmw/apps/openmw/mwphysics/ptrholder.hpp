@@ -62,8 +62,9 @@ namespace MWPhysics
         bool isPhased() const { return mPhaseMask.any(); }
 
         /// OT3-505: this body is a remote player's AVATAR on the sim peer (mwmp/puppets.hpp
-        /// setAvatar). Two avatar bodies do not block each other when the server's rule says
-        /// players do not collide (phasefilter.hpp bodiesCollide). Atomic like the mask.
+        /// setAvatar) or, on a client, our own or another player's copy (finding 688). Two of them
+        /// do not block each other when the server's rule says players do not collide
+        /// (phasefilter.hpp bodiesCollide). Atomic like the mask.
         void setAvatarBody(bool avatar) { mAvatarBody.store(avatar, std::memory_order_relaxed); }
 
         bool isAvatarBody() const { return mAvatarBody.load(std::memory_order_relaxed); }

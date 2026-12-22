@@ -14503,8 +14503,14 @@ do
   check('OT3-505: two avatar bodies pass only when the rule says so; projectiles keep the phase test alone',
     pf:find('return theirs != nullptr && theirs->isAvatarBody() && !MWMP::playerCollision();', 1, true) ~= nil
     and io.open('./openmw/apps/openmw/mwphysics/projectileconvexcallback.hpp'):read('*a'):find('phasesCollide(mCaster, proxy)', 1, true) ~= nil
-    and ps:find('actor->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum())); // OT3-505', 1, true) ~= nil
-    and ps:find('foundActor->second->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum()));', 1, true) ~= nil)
+    and ps:find('actor->setAvatarBody(isPlayersBody(ptr)); // OT3-505', 1, true) ~= nil
+    and ps:find('foundActor->second->setAvatarBody(isPlayersBody(ptr));', 1, true) ~= nil)
+  -- Finding 688: on a client too, and party friends with them: untagged (their heal bolts land), so only
+  -- this rule lets us walk past one who stands in a doorway.
+  check('finding 688: our own body and a friend\'s copy are players\' bodies on a client',
+    ps:find('return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref) || ptr == MWMechanics::getPlayer();', 1, true) ~= nil)
+  local spp = lb:match('api%["setPlayerPuppet"%] = (.-)\n        };') or ''
+  check('finding 688: a copy that stands already learns it is a player\'s', spp:find('->phaseTagChanged(', 1, true) ~= nil)
   -- OT3-1858: the mask is wider than one word, so "untagged" is a null phasedHolderOf (no holder, or
   -- a holder with no tag), not mask 0.
   check('an untagged mover collides with everything',

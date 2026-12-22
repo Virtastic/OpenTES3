@@ -965,6 +965,11 @@ namespace MWMP
             if (!obj.is<MWLua::Object>())
                 return;
             setPlayerPuppet(obj.as<MWLua::Object>().id(), on, playerId.value_or(0));
+            // Finding 688: the live physics body learns it is a player's, as with setAvatar below.
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (!ptr.isEmpty())
+                MWBase::Environment::get().getWorld()->phaseTagChanged(
+                    ptr, phaseMaskOf(ptr.getCellRef().getRefNum()));
         };
         // Finding 577: how fast our own body would leave the ground now (0: it cannot jump), and the
         // speed a friend's copy is to jump with (puppet.lua, from the pose of the friend's jump).
@@ -998,8 +1003,8 @@ namespace MWMP
             if (!ptr.isEmpty() && ptr.getClass().isActor())
                 ptr.getClass().getCreatureStats(ptr).setPlayerBody(on);
         };
-        // OT3-505, sim peer: the server's rule ([rules] playerCollision, world pvp) for avatar
-        // bodies blocking each other. true = they block (the default, as before).
+        // OT3-505: the server's rule ([rules] playerCollision, world pvp) for players' bodies (the
+        // peer's avatars; finding 688: ours and our friends' on a client) blocking each other. true = they block (the default, as before).
         api["setPlayerCollision"] = [](bool on) { setPlayerCollision(on); };
         // OT3-105: the avatar's player is busy (menu/dialogue) -- peer AI starts no fight with it.
         api["setAvatarBusy"] = [](const sol::object& obj, bool busy) {

@@ -57,8 +57,8 @@ local retired = {} -- obj.id -> obj
 --   * it is a GHOST (MP_PlayerGhost on): GHOST_PHASE, like the ghost target copy -- it neither
 --     blocks us nor takes our arrows/bolts/blows, and is not activatable (isGhost);
 --   * PLAYERS DO NOT BLOCK PLAYERS (SessionWelcome.flags.playerCollision == false) while world
---     pvp is off: a stranger's body gets PLAYER_PHASE. Party members stay solid so a heal bolt
---     still lands on them; with pvp on every body stays solid (the client does not know who is
+--     pvp is off: a stranger's body gets PLAYER_PHASE. Party members stay untagged so a heal bolt
+--     still lands on them (we walk past them: phasefilter.hpp avatarBodiesPass, finding 688); with pvp on every body stays solid (the client does not know who is
 --     in a duel with whom, and a duel needs bolts that land).
 -- Either way OUR body is tagged VIEWER_PHASE (setViewerTag): two tagged objects with disjoint
 -- keys never meet (mwphysics/phasefilter.hpp), and an untagged one meets everything.
