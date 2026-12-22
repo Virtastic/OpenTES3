@@ -208,6 +208,26 @@ A page says once, at its next start, how each of its runs ended, online and in s
   memory; `unresponsive`: it hung and was closed; `crash`: anything else. No memory figures: those are in the `last run` line.
 - Not told by the `last run` line: a player who never comes back, private windows, a browser whose storage was cleared, `?clientlog=0`.
 
+## Why is anybody on WebGL2? (finding 1397)
+
+Every page start and every step down from WebGPU writes one line: log event `client.log`, metric
+`omwmp_client_renderer_total{what,to,why}`; `deploy/mp-health.py` prints the table with the browser family (`fam`).
+
+- `[renderer] boot to=webgl2 why=no-adapter fam=firefox`: what a page started on. `to="webgpu"` is the rest of the players.
+- `[renderer] step to=webgpu why=gpu-stuck fam=chrome-desktop`: a fault while playing. `to`: `webgpu` started anew, `lighter`
+  in place, `webgl2` for this visit, `panel` the page waits for the player (four reloads in ten minutes).
+
+| `why` at a start on WebGL2 | what it means |
+|---|---|
+| `setting`, `url` | the player's own choice |
+| `default`, `disabled-by-server` | the server does not offer WebGPU to this browser, or has it switched off |
+| `no-navigator-gpu` | the browser has no WebGPU |
+| `no-adapter`, `no-device`, `request-*`, `missing-*`, `software-adapter` | the browser has it, this card or driver does not |
+| `failed-this-tab:<fault>` | the fault came twice within 30 minutes; WebGPU again at a page load 30 minutes later |
+| `failed-this-browser:<fault>` | remembered for 14 days or until the next engine version |
+
+A page counts at every start. The faults and their order: `docs/sp-with-friends/1311-one-refused-pipeline-was-webgl2.md`.
+
 ## `/admin` two-factor (OT3-638)
 
 `/admin` answers from the internet behind the owner sign-in (DECISIONS-V2, OT3-535 decision 1), so

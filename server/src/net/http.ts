@@ -544,6 +544,24 @@ export function observeClientBootStuck(text: string): string | undefined {
   return stage;
 }
 
+// Finding 1397: `[renderer] boot|step to=<webgpu|webgl2|lighter|panel> why=<reason> fam=<browser family>`: what each page
+// started on, every step down from WebGPU, and why. The reasons are the page's own (play/index.html RENDERER,
+// RENDERER_BOOT); `failed-this-tab:<why>` and `failed-this-browser:<why>` keep the fault that put the player there.
+const RENDERER_RE = /^\[renderer\] (boot|step) to=([a-z0-9]+) why=(\S+)/;
+const RENDERER_TO = new Set(['webgpu', 'webgl2', 'lighter', 'panel']);
+const RENDERER_WHY = new Set(['url', 'setting', 'policy', 'default', 'disabled-by-server', 'engine-without-webgpu', 'wgsl-miss',
+  'no-navigator-gpu', 'no-probe', 'no-adapter', 'no-device', 'request-adapter-threw', 'request-adapter-failed', 'request-adapter-timeout',
+  'request-device-timeout', 'missing-feature', 'missing-wgsl', 'software-adapter', 'device-lost', 'rt-oom-lost', 'rt-oom', 'gpu-oom',
+  'gpu-errors', 'gpu-errors-pipeline', 'gpu-stuck', 'start-failed', 'start-refused', 'boot-killed', 'lost-again']);
+export function observeClientRenderer(text: string): string | undefined {
+  const m = RENDERER_RE.exec(text);
+  if (!m) return undefined;
+  const [, mark = '', fault] = /^(failed-this-(?:tab|browser):)?([^:]*)/.exec(m[3]!)!;
+  const to = RENDERER_TO.has(m[2]!) ? m[2]! : 'other', why = RENDERER_WHY.has(fault!) ? mark + fault : 'other';
+  metrics.clientRenderer.inc({ what: m[1]!, to, why });
+  return `${m[1]} ${to} ${why}`;
+}
+
 // Finding 1212: THE BROWSER'S OWN CRASH REPORTS. Chrome and Edge post why a page died to the address its
 // Reporting-Endpoints header names (deploy/Caddyfile): body.reason 'oom' or 'unresponsive', none for any other crash.
 // One line each, without the page's address (its query may carry what the page was opened with) and with only the
@@ -714,6 +732,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         observeClientMemory(text); // OT3-642
         observeClientLastRun(text); // finding 1211
         observeClientBootStuck(text); // finding 1393
+        observeClientRenderer(text); // finding 1397
         observeClientDraws(text); // OT3-1074
         observeClientActorDraws(text); // OT3-1108
         observeClientGpuClass(text); // OT3-1499 IG4

@@ -27,7 +27,7 @@ export const HW = () => gpu(adapter(['texture-compression-bc']));
 export function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost?: number; failed?: string;
   ls?: Map<string, string>; ss?: Map<string, string>; globals?: Record<string, unknown>;
   policy?: unknown; worlds?: () => Promise<unknown> } = {}) {
-  const logs: [string, string | undefined][] = [], overlays: string[] = [];
+  const logs: [string, string | undefined][] = [], counted: string[] = [], overlays: string[] = [];
   const ls = opt.ls ?? new Map<string, string>(opt.stored ? [['opentes3.renderer', opt.stored]] : []);
   if (opt.policy) ls.set('opentes3.rendererPolicy', JSON.stringify(opt.policy));
   const fetched: string[] = [];
@@ -53,7 +53,8 @@ export function boot(search: string, opt: { stored?: string | null; gpu?: unknow
     document: { getElementById: (id: string) => (id === 'canvas' ? main : null),
       createElement: () => { const c = canvas('hidden'); created.push(c); return c; }, body: { appendChild: () => {} } },
     Event: class { type: string; constructor(t: string) { this.type = t; } },
-    append: (t: string, c?: string) => logs.push([t, c]),
+    // The lines the server counts (finding 1397) apart: every boot and every step writes one.
+    append: (t: string, c?: string) => { if (/^\[renderer\] (boot|step) to=/.test(t)) counted.push(t); else logs.push([t, c]); },
     fatalOverlay: (t: string) => overlays.push(t),
     omwGpuOverlay: (t: string) => overlays.push(t),
     setTimeout: (f: () => void, ms?: number) => { if (ms !== 15000) f(); }, // 15000: the probe's patience (finding 1314)
@@ -66,5 +67,5 @@ export function boot(search: string, opt: { stored?: string | null; gpu?: unknow
   g.window = g;
   Object.assign(g, opt.globals);
   vm.runInNewContext(`${block('RENDERER')}\n${block('RENDERER_BOOT')}`, g);
-  return { g, logs, overlays, ls, ss, main, fetched, created, gpuAsked: () => gpuAsked, reloaded: () => reloaded, synced: () => synced };
+  return { g, logs, counted, overlays, ls, ss, main, fetched, created, gpuAsked: () => gpuAsked, reloaded: () => reloaded, synced: () => synced };
 }

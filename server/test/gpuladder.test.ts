@@ -6,6 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { observeClientRenderer } from '../src/net/http';
+import { renderMetrics } from '../src/metrics';
 import { adapter, boot as bootPage, HW, html, indexUrl } from './rendererboot';
 
 const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
@@ -191,4 +193,44 @@ test('1319: a frame the graphics card never finishes, and no word of a loss: Web
   // The device is lost or being made: other steps have that.
   let st = 2; const m = await page(); m.start(() => st, { _omw_webgpu_stuck_frame: () => 7, _omw_webgpu_stuck_pipelines: () => 0 }); m.pass(5); st = 4; m.pass(600);
   assert.equal(m.reloaded(), 0);
+});
+
+test('1397: every step down and every boot say where to and why, in one form the server counts', opts, async () => {
+  const said = (p: Any): Any => p.counted;
+  const a = await page(); a.start(); a.pass(300); a.g.omwWebGpuDeviceLost(1, LOST);
+  assert.deepEqual(said(a), ['[renderer] boot to=webgpu why=policy fam=chrome-desktop', '[renderer] step to=webgpu why=device-lost fam=chrome-desktop']);
+  const b = await next(a); b.start(); b.pass(300); b.g.omwWebGpuDeviceLost(1, LOST);
+  assert.equal(said(b)[1], '[renderer] step to=webgl2 why=device-lost fam=chrome-desktop');
+  const c = await next(b);
+  assert.deepEqual(said(c), ['[renderer] boot to=webgl2 why=failed-this-tab:device-lost fam=chrome-desktop']);
+  // The other steps.
+  const one = async (f: (p: Any) => void) => { const p = await page(); p.start(); p.pass(60); f(p); return said(p)[1]; };
+  assert.match(await one((p) => p.g.omwWebGpuError(3, 'no memory')), /step to=webgpu why=gpu-oom /);
+  assert.match(await one((p) => p.g.omwWebGpuError(2, '[Invalid RenderPipeline "x"] is invalid.')), /step to=webgpu why=gpu-errors-pipeline /);
+  assert.match(await one((p) => p.g.omwWebGpuFail('start-failed', 'x')), /step to=webgl2 why=start-failed /);
+  assert.match(await one((p) => p.g.omwWebGpuRtOom('SceneColor', 'oom', 1, 4, 1, 1e6, false)), /step to=(lighter|webgpu) why=rt-oom /);
+  // Nobody asked for WebGPU: the player's own choice, a server that does not offer it to this browser, an old engine.
+  const own = await page({ ls: new Map([['opentes3.renderer', 'webgl2']]) });
+  assert.deepEqual(said(own), ['[renderer] boot to=webgl2 why=setting fam=chrome-desktop']);
+  const off = await page({ boot: { policy: { webgpu: 'opt-in', webgpuFor: [] } } });
+  assert.deepEqual(said(off), ['[renderer] boot to=webgl2 why=default fam=chrome-desktop']);
+  const none = await page({ boot: { gpu: undefined } });
+  assert.deepEqual(said(none), ['[renderer] boot to=webgl2 why=no-navigator-gpu fam=chrome-desktop']);
+  const old = await page(); old.g.omwRendererEngineReady({ canvas: 'orig' });
+  assert.match(said(old)[1], /step to=webgl2 why=engine-without-webgpu /);
+  // The page that stops reloading itself.
+  assert.match(html, /append\('\[renderer\] step to=panel why=lost-again/);
+
+  // The server counts them; the words are a closed set, as anybody can post.
+  assert.equal(observeClientRenderer(said(a)[1]), 'step webgpu device-lost');
+  assert.equal(observeClientRenderer(said(c)[0]), 'boot webgl2 failed-this-tab:device-lost');
+  assert.equal(observeClientRenderer('[renderer] boot to=webgl2 why=missing-feature:texture-compression-bc fam=-'), 'boot webgl2 missing-feature');
+  assert.equal(observeClientRenderer('[renderer] step to=moon why=x{y="z"} fam=-'), 'step other other');
+  assert.equal(observeClientRenderer('[renderer] webgpu (asked by policy)'), undefined);
+  const counted = renderMetrics().split('\n').filter((l) => l.startsWith('opentes3_client_renderer_total{') && l.includes('to="webgpu"'));
+  assert.equal(counted.length, 1); for (const l of ['what="step"', 'why="device-lost"', '} 1']) assert.ok(counted[0]!.includes(l), counted[0]);
+  // Every reason the page can give is one the server knows.
+  const page_ = html, whys = [...page_.matchAll(/omwWebGpuFail\('([a-z0-9-]+)'|gpuBroken\('([a-z0-9-]+)'|reason: '([a-z0-9-]+)'|return fb\('([a-z0-9-]+)'\)/g)].map((m) => m[1] || m[2] || m[3] || m[4]!);
+  assert.ok(whys.length > 10);
+  for (const w of whys) assert.equal(observeClientRenderer(`[renderer] step to=webgl2 why=${w} fam=-`), `step webgl2 ${w}`);
 });

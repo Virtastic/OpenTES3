@@ -156,7 +156,7 @@ seen_session = set(); lua_errors = 0; err_sessions = defaultdict(set); data_setu
 # OT3-258: the WebGPU opt-in. Only boots that asked for a renderer report one (index.html sends no
 # renderer= field for a default WebGL2 boot), so all of this stays empty until someone opts in.
 renderer_w = Counter(); renderer_adapter = Counter(); renderer_choice = Counter(); gpu_lost = 0
-renderer_failed = Counter(); gpu_err = 0  # OT3-255/258: WebGPU failures while running (each reloads that tab onto WebGL2), uncaptured errors
+renderer_failed = Counter(); renderer_steps = Counter(); gpu_err = 0  # OT3-255/258: WebGPU failures while running (each reloads that tab onto WebGL2), uncaptured errors
 gpu_software = Counter()  # OT3-960: WebGPU refused because the adapter was a software one (WebGL2 instead), by adapter
 frame_by_renderer = defaultdict(lambda: ([], []))
 num = lambda s: re.sub(r'\d[\d.:x]*', 'N', s)
@@ -243,10 +243,14 @@ for e in lines():
             if 'software-adapter' in t and 'failed-this-tab:' not in t and not t.startswith('[renderer] engine adapter='):
                 eng = re.search(r'software-adapter \(\w+: ([^\s)]+)', t)  # the engine's: (<why>: <vendor>/<arch> <description>)
                 gpu_software[(f(t, 'adapter') or (eng[1] if eng else '?')) + (f" ({f(t, 'desc')})" if f(t, 'desc') else '')] += 1
-            if t.startswith('[renderer] engine adapter='):
+            st = re.match(r'\[renderer\] (boot|step) to=(\S+) why=(\S+) fam=(\S+)', t)
+            if st:  # finding 1397: what each page started on, each step down, and why
+                renderer_steps[f"{st[1]:4s} {st[2]:7s} {st[3]} ({st[4]})"] += 1
+            elif t.startswith('[renderer] engine adapter='):
                 pass  # the engine's adapter differs from the probe's: in telemetry from then on
             elif t.startswith('[renderer] webgpu failed: '):  # a running WebGPU gave up: device-lost | gpu-errors | start-failed | start-refused | software-adapter
-                renderer_failed[t[len('[renderer] webgpu failed: '):].split(' ')[0]] += 1
+                if 'reloading on webgpu' not in t:  # finding 1311: the first time it starts WebGPU anew
+                    renderer_failed[t[len('[renderer] webgpu failed: '):].split(' ')[0]] += 1
             else:
                 renderer_choice[t[len('[renderer] '):].split(' adapter=')[0][:120]] += 1  # one per opted-in boot (OT3-255)
         elif t.startswith('[gpu] '):
@@ -294,6 +298,8 @@ print(f"hitches: {hitch} visible windows with a frame of 500 ms or more, {hitch_
 print('frame time by tier (visible play windows; frameMs high = CPU-bound, low with low fps = GPU-bound):\n' + ('\n'.join(
     f"  {k:5s} fps p50 {q(v[0], .5)} p10 {q(v[0], .1)} | frameMs p50 {q(v[1], .5)} p90 {q(v[1], .9)} ({len(v[0])} windows)"
     for k, v in sorted(frame_by_tier.items())) or '  (no frameMs yet)'))
+if renderer_steps:
+    print(f"renderer: page starts (boot) and steps down while running (step), where to, why and in which browser (finding 1397):\n{top(renderer_steps, 20)}")
 if renderer_w or renderer_choice or gpu_lost or renderer_failed or gpu_software:
     print(f"renderer opt-in (WebGPU rollout, OT3-258): boots by choice:\n{top(renderer_choice, 8)}")
     print(f"...telemetry windows by renderer:\n{top(renderer_w, 8)}\n...by adapter:\n{top(renderer_adapter, 8)}\n...WebGPU device losses: {gpu_lost}")

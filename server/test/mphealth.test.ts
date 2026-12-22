@@ -67,11 +67,17 @@ test('mp-health.py: renderer opt-in section only when a boot opted in', existsSy
     line({ event: 'client.log', session: 's1', text: '[renderer] webgpu failed: gpu-errors (30 in 10 s, last type=2: Invalid BindGroup) -- reloading on webgl2' }),
     line({ event: 'client.log', session: 's2', text: '[renderer] webgpu failed: device-lost (reason=1) -- reloading on webgl2' }),
     line({ event: 'client.log', session: 's3', text: '[renderer] webgpu failed: device-lost (reason=1) -- reloading on webgl2' }),
+    line({ event: 'client.log', session: 's4', text: '[renderer] webgpu failed: gpu-stuck (frame 7 did not finish in 20 s) -- reloading on webgpu, lighter (R4)' }),
+    line({ event: 'client.log', session: 's4', text: '[renderer] step to=webgpu why=gpu-stuck fam=chrome-desktop' }),
+    line({ event: 'client.log', session: 's5', text: '[renderer] boot to=webgl2 why=no-adapter fam=firefox' }),
     tel(' renderer=webgpu rAsk=policy adapter=intel/gen-12hp gpuLost=0 gpuErr=12'),
     tel(' renderer=webgpu rAsk=policy adapter=intel/gen-12hp gpuLost=0 gpuErr=0'),
   ].join('\n') + '\n');
   const out3 = execFileSync('python3', [script, '--log', failed, '--hours', '1'], { encoding: 'utf8' });
   srcMatch(out3, /given up while running[^\n]*\n\s+2\s+device-lost\n\s+1\s+gpu-errors\n/);
+  assert.ok(!/given up while running[^.]*gpu-stuck/.test(out3), 'WebGPU started anew: not given up');
+  srcMatch(out3, /\n\s+1\s+step webgpu\s+gpu-stuck \(chrome-desktop\)\n/);
+  srcMatch(out3, /\n\s+1\s+boot webgl2\s+no-adapter \(firefox\)\n/);
   srcMatch(out3, /WebGPU windows with uncaptured GPU errors: 1/);
   assert.ok(!/boots by choice:[^.]*webgpu failed/.test(out3), 'a failure is not a boot choice');
 });

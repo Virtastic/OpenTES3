@@ -51,7 +51,9 @@ export default async function run(ctx) {
   assert.equal(await a.eval('window.omw.state.state'), 'Joined', 'leg 1: the fallback client did not join');
   const la = await pageLines(a);
   assert.ok(la.includes(FALLBACK_LINE), `leg 1: the page never logged the one-line reason "${FALLBACK_LINE}"`);
-  assert.equal(la.filter((l) => l.startsWith('[renderer]')).length, 1, 'leg 1: more than one [renderer] line');
+  // Finding 1397: beside it one 'boot to=' line for the server to count.
+  assert.deepEqual(la.filter((l) => l.startsWith('[renderer]') && l !== FALLBACK_LINE).map((l) => l.replace(/ fam=\S+$/, '')),
+    ['[renderer] boot to=webgl2 why=no-navigator-gpu'], 'leg 1: other [renderer] lines than the reason and the start');
   ctx.log(`leg 1 PASS: no navigator.gpu -> ${da.chosen} (${da.reason}), joined, "${FALLBACK_LINE}"`);
   await a.close();
 
