@@ -21,6 +21,12 @@ counts by a global (632), every actor whose own script resurrects it (630), ever
 actor a quest's script sets on another (638). Finding 704 (OT3-2099: a follower's hunters when the leader leaves) was fixed by
 another lane.
 
+**Played by a party of two, without the engine** (OT3-2547): `server/test/bloodmoondrops.test.ts` plays every quest here that has
+a plan, Raven Rock included, against the real server with the retail phase tables: together, with the friend's page closed over
+each step, and with a friend who comes along from the middle on. Afterwards the friend must reach the end alone. The model speaks
+every line and writes the stages the game's scripts write; it runs no script, no walk and no fight, so a stage a script never
+reaches would not show. It found 1273, and a few plans play one of two roads only (`NOT_ONE_ROAD` in `partydrops.ts`).
+
 ## The quests
 
 | quest | stages | solo | party | strangers | run | open |
