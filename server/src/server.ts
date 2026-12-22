@@ -3836,6 +3836,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     recordOf: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey) ?? contentTable.speakerRef(refKey)?.id, // OT3-1476: a script fight names its actor
     assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
     allies: () => config.phases.forkAllies, // OT3-553
+    killAhead: (charId, recordId) => contentTable.killAhead(recordId, lowerJournal(playerStore.getCached(charId)?.journal)), // finding 567
     storyUnlicensed: () => config.phases.storyUnlicensedFork, // OT3-644
     onForked: (p, cellKey, refKey) => { // OT3-563; finding 136
       world.dropFollowOnTurn(p.charId, refKey);
@@ -4038,7 +4039,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const a = forks.find(kill.cellKey, kill.refKey, phase)?.actors.get(kill.refKey);
     return a !== undefined && a.begunBy !== p.charId && killEffects.spared(kill, p);
   };
-  world.variantGuest = (p, cellKey, refKey, phase, recordId) => escorts.guestOf(p.charId, cellKey, refKey, phase) || onlyWatches(p, cellKey, refKey, phase, recordId); // findings 496, 567
+  world.variantGuest = (p, cellKey, refKey, phase, recordId) => escorts.guestOf(p.charId, cellKey, refKey, phase) || onlyWatches(p, cellKey, refKey, phase, recordId)
+    || forks.watches(p.charId, cellKey, refKey, phase, recordId); // findings 496, 567, 778
   // OT3-1063 findings 645 and 743: the body of an NPC who walked with somebody, settled before the `dead`
   // facts take the copy off the holder: what each of them finds on it is kept with them
   // (followerpack.ts bury), and the holder is asked first when nobody ever looked into it. Its quest

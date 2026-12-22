@@ -92,7 +92,7 @@ import { metrics } from '../metrics';
 import { census } from '../metrics';
 import type { CellFacts, Fact } from './facts';
 import { layer, standsAsShared } from './layers';
-import { placedHere, stands } from './relocate';
+import { stands } from './relocate';
 import type { BlowOpts, ForeignOpts, VariantDeath, VariantStats, VariantWeaken } from './variants';
 
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
@@ -258,6 +258,8 @@ export interface ForkDeps {
   ownsId?(id: string): boolean;
   /** OT3-553: do a victim's siders join its fork ([phases] forkAllies)? Absent = true, vanilla. */
   allies?(): boolean;
+  /** Finding 567: does a quest of theirs under way still need this one dead? */
+  killAhead?(charId: string, recordId: string): boolean;
   /** OT3-563: `refKey` now fights `attacker` in a fork (a new fork or one joined). The server drops
    *  the ORIGINAL's follow of the attacker (a companion that turned on its leader stops following). */
   onForked?(attacker: ForkPlayer, cellKey: string, refKey: string): void;
@@ -410,10 +412,11 @@ export class PhaseForks {
     const foe = req.walk ? {} : { combat: p.id };
     if (req.walk && this.deps.walkRoom?.(req.cellKey) === false && !this.makeWalkRoom(req.cellKey)) return this.capped(p, req, 'walks');
     const mayJoin = (f: Fact | undefined): boolean => (req.walk ? stands(req.cellKey, f) && f?.t !== 'forked' : standsAsShared(f, req.cellKey));
+    const theirs = (c: string): boolean => mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey]) && (c === p.charId || !this.elsewhere(c, req.cellKey, req.refKey, [world, p.charId], actorId));
     const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
     if (running && this.deps.keyOf(world, req.cellKey) === running.phase) {
-      const join = running.members.filter((c) => mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey]) || c === world);
+      const join = running.members.filter((c) => theirs(c) || c === world);
       if (!this.deps.writeFacts(join, req.cellKey, req.refKey, { t: 'forked', id: running.id })) {
         this.rollback(join, req.cellKey, req.refKey, running.id);
         count('refused_write');
@@ -441,7 +444,7 @@ export class PhaseForks {
     // stands in); an attacker with a story of their own about X (they killed X long ago and now help
     // a friend) fights beside them and keeps it.
     const members = [p.charId, world, ...listed].filter((c) => c === world
-      || (wanted(c) === mine && mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey])));
+      || (wanted(c) === mine && theirs(c)));
     const uniq = [...new Set(members)];
 
     if (this.deps.hasRoom && !this.deps.hasRoom(req.cellKey, req.walk === true)
@@ -559,7 +562,7 @@ export class PhaseForks {
     // went to the members only, so the actor stood again in that friend's own world with their
     // GetDeadCount saying it was killed (finding 163's mismatch, through a fork). Every human
     // witness in the fork's phase takes the death with the members.
-    const extra = this.latecomers(f, d);
+    const extra = this.latecomers(f, d).filter((c) => !this.elsewhere(c, d.cellKey, d.refKey, f.members, a.recordId));
     const there = new Set<string>(); // finding 693
     for (const id of d.witnesses ?? []) {
       const w = this.deps.player(id);
@@ -610,7 +613,7 @@ export class PhaseForks {
     const f = this.find(d.cellKey, d.refKey, d.phase);
     if (f?.actors.get(d.refKey)?.state !== 'live') return [];
     const spared = new Set((d.spared ?? []).map((id) => this.deps.player(id)?.charId)); // finding 1180: it is not their kill
-    return [...f.members.filter((c) => !spared.has(c)), ...this.latecomers(f, d).filter((c) => standsAsShared(this.deps.facts(c, d.cellKey)?.[d.refKey], d.cellKey))];
+    return [...f.members.filter((c) => !spared.has(c)), ...this.latecomers(f, d).filter((c) => standsAsShared(this.deps.facts(c, d.cellKey)?.[d.refKey], d.cellKey) && !this.elsewhere(c, d.cellKey, d.refKey, f.members, d.recordId))];
   }
 
   /** Finding 630: a script's Resurrect stood a fork's copy up again while another fight of the same
@@ -769,7 +772,7 @@ export class PhaseForks {
     // Everybody who stands here is in every fight of it, as a friend who walks in is (join).
     const here = this.here(into).map((p) => p.charId).filter((c) => into.members.includes(c));
     for (const a of into.actors.values()) {
-      const open = a.state !== 'live' ? [] : here.filter((c) => standsAsShared(this.deps.facts(c, cellKey)?.[a.refKey], cellKey));
+      const open = a.state !== 'live' ? [] : here.filter((c) => this.shares(c, into, a));
       if (open.length) this.deps.writeFacts(open, cellKey, a.refKey, { t: 'forked', id: into.id });
     }
     metrics.phaseForks.inc({ result: 'merged' });
@@ -822,12 +825,21 @@ export class PhaseForks {
     }
   }
 
-  /** Is the opponent the one `charId` has? Finding 778: not when a quest of theirs set him down elsewhere in the cell,
-   *  and the fight is with one who stands somewhere else. */
+  /** Finding 778: has `charId` this NPC elsewhere in the cell, where a quest of theirs set him down, while the fight is with
+   *  the one of `of`? Then he is not theirs to lose, unless a quest under way still needs him dead (as finding 567). */
+  private elsewhere(charId: string, cellKey: string, refKey: string, of: readonly string[], recordId?: string): boolean {
+    const at = (c: string) => layer(this.deps.facts(c, cellKey)?.[refKey], 'moved'), mine = at(charId);
+    if (mine?.here !== true || mine.cell !== cellKey || of.some((c) => c !== charId && at(c)?.pos.join() === mine.pos.join())) return false;
+    return !(recordId !== undefined && this.deps.killAhead?.(charId, recordId) === true);
+  }
+  /** Is the opponent the one `charId` has? */
   private shares(charId: string, f: Fork, a: ForkActor): boolean {
-    const x = this.deps.facts(charId, f.cellKey)?.[a.refKey];
-    if (!standsAsShared(x, f.cellKey)) return false;
-    return !placedHere(f.cellKey, x) || f.members.some((m) => layer(this.deps.facts(m, f.cellKey)?.[a.refKey], 'moved')?.pos.join() === x.pos.join());
+    return standsAsShared(this.deps.facts(charId, f.cellKey)?.[a.refKey], f.cellKey) && !this.elsewhere(charId, f.cellKey, a.refKey, f.members);
+  }
+  /** Finding 778: does `charId` only look on at the end of this fight's opponent, their own standing elsewhere? */
+  watches(charId: string, cellKey: string, refKey: string, phase: string, recordId?: string): boolean {
+    const f = this.find(cellKey, refKey, phase);
+    return f !== undefined && f.actors.get(refKey)?.state !== 'gone' && this.held(charId, cellKey, refKey)?.id !== f.id && this.elsewhere(charId, cellKey, refKey, f.members, recordId);
   }
 
   private join(f: Fork, charId: string, theirs = false): void {

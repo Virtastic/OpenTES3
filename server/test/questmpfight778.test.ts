@@ -10,13 +10,17 @@ const THUG = 80, GUIDE = 81, PLACE = 4300;
 type World = Awaited<ReturnType<typeof questWorld>>;
 type Who = Awaited<ReturnType<World['join']>>;
 
+const HOMES = { 'actor-homes.json': { [CELL]: { [`c:${THUG}:0`]: 1, [`c:${GUIDE}:0`]: 1 } } };
+/** `p`'s quest sets the guide down. */
+async function setDown(w: World, p: Who): Promise<void> {
+  p.c.sendEvent('ActorAI', { ref: R(GUIDE), cellKey: CELL, epoch: w.epoch, position: { x: PLACE, y: 4300, z: 10, rotZ: 0 } });
+  p.c.sendEvent('ScriptEffect', { ref: R(GUIDE), cellKey: CELL, kind: 'move', args: { x: PLACE, y: 4300, z: 10, rotZ: 0 }, script: '@dialogue:guide' });
+  await p.c.waitUntil(() => w.fact(p, GUIDE)?.t === 'moved', 'the guide is set down');
+}
 async function scene(t: test.TestContext): Promise<{ w: World; ada: Who; bo: Who }> {
-  const w = await questWorld(t, { [THUG]: 'thug', [GUIDE]: 'guide' },
-    { tables: { 'actor-homes.json': { [CELL]: { [`c:${THUG}:0`]: 1, [`c:${GUIDE}:0`]: 1 } } } });
+  const w = await questWorld(t, { [THUG]: 'thug', [GUIDE]: 'guide' }, { tables: HOMES });
   const ada = await w.join('Ada'), bo = await w.join('Bo');
-  bo.c.sendEvent('ActorAI', { ref: R(GUIDE), cellKey: CELL, epoch: w.epoch, position: { x: PLACE, y: 4300, z: 10, rotZ: 0 } });
-  bo.c.sendEvent('ScriptEffect', { ref: R(GUIDE), cellKey: CELL, kind: 'move', args: { x: PLACE, y: 4300, z: 10, rotZ: 0 }, script: '@dialogue:guide' });
-  await bo.c.waitUntil(() => w.fact(bo, GUIDE)?.t === 'moved', 'the guide is set down');
+  await setDown(w, bo);
   assert.equal(await w.blow(ada, THUG), 'forked');
   assert.equal(await w.blow(ada, GUIDE), 'forked');
   await settle(300);
@@ -81,5 +85,33 @@ test('finding 778: the leader has killed him already, or their quest has sent hi
     assert.deepEqual(await guide(w, bo), [], 'nobody in the leader\'s world');
     assert.equal(w.fact(ada, GUIDE), undefined, 'and he is back in the friend\'s own');
     assert.equal(w.fact(bo, THUG)?.t, 'forked', 'the thug fights them both');
+  });
+});
+
+test('finding 778: the leader kills hers while the friend\'s own quest has him elsewhere: he still stands there for the friend', async (t) => {
+  for (const two of [false, true]) await t.test(two ? 'with another opponent' : 'alone', async (t2) => {
+    const w = await questWorld(t2, { [THUG]: 'thug', [GUIDE]: 'guide' }, { tables: HOMES });
+    const ada = await w.join('Ada'), bo = await w.join('Bo');
+    await setDown(w, bo);
+    await w.party(ada, bo);
+    await settle(300);
+    if (two) assert.equal(await w.blow(ada, THUG), 'forked');
+    assert.equal(await w.blow(ada, GUIDE), 'forked');
+    const vphase = w.server.world.avatarPhaseKey(w.server.roster.get(ada.id)!, CELL)!;
+    for (const i of two ? [GUIDE, THUG] : [GUIDE]) {
+      w.peer.sendEvent('ActorHitBy', { ref: R(i), cellKey: CELL, epoch: w.epoch, vphase, by: ada.id });
+      await settle(100);
+      w.peer.sendEvent('ActorDeath', { ref: R(i), cellKey: CELL, epoch: w.epoch, vphase, deathNo: i, killedRecordId: i === GUIDE ? 'guide' : 'thug', killerPlayerId: ada.id, hitters: [ada.id] });
+    }
+    await ada.c.waitUntil(() => w.fact(ada, GUIDE)?.t === 'dead', 'he is dead for her');
+    await settle(300);
+    assert.ok(evs(bo.c, 'ActorDeath').some((v) => JSON.stringify(v['ref']) === JSON.stringify(R(GUIDE))), 'the friend saw him fall');
+    assert.equal(w.fact(bo, GUIDE)?.t, 'moved');
+    const kills = (p: Who, id: string) => (w.server.playerStore.getCached(p.charId) as { kills?: Record<string, number> }).kills?.[id] ?? 0;
+    assert.deepEqual([kills(ada, 'guide'), kills(bo, 'guide')], [1, 0]);
+    if (two) assert.equal(w.fact(bo, THUG)?.t, 'dead', 'the other one was his fight too');
+    assert.equal(w.server.social.partyLeave(w.server.roster.get(bo.id)!.accountKey), 'ok');
+    await settle(2500);
+    assert.deepEqual(await guide(w, bo), [['rest', PLACE]]);
   });
 });
