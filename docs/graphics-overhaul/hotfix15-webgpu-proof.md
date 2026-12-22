@@ -1,5 +1,11 @@
 # Hotfix 15 WebGPU proof plan (OT3-1065 pass 308)
 
+> **Pass 321 (2026-12-22): three changes before the run.** (1) s1711 is fixed on `ot3-fan-hf15scen` (`3f244df60`). (2) s1712 as
+> written cannot pass: OT3-1799 clamps every canvas to 5.5 MP, so none is 9144 wide. It is replaced: section 3 and
+> `~/opentes3-work/gfx-diffs-combined/hf15-s1712-r2.diff`. (3) **Land `hf15-canvas-one-owner.diff` before the bake**
+> ([`canvas-size-one-owner.md`](canvas-size-one-owner.md)): without it OT3-1799 leaves the engine drawing 36 MP behind a
+> clamped canvas, s1712 leg A fails, and WebGL2 on a 4K screen at 100% shows a cropped picture (from code, not seen).
+
 Notes only. What the next bake + harness run must show before the hotfix 15 WebGPU fixes (OT3-1787..1794) go from
 Awaiting Bake/Sweep to Merged. Head at writing: `090884916` (OpenTES3). All runs: `HARNESS_LANES=1`,
 `HARNESS_RETRY=0`, `HARNESS_GPU=intel` (Arc A750, ANGLE gl-egl), engine baked with `OMW_WEBGPU=1 TEST_HOOKS=1`,
@@ -27,7 +33,8 @@ frameMs p50 WebGPU <= 1.05x WebGL2. Breaking any one rolls that family back to W
 | OT3-1787 | `[gpu] wgsl miss` on objects/terrain/groundcover -> `omwWebGpuFail('wgsl-miss')` -> reload on WebGL2 (`76699fe80`, page only) | **none fires it on a full bake** (no miss is the goal). New **s1711** (below). Negative proof: every scenario in section 2 logs no `[renderer] webgpu failed: wgsl-miss` | s1711: reloaded page decided `webgl2`, `fellBack`, reason `failed-this-tab:wgsl-miss`, client Joined, world draws (`omw_wgpu_last_draws` gone, GL draws > 0) |
 | OT3-1788 | sky root binds 1x1 maskMap default (`8b7011e1e`, engine) | **s1000** (sky/weather) and **s992** night walk | no `textures missing maskMap` line; `missingTextures=0` / `missTextures=0` across clouds, night sky and the moon views (before: 12 per sky draw) |
 | OT3-1789 | <= 2 sync pipelines per frame, rest `createRenderPipelineAsync`, pending draws skipped (`38c892614`) | **s988** (vista, warm probe), **s992**, **s994** | `omw_wgpu_pipelines_async(1)` (started) > 0 on a cold boot, `(3)` asyncFailed = 0, `(0)` pending = 0 once settled; no frame > 250 ms `pipelineMs`; no page-unresponsive; after warm `pipelines_after_warmup` <= 12 |
-| OT3-1790 | request adapter `maxTextureDimension2D` capped 16384 (`1548fcf72`) | any WebGPU boot logs it; size stress in new **s1712** | log `[gpu] limits: maxTextureDimension2D=16384 (adapter 16384)` on the Arc (or adapter value if lower); s1712: canvas > 8192 px wide, no `omw-depth`/`omw-pp-scene` validation error, `missTextures=0`, draws > 0 |
+| OT3-1790 | request adapter `maxTextureDimension2D` capped 16384 (`1548fcf72`) | any WebGPU boot logs it; **s1712 leg B** (the page's caps lifted: with them no window under 12:1 reaches 8192 px, so on shipped settings this fix is a safety net) | log `[gpu] limits: maxTextureDimension2D=16384 (adapter 16384)` on the Arc (or adapter value if lower); canvas, surface and post targets all 9144x720, no WebGPU error, `missTextures=0`, draws > 200 |
+| OT3-1799 | the canvas element's size is clamped to 5.5 MP (`cf88d2e18`) + `hf15-canvas-one-owner.diff` | **s1712 leg A** (DPR 3, 1280x635 -> 1280x720, the live 36 MP sequence); `canvasclamppage.test.ts`, `canvasoneowner.test.ts` | canvas <= 5.5 MP at the window's aspect; the last `[gpu] surface configured` **and** `[gpu] post targets` have the canvas's size; a 9144x3936 write is clamped; draws > 200. Without the one-owner fix: "the engine draws 8001x4500 (36.0 MP) behind a 3128x1760 canvas" |
 | OT3-1791 | bootquiet.lua: actors at 0,0 AI off until the restore teleport (`dafccc3a2`, client Lua) | not WebGPU-specific; Lua runner covers it; harness: **s178** (restart rejoin) / any returning-character join, plus new **s1713** if s178 does not log it | client log `MP_BootQuiet on` then `off` (leave 0,0 / record applied / 30 s); no combat sound or hit events in the client log between boot and restore; never on the peer |
 | OT3-1792 | loading-screen prewarm from localStorage, two boots same profile (`1cb6e8cc3`) | new **s1714** (two boots, one profile) | boot 1: `omw_wgpu_prewarm(0)=0` (idle, nothing recorded); boot 2: phase 2 (ready) or 3 (timed out, a FAIL for the Arc), `prewarm(1)` total > 0, `(3)` done == total, `(4)` failed = 0, loading hold <= 3000 ms; boot 2 `pipelines_async(2)` deferredDraws in the first 10 s < boot 1's; `?wgprewarm=0` leg: phase 0 |
 | OT3-1793 | `[telemetry]` health fields + server counter (`cf31b339f`) | every WebGPU scenario (fields appear on the line); unit: `glperf`/`clientdraws` tests | `[telemetry] ... missModules= missTextures= missUniforms= skippedDraws= keptDraws= pendingPipelines= asyncFail= texSkipped=` on WebGPU, absent on WebGL2; `/metrics` shows the counter at 0 for the run |
@@ -52,9 +59,17 @@ Pinned without a browser by a `server/test/s17xxplan.test.ts`, like s1614.
   `allowRendererFallback: /wgsl-miss/`. Assert `[renderer] webgpu failed: wgsl-miss ... reloading on webgl2`, the
   reload decides webgl2 with reason `failed-this-tab:wgsl-miss`, Joined again. Control leg: `... wgsl miss:
   sky.frag ...` (not a scene template) must NOT reload within 15 s.
-- **s1712 wide canvas (OT3-1790).** Window 9144x3936 css px at DPR 1 (or 4572x1968 at `--force-device-scale-factor=2`).
-  Assert the limits line, no `[gpu] validation`/`invalid` line naming `omw-depth`, `omw-pp-scene`, `omw-pp-depth`,
-  and `omw_wgpu_last_draws` > 200 after settle. SKIP with a NOTE when the adapter reports < 9144.
+- **s1712 canvas size past the budget (OT3-1799 + OT3-1790), rewritten in pass 321.** One retail client, three boots, about
+  6-8 min (estimate). Written and checked without a browser (`server/test/s1712plan.test.ts`, 3 tests); **not run**.
+  - *Viewport:* CDP `Emulation.setDeviceMetricsOverride` (`mobile: false`), as s991's tablet view does. It sets width and DPR
+    exactly, works headless, survives a reload, and a second call is a real `resize`. `--force-device-scale-factor` cannot
+    change in mid-run.
+  - *Leg A, caps as shipped:* DPR 3, 1280x635, reload, join; then 1280x720. Assert the OT3-1799 row at boot and after the
+    resize, then write 9144x3936 to the canvas in one task and read it back.
+  - *Leg B, caps lifted:* 9144x720 at DPR 1 (6.6 MP, est. 0.7 GB of post targets; 9144x3936 would want 3.9 GB of the Arc's
+    8). Assert the OT3-1790 row. SKIP with a NOTE when the adapter reports < 9144.
+  - *What lifts the clamp:* only `window.__maxPixels` and `window.__maxRenderPixels`, set by `newDocScript` when the URL has
+    `s1712=lift`. `?ss=` and the DPR cannot: both end at `__maxRenderPixels`. No page switch exists, and none is needed.
 - **s1713 quiet join (OT3-1791)** only if s178 lacks the log: character logs out mid-fight at Seyda Neen bandits,
   logs back in; assert `MP_BootQuiet` on/off order and zero `[combat]`/hit sound lines before the restore teleport.
 - **s1714 prewarm two boots (OT3-1792).** One persistent `userDataDir`, same account, same engine. Boot 1: walk
@@ -77,4 +92,5 @@ Pinned without a browser by a `server/test/s17xxplan.test.ts`, like s1614.
 2. Pinned sweep worktree; `SCENARIOS="s1000 s1001 s1002 s1010 s1011 s1012 s1013 s988 s994 s1280 s1614 s1712 s1714 s1715 s1716"`,
    then `HARNESS_RENDERER=both SCENARIOS="s992"`, then `SCENARIOS="s1613 s1711 s178"`.
 3. Grep every client log for the section-0 strings; one table per ticket on Plane, then INDEX/GATE-EVIDENCE.
-Cost: about 2.5-3 h at one lane. Risk: s1712's canvas may exceed the Arc's swapchain in ANGLE; it SKIPs then.
+Cost: about 2.5-3 h at one lane. Before step 1: apply `hf15-canvas-one-owner.diff` and `hf15-s1712-r2.diff`. On a bake without the
+first one, leg A asks the Arc for about 3.9 GB of targets: run s1712 last then, and expect it to fail.

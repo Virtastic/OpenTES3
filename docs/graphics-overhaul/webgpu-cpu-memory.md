@@ -1,5 +1,9 @@
 # WebGPU CPU-side memory: texture copies (K1 for WebGPU) and buffer arenas by tier
 
+> **Pass 321: every `usedMb` figure here is wrong** (the counter only drifts down; finding 424, OT3-1819). Drop
+> the "Typical usedMb" column and the percentages below; the texture sizes stand (estimates). K1 is built, off by default:
+> OT3-1653, `?wgunref=1`, with `unrefMb=` counting the freed bytes. See [`used-memory-rebase.md`](used-memory-rebase.md).
+
 Pass 311 (2026-12-13, head `6660c19f7`), OT3-1065, notes only. INDEX top 5 item 5 (the K1/arenas half; the water
 sky-only RTT half is OT3-1692). Builds on `memory-budget.md` (K1, pass 191/193) and `webgpu-memory-and-rt-failures.md`
 (pass 309). Code read only; no run, no bake.

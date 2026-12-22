@@ -1,5 +1,10 @@
 # Memory budget on low-end devices (pass 191, 2026-12-04)
 
+> **Pass 321: every `usedMb` figure here is wrong** (the counter only drifts down; finding 424, OT3-1819). The
+> 456-651 MB baseline, its breakdown, the low-tier sum, the 1100/1600/2200 budgets and K7 fall; K1's 80-200 MB and the GPU
+> figures stand. `usedMb` is `sbrk(0)` from OT3-1819 on and never falls: K1's and K34's A/B need two boots. See
+> [`used-memory-rebase.md`](used-memory-rebase.md).
+
 Notes only (OT3-1065). Evidence is code reading plus the telemetry numbers quoted in the brief
 (`heapMb=1536` fixed, `jsMb` 437-493, `usedMb` 456-651). No run, no profile, no bake was made.
 It builds on `perf-memory-loading-caches.md` (pass 83: M1 usedMb telemetry = OT3-1547, C1 cache

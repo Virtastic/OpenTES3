@@ -67,8 +67,8 @@ rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.m
 
 | row | item | measurement |
 |---|---|---|
-| 8 | K34 low-tier caches (`K34-lowtier-caches.diff`) | `?tier=low` `[mem]` A/B after 10 min |
-| 9 | K1 unref image (`K1-unref-image.diff`) | low-tier `[mem]` A/B, no black textures |
+| 8 | K34 low-tier caches (`K34-lowtier-caches.diff`) | **pass 321:** two boots over one route after OT3-1819, compare the end `usedMb` and `jsMb`; the old in-session bar used a wrong counter |
+| 9 | K1 unref image (`K1-unref-image.diff`; WebGPU: OT3-1653 `?wgunref=1`) | **pass 321:** `unrefMb=` >= 60 on low and a lower end `usedMb` across two boots; no black textures ([`used-memory-rebase.md`](used-memory-rebase.md)) |
 | 1b | FL1 ICO flush (`fl1-osg.diff`, OSG) | builder/deps rebuild, then s989 off/on |
 | 21 | OT3-1178 interior actor shadows | s1280 `?noshadow=1` (recommend: keep off) |
 
@@ -287,3 +287,5 @@ Verified pass 216: #20 (b) = the written diff (default `whole`, bands reported, 
 | 60 | Round 6: sea state follows the weather's wind (`windSpeed` frame uniform -> bigger, faster, choppier waves), every tier, `?seastate=`, `[fx] off seastate` | a Thunderstorm/Ashstorm/Blight sea is rough, Clear stays calm | ~6 MADs/pixel, 0 keys, 0 MB; engine rebake | storm waves too busy (tune 1.5x) | yes/no for hotfix 17 (draft `r6-sea-wind.diff`, after r5-52) |
 | 61 | Round 6: far-sea tiling fade (6000-16000 u toward a 4x octave + flat), same switch as 60 | no grid on the open sea at 24576 view distance | +1 fetch/pixel, 0 keys | far sea a bit glassy at glare | ships with 60 (one switch) or split |
 | 62 | Round 6 (pass 319, [`grass-ground-tint.md`](grass-ground-tint.md)): grass multiplied by the land vertex colour under it (`[Groundcover] web ground tint`), every tier with grass | grass as dark as the shaded ground it stands on, no bright "pasted on" tufts | 16 B/instance, 1 mul/pixel, **1 new WebGPU program** (groundcoverTint=1), 0 MB; engine rebake | too dark on deep VCLR shade (knob: mix 0.8); tinted twins for a2c/normal/opaque grass mods are captured-key only | yes/no for hotfix 17 (draft `r6-grass-tint.diff`, after r6-sea-wind) |
+| 63 | Pass 321, low tier interiors ([`low-tier-looks.md`](low-tier-looks.md) 1): lamp ambient 0.08, skin wrap + rim, no indoor shadow pass (= row 17) | warmer rooms and faces; NPCs and the player cast no shadow indoors on low | est. 0 ms + < 0.02 ms - 0.2-0.4 ms CPU; page only once r5-50 is baked | the player loses their indoor shadow | yes/no after the s989 low pair; recommend yes |
+| 64 | Pass 321, low tier outdoors (same note, 2 and 3): aerial haze with anisotropy 16 -> 8; actor shadows to 768 | depth in the distance; people keep a shadow to 11 m | est. haze 0.3-0.8 ms on an iGPU, shadows 0.05-0.15 ms CPU, each against a saving | textures slightly softer at grazing angles | not yet: haze needs GPU time on WebGPU first |

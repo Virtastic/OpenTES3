@@ -28,7 +28,7 @@ writes it as a `client.log` JSON event (`text`, `session`) into `<data>/logs/ser
 | `frameMs` | `window.__frameMs`: the mean wall time of `pumpFrame` (a→b) over that second | **CPU ms per engine frame**: simulation, culling, and the GL or WebGPU command encoding/submit. It does **not** include GPU execution, except where the driver blocks inside a call (sync readbacks, `mapAsync` waits, a pipeline compile inside `createRenderPipeline`). |
 | `tier` | `__omwTier.tier` | The settings tier the page booted with (low/mid/high). |
 | `heapMb` | `wasmMemory.buffer.byteLength` | The **reserved** wasm heap. It only grows. |
-| `usedMb`/`peakUsedMb` | the allocator in use (OT3-1547) | Memory actually in use. `heapMb` far above `usedMb` means fragmentation or an old peak, not a leak. |
+| `usedMb`/`peakUsedMb` | the allocator in use (OT3-1547) | **Wrong until OT3-1819** (pass 321): the counter only drifts down and wraps below zero. After it: the allocator's high-water mark, which never falls within a page load. |
 | `jsMb` | `performance.memory.usedJSHeapSize` | The JS heap, Chromium only (`-` on Safari and Firefox). |
 | `draws`, `progs`, `texb`, `gpuMs`, `gpuMaxMs` | `omwGlPerfTelemetry` | Per frame. On **WebGPU only `draws` is reported, and `gpuMs=-`**: there is no GPU timer on WebGPU. So a WebGPU line cannot show GPU time directly. |
 | `atlas=1 atlasMeshes/Merged/Mb/PeakMb/Ms/Refused`, `atlasWhy` | `omwAtlasTelemetry` (OT3-1069) | The texture atlas: meshes packed, its live and peak memory, **atlasMs = build time** (that work runs on the main thread). `atlasWhy` lists the top reasons for refusal while nothing is packed. |

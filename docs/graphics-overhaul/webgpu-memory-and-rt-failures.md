@@ -13,7 +13,11 @@ live SSAA path (~2864) all apply it. OT3-1790 (`wg_adapter.hpp` `wantedMaxTextur
 makes the device ask for the adapter's `maxTextureDimension2D` up to 16384, so a 9144x3936 canvas no longer makes
 `omw-depth` / `omw-pp-scene` / `omw-pp-depth` invalid.
 
-**Open question.** 9144x3936 is 36 MP, 6.5x the page's 5.5 MP hard cap. So a live canvas got past
+**Answered in pass 321:** SDL multiplies the page's device pixels by the DPR again, and sizes the canvas from the CSS box on
+every resize. OT3-1799's clamp hides that from the canvas but not from the engine. Cause, consequences and fix:
+[`canvas-size-one-owner.md`](canvas-size-one-owner.md).
+
+**Open question (pass 309).** 9144x3936 is 36 MP, 6.5x the page's 5.5 MP hard cap. So a live canvas got past
 `omwRenderSize`: candidates are a `__maxPixels`/`__maxRenderPixels` override, SDL/emscripten resizing the canvas
 element itself (fullscreen or the DPR-change path without the cap), or a canvas size read before the cap ran.
 Until that path is found, OT3-1790 trades "blank world" for "36 MP of render targets".

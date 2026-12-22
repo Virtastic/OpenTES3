@@ -90,6 +90,7 @@ Details per patch (switches, costs, proof runs):
 - `git apply --check` clean on 172b860b6 alone and on top of the 15 in stack-check.sh order; webgfxsettings + lookab
   42/42 both ways; the new test fails before. Proof after approval: one low-tier A/B (`?tier=low` vs
   `?tier=low&lowcache=0`), same poses, `[mem] usedMb/jsMb` per pose after 10+ min of play, plus a far-land still.
+  **Pass 321:** the old `usedMb` was wrong. Use an engine with OT3-1819, one boot each, and compare the end of the route.
 
 ## Stack check (pass 193, fresh `git archive` of OpenTES3 ba3f4fead, after OT3-1655)
 - First run: `rank2-all.diff` FAILED on `play/index.html` (OT3-1655 rewrote the `[mem]` `say()` line, so the

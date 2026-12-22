@@ -1,5 +1,8 @@
 # Loading: cell-to-cell travel (doors, travel services, exterior crossings) (pass 256, 2026-12-09)
 
+> **Pass 321:** on live, only 23% of hitches fall in a window with a cell change; 78% have a blocked streamed read, mostly
+> while walking and talking. Voice lines lead. See [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md).
+
 Notes only (OT3-1065). No harness run, no bake. Evidence: code on `b1da83bb4` and the live client
 telemetry of 2026-12-01 (`~/opentes3-work/logs/live-chargen-20261201/*.log`, 3055 telemetry windows).
 Related: `first-boot.md` (page load to the dock, OT3-1683/1684/1685), `perf-memory-loading-caches.md`

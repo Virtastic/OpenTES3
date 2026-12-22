@@ -3310,3 +3310,19 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Full order r2, r5-50..52 on `5c64fa402`: applies; 204 page/graphics test files 1299 pass, 1 fail (`icu-once`, also fails without the
   stack), 125 skip; tsc ok. Whole suite on `351078be5`: no failure added. Details: hotfix16-plan section 7.
 - Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 321 (wrong memory numbers, the canvas's real owner, low tier, live hitches)
+
+- `used-memory-rebase.md`: finding 424 / OT3-1819 against our notes. Live: 11025 of 11664 `usedMb` readings below zero, and every
+  reading too low. Falls: the 456-651 MB baseline, the low-tier sum, the 1100/1600/2200 budgets, K7/M2/W15 as P3, the batch 39 and
+  44 bars. Stands: K1's texture arithmetic, `jsMb`, all GPU figures and the ladder. `sbrk(0)` never falls, so A/Bs need two boots.
+- `canvas-size-one-owner.md`: SDL multiplies the page's device pixels by the DPR again (5 of 230 live sessions, up to 52.7 MP);
+  OT3-1799's clamp leaves the engine at the old size. Draft `hf15-canvas-one-owner.diff` (`973c0eef604b`): 6 of 7 screen cases fail on
+  the head, 7 pass with it. Resolves W7 without a maintainer call.
+- s1712 rewritten on paper and as `hf15-s1712-r2.diff` (`c369961a6640`): leg A DPR 3 at shipped caps (OT3-1799), leg B 9144x720 with the
+  page's caps lifted (OT3-1790). `s1712plan.test.ts` 3/3. Not run. Proof plan, WebGPU plan status and decisions rows updated.
+- `low-tier-looks.md`: three next improvements for low (rows 63-64). Corrects SH4 ("~free" at 1024 is not). WebGPU reports no GPU time.
+- `hitches-streamed-reads-live.md`: 947 live hitch windows, 78% with a blocked read, 23% with a cell change, 10% with a new pipeline;
+  100 of 212 slow reads in a cell are voice lines. Draft `v1-voice-no-block.diff` (`632ce7d5b41a`), page tests 5/5, compile 6/6.
+- INDEX top 10 re-ranked. Notes only; no bake, sweep, push or deploy.

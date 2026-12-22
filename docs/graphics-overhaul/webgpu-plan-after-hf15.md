@@ -1,5 +1,22 @@
 # WebGPU work plan after hotfix 15 (pass 316)
 
+> **Status, pass 321 (2026-12-22). 9 of 16 items are built, none proven; most sit on agent branches.**
+>
+> | item | state |
+> |---|---|
+> | W1 key checker | OT3-1833 `4fab365a4` |
+> | W2 missing keys | OT3-1800 `830fa798a` (on `OpenTES3`), OT3-1834 `bdf1fe178`, OT3-1835 `0f5d4b470` |
+> | W3 bloom uniforms | done in OT3-1800: all six are `static = false` |
+> | W4 arena clamp | OT3-1821 `3600b6f37` |
+> | W5 out-of-memory ladder, W6 tab-kill marker | OT3-1822 `0f4685e74`, OT3-1732 `5991fc15e` |
+> | **W7 ALLOW_HIGHDPI** | **no decision needed**: the flag made the page's device pixels grow by the DPR twice. Drop it with RESIZABLE, no softer look: [`canvas-size-one-owner.md`](canvas-size-one-owner.md) |
+> | W9 prewarm list | OT3-1836 `975eb7863` |
+> | W12 free texture copies | OT3-1653 `e2ed3cc1e`, off by default (`?wgunref=1`) |
+> | W13 low tier to WebGL2 | answered: the live OOM lines were the 1.5 GiB request at boot, not WebGPU. No routing |
+> | W15 start memory | OT3-1820 `a4473377b` (it was ranked P3 on wrong numbers) |
+> | W16 split the WGSL | **drop**: the corpus costs 531 KB to download, not 2.9-4.9 MB (OT3-1865 `0680157ab`). It still holds 48.7 MB in the page's memory |
+> | open | W8 (s1715 GUI probe), W10, W11 (per-cell prewarm, shipped baseline), W14 (Firefox, maintainer); W2a is not needed once W2 is in |
+
 OT3-1065, notes only. One ordered plan that replaces the open-item lists of passes 304-315. Read at head
 `8c8539631` (2026-12-13). Hotfix 15 carries OT3-1787..1794; OT3-1799 (canvas clamp, `cf88d2e18`) and the
 s1711-s1716 scenarios (`24b04d8b6`, written, not run) are on the branch too.

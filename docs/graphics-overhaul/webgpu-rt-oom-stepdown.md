@@ -2,6 +2,8 @@
 
 Implementation design for top-5 item 2 of pass 309 ([`webgpu-memory-and-rt-failures.md`](webgpu-memory-and-rt-failures.md)),
 left open by OT3-1799. Head read: `e0ef17a5f`. No code from this ticket; estimates are marked as such.
+**Pass 321:** built as OT3-1822 (`0f4685e74`) and OT3-1732 (`5991fc15e`), unproven. None of its figures used `usedMb`, so all stand.
+Until [`canvas-size-one-owner.md`](canvas-size-one-owner.md) lands, P is the *engine's* size, which can exceed the clamped canvas.
 
 ## 1. What we have now
 
