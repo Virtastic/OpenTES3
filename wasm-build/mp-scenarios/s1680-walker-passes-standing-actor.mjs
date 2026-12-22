@@ -34,7 +34,8 @@ export const WEST = { x: 10450, y: -100645, z: 1332 };
 export const BRIDGE = { x: 10714, y: -100650, z: 1332 };
 export const BEYOND = { x: 10450, y: -100645, z: 1332 };
 export const ROUTE_MS = 90_000, FOLLOW_MS = 60_000, STUCK_MS = 15_000, STUCK_U = 48;
-export const NEAR_U = 300, ARRIVED_U = 200, FOLLOW_U = 300, AVATAR_DRIFT_U = 48;
+export const NEAR_U = 300, ARRIVED_U = 200, FOLLOW_U = 230, AVATAR_DRIFT_U = 48;
+const WALKER = 'maline masolaude'; // walked this causeway end to end in s1570's passing run
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const posOf = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"')) || 'null');
 const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -83,7 +84,7 @@ export default async function run(ctx) {
   const ok = (pa, pb, r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard
     && !forks.has(r.toLowerCase()) && !/rat|scrib|cliff|kwama|mudcrab|slaughterfish/.test(r);
   const { found: rec, probes: [pa] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]),
-    (pa, pb) => Object.keys(pa).find((r) => ok(pa, pb, r)));
+    (pa, pb) => (pa[WALKER] && ok(pa, pb, WALKER) ? WALKER : Object.keys(pa).find((r) => ok(pa, pb, r))));
   assert.ok(rec, `need a living non-guard NPC both see in ${CELL} that no quest names`);
   const templar = Object.entries(pa).find(([r]) => r.toLowerCase() === TEMPLAR.id)?.[1] ?? TEMPLAR;
   ctx.log(`walker "${rec}"; templar at ${Math.round(templar.x)},${Math.round(templar.y)},${Math.round(templar.z)}`);
@@ -116,7 +117,8 @@ export default async function run(ctx) {
   await snap(b, BRIDGE);
   await ctx.sleep(3_000);
   const bAt = await posOf(b);
-  const start = { x: 11300, y: -100650, z: 1332 };
+  // Within 800 u of BEYOND: past that the peer carries a follower to its leader and nobody walks past B.
+  const start = { x: 11200, y: -100650, z: 1332 };
   await snap(a, start);
   await talk(ctx, a, rec, `travel:${rec}:${start.x},${start.y},${start.z}`);
   await ctx.sleep(15_000);

@@ -9,7 +9,7 @@
 // What it proves:
 //   1. A (bow, iron arrows, marksman 100) and B stand by a scrib the peer holds in -2,-7 (s138's spot).
 //   2. A shoots it dead (real shots: the avatar on the peer looses them, s138).
-//   3. B's copy of the corpse holds none of A's iron arrows (loot: hook: never "moved:").
+//   3. B's copy of the corpse holds none of A's iron arrows (loot: hook: "moved:0").
 //   4. When the server logged k arrows stuck for A (25 % a hit, so k may be 0), A's copy gives back
 //      k of them; k = 0 is logged and leaves step 4 unproven for this run (not a failure).
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1. Not run at commit time.
@@ -77,7 +77,8 @@ export default async function run(ctx) {
 
   const stuck = srv(ctx, 'world.arrow_stuck').filter((e) => e.item === ARROW).length;
   ctx.log(`the server kept ${stuck} stuck ${ARROW}(s) for A`);
-  for (let i = 0; i < 3; i++) assert.ok(!(await loot(ctx, b, ARROW)).startsWith('moved:'), "B looted A's stuck arrow (finding 294)");
+  // The hook answers "moved:<n>" for a corpse it opened, "moved:0" when it holds none (global.lua mpTestLoot).
+  for (let i = 0; i < 3; i++) assert.equal(await loot(ctx, b, ARROW), 'moved:0', "B looted A's stuck arrow (finding 294), or saw no corpse");
   assert.equal(await countOf(b, ARROW), bArrows0, "B's arrow count rose");
   ctx.log("ok: 3. B's copy of the corpse holds none of A's arrows");
 
