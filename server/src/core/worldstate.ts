@@ -6953,14 +6953,15 @@ export class WorldState {
     return vphase !== undefined && this.variants.get(cellKey, refKey, vphase)?.from !== undefined ? vphase : undefined;
   }
   /** cell|ref|phase -> a corpse the holder was asked about at its death (seedVariantCorpse). */
-  private readonly variantSeeds = new Map<string, { until: number; recordId?: string; own?: ContainerItems }>();
+  private readonly variantSeeds = new Map<string, { until: number; recordId?: string; own?: ContainerItems; laid?: Record<string, number>; gifts?: { charId: string; items: Record<string, number> }[] }>();
 
   /** OT3-678: a relocated copy just died and its phase is about to lose it (the killers' `dead`
    *  fact takes the place of `moved`, so the holder drops the body with its next cell state).
    *  Ask the holder for the corpse NOW, before that state is sent: its answer is the row the
    *  killers loot from the body still lying on their screens. No answer (an older peer): no row,
-   *  as before. */
-  seedVariantCorpse(cellKey: string, refKey: string, phase: string, recordId?: string): boolean {
+   *  as before. Finding 566: `gifts` = what each killer's own quests had handed the NPC (or taken from it):
+   *  theirs to find on the body, and not in the row, which is everybody's. */
+  seedVariantCorpse(cellKey: string, refKey: string, phase: string, recordId?: string, gifts?: { charId: string; items: Record<string, number> }[]): boolean {
     const ref = parseRefKey(refKey);
     const holder = this.authority.holderOf(cellKey);
     const hp = holder === undefined ? undefined : this.roster.get(holder);
@@ -6968,7 +6969,8 @@ export class WorldState {
     const now = Date.now();
     if (this.variantSeeds.size > 256) for (const [k, v] of this.variantSeeds) if (v.until < now) this.variantSeeds.delete(k);
     const own = this.variants.get(cellKey, refKey, phase)?.ownThings; // finding 740
-    this.variantSeeds.set(`${cellKey}|${refKey}|${phase}`, { until: now + this.seedWaitMs + VARIANT_SEED_GRACE_MS, ...(recordId ? { recordId } : {}), ...(own ? { own } : {}) });
+    this.variantSeeds.set(`${cellKey}|${refKey}|${phase}`, { until: now + this.seedWaitMs + VARIANT_SEED_GRACE_MS, ...(recordId ? { recordId } : {}), ...(own ? { own } : {}),
+      laid: this.variantInv(cellKey, refKey, phase) ?? {}, ...(gifts?.length ? { gifts } : {}) });
     hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
     log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, phase, why: 'relocated_corpse' });
     return true;
@@ -7328,6 +7330,7 @@ export class WorldState {
     // original's, and a read that outlived both the copy and the ask is stale.
     const vphase = player.system === true ? variantPhaseOf(Object.fromEntries(body)) : undefined;
     let corpseStrip = false;
+    let corpseGifts: { charId: string; items: Record<string, number> }[] = []; // finding 566
     const copyNo = player.system === true && vphase === undefined ? finite(body.get('corpse')) : undefined; // finding 780
     if (copyNo !== undefined) {
       const k = WorldState.copyCorpseKey(cellKey, ref.key, copyNo);
@@ -7363,7 +7366,12 @@ export class WorldState {
       this.variantSeeds.delete(k);
       // Finding 740: this body carries what one character gave it; for everybody else it has its own things.
       const own = asked?.own ?? this.variants.get(cellKey, ref.key, vphase)?.ownThings;
-      if (own) body.set('contents', jsToL(own.map((i) => ({ id: i.id, n: i.n }))));
+      // Finding 566: and so does one a quest handed something before it moved him: the row is without it.
+      const laid = own ? undefined : asked?.laid ?? this.variantInv(cellKey, ref.key, vphase);
+      const read = laid && Object.keys(laid).length > 0 ? parseItems(body.get('contents')) : undefined;
+      const plain = own ?? (read && withInvDelta(read, negateDelta(laid!)));
+      if (plain) body.set('contents', jsToL(plain.map((i) => ({ id: i.id, n: i.n }))));
+      corpseGifts = asked?.gifts ?? [];
       if (this.variants.get(cellKey, ref.key, vphase)?.from === undefined && !(asked && asked.until >= Date.now())) {
         log('info', 'phase.variant_stale', { name: 'ContainerOpen', cellKey, key: ref.key, phase: vphase });
         return;
@@ -7558,7 +7566,16 @@ export class WorldState {
     }
     // OT3-678: the copy's read is not the original's state: the holder is sent nothing (a
     // ContainerState naming R would be laid over the original in its home cell).
-    if (vphase !== undefined) { await this.seedAnswered(cellKey, ref.key); return; }
+    if (vphase !== undefined) {
+      for (const g of cont && cont.gold === undefined ? corpseGifts : []) { // finding 566
+        const view = containerView(cont!, g.charId, false, true);
+        view.items = withInvDelta(view.items, g.items);
+        view.stateSeq += 1;
+        this.cells.markDirty(cellKey);
+      }
+      await this.seedAnswered(cellKey, ref.key);
+      return;
+    }
     // OT3-380: a client-reported plant (organic) regrows for a character after 30 game days.
     if (!player.system && cont.gold === undefined) {
       // OT3-585: whether it regrows is the CONTENT's word (the container record's Organic or

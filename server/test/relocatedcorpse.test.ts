@@ -237,3 +237,51 @@ test('the body opened before the holder\'s read arrives: the opener waits for it
   assert.equal(countIn(st.items, 'gold_001'), 0, 'A\'s own claim became the body\'s contents');
   assert.equal(countIn(st.items, SHIRT), 1);
 });
+
+test('finding 566: what a quest handed him goes with him: his copy has it in the fight, his killer finds it on the body, nobody else does', async (t) => {
+  const SWORD = 'chrysamere';
+  const { server, peer, join, relocate, enter, take } = await world(t);
+  const handIn = async (who: Awaited<ReturnType<typeof join>>) => {
+    who.c.sendEvent('ScriptEffect', { ref: R(INDEX), cellKey: HOME, kind: 'additem', args: { item: SWORD, count: 1 }, script: '@dialogue:brallion' });
+    await who.c.waitUntil(() => server.world.viewerFacts?.(who.charId, HOME)?.[BRALLION] !== undefined, 'the gift');
+  };
+  const kill = async (who: Awaited<ReturnType<typeof join>>, epoch: number, phase: string, deathNo: number, contents: Items) => {
+    peer.inbox.events.length = 0;
+    peer.sendEvent('ActorDeath', { ref: R(INDEX), cellKey: DEST, epoch, vphase: phase, deathNo, killedRecordId: 'brallion', killerPlayerId: who.id });
+    await peer.waitEvent('ContainerSeedAsk');
+    peer.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST, vphase: phase, contents });
+    await settle(300);
+  };
+  const open = async (who: Awaited<ReturnType<typeof join>>): Promise<Items> => {
+    who.c.inbox.events.length = 0;
+    who.c.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST });
+    return ((await who.c.waitEvent('ContainerState')).value as { items: Items }).items;
+  };
+  const a = await join('gs-a');
+  await handIn(a);
+  await relocate(a);
+  const { epoch, row } = await enter(a, DEST);
+  assert.ok(row);
+  assert.deepEqual((row as { inv?: unknown }).inv, { [SWORD]: 1 }, 'he stands in the arena without the sword he was handed');
+
+  // Alive: the holder reads him with the sword; A is shown one, and the row everybody shares has none.
+  a.c.inbox.events.length = 0;
+  a.c.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST });
+  await peer.waitEvent('ContainerSeedAsk');
+  peer.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST, vphase: row.phase, contents: [{ id: SHIRT, n: 1 }, { id: SWORD, n: 1 }] });
+  assert.equal(countIn(((await a.c.waitEvent('ContainerState')).value as { items: Items }).items, SWORD), 1, 'counted twice: on the copy and as the gift');
+
+  await kill(a, epoch, row.phase, 1, [{ id: SHIRT, n: 1 }, { id: SWORD, n: 1 }]);
+  assert.equal(countIn(await open(a), SWORD), 1, 'the sword is not on the body');
+  assert.equal((await take(a, 1, SWORD)).ok, true);
+  assert.equal((await take(a, 2, SWORD)).ok, false, 'a second sword');
+  assert.equal(countIn(await open(a), SHIRT), 1);
+
+  // B's quest put him there too, but B handed him nothing.
+  const b = await join('gs-b');
+  await relocate(b);
+  const his = await enter(b, DEST);
+  assert.ok(his.row);
+  await kill(b, his.epoch, his.row.phase, 2, [{ id: SHIRT, n: 1 }]);
+  assert.deepEqual((await open(b)).map((i) => i.id), [SHIRT], 'B finds A\'s sword');
+});

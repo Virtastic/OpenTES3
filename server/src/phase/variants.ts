@@ -361,8 +361,8 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
       // only the copy is stood up here, at its pose, tagged [K].
       inForce.push(v);
       if (v.state === 'live') {
-        const pack = packOf?.(v);
-        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(pack ? { pack } : {}), ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}),
+        const inv = invOf?.(v.refKey, v.phase), pack = packOf?.(v); // finding 566: what a quest gave him came along
+        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(inv ? { inv } : {}), ...(pack ? { pack } : {}), ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}),
           ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}),
           ...(v.stats ? { seed: v.stats } : {}), ...lastSeen(v) });
       }
