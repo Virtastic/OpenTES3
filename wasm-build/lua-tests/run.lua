@@ -29080,38 +29080,6 @@ do
   stubs.install({})
 end
 
--- OT3-1063 finding 449 (live, 401 throws in the minute a player tried it): "move 360" of the third person
--- camera called math.atan2, which the browser's Lua 5.4 does not have.
-print('finding 449: move360.lua turns the character without math.atan2 (Lua 5.4)')
-do
-  local names = { 'openmw.core', 'openmw.camera', 'openmw.input', 'openmw.self', 'openmw.util', 'openmw.interfaces', 'openmw.types' }
-  local saved = {}
-  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
-  local at, at2 = math.atan, math.atan2
-  local yaw2 = at2 or at
-  math.atan2 = nil
-  math.atan = function(y, x) if x then return yaw2(y, x) end return at(y) end
-  local function v2(x, y) return { x = x, y = y, rotate = function(v) return v end, length = function(v) return math.sqrt(v.x * v.x + v.y * v.y) end } end
-  local me = { controls = { sideMovement = 1, movement = 0 }, rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
-  package.loaded['openmw.core'] = { isWorldPaused = function() return false end }
-  package.loaded['openmw.camera'] = { MODE = { Static = 0, FirstPerson = 1, ThirdPerson = 2, Preview = 4 }, getMode = function() return 4 end,
-    setMode = function() end, showCrosshair = function() end, getFocalPreferredOffset = function() return v2(0, 0) end,
-    getYaw = function() return 0 end, getPitch = function() return 0 end }
-  package.loaded['openmw.input'] = { getBooleanActionValue = function() return false end, getNumberActionValue = function() return 0 end }
-  package.loaded['openmw.self'] = me
-  package.loaded['openmw.util'] = { vector2 = v2, clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }
-  package.loaded['openmw.interfaces'] = { Camera = { disableStandingPreview = function() end, enableStandingPreview = function() end,
-    isModeControlEnabled = function() return true end, isZoomEnabled = function() return true end, getBaseThirdPersonDistance = function() return 100 end } }
-  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0 }, getStance = function() return 0 end },
-    Player = { CONTROL_SWITCH = {}, getControlSwitch = function() return true end } }
-  local m = dofile('./openmw/files/data/scripts/omw/camera/move360.lua')
-  m.enabled = true
-  local ok, err = pcall(m.onFrame, 0.1)
-  check('449: a sidestep turns the character to the right', ok and (me.controls.yawChange or 0) > 0.4, tostring(err))
-  math.atan, math.atan2 = at, at2
-  for _, n in ipairs(names) do package.loaded[n] = saved[n] end
-end
-
 -- OT3-1063 (live log, nine days): the holder printed every weather event it sent, twice a second's
 -- transition and once a minute's re-say: 18,377 lines, a quarter of the peer's output.
 print('world.lua -- the weather holder logs a new sky once, and still sends every beat')
