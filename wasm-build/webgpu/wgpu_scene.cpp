@@ -994,7 +994,7 @@ namespace OmwWgpu
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
         double lastLogTime = 0;
-        std::uint64_t lastCountersFrame = 0; // the frame of the last '[gpu] frame N:' line
+        CountersLogGate countersLog; // OT3-1841: when the '[gpu] frame N:' line is due
         // OT3-248 diagnosis: ?wgdump=1 logs the first draws of frame 600 (modules, constant-filled
         // vertex inputs, every texture binding, the lighting/material/fog uniforms), once.
         int dumpWanted = -1; // -1 unknown, 0 no, 1 yes
@@ -4443,13 +4443,17 @@ namespace OmwWgpu
             const std::string line = I.pipelineStats.takeLogLine();
             if (!line.empty())
                 std::printf("%s\n", line.c_str());
-            // OT3-248: also every 600 frames, so a capture shows steady-state counters.
-            // OT3-982: and once a second while a draw misses something GL has (missing*), with the
-            // names behind every count (real misses, GL defaults, GL-unused), most draws first.
-            if (I.frameNumber == I.firstFrame || I.last.skipped || I.last.missingUniforms || I.last.missingTextures
-                || I.frameNumber >= I.lastCountersFrame + 600)
+            // OT3-248: every 600 frames, so a capture shows steady-state counters.
+            // OT3-982: and when a draw misses something GL has (missing*), with the names behind every
+            // count (real misses, GL defaults, GL-unused), most draws first. OT3-1841: each set of
+            // names once, not once a second (a test build keeps that: the harness reads it per view).
+#ifdef OMW_TEST_HOOKS
+            constexpr bool everySecond = true;
+#else
+            constexpr bool everySecond = false;
+#endif
+            if (I.countersLog.due(I.frameNumber, I.last.skipped != 0, I.missCounts.missingSet(), everySecond))
             {
-                I.lastCountersFrame = I.frameNumber;
                 std::printf("[gpu] frame %llu: draws=%llu skipped=%llu passes=%llu missingModules=%llu "
                             "missingUniforms=%llu missingTextures=%llu glDefaultUniforms=%llu unusedUniforms=%llu "
                             "glDefaultTextures=%llu unusedTextures=%llu\n",

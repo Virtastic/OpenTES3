@@ -690,7 +690,8 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   // (OT3-1023: the members are written straight into the program's mirror, wg_uniforms.hpp.)
   srcMatch(sc, /std::uint8_t\* block = plan\.last\.data\(\);\n\s+bool changed = false;/, 'a block starts from the program\'s last values (GL keeps uniforms per program)');
   // the counters line also every 600 frames; missing textures and render targets are named
-  srcMatch(sc, /I\.frameNumber == I\.firstFrame \|\| I\.last\.skipped \|\| I\.last\.missingUniforms \|\| I\.last\.missingTextures\s*\|\| I\.frameNumber >= I\.lastCountersFrame \+ 600/);
+  // (OT3-1841: CountersLogGate, host-tested in scene_logic_test.cpp.)
+  srcMatch(sc, /I\.countersLog\.due\(I\.frameNumber, I\.last\.skipped != 0, I\.missCounts\.missingSet\(\), everySecond\)/);
   srcMatch(sc, /"\[gpu\] texture missing: sampler '"/);
   srcMatch(sc, /" unsupported: '" \+ src->name/);
   // uniforms as GL holds them: the program's last applied value, then the leaf StateSet RenderLeaf

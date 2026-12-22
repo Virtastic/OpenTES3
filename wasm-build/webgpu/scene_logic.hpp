@@ -1536,6 +1536,22 @@ namespace OmwWgpu
             mTouched.clear();
         }
         std::size_t touched() const { return mTouched.size(); }
+        // OT3-1841: which names WebGPU lacks and GL has (MissKind::Missing), as one number: whatever
+        // the counts and the order; 0 for none.
+        std::uint64_t missingSet() const
+        {
+            std::uint64_t set = 0;
+            for (const std::uint32_t i : mTouched)
+            {
+                if (static_cast<MissKind>(i % 3) != MissKind::Missing)
+                    continue;
+                std::uint64_t h = i + 0x9e3779b97f4a7c15ull; // splitmix64
+                h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+                h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+                set += h ^ (h >> 31);
+            }
+            return set;
+        }
         // `nameOf(id)` -> the name (the scene's NameTable).
         template <class F>
         MissTally tally(F&& nameOf) const
@@ -1549,6 +1565,39 @@ namespace OmwWgpu
     private:
         std::vector<std::uint32_t> mCounts;
         std::vector<std::uint32_t> mTouched;
+    };
+
+    // OT3-1841: when the '[gpu] frame N:' counters and names are printed; asked once a second. Every 600
+    // frames, and at once for faults not printed before: a set of missing names (MissCounts::missingSet)
+    // or skipped draws. The same faults said every second were half of every log line the clients sent.
+    // `everySecond` (test builds: the harness reads the line per view) prints while anything is missing.
+    class CountersLogGate
+    {
+    public:
+        bool due(std::uint64_t frame, bool skipped, std::uint64_t missingSet, bool everySecond)
+        {
+            bool now = !mPrinted || frame >= mLast + 600;
+            if (skipped || missingSet != 0)
+            {
+                const std::uint64_t key = missingSet * 2 + (skipped ? 1 : 0);
+                const bool fresh
+                    = mSeen.size() < 64 && std::find(mSeen.begin(), mSeen.end(), key) == mSeen.end();
+                if (fresh)
+                    mSeen.push_back(key);
+                now = now || everySecond || fresh;
+            }
+            if (now)
+            {
+                mPrinted = true;
+                mLast = frame;
+            }
+            return now;
+        }
+
+    private:
+        std::vector<std::uint64_t> mSeen;
+        std::uint64_t mLast = 0;
+        bool mPrinted = false;
     };
 
     // A miss classified once per key (a missing texture's name id, unit and bound source); every

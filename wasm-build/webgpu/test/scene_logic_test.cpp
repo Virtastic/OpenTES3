@@ -1493,6 +1493,34 @@ int main()
         CHECK_EQ(kc.size(), 2u);
     });
 
+    run("OT3-1841: a set of missing names is logged once, not every second", [] {
+        // A scene that keeps missing the same thing printed two lines every second for
+        // the whole session (live: about half of every log line the clients sent).
+        MissCounts a, b;
+        a.add(true, MissKind::Missing, 7); a.add(false, MissKind::Missing, 3, 9); a.add(false, MissKind::Unused, 5);
+        b.add(false, MissKind::Missing, 3); b.add(true, MissKind::Missing, 7, 40); b.add(true, MissKind::GlDefault, 5);
+        CHECK(a.missingSet() == b.missingSet()); // the names, not the counts, the order or what GL lacks too
+        b.add(true, MissKind::Missing, 3);
+        CHECK(a.missingSet() != b.missingSet());
+        CHECK(MissCounts().missingSet() == 0);
+
+        CountersLogGate g;
+        int lines = 0;
+        for (std::uint64_t f = 1; f <= 600; f += 60) // ten one-second looks at the same faults
+            lines += g.due(f, false, a.missingSet(), false) ? 1 : 0;
+        CHECK(lines == 1);
+        CHECK(g.due(601, false, a.missingSet(), false)); // and every 600 frames, steady
+        CHECK(g.due(661, false, b.missingSet(), false)); // a new set of faults at once
+        CHECK(!g.due(721, false, a.missingSet(), false)); // the player turning back and forth: both known
+        CHECK(!g.due(781, false, b.missingSet(), false));
+        CHECK(g.due(841, true, 0, false)); // the first look with skipped draws
+        CHECK(!g.due(901, true, 0, false));
+        CHECK(!g.due(961, false, 0, false)); // nothing missing: only the 600-frame line
+        CHECK(g.due(1021, false, a.missingSet(), true)); // a test build keeps one a second
+        CHECK(g.due(1081, false, a.missingSet(), true));
+        CHECK(!g.due(1141, false, 0, true));
+    });
+
     run("OT3-963: the distortion bin records into its own target, and the camera's pass reopens with loads", [] {
         // Vanilla: the bin exists only through postprocessor.cpp's dummy node (no leaves): nothing
         // splits, nothing is logged, and nothing is drawn into the scene pass.
