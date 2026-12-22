@@ -24,6 +24,12 @@ export class TokenBucket {
   }
 
   give(n: number): void { this.tokens = Math.min(this.burst, this.tokens + n); }
+
+  /** Seconds until take(n) would pass; 0 when it would now. Takes nothing. */
+  waitSec(n: number): number {
+    const have = Math.min(this.burst, this.tokens + ((Date.now() - this.lastRefill) / 1000) * this.ratePerSec);
+    return have >= n ? 0 : Math.ceil((n - have) / this.ratePerSec);
+  }
 }
 
 /**
@@ -117,4 +123,7 @@ export class IpRateLimiter {
 
   /** Finding 658: that attempt was a valid one the server itself sent back: it does not count. */
   refund(ip: string): void { this.buckets.get(ip)?.give(1); }
+
+  /** Seconds until this address may try again (0: now). Takes nothing and makes no bucket. */
+  waitSec(ip: string): number { return this.buckets.get(ip)?.waitSec(1) ?? 0; }
 }

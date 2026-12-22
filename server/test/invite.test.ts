@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DASHBOARD_FILE, loadConfig } from '../src/config';
 import { onLog } from '../src/log';
-import { checkInvite, ensureInviteCode, generateInviteCode, inviteRequired, resetInviteBudgets, writeInviteCode } from '../src/auth/invite';
+import { checkInvite, ensureInviteCode, generateInviteCode, inviteRequired, inviteWaitSec, resetInviteBudgets, writeInviteCode } from '../src/auth/invite';
 import { AccountStore } from '../src/core/accounts';
 import { tmpDataDir } from './helpers';
 
@@ -119,4 +119,40 @@ test('accounts: invitedAt is absent by default and setInvited writes it through 
     assert.equal((await accounts.get('fresh'))?.invitedAt, undefined);
     assert.equal(await accounts.setInvited('nobody', true), false);
   } finally { await accounts.close(); }
+});
+
+// Finding 1250: live, 14 people in 12 days presented a code that was refused, six of them the same 20
+// characters: "```" + the 14 of a code + "```" is what Discord's Copy Text gives for a code in a block.
+test('1250: the right code is read out of what people paste', () => {
+  const CODE = 'ABCD-EFGH-JKMN';
+  for (const given of ['```ABCD-EFGH-JKMN```', '`ABCD-EFGH-JKMN`', '**ABCD-EFGH-JKMN**', '"ABCD-EFGH-JKMN".', 'Code: ABCD-EFGH-JKMN',
+    'invite code: abcd efgh jkmn', 'ABCD\u2013EFGH\u2013JKMN', '\u200bABCD-EFGH-JKMN\u200b', 'https://play.example.test/play?invite=ABCD-EFGH-JKMN',
+    'https://play.example.test/play?invite=ABCD-EFGH-JKMN&x=1', '<https://play.example.test/play?invite=ABCD-EFGH-JKMN>']) {
+    resetInviteBudgets();
+    assert.equal(checkInvite(CODE, given, ['k:paste']), 'ok', given);
+  }
+});
+
+test('1250: one try is one guess, and nothing is easier to guess than before', () => {
+  const CODE = 'ABCD-EFGH-JKMN';
+  for (const given of ['ABCD-EFGH-JKMM ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN: ABCD-EFGH-JKMM', 'code: x invite=ABCD-EFGH-JKMM ABCD-EFGH-JKMN',
+    'ABCDEFGHJKM', 'xABCD-EFGH-JKMN', '-', '```', 'Code:', 'https://play.example.test/play?invite=']) {
+    resetInviteBudgets();
+    assert.equal(checkInvite(CODE, given, ['k:one']), 'wrong', given);
+  }
+  // A code somebody wrote into config.toml by hand keeps its signs: they are part of the secret.
+  resetInviteBudgets();
+  assert.equal(checkInvite('a:b!c', 'a:b!c', ['k:hand']), 'ok');
+  assert.equal(checkInvite('a:b!c', 'abc', ['k:hand']), 'wrong');
+  assert.equal(checkInvite('!!!', '???', ['k:hand']), 'wrong', 'a code of signs only is not matched by any other signs');
+});
+
+test('1251: a locked caller learns how long until the next try', () => {
+  resetInviteBudgets();
+  for (let i = 0; i < 5; i++) checkInvite('right', `wrong-${i}`, ['ip:198.51.100.1']);
+  assert.equal(checkInvite('right', 'right', ['ip:198.51.100.1']), 'locked');
+  const s = inviteWaitSec(['ip:198.51.100.1']);
+  assert.ok(s > 700 && s <= 720, `one try every twelve minutes: ${s}`);
+  assert.equal(inviteWaitSec(['ip:198.51.100.2']), 0);
+  assert.equal(checkInvite('right', 'right', ['ip:198.51.100.1']), 'locked', 'asking gives nothing back');
 });

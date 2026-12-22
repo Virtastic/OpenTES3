@@ -1,0 +1,106 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// THE SIGN-IN PAGE AFTER A REFUSAL (findings 1250 to 1254). web/play.js is run here as the browser runs it,
+// against a page of a few elements: what does the player read, and what does the next click send?
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import vm from 'node:vm';
+
+const src = readFileSync(join(import.meta.dirname, '..', 'web', 'play.js'), 'utf8');
+
+class El {
+  html = ''; textContent = ''; hidden = false; className = ''; value = ''; id = ''; href = ''; search = ''; children: El[] = [];
+  on: Record<string, ((e: unknown) => void)[]> = {}; onclick: unknown = null; focused = false;
+  get innerHTML(): string { return this.html; }
+  set innerHTML(v: string) {
+    this.html = v; this.children = [];
+    for (const m of v.matchAll(/<(a|input|button)\b([^>]*)>/g)) {
+      const e = new El(); const at = (n: string) => new RegExp(`\\b${n}="([^"]*)"`).exec(m[2]!)?.[1] ?? '';
+      e.id = at('id'); e.className = at('class'); e.value = at('value').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+      if (at('href')) e.href = new URL(at('href'), 'https://play.example.test/').href;
+      this.children.push(e);
+    }
+  }
+  addEventListener(t: string, f: (e: unknown) => void) { (this.on[t] ??= []).push(f); }
+  fire(t: string, e: unknown = { preventDefault() {}, target: this }) { for (const f of this.on[t] ?? []) f(e); }
+  all(): El[] { return this.children.flatMap((c) => [c, ...c.all()]); }
+  prepend(e: El) { this.children.unshift(e); }
+  querySelectorAll(s: string): El[] { return this.all().filter((e) => s === 'a.prov' ? e.className.split(' ').includes('prov') : s === '#' + e.id); }
+  closest(s: string): El | null { return s === 'a.prov' && this.className.split(' ').includes('prov') ? this : null; }
+  focus() { this.focused = true; }
+}
+
+interface Opts { hash?: string; search?: string; session?: Record<string, string>; local?: Record<string, string>; cookies?: boolean; auth?: Record<string, unknown> }
+export async function door(o: Opts = {}) {
+  const top = new El(); for (const id of ['note', 'name', 'options', 'noclient', 'needPapers']) { const e = new El(); e.id = id; top.children.push(e); }
+  const store = (init: Record<string, string>) => { const m = new Map(Object.entries(init)); return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, String(v)), removeItem: (k: string) => void m.delete(k) }; };
+  const session = store(o.session ?? {}), local = store(o.local ?? {}); const went: string[] = [];
+  const location = { origin: 'https://play.example.test', pathname: '/play', search: o.search ?? '', hash: o.hash ?? '', get href() { return 'https://play.example.test/play'; }, set href(v: string) { went.push(v); } };
+  const auth = { providers: ['discord', 'google'], allowRegistration: true, inviteRequired: true, inviteHelpUrl: 'https://discord.gg/aBcDeFgHiJ', hostedFiles: 'invited', ...o.auth };
+  const document = { title: '', querySelector: (s: string) => top.all().find((e) => s === '#' + e.id) ?? null, createElement: () => new El() };
+  const g: Record<string, unknown> = {
+    document, location, sessionStorage: session, localStorage: local, URL, URLSearchParams, console, JSON, Date, setTimeout,
+    navigator: { userAgent: 'Chrome/140', userAgentData: { brands: [{ brand: 'Chromium' }] }, maxTouchPoints: 0, cookieEnabled: o.cookies ?? true },
+    matchMedia: () => ({ matches: false }), innerWidth: 1280, innerHeight: 900, isSecureContext: true,
+    WebAssembly: { Memory: class {} }, history: { replaceState() {} },
+    fetch: async (u: string) => ({ ok: true, json: async () => (u.includes('/auth/providers') ? auth : {}) }),
+  };
+  g.window = g; g.self = g;
+  await vm.runInNewContext(src.replace('(async () => {', 'globalThis.done = (async () => {'), g);
+  await (g as { done?: Promise<void> }).done;
+  const by = (id: string) => top.all().find((e) => e.id === id);
+  const links = () => top.all().filter((e) => e.className.split(' ').includes('prov')).map((e) => e.href);
+  return {
+    session: session.m, local: local.m, went, links, field: () => by('inviteCode'),
+    note: () => (by('note')!.hidden ? '' : by('note')!.html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')),
+    type: (v: string) => { const f = by('inviteCode')!; f.value = v; f.fire('input'); },
+    sent: () => links().map((h) => new URL(h).searchParams.get('invite')),
+  };
+}
+const refused = (code: string, invite?: string, more = '') => door({ hash: `#mperror=${code}${more}`, session: invite === undefined ? {} : { 'opentes3:invite': invite } });
+
+test('1250: a wrong code and no code are two different messages, and the wrong one is shown so it can be compared', async () => {
+  const none = await refused('invite_required');
+  assert.match(none.note(), /no invite code/i);
+  const wrong = await refused('invite_required', 'ABCD-EFGH-JKMM');
+  assert.match(wrong.note(), /"ABCD-EFGH-JKMM"/, 'the player sees what they typed');
+  assert.match(wrong.note(), /Join our Discord/);
+  assert.notEqual(wrong.note(), none.note());
+  // Shown, never sent again by itself (v1 s176): the field is empty and no link carries it.
+  assert.equal(wrong.field()?.value, ''); assert.deepEqual(wrong.sent(), [null, null]);
+  assert.equal(wrong.session.has('opentes3:invite'), false);
+  const evil = await refused('invite_required', '<img src=x onerror=alert(1)>');
+  assert.doesNotMatch(evil.note(), /^$/);
+});
+
+test('1250: the link to our Discord typed as the invite code is named for what it is, before a try is spent on it', async () => {
+  for (const v of ['https://discord.gg/aBcDeFgHiJ', 'discord.gg/aBcDeFgHiJ', 'aBcDeFgHiJ']) {
+    const d = await door(); d.type(v);
+    assert.match(d.note(), /link to our Discord, not the invite code/i, v);
+    assert.deepEqual(d.sent(), [null, null], `${v} is not sent`);
+    d.type('ABCD-EFGH-JKMN');
+    assert.deepEqual(d.sent(), ['ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN']); assert.doesNotMatch(d.note(), /not the invite code/i);
+  }
+});
+
+test('1251: a locked player is told when to try again and can change the code', async () => {
+  const d = await refused('invite_locked', 'WRONG-CODE-5', '&mpwait=700');
+  assert.match(d.note(), /12 minutes/); assert.doesNotMatch(d.note(), /with a wrong invite code/i, 'it may have been somebody else on the same network');
+  assert.equal(d.field()?.value, 'WRONG-CODE-5', 'the field is there, with the code in it');
+  d.type('ABCD-EFGH-JKMN');
+  assert.deepEqual(d.sent(), ['ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN']);
+  assert.match((await refused('invite_locked', 'X', '&mpwait=20')).note(), /1 minute\b/);
+  assert.match((await refused('invite_locked', 'X')).note(), /a few minutes/, 'an old server sends no time');
+});
+
+test('1251: after a cancelled sign-in the code is still there to be read and changed', async () => {
+  const d = await refused('provider_refused', 'ABCD-EFGH-JKMN');
+  assert.equal(d.field()?.value, 'ABCD-EFGH-JKMN'); assert.deepEqual(d.sent(), ['ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN']);
+});
+
+test('an invite link still asks for nothing', async () => {
+  const d = await door({ search: '?invite=ABCD-EFGH-JKMN' });
+  assert.equal(d.field(), undefined); assert.deepEqual(d.sent(), ['ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN']); assert.match(d.note(), /ready/);
+});

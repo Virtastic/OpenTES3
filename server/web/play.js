@@ -143,7 +143,10 @@
   } catch { /* storage blocked: the query is all there is */ }
   // A REFUSED INVITE IS A STALE ONE, forgotten BEFORE the links are drawn: the refusal lands
   // back here, and re-reading the stored code put the same wrong code on every link (v1 s176).
+  // Finding 1250: it is still SHOWN, in the refusal, so the player can hold it against the right one.
+  let refusedCode = '';
   if (/[#&]mperror=invite_required(&|$)/.test(location.hash)) {
+    refusedCode = invited.trim();
     invited = '';
     try { sessionStorage.removeItem('opentes3:invite'); } catch { /* blocked */ }
   }
@@ -178,10 +181,17 @@
       ? ` Need an invite code? <a href="${esc(auth.inviteHelpUrl)}" rel="noopener">Join our Discord</a> and ask there.`
       : ` <a href="${esc(auth.inviteHelpUrl)}" rel="noopener">Get an invite code here.</a>`) : '';
   const help = helpLink || ' Ask whoever runs it for the invite code.';
+  // The link to our Discord is not the invite code, but it has "invite" and a code in it too: live, the
+  // same people typed it again and again (finding 1250). Caught while typing, so it costs no try.
+  const discordCode = /^https:\/\/(?:discord\.gg|(?:www\.)?discord(?:app)?\.com\/invite)\/([\w-]+)/i.exec(auth.inviteHelpUrl || '')?.[1] || '';
+  const isDiscordLink = (code) => /\bdiscord(?:app)?\.(?:gg|com)\b/i.test(code) || (discordCode !== '' && code === discordCode);
+  // After any refusal the field is there with the code in it (finding 1251): a code that came back with a
+  // refusal is the one thing the player may have to change, and it used to be out of sight on every link.
+  const cameBack = /[#&]mperror=/.test(location.hash);
   if (auth.allowRegistration === false) {
     note('This server is not taking new players: sign-in works for existing accounts, but new '
       + 'ones cannot be created here.');
-  } else if (auth.inviteRequired && !invited) {
+  } else if (auth.inviteRequired && (!invited || cameBack)) {
     // NEW PLAYERS TYPE THE CODE when it did not come in a link (a Discord post, a friend reading
     // it out). It then rides on every provider link exactly as a link's would.
     const form = document.createElement('form');
@@ -190,8 +200,16 @@
     form.innerHTML = '<label for="inviteCode">Invite code (new players only)</label>'
       + '<input class="mw-input" id="inviteCode" name="invite" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="128">';
     box.prepend(form);
+    $('#inviteCode').value = invited.trim();
+    const ask = 'This server is invite-only. New players: enter your invite code above, then pick a sign-in. '
+      + 'Returning players sign in as usual.' + help;
+    let corrected = false; // a refusal stays readable while the next code is typed
     const apply = () => {
-      const code = String($('#inviteCode').value || '').trim();
+      let code = String($('#inviteCode').value || '').trim();
+      if (isDiscordLink(code)) {
+        code = ''; corrected = true;
+        note('That is the link to our Discord, not the invite code.' + help, 'err');
+      } else if (corrected) { corrected = false; note(ask); }
       try { if (code) sessionStorage.setItem('opentes3:invite', code); else sessionStorage.removeItem('opentes3:invite'); } catch { /* blocked */ }
       carry(code);
     };
@@ -199,8 +217,7 @@
     // The server refuses a new account without a code; that is the gate.
     $('#inviteCode').addEventListener('input', apply);
     form.addEventListener('submit', (e) => { e.preventDefault(); apply(); });
-    note('This server is invite-only. New players: enter your invite code above, then pick a sign-in. '
-      + 'Returning players sign in as usual.' + help);
+    note(ask);
   } else if (auth.inviteRequired && invited) {
     note('Your invite code is ready: pick a sign-in to create your account.');
   } else if (auth.hostedFiles === 'all' && self.isSecureContext) {
@@ -276,12 +293,20 @@
       } catch { /* blocked: say it instead */ }
       if (again.startsWith(location.origin + '/auth/')) { location.href = again; return; }
     }
+    const wait = Number(/[#&]mpwait=(\d{1,6})(?:&|$)/.exec(hash)?.[1] || 0);
+    const minutes = Math.ceil(wait / 60);
+    const waitWords = !minutes ? 'a few minutes' : minutes === 1 ? '1 minute' : `${minutes} minutes`;
     // The codes server/src/auth/routes.ts sends back. The ONE map: /join forwards its mperror here.
     const said = {
       registration_disabled: 'This server is not taking new players.',
-      invite_required: 'This server is invite-only, and that sign-in had no working invite code. '
-        + 'Enter the code above and sign in again.',
-      invite_locked: 'Too many attempts with a wrong invite code. Wait a while before trying again.',
+      // Finding 1250: no code and a wrong code are two different things to put right.
+      invite_required: refusedCode
+        ? `This server is invite-only, and "${refusedCode}" is not its invite code. A code looks like XXXX-XXXX-XXXX. `
+          + 'Enter yours above and sign in again.'
+        : 'This server is invite-only, and that sign-in came with no invite code. Enter your code above and sign in again.',
+      // Finding 1251: the tries are counted per connection, so it may have been somebody else on it.
+      invite_locked: 'Your code was not checked: too many invite codes have been tried in a short time. '
+        + `Try again in ${waitWords}. Returning players can sign in as usual.`,
       email_unverified: 'New accounts need a verified email address at that provider. Verify it there, then sign in again.',
       signup_limited: 'Too many new accounts from your network. Wait a while before trying again.',
       banned: 'This account is banned from this server.',

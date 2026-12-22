@@ -319,7 +319,7 @@ test('the invite link pre-fills the code, a typed one rides every provider link,
   srcMatch(play, /new URLSearchParams\(location\.search\)\.get\('invite'\)/, '/play?invite=CODE is read');
   srcMatch(play, /u\.searchParams\.set\('invite', code\)/, 'the code rides /auth/<provider>/start?invite=');
   srcMatch(play, /class="mw-input" id="inviteCode"/, 'the field is a theme input');
-  srcMatch(play, /auth\.inviteRequired && !invited/, 'asked only on an invite-only server and only without a link');
+  srcMatch(play, /auth\.inviteRequired && \(!invited \|\| cameBack\)/, 'asked only on an invite-only server, and with a link only once a sign-in was refused (1251)');
   // A stale code is forgotten before the links are drawn (v1 s176).
   assert.ok(play.indexOf("sessionStorage.removeItem('opentes3:invite')") < play.indexOf('const carry'),
     'a refused code is dropped before the links are built');
