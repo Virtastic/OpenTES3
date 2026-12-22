@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { boxScene, effectDefaults, project, renderEffect, sunMap, unit, type Camera, type Vec } from './fxrender';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const A = join(ROOT, 'openmw', 'files', 'data', 'shaders', 'ssao.omwfx');
@@ -37,4 +38,51 @@ test('ssao.omwfx: the passes, the half-resolution r16f targets, and a strength t
   // The vertex stage the passes share has no depth sampler: the depth helpers are fragment-only.
   const shared = /shared \{([\s\S]*?)\n\}\n/.exec(s)![1]!;
   srcNoMatch(shared, /omw_Get|omw_Texture/);
+});
+
+// OT3-2420: occlusion takes light from the sky, never the sun's own. In the corner of the ground and a wall that faces the
+// sun, by day: in full sun, in the shade of something the shadow map holds, under a veiled sun and in a room.
+test('OT3-2420: ambient occlusion darkens the sky light only, and is whole where the sun does not reach', opts, async (t) => {
+  const camera: Camera = { eye: [0, 0, 130], at: [0, 400, 40], width: 960, height: 540, fovY: 60, near: 1, far: 7168 };
+  const sun = unit([-0.3, -0.6, 0.9]), wall: [Vec, Vec] = [[-300, 420, 0], [300, 460, 260]], roof: [Vec, Vec] = [[-600, 0, 500], [600, 500, 520]];
+  const half = { scale: 0.5, format: 'r16f' };
+  const passes = { ao: { target: 'RT_AO', ...half }, blurh: { target: 'RT_AOBlur', ...half, reads: { RT_AO: 'RT_AO' } },
+    blurv: { target: 'RT_AO', ...half, reads: { RT_AOBlur: 'RT_AOBlur' } }, final: { reads: { RT_AO: 'RT_AO' } } };
+  const at = [project(camera, [0, 412, 0])];
+  const left = async (inMap: [Vec, Vec][], direct: number, extra: Record<string, number | number[]> = {}): Promise<number | null> => {
+    const near = sunMap(inMap, sun, [0, 400, 0], 800, camera), far = sunMap(inMap, sun, [0, 400, 0], 2000, camera);
+    const shot = await renderEffect('ssao.omwfx', passes, camera, boxScene([wall], sun), { ...effectDefaults(readFileSync(A, 'utf8')),
+      omw_sunVec: [-sun[0], -sun[1], -sun[2], 0], omw_sunVis: 1, omw_gameHour: 12, omw_isInterior: 0, omw_sunColor: [1, 0.99, 0.93, 1], omw_ambientColor: [0.54, 0.55, 0.63, 1],
+      omwSunSpace0: near.space, omwSunSpace1: far.space, omwSunReach: [2, 2700, 3072, direct], ...extra }, at, undefined, { omwSunMap0: near.map, omwSunMap1: far.map });
+    return shot && shot.after[0]![0]! / shot.before[0]![0]!;
+  };
+  const shade = await left([roof], 1);
+  if (shade === null) return t.skip('no software GLES here');
+  assert.ok(shade < 0.93, `in shade: ${shade}`);
+  const lit = (await left([], 1))!, veiled = (await left([], 0))!, room = (await left([], 1, { omw_isInterior: 1 }))!;
+  // The sun gives (0.99 x cos 37 deg) of that and the sky 0.55: about 0.4 of the shade is left.
+  const share = (1 - lit) / (1 - shade);
+  assert.ok(share > 0.33 && share < 0.5, `in the sun ${lit}, in shade ${shade}: ${share}`);
+  assert.ok(Math.abs(veiled - shade) < 0.005, `no direct sun: ${veiled}`);
+  assert.ok(Math.abs(room - shade) < 0.005, `a room: ${room}`);
+});
+
+test('OT3-2420: both effects ask the shadow map in the same words, and only in the pass that reads it', opts, () => {
+  const passes = (f: string): string[] => readFileSync(join(ROOT, 'openmw', 'files', 'data', 'shaders', f), 'utf8').split(/\n(?=fragment )/).filter((p) => p.includes('omwSunMap0'));
+  const ask = (p: string): string => /    \/\/ OT3-2420[^]*?float sunReaches[^]*?\n    \}\n/.exec(p)![0];
+  const [ao, march] = [passes('ssao.omwfx'), passes('contact.omwfx')];
+  assert.deepEqual([ao.length, march.length], [1, 1], 'naga types a depth map by its use: declared and unread, it comes out as a colour texture');
+  assert.equal(ask(ao[0]!), ask(march[0]!));
+});
+
+test('OT3-2420: the engine gives both effects every name they ask, on units of its own, from the scene camera alone', opts, () => {
+  const cpp = (...p: string[]): string => readFileSync(join(ROOT, 'openmw', ...p), 'utf8');
+  const given = cpp('components', 'sceneutil', 'postsunshadow.hpp');
+  const asked = [...readFileSync(A, 'utf8').matchAll(/uniform (?:sampler2DShadow|mat4|vec4) (omwSun\w+?)([01]?);/g)].map((m) => m[1]!);
+  assert.deepEqual([...new Set(asked)].sort(), ['omwSunMap', 'omwSunReach', 'omwSunSpace']);
+  for (const name of new Set(asked)) assert.ok(given.includes(`"${name}"`), name);
+  srcMatch(cpp('apps', 'openmw', 'mwrender', 'postprocessor.hpp'), /Unit_Distortion,\s*Unit_SunShadow,[^\n]*\s*Unit_NextFree = Unit_SunShadow \+ SceneUtil::PostSunShadow::sMaps/);
+  const technique = cpp('components', 'sceneutil', 'mwshadowtechnique.cpp');
+  srcMatch(technique, /getName\(\) == Constants::SceneCamera\s*\? mPostSunShadow\.get\(\)/);
+  srcMatch(technique, /if \(!_enableShadows\)\s*\{\s*if \(post\)\s*post->setReach\(0, 0\.f, 0\.f\);/); // indoors, a hidden sun
 });

@@ -401,6 +401,7 @@ namespace MWRender
         rootNode->addCullCallback(mPerViewUniformStateUpdater);
 
         mPostProcessor = new PostProcessor(*this, viewer, mRootNode, resourceSystem->getVFS());
+        mShadowManager->setPostSunShadow(mPostProcessor->getSunShadow()); // OT3-2420
         resourceSystem->getSceneManager()->setOpaqueDepthTex(
             mPostProcessor->getTexture(PostProcessor::Tex_OpaqueDepth, 0),
             mPostProcessor->getTexture(PostProcessor::Tex_OpaqueDepth, 1));
@@ -685,6 +686,7 @@ namespace MWRender
         // OT3-1175: an interior's sun is its own light, never a weather's veiled one (the weather
         // update does not run indoors, so nothing else resets the uniform).
         mSharedUniformStateUpdater->setSunDirectness(1.f);
+        mPostProcessor->getSunShadow()->setDirectness(1.f);
         // This is total nonsense but it's what Morrowind uses
         static const osg::Vec4f interiorSunPos
             = osg::Vec4f(-1.f, osg::DegreesToRadians(45.f), osg::DegreesToRadians(45.f), 0.f);
@@ -732,6 +734,7 @@ namespace MWRender
         // [Shaders] weather light = false (?wxlight=0) keeps the old look on both renderers: the WebGPU
         // modules are baked with the define on, so the off state is the uniform at 1.
         mSharedUniformStateUpdater->setSunDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
+        mPostProcessor->getSunShadow()->setDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
     }
 
     void RenderingManager::setMoonLight(const osg::Vec3f& toMoon, float directness)

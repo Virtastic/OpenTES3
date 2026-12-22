@@ -61,18 +61,45 @@ void scene(vec2 at, out vec4 color, out float depth) {
 }`;
 }
 
+export interface ShadowMap { size: number; scene: string }
+
+// The sun's map over the boxes and the ground, as the engine makes one: a square of `half` units each way round `centre`
+// seen along the sunlight. `space` takes a view-space point into it (0..1 on every axis), as shadowSpaceMatrix does.
+export function sunMap(boxes: [Vec, Vec][], toSun: Vec, centre: Vec, half: number, c: Camera, size = 1024): { map: ShadowMap; space: Mat } {
+  const r = unit(cross([0, 0, 1], toSun)), u = cross(toSun, r), deep = 4096, k = 0.5 / half, d = 0.5 / deep;
+  const v = (a: Vec): string => `vec3(${a.map((x) => x.toFixed(6)).join(',')})`;
+  const world: Mat = [r[0] * k, u[0] * k, -toSun[0] * d, 0, r[1] * k, u[1] * k, -toSun[1] * d, 0, r[2] * k, u[2] * k, -toSun[2] * d, 0,
+    0.5 - dot(r, centre) * k, 0.5 - dot(u, centre) * k, 0.5 + dot(toSun, centre) * d, 1];
+  const inv = cameraUniforms(c).omw_invViewMatrix as Mat;
+  const space = world.map((_, i) => [0, 1, 2, 3].reduce((sum, j) => sum + world[j * 4 + (i % 4)]! * inv[Math.floor(i / 4) * 4 + j]!, 0));
+  const scene = `
+float shadow(vec2 at) {
+  vec3 way = -${v(toSun)}, eye = ${v(centre)} + ${v(r)} * ((at.x - 0.5) * ${(2 * half).toFixed(1)}) + ${v(u)} * ((at.y - 0.5) * ${(2 * half).toFixed(1)}) - way * ${deep.toFixed(1)};
+  float best = -eye.z / way.z;
+  ${boxes.map(([lo, hi]) => `{ vec3 a = (${v(lo)} - eye) / way, b = (${v(hi)} - eye) / way, s = min(a, b), e = max(a, b);
+    float t = max(max(s.x, s.y), s.z), o = min(min(e.x, e.y), e.z); if (t > 0.0 && t < o) best = min(best, t); }`).join('\n  ')}
+  return clamp((best + 2.0) / ${(2 * deep).toFixed(1)}, 0.0, 1.0); // two units further off: the engine's polygon offset
+}`;
+  return { map: { size, scene }, space };
+}
+
+// Shadows off: what SceneUtil::PostSunShadow holds then.
+const one = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], lit: ShadowMap = { size: 1, scene: 'float shadow(vec2 at) { return 1.0; }' };
+export const noSunMap = { uniforms: { omwSunSpace0: one, omwSunSpace1: one, omwSunReach: [0, 0, 0, 1] }, shadows: { omwSunMap0: lit, omwSunMap1: lit } };
+
 export interface Shot { before: number[][]; after: number[][]; targets: Record<string, number[][]> }
 export interface PassUse { target?: string; scale?: number; format?: string; reads?: Record<string, string> }
 
 // null: no software GLES (or no python3) on this machine. Throws on a shader that does not compile.
 export async function renderEffect(file: string, use: Record<string, PassUse>, camera: Camera, scene: string,
-  uniforms: Record<string, number | number[]>, probes: [number, number][], png?: string): Promise<Shot | null> {
+  uniforms: Record<string, number | number[]>, probes: [number, number][], png?: string,
+  shadows: Record<string, ShadowMap> = {}): Promise<Shot | null> {
   if (!existsSync(tool)) return null;
   const perms = await import(join(root, 'wasm-build', 'webgpu', 'permutations.mjs'));
   // The flat omw_* uniforms StateUpdater declares, by the names and types of its own table.
   const flat = flatUniforms();
   const passes = perms.assembleTechnique(file, flat).passes.map((p: { name: string; vert: string; frag: string }) => ({ ...p, ...use[p.name] }));
-  const job = { width: camera.width, height: camera.height, scene, uniforms: { ...cameraUniforms(camera), ...uniforms }, passes, probes, png };
+  const job = { width: camera.width, height: camera.height, scene, uniforms: { ...cameraUniforms(camera), ...uniforms }, passes, probes, png, shadows };
   const run = spawnSync('python3', [tool], { input: JSON.stringify(job), encoding: 'utf8', maxBuffer: 1 << 24, timeout: 120_000 });
   if (run.error || run.status === 3) return null;
   if (run.status !== 0) throw new Error(`${file}: ${run.stderr.slice(0, 2000)}`);
@@ -82,7 +109,7 @@ export async function renderEffect(file: string, use: Record<string, PassUse>, c
 function flatUniforms(): string {
   const types: Record<string, string> = {
     projectionMatrix: 'mat4', invProjectionMatrix: 'mat4', viewMatrix: 'mat4', invViewMatrix: 'mat4', prevViewMatrix: 'mat4',
-    eyePos: 'vec4', eyeVec: 'vec4', fogColor: 'vec4', skyColor: 'vec4', sunColor: 'vec4', sunPos: 'vec4', sunVec: 'vec4',
+    eyePos: 'vec4', eyeVec: 'vec4', fogColor: 'vec4', ambientColor: 'vec4', skyColor: 'vec4', sunColor: 'vec4', sunPos: 'vec4', sunVec: 'vec4',
     resolution: 'vec2', rcpResolution: 'vec2',
     fogNear: 'float', fogFar: 'float', near: 'float', far: 'float', fov: 'float', gameHour: 'float', sunVis: 'float', waterHeight: 'float',
     simulationTime: 'float', deltaSimulationTime: 'float', frameNumber: 'int', windSpeed: 'float', weatherTransition: 'float', weatherID: 'int',

@@ -28,6 +28,7 @@ namespace Settings
 namespace SceneUtil
 {
     class MWShadowTechnique;
+    class PostSunShadow;
     class ShadowManager
     {
     public:
@@ -53,6 +54,9 @@ namespace SceneUtil
         // OT3-1187: the weather's sun directness (Glare_View, interpolated). Outdoors, no direct sun
         // skips the shadow pass (the dummy state interiors use); see sungate.hpp.
         void setSunDirectness(float directness);
+
+        // OT3-2420: who gets the scene camera's shadow maps of each frame.
+        void setPostSunShadow(PostSunShadow* post);
 
         bool isOutdoors() const { return mOutdoors; }
 

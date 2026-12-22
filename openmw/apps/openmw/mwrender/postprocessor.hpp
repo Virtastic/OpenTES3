@@ -21,6 +21,7 @@
 #include <components/fx/stateupdater.hpp>
 #include <components/fx/technique.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include <components/sceneutil/postsunshadow.hpp>
 
 #include "pingpongcanvas.hpp"
 #include "transparentpass.hpp"
@@ -90,7 +91,8 @@ namespace MWRender
             Unit_EyeAdaptation,
             Unit_Normals,
             Unit_Distortion,
-            Unit_NextFree
+            Unit_SunShadow, // OT3-2420: SceneUtil::PostSunShadow's two maps
+            Unit_NextFree = Unit_SunShadow + SceneUtil::PostSunShadow::sMaps
         };
 
         enum Status
@@ -125,6 +127,8 @@ namespace MWRender
         osg::ref_ptr<osg::Camera> getHUDCamera() { return mHUDCamera; }
 
         osg::ref_ptr<Fx::StateUpdater> getStateUpdater() { return mStateUpdater; }
+
+        SceneUtil::PostSunShadow* getSunShadow() { return mSunShadow.get(); }
 
         const TechniqueList& getTechniques() { return mTechniques; }
 
@@ -246,6 +250,7 @@ namespace MWRender
 
         osg::ref_ptr<osg::Group> mRootNode;
         osg::ref_ptr<osg::Camera> mHUDCamera;
+        osg::ref_ptr<SceneUtil::PostSunShadow> mSunShadow;
 
         std::array<TextureArray, 2> mTextures;
         std::array<FBOArray, 2> mFbos;

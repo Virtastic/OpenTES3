@@ -13,6 +13,7 @@
 //   camera. A step is a quarter of uThickness, so the ray cannot jump over what it should meet.
 // - A post pass cannot tell the sun's share of a lit pixel from the sky's: it darkens by uStrength at
 //   most, less than the shadow map does.
+// - Where the shadow map has taken the sun already there is none left to take: no shade on top (OT3-2420).
 // - omw.sunVis is the weather's direct sun times a ramp from 0 at sunrise over 1 at midday to 0 at
 //   nightfall: contact shade is at full strength from a third of that ramp on, and fades to nothing at
 //   dusk, at dawn and as the sky closes. Then the march is skipped (a uniform condition).
@@ -21,7 +22,7 @@
 // (internal like eyeadapt: not in 'chain', never saved). The flags keep both passes from being drawn at
 // all indoors and under water.
 //
-// Cost: half resolution, 5 depth reads and up to 12 more per pixel that faces the sun within uFadeEnd;
+// Cost: half resolution, 5 depth reads, 2 of the shadow map and up to 12 more of the depth per pixel that faces the sun within uFadeEnd;
 // then one full-resolution read and multiply. One half-resolution r16f target.
 //
 // Rules for the web: GLSL ES 3.00, no glsl_version, no reserved word as a name. The march reads at an
@@ -92,6 +93,39 @@ fragment march(target=RT_Contact) {
 
     omw_In vec2 omw_TexCoord;
 
+    // OT3-2420: the sun's own shadow maps, as SceneUtil::PostSunShadow (components/sceneutil) hands them to
+    // the effects: view space to the map (0..1 on every axis), and how many maps there are, where they start
+    // to fade, where they end, and how much of the sun's light is a direct beam. The same text in contact.omwfx
+    // and ssao.omwfx, each in the one pass that asks: a sampler a pass only declares has no type in WGSL.
+    uniform sampler2DShadow omwSunMap0;
+    uniform sampler2DShadow omwSunMap1;
+    uniform mat4 omwSunSpace0;
+    uniform mat4 omwSunSpace1;
+    uniform vec4 omwSunReach;
+
+    bool sunInMap(vec3 at, float border)
+    {
+        return at.z > 0.0 && at.z < 1.0 && all(greaterThan(at.xy, vec2(border))) && all(lessThan(at.xy, vec2(1.0 - border)));
+    }
+
+    // How much of the sun's beam the shadow map lets through to p (view space), whose normal is n: 1 where
+    // no map reaches. Level 0, so it may stand after a branch.
+    float sunReaches(vec3 p, vec3 n)
+    {
+        float dist = length(p);
+        vec4 q = vec4(p + n * (1.0 + 0.002 * dist), 1.0); // off its own surface, as shadows_vertex.glsl
+        vec3 at0 = (omwSunSpace0 * q).xyz;
+        vec3 at1 = (omwSunSpace1 * q).xyz;
+        float lit0 = textureLod(omwSunMap0, at0, 0.0);
+        float lit1 = textureLod(omwSunMap1, at1, 0.0);
+        float lit = 1.0;
+        if (omwSunReach.x > 1.5 && sunInMap(at1, 0.0))
+            lit = lit1;
+        if (omwSunReach.x > 0.5 && sunInMap(at0, omwSunReach.x > 1.5 ? 0.05 : 0.0))
+            lit = lit0;
+        return mix(lit, 1.0, clamp((dist - omwSunReach.y) / max(omwSunReach.z - omwSunReach.y, 1.0), 0.0, 1.0));
+    }
+
     // The view-space position of the texel at uv, as omw_GetWorldPosFromUV (components/fx/pass.cpp): with
     // reverse-Z the depth buffer already holds the clip-space z.
     vec3 csViewPos(vec2 uv)
@@ -131,7 +165,7 @@ fragment march(target=RT_Contact) {
             {
                 vec3 toSun = normalize((omw.viewMatrix * vec4(-omw.sunVec.xyz, 0.0)).xyz);
                 vec3 n = csNormal(omw_TexCoord, p);
-                float facing = smoothstep(0.05, 0.25, dot(n, toSun));
+                float facing = smoothstep(0.05, 0.25, dot(n, toSun)) * sunReaches(p, n);
                 if (facing > 0.0)
                 {
                     // Off the surface by more than half a pixel's worth of slope, which grows with distance.

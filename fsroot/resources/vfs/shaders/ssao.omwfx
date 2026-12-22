@@ -15,7 +15,10 @@
 // (omw.sunVis falls to 0 under Overcast, Rain, Storm and Ash; it also falls at night, so the boost
 // is limited to the hours the sun is up). Clear and Cloudy days keep the base strength.
 //
-// Cost: 8 taps at half resolution (the pass), a 5-tap depth-aware blur each way at half
+// OT3-2420: what is occluded is the light of the sky. The sun's beam reaches a corner or it does not, and
+// the shadow map has settled that, so the ao pass leaves out the share of the light that is the beam's.
+//
+// Cost: 8 taps and 2 reads of the shadow map at half resolution (the pass), a 5-tap depth-aware blur each way at half
 // resolution, one full-resolution read and multiply (the final pass). Two half-resolution r16f
 // targets. Sky pixels and the far distance are left alone.
 //
@@ -110,6 +113,39 @@ fragment ao(target=RT_AO) {
 
     omw_In vec2 omw_TexCoord;
 
+    // OT3-2420: the sun's own shadow maps, as SceneUtil::PostSunShadow (components/sceneutil) hands them to
+    // the effects: view space to the map (0..1 on every axis), and how many maps there are, where they start
+    // to fade, where they end, and how much of the sun's light is a direct beam. The same text in contact.omwfx
+    // and ssao.omwfx, each in the one pass that asks: a sampler a pass only declares has no type in WGSL.
+    uniform sampler2DShadow omwSunMap0;
+    uniform sampler2DShadow omwSunMap1;
+    uniform mat4 omwSunSpace0;
+    uniform mat4 omwSunSpace1;
+    uniform vec4 omwSunReach;
+
+    bool sunInMap(vec3 at, float border)
+    {
+        return at.z > 0.0 && at.z < 1.0 && all(greaterThan(at.xy, vec2(border))) && all(lessThan(at.xy, vec2(1.0 - border)));
+    }
+
+    // How much of the sun's beam the shadow map lets through to p (view space), whose normal is n: 1 where
+    // no map reaches. Level 0, so it may stand after a branch.
+    float sunReaches(vec3 p, vec3 n)
+    {
+        float dist = length(p);
+        vec4 q = vec4(p + n * (1.0 + 0.002 * dist), 1.0); // off its own surface, as shadows_vertex.glsl
+        vec3 at0 = (omwSunSpace0 * q).xyz;
+        vec3 at1 = (omwSunSpace1 * q).xyz;
+        float lit0 = textureLod(omwSunMap0, at0, 0.0);
+        float lit1 = textureLod(omwSunMap1, at1, 0.0);
+        float lit = 1.0;
+        if (omwSunReach.x > 1.5 && sunInMap(at1, 0.0))
+            lit = lit1;
+        if (omwSunReach.x > 0.5 && sunInMap(at0, omwSunReach.x > 1.5 ? 0.05 : 0.0))
+            lit = lit0;
+        return mix(lit, 1.0, clamp((dist - omwSunReach.y) / max(omwSunReach.z - omwSunReach.y, 1.0), 0.0, 1.0));
+    }
+
     // (Fragment-only: the depth sampler does not exist in the vertex stage the passes share.)
     // The view-space position of the texel at uv (the centre of a texel: the depth is NEAREST).
     // OT3-1498: omw_GetDepth / omw_GetLinearDepth (components/fx/pass.cpp) at an explicit level 0, so the
@@ -194,8 +230,14 @@ fragment ao(target=RT_AO) {
             float range = 1.0 - clamp(d2 / (uRadius * uRadius), 0.0, 1.0);
             sum += above * range;
         }
-        float occ = sum / float(AO_TAPS) * 1.6;
-        omw_FragColor = vec4(skip ? 1.0 : 1.0 - clamp(occ, 0.0, 1.0), 0.0, 0.0, 1.0);
+        float occ = clamp(sum / float(AO_TAPS) * 1.6, 0.0, 1.0);
+
+        // The beam's share of the light here (the surface's colour cancels out). A room has no beam.
+        vec3 toSun = normalize((omw.viewMatrix * vec4(-omw.sunVec.xyz, 0.0)).xyz);
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+        float beam = omw.isInterior ? 0.0 : dot(omw.sunColor.rgb, LUMA) * max(dot(n, toSun), 0.0) * omwSunReach.w * sunReaches(p, n);
+        occ *= 1.0 - beam / max(beam + dot(omw.ambientColor.rgb, LUMA), 0.001);
+        omw_FragColor = vec4(skip ? 1.0 : 1.0 - occ, 0.0, 0.0, 1.0);
     }
 }
 

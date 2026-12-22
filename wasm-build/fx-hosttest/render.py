@@ -8,6 +8,7 @@ stdin: JSON { width, height, scene, uniforms, passes, probes, png? }
   uniforms  { name: number | [2..4 or 16 numbers] }, applied to every program that has the name (ints by their GL type)
   passes    [{ vert, frag, target?, scale?, format?, reads: { sampler: target } }] in order, as permutations.mjs
             assembles them. No target = the picture, which the next pass reads as omw_SamplerLastShader.
+  shadows   { sampler2DShadow name: { size, scene } }: `float shadow(vec2 uv)`, the depth the light sees first
   probes    [[u, v], ...]
 stdout: JSON { renderer, before: [rgba...], after: [rgba...], targets: { name: [rgba...] } }, one value per probe.
 Exit 3: no software GLES here (the caller skips). LIBGL_ALWAYS_SOFTWARE: never the GPU.
@@ -56,6 +57,9 @@ FORMATS = {'rgba16f': RGBA16F, 'r16f': R16F, 'r32f': R32F}
 def fail(what):
     print(what, file=sys.stderr)
     sys.exit(1)
+
+
+shadows = {}
 
 
 def program(vert, frag, label):
@@ -116,6 +120,14 @@ def draw(p, dst, uniforms, samplers, label):
             gl.glUniform1i(loc, unit)
             unit += 1
             continue
+        if k == 0x8B62:  # sampler2DShadow
+            if key not in shadows:
+                fail(f'{label}: nothing given for the shadow map {key}')
+            gl.glActiveTexture(0x84C0 + unit)
+            gl.glBindTexture(0x0DE1, shadows[key])
+            gl.glUniform1i(loc, unit)
+            unit += 1
+            continue
         if key not in uniforms:
             fail(f'{label}: nothing given for the uniform {key}')
         v = uniforms[key]
@@ -129,6 +141,25 @@ def draw(p, dst, uniforms, samplers, label):
     gl.glDrawArrays(4, 0, 3)
     if e := gl.glGetError():
         fail(f'{label}: GL error {e:#x}')
+
+
+def shadow_map(size, source, uniforms, label):
+    t, f = U(), U()
+    gl.glGenTextures(1, ctypes.byref(t))
+    gl.glBindTexture(0x0DE1, t)
+    gl.glTexImage2D(0x0DE1, 0, 0x81A6, size, size, 0, 0x1902, 0x1405, None)  # DEPTH_COMPONENT24, as the engine's
+    for k, v in ((0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F), (0x884C, 0x884E), (0x884D, 0x0203)):
+        gl.glTexParameteri(0x0DE1, k, v)
+    gl.glGenFramebuffers(1, ctypes.byref(f))
+    gl.glBindFramebuffer(0x8D40, f)
+    gl.glFramebufferTexture2D(0x8D40, 0x8D00, 0x0DE1, t, 0)
+    gl.glDrawBuffers(1, (U * 1)(0))
+    gl.glEnable(0x0B71)
+    gl.glDepthFunc(0x0207)
+    frag = '#version 300 es\nprecision highp float; in vec2 uv;\n' + source + '\nvoid main() { gl_FragDepth = shadow(uv); }'
+    draw(program(FULL, frag, label), (t, f, size, size), uniforms, {}, label)
+    gl.glDisable(0x0B71)
+    return t
 
 
 def read(t):
@@ -161,6 +192,8 @@ HEAD = '#version 300 es\nprecision highp float; in vec2 uv; out vec4 o;\n' + job
 picture, depth = target(W, H, RGBA16F, True), target(W, H, R32F, False)  # the opaque depth is NEAREST on the web
 draw(program(FULL, HEAD + '\nvoid main() { float d; scene(uv, o, d); }', 'scene colour'), picture, job['uniforms'], {}, 'scene colour')
 draw(program(FULL, HEAD + '\nvoid main() { float d; vec4 c; scene(uv, c, d); o = vec4(d); }', 'scene depth'), depth, job['uniforms'], {}, 'scene depth')
+for name, m in job.get('shadows', {}).items():
+    shadows[name] = shadow_map(m['size'], m['scene'], job['uniforms'], 'shadow map ' + name)
 before = probe(picture)
 targets, first = {}, read(picture) if job.get('png') else None
 for n, p in enumerate(job['passes']):

@@ -18,6 +18,7 @@
 #include "lampaim.hpp"
 #include "mwshadowtechnique.hpp"
 #include "noshadowuniforms.hpp"
+#include "postsunshadow.hpp"
 
 namespace SceneUtil
 {
@@ -122,25 +123,7 @@ namespace SceneUtil
         if (!mEnableShadows)
             return;
 
-        osg::ref_ptr<osg::Image> fakeShadowMapImage = new osg::Image();
-        fakeShadowMapImage->allocateImage(1, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT);
-        *(float*)fakeShadowMapImage->data() = std::numeric_limits<float>::infinity();
-        osg::ref_ptr<osg::Texture> fakeShadowMapTexture = new osg::Texture2D(fakeShadowMapImage);
-        fakeShadowMapTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
-        fakeShadowMapTexture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
-        fakeShadowMapTexture->setShadowComparison(true);
-        fakeShadowMapTexture->setShadowCompareFunc(osg::Texture::ShadowCompareFunc::ALWAYS);
-#ifdef __EMSCRIPTEN__
-        // WebGL2 needs a SIZED depth internal format (unsized GL_DEPTH_COMPONENT + GL_FLOAT is
-        // an invalid texImage2D combination) and non-mipmap filtering (depth textures cannot
-        // generate mipmaps; image-based OSG textures default to a mipmapped MIN_FILTER).
-        static_cast<osg::Texture2D*>(fakeShadowMapTexture.get())->setInternalFormat(GL_DEPTH_COMPONENT32F);
-        fakeShadowMapTexture->setSourceFormat(GL_DEPTH_COMPONENT);
-        fakeShadowMapTexture->setSourceType(GL_FLOAT);
-        fakeShadowMapTexture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::NEAREST);
-        fakeShadowMapTexture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::NEAREST);
-        fakeShadowMapTexture->setUseHardwareMipMapGeneration(false);
-#endif
+        osg::ref_ptr<osg::Texture> fakeShadowMapTexture = createLitShadowMap();
         for (unsigned int i = mShadowSettings->getBaseShadowTextureUnit();
              i < mShadowSettings->getBaseShadowTextureUnit() + mShadowSettings->getNumShadowMapsPerLight(); ++i)
         {
@@ -274,6 +257,11 @@ namespace SceneUtil
         // Called every frame; a value set again counts as a change, and WebGPU keeps the draws of a frame without one.
         if (float now = 0.f; mLampBias->get(now) && now != LampAim::sOwnShade)
             mLampBias->set(LampAim::sOwnShade);
+    }
+
+    void ShadowManager::setPostSunShadow(PostSunShadow* post)
+    {
+        mShadowTechnique->setPostSunShadow(post);
     }
 
     void ShadowManager::setSunDirectness(float directness)

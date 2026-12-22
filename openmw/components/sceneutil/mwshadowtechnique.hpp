@@ -39,6 +39,7 @@
 // NOLINTBEGIN(readability-identifier-naming)
 
 namespace SceneUtil {
+    class PostSunShadow;
 
     /** ViewDependentShadowMap provides an base implementation of view dependent shadow mapping techniques.*/
     class MWShadowTechnique : public osgShadow::ShadowTechnique
@@ -273,6 +274,9 @@ namespace SceneUtil {
 
         void setWorldMask(unsigned int worldMask) { _worldMask = worldMask; }
 
+        /// OT3-2420: who gets the scene camera's maps of each frame.
+        void setPostSunShadow(PostSunShadow* post);
+
         /// OT3-1178: cast shadows as if the light shone this way (world space, away from the light) whatever the light's
         /// own direction is, which goes on shading the scene. A zero vector: the light's own.
         void setCastDirection(const osg::Vec3d& direction) { mCastDirection = direction; }
@@ -300,6 +304,7 @@ namespace SceneUtil {
         std::array<Uniforms, 2>                 _uniforms;
         osg::ref_ptr<osg::Program>              _program;
 
+        osg::ref_ptr<PostSunShadow>             mPostSunShadow; // OT3-2420
         osg::Vec3d                              mCastDirection;
 
         bool                                    _enableShadows;
