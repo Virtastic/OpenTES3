@@ -24,7 +24,7 @@
 //     [S2073_PARAMS='&tier=low&noshadow=1'] the page's picture settings: this is not a graphics test
 //     [S2073_HEAD=<sha>] written into the results
 //     [S2073_FREE_GB=8] memory to leave alone          [S2073_MODEL=<dir>] questmodel's results, to
-//                                                      tell a defect from what the game data blocks too
+//                                                      tell a defect from a fault of the plan
 // Unrun at commit time: no browser has played it yet.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

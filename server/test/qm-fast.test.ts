@@ -99,7 +99,7 @@ test('what a result means, and what it still needs', { skip }, async () => {
 test('blocked in the original game too: only when its own data stops at the same step with the same line', { skip }, async () => {
   const m = await lib();
   const why = 'topic was answered by INFO 77, the plan wants 88', got = [{ row: stop(why) }];
-  assert.equal(m.classOf(plan('p', 3), got, stop('greeting was answered by INFO 77, the plan wants 88')).cls, 'original');
+  assert.equal(m.classOf(plan('p', 3), got, stop('greeting was answered by INFO 77, the plan wants 88')).cls, 'plan');
   assert.equal(m.classOf(plan('p', 3), got, stop('was answered by INFO 99, the plan wants 88')).cls, 'defect');
   assert.equal(m.classOf(plan('p', 3), got, stop(why, 30)).cls, 'defect');
   assert.equal(m.classOf(plan('p', 3), got, { seams: [] }).cls, 'defect', 'the data has a way');

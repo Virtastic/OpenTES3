@@ -33,7 +33,8 @@ export function loadDialogue(files) {
   }
   const scriptOf = new Map();
   for (const [sid, objs] of db.attached) for (const o of objs) scriptOf.set(o, sid);
-  return { dials: db.dials, npcs: ex.npcs, extra: ex.infos, scripts: db.scripts, scriptOf, globals: db.globals, creatures: ex.creatures };
+  return { dials: db.dials, npcs: ex.npcs, extra: ex.infos, scripts: db.scripts, scriptOf, globals: db.globals, creatures: ex.creatures,
+    placed: db.placed, factions: ex.factions, reactions: ex.reactions, gmst: ex.gmst };
 }
 
 const low = (s) => String(s ?? '').toLowerCase();

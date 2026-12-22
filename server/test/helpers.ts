@@ -312,8 +312,8 @@ export class TestClient {
 
   // Log in to an account that already exists — the cross-world identity case: a player who
   // registered in one world arriving at another that has never seen them.
-  async joinExisting(account: string, password = 'hunter22'): Promise<JsonMsg> {
-    this.hello();
+  async joinExisting(account: string, password = 'hunter22', manifest: ManifestEntry[] = MANIFEST): Promise<JsonMsg> {
+    this.hello(manifest);
     await this.waitJson('SessionHelloOk');
     this.login(account, password);
     const w = await this.waitJson('SessionWelcome');

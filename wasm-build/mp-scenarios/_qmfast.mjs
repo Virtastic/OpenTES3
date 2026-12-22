@@ -188,8 +188,9 @@ export const infoSaid = (why) => /answered by INFO (\d+)/.exec(String(why ?? '')
  *    pass       every step played (`seams`: with hooks, as the plan says)
  *    company    it blocked for a character that had played other plans, and passed alone
  *    defect     it blocked for a new character: look at it
- *    original   the original game has no way there either: nothing in its data sets a stage, or the
- *               data's own rules (questmodel) stop at the same step with the same line
+ *    original   the original game has no way there either: nothing in its data sets a stage
+ *    plan       the plan asks for what the original game's own rules do not give: questmodel, which
+ *               has no engine, is answered at the same step with the same line (mend quest-plans.mjs)
  *    runner     the browser, the machine or the runner failed twice
  *    open       it is not finished (needs() says what is missing)
  *  `model`: questmodel's row for the plan, when there is one. */
@@ -212,7 +213,7 @@ export function classOf(plan, attempts, model = null) {
     return same ? { cls: 'defect', why: `twice at the same step: ${w.why}` } : { cls: 'runner', why: w.why };
   }
   const mw = model ? worst(model) : null;
-  if (mw?.blocked && String(mw.blockedAt) === String(w.blockedAt) && infoSaid(mw.why) && infoSaid(mw.why) === infoSaid(w.why)) return { cls: 'original', why: `the game's own data answers with the same line: ${w.why}` };
+  if (mw?.blocked && String(mw.blockedAt) === String(w.blockedAt) && infoSaid(mw.why) && infoSaid(mw.why) === infoSaid(w.why)) return { cls: 'plan', why: `the game's own data answers with the same line: ${w.why}` };
   return { cls: 'defect', why: w.why };
 }
 
@@ -296,9 +297,9 @@ export function estimateFast(bundles, { seats = 6, pair = false, s = STEP_S } = 
 
 // ---- THE REPORT ---------------------------------------------------------------------------------
 
-export const CLASSES = ['defect', 'company', 'runner', 'original', 'open', 'pass'];
+export const CLASSES = ['defect', 'company', 'runner', 'plan', 'original', 'open', 'pass'];
 const TITLE = { defect: 'Defects: blocked for a new character', company: 'Blocked only after other plans', runner: 'Runner faults (failed twice)',
-  original: 'Blocked in the original game too', open: 'Not finished', pass: 'Passed' };
+  plan: 'Faults of the plan: the original game answers with that line too', original: 'Blocked in the original game too', open: 'Not finished', pass: 'Passed' };
 /** The report of one mode: { totals, rows, text }. `results`: readResults; `models`: plan id -> row. */
 export function report(plans, results, { mode, models = new Map(), leaks = [] } = {}) {
   const rows = plans.map((p) => { const r = results.get(p.id); return { id: p.id, line: p.line, exp: p.exp, ...classOf(p, r?.attempts, models.get(p.id) ?? null), attempts: r?.attempts ?? [] }; });

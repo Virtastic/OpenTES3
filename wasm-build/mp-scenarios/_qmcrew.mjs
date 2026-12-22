@@ -30,10 +30,10 @@ export function availableGB(read = () => fs.readFileSync('/proc/meminfo', 'utf8'
  *   launch   async (label) -> a joined client (cmd, eval, waitFor, close, name)
  *   foot     quest-foot.mjs's footprints; cells: the plans' cells
  *   dir      where the result files go: <dir>/<mode>/<plan>.json
- *   playOne  s710's playStep, or a test's
+ *   playOne  s710's playStep, or a test's; standsAgainMs: 2 game hours by the server's clock
  * Resolves { played, leaks, results, seconds }.
  */
-export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 6, minutes = 110, size = 10, dir, launch, tierOf = () => 1, head = '', freeGB = 8, stopAfterFaults = 6, log = ctx.log, playOne = playStep }) {
+export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 6, minutes = 110, size = 10, dir, launch, tierOf = () => 1, head = '', freeGB = 8, stopAfterFaults = 6, log = ctx.log, playOne = playStep, standsAgainMs = STANDS_AGAIN_MS }) {
   const pair = mode === 'pair', teams = pair ? Math.max(1, Math.floor(seats / 2)) : Math.max(1, seats), hands = pair ? 2 : 1;
   const t0 = Date.now(), until = t0 + minutes * 60_000;
   const timeUp = () => Date.now() >= until;
@@ -163,8 +163,8 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       // A victim whose death is everybody's: nobody else can use the body until it stands again.
       const shared = new Set((foot[plan.id]?.kills ?? []).filter((x) => x.shared).map((x) => x.npc));
       const killed = [step.act === 'kill' ? step.npc : null, ...(step.seams ?? []).filter((s) => s.k === 'dead').map((s) => s.npc)].filter((n) => n && shared.has(n));
-      for (const n of killed) dead.set(n, Date.now() + STANDS_AGAIN_MS);
-      const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair ? Date.now() + STANDS_AGAIN_MS : 0 });
+      for (const n of killed) dead.set(n, Date.now() + standsAgainMs);
+      const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair ? Date.now() + standsAgainMs : 0 });
       if (over || (blocked && broken)) { saved.add(plan.id); save(st, bundle); } // a plan the other half of a lost pair was in the middle of is not over: it goes back
     };
 
