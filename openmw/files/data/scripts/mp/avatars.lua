@@ -1691,6 +1691,8 @@ end
 M.pushAvatarPolicyQueued = false
 M.pushAvatarPolicyAt = 0
 M.pvpMay = {} -- [victim playerId string] = {[attacker playerId string] = true}, from PvpPairs
+M.pvpAble = {} -- [playerId, '%.0f'] = true: in at least one of those pairs (finding 970)
+M.retagAvatar = function() end -- global.lua applyAvatarPhase
 -- OT3-500: [playerId string] = true for each avatar this peer drives WITHOUT being canonical (a
 -- region border: the player's cell belongs to another peer). Server AvatarCanonical {off = ids}.
 M.borderOf = {}
@@ -1731,6 +1733,15 @@ function M.applyPvpPairs(data)
         may[tostring(victim)] = set
     end
     M.pvpMay = may
+    -- Finding 970: whoever somebody may fight, or may fight somebody, carries one more phase key.
+    local able, was = {}, M.pvpAble
+    local function note(id) id = tonumber(id); if id then able[string.format('%.0f', id)] = true end end
+    for victim, set in pairs(may) do
+        for attacker in pairs(set) do note(victim); note(attacker) end
+    end
+    M.pvpAble = able
+    for id in pairs(able) do if not was[id] then M.retagAvatar(tonumber(id)) end end
+    for id in pairs(was) do if not able[id] then M.retagAvatar(tonumber(id)) end end
     -- OT3-1063 (finding 525): the engine's copy: whom a player's summons, followers and commanded
     -- creatures may fight (mwmp/playersides.hpp).
     if mp.setPvpPairs then pcall(mp.setPvpPairs, may) end

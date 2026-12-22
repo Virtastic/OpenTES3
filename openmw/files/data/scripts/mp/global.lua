@@ -723,8 +723,12 @@ local function applyAvatarPhase(id)
     local key = avatarPhase[id]
     local keys = key and { key } or {}
     for _, own in ipairs(avatarOwn[id] or {}) do keys[#keys + 1] = own end
+    -- Finding 970: a duel, the Arena pit, two flags: the two bodies meet, whatever each one's quests did to
+    -- the place. One key for all of them: who may hurt whom is asked at the blow (mwmp/playersides.hpp).
+    if #keys > 0 and av.pvpAble[string.format('%.0f', id)] then keys[#keys + 1] = 'pvp' end
     pcall(mp.setRefPhases, p.obj, keys)
 end
+av.retagAvatar = applyAvatarPhase
 local function noteAvatarPhase(id, key)
     if not mp.isSystem() then return end
     avatarPhase[id] = (type(key) == 'string' and key ~= '') and key or nil
