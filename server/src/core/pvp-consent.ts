@@ -19,6 +19,7 @@ export const DUEL_ASK_MS = 30_000;
 export const DUEL_MAX_MS = 10 * 60_000;
 export const FLAG_COOLDOWN_MS = 5 * 60_000;
 const DUEL_DEATH_MS = 2 * 60_000; // a duel death still counts when the respawn lands later
+export const DUEL_DOUBLE_MS = 3_000; // finding 975: the winner's own death this soon after is of the same exchange
 
 const ARENA = /^vivec, arena pit$/i;
 // Interiors only: an exterior key is "x,y" and says nothing about whether it is a town.
@@ -46,6 +47,7 @@ export class PvpConsent {
   private readonly flagged = new Set<number>();
   private readonly flagChangedAt = new Map<string, number>(); // character name, lowercase
   private readonly duelDeaths = new Map<number, number>();
+  private readonly wonAt = new Map<number, number>(); // finding 975: id -> when their opponent fell
 
   constructor(private readonly d: ConsentDeps) {}
 
@@ -101,10 +103,19 @@ export class PvpConsent {
       this.d.changed?.();
       if (now < duel.until) {
         this.duelDeaths.set(id, now);
+        this.wonAt.set(duel.with, now);
         const text = msg('srv.pvp.duel_won', { winner: them?.name ?? msg('srv.who.someone'), loser: me?.name ?? msg('srv.who.someone_lc') });
         for (const p of [me, them]) if (p) this.d.tell(p, text);
         log('info', 'pvp.duel_won', { winner: them?.name, loser: me?.name });
       }
+    }
+    // Finding 975: the first death ends the duel, so a winner who fell to the same exchange (an arrow in the
+    // air, a blow of the same moment) died an ordinary death, with its penalty.
+    const won = this.wonAt.get(id);
+    this.wonAt.delete(id);
+    if (!duel && won !== undefined && now - won <= DUEL_DOUBLE_MS) {
+      this.duelDeaths.set(id, now);
+      log('info', 'pvp.duel_both_fell', { name: this.d.byId(id)?.name });
     }
     const at = this.duelDeaths.get(id);
     if (at !== undefined && now - at < DUEL_DEATH_MS) return true;
@@ -121,6 +132,7 @@ export class PvpConsent {
     const was = duel !== undefined || this.flagged.has(p.id);
     this.flagged.delete(p.id);
     this.duelDeaths.delete(p.id); // finding 350: the session id is recycled; the mark is not
+    this.wonAt.delete(p.id);
     if (was) this.d.changed?.();
     for (const k of this.asks.keys()) if (k.startsWith(`${p.id}>`) || k.endsWith(`>${p.id}`)) this.asks.delete(k);
   }

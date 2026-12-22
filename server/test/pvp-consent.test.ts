@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
-import { PvpConsent, DUEL_MAX_MS, FLAG_COOLDOWN_MS } from '../src/core/pvp-consent';
+import { PvpConsent, DUEL_DOUBLE_MS, DUEL_MAX_MS, FLAG_COOLDOWN_MS } from '../src/core/pvp-consent';
 import { pvp } from '../src/plugins/builtin/pvp';
 import type { Player } from '../src/core/players';
 import type { PluginApi } from '../src/plugins/api';
@@ -119,4 +119,26 @@ test('finding 969: the partner of a duel that ran out takes nothing with them fr
     assert.equal(c.consent(1, 3), undefined);
     assert.equal(told.filter((t) => t.startsWith('Alice: ')).length, 1);
   }
+});
+
+test('finding 975: both die of the same exchange: both deaths are duel deaths; a later one is not', () => {
+  const start = () => {
+    const w = world();
+    w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob');
+    w.ev(w.ps[1]!, 'DuelRequest', 'name', 'Alice');
+    assert.equal(w.c.diedInDuel(2), true);
+    return w;
+  };
+  const w = start();
+  w.tick(1_000); // the arrow that was in the air, the peer's next report
+  assert.equal(w.c.diedInDuel(1), true, 'the winner fell to the same exchange');
+  w.tick(30_000);
+  assert.equal(w.c.diedInDuel(1), true, 'the respawn asks again');
+  assert.equal(w.told.filter((t) => /won the duel/.test(t)).length, 2, 'one winner line for each, not a second duel');
+  const late = start();
+  late.tick(DUEL_DOUBLE_MS + 1);
+  assert.equal(late.c.diedInDuel(1), false, 'a death of its own');
+  const gone = start();
+  gone.c.end(gone.ps[0]!); // the session id is given to the next player
+  assert.equal(gone.c.diedInDuel(1), false);
 });
