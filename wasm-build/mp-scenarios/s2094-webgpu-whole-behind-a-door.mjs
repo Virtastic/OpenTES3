@@ -22,7 +22,7 @@ export const timeoutMs = 15 * 60_000;
 const MS = Number(process.env.S2094_MS) > 0 ? Number(process.env.S2094_MS) : 1200;
 
 export default async function run(ctx) {
-  if (!webgpuRun()) { ctx.log('NOTE: s2094 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
+  if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
   const c = await ctx.launchClient('door', '&wgprewarm=0', { ...RETAIL, renderer: 'webgpu', newDocScript: RECORD });
   await c.waitFor(LOADING_CLEAR, 60_000, 'the loading screen cleared');
   await c.dismissTour?.();

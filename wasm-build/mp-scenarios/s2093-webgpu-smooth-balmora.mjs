@@ -37,7 +37,7 @@ async function look(ctx, c) {
 }
 
 export default async function run(ctx) {
-  if (!webgpuRun()) { ctx.log('NOTE: s2093 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
+  if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
   const c = await ctx.launchClient('smooth', `&wgprewarm=0${Q ? `&${Q}` : ''}`, { ...RETAIL, renderer: 'webgpu', newDocScript: RECORD });
   await c.waitFor(LOADING_CLEAR, 60_000, 'the loading screen cleared');
   await ctx.sleep(10_000);

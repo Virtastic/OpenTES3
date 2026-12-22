@@ -29,7 +29,7 @@ export function hiddenProblems({ hidden, shown, backMs }) {
 }
 
 export default async function run(ctx) {
-  if (!webgpuRun()) { ctx.log('NOTE: s2095 needs a WebGPU run (HARNESS_RENDERER=webgpu); nothing was tested'); return; }
+  if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
   const c = await ctx.launchClient('hidden', '', { ...RETAIL, renderer: 'webgpu' });
   await c.waitFor(LOADING_CLEAR, 60_000, 'the loading screen cleared');
   await c.dismissTour?.();
