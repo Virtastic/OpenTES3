@@ -228,6 +228,13 @@ export class Authority {
     return out;
   }
 
+  /** OT3-1063 (finding 445): the cells this player held last and let go, that nobody holds since. */
+  cellsLetGoBy(playerId: number): string[] {
+    const out: string[] = [];
+    for (const [key, c] of this.cells) if (c.holderId === null && c.revoked?.id === playerId) out.push(key);
+    return out;
+  }
+
   holderOf(cellKey: string): number | undefined {
     return this.cells.get(cellKey)?.holderId ?? undefined;
   }

@@ -2996,14 +2996,28 @@ end
 -- revive applied on the grant's own tick (s595: B's entry granted the cave and asked for Melar
 -- Baram in the same breath) stood up a corpse not tracked yet, so no edge went out: the server
 -- re-asked on every entry and no viewer was ever sent the ActorRevive.
+-- OT3-1063 (finding 446): the row carries its body. Without it broadcastCell read the row as an
+-- actor that is gone and dropped it on the next frame, before a room just granted had its actors:
+-- no edge went out, the server asked again at every entry, and each ask ended the standing NPC's
+-- fight. A living one is answered too (nothing to stand up). True = it was dead here.
 local function trackReviveEdge(data, obj)
     local cell = type(data) == 'table' and type(data.cellKey) == 'string' and held[data.cellKey] or nil
-    if not cell or puppetActors[refKeyOf(obj)] then return end
+    if not cell or puppetActors[refKeyOf(obj)] then return true end
     local okd, dead = pcall(types.Actor.isDead, obj)
-    if not (okd and dead) then return end
     local key = refKeyOf(obj)
     cell.actors[key] = cell.actors[key] or { deathNo = 0 }
+    cell.actors[key].obj = cell.actors[key].obj or obj
     cell.actors[key].dead = true
+    return not okd or dead == true
+end
+-- OT3-1063 (finding 445): the cell state named a runtime actor this engine already has: its name
+-- outlives the hold. Tracked from here, so one that went while the cell was let go (its list rolled
+-- again, a summon that ran out) or stands in another cell is said by broadcastCell's left-cell loop.
+function actors.trackNamed(obj, netId, cellKey)
+    local cell = held[cellKey]
+    if not cell or puppetActors[refKeyOf(obj)] then return end
+    local key = refKeyOf(obj)
+    if not cell.actors[key] then cell.actors[key] = { deathNo = 0, obj = obj, netId = netId } end
 end
 actors._trackReviveEdge = trackReviveEdge -- test handle
 actors.handlers.MP_ActorRevive = function(data)
@@ -3014,8 +3028,8 @@ actors.handlers.MP_ActorRevive = function(data)
         print('[mp] revive queued (not loaded here yet) in ' .. tostring(data.cellKey))
         return
     end
+    if not trackReviveEdge(data, obj) then return end
     print('[mp] revive applied: ' .. tostring(obj.recordId))
-    trackReviveEdge(data, obj)
     actors.reviveLocal(obj)
 end
 function actors.reviveRetryTick()
@@ -3024,9 +3038,11 @@ function actors.reviveRetryTick()
         local p = pendingRevives[i]
         local obj = actorOf(p.data)
         if obj then
-            print('[mp] revive applied (queued): ' .. tostring(obj.recordId))
-            trackReviveEdge(p.data, obj)
-            actors.reviveLocal(obj); table.remove(pendingRevives, i)
+            if trackReviveEdge(p.data, obj) then
+                print('[mp] revive applied (queued): ' .. tostring(obj.recordId))
+                actors.reviveLocal(obj)
+            end
+            table.remove(pendingRevives, i)
         elseif now > p.untilT then
             print('[mp] revive expired (never loaded here) in ' .. tostring(p.data.cellKey))
             table.remove(pendingRevives, i)

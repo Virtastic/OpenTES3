@@ -4,7 +4,7 @@
 //  - a frame that throws inside the server drops a player at once, but the AUTHENTICATED sim
 //    peer only after a run of them (connection.ts onMessage catch);
 //  - a peer walking away keeps the cells that still hold players (authorityLeaveAll);
-//  - a cell left with no holder loses the actors the peer named (purgeNamedActors).
+//  - a cell the peer lets go keeps the actors it named there (finding 445; namedactorskeep.test.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, type RunningServer } from '../src/server';
@@ -64,7 +64,7 @@ test('an internal error drops a player at once; the sim peer survives twenty and
   assert.equal(gone.reason, 'BAD_PROTO'); // the 21st consecutive (session-total) error drops even the peer
 });
 
-test('a peer walking away keeps an occupied cell, and releases (and purges) an empty one', async (t) => {
+test('a peer walking away keeps an occupied cell, and releases an empty one (its creatures wait there)', async (t) => {
   const server = await boot(t);
   const peer = await TestClient.simPeer(server.port, PASS, 'Peer');
   t.after(() => peer.close());
@@ -99,9 +99,10 @@ test('a peer walking away keeps an occupied cell, and releases (and purges) an e
   assert.equal(world.authority.holderOf('0,0'), peer.playerId, 'the occupied cell kept its holder');
   assert.equal(world.authority.currentEpoch('0,0'), epochBefore, 'no release + re-grant: the epoch did not move');
 
-  // What a player walking into 5,5 is told: the named creature went with its holder.
+  // What a player walking into 5,5 is told: the creature the peer's engine still has there
+  // (OT3-1063 finding 445: it used to be purged with the release, and was streamed unnamed).
   b.inbox.events.length = 0;
   b.sendCellChange('5,5', 0, 0, 0);
   const state = (await b.waitEvent('WorldCellState', cellIs('5,5'))).value as { placed: unknown[] };
-  assert.equal(state.placed.length, 0, 'the named actor was purged with the release');
+  assert.equal(state.placed.length, 1, 'the named actor outlives the release');
 });

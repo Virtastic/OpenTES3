@@ -7,6 +7,7 @@
 // are transactional: first-opener contents become canonical, take/put conserve items,
 // the losing racer gets ok=false.
 
+import { randomUUID } from 'node:crypto';
 import { serverLine } from './chat';
 import { msg } from '../l10n';
 import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike, PROTO_KEYS } from '../proto/lser';
@@ -574,7 +575,7 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   for (const key of unlockedBy(doc, charId)) locks[key] = {}; // OT3-381: what this character opened by hand
   const body: Record<string, JsLike> = {
     cellKey,
-    placed: Object.values(doc.placed).map(({ byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, ...p }) => p), // the owner (and OT3-805 phases) stay server-side
+    placed: Object.values(doc.placed).map(({ byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, engine: _engine, ...p }) => p), // the owner (and OT3-805 phases) stay server-side
     deleted: [...doc.deleted, ...takenBy(doc, charId)],
     moved: { ...doc.moved },
     locks,
@@ -2903,7 +2904,11 @@ export class WorldState {
       && (player.system !== true || this.peerMayHold === undefined || this.peerMayHold(player, c)));
     if (cells.length === 0) return;
     this.enqueue(async () => {
-      for (const c of cells) await this.authority.onEnter(player.id, c);
+      for (const c of cells) {
+        // Finding 445: a peer taking a cell nobody holds has only the bodies it named itself.
+        if (player.system === true && this.authority.holderOf(c) === undefined) await this.purgeNamedActors(c, this.engineOf(player));
+        await this.authority.onEnter(player.id, c);
+      }
     });
   }
 
@@ -2958,7 +2963,8 @@ export class WorldState {
     // Finding 350: the session's rate buckets go with it (they leaked until the 16-bit id wrapped,
     // and a recycled id inherited a stranger's window).
     for (const m of [this.actorSpawnsBy, this.placesBy, this.positionClaimsBy, this.travelClaimsBy, this.confiscations]) m.delete(playerId);
-    const cells = new Set<string>(this.authority.cellsHeldBy(playerId));
+    // Finding 445: and the ones it had let go: its engine kept their creatures, and is gone now.
+    const cells = new Set<string>([...this.authority.cellsHeldBy(playerId), ...this.authority.cellsLetGoBy(playerId)]);
     if (cellKey) for (const c of loadedCells(cellKey)) cells.add(c);
     for (const c of cells) this.authorityLeave(playerId, c, connected);
   }
@@ -2966,29 +2972,56 @@ export class WorldState {
   authorityLeave(playerId: number, cellKey: string, connected: boolean): void {
     this.enqueue(async () => {
       await this.authority.onLeave(playerId, cellKey, connected);
-      // NAMED RUNTIME ACTORS DIE WITH THEIR HOLDER. A levelled-list creature the peer named
-      // exists on the peer's engine; when the peer leaves the cell or restarts, nothing
-      // simulates it, and the next holder rolls and names its own. Left in the doc they
-      // would pile up, one generation per restart, as statues on every client.
-      if (this.authority.holderOf(cellKey) === undefined) await this.purgeNamedActors(cellKey);
+      // NAMED RUNTIME ACTORS DIE WITH THEIR ENGINE. A levelled-list creature the peer named exists
+      // on the peer's engine; when the peer is gone nothing has it, and the next one rolls and names
+      // its own. Left in the doc they would pile up, one generation per restart, as statues on
+      // every client.
+      // OT3-1063 (finding 445): NOT WITH THE HOLD. A peer that only lets the cell go (its last
+      // player went next door, or two minutes indoors) keeps every creature of it, unloaded, as the
+      // retail game does. Purged here, a room taken again was streamed under names no client had
+      // (creatures nobody could see, that still attack), and outdoors the delete reached the peer:
+      // the list rolled again, so what was killed two minutes ago stood alive, its corpse gone.
+      if (!connected && this.authority.holderOf(cellKey) === undefined) await this.purgeNamedActors(cellKey);
     });
   }
 
-  private async purgeNamedActors(cellKey: string): Promise<void> {
+  /** Finding 445: which engine has the body of an actor `player` names: this process's session of
+   *  that peer. A row of an earlier process, or of a peer that is gone, names nobody's body. */
+  private readonly engineRun = randomUUID().slice(0, 8);
+  private engineOf(player: Player): string { return `${this.engineRun}:${player.id}`; }
+
+  /** Drops the cell's named runtime actors, except those whose body `keep` (an engineOf) has. */
+  private async purgeNamedActors(cellKey: string, keep?: string): Promise<void> {
     const doc = await this.cells.get(cellKey);
     let n = 0;
     for (const [key, p] of Object.entries(doc.placed)) {
-      if ((p as { actor?: boolean }).actor !== true) continue;
+      if (p.actor !== true || (keep !== undefined && p.engine === keep)) continue;
+      // A private spawn from before a restart is built again by the new engine from its row, and
+      // swept by its own rule (OT3-278, sendCellState).
+      if (keep !== undefined && p.owner) { p.engine = keep; continue; }
       delete doc.placed[key];
       delete doc.moved[key];
       this.privateSpawns.delete(key); // finding 481: a purged body is not a live one
+      // Its death and loot are of a body nobody has (net ids are never used again).
+      if (doc.actorDeaths) delete doc.actorDeaths[key];
+      delete doc.containers[key];
+      delete doc.stuckArrows?.[key];
       n++;
-      this.relayCell(cellKey, 'ObjectDelete', { net: p.netId, cellKey, byId: 0 });
+      this.relayActorDelete(cellKey, p.netId);
     }
     if (n > 0) {
       this.cells.markDirty(cellKey);
       log('info', 'world.named_actors_purged', { cellKey, n });
     }
+  }
+
+  /** A named runtime actor is gone from the record: every viewer's copy goes, and the body on every
+   *  sim peer -- one that let the cell go does not hear it, and would stream the body unnamed when it
+   *  takes the cell again (finding 445). A peer that never had it ignores the id. */
+  private relayActorDelete(cellKey: string, netId: number): void {
+    const body = { net: netId, cellKey, byId: 0 };
+    this.relayCell(cellKey, 'ObjectDelete', body, (p) => p.system === true);
+    for (const p of this.roster.systemsInWorld()) p.peer.sendEvent('ObjectDelete', body);
   }
 
   // Validates {cellKey, epoch} against the current authority for the sender's cell.
@@ -3296,7 +3329,7 @@ export class WorldState {
         delete doc.placed[key];
         delete doc.moved[key];
         this.cells.markDirty(s.cellKey);
-        this.relayCell(s.cellKey, 'ObjectDelete', { net: p.netId, cellKey: s.cellKey, byId: 0 });
+        this.relayActorDelete(s.cellKey, p.netId);
         log('info', 'world.private_spawn_removed', { cellKey: s.cellKey, netId: p.netId, recordId: p.recordId, why });
       }, s.cellKey);
     }
@@ -5064,7 +5097,7 @@ export class WorldState {
       phases = rest.length > 0 ? rest : undefined;
       if (live) owner = { id: live.ownerId, charId: world };
     }
-    const placed = { netId, recordId, cellKey, x, y, z, rotZ, count, byId: player.id, ...(player.system ? {} : { byAccount: player.accountKey }), ...(actor ? { actor: true } : {}), ...(Object.keys(state).length ? { state } : {}),
+    const placed = { netId, recordId, cellKey, x, y, z, rotZ, count, byId: player.id, ...(player.system ? {} : { byAccount: player.accountKey }), ...(actor ? { actor: true, engine: this.engineOf(player) } : {}), ...(Object.keys(state).length ? { state } : {}),
       ...(owner ? { owner: { charId: owner.charId, at: Date.now() } } : {}), ...(phases ? { phases } : {}),
       ...(fromInventory && !player.system && !actor ? this.dropMarks(player, recordId, count) : {}) };
     doc.placed[netRefKey(netId)] = placed;
@@ -5079,7 +5112,7 @@ export class WorldState {
     // Ack first: the requester is in the cell-scoped broadcast set, and per-connection
     // WS FIFO guarantees it maps tempId->netId before its own ObjectPlace arrives.
     player.peer.sendEvent('ObjectSpawnAck', { tempId, netId });
-    const { byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, ...wire } = placed;
+    const { byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, engine: _engine, ...wire } = placed;
     // A private spawn is shown to its owner's world only (them, party members following them);
     // OT3-805: a phase spawn to the viewers of its phases only.
     this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && this.viewerOf(p, cellKey) !== owner.charId

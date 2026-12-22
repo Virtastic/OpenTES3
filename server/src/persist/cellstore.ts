@@ -181,6 +181,9 @@ interface PlacedObject {
   // The dropped item's own state (wear, charge, soul), so a pickup is not a pristine copy.
   state?: { condition?: number; charge?: number; soul?: string };
   actor?: boolean; // a runtime-spawned net actor the holder streams (kept last by the cell-state trim)
+  /** OT3-1063 (finding 445): the sim peer session whose engine has the actor's body (worldstate.ts
+   *  engineOf). A row of any other names a body nobody has. Never on the wire. */
+  engine?: string;
   /** OT3-278: a PRIVATE script spawn (a sleeper's assassin): the character whose client-run
    *  script placed it. Named, listed and relayed only to viewers of that character's world
    *  (them and party members following them); never on the wire. */

@@ -28990,6 +28990,104 @@ do
   stubs.install({})
 end
 
+-- OT3-1063 findings 445 and 446: what the sim peer says about a cell it takes again.
+print('findings 445/446: a cell the sim peer takes again: a revive is answered, a named body gone meanwhile is told')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC = env.types.NPC or {}
+  env.types.Weapon = env.types.Weapon or {}
+  env.types.Weapon.TYPE = env.types.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  env.types.NPC.objectIsInstance = function() return true end
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  env.mp.sendActorMoveBatch = function() end
+  local dead, stood, calmed = {}, {}, {}
+  package.loaded['openmw.types'].Actor.isDead = function(o) return dead[o] == true end
+  env.mp.resurrect = function(o) stood[#stood + 1] = o; dead[o] = false end
+  local CAVE = 'addamasartus'
+  local now = 1000
+  package.loaded['openmw.core'].getRealTime = function() return now end
+  local function body(id, content)
+    local o = { id = id, recordId = 'melar baram', contentFile = content, count = 1,
+      cell = { isExterior = false, name = 'Addamasartus' }, position = { x = 1, y = 2, z = 3 },
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent(name, arg) if name == 'RemoveAIPackages' then calmed[#calmed + 1] = o end end
+    return o
+  end
+  local W = package.loaded['openmw.world']
+  W.activeActors = {}
+  local nets = {}
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function(o) return nets[o] end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    objOfNet = function(n) for o, k in pairs(nets) do if k == n then return o end end end,
+    ownCellKeyFn = function() return CAVE end })
+  local function count(name, pred)
+    local n = 0
+    for _, e in ipairs(env.calls.events) do if e.name == name and (not pred or pred(e.body)) then n = n + 1 end end
+    return n
+  end
+  local function tick(dt) now = now + dt; local ok, err = pcall(actors.tick, now); if not ok then print('  tick error: ' .. tostring(err)) end end
+
+  -- 446: the grant and the revive come in the same breath, before the engine has the room live.
+  local melar = body('m1', 'morrowind.esm'); dead[melar] = true
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = CAVE, epoch = 3 })
+  actors.handlers.MP_ActorRevive({ ref = melar, cellKey = CAVE })
+  tick(0.05); tick(0.05)
+  W.activeActors = { melar }
+  tick(0.05)
+  check('446: a revive applied before the room is live still answers the server (ActorRevive edge)',
+    #stood == 1 and count('ActorRevive', function(b) return b.ref == melar end) == 1, count('ActorRevive') .. ' sent')
+  -- ...and a revive asked for one that stands (a restarted peer, a second ask) is only answered.
+  local calm0, e0 = #calmed, count('ActorRevive')
+  actors.handlers.MP_ActorRevive({ ref = melar, cellKey = CAVE })
+  tick(0.05)
+  check('446: a revive asked for a living actor answers and leaves its fight alone',
+    #stood == 1 and #calmed == calm0 and count('ActorRevive') == e0 + 1,
+    #stood .. ' stood, ' .. (#calmed - calm0) .. ' calmed, ' .. (count('ActorRevive') - e0) .. ' sent')
+
+  -- 445: names outlive the hold. A named body that is gone when the cell is taken again is told.
+  local rat, wolf = body('r1'), body('w1')
+  nets[rat], nets[wolf] = 42, 43
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = CAVE, epoch = 5 })
+  if actors.trackNamed then actors.trackNamed(rat, 42, CAVE); actors.trackNamed(wolf, 43, CAVE) end
+  rat.count = 0 -- its list rolled again, or the summon ran out, while nobody held the cell
+  wolf.cell = { isExterior = false, name = 'Elsewhere' }
+  tick(0.05); tick(3); tick(0.05)
+  check('445: a named creature that went while the cell was let go is deleted for everyone',
+    count('ObjectDelete', function(b) return b.net == 42 and b.cellKey == CAVE end) == 1)
+  check('445: ...and one that stands in another cell is told as a crossing, not deleted',
+    count('ActorCellChange', function(b) return b.net == 43 end) == 1 and count('ObjectDelete', function(b) return b.net == 43 end) == 0)
+
+  -- The wiring: the peer's cell state names a body it already has.
+  local told = {}
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return CAVE end, noticeFn = function() end,
+    ownIdFn = function() return 7 end, placeholderItemFn = function() return nil end,
+    netActorHeldFn = function(o, net, cellKey) told[#told + 1] = { o = o, net = net, cellKey = cellKey } end })
+  local spider = body('s1')
+  objects.requestSpawn(spider, nil, CAVE, false, true)
+  local temp
+  for _, e in ipairs(env.calls.events) do if e.name == 'ObjectSpawnRequest' then temp = e.body.tempId end end
+  objects.handlers.MP_ObjectSpawnAck({ tempId = temp, netId = 44 })
+  objects.handlers.MP_WorldCellState({ cellKey = CAVE, actorsComplete = true,
+    placed = { { netId = 44, actor = true, recordId = 'spider', cellKey = CAVE, x = 1, y = 2, z = 3 } } })
+  check('445: the cell state hands the peer its own named bodies of the cell',
+    #told == 1 and told[1].o == spider and told[1].net == 44 and told[1].cellKey == CAVE, tostring(#told))
+  table.unpack = hadUnpack
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

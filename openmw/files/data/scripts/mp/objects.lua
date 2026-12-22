@@ -2894,8 +2894,11 @@ handlers.MP_WorldCellState = function(data)
     local named = {}
     for _, place in ipairs(sectionOf(data.placed)) do
         guard.entry('WorldCellState.placed', function()
+            -- Finding 445: the peer's own named body, in a cell it takes again.
+            local had = place.actor and place.netId and mp.isSystem() and netToObj[place.netId]
             handlers.MP_ObjectPlace(place)
             if place.actor and place.netId then named[place.netId] = true end
+            if had and deps.netActorHeldFn then deps.netActorHeldFn(had, place.netId, data.cellKey) end
         end)
     end
     -- COPIES THE WORLD NO LONGER HAS. A peer restart or a cell release purges the named actors
