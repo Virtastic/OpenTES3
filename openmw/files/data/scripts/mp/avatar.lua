@@ -67,10 +67,19 @@ function strike.use(on) return on and 1 + strike.kind or 0 end
 -- a spell. The avatar never casts, so that press waited START_WAIT_S for a body that was not going to start,
 -- and a weapon drawn in the meantime swung by itself, at whoever stood there.
 function strike.pressed(d) return shared.bit(d.flags, 3) and shared.bit(d.flags, 4) end
+-- Finding 433: ...NOR IS A LOCKPICK'S OR A PROBE'S CLICK. Their use has no wind-up (character.cpp
+-- PickProbe), so it is never seen to start; queued, it went to the weapon taken in hand next.
+function strike.toolInHand()
+    local ok, tool = pcall(function()
+        local w = types.Actor.getEquipment(self, types.Actor.EQUIPMENT_SLOT.CarriedRight)
+        return w ~= nil and (types.Lockpick.objectIsInstance(w) or types.Probe.objectIsInstance(w))
+    end)
+    return ok and tool == true
+end
 function strike.input(useBit, now)
     if not useBit then strike.spent = false end
     if useBit and not strike.down then
-        strike.down, strike.pressAt, strike.pending, strike.windupAt = true, now, true, nil
+        strike.down, strike.pressAt, strike.pending, strike.windupAt = true, now, not strike.toolInHand(), nil
         strike.deadline = now + strike.START_WAIT_S
     elseif not useBit and strike.down then
         strike.down = false

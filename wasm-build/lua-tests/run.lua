@@ -28020,6 +28020,7 @@ do
   local saved = {}
   for _, m in ipairs(names) do saved[m] = package.loaded[m] end
   local now, dead, knocked, body, stance = 100, false, false, 'ready', 1
+  local inHand = { recordId = 'iron sparksword' }
   local bars = { hp = { current = 45, base = 45, modifier = 0 }, ft = { current = 7, base = 160, modifier = 0 }, mp = { current = 2, base = 60, modifier = 0 } }
   local vmt = {}
   local function V(x, y, z) return setmetatable({ x = x, y = y, z = z }, vmt) end
@@ -28034,10 +28035,12 @@ do
     magic = { effects = { records = {} } } }
   package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 }, getStance = function() return stance end,
     setStance = function(_, s) stance = s end, isDead = function() return dead end, isOnGround = function() return true end,
-    isSwimming = function() return false end, getEquipment = function() return {} end,
+    isSwimming = function() return false end, getEquipment = function(_, slot) return slot == 16 and inHand or {} end, EQUIPMENT_SLOT = { CarriedRight = 16, Ammunition = 18 },
     inventory = function() return { getAll = function() return {} end } end, activeSpells = function() return {} end,
     stats = { dynamic = { health = function() return bars.hp end, fatigue = function() return bars.ft end, magicka = function() return bars.mp end },
-      attributes = {}, level = function() return {} end } }, NPC = { objectIsInstance = function() return false end } }
+      attributes = {}, level = function() return {} end } }, NPC = { objectIsInstance = function() return false end },
+    Lockpick = { objectIsInstance = function(o) return o ~= nil and o.recordId == 'pick_journeyman_01' end },
+    Probe = { objectIsInstance = function(o) return o ~= nil and o.recordId == 'probe_journeyman_01' end } }
   package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function() end } }
   package.loaded['openmw.mp'] = mpStub({ upperBody = function() return body end, isKnockedDown = function() return knocked end,
     isAttacking = function() return me.controls.use == 1 end })
@@ -28106,6 +28109,23 @@ do
     check('finding 431: control: a button still held when the weapon comes up swings it', (frame(DRAWN + USE) or 0) ~= 0)
     body, stance = 'ready', 1
   end
+  -- Finding 433: a lockpick or probe is no swing either (its use never winds up), and its click is not kept for
+  -- the weapon taken in hand next (live 2026-12-20 14:37:56: a pick, then the sword swung at the friend there).
+  for _, tool in ipairs({ 'pick_journeyman_01', 'probe_journeyman_01' }) do
+    dead, knocked, body, stance, inHand = false, false, 'ready', 1, { recordId = tool }; me.controls = {}
+    av = dofile('./openmw/files/data/scripts/mp/avatar.lua'); av.engineHandlers.onActive(); frame(DRAWN)
+    local used = frame(DRAWN + USE); body = 'busy'
+    for _ = 1, 6 do frame(DRAWN) end
+    inHand = { recordId = 'silver viperslayer' }
+    for _ = 1, 8 do frame(DRAWN) end
+    body = 'ready'
+    local swings = 0
+    for _ = 1, 30 do if (frame(DRAWN) or 0) ~= 0 then swings = swings + 1 end end
+    check('finding 433: control: the avatar still uses the ' .. tool:match('^%a+'), (used or 0) ~= 0, tostring(used))
+    check('finding 433: a weapon taken in hand after using a ' .. tool:match('^%a+') .. ' does not swing by itself', swings == 0, swings .. ' frames of use')
+    check('finding 433: control: the next click with the weapon does', (frame(DRAWN + USE) or 0) ~= 0)
+  end
+  inHand = { recordId = 'iron sparksword' }
   -- Finding 429: the attack the player chose rides bits 6-7 (1 chop, 2 slash, 3 thrust) and reaches the
   -- engine as AttackType Chop, Slash, Thrust (2, 3, 4). Any (1) makes character.cpp pick one at random.
   for kind, name in ipairs({ 'chop', 'slash', 'thrust' }) do
