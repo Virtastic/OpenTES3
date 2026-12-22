@@ -2,11 +2,12 @@
 #define OPENMW_MWMP_PHASES_H
 
 #include <cstddef>
-#include <cstdint>
 #include <string>
 #include <vector>
 
 #include <components/esm3/refnum.hpp>
+
+#include "phasemask.hpp"
 
 // PHASE TAGS ON THE SIM PEER (OT3-206/207/208, phasing-deep-dive #peer).
 //
@@ -17,21 +18,19 @@
 // every ref in every unphased cell, so nothing here changes anything until the server sends
 // a tag.
 //
-// Tags are interned to bits of a 64-bit mask so the physics threads can test two objects with
-// one AND (mwphysics/phasefilter.hpp). A mask of 0 is "untagged": it meets everything. Two
-// tagged objects meet when they share a phase. Past 64 keys live at once a key shares a bit
-// with another (hashed), and the two phases then collide with each other -- today's
-// behaviour, never a hole.
+// Tags are interned to bits of a PhaseMask (phasemask.hpp, 256 bits) so the physics threads can
+// test two objects with a few ANDs (mwphysics/phasefilter.hpp). An empty mask is "untagged": it
+// meets everything. Two tagged objects meet when they share a phase. Past PhaseMask::sBits keys
+// live at once a key shares a bit with another (hashed), and the two phases then collide with
+// each other, never a hole. The server's cap (phase/budget.ts ENGINE_PHASE_BITS) stays below it.
 //
 // Main thread only (Lua bindings, mechanics). Physics reads the mask cached on its PtrHolder.
 namespace MWMP
 {
-    using PhaseMask = std::uint64_t;
-
     /** True when two masks share a phase, or either is untagged. */
-    constexpr bool phaseMasksMeet(PhaseMask a, PhaseMask b)
+    constexpr bool phaseMasksMeet(const PhaseMask& a, const PhaseMask& b)
     {
-        return a == 0 || b == 0 || (a & b) != 0;
+        return !a.any() || !b.any() || a.intersects(b);
     }
 
     /** Tag a ref with the phase keys it is present in; an empty list clears the tag (base).
@@ -41,7 +40,7 @@ namespace MWMP
     /** The keys a ref is tagged with, sorted; empty for an untagged (base) ref. */
     std::vector<std::string> refPhases(ESM::RefNum ref);
 
-    /** The ref's mask; 0 when untagged. */
+    /** The ref's mask; empty when untagged. */
     PhaseMask phaseMaskOf(ESM::RefNum ref);
 
     /** True when the two refs can see each other (share a phase, or either is untagged). */

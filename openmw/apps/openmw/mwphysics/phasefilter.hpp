@@ -7,19 +7,20 @@
 
 #include "ptrholder.hpp"
 
+#include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 
 namespace MWPhysics
 {
     // OT3-207: PER-VIEWER COLLISION. On the sim peer a cell holds every active phase side by side
     // (mwmp/phases.hpp), so an actor must only touch what is present in its own phase. Each
-    // PtrHolder caches its phase mask; two objects collide when either is untagged (mask 0, every
+    // PtrHolder caches its phase mask; two objects collide when either is untagged (empty mask, every
     // ref in an unphased world) or they share a phase. The moving object is tested first, so an
     // untagged mover pays the room check (two atomic loads) and nothing else.
-    inline std::uint64_t phaseMaskOf(const btCollisionObject* object)
+    inline const PtrHolder* phasedHolderOf(const btCollisionObject* object)
     {
         const auto* holder = static_cast<const PtrHolder*>(object->getUserPointer());
-        return holder != nullptr ? holder->getPhaseMask() : 0;
+        return holder != nullptr && holder->isPhased() ? holder : nullptr;
     }
 
     // OT3-874: ONE ROOM, ONE WORLD. The sim peer holds every occupied interior at once in a single
@@ -84,11 +85,11 @@ namespace MWPhysics
     {
         if (!sameRoom(me, other))
             return false;
-        const std::uint64_t mine = phaseMaskOf(me);
-        if (mine == 0)
+        const PtrHolder* mine = phasedHolderOf(me);
+        if (mine == nullptr)
             return true;
-        const std::uint64_t theirs = phaseMaskOf(other);
-        return theirs == 0 || (mine & theirs) != 0;
+        const PtrHolder* theirs = phasedHolderOf(other);
+        return theirs == nullptr || MWMP::phaseMasksMeet(mine->getPhaseMask(), theirs->getPhaseMask());
     }
 
     inline bool phasesCollide(const btCollisionObject* me, const btBroadphaseProxy* proxy)

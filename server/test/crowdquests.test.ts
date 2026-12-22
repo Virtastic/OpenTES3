@@ -73,3 +73,16 @@ test('finding 510: 100 strangers who each killed a different local do not take t
   assert.equal(strangers.filter((s) => evs(s.c, 'WorldKillCount').length > 0).length, 0, 'no stranger is credited');
   assert.equal(strangers.filter((s) => server.world.viewerFacts?.(s.charId, CELL)?.[K(50)] !== undefined).length, 0, 'the outlaw stays alive for every stranger');
 });
+
+test('finding 511: 100 characters with 100 different worlds over 20 places: the one peer holds every one of them', async (t) => {
+  const { server, strangers } = await crowdWorld(t);
+  const cellOf = (i: number) => `${3 * (i % 20)},3`;
+  await Promise.all(strangers.map(async (s, i) => {
+    server.phaseFacts.set(s.charId, cellOf(i), K(1000 + i), { t: 'dead' });
+    s.c.sendCellChange(cellOf(i), (3 * (i % 20) + 0.5) * 8192, 3.5 * 8192, 0);
+    await s.c.waitUntil(() => server.roster.inWorld().some((p) => p.charId === s.charId && p.cellKey === cellOf(i)), 'moved');
+  }));
+  await settle(300);
+  const asBase = strangers.filter((s, i) => server.phases.keyOf(s.charId, cellOf(i)) === undefined);
+  assert.equal(asBase.length, 0, 'characters the peer simulates in a world that is not theirs');
+});

@@ -1391,7 +1391,7 @@ namespace MWMechanics
         if (!ignorePhases && !victim.isEmpty() && actor != victim)
         {
             const MWMP::PhaseMask victimMask = MWMP::phaseMaskOf(victim.getCellRef().getRefNum());
-            if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)
+            if (victimMask.any() && !MWMP::phaseMaskOf(actorRef).intersects(victimMask))
                 return false;
         }
 

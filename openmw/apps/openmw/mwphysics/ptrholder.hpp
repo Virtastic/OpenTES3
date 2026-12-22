@@ -11,6 +11,7 @@
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 
+#include "../mwmp/phasemask.hpp"
 #include "../mwworld/ptr.hpp"
 
 namespace MWPhysics
@@ -52,11 +53,13 @@ namespace MWPhysics
 
         osg::Vec3d getPreviousPosition() const { return mPreviousPosition; }
 
-        /// OT3-207: the phases this object is present in (mwmp/phases.hpp); 0 = untagged, which
+        /// OT3-207: the phases this object is present in (mwmp/phases.hpp); empty = untagged, which
         /// meets everything. Atomic: set on the main thread, read by the physics workers.
-        void setPhaseMask(std::uint64_t mask) { mPhaseMask.store(mask, std::memory_order_relaxed); }
+        void setPhaseMask(const MWMP::PhaseMask& mask) { mPhaseMask.store(mask); }
 
-        std::uint64_t getPhaseMask() const { return mPhaseMask.load(std::memory_order_relaxed); }
+        MWMP::PhaseMask getPhaseMask() const { return mPhaseMask.load(); }
+
+        bool isPhased() const { return mPhaseMask.any(); }
 
         /// OT3-505: this body is a remote player's AVATAR on the sim peer (mwmp/puppets.hpp
         /// setAvatar). Two avatar bodies do not block each other when the server's rule says
@@ -81,7 +84,7 @@ namespace MWPhysics
         osg::Vec3f mSimulationPosition;
         osg::Vec3d mPosition;
         osg::Vec3d mPreviousPosition;
-        std::atomic<std::uint64_t> mPhaseMask{ 0 };
+        MWMP::AtomicPhaseMask mPhaseMask;
         std::atomic<bool> mAvatarBody{ false };
         std::atomic<std::uint32_t> mRoom{ 0 };
     };

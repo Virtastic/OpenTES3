@@ -2812,19 +2812,19 @@ namespace MWWorld
             physicActor->adjustPosition(offset);
     }
 
-    void World::phaseTagChanged(const MWWorld::Ptr& ptr, std::uint64_t mask)
+    void World::phaseTagChanged(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask)
     {
         const MWPhysics::Object* object = mPhysics->getObject(ptr);
-        const bool wasTagged = object != nullptr && object->getPhaseMask() != 0;
+        const bool wasTagged = object != nullptr && object->isPhased();
         mPhysics->setPhaseMask(ptr, mask);
         // OT3-208: a phase-only object leaves the shared navmesh, and joins it again when it
         // goes back to base (the same rule Scene's addObject applies on load). Doors keep their
         // links; the door's own collision is still masked.
-        if (object == nullptr || ptr.getClass().isDoor() || wasTagged == (mask != 0)
+        if (object == nullptr || ptr.getClass().isDoor() || wasTagged == mask.any()
             || object->getShapeInstance()->mVisualCollisionType != Resource::VisualCollisionType::None)
             return;
         const DetourNavigator::ObjectId id(object);
-        if (mask != 0)
+        if (mask.any())
             mNavigator->removeObject(id, nullptr);
         else
             mNavigator->addObject(id,

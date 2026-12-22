@@ -3,12 +3,12 @@
 // OT3-275: THE PHASE BUDGET. How many peer phases may be active at once, per cell and per
 // region, and who falls back to the base phase when there are more.
 //
-// WHY A CAP. The peer interns phase keys into a 64-bit mask PER PROCESS (one process per
-// region; mwmp/phases.cpp). Past 64 distinct keys, keys share bits chosen by hash, and two
+// WHY A CAP. The peer interns phase keys into a 256-bit mask PER PROCESS (one process per
+// region; mwmp/phases.cpp; 64 bits before OT3-1858). Past 256 distinct keys, keys share bits chosen by hash, and two
 // phases that share a bit collide with each other: a player starts colliding with, and being
 // targeted by, actors outside their phase. Every active phase is also extra refs the peer
 // simulates and extra actor batches per frame. So the server, not the engine, decides which
-// phases the peer holds, and keeps the region under the engine's 64 with headroom.
+// phases the peer holds, and keeps the region under the engine's 256 with headroom.
 // Browsers are unaffected: their cell version is built per viewer by the server.
 //
 // ACTIVE. A (cell, peer key) is DEMANDED when at least one online character whose peer key for
@@ -61,7 +61,7 @@ import { log } from '../log';
 import { census, metrics } from '../metrics';
 
 /** The engine's phase mask width per peer process (mwmp/phases.cpp). */
-export const ENGINE_PHASE_BITS = 64;
+export const ENGINE_PHASE_BITS = 256;
 
 export interface PhaseCaps {
   /** Admitted peer phases per cell (the base phase is not counted). */
@@ -78,8 +78,8 @@ export interface PhaseCaps {
   reservePerRegion?: number;
 }
 
-export const DEFAULT_PHASE_CAPS: PhaseCaps = { perCell: 16, perRegion: 60, alertPerCell: 6, releaseGraceMs: 30_000,
-  reservePerCell: 8, reservePerRegion: 20 };
+export const DEFAULT_PHASE_CAPS: PhaseCaps = { perCell: 24, perRegion: 240, alertPerCell: 12, releaseGraceMs: 30_000,
+  reservePerCell: 12, reservePerRegion: 80 };
 
 /** Rule 4: what the peer loses when a key is not admitted. 2 = a private fight or escort,
  *  1 = a quest's own actor stands in it, 0 = it only hides refs. */

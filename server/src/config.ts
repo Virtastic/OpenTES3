@@ -19,6 +19,7 @@ import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
 import { parseLayerSettings, type LayerSettings } from './gateway/layers';
 import { RESPAWN_DELAY_DEFAULT_SEC, RESPAWN_DELAY_MAX_SEC } from './core/deathwait';
 import { envValue } from './envnames';
+import { ENGINE_PHASE_BITS } from './phase/budget';
 import { AGGRO_BOUNDS, AGGRO_DEFAULTS, type AggroSettings } from './core/aggro';
 
 export interface Config {
@@ -166,7 +167,7 @@ export interface Config {
   phases: {
     /** Admitted peer phases per cell (base not counted). Past it a character is simulated as base. */
     maxActivePerCell: number;
-    /** Distinct admitted peer phase keys per region (one peer process). At most 64, the engine's mask. */
+    /** Distinct admitted peer phase keys per region (one peer process). At most 256, the engine's mask. */
     maxActivePerRegion: number;
     /** OT3-1063 finding 510: slots of the two caps above that worlds which only hide someone (a
      *  stranger's kills) leave free for private fights, escorts and quest actors (budget.ts rule 4). */
@@ -932,18 +933,18 @@ function parseStuck(t: Tree) {
   };
 }
 
-/** OT3-275: [phases]. The engine interns phase keys into 64 bits per peer process; a region cap
+/** OT3-275: [phases]. The engine interns phase keys into 256 bits per peer process; a region cap
  *  past that would let two phases share a bit, which is exactly what the budget prevents. */
 function parsePhases(t: Tree): Config['phases'] {
   const int = (key: string, dflt: number, lo: number, hi: number): number => {
     const v = optNum(t, 'phases', key, dflt);
     return Number.isInteger(v) && v >= lo && v <= hi ? v : fail(`[phases].${key}`, `an integer from ${lo} to ${hi}`);
   };
-  const maxActivePerRegion = int('maxActivePerRegion', 60, 1, 64);
-  const maxActivePerCell = int('maxActivePerCell', Math.min(16, maxActivePerRegion), 1, maxActivePerRegion);
-  const reservePerCell = int('reservePerCell', 8, 0, 64);
-  const reservePerRegion = int('reservePerRegion', 20, 0, 64);
-  const alertActivePerCell = int('alertActivePerCell', 6, 0, 1000);
+  const maxActivePerRegion = int('maxActivePerRegion', 240, 1, ENGINE_PHASE_BITS);
+  const maxActivePerCell = int('maxActivePerCell', Math.min(24, maxActivePerRegion), 1, maxActivePerRegion);
+  const reservePerCell = int('reservePerCell', 12, 0, ENGINE_PHASE_BITS);
+  const reservePerRegion = int('reservePerRegion', 80, 0, ENGINE_PHASE_BITS);
+  const alertActivePerCell = int('alertActivePerCell', 12, 0, 1000);
   const releaseGraceSec = optNum(t, 'phases', 'releaseGraceSec', 30);
   if (!(releaseGraceSec >= 0)) fail('[phases].releaseGraceSec', 'a number >= 0');
   const soakVariantsPerCell = int('soakVariantsPerCell', 0, 0, 16);

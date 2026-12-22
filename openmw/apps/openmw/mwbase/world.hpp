@@ -16,6 +16,8 @@
 #include <components/misc/rng.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include "../mwmp/phasemask.hpp"
+
 #include "../mwworld/doorstate.hpp"
 #include "../mwworld/globalvariablename.hpp"
 #include "../mwworld/ptr.hpp"
@@ -611,7 +613,7 @@ namespace MWBase
 
         /// MP (OT3-207): ptr's phase tag changed (mwmp/phases.hpp); refresh what the scene
         /// caches of it. No-op for a ptr not in the scene: it reads the tag when it is added.
-        virtual void phaseTagChanged(const MWWorld::Ptr& ptr, std::uint64_t mask) = 0;
+        virtual void phaseTagChanged(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask) = 0;
 
         /// MP: set those anchors. Server-driven; see MWWorld::Scene::setSimAnchors.
         /// Exteriors anchor by WORLD POSITION (a player's live pose, so coverage follows

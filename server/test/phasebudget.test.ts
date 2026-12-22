@@ -175,7 +175,7 @@ test('budget: the region cap counts distinct keys across cells and frees a bit o
   assert.deepEqual(b.activeKeys('w1'), ['k1', 'k2']);
   assert.deepEqual(b.activeKeys('w2'), ['k1', 'k3']);
   assert.deepEqual(b.activeKeys('w3'), []);
-  assert.deepEqual(b.activeKeys('e1'), ['k9'], 'another region has its own 64 bits');
+  assert.deepEqual(b.activeKeys('e1'), ['k9'], 'another region has its own bits');
   const west = b.stats(['west', 'east']).find((s) => s.region === 'west')!;
   assert.equal(west.active, 3);
   assert.equal(west.cappedPlayers, 1);
@@ -363,7 +363,7 @@ test('soak facts: refused at boot unless allowHarnessAuth (never on a production
   }), /soakVariantsPerCell/);
   await assert.rejects(startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { phases: { maxActivePerRegion: 65 } },
+    configOverride: { phases: { maxActivePerRegion: 257 } },
   }), /maxActivePerRegion/);
 });
 

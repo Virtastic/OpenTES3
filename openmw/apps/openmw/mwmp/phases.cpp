@@ -7,7 +7,7 @@
 
 namespace
 {
-    constexpr int sBits = 64;
+    constexpr int sBits = MWMP::PhaseMask::sBits;
 
     struct Interned
     {
@@ -90,9 +90,9 @@ namespace MWMP
 
         // Acquire the new keys before releasing the old, so a key kept across the change keeps
         // its bit (a cached physics mask stays valid until it is refreshed).
-        PhaseMask mask = 0;
+        PhaseMask mask;
         for (const std::string& k : sorted)
-            mask |= PhaseMask(1) << acquire(r, k);
+            mask.set(acquire(r, k));
         if (auto old = r.mRefs.find(ref); old != r.mRefs.end())
         {
             for (const std::string& k : old->second)
@@ -101,7 +101,7 @@ namespace MWMP
             r.mMasks.erase(ref);
         }
         if (sorted.empty())
-            return 0;
+            return PhaseMask();
         r.mRefs.emplace(ref, std::move(sorted));
         r.mMasks.emplace(ref, mask);
         return mask;
@@ -118,9 +118,9 @@ namespace MWMP
     {
         const Registry& r = registry();
         if (r.mMasks.empty())
-            return 0;
+            return PhaseMask();
         auto it = r.mMasks.find(ref);
-        return it == r.mMasks.end() ? 0 : it->second;
+        return it == r.mMasks.end() ? PhaseMask() : it->second;
     }
 
     bool phasesMeet(ESM::RefNum a, ESM::RefNum b)
@@ -180,14 +180,14 @@ namespace MWMP
         const PhaseMask om = phaseMaskOf(original);
         // An untagged reader is in every phase, and an untagged original is seen by all of them:
         // the shared original. A reader whose phase still holds the original reads it too.
-        if (rm == 0 || om == 0 || (rm & om) != 0)
+        if (phaseMasksMeet(rm, om))
             return ESM::RefNum();
         for (const auto& [variant, entry] : variantRegistry())
         {
             if (!(entry.mOriginal == original))
                 continue;
             const PhaseMask vm = phaseMaskOf(variant);
-            if (vm != 0 && (vm & rm) != 0)
+            if (vm.intersects(rm))
                 return variant;
         }
         return ESM::RefNum();

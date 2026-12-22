@@ -7,7 +7,7 @@
 // phase key for a cell is a stable hash of the facts it holds there, so:
 //   - identical fact sets give identical keys (two characters at the same stage share a phase);
 //   - the key is order-independent (canonical serialisation, refs and fields sorted);
-//   - it depends only on facts about refs in THAT cell (the peer interns keys into 64 bits per
+//   - it depends only on facts about refs in THAT cell (the peer interns keys into 256 bits per
 //     process, refcounted by tagged refs: mwmp/phases.cpp);
 //   - no facts = the base phase (undefined on the hook, BASE_PHASE on the peer).
 //
@@ -23,7 +23,7 @@
 //   peer key (peerKeyOf / keyOf): only what the peer can hold differently per phase, i.e. the
 //     overlay projection (overlayOf). Two characters whose peer-visible differences are equal
 //     share ONE peer phase whatever their other facts; an empty projection is the base. The
-//     peer interns phase keys into 64 bits per process (mwmp/phases.cpp), so a key that changes
+//     peer interns phase keys into 256 bits per process (mwmp/phases.cpp), so a key that changes
 //     nothing on the peer must not spend one. Everything that tags the peer or the actor stream
 //     (playerPhaseKey, phaseOverlays, the stream's phase groups) reads the peer key.
 // A ref moved to ANOTHER cell is hidden in its origin on the viewer's screen (applyViewerFacts),

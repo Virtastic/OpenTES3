@@ -525,7 +525,7 @@ namespace MWPhysics
         }
     }
 
-    bool PhysicsSystem::setPhaseMask(const MWWorld::Ptr& ptr, std::uint64_t mask)
+    bool PhysicsSystem::setPhaseMask(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask)
     {
         if (auto found = mObjects.find(ptr.mRef); found != mObjects.end())
             found->second->setPhaseMask(mask);

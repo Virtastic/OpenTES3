@@ -302,7 +302,7 @@ namespace
             // of it: other phases path straight through, and its own phase walks around it by
             // collision (World::phaseTagChanged keeps this in step on a retag).
             else if (object->getShapeInstance()->mVisualCollisionType == Resource::VisualCollisionType::None
-                && MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()) == 0)
+                && !MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()).any())
             {
                 navigator.addObject(DetourNavigator::ObjectId(object),
                     DetourNavigator::ObjectShapes(object->getShapeInstance(), objectTransform), object->getTransform(),

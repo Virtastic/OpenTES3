@@ -296,7 +296,7 @@ namespace MWScript
             if (ptr.isEmpty() || !MWMP::isSimPeer() || !ptr.isInCell())
                 return false;
             const ESM::RefNum ref = ptr.getCellRef().getRefNum();
-            if (MWMP::phaseMaskOf(ref) != 0)
+            if (MWMP::phaseMaskOf(ref).any())
                 return true;
             return ref.hasContentFile() && MWMP::scriptGatesSelf(MWMP::runningScript());
         }
