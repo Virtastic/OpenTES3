@@ -307,7 +307,24 @@ test('scale100 config: maxPlayers 100 and the valve at 72 cells / 0.8 win over t
   assert.equal(cfg.login.allowHarnessAuth, true);
   // Without the profile's keys the fleet cap applies, as before.
   assert.equal(load(soakConfig(base, { token: 'tok' }).toml).server.maxPlayers, FLEET.maxPlayers);
-  for (const name of Object.keys(PROFILES)) if (name !== 'scale100' && name !== 'questcrowd') assert.equal(getProfile(name).overrides, undefined, name);
+  for (const name of Object.keys(PROFILES)) if (!['scale100', 'scale200', 'questcrowd'].includes(name)) assert.equal(getProfile(name).overrides, undefined, name);
+});
+
+test('scale200: the places of scale100 with twice the players, the same valve and verdict', () => {
+  const steps = profileSteps('scale200');
+  assert.deepEqual(steps.map((x) => `${x.name}:${x.kind}:${x.bots}`), ['towns200:capacity:200', 'spread200:capacity:200']);
+  const before = [TOWNS100, SPREAD100];
+  for (const [i, x] of steps.entries()) {
+    srcMatch(x.args.join(' '), /--bots 200 --minutes 10 --admit-retry --no-join-probe$/);
+    const now = parseGroups(x.args[1]!);
+    assert.equal(assignGroups(now).length, 200, `${x.name}: the groups add up`);
+    assert.deepEqual(now.map((g) => `${g.name}:${g.count / 2}`), before[i]!.split(','), `${x.name}: scale100's places, doubled`);
+  }
+  const p = getProfile('scale200');
+  assert.equal(p.scale, SCALE_GATES);
+  const c = load(soakConfig(null, { token: 'tok', overrides: p.overrides }).toml);
+  assert.ok(c.server.maxPlayers >= 200);
+  assert.equal(c.simPeer.admitHeldCellsPerPeer, 72);
 });
 
 test('questcrowd: 30, 100 and 200 isolation bots over the towns and the quest cells, inside one peer\'s 72 cells', () => {

@@ -87,6 +87,9 @@ const queued = (s: SoakStep): SoakStep => ({ ...s, args: [...s.args, ...QUEUE_AR
  *  Vivec's Foreign Quarter, and 60 there in the same proportion plus 40 over 25 separate areas. */
 export const TOWNS100 = 'seyda:40,balmora:35,vivecfq:25';
 export const SPREAD100 = 'seyda:24,balmora:21,vivecfq:15,spread25:40';
+/** The same places with twice the players, so spread200 against spread100 is players and no new map. */
+export const TOWNS200 = 'seyda:80,balmora:70,vivecfq:50';
+export const SPREAD200 = 'seyda:48,balmora:42,vivecfq:30,spread25:80';
 /** OT3-1063 part A (quests with hundreds of strangers): the crowded towns with the isolation bots,
  *  so quests at different stages run inside the crowd, plus the three cells with the most quest refs. */
 export const QUEST30 = 'seyda:15,questcells:15';
@@ -169,6 +172,19 @@ export const PROFILES: Record<string, SoakProfile> = {
     overrides: { server: { maxPlayers: 100 }, simPeer: { admitHeldCellsPerPeer: 72, admitMinSimReal: 0.8 } },
     scale: SCALE_GATES,
     capacity: (m) => [hub(100, m, 'hub100'), groups('towns100', TOWNS100, 100, m), groups('spread100', SPREAD100, 100, m)].map(queued),
+  },
+  // 200 players on the same places as scale100. spread200 needs about 252 held cells, so 4 peer slots
+  // at the least (72 each): run it with --cluster 5:1 and 6:1; alone it only proves the queue.
+  scale200: {
+    name: 'scale200',
+    about: '200 players on scale100\'s places (maxPlayers 220, valve 72/0.8): three towns 80/70/50, towns + 25 areas',
+    config: 'playtest',
+    minutes: 10,
+    gates: GATES,
+    isolation: false,
+    overrides: { server: { maxPlayers: 220 }, simPeer: { admitHeldCellsPerPeer: 72, admitMinSimReal: 0.8 } },
+    scale: SCALE_GATES,
+    capacity: (m) => [groups('towns200', TOWNS200, 200, m), groups('spread200', SPREAD200, 200, m)].map(queued),
   },
   // Quests in the loop at 30, 100 and 200 players. 36, 45 and 54 held cells, so one peer is inside
   // the valve's 72 and any slowdown is players, not map. A bot the valve or maxPlayers refuses fails

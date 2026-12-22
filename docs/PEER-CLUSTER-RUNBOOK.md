@@ -267,3 +267,47 @@ nothing):
 9. **`timeout_load` share** (section 2) and the real handover gap.
 10. **CPU pinning on the shared VPS**: `taskset` inside the container and the box's other
     tenants on the same cores.
+
+## 7. 2026-12-22: what is missing before it can be switched on, and the stages (OT3-2054)
+
+Nothing here is switched on. Turning the cluster on, a restart of the live world, and any new server or
+cost are the maintainer's decisions.
+
+### Who owns what with several slots
+
+| fact | owner | state |
+|---|---|---|
+| an NPC, creature, door or container of a cell | the slot that holds the cell's 4x4 patch | one holder per cell, tested with fake peers |
+| a player's body | the slot that holds the cell the player stands in; the other slots' reports about that body are ignored | tested with fake peers |
+| journal, topics, factions, loot, kills | the server, per character | not touched by the number of peers |
+| a script variable | the server; the last accepted write wins | since finding 616 a write by one slot's script reaches the others |
+| a global script that a quest starts | every slot runs it | see "world scripts" |
+
+### Missing, by area
+
+| area | state |
+|---|---|
+| **Borders: companions and fights** | Fixed in code (finding 615), never run on a real engine: whom an NPC follows or fights goes with it |
+| **Borders: spell effects on a player** | **Open.** A Shield or Fortify cast before the crossing is missing on the new slot until it is cast again, because the page sends its effects only when the simulation comes up. The player is weaker in fights than the screen says |
+| **Borders: who hit an NPC** | **Open.** The list stays on the old slot, so a kill just after a crossing can credit fewer players. The server's own fight record still counts |
+| **Borders: a guard's arrest** | **Open, by reading only.** A running fight is repeated to the new slot, a pursuit to arrest is not: the guard may give up at the border |
+| **Borders: doors, locks, the dead** | No defect: a slot asks for the cell's record when it is granted the cell (`actors.lua`), and that answer carries the private quest copies |
+| **Parties split over slots** | Works by design: members in one patch share a slot, members in different patches do not need to. Companions follow since finding 615. Not run |
+| **World scripts** | Low risk in the retail game. Of 116 global scripts, 114 belong to a character and are not run by the peer when script classes are on; the other two are new-game scripts and run once (tested). A script started on one slot is stored but not told to slots already running; they get it at their next restart. With script classes off this matters more: turn them on first |
+| **Restart of one slot** | A dead slot's cells go to the others after 5 s from a snapshot at most 5 s old. Since finding 617 a slot that cannot start no longer stops the healthy ones. The pause a player sees is unmeasured |
+| **Cost of the other slots' players** | Every slot moves a body for every player and reports on all of them; the server throws away the reports about players another slot owns. Estimated 3 to 4 ms of a 50 ms frame for each 100 such players, not measured. It matters at 200, not at 100 |
+| **A crowd in one place** | The cluster does not help. A 4x4 patch is never split |
+| **Real engines, real browsers** | Bots only, once, on 2026-11-17. No browser has played on a cluster and no harness scenario starts more than one peer |
+
+### Stages
+
+| stage | what | brings | needs |
+|---|---|---|---|
+| 0 | Close the two open border rows that change a fight: spell effects and who hit an NPC. Look at the arrest | a crossing nobody notices | code and tests, no go-ahead |
+| 1 | The bot runs of `CAPACITY-2026-11-16.md` section 8, then `--stage2` (a slot killed on purpose) | the numbers for every stage below | an idle laptop, one peer image |
+| 2 | A browser run with 3 slots: walk a companion over a border, fight over it, cross under a Shield, kill a slot with a player in it, and the journey scenarios | proof that players do not see it | a harness switch for `[simPeer.cluster]` (does not exist) |
+| 3 | Live, 3 slots and no spare, `maxPlayers` unchanged | about 24 separate areas at full speed instead of 8 | the maintainer's yes, about 3 GB for the container, one core a slot |
+| 4 | Live, 5 slots and 1 spare | 100 players over about 40 areas | the maintainer's yes, about 5.5 GB, nearly all of the 6.5 cores |
+| 5 | 6 to 8 slots | 200 players spread out, if stage 1 says so | a larger box or a second one: a cost, the maintainer's decision |
+
+Going back is one config key and a restart (section 5). Nothing saved depends on the cluster.
