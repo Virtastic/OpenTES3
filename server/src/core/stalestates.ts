@@ -25,7 +25,9 @@
 //              keeps the record's state outright, as on the fresh path.
 // A claimed stack the record has no stack for is a new item (bought, looted, picked up) when the
 // record count grew by it: judged against a pristine item, so any wear and charge stand (a soul
-// still needs a credit). Past that growth it is judged against the record's worst stack.
+// still needs a credit). Past that growth it is a PIECE of a record stack with units to spare, at
+// that stack's state (OT3-1063 finding 542: the engine splits one off a stack when it is used),
+// and only with no such units left is it judged against the record's worst stack.
 // OT3-991: unless a stack of that record LEFT the pack lately (core/leftstates.ts): a grown stack
 // is then judged against the parked state it most plausibly is (`parked`; paired by state), not
 // as new -- declaring a worn sword away and back is no repair. The record stacks this declaration
@@ -343,6 +345,21 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
       if (pair[i] !== undefined) return;
       if (gained >= nSize(mine)) { gained -= nSize(mine); grown.push(i); } else gained = 0;
     });
+    // Finding 542: one used out of a stack of new ones is a claimed stack more with no growth. It
+    // was judged against the worst stack: a fresh pick took over the old one's wear. The units its
+    // record stack has over (its size less what already pairs with it) say whose piece it is.
+    const spare = rec.map((st) => nSize(st));
+    pair.forEach((j, i) => { if (j !== undefined) spare[j] = Math.max(0, spare[j]! - nSize(bucket[i])); });
+    const pieceOf = new Map<number, number>();
+    bucket.forEach((mine, i) => {
+      if (pair[i] !== undefined || grown.includes(i)) return;
+      let best: number | undefined;
+      rec.forEach((r, j) => {
+        if (spare[j]! < nSize(mine) || (mine.soul !== undefined && !soulEq(mine.soul, r.soul))) return;
+        if (best === undefined || dist(mine, r) < dist(mine, rec[best]!)) best = j;
+      });
+      if (best !== undefined) { pieceOf.set(i, best); spare[best]! -= nSize(mine); }
+    });
     // Only as far as the pack's count grew: stacks the server credited first are their own.
     let growth = Math.max(0, countNow - had);
     const parkedFor: number[] = [];
@@ -352,7 +369,7 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
     const backOf = new Map<number, number>();
     parkedFor.forEach((i, g) => { if (back[g] !== undefined) backOf.set(i, back[g]!); });
     states[recId] = bucket.map((mine, i) => {
-      const j = pair[i];
+      const j = pair[i] ?? pieceOf.get(i);
       if (j !== undefined) {
         if (a.stalePeer?.(recId, j)) return { ...rec[j]!, ...(mine.n !== undefined ? { n: mine.n } : {}) };
         return judge(recId, mine, rec[j]!, a.mode === 'fresh', true);

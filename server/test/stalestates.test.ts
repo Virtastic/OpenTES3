@@ -92,6 +92,27 @@ test('judgeStaleStates: stacks are paired by state, not position; new stacks are
     'a stack the peer changed after the client\'s snapshot keeps the record (the trap the client has not applied yet)');
 });
 
+// OT3-1063 finding 542: one used out of a stack of new ones (the engine splits it off) was a claimed stack
+// the record had no partner for, with no growth to explain it: judged against the record's WORST
+// stack, so a fresh pick took over the old one's wear (live 2026-12-21: pick_journeyman_01 24->13).
+test('judgeStaleStates: one used out of a stack is a piece of that stack, not the worst one the pack holds', () => {
+  const PICK = 'pick_journeyman_01';
+  const rec: States = { [PICK]: [{ n: 1, condition: 13, own: true }, { n: 5, own: true }] };
+  for (const mode of ['fresh', 'stale'] as const) {
+    const used = judge({ [PICK]: [{ n: 1, condition: 13, own: true }, { n: 1, condition: 24, own: true }, { n: 4, own: true }] }, rec, { [PICK]: 6 }, {}, { mode });
+    assert.deepEqual(used.states[PICK]!.map((s) => s.condition), [13, 24, undefined], `${mode}: the new pick lost one use, not twelve`);
+    assert.equal(used.unbelieved.length, 0, `${mode}: and is no anomaly`);
+    const ring = judge({ ring: [{ n: 1, charge: 4 }, { n: 1, charge: 90 }, { n: 1 }] }, { ring: [{ n: 1, charge: 4 }, { n: 2 }] }, { ring: 3 }, {}, { mode });
+    assert.deepEqual(ring.states['ring']!.map((s) => s.charge), [4, 90, undefined], `${mode}: the same for a ring's charge`);
+  }
+  // What it must not open: only the units the record's stack still has over, at that stack's state.
+  const worn = judge({ sword: [{ n: 1, condition: 10 }, { n: 1, condition: 50 }, { n: 1, condition: 900 }] }, { sword: [{ n: 2, condition: 50 }, { n: 1, condition: 10 }] }, { sword: 3 });
+  assert.deepEqual(worn.states['sword']!.map((s) => s.condition), [10, 50, 50], 'a piece of a worn stack is as worn as the stack');
+  assert.equal(worn.unbelieved.length, 1, 'and the raise is counted');
+  const many = judge({ sword: [{ n: 1 }, { n: 1, condition: 900 }, { n: 1, condition: 800 }] }, { sword: [{ n: 1, condition: 10 }, { n: 1 }] }, { sword: 2 });
+  assert.equal(many.states['sword']!.filter((s) => (s.condition ?? Infinity) > 10).length, 1, 'no more fresh ones than the record holds');
+});
+
 // ----------------------------------------------------------------------- end to end
 
 async function world(t: { after(fn: () => unknown): void }) {
@@ -249,4 +270,16 @@ test('a late peer report still lands its soul, and a client snapshot older than 
   a.sendEvent('PlayerInventory', { items: ITEMS, itemStates: REPORTED, statesSeen: Math.max(0, (self.seq ?? 1) - 1) });
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(server.playerStore.getCached(charId)?.itemStates?.[GEM]?.[0]?.soul, 'scamp', 'the soul the client has not seen yet is not lost');
+});
+
+test('a fresh pick used out of its stack keeps its uses on the record (finding 542)', async (t) => {
+  const { server, peer, a, charId, scrape } = await world(t);
+  const PICK = 'pick_journeyman_01';
+  const items = [{ id: PICK, n: 6 }];
+  await staleAfterReport(server, peer, a, items, { [PICK]: [{ n: 1, condition: 13, own: true }, { n: 5 }] });
+  const kept = await scrape('opentes3_item_state_stale_total', 'kept_condition');
+  const got = await declare(server, peer, a, charId, items, {
+    [PICK]: [{ n: 1, condition: 13, own: true }, { n: 1, condition: 24, own: true }, { n: 4 }] });
+  assert.deepEqual(got[PICK]?.map((s) => s.condition), [13, 24, undefined], JSON.stringify(got[PICK]));
+  assert.equal(await scrape('opentes3_item_state_stale_total', 'kept_condition'), kept, 'not counted');
 });
