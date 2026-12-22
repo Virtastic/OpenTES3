@@ -2119,7 +2119,7 @@ export class Connection implements Peer {
     if (this.admitAtPlacement) {
       this.admitAtPlacement = false;
       const busy = player.bot ? undefined : this.ctx.simAdmit?.(cellKey, player.rank);
-      if (busy !== undefined) { this.disconnect('SERVER_FULL', busy); return; }
+      if (busy !== undefined) { this.refundQueued(); this.disconnect('SERVER_FULL', busy); return; }
     }
     const oldCell = player.cellKey;
     // #361: A SAME-CELL JUMP IS A TELEPORT THE CLIENT DECLARED (player.lua sends one for any
@@ -2561,6 +2561,17 @@ export class Connection implements Peer {
     return this.isSystem && !isLoopback(this.ip) && (this.ctx.remotePeers?.size ?? 0) > 0;
   }
 
+  /** The budget this connection's token (ticket or resume) was charged to, until it is refunded. */
+  private tokenBudget?: IpRateLimiter;
+  /** OT3-1063 finding 658: WAITING IN THE QUEUE IS NOT GUESSING. A session whose token was good and
+   *  that the server sends to the redial queue gets its attempt back: a player told "you will be let
+   *  in automatically" was cut off as RATE, final on the client, after a minute of redials (live
+   *  after seven, when a resume still drew on the password budget). */
+  private refundQueued(): void {
+    this.tokenBudget?.refund(this.ip);
+    this.tokenBudget = undefined;
+  }
+
   private checkAuthGate(op: AuthOp, serverPassword: string | undefined, account?: string): boolean {
     // A TICKET IS NOT A GUESS. The per-IP login budget (5 a minute by default) is there to slow
     // password brute force, and a login ticket is a short-lived server-minted token nobody can
@@ -2575,6 +2586,7 @@ export class Connection implements Peer {
       this.authFail(op, 'RATE', 'too many auth attempts');
       return false;
     }
+    if (op === 'ticket') this.tokenBudget = limiter;
     const want = this.ctx.config.server.password;
     // [server].password is ONLY the sim-peer's shared secret. It is checked exclusively for a
     // SYSTEM peer — never on a real user's auth attempt. Checking it against users would (a) make
@@ -2819,11 +2831,13 @@ export class Connection implements Peer {
     // so it draws on the ticket budget. On the password budget (5 a minute) the sixth friend
     // resuming from one household after a restart got RATE, which net.lua treats as terminal,
     // and never fell back to the ticket.
-    if (!(this.ctx.ticketLimiter ?? this.ctx.loginLimiter).allow(this.ip)) {
+    const budget = this.ctx.ticketLimiter ?? this.ctx.loginLimiter;
+    if (!budget.allow(this.ip)) {
       metrics.rateLimited.inc({ budget: 'login' });
       this.authFail('resume', 'RATE', 'too many auth attempts');
       return;
     }
+    this.tokenBudget = budget;
     let ticket: ResumeTicket | undefined = this.ctx.resume.claim(msg.token); // single use
     if (!ticket) {
       // THE OLD SOCKET IS STILL OPEN. A ticket is parked when a session CLOSES, and on wifi the
@@ -3216,6 +3230,7 @@ export class Connection implements Peer {
    *  counted as an outage refusal. The parked resume ticket brings the redial back to this character. */
   private refuseEnterBusy(detail: string, cellKey: string | undefined): void {
     const p = this.player!;
+    this.refundQueued();
     const saved = this.ctx.players.getCached(p.charId)?.position;
     const pose = p.pose ?? (saved && saved.cellKey === cellKey
       ? { x: saved.x, y: saved.y, z: saved.z, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 } : undefined);

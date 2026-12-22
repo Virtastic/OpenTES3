@@ -182,6 +182,31 @@ do
     cpp:find('mCloseFromError = fresh;', 1, true) ~= nil and cpp:find('if (mCloseFromError)', 1, true) ~= nil)
 end
 
+-- ============================================================ net.lua: OT3-1063 finding 658, the queue
+-- A busy world refuses after the welcome, which forgets the backoff: a waiting player redialled every
+-- 1.2 s (live) until the server cut them off as flooding.
+print('net.lua — waiting in the queue')
+do
+  fresh()
+  local env = stubs.install({ password = 'pw' })
+  local net = require('scripts.mp.net')
+  local json = require('scripts.mp.json')
+  local function refusedAs(code)
+    net.onOpen()
+    net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+    net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = 'tok', motd = '', characters = {} }))
+    if code then net.onJson(json.encode({ t = 'SessionDisconnect', code = code, detail = 'busy' })) end
+    net.onClose()
+    return net.nextRetrySeconds or -1
+  end
+  net.start()
+  local lo, hi = 99, 0
+  for _ = 1, 20 do local d = refusedAs('SERVER_FULL'); lo, hi = math.min(lo, d), math.max(hi, d); env.advance(9); net.tick() end
+  check('a queued player redials every 4 to 8 seconds', lo >= 4 and hi <= 8, lo .. ' .. ' .. hi)
+  local d = refusedAs(nil)
+  check('a plain drop after it is redialled within the second, as before', d >= 0 and d <= 1, tostring(d))
+end
+
 -- ============================================================ net.lua: OT3-503 layer redirect
 -- A layer is another copy of the world: the page reboots into the named /w/<layer> with a fresh
 -- ticket. The REDIRECT close that follows is the move, not a failure, and nothing redials here.

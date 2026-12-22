@@ -22,6 +22,8 @@ export class TokenBucket {
     this.tokens -= n;
     return true;
   }
+
+  give(n: number): void { this.tokens = Math.min(this.burst, this.tokens + n); }
 }
 
 /**
@@ -112,4 +114,7 @@ export class IpRateLimiter {
     }
     return b.take(1);
   }
+
+  /** Finding 658: that attempt was a valid one the server itself sent back: it does not count. */
+  refund(ip: string): void { this.buckets.get(ip)?.give(1); }
 }

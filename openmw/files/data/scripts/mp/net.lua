@@ -24,6 +24,11 @@ local PING_IDLE_SECONDS = 30
 -- they would all redial in lockstep.
 local RECONNECT_BASE_SECONDS = 1
 local RECONNECT_CAP_SECONDS = 30
+-- OT3-1063 finding 658: in the queue (SERVER_FULL) the wait is 4 to 8 seconds. The refusal comes after the
+-- welcome, which forgets the backoff, so a waiting player redialled every 1.2 s for as long as the
+-- world was busy, each time a whole login for the server that had just said it was busy.
+local QUEUE_REDIAL_SECONDS = 4
+local queued = false -- the last close was the queue's
 
 local net = {
     state = 'Offline', -- Offline|Connecting|HelloSent|Authing|Joined|Reconnecting|Failed
@@ -230,6 +235,8 @@ local function scheduleReconnect()
     mp.set('reconnectTotal', string.format('%d', reconnectTotal))
     local ceiling = math.min(RECONNECT_CAP_SECONDS, RECONNECT_BASE_SECONDS * 2 ^ (reconnectAttempt - 1))
     local delay = math.random() * ceiling -- full jitter across [0, ceiling)
+    if queued then delay = math.max(delay, QUEUE_REDIAL_SECONDS * (1 + math.random())) end
+    queued = false
     reconnectAt = core.getRealTime() + delay
     net.nextRetrySeconds = delay
     mp.set('reconnectAttempt', string.format('%d', reconnectAttempt))
@@ -952,6 +959,7 @@ dispatch.SessionDisconnect = function(msg)
     -- reconnect ladder, which backs off, redials, and rejoins in place if its resume token
     -- survived (or through a fresh ticket if the world forgot it, which a restart guarantees).
     if TRANSIENT_DISCONNECT[msg.code] then
+        queued = msg.code == 'SERVER_FULL' -- finding 658
         mp.set('serverRestarting', '1')
         -- OT3-278: the world is UP but nothing simulates it (its sim peer is being recovered).
         -- Not "unreachable": keep redialling past the first-dial grace for as long as the server
