@@ -18955,6 +18955,46 @@ do
   end
   check('finding 740: stocked: the body to change now', variants.packDelta({ ref = orig, vphase = 'P' }, 'potion', -1) == pobj)
   check('finding 740: another phase\'s name finds nobody, never the original', variants.packDelta({ ref = orig, vphase = 'Q' }, 'potion', 1) == nil)
+  -- Finding 751: what the copy itself uses up (arrows, potions, scrolls) goes out, for the pack the server keeps.
+  do
+    local mpT = require('openmw.mp')
+    local wasSend, wasW, wasP, wasB, sent = mpT.sendEvent, env.types.Weapon, env.types.Potion, env.types.Book, {}
+    mpT.sendEvent = function(name, body) if name == 'FollowerUsed' then sent[#sent + 1] = body end end
+    env.types.Weapon = { TYPE = { Arrow = 12, Bolt = 13, MarksmanThrown = 11 },
+      record = function(id) return ({ arrow = { type = 12 }, dyn_blade = { type = 1 } })[id] end }
+    env.types.Potion = { record = function(id) return id == 'potion' and {} or nil end }
+    env.types.Book = { record = function(id) return ({ scroll = { isScroll = true }, diary = { isScroll = false } })[id] end }
+    variants.toLocal = function(id) return ({ ['net:blade'] = 'dyn_blade', ['net:brew'] = 'potion' })[id] or id end
+    variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'U',
+      pack = { ['net:blade'] = 1, arrow = 20, ['net:brew'] = 2, scroll = 1, diary = 1, lostthing = 1 } } })
+    variants.tick(20)
+    local u = variants.resolve({ ref = orig, vphase = 'U' })
+    u.cell = cell
+    for t = 21, 26 do variants.tick(t) end
+    local function set(id, n) for _, it in ipairs(invs[u].items) do if it.recordId == id then it.count = n end end end
+    local function said() local s = sent[#sent]; if not s then return 'nothing' end
+      local out = {}; for k, n in pairs(s.used) do out[#out + 1] = k .. ':' .. n end; table.sort(out); return table.concat(out, ' ') end
+    check('finding 751: nothing used, nothing said', #sent == 0)
+    set('arrow', 13); set('potion', 1); set('scroll', 0); set('dyn_blade', 0); set('diary', 0)
+    for t = 27, 32 do variants.tick(t) end
+    check('finding 751: arrows shot, a potion drunk and a scroll read are said once, under the ids of the pack; a blade or a book is not used up',
+      #sent == 1 and said() == 'arrow:7 net:brew:1 scroll:1' and sent[1].vphase == 'U' and sent[1].ref == orig and sent[1].cellKey == '3,4', #sent .. ' ' .. said())
+    -- Its player takes five arrows and puts them back: a move, not a use, whenever the body follows.
+    variants.packDelta({ ref = orig, vphase = 'U' }, 'arrow', -5)
+    variants.tick(33); set('arrow', 8)
+    for t = 34, 40 do variants.tick(t) end
+    check('finding 751: what its player takes out is not used up', #sent == 1, #sent .. ' ' .. said())
+    -- An enemy's arrow stuck in it is not the pack's: shot back, the pack loses nothing.
+    set('arrow', 11)
+    for t = 41, 44 do variants.tick(t) end
+    set('arrow', 8)
+    for t = 45, 48 do variants.tick(t) end
+    check('finding 751: an arrow it was shot with and shoots back is not one of the pack', #sent == 1, #sent .. ' ' .. said())
+    set('arrow', 6)
+    for t = 49, 52 do variants.tick(t) end
+    check('finding 751: and the next two of its own are', #sent == 2 and said() == 'arrow:2', #sent .. ' ' .. said())
+    mpT.sendEvent, env.types.Weapon, env.types.Potion, env.types.Book = wasSend, wasW, wasP, wasB
+  end
   package.loaded['scripts.mp.variants'] = nil
 end
 

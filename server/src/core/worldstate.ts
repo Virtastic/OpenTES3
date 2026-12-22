@@ -296,6 +296,7 @@ const WORLD_EVENTS = new Set([
   'ScriptEffect',
   'BarterDone', // OT3-314
   'PeerArrowStuck', // OT3-1063 finding 294
+  'FollowerUsed', // OT3-1063 finding 751
 ]);
 
 // OT3-286: WHAT A QUEST SCRIPT DID TO A REF (mwmp/puppets.hpp ScriptNote effect kinds, sent by
@@ -3216,6 +3217,7 @@ export class WorldState {
       case 'BarterDone': this.enqueue(() => this.barterDone(player, body), this.laneOf(body)); break; // OT3-314
       case 'ContainerOpen': this.enqueue(() => this.containerOpen(player, body), this.laneOf(body)); break;
       case 'PeerArrowStuck': this.arrowStuck(player, body); break; // OT3-1063 finding 294
+      case 'FollowerUsed': this.enqueue(async () => this.followerUsed(player, body), this.laneOf(body)); break; // finding 751
       case 'ContainerOpRequest': {
         // ECONOMY FIX 2: a put takes the item out of the server's copy of the pack NOW, in wire
         // order, not when the cell lane gets to it: a trade confirmed in between was checked
@@ -7434,6 +7436,29 @@ export class WorldState {
     for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body);
     return true;
   }
+  /** Finding 751: the arrows a character's companion shot, the potions it drank and the scrolls it read, as its body
+   *  on the sim peer reports them (variants.lua usedUp). Off the pack; the body has them no more already. */
+  static MAX_USED = 32;
+  private followerUsed(player: Player, body: LTable): void {
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const phase = str(body.get(VARIANT_FIELD), 64);
+    const named = body.get('used');
+    if (player.system !== true || !ref || !cellKey || !phase || !(named instanceof Map) || named.size > WorldState.MAX_USED) { this.invalid(player, 'FollowerUsed'); return; }
+    if (this.authority.holderOf(cellKey) !== player.id) return;
+    const used: [string, number][] = [];
+    for (const [k, v] of named) {
+      const id = str(k, MAX_RECORD_ID), n = finite(v);
+      if (id && n !== undefined && n >= 1) used.push([id, Math.floor(n)]);
+    }
+    const was = this.followerPacks?.used(cellKey, ref.key, phase, used);
+    if (!was?.off.length) return;
+    log('info', 'world.follower_used', { cellKey, key: ref.key, owner: was.owner, used: Object.fromEntries(was.off) });
+    for (const id of this.followerPacks!.sharers(was.owner, ref.key)) {
+      for (const [itemId, n] of was.off) this.roster.get(id)?.peer.sendEvent('ContainerUpdate', { ...objRefToJs(ref), delta: { itemId, dn: -n }, stateSeq: was.pack.stateSeq });
+    }
+  }
+
   /** What went in or out of the pack, for the friends on the same walk and for the body that carries it. */
   private relayFollowerPack(by: Player, v: PackOf, refKey: string, update: Record<string, JsLike>): void {
     for (const id of this.followerPacks!.sharers(v.owner, refKey)) if (id !== by.id) this.roster.get(id)?.peer.sendEvent('ContainerUpdate', update);

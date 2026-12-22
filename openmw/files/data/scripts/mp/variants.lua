@@ -204,6 +204,7 @@ local function trySpawn(v, now)
     -- every phase.
     pcall(mp.setRefPhases, obj, { v.phase })
     v.obj, v.orig, v.state, v.tracked, v.fails = obj, orig, 'placed', {}, nil
+    v.seen, v.packMoved = nil, nil -- finding 751: a new body is read anew
     byObj[obj.id] = v
     registerReaders(v) -- OT3-562
     if type(v.pose) == 'table' and type(v.pose.x) == 'number' then -- OT3-271, finding 864: where the server says
@@ -261,6 +262,54 @@ local function copyInventory(v)
             end
         end
     end)
+end
+
+-- Finding 751: WHAT A COMPANION USES UP. The pack of the character it walks with is the server's (740), and
+-- the arrows this body shoots, the potions it drinks and the scrolls it reads were never said: they were in
+-- the pack again at the next stand-up, and could be taken back out of it. Read every USED_INTERVAL; only
+-- what this body was seen to hold and holds no more, and never below what the pack still counts (an
+-- enemy's arrow stuck in it is not the pack's). A blade or a book that is gone is not used up.
+local USED_INTERVAL = 2
+local consumables = {}
+local function isConsumable(rid)
+    local c = consumables[rid]
+    if c == nil then
+        local function rec(t) local ok, r = pcall(function() return t.record(rid) end); return ok and r or nil end
+        local okT, T = pcall(function() return types.Weapon.TYPE end)
+        local w, b = rec(types.Weapon), rec(types.Book)
+        c = (w ~= nil and okT and (w.type == T.Arrow or w.type == T.Bolt or w.type == T.MarksmanThrown))
+            or rec(types.Potion) ~= nil or (b ~= nil and b.isScroll == true)
+        consumables[rid] = c
+    end
+    return c
+end
+
+local function usedUp(v, now)
+    if not v.pack or now < (v.usedAt or 0) then return end
+    v.usedAt = now + USED_INTERVAL
+    if v.packMoved then v.packMoved, v.seen = nil, nil; return end -- its player's move lands a frame later: read it anew
+    local ok, holds = pcall(function()
+        local t = {}
+        for _, item in ipairs(types.Actor.inventory(v.obj):getAll()) do
+            if isConsumable(item.recordId) then t[item.recordId] = (t[item.recordId] or 0) + item.count end
+        end
+        return t
+    end)
+    if not ok then return end
+    local seen, used = v.seen, nil
+    v.seen = holds
+    if not seen then return end
+    for id, n in pairs(v.pack) do
+        if type(id) == 'string' and type(n) == 'number' then
+            local rid = (variants.toLocal and variants.toLocal(id) or id):lower()
+            local left = holds[rid] or 0
+            local gone = math.min((seen[rid] or 0) - left, n - left)
+            if gone > 0 then used = used or {}; used[id] = gone end
+        end
+    end
+    if not used then return end
+    for id, n in pairs(used) do v.pack[id] = v.pack[id] > n and v.pack[id] - n or nil end
+    mp.sendEvent('FollowerUsed', { cellKey = v.cellKey, ref = v.orig, vphase = v.phase, used = used })
 end
 
 local function barsOf(obj)
@@ -511,6 +560,7 @@ function variants.packDelta(data, itemId, dn)
                 if v.pack then
                     local n = (v.pack[itemId] or 0) + dn
                     v.pack[itemId] = n > 0 and n or nil
+                    v.packMoved = true -- finding 751
                 end
                 if v.state == 'stocked' or v.state == 'ready' then return valid(v.obj) and v.obj or nil end
                 return nil
@@ -737,6 +787,7 @@ function variants.tick(now)
             elseif v.fightTill and now >= (v.fightNext or 0) then
                 if valid(v.obj) then startFight(v, now) end
             end
+            if v.state == 'ready' and valid(v.obj) and valid(v.orig) then usedUp(v, now) end -- finding 751
         end
     end
 end

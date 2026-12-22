@@ -188,16 +188,38 @@ export class FollowerPacks {
     return undefined;
   }
 
-  /** What the copy (cellKey, refKey, phase) is stood up with: its walk's pack; for one that waits, the
-   *  pack of the one character in that phase (two of them there: neither's). */
+  /** What the copy (cellKey, refKey, phase) is stood up with. */
   carried(cellKey: string, refKey: string, phase: string): FollowerPack | undefined {
+    const owner = this.carriedFor(cellKey, refKey, phase);
+    return owner === undefined ? undefined : this.row(owner, refKey);
+  }
+  /** Whose pack that is: its walk's; for one that waits, the one character's in that phase (two of them
+   *  there: neither's). */
+  private carriedFor(cellKey: string, refKey: string, phase: string): string | undefined {
     const e = this.walkAt(cellKey, refKey, phase);
-    if (e) return this.row(e.owner, refKey);
+    if (e) return e.owner;
     const chars = new Set<string>();
     for (const p of this.deps.online()) {
       if (p.system !== true && p.bot !== true && this.deps.near(p, cellKey) && this.deps.phaseOf(p, cellKey) === phase) chars.add(this.deps.worldOf(p, cellKey));
     }
-    return chars.size === 1 ? this.row([...chars][0]!, refKey) : undefined;
+    return chars.size === 1 ? [...chars][0]! : undefined;
+  }
+
+  /** Finding 751: the copy itself shot, drank or read `used` (record id -> count). -> whose pack it was and what
+   *  came off it, never more than it held. */
+  used(cellKey: string, refKey: string, phase: string, used: [string, number][]): { owner: string; pack: FollowerPack; off: [string, number][] } | undefined {
+    const owner = this.carriedFor(cellKey, refKey, phase);
+    const pack = owner === undefined ? undefined : this.row(owner, refKey);
+    if (owner === undefined || !pack || pack.dead !== undefined) return undefined;
+    const off: [string, number][] = [];
+    for (const [id, want] of used) {
+      const n = Math.min(want, held(pack.items, id.toLowerCase()));
+      if (n <= 0) continue;
+      add(pack.items, id.toLowerCase(), -n);
+      off.push([id, n]);
+    }
+    if (off.length) { pack.stateSeq += 1; this.touch(owner); }
+    return { owner, pack, off };
   }
 
   /** Everybody who opens the same pack where they stand. */
