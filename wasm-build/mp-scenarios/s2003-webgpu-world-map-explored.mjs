@@ -1,0 +1,91 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s2003 (OT3-2081, OT3-2084): THE CELL YOU EXPLORED SHOWS ON THE WORLD MAP ON WEBGPU. The world map copies the
+// minimap tile of a newly entered exterior cell with a quad that names no program, so OSG draws it with its own
+// default one. The shader bake lacked that program (live: "[gpu] wgsl miss" e99c0390334dd4ab and 089591c421cc5b5a),
+// and the copy was made in the tile's first frame, before all of the tile's pipelines were there.
+//
+// One retail client per renderer on the same engine, a new character in Seyda Neen (look-ab.mjs 'street'), the
+// map window opened (uimode:map), its World button clicked until the window changes (s1011's way), a shot.
+// FAILS when WebGPU logs a miss of the default program, no "[gpu] rtt pass 'GlobalMap'" line, or one with 0 draws
+// only. NOT ASSERTED, for the eye: the middle of the map window (the player's cell) of both renderers is written
+// side by side (cell-webgl2.png, cell-webgpu.png) with its ssim. Out: wasm-build/harness-out/s2003/.
+//   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2003 ... bash ci/jenkins/run-harness.sh
+// WRITTEN, NOT RUN (2026-12-22): the pure half is server/test/webgpu-oncescenarios.test.ts.
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compareImages, decodePng, encodePng } from '../image-diff.mjs';
+import { REGIONS, SERVER_RULES, WEATHER, poseOf } from '../look-ab.mjs';
+import { cropImage, mapBox, mapToggled, worldButtonPoints } from '../webgpu-accept.mjs';
+import { RENDERERS, acceptSkip, atPose, bootClient, faultLines, sameWorld } from './_abrun.mjs';
+import { lines } from './_wgproof.mjs';
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const OUT = join(ROOT, 'wasm-build', 'harness-out', 's2003');
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 30 * 60_000;
+export const serverRules = SERVER_RULES;
+export const windowSize = '1280,720';
+export const DEFAULT_PROGRAM = ['e99c0390334dd4ab', '089591c421cc5b5a'];
+
+/** The most draws a 'GlobalMap' pass of the client's log had, or null when it reports none. Pure. */
+export function globalMapDraws(all) {
+  const n = all.map((l) => /\[gpu\] rtt pass 'GlobalMap' .*: (\d+) draws/.exec(l)).filter(Boolean).map((m) => Number(m[1]));
+  return n.length ? Math.max(...n) : null;
+}
+
+/** What is wrong with the world map by the client's log ([] when nothing is). Pure. */
+export function overlayProblems(all) {
+  const out = [], draws = globalMapDraws(all);
+  if (draws === null) out.push("no \"[gpu] rtt pass 'GlobalMap'\" line: no cell was copied into the world map");
+  if (draws === 0) out.push("the world map's overlay passes drew nothing");
+  for (const h of DEFAULT_PROGRAM) if (all.some((l) => l.includes('wgsl miss') && l.includes(h))) out.push(`the bake lacks OSG's default program (${h})`);
+  return out;
+}
+
+export default async function run(ctx) {
+  const why = acceptSkip(ctx);
+  if (why) { ctx.log(`SKIP: ${why}`); return; }
+  mkdirSync(OUT, { recursive: true });
+  const failures = [], cells = {};
+  for (const renderer of RENDERERS) {
+    const c = await bootClient(ctx, renderer, `map-${renderer}`);
+    failures.push(...await sameWorld(ctx, c, { hour: 12, regions: REGIONS.slice(0, 1), weather: WEATHER.clear }));
+    await atPose(ctx, c, poseOf('street'));
+    const shot = async (name) => { const path = join(OUT, `${renderer}-${name}.png`); await c.screenshot(path); return decodePng(readFileSync(path)); };
+    await c.cmd('uimode:map');
+    await c.waitFor('String(window.omw.state.uiMode||"none") === "Interface"', 15_000, 'the map window is open');
+    await ctx.sleep(3_000);
+    const local = await shot('local'), box = mapBox(local.width, local.height);
+    const guiScale = Number(await c.eval('window.omw.state.guiScale||1').catch(() => 1));
+    let world = null;
+    for (const p of worldButtonPoints({ w: local.width, h: local.height, guiScale })) {
+      await c.clickCanvas(p.fx, p.fy);
+      await ctx.sleep(1_500);
+      const now = await shot('world');
+      if (mapToggled(compareImages(cropImage(local, box), cropImage(now, box))).toggled) { world = now; break; }
+    }
+    if (!world) failures.push(`${renderer}: no click on the World button switched the map`);
+    else {
+      const w = Math.round(box.w / 3), h = Math.round(box.h / 3);
+      cells[renderer] = cropImage(world, { x: box.x + w, y: box.y + h, w, h });
+      writeFileSync(join(OUT, `cell-${renderer}.png`), encodePng(cells[renderer]));
+    }
+    if (renderer === 'webgpu') {
+      const all = lines(c);
+      ctx.log(`WORLD MAP webgpu: the overlay passes drew ${globalMapDraws(all)}`);
+      failures.push(...overlayProblems(all), ...faultLines(c));
+    }
+    await c.cmd('uimode:off').catch(() => {});
+    c.close();
+  }
+  if (cells.webgl2 && cells.webgpu) {
+    const cmp = compareImages(cells.webgl2, cells.webgpu);
+    ctx.log(`NOTE: NOT ASSERTED: the player's part of the world map, WebGL2 against WebGPU: ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ (cell-webgl2.png, cell-webgpu.png)`);
+  }
+  if (failures.length) assert.fail(failures.join('\n'));
+  ctx.log('PASS: the explored cell is copied into the world map on WebGPU');
+}

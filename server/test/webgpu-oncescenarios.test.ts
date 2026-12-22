@@ -1,0 +1,71 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// The pure halves of s2001 (what is drawn once is whole), s2002 (rain leans on WebGPU as on WebGL2) and s2003 (an
+// explored cell shows on the world map): a run costs an engine bake, so what the two scenarios judge by is checked here. Skips without wasm-build/.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
+const opts = existsSync(join(DIR, '_abrun.mjs')) ? {} : { skip: 'wasm-build/ is not part of the server image' };
+type Img = { width: number; height: number; data: Uint8Array };
+type Lean = { slant: number; clear?: number };
+
+/** Grey picture with anti-aliased lines, each leaning `deg` from upright (the top to the right). */
+function rain(deg: number, seed: number): Img {
+  const width = 640, height = 360, data = new Uint8Array(width * height * 4).fill(90);
+  let r = seed;
+  const rnd = (n: number) => (r = (r * 1103515245 + 12345) % 2147483648) / 2147483648 * n;
+  for (let k = 0; k < 160; k++) {
+    const x0 = rnd(width), y0 = rnd(height / 2), len = 30 + rnd(30);
+    for (let s = 0; s < len; s++) {
+      const y = Math.floor(y0 + s), x = x0 - s * Math.tan(deg * Math.PI / 180), i = Math.floor(x);
+      if (y >= height || i < 0 || i + 1 >= width) continue;
+      for (const [px, a] of [[i, 1 - (x - i)], [i + 1, x - i]] as const)
+        for (let ch = 0; ch < 3; ch++) data[(y * width + px) * 4 + ch] = Math.min(255, data[(y * width + px) * 4 + ch]! + 70 * a);
+    }
+  }
+  return { width, height, data };
+}
+
+test('s2002: the lean of the lines that moved between two pictures is measured to within a degree', opts, async () => {
+  const { streakSlant, rainVerdict } = await import(join(DIR, 's2002-webgpu-rain-slant.mjs')) as {
+    streakSlant: (a: Img, b: Img) => { slant: number; clear: number }; rainVerdict: (a: Lean[], b: Lean[]) => { judged: boolean; pass: boolean; i: number } };
+  for (const deg of [0, 3, 5, -5]) {
+    const s = streakSlant(rain(deg, 11), rain(deg, 977));
+    assert.ok(Math.abs(s.slant - deg) < 1, `${deg} degrees measured as ${s.slant.toFixed(2)}`);
+    assert.ok(s.clear > 0.5, `lines: ${s.clear}`);
+  }
+  assert.deepEqual(streakSlant(rain(3, 11), rain(3, 11)), { slant: 0, clear: 0 }); // nothing moved
+  const gl = [{ slant: 0.3 }, { slant: -4.6 }, { slant: 0.1 }, { slant: 4.4 }];
+  assert.deepEqual([rainVerdict(gl, gl).pass, rainVerdict(gl, gl).i], [true, 1]);
+  assert.equal(rainVerdict(gl, gl.map(() => ({ slant: 0.2 }))).pass, false); // the defect: upright lines
+  assert.equal(rainVerdict(gl, gl.map((s) => ({ slant: -s.slant }))).pass, false); // the wrong way
+  assert.equal(rainVerdict([{ slant: 0.4 }], [{ slant: 0 }]).judged, false); // no wind: not a verdict
+});
+
+test('s2001, s2003: their probes read the lines and names the engine has', opts, async () => {
+  type Stats = { dominant: number; dominantRgb: number[]; meanLum: number };
+  const once = await import(join(DIR, 's2001-webgpu-drawn-once.mjs')) as { isBlack: (f: Stats | null) => string; CHAINS: string[][]; SET: [string, number][] };
+  const map = await import(join(DIR, 's2003-webgpu-world-map-explored.mjs')) as { overlayProblems: (l: string[]) => string[]; DEFAULT_PROGRAM: string[] };
+  assert.equal(once.isBlack({ dominant: 0.93, dominantRgb: [0, 0, 0], meanLum: 4 }) !== '', true);
+  assert.equal(once.isBlack({ dominant: 0.35, dominantRgb: [0, 0, 0], meanLum: 22 }), ''); // a dark interior
+  assert.equal(once.isBlack({ dominant: 0.9, dominantRgb: [170, 187, 204], meanLum: 180 }), '');
+
+  const drawn = "[gpu] rtt pass 'GlobalMap' 18x18 colour 1 depth none clear no-colour rgba(0.00,0.00,0.00,0.00): 1 draws";
+  assert.deepEqual(map.overlayProblems([drawn.replace(': 1 ', ': 0 '), drawn]), []);
+  assert.equal(map.overlayProblems([drawn.replace(': 1 ', ': 0 ')]).length, 1);
+  assert.equal(map.overlayProblems(["[gpu] rtt pass 'LocalMap' 256x256 colour 1: 40 draws"]).length, 1);
+  assert.equal(map.overlayProblems([drawn, `[gpu] wgsl miss: ${map.DEFAULT_PROGRAM[0]}`]).length, 1);
+
+  const bridge = readFileSync(join(ROOT, 'wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  assert.ok(bridge.includes(`"[gpu] rtt pass '%s' %s: %u draws\\n"`));
+  assert.ok(bridge.includes('[gpu] post: a pass is still compiling'));
+  const p = await import(join(ROOT, 'wasm-build', 'webgpu', 'permutations.mjs')) as { osgDefaultSources: () => { hash: string }[] };
+  assert.deepEqual(p.osgDefaultSources().map((s) => s.hash.slice(0, 16)), map.DEFAULT_PROGRAM);
+  const { TECHNIQUES } = await import(join(ROOT, 'wasm-build', 'webgpu-accept.mjs')) as { TECHNIQUES: string[] };
+  for (const t of once.CHAINS.flat()) assert.ok(TECHNIQUES.includes(t), `${t} is a technique`);
+  assert.equal(new Set(once.SET.map(([, slot]) => slot)).size, once.SET.length);
+});
