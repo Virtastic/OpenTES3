@@ -14,7 +14,7 @@ import { newState, collect, finish } from '../tools/quest-items.mjs';
 
 test('finding 1163: sold to a merchant, it is there to be bought back weeks later; an ordinary thing is cleared out', async (t) => {
   const dataDir = tmpDataDir();
-  writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify({ handedOut: ['Writ_Test'] }));
+  writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify({ soldKept: ['Writ_Test'] }));
   const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 16 } } });
   t.after(() => server.close());
   const REF = { __refnum: { index: 95, contentFile: 0 } };
@@ -45,9 +45,11 @@ test('finding 1163: the three games: which items those are, and that none of the
   const { readRecords } = await import('../tools/esm-reader.mjs' as string) as { readRecords(f: string): Iterable<never> };
   const st = newState();
   for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) collect(st, r);
-  const out = finish(st) as { handedOut: string[]; questItems: string[] };
-  for (const id of ['bk_a1_1_caiuspackage', 'bk_a1_2_antabolistocosades', 'bk_a1_4_sharnsnotes', 'bk_a1_7_huleeyainformant', 'writ_varro', 'bladepiece_03', 'nerevarblade_01', 'key_ministry_ext', 'bk_treasuryorders'])
-    assert.ok(out.handedOut.includes(id), id);
-  assert.ok(out.handedOut.length > 50 && out.handedOut.length < 90, `${out.handedOut.length}`);
-  for (const id of ['gold_001', 'arrow', 'p_restore_health_s', 'skeleton_key']) assert.ok(!out.handedOut.includes(id), id);
+  const out = finish(st) as { soldKept: string[]; questItems: string[] };
+  for (const id of ['bk_a1_1_caiuspackage', 'bk_a1_2_antabolistocosades', 'bk_a1_4_sharnsnotes', 'bk_a1_7_huleeyainformant', 'writ_varro', 'bladepiece_03', 'nerevarblade_01', 'key_ministry_ext', 'bk_treasuryorders',
+    'dart_uniq_judgement', 'bk_letterfromllaalam2', 'devil_tanto_tgamg', 'ingred_innocent_heart', 'redoran_master_helm',
+    'misc_uniq_egg_of_gold', 'ingred_guar_hide_girith', 'ingred_guar_hide_marsus', 'exquisite_shirt_01_rasha', 'ingred_gold_kanet_unique'])
+    assert.ok(out.soldKept.includes(id), id);
+  assert.ok(out.soldKept.length > 50 && out.soldKept.length < 200, `${out.soldKept.length}`);
+  for (const id of ['gold_001', 'arrow', 'p_restore_health_s', 'skeleton_key']) assert.ok(!out.soldKept.includes(id), id);
 });

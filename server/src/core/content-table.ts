@@ -67,7 +67,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'questAttacks', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
-  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'handedOut', 'magic']);
+  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'soldKept', 'magic']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -87,8 +87,8 @@ interface ContentTableDoc {
   killedOnce?: string[]; // finding 942
   /** Finding 783: keys of placed locks that an actor carries: each character lifts their own. */
   keyItems?: string[];
-  /** Finding 1163: quest items of which the game has no copy but the one a line or a script gives. */
-  handedOut?: string[];
+  /** Finding 1163: quest items the game has one or a few of, not bound: a merchant keeps one sold to them. */
+  soldKept?: string[];
   // Every carryable item record id in the deployment's content (tools/gen-content-table.mjs).
   // Absent = no whitelist: inventory ids are taken as declared, as before.
   items?: string[];
@@ -350,7 +350,7 @@ export class ContentTable {
   /** Finding 942: actors something asks exactly one death of, and that can die once only. */
   readonly killedOnce: ReadonlySet<string>;
   readonly keyItems: ReadonlySet<string>;
-  readonly handedOut: ReadonlySet<string>;
+  readonly soldKept: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
   private storyKills = new Map<string, { quest: string; index: number; from?: number; asks?: number }[]>();
   // Finding 500: actors whose kill only an item of a script asks for (story-kills.json rows with `reward`).
@@ -430,7 +430,7 @@ export class ContentTable {
     this.killedOnce = lower(Array.isArray(doc.killedOnce) ? doc.killedOnce : []);
     this.respawnQuestActors = lower(Array.isArray(doc.respawnQuestActors) ? doc.respawnQuestActors : []);
     this.keyItems = lower(Array.isArray(doc.keyItems) ? doc.keyItems : []);
-    this.handedOut = lower(Array.isArray(doc.handedOut) ? doc.handedOut : []);
+    this.soldKept = lower(Array.isArray(doc.soldKept) ? doc.soldKept : []);
     // Finding 497: the peer forks a blow on a story actor whatever its Respawn flag says.
     this.storyActors = new Map([...[...this.respawnQuestActors].map((id): [string, string[]] => [id, []]),
       ...Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)

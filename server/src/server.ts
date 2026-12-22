@@ -448,7 +448,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   logProfileCheck(config, log, phaseTablesDir, ownersWithoutTotp(accounts, sharedDir));
   // OT3-450: a new character may not take the full name of one of the world's people.
   log('info', 'content_table.reserved_npc_names', { names: setReservedNpcNames(contentTable.npcNames) });
-  world.setQuestItems(contentTable.questItems, contentTable.keyItems, contentTable.handedOut);
+  world.setQuestItems(contentTable.questItems, contentTable.keyItems, contentTable.soldKept);
   world.questItemsCarriedBy = (rid) => contentTable.questItemsCarriedBy(rid); // integration: ActorStripLoot keep order
   world.setStashes((cellKey, refKey) => contentTable.isStash(cellKey, refKey), // OT3-179
     // OT3-716: a guild member stash takes puts from the faction's members (content rank or above).

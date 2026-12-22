@@ -24,7 +24,9 @@
 //              the script that asks is the one that gives (Trueflame's glow), or when a levelled list has it.
 // Plus the vanilla defaults (content-table.ts DEFAULT_QUEST_ITEMS) and anything an existing
 // table already lists. Also written, for the per-character loot paths:
-//   handedOut       - what a merchant never throws away when it was sold to them (finding 1163)
+//   soldKept        - what a merchant never throws away when it was sold to them (finding 1163): `handedOut`, and whatever
+//                     else a quest asks for that is on no levelled list and has FEW_COPIES at most (the four Darts of
+//                     Judgement, a letter a line puts into a chest)
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
 //   respawnQuestActors - peaceful Respawn-flagged quest speakers placed once (finding 497);
 //   questContainers - container record id -> the quest items it holds (container seeding);
@@ -42,6 +44,7 @@
 // not artifacts and stay out; a levelled-list item is common loot even when a quest gives it.
 
 export const MAX_PLACED = 3;
+const FEW_COPIES = 12; // a quest can want most of them: all seven golden eggs, ten of Girith's twelve guar hides
 export const DEFAULT_QUEST_ITEMS = [
   'dwemer puzzle box', 'bk_ajira1', 'bk_ajira2', 'misc_soulgem_azura',
   'bk_lastscabbard', 'bk_chroniclesofnchuleft', 'misc_dwrv_ark_cube00', 'misc_dwrv_ark_gear00',
@@ -230,6 +233,8 @@ export function finish(state, keep = []) {
     && (state.keys.has(id) || [...(state.asking.get(id) ?? [])].some((who) => who === 'line' || (who !== state.itemScript.get(id) && !givers.has(who))))).map(([id]) => id).sort();
   const questItems = [...new Set([...DEFAULT_QUEST_ITEMS, ...keep.map((s) => s.toLowerCase()), ...derived])].sort();
   const set = new Set(questItems);
+  const soldKept = [...new Set([...handedOut, ...[...state.checked].filter((id) => !/^gold_/.test(id) && !set.has(id) && !state.levelled.has(id) && !rewardArtifacts.includes(id)
+    && (copies.get(id) ?? 0) <= FEW_COPIES)])].sort();
   const questCarriers = {}, questContainers = {};
   for (const [owner, inv] of state.inventories) {
     if ((state.placedRefs.get(owner) ?? 0) === 0) continue;
@@ -249,5 +254,5 @@ export function finish(state, keep = []) {
     if (state.actorTypes.has(owner) && (state.placedRefs.get(owner) ?? 0) > 0) for (const item of inv.keys()) carried.add(item);
   }
   const keyItems = [...state.keys].filter((id) => carried.has(id) && !set.has(id)).sort();
-  return { questItems, handedOut, questCarriers, questContainers, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
+  return { questItems, handedOut, soldKept, questCarriers, questContainers, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
 }

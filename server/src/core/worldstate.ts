@@ -1156,10 +1156,10 @@ export class WorldState {
   /** A quest item (questloot.ts pays it at its carrier's death). */
   isQuestItem(id: string): boolean { return this.questItems.has(id.toLowerCase()); }
 
-  setQuestItems(ids: Iterable<string>, keys: Iterable<string> = [], handedOut: Iterable<string> = []): void {
+  setQuestItems(ids: Iterable<string>, keys: Iterable<string> = [], sold: Iterable<string> = []): void {
     this.questItems = new Set([...ids].map((s) => s.toLowerCase()));
     this.keptItems = new Set([...this.questItems, ...[...keys].map((s) => s.toLowerCase())]);
-    this.soldKept = new Set([...this.questItems, ...[...handedOut].map((s) => s.toLowerCase())]);
+    this.soldKept = new Set([...this.questItems, ...[...sold].map((s) => s.toLowerCase())]);
   }
   /** What a shared row (a living NPC's pocket, a merchant) keeps for the next character: the quest
    *  items, and the keys actors carry (finding 783). A key is not bound: only `questItems` are. */
