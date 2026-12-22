@@ -1898,7 +1898,8 @@ do
   local f, lerr = loadstring(src)
   check('the helper loads on its own', f ~= nil, tostring(lerr))
   if f then
-    local env = setmetatable({ core = core, ipairs = ipairs, pcall = pcall, types = require('openmw.types') }, { __index = SANDBOX_G })
+    local env = setmetatable({ core = core, ipairs = ipairs, pcall = pcall, types = require('openmw.types'),
+      EffectFx = dofile('./openmw/files/data/scripts/mp/effectfx.lua') }, { __index = SANDBOX_G })
     setfenv(f, env)
     local without = f()
     local kept = without('heal_and_light', { 0, 1, 2 })
@@ -4761,7 +4762,7 @@ do
     and lb:find('api["resurrect"] = [luaManager = context.mLuaManager](\n                               sol::optional<sol::object> who, sol::optional<sol::table> opts)', 1, true) ~= nil)
   -- #296: visible NPC magic travels by instance.
   check('the holder diffs visible actives into ActorEffects and puppets add/remove them',
-    ac:find("mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj))", 1, true) ~= nil
+    ac:find("withAddrOrFork({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj)", 1, true) ~= nil
     and ac:find('actors.handlers.MP_ActorEffects = function(data)', 1, true) ~= nil
     and ac:find('paralyze = true', 1, true) ~= nil
     and ws:find("'ActorCellChange', 'ActorEffects'", 1, true) ~= nil)
@@ -6037,6 +6038,29 @@ do
   check('...the travel is kept for the next snapshot until reached', actors._travelDelta(npc) and actors._travelDelta(npc).x == 500)
   actors._holderTravel['o:n1'] = { x = 10, y = 0, z = 0 }
   check('...and a reached destination is dropped', actors._travelDelta(npc) == nil)
+  -- Finding 1374: the body of a private fight names the original and its phase.
+  do
+    local V = require('scripts.mp.variants')
+    local copy = { id = 'copy1', isValid = function() return true end }
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, toNet = function(x) return x end, toLocal = function(x) return x end })
+    local was = { V.originalOf, V.phaseOf }
+    V.originalOf = function(o) if o == copy then return npc, '0,0' end end
+    V.phaseOf = function(o) return o == copy and 'K' or nil end
+    for i = #fx, 1, -1 do fx[i] = nil end
+    fx[1] = { id = 'inv', temporary = true, activeSpellId = 'a1', effects = { { index = 0, id = 'invisibility', duration = 20, durationLeft = 20 } } }
+    fx[2] = { id = 'dust', temporary = true, activeSpellId = 'a2', effects = { { index = 0, id = 'blind', duration = 20, durationLeft = 20 } } }
+    local evs = {}
+    local sendWas = package.loaded['openmw.mp'] and package.loaded['openmw.mp'].sendEvent
+    if sendWas then package.loaded['openmw.mp'].sendEvent = function(n, b) evs[#evs + 1] = { n, b } end end
+    local t = {}
+    if actors.effectsBeat then actors.effectsBeat(t, copy, 1, '0,0', 5) end
+    local b = evs[1] and evs[1][2]
+    check('finding 1374: an opponent gone invisible in a private fight is said, with its phase', b and evs[1][1] == 'ActorEffects' and b.ref == npc and b.vphase == 'K' and #b.add == 2, #evs .. '')
+    if actors.effectsBeat then actors.effectsBeat(t, copy, 1.1, '0,0', 5) end
+    check('finding 1374: control: not on every frame', #evs == 1, #evs .. '')
+    if sendWas then package.loaded['openmw.mp'].sendEvent = sendWas end
+    V.originalOf, V.phaseOf = was[1], was[2]
+  end
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end
@@ -17615,6 +17639,13 @@ do
     check('finding 633: a copy\'s health drop says what struck it', b and b.vphase == 'K' and b.hit and b.hit.by == 'solvistapp')
     hitTaker = nil
     vh.current = vh.current + 7
+  end
+  -- Finding 1374: the copy's magic goes out as the original's does.
+  do
+    local asked
+    variants.effectsBeat = function(tracked, o, now, cellKey, epoch) asked = { t = tracked, id = o.id, cell = cellKey, epoch = epoch } end
+    variants.broadcast('3,4', 5, 8.5, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+    check('finding 1374: a private copy tells the magic it is under', asked and asked.id == vobj.id and asked.cell == '3,4' and asked.epoch == 5)
   end
   deadSet[vobj.id] = true
   local hadRot = vobj.rotation
@@ -33443,6 +33474,31 @@ do
   actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, add = { { id = 'cham', effects = { 0 } } }, remove = {} })
   actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, add = {}, remove = {} })
   check('an empty full set takes a relayed Chameleon off', count('cham') == 0)
+  -- Finding 1374: magic that is nothing but a glow (fire, poison, a shield), and an item's.
+  do
+    local shown = {}
+    npc.sendEvent = function(_, ev, d) if ev == 'MP_EffectFx' then shown[#shown + 1] = d end end
+    env.core.magic.spells.records['burning'] = { effects = { { id = 'firedamage', duration = 10 } } }
+    env.core.magic.enchantments.records['shield_en'] = { effects = { { id = 'shield', duration = 30 } } }
+    local clothing = env.types.Clothing
+    env.types.Clothing = { record = function(id) if id == 'ring_shield' then return { enchant = 'shield_en' } end error('no record') end }
+    env.core.magic.enchantments.records['arrow_en'] = { effects = { { id = 'poison', duration = 10 }, { id = 'blind', duration = 10 } } }
+    addOpts = {}
+    actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'burning', effects = {}, glow = { 0 } } } })
+    check('finding 1374: a burning NPC burns on the screen of everybody who sees it', #shown == 1 and shown[1].glow and shown[1].glow.ids[1] == 'firedamage', #shown .. '')
+    check('finding 1374: ...and its fire does no harm here: the health comes from the holder', addOpts[1] and addOpts[1].magnitudes and addOpts[1].magnitudes[0] == 0)
+    actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'burning', effects = {}, glow = { 0 }, elapsed = 2 } } })
+    check('finding 1374: control: said again it is not lit twice', #shown == 1, #shown .. '')
+    actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'ring_shield', effects = {}, glow = { 0 }, self = true } } })
+    local ring = shown[#shown]
+    check('finding 1374: the shield of its ring glows too', ring and ring.glow and ring.glow.ids[1] == 'shield')
+    addOpts = {}
+    actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'arrow_en', effects = { 1 }, glow = { 0 } } } })
+    local a = addOpts[1]
+    check('finding 1374: Falco under the poisoned arrow is poisoned and blind on the copy his script asks (CO_12a 40)',
+      a and #a.effects == 2 and a.magnitudes[0] == 0 and a.magnitudes[1] == nil, a and #a.effects or 'none')
+    env.types.Clothing = clothing
+  end
   package.loaded['scripts.mp.actors'] = nil
 end
 

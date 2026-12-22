@@ -127,7 +127,8 @@ actors.actorAddrOf = actorAddr -- OT3-1063 finding 294 (avatars.lua stuckArrowTi
 -- streamed pose has to be read: an invisible guard fades, a paralysed one freezes, a
 -- levitating one is not snapped to the floor. Keys are effect ids (core.magic.EFFECT_TYPE).
 local ACTOR_VISIBLE_EFFECT = { invisibility = true, chameleon = true, light = true, levitate = true,
-    slowfall = true, waterwalking = true, paralyze = true, sanctuary = true }
+    slowfall = true, waterwalking = true, paralyze = true, sanctuary = true,
+    blind = true } -- finding 1374: Falco's script asks for it (GetEffect sEffectBlind)
 -- OT3-1063 (finding 012): what relayed magic SHOWS on a copy (scripts/mp/effectfx.lua). A module
 -- field, not a local: this chunk's local count is near the 5.4 compiler's limit (see placeheal).
 actors.effectfx = require('scripts.mp.effectfx')
@@ -313,6 +314,51 @@ local function withAddrOrFork(body, obj)
     return withAddr(body, obj)
 end
 actors._withAddrOrFork = withAddrOrFork
+
+-- The magic an actor of ours is under, for everybody who sees it (broadcastCell). Finding 1374: also the
+-- copy that stands for it in a private fight (variants.broadcast), which said nothing of its own.
+function actors.effectsBeat(tracked, obj, now, cellKey, epoch)
+    if not tracked.nextFx or now >= tracked.nextFx then
+        tracked.nextFx = actors.nextBeat(tracked, now, 0.3)
+        local present = visibleActives(obj)
+        local changed = tracked.fx == nil
+        for aid in pairs(present) do if not (tracked.fx and tracked.fx[aid]) then changed = true end end
+        local remove = {}
+        for aid, v in pairs(tracked.fx or {}) do
+            if not present[aid] then remove[#remove + 1] = { id = deps.toNet(v.id) }; changed = true end
+        end
+        local due = next(present) ~= nil and now >= (tracked.fxRefresh or 0)
+        local hadAny = tracked.fx ~= nil and next(tracked.fx) ~= nil
+        tracked.fx = present
+        if next(present) ~= nil then tracked.fxEver = true end
+        -- A newcomer (catchUpCell) hears even an EMPTY set of an actor that ever had one: its
+        -- copy may still carry what expired or was dispelled while it was away.
+        local catch = tracked.fxCatchUp and tracked.fxEver
+        tracked.fxCatchUp = nil
+        if (changed and (next(present) ~= nil or #remove > 0 or hadAny)) or due or catch then
+            tracked.fxRefresh = now + actors.FX_REFRESH_S
+            local add = {}
+            for _, v in pairs(present) do
+                -- OT3-1063: `glow` and `self` ride beside `effects`, which stays the applied list.
+                add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects,
+                    glow = #v.glow > 0 and v.glow or nil, self = v.self or nil,
+                    elapsed = (v.elapsed or 0) > 0 and v.elapsed or nil }
+            end
+            local msg = withAddrOrFork({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj)
+            if msg then mp.sendEvent('ActorEffects', msg) end
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            -- OT3-1538 (s1581's discriminator): the HOLDER's own Light on the actor, read before
+            -- any watcher is judged (0 here = the setup failed, not the replication).
+            if mp.isSystem and mp.isSystem() then
+                local lm = 0
+                pcall(function() local e = types.Actor.activeEffects(obj):getEffect('light'); lm = e and e.magnitude or 0 end)
+                print(string.format('[npcfx] peer %s light=%s', tostring(obj.recordId), tostring(lm)))
+            end
+            -- @testhook end
+        end
+    end
+end
+variants.effectsBeat = actors.effectsBeat
 
 -- The actor a relayed body names, here: a content ref, or our copy of a net actor.
 local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet a puppet here
@@ -988,44 +1034,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- WHOLE visible set (`full`, each add with the time it has already run), and while the set
         -- is not empty it is sent again every FX_REFRESH_S (catchUpCell also forces one at once):
         -- the copy drops what the holder no longer names and adds what it lacks (MP_ActorEffects).
-        if not tracked.nextFx or now >= tracked.nextFx then
-            tracked.nextFx = actors.nextBeat(tracked, now, 0.3)
-            local present = visibleActives(obj)
-            local changed = tracked.fx == nil
-            for aid in pairs(present) do if not (tracked.fx and tracked.fx[aid]) then changed = true end end
-            local remove = {}
-            for aid, v in pairs(tracked.fx or {}) do
-                if not present[aid] then remove[#remove + 1] = { id = deps.toNet(v.id) }; changed = true end
-            end
-            local due = next(present) ~= nil and now >= (tracked.fxRefresh or 0)
-            local hadAny = tracked.fx ~= nil and next(tracked.fx) ~= nil
-            tracked.fx = present
-            if next(present) ~= nil then tracked.fxEver = true end
-            -- A newcomer (catchUpCell) hears even an EMPTY set of an actor that ever had one: its
-            -- copy may still carry what expired or was dispelled while it was away.
-            local catch = tracked.fxCatchUp and tracked.fxEver
-            tracked.fxCatchUp = nil
-            if (changed and (next(present) ~= nil or #remove > 0 or hadAny)) or due or catch then
-                tracked.fxRefresh = now + actors.FX_REFRESH_S
-                local add = {}
-                for _, v in pairs(present) do
-                    -- OT3-1063: `glow` and `self` ride beside `effects`, which stays the applied list.
-                    add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects,
-                        glow = #v.glow > 0 and v.glow or nil, self = v.self or nil,
-                        elapsed = (v.elapsed or 0) > 0 and v.elapsed or nil }
-                end
-                mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj))
-                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
-                -- OT3-1538 (s1581's discriminator): the HOLDER's own Light on the actor, read before
-                -- any watcher is judged (0 here = the setup failed, not the replication).
-                if mp.isSystem and mp.isSystem() then
-                    local lm = 0
-                    pcall(function() local e = types.Actor.activeEffects(obj):getEffect('light'); lm = e and e.magnitude or 0 end)
-                    print(string.format('[npcfx] peer %s light=%s', tostring(obj.recordId), tostring(lm)))
-                end
-                -- @testhook end
-            end
-        end
+        actors.effectsBeat(tracked, obj, now, cellKey, epoch)
 
         -- DISPOSITION: the SHARED BASE only (OT3-278). getBaseDisposition(npc, player) ignores
         -- its player argument and reads one value off the NPC's stats; what the holder sends is
@@ -1833,7 +1842,8 @@ actors.handlers.MP_ActorEffects = function(data)
     local named, byId, removed = {}, {}, {}
     for _, sp in ipairs(data.add or {}) do
         local localId = sp.id and deps.toLocal(sp.id)
-        if localId and type(sp.effects) == 'table' and #sp.effects > 0 then
+        -- Finding 1374: one that is only a glow (`effects` empty) was left out: nobody saw a body burn.
+        if localId and type(sp.effects) == 'table' and (#sp.effects > 0 or (type(sp.glow) == 'table' and #sp.glow > 0)) then
             named[#named + 1] = localId
             byId[localId] = byId[localId] or sp
         end
@@ -1850,8 +1860,17 @@ actors.handlers.MP_ActorEffects = function(data)
     for _, localId in ipairs(toAdd) do
         local sp = byId[localId]
         local elapsed = type(sp.elapsed) == 'number' and sp.elapsed > 0 and sp.elapsed or nil
+        -- Finding 1374: the glowing ones go on as well, at a size of 0: no harm is done here (the holder's
+        -- bars say it), and a script that asks this copy GetEffect gets the holder's answer.
+        local put, none = {}, nil
+        for _, i in ipairs(sp.effects) do put[#put + 1] = i end
+        for _, i in ipairs(type(sp.glow) == 'table' and sp.glow or {}) do
+            put[#put + 1] = i
+            none = none or {}
+            none[i] = 0
+        end
         local ok = pcall(function()
-            spells:add({ id = localId, effects = sp.effects, caster = obj, stackable = true, elapsed = elapsed,
+            spells:add({ id = localId, effects = put, magnitudes = none, caster = obj, stackable = true, elapsed = elapsed,
                 ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
         end)
         if ok then relayed[localId] = true end

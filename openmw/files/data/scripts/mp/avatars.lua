@@ -1031,27 +1031,7 @@ local ownerActive = {} -- id -> { localRecordId -> count } effects the OWNER app
 local VISIBLE_EFFECT = { invisibility = true, chameleon = true, light = true,
     levitate = true, slowfall = true, waterwalking = true }
 local function magicRecordOf(localId)
-    local ENCHANTED_TYPES = { 'Book', 'Clothing', 'Weapon', 'Armor' }
-    local rec
-    pcall(function()
-        rec = core.magic.spells.records[localId]
-            or core.magic.enchantments.records[localId]
-            or (types.Potion.record and types.Potion.record(localId))
-    end)
-    if rec and rec.effects then return rec end
-    -- Finding 1370: a ring, an amulet or a scroll is named by the ITEM, an ingredient by itself (the
-    -- engine's source id). Unknown here, a healing ring healed twice (bars and mirror), and nobody
-    -- else saw the Invisibility, Levitate, Light or shield an item gave.
-    for _, name in ipairs(ENCHANTED_TYPES) do
-        local T = types[name]
-        local ok, item = pcall(function() return T and T.record(localId) end)
-        if ok and item and type(item.enchant) == 'string' and item.enchant ~= '' then
-            local okE, ench = pcall(function() return core.magic.enchantments.records[item.enchant] end)
-            return okE and ench and ench.effects and ench or nil
-        end
-    end
-    local okI, ingr = pcall(function() return types.Ingredient and types.Ingredient.record(localId) end)
-    return okI and ingr and ingr.effects and ingr or nil
+    return EffectFx.recordOf(core, types, localId)
 end
 local function visibleEffectIndexes(localId, indexes)
     local rec = magicRecordOf(localId)

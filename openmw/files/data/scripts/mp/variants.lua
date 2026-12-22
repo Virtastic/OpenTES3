@@ -685,6 +685,7 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                         end
                     end
                 end
+                if not dead and variants.effectsBeat then variants.effectsBeat(t, v.obj, now, cellKey, epoch) end -- finding 1374
                 -- OT3-562: THE FIGHT'S MEMORY AND TARGET, for the phase's client-class scripts. A
                 -- K viewer's copy of the original shows the variant's bars and death, but a script
                 -- there asking "X"->GetAttacked (uupse_bagrum) or "X"->GetTarget Player (the
