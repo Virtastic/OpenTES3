@@ -11016,6 +11016,7 @@ do
     for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then out = c.body end end
     return out
   end
+  q.cellStateHere('-21,23'); e.advance(2) -- finding 1280: the server's state of the cell is here
   q.tick(e.now()) -- the scan arms the door's watch (baseline: controlvar 0)
   -- Activated: the riddle is asked and controlvar set to 1, the box waits for the answer.
   vars.controlvar = 1
@@ -11172,6 +11173,56 @@ do
   end
 end
 
+print("finding 1280 quests.lua -- the days of an expulsion from the Mages Guild count over a logout: what a script set before the first look is filed")
+do
+  -- expelledMG on the ring in Trebonius's hall, frame by frame as the engine runs it.
+  local function ringFrame(vars, g)
+    if g.expelled == 0 then return end
+    if g.exp == 0 then g.exp = 1 end
+    if vars.myday == 0 then vars.myday = g.day end
+    if vars.myday == g.day then return end
+    vars.temp = math.abs(g.day - vars.myday)
+    vars.myday = g.day
+    vars.temp = vars.temp + 2
+    g.exp = g.exp + vars.temp
+    if g.exp > 30 then g.exp, g.expelled = 0, 0 end
+  end
+  local g = { expelled = 1, exp = 0, day = 3 }
+  local filed = {} -- the server's record of this character
+  local early = false
+  local function visit(day, stateLate)
+    g.day = day
+    local e, q = questEnv() -- a new page: the engine's locals start at 0
+    local cell = { isExterior = false, name = 'Vivec, Guild of Mages' }
+    local player = { id = 'player', cell = cell }
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'vivec, guild of mages' end })
+    local ring = { id = 'ring', recordId = 'common_ring_01_mge', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+    cell.getAll = function() return { ring } end
+    local vars = { myday = 0, temp = 0 }
+    e.world.mwscript.getLocalScript = function(o) return o.id == 'ring' and { recordId = 'expelledMG', variables = vars } or nil end
+    q.handlers.MP_ScriptClasses({ world = {}, client = { 'expelledmg' }, both = {} })
+    local function step(dt)
+      e.advance(dt); q.tick(e.now())
+      for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' then filed[c.body.name] = c.body.value end end
+    end
+    ringFrame(vars, g) -- the first frame in the hall: before the server's state, before any look
+    step(0)
+    if stateLate then step(6); early = early or filed.myday == day end
+    for k, v in pairs(filed) do q.handlers.MP_MemberVarUpdate({ ref = ring, name = k, value = v, replay = true }) end
+    q.cellStateHere('Vivec, Guild of Mages')
+    for _ = 1, 10 do ringFrame(vars, g); step(1) end
+  end
+  visit(3)
+  check('the day of the first visit is filed', filed.myday == 3, tostring(filed.myday))
+  visit(9)
+  check('six days later, after a login, the six days count (and two more for the visit)', g.exp == 9, tostring(g.exp))
+  visit(20, true)
+  check('nothing goes out before the state of the cell is here', not early)
+  check('and eleven more', g.exp == 22, tostring(g.exp))
+  visit(29)
+  check('and the guild takes the player back', g.expelled == 0 and g.exp == 0, g.expelled .. ' ' .. g.exp)
+end
+
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
 do
   local e, q = questEnv()
@@ -11192,6 +11243,7 @@ do
   e.advance(6); q.tick(e.now())
   check('no table and no OwnScripts: nothing is watched outside a conversation (as before)', sent('rent') == nil)
   q.handlers.MP_OwnScripts({ ids = { 'pub_balmora_eight' } })
+  q.cellStateHere('Balmora, Eight Plates')
   e.advance(6); q.tick(e.now())
   scripts.pub.variables.rent = 1
   scripts.npc.variables.state = 2

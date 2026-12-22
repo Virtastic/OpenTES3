@@ -3207,6 +3207,7 @@ handlers.MP_WorldCellState = function(data)
             end)
         end
     end
+    if deps.cellStateFn then deps.cellStateFn(data.cellKey) end -- finding 1280
     noteCellStateApplied(data.cellKey) -- OT3-1676
 end
 

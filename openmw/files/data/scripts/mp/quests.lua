@@ -247,6 +247,7 @@ local memberApplied = {} -- "<recordId>.<var>" -> value (inbound MemberVarUpdate
 -- again). ownReplayed: obj.id -> {name} whose cell-state replay this session already applied once.
 local ownKnown = {}
 local ownReplayed = {}
+local cellStateAt = {} -- finding 1280: lower-case cell key -> when this session applied the server's state for it
 -- Finding 130 (OT3-1594): member-writes.json rows from the server (MP_MemberWrites): a client-class
 -- script on a ref in `from` sets `vars` of `ref` in `cellKey`. While we stand in `from`, each target
 -- is watched and its changes filed under ITS cell (armCrossWatches). crossSent[obj.id][name]: a
@@ -1044,12 +1045,18 @@ local function armOwnCellWatches(now)
         if armed >= OWN_WATCH_MAX then break end
         local oks, script = pcall(world.mwscript.getLocalScript, obj)
         local okr, rid = pcall(function() return script and script.recordId end)
-        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) then
+        -- Finding 1280: an object the server's cell state named no locals for holds none there: every local
+        -- a script has starts at 0, so what its first frames set (the ring that counts the days of an
+        -- expulsion from the Mages Guild: myDay) is news. Read as the baseline it was never filed. Not
+        -- before the state is here: ours would go out over the older value it brings.
+        local own = oks and script and ownKnown[obj.id]
+        local told = cellStateAt[string.lower(cellKey or '')]
+        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) and (own or (told and now >= told + 1)) then
             armed = armed + 1
             local watch = memberWatch[obj.id]
-            local own = ownKnown[obj.id]
             if not own then
                 own = safeSnapshot(script)
+                for k in pairs(own) do own[k] = 0 end
                 ownKnown[obj.id] = own
             end
             if not watch then
@@ -1066,6 +1073,14 @@ local function armOwnCellWatches(now)
                 end
             end
         end
+    end
+end
+
+-- Finding 1280: objects.lua, once a WorldCellState (its locals included) is applied.
+function quests.cellStateHere(cellKey)
+    if type(cellKey) == 'string' then
+        local key = string.lower(cellKey)
+        cellStateAt[key] = cellStateAt[key] or core.getRealTime()
     end
 end
 
@@ -2759,6 +2774,7 @@ function quests.reset()
     memberWatch = {}
     memberApplied = {}
     ownKnown = {}
+    cellStateAt = {}
     ownReplayed = {}
     namedOwnScripts = {}
     ownScanAt = 0
