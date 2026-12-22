@@ -4684,6 +4684,8 @@ namespace OmwWgpu
             done.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void*, void*) {
                 if (status == WGPUQueueWorkDoneStatus_Success)
                     omw::wg::lost::gTrail.finished(emscripten_get_now());
+                else
+                    omw::wg::lost::gTrail.gaveUp(); // finding 1319
             };
             wgpuQueueOnSubmittedWorkDone(omw::wg::queue(), done);
         }

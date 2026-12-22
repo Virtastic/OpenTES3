@@ -18,6 +18,7 @@
 | pipeline refused, error burst | WebGPU again | WebGL2 for this visit; 14 days for a pipeline |
 | start refused | the engine asks 4 times in 3.5 s | WebGL2 for this visit |
 | no answer | 15 s (page) or 30 s (engine), then WebGL2 | the same |
+| hang without a reported loss (finding 1319) | after 20 s, WebGPU again, lighter | WebGL2 for this visit |
 | two starts that killed the tab | the second start is lighter | WebGL2 for this visit |
 
   "This visit" ends 30 minutes later at the next page load (finding 1312). The 14 days end with the next engine

@@ -25,8 +25,8 @@ async function page(o: Any = {}) {
   const r = await b.g.omwSelectRenderer();
   const beat = () => every.forEach((f) => f());
   return { ...b, r, now: () => now,
-    start: (state: () => number = () => 2) => b.g.omwRendererEngineReady({ canvas: 'orig', __omwRuntimeUp: true,
-      _omw_webgpu_start: () => 1, _omw_webgpu_state: state, _omw_webgpu_frames: () => 0 }),
+    start: (state: () => number = () => 2, more: Any = {}) => b.g.omwRendererEngineReady({ canvas: 'orig', __omwRuntimeUp: true,
+      _omw_webgpu_start: () => 1, _omw_webgpu_state: state, _omw_webgpu_frames: () => 0, ...more }),
     pass: (s: number) => { for (let i = 0; i < s; i++) { now += 1000; beat(); } }, sleep: (s: number) => { now += s * 1000; } };
 }
 const next = (p: Any, after = 5000, o: Any = {}) => page({ ls: p.ls, ss: p.ss, at: p.now() + after, ...o });
@@ -144,4 +144,51 @@ test('1315: a game reloaded in a hidden tab waits for the graphics card as long 
   const r = await p.g.omwSelectRenderer();
   assert.equal(r.chosen, 'webgpu'); assert.equal(asked, 23);
   assert.equal(p.logs.filter(([t]: Any) => /the tab is hidden: asking until it is/.test(t)).length, 1, 'said once');
+});
+
+test('1319: a frame the graphics card never finishes, and no word of a loss: WebGPU anew, then the way down', opts, async () => {
+  const play = async (o: Any = {}, from: Any = null) => { // two minutes of play: a new frame is waited for every second
+    let frame = 0, stuck = 0, pipes = 0;
+    const p = from ? await next(from) : await page(o);
+    p.start(() => 2, { _omw_webgpu_stuck_frame: () => stuck || ++frame, _omw_webgpu_stuck_pipelines: () => pipes });
+    p.pass(130);
+    return { p, hang: (n = 0) => { stuck = ++frame; pipes = n; }, goOn: () => { stuck = 0; pipes = 0; } };
+  };
+  const a = await play();
+  assert.equal(a.p.reloaded(), 0, 'a slow card finishes one frame after the other');
+  a.hang(); a.p.pass(19);
+  assert.equal(a.p.reloaded(), 0);
+  a.p.pass(3);
+  assert.equal(a.p.reloaded(), 1); assert.equal(a.p.synced(), 1, 'the saves are written');
+  assert.equal(a.p.ss.has('opentes3.gpuFallback'), false);
+  assert.ok(a.p.logs.some(([t, c]) => /^\[renderer\] webgpu failed: gpu-stuck \(.*20 s.*-- reloading on webgpu, lighter \(R/.test(t) && c === 'err'));
+  // It hangs again: WebGL2 for this visit, and the next visit has WebGPU.
+  const b = await play({}, a.p);
+  assert.equal(b.p.r.chosen, 'webgpu'); assert.ok(b.p.g.__omwRt.mask, 'lighter');
+  b.hang(); b.p.pass(22);
+  assert.equal(b.p.ss.get('opentes3.gpuFallback'), 'gpu-stuck'); assert.equal(b.p.ls.has('opentes3.gpuFailed'), false);
+  assert.equal((await page({ ls: b.p.ls, at: b.p.now() + 60_000 })).r.chosen, 'webgpu');
+
+  // Nobody looks: not counted, and from nothing when somebody does.
+  const c = await play(); c.hang(); c.p.pass(15); c.p.g.document.visibilityState = 'hidden'; c.p.pass(600);
+  c.p.g.document.visibilityState = 'visible'; c.p.pass(15);
+  assert.equal(c.p.reloaded(), 0, 'hidden');
+  // The computer slept, and the card needs a moment.
+  const d = await play(); d.hang(); d.p.pass(15); d.p.sleep(3600); d.p.pass(15);
+  assert.equal(d.p.reloaded(), 0, 'asleep');
+  // A cell loads: the page is busy for seconds at a time, and nobody could have heard the answer.
+  const e = await play(); e.hang(); for (let i = 0; i < 12; i++) { e.p.sleep(5); e.p.pass(1); }
+  assert.equal(e.p.reloaded(), 0, 'loading'); e.goOn(); e.p.pass(300); assert.equal(e.p.reloaded(), 0);
+  // Pipelines were made just before the frame, or the game has only just started: a driver may build for long.
+  const f = await play(); f.hang(23); f.p.pass(55);
+  assert.equal(f.p.reloaded(), 0, 'compiling'); f.p.pass(10); assert.equal(f.p.reloaded(), 1);
+  const g = await page(); g.start(() => 2, { _omw_webgpu_stuck_frame: () => 1, _omw_webgpu_stuck_pipelines: () => 0 }); g.pass(55);
+  assert.equal(g.reloaded(), 0, 'the first frame'); g.pass(10); assert.equal(g.reloaded(), 1);
+  // Nothing to wait for (the menu of a paused game draws too; a stopped pump does not), and an engine without the question.
+  const h = await page(); h.start(() => 2, { _omw_webgpu_stuck_frame: () => 0, _omw_webgpu_stuck_pipelines: () => 0 }); h.pass(600);
+  const k = await page(); k.start(); k.pass(600);
+  assert.deepEqual([h.reloaded(), k.reloaded()], [0, 0]);
+  // The device is lost or being made: other steps have that.
+  let st = 2; const m = await page(); m.start(() => st, { _omw_webgpu_stuck_frame: () => 7, _omw_webgpu_stuck_pipelines: () => 0 }); m.pass(5); st = 4; m.pass(600);
+  assert.equal(m.reloaded(), 0);
 });

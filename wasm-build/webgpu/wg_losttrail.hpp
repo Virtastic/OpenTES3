@@ -5,6 +5,9 @@
 // whether one frame ran past the driver's time limit or the GPU failed at once, nor what the frame held.
 // One submit at a time is watched (wgpuQueueOnSubmittedWorkDone), so this costs one callback every few
 // frames. Pure, no webgpu.h (test/wg_losttrail_test.cpp).
+// Finding 1319: the same watch tells the page of a GPU that hangs and never reports a loss: the frame it still
+// waits for (stuckFrame) and whether pipelines were made before it (stuckPipelines), which a driver may build for
+// many seconds. The page counts the time (play/index.html gpuWatch): it knows when it was hidden or asleep.
 #pragma once
 
 #include <cstdint>
@@ -26,14 +29,18 @@ namespace omw::wg::lost
         // After a frame's submit. True: watch this one, and call finished() when its work is done.
         bool submitted(const FrameWork& w)
         {
-            if (mWaiting)
+            mPipelines += w.newPipelines;
+            if (mWaiting && !mGaveUp)
             {
                 ++mBehind;
                 return false;
             }
             mWaiting = true;
+            mGaveUp = false;
             mBehind = 0;
             mWatched = w;
+            mWatchedPipelines = mPipelines;
+            mPipelines = 0;
             return true;
         }
 
@@ -45,6 +52,13 @@ namespace omw::wg::lost
             mDone = mWatched;
             mDoneMs = nowMs - mWatched.sentMs;
         }
+
+        // The answer came, but not that the work was done: nothing is waited for any more.
+        void gaveUp() { mGaveUp = mWaiting; }
+
+        std::uint64_t stuckFrame() const { return mWaiting && !mGaveUp ? mWatched.frame : 0; }
+        // Those made since the frame watched before: the frames between the two were watched by nobody.
+        std::uint64_t stuckPipelines() const { return stuckFrame() ? mWatchedPipelines : 0; }
 
         std::string describe(double nowMs) const
         {
@@ -75,8 +89,8 @@ namespace omw::wg::lost
             return b;
         }
 
-        bool mWaiting = false;
-        std::uint64_t mBehind = 0;
+        bool mWaiting = false, mGaveUp = false;
+        std::uint64_t mBehind = 0, mPipelines = 0, mWatchedPipelines = 0;
         FrameWork mWatched, mDone;
         double mDoneMs = -1.0;
     };

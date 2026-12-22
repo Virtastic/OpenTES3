@@ -553,6 +553,18 @@ extern "C"
     {
         return static_cast<double>(g.frames);
     }
+
+    // Finding 1319: the frame whose work the GPU was given and has not finished, 0 = none; and how many pipelines were
+    // made just before it (wg_losttrail.hpp). The page asks once a second.
+    EMSCRIPTEN_KEEPALIVE double omw_webgpu_stuck_frame()
+    {
+        return static_cast<double>(omw::wg::lost::gTrail.stuckFrame());
+    }
+
+    EMSCRIPTEN_KEEPALIVE double omw_webgpu_stuck_pipelines()
+    {
+        return static_cast<double>(omw::wg::lost::gTrail.stuckPipelines());
+    }
 }
 
 // wg_device.hpp: the device for the WG9-WG12 helpers (wg_*.cpp).
