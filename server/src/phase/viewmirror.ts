@@ -103,7 +103,7 @@ export function mirrorDelta(deps: ViewMirrorDeps, cellKey: string, refKey: strin
  *  (`members`): cellKey -> refKey -> local -> value; the client loads the cell's store and sets them
  *  as a replay (objects.lua). `reads(refKey)`: the locals read across objects (undefined = none).
  *  `skip(cellKey)`: a cell whose state the player gets anyway (shown now, chargen). Bounded. */
-export const MAX_MEMBER_REPLAY = 512;
+export const MAX_MEMBER_REPLAY = 1024; // finding 1390: some 730 objects can have a memory to restore
 export function memberReplay(own: Readonly<Record<string, Record<string, Record<string, number>>>> | undefined,
   reads: (refKey: string) => ReadonlySet<string> | undefined, skip: (cellKey: string) => boolean,
   menuWait?: (cellKey: string, refKey: string, name: string, value: number) => boolean): Record<string, Record<string, Record<string, number>>> {

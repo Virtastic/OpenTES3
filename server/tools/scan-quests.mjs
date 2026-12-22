@@ -243,6 +243,105 @@ export function hidesOnce(text) {
   return out.length ? Object.fromEntries(out) : null;
 }
 
+/** Finding 1390: WHAT A SCRIPT DOES AGAIN ON A NEW PAGE BECAUSE IT HAS FORGOTTEN THAT IT DID IT. A page that has just loaded
+ *  has every local at 0. The character's own values come with the state of the cell, a moment after the player: until then the
+ *  script runs from the start. ColonyChestMaryn put five more raw ebony into its chest, manisVirmScript spoke to the player
+ *  again, puzzlecanal took its bridges away. Walks one frame of the script (OnActivate, OnDeath and their like are 0,
+ *  whatever else it asks may go either way): from zero, and once for each value it gives a local later, the other locals
+ *  open. A lasting effect that the first walk reaches and one of the others cannot is one it repeats. Returns
+ *  { locals, gives }: all its locals (half a memory would be a state it never had), and the ids it repeats an AddItem or a
+ *  PlaceItem of; null for a script that may start from zero. */
+const FRESH_ZERO = /^(?:onactivate|ondeath|onmurder|onknockout|onpc\w+|getattacked|hitonme\b.*|menumode)$/;
+const LASTING = /^(?:(?:"[^"]+"|[^\s"]+?)\s*->\s*)?(?:enable|disable|journal|additem|removeitem|placeitem|placeitemcell|placeatpc|placeatme|positioncell|position|lock|unlock|setdelete|startscript|startcombat|forcegreeting|resurrect|cast|explodespell|addspell|removespell|becomewerewolf|undowerewolf|raiserank|pcraiserank|pcjoinfaction|pcexpell|pcclearexpelled|gotojail|drop|ai(?:follow|escort)\w*|aitravel|aiwander|disable(?:player|teleport)\w*|mod(?!region)\w+|set(?!pos\b|angle\b|atstart\b)\w+)\b/i;
+const COMPARE = { '==': (a, b) => a === b, '=': (a, b) => a === b, '!=': (a, b) => a !== b, '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b };
+export function actsFromZero(text) {
+  const locals = new Set(), later = new Map(); // later: local -> the numbers the script gives it
+  const root = [], open = [{ body: root }];
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim();
+    const d = /^(?:short|long|float)\s+([^\s,;]+)/i.exec(l);
+    const set = /^set\s+([^\s."]+)\s+to\s+\(?\s*(-?\d+(?:\.\d+)?)\s*\)?$/i.exec(l);
+    if (set) (later.get(set[1].toLowerCase()) ?? later.set(set[1].toLowerCase(), new Set()).get(set[1].toLowerCase())).add(Number(set[2]));
+    if (d) locals.add(d[1].toLowerCase());
+    else if (/^(?:if|while)\b/i.test(l)) {
+      const node = { arms: [{ asks: l.replace(/^(?:if|while)/i, ''), body: [] }] };
+      open.at(-1).body.push(node);
+      open.push({ node, body: node.arms[0].body });
+    } else if (/^else/i.test(l)) {
+      const top = open.at(-1);
+      if (!top.node) continue;
+      top.body = [];
+      top.node.arms.push({ asks: /^elseif/i.test(l) ? l.replace(/^elseif/i, '') : null, body: top.body });
+    } else if (/^end(?:if|while)\b/i.test(l)) { if (open.length > 1) open.pop(); } else if (l && !/^(?:begin|end)\b/i.test(l)) open.at(-1).body.push({ line: l });
+  }
+  // A path: `own` the locals' values (undefined = open), `said` what it has taken for true of anything else.
+  const judge = (asks, p) => {
+    const s = asks.replace(/[()",]/g, ' ').trim().toLowerCase().replace(/\s+/g, ' ');
+    const m = /^(.*?)\s*(==|!=|<=|>=|<|>|=)\s*(-?\d+(?:\.\d+)?)$/.exec(s);
+    const what = m ? m[1] : s, holds = COMPARE[m ? m[2] : '!='], n = m ? Number(m[3]) : 0;
+    if (locals.has(what)) {
+      const v = p.own.get(what);
+      return v === undefined ? {} : { is: holds(v, n) };
+    }
+    if (FRESH_ZERO.test(what)) return { is: holds(0, n) };
+    if (what === 'getbuttonpressed') return { is: holds(-1, n) };
+    return { what, holds: (x) => holds(x, n), n };
+  };
+  const taken = (p, j, yes) => { // the path that goes on with the answer `yes`, or null if it cannot be given
+    if (j.is !== undefined && j.is !== yes) return null;
+    if (j.what === undefined) return p;
+    const tests = [...(p.said.get(j.what) ?? []), { ok: (x) => j.holds(x) === yes, n: j.n }];
+    if (!tests.some(({ n }) => [n - 1, n - 0.5, n, n + 0.5, n + 1].some((x) => tests.every((t) => t.ok(x))))) return null;
+    return { ...p, said: new Map(p.said).set(j.what, tests) };
+  };
+  let steps = 0, reached = new Set();
+  const walk = (body, i, p, next) => {
+    if (steps++ > 20_000) return;
+    if (i >= body.length) { next(p); return; }
+    const node = body[i], s = node.line, go = (q) => walk(body, i + 1, q, next);
+    if (s === undefined) {
+      let q = p;
+      for (const arm of node.arms) {
+        const j = arm.asks === null ? { is: true } : judge(arm.asks, q);
+        const yes = taken(q, j, true);
+        if (yes) walk(arm.body, 0, yes, go);
+        q = taken(q, j, false);
+        if (!q) return;
+      }
+      go(q);
+      return;
+    }
+    if (/^return\b/i.test(s)) return;
+    const set = /^set\s+("[^"]+"\.\w+|[^\s"]+)\s+to\s+(.*)$/i.exec(s);
+    const name = set?.[1].replace(/"/g, '').toLowerCase();
+    if (set && locals.has(name)) {
+      const to = set[2].replace(/[()]/g, '').trim().toLowerCase();
+      const v = /^-?\d+(?:\.\d+)?$/.test(to) ? Number(to) : locals.has(to) ? p.own.get(to)
+        : p.own.get(name) !== undefined && /getsecondspassed/.test(to) && to.includes(name) ? p.own.get(name) + 0.02 : undefined;
+      go({ ...p, own: new Map(p.own).set(name, v) });
+      return;
+    }
+    if (set || LASTING.test(s)) reached.add(s);
+    const said = new Map(p.said); // what it changes itself is open again
+    if (set) said.delete(name);
+    else if (/^(?:enable|disable)$/i.test(s)) said.delete('getdisabled');
+    else if (/^journal\b/i.test(s)) said.delete(`getjournalindex ${words(s)[1]?.toLowerCase()}`);
+    go({ ...p, said });
+  };
+  const from = (own) => {
+    steps = 0;
+    reached = new Set();
+    walk(root, 0, { own, said: new Map() }, () => {});
+    return steps > 20_000 ? undefined : reached;
+  };
+  const again = new Set(), fresh = from(new Map([...locals].map((x) => [x, 0]))) ?? new Set();
+  if (fresh.size > 0) for (const [name, values] of later) for (const v of values) {
+    const then = v !== 0 && locals.has(name) ? from(new Map([[name, v]])) : undefined;
+    if (then) for (const x of fresh) if (!then.has(x)) again.add(x);
+  }
+  return again.size > 0 ? { locals: [...locals].sort(), gives: [...new Set([...again].flatMap((x) => /\b(?:additem|placeitem)[\s,]+(?:"([^"]+)"|([^\s",]+))/i.exec(x)?.slice(1).filter(Boolean) ?? []).map((x) => x.toLowerCase()))].sort() } : null;
+}
+
 /** Finding 162 (OT3-1636): A SELF-TOGGLE THAT MIRRORS ANOTHER REF'S ENABLE. Bloodmoon's
  *  ColonyBaroShip (Baro Egnatius's ship, its trapdoor and its door at Raven Rock) does nothing but
  *  `if ( "Baro Egnatius"->GetDisabled == 1 ) Disable elseif ( ... == 0 ) Enable`. Baro is a phase
@@ -838,9 +937,10 @@ export function analyzeScript(text, globalNames) {
   // Finding 053 (OT3-1577): a self-disable gated by GetDeadCount reads the character's own tally.
   if (deathGatedSelfDisable(text)) player.add('dead-count');
   const once = hidesOnce(text); // finding 887
+  const again = actsFromZero(text); // finding 1390
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(hazard ? { hazard: true } : {}),
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}) } : {}), ...(hazard ? { hazard: true } : {}),
     ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}),
     ...(fights.size ? { fights: sorted(fights) } : {}) };
 }
@@ -2749,6 +2849,10 @@ function classifyScripts(db, classes, overrides, analysis) {
       }
     }
     const { starts, ...rest } = a;
+    if (rest.givesAgain) { // finding 1391: things only, not an effect, a trap or a creature it places
+      rest.givesAgain = rest.givesAgain.filter((x) => db.kinds.has(x) && !['ACTI', 'CONT', 'DOOR', 'NPC_', 'CREA'].includes(db.kinds.get(x)));
+      if (rest.givesAgain.length === 0) delete rest.givesAgain;
+    }
     Object.assign(e, { run, why, textHash, analysis: rest });
     counts[run]++;
     for (const w of why) reasons[w] = (reasons[w] ?? 0) + 1;

@@ -11373,6 +11373,7 @@ do
   end
   -- Relog inside the inn: the first replay of the session restores the rental.
   for k, v in pairs({ rent = 1, setup = 1, rentday = 5 }) do q.handlers.MP_MemberVarUpdate({ ref = pub, name = k, value = v, replay = true }) end
+  q.cellStateHere('Balmora, Eight Plates') -- finding 1390: it came with the state of the cell
   check('the first replay of a session restores the rental', vars.rent == 1 and vars.setup == 1 and vars.rentday == 5)
   q.tick(e.now())
   check('the restore itself is not echoed back', sent('rent') == nil)
@@ -11629,6 +11630,30 @@ for _, classes in ipairs({ 'on', 'off' }) do
   check('and eleven more' .. say, g.exp == 22, tostring(g.exp))
   visit(29)
   check('and the guild takes the player back' .. say, g.expelled == 0 and g.exp == 0, g.expelled .. ' ' .. g.exp)
+end
+
+print("finding 1390 quests.lua -- what the login restored of an object's memory is no reason to file the rest of it before the cell's state is here")
+do
+  local e, q = questEnv() -- a new page: every local at 0, the server's state of the cell still on its way
+  local cell = { isExterior = false, name = 'Mournhold, The Winged Guar' }
+  local player = { id = 'player', cell = cell }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'mournhold, the winged guar' end })
+  local therdon = { id = 'therdon', recordId = 'therdon', contentFile = 'tribunal.esm', isValid = function() return true end, cell = cell }
+  cell.getAll = function() return { therdon } end
+  local vars = { change = 0, nolore = 0 }
+  e.world.mwscript.getLocalScript = function(o) return o.id == 'therdon' and { recordId = 'therdonScript', variables = vars } or nil end
+  q.handlers.MP_ScriptClasses({ world = {}, client = { 'therdonscript' }, both = {} })
+  local function sent(name)
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then return c.body.value end end
+  end
+  q.handlers.MP_MemberVarUpdate({ ref = therdon, name = 'change', value = 1, replay = true }) -- the login; `nolore` 1 is not among it
+  for _ = 1, 8 do e.advance(1); q.tick(e.now()) end
+  check('a 0 nobody has restored yet does not go out over the stored value', sent('nolore') == nil, tostring((sent('nolore'))))
+  q.handlers.MP_MemberVarUpdate({ ref = therdon, name = 'nolore', value = 1, replay = true })
+  q.cellStateHere('Mournhold, The Winged Guar')
+  vars.change = 2
+  for _ = 1, 8 do e.advance(1); q.tick(e.now()) end
+  check('and once the state is here a change is filed', sent('change') == 2 and sent('nolore') == nil, tostring((sent('change'))))
 end
 
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")

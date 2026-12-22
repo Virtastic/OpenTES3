@@ -486,6 +486,7 @@ export class ContentTable {
     const dayKeepers = new Set<string>(); // finding 1280
     this.onceHidden = new Map();
     this.ways = new Map();
+    this.fromZero = new Map();
     const forgiving = new Set<string>(); // finding 1281
     this.talkGated = new Set();
     for (const [id, row] of Object.entries(table)) {
@@ -512,6 +513,8 @@ export class ContentTable {
       const why0 = Array.isArray(row?.why) ? row.why[0] : undefined;
       if (run === 'world' || run === 'client') census.set(id.toLowerCase(), run);
       else if (run === 'both') census.set(id.toLowerCase(), why0 === 'unreferenced' || why0 === 'ambient' ? why0 : 'both');
+      const zero = (row?.analysis as { actsFromZero?: unknown } | undefined)?.actsFromZero;
+      if (run === 'client' && Array.isArray(zero)) this.fromZero.set(id.toLowerCase(), new Set(zero.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase())));
       const rw = row?.analysis?.refWrites;
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
@@ -956,11 +959,15 @@ export class ContentTable {
     return this.memberWriteIdx.get(`${from.toLowerCase()}|${cellKey}|${refKey}`)?.has(name.toLowerCase()) === true;
   }
   get memberWriteList(): readonly MemberWriteRow[] { return this.memberWriteRows; }
-  /** Finding 130: the locals restored at login for `refKey`: member-reads plus member-writes. */
+  /** Finding 1390: client-run script -> its locals, where its first frame on a new page does a lasting thing again unless
+   *  it knows them (script-classes.json analysis.actsFromZero: a chest filled twice, a greeting said twice). */
+  private fromZero = new Map<string, Set<string>>();
+  /** The locals restored at login for `refKey`, before the player can come near it: what a script elsewhere reads (finding
+   *  117) or writes (130), and the memory of a script that must not start from zero (1390). */
   memberRestoreOf(refKey: string): ReadonlySet<string> | undefined {
-    const r = this.memberReadVars.get(refKey), w = this.memberWriteVars.get(refKey);
-    if (!r || !w) return r ?? w;
-    return new Set([...r, ...w]);
+    const sets = [this.memberReadVars.get(refKey), this.memberWriteVars.get(refKey), this.fromZero.get(this.clientLocalScripts.get(refKey) ?? '')]
+      .filter((x): x is Set<string> => x !== undefined);
+    return sets.length > 1 ? new Set(sets.flatMap((x) => [...x])) : sets[0];
   }
   get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
 
