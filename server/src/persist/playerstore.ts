@@ -525,7 +525,7 @@ export const MAX_CLAIMS = 256;
 type LivePosition = { cellKey: string; x: number; y: number; z: number };
 
 const SWEEP_MS = 45_000;
-const ERASED_TTL_MS = 90 * 24 * 3_600_000; // backlog 196: erased tombstones older than this are dropped at boot
+const ERASED_TTL_MS = 90 * 24 * 3_600_000; // backlog 196: erased tombstones older than this are dropped (pruneExpired)
 const EQUIP_DEBOUNCE_MS = 10_000;
 // OT3-278: the default flush. One-shot progress (journal, globals, topics, factions, kills,
 // facts, skills, inventory) used to wait for the 45 s sweep, and a world crash lost it while
@@ -539,6 +539,7 @@ const FLUSH_SLICE_MS = 15;
 const DOC_WARN_BYTES = 2 * 1024 * 1024;
 const SNAPSHOT_EVERY_MS = 10 * 60_000; // OT3-184: restore granularity
 const SNAPSHOT_TTL_MS = 7 * 24 * 3_600_000;
+const PRUNE_EVERY_MS = 3_600_000; // finding 670
 
 /** The player's latest known position across all worlds — by `at` when the entries carry it,
  *  else the last one written. Seeds a world they have never visited; see materializePosition. */
@@ -770,15 +771,24 @@ export class PlayerStore {
   constructor(dataDir: string, worldId = 'default') {
     this.db = openDb(join(dataDir, 'players.db'), PLAYER_MIGRATIONS);
     this.worldId = worldId;
-    // Backlog 196: a tombstone only has to outlive any sweep that could still rewrite the
-    // row (seconds); 90 days is generous, and without this the table grows forever.
-    try { this.db.prepare('DELETE FROM erased WHERE at < ?').run(Date.now() - ERASED_TTL_MS); } catch { /* best effort */ }
-    // ponytail: pruned at boot only; a server up for weeks keeps older rows until it restarts.
-    try { this.db.prepare('DELETE FROM snapshots WHERE ts < ?').run(Date.now() - SNAPSHOT_TTL_MS); } catch { /* best effort */ }
+    this.pruneExpired();
     this.sweepTimer = setInterval(() => {
       void this.flushAll();
+      if (Date.now() - this.prunedAt >= PRUNE_EVERY_MS) this.pruneExpired();
     }, SWEEP_MS);
     this.sweepTimer.unref();
+  }
+
+  /** Rows past their time, at boot and then once an hour. Finding 670: this ran at boot only, and
+   *  a world stays up for weeks, so every snapshot since the last deploy stayed. A snapshot older
+   *  than SNAPSHOT_TTL_MS was already gone after any restart: no restore could count on it. */
+  private prunedAt = 0;
+  private pruneExpired(): void {
+    this.prunedAt = Date.now();
+    // Backlog 196: a tombstone only has to outlive any sweep that could still rewrite the
+    // row (seconds); 90 days is generous, and without this the table grows forever.
+    try { this.db.prepare('DELETE FROM erased WHERE at < ?').run(this.prunedAt - ERASED_TTL_MS); } catch { /* best effort */ }
+    try { this.db.prepare('DELETE FROM snapshots WHERE ts < ?').run(this.prunedAt - SNAPSHOT_TTL_MS); } catch { /* best effort */ }
   }
 
   /** OT3-265: the world's content list is `names` (WorldState.adoptContentList, BEFORE the cell

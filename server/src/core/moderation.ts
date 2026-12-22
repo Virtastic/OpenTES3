@@ -124,6 +124,7 @@ interface ModerationConfig {
 }
 
 const MAX_CONTEXT_SCAN_DAYS = 31; // bounds /chatlog work no matter what minutes it is given
+const PRUNE_EVERY_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 // OT3-497: a quarantine lifts itself after a day unless staff lift it sooner (or it is re-earned).
 export const QUARANTINE_TTL_MS = DAY_MS;
@@ -181,11 +182,14 @@ export class ChatLog {
     private readonly cfg: ModerationConfig,
   ) {
     this.db = openDb(join(dataDir, 'moderation.db'), MIGRATIONS);
-    // Prune at boot, not on a timer: a server that is restarted regularly (every deploy)
-    // would otherwise only ever prune on the rare long-lived process.
-    if (cfg.chatLog) {
-      this.enqueue(() => this.prune());
-    }
+    // At boot, for a server restarted more often than Moderation's hourly timer fires; the timer
+    // is for one that stays up (finding 670).
+    this.pruneSoon();
+  }
+
+  /** Queued behind the pending writes. Nothing to do with the chat log off, as before. */
+  pruneSoon(): void {
+    if (this.cfg.chatLog) this.enqueue(() => this.prune());
   }
 
   private enqueue(fn: () => Promise<void>): void {
@@ -534,8 +538,13 @@ export class Moderation {
     this.reports = new ReportStore(dataDir, cfg.retentionDays);
     this.quarantine = new QuarantineStore(this.reports.handle);
     this.recordTexts = new RecordTextStore(this.reports.handle);
-    // Same rationale as the chat prune: boot is the reliable moment.
-    void this.reports.prune().catch((err) => log('error', 'reports.prune_failed', { error: String(err) }));
+    const pruneReports = (): void => {
+      void this.reports.prune().catch((err) => log('error', 'reports.prune_failed', { error: String(err) }));
+    };
+    pruneReports();
+    // Finding 670: a world that stays up for weeks kept what players wrote past retentionDays,
+    // until the next deploy. Hourly; a run after the db is gone is caught where each logs.
+    setInterval(() => { this.chat.pruneSoon(); pruneReports(); }, PRUNE_EVERY_MS).unref();
   }
 
   // Called on the close path so a shutdown cannot truncate the evidence trail.
