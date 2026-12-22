@@ -488,9 +488,13 @@ export class Social {
   }
 
   /** Finding 589: this player's character exists now. Every party invite that waited for it starts
-   *  its time here and is told once. */
+   *  its time here and is told once. Finding 1109: every "come to me" too. */
   onCreationDone(player: Player): void {
     const me = player.accountKey, now = this.d.now();
+    for (const inv of this.d.store.invitesFor(me, now)) {
+      this.d.store.addInvite(inv.from, me, inv.kind, now, AFTER_CREATION_INVITE_TTL_MS);
+      if (!this.d.store.blockedEitherWay(me, inv.from)) this.deliverInvite(me, inv.from, this.nameOf(inv.from));
+    }
     for (const from of this.d.store.partyInvitesFor(me, now)) {
       this.d.store.addPartyInvite(from, me, now, AFTER_CREATION_INVITE_TTL_MS);
     }
@@ -607,7 +611,7 @@ export class Social {
       // the next time they reconnected. They are stored shared precisely so they can cross a
       // world; this is the delivery half. Carried in the snapshot, which the presence
       // heartbeat resends, so it arrives while they are online and heals a missed event.
-      invites: this.d.store.invitesFor(acct, this.d.now())
+      invites: (player.inChargen === true ? [] : this.d.store.invitesFor(acct, this.d.now())) // creation: finding 1109
         .filter((inv) => !this.d.store.blockedEitherWay(acct, inv.from))
         .map((inv) => named(inv.from)) as unknown as never,
       // Finding 1100: the party invites too. Their own event says an invite came; only the snapshot can
@@ -808,11 +812,11 @@ export class Social {
 
   // Everything addressed to this player while they were elsewhere (or offline).
   private drainInvites(player: Player): void {
+    if (player.inChargen === true) return; // findings 589, 1109: onCreationDone tells them
     for (const inv of this.d.store.invitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, inv.from)) continue;
       this.deliverInvite(player.accountKey, inv.from, this.nameOf(inv.from));
     }
-    if (player.inChargen === true) return; // finding 589: onCreationDone tells them
     for (const from of this.d.store.partyInvitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, from)) continue;
       player.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: this.nameOf(from) });
@@ -855,8 +859,10 @@ export class Social {
     // Persisted, not held in memory: worlds are separate processes, so an in-memory invite
     // could only reach someone already standing next to you. One row per sender, so
     // re-inviting refreshes rather than stacking.
-    this.d.store.addInvite(from, targetAcct, 'world', now, this.tuning.inviteTtlMs);
-    this.deliverInvite(targetAcct, from, player.name);
+    // In creation: kept until they are out, and told then (finding 1109, as 589 does for a party).
+    const creating = this.onlinePlayer(targetAcct)?.inChargen === true;
+    this.d.store.addInvite(from, targetAcct, 'world', now, creating ? CREATION_INVITE_TTL_MS : this.tuning.inviteTtlMs);
+    if (!creating) this.deliverInvite(targetAcct, from, player.name);
     return 'ok';
   }
 
