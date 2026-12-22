@@ -395,6 +395,13 @@ end
 -- Finding 1157: only those that came from storage (restore). This page's engine never ran them, so
 -- "keep mine" is not enough for these: the receiver has to apply them.
 function M.stored(name, since) return M.pending(name, since, true) end
+-- Finding 678: ...once. From then on this page's engine has them like its own: a second drop before the ack
+-- must not apply them again over what the player has done since. They are still sent.
+function M.storedTaken(...)
+    for _, name in ipairs({ ... }) do
+        for _, e in ipairs(queue) do if e.name == name then e.stored = nil end end
+    end
+end
 
 -- Any un-acknowledged event called `name` above `since`?
 function M.hasPending(name, since)

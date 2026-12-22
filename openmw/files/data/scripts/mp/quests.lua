@@ -2002,6 +2002,8 @@ function quests.applyStoredTail()
     for id in pairs(want) do
         if type(id) == 'string' and scriptIsCampaign(id) then pcall(mp.startGlobalScript, id, nil, nil, on[id]) end
     end
+    outbox.storedTaken('GlobalVarUpdate', 'GlobalScriptsUpdate') -- finding 678
+    if not next(pendingApply) then outbox.storedTaken('JournalEntry', 'TopicsLearned') end -- (else no player object yet)
 end
 
 handlers.MP_GlobalScriptsSync = function(data)
@@ -2266,6 +2268,7 @@ function quests.restoreStanding(record, since)
     for _, b in ipairs(outbox.stored('FactionUpdate', since)) do handlers.MP_FactionUpdate(b) end
     local crimes = outbox.stored('CrimeUpdate', since)
     if #crimes > 0 then handlers.MP_CrimeUpdate({ bounty = crimes[#crimes].bounty }) end
+    outbox.storedTaken('FactionUpdate', 'CrimeUpdate') -- finding 678: here, the record can land after RestoreDone
 end
 
 handlers.MP_DialogueLockResult = function(data)

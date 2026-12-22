@@ -25049,6 +25049,45 @@ do
       tostring(globals.storystep) .. '/' .. tostring(globals.firsttime))
     check('finding 1157: ...the faction it joined, the topic it gave, the script it started', facs.blades == 1 and quest.topic == 'orders' and started[1] == 'sleepers',
       tostring(facs.blades) .. '/' .. tostring(quest.topic) .. '/' .. tostring(started[1]))
+    -- Finding 678: the reloaded page plays on and the link drops AGAIN before the server confirmed the tail.
+    -- The page has it by now: what it did since must not be put back to the tail's older state.
+    quest.stage, globals.storystep, facs.blades = 30, 3, 2
+    s.ob.send('JournalEntry', { questId = 'ms_test', index = 30 })
+    s.ob.send('FactionUpdate', { factionId = 'blades', rank = 2, reputation = 0, expelled = false })
+    started[1] = nil -- ran to its end while the link was down: no report yet
+    s.net.onClose()
+    q.reset()
+    s.welcome(5)
+    local lowest = quest.stage
+    quest.addJournalEntry = function(_, i) quest.stage = i; lowest = math.min(lowest, i) end
+    sync(q)
+    check('finding 678: a second drop on the reloaded page does not put its globals back', globals.storystep == 3, tostring(globals.storystep))
+    check('finding 678: ...nor the rank it reached since', facs.blades == 2, tostring(facs.blades))
+    check('finding 678: ...nor its quest, on the way', quest.stage == 30 and lowest == 30, tostring(quest.stage) .. '/' .. tostring(lowest))
+    check('finding 678: ...nor starts the script again that has ended', started[1] == nil, tostring(started[1]))
+    check('finding 678: the tail is still sent to the server', #s.ob.pending('GlobalVarUpdate', 5) == 2, #s.ob.pending('GlobalVarUpdate', 5))
+    -- The link that drops before the restore was through: nothing of it was applied yet, so all of it still is.
+    store = {}
+    s, q = boot()
+    s.net.onClose()
+    s.ob.send('GlobalVarUpdate', { name = 'storystep', value = 2, seq = 1 })
+    s, q = boot()
+    q.handlers.MP_JournalSync({ quests = {}, oseq = 5 })
+    s.net.onClose()
+    q.reset()
+    s.welcome(5)
+    sync(q)
+    check('finding 678: a drop before the restore was through: the tail is applied by the next one', globals.storystep == 2, tostring(globals.storystep))
+    -- The player's record is applied up to 8 s after RestoreDone (it waits for their object, for a minted item).
+    store = {}
+    s, q = boot()
+    s.net.onClose()
+    s.ob.send('FactionUpdate', { factionId = 'blades', rank = 1, reputation = 0, expelled = false })
+    s, q = boot()
+    q.handlers.MP_JournalSync({ quests = {}, oseq = 5 })
+    q.applyStoredTail()
+    q.restoreStanding({ factions = {} }, 5)
+    check('finding 678: a record that lands after RestoreDone still brings the faction of the tail', facs.blades == 1, tostring(facs.blades))
     -- A dropped link on the SAME page: the engine is ahead of what it queued and nothing is put back.
     store = {}
     s, q = boot()
