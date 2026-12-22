@@ -5,7 +5,8 @@
 //   1. That opens the trade: no question is left standing, nobody is told "busy" (1107).
 //   2. A's card has ONE dagger row, of 3 (before: two rows with one id).
 //   3. A types 1 and does not press Set offer. B sets 5 gold: A's field still says 1 and has the cursor (before: 0).
-//   4. A presses Lock: exactly 1 is locked. Then Set offer first and Lock after it: still 1 (before: 2, both rows' sum).
+//   4. A presses Set offer, then Lock: exactly 1 is offered and 1 is locked (before: 2, both rows' sum). Lock without Set offer
+//      is tradelockoffer.test.ts and the Lua runner, not here.
 //   5. Both accept: B has one dagger more, A two and the 5 gold, and the one in hand is still there.
 // The card is driven as a player does (fields and buttons of #omw-social), B by commands.
 // RETAIL DATA + TEST_HOOKS. About 3 minutes. Unrun at commit time.
@@ -62,7 +63,7 @@ export default async function run(ctx) {
   assert.equal(await a.eval(`${FIELDS}[0].value`), '1', "1106: what A typed is still there after B's offer");
   assert.equal(await a.eval(`document.activeElement === ${FIELDS}[0]`), true, '1106: and so is the cursor');
 
-  // --- 4. Lock, both ways.
+  // --- 4. Set offer, then Lock.
   const locked = tradeIs(`(t.mine||[]).reduce(function(n, i){ return n + (i.id === '${DAGGER}' ? i.n : 0); }, 0)`);
   await press(a, 'Set offer');
   await a.waitFor(tradeIs(`(t.mine||[]).length === 1`), STEP, 'the offer is on the table');
