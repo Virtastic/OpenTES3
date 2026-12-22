@@ -170,9 +170,11 @@ export default async function run(ctx) {
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppets Seyda Neen again (the server's peer is back)`);
   await snap(a, home.x + 80, home.y, home.z + 8);
   await snap(b, home.x + 80, home.y + 120, home.z + 8);
-  await waitSaid(ctx, 'phase.escort_resumed', since, () => true, 60_000, 'the server restarted (finding 414)');
-  // Each has a wait of their own: back in the same sweep they share one escort (members 2), else each
-  // gets one. B, near A, sees the party leader A's world, so the copy both see is the one A is in.
+  // Both rejoin before the server's peer holds the town again (puppetedActors is the old session's until
+  // then), and a start refused for want of it is tried again every 15 s: the peer's boot is in this wait.
+  await waitSaid(ctx, 'phase.escort_resumed', since, () => true, 240_000, 'the server restarted (finding 414)');
+  // Only A has the wait (B, without the quest, was a guest: finding 496); B is in the new escort when near.
+  // B, near A, sees the party leader A's world, so the copy both see is the one A is in.
   const idA = await idOf(a);
   const last = await waitSaid(ctx, 'phase.escort', since, (e) => e.player === idA || e.members === 2, 60_000, 'A is back in the escort after the restart');
   const lead = last.player === idA ? a : b;
