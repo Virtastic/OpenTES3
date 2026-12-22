@@ -3820,7 +3820,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     else relocatedDeath(d);
   };
   world.onVariantRevive = (cellKey, refKey, phase) => { forks.noteRevive(cellKey, refKey, phase); }; // finding 630
-  world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
+  world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId, respawns) => { // OT3-270
+    const chars = forks.sharedDeath(cellKey, refKey, credited, recordId);
+    if (respawns) respawnDead.due(chars, cellKey, refKey); // finding 985
+  };
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
   world.questItemTakenBefore = (p, cellKey, refKey, itemId) => questLoot.hasTaken(p.charId, cellKey, refKey, itemId); // OT3-386
   // OT3-270: no phase tables -> isPhaseRef is false everywhere -> only story actors count.

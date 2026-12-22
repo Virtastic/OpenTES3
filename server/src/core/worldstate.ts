@@ -1464,7 +1464,7 @@ export class WorldState {
   killOwnerIds?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] },
     viewers: Player[]) => Set<number>;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
-  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string) => void;
+  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string, respawns?: boolean) => void;
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
   onQuestItemTaken?: (p: Player, cellKey: string, refKey: string, itemId: string) => void;
   /** OT3-386: has this character already taken this quest item from this ref (questloot.ts ledger)? */
@@ -4959,7 +4959,10 @@ export class WorldState {
     const respawns = body.get('respawns') === true;
     // OT3-270: a unique actor's shared death resets for the world (the credited keep it dead).
     const unique = !phased && !respawns && ref.key.startsWith('c:');
-    const storied = unique && this.storyRelevant?.(cellKey, ref.key, deadRecord) === true;
+    // Finding 985: or one that respawns and that a character's quest counts one by one (the clan war's
+    // vampires, VampKills). It is the counting that makes it a quest's, not a stage: an Ordinator respawns too.
+    const counted = !phased && respawns && ref.key.startsWith('c:') && deadRecord !== undefined && this.countsForCharacter?.(deadRecord) === true;
+    const storied = counted || (unique && this.storyRelevant?.(cellKey, ref.key, deadRecord) === true);
     // OT3-641: an ordinary content actor that comes back anyway (Respawn-flagged, or an open-world
     // mob) is `paced`: sooner in a busy cell. Not a named actor (the content table's unique list),
     // not a quest item's carrier, not one whose record the holder did not name: those keep 72 h.
@@ -5065,7 +5068,7 @@ export class WorldState {
       // OT3-292: before onKill, which forgets the actor's recent fights (the OnDeath credit reads them).
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, kill);
       this.onKill?.({ ...kill, witnesses });
-      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId); // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
+      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId, respawns); // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }
