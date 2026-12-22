@@ -7,18 +7,21 @@
 // (OT3-358); the SetFight came first and reached the SHARED Trebonius, who then attacked every avatar.
 // Now the server drops a Fight raise from a client script that also sends StartCombat
 // (content-table combatScripts, worldstate.ts privateAiOrder; logged world.script_order `private`).
+// The ring lies in "Vivec, Arena Pit" and its script runs there on CellChanged, so A has to go in.
 // What it proves, A and B in the Mages Guild hall:
-//   1. A takes the challenge (MG_Guildmaster 50 by the quest: seam): the server drops A's Fight
-//      raise (a world.script_order line with `private: fight` and script vivecArenaScript), and the
-//      peer gets no aisetting order by A's id.
-//   2. On B's screen Trebonius's Fight (probe) stays below 100 and B's health is untouched for 20 s.
+//   1. A takes the challenge (MG_Guildmaster 50 by the quest: seam) and enters the pit (PositionCell,
+//      as s496): the ring brings Trebonius there for A, and he attacks A (A's health falls, or A dies).
+//   2. In the hall the shared Trebonius still stands on B's screen, his Fight (probe) stays below 70
+//      for 30 s and B's health is untouched. (Before the fix he went to Fight 100 and struck B.)
 //   3. No Lua error on either client.
-// ASSUMPTION: the ring script fires for A from the seam alone (A holds the ring via the arena's own
-// AddItem); if no vivecArenaScript order is seen in 60 s the scenario logs SEAM and stops at step 1.
-// THE HOOKS: quest:, the actor probe. RETAIL DATA + real tables + managed peer + TEST_HOOKS. Unrun at
-// commit time.
+// How the raise was handled is logged: dropped (world.script_order `private: fight`), or carried by
+// A's own copy when the PositionCell made one first.
+// THE HOOKS: quest:, mwscript:, the actor probe. RETAIL DATA + real tables + managed peer + TEST_HOOKS.
+// Unrun at commit time.
 import assert from 'node:assert/strict';
-import { SCRIPT_CLASSES_RULES, peerLines, realTables, srvEvents, waitClasses, probeAll } from './_phase.mjs';
+import { scriptMove } from './_contract.mjs';
+import { barsOf, toughen } from './_journey.mjs';
+import { SCRIPT_CLASSES_RULES, realTables, rowOf, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
 import { pair, seam, skipped, stageByHook } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -28,32 +31,42 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 15 * 60_000;
 
 const HALL = 'Vivec, Guild of Mages';
-const trebonius = async (c) => Object.entries(await probeAll(c)).filter(([rec]) => /trebonius/i.test(rec));
-const aiOrdersBy = (ctx, id) => peerLines(ctx).filter((l) => new RegExp(`\\[mp\\] script order aisetting on .* by player ${id} \\(`, 'i').test(l));
-const dropped = (ctx) => srvEvents(ctx, 'world.script_order').filter((e) => e.private === 'fight' && /vivecarenascript/i.test(String(e.script)));
+const HALL_VIA = 'in_velothismall_ndoor_01'; // a door of the hall (s496)
+const PIT = 'Vivec, Arena Pit';
+const TREB = 'trebonius artorius';
+const arenaOrders = (ctx) => srvEvents(ctx, 'world.script_order').filter((e) => /^vivecarenascript$/i.test(String(e.script)));
 
 export default async function run(ctx) {
   if (skipped(ctx)) return;
   if (!realTables()) { ctx.log('SKIP: the class table needs the real tables (play/mwdata scan)'); return; }
   const { a, b } = await pair(ctx, 's1597', HALL);
   for (const c of [a, b]) await waitClasses(c);
-  const idA = Number(await a.eval('window.omw.state.playerId'));
-  assert.ok((await trebonius(b)).length > 0, 'no Trebonius on B\'s screen');
-  const hp0 = Number(await b.eval('window.omw.state.health ?? 0'));
+  for (const c of [a, b]) await c.waitFor(standingExpr(TREB), 120_000, `${c.name} sees Trebonius in the hall`);
+  await toughen(ctx, a, 2);
+  await b.waitFor('/^-?[0-9.]+\\/-?[0-9.]+$/.test(String(window.omw.state.selfStats||""))', 60_000, "B's health bar (selfStats)");
+  const hp0 = (await barsOf(b)).c;
 
-  // 1. A challenges Trebonius.
+  // 1. A challenges Trebonius and goes into the pit.
   await stageByHook(ctx, a, 'mg_guildmaster', 50, 'the challenge for the Arch-Mage seat');
-  for (const t = Date.now() + 60_000; Date.now() < t && dropped(ctx).length === 0;) await ctx.sleep(1_000);
-  if (dropped(ctx).length === 0) { seam(ctx, a, 'no vivecArenaScript Fight order seen (ring script did not fire)'); return; }
-  assert.deepEqual(aiOrdersBy(ctx, idA), [], 'A\'s SetFight 100 reached the shared Trebonius');
-  ctx.log(`ok: ${dropped(ctx).length} arena Fight raise(s) dropped`);
+  seam(ctx, a, 'into the Arena Pit by PositionCell (the walk is not played)');
+  await scriptMove(ctx, a, HALL_VIA, `Player->PositionCell 15 640 -315 0 "${PIT}"`, /^vivec, arena pit$/, 'placed in the Arena Pit');
+  await a.waitFor(standingExpr(TREB), 90_000, 'vivecArenaScript never brought Trebonius into the pit for A');
+  const died = () => srvEvents(ctx, 'player.death').some((e) => e.name === a.name);
+  const hpA = (await barsOf(a))?.c ?? 0;
+  let hurt = false;
+  for (const t = Date.now() + 90_000; Date.now() < t && !hurt;) { await ctx.sleep(1_000); hurt = died() || ((await barsOf(a))?.c ?? hpA) < hpA; }
+  assert.ok(hurt, `Trebonius stood in the pit for 90 s without hurting A (health ${hpA}): his StartCombat did not reach A's opponent (orders: ${JSON.stringify(arenaOrders(ctx).slice(-6))})`);
+  ctx.log(`ok: Trebonius fights A in the pit; the ring's orders on the server: ${JSON.stringify(arenaOrders(ctx).map((e) => `${e.kind}${e.private ? ` private:${e.private}` : ''}`))}`);
 
   // 2. The shared Trebonius stays peaceful for B.
-  await ctx.sleep(20_000);
-  const onB = await trebonius(b);
-  assert.ok(onB.every(([, r]) => (r.fight ?? 0) < 100), `Trebonius at Fight 100 on B's screen: ${JSON.stringify(onB)}`);
-  const hp1 = Number(await b.eval('window.omw.state.health ?? 0'));
-  assert.ok(hp1 >= hp0, `B was attacked (health ${hp0} -> ${hp1})`);
+  for (const t = Date.now() + 30_000; Date.now() < t;) {
+    const r = await rowOf(b, TREB);
+    assert.ok(r && !r.dead, `Trebonius left B's hall with A's duel (${JSON.stringify(r)})`);
+    assert.ok(typeof r.fight === 'number' && r.fight < 70, `Trebonius at Fight ${r.fight} on B's screen`);
+    await ctx.sleep(2_000);
+  }
+  const hp1 = (await barsOf(b)).c;
+  assert.ok(hp1 >= hp0, `B was attacked in the hall (health ${hp0} -> ${hp1})`);
 
   for (const c of [a, b]) assert.equal(c.luaErrors().length, 0, `${c.name} Lua errors:\n` + c.luaErrors().join('\n'));
   ctx.log('PASS: the arena challenge turns Trebonius on the challenger only');

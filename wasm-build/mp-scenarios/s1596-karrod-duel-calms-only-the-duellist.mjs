@@ -11,20 +11,20 @@
 // for that one player.
 // What it proves, A and B in the throne room:
 //   1. A's duel starts (TR_Champion 70, karrodFightStart 3 by the quest:/gvar: seams): the server
-//      logs A's calming orders as private (world.script_order with `private`), and the peer gets no
-//      aisetting order by A's id (`[mp] script order aisetting ... by player <A>`).
-//   2. On A's screen a royal guard's Fight (probe `fight`, modified) is 0; on B's it is still the
-//      record's (> 0).
-//   3. B, never at the duel, takes an owned item in the throne room in a guard's sight (takeref:
-//      THRONE_LOOT): B's bounty rises (the guard reported B). Skipped, with a log line, when the
-//      item is not found (ASSUMPTION: its record id is in the room).
-//   4. A's duel ends (KarrodBeaten 1): A's guards are back to the record's Fight on A's screen.
-//   5. No Lua error on either client.
-// THE HOOKS: quest:, gvar:, takeref:, the actor probe. RETAIL DATA (Morrowind + Tribunal) + real
-// tables + managed peer + TEST_HOOKS. Unrun at commit time.
+//      logs A's calming orders as private (world.script_order with `private`), a Fight and an Alarm
+//      for each of the five guards, and the peer gets no aisetting order on a guard by A's id
+//      (`[mp] script order aisetting on <guard> by player <A>`): the shared guards keep Alarm 90-100
+//      and report a friend's crime. (The King's own SetAlarm 0 is forwarded: his record's Alarm is 0.)
+//   2. On A's screen every royal guard's Fight (probe `fight`, modified) is 0; on B's it is still the
+//      record's (30).
+//   3. A's duel ends (KarrodBeaten 1): the script's own restore (SetFight 40) reaches A's screen. It is
+//      above the record's 30, so it goes to the shared guards as an ordinary order, as in vanilla.
+//   4. No Lua error on either client.
+// The throne room holds no item anyone could steal, so the theft itself is not played.
+// THE HOOKS: quest:, gvar:, the actor probe. RETAIL DATA (Morrowind + Tribunal) + real tables +
+// managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { SCRIPT_CLASSES_RULES, peerLines, realTables, srvEvents, waitClasses, probeAll } from './_phase.mjs';
-import { bountyOf } from './_systems.mjs';
 import { globalByHook, pair, skipped, stageByHook } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -34,12 +34,14 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 
 const THRONE = 'Mournhold, Royal Palace Throne Room';
-/** An owned item in the throne room (ASSUMPTION, see 3). */
-const THRONE_LOOT = 'misc_de_goblet_01';
+/** The five guards karrodfightstopScript is on (Tribunal.esm). */
+const GUARDS = ['tienius delitian', 'drusus gratus', 'diradeni farano', 'evo othreloth', 'ivulen irano'];
 
-const guardRows = async (c) => Object.entries(await probeAll(c)).filter(([rec]) => /royal guard|^roy_guard|kingsguard/i.test(rec));
-const aiOrdersBy = (ctx, id) => peerLines(ctx).filter((l) => new RegExp(`\\[mp\\] script order aisetting on .* by player ${id} \\(`, 'i').test(l));
-const privateOrders = (ctx) => srvEvents(ctx, 'world.script_order').filter((e) => e.private !== undefined);
+const guardRows = async (c) => Object.entries(await probeAll(c)).filter(([rec]) => GUARDS.includes(rec.toLowerCase()));
+/** Expression: all five guards are on this screen and `cond` (on the row `r`) holds for each. */
+const allGuards = (cond) => `(()=>{const p=JSON.parse(window.omw.state.actorProbe||"{}");return ${JSON.stringify(GUARDS)}.every((g)=>{const r=p[g];return !!r&&(${cond});});})()`;
+const aiOrdersBy = (ctx, id) => peerLines(ctx).filter((l) => new RegExp(`\\[mp\\] script order aisetting on (${GUARDS.join('|')}) by player ${id} \\(`, 'i').test(l));
+const privateOrders = (ctx) => srvEvents(ctx, 'world.script_order').filter((e) => e.private !== undefined && /^karrodfightstopscript$/i.test(String(e.script)));
 
 export default async function run(ctx) {
   if (skipped(ctx)) return;
@@ -48,44 +50,30 @@ export default async function run(ctx) {
   for (const c of [a, b]) await waitClasses(c);
   const idA = Number(await a.eval('window.omw.state.playerId'));
   for (const c of [a, b]) await stageByHook(ctx, c, 'tr_bamz', 100, 'the King back in his throne room (helsethScript)');
-  const before = await guardRows(b);
-  assert.ok(before.length > 0, `no royal guard on B's screen (probe: ${JSON.stringify(Object.keys(await probeAll(b)))})`);
+  for (const c of [a, b]) await c.waitFor(allGuards('r.puppet===true&&r.fight>0'), 90_000, `${c.name}: the five royal guards stand, driven by the peer, Fight > 0`);
+  await ctx.sleep(5_000); // the peer's own Fight / Alarm beat for each guard is with the server
 
   // 1. A's duel starts.
   await stageByHook(ctx, a, 'tr_champion', 70, "the champion's duel offered");
   await globalByHook(ctx, a, 'karrodFightStart', 3, 'the duel on (karrodfightstopScript / helsethScript calm the room)');
   const until = Date.now() + 60_000;
-  while (Date.now() < until && privateOrders(ctx).length === 0) await ctx.sleep(1_000);
-  assert.ok(privateOrders(ctx).length > 0, 'no calming order was kept as the duellist\'s view (world.script_order private)');
+  while (Date.now() < until && privateOrders(ctx).length < 2 * GUARDS.length) await ctx.sleep(1_000);
+  assert.ok(privateOrders(ctx).length >= 2 * GUARDS.length, 'no Fight and Alarm order for each guard was kept as the duellist\'s view (world.script_order private)');
   assert.deepEqual(aiOrdersBy(ctx, idA), [], 'A\'s calming reached the shared guards on the peer');
   ctx.log(`ok: ${privateOrders(ctx).length} private calming orders by A`);
 
   // 2. Calm for A, not for B.
-  await ctx.sleep(3_000);
-  const onA = await guardRows(a), onB = await guardRows(b);
-  assert.ok(onA.some(([, r]) => r.fight === 0), `no guard at Fight 0 on A's screen: ${JSON.stringify(onA)}`);
-  assert.ok(onB.every(([, r]) => (r.fight ?? 0) > 0), `a guard is calm on B's screen: ${JSON.stringify(onB)}`);
+  await a.waitFor(allGuards('r.fight===0'), 20_000, `the five guards at Fight 0 on A's screen: ${JSON.stringify(await guardRows(a))}`);
+  await ctx.sleep(5_000); // several beats of the peer
+  assert.ok(await a.eval(allGuards('r.fight===0')), `a guard is no longer calm on A's screen: ${JSON.stringify(await guardRows(a))}`);
+  assert.ok(await b.eval(allGuards('r.fight>0')), `a guard is calm (or missing) on B's screen: ${JSON.stringify(await guardRows(b))}`);
 
-  // 3. B steals in the guards' sight and is reported.
-  const bounty0 = await bountyOf(b);
-  await b.eval("if (window.omw.state) window.omw.state.takeRef = ''; 1");
-  await b.cmd(`takeref:${THRONE_LOOT}`);
-  await b.waitFor('(window.omw.state.takeRef||"") !== ""', 30_000, 'takeref: did not answer');
-  const pick = JSON.parse(await b.eval('window.omw.state.takeRef'));
-  if (pick.none) ctx.log(`SKIP step 3: no ${THRONE_LOOT} in the throne room (${pick.none})`);
-  else {
-    let bounty = bounty0;
-    for (const t = Date.now() + 30_000; Date.now() < t && bounty <= bounty0;) { await ctx.sleep(1_000); bounty = await bountyOf(b); }
-    assert.ok(bounty > bounty0, `B's theft in the throne room went unreported during A's duel (bounty ${bounty0} -> ${bounty})`);
-    ctx.log(`ok: B's theft reported (bounty ${bounty0} -> ${bounty})`);
-  }
-
-  // 4. The duel ends: A's view goes back to the shared guards.
+  // 3. The duel ends: the script's restore reaches A, and B's guards never went calm.
   await globalByHook(ctx, a, 'KarrodBeaten', 1, 'the duel over (s714 plays it)');
-  await a.waitFor(`(()=>{const p=JSON.parse(window.omw.state.actorProbe||"{}");return Object.entries(p).filter(([k])=>/royal guard|^roy_guard|kingsguard/i.test(k)).every(([,r])=>(r.fight??0)>0);})()`,
-    60_000, 'A\'s guards stayed calm after the duel');
-  assert.deepEqual(aiOrdersBy(ctx, idA), [], 'the restore reached the shared guards (it equals their value)');
+  await a.waitFor(allGuards('r.fight>0'), 60_000, 'A\'s guards stayed calm after the duel');
+  await ctx.sleep(3_000);
+  assert.ok(await b.eval(allGuards('r.fight>0')), `a guard is calm (or missing) on B's screen after the duel: ${JSON.stringify(await guardRows(b))}`);
 
   for (const c of [a, b]) assert.equal(c.luaErrors().length, 0, `${c.name} Lua errors:\n` + c.luaErrors().join('\n'));
-  ctx.log('PASS: the duel calms the King\'s guards for the duellist only; a friend\'s theft is reported');
+  ctx.log('PASS: the duel calms the King\'s guards for the duellist only');
 }
