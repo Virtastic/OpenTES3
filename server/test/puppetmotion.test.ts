@@ -21,7 +21,7 @@ const srcOpts = here ? {} : { skip: 'openmw/ is not part of the server image' };
 const opts = !here ? srcOpts
   : spawnSync(CXX, ['--version']).status === 0 ? {} : { skip: `no host C++ compiler (${CXX})` };
 
-test('1405: an order is seen a frame later only when physics has a thread of its own', opts, () => {
+test('1405: the lag is measured: one frame while a thread carries orders out, none when they are carried out at once', opts, () => {
   const dir = tmpDir('puppetmotion-');
   try {
     writeFileSync(join(dir, 't.cpp'), `
@@ -29,25 +29,38 @@ test('1405: an order is seen a frame later only when physics has a thread of its
 #include <cstdio>
 int main()
 {
-    std::printf("%d %d %d %d", MWMP::puppetClock().mLagFrames, MWMP::puppetLagFrames(0), MWMP::puppetLagFrames(1),
-        MWMP::puppetLagFrames(3));
+    // As PhysicsTaskScheduler::prepareWork calls it: with a thread the step before is shown first, then this
+    // frame's orders are taken; without one they are taken, carried out and shown.
+    MWMP::PuppetClock& c = MWMP::puppetClock();
+    const auto threaded = [&] { c.bodiesMoved(); c.ordersTaken(); return c.settle(); };
+    const auto atOnce = [&] { c.ordersTaken(); c.bodiesMoved(); return c.settle(); };
+    std::printf("%d", c.lagFrames());
+    for (int i = 0; i < 3; ++i) { const bool said = threaded(); std::printf(" %d%s", c.lagFrames(), said ? "!" : ""); }
+    for (int i = 0; i < 2; ++i) { const bool said = atOnce(); std::printf(" %d%s", c.lagFrames(), said ? "!" : ""); }
+    const bool said = threaded();
+    std::printf(" %d%s", c.lagFrames(), said ? "!" : "");
 }
 `);
     const exe = join(dir, 't');
     const cc = spawnSync(CXX, ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', MWMP, '-o', exe, join(dir, 't.cpp')],
       { encoding: 'utf8' });
     assert.equal(cc.status, 0, String(cc.stderr).slice(0, 2000));
-    assert.equal(spawnSync(exe, { encoding: 'utf8' }).stdout, '0 0 1 1');
+    assert.equal(spawnSync(exe, { encoding: 'utf8' }).stdout, '0 1! 1 1 0! 0 1!');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('1405: the physics scheduler sets it and mp.puppetState hands it to the script', srcOpts, () => {
+test('1405: the physics scheduler measures it and mp.puppetState hands it to the script', srcOpts, () => {
   const phys = readFileSync(join(APPS, 'mwphysics', 'mtphysics.cpp'), 'utf8');
-  srcMatch(phys, /puppetClock\(\)\.mLagFrames = MWMP::puppetLagFrames\(mNumThreads\);/, 'the scheduler sets the lag');
+  const work = phys.slice(phys.indexOf('void PhysicsTaskScheduler::prepareWork('), phys.indexOf('void PhysicsTaskScheduler::resetSimulation('));
+  const order = ['mNumThreads != 0', 'syncWithMainThread()', 'puppetClock().ordersTaken()', 'mNumThreads == 0', 'doSimulation()',
+    'syncWithMainThread()', 'notePuppetLag()', 'return;', 'notePuppetLag()'];
+  let at = 0;
+  for (const s of order) { at = work.indexOf(s, at); assert.ok(at >= 0, `prepareWork: ${s} in its place`); at += s.length; }
+  srcMatch(phys, /::syncWithMainThread\(\)\s+\{\s+MWMP::puppetClock\(\)\.bodiesMoved\(\);/, 'what is shown is noted where it is shown');
   const bind = readFileSync(join(MWMP, 'luabindings.cpp'), 'utf8');
-  srcMatch(bind, /hasMagicHitsFor\(self\.id\(\)\), puppetClock\(\)\.mLagFrames\);/, 'puppetState returns it last');
+  srcMatch(bind, /hasMagicHitsFor\(self\.id\(\)\), puppetClock\(\)\.lagFrames\(\)\);/, 'puppetState returns it last');
   const puppet = readFileSync(join(APPS, '..', '..', 'files', 'data', 'scripts', 'mp', 'puppet.lua'), 'utf8');
   srcMatch(puppet, /flying, stance, magicHits, lag = mp\.puppetState\(self\)/, 'puppet.lua reads it');
 });

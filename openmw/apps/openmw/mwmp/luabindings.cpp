@@ -2043,7 +2043,7 @@ namespace MWMP
             const bool flying = MWBase::Environment::get().getWorld()->isSwimming(ptr)
                 || stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Levitate).getMagnitude() > 0;
             return std::make_tuple(pos.pos[0], pos.pos[1], pos.pos[2], angles.z(), angles.x(), flying,
-                stats.getDrawState(), hasMagicHitsFor(self.id()), puppetClock().mLagFrames);
+                stats.getDrawState(), hasMagicHitsFor(self.id()), puppetClock().lagFrames());
         };
         // The same fields self.controls sets, once. pitch, run and sneak left out keep their value.
         api["puppetControls"] = [](MWLua::SelfObject& self, float movement, float sideMovement, float yawChange,

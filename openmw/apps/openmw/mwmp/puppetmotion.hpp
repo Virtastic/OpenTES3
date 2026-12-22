@@ -12,18 +12,32 @@
 // two thirds: the copy ran past its place and walked back, at every stop and corner.
 namespace MWMP
 {
-    // The frames that pass between a speed being carried out and the body standing where it led.
-    inline int puppetLagFrames(unsigned physicsThreads)
+    // MEASURED, not read off a setting: the physics counts the orders it takes in, one lot a frame, and which lot the
+    // bodies it has just moved were showing. Whatever makes it run in the same frame (no thread, a fallback, another
+    // browser) shows here by itself.
+    class PuppetClock
     {
-        return physicsThreads > 0 ? 1 : 0;
-    }
+    public:
+        void ordersTaken() { ++mTaken; }
+        void bodiesMoved() { mShown = mTaken; }
+        // At the end of the frame's physics. True when the lag is not what it was.
+        bool settle()
+        {
+            const int lag = static_cast<int>(mTaken - mShown);
+            const bool changed = lag != mLagFrames;
+            mLagFrames = lag;
+            return changed;
+        }
+        // The frames between a speed being carried out and the body standing where it led; 0 before any physics.
+        int lagFrames() const { return mLagFrames < 0 ? 0 : mLagFrames; }
 
-    struct PuppetClock
-    {
-        int mLagFrames = 0;
+    private:
+        unsigned mTaken = 0;
+        unsigned mShown = 0;
+        int mLagFrames = -1;
     };
 
-    // Written by the physics scheduler (main thread, when it is made), read by mp.puppetState (main thread).
+    // Written by the physics scheduler, read by mp.puppetState, both on the main thread.
     inline PuppetClock& puppetClock()
     {
         static PuppetClock sClock;
