@@ -1,5 +1,7 @@
 # One OSG patch, one builder rebuild: FL1, SG2 and UA1 option b
 
+> **Rebuild (pass 328): obsolete, steps 1 to 3.** SG2 and UA1 b speed up a walk that the claimed draws no longer take. Do not start them for WebGPU.
+
 Area: performance (OSG). Tickets: OT3-1505 (FL1), OT3-1513 (SG2, after SG1), OT3-1510 (UA1 option b). Priority
 **P2** (FL1 0.4 ms both renderers; SG2 0.3-0.5 ms; UA1-b only if option a is not taken). Written in research pass
 54 (2026-12-04), read-only. Notes only: nothing here is applied. Builds on `perf-ico-flush-deleted-gl-objects.md`,

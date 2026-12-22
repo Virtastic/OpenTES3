@@ -1,5 +1,7 @@
 # Round 5: interior lighting at night (OT3-1065, pass 302)
 
+> **Rebuild (pass 328): easier, steps 2 and 5.** P1 (light that bounces) is part light, S (lamp shadows) is part shadow with maps that hold still. No probes and no lamp shadows on the old path.
+
 Notes only. Head `c5b296208`, 2026-12-10. The gap players notice most against a modern renderer: a Morrowind room at
 night is a flat ambient plus a few lamp discs, faces turned away from a lamp get nothing from it, and NPC shadows
 fall along one fixed diagonal. Builds on `archive/lighting-interior-quality.md` (I1-I4, pass of 2026-12-01) and

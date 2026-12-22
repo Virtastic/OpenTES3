@@ -1,5 +1,7 @@
 # Generated relief and gloss, judged on the retail textures (2026-12-22)
 
+> **Rebuild (pass 328): easier, step 2.** Parallax (section 4) needs 59 more baked shaders today, and one branch in the one lit shader. Do not add it before.
+
 OT3-2510 (classes), OT3-2511 (generator), OT3-2512 (gloss on high), OT3-2580 (`?relief=old` and the pictures). Looked at with a host tool that runs
 the engine's own `normalgen.cpp` and `materials.cpp` over the 4,783 retail textures and draws colour, normal, relit and relief only. **Not seen in the
 game yet**: it needs an engine rebake. No shader changed, so there are no new WebGPU keys (nif-scan: the same 24 mesh materials; ground uses the keys of dirt).

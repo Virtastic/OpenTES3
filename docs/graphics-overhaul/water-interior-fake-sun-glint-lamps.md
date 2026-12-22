@@ -1,5 +1,7 @@
 # Interior water: a glint from a sun that is not there, no glint from the lamps, and a full static redraw
 
+> **Rebuild (pass 328): cheaper, step 2.** The redraw of the whole room for its mirror comes from a list of its own. The glint has landed.
+
 Pass 50, 2026-12-04. Run-free, read-only: `openmw/files/shaders/compatibility/water.frag`,
 `openmw/files/shaders/lib/core/lighting_fragment_impl.glsl`, `openmw/apps/openmw/mwrender/renderingmanager.cpp`
 (`configureAmbient`), `openmw/apps/openmw/mwrender/water.cpp` (`Reflection`), the web settings block in

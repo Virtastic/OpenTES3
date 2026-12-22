@@ -3,34 +3,78 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## Status (pass 327, 2026-12-22, branch `ot3-fan-hf15scen`)
+## Status (pass 328, 2026-12-22, branch `ot3-fan-hf15scen`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
-- **Landed and waiting for a bake:** the map without haze (OT3-2521), bloom without the plain sky (OT3-2522), the figure without the weather and the sky's shine (OT3-2527), no occlusion over fog (OT3-2495), shade counted once (OT3-2420), the figure's smooth edges (OT3-1519), smoke that follows the hour (OT3-1296), a calm creek without surf (OT3-2528), sharper clouds at the horizon (OT3-1292), a dry seabed (OT3-2556), fine grain (OT3-2213), smooth edges on high (OT3-2069, `9c9db6845`).
-- **Decided but not on the branch at 22:10 UTC:** lamp shadows off (`db5582b9f` on `ot3-fan-b2-gfxlight-nolampshadow`). The page still switches them on for every tier.
-- **New this pass:** [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md); the pictures of the first places as a scenario ([`first-ten-minutes.md`](first-ten-minutes.md)); the test for the water cameras ([`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md)).
+- **The WebGPU engine is being rebuilt** (ordered 2026-12-22; plan on `ot3-fan-wgen`, `docs/webgpu-engine/PLAN.md`), after Christmas, in five steps. **Every note it touches has a line "Rebuild (pass 328)" under its title**: obsolete, easier, cheaper or unchanged, and the step. `grep -h "Rebuild (pass 328)" docs/graphics-overhaul/*.md` lists them all.
+- **Landed and waiting for a bake:** the map without haze (OT3-2521), bloom without the plain sky (OT3-2522), the figure without the weather and the sky's shine (OT3-2527), no occlusion over fog (OT3-2495), shade counted once (OT3-2420), the figure's smooth edges (OT3-1519), smoke that follows the hour (OT3-1296), a calm creek without surf (OT3-2528), sharper clouds at the horizon (OT3-1292), a dry seabed (OT3-2556), fine grain (OT3-2213), smooth edges on high (OT3-2069), lamp shadows off (OT3-1178, `f812aee84`), clean ghosts (OT3-2475), grass that draws right (OT3-2494).
+- **New this pass:** [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md) is now a proposal, with corrected counts; where a frame's time goes on the Arc ([`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) section 6).
 - **Not judged yet:** the pictures of the next build; there was none newer than `fa9f1157`.
-- **Changes to engine and shaders for the Christmas release end on 23 December, 12:00 UTC;** all new code on 24 December, 12:00 UTC. The roadmap after it: [`roadmap-after-christmas.md`](roadmap-after-christmas.md).
+- **Changes to engine and shaders for the Christmas release end on 23 December, 12:00 UTC;** all new code on 24 December, 12:00 UTC.
 - **Decisions waiting:** in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). Nothing new from this pass.
 
-## 1. Open top 10
+## 1. The top 10 for a team that starts on 26 December
 
-Order: what everybody sees first, then faults in some weather or place, then what has no agent yet. The ordered roadmap (play order, light in rooms, smooth edges, ghosts, low looks, weather, windows, far shapes, mesh faults, relief, rounder shapes) is not listed again. **The calm creek and the sharper clouds, 3 and 10 in pass 326, have landed.**
+Ranked by what a player sees for each millisecond it costs, **for each tier by itself**. "Main" is the page's main thread, "GPU" the graphics card. **Nearly every cost is computed or a guess**: no look has been timed on an integrated GPU, and no picture of the current build exists. "Rebuild n" = comes with that step; do not build it on the old path.
 
-| # | item | what players get | effort | state | note |
-|---|---|---|---|---|---|
-| 1 | **The new build looked at** | the landed changes above are proven, not only read | one run of s2145, s2005 and s2009 | waits for a bake | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) |
-| 2 | **People ease from one movement into the next** | no more snapping, for everybody, on every tier | a film to look at | in code, off (`?animblend=1`, OT3-2570); s2570 films it, not run yet; then row 72 | [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md) |
-| 3 | **The first places in pictures** | we know how the ship, character creation and the census office look | 30 to 40 minutes on the card | **draft** s2165, read by the scenario reviewer, corrected; to be landed before the bake | [`first-ten-minutes.md`](first-ten-minutes.md) |
-| 4 | **Stronger colours by day** (OT3-2529) | sky and ground closer to the original's | - | in code, off (`?daycolour=1`); one picture pair, then the maintainer | [`day-paler-than-the-original.md`](day-paler-than-the-original.md) |
-| 5 | **Fewer things that appear out of nothing on mid** | barrels, shells and plants are there before one arrives: a pop in 19% of the crossings instead of 62% (counted) | minutes, one picture pair | **draft, tested**; page only | [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md) |
-| 6 | **Lamp posts from afar** (OT3-1406) | a town's lamps no longer appear one cell at a time | - | in code, off (`?farlamps=1`); four pictures of s2009, then the maintainer | [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md) |
-| 7 | **Sharp letters on 4K** (OT3-1521) | text and icons at the screen's own sharpness | not ready: the edges of the world get harder with it | smooth edges (SMAA) have landed for high, so it can be looked at again on the new build | [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md) |
-| 8 | **Grass that draws right** (OT3-2494) | only then can grass be judged | open | cause unknown; one WebGL2 picture is next | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 2 |
-| 9 | **Windows that glow at night** (OT3-1245) | towns that look lived in | not estimated | designed; the window list exists. The windows agent does light through windows by day (OT3-2476), not this | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 5 |
-| 10 | **Fog once, not twice, on the water's bottom** (OT3-1541) | clearer shallows in mist | an hour, one picture pair | **draft, tested**; after Christmas, rebake. Its test can land now | [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md) |
+**Before anything else, on every tier:** look at the Christmas build (s2145, s2005, s2009, and s2097 on a small laptop), and let s2581 on an idle machine say what a draw costs. Both lists below may change with it.
 
-**Just below the list:** clouds without a repeating pattern (OT3-1303).
+### All tiers: costs next to nothing per frame
+
+| # | item | what players get | cost a frame | state |
+|---|---|---|---|---|
+| A | **Files in play order** (OT3-2208) | the first loads in about a quarter of the time (bench) | 0 | built, `ot3-fan-b6-playorder-pick`; the hosted Morrowind files wait for the maintainer's legal answer (row 66) |
+| B | **People ease from one movement into the next** (OT3-2570) | no more snapping | main under 0.1 ms (computed) | in code, off (`?animblend=1`); film s2570, then row 72 |
+| C | **Stronger colours by day** (OT3-2529) | sky and ground closer to the original | next to 0 (a few operations; not measured) | in code, off (`?daycolour=1`); one picture pair, then the maintainer |
+
+### Low (must not get slower)
+
+| # | item | what players get | cost a frame | state |
+|---|---|---|---|---|
+| 1 | **A, B, C** | as above | - | - |
+| 2 | **Lighter rain on water** (`?rainlite=1`, OT3-2503) | steady frames by the sea in rain, and room for the looks below | GPU **-7 ms** with half a screen of sea in rain (computed, UHD 620) | in code, off; pictures |
+| 3 | **Rebuild 1 and 2** (solid things, ground) | more frames on machines held back by the main thread | main: the gate asks for 25% less cull and draw; GPU at most +5% | designed |
+| 4 | **Moonlight** (`?moonlight=1`) | nights lit from where the moon stands | 0 or less | in code, off on low |
+| 5 | **Shoreline, then foam** (`?shore=1`, `?foam=1`) | a sea that meets the land softly | GPU 0.4 + 0.2 ms (computed), paid by `?aniso=8` (0.3 to 0.6) | in code, off; shader bake |
+| 6 | **Windows that glow at night** (OT3-1245) | towns that look lived in | GPU: ten operations on panes; at most 52 small draws | rules and list built; **rebuild 2** |
+| 7 | **People seen as far as on mid** | nobody appears at 3,072 units | today 20 to 25 draws a person; a few in the new path | **rebuild 3** |
+| 8 | **Haze** (`?volfog=1`) | depth in the landscape | GPU 0.7 to 1.1 ms (computed), paid only in rain | in code, off; after s2097 |
+| 9 | **Small plants at the cell edge** | fewer that appear at once | see the note; low has no far objects at all, so no size setting helps | **rebuild 2**, with a fade |
+| 10 | **Stars** (`?stars=1`) | clear nights | GPU up to 1.5 ms (computed) | in code, off; last |
+
+### Mid
+
+| # | item | what players get | cost a frame | state |
+|---|---|---|---|---|
+| 1 | **A, B, C** | as above | - | - |
+| 2 | **Things no longer appear at the cell edge** (OT3-2607) | plants, signposts and barrels are there before one arrives: 5% of the ways into a cell instead of 22%; with 0.003 only 0.4% | main 0.1 to 0.3 ms (computed) | 0.005 built, `0d2b8453e` on `ot3-fan-b6-farshape`; then 0.003, one digit on the page (OT3-2632), after one picture pair |
+| 3 | **Ground drawn once** (OT3-1073) | the same picture, faster | saves 60 to 80 draws in view (counted on high) | built, `cd960fb6b`, off (`?groundpass=1`); replaced by rebuild 2 later |
+| 4 | **Rebuild 1 and 2** | more frames in towns, room for the rest | main: 25% less cull and draw is the gate | designed |
+| 5 | **Lamp posts from afar** (OT3-1406) | a town's lamps no longer appear one cell at a time | a few draws a town (guess) | in code, off (`?farlamps=1`); four pictures, then the maintainer |
+| 6 | **Windows that glow at night** (OT3-1245) | towns that look lived in | as on low | **rebuild 2** |
+| 7 | **Cliffs without drawn-out stone** (OT3-1152) | steep slopes near the player look right | GPU, not measured | built, `789775f4b`, off (`?steepground=1`) |
+| 8 | **Smoke in the wind, wet ground and puddles** (OT3-1337, OT3-1250) | weather one can feel | GPU, not measured | built on `ot3-fan-b6-weather`, off |
+| 9 | **Light through windows by day** (OT3-2476) | soft patches and beams in 19 houses so far | GPU, not measured | first version on `ot3-fan-b6-windows` |
+| 10 | **Grass** (OT3-2585) | meadows | 258 to 393 clumps, 12,000 to 18,000 triangles (computed) | **rebuild 3**; today's grass stays off |
+
+### High
+
+| # | item | what players get | cost a frame | state |
+|---|---|---|---|---|
+| 1 | **A, B, C** | as above | - | - |
+| 2 | **Ground drawn once** (OT3-1073) | the same picture, faster | 123 to 132 ground passes in view become 50 to 56 (counted) | as on mid |
+| 3 | **Simpler far objects** (OT3-1128) | the same picture, faster; then true hills far away | GPU: 19 to 30% fewer far triangles (counted), draws unchanged | built, off (`?farshape=1`, `?farhills=1`) |
+| 4 | **Rebuild 1 and 2** | the room for 7 to 10 | step 1 alone is at the edge of its gate on high (plan) | designed |
+| 5 | **Cliffs without drawn-out stone** (OT3-1152) | as on mid | GPU, not measured | built, off |
+| 6 | **Rounder pots, barrels, posts, trunks** (OT3-2501) | no corners on round things | no more draws; triangles up, not measured | built, `4d18e5eab`, off (`?meshround=1`); shadows need the rule in the plan |
+| 7 | **Windows that glow at night; lamp posts from afar** | towns at night, near and from a hill | small | rebuild 2; in code, off |
+| 8 | **Grass** (OT3-2585) | meadows | 834 to 1,270 clumps, 38,000 to 57,000 triangles (computed) | **rebuild 3** |
+| 9 | **Light that bounces** (`ot3-fan-b7-bounce`) | rooms and streets that are lit, not only lamps | not known | **rebuild 5**; the largest change of all, and the dearest |
+| 10 | **Steady lamp shadows** (part shadow) | shadows by lamplight that do not swing | not known | **rebuild 5** |
+
+**What drops out:** the new build looked at and the first places in pictures (now the condition above), sharp letters on 4K (OT3-1521: look again once smooth edges are seen), fog once on the water's bottom (OT3-1541: a fault, an hour's work, do it when the water is touched). **Just below:** clouds without a repeating pattern (OT3-1303), light through leaves (OT3-1219, step 2).
+
+**The order across the tiers:** A, B and C first, since everyone gets them and they cost nothing. Then what is built and only waits for pictures. The rebuild is the largest single gain in frame time, but nobody sees it by itself; what it makes possible starts with step 2.
 
 ## 1a. Live / shipping (no decision left)
 
@@ -79,7 +123,11 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | WebGPU float32-filterable | [`webgpu-float32-filterable.md`](webgpu-float32-filterable.md) (pass 273: no shipped 32f texture; latent hole guarded by draft f32filt.diff, P3) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
 
-### Pass summaries 293 to 326, newest first
+### Pass summaries 293 to 328, newest first
+
+**What the rebuild changes, things that appear, where the time goes (pass 328):** a line "Rebuild (pass 328)" in 45 notes; [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md) as a proposal, counted again with hills and the sea in the way; [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) section 6 (s2005 on the Arc); a top 10 for each tier.
+
+**The first places, the water cameras' test, what pops (pass 327):** [`first-ten-minutes.md`](first-ten-minutes.md), [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md), [`paging-what-pops-at-the-cell-edge.md`](paging-what-pops-at-the-cell-edge.md).
 
 **The first ten minutes, every other camera, the light judged (pass 326):** [`first-ten-minutes.md`](first-ten-minutes.md) (start page to Balmora, eleven places, what is in time for Christmas), [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md) (map, figure, water, sky, shadows, rain shelter: which look reaches which, and the rule), [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 1a (s2005 on `fa9f1157`), [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md) (picked up again, with a draft).
 

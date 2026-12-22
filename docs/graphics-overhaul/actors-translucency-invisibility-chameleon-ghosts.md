@@ -1,5 +1,7 @@
 # Translucent actors: Invisibility, Chameleon, phase ghosts and the distance fade
 
+> **Rebuild (pass 328): easier, step 3.** A fading person moves to a blended list, sorted per person and drawn depth first, so no inside shows (`people.md`). No more work on the old path.
+
 **Priority: P2** (TR1, TR2), **P3** (TR3, LOOK CALL). Notes only, from the engine code; no run. Not covered before
 (INDEX, archive: `effects-spells-in-depth.md` only lists which effects are relayed). Neighbours:
 `effects-night-eye-light-spell-vision.md` (the other relayed "vision" effects), `actors-low-tier-pop-in.md`

@@ -3361,3 +3361,13 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `first-ten-minutes.md`: no stills of the ship, creation or office exist. Scenario draft s2165, read by the scenario reviewer and corrected; not run.
 - `cameras-that-are-not-the-eye.md`: draft test `sidecameras-guard.diff`; the fog of the water cameras waits until after Christmas.
 - No new build to judge. Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 328 (what pops, as a proposal; what the rebuild changes; where the time goes)
+
+- `paging-what-pops-at-the-cell-edge.md` rewritten. A walk through every row of cells, with far pieces kept as built and with hills and the sea in the way: mid shows a pop at 22% of 3,254 crossings on land (pass 327's 62% did not look at hills). 0.005 (OT3-2607, landed on
+  `ot3-fan-b6-farshape` during the pass): 5%. 0.003: 0.4%. `lod factor` does not matter. Ticket OT3-2632. Tool kept in `~/opentes3-work/gfx-diffs-combined/tools-pass328/`.
+- A line "Rebuild (pass 328)" in 45 notes: obsolete, easier, cheaper or unchanged, and the step of `docs/webgpu-engine/PLAN.md`.
+- `hotfix15-webgpu-proof.md` section 6: the rehearsal of `fa9f1157`. No graphics time in the logs. Recording the draws is 41 to 57% of the frame on high; what kept draws should save does not show; loaded machine.
+- INDEX: the top 10 is now three lists, low, mid and high.
+- Notes only; no bake, sweep, push or deploy. Two of this pass's runs were stopped by itself (a wrong constant; a longer question).

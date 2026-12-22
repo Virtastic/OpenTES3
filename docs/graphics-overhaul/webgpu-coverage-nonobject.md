@@ -1,5 +1,7 @@
 # WebGPU coverage: terrain, water, sky, groundcover, spell VFX, post-processing (pass 307)
 
+> **Rebuild (pass 328): smaller, step by step.** Ground leaves it in step 2, plants and effects in step 3; water, sky and post-processing stay.
+
 OT3-1065, notes only. This pass runs the same check as pass 306 ([`webgpu-permutation-scan.md`](webgpu-permutation-scan.md)) on
 everything that is not an ordinary object. Question: on the hotfix 15 defaults (real water, HDR, SSAO, volfog on
 mid/high, generated normals 1/2, bloom), which runtime shader keys does `wasm-build/webgpu/permutations.mjs` miss?

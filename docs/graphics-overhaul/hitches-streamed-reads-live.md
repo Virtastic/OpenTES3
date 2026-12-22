@@ -1,5 +1,7 @@
 # Live hitches are streamed reads, and voice lines lead (passes 321, 322)
 
+> **Rebuild (pass 328): not helped by any step.** Three quarters of the long freezes wait for a file. Files in play order and in small bites do more against freezes than the whole rebuild.
+>
 > **Pass 323 corrects the counts below.** The page names at most **30 slow reads a page**, and only those over 300 ms; 11 sessions hit
 > that limit, mostly while loading. The rankings are therefore cut short and the totals too low. Telemetry without that limit: the game
 > stood still **448 s in 9.7 visible hours**, in 6,859 reads; the named ones explain about 170 s of it. The "unexplained 0.4 s" is not a sleeping connection

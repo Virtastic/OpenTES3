@@ -1,5 +1,7 @@
 # Shadows: what each tier gets, what still looks wrong, and the cheapest wins (OT3-1065, pass 259)
 
+> **Rebuild (pass 328): easier, step 2.** The maps are drawn from the new lists, without a walk per map. SH3 (bias) has to be judged again there; finer shapes hang on it.
+
 **Priority: P1** (SH1 the iGPU cap, SH2 a 4-tap PCF on mid/high), **P2** (SH3 slope-scaled bias review, SH4 actor-only
 on low, SH5 indoor policy), **P3** (SH6 player contact shadow). Notes only, from a code read of hotfix 13
 (engine `541aa95e601e`, which carries OT3-1415's world-anchored fit and OT3-1670's cached disabled-shadow dummy). No run.

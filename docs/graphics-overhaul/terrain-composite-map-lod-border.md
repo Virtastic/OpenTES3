@@ -1,5 +1,7 @@
 # Terrain composite maps: the look change at the one-cell LOD border (OT3-1065, pass 39)
 
+> **Rebuild (pass 328): obsolete, step 2.** The ground is drawn in one pass with all its layers and the composite maps go (part terrain; 16 MB for 84 cells, computed). WebGL2 keeps them.
+
 **Priority: P2** (CM1), P3 (CM2, CM3). Terrain and realism track, next to `terrain-texture-transitions-height-blend.md`
 (HB1-HB4), R5 (OT3-1157, generated normal and gloss maps), OT3-917 (the `?complevel`/`?compres` A/B parameters), OT3-955
 (composite maps and vertex LOD, decided: keep) and the archived `meshes-distant-land-objects.md`. Notes only. Worked out

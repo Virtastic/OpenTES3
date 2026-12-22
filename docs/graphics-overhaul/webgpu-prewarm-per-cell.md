@@ -1,5 +1,7 @@
 # WebGPU per-cell pipeline prewarm and a shipped baseline list (OT3-1065 pass 315)
 
+> **Rebuild (pass 328): obsolete, step 2.** G1, G2 and G5 were never built and need not be: solid things take about 3 shaders a tier.
+
 **Status 2026-12-22 (OT3-1836):** G3, G4 and the shared limiter (section 6) are built: the list is keyed by
 `wgsl/content.hash` (written by `wgsl-bake.mjs`), holds 256 entries with the least recently seen out first, an
 entry unused for 8 sessions goes, and lists of other shaders are removed on save. The draws' own async

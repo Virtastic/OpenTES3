@@ -1,5 +1,7 @@
 # WebGPU permutation scan: retail NIF materials against the hand list (pass 306)
 
+> **Rebuild (pass 328): obsolete for solid things, step 2.** The list of materials shrinks to the few variants of part material.
+
 OT3-1065, notes only. This is gap 3 of [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md): instead of guessing
 which NIF material combinations exist, scan the retail meshes and diff them against `OBJECT_MATERIALS` in
 `wasm-build/webgpu/permutations.mjs`. Head `dc6428379`, 2026-12-13.

@@ -1,5 +1,7 @@
 # WebGPU permutation budget (pass 278, OT3-1065, notes only)
 
+> **Rebuild (pass 328): obsolete for objects, step 2.** With one lit shader a new look is a value, not a second copy of every module. New defines for objects should wait for it.
+>
 > **Pass 310:** the sync-pipeline stall this note budgets is mitigated by OT3-1789/1792 (async creation + prewarm) in hotfix 15.
 
 Each new `[Shaders]` define that the page can flip per tier or per URL makes a second copy of every

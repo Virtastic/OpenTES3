@@ -1,5 +1,7 @@
 # The WebGPU path still spends 0.6-0.8 ms a frame reading the clock (pass 44, profile read)
 
+> **Rebuild (pass 328): obsolete after step 3.** The new path reports `cullMs` and `encodeMs` as a whole and has no clock per draw.
+
 Priority: P2 (WT1), P3 (WT2, WT3). Engine C++ only (`wasm-build/webgpu/`): engine rebake, no peer change, no assets,
 no licence questions. WebGPU renderer only; WebGL2 is not affected.
 

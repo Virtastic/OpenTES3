@@ -1,5 +1,7 @@
 # Particles and magic effects: draw cost, emitter LOD, WebGPU parity, what friends see
 
+> **Rebuild (pass 328): partly obsolete, step 3.** PE3 (one draw for many systems) falls to the new path. PE1 and PE2 save the simulation on the CPU, which stays: still worth building.
+
 Pass 261 (2026-12-09). Notes only, code read of `OpenTES3` at `f7f02ed66` (hotfix 13 tree); no run, no frame.
 Priority: **P2** (PE1 freeze-on-cull, PE2 tier/distance emission scale), **P3** (PE3 batched additive systems,
 PE4 tiny-system cull). This note covers what the earlier particle notes left open: **per-emitter CPU and draw cost

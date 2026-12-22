@@ -1,5 +1,7 @@
 # Grass takes the ground's colour: land vertex colour per groundcover instance (pass 319)
 
+> **Rebuild (pass 328): obsolete, step 3.** The new grass takes the ground's colour from its plant map (`grass-made-on-the-gpu.md`). `?grass=1` stays off until then.
+
 Area: groundcover / looks. Notes only (OT3-1065). Looks-gap item 2 (`looks-gap-vs-modded.md`). Head read: `d7d299633`.
 Multiplayer impact: none (client-local; the land data and the procedural seed are the same for every player).
 

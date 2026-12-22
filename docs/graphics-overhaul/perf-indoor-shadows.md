@@ -1,5 +1,7 @@
 # Interior shadows: worth their cost in the browser? (OT3-1065, pass 212)
 
+> **Rebuild (pass 328): easier, step 2.** A room's shadow view is drawn only when something in it moved (`SHADOW.md`).
+
 Notes only. Pass 210 found that interiors keep their shadow pass (OT3-1187's sunless skip is outdoors only). This note
 asks whether that pass earns its cost indoors, per tier, and gives a recommendation. Every number is from code or from
 earlier measurements; no interior shadow pass has been measured on its own.

@@ -1,5 +1,7 @@
 # WebGPU render-target out-of-memory step-down (pass 314, OT3-1065, notes only)
 
+> **Rebuild (pass 328): to be extended, step 1.** The new buffers need the same out-of-memory answer; theirs is to give the group back to the old path.
+
 Implementation design for top-5 item 2 of pass 309 ([`webgpu-memory-and-rt-failures.md`](webgpu-memory-and-rt-failures.md)),
 left open by OT3-1799. Head read: `e0ef17a5f`. No code from this ticket; estimates are marked as such.
 **Pass 321:** built as OT3-1822 (`0f4685e74`) and OT3-1732 (`5991fc15e`), unproven. None of its figures used `usedMb`, so all stand.

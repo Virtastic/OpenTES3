@@ -1,5 +1,7 @@
 # WebGPU: bindResources asks for every uniform again on the 63% of draws that share the previous draw's state
 
+> **Rebuild (pass 328): obsolete, steps 1 to 3.** A recorded draw asks for nothing. No more trimming of `bindResources`.
+
 Pass 48 (2026-12-04). This note is run-free. It uses the Dec 1 frame profiles
 (`~/opentes3-work/logs/wg10-2-webgpu-sky/webgpu-*.cpuprofile` and `*.profile.json`'s `perf` counters), with wasm
 names from `wgbeat10`'s `openmw.js.symbols`, and `wasm-build/webgpu/wgpu_scene.cpp` and

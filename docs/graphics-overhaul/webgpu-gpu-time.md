@@ -1,5 +1,7 @@
 # GPU time per frame on WebGPU (pass 322)
 
+> **Rebuild (pass 328): needed at the gate, step 1.** The gate limits graphics time on low. Every new pass has to write its two timestamps, or `gpuParts` hides it.
+
 OT3-1065; ticket OT3-1893, committed on ot3-fan-b2-stalls, not baked yet.
 
 **Why.** WebGPU is the default renderer, and every live line of it said `gpuMs=-`. So "+0 ms on the low tier" could not be checked

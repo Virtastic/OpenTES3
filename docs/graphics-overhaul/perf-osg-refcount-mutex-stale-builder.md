@@ -2,6 +2,8 @@
 
 # OSG reference counts still go through a pthread mutex: the OT3-1162 fix never reached an engine image
 
+> **Rebuild (pass 328): obsolete, steps 1 to 3.** What is left (RC2) shrinks with every draw that leaves OSG. Do not start it for WebGPU.
+
 Pass 46 (2026-12-04), following pass 45's lead: `__pthread_mutex_lock` + `unlock` cost 0.8-1.1 ms of self time
 a frame, called from cull (`CullVisitor::reset`, `createOrReuseRenderLeaf`, `pushModelViewMatrix`,
 `StateGraph::prune`/`~StateGraph`) and from `WgRenderLeaf::render`. Priority **P1**. It costs nothing to fix and

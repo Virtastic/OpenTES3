@@ -1,5 +1,7 @@
 # Memory budget on low-end devices (pass 191, 2026-12-04)
 
+> **Rebuild (pass 328): to be watched, step 1 on.** New memory comes on top while both paths exist: about 0.3 KB a group in step 1; about 27 MB if part cull's design is taken (`cull.md`, computed).
+>
 > **Pass 321: every `usedMb` figure here is wrong** (the counter only drifts down; finding 424, OT3-1819). The
 > 456-651 MB baseline, its breakdown, the low-tier sum, the 1100/1600/2200 budgets and K7 fall; K1's 80-200 MB and the GPU
 > figures stand. `usedMb` is `sbrk(0)` from OT3-1819 on and never falls: K1's and K34's A/B need two boots. See

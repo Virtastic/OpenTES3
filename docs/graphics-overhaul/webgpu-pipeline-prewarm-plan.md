@@ -1,5 +1,7 @@
 # WebGPU pipeline prewarm and a compile-time counter (OT3-1649)
 
+> **Rebuild (pass 328): obsolete, step 2.** Few pipelines, all known at the start.
+>
 > **Stale (pass 310):** the prewarm is no longer a plan. OT3-1789 (`38c892614`, async pipelines, <= 2 sync per frame) and OT3-1792 (`1cb6e8cc3`, localStorage loading-screen prewarm) implement sections 3-4 for hotfix 15. Per-cell prewarm (section 5) is still open. Proof: `hotfix15-webgpu-proof.md`.
 
 Ticket: OT3-1649 (split from OT3-1074, the WebGL2 telemetry ticket, on 2026-12-04). The counter is applied

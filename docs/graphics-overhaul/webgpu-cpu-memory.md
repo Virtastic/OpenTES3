@@ -1,5 +1,7 @@
 # WebGPU CPU-side memory: texture copies (K1 for WebGPU) and buffer arenas by tier
 
+> **Rebuild (pass 328): unchanged in step 1.** The new path uses today's arenas and textures, so nothing is held twice. Freed picture copies (`?wgunref=1`) must stay readable for part material's arrays in step 2.
+>
 > **Pass 321: every `usedMb` figure here is wrong** (the counter only drifts down; finding 424, OT3-1819). Drop
 > the "Typical usedMb" column and the percentages below; the texture sizes stand (estimates). K1 is built, off by default:
 > OT3-1653, `?wgunref=1`, with `unrefMb=` counting the freed bytes. See [`used-memory-rebase.md`](used-memory-rebase.md).

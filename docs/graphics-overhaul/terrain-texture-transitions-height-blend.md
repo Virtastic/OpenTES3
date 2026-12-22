@@ -1,5 +1,7 @@
 # Terrain texture transitions: the 7.3 m crossfade and the grid staircase (OT3-1065, pass 38)
 
+> **Rebuild (pass 328): obsolete as written, step 2.** Better borders are part terrain's (`ot3-fan-b7-groundblend`). HB4 has no meaning in one pass. What was measured here still counts.
+
 **Priority: P2** (HB1, HB2), P3 (HB3, HB4). Realism track, next to R5 (OT3-1157, generated normal and gloss maps),
 OT3-1073 (single-pass terrain, shipped as the grouped passes), OT3-1143 (terrain detail texture), OT3-1152 (triplanar on
 steep slopes) and `terrain-vertex-colour-baked-shade.md`. Notes only. Measured on the retail masters and BSAs

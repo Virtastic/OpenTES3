@@ -1,5 +1,7 @@
 # The local map's render-to-texture at a cell crossing (pass 43, code read)
 
+> **Rebuild (pass 328): not reached until the end.** Maps stay on the old path to the last step, and each map camera still draws more than once (`localmap.cpp`, `mFramesLeft(3)`). LM1 and LM4 are worth doing now.
+
 Priority: P2 (LM1, LM2), P3 (LM3, LM4). Engine C++ only: engine rebake, and a peer rebuild only because the peer
 links the same mwrender (the peer draws nothing, so its cost does not change). No assets, no licence questions.
 

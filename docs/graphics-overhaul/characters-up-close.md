@@ -1,5 +1,7 @@
 # Characters and NPCs up close (pass 276, OT3-1065, notes only)
 
+> **Rebuild (pass 328): overruled, step 3.** Section 7 puts skinning on the GPU last; the maintainer has ordered it. Its numbers stand: 1.5 to 2 ms at 30 people, and most of what a person costs is scripts, animation and movement, which the rebuild does not touch.
+
 The most common fidelity complaint about Morrowind is faces and bodies: low-poly heads, 256px face
 textures, seams at the neck and wrists, flat lighting on skin, hair cards with hard cutout edges.
 This note says what we render now, what a browser can realistically add, what can and cannot be

@@ -1,5 +1,7 @@
 # Upstream removed the water refraction RTT: one whole scene pass less (OpenMW !5501)
 
+> **Rebuild (pass 328): obsolete, step 2.** !5501 was worth it for the second walk through the scene on the CPU. From a list that walk costs next to nothing. The graphics time of the pass stays, so look again at low.
+
 Pass 60 (2026-12-04). Run-free: upstream MR text, our `openmw/` tree and `play/index.html`. Priority **P1**
 (the largest CPU saving upstream made since our fork), **effort L**, port only after a look A/B.
 

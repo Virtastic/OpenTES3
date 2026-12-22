@@ -138,3 +138,41 @@ On live WebGL2, where the same link is visible: 78 programs in 37 windows, 18.7 
 
 The failures on `0bc4bf81a` were not about the picture either: a log line read wrongly (s1713, `0eb140d52`), a spell the server refuses (s1717, `e0b8f6e9f`), the login repair (s1726, `0ec72ba60`). s1713, s1726, s1811 and s1813 have passed since on `2e333f582`.
 4 of 12 boots stood about three minutes on the loading screen (OT3-2223, `8c5a781ca`): leave such boots out of any loading time.
+
+## 6. The rehearsal of `fa9f1157` on the Arc: where a frame goes (pass 328, 2026-12-22)
+
+Read from `~/opentes3-work/logs/rc-fa9f1157/` (s2005 in `lightlooks.log`, 21:00 UTC, and the `[gpu] perf` lines of the other runs). WebGPU, Arc A750.
+
+**What these logs cannot say.** There is **no graphics time in them at all**: s2005 starts with `gputime=0`, and `drawMs=0` means "not measured". The time of OSG's cull is not in them either. The machine was
+overloaded: load average 68 to 72 during s2005, 94 to 130 around it, on 32 cores (`sar -q`). So no absolute time here is a verdict; only shares and counts are.
+
+| s2005, high, before any extra look | draws | frame, p50 | recording the draws | share |
+|---|---|---|---|---|
+| Balmora, moonless night | 3,250 | 86.3 ms | 48.5 ms | 56% |
+| Balmora, afternoon | 2,418 | 74.8 ms | 40.2 ms | 54% |
+| Balmora, moonlit | 2,206 | 69.2 ms | 37.1 ms | 54% |
+| Vivec canton | 2,098 | 73.8 ms | 42.0 ms | 57% |
+| Seyda Neen, morning | 2,088 | 67.4 ms | 34.3 ms | 51% |
+| Seyda Neen, docks | 1,620 | 56.8 ms | 31.2 ms | 55% |
+| canton waistworks | 1,078 | 40.2 ms | 21.6 ms | 54% |
+| Arrille's | 674 | 31.9 ms | 15.6 ms | 49% |
+| Balmora Mages Guild | 232 | 21.1 ms | 8.7 ms | 41% |
+| Arrille's, **low** | 536 | 27.1 ms | 10.7 ms | 39% |
+| Mages Guild, **low** | 168 | 17.6 ms | 5.3 ms | 30% |
+
+- **The main thread is where the time goes, and it follows the number of draws.** Best straight line through 16 calm views: recording = 4.9 ms + 14.6 µs a draw; the whole frame = 15.4 ms + 24.1 µs a draw. So a draw costs
+  about 10 µs more outside the recording (cull and the walk before it, a reading of the fit, not a measurement).
+- **Handing the frame over is small** (0.4 to 1.5 ms), and playing back kept draws too (0.4 to 2.6 ms). No pipeline and no bind group was made in these windows.
+- **Draws are kept now** (0 before OT3-2234): 70 to 77% in outdoor and large indoor views. In a small room on low it is 52 of 158, but only about 72 of those 158 belong to the scene; the rest are the interface and the last passes, which are never kept (read from the counts).
+  The log's own reason for a scene draw that is not kept (OT3-2277) is nearly always `moved`: 95 to 480 a frame in the larger views, 13 in a small room; next `kind`, 5 to 29. **What moves there is not known**, and it is worth a look: it is the part no step before 3 takes away if it is people.
+- With moonlight, contact shadows and warm lamps on, single frames of 155 to 216 ms came in the four night views, without more draws and without new pipelines. Cause unknown; the load cannot be ruled out. OT3-2458 makes s2005 name them.
+
+### Against 2026-12-01
+
+Then (quiet machine, `docs/WEBGPU.md` round 10): Balmora street 1,762 draws, 31.8 ms: cull 7.4, recording 14.7 (8.3 µs a draw), the rest 10.5.
+
+Absolute times cannot be compared, but recording against everything else in the same frame can, roughly: it was **0.86 to 0.92** then and is **1.03 to 1.32** outdoors tonight. If the rest of the frame is taken as the
+yardstick for how slow the machine was (about twice), a draw costs about 8 µs again. **So what kept draws were expected to save does not show** (23 to 40% a draw on the bench, `docs/WEBGPU.md` round 11). Reasons that could hide it: other views and hour, a longer view
+on high, more looks, load that hits one part harder than the other. This is a warning, not a finding: **s2581 on an idle machine must read this first**, since step 1 of the rebuild rests on the same idea (draws that are recorded once).
+
+**For the rebuild:** the logs agree with its order. Fewer and cheaper draws on the main thread first. Nothing here says whether graphics time is a limit anywhere, and on small laptops nobody knows.

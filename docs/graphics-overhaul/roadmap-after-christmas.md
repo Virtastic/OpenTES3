@@ -1,5 +1,7 @@
 # Graphics after Christmas: a roadmap in twelve steps (pass 324)
 
+> **Rebuild (pass 328): partly overruled.** Skinning people on the GPU is ordered now (step 3), and OpenMW's water without its extra picture (!5501) is not needed (step 2). Steps 1 to 3 of this roadmap do not depend on the rebuild and should not wait for it.
+
 OT3-1065, 2026-12-22, for the maintainer. Everything here comes after the release of 25 December. **Days** are working days of one agent with tests, without the bake and the proof runs.
 **Rebake** means a new engine build; "page" means only the web page changes. Nothing here needs bought assets, and nothing adds to the HUD.
 

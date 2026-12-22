@@ -1,5 +1,7 @@
 # Every camera that is not the player's eye (pass 326)
 
+> **Rebuild (pass 328): easier, step 2.** Every view then has a list and settings of its own. The rule here should be kept: a look reaches a side view only when that view asks for it. The second frame block must be filled per view for that.
+
 OT3-1065, notes only, 2026-12-22, code of `ot3-fan-hf15scen` at 21:00 UTC. **Everything here is read in the code; nothing was
 seen in a picture** unless it says so. It replaces section 4 of [`pictures-2026-12-22.md`](pictures-2026-12-22.md).
 

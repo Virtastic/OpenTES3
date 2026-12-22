@@ -1,5 +1,7 @@
 # Best looks per millisecond on the low tier, WebGPU (pass 321)
 
+> **Rebuild (pass 328): not paid by the rebuild.** Steps 1 to 3 save main-thread time, and every look in this list costs graphics time. Their savings (`rainlite`, `aniso=8`) are still needed.
+
 OT3-1065, notes only. Budget rule (`perf-budget.md`): low is **+0**, so a look that costs anything needs a saving beside it.
 
 **Measured** on low: post AA -0.05 ms p50 (Arc), and one live low session at 60 fps with 7.5 ms engine frames. Nothing

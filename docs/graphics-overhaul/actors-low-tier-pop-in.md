@@ -1,5 +1,7 @@
 # Low tier: NPCs pop in and out 43 m away (actors processing range 3072) (OT3-1065, pass 58)
 
+> **Rebuild (pass 328): cheaper, step 3.** AP1's price is 20 to 25 draws a person. With everybody in a few draws (part people) low can show people as far away as mid does. Their bones still move on the CPU.
+
 **Priority: P2** (AP1), **P3** (AP2). Look track, next tier after the top 10. Notes only, no run.
 
 ## What we have now

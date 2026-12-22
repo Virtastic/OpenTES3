@@ -1,5 +1,7 @@
 # Round 4 candidates: the big gaps left after rounds 1-3 (pass 296, OT3-1065, notes only)
 
+> **Rebuild (pass 328): changed, step 3.** Grass from the player's own plants is part plants of the rebuild. The other rows have landed or were withdrawn.
+
 Rounds 1-3 (hotfix 15 fx, round-2 look rows, hotfix 16 = rows 39-43) close distance, motion, sky and AA.
 The maintainer's remaining asks are **groundcover, better water, indoor light shafts, character contact
 shadows and night lighting**. Read from head `12b17dbc6`. Every item obeys pass 278's rule

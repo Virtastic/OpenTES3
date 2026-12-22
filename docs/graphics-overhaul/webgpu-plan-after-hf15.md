@@ -1,5 +1,7 @@
 # WebGPU work plan after hotfix 15 (pass 316)
 
+> **Rebuild (pass 328): partly obsolete, step 2.** Do not build W10 and W11 (lists per cell, shipped baseline). W8 stays; W14 is closed.
+>
 > **Status, pass 321 (2026-12-22). 9 of 16 items are built, none proven; most sit on agent branches.**
 >
 > | item | state |

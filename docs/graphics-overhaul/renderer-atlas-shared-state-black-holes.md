@@ -1,5 +1,7 @@
 # s992 black holes: every texture atlas is named "atlas", so different atlases get shared (OT3-1450)
 
+> **Rebuild (pass 328): obsolete, step 2.** Texture arrays do what the atlas is for. The atlas should not be built for groups on the new path.
+
 Pass 121, 2026-12-04. Research by code read, the retail data and the existing s992 screenshots; no run. Priority
 **P1** (a visible regression against 88b3e8a1 on both renderers, live since the atlas started building on retail).
 **Merged (pass 122):** the coordinator applied it to OpenTES3 as `281a3556c` (OT3-1450, a bug fix, rides hotfix 10; proof s992 on both renderers, then s1283, after the rebake). Was ready patch: `~/opentes3-work/gfx-diffs-combined/renderer-atlas-shared-state-black.diff` (sha256 `a6a135bbf2a2`),

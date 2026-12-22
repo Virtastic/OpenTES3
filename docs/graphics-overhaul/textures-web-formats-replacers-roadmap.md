@@ -1,5 +1,7 @@
 # Textures: what we ship, web formats, replacer packs and licences, ranked plan (pass 265)
 
+> **Rebuild (pass 328): a new condition, step 2.** An array holds one size and one format, and Balmora alone needs 26 to 35 kinds (`material.md`). Whatever changes sizes or formats goes through part material first.
+>
 > **Pass 323:** how coarse the retail textures are, and a licence-free way to sharper surfaces (the texture's own grain):
 > [`textures-sharper-up-close.md`](textures-sharper-up-close.md). Texture memory is now computed: 15.5 MB for Balmora with its view, not 80-200 MB.
 

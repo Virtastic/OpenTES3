@@ -1,5 +1,7 @@
 # The cull rebuilds part of OSG's StateGraph every frame, because the light-list StateSets are new each frame
 
+> **Rebuild (pass 328): obsolete, steps 1 to 3.** SG1 has landed; what remains goes with the draws. A group's lights are written only when their choice changes.
+
 Pass 48 (2026-12-04). This note is run-free. It uses the Dec 1 frame profiles in
 `~/opentes3-work/logs/wg10-2-webgpu-sky/*.cpuprofile`, with wasm names from `wgbeat10`'s `openmw.js.symbols`
 (caller and callee time per function, from the profile's call tree), and the OSG and OpenMW code. Times are per

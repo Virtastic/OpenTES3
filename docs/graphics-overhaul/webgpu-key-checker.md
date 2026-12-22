@@ -1,5 +1,7 @@
 # WebGPU key-coverage checker (pass 313)
 
+> **Rebuild (pass 328): smaller, step 2.** Solid things need about 3 shaders a tier (`material.md`). The checker stays needed until the old path has no draw left.
+
 **Status 2026-12-22 (OT3-1833): built.** `wasm-build/webgpu/keycheck.mjs`, `keycheck.json` (the allow list and the
 switch table), `nif-materials.json` from `tools/nif-scan.mjs`, `server/test/webgpu-keycheck.test.ts`. It
 differs from the draft below in four ways: the materials and which meshes are worn, carried or enchantable come
