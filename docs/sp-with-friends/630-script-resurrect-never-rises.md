@@ -8,7 +8,8 @@
     the innocent of the Rite of the Wolf Giver (RitualTransform: `GetDeadCount > 1` writes BM_WolfGiver 120, the cure) and
     Karrod killed outright in his duel. The first death is the character's own `dead` fact, so the script's Resurrect was refused
     (`absent_in_phase`) and nothing took the fact back. She stayed dead at `deathvar` 1: CO_10 30 asks for 3 on all four
-    spriggans, a grove spriggan cannot be searched for her seeds before 3, and the cure never came.
+    spriggans, a grove spriggan's body cannot be opened before 3, and the cure never came. (Corrected with OT3-2531: the seeds of BM_Trees
+    lie on the riekling, so that quest could be finished; CO_10 and the cure could not.)
   - **Shared deaths.** `BM_spriggan` (Solstheim's forest lists) and ColonySpriggan2 and 3 did rise, but every client zeroed the
     script's variables on each revive (OT3-833, meant for a death the server forgot). `deathvar` went back to 0 each time: she
     rose for ever and her body could never be opened.
