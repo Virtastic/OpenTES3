@@ -190,7 +190,8 @@ export interface EscortDeps {
   /** Finding 414: the character's waits, and the write of one (undefined = drop it). */
   waits?(charId: string): Record<string, EscortWait> | undefined;
   setWait?(charId: string, refKey: string, w: EscortWait | undefined): void;
-  /** Finding 496: does this character's own journal hold a quest that moves this NPC? (absent = yes) */
+  /** Finding 496: does this character's own journal hold a quest that moves this NPC? undefined = no quest
+   *  names it (finding 750: whose it is, is who told it to follow). No such dep = yes. */
   onQuest?(charId: string, home: string, refKey: string): boolean | undefined;
   /** Finding 496: the character's guest marks, and the write of one (undefined = drop it). */
   guests?(charId: string): Record<string, EscortGuest> | undefined;
@@ -748,7 +749,9 @@ export class EscortForks {
     return true;
   }
 
-  private onQuest(charId: string, home: string, refKey: string): boolean { return this.deps.onQuest?.(charId, home, refKey) ?? true; }
+  /** Asked of whoever did not start the walk. Finding 750: an NPC no quest names (the slaves) is theirs only who
+   *  told it to follow; taken as everybody's, a friend's slave was gone from its place for all who stood by. */
+  private onQuest(charId: string, home: string, refKey: string): boolean { return this.deps.onQuest ? this.deps.onQuest(charId, home, refKey) === true : true; }
   private guest(charId: string, refKey: string): EscortGuest | undefined { return this.deps.guests?.(charId)?.[refKey]; }
   private mark(charId: string, refKey: string, g: EscortGuest | undefined): void {
     if (g || this.guest(charId, refKey)) this.deps.setGuest?.(charId, refKey, g);
