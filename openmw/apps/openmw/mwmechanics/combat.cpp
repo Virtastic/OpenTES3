@@ -726,16 +726,15 @@ namespace MWMechanics
         if (!isAggressionCapable(actor))
             return false;
 
-        // OT3-1454: a clan vampire spares an avatar of its clan (mwmp/clanlair.hpp). Vanilla's
-        // Vampire_<Clan> reads the peer's own player, so the shared Fight says 90 for everyone.
+        // OT3-1454: a clan vampire spares an avatar of its clan, and Marara any vampire (finding 980;
+        // mwmp/clanlair.hpp). Their scripts read the peer's own player, so the shared Fight says 90.
         if (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum()))
         {
             const ESM::RefId script = actor.getClass().getScript(actor);
-            const std::string_view specials
-                = script.is<ESM::StringRefId>() ? MWMP::clanSpecialsFor(script.getRefIdString()) : std::string_view{};
-            if (!specials.empty()
-                && target.getClass().getCreatureStats(target).getSpells().hasSpell(
-                    ESM::RefId::stringRefId(specials)))
+            const auto& spells = target.getClass().getCreatureStats(target).getSpells();
+            if (script.is<ESM::StringRefId>()
+                && MWMP::vampireSpares(script.getRefIdString(),
+                    [&](std::string_view id) { return spells.hasSpell(ESM::RefId::stringRefId(id)); }))
                 return false;
         }
 
