@@ -59,7 +59,7 @@ async function runClient(ctx, renderer) {
   const out = { renderer, problems: [], shots: [] };
   let c = null;
   try {
-    c = await bootClient(ctx, renderer, `depth-${renderer === 'webgpu' ? 'gpu' : 'gl2'}`);
+    c = await bootClient(ctx, renderer, `depth-${renderer === 'webgpu' ? 'gpu' : 'gl2'}`, DEPTH_PLAN.query);
     out.tag = c.renderer?.tag;
     out.problems.push(...await sameWorld(ctx, c, { hour: HOUR, regions: SEYDA_REGIONS, weather: CLEAR }));
     let at = null, here = null;

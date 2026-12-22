@@ -33,7 +33,7 @@ function cString(file: string, needle: string): string {
 }
 
 test('OT3-252: s1010 toggles every shipped technique live at fixed views and boots MSAA with post', opts, async () => {
-  const { POST_PLAN, CHAINS, TECHNIQUES, VIEWS, viewOf } = await lib();
+  const { POST_PLAN, DEPTH_PLAN, CHAINS, TECHNIQUES, VIEWS, viewOf } = await lib();
   // The shipped techniques are the files in the VFS.
   for (const t of TECHNIQUES) assert.ok(existsSync(join(ROOT, 'fsroot', 'resources', 'vfs', 'shaders', `${t}.omwfx`)), `${t}.omwfx is shipped`);
   const drawn = new Set(Object.values(CHAINS).flat());
@@ -64,8 +64,12 @@ test('OT3-252: s1010 toggles every shipped technique live at fixed views and boo
   // Row 35 (2026-12-10): bloom (mid/high, HDR on) sits between them; the live boot turns it off too.
   assert.ok(page.includes("if (__godrays) chain.push('godrays');"), 'god rays in the default chain');
   assert.ok(page.includes("if (__bloom) chain.push('bloomlinear');\n                   chain.push('adjustments');"), "the page's default chain ends in bloom, then adjustments");
-  assert.match(POST_PLAN.live.query, /[?&]godrays=0\b/, "the live boot's start is adjustments alone");
-  assert.match(POST_PLAN.live.query, /[?&]bloom=0\b/, "the live boot's start is adjustments alone (no bloom)");
+  // Whatever the page puts in its default chain is switched off by the live boot's query.
+  const key: Record<string, string> = { bloomlinear: 'bloom' };
+  const pushed = [...page.matchAll(/chain\.push\('(\w+)'\)/g)].map((m) => m[1]!).filter((n) => n !== 'adjustments');
+  assert.ok(pushed.length >= 3, pushed.join());
+  for (const n of pushed) assert.match(POST_PLAN.live.query, new RegExp(`[?&]${key[n] ?? n}=0(?:&|$)`), `${n} is in the default chain`);
+  for (const q of [POST_PLAN.live.query, POST_PLAN.msaa.query, DEPTH_PLAN.query]) assert.match(q, /[?&]hdr=0(?:&|$)/);
 });
 
 test('OT3-252: chainCommands takes any chain to any other with the HUD\'s two calls', opts, async () => {
@@ -201,9 +205,10 @@ test('OT3-252: s1010 is wired: skips off WebGPU, both renderers, the live chain 
   const s = read('wasm-build/mp-scenarios/s1010-webgpu-post.mjs');
   const run = read('wasm-build/mp-scenarios/_abrun.mjs');
   assert.ok(s.includes('const skip = acceptSkip(ctx);') && run.includes('if (!webgpuMode(process.env.SMOKE_GL))'), 'a webgl2-only container skips it');
-  assert.ok(run.includes("export const RENDERERS = ['webgl2', 'webgpu'];") && run.includes('{ ...BOOT, ...(startCell ? { startCell } : {}), renderer, chromeArgs }'), 'one client per renderer, launchClient opts.renderer');
+  assert.ok(run.includes("export const RENDERERS = ['webgl2', 'webgpu'];") && run.includes('{ ...BOOT, ...(startCell ? { startCell } : {}), renderer, chromeArgs, newDocScript }'), 'one client per renderer, launchClient opts.renderer');
   assert.ok(run.includes("assert.equal(c.renderer?.chosen, renderer"), 'a client on the other renderer fails');
   assert.ok(run.includes("await c.cmd('pp:chain');") && run.includes('const commands = chainCommands(from, want);'), 'the chain is toggled through pp: and read back');
+  assert.ok(s.includes("boot.query);"), 'the boot has the plan\'s query');
   assert.ok(s.includes('postProblems(lines, { samples: boot.samples ?? 1 })') && s.includes('out.problems.push(...faultLines(c));'), 'the WebGPU post lines and faults are judged');
   assert.ok(s.includes('toggleChanged(cmp)') && s.includes('toggleSame(back)'), 'the toggles are judged per renderer');
   // OT3-252 on b7c6786: the depth view is judged as a depth view (a grey ramp is no lit scene), and
