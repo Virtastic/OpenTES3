@@ -2502,6 +2502,13 @@ export function scan(files, opts = {}) {
   for (const [id, text] of db.scripts) analysis.set(id, analyzeScript(text, globalNames));
   report.scriptRun = classifyScripts(db, classes, loadOverrides(opts.overrides === undefined ? DEFAULT_OVERRIDES : opts.overrides), analysis);
   report.bothScripts = bothReferenceSites(db, classes); // OT3-451 (mwscript #13)
+  // OT3-1063 (finding 502): what a stage's EVERY writer does (its items, spells, standing, globals, started
+  // scripts, journeys) is asked of the writers that can run. The game data keeps abandoned twins of live
+  // scripts, attached to nothing and started by nothing (bill_shrineBalUr beside VampireMolag), that write the
+  // stage bare: each one made its quest's stage look as if it gave nothing.
+  const abandoned = new Set(Object.keys(classes).filter((id) => classes[id].why?.includes('unreferenced')));
+  const runs = (from) => !(from.startsWith('script:') && abandoned.has(from.slice(7).toLowerCase()));
+  const liveSources = sources.filter((s) => runs(s.from));
 
   // Transitive effects of a started script: [{ op, ref, args, via: [...], line, self }].
   // An implicit-target effect of a script started as `x->StartScript S` acts on x; one started by
@@ -2610,7 +2617,7 @@ export function scan(files, opts = {}) {
   // stage itself always gave. No faction argument means the speaker's (ONAM's faction, else the
   // INFO's speaker-faction filter); a script writer with none named is left out of the reward.
   const standingRows = new Map();
-  for (const s of sources) {
+  for (const s of liveSources) {
     const own = s.from.startsWith('info:') ? ((s.actor && db.npcFaction?.get(s.actor)) || s.faction || null) : null;
     for (const st of s.parsed.standing ?? []) {
       if (!quests[st.quest]) continue;
@@ -2650,7 +2657,7 @@ export function scan(files, opts = {}) {
   // stage sets it the same way (one constant, or one increment): two arms setting 1 and 2
   // (TR_Champion 20's KarrodFightStart) are a choice party credit cannot make.
   const globalRows = new Map();
-  for (const s of sources) {
+  for (const s of liveSources) {
     for (const st of s.parsed.globalSets ?? []) {
       if (!quests[st.quest]) continue;
       const key = `${st.quest}:${st.index}`;
@@ -2677,7 +2684,7 @@ export function scan(files, opts = {}) {
   // item was lost for good. Only an item EVERY writer of the stage gives (the least count), so party
   // credit never hands on more than the stage itself always gave.
   const itemRows = new Map();
-  for (const s of sources) {
+  for (const s of liveSources) {
     for (const st of s.parsed.itemGives ?? []) {
       if (!quests[st.quest]) continue;
       const key = `${st.quest}:${st.index}`;
@@ -2704,7 +2711,7 @@ export function scan(files, opts = {}) {
   // adds (or removes), as for items, and never a disease or blight added (CorprusOnPC's Corprus
   // beside A2_2_6thHouse: a kill's disease is killeffects' business, OT3-616).
   const spellRows = new Map();
-  for (const s of sources) {
+  for (const s of liveSources) {
     for (const st of s.parsed.spellGives ?? []) {
       if (!quests[st.quest]) continue;
       const key = `${st.quest}:${st.index}`;
@@ -2751,7 +2758,7 @@ export function scan(files, opts = {}) {
   // without which a friend's Raven Rock never grew past its first day.
   const driverScript = (id) => handOnBlocker(id, db.scripts, classes) === null;
   const scriptRows = new Map();
-  for (const src of sources) {
+  for (const src of liveSources) {
     const parsed = src.parsed;
     const byStage = new Map();
     for (const e of parsed.effects) {
@@ -2939,8 +2946,11 @@ export function scan(files, opts = {}) {
       if (k.reward && !storyKills[k.actor]) storyKills[k.actor] = [{ reward: k.reward, source: `script:${id}` }];
     }
   }
+  // Finding 502: the writers that can run; a stage only abandoned scripts write keeps them.
+  const liveWriters = Object.fromEntries(Object.entries(refTables.effects?.writers ?? {})
+    .map(([k, ws]) => { const live = ws.filter(runs); return [k, live.length ? live : ws]; }));
   // OT3-1063 (finding 108): the stages only a sleeper's dream writes (phase-quests.json `dreams`).
-  const dreams = sleepStages(refTables.effects?.writers, db.scripts, db.attached, db.placed, classes);
+  const dreams = sleepStages(liveWriters, db.scripts, db.attached, db.placed, classes);
   for (const [q, list] of Object.entries(dreams)) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.dreams = list;
@@ -2949,14 +2959,14 @@ export function scan(files, opts = {}) {
   // OT3-1063 (finding 110): the stages only a vampire's or werewolf's own body state writes (`body`).
   const infoByKey = new Map();
   for (const dial of db.dials.values()) for (const info of dial.infos.values()) infoByKey.set(`info:${dial.id}:${info.id}`, info);
-  const body = bodyStateStages(refTables.effects?.writers, db.scripts, (k) => infoByKey.get(k));
+  const body = bodyStateStages(liveWriters, db.scripts, (k) => infoByKey.get(k));
   for (const [q, list] of Object.entries(body)) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.body = list;
   }
   report.bodyStages = Object.values(body).reduce((n, l) => n + l.length, 0);
   // OT3-1063 (finding 111): the stages whose writer is moved elsewhere by the same write (`journey`).
-  const journey = teleportStages(refTables.effects?.writers, db.scripts, (k) => infoByKey.get(k));
+  const journey = teleportStages(liveWriters, db.scripts, (k) => infoByKey.get(k));
   for (const [q, list] of Object.entries(journey)) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.journey = list;

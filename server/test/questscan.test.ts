@@ -289,6 +289,25 @@ test('journey: a stage that makes anybody\'s greeting write a failure is the mem
   assert.deepEqual(row?.journey, [20]);
 });
 
+// OT3-1063 finding 502: the game data keeps abandoned twins of live scripts, attached to nothing and started by
+// nothing. Shrine_BalUr's twin writes TT_BalUr 100 bare, so the stage "every writer" of which gives the blessing
+// had none, and a credited friend went without. Only a writer that can run is asked.
+test('credit rows ask only the writers that can run, not an abandoned twin (finding 502)', () => {
+  const live = 'begin altar\nif ( OnActivate == 1 )\n  Player->AddSpell "Blessing"\n  Player->AddItem "relic" 1\n  Journal TT_Bal 100\nendif\nend';
+  const gate = 'begin gate\nif ( OnActivate == 1 )\n  Player->PositionCell 1 2 3 0 "Elsewhere"\n  Journal TT_Bal 50\nendif\nend';
+  const twin = (id: string, n: number) => scpt(id, `begin ${id}\nif ( OnActivate == 1 )\n  Journal TT_Bal ${n}\nendif\nend`);
+  const rowOf = (recs: Buffer[]) => Object.entries(run([[dial('TT_Bal', 4), ...[10, 50, 100].map((n) => info({ id: `j${n}`, index: n })), ...recs]])
+    .quests as Record<string, Record<string, unknown>>).find(([q]) => q.toLowerCase() === 'tt_bal')![1];
+  const placed = [scpt('altar', live), acti('stone', 'altar'), scpt('gate', gate), acti('door', 'gate')];
+  const row = rowOf([...placed, twin('old_altar', 100), twin('old_gate', 50)]);
+  assert.deepEqual(row.spells, { 100: { add: ['blessing'] } });
+  assert.deepEqual(row.items, { 100: { relic: 1 } });
+  assert.deepEqual(row.journey, [50]);
+  // The same twin attached to something runs: the stage does not always give the blessing.
+  const both = rowOf([...placed, twin('old_altar', 100), acti('slab', 'old_altar')]);
+  assert.equal(both.spells, undefined); assert.equal(both.items, undefined);
+});
+
 // OT3-279: every script gets one engine run class (world / client / both) with a reason.
 const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
 const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);
