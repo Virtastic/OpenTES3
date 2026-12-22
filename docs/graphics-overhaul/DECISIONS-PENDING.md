@@ -18,6 +18,8 @@ rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.m
 
 **Ordered by the maintainer on 2026-12-22, so no longer a question: rows 66, 67 and 68, and the roadmap of row 70** (each step has its own agent; everything lands behind a switch). **One thing in row 66 is still yours:** the legal question. Please answer it before play order is switched on for the hosted Morrowind files; our own pack does not wait for it.
 
+**Answered on 2026-12-22:** rows 60 and 61, the sea follows the wind on every tier (yes, `12806a225`). The far sea (row 61) hangs on the same switch and has not been seen in a picture yet.
+
 The pictures for rows 60 to 63 are taken; what they show is in [`pictures-2026-12-22.md`](pictures-2026-12-22.md). Look questions for the Christmas release need an answer by 23 December, 18:00 UTC. Without one, a look stays off.
 
 | row | question | what a player gets | recommendation |
@@ -25,7 +27,6 @@ The pictures for rows 60 to 63 are taken; what they show is in [`pictures-2026-1
 | **66, legal part** | May the hosted Morrowind archives have their files in another order? Every file stays the same, byte for byte; only its place in the container changes. `docs/LEGAL.md` speaks of "repacked textures", so it is your call | a new player's first loads take about a quarter of the time, on a test bench: 246 s becomes 61 s on 10 Mbit/s, 52 becomes 13 on 50 ([`loading-archive-order.md`](loading-archive-order.md)) | **yes** |
 | 63 | No people's shadows indoors on the **low** tier? | rooms run a little faster (not measured). In Arrille's shop no loss can be seen. The second room of the pictures proves nothing: its shadows were missing on both sides, a fault that is fixed now | yes |
 | 65 | Light from the big moon at night? | shadows and the path on the sea agree with the moon; nights without a moon have no shadows | yes, after the pictures of s2005 |
-| 60, 61 | A sea that follows the wind? | clearly better in an ash storm, a little rougher in a thunderstorm, the same when clear. The far sea was not in the pictures | yes, on by default |
 | 45, 62 | Grass, and grass as dark as the ground under it? | **cannot be judged:** with `?grass=1` the game draws giant plates and no grass (OT3-2494) | leave both off for Christmas; ask again when grass draws right |
 | **47** | You approved shafts of light indoors on the mid tier. **May we take that back?** | nothing is lost: the draft looks for bright window panes, and in Morrowind's rooms they are dark, so it would draw streaks from candles and lit walls. The high tier had the same fault until today (OT3-2146) | **yes, take it back**; real shafts are step 11 of [`roadmap-after-christmas.md`](roadmap-after-christmas.md) |
 | 71 | Our colours are paler than the original's, because the page brightens the picture (1.2, the original is 1.0). Change it? | stronger ground, leaves and sky; at 1.0 nights and caves would be as dark as in the original, where an eighth of a shaded street is nearly black | **keep 1.2 for Christmas.** The grey veil on high and mid is a fault of its own and goes first (OT3-2522). The light agent is building the better way as a switch that is off (`?daycolour=1`): the same brightness with its colour kept, and less dimming at noon. Decide when its before and after pictures are there |
