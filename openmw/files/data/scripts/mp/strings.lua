@@ -379,6 +379,8 @@ return {
         ["page.preflight.browser_title"] = "Open this in Chrome, Edge or Firefox",
         ["page.prompt.finder"] = "Looking for a party? Press O to open Social.",
         ["page.prompt.follow"] = "A party member asks you to follow. Press O to answer.",
+        ["page.prompt.friend_waiting"] = "{name} sent you a friend request. Press O to answer.",
+        ["page.prompt.party_waiting"] = "{name} invited you to their party. Press O to answer.",
         ["page.prompt.someone"] = "Someone",
         ["page.prompt.trade"] = "{name} wants to trade. Y: accept · N: decline",
         ["page.pw.ask_chat"] = "Could we play in my story? (Social > Party > Stories)",

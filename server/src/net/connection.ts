@@ -1538,6 +1538,7 @@ export class Connection implements Peer {
         // creation (the sanctuary), so the peer's re-claim on the next anchor pass informed
         // nobody: the client kept "no holder", drew the peer's NPCs over its own (s187).
         if (this.player?.cellKey) this.ctx.world.authorityEnter(this.player, this.player.cellKey);
+        if (this.player) this.ctx.social.onCreationDone(this.player); // finding 589: invites that waited
         this.ctx.track?.(this.ctx.accounts.get(this.player.accountKey).then((account) => {
           if (!account) return;
           const r = this.ctx.accounts.adoptCharacter(account, id, label);

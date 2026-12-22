@@ -728,6 +728,8 @@
   "page.set.touch_off": "Turn off",
   "page.set.touch_note": "On-screen stick and buttons for a phone or tablet. Use and Menu press your Activate and Escape keys, so keep those bound to Space and Escape.",
   "page.prompt.finder": "Looking for a party? Press O to open Social.",
+  "page.prompt.party_waiting": "{name} invited you to their party. Press O to answer.",
+  "page.prompt.friend_waiting": "{name} sent you a friend request. Press O to answer.",
   "page.prompt.follow": "A party member asks you to follow. Press O to answer.",
   "page.prompt.trade": "{name} wants to trade. Y: accept · N: decline",
   "page.prompt.someone": "Someone",

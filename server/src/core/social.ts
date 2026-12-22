@@ -51,6 +51,12 @@ export const socialTuning: SocialTuning = {
   spamWindowMs: 10 * 60_000,
 };
 
+// Finding 589: a party invite to somebody still creating their character. They have no chat and no Social panel
+// until they leave the Census office, so it is kept (creation takes as long as it takes) and told on the way out,
+// with time to read the welcome first.
+const CREATION_INVITE_TTL_MS = 2 * 60 * 60_000;
+const AFTER_CREATION_INVITE_TTL_MS = 10 * 60_000;
+
 interface FriendView {
   acct: AccountKey;
   name: string;
@@ -459,6 +465,7 @@ export class Social {
    *  snapshot; party invites have their own event, so the heartbeat pushes each pending one
    *  that this process has not pushed yet (the client keeps one per inviter either way). */
   private pushPendingPartyInvites(player: Player): void {
+    if (player.inChargen === true) return; // finding 589: onCreationDone tells them
     const acct = player.accountKey;
     const pending = this.d.store.partyOf(acct) ? [] // in a party: an invite is moot (partyAccept refuses)
       : this.d.store.partyInvitesFor(acct, this.d.now()).filter((from) => !this.d.store.blockedEitherWay(acct, from));
@@ -471,6 +478,16 @@ export class Social {
     }
     // Only the still-pending ones are remembered: a declined or expired invite sent again is new.
     if (now.size > 0) this.partyInvitePushed.set(acct, now); else this.partyInvitePushed.delete(acct);
+  }
+
+  /** Finding 589: this player's character exists now. Every party invite that waited for it starts
+   *  its time here and is told once. */
+  onCreationDone(player: Player): void {
+    const me = player.accountKey, now = this.d.now();
+    for (const from of this.d.store.partyInvitesFor(me, now)) {
+      this.d.store.addPartyInvite(from, me, now, AFTER_CREATION_INVITE_TTL_MS);
+    }
+    this.pushPendingPartyInvites(player);
   }
 
   private markPartyInvitePushed(to: AccountKey, from: AccountKey): void {
@@ -779,6 +796,7 @@ export class Social {
       if (this.d.store.blockedEitherWay(player.accountKey, inv.from)) continue;
       this.deliverInvite(player.accountKey, inv.from, this.nameOf(inv.from));
     }
+    if (player.inChargen === true) return; // finding 589: onCreationDone tells them
     for (const from of this.d.store.partyInvitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, from)) continue;
       player.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: this.nameOf(from) });
@@ -1247,11 +1265,13 @@ export class Social {
     if (!this.d.store.areFriends(from, targetAcct) && !this.d.store.isLfg(targetAcct) && !this.onlinePlayer(targetAcct)) return 'not_online';
     if (this.d.store.partyOf(targetAcct)) return 'in_party';
     if (this.spamRefused('party', from, targetAcct)) return 'too_many_requests';
-    this.d.store.addPartyInvite(from, targetAcct, this.d.now(), this.tuning.inviteTtlMs);
     // In this process: pushed now. Elsewhere (another world or layer): the target's own process
-    // pushes it on its next presence heartbeat (pushPendingPartyInvites, OT3-632).
+    // pushes it on its next presence heartbeat (pushPendingPartyInvites, OT3-632). In creation: kept
+    // until they are out (finding 589).
     const here = this.onlinePlayer(targetAcct);
-    if (here) {
+    const creating = here?.inChargen === true;
+    this.d.store.addPartyInvite(from, targetAcct, this.d.now(), creating ? CREATION_INVITE_TTL_MS : this.tuning.inviteTtlMs);
+    if (here && !creating) {
       here.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });
       this.markPartyInvitePushed(targetAcct, from);
     }

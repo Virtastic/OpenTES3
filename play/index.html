@@ -8595,6 +8595,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     promptTimer = setTimeout(omwPromptClear, PROMPT_TTL_MS);
     if (document.hidden) attentionCue();
   }
+  // Finding 589: the prompt on the way out of the Census office. Chat and Social were closed until now, so
+  // whoever invited this player meanwhile is named here; the panel behind O has the answer buttons.
+  function omwFinderText(m){
+    var p = (pj(m.partyInvites) || [])[0], q = (pj(m.friendRequests) || [])[0];
+    return p ? pageT('page.prompt.party_waiting', { name: p.name })
+      : q ? pageT('page.prompt.friend_waiting', { name: q.name }) : pageT('page.prompt.finder');
+  }
   function omwPromptClear(){ window.__omwPrompt = null; if (promptEl) promptEl.classList.remove('show'); }
   function omwPromptAnswer(yes){
     var p = window.__omwPrompt; omwPromptClear();
@@ -10367,7 +10374,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // party-finder nudge used to open the Social panel, which pushes the Interface mode: the
       // mouse and movement were taken mid-fight, and a dialogue/barter underneath lost its NPC
       // lock. Now each is a toast (omwPrompt): Y accepts a trade, N dismisses, O opens Social.
-      if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: pageT('page.prompt.finder') }); }
+      if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', finder: true, text: omwFinderText(m) }); }
       var pfw = pj(m.partyFollow);
       if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends';
         // Finding 461: a card back after a passing refusal is no news: no second toast.
@@ -10461,6 +10468,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       (pj(m.partyInvites)||[]).forEach(function(iv){ now['p:'+iv.acct] = iv.name + ' invited you to their party.'; });
       if (ready) for (var k in now) if (!(k in seenPendingKeys)) { setStatus(now[k]); if (document.hidden) attentionCue(); }
       seenPendingKeys = now;
+      // The invite may arrive just after the prompt it belongs to.
+      if (window.__omwPrompt && window.__omwPrompt.finder && promptEl) promptEl.textContent = window.__omwPrompt.text = omwFinderText(m);
     }
     if (socialOpen) renderSocial();
   }, 150);
