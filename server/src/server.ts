@@ -3861,6 +3861,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
     variant: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase),
     sharers: (p) => partyPhase.sharers(p.charId),
+    together: (a, b) => partyPhase.together(a, b), // finding 1186
     near: (charId, cellKey) => roster.inWorld().some((p) => p.system !== true && p.charId === charId && cellsVisible(p.cellKey, cellKey)),
     holderOf: (cellKey) => world.holderOf(cellKey), // OT3-1063 finding 342: re-keys a copy
     waits: (charId) => playerStore.getCached(charId)?.escortWaits, // OT3-1063 finding 414

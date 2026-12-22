@@ -185,6 +185,13 @@ export class PartyPhase {
     return { reason: 'apart' };
   }
 
+  /** Finding 1186: are these two characters in the world in one party? */
+  together(a: string, b: string): boolean {
+    const acct = (c: string): string | undefined => { for (const p of this.deps.players()) if (p.charId === c && p.system !== true) return p.accountKey; return undefined; };
+    const x = acct(a), y = acct(b);
+    return x !== undefined && y !== undefined && this.deps.partyOf(x)?.members.includes(y) === true;
+  }
+
   /** The characters a capture by `charId` is written for (capture.ts `sharers`), and the set a
    *  story fight forks with (OT3 P7 fork.ts: call it without `ev` to skip the quest-stage half).
    *  Always starts with `charId`. See the header for the rule. */

@@ -108,6 +108,8 @@ export const ESCORT_GRACE_MS = 120_000;
 export const REATTACH_RETRY_MS = 15_000;
 /** Finding 296: how long the followed leader may be away from the copy before a member beside it takes it on. */
 export const LEAD_AWAY_MS = 15_000;
+/** Finding 1186: how long somebody who left the party may be out of reach of the walk before it is no longer theirs. */
+export const PARTED_MS = 8_000;
 const CONTENT_REF = /^c:\d+:\d+$/;
 
 export type Pose = { x: number; y: number; z: number; rotZ: number };
@@ -157,6 +159,10 @@ export interface Escort {
   leadAwaySince?: number;
   /** Finding 683: anchors who took the walk's fact because a member stood in their world (gather). */
   joined?: Set<string>;
+  /** Finding 1186: where the NPC stood when each of them was last beside it, and since when somebody who is no
+   *  longer in the party of those beside it is away. */
+  beside?: Map<string, EscortLast>;
+  partedAt?: Map<string, number>;
 }
 
 export interface EscortDeps {
@@ -183,6 +189,8 @@ export interface EscortDeps {
   variant?(cellKey: string, refKey: string, phase: string): Variant | undefined;
   /** Who escorts with `p` (PartyPhase.sharers): starts with p.charId. */
   sharers?(p: ForkPlayer): string[];
+  /** Finding 1186: are these two characters in one party now? */
+  together?(a: string, b: string): boolean;
   /** Is any online session of this character in or beside `cellKey`? */
   near(charId: string, cellKey: string): boolean;
   /** The peer holding `cellKey` (its VariantRehome re-tags a re-keyed copy). */
@@ -691,6 +699,8 @@ export class EscortForks {
       const st = this.deps.variantState(e.cellKey, e.refKey, e.phase);
       if (st === undefined) { this.end(e, 'variant_gone', true); n++; continue; }
       this.rekey(e);
+      this.partWays(e);
+      if (this.arrivedWithoutThem(e)) { n++; continue; } // its owner went, only guests stand there
       this.rebindFollow(e);
       const said = e.lastSaved;
       if (this.look(e) && (!said || (now - said.t >= LAST_EVERY_MS && Math.hypot(e.last!.x - said.x, e.last!.y - said.y, e.last!.z - said.z) >= LAST_STEP))) {
@@ -731,6 +741,40 @@ export class EscortForks {
       }
     }
     return n + this.releaseGuests() + this.resumeWaits();
+  }
+
+  /** OT3-1063 finding 1186: SOMEBODY LEFT THE PARTY IN THE MIDDLE OF THE WALK. Their record went on with it: the NPC
+   *  was gone from their world for as long as the others walked (a guest), or was led across the map and left there by
+   *  people they no longer play with (their own quest). Once they are away from it, and nobody beside it is in their
+   *  party, a guest has the NPC back at home, and one whose quest it is finds it where it was when they last stood by it:
+   *  it waits for them there (finding 414). While they are beside it nothing changes on anybody's screen. */
+  private partWays(e: Escort): void {
+    if (!this.deps.together) return;
+    const along = e.members.filter((c) => this.along(e, c));
+    const near = along.filter((c) => this.deps.near(c, e.cellKey));
+    if (near.length === 0) return; // left behind by all of them: ESCORT_GRACE_MS
+    this.look(e);
+    const at = e.last ?? (e.pose && { cell: e.cellKey, ...e.pose });
+    for (const c of near) { if (at) (e.beside ??= new Map()).set(c, at); e.partedAt?.delete(c); }
+    for (const c of along) {
+      if (near.includes(c)) continue;
+      if (near.some((n) => this.deps.together!(n, c))) { e.partedAt?.delete(c); continue; }
+      const since = e.partedAt?.get(c);
+      if (since === undefined) { (e.partedAt ??= new Map()).set(c, this.now()); continue; }
+      if (this.now() - since < PARTED_MS) continue;
+      const stood = e.beside?.get(c), w = this.deps.waits?.(c)?.[e.refKey], own = this.walks(e, c);
+      e.members = e.members.filter((m) => m !== c);
+      e.partedAt!.delete(c);
+      this.mark(c, e.refKey, undefined);
+      const place = own && stood && stood.cell !== e.home ? stood : undefined;
+      this.deps.writeFacts([c], e.home, e.refKey, place ? { t: 'moved', cell: place.cell, pos: [place.x, place.y, place.z], rot: [0, 0, place.rotZ] } : own ? undefined : 'home', false);
+      if (own && w) {
+        this.deps.setWait?.(c, e.refKey, { home: w.home, ...(place ? { at: { cell: place.cell, x: place.x, y: place.y, z: place.z, rotZ: place.rotZ } } : {}),
+          ...(w.escortTo ? { escortTo: w.escortTo } : {}), ...(stood ? { last: stood } : {}) });
+      }
+      this.count('parted');
+      log('info', 'phase.escort_parted', { id: e.id, refKey: e.refKey, charId: c, own, at: place?.cell ?? 'home' });
+    }
   }
 
   /** Finding 683: the one whose quest it is is done with the walk (their quest put the NPC somewhere),
