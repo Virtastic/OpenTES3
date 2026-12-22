@@ -1508,6 +1508,21 @@ namespace MWWorld
         return mPhysics.get();
     }
 
+    namespace
+    {
+        // OT3-1063 finding 1113: PLAYERS DO NOT BLOCK PLAYERS, nor the doors for each other. We walk through
+        // another player's copy (mwphysics/phasefilter.hpp avatarBodiesPass), but a door that opened towards
+        // one stopped on it on every screen but theirs, for as long as they stood there. Our own body still
+        // holds a door on our own screen, as in the original, and so does an NPC, who steps aside.
+        bool doorPassesPlayersCopy(const MWWorld::Ptr& ptr, const MWWorld::Ptr& player)
+        {
+            if (ptr == player || MWMP::playerCollision())
+                return false;
+            const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+            return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref);
+        }
+    }
+
     bool World::rotateDoor(const Ptr door, MWWorld::DoorState state, float duration)
     {
         const ESM::Position& objPos = door.getRefData().getPosition();
@@ -1532,6 +1547,9 @@ namespace MWWorld
 
             if (ptr.getClass().isActor())
             {
+                if (doorPassesPlayersCopy(ptr, getPlayerPtr()))
+                    continue;
+
                 auto localPoint = objPos.asVec3() - point;
                 osg::Vec3f direction = osg::Quat(diff, osg::Vec3f(0, 0, 1)) * localPoint - localPoint;
                 direction.normalize();

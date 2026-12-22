@@ -1140,6 +1140,7 @@ local function mirrorDoor(now)
     if door then
         mp.set('doorOpen', tostring(not types.Door.isClosed(door)))
         mp.set('doorLocked', tostring(types.Lockable.isLocked(door)))
+        mp.set('doorTurning', tostring(types.Door.getDoorState(door) ~= types.Door.STATE.Idle)) -- s2084
     end
 end
 -- @testhook end

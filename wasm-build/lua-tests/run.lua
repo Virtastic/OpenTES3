@@ -14797,6 +14797,17 @@ do
     ps:find('return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref) || ptr == MWMechanics::getPlayer();', 1, true) ~= nil)
   local spp = lb:match('api%["setPlayerPuppet"%] = (.-)\n        };') or ''
   check('finding 688: a copy that stands already learns it is a player\'s', spp:find('->phaseTagChanged(', 1, true) ~= nil)
+  -- Finding 1113: nor does another player's copy hold a swinging door. Our own body does (getPlayerPtr), and
+  -- so does an NPC; the pass comes before the contact counts and before the copy is told to step aside.
+  local wi = io.open('./openmw/apps/openmw/mwworld/worldimp.cpp'):read('*a')
+  local rd = wi:match('bool World::rotateDoor%(.-\n    }\n') or ''
+  local pass = rd:find('if (doorPassesPlayersCopy(ptr, getPlayerPtr()))\n                    continue;', 1, true)
+  check('finding 1113: a door swings past another player\'s copy',
+    pass ~= nil and pass < (rd:find('collisionWithActor = true;', 1, true) or 0) and pass < (rd:find('AiAvoidDoor(door)', 1, true) or 0))
+  local rule = wi:match('bool doorPassesPlayersCopy%(.-\n        }\n') or ''
+  check('finding 1113: only while players do not block players, never past our own body or an NPC',
+    rule:find('if (ptr == player || MWMP::playerCollision())\n                return false;', 1, true) ~= nil
+    and rule:find('return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref);', 1, true) ~= nil)
   -- OT3-1858: the mask is wider than one word, so "untagged" is a null phasedHolderOf (no holder, or
   -- a holder with no tag), not mask 0.
   check('an untagged mover collides with everything',
