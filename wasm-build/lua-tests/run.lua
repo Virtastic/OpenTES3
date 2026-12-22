@@ -1796,7 +1796,7 @@ do
   check('avatar.lua latches the jump and use edges until onUpdate consumes them (198)',
     av:find('if bit(data.flags, 2) and not timed then jumpLatch = true end', 1, true) ~= nil
     and av:find('local jump = jumpLatch or bit(input.flags, 2)', 1, true) ~= nil
-    and av:find('strike.use(strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()))', 1, true) ~= nil)
+    and av:find('strike.use(strike.hold(useLatch or strike.pressed(input), body, core.getRealTime()))', 1, true) ~= nil)
   -- prod 2026-10-16, rubber-banding hopping rock to rock: a timed jump fires when its SEGMENT
   -- plays, and waits for the body to be on the ground instead of being lost mid-air.
   check('avatar.lua fires a timed jump with its segment, once the body is on the ground',
@@ -8035,8 +8035,8 @@ do
     s.input(true, 0); s.hold(true, 'windup', 0.1); s.input(false, 5)
     check('the stretch is capped at MAX_HOLD_S', s.holdS == 1.5)
   end
-  check('onUpdate routes use through strike.hold', av:find('strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime())', 1, true) ~= nil)
-  check('mpAvatarInput feeds strike.input', av:find('strike.input(bit(data.flags, 3), core.getRealTime())', 1, true) ~= nil)
+  check('onUpdate routes use through strike.hold', av:find('strike.hold(useLatch or strike.pressed(input), body, core.getRealTime())', 1, true) ~= nil)
+  check('mpAvatarInput feeds strike.input', av:find('strike.input(pressed, core.getRealTime())', 1, true) ~= nil)
 end
 
 -- ====================================== a fall this engine measured reaches the claim
@@ -28081,6 +28081,31 @@ do
   p, d, s, a = die(100) -- the owner's bit stuck on for the whole wait (their Fighting switch is off)
   check('finding 425: a use bit stuck on through the wait does not swing at the respawn either', d == 0 and s == 0, d .. ' / ' .. s)
   check('finding 425: ...and the next real press does', a == 1, tostring(a))
+  -- Finding 431: the cast of a spell is a use press too (playercontrols.lua, spell stance). It is no swing,
+  -- and it is not kept for a weapon drawn a moment later (live 2026-12-20: a heal, then the sword came up
+  -- and swung at the friend beside the caster).
+  do
+    dead, knocked, body, stance = false, false, 'none', 0; me.controls = {}
+    av = dofile('./openmw/files/data/scripts/mp/avatar.lua'); av.engineHandlers.onActive(); frame(0)
+    local SPELL = 32
+    frame(SPELL); local cast = frame(SPELL + USE); frame(SPELL)
+    check('finding 431: casting a spell does not press the avatar\'s attack', (cast or 0) == 0, tostring(cast))
+    local swings = 0
+    for i = 1, 30 do
+      if i > 6 then body = 'ready' end -- drawn 0.1 s after the click, in hand 0.3 s later
+      if (frame(i > 2 and DRAWN or 0) or 0) ~= 0 and body == 'ready' then swings = swings + 1 end
+    end
+    check('finding 431: a weapon drawn right after a cast does not swing by itself', swings == 0, swings .. ' frames of use')
+    local first = frame(DRAWN + USE)
+    check('finding 431: control: a click with it drawn does', (first or 0) ~= 0, tostring(first))
+    for _ = 1, 45 do frame(DRAWN) end
+    -- The player holds the button while drawing: the game swings as soon as the weapon is up.
+    dead, knocked, body, stance = false, false, 'none', 0; me.controls = {}
+    av = dofile('./openmw/files/data/scripts/mp/avatar.lua'); av.engineHandlers.onActive(); frame(0)
+    frame(USE); frame(DRAWN + USE); body = 'ready'
+    check('finding 431: control: a button still held when the weapon comes up swings it', (frame(DRAWN + USE) or 0) ~= 0)
+    body, stance = 'ready', 1
+  end
   -- Finding 429: the attack the player chose rides bits 6-7 (1 chop, 2 slash, 3 thrust) and reaches the
   -- engine as AttackType Chop, Slash, Thrust (2, 3, 4). Any (1) makes character.cpp pick one at random.
   for kind, name in ipairs({ 'chop', 'slash', 'thrust' }) do

@@ -63,6 +63,10 @@ end
 -- controls.use is the engine's AttackType (Any 1, Chop 2, Slash 3, Thrust 4), and Any on a body without AI
 -- is a random one (character.cpp getRandomAttackType). Kept past the release for a tap not yet started.
 function strike.use(on) return on and 1 + strike.kind or 0 end
+-- OT3-1063 finding 431: A PRESS IS A SWING ONLY WITH A WEAPON DRAWN (bit 4). The use bit is also the cast of
+-- a spell. The avatar never casts, so that press waited START_WAIT_S for a body that was not going to start,
+-- and a weapon drawn in the meantime swung by itself, at whoever stood there.
+function strike.pressed(d) return shared.bit(d.flags, 3) and shared.bit(d.flags, 4) end
 function strike.input(useBit, now)
     if not useBit then strike.spent = false end
     if useBit and not strike.down then
@@ -537,7 +541,7 @@ return guard.script({
                 -- stuttered: a minimum-strength shot for 2 damage no matter how long the
                 -- owner held the button (measured 1.6 per arrow from a long bow). A bow held
                 -- a moment longer harms nothing; keep it for a bounded while.
-                local keepUse = input and bit(input.flags, 3) and not strike.spent and now - inputAt <= USE_HOLD_S
+                local keepUse = input and strike.pressed(input) and not strike.spent and now - inputAt <= USE_HOLD_S
                 segs, spendPrev, doneInPrev, owed, jumpDue = {}, 0, false, 0, nil
                 stop()
                 if keepUse and not dn.protectedNow() then self.controls.use = strike.use(true) end
@@ -685,8 +689,8 @@ return guard.script({
             local body = mp.upperBody(self.object)
             local okDead, isDead = pcall(types.Actor.isDead, self)
             isDead = okDead and isDead == true
-            if isDead then useLatch = false; strike.die(bit(input.flags, 3)) end -- finding 425
-            self.controls.use = strike.use(strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()))
+            if isDead then useLatch = false; strike.die(strike.pressed(input)) end -- finding 425
+            self.controls.use = strike.use(strike.hold(useLatch or strike.pressed(input), body, core.getRealTime()))
             if dn.protectedNow() then self.controls.use = 0 end -- OT3-294: a protected body deals no blow
             -- WHAT THE BODY WAS DOING WHEN THE PRESS CAME, and a moment later (#159 s157: every
             -- press reached the controls, 1 of 113 swings reached the hit test). On each rising
@@ -988,9 +992,10 @@ return guard.script({
                 end
             end
             if bit(data.flags, 2) and not timed then jumpLatch = true end
-            if bit(data.flags, 3) and not strike.spent then useLatch = true end
-            strike.input(bit(data.flags, 3), core.getRealTime())
-            if bit(data.flags, 3) then strike.kind = math.floor(data.flags / 64) % 4 end
+            local pressed = strike.pressed(data)
+            if pressed and not strike.spent then useLatch = true end
+            strike.input(pressed, core.getRealTime())
+            if pressed then strike.kind = math.floor(data.flags / 64) % 4 end
         end,
     },
 })
