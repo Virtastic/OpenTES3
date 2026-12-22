@@ -954,6 +954,12 @@ namespace MWMP
                 return;
             setAvatarKey(obj.as<MWLua::Object>().id(), std::string(character));
         };
+        // Finding 564: how this NPC feels about this avatar's character, over the shared value.
+        api["setPersonalDisposition"] = [](const sol::object& npc, const sol::object& avatar, int modifier) {
+            if (!npc.is<MWLua::Object>() || !avatar.is<MWLua::Object>())
+                return;
+            setPersonalDisposition(npc.as<MWLua::Object>().id(), avatar.as<MWLua::Object>().id(), modifier);
+        };
         // OT3-206: PHASE TAGS (see phases.hpp). The keys this ref is present in; an empty list
         // makes it a base ref again (present in every phase), which is every ref until the
         // server sends a cell with active overlays.

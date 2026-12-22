@@ -183,6 +183,7 @@ local function applyAvatarDoc(id)
     -- inherits them and a fine paid now calms the witnesses of the old one.
     if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
     applyCalms(id, obj) -- finding 620
+    if actors.pushPersonals then actors.pushPersonals(id, obj) end -- finding 564: how the NPCs feel about this character
     -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
     if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,

@@ -21148,6 +21148,39 @@ do
   check('the holder keeps one modifier per avatar and does not write them into the NPC',
     actors.dispositionToward(npc, 3) == 85 and actors.dispositionToward(npc, 4) == 35
     and actors.dispositionToward(npc, 5) == 45 and engine[npc.id] == 60)
+  -- Finding 564: and the engine that decides whom the NPC attacks is told, per avatar.
+  do
+    local mpPkg = package.loaded['openmw.mp']
+    local oldSet, oldSys = rawget(mpPkg, 'setPersonalDisposition'), rawget(mpPkg, 'isSystem')
+    local told, bodies = {}, {}
+    rawset(mpPkg, 'setPersonalDisposition', function(o, av, m) told[#told + 1] = { o, av, m } end)
+    rawset(mpPkg, 'isSystem', function() return true end)
+    local oldBody = actors.playerObjOf
+    actors.playerObjOf = function(id) return bodies[id] end
+    local ann = { id = 'annbody', isValid = function() return true end }
+    actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', personalFor = 7, personal = 50 })
+    check('finding 564: a standing heard before the body exists waits for it', #told == 0)
+    bodies[7] = ann
+    actors.pushPersonals(7, ann)
+    check('finding 564: the engine hears it once the avatar has its character', #told == 1 and told[1][1] == npc and told[1][2] == ann and told[1][3] == 50)
+    actors.pushPersonals(7, ann)
+    check('...once per body, not at every state update', #told == 1)
+    actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', personalFor = 7, personal = 20 })
+    check('...and every change after that at once', #told == 2 and told[2][3] == 20)
+    actors.forgetPersonals(7)
+    local stranger = { id = 'benbody', isValid = function() return true end }
+    actors.pushPersonals(7, stranger)
+    check('finding 564: a later player on the same session number inherits nothing', #told == 2)
+    actors.playerObjOf = oldBody
+    rawset(mpPkg, 'setPersonalDisposition', oldSet); rawset(mpPkg, 'isSystem', oldSys)
+    local avl = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    local k = avl:find('pcall(mp.setAvatarKey, obj, doc.ck)', 1, true)
+    check('finding 564: avatars.lua hands them over right after the character key',
+      k ~= nil and (avl:find('actors.pushPersonals(id, obj)', k, true) or k + 999) - k < 400)
+    local gll = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    local lw = gll:find('MP_PlayerLeaveWorld = function(data)', 1, true)
+    check('finding 564: a player who left the world is forgotten', lw ~= nil and (gll:find('actors.forgetPersonals(data.id)', lw, true) or lw + 9999) - lw < 2500)
+  end
   -- OT3-505: combat memory (FriendHit / Attacked / Alarmed) rides the holder's beat as `cm`.
   do
     local mpPkg = package.loaded['openmw.mp']

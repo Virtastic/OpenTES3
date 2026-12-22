@@ -1790,11 +1790,33 @@ function actors.notePersonalFor(obj, playerId, mod)
     local t = personalFor[key]
     if not t then t = {}; personalFor[key] = t end
     t[playerId] = math.max(-100, math.min(100, math.floor(mod + 0.5)))
+    -- Finding 564: THE ENGINE WEIGHS IT TOO. It decides whom an NPC attacks (getFightTerm), and it
+    -- knew the shared base only: an NPC this character had won over attacked them all the same.
+    local mine = actors.personalOf[playerId]
+    if not mine then mine = {}; actors.personalOf[playerId] = mine end
+    mine[key] = { obj = obj, mod = t[playerId] }
+    if actors.personalBody[playerId] ~= nil then actors.sendPersonal(playerId, actors.playerObjOf(playerId), mine[key]) end
+end
+actors.personalOf = {} -- holder: playerId -> refKey -> { obj, mod }
+actors.personalBody = {} -- holder: playerId -> the id of the body the engine was told about
+function actors.sendPersonal(playerId, body, e)
+    if not (mp.isSystem() and mp.setPersonalDisposition and body and body.id == actors.personalBody[playerId]) then return end
+    pcall(mp.setPersonalDisposition, e.obj, body, e.mod)
+end
+-- avatars.lua, once this body has its character key: the engine files it under the character.
+function actors.pushPersonals(playerId, body)
+    if actors.personalBody[playerId] == body.id then return end
+    actors.personalBody[playerId] = body.id
+    for _, e in pairs(actors.personalOf[playerId] or {}) do actors.sendPersonal(playerId, body, e) end
+end
+-- The player left: their session number goes to somebody else one day.
+function actors.forgetPersonals(playerId)
+    actors.personalOf[playerId], actors.personalBody[playerId] = nil, nil
+    for _, t in pairs(personalFor) do t[playerId] = nil end
 end
 
 -- How this NPC feels about one avatar on the holder: the shared base + that character's
--- modifier when the server told us one. For AI decisions about a specific avatar (the engine
--- does not read it yet: see PROTOCOL.md ActorDisposition `personalFor`).
+-- modifier when the server told us one (the engine adds the same: mp.setPersonalDisposition).
 function actors.dispositionToward(obj, playerId)
     local base = actors.sharedDispositionOf(obj)
     if base == nil then return nil end
@@ -3967,6 +3989,7 @@ function actors.reset()
     -- OT3-278: the modifiers were the session's character's; the server replays them on entry.
     -- dispApplied stays: it is what the engine value still carries.
     dispMod, personalFor = {}, {}
+    actors.personalOf, actors.personalBody = {}, {} -- finding 564
     held = {}
     holderOfCell = {}
     infoEpoch = {}

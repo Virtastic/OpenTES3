@@ -237,6 +237,10 @@ namespace MWMP
     int witnessCrimeId(ESM::RefNum witness, ESM::RefNum avatar);
     /** The disposition change that witness holds toward that avatar's character for its crimes. */
     int witnessCrimeDisposition(ESM::RefNum witness, ESM::RefNum avatar);
+    /** Finding 564: what that avatar's character did to this NPC's feelings (admire, bribe, insult, a
+     *  quest result), stated whole by the server; added toward that avatar only. */
+    void setPersonalDisposition(ESM::RefNum npc, ESM::RefNum avatar, int modifier);
+    int personalDisposition(ESM::RefNum npc, ESM::RefNum avatar);
     /** True while that witness remembers an unpaid crime of any avatar. */
     bool hasWitnessCrimes(ESM::RefNum witness);
     /** OT3-1063 (finding 015): the characters whose unpaid crimes that witness remembers. The

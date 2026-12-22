@@ -3,6 +3,7 @@
 #include "deferredorders.hpp"
 #include "playersides.hpp"
 #include "itemscript.hpp"
+#include "personaldisposition.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -544,6 +545,11 @@ namespace MWMP
             static std::unordered_map<ESM::RefNum, std::vector<ESM::RefNum>, RefNumHash, RefNumEq> sSettled;
             return sSettled;
         }
+        PersonalDispositions<ESM::RefNum>& personalDispositions()
+        {
+            static PersonalDispositions<ESM::RefNum> sPersonal;
+            return sPersonal;
+        }
         std::string keyOf(ESM::RefNum avatar)
         {
             const auto it = avatarKeys().find(avatar);
@@ -565,6 +571,7 @@ namespace MWMP
         if (old == character)
             return;
         keyBodies().erase(old);
+        personalDispositions().rename(old, character);
         if (const auto m = crimeMarks().find(old); m != crimeMarks().end())
         {
             const CrimeMarks moved = m->second;
@@ -729,6 +736,17 @@ namespace MWMP
         return c ? c->mDisposition + c->mPermanent : 0;
     }
 
+    void setPersonalDisposition(ESM::RefNum npc, ESM::RefNum avatar, int modifier)
+    {
+        if (npc.isSet() && avatar.isSet())
+            personalDispositions().set(npc, keyOf(avatar), modifier);
+    }
+
+    int personalDisposition(ESM::RefNum npc, ESM::RefNum avatar)
+    {
+        return personalDispositions().knows(npc) ? personalDispositions().get(npc, keyOf(avatar)) : 0;
+    }
+
     bool hasWitnessCrimes(ESM::RefNum witness)
     {
         if (witnessCrimes().empty())
@@ -796,6 +814,7 @@ namespace MWMP
         grudges().clear();
         settled().clear();
         witnessCrimes().clear();
+        personalDispositions().clear();
     }
 
     void recordMagicHit(const MagicHit& hit)

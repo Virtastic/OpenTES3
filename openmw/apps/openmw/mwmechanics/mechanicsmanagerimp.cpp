@@ -629,7 +629,11 @@ namespace MWMechanics
         // MP (OT3-504): what this NPC saw THAT character do (vanilla's crime disposition modifier
         // and victim's base change, kept per criminal; 0 for everyone else).
         if (towardAvatar)
+        {
             x += MWMP::witnessCrimeDisposition(ptr.getCellRef().getRefNum(), playerPtr.getCellRef().getRefNum());
+            // Finding 564: and their own admire, bribes and insults, which only their client knew.
+            x += MWMP::personalDisposition(ptr.getCellRef().getRefNum(), playerPtr.getCellRef().getRefNum());
+        }
         if (playerStats.hasCommonDisease() || playerStats.hasBlightDisease())
             x += fDispDiseaseMod;
 

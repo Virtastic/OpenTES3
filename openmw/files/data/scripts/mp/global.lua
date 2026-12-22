@@ -2714,6 +2714,7 @@ local eventHandlers = {
         av.observedActives[data.id] = nil -- OT3-1063: gone for good, and a rejoin is caught up afresh
         av.activesReplay[data.id] = nil
         actors.forgetFollowers(data.id) -- gone for good: their companions stop being theirs
+        actors.forgetPersonals(data.id) -- finding 564
         remoteCell[data.id] = nil
         lastPose[data.id] = nil
         -- A full character doc per join, kept for ever on a 24/7 peer (backlog 330). Both

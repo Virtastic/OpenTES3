@@ -3262,6 +3262,20 @@ export class Quests {
     holder.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, personalFor: player.id, personal: m });
   }
 
+  /** Finding 564: a player usually enters a room before any peer simulates it (the peer takes it up
+   *  to 2 s later), so what sendPersonalDispositions tells the holder on entry had nobody to go to.
+   *  The holder's own report of an NPC says it has him: the characters near him are told then. */
+  tellHolderOfNpc(holder: Player, ref: ObjRef, cellKey: string): void {
+    if (ref.kind !== 'ref') return;
+    for (const p of this.ctx.roster.humansInWorld()) {
+      if (!cellsVisible(p.cellKey, cellKey)) continue;
+      const e = this.ctx.players.getCached(p.charId)?.dispositions?.[ref.key];
+      const m = e && (e.m ?? this.modOf(ref.key, e.d));
+      if (m === undefined) continue;
+      holder.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, personalFor: p.id, personal: m });
+    }
+  }
+
   /** On entering a cell: reapply this character's own standing with the NPCs there. OT3-278:
    *  as a modifier (`personal`) the client adds to the shared base, so the holder's broadcast
    *  of that base cannot overwrite it; `own` (absolute) when no modifier is known yet, and

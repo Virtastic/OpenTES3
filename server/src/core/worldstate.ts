@@ -1342,6 +1342,9 @@ export class WorldState {
   farCalm?: (charId: string, recordId: string, fight: number) => void;
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
   personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
+  /** Finding 564: the holder spoke of this NPC's disposition: it is told how the NPC feels about the
+   *  characters near him (quests.tellHolderOfNpc). */
+  holderSeesNpc?: (holder: Player, ref: ObjRef, cellKey: string) => void;
   /** OT3-446: when the talker's live conversation began and their modifier then (quests.ts). */
   conversationStart?: (refKey: string, playerId: number) => { since: number; m?: number } | undefined;
   /** OT3-278: refKey -> the shared base disposition the cell's holder last broadcast. */
@@ -4132,6 +4135,7 @@ export class WorldState {
       delete out['personal']; delete out['personalFor']; delete out['own']; delete out['mod'];
       const d = out['disposition'];
       if (typeof d === 'number' && Number.isFinite(d) && !ofCopy) this.sharedDisp.set(ref.key, Math.max(0, Math.min(100, d)));
+      if (player.system && !ofCopy) this.holderSeesNpc?.(player, ref, cellKey); // finding 564
     }
     // OT3-505: the holder's combat memory (dialogue filters FriendHit/Attacked/Alarmed):
     // three bounded fields or nothing.

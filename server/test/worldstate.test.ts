@@ -969,6 +969,40 @@ test('personal disposition: a modifier over the shared base, never overwritten b
   assert.equal(relog['personal'], 40, 'the bribe survives a relog');
 });
 
+// Finding 564: a player usually walks into a room nobody is simulating yet (the peer takes it up to 2 s
+// later), so the modifier told on entry had no holder to go to. The holder's first word about the NPC
+// is the moment it can use it.
+test('finding 564: a holder that arrives after the player still hears how the NPC feels about them', async (t) => {
+  const { server, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 40 });
+  await alice.waitEvent('ActorDisposition', (v) => (v as { disposition?: number }).disposition === 40);
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await alice.waitEvent('DialogueLockResult');
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 80, mod: 40 });
+  await peer.waitEvent('ActorDisposition', (v) => (v as { personalFor?: number }).personalFor === aliceId);
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: false });
+
+  peer.close(); // nobody simulates the room now
+  await peer.closed;
+  alice.sendCellChange('5,5', 0, 0, 0);
+  await new Promise((r) => setTimeout(r, 100));
+  alice.inbox.events.length = 0;
+  alice.sendCellChange('0,0', 0, 0, 0);
+  await alice.waitEvent('ActorDisposition', (v) => (v as { personal?: number }).personal === 40);
+
+  const next = await TestClient.simPeer(server.port, 'peer-secret-1', 'simpeer-world-2'); // the first one's account exists
+  t.after(() => next.close());
+  next.sendCellChange('0,0', 0, 0, 0);
+  const again = ((await next.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { epoch: number }).epoch;
+  next.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: again, disposition: 40 });
+  const told = (await next.waitEvent('ActorDisposition', (v) => (v as { personalFor?: number }).personalFor !== undefined)).value as Record<string, unknown>;
+  assert.equal(told['personalFor'], aliceId);
+  assert.equal(told['personal'], 40);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(next.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, 'nothing about bob, who never moved him');
+});
+
 // OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is fighting;
 // another player talks to it walking (granted, never parked), so a third party cannot freeze a fight.
 test('a talk to an NPC in a fight: its opponent is refused busy_combat, another player talks to it unparked (OT3-790)', async (t) => {
