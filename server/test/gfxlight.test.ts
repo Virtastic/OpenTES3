@@ -99,3 +99,14 @@ test('OT3-1178: only the shadow map turns, the room keeps its light; no light is
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb lamp shadow = false\n/);
 });
 
+test('OT3-1133: contact shadows leave the post chain string alone; ?contact=1 works on low', page, () => {
+  const key = 'Post Processing/web contact shadows';
+  assert.equal(pageSettings('?tier=low&contact=1').get(key), 'true');
+  assert.equal(pageSettings('?tier=high').get('Post Processing/chain'), 'ssao,godrays,adjustments', 'the chain string is as it was');
+});
+
+test('OT3-1133: the engine draws contact shadows before the chain, as an internal technique; off outside the page', engine, () => {
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp'),
+    /if \(Settings::postProcessing\(\)\.mWebContactShadows\)\s*\{\s*auto technique = loadTechnique\(sContactTechnique\);\s*technique->setInternal\(true\);\s*mTechniques\.push_back[^]*?for \(const std::string& techniqueName : Settings::postProcessing\(\)\.mChain/);
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb contact shadows = false\n/);
+});

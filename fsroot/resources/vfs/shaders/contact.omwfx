@@ -1,0 +1,180 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+//
+// OT3-1133: CONTACT SHADOWS OF THE SUN, mid and high. A texel of the shadow map is too big to hold the
+// last hand's breadth of a shadow, so feet, rocks, crates and fence posts seem to stand a little above
+// the ground. From each pixel a short ray goes toward the sun through the depth buffer; where it passes
+// close behind something, the pixel is in that thing's shadow. Written for OpenTES3 from the published
+// idea (screen-space shadow rays); no third-party shader source is copied.
+//
+// - Only surfaces that face the sun: one turned away gets no sun to begin with, and its ray would run
+//   straight into its own object.
+// - No noise: there is no temporal filter here to average it, so a dither would crawl under a moving
+//   camera. A step is a quarter of uThickness, so the ray cannot jump over what it should meet.
+// - A post pass cannot tell the sun's share of a lit pixel from the sky's: it darkens by uStrength at
+//   most, less than the shadow map does.
+// - omw.sunVis is the weather's direct sun times a ramp from 0 at sunrise over 1 at midday to 0 at
+//   nightfall: contact shade is at full strength from a third of that ramp on, and fades to nothing at
+//   dusk, at dawn and as the sky closes. Then the march is skipped (a uniform condition).
+//
+// PostProcessor::loadChain puts it before the chain while [Post Processing] web contact shadows is on
+// (internal like eyeadapt: not in 'chain', never saved). The flags keep both passes from being drawn at
+// all indoors and under water.
+//
+// Cost: half resolution, 5 depth reads and up to 12 more per pixel that faces the sun within uFadeEnd;
+// then one full-resolution read and multiply. One half-resolution r16f target.
+//
+// Rules for the web: GLSL ES 3.00, no glsl_version, no reserved word as a name. The march reads at an
+// explicit level 0 only: Direct3D's FXC refuses a gradient read inside a loop (OT3-1498), and WGSL
+// allows a level-0 read after a branch.
+
+uniform_float uStrength {
+    default = 0.4;
+    static = false;
+    step = 0.01;
+    min = 0.0;
+    max = 1.0;
+    display_name = "Contact shadow strength";
+    description = "How dark the contact shade is (0 = off).";
+}
+
+uniform_float uLength {
+    default = 40.0;
+    static = false;
+    step = 1.0;
+    min = 4.0;
+    max = 128.0;
+    display_name = "Contact shadow length";
+    description = "How far toward the sun each pixel looks, in game units.";
+}
+
+uniform_float uThickness {
+    default = 14.0;
+    static = false;
+    step = 1.0;
+    min = 4.0;
+    max = 64.0;
+    display_name = "Contact shadow thickness";
+    description = "How thick a thing in front is taken to be, in game units.";
+}
+
+uniform_float uFadeEnd {
+    default = 2560.0;
+    static = false;
+    step = 64.0;
+    min = 256.0;
+    max = 16384.0;
+    display_name = "Contact shadow distance";
+    description = "Distance where the contact shade is gone.";
+}
+
+shared {
+    const int CS_STEPS = 12;
+
+    float csStrength()
+    {
+        return uStrength * clamp(omw.sunVis * 3.0, 0.0, 1.0);
+    }
+}
+
+render_target RT_Contact {
+    width_ratio = 0.5;
+    height_ratio = 0.5;
+    internal_format = r16f;
+    source_type = half_float;
+    source_format = red;
+    mipmaps = false;
+    min_filter = linear;
+    mag_filter = linear;
+}
+
+fragment march(target=RT_Contact) {
+
+    omw_In vec2 omw_TexCoord;
+
+    // The view-space position of the texel at uv, as omw_GetWorldPosFromUV (components/fx/pass.cpp): with
+    // reverse-Z the depth buffer already holds the clip-space z.
+    vec3 csViewPos(vec2 uv)
+    {
+        float depth = textureLod(omw_SamplerDepth, uv, 0.0).r;
+#if (OMW_REVERSE_Z == 1)
+        float zc = depth;
+#else
+        float zc = depth * 2.0 - 1.0;
+#endif
+        vec4 v = omw.invProjectionMatrix * vec4(uv * 2.0 - 1.0, zc, 1.0);
+        return v.xyz / v.w;
+    }
+
+    // The surface normal from the depth: across each axis the neighbour nearer in depth is used, so a
+    // silhouette does not bend it.
+    vec3 csNormal(vec2 uv, vec3 p)
+    {
+        vec2 px = omw.rcpResolution;
+        vec3 pl = csViewPos(uv - vec2(px.x, 0.0));
+        vec3 pr = csViewPos(uv + vec2(px.x, 0.0));
+        vec3 pd = csViewPos(uv - vec2(0.0, px.y));
+        vec3 pu = csViewPos(uv + vec2(0.0, px.y));
+        vec3 dx = abs(pl.z - p.z) < abs(pr.z - p.z) ? p - pl : pr - p;
+        vec3 dy = abs(pd.z - p.z) < abs(pu.z - p.z) ? p - pd : pu - p;
+        return normalize(cross(dx, dy));
+    }
+
+    void main()
+    {
+        float shade = 0.0;
+        if (csStrength() > 0.0)
+        {
+            vec3 p = csViewPos(omw_TexCoord);
+            float dist = -p.z;
+            if (dist < uFadeEnd)
+            {
+                vec3 toSun = normalize((omw.viewMatrix * vec4(-omw.sunVec.xyz, 0.0)).xyz);
+                vec3 n = csNormal(omw_TexCoord, p);
+                float facing = smoothstep(0.05, 0.25, dot(n, toSun));
+                if (facing > 0.0)
+                {
+                    // Off the surface by more than half a pixel's worth of slope, which grows with distance.
+                    vec3 from = p + n * (0.5 + 0.0015 * dist);
+                    for (int i = 0; i < CS_STEPS; i++)
+                    {
+                        float t = (float(i) + 1.0) / float(CS_STEPS);
+                        vec3 q = from + toSun * (t * uLength);
+                        vec4 clip = omw.projectionMatrix * vec4(q, 1.0);
+                        vec2 uv = clip.xy / max(clip.w, 1e-4) * 0.5 + 0.5;
+                        bool inside = clip.w > 1.0 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)));
+                        // How far behind the thing drawn there the ray is.
+                        float behind = csViewPos(clamp(uv, vec2(0.0), vec2(1.0))).z - q.z;
+                        // The far end of the ray counts less, so the shade ends softly.
+                        if (inside && behind > 0.0 && behind < uThickness)
+                            shade = max(shade, 1.0 - t * t);
+                    }
+                    shade *= facing;
+                }
+            }
+        }
+        omw_FragColor = vec4(1.0 - shade, 0.0, 0.0, 1.0);
+    }
+}
+
+fragment final(rt1=RT_Contact) {
+
+    omw_In vec2 omw_TexCoord;
+
+    void main()
+    {
+        vec4 color = omw_GetLastShader(omw_TexCoord);
+        float dist = omw_GetLinearDepth(omw_TexCoord);
+        float lit = omw_Texture2D(RT_Contact, omw_TexCoord).r;
+        color.rgb *= mix(1.0, lit, csStrength() * (1.0 - smoothstep(uFadeEnd * 0.6, uFadeEnd, dist)));
+        omw_FragColor = color;
+    }
+}
+
+technique {
+    description = "Contact shadows of the sun (half resolution): feet, rocks and crates meet the ground.";
+    version = "1.0";
+    author = "OpenTES3";
+    passes = march, final;
+    flags = disable_interiors, disable_underwater;
+}

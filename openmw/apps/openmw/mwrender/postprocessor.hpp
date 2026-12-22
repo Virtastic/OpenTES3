@@ -221,6 +221,8 @@ namespace MWRender
         static constexpr std::string_view sEdgeAntialiasingTechnique = "edgeaa";
         // OT3-1110: shaders/eyeadapt.omwfx, put before the chain by loadChain on a float scene.
         static constexpr std::string_view sEyeAdaptationTechnique = "eyeadapt";
+        // OT3-1133: shaders/contact.omwfx, put before the chain by loadChain.
+        static constexpr std::string_view sContactTechnique = "contact";
         void setEdgeAntialiasing(bool enabled);
 
     private:

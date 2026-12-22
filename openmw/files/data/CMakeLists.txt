@@ -236,6 +236,7 @@ set(BUILTIN_DATA_FILES
     shaders/bloomlinear.omwfx
     shaders/debug.omwfx
     shaders/edgeaa.omwfx
+    shaders/contact.omwfx
     shaders/ssao.omwfx
     shaders/godrays.omwfx
     shaders/eyeadapt.omwfx
