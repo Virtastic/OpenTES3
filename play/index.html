@@ -2403,6 +2403,34 @@ function omwBootResourceMarks(entries){
 // OT3-1548 (QA, OFF by default): ?cacheexpiry=N writes [Cells] cache expiry delay = N seconds
 // (1..600) for a page-only A/B of the 5 s engine default, which with preloading off reloads meshes at
 // crossings. No query (or a bad value) = no line, so the engine default stands.
+function omwReadableSettings(txt, defaults){
+  // Finding 1093: the engine ends at the first line of settings.cfg it cannot read (parser.cpp: a cut line, a section
+  // without its ']', a setting before any section or twice; settings.cpp: a word where a number belongs, told by `defaults`, the
+  // text of defaults.bin), and a browser player has no file to delete. Such lines go.
+  var section = '', seen = {}, dropped = 0, number = {}, cat = '';
+  String(defaults || '').split('\n').forEach(function(line){
+    var h = /^\s*\[([^\]]+)\]/.exec(line), kv = /^\s*([^=#]+?)\s*=\s*-?\d+(?:\.\d+)?\s*$/.exec(line);
+    if (h) cat = h[1].trim(); else if (kv) number[cat + '\n' + kv[1]] = true;
+  });
+  function fits(v){ var n = Math.abs(parseFloat(v)); return /^-?\.?\d/.test(v) && (n === 0 || (n > 1e-30 && n < 1e30)); }
+  var out = String(txt || '').split('\n').filter(function(line){
+    var rest = line.trim(), ok = true;
+    if (!rest || rest[0] === '#') return true;
+    if (rest[0] === '[') {
+      var end = rest.indexOf(']');
+      section = end > 0 ? rest.slice(1, end).trim() : '';
+      ok = !!section; rest = ok ? rest.slice(end + 1).trim() : '';
+    }
+    if (ok && rest) {
+      var eq = rest.indexOf('='), key = section + '\n' + rest.slice(0, eq).trim();
+      ok = !!section && eq > 0 && !seen[key] && !(number[key] && !fits(rest.slice(eq + 1).trim()));
+      if (ok) seen[key] = true;
+    }
+    if (!ok) dropped++;
+    return ok;
+  });
+  return { txt: out.join('\n'), dropped: dropped };
+}
 function omwPinnedUserSettings(txt, webgpu){
   // OT3-1794: Options controls whose value becomes a shader define (openmw/apps/openmw/mwgui/webgpupins.hpp).
   // The WebGPU bundle carries only the page's value of each, so a saved other value left the whole world
@@ -7384,6 +7412,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
     // OT3-1549: wasmFetched/dataEnd (+ wasmKB/dataKB) from resource timing, before the [boot] line.
     try { var RM = omwBootResourceMarks(performance.getEntriesByType ? performance.getEntriesByType('resource') : []);
       Object.keys(RM).forEach(function(k){ if (window.__omwBoot && window.__omwBoot[k] === undefined) window.__omwBoot[k] = RM[k]; }); } catch (e) {}
+     // Finding 1093: stored settings the engine can read. Here, because defaults.bin is in the file system by now and
+     // main() has not begun. Decoded from the bytes: FS's own utf8 reader stops at a NUL, the engine's does not.
+     try {
+       var ucfgR = String(ENV.XDG_CONFIG_HOME || '') + '/openmw/settings.cfg';
+       if (FS.analyzePath(ucfgR).exists) {
+         var dflt = ''; try { dflt = atob(FS.readFile('/defaults.bin', {encoding:'utf8'})); } catch (e) {}
+         var rd = omwReadableSettings(new TextDecoder().decode(FS.readFile(ucfgR)), dflt);
+         if (rd.dropped) { FS.writeFile(ucfgR, rd.txt); append('[cfg] ' + rd.dropped + ' unreadable line(s) of the stored settings dropped', 'err'); }
+       }
+     } catch (e) { append('[cfg read err] ' + e, 'err'); }
      // OT3-255: an opted-in WebGPU boot starts the engine's WebGPU device here, before main()
      // creates the GL context (no-op for WebGL2, the default).
      try { if (window.omwRendererEngineReady) window.omwRendererEngineReady(Module); } catch (e) { append('[gpu] ' + e, 'err'); }
