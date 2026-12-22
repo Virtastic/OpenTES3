@@ -4452,7 +4452,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         for (const [rec, v] of Object.entries(own ?? {})) fight[rec] = Math.min(fight[rec] ?? 100, v);
       }
       // Finding 982: a vampire clan's anger is not shared with the party.
-      for (const script of clansAgainst(lowerJournal(playerStore.getCached(p.charId)?.journal))) fight[script] = 100;
+      for (const script of clansAgainst(playerStore.getCached(p.charId)?.journal)) fight[script] = 100;
       if (Object.keys(fight).length > 0) calms.push({ id: p.id, fight });
     }
     const sig = JSON.stringify(calms);
