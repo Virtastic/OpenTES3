@@ -1231,6 +1231,7 @@ local function snapshotCell(cellKey, epoch, live)
             ai = aiDelta(obj), travel = travelDelta(obj), fx = effectsDelta(obj),
         } end
     end
+    actors.keepWaiting(cellKey, live, snapActors) -- finding 862
     mp.sendEvent('ActorSnapshot', { cellKey = cellKey, epoch = epoch, actors = snapActors })
 end
 
@@ -1333,6 +1334,105 @@ actors.handlers.MP_ActorPhaseSets = function(data)
     end
 end
 
+-- Finding 862: WHAT THE GRANT SAYS WAITS FOR THE ACTOR. SimAnchors only ASKS for a cell; the grant comes
+-- in the same frame, and on a peer that has never had the cell (every cell, after a restart) no ref in it
+-- resolves yet. The places, bars, moods and effects the server had kept were dropped, and so were the
+-- follow claims and running fights said right after the grant: an enemy two blows from death was whole
+-- again on its spot, a companion stood still. The next 5 s snapshot, of a cell with nobody in it, then
+-- overwrote the server's copy too. Each such word is kept with the held cell until the actor is active
+-- here (its scripts exist from then on; an event sent before is ignored), and until then every
+-- snapshot of the cell says it again. held[cellKey].waiting: object id -> { snap, carried, travel, follow, combat }.
+function actors.scriptsUp(obj)
+    local ok, up = pcall(function() return obj:hasScript('scripts/mp/companion.lua') end)
+    return not ok or up ~= false
+end
+function actors.awaitActor(cellKey, addr, what, value)
+    local cell = mp.isSystem() and held[cellKey or ''] or nil
+    if not cell or addr.ref == nil or addr.vphase ~= nil then return false end
+    local ok, id = pcall(function() return addr.ref.id end)
+    if not ok or type(id) ~= 'string' then return false end
+    cell.waiting = cell.waiting or {}
+    cell.waiting[id] = cell.waiting[id] or {}
+    cell.waiting[id][what] = value
+    return true
+end
+-- Bars, the script-set Fight/Flee/Alarm/Hello, travel, timed effects and disposition of a snapshot entry.
+function actors.applyEntryState(obj, a)
+    -- OT3-278 (state F8): what this engine loaded, before the snapshot overwrites it, is the
+    -- base the next snapshot's deltas are measured against.
+    actors.seedAiBase(obj)
+    -- Self-gated write: the actor's own script (companion.lua mpSetStats) applies it.
+    -- `ai` (OT3-278 state F8): the script-set Fight/Flee/Alarm/Hello, written by the same
+    -- Self-gated setter ActorDisposition uses.
+    pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
+        ai = type(a.ai) == 'table' and a.ai or nil }) end)
+    applyScriptState(obj, a)
+    if type(a.disp) == 'number' then
+        local ownPlayer = world.players[1]
+        if ownPlayer and ownPlayer:isValid() then
+            pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, a.disp) end)
+        end
+    end
+end
+function actors.applyEntryPose(obj, a, cellKey)
+    local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
+    -- OT3-903: never back under its own spot -- a fall the 5 s snapshot folded in before
+    -- placeheal's second check put the body back into the sea at every later grant.
+    local to, opts = actors.grantPose(obj, a, cellKey)
+    actors.noteNpcMove(obj, 'grant', to) -- no cell argument: judged above, not again
+    retry.teleport(obj, cellArg, util.vector3(to.x, to.y, to.z), nil, opts)
+end
+-- The actors of a held cell that just became active here and that something waits for. The teleport and
+-- the bars land a frame later: until then the actor is neither streamed nor in a snapshot (settling).
+actors.SETTLE_FRAMES = 3
+function actors.applyWaiting(cellKey, cell, live, frame)
+    local here, dying = {}, {}
+    for _, obj in ipairs(live) do if cell.waiting[obj.id] then here[#here + 1] = obj end end
+    -- One that died after its last snapshot: the record has its death (killRecorded, this same tick). It
+    -- lies where it was last seen, and the health in the snapshot must not stand it up again.
+    for _, wireKey in ipairs(cell.deathKeys or {}) do
+        local ok, obj = pcall(actors.objOfWireKey, wireKey)
+        if ok and obj then dying[obj.id] = true end
+    end
+    for _, obj in ipairs(here) do guard.entry('actors.applyWaiting', function()
+        local w = cell.waiting[obj.id]
+        cell.waiting[obj.id] = nil
+        if w.snap and not types.Actor.isDead(obj) then
+            cell.settling = cell.settling or {}
+            cell.settling[obj.id] = { till = frame + actors.SETTLE_FRAMES, snap = w.snap }
+            if not w.carried then actors.applyEntryPose(obj, w.snap, cellKey) end
+            if not dying[obj.id] then actors.applyEntryState(obj, w.snap) end
+        end
+        for _, what in ipairs({ 'travel', 'follow', 'combat' }) do
+            if w[what] then actors.handlers.MP_ActorAI(w[what]) end
+        end
+    end) end
+    if #here > 0 then print('[mp] ' .. #here .. ' actors of ' .. tostring(cellKey) .. ' stand as the server had them') end
+    if next(cell.waiting) == nil then cell.waiting = nil end
+end
+function actors.withoutSettling(cell, live, frame)
+    for id, e in pairs(cell.settling) do if frame >= e.till then cell.settling[id] = nil end end
+    if next(cell.settling) == nil then cell.settling = nil; return live end
+    local out = {}
+    for _, obj in ipairs(live or {}) do if not cell.settling[obj.id] then out[#out + 1] = obj end end
+    return out
+end
+-- A snapshot of a held cell says again what still waits, and the corpses of a cell not loaded yet.
+function actors.keepWaiting(cellKey, live, out)
+    local cell = held[cellKey]
+    if not (cell and (cell.waiting or cell.settling or (cell.deadSnap and #live == 0))) then return end
+    local have = {}
+    for _, obj in ipairs(live) do have[obj.id] = true end
+    for _, list in ipairs({ cell.waiting or {}, cell.settling or {} }) do
+        for id, w in pairs(list) do if w.snap and not have[id] then
+            local row = {}
+            for k, v in pairs(w.snap) do if k ~= 'home' then row[k] = v end end -- `home` is the server's to say
+            out[#out + 1] = row
+        end end
+    end
+    if #live == 0 then for _, a in ipairs(cell.deadSnap or {}) do out[#out + 1] = a end end
+end
+
 actors.handlers.MP_ActorAuthorityGrant = function(data)
     local cellKey = data.cellKey
     if not cellKey then return end
@@ -1368,28 +1468,10 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
             h.deadSnap[#h.deadSnap + 1] = a
         end
         local obj = (not a.dead) and actorOf(a) or nil
-        -- OT3-278 (state F8): what this engine loaded, before the snapshot overwrites it, is the
-        -- base the next snapshot's deltas are measured against.
-        if obj then actors.seedAiBase(obj) end
+        if not a.dead and not (obj and actors.scriptsUp(obj)) and actors.awaitActor(cellKey, a, 'snap', a) then return end -- finding 862
         if obj then
-            local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
-            -- OT3-903: never back under its own spot -- a fall the 5 s snapshot folded in before
-            -- placeheal's second check put the body back into the sea at every later grant.
-            local to, opts = actors.grantPose(obj, a, cellKey)
-            actors.noteNpcMove(obj, 'grant', to) -- no cell argument: judged above, not again
-            retry.teleport(obj, cellArg, util.vector3(to.x, to.y, to.z), nil, opts)
-            -- Self-gated write: the actor's own script (companion.lua mpSetStats) applies it.
-            -- `ai` (OT3-278 state F8): the script-set Fight/Flee/Alarm/Hello, written by the same
-            -- Self-gated setter ActorDisposition uses.
-            pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
-                ai = type(a.ai) == 'table' and a.ai or nil }) end)
-            applyScriptState(obj, a)
-            if type(a.disp) == 'number' then
-                local ownPlayer = world.players[1]
-                if ownPlayer and ownPlayer:isValid() then
-                    pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, a.disp) end)
-                end
-            end
+            actors.applyEntryPose(obj, a, cellKey)
+            actors.applyEntryState(obj, a)
         end
     end) end
     print('[mp] actor authority GRANTED for ' .. cellKey .. ' epoch ' .. tostring(data.epoch))
@@ -1436,16 +1518,11 @@ function actors.awayEntry(a, cellKey)
     if not (obj and actors.atContentHome(obj)) then return false end
     actors.carryAway(obj, cellKey, a, 'grant away')
     if a.dead then return true end -- the cell's death row kills it where it now stands
-    actors.seedAiBase(obj)
-    pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
-        ai = type(a.ai) == 'table' and a.ai or nil }) end)
-    applyScriptState(obj, a)
-    if type(a.disp) == 'number' then
-        local ownPlayer = world.players[1]
-        if ownPlayer and ownPlayer:isValid() then
-            pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, a.disp) end)
-        end
+    if not actors.scriptsUp(obj) and actors.awaitActor(cellKey, a, 'snap', a) then -- finding 862: placed; its bars wait
+        actors.awaitActor(cellKey, a, 'carried', true)
+        return true
     end
+    actors.applyEntryState(obj, a)
     return true
 end
 actors._leftHome = function(key) return leftHome[key] ~= nil end -- test handle
@@ -2865,8 +2942,27 @@ function actors.drainDoneWaiting()
         elseif now > w.till then doneWaiting[key] = nil end
     end
 end
+-- Finding 862 (peer): a running fight (or a guard's chase) said before the player's body is here. Asked
+-- again once a second for a minute; a newer word about the actor's fight replaces it.
+actors.fightsWaiting, actors.FIGHT_WAIT_S = {}, 60
+function actors.fightsWaitTick(now)
+    if now < (actors.fightsWaitAt or 0) then return end
+    actors.fightsWaitAt = now + 1
+    for key, w in pairs(actors.fightsWaiting) do
+        local foe = deps.playerObjOf and deps.playerObjOf(w.data.combat) or nil
+        if now > w.till or foe then
+            actors.fightsWaiting[key] = nil
+            if now <= w.till then actors.handlers.MP_ActorAI(w.data) end
+        end
+    end
+end
 actors.handlers.MP_ActorAI = function(data)
     local obj = actorOf(data)
+    if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true and data.hold == nil then
+        -- Finding 862: not here yet; its last word of each kind is acted on when it is.
+        local what = type(data.travel) == 'table' and 'travel' or data.combat ~= nil and 'combat' or 'follow'
+        if actors.awaitActor(data.cellKey, data, what, data) then return end
+    end
     if not obj then return end
     if type(data.position) == 'table' and type(data.position.x) == 'number' then
         -- A scripted teleport from a non-holder (notePosition); the server sends it to the
@@ -2932,6 +3028,15 @@ actors.handlers.MP_ActorAI = function(data)
         -- with its AI off it never executes; it only makes the state readable. On MP_Detach
         -- the AI resumes with the fight it was actually in, which is right.
         local foe = data.combat and deps.playerObjOf and deps.playerObjOf(data.combat) or nil
+        if mp.isSystem() then
+            local key = refKeyOf(obj)
+            actors.fightsWaiting[key] = nil
+            if type(data.combat) == 'number' and not foe then -- finding 862
+                if not data.pursue then data.again = true end -- it may have seen the player by then: one fight
+                actors.fightsWaiting[key] = { data = data, till = core.getRealTime() + actors.FIGHT_WAIT_S }
+                return
+            end
+        end
         if not foe and (data.foeRef ~= nil or data.foeNet ~= nil) then
             -- #351: the holder's actor is fighting another actor; mirror it so the state is readable.
             local foeObj = actorOf({ ref = data.foeRef, net = data.foeNet })
@@ -3371,6 +3476,7 @@ local function objOfWireKey(key)
     local ok, obj = pcall(function() return world.getObjectByFormId(core.getFormId(contentName, tonumber(index))) end)
     return ok and obj or nil
 end
+actors.objOfWireKey = objOfWireKey
 
 -- HOLDER RETRY (s157 #187: eldafire came back alive on the restarted peer while every screen
 -- showed her corpse). The record is answered ONCE per held cell and a key that does not resolve
@@ -3909,6 +4015,7 @@ function actors.tick(now)
     if next(fightsHeld) ~= nil then guard.step('actors.fightsAgain', actors.fightsAgain, now) end -- finding 536
     guard.step('actors.drainDisposed', actors.drainDisposed) -- finding 158: stamped when disposed
     if next(doneWaiting) then guard.step('actors.drainDoneWaiting', actors.drainDoneWaiting) end -- finding 703
+    if next(actors.fightsWaiting or {}) then guard.step('actors.fightsWaitTick', actors.fightsWaitTick, core.getRealTime()) end -- finding 862
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on
     -- MP_ActorAuthorityInfo loses the race — that event lands on our PlayerCellChange,
@@ -3946,6 +4053,8 @@ function actors.tick(now)
     byCell = okB and byCell or {}
     if next(actors.departing) ~= nil then guard.step('actors.departTick', actors.departTick, now) end -- finding 068
     for cellKey, cell in pairs(held) do
+        if cell.waiting and byCell[cellKey] then guard.entry('actors.applyWaiting', actors.applyWaiting, cellKey, cell, byCell[cellKey], frameNo) end
+        if cell.settling then byCell[cellKey] = actors.withoutSettling(cell, byCell[cellKey], frameNo) end
         guard.entry('actors.broadcastCell', broadcastCell, cellKey, cell.epoch, cell, now, byCell[cellKey] or {})
     end
     guard.step('actors.placeHealTick', actors.placeHealTick, now, byCell) -- OT3-890: before the snapshot folds a fall

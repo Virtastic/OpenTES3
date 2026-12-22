@@ -2256,6 +2256,101 @@ do
 end
 
 
+-- Finding 862: A RESTARTED PEER IS GRANTED ITS CELLS BEFORE IT HAS LOADED THEM. SimAnchors only asks for the
+-- load, the grants come in the same frame, and a content ref resolves only once its cell's store is loaded: the
+-- places, bars and moods the server had kept, who follows whom and who fights whom were all dropped, and
+-- the next snapshot (of an empty cell) overwrote the server's copy.
+print('finding 862 -- what the grant says about an actor waits until this engine has the actor')
+do
+  fresh()
+  for _, m in ipairs({ 'scripts.mp.actors', 'scripts.mp.retry', 'scripts.mp.placeheal', 'scripts.mp.variants', 'scripts.mp.objects' }) do package.loaded[m] = nil end
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC.objectIsInstance = function(o) return type(o) == 'table' and o.isNpc == true end
+  env.types.Actor.objectIsInstance = function(o) return type(o) == 'table' and o.isNpc == true end
+  package.loaded['openmw.util'].transform = { rotateZ = function(y) return { yaw = y } end }
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local W = package.loaded['openmw.world']
+  local loaded, active = false, false
+  local street = { isExterior = true, gridX = 0, gridY = 0, waterLevel = 0 }
+  local function npc(id, index)
+    local o = { id = id, recordId = id, contentFile = 'morrowind.esm', count = 1, isNpc = true, index = index,
+      cell = street, startingCell = street, position = { x = 100, y = 100, z = 0 }, startingPosition = { x = 100, y = 100, z = 0 },
+      moves = {}, events = {}, rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function o:isValid() return loaded end
+    function o:hasScript(path) return active and path == 'scripts/mp/companion.lua' end -- the engine makes them on the first load
+    function o:addScript() end
+    function o:sendEvent(n, d) if active then self.events[#self.events + 1] = { n = n, d = d } end end
+    function o:teleport(c, p, opts) self.moves[#self.moves + 1] = { cell = c, pos = p, opts = opts } end
+    return o
+  end
+  local oldUnpack = table.unpack
+  table.unpack = oldUnpack or unpack -- the peer's LuaJIT has it
+  local hurt, comp, fresh1 = npc('hurt', 90), npc('comp', 91), npc('fresh1', 92)
+  local slain, visitor = npc('slain', 93), npc('visitor', 94)
+  local body = { id = 'avatar3', count = 1, cell = street, position = { x = 0, y = 0, z = 0 }, isValid = function() return true end }
+  W.activeActors = {}
+  local bodies = {}
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
+    playerIdOf = function(o) return o == body and 3 or nil end, isMpPuppetFn = function() return false end,
+    playerObjOf = function(id) return bodies[id] end, ownCellKeyFn = function() return '0,0' end })
+  local t = 100
+  local function tick(dt) t = t + (dt or 0.05); env.advance(dt or 0.05); actors.tick(t) end
+  local function lastSnap()
+    local out
+    for _, e in ipairs(env.calls.events) do if e.name == 'ActorSnapshot' then out = e.body.actors end end
+    return out
+  end
+  local function rowOf(rows, o) for _, a in ipairs(rows) do if a.ref == o then return a end end end
+  local function got(o, n)
+    for _, e in ipairs(o.events) do if e.n == n then return e.d end end
+  end
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '0,0', epoch = 2, snapshot = { actors = {
+    { ref = hurt, x = 500, y = 600, z = 7, rotZ = 1, hp = { c = 12, b = 40 }, mp = { c = 5, b = 5 }, ft = { c = 6, b = 9 }, ai = { fight = 90 } },
+    { ref = slain, x = 800, y = 100, z = 0, hp = { c = 3, b = 40 } },
+    { ref = visitor, x = 300, y = 300, z = 0, hp = { c = 8, b = 40 } } } } })
+  actors.handlers.MP_ActorAI({ ref = comp, cellKey = '0,0', epoch = 0, follow = 3 })
+  actors.handlers.MP_ActorAI({ ref = hurt, cellKey = '0,0', epoch = 2, combat = 3 })
+  env.calls.events = {}
+  tick(6)
+  local s = lastSnap()
+  check('a snapshot taken before the cell is loaded keeps what the server said',
+    s ~= nil and #s == 3 and rowOf(s, hurt) ~= nil and rowOf(s, hurt).hp.c == 12 and rowOf(s, hurt).x == 500, s and tostring(#s) or 'none')
+  -- The cell loads: the actor is at its content spot, whole and peaceful.
+  loaded, active, W.activeActors = true, true, { hurt, comp, fresh1, slain }
+  local lookup, files = W.getObjectByFormId, env.core.contentFiles.list
+  env.core.contentFiles.list = { 'morrowind.esm' }
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return index == 93 and slain or nil end
+  actors.noteCellDeaths('0,0', { 'c:93:0' }) -- it died after the last snapshot: the record knows
+  env.calls.actorBatches, env.calls.events = {}, {}
+  tick()
+  check('...and once the actor is here it stands where it stood', hurt.moves[1] ~= nil and hurt.moves[1].pos.x == 500 and hurt.moves[1].pos.y == 600)
+  local st = got(hurt, 'mpSetStats')
+  check('...with the health and the mood it had', st ~= nil and st.hp.c == 12 and st.ai and st.ai.fight == 90)
+  check('one that died after its last snapshot lies there, and is not given its health back', #slain.moves == 1 and slain.moves[1].pos.x == 800 and got(slain, 'mpSetStats') == nil)
+  check('an actor the snapshot does not name is left alone', #fresh1.moves == 0 and got(fresh1, 'mpSetStats') == nil)
+  tick()
+  check('the snapshot is applied once', #hurt.moves == 1)
+  check('a fight waits for the body of the player', got(hurt, 'StartAIPackage') == nil and got(hurt, 'MP_ScriptOrderSelf') == nil)
+  bodies[3] = body
+  actors.refollow(3, body) -- global.lua, when a player's body is made
+  tick(1.1); tick()
+  local f = got(hurt, 'MP_ScriptOrderSelf')
+  check('...and goes on when it is there', f ~= nil and f.kind == 'fightagain' and f.target == body)
+  local follows = got(comp, 'StartAIPackage')
+  check('a companion told before the load follows its player', follows ~= nil and follows.type == 'Follow' and follows.target == body)
+  tick(6)
+  s = lastSnap()
+  check('later snapshots are of the actors themselves', s ~= nil and rowOf(s, hurt) ~= nil and rowOf(s, hurt).x == 100, s and tostring(#s) or 'none')
+  check('one that has still not come (disabled, not loaded) keeps its row', rowOf(s, visitor) ~= nil and rowOf(s, visitor).x == 300)
+  table.unpack, W.getObjectByFormId, env.core.contentFiles.list = oldUnpack, lookup, files
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = nil
+end
+
+
 print('world.lua -- dayspassed counts from the vanilla start, on every engine alike')
 do
   package.loaded['scripts.mp.world'] = nil
