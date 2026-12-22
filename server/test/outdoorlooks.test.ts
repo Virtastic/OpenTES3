@@ -5,41 +5,10 @@
 // named in fx= telemetry when it is on. The page's own settings block is run as it is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import vm from 'node:vm';
-import { withPageFns } from './pagecut';
 import { FX_EFFECTS } from '../src/config';
+import { bootPage as boot, hasPage, pageLib as lib } from './outdoorpage';
 
-const indexUrl = new URL('../../play/index.html', import.meta.url);
-const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
-const html = existsSync(indexUrl) ? readFileSync(indexUrl, 'utf8') : '';
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Any = any;
-const lib = (): Any => {
-  const m = /\/\*RENDERER\*\/([\s\S]*?)\/\*END RENDERER\*\//.exec(html);
-  assert.ok(m, 'RENDERER block present');
-  return new Function(`${m[1]}; return { omwOutdoorLooks, omwFxFromSettings, omwFxTelemetry };`)();
-};
-/** The settings.cfg the page writes: "Section/key" -> value, and fx = what telemetry would name. */
-function boot(search: string, { gl = '', off = [] as string[] } = {}): { cfg: Map<string, string>; fx: Record<string, boolean> } {
-  const at = html.indexOf('var rW = (typeof window!=='), end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
-  assert.ok(at > 0 && end > at, 'index.html has the settings block');
-  const ctx: Record<string, unknown> = {
-    window: { __omwGlRenderer: gl, __omwFxOff: off }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search },
-    ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { applySetting: (c: string) => c, engineOpts: () => [] },
-  };
-  const head = /\/\*RENDERER\*\/([\s\S]*?)\/\*END RENDERER\*\//.exec(html)?.[1] ?? ''; // OMW_FX_EFFECTS, which the [fx] off list needs
-  vm.runInNewContext(`${head}\n${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
-  const cfg = new Map<string, string>();
-  let sec = '';
-  for (const raw of String(ctx.__out).split('\n')) {
-    const m = /^\[(.+)\]$/.exec(raw.trim());
-    if (m) { sec = m[1] ?? ''; continue; }
-    const eq = raw.indexOf('=');
-    if (eq > 0) cfg.set(`${sec}/${raw.slice(0, eq).trim()}`, raw.slice(eq + 1).trim());
-  }
-  return { cfg, fx: lib().omwFxFromSettings(String(ctx.__out)) };
-}
+const opts = hasPage ? {} : { skip: 'play/ is not part of the server image' };
 const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 
 /** name -> the setting it writes, its value when on, the tiers it is on for, and whether a capped iGPU keeps it. */
