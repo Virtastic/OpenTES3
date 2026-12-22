@@ -97,7 +97,7 @@ test('finding 924: every piece the room is read from is in the list, with the ar
   const need = (n: string) => {
     const w = where.get(n);
     if (!w) return;
-    for (let c = Math.floor(w.off / MB2); c * MB2 < w.off + w.size; c++) if (!list.get(archives[w.a][0])?.includes(c)) missing.push(`${n}: ${archives[w.a][0]} piece ${c}`);
+    for (let c = Math.floor(w.off / MB2); c * MB2 < w.off + w.size; c++) if (!list.get(archives[w.a]![0])?.includes(c)) missing.push(`${n}: ${archives[w.a]![0]} piece ${c}`);
   };
   for (const r of refs) {
     const nif = models.get(r);
