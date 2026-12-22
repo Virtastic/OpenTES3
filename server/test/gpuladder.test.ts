@@ -72,12 +72,27 @@ test('1311: a pipeline that could not be built, or a burst of refused frames: We
     const a = await page(); a.start(); a.pass(60); fail(a); fail(a);
     assert.equal(a.reloaded(), 1); assert.equal(a.synced(), 1);
     assert.equal(a.ss.has('opentes3.gpuFallback'), false, why); assert.equal(a.ls.has('opentes3.gpuFailed'), false, why);
-    assert.ok(a.logs.some(([t, c]) => t.startsWith(`[renderer] webgpu failed: ${why} (`) && t.endsWith('-- reloading on webgpu') && c === 'err'));
+    assert.ok(a.logs.some(([t, c]) => t.startsWith(`[renderer] webgpu failed: ${why} (`) && /-- reloading on webgpu(, every draw in full)?$/.test(t) && c === 'err'));
     const b = await next(a); assert.equal(b.r.chosen, 'webgpu'); b.start(); b.pass(60); fail(b);
     assert.equal(b.ss.get('opentes3.gpuFallback'), why, 'the card or its driver cannot');
     assert.equal(b.ls.has('opentes3.gpuFailed'), why === 'gpu-errors-pipeline');
     assert.equal((await next(b)).r.chosen, 'webgl2');
   }
+});
+
+test('1421: after a burst of refused frames WebGPU starts anew with every draw in full; nothing else turns kept draws off', opts, async () => {
+  const burst = (p: Any) => { for (let i = 0; i < 30; i++) p.g.omwWebGpuError(2, '[Invalid CommandBuffer] is invalid.'); };
+  const a = await page(); assert.equal(a.g.__omwWgpuKeep, undefined); a.start(); a.pass(60); burst(a);
+  assert.ok(a.logs.some(([t]) => /^\[renderer\] webgpu failed: gpu-errors \(.* -- reloading on webgpu, every draw in full$/.test(t)));
+  const b = await next(a); assert.deepEqual([b.r.chosen, b.g.__omwWgpuKeep], ['webgpu', false]);
+  const c = await next(b, 90 * MIN); assert.equal(c.g.__omwWgpuKeep, false, 'for as long as the tab lives: the cause is still there');
+  // A card lost or a pipeline that cannot be built has nothing to do with them.
+  for (const fail of [(p: Any) => p.g.omwWebGpuDeviceLost(1, LOST), (p: Any) => p.g.omwWebGpuError(2, '[Invalid RenderPipeline "x"] is invalid.')]) {
+    const d = await page(); d.start(); d.pass(300); fail(d);
+    assert.equal((await next(d)).g.__omwWgpuKeep, undefined);
+  }
+  // Another version of the game may have it cured.
+  a.ss.set('opentes3.gpuTabVer', 'an older one'); assert.equal((await next(a)).g.__omwWgpuKeep, undefined);
 });
 
 test('1312: the tab\'s mark is for this visit: WebGPU again at the next page load half an hour later', opts, async () => {

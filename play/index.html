@@ -3213,7 +3213,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // player saying "try it", so this tab's failure record goes too.
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
-     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
+     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); sess('del', 'opentes3.gpuPlain'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
      sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap'); store('del', LIST_KEY);
      pendingClear(); store('del', PENDING_KEY);
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
@@ -3331,9 +3331,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var policy = cachedPolicy();
      var req = omwRendererRequest(location.search, stored, policy, family);
      if ((sess('get', 'opentes3.gpuTabVer') || '') !== engineVer()) { // the tab runs another version now
-       sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt');
+       sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); sess('del', 'opentes3.gpuPlain');
        sess('set', 'opentes3.gpuTabVer', engineVer());
      }
+     if (sess('get', 'opentes3.gpuPlain')) window.__omwWgpuKeep = false; // finding 1421 (gpuBroken)
      // Finding 1312: a tab, and a browser that restores its tabs, lives for days: the mark is for this visit.
      var markedAt = Number(sess('get', 'opentes3.gpuFallbackAt'));
      if (markedAt > 0 && !(Date.now() - markedAt >= 0 && Date.now() - markedAt < OMW_GPU_RETRY_GAP_MS)) {
@@ -3635,6 +3636,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // Finding 1311: a pipeline that could not be built or a burst of refused frames is no failure of the card,
    // and often a moment's: WebGPU starts anew once, like after a lost device; only when it comes again within
    // OMW_GPU_RETRY_GAP_MS does this tab go on with WebGL2.
+   // Finding 1421: a draw kept from the frame before (wg_keep.hpp) comes again in every frame, so one that names something
+   // gone refuses them all. After a burst this tab draws everything in full: if that was it, the second start holds.
    function gpuBroken(why, detail, lighter){
      if (failing) return;
      listLost();
@@ -3643,7 +3646,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      retryCount(now);
      var mask = (window.__omwRt ? window.__omwRt.mask : 0) | OMW_RT_LIGHTER;
      if (lighter) rtKeep(mask); // a hang, as for a loss that names one (omwGpuLostPlan)
-     append('[renderer] webgpu failed: ' + why + ' (' + detail.slice(0, 200) + ') -- reloading on webgpu' + (lighter ? ', lighter (R' + omwRtRung(mask) + ')' : ''), 'err');
+     var plain = why === 'gpu-errors';
+     if (plain) sess('set', 'opentes3.gpuPlain', '1');
+     append('[renderer] webgpu failed: ' + why + ' (' + detail.slice(0, 200) + ') -- reloading on webgpu' + (lighter ? ', lighter (R' + omwRtRung(mask) + ')' : '') + (plain ? ', every draw in full' : ''), 'err');
      tellStep('step', 'webgpu', why);
      gpuReloadSame('Restarting the graphics', 'The graphics stopped working for a moment. Your game is safe. Reloading…');
    }
