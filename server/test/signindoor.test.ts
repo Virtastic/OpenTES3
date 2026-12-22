@@ -37,17 +37,21 @@ export async function door(o: Opts = {}) {
   const top = new El(); for (const id of ['note', 'name', 'options', 'noclient', 'needPapers']) { const e = new El(); e.id = id; top.children.push(e); }
   const store = (init: Record<string, string>) => { const m = new Map(Object.entries(init)); return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, String(v)), removeItem: (k: string) => void m.delete(k) }; };
   const session = store(o.session ?? {}), local = store(o.local ?? {}); const went: string[] = [];
-  const location = { origin: 'https://play.example.test', pathname: '/play', search: o.search ?? '', hash: o.hash ?? '', get href() { return 'https://play.example.test/play'; }, set href(v: string) { went.push(v); } };
+  const location = { origin: 'https://play.example.test', host: 'play.example.test', pathname: '/play', search: o.search ?? '', hash: o.hash ?? '', get href() { return 'https://play.example.test/play'; }, set href(v: string) { went.push(v); } };
   const auth = { providers: ['discord', 'google'], allowRegistration: true, inviteRequired: true, inviteHelpUrl: 'https://discord.gg/aBcDeFgHiJ', hostedFiles: 'invited', ...o.auth };
   const document = { title: '', querySelector: (s: string) => top.all().find((e) => s === '#' + e.id) ?? null, createElement: () => new El() };
   const g: Record<string, unknown> = {
-    document, location, sessionStorage: session, localStorage: local, URL, URLSearchParams, console, JSON, Date, setTimeout,
-    navigator: { userAgent: 'Chrome/140', userAgentData: { brands: [{ brand: 'Chromium' }] }, maxTouchPoints: 0, cookieEnabled: o.cookies ?? true },
+    document, location, URL, URLSearchParams, console, JSON, Date, setTimeout,
+    navigator: { userAgent: 'Chrome/140', userAgentData: { brands: [{ brand: 'Chromium' }] }, maxTouchPoints: 0, cookieEnabled: true },
     matchMedia: () => ({ matches: false }), innerWidth: 1280, innerHeight: 900, isSecureContext: true,
     WebAssembly: { Memory: class {} }, history: { replaceState() {} },
     fetch: async (u: string) => ({ ok: true, json: async () => (u.includes('/auth/providers') ? auth : {}) }),
   };
   g.window = g; g.self = g;
+  // A browser told to refuse cookies refuses storage with them: reading the property throws (seen in Chromium,
+  // where navigator.cookieEnabled still says true).
+  for (const [k, v] of [['sessionStorage', session], ['localStorage', local]] as const)
+    Object.defineProperty(g, k, { enumerable: true, get() { if (o.cookies === false) throw new Error('SecurityError'); return v; } });
   await vm.runInNewContext(src.replace('(async () => {', 'globalThis.done = (async () => {'), g);
   await (g as { done?: Promise<void> }).done;
   const by = (id: string) => top.all().find((e) => e.id === id);
@@ -113,4 +117,14 @@ test('1253: the other sign-in is named, with a way to a second account; a refusa
   assert.doesNotMatch((await refused('other_provider', undefined, '&mpwith=evil"><b>&mpfor=javascript:x')).html(), /evil|javascript/);
   assert.doesNotMatch((await refused('other_provider', undefined, '&mpwith=constructor&mpfor=constructor')).html(), /constructor|function/);
   assert.match((await refused('invite_required')).note(), /played here before/i);
+});
+
+test('1255: a browser that refuses cookies is told so, before the first try and after it', async () => {
+  for (const hash of ['', '#mperror=state', '#mperror=invite_required']) {
+    const d = await door({ hash, cookies: false });
+    assert.match(d.note(), /blocks cookies/i, hash || 'at the door'); assert.match(d.note(), /play\.example\.test/);
+    assert.equal(d.links().length, 2, 'the buttons stay');
+  }
+  assert.doesNotMatch((await door()).note(), /cookies/i);
+  assert.match((await refused('state')).note(), /in this tab/);
 });

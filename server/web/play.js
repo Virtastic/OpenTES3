@@ -115,6 +115,11 @@
     return;
   }
 
+  // Finding 1255: SIGNING IN NEEDS ONE COOKIE, which ties the provider's answer to this browser. One that refuses
+  // cookies came back from every try to "sign in again from this page, in this tab", which it had done. A browser
+  // that refuses them refuses storage too, and that is what tells (cookieEnabled stays true in Chrome).
+  const cookiesBlocked = (() => { try { return !sessionStorage || !navigator.cookieEnabled; } catch { return true; } })();
+
   let auth = null;
   try { auth = await (await fetch('/auth/providers', { cache: 'no-store' })).json(); } catch { /* handled below */ }
   const box = $('#options');
@@ -277,8 +282,11 @@
     }
   }
   const err = /[#&]mperror=([^&]+)/.exec(hash);
-  if (err) {
-    history.replaceState(null, '', location.pathname);
+  if (err) history.replaceState(null, '', location.pathname);
+  if (cookiesBlocked) {
+    note(`This browser blocks cookies for this site, and signing in needs one. Allow cookies and site data for ${esc(location.host)} `
+      + 'in the browser settings, then reload this page.', 'err');
+  } else if (err) {
     // Words for the codes a player can act on; anything else keeps the code for a bug report.
     const code = decodeURIComponent(err[1]);
     // A LOST STATE COOKIE IS RETRIED ONCE, SILENTLY. The callback came back without the cookie
