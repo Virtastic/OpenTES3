@@ -15,9 +15,9 @@
 // RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { scriptMove } from './_contract.mjs';
-import { poseOf, srvMatching, toughen } from './_journey.mjs';
+import { poseOf, toughen } from './_journey.mjs';
 import { until } from './_peerdown.mjs';
-import { BOOT, RETAIL } from './_phase.mjs';
+import { BOOT, RETAIL, peerLines } from './_phase.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -64,7 +64,7 @@ export default async function run(ctx) {
     await a.cmd(`killnpc:${p.rec}`);
     await ctx.sleep(1_500);
   }
-  const fell = srvMatching(ctx, /fell out of the world/);
+  const fell = peerLines(ctx).filter((l) => /db_assassin\w* \(.*fell out of the world/.test(l)); // actors.lua voidHealOne
   assert.equal(fell.length, 0, `the peer had to put a body back: ${fell.slice(-3).join(' | ')}`);
   ctx.log('ok: three assassins, three places with nothing behind the wall, all in the room');
 }
