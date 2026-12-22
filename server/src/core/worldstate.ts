@@ -550,10 +550,12 @@ export function actorStreamed(p: Pick<Player, 'system' | 'inChargen'>): boolean 
  *  Finding 636: and a LIVING spawn its owner's quest counts (`countedAlive`): hunterScript adds one
  *  to `huntercount` for the Skaal hunter it places, the hunter's OnDeath takes it back and BM_Ceremony2
  *  waits for zero. The count is saved with the character, so the hunter waits for them too. */
-export function privateSpawnSweep(s: { charId: string; at: number; by?: string }, gone: string | undefined, online: ReadonlySet<string>,
+export function privateSpawnSweep(s: { charId: string; at: number; by?: string; pet?: true }, gone: string | undefined, online: ReadonlySet<string>,
   now: number, ttlMs: number, followCharId: string | undefined, countedAlive = false): 'owner_left' | 'timeout' | undefined {
   if (followCharId !== undefined && followCharId === (s.by ?? s.charId)) return undefined;
-  if (countedAlive) return now - s.at > COUNTED_SPAWN_TTL_MS ? 'timeout' : undefined;
+  // Finding 746: a pet that was told to stay, or was killed, is still its buyer's, with what it carries
+  // (the body goes by the rule for bodies, liveDeaths). `at` = the last time it was told anything.
+  if (countedAlive || s.pet) return now - s.at > COUNTED_SPAWN_TTL_MS ? 'timeout' : undefined;
   const here = (c: string | undefined): boolean => c !== undefined && c !== gone && online.has(c);
   if (!here(s.charId) && !here(s.by)) return 'owner_left';
   return now - s.at > ttlMs ? 'timeout' : undefined;
@@ -3526,7 +3528,16 @@ export class WorldState {
   /** How long a private spawn (alive or a corpse not looted) outlives its request. */
   static PRIVATE_SPAWN_TTL_MS = 15 * 60_000;
   /** OT3-278: net refKey -> the private spawn's owner. */
-  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string; by?: string }>();
+  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string; by?: string; pet?: true }>();
+  /** Finding 746: this private spawn follows, or has followed, the character it was made for. Kept with
+   *  its row, so that it is known after a restart too. */
+  private async notePet(cellKey: string, refKey: string): Promise<void> {
+    const s = this.privateSpawns.get(refKey), owner = (await this.cells.get(cellKey)).placed[refKey]?.owner;
+    if (!s || !owner) return;
+    s.pet = owner.pet = true;
+    s.at = owner.at = Date.now();
+    this.cells.markDirty(cellKey);
+  }
   /** Finding 637: the character whose script placed this private spawn (a party follower's stands in
    *  the anchor's world, so not always the world's), undefined for anything else. */
   privateSpawnAsker(refKey: string): string | undefined {
@@ -3544,10 +3555,10 @@ export class WorldState {
     const pet = this.petOwner(refKey), view = this.viewerOf(p, cellKey);
     return pet === undefined ? spawnInWorld(s, view) : p.charId === pet || view === this.petWorld(pet);
   }
-  /** The character a private spawn follows, when it was made for them. */
+  /** The character whose pet this private spawn is: it was made for them and follows them, or did (finding 746). */
   private petOwner(refKey: string): string | undefined {
-    const f = this.followedBy.get(refKey);
-    return f && this.privateSpawnAsker(refKey) === f.charId ? f.charId : undefined;
+    const asker = this.privateSpawnAsker(refKey);
+    return this.privateSpawns.get(refKey)?.pet || (asker !== undefined && this.followedBy.get(refKey)?.charId === asker) ? asker : undefined;
   }
   private petWorld(owner: string): string {
     const o = this.roster.activeForChar(owner);
@@ -3616,7 +3627,7 @@ export class WorldState {
           for (const [k, pl] of Object.entries(doc.placed)) { // still standing since before a restart
             if (pl.owner && spawnInWorld(pl.owner, world) && pl.recordId.toLowerCase() === recordId && !this.privateSpawns.has(k)) {
               this.privateSpawns.set(k, { cellKey: at.cellKey, charId: pl.owner.charId, ownerId: p.id, at: pl.owner.at, recordId,
-                ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}) });
+                ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}) });
             }
           }
           if ([...this.privateSpawns.values()].some((s) => spawnInWorld(s, world) && s.recordId === recordId)) return;
@@ -3724,6 +3735,7 @@ export class WorldState {
     for (const [key, s] of [...this.privateSpawns]) {
       const counted = s.recordId !== undefined && this.countsForCharacter?.(s.recordId) === true
         && this.cells.getCached(s.cellKey)?.actorDeaths?.[key] === undefined;
+      if (s.pet && this.cells.getCached(s.cellKey)?.placed[key] === undefined && this.cells.getCached(s.cellKey)) { this.privateSpawns.delete(key); continue; } // its body is gone
       const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId, counted);
       if (!why) continue;
       // Finding 481: a target they still have to kill is not taken away under their eyes.
@@ -4019,6 +4031,7 @@ export class WorldState {
     }
     if (follow === undefined) {
       if (this.followedBy.get(ref.key)?.follow !== player.id) return; // not yours to dismiss
+      if (ownPet) await this.notePet(cellKey, ref.key); // before the sweep can find it without a claim
       this.followedBy.delete(ref.key);
       await this.storeFollow(cellKey, ref.key);
       this.ghosts.release(player.id, 'follow', ref.key); // OT3-274
@@ -4083,7 +4096,7 @@ export class WorldState {
       }
       this.followedBy.set(ref.key, { ref, cellKey, follow, charId: player.charId, at: Date.now(), ...(escort ? { escort } : {}) });
       await this.storeFollow(cellKey, ref.key, { charId: player.charId, ...(escort ? { escort } : {}) });
-      if (ownPet) this.reconcileOwnTags(); // finding 744: it goes with them from now
+      if (ownPet) { await this.notePet(cellKey, ref.key); this.reconcileOwnTags(); } // finding 744: it goes with them from now
       this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
@@ -8406,7 +8419,7 @@ export class WorldState {
       // OT3-278: private spawns standing from before a server restart are swept like new ones.
       for (const [k, pl] of Object.entries(doc.placed)) {
         if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at, recordId: pl.recordId.toLowerCase(),
-          ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}) });
+          ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}) });
       }
       const withMv = player.inChargen !== true;
       const ownMv = player.system ? undefined : this.charMemberVars?.(player.charId, cellKey);
