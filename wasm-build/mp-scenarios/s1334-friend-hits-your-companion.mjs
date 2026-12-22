@@ -9,25 +9,27 @@
 // the companion fought them (a peaceful unique: a forked copy, whose death was permanent for the
 // whole party), and they got a bounty. Now a blow by a member of the leader's party is friendly,
 // and the friend's blows do not use up the leader's grace. Finding 525: nor do they ever turn it
-// on the friend. (The friend's own 4th did, until then; it is withheld now.)
+// on the friend. Finding 963: nor hurt it: none of a friend's blows lands, from the first on
+// (before it blows 1 to 3 landed and only 4 to 6 were withheld).
 //   1. A and B form a party in Seyda Neen (s198's handshake), and A recruits a peaceful NPC
 //      (dlg: + follow:, s114/s593's path; the server admits the claim, the holder aims it at A);
 //   2. B stands beside it and strikes it three times (hitn:, small blows, each waited for on the
 //      peer's "hit on peer" line): no fork of it, it is not fighting (A's probe), it still
-//      follows A (no actor.follow_turned), and B has no bounty;
-//   3. B's 4th, 5th and 6th blows do not turn it either (finding 525): withheld on the peer
-//      ("companion ... spared a hit"), no fork, not fighting, still following A, no bounty for B;
-//   4. A's own next blow is still forgiven: no fork with A as the attacker, no follow_turned, and
-//      A has no bounty.
+//      follows A (no actor.follow_turned), and B has no bounty; each is withheld on the peer
+//      ("companion ... spared a hit");
+//   3. B's 4th, 5th and 6th blows (past vanilla's grace) the same;
+//   4. A's own next blow finds it at the health it had before B's first (the peer's own hp=, read as
+//      each blow arrives), lands (B's screen shows it wounded), and is still forgiven: no fork with
+//      A as the attacker, no follow_turned, and A has no bounty.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM (as s561/s593):
 //   - the party table reaches the peer before the blows (PvpPairs `pt`, pushed on every party
 //     change; the scenario waits PARTY_SETTLE_MS after the party forms);
 //   - the hitn: hook's blow goes through the peer's friendlyHit (s561), one counted blow per
 //     command, and a blow that leaves no peer line within 15 s is logged and not counted;
 //   - the picked NPC is a peaceful unique content actor, so a turn is a fork (phase.fork); a
-//     non-unique one never forks, and step 3 then fails on the missing "spared a hit" line.
+//     non-unique one never forks, and is spared by finding 963 alone.
 // RETAIL DATA + the managed sim peer + TEST_HOOKS (dlg, follow, hitn, followprobe, social).
-// Peer image with finding 525 (step 3); steps 1, 2 and 4 passed before it. Step 3 unrun at commit time.
+// Peer image with findings 525 and 963. The version for 963 is unrun at commit time.
 import assert from 'node:assert/strict';
 import { aiProbe, goToCompanion } from './_companion.mjs';
 import { PEACEFUL, RETAIL, STEP, partyUp, peerLines, pickShared, rowOf, seydaPair, srvEvents, waitSrv } from './_phase.mjs';
@@ -90,7 +92,13 @@ export default async function run(ctx) {
   };
   assert.equal(forks().length, 0, `"${rec}" was already forked before anyone struck`);
 
-  // --- 2. B's first three blows: friendly.
+  // The companion's health on the peer as each routed blow found it (combat.lua prints it on arrival).
+  const healths = () => peerSays('combathit on peer:').map((l) => l.match(/resolved=(.*?) hp=(-?[\d.]+)/i))
+    .filter((m) => m && m[1].toLowerCase() === rec).map((m) => Number(m[2]));
+  const spared = () => peerSays(`companion ${rec} spared a hit`).length;
+
+  // --- 2. B's first three blows: withheld, and friendly.
+  const hits0 = hitLines(), spared0 = spared();
   for (let n = 1; n < FRIENDLY_HITS; n++) {
     await blow(b, n);
     const f = forks();
@@ -101,11 +109,11 @@ export default async function run(ctx) {
     assert.equal(await bountyOf(b), 0, `B got a bounty for a friendly blow ${n} on A's companion`);
   }
   assert.ok(hitLines() >= 1, 'no blow of B ever reached the companion on the peer (nothing was tested)');
-  ctx.log(`B's three blows forgiven: no fork, not fighting, still following A, no bounty (${hitLines()} peer hit lines)`);
+  assert.equal(spared() - spared0, hitLines() - hits0, `a friend's blow landed on A's companion (${hitLines() - hits0} arrived, ${spared() - spared0} withheld; finding 963)\n  peer:\n    ${peerTail()}`);
+  ctx.log(`B's three blows withheld: no fork, not fighting, still following A, no bounty (${hitLines()} peer hit lines)`);
 
   // --- 3. B's 4th and later: withheld, and it never turns on B (finding 525).
-  const spared = () => peerSays(`companion ${rec} spared a hit`).length;
-  const spared0 = spared();
+  const hits3 = hitLines(), spared3 = spared();
   for (let n = FRIENDLY_HITS; n < FRIENDLY_HITS + 3; n++) {
     await blow(b, n);
     if (forks().length) throw new Error(`B's blow ${n} turned A's companion on B: ${JSON.stringify(forks().at(-1))}\n  peer:\n    ${peerTail()}`);
@@ -114,8 +122,9 @@ export default async function run(ctx) {
     assert.equal(turned().length, 0, `A's companion stopped following A after B's blow ${n}`);
     assert.equal(await bountyOf(b), 0, `B got a bounty for blow ${n} on A's companion`);
   }
-  assert.ok(spared() > spared0, `no blow of B past the third was withheld on the peer\n  peer:\n    ${peerTail()}`);
-  ctx.log(`B's blows 4 to 6 withheld (${spared() - spared0}): no fork, not fighting, still following A`);
+  assert.ok(hitLines() > hits3, 'no blow of B past the third reached the companion on the peer (nothing was tested)');
+  assert.equal(spared() - spared3, hitLines() - hits3, `a blow of B past the third landed (${hitLines() - hits3} arrived, ${spared() - spared3} withheld)\n  peer:\n    ${peerTail()}`);
+  ctx.log(`B's blows 4 to 6 withheld (${spared() - spared3}): no fork, not fighting, still following A`);
 
   // --- 4. A's own next blow: still forgiven (A's count is A's own).
   const f0 = forks().length;
@@ -124,6 +133,10 @@ export default async function run(ctx) {
   assert.ok(!afterA.some((e) => e.attacker === aId), `A's first blow on its own companion was not forgiven: ${JSON.stringify(afterA)}\n  peer:\n    ${peerTail()}`);
   assert.equal(turned().length, 0, 'A\'s own first blow dropped its companion\'s follow');
   assert.equal(await bountyOf(a), 0, 'A got a bounty for a friendly blow on its own companion');
+  const hps = healths();
+  assert.ok(hps.length >= 2, `the peer said the companion's health for ${hps.length} blow(s), too few to compare`);
+  assert.ok(hps.every((h) => h === hps[0]), `B's blows hurt A's companion: its health as each blow (the last is A's) found it: ${hps.join(', ')}`);
+  await b.waitFor(`Number((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}]||{}).hp) < ${hps[0]}`, 20_000, "A's own blow lands and B sees the wound");
   for (const c of [a, b]) assert.deepEqual(c.luaErrors(), [], `${c.name}: no Lua error along the way`);
-  ctx.log(`PASS: B's blows 1-3 forgiven, 4-6 withheld and "${rec}" never turned on B, A's own blow still forgiven`);
+  ctx.log(`PASS: B's six blows withheld, unhurt, and "${rec}" never turned on B, A's own blow still forgiven`);
 }

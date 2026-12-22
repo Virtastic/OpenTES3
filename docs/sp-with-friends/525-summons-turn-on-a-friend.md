@@ -60,8 +60,11 @@ it on B. On 2026-12-20 a ghost turned that way too, after about 30 blows.
 
 - `playersides.test.ts` (the rule compiled with the host compiler, 9 tests), `friendlyfire.test.ts`, the
   Lua runner: failed first, pass now. The C++ is syntax-checked, not built.
-- `s1717` (unrun): B's enchanted blade catches A, then 60 s beside A's scamp, six blows and two fireballs
-  of B on it, and the scamp still kills a mudcrab. `s1334` step 3 now asks that a friend's 4th to 6th blows
-  turn nothing (unrun).
+- `s1717` on 0bc4bf81a (2026-12-22, WebGPU): B's enchanted blade caught A, then 60 s beside A's scamp and six blows of B on
+  it, and it never turned on B. The run then failed on its own test: the hook that threw B's fireball announced no cast,
+  so the server dropped both hits ("spell hit with no cast"). A player's key press announces it. The scenario now casts
+  Fire Bite with the key, and asks for what findings 961 to 963 made of the rest: the swing passes A by, and the
+  blows and the spell on the scamp arrive and are withheld (that version is unrun).
+- `s1334` on 0bc4bf81a passed: a friend's 4th to 6th blows turned nothing. It now asks that all six are withheld (unrun).
 - Needs a **peer rebuild**. The client engine shares these files, but the rule is off there.
 - Ticket: OT3-1894.

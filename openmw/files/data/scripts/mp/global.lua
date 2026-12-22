@@ -3724,6 +3724,9 @@ local eventHandlers = {
         -- spellbook diff would lose that race.
         pcall(function() types.Actor.spells(playerScript()):add(spellId) end)
         mp.sendEvent('PlayerSpellbook', { add = { spellId }, remove = {} })
+        -- And the cast itself: a player's press says CombatCast (player.lua), and the server drops a
+        -- spell hit with no cast before it (s1717's first run: both hits, "nothing was tested").
+        combat.onCast({ spellId = spellId })
         local okAdd, err = pcall(function()
             types.Actor.activeSpells(victim):add({
                 id = spellId, effects = { 0 },
