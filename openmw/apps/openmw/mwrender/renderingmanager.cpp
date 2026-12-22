@@ -60,6 +60,7 @@
 #include <components/terrain/quadtreeworld.hpp>
 #include <components/terrain/terraingrid.hpp>
 
+#include <components/esm/util.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm4/loadcell.hpp>
 
@@ -1565,8 +1566,7 @@ namespace MWRender
 
         // Since our fog is not radial yet, we should take FOV in account, otherwise terrain near viewing distance may
         // disappear. Limit FOV here just for sure, otherwise viewing distance can be too high.
-        float distanceMult = std::cos(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.f);
-        mTerrain->setViewDistance(mViewDistance * (distanceMult ? 1.f / distanceMult : 1.f));
+        mTerrain->setViewDistance(getTerrainViewDistance(mViewDistance));
 
         if (mPostProcessor)
         {
@@ -1664,8 +1664,7 @@ namespace MWRender
                 mTerrainStorage.get(), Mask_Terrain, worldspace, expiryDelay, Mask_PreCompile, Mask_Debug);
 
         newChunkMgr.mTerrain->setTargetFrameRate(Settings::cells().mTargetFramerate);
-        float distanceMult = std::cos(osg::DegreesToRadians(std::min(mFieldOfView, 140.f)) / 2.f);
-        newChunkMgr.mTerrain->setViewDistance(mViewDistance * (distanceMult ? 1.f / distanceMult : 1.f));
+        newChunkMgr.mTerrain->setViewDistance(getTerrainViewDistance(mViewDistance));
         newChunkMgr.mTerrain->enableHeightCullCallback(Settings::terrain().mWaterCulling);
 
         return mWorldspaceChunks.emplace(worldspace, std::move(newChunkMgr)).first->second;
@@ -1810,6 +1809,25 @@ namespace MWRender
         {
             updateProjectionMatrix();
         }
+    }
+
+    float RenderingManager::getTerrainViewDistance(float viewDistance) const
+    {
+        const float fov = mFieldOfViewOverridden ? mFieldOfViewOverride : mFieldOfView;
+        const float distanceMult = std::cos(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.f);
+        return viewDistance * (distanceMult ? 1.f / distanceMult : 1.f);
+    }
+
+    MWMP::TerrainReach RenderingManager::getTerrainReach(ESM::RefId worldspace, float viewDistance) const
+    {
+        MWMP::TerrainReach reach;
+        if (!Settings::terrain().mDistantTerrain)
+            return reach;
+        reach.mDistance = getTerrainViewDistance(viewDistance);
+        reach.mLodFactor = Settings::terrain().mLodFactor;
+        reach.mMinSize = ESM::isEsm4Ext(worldspace) ? 1 / 2.f : 1 / 8.f; // as Terrain::QuadTreeWorld
+        mTerrainStorage->getBounds(reach.mMinX, reach.mMaxX, reach.mMinY, reach.mMaxY, worldspace);
+        return reach;
     }
 
     void RenderingManager::setViewDistance(float distance, bool delay, bool glide)

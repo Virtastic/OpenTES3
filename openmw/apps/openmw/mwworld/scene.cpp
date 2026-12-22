@@ -47,6 +47,7 @@
 #include "../mwrender/postprocessor.hpp"
 #include "../mwrender/renderingmanager.hpp"
 
+#include "../mwmp/gridloadcells.hpp"
 #include "../mwmp/levelledprefetch.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
@@ -386,46 +387,7 @@ namespace
     }
 
 #ifdef __EMSCRIPTEN__
-    // OT3-762: THE EXTERIOR CELLS ONE GRID LOAD AROUND `pos` READS, in the order they are wanted.
-    // The grid around `centre` first (nearest to `pos` first), then, with distant terrain on,
-    // every cell within the viewing distance (nearest first, at most three cells out): the
-    // terrain LOD and object paging read those cells' ground textures and static models inside
-    // the same blocking load (preloadTerrain(sync) in changeCellGrid). .second: a ring cell, of
-    // which only the paged models (statics, activators, doors, containers) are read.
-    std::vector<std::pair<osg::Vec2i, bool>> cellsReadByGridLoad(
-        const osg::Vec3f& pos, const osg::Vec2i& centre, int halfGrid, int cellSize)
-    {
-        const float size = static_cast<float>(cellSize);
-        const float reach = Settings::terrain().mDistantTerrain
-            ? std::min(Settings::camera().mViewingDistance.get(), 3.f * size)
-            : 0.f;
-        const int outer = halfGrid + static_cast<int>(std::ceil(reach / size));
-        std::vector<std::pair<float, std::pair<osg::Vec2i, bool>>> cells;
-        for (int dx = -outer; dx <= outer; ++dx)
-        {
-            for (int dy = -outer; dy <= outer; ++dy)
-            {
-                const osg::Vec2i c(centre.x() + dx, centre.y() + dy);
-                const bool ring = std::abs(dx) > halfGrid || std::abs(dy) > halfGrid;
-                // Distance from pos to the cell's square (0 inside it).
-                const float x0 = static_cast<float>(c.x()) * size;
-                const float y0 = static_cast<float>(c.y()) * size;
-                const float ex = std::max({ x0 - pos.x(), 0.f, pos.x() - (x0 + size) });
-                const float ey = std::max({ y0 - pos.y(), 0.f, pos.y() - (y0 + size) });
-                const float d = std::sqrt(ex * ex + ey * ey);
-                if (ring && d >= reach)
-                    continue;
-                cells.emplace_back((ring ? 1e9f : 0.f) + d, std::make_pair(c, ring));
-            }
-        }
-        std::stable_sort(
-            cells.begin(), cells.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        std::vector<std::pair<osg::Vec2i, bool>> out;
-        out.reserve(cells.size());
-        for (const auto& c : cells)
-            out.push_back(c.second);
-        return out;
-    }
+    constexpr double kAreaPrefetchBudgetMs = 3.0; // Scene::prefetchQueuedCells, per call
 
     // To the page (index.html __omwPrefetch -> StreamFS.prefetchPaths). mode 0: background (a
     // cell the player may enter); 1: urgent (the load that is starting now, OT3-482); 2:
@@ -1117,6 +1079,7 @@ namespace MWWorld
         // textures of the whole area first, and used to do it with nothing named; and the ring of
         // cells within the viewing distance is named too (the same load reads its statics). One
         // message, the grid first, so the nearest cells' chunks lead.
+        mAreaPrefetch.clear(); // the area behind a door not taken, or this one, named in full now
         try
         {
             prefetchGridArea(pos, playerCellIndex, halfGridSize, 1);
@@ -1750,6 +1713,7 @@ namespace MWWorld
     {
         // Further than the preloader's reach: a download needs more lead time than a parse.
         const float reach = std::max(mPreloadDistance, 3000.f);
+        prefetchQueuedCells();
         for (const MWWorld::CellStore* cellStore : mActiveCells)
         {
             for (const auto& door : cellStore->getReadOnlyDoors().mList)
@@ -1835,28 +1799,65 @@ namespace MWWorld
     void Scene::prefetchGridArea(
         const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid, int mode)
     {
+        // Finding 661: every cell the terrain reads, by its own rule (mwmp/gridloadcells.hpp). A door's
+        // area is wanted later, when a lowered viewing distance (viewdist.lua) may be back at the
+        // setting's; the load that starts now reads at the distance of now.
+        const float distance = mode == 1
+            ? mRendering.getViewDistance()
+            : std::max(mRendering.getViewDistance(), Settings::camera().mViewingDistance.get());
+        const std::vector<MWMP::GridLoadCell> cells
+            = MWMP::cellsReadByGridLoad(pos.x(), pos.y(), centre.mX, centre.mY, halfGrid,
+                ESM::getCellSize(centre.mWorldspace), mRendering.getTerrainReach(centre.mWorldspace, distance));
+        // In the background a few cells a tick: listing a cell loads its references, and an area is
+        // up to 84 cells at the high tier's distance, all in one frame beside a door otherwise.
+        if (mode != 1)
+        {
+            for (const MWMP::GridLoadCell& c : cells)
+                mAreaPrefetch.push_back({ ESM::ExteriorCellLocation(c.mX, c.mY, centre.mWorldspace), c.mRing });
+            return;
+        }
         std::set<std::string> seen;
         std::string out;
-        for (const auto& [c, ring] : cellsReadByGridLoad(
-                 pos, osg::Vec2i(centre.mX, centre.mY), halfGrid, ESM::getCellSize(centre.mWorldspace)))
-        {
-            try
-            {
-                CellStore& cell
-                    = mWorld.getWorldModel().getExterior(ESM::ExteriorCellLocation(c.x(), c.y(), centre.mWorldspace));
-                if (mActiveCells.count(&cell))
-                    continue; // in memory already
-                // A grid cell named in full counts as prefetched (prefetchNearbyFiles skips it); a
-                // ring cell's paged models are not all of it, so it does not.
-                if (mode != 1 && !ring)
-                    mPrefetchedCells.insert(cell.getCell()->getId());
-                collectCellFiles(cell, ring, seen, out);
-            }
-            catch (const std::exception&)
-            {
-            }
-        }
+        for (const MWMP::GridLoadCell& c : cells)
+            collectAreaCell(ESM::ExteriorCellLocation(c.mX, c.mY, centre.mWorldspace), c.mRing, false, seen, out);
         postPrefetch(out, mode);
+    }
+
+    void Scene::prefetchQueuedCells()
+    {
+        if (mAreaPrefetch.empty())
+            return;
+        std::set<std::string> seen;
+        std::string out;
+        const auto start = std::chrono::steady_clock::now();
+        do
+        {
+            const auto [location, ring] = mAreaPrefetch.front();
+            mAreaPrefetch.pop_front();
+            collectAreaCell(location, ring, true, seen, out);
+        } while (!mAreaPrefetch.empty()
+            && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+                < kAreaPrefetchBudgetMs);
+        postPrefetch(out, 2);
+    }
+
+    void Scene::collectAreaCell(const ESM::ExteriorCellLocation& location, bool ring, bool remember,
+        std::set<std::string>& seen, std::string& out)
+    {
+        try
+        {
+            CellStore& cell = mWorld.getWorldModel().getExterior(location);
+            if (mActiveCells.count(&cell))
+                return; // in memory already
+            // A grid cell named in full counts as prefetched (prefetchNearbyFiles skips it); a
+            // ring cell's paged models are not all of it, so it does not.
+            if (remember && !ring)
+                mPrefetchedCells.insert(cell.getCell()->getId());
+            collectCellFiles(cell, ring, seen, out);
+        }
+        catch (const std::exception&)
+        {
+        }
     }
 
     void Scene::collectCellFiles(CellStore& cell, bool pagedOnly, std::set<std::string>& seen, std::string& out)

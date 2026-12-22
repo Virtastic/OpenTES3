@@ -8,6 +8,8 @@
 #include "renderinginterface.hpp"
 #include "rendermode.hpp"
 
+#include "../mwmp/gridloadcells.hpp"
+
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -245,6 +247,13 @@ namespace MWRender
         // OT3-1047: `glide` eases the land fog to the new distance (WebFog::ViewGlide); the culling
         // distance steps at once either way. Without it the fog follows at once too.
         void setViewDistance(float distance, bool delay = false, bool glide = false);
+
+        /// How far the terrain and object paging read at a viewing distance: further, for the corners
+        /// of the view (the fog is not radial).
+        float getTerrainViewDistance(float viewDistance) const;
+        /// Finding 661: what the distant terrain of a worldspace reads at a viewing distance
+        /// (Scene::prefetchGridArea names it to the page).
+        MWMP::TerrainReach getTerrainReach(ESM::RefId worldspace, float viewDistance) const;
 
         float getTerrainHeightAt(const osg::Vec3f& pos, ESM::RefId worldspace);
 
