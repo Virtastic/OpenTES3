@@ -263,6 +263,12 @@ end
 local function apFp(ap)
     return ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')) or ''
 end
+-- Does the holder's `ap` say the actor fights nobody? None, Wander, Travel, Escort, Follow, Activate and the
+-- way back after a fight (10) all wait for a Combat package to end; the rest can run in the middle of one.
+function actors.apIsCalm(ap)
+    if type(ap) ~= 'table' or type(ap.t) ~= 'number' or ap.tp ~= nil or ap.tr ~= nil then return false end
+    return (ap.t >= -1 and ap.t <= 4) or ap.t == 10
+end
 -- The receiving half: onto our puppet; an avatar target is "player" when it is our own body.
 function actors.applyAiPackage(obj, ap, ownId)
     if type(ap) ~= 'table' or not mp.setPuppetAiState then return false end
@@ -2019,6 +2025,13 @@ actors.handlers.MP_ActorDisposition = function(data)
     end
     actors.applyCombatMemory(obj, data.cm, deps.ownIdFn and deps.ownIdFn()) -- OT3-505: only a holder's beat carries it
     actors.applyAiPackage(obj, data.ap, deps.ownIdFn and deps.ownIdFn()) -- OT3-356: likewise
+    -- Finding 1304: a fight's end is said once, to those who stand there. Whoever had left (a thief, out of
+    -- the door) kept a Combat package on their copy, which runs no AI and so never ended it: back in the
+    -- shop the owner was "in combat" with them, sold nothing and kept them from resting. The holder says
+    -- what the actor does to everybody who comes in; an ordinary package and no foe is no fight.
+    if actors.apIsCalm(data.ap) and not mp.isSystem() and not held[data.cellKey or ''] then
+        pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightover' }) end)
+    end
     local ownPlayer = world.players[1]
     if not (ownPlayer and ownPlayer:isValid()) then return end
     -- OT3-155/OT3-278: three kinds of body. `personal` is OUR character's modifier (the server

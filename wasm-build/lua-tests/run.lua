@@ -5849,6 +5849,20 @@ do
   sent = {}
   actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', combat = 9, again = true })
   check('finding 536: ...and a foe we have no body for ends no fight', #sent == 0, sent[1] and sent[1].name or '')
+  -- Finding 1304: the END of a fight is said once too, and only to those who stand there: who had left
+  -- (the thief, out of the door) kept a Combat package on their copy that nothing ever ran or ended.
+  local function told(ap)
+    sent = {}
+    actors.handlers.MP_ActorDisposition({ ref = rat, cellKey = '-2,-7', disposition = 50, ap = ap })
+    for _, x in ipairs(sent) do if x.name == 'MP_ScriptOrderSelf' and x.data.kind == 'fightover' then return true end end
+    return false
+  end
+  check('finding 1304: its holder says it wanders: an old fight on our copy is over', told({ t = 0 }) == true)
+  check('finding 1304: ...or that it does nothing at all', told({ t = -1 }) == true)
+  check('finding 1304: ...it fights on: the copy keeps the fight', told({ t = 5, tp = 7 }) == false)
+  check('finding 1304: ...it has a foe and has not run the fight yet: kept', told({ t = 0, tp = 7 }) == false)
+  check('finding 1304: ...a spell or a sidestep in the middle of a fight ends nothing', told({ t = 11 }) == false and told({ t = 7 }) == false)
+  check('finding 1304: ...a holder that does not say: kept', told(nil) == false)
 end
 
 print('s171 a puppet never echoes the holder\'s fight or travel back as the player\'s own claim')
@@ -8444,6 +8458,12 @@ do
     check('finding 536: ...a copy that has it already does not stack it again', #stack == 1, tostring(#stack))
     comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = other })
     check('finding 536: ...a fight with someone else is another fight', #stack == 2)
+    local removed = {}
+    package.loaded['openmw.interfaces'].AI.removePackages = function(kind) removed[#removed + 1] = kind; stack = {} end
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightover' })
+    check('finding 1304: a fight that ended while we were away comes off the copy', #removed == 1 and removed[1] == 'Combat' and #stack == 0)
+    comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightover' })
+    check('finding 1304: ...and a copy without one is left alone', #removed == 1, tostring(#removed))
     local active
     package.loaded['openmw.interfaces'].AI = { getActivePackage = function() return active end,
       startPackage = function(p) active = p; stack[#stack + 1] = p.type end }
