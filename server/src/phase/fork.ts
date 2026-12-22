@@ -149,6 +149,8 @@ export interface Fork {
   /** Finding 682: members who came to the fight after its first blow (gather). They leave it by
    *  walking away; those of the first blow stay members until it ends. */
   joined?: Set<string>;
+  /** Finding 685: members standing near the fight in a world that does not hold its copies, since when. */
+  apart?: Map<string, number>;
 }
 
 export type ForkOutcome = 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
@@ -413,7 +415,10 @@ export class PhaseForks {
       return this.capped(p, req, v.reason ?? 'variant_refused');
     }
     this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, since: this.now(),
-      actors: new Map([[req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' }]]) });
+      actors: new Map([[req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' }]]),
+      // Finding 685: an anchor who is not in the fight (away from the keyboard, or just gone) only lends
+      // it their world: out of it when they leave (gather), or the others' kill was theirs too.
+      ...(listed.includes(world) || world === p.charId ? {} : { joined: new Set([world]) }) });
     count('forked');
     log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase, attacker: p.id, members: uniq.length });
     this.deps.onForked?.(p, req.cellKey, req.refKey);
@@ -580,13 +585,56 @@ export class PhaseForks {
       const worldOf = new Map(here.map((p) => [p.charId, this.deps.worldOf!(p.charId, f.cellKey)]));
       for (const c of [...(f.joined ?? [])]) {
         if (worldOf.has(c) || [...worldOf.values()].includes(c) || !this.holds(c, f)) continue;
-        f.joined!.delete(c);
-        f.members = f.members.filter((m) => m !== c);
-        for (const a of f.actors.values()) this.rollback([c], f.cellKey, a.refKey, f.id);
-        log('info', 'phase.fork_left', { id: f.id, cellKey: f.cellKey, charId: c });
+        this.leave(f, c, 'walked_away');
       }
       for (const [c, w] of worldOf) if (w !== c && f.members.includes(c) && !f.members.includes(w)) this.join(f, w);
       for (const [c, w] of worldOf) if (w !== c && !f.members.includes(c) && f.members.includes(w) && this.holds(w, f)) this.join(f, c);
+    }
+  }
+
+  /** `charId` is out of the fight, with what it left so far: an opponent who fell while they were
+   *  there is dead for them (rolled back, he stood again in their world with their
+   *  GetDeadCount saying he was killed), every other one is back in their own world. */
+  private leave(f: Fork, charId: string, why: string): void {
+    f.joined?.delete(charId);
+    f.apart?.delete(charId);
+    f.members = f.members.filter((m) => m !== charId);
+    for (const a of f.actors.values()) {
+      const x = this.deps.facts(charId, f.cellKey)?.[a.refKey];
+      if (x?.t !== 'forked' || x.id !== f.id) continue;
+      const fell = a.state === 'dead' && (a.there?.has(charId) ?? true); // finding 693: only who was there holds a death
+      this.deps.writeFacts([charId], f.cellKey, a.refKey, fell ? { t: 'dead' } : undefined);
+      if (fell) this.deps.onDead?.([charId], f.cellKey, a.refKey, a.recordId, 'fork');
+    }
+    metrics.phaseForks.inc({ result: 'left' });
+    log('info', 'phase.fork_left', { id: f.id, cellKey: f.cellKey, charId, why });
+  }
+
+  /** Finding 685: A MEMBER THE FIGHT DID NOT FOLLOW. Kicked or gone from the party, or the leader whose
+   *  world they shared has left: they stand in another world now, and the copies stay with the
+   *  others (rekey). Their `forked` fact hid the opponent in their own world too, so he was gone
+   *  from their screen until the others had finished, and then dead. They are out of it: he stands
+   *  in their world, with his wounds when they strike him again (OT3-363). */
+  private dropApart(f: Fork): void {
+    if (!this.deps.near) return;
+    const now = this.now();
+    const keys = new Map<string, string | undefined>();
+    for (const p of this.here(f)) {
+      if (!f.members.includes(p.charId)) continue;
+      const w = this.deps.worldOf?.(p.charId, f.cellKey) ?? p.charId;
+      if (this.holds(w, f)) keys.set(p.charId, this.deps.keyOf(w, f.cellKey));
+    }
+    if (![...keys.values()].includes(f.phase)) { f.apart = undefined; return; } // nobody stands in it: rekey's, or the disengage rule's
+    for (const c of [...(f.apart?.keys() ?? [])]) if (!keys.has(c)) f.apart!.delete(c);
+    for (const [c, k] of keys) {
+      if (k === undefined || k === f.phase) { f.apart?.delete(c); continue; }
+      const since = f.apart?.get(c);
+      if (since === undefined) { (f.apart ??= new Map()).set(c, now); continue; } // once more, at the next pass: keys move together
+      this.leave(f, c, 'apart');
+      const ms = this.deps.woundMs ?? WOUND_KEEP_MS;
+      for (const a of f.actors.values()) {
+        if (ms > 0 && a.state === 'live' && a.hp && a.hp.c > 0 && a.hp.c < a.hp.b) this.wounds.set(`${c}|${f.cellKey}|${a.refKey}`, { hp: { c: a.hp.c, b: a.hp.b }, until: now + ms });
+      }
     }
   }
 
@@ -651,6 +699,7 @@ export class PhaseForks {
         // Other fights still run under the same id (the key does not move): back to the world now.
         if ([...f.actors.values()].some((x) => x.state === 'live')) this.release(f, a);
       }
+      if (!changed) this.dropApart(f);
       if (changed && ![...f.actors.values()].some((x) => x.state === 'live')) {
         this.finish(f, 'disengaged');
         // OT3-363: nothing said the fight was dropped. Told, unless every fighter died in it. A wounded

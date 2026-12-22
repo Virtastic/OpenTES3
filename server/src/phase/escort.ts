@@ -308,6 +308,7 @@ export class EscortForks {
       const joined = c === world && !listed.includes(c); // finding 683: away from the keyboard: only their world
       if (joined) (e.joined ??= new Set()).add(c); // out of it when they part (gatherAt)
       this.mark(c, refKey, c === p.charId || (!joined && this.onQuest(c, home, refKey)) ? undefined : { home, ...(joined ? { joined: true } : {}) });
+      if (joined) { const e = this.escorts.get(id)!; (e.joined ??= new Set()).add(c); } // out of it when they part (gatherAt)
     }
     this.keepWait(members, home, refKey, cellKey, pose, escortTo);
     this.count('forked');

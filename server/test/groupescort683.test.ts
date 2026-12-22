@@ -104,3 +104,18 @@ test('finding 683: the walk starts the moment the leader has gone: the leader st
   assert.equal(live(w, X).length, 1, 'Brannoc still has him');
   assert.equal(tag(w, b), live(w, X)[0]!.phase, 'and sees him');
 });
+
+test('finding 683: the leader was away from the keyboard when the walk began, and leaves: it is none of theirs', async (t) => {
+  const w = await groupWorld(t, {}, REFS);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(a, b);
+  w.awake(a, false);
+  await settle();
+  assert.equal(w.server.world.onEscortOrder?.(b.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  assert.equal(own(w, a)?.t, 'forked', 'Avis\'s world holds the walk while they stand together');
+  await w.walk(a, FAR);
+  await until(() => own(w, a) === undefined, 'nothing of it in Avis\'s own record', 8000);
+  assert.equal(live(w, X).length, 1, 'Brannoc still has him');
+  assert.equal(tag(w, b), live(w, X)[0]!.phase);
+});
