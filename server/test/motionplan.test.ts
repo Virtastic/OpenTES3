@@ -41,7 +41,7 @@ test('the same movements in both takes: in order, inside the film, and every row
 
 test('a turn is made in steps, ends on its heading and goes the way it says', opts, async () => {
   const m = await plan();
-  const yaw = (cmd: string) => { const [x, y] = cmd.slice(5).split(',').map(Number); return (Math.atan2(x - m.MARK.x, y - m.MARK.y) * 180 / Math.PI + 360) % 360; };
+  const yaw = (cmd: string) => { const [x = 0, y = 0] = cmd.slice(5).split(',').map(Number); return (Math.atan2(x - m.MARK.x, y - m.MARK.y) * 180 / Math.PI + 360) % 360; };
   const yaws = m.turn(0, 90, 180, m.MARK).map((a: Any) => yaw(a[1]));
   assert.ok(yaws.slice(0, -1).every((y: number, i: number) => y > (i ? yaws[i - 1] : 90)), 'one way');
   assert.ok(Math.abs(yaws.at(-1) - 180) < 0.1 && Math.abs(yaws.at(-2) - 180) < 0.1, 'the last heading twice: a face: is lost while the one before is being cleared');
