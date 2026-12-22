@@ -146,6 +146,15 @@ namespace MWMechanics
         return mNumPursuitPackages > 0;
     }
 
+    bool AiSequence::isPursuing(const MWWorld::Ptr& target) const
+    {
+        if (!isInPursuit())
+            return false;
+        return std::any_of(mPackages.begin(), mPackages.end(), [&](const auto& package) {
+            return package->getTypeId() == AiPackageTypeId::Pursue && package->getTarget() == target;
+        });
+    }
+
     bool AiSequence::isFleeing() const
     {
         if (!isInCombat())

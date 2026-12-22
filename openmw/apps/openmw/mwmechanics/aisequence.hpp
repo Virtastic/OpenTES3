@@ -118,6 +118,10 @@ namespace MWMechanics
         /// Is there any pursuit package.
         bool isInPursuit() const;
 
+        /// Is there a pursuit package after this actor? (Finding 565: in single player every pursuit is
+        /// after the player; on the sim peer a guard may be after one player while another hits him.)
+        bool isPursuing(const MWWorld::Ptr& target) const;
+
         /// Is the actor fleeing?
         bool isFleeing() const;
 

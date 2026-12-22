@@ -9182,6 +9182,24 @@ do
         paidLoop and stopOne and pursueOne and (pursueOne - paidLoop) < 1200
         and ac:find('MWMP::takeSettledGrudges(ptr.getCellRef().getRefNum())', 1, true) ~= nil)
     end
+    -- Finding 565: "he is chasing somebody" was read as "he is chasing YOU" (true with one player):
+    -- a guard after one player could be beaten to death by any other for free, and a crime in front
+    -- of him went unanswered. Source checks (C++; the syntax gate compiles it).
+    do
+      local sq = src(ENG .. 'mwmechanics/aisequence.cpp')
+      local function part(from, to) local i = mm:find(from, 1, true); local j = i and mm:find(to, i, true); return i and mm:sub(i, j or #mm) or '' end
+      check('finding 565: the engine can ask WHOM an actor is chasing',
+        sq:find('bool AiSequence::isPursuing(const MWWorld::Ptr& target) const', 1, true) ~= nil
+        and sq:find('package->getTypeId() == AiPackageTypeId::Pursue && package->getTarget() == target', 1, true) ~= nil)
+      check('finding 565: a blow on a guard chasing somebody else is an assault',
+        part('bool MechanicsManager::canCommitCrimeAgainst(', '\n    }'):find('!seq.isPursuing(attacker)', 1, true) ~= nil)
+      check('...and he fights back, as he does not only against the player he is arresting',
+        part('bool MechanicsManager::actorAttacked(', '\n    }'):find('!(attackerIsPlayer ? seq.isPursuing(attacker) : seq.isInPursuit())', 1, true) ~= nil)
+      local rc = part('bool MechanicsManager::reportCrime(', '\n    }\n')
+      check('...and a guard who sees a second criminal goes after that one too',
+        rc:find('if (!observerStats.getAiSequence().isPursuing(player))', 1, true) ~= nil and rc:find('isInPursuit()', 1, true) == nil)
+      check('...unseen by anybody else, too', part('bool MechanicsManager::commitCrime(', '\n    }\n'):find('hasPackage(AiPackageTypeId::Pursue)', 1, true) == nil)
+    end
     check('crime marks are keyed by character and re-attach to a new body',
       pc:find('crimeOffenders()[crimeId] = key;', 1, true) ~= nil and pc:find('void setAvatarKey(ESM::RefNum avatar, const std::string& character)', 1, true) ~= nil
       and lb:find('api["setAvatarKey"]', 1, true) ~= nil and lb:find('recordCharacterCrimePaid(who->as<std::string>());', 1, true) ~= nil)

@@ -1364,7 +1364,7 @@ namespace MWMechanics
         {
             bool reported = false;
             if (victim.getClass().isClass(victim, "guard")
-                && !victim.getClass().getCreatureStats(victim).getAiSequence().hasPackage(AiPackageTypeId::Pursue))
+                && !victim.getClass().getCreatureStats(victim).getAiSequence().isPursuing(player))
                 reported = reportCrime(player, victim, type, ESM::RefId(), arg);
 
             // TODO: combat should be started with an "unaware" flag, which makes the victim flee?
@@ -1639,7 +1639,8 @@ namespace MWMechanics
 
                 setCrimeId = true;
 
-                if (!observerStats.getAiSequence().isInPursuit())
+                // Finding 565: not after THIS criminal yet (he may be after somebody else: both, then).
+                if (!observerStats.getAiSequence().isPursuing(player))
                 {
                     // Multiplayer client: the guard here is an AI-off puppet, so the arrest
                     // never ran. Claimed to the holder as a pursuit (scripts/mp crimepursue).
@@ -1732,7 +1733,7 @@ namespace MWMechanics
             {
                 // Attacker is in combat with us, but we are not in combat with the attacker yet. Time to fight back.
                 // Note: accidental or collateral damage attacks are ignored.
-                if (!victim.getClass().getCreatureStats(victim).getAiSequence().isInPursuit())
+                if (!victim.getClass().getCreatureStats(victim).getAiSequence().isPursuing(player))
                     startCombat(victim, player, &playerFollowers);
 
                 // Set the crime ID, which we will use to calm down participants
@@ -1829,7 +1830,8 @@ namespace MWMechanics
         {
             // Attacker is in combat with us, but we are not in combat with the attacker yet. Time to fight back.
             // Note: accidental or collateral damage attacks are ignored.
-            if (!target.getClass().getCreatureStats(target).getAiSequence().isInPursuit())
+            // Finding 565: a guard spares the player he is arresting, not everybody who hits him.
+            if (!(attackerIsPlayer ? seq.isPursuing(attacker) : seq.isInPursuit()))
             {
                 // If an actor has OnPCHitMe declared in his script, his Fight = 0 and the attacker is player,
                 // he will attack the player only if we will force him (e.g. via StartCombat console command)
@@ -1876,7 +1878,7 @@ namespace MWMechanics
         if (MWMP::isAvatar(target.getCellRef().getRefNum()) || MWMP::isPlayerPuppet(target.getCellRef().getRefNum()))
             return false;
         return cls.isNpc() && !attacker.isEmpty() && !isAggressive(target, attacker) && !seq.isEngagedWithActor()
-            && !stats.getAiSequence().isInPursuit() && !cls.getNpcStats(target).isWerewolf()
+            && !seq.isPursuing(attacker) && !cls.getNpcStats(target).isWerewolf()
             && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Vampirism).getMagnitude() <= 0;
     }
 
