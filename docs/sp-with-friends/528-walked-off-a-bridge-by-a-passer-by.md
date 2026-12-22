@@ -22,7 +22,7 @@
   | a companion | 160 / 256 | 491 / 457 | 0 / 0 |
   | somebody crossing it | 160 / 256 | 44 / 0 | 0 / 0 |
 
-  On open ground every frame is the same as before (over 500,000 frames). Syntax gate. Not run in an engine.
+  On open ground every frame is the same as before (over 500,000 frames). Syntax gate. Not run in an engine: s2115, unrun.
 - **Who pushes whom otherwise** (read, no defect found): nobody. A body that meets another stops; the solver that frees a
   stuck body ignores other bodies, and a player's body on the peer is never steered. So a crowd cannot press a player
   through a wall or off a bridge. Copies of one NPC in two worlds pass through each other (finding 293).
