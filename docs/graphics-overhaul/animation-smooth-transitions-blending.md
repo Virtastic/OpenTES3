@@ -3,6 +3,22 @@
 **Priority: P2** (AB1), **P3** (AB2). Look track, next tier after the top 10. Notes only, no run; read from the
 engine code, `openmw/files/settings-default.cfg` and `fsroot/resources/vfs/`.
 
+## Where this stands (pass 326, 2026-12-22)
+
+**Still off, and nobody had picked it up since pass 58.** Code, rules file and setting were read again and still fit together. Every person and creature
+in the game snaps between movements, on every tier.
+
+- **Draft:** `~/opentes3-work/gfx-diffs-combined/smooth-movement-changes.diff`. A look like the others: `?animblend=1`, off on every tier, on the live off
+  list, in `fx=` of the telemetry. Page and server only, **no engine rebake**. Its page and server tests pass (59 of 59). Never run in the game.
+- **Before it may be on for everybody,** somebody has to see it move; stills cannot show it. Look at: a guard who starts to walk, a friend who draws and swings, a
+  fighter who falls, the player's own hands in first person, a jump, sneaking, and the figure in the inventory (its rules say 0 seconds).
+- **What it changes and what not:** hits, sounds and speed come from the animation itself and stay the same (read, below). An attack's first tenth of a second
+  looks different, because the arm starts from where it was.
+- **Cost:** small, by reading: one more blend a bone for a quarter of a second, and a few small allocations when a movement changes. **Not measured.** The place to measure is a
+  crowd, on low (s989 with and without the switch).
+- **When:** the switch can go in now, since it touches no engine code. On by default is the maintainer's question (row 72), after Christmas unless the motion has
+  been seen before.
+
 ## What we have now
 
 - `[Game] smooth animation transitions = false` (`openmw/files/settings-default.cfg:314`, the upstream default; the

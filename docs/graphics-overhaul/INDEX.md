@@ -3,33 +3,33 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## Status (pass 325, 2026-12-22, branch `ot3-fan-hf15scen` at `ceaf66b4f`)
+## Status (pass 326, 2026-12-22, branch `ot3-fan-hf15scen`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
-- **Looked at this pass:** the real pictures of s2005, s2009 and s2145 (the original beside our three tiers): [`pictures-2026-12-22.md`](pictures-2026-12-22.md).
-- **Must be in the Christmas release:** the white minimap (OT3-2521). It would stay in players' saves.
-- **Ready as tested drafts** (`~/opentes3-work/gfx-diffs-combined/`, table "Pass 325" in its README): see ranks 1 to 5 and 7. None has been seen in the game.
-- **New code for the Christmas release stops on 24 December, 12:00 UTC.** The roadmap after it is ordered, each step with its own agent: [`roadmap-after-christmas.md`](roadmap-after-christmas.md).
-- **Decisions waiting:** in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). New: the legal part of row 66, and row 71.
+- **Landed since pass 325, waiting for a bake:** the map without haze (OT3-2521), bloom without the plain sky (OT3-2522), the figure without the weather (OT3-2527), no occlusion over fog (OT3-2495), shade counted once (OT3-2420), the figure's smooth edges (OT3-1519), smoke that follows the hour (OT3-1296).
+- **Judged this pass:** s2005's light pictures of build `fa9f1157`: [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 1a. Moonlight stays on, lamp shadows go off (`f89d1f881`, not merged at 21:30 UTC), contact shadows have to be photographed again.
+- **New this pass:** [`first-ten-minutes.md`](first-ten-minutes.md), [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md).
+- **Changes to engine and shaders for the Christmas release end on 23 December, 12:00 UTC;** all new code on 24 December, 12:00 UTC. The roadmap after it: [`roadmap-after-christmas.md`](roadmap-after-christmas.md).
+- **Decisions waiting:** in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). New: row 72, people's movements.
 
 ## 1. Open top 10
 
-Order: faults that everybody sees first, then faults in some weather or place, then what has no agent yet. The ordered roadmap (play order, light in rooms, smooth edges, ghosts, low looks, weather, windows, far shapes, mesh faults, relief, rounder shapes) is not listed again.
+Order: what everybody sees first, then faults in some weather or place, then what has no agent yet. The ordered roadmap (play order, light in rooms, smooth edges, ghosts, low looks, weather, windows, far shapes, mesh faults, relief, rounder shapes) is not listed again. **The four that led this list in pass 325 have landed.**
 
 | # | item | what players get | effort | state | note |
 |---|---|---|---|---|---|
-| 1 | **The map without haze** (OT3-2521) | a minimap one can read on high and mid | an hour to land | **draft, tested**; rebake; release blocker | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 3 |
-| 2 | **Bloom without the plain sky** (OT3-2522) | brown trunks and green leaves by day, not grey ones | an hour to land | **draft, tested**; rebake and shader bake | same, 3 |
-| 3 | **The figure without the weather** (OT3-2527) | the inventory looks the same in an ash storm | an hour to land | **draft, tested**; rebake | same, 4 |
-| 4 | **No occlusion over fog** (OT3-2495) | no dark bands on trunks in fog | an hour to land | **draft, tested**; rebake and shader bake | same, 2 |
-| 5 | **Sharp letters on 4K** (OT3-1521) | text and icons at the screen's own sharpness | an hour to land, one picture pair | **draft, tested**; rebake | [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md) |
-| 6 | **Calm water without surf** (OT3-2528) | a still creek at Seyda Neen | half a day | idea: tie the foam to the wind | same as 1, 3 |
-| 7 | **Fog once, not twice, on the water's bottom** (OT3-1541) | clearer shallows in mist | an hour, one picture pair | **draft, tested**; rebake | same as 1, 4 |
-| 8 | **Grass that draws right** (OT3-2494) | only then can grass be judged | open | cause unknown; one WebGL2 picture is next | same as 1, 2 |
-| 9 | **Windows that glow at night** (OT3-1245) | towns that look lived in | not estimated | designed; window list exists | same as 1, 5 |
-| 10 | **Clouds sharp at the horizon** (OT3-1292), then without a pattern (OT3-1303) | a calmer sky | an hour for the first part | first part **draft, tested**; rebake | same as 1, 5 |
+| 1 | **The new build looked at** | the seven landed fixes above are proven, not only read | one run of s2145, s2005 and s2009 | waits for a bake | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) |
+| 2 | **People ease from one movement into the next** | no more snapping, for everybody, on every tier | an hour to land the switch, then watch it move | **draft**, page and server only, off by default | [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md) |
+| 3 | **Calm water without surf** (OT3-2528) | a still creek at Seyda Neen | - | written, in test with the outdoor agent; rebake | [`first-ten-minutes.md`](first-ten-minutes.md) |
+| 4 | **Stronger colours by day** (OT3-2529) | sky and ground closer to the original's | - | in code, off (`?daycolour=1`); one picture pair, then the maintainer | [`day-paler-than-the-original.md`](day-paler-than-the-original.md) |
+| 5 | **The first places in pictures** | we know how the ship, character creation and the census office look | half a day, no bake | idea | [`first-ten-minutes.md`](first-ten-minutes.md) |
+| 6 | **Fog once, not twice, on the water's bottom** (OT3-1541), with a test for the water cameras | clearer shallows in mist | an hour each, one picture pair | **draft, tested**; rebake | [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md) |
+| 7 | **Sharp letters on 4K** (OT3-1521) | text and icons at the screen's own sharpness | not ready: the edges of the world get harder with it | goes after smooth edges (SMAA) | [`ui-hidpi-gui-scale-text-icons.md`](ui-hidpi-gui-scale-text-icons.md) |
+| 8 | **Grass that draws right** (OT3-2494) | only then can grass be judged | open | cause unknown; one WebGL2 picture is next | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 2 |
+| 9 | **Windows that glow at night** (OT3-1245) | towns that look lived in | not estimated | designed; the window list exists. The windows agent does light through windows by day (OT3-2476), not this | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 5 |
+| 10 | **Clouds sharp at the horizon** (OT3-1292), then without a pattern (OT3-1303) | a calmer sky | an hour for the first part | first part **draft, tested**; rebake | [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 5 |
 
-**Moved since pass 324, and why.** The pictures decide the order now. Out, because each has its own agent: files in small bites, smoke, doll, archives, grain, graphics time, ghosts, upstream's savings, the WebGPU proof. The before and after pictures are judged.
+**Just below the list:** a dry seabed in rain (OT3-2556, found this pass by reading).
 
 ## 1a. Live / shipping (no decision left)
 
@@ -77,7 +77,9 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | WebGPU float32-filterable | [`webgpu-float32-filterable.md`](webgpu-float32-filterable.md) (pass 273: no shipped 32f texture; latent hole guarded by draft f32filt.diff, P3) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
 
-### Pass summaries 293 to 325, newest first
+### Pass summaries 293 to 326, newest first
+
+**The first ten minutes, every other camera, the light judged (pass 326):** [`first-ten-minutes.md`](first-ten-minutes.md) (start page to Balmora, eleven places, what is in time for Christmas), [`cameras-that-are-not-the-eye.md`](cameras-that-are-not-the-eye.md) (map, figure, water, sky, shadows, rain shelter: which look reaches which, and the rule), [`pictures-2026-12-22.md`](pictures-2026-12-22.md) 1a (s2005 on `fa9f1157`), [`animation-smooth-transitions-blending.md`](animation-smooth-transitions-blending.md) (picked up again, with a draft).
 
 **The real pictures judged, the cameras beside the main view (pass 325):** [`pictures-2026-12-22.md`](pictures-2026-12-22.md) (light, outdoors, the original beside ours, five side cameras, next ideas). Found: the white minimap, bloom's grey veil, the dark figure in storms, occlusion over fog, broken grass, surf on still water.
 
