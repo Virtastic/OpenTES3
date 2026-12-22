@@ -381,7 +381,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self.send_error(502, 'mwdata S3 fetch failed: %s' % e)
                 return None
             self.send_response(up.status)
-            for h in ('Content-Range', 'Content-Length', 'Accept-Ranges'):
+            for h in ('Content-Range', 'Content-Length', 'Accept-Ranges', 'ETag', 'Last-Modified'):
                 if up.headers.get(h):
                     self.send_header(h, up.headers[h])
             self.send_header('Content-Type', self.guess_type(rel))
@@ -405,7 +405,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 if start <= end:
                     f = open(path, 'rb')
                     f.seek(start)
+                    st = os.fstat(f.fileno())
                     self.send_response(206)
+                    # The file's version, as the gateway says it: without one the page puts no two answers together (OT3-2209).
+                    self.send_header('ETag', '"%x-%x"' % (st.st_size, st.st_mtime_ns // 1000000))
                     self.send_header('Content-Type', self.guess_type(path))
                     self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
                     self.send_header('Content-Length', str(end - start + 1))
