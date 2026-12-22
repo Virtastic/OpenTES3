@@ -522,6 +522,16 @@ export class Roster {
     return this.byId.get(id);
   }
 
+  /** Finding 569: the player who had `id`, also when they have a new session since (a reload, a lost connection). The
+   *  peer names whoever struck an actor by the session that struck it, up to half a minute later. */
+  sameCharacter(id: number): Player | undefined {
+    const here = this.byId.get(id), charId = here ? undefined : this.left.get(id);
+    return here ?? (charId !== undefined ? this.byChar.get(charId) : undefined);
+  }
+  /** The last sessions that left -> their character. */
+  private readonly left = new Map<number, string>();
+  private static readonly MAX_LEFT = 1024;
+
   findByName(name: string): Player | undefined {
     return this.byName.get(name.toLowerCase());
   }
@@ -643,6 +653,10 @@ export class Roster {
     this.unindex(this.byChar, player.charId, player, (p) => p.charId);
     if (player.inWorld) {
       player.inWorld = false;
+      if (!player.system) {
+        this.left.set(player.id, player.charId); // finding 569
+        if (this.left.size > Roster.MAX_LEFT) this.left.delete(this.left.keys().next().value!);
+      }
       // Mirror joinWorld: no client ever spawned a puppet for a system peer, so no client
       // needs a leave for it. Announcing one would name an id they never knew.
       if (!player.system && !deferLeave) this.announceLeave(player.id);

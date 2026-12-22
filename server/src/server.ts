@@ -994,6 +994,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     talking: (p) => quests.talkingOrJustTalked(p.id), // OT3-319
     isHuman: (id) => { const h = roster.get(id); return !!h && h.system !== true && h.bot !== true; }, // OT3-319
+    idNow: (id) => roster.sameCharacter(id)?.id ?? id, // finding 569
     playerOf: (id) => roster.get(id), // OT3-616: a death's owners are kept by character
     sharesKill: (killerId, m): boolean => {
       const killer = roster.get(killerId);
@@ -3866,7 +3867,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.variantSpared = (p, phase, kill) => { // finding 1180: a fight's copy only, and never who began the fight
     const f = forks.find(kill.cellKey, kill.refKey, phase);
-    return f !== undefined && f.attacker !== p.id && killEffects.spared(kill, p);
+    return f !== undefined && f.begunBy !== p.charId && killEffects.spared(kill, p);
   };
   world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
   // OT3-1063 findings 645 and 743: the body of an NPC who walked with somebody, settled before the `dead`
