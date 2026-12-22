@@ -33,7 +33,7 @@ import { STEP, LONG, countOf, countUntil, docByGlobal, give, hasExpr, joinFresh,
 import { closeAll } from './_dialogue.mjs';
 import { closeWindows, snapTo } from './_dayone.mjs';
 import { converse } from './_contract.mjs';
-import { slay } from './_daedric.mjs';
+import { slay, takeFrom } from './_daedric.mjs';
 import { ensureDisposition } from './_mq.mjs';
 import { hourOf, keepFull, maxHp } from './_bm2.mjs';
 import { pressBox, waitBox } from './_solstheim.mjs';
@@ -113,9 +113,9 @@ class Story {
       if (d.length) this.find(`${d.map((e) => e.name).join(', ')} died during ${what} (${JSON.stringify(d.at(-1))})`);
     }
   }
-  /** `c` kills `rec` with blows through the peer; proven by a corpse or the server's own word (_daedric.mjs slay). */
+  /** `c` kills `rec` with blows through the peer; proven by a corpse or the server's own word (_daedric.mjs slay); `item` then comes from the body. */
   kill(c, rec, { dmg = 500, budgetMs = 120_000, item = null } = {}) {
-    return this.guarded(`${c.name}'s fight with ${rec}`, async () => { await closeWindows(this.ctx, c).catch(() => {}); await this.sees(c, rec); return slay(this.ctx, c, rec, { dmg, budgetMs, item }); });
+    return this.guarded(`${c.name}'s fight with ${rec}`, async () => { await closeWindows(this.ctx, c).catch(() => {}); await this.sees(c, rec); await slay(this.ctx, c, rec, { dmg, budgetMs, item }); if (item) await takeFrom(this.ctx, c, rec, item); });
   }
   /** The loose `rec` in this cell into `c`'s pack with the hand's activation (takeref:). */
   async take(c, rec, item = rec) {

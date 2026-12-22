@@ -92,7 +92,7 @@ export async function rig() {
   /** The line `npc` says to `n` (disposition: the record's, 10 lower for a plain newcomer, unless a pre raised it). */
   const ask = (n: string, npc: string, topic: string, cell: string, choice?: number): Ans => {
     const d = doc(n), s = st[n]!;
-    return answer(D, { npc, topic, cell, state: { journal: d.journal ?? {}, globals: d.globals ?? {}, items: s.items, dead: s.dead, locals: s.locals[npc] ?? {},
+    return answer(D, { npc, topic, cell, state: { journal: d.journal ?? {}, globals: d.globals ?? {}, items: s.items, dead: s.dead, locals: { nolore: 0, ...s.locals[npc] },
       disposition: { [npc]: s.disposition[npc] ?? Math.max(0, (D.npcs.get(npc)?.disposition ?? 50) - 10) },
       factions: Object.fromEntries(Object.entries(d.factions ?? {}).map(([f, r]: [string, any]) => [f, r.rank - 1])),
       funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCLevel: 1, PCReputation: 0, 5: 0, 6: 1, 42: 100, 49: 0, 58: 0, TalkedToPC: s.talked.has(npc) ? 1 : 0 },
@@ -130,6 +130,9 @@ export async function replayStory(spec: Spec): Promise<string[]> {
   const act = (s: Beat, n: string, tag: string, alone: boolean): void => {
     for (const p of s.pre ?? []) pre(n, p);
     const st = r.st[n]!;
+    if (!alone || s.friend === 'free') for (const d of n === (s.by ?? 'a') ? s.dead ?? [] : []) for (const x of ['a', 'b']) r.st[x]!.dead[d] = (r.st[x]!.dead[d] ?? 0) + 1; // the party shares a kill (killeffects.ts)
+    for (const [g, v] of Object.entries(s.gvars ?? {})) r.apply(n, `set ${g} to ${v}`, undefined, true);
+    for (const [npc, l] of Object.entries(s.locals ?? {})) Object.assign(st.locals[npc] ??= {}, l);
     const texts: string[] = [];
     if (s.talk) {
       let topic = '';
@@ -152,12 +155,9 @@ export async function replayStory(spec: Spec): Promise<string[]> {
       if (by.length === 0 && !lines) bad.push(`${tag}: no script or line here writes ${s.q} ${s.stage}`);
       for (const x of by.slice(0, 1)) for (const f of effectsOf(String(x[1])).join) r.apply(n, `PCJoinFaction ${f}`, undefined, true);
       for (const i of s.gets ?? []) if (!places(i).some((p) => p.cell === cell) && !holds(i)) bad.push(`${tag}: no ${i} lies in "${cell}", and nobody there carries it`);
-      for (const [g, v] of Object.entries(s.gvars ?? {})) r.apply(n, `set ${g} to ${v}`, undefined, true);
       r.apply(n, `Journal ${s.q} ${s.stage}`, undefined, alone);
     }
     if (!s.talk) for (const i of s.gets ?? []) st.items[low(i)] = (st.items[low(i)] ?? 0) + 1;
-    for (const d of s.dead ?? []) st.dead[d] = (st.dead[d] ?? 0) + 1;
-    for (const [npc, l] of Object.entries(s.locals ?? {})) Object.assign(st.locals[npc] ??= {}, l);
     if (s.talk) {
       const e = effectsOf(texts.join('\n'));
       if (s.q && !e.journal.some(([q, i]) => q === s.q && i === s.stage)) bad.push(`${tag}: no line of it writes the stage`);
