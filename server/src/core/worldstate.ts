@@ -3267,7 +3267,7 @@ export class WorldState {
    *  that just left; called on the sim-peer pass with none. */
   sweepPrivateSpawns(gone?: string): number {
     const n = this.sweepPrivateSpawnsOnly(gone);
-    if (gone === undefined) this.restoreOwedSpawns(); // finding 481
+    if (gone === undefined) { this.restoreOwedSpawns(); this.sweepDueResets(); } // findings 481, 483
     this.reconcileOwnTags(); // finding 120: also follows party and cell changes, within a pass
     return n;
   }
@@ -7585,7 +7585,7 @@ export class WorldState {
   // the engine's CellStore::respawn once the server stops saying it is dead; any other one only
   // by the holder's resurrect, which flushRevives asks for (OT3-634). Read at send time rather than
   // on a timer: cell entry is the only moment the answer is observable.
-  private liveDeaths(doc: CellDoc, cellKey: string): string[] {
+  private liveDeaths(doc: CellDoc, cellKey: string, resetsOnly = false): string[] {
     if (!doc.actorDeaths) return [];
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);
@@ -7594,6 +7594,7 @@ export class WorldState {
       // OT3-269: a death the OT3-164 stopgap recorded as a story death (`story: true`) is cleared
       // once: the actor stands again for everyone; its killer's world keeps it dead only through
       // a fact from now on (a fork's), so nobody's story waits on a shared body any more.
+      if (resetsOnly && d.reset !== true) continue; // finding 483: nobody is being sent the cell
       const legacyStory = d.story === true;
       // OT3-10: a content actor stays dead unless it respawns; OT3-270: or it is a unique actor's
       // shared death (`reset`), which the credited characters keep through their own fact.
@@ -7637,6 +7638,20 @@ export class WorldState {
     }
     this.flushRevives(cellKey);
     return Object.keys(deaths);
+  }
+
+  /** OT3-1063 (finding 483), every sim-peer pass: A QUEST'S KILL TARGET THAT IS DUE AGAIN STANDS UP FOR WHOEVER
+   *  WAITS THERE. A due death was judged only when a cell state went out (liveDeaths), so the next player on
+   *  the same writ saw a corpse until somebody else came in. Story resets only (`reset`: their killers keep
+   *  them dead by their own fact); every other corpse keeps the cell-entry rule, as vanilla's does. */
+  private sweepDueResets(): void {
+    const nowH = absGameHours(this.cells.worldM7().time);
+    const cells = new Set(this.roster.inWorld().filter((p) => p.system !== true && !p.bot && p.cellKey).map((p) => p.cellKey!));
+    for (const cellKey of cells) {
+      const rows = this.cells.getCached(cellKey)?.actorDeaths;
+      if (!rows || !Object.values(rows).some((d) => d.reset === true && nowH - d.atH >= UNIQUE_RESET_HOURS)) continue;
+      this.enqueue(async () => { const doc = this.cells.getCached(cellKey); if (doc) this.liveDeaths(doc, cellKey, true); }, cellKey);
+    }
   }
 
   private noteReviveDue(cellKey: string, refKey: string): void {

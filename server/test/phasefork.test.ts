@@ -1658,6 +1658,26 @@ test('OT3-634 wired: a forgotten shared death is stood up on the holder, and B\'
   assert.equal((await deathDoc(server))[NEST]?.reset, true, 'a fresh resetting death');
 });
 
+// OT3-1063 (finding 483): A SECOND PLAYER WAITING BESIDE THE BODY. A quest's kill target stands again two
+// game hours after a stranger killed it, but the death was judged only when somebody was sent the cell's
+// state. The next player on the same writ, standing there, saw a corpse for as long as nobody came in.
+test('finding 483 wired: a kill target due again stands up for the player who waits beside it', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', undefined,
+    { mudcrab_hrmudcrabnest: [{ quest: 'hr_mudcrabnest', index: 100 }] });
+  const a = await join('Avis');
+  await join('Brannoc'); // on the same quest, waiting
+  const revives = (index: number) => evs(peer, 'ActorRevive').filter((v) => (v['ref'] as { __refnum?: { index: number } }).__refnum?.index === index);
+  peer.sendEvent('ActorDeath', { ref: R(65), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'mudcrab_hrmudcrabnest', hitters: [a.id] });
+  peer.sendEvent('ActorDeath', { ref: R(66), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'some bandit', hitters: [a.id] });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 2, 'deaths relayed');
+  await settle(5000);
+  assert.equal(revives(65).length, 0, 'not before its two hours');
+  server.api.world.advanceTime(2.5);
+  await peer.waitUntil(() => revives(65).length >= 1, 'the holder is asked to stand it up, with nobody entering', 12_000);
+  assert.equal((await deathDoc(server))['c:65:1'], undefined);
+  assert.equal(revives(66).length, 0, 'an ordinary bandit keeps the corpse rule');
+});
+
 test('OT3-270 wired: hostile kills in a cell mint no peer keys (budget)', async (t) => {
   const { server, peer, epoch, join } = await world(t);
   const players = [await join('Avis'), await join('Brannoc'), await join('Cyrus')];
