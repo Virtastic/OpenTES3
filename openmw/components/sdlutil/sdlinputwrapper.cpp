@@ -7,6 +7,10 @@
 
 #include <osgViewer/Viewer>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 namespace SDLUtil
 {
 
@@ -447,6 +451,17 @@ namespace SDLUtil
             packEvt.y = static_cast<Sint32>(mMouseY * mScaleY);
             packEvt.xrel = static_cast<Sint32>(evt.motion.xrel * mScaleX);
             packEvt.yrel = static_cast<Sint32>(evt.motion.yrel * mScaleY);
+#ifdef __EMSCRIPTEN__
+            // Finding 603: SDL's backend scales the deltas by the canvas, whose size follows the antialiasing
+            // setting and the pixel budget; the camera's speed must not.
+            int width = 0;
+            SDL_GL_GetDrawableSize(mSDLWindow, &width, nullptr);
+            const double cssWidth = EM_ASM_DOUBLE({ return globalThis.innerWidth || 0; });
+            const double dpr = EM_ASM_DOUBLE({ return globalThis.devicePixelRatio || 1; });
+            const double scale = WebRelativeMotion::scale(width, cssWidth, dpr);
+            packEvt.xrel = mWebMotion.x(packEvt.xrel, scale);
+            packEvt.yrel = mWebMotion.y(packEvt.yrel, scale);
+#endif
             packEvt.type = SDL_MOUSEMOTION;
             if (mFirstMouseMove)
             {
