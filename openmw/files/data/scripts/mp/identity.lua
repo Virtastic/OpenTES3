@@ -1733,7 +1733,12 @@ end
 -- id like the selection), restored with the selection (mp.setQuickKeys / mp.setMapNotes) once
 -- the inventory has landed. Nothing is read before that restore, so an empty engine never
 -- overwrites the stored set. Nothing happens on an engine without the bindings.
-local QUICK_KEYS, MAP_NOTES_MAX, NOTE_LEN, CELL_LEN = 9, 256, 256, 128
+local QUICK_KEYS, MAP_NOTES_MAX, CELL_LEN = 9, 256, 128
+-- Finding 628: the engine's note box takes any length, and 256 bytes of each were kept. A note keeps
+-- 1024 now, while all notes together are at most LONG bytes over that old 256 each: the whole list goes
+-- out in one message on every change, and one over [limits] maxMsgBytes (256 KB) drops the socket.
+-- playerstate.ts refuses a list over the same limits.
+local NOTE = { MAX = 1024, SHORT = 256, LONG = 32768 }
 local pendingUi = nil -- { keys=, notes= } from the record, applied with the selection
 function identity.quickKeyList(raw)
     local out = {}
@@ -1763,13 +1768,16 @@ function identity.utf8Cut(s, n)
     return string.sub(s, 1, cut)
 end
 function identity.mapNoteList(raw)
-    local out = {}
+    local out, room = {}, NOTE.LONG
     if type(raw) ~= 'table' then return out end
     for _, e in ipairs(raw) do
         if #out >= MAP_NOTES_MAX then break end
         if type(e) == 'table' and type(e.cell) == 'string' and e.cell ~= '' and #e.cell <= CELL_LEN
             and type(e.x) == 'number' and type(e.y) == 'number' and e.x == e.x and e.y == e.y then
-            out[#out + 1] = { cell = e.cell, x = e.x, y = e.y, note = identity.utf8Cut(tostring(e.note or ''), NOTE_LEN) }
+            local note = identity.utf8Cut(tostring(e.note or ''), NOTE.MAX)
+            if #note - NOTE.SHORT > room then note = identity.utf8Cut(note, NOTE.SHORT) end
+            room = room - math.max(0, #note - NOTE.SHORT)
+            out[#out + 1] = { cell = e.cell, x = e.x, y = e.y, note = note }
         end
     end
     return out

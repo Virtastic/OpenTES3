@@ -3027,10 +3027,10 @@ do
     and select(1, sent('PlayerMapNotes')) == 1 and select(2, sent('PlayerMapNotes')).list[1].note == 'Fargoth')
   k, n = idn6.reportUi()
   check('unchanged: nothing is sent again', k == false and n == false and select(1, sent('mpQuickKeysOut')) == 1)
-  notes = { notes[1], { cell = '', x = 0, y = 0 }, { cell = 'Balmora', x = 1, y = 2, note = string.rep('a', 400) } }
+  notes = { notes[1], { cell = '', x = 0, y = 0 }, { cell = 'Balmora', x = 1, y = 2, note = string.rep('a', 4000) } }
   k, n = idn6.reportUi()
   check('a new note is sent, a cell-less one left out, a long text cut', k == false and n == true
-    and #select(2, sent('PlayerMapNotes')).list == 2 and #select(2, sent('PlayerMapNotes')).list[2].note == 256)
+    and #select(2, sent('PlayerMapNotes')).list == 2 and #select(2, sent('PlayerMapNotes')).list[2].note == 1024)
   local wk, wn = idn6.applyUi({ keys = { { type = 2, id = 'ring_x' }, { type = 7, id = 'bad' } }, notes = {} })
   check('the record is written (bad key types unassigned) and seeds the diff (no echo)',
     wk == true and wn == true and #setKeys == 1 and #setKeys[1] == 9 and setKeys[1][1].id == 'ring_x'
@@ -32492,14 +32492,24 @@ end
 
 -- OT3-1063 finding 244: a long map note in a non-ASCII script is cut at a character boundary.
 do
-  local nl = identity.mapNoteList({ { cell = 'Balmora', x = 1, y = 2, note = string.rep('a', 255) .. '\208\148' .. 'tail' } })
+  local nl = identity.mapNoteList({ { cell = 'Balmora', x = 1, y = 2, note = string.rep('a', 1023) .. '\208\148' .. 'tail' } })
   local note = nl[1] and nl[1].note or ''
-  check('finding 244: a note never ends in half a UTF-8 character', note == string.rep('a', 255), ('#note=' .. #note))
-  local cyr = string.rep('\208\148', 200) -- 200 x U+0414, 400 bytes
+  check('finding 244: a note never ends in half a UTF-8 character', note == string.rep('a', 1023), ('#note=' .. #note))
+  local cyr = string.rep('\208\148', 600) -- 600 x U+0414, 1200 bytes
   local n2 = identity.mapNoteList({ { cell = 'Balmora', x = 1, y = 2, note = cyr } })[1].note
-  check('finding 244: a Cyrillic note keeps whole characters (128 of them)', n2 == string.rep('\208\148', 128), ('#' .. #n2))
+  check('finding 244: a Cyrillic note keeps whole characters (512 of them)', n2 == string.rep('\208\148', 512), ('#' .. #n2))
   local short = identity.mapNoteList({ { cell = 'Balmora', x = 1, y = 2, note = 'Caius \195\169' } })[1].note
   check('finding 244: a short note is untouched', short == 'Caius \195\169')
+  -- Finding 628: the note box takes any length; the record kept 256 bytes of it.
+  local long = string.rep('north of the bridge, ', 40) -- 840
+  local kept = identity.mapNoteList({ { cell = 'c', x = 1, y = 2, note = long } })[1].note
+  check('finding 628: a note of 840 characters is kept whole', kept == long, '#' .. #kept)
+  local many = {}
+  for i = 1, 256 do many[i] = { cell = 'c', x = i, y = 0, note = string.rep('b', 5000) } end
+  local all, total, least = identity.mapNoteList(many), 0, 1e9
+  for _, e in ipairs(all) do total = total + #e.note; least = math.min(least, #e.note) end
+  check('finding 628: a full list of long notes stays far under the 256 KB message limit, and none gets less than the old 256',
+    #all == 256 and total <= 256 * 256 + 32768 and least == 256 and #all[1].note == 1024, #all .. ' notes, ' .. total .. ' bytes, least ' .. least)
 end
 
 print('finding 313: a warm resume keeps the live position instead of snapping back to the last-heard spot')

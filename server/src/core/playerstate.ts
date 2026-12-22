@@ -1460,7 +1460,10 @@ function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
 // snapshots on change. A save game carried both and MP uses none. Stored for the owner alone and
 // handed back in the join record; nothing else reads them, so the checks are bounds only.
 export const MAX_MAP_NOTES = 256;
-const MAX_NOTE_LEN = 256;
+// Finding 628: 1024 a note, and all of them together what 256 notes of the old 256 were plus 32 KB: the
+// list is one message (maxMsgBytes 256 KB). identity.lua (NOTE) cuts to the same limits, in bytes.
+const MAX_NOTE_LEN = 1024;
+const MAX_NOTES_TEXT = MAX_MAP_NOTES * 256 + 32_768;
 const MAX_NOTE_CELL = 128;
 function handleQuickKeys(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
@@ -1486,12 +1489,13 @@ function handleMapNotes(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
   if (!(list instanceof Map) || list.size > MAX_MAP_NOTES) return false;
   const notes: NonNullable<PlayerDoc['mapNotes']> = [];
+  let text = 0;
   for (const [, v] of list) {
     const e = tbl(v);
     const cell = e?.get('cell'), note = e?.get('note') ?? '';
     const x = e ? finite(e.get('x')) : undefined, y = e ? finite(e.get('y')) : undefined;
     if (typeof cell !== 'string' || cell.length === 0 || cell.length > MAX_NOTE_CELL
-      || typeof note !== 'string' || note.length > MAX_NOTE_LEN || x === undefined || y === undefined) return false;
+      || typeof note !== 'string' || note.length > MAX_NOTE_LEN || (text += note.length) > MAX_NOTES_TEXT || x === undefined || y === undefined) return false;
     notes.push({ cell, x, y, note });
   }
   ctx.store.update(player.charId, (doc) => {
