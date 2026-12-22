@@ -26,7 +26,7 @@ clients in a party (a probe that is not kept); the rest is read.
 | The same party | stays. They do not hear each other in party chat, but each still sees the other's bars and place in the party frame, on the map and compass, shares quest credit, and gets the leader's Follow card |
 | The same fellowship or guild | stays; neither hears the other there |
 | An open trade | stays open and can be completed |
-| A trade question that waits for an answer | could still be answered: [1115](1115-blocked-player-opens-the-trade.md) |
+| A trade question that waits for an answer | gone; it could still be answered before [1115](1115-blocked-player-opens-the-trade.md) |
 | A running duel | goes on to its end |
 | A waiting party or fellowship invite | the card stays until it is used; it then answers "no such invite" |
 | Letters already in the mailbox | stay |

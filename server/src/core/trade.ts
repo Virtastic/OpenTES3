@@ -272,6 +272,10 @@ export class Trades {
     const now = this.d.now();
     const ask = from && (this.asks.get(p.id) ?? []).find((a) => a.from === from.id && now - a.at < ASK_TTL_MS);
     if (!from || !ask) return this.fail(p, 'no_request');
+    if (this.d.blocked?.(p, from)) { // finding 1115: blocked since the question: it is gone, as every other invite is
+      this.asks.set(p.id, (this.asks.get(p.id) ?? []).filter((a) => a !== ask));
+      return this.fail(p, 'no_request');
+    }
     if (!standTogether(p, from)) return this.fail(p, 'too_far');
     if (this.byPlayer.has(from.id) || this.byPlayer.has(p.id) || this.d.downed?.(from.id) || this.d.downed?.(p.id)) return this.fail(p, 'busy');
     this.asks.set(p.id, (this.asks.get(p.id) ?? []).filter((a) => a !== ask));
