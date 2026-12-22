@@ -40,3 +40,30 @@ the browser's next collection, about 20 to 30 s later; a page cannot free shared
 
 **Proof:** `server/test/leftpage1210.test.ts` (failed before). Not seen on the real game: jsMb of the first telemetry line of
 a rejoin should stay under about 550 on the high tier after the next release.
+
+## What one game holds, and what an 8 GB laptop can take
+
+MB at 1920x1080. **M** = measured (live log or the published files), **C** = worked out from the settings and the page's own
+formula (`omwRtBudget`), **E** = estimate. The engine's figure on the live site comes from a counter that reads too low
+(finding 424), so the lower end is what it said and the upper end is a guess; only one live load ever went past 1536.
+
+| | low | high, integrated graphics (an 8 GB laptop) | high, own graphics card |
+|---|---|---|---|
+| data files kept by the page (C) | 96, 148 while it starts | 384 | 384 |
+| `openmw.data` (M), sounds as the browser keeps them (C, at most) | 48 + 48 | 48 + 128 | 48 + 128 |
+| *the page's JavaScript count, live (M)* | *about 190 later, 325 at first* | *439 after 30 s, about 490 at first* | *the same* |
+| engine memory in use (M/E) | 260 to 600 | 480 to 900 | 480 to 900 |
+| engine code (E), an empty page (M) | 100 + 130 | 100 + 130 | 100 + 130 |
+| render targets (C) | 93 | 127 | 273, on the card |
+| textures and geometry on the GPU (E) | 100 to 200 | 150 to 300 | 300 to 500, on the card |
+| **one game** | **about 0.9 to 1.3 GB** | **about 1.4 to 2.1 GB** | **1.2 to 1.7 GB, and 0.6 to 0.8 GB on the card** |
+| the left game on top, before this fix | | **+0.9 to 1.3 GB** | the same |
+
+An integrated GPU takes its memory from the same 8 GB. Windows and an open browser leave about 3.5 to 4 GB (E): one game fits, two at
+once with a few other tabs do not. After this fix the second game's peak is its own plus the old engine memory for 20 to
+30 s. The filling of the cache before the start adds no more than about 30 MB to the cache itself (measured the same way as
+the table above, with and without the worker's extra copy: no difference). A door adds nothing to the page's count, whose
+cache is bounded; what it adds to the engine's memory cannot be read from the live log.
+
+Not lowered: 128 pieces instead of 192 on 8 GB machines would save 128 MB and was measured to stall (August: 2.7 s against 1.9 s
+in Balmora), and freezes are the other complaint.
