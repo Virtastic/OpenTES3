@@ -2,6 +2,7 @@
 #include "arrestprompt.hpp"
 #include "deferredorders.hpp"
 #include "playersides.hpp"
+#include "itemscript.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -21,6 +22,7 @@
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/containerstore.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
 
@@ -175,6 +177,17 @@ namespace MWMP
     bool isPlayerPuppet(ESM::RefNum ref)
     {
         return !playerPuppets().empty() && playerPuppets().find(ref) != playerPuppets().end();
+    }
+
+    bool isOthersItem(const MWWorld::Ptr& item)
+    {
+        if (!isClient() || playerPuppets().empty() || item.isEmpty())
+            return false;
+        const MWWorld::ContainerStore* store = item.getContainerStore();
+        if (store == nullptr)
+            return false;
+        const MWWorld::Ptr& holder = store->getPtr();
+        return !holder.isEmpty() && !itemScriptRunsHere(true, isPlayerPuppet(holder.getCellRef().getRefNum()));
     }
 
     bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded)

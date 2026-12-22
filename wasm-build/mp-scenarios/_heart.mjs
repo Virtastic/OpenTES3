@@ -135,6 +135,8 @@ export async function destroyHeart(ctx, c, who, side, { afterWeapon, stay = fals
     // 12 s in, with only four 75-point Dagoth Ur blows on the peer (300). What else took the rest
     // (ouch_sunder's 50-125 a second while wraithguardEquipped reads 0, the Wrath, a stale bar) is
     // not in the log: the failure now says the avatar's blows, the guard global and the bars.
+    // Finding 533: most likely ouch_sunder. The friend's Wraithguard, on B's engine, set the guard to 0
+    // each frame before Sunder read it and B's own set it back to 1, so it reads 1 here. See s1781.
     if (r.died) {
       const blows = (String(ctx.serverLogTail(1e9)).match(/hit on peer: Generated:0x[0-9a-f]+ by [^\n"]*/g) || []).slice(-8);
       const guard = await globalOf(c, GUARD).catch(() => '?');

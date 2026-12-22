@@ -54,6 +54,11 @@ namespace MWMP
      *  false) unmarks both. */
     void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId = 0);
     bool isPlayerPuppet(ESM::RefNum ref);
+
+    /** Finding 533, clients: an item another player carries (it is on this client's puppet of them).
+     *  Its local script is not run here: OnPCEquip is ours alone, so the script would say "not
+     *  worn" for our own copy too (itemscript.hpp). False on the peer. */
+    bool isOthersItem(const MWWorld::Ptr& item);
     /** OT3-1538: an effect on a puppet that is its OWNER's own active spell, mirrored so the body
      *  shows it (global.lua MP_AvatarActiveSpells on a player puppet, actors.lua MP_ActorEffects on
      *  an NPC puppet: added from Lua, the puppet itself as caster). spelleffects.cpp applies it like any local effect (its magnitude reaches the

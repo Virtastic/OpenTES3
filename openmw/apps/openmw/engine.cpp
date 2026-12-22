@@ -296,6 +296,11 @@ void OMW::Engine::executeLocalScripts()
         if (MWMP::isClient() && script.second.isInCell()
             && MWMP::fightBystanderScriptHeld(script.second.getCellRef().getRefNum()))
             continue;
+        // Finding 533, clients only: an item a FRIEND wears does not run its script here. Their
+        // Wraithguard cleared our wraithguardEquipped every frame, and our own Sunder and Keening
+        // then hurt us as if we wore none.
+        if (MWMP::isOthersItem(script.second))
+            continue;
         // OT3-278 diagnostic, clients only: the first time a PUPPET's own local script passes
         // every gate above and is handed to the interpreter, say so (once per ref and script,
         // at most 512 lines). Settles "do quest scripts on puppeted NPCs run on a browser".
