@@ -3535,6 +3535,24 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    catch(e){ fatalOverlay('Morrowind has exited', 'Reload to play again.'); }
  };
 
+ /*WAKELOCK*/
+ // Finding 607: a desktop game keeps the screen on (SDL_VideoInit does it; SDL's web backend cannot), and a
+ // controller or a long talk is no input to the system: the screen went dark over a world that goes on.
+ (function(){
+   var wl = navigator.wakeLock, held = null, asking = false, wait = 0;
+   if (!wl || typeof wl.request !== 'function') return;
+   setInterval(function(){
+     var on = !!(window.Module && Module.__omwRunning) && !document.hidden;
+     if (!on) { if (held) { var h = held; held = null; h.release().catch(function(){}); } return; }
+     if (held || asking || --wait > 0) return;
+     asking = true;
+     wl.request('screen').then(function(s){
+       asking = false; held = s;
+       s.addEventListener('release', function(){ if (held === s) held = null; }); // the browser's, when the tab hides
+     }, function(){ asking = false; wait = 12; }); // refused (low battery): again in a minute
+   }, 5000);
+ })();
+ /*END WAKELOCK*/
  // --- Page lifecycle (bfcache-safe): visibilitychange->hidden is the LAST RELIABLE signal
  // (esp. iOS Safari, which never fires beforeunload); pagehide covers navigation. A static
  // beforeunload handler would make the page bfcache-ineligible, so the unsaved-progress guard
