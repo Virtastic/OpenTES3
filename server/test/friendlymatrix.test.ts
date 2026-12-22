@@ -290,10 +290,11 @@ const reaches = (reach: Reach, t: Who): boolean =>
 
 type Sent = { name: string; body: Record<string, unknown> };
 /** One cast of mine at `t` on a fresh server: did it go out to them? pvp off and duels on, as we run it. */
-function castReaches(t: Who, record: number[], claim: { id: string; beneficial: boolean }, indexes?: number[]): boolean {
+function castReaches(t: Who, record: number[], claim: { id: string; beneficial: boolean }, indexes?: number[],
+  at: { cell?: string; unknown?: boolean } = {}): boolean {
   const cast = (w: Who): Player => {
     const sent: Sent[] = [];
-    return { id: PLAYER[w], name: w, accountKey: w, charId: w, inWorld: true, cellKey: '0,0',
+    return { id: PLAYER[w], name: w, accountKey: w, charId: w, inWorld: true, cellKey: w === 'me' ? '0,0' : at.cell ?? '0,0',
       peer: { sendEvent: (name: string, body: Record<string, unknown>) => sent.push({ name, body }), sent } } as unknown as Player;
   };
   const me = cast('me'), them = cast(t);
@@ -302,7 +303,7 @@ function castReaches(t: Who, record: number[], claim: { id: string; beneficial: 
   const api = { config: { rules: { pvp: false, duels: true, pvpZone: 'all', safeCells: [] } }, log: () => {}, partyIdOf: party,
     pvpConsent: (a: number, v: number) => (agreed(a, v) ? 'duel' : undefined), cellOfPlayer: () => '0,0', levelOfPlayer: () => 20 } as unknown as PluginApi;
   const combat = new Combat({
-    roster, maxHitDamage: 1000, worldPeer: () => undefined, holderOf: () => undefined, epochOf: () => 1, knowsSource: () => 'spell' as const,
+    roster, maxHitDamage: 1000, worldPeer: () => undefined, holderOf: () => undefined, epochOf: () => 1, knowsSource: () => (at.unknown ? undefined : 'spell' as const),
     allowPlayerHit: (a, v, name) => pvp.onPlayerHit!(api, { id: a.id, name: a.name } as never, v, name) !== false,
     effectsOf: () => record, sameParty: (a, b) => party(a) !== undefined && party(a) === party(b),
   });
@@ -393,4 +394,88 @@ test('finding 977: the server tells each player whom they may hurt, when it chan
   assert.deepEqual(mine.changed([{ id: 1 }], { v: {} }), [], 'the next player with the same number starts anew');
   const srv = join(ROOT, 'server', 'src', 'server.ts');
   if (existsSync(srv)) srcMatch(readFileSync(srv, 'utf8'), /for \(const \[p, own\] of ownPairs\.changed\(roster\.humansInWorld\(\), body\)\) p\.peer\.sendEvent\('PvpPairs', own\);/);
+});
+
+// ------------------------------------------------------------------ what comes with a blow, and with a place
+test('nothing of a refused blow is left: every side effect of a hit comes after the choice of the victim', srcOpts, () => {
+  // Whom a swing can meet is the matrix above (strikePassesBy). Behind it, in the engine's order: the burn of
+  // the victim's Fire Shield on the striker, a caught disease, the damage or fatigue, the fall.
+  srcMatch(fnOf(read('mwmechanics', 'combat.cpp'), 'getHitContact('), /strikePassesBy\(actor, target\)/);
+  for (const file of ['npc.cpp', 'creature.cpp']) {
+    const src = read('mwclass', file);
+    const hit = fnOf(src, `void ${file === 'npc.cpp' ? 'Npc' : 'Creature'}::hit(`);
+    const none = hit.search(/if \(victim\.isEmpty\(\)/);
+    assert.ok(none > 0, `${file}: no victim, no hit`);
+    for (const effect of ['applyOnStrikeEnchantment(', 'applyElementalShields(', 'diseaseContact(', 'getLuaManager()->onHit('])
+      assert.ok(hit.indexOf(effect) > none, `${file}: ${effect}`);
+    // The Lua chain (its veto: run.lua "a refused blow never reaches the game's own hit") ends in onHit: fatigue, the
+    // knockdown, the friendly-hit count and the crime are all there and nowhere before.
+    const on = fnOf(src, `void ${file === 'npc.cpp' ? 'Npc' : 'Creature'}::onHit(`);
+    for (const effect of ['actorAttacked(', 'setKnockedDown(true)', 'setFatigue(', 'setHealth(']) assert.ok(on.includes(effect), `${file} onHit: ${effect}`);
+    for (const effect of ['actorAttacked(', 'setKnockedDown(true)']) assert.ok(!hit.includes(effect), `${file} hit: ${effect}`);
+  }
+  const run = join(ROOT, 'wasm-build', 'lua-tests', 'run.lua');
+  if (existsSync(run)) srcMatch(readFileSync(run, 'utf8'), /a refused blow never reaches the game\\'s own hit/);
+});
+
+test('crime: no player is a crime victim to another, on the peer or on a client; a townsman is', cxxOpts, () => {
+  const src = read('mwmechanics', 'mechanicsmanagerimp.cpp');
+  const body = fnOf(src, 'bool MechanicsManager::canCommitCrimeAgainst(');
+  const dir = tmpDir('friendlycrime-');
+  try {
+    // The function itself, with the few types it uses. Refs: 1 an avatar, 2 a player's puppet, 3 a townsman, 4 the attacker, 5 nobody.
+    writeFileSync(join(dir, 'main.cpp'), `#include <cstdio>
+#include <initializer_list>
+namespace ESM { struct MagicEffect { enum E { Vampirism }; }; }
+namespace MWMP { bool isAvatar(int r) { return r == 1; } bool isPlayerPuppet(int r) { return r == 2; } }
+namespace MWWorld { struct Class; struct CellRef { int r; int getRefNum() const { return r; } };
+  struct Ptr { int r; CellRef getCellRef() const { return { r }; } bool isEmpty() const { return r == 0; } const Class& getClass() const; }; }
+namespace MWMechanics {
+  struct AiSequence { bool isEngagedWithActor() const { return false; } bool isPursuing(const MWWorld::Ptr&) const { return false; } };
+  struct Mag { float getMagnitude() const { return 0; } };
+  struct MagicEffects { Mag getOrDefault(ESM::MagicEffect::E) const { return {}; } };
+  struct CreatureStats { AiSequence s; MagicEffects m; const AiSequence& getAiSequence() const { return s; } const MagicEffects& getMagicEffects() const { return m; } bool isWerewolf() const { return false; } };
+  using NpcStats = CreatureStats;
+}
+namespace MWWorld { struct Class { MWMechanics::CreatureStats st; bool isNpc() const { return true; }
+  const MWMechanics::CreatureStats& getCreatureStats(const Ptr&) const { return st; } const MWMechanics::NpcStats& getNpcStats(const Ptr&) const { return st; } };
+  static Class cls; const Class& Ptr::getClass() const { return cls; } }
+namespace MWMechanics { struct MechanicsManager { bool isAggressive(const MWWorld::Ptr&, const MWWorld::Ptr&) { return false; }
+  bool canCommitCrimeAgainst(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker); };
+${body}
+}
+}
+int main() { MWMechanics::MechanicsManager m; for (int r : { 1, 2, 3 }) std::printf("%d", m.canCommitCrimeAgainst({ r }, { 4 }) ? 1 : 0); }
+`);
+    const bin = join(dir, 'a.out');
+    const cc = spawnSync(CXX, ['-std=c++17', join(dir, 'main.cpp'), '-o', bin], { encoding: 'utf8' });
+    assert.equal(cc.status, 0, cc.stderr.slice(0, 800));
+    assert.equal(spawnSync(bin, [], { encoding: 'utf8' }).stdout, '001', 'avatar, puppet, townsman');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  srcMatch(fnOf(src, 'bool MechanicsManager::actorAttacked('), /if \(canCommitCrimeAgainst\(target, attacker\)\)\s*commitCrime\(/, 'assault');
+  srcMatch(fnOf(src, 'void MechanicsManager::actorKilled('), /&& canCommitCrimeAgainst\(victim, attacker\);/, 'murder');
+});
+
+test('across a cell border the rule is the same, for help and for harm, and far away nothing lands', () => {
+  for (const s of SPELLS) for (const t of ['friend', 'stranger', 'rival'] as Who[]) {
+    const claim = { id: s.effect.toLowerCase(), beneficial: !s.flag };
+    assert.equal(castReaches(t, [s.index], claim, undefined, { cell: '1,-1' }), reaches(s.reach, t), `my ${s.effect} at the ${t} in the next cell`);
+    for (const cell of ['2,0', 'Balmora, Guild of Mages']) assert.equal(castReaches(t, [s.index], claim, undefined, { cell }), false, `${s.effect} at ${cell}`);
+  }
+});
+
+test('traps: the blast of a trap I spring is not a spell of mine at whoever stands beside me', () => {
+  // It bursts on my own body (trapselfharm.test.ts); in my game it touches the others too, and my client reports that
+  // as a hit with a spell I do not have. 233 of the game's 446 trapped things have a blast of 1 foot, six one of 5.
+  for (const [effect, index] of [['firedamage', 14], ['poison', 27], ['paralyze', 45], ['silence', 46]] as [string, number][])
+    for (const t of ['friend', 'stranger', 'rival'] as Who[]) assert.equal(castReaches(t, [index], { id: effect, beneficial: false }, undefined, { unknown: true }), false, `${effect} at the ${t}`);
+});
+
+test('Charm on another player\'s companion changes what the caster is told, and nothing the companion does', srcOpts, () => {
+  const src = LUA('combat.lua');
+  const charm = /function combat\.localCharm\([\s\S]*?\nend\n/.exec(src)?.[0] ?? '';
+  srcMatch(charm, /if mp\.isSystem\(\) then return nil end/, 'the caster\'s own copy, never the one that acts');
+  srcMatch(charm, /objectIsInstance\(victim\)/);
 });

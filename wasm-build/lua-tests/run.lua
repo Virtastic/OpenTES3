@@ -11721,6 +11721,49 @@ do
     pcall(av.engineHandlers.onUpdate, 0.016)
     check('an on-strike effect from a refused player is taken off', removed['s-c'] == true)
     check("the partner's and an NPC's effects stay", not removed['s-b'] and not removed['s-npc'])
+    -- THE WHOLE CHAIN: the engine's Hit event, the game's own handlers (omw/combat), this body's veto. Damage,
+    -- fatigue, the knockdown, a crime: all are behind Actor._onHit, and a refused blow never gets there.
+    do
+      local I = package.loaded['openmw.interfaces']
+      local mine, wasUtil, wasAux, wasSt = handler, package.loaded['openmw.util'], package.loaded['openmw_aux.util'], package.loaded['openmw.storage']
+      local T, core, landed = package.loaded['openmw.types'], package.loaded['openmw.core'], {}
+      package.loaded['openmw.util'] = { makeStrictReadOnly = function(t) return t end, vector3 = wasUtil.vector3 }
+      package.loaded['openmw_aux.util'] = dofile('./openmw/files/data/openmw_aux/util.lua')
+      package.loaded['openmw.storage'] = { globalSection = function() return { get = function() return false end } end }
+      core.getGMST, core.sound = function() return 1 end, { playSound3d = function() end }
+      T.Player, T.Creature = { objectIsInstance = function() return false end }, { objectIsInstance = function() return false end }
+      T.Armor = { TYPE = setmetatable({}, { __index = function(_, k) return k end }), objectIsInstance = function() return false end }
+      T.Actor.EQUIPMENT_SLOT = setmetatable({}, { __index = function(_, k) return k end })
+      T.Actor._onHit = function(_, d) landed[#landed + 1] = d end
+      local okI, iface = pcall(dofile, './openmw/files/data/scripts/omw/combat/interface.lua')
+      check('the game\'s own combat scripts load', okI, tostring(iface))
+      if okI then
+        I.Combat = iface.interface
+        local okL, err = pcall(dofile, './openmw/files/data-mw/scripts/omw/combat/local.lua')
+        check('...both', okL, tostring(err))
+        I.Combat.addOnHitHandler(mine)
+        local function blow(id, damage, sort)
+          landed = {}
+          iface.eventHandlers.Hit({ attacker = { id = id }, successful = true, sourceType = sort or 'melee', damage = damage, ignoreArmor = true, muteSound = true })
+          return #landed
+        end
+        for _, w in ipairs({ { 'a blade', { health = 9 } }, { 'a fist', { fatigue = 30 } }, { 'an arrow', { health = 9 }, 'ranged' } }) do
+          for _, id in ipairs({ 'bodyC', 'scampC', 'guarC' }) do
+            check('a refused blow never reaches the game\'s own hit: ' .. w[1] .. ' of ' .. id, blow(id, w[2], w[3]) == 0)
+          end
+          check('...one that is allowed does: ' .. w[1], blow('bodyB', w[2], w[3]) == 1 and blow('npc', w[2], w[3]) == 1)
+        end
+        -- Beside a border the peer passes the blow on to the peer that rules the body: the same veto first.
+        local passed = {}
+        core.sendGlobalEvent = function(name, d) if name == 'mpAvatarBorderHit' then passed[#passed + 1] = d end end
+        av.eventHandlers.mpAvatarPolicy({ border = true })
+        check('across a border a refused blow is not passed on', blow('bodyC', { health = 9 }) == 0 and #passed == 0)
+        check('...an allowed one is, with who struck', blow('bodyB', { fatigue = 30 }) == 0 and #passed == 1 and passed[1].by == 2, tostring(#passed))
+        av.eventHandlers.mpAvatarPolicy({ border = false })
+        core.sendGlobalEvent = function() end
+      end
+      package.loaded['openmw.util'], package.loaded['openmw_aux.util'], package.loaded['openmw.storage'] = wasUtil, wasAux, wasSt
+    end
     -- The duel ends: the server's next table lists nobody.
     av.eventHandlers.mpAvatarPolicy({ me = '1', hands = { bodyA = '1', bodyB = '2' }, mayHitMe = {} })
     check('after the duel the former partner is refused', not hit('bodyB') and not hit('scampB'))
