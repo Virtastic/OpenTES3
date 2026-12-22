@@ -50,7 +50,7 @@
 // SKIPS without Bloodmoon.esm or the phase tables. RETAIL DATA + managed peer + TEST_HOOKS.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, ownerToken, probeAll, realTables } from './_phase.mjs';
+import { BOOT, ownerToken, peerLines, probeAll, realTables, waitSrv } from './_phase.mjs';
 import { relogFresh, toughen } from './_journey.mjs';
 import { goInto, goOut } from './_solstheim.mjs';
 import { keepFull, maxHp, noDeath, sleepDay, stage0 } from './_bm2.mjs';
@@ -148,6 +148,17 @@ async function aldamNear(ctx, c, what) {
   await c.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(ALDAM)}];var p=JSON.parse(window.omw.state.pose||"null");return !!r&&!!p&&Math.hypot(r.x-p.x,r.y-p.y)<600;})()`,
     180_000, `${c.name}: Aldam never reached ${what} (he follows the player: Aldam on the screen ${JSON.stringify(await aldam(c))}, pose ${await c.eval('window.omw.state.pose||""')})`);
 }
+/** Holds `c` beside Aldam until his follow is known where he walks: the client reports it once a second (companion.lua
+ *  POLL), the server logs it, and the peer hangs him on the player's body, which alone carries him along on a scripted
+ *  move. A player moved off within that second would leave him in the mine. Said, not failed: aldamNear() judges it. */
+async function followKnown(ctx, c) {
+  const claim = await waitSrv(ctx, 'actor.follow_claim', (ev) => ev.findLast((e) => e.from === c.name && e.follow !== null && e.follow !== undefined), 30_000, "Aldam's follow").catch(() => null);
+  if (!claim) { ctx.log(`  (${c.name}: the server logged no actor.follow_claim for Aldam in 30 s; leading him off anyway)`); return; }
+  const aimed = () => peerLines(ctx).some((l) => l.toLowerCase().includes(`follow claim: ${ALDAM} -> player ${claim.follow} target=yes`));
+  for (const until = Date.now() + 20_000; Date.now() < until && !aimed(); await ctx.sleep(500));
+  if (!aimed()) ctx.log(`  (${c.name}: the peer never said Aldam follows player ${claim.follow} (claim ${JSON.stringify(claim)}))`);
+  await ctx.sleep(3_000);
+}
 const at = (t, dx = 0) => ({ x: t.x + dx, y: t.y, z: t.z });
 
 export default async function run(ctx) {
@@ -184,6 +195,7 @@ export default async function run(ctx) {
       await stageIs(c, 'co_estate', 20, "Aldam's explanation");
       await talkLines(ctx, c, ALDAM, { greeting: L(who, ALDAM, 'greeting', 1), side, steps: [{ topic: 'estate', info: L(who, ALDAM, 'estate', 1) }, { choice: 1, info: L(who, ALDAM, 1) }] });
       await stageIs(c, 'co_estate', 30, "Aldam follows (AiFollow)");
+      await followKnown(ctx, c);
     };
     await asked(a, 'a', SIDES[0], 'a');
     // --- 3a. A at torch 1: yes.
