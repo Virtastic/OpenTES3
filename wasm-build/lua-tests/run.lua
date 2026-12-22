@@ -28175,6 +28175,51 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('finding 518: an actor placed beside a player stands in the room, on the floor (sim peer)')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local a = g:find('    mpQuestSpawn = function(data)\n', 1, true)
+  local b = a and g:find('\n    end,\n', a, true)
+  local function run(data, opts)
+    opts = opts or {}
+    local v = function(x, y, z) return setmetatable({ x = x, y = y, z = z }, { __add = function(p, q) return { x = p.x + q.x, y = p.y + q.y, z = p.z + q.z } end }) end
+    local moves, asked = {}, {}
+    local body = { cell = 'the room', position = v(10, 20, 30), isValid = function() return true end }
+    local env = setmetatable({
+      print = function() end, util = { vector3 = v }, puppets = { [7] = { obj = body } }, objects = { privateSpawnFor = {} },
+      playerScript = function() return body end,
+      world = { getCellByName = function(n) return n end, getExteriorCell = function(x, y) return x .. ',' .. y end,
+        createObject = function(id)
+          return { id = id, teleport = function(_, cell, pos, o) moves[#moves + 1] = { cell = cell, pos = pos, opts = o or {} } end }
+        end },
+      mp = { isSystem = function() return opts.system ~= false end, setRefPhases = function() end,
+        spotBeside = (not opts.old) and function(o, direction, distance)
+          asked[#asked + 1] = { o = o, direction = direction, distance = distance }
+          return 100 + #asked, 200, 60
+        end or nil },
+    }, { __index = SANDBOX_G })
+    local chunk = assert(loadstring('return {\n' .. g:sub(a, b) .. '    end }'))
+    setfenv(chunk, env)
+    chunk().mpQuestSpawn(data)
+    return moves, asked
+  end
+  local moves = run({ recordId = 'db_assassin1b', cellKey = 'the room', x = 1, y = 2, z = 60, count = 1, forId = 7, private = true })
+  check('a spot the client named is taken, and the body set down on the floor under it',
+    #moves == 1 and moves[1].pos.x == 1 and moves[1].pos.z == 60 and moves[1].opts.onGround == true)
+  local asked
+  moves, asked = run({ recordId = 'staada', forId = 7 })
+  check('an owed encounter is placed by the wall test beside the player\'s body, not 150 u off in both axes',
+    #moves == 1 and #asked == 1 and moves[1].pos.x == 101 and moves[1].pos.y == 200 and moves[1].pos.z == 60
+      and moves[1].opts.onGround == true and moves[1].cell == 'the room')
+  moves, asked = run({ recordId = 'scamp', forId = 7, count = 4 })
+  local dirs = {}
+  for _, q in ipairs(asked) do dirs[#dirs + 1] = q.direction end
+  check('...and several of them round the player, not all in one spot', #moves == 4 and table.concat(dirs, ',') == '0,1,2,3',
+    table.concat(dirs, ','))
+  moves = run({ recordId = 'staada', forId = 7 }, { old = true })
+  check('...an engine without the wall test keeps the old spot', #moves == 1 and moves[1].pos.x == 160 and moves[1].pos.y == 170)
+end
+
 print('OT3-890 placeheal.lua: a placed NPC that fell off its own spot is put back on it (sim peer)')
 do
   package.loaded['scripts.mp.placeheal'] = nil

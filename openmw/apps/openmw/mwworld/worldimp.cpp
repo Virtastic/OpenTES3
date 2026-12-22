@@ -93,6 +93,7 @@
 #include "../mwclass/door.hpp"
 
 #include "../mwmp/hazard.hpp"
+#include "../mwmp/placespot.hpp"
 #include "../mwmp/puppets.hpp"
 #include "waterplane.hpp"
 
@@ -1376,44 +1377,43 @@ namespace MWWorld
         return copyObjectToCell(ptr, cell, pos, ptr.getCellRef().getCount(), false);
     }
 
+    osg::Vec3f World::spotBeside(const ConstPtr& reference, int direction, float distance) const
+    {
+        const ESM::Position& pos = reference.getRefData().getPosition();
+        const bool multiplayer = MWMP::isClient() || MWMP::isSimPeer();
+        // OT3-875: tested in the reference object's room (PhysicsSystem::castRay).
+        const auto wall = [&](const MWMP::SpotPoint& at, const MWMP::SpotPoint& to) {
+            const osg::Vec3f from(at.x, at.y, at.z);
+            if (mPhysics
+                    ->castRay(from, osg::Vec3f(to.x, to.y, to.z), { reference }, {},
+                        MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
+                    .mHit)
+                return true;
+            // Past a gap between two wall pieces the way is free and there is nothing to stand on.
+            return multiplayer
+                && !mPhysics
+                        ->castRay(from, from - osg::Vec3f(0.f, 0.f, 8192.f), { reference }, {},
+                            MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap)
+                        .mHit;
+        };
+        const MWMP::SpotPoint at = MWMP::actorSpotBeside(
+            { pos.pos[0], pos.pos[1], pos.pos[2] }, pos.rot[2], direction, distance, wall, multiplayer);
+        return osg::Vec3f(at.x, at.y, at.z);
+    }
+
     MWWorld::Ptr World::safePlaceObject(const ConstPtr& ptr, const ConstPtr& referenceObject,
         MWWorld::CellStore* referenceCell, int direction, float distance)
     {
         ESM::Position ipos = referenceObject.getRefData().getPosition();
-        osg::Vec3f pos(ipos.asVec3());
-        osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
-
-        int fallbackDirections[4] = { direction, (direction + 3) % 4, (direction + 2) % 4, (direction + 1) % 4 };
-
-        osg::Vec3f spawnPoint = pos;
-
-        for (int i = 0; i < 4; ++i)
+        osg::Vec3f spawnPoint;
+        if (ptr.getClass().isActor())
+            spawnPoint = spotBeside(referenceObject, direction, distance);
+        else
         {
-            direction = fallbackDirections[i];
-            if (direction == 0)
-                spawnPoint = pos + (orientation * osg::Vec3f(0, 1, 0)) * distance;
-            else if (direction == 1)
-                spawnPoint = pos - (orientation * osg::Vec3f(0, 1, 0)) * distance;
-            else if (direction == 2)
-                spawnPoint = pos - (orientation * osg::Vec3f(1, 0, 0)) * distance;
-            else if (direction == 3)
-                spawnPoint = pos + (orientation * osg::Vec3f(1, 0, 0)) * distance;
-
-            if (!ptr.getClass().isActor())
-                break;
-
-            // check if spawn point is safe, fall back to another direction if not
-            spawnPoint.z() += 30; // move up a little to account for slopes, will snap down later
-
-            // OT3-875: tested in the reference object's room (PhysicsSystem::castRay).
-            if (!mPhysics
-                     ->castRay(spawnPoint, osg::Vec3f(pos.x(), pos.y(), pos.z() + 20), { referenceObject }, {},
-                         MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
-                     .mHit)
-            {
-                // safe
-                break;
-            }
+            const osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
+            const osg::Vec3f axis = direction < 2 ? osg::Vec3f(0, 1, 0) : osg::Vec3f(1, 0, 0);
+            spawnPoint = ipos.asVec3()
+                + (orientation * axis) * (direction == 0 || direction == 3 ? distance : -distance);
         }
         ipos.pos[0] = spawnPoint.x();
         ipos.pos[1] = spawnPoint.y();

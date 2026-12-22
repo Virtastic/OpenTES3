@@ -4054,7 +4054,7 @@ local eventHandlers = {
     -- second Staada in front of everyone who already killed theirs.
     mpQuestSpawn = function(data)
         if not data.recordId then return end
-        local cell, pos
+        local cell, pos, anchor
         if type(data.x) == 'number' then
             -- Backlog 214: a client's script placed an actor at a known spot (PlaceAtPC on a
             -- GetPCSleep / OnActivate / dialogue result) and its engine declined to build it;
@@ -4071,7 +4071,6 @@ local eventHandlers = {
         else
             -- On the peer the server names the player it is owed to (forId) and the encounter
             -- is placed beside THEIR avatar, where it is simulated like any other actor.
-            local anchor
             if mp.isSystem() then
                 local p = data.forId ~= nil and puppets[data.forId]
                 anchor = (p and p.obj and p.obj:isValid()) and p.obj or nil
@@ -4087,7 +4086,12 @@ local eventHandlers = {
         -- players' avatars neither meet it nor draw its AI (mwmp/phases.hpp).
         local private = mp.isSystem() and data.private == true and data.forId ~= nil
         local ok, err = pcall(function()
-            for _ = 1, n do
+            for i = 1, n do
+                -- Finding 518: beside a body, where the engine finds room (one direction each).
+                if anchor and mp.spotBeside then
+                    local x, y, z = mp.spotBeside(anchor, (i - 1) % 4, 212)
+                    if x then pos = util.vector3(x, y, z) end
+                end
                 local obj = world.createObject(data.recordId)
                 if private then
                     objects.privateSpawnFor[obj.id] = data.forId
@@ -4095,7 +4099,7 @@ local eventHandlers = {
                         pcall(mp.setRefPhases, obj, { data.phase })
                     end
                 end
-                obj:teleport(cell, pos)
+                obj:teleport(cell, pos, { onGround = true }) -- set down, as vanilla's safePlaceObject does
             end
         end)
         if ok then

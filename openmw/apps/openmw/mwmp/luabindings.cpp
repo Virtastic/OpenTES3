@@ -1060,6 +1060,16 @@ namespace MWMP
             if (!ptr.isEmpty())
                 MWBase::Environment::get().getWorld()->phaseTagChanged(ptr, mask);
         };
+        // Finding 518: where an actor placed beside `obj` has room (World::spotBeside), as x, y, z. For the
+        // bodies the peer builds itself (global.lua mpQuestSpawn); nothing for a body that is not there.
+        api["spotBeside"] = [](const sol::object& obj, int direction, float distance)
+            -> std::tuple<sol::optional<float>, sol::optional<float>, sol::optional<float>> {
+            const MWWorld::Ptr ptr = obj.is<MWLua::Object>() ? obj.as<MWLua::Object>().ptrOrEmpty() : MWWorld::Ptr();
+            if (ptr.isEmpty() || !ptr.isInCell() || direction < 0 || direction > 3)
+                return { sol::nullopt, sol::nullopt, sol::nullopt };
+            const osg::Vec3f at = MWBase::Environment::get().getWorld()->spotBeside(ptr, direction, distance);
+            return { at.x(), at.y(), at.z() };
+        };
         // OT3-562 (phases.hpp setVariantOf): variants.lua registers a fork body with its original
         // and the player ids whose fight it is, so an explicit "X"-> read made for one of them
         // resolves to it (mwscript/ref.cpp). A non-object original forgets the body.

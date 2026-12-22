@@ -304,6 +304,10 @@ namespace MWBase
             = 0;
         ///< Place an object. Makes a copy of the Ptr.
 
+        /// Where safePlaceObject puts an actor: the first direction with no wall between, a little above the
+        /// floor (adjustPosition sets it down). MP: also for whoever only names the spot (mwmp/placespot.hpp).
+        virtual osg::Vec3f spotBeside(const MWWorld::ConstPtr& reference, int direction, float distance) const = 0;
+
         virtual MWWorld::Ptr safePlaceObject(const MWWorld::ConstPtr& ptr, const MWWorld::ConstPtr& referenceObject,
             MWWorld::CellStore* referenceCell, int direction, float distance)
             = 0;

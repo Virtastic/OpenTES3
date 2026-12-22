@@ -392,6 +392,8 @@ namespace MWWorld
             const MWWorld::ConstPtr& ptr, MWWorld::CellStore* cell, const ESM::Position& pos) override;
         ///< Place an object. Makes a copy of the Ptr.
 
+        osg::Vec3f spotBeside(const MWWorld::ConstPtr& reference, int direction, float distance) const override;
+
         MWWorld::Ptr safePlaceObject(const MWWorld::ConstPtr& ptr, const MWWorld::ConstPtr& referenceObject,
             MWWorld::CellStore* referenceCell, int direction, float distance) override;
         ///< Place an object in a safe place next to \a referenceObject. \a direction and \a distance specify the wanted
