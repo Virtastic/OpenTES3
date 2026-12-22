@@ -383,6 +383,8 @@ export class ContentTable {
   scriptStoryGlobals = new Map<string, Set<string>>();
   /** Finding 698: client-run script -> the quests whose stage it asks for (GetJournalIndex), lower case. */
   scriptJournalRead = new Map<string, Set<string>>();
+  /** Finding 1418: the scripts that set somebody on the player only because the player struck (scan-quests.mjs answersBlow). */
+  answersBlow = new Set<string>();
   /** Finding 189: client-run scripts whose analysis.refWrites include startcombat, lowercased
    *  (vivecArenaScript, artoriaScript). Their Fight raise on a shared actor is carried by the
    *  StartCombat's per-player fork instead. Empty with no table. */
@@ -628,6 +630,7 @@ export class ContentTable {
       for (const g of worldWritten) set.delete(g);
       if (set.size > 0) this.scriptStoryGlobals.set(id, set);
     }
+    this.answersBlow = new Set(Object.entries(table).filter(([, row]) => (row?.analysis as { answersBlow?: unknown } | undefined)?.answersBlow === true).map(([id]) => id.toLowerCase()));
     this.scriptJournalRead = new Map();
     if (this.scriptClasses) for (const [id, row] of Object.entries(table)) {
       const quests = row?.run === 'client' && Array.isArray(row.analysis?.journalRead) ? row.analysis.journalRead.filter((q): q is string => typeof q === 'string') : [];

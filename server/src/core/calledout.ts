@@ -10,6 +10,8 @@
 //
 // A line of talk that sets him on them counts only when it cannot be said again (finding 1379: `quests` is given). A
 // fight the player began, a taunt or any other line's fight is over when they break it off: they can begin it again.
+// Finding 1418: also when a script puts it into words (`if ( OnPCHitMe == 1 ) StartCombat Player`: Almalexia, Helseth, the three
+// of CO_1). Kept, one stray blow made them enemies for good, and an online character has no earlier save to go back to.
 import { log } from '../log';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { Player } from './players';
@@ -26,6 +28,8 @@ export interface CalledOutDeps {
   update(charId: string, fn: (doc: PlayerDoc) => void): unknown;
   /** The quests the script asks about (content-table.ts scriptJournalRead). */
   reads(script: string): Iterable<string> | undefined;
+  /** Does the script give the order only because the player struck (OnPCHitMe)? */
+  answersBlow(script: string): boolean;
   /** Is he dead for the character (their own fact)? */
   dead(charId: string, cellKey: string, refKey: string): boolean;
   order(p: Player, o: OrderInput): Promise<OrderResult>;
@@ -73,6 +77,7 @@ export class CalledOutFights {
   begun(p: Player, o: OrderInput, quests?: string[]): void {
     if (o.script === undefined || (o.script.startsWith('@') && !quests) || o.ref.kind !== 'ref') return;
     const script = o.script.toLowerCase(), key = o.ref.key;
+    if (this.deps.answersBlow(script)) return;
     const next: CalledOut = { cell: o.cellKey, script, stages: this.stagesOf(p.charId, quests ?? this.deps.reads(script) ?? []) };
     const kept = this.deps.doc(p.charId)?.calledOut ?? {};
     this.state(p).delete(key);

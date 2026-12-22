@@ -3954,6 +3954,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const calledOut = new CalledOutFights({ // finding 1378
     online: () => roster.inWorld(), doc: (c) => playerStore.getCached(c), update: (c, fn) => playerStore.update(c, fn),
     reads: (script) => contentTable.scriptJournalRead.get(script),
+    answersBlow: (script) => contentTable.answersBlow.has(script), // finding 1418
     dead: (c, cellKey, refKey) => layer(factsOf(c)?.[cellKey]?.[refKey], 'dead') !== undefined,
     order: (p, o) => world.orderAgain(p, o),
   });

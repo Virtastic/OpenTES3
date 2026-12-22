@@ -6,16 +6,23 @@
 // striking him was a crime, in Karrod's case behind a barred door among the King's guards.
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { TestClient } from './helpers';
+import { MW, ROOT } from './esmfacts';
+// @ts-ignore -- a plain .mjs tool, no types
+import * as scan from '../tools/scan-quests.mjs';
 import { groupWorld, settle, until, contentRef, eventsOf, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
 
-const X = 'c:50:1', FAR = '6,6', SCRIPT = 'karrodmovement';
+const X = 'c:50:1', FAR = '6,6', SCRIPT = 'karrodmovement', HIT = 'almascript';
 const world = (t: TestContext): Promise<GroupWorld> => groupWorld(t, { sharing: { scriptClasses: true } },
   { [CELL]: { 'c:50:0': { id: 'karrod', stages: ['tr_champion'], ops: ['startcombat'] } } },
-  { 'script-classes.json': { [SCRIPT]: { run: 'client', why: ['reads-player'], attachedTo: [], analysis: { journalRead: ['tr_champion'], refWrites: ['startcombat'] } } } });
+  { 'script-classes.json': {
+    [HIT]: { run: 'client', why: ['reads-player'], attachedTo: [], analysis: { answersBlow: true, journalRead: ['tr_sothasil'], refWrites: ['startcombat'] } },
+    [SCRIPT]: { run: 'client', why: ['reads-player'], attachedTo: [], analysis: { journalRead: ['tr_champion'], refWrites: ['startcombat'] } } } });
 const live = (w: GroupWorld) => w.server.world.variants.inCell(CELL).filter((v) => v.refKey === X && v.state === 'live');
-const order = (f: { c: TestClient }, kind: string, args: Record<string, unknown>) =>
-  f.c.sendEvent('ScriptEffect', { ref: contentRef(50), cellKey: CELL, kind, args: { ...args, order: true }, script: SCRIPT });
+const order = (f: { c: TestClient }, kind: string, args: Record<string, unknown>, script = SCRIPT) =>
+  f.c.sendEvent('ScriptEffect', { ref: contentRef(50), cellKey: CELL, kind, args: { ...args, order: true }, script });
 const orders = (w: GroupWorld) => eventsOf(w.peer, 'ScriptOrder').filter((e) => e['kind'] === 'combat' && (e['args'] as { on?: boolean }).on === true);
 const stage = (w: GroupWorld, f: Friend, n: number) => w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})['tr_champion'] = n; });
 
@@ -122,4 +129,37 @@ test('finding 1378: a fight the player began is still over when they break it of
   await w.walk(a, CELL);
   await settle(6300);
   assert.equal(live(w).length, 0);
+});
+
+// almaScript (Almalexia), helsethScript, GaminScript: `if ( OnPCHitMe == 1 ) StartCombat Player`. The player began it. Kept, one
+// stray blow made her an enemy on every return, and an online character has no earlier save to go back to.
+test('finding 1418: a script that orders the fight because the player struck: over when they break it off, too', async (t) => {
+  const w = await world(t);
+  const a = await w.join('Avis');
+  w.blow(a, 50, 'karrod');
+  await until(() => live(w).length === 1, 'the fight');
+  order(a, 'combat', { on: true, target: 'player' }, HIT);
+  await until(() => orders(w).length === 1, 'her script says so as well');
+  await gone(w, a);
+  await w.walk(a, CELL);
+  await settle(6300);
+  assert.equal(live(w).length, 0, 'she can be talked to again');
+});
+
+const answersBlow = (scan as { answersBlow(text: string): boolean }).answersBlow;
+test('finding 1418: which scripts only answer a blow is read off their text', () => {
+  const S = (body: string): boolean => answersBlow(`begin x\nshort OnPCHitMe\n${body}\nend`);
+  assert.equal(S('if ( OnPCHitMe == 1 )\n"a b"->StartCombat Player\nset OnPCHitMe to 0\nendif'), true);
+  assert.equal(S('if ( OnPCHitMe == 1 )\nset y to 1\nendif\nif ( GetJournalIndex q == 30 )\nStartCombat Player\nendif'), false, 'ColonyAlfbrand');
+  assert.equal(S('if ( OnPCHitMe == 1 )\nset y to 1\nelse\nStartCombat Player\nendif'), false);
+  assert.equal(S('if ( OnPCHitMe == 0 )\nStartCombat Player\nendif'), false);
+  assert.equal(S('if ( GetAttacked == 1 )\nStartCombat dilborn\nendif'), false, 'not the player');
+});
+
+test('finding 1418: over the retail files', { skip: MW && existsSync(join(MW, 'Bloodmoon.esm')) ? false : 'no retail Data Files' }, async () => {
+  const { defaultContentList } = await import(join(ROOT, 'server', 'tools', 'content-args.mjs')) as { defaultContentList(d: string): string[] };
+  const classes = (scan as { scan(f: string[]): { scriptClasses: Record<string, { analysis?: { answersBlow?: boolean } }> } }).scan(defaultContentList(MW!)).scriptClasses;
+  const is = (id: string): boolean => classes[id]?.analysis?.answersBlow === true;
+  for (const id of ['almascript', 'helsethscript', 'karrodscript', 'karrodfightstopscript', 'gaminscript', 'gidarscript', 'sabinusscript', 'colonyhidar', 'bill_mt_writoran']) assert.ok(is(id), id);
+  for (const id of ['karrodmovement', 'vivecarenascript', 'ritualtransform', 'colonyalfbrand', 'heartfanghuntscript', 'wereskaalscript', 'bill_synette_jeline', 'drathasthugscript', 'lorkhanheart']) assert.ok(classes[id] && !is(id), id);
 });

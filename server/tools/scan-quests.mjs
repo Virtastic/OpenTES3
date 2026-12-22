@@ -342,6 +342,25 @@ export function actsFromZero(text) {
   return again.size > 0 ? { locals: [...locals].sort(), gives: [...new Set([...again].flatMap((x) => /\b(?:additem|placeitem)[\s,]+(?:"([^"]+)"|([^\s",]+))/i.exec(x)?.slice(1).filter(Boolean) ?? []).map((x) => x.toLowerCase()))].sort() } : null;
 }
 
+/** Finding 1418: does the script set somebody on the player only as the answer to a blow (`if ( OnPCHitMe == 1 )`)? KingHit and
+ *  DuelMiss are what helsethScript and karrodfightstopScript note such a blow in. */
+const STRUCK = /\b(?:onpchitme|getattacked|kinghit|duelmiss)\b(?!\s*=?=\s*0)/i;
+export function answersBlow(text) {
+  const under = [];
+  let any = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim();
+    if (/^(?:if|while)\b/i.test(l)) under.push(STRUCK.test(l));
+    else if (/^else/i.test(l)) { if (under.length) under[under.length - 1] = /^elseif/i.test(l) && STRUCK.test(l); }
+    else if (/^end(?:if|while)\b/i.test(l)) under.pop();
+    else if (/\bstartcombat"?[\s,]+"?player\b/i.test(l)) {
+      if (!under.includes(true)) return false;
+      any = true;
+    }
+  }
+  return any;
+}
+
 /** Finding 162 (OT3-1636): A SELF-TOGGLE THAT MIRRORS ANOTHER REF'S ENABLE. Bloodmoon's
  *  ColonyBaroShip (Baro Egnatius's ship, its trapdoor and its door at Raven Rock) does nothing but
  *  `if ( "Baro Egnatius"->GetDisabled == 1 ) Disable elseif ( ... == 0 ) Enable`. Baro is a phase
@@ -940,7 +959,7 @@ export function analyzeScript(text, globalNames) {
   const again = actsFromZero(text); // finding 1390
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}) } : {}), ...(hazard ? { hazard: true } : {}),
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(answersBlow(text) ? { answersBlow: true } : {}), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}) } : {}), ...(hazard ? { hazard: true } : {}),
     ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}),
     ...(fights.size ? { fights: sorted(fights) } : {}) };
 }
