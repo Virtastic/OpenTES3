@@ -1273,6 +1273,17 @@ namespace MWMP
                 return false;
             return ptr.getClass().getCreatureStats(ptr).getAttackingOrSpell();
         };
+        // Finding 570: which melee attack that is, as AiCombat chose it: 1 chop, 2 slash, 3 thrust, 0 none
+        // of them. Bits 6-7 of the actor pose; every screen drew an NPC's slashes and thrusts as chops.
+        api["attackKind"] = [](const sol::object& obj) -> int {
+            if (!obj.is<MWLua::Object>())
+                return 0;
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return 0;
+            const std::string_view type = ptr.getClass().getCreatureStats(ptr).getAttackType();
+            return type == "chop" ? 1 : type == "slash" ? 2 : type == "thrust" ? 3 : 0;
+        };
         // WHERE AN ATTACK IS in the body's own state machine (#161 s118: the avatar swung once --
         // fatigue 200 -> 191 -- and every later press did nothing while the use bit flowed).
         // "windup" | "busy" (release / follow / casting) | "ready" (weapon drawn, idle) | "none".

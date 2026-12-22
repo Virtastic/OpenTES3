@@ -1746,13 +1746,14 @@ do
   -- read it as a swing, so every landing in degraded mode played a phantom chop.
   local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
   check('player.lua puts the use control in pose bit 3, not inAir',
-    pl:find('shared.useBit(self.controls.use, uiModeOpen(), core.getRealTime() < forceUseUntil) then flags = flags + 8', 1, true) ~= nil
+    pl:find('shared.useBit(self.controls.use, uiModeOpen(), core.getRealTime() < forceUseUntil) then\n', 1, true) ~= nil
+    and pl:find('flags = flags + 8 + 64 * useLatches.kind', 1, true) ~= nil
     and not pl:find('isOnGround(self) then flags = flags + 8', 1, true))
   -- s171: the edges are latched as RECEIVED (a creature's bite is one 50 ms peer frame, which
   -- fell between frames of a slow client read off the render-delayed target).
   check('puppet.lua reads pose bit 3 as the swing, on both edges, latched per received pose',
     pp:find('local u = bit(e.flags, 3)', 1, true) ~= nil
-    and pp:find('if u and not rxUse then pressLatch = true; aliveOnHolder() end', 1, true) ~= nil -- OT3-781: and a swing on a body dead here stands it up
+    and pp:find('if u and not rxUse then pressLatch = true; pressKind = math.floor(e.flags / 64) % 4; aliveOnHolder() end', 1, true) ~= nil -- OT3-781: and a swing on a body dead here stands it up
     and pp:find('if rxUse and not u then releaseLatch = true end', 1, true) ~= nil
     and pp:find('showSwing(releaseLatch, pressLatch and releaseLatch)', 1, true) ~= nil
     and pp:find('prevUse', 1, true) == nil)
@@ -4315,7 +4316,7 @@ do
   local cb = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
   -- #288: the holder samples the AI's attack window into bit 3; creature puppets swing attack1..3.
   check('the holder sets the use bit from mp.isAttacking/spellcast and creature puppets play attack1..3',
-    ac:find('if okU and using then flags = flags + 8 end', 1, true) ~= nil
+    ac:find('if okU and using then\n        flags = flags + 8', 1, true) ~= nil
     and ac:find('casting[refKeyOf(obj)]', 1, true) ~= nil -- the cast comes from companion.lua (s172)
     and lb:find('api["isAttacking"]', 1, true) ~= nil
     and pp:find("anim.hasGroup(self, 'attack' .. i)", 1, true) ~= nil
@@ -6578,6 +6579,19 @@ do
   now = now + 0.5; pup.eventHandlers.MP_Pose({ x = 0, y = 0, z = 0, yaw = 0.5, pitch = 0, flags = 16, t = now })
   now = now + 0.3; pup.engineHandlers.onUpdate(0.05)
   check('...a real turn still turns', ctl.yawChange and ctl.yawChange > 0.1, tostring(ctl.yawChange))
+  -- OT3-1063 finding 570: THE BLOW THE FRIEND (OR THE NPC) REALLY STRIKES. Pose bits 6-7, with the use bit:
+  -- 1 chop, 2 slash, 3 thrust, as the owner's input (finding 429); 0 (an older client) is a chop.
+  for k, name in ipairs({ 'chop', 'slash', 'thrust' }) do
+    now = now + 2; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
+    played = {}
+    now = now + 0.05; pup.eventHandlers.MP_Pose(pose(24 + 64 * k)); pup.engineHandlers.onUpdate(0.05)
+    now = now + 0.5; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
+    now = now + 1; pup.engineHandlers.onUpdate(0.05)
+    check('finding 570: a friend who ' .. (name == 'chop' and 'chops' or name == 'slash' and 'slashes' or 'thrusts') .. ' is seen to ' .. name .. ', wind-up, strike and recovery',
+      played[1] == 'handtohand:' .. name .. ' start>' .. name .. ' min attack'
+      and played[2] == 'handtohand:' .. name .. ' max attack>' .. name .. ' hit'
+      and played[3] == 'handtohand:' .. name .. ' small follow start>' .. name .. ' small follow stop' and #played == 3, table.concat(played, ' '))
+  end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local cpp = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
   check('character.cpp does not smooth a puppet\'s speed a second time (the peer already did)',
@@ -29247,6 +29261,62 @@ do
     check('finding 432: control: a held attack adds one pose a press, not one a frame', sent <= 53 * 15 + 60 + 5, sent .. ' poses')
     seen = run(60, 3, true)
     check('finding 432: control: a click in a menu is no swing (finding 381)', seen == 0, tostring(seen))
+    -- OT3-1063 finding 570: the same pose says WHICH attack it is (bits 6-7), decided at the press as the
+    -- engine decides it, so turning a strafe into a charge under a held button neither changes it nor costs a pose.
+    local function kinds(moveAt)
+      local out, vmt = {}, {}
+      vmt.__sub = function() return setmetatable({}, vmt) end
+      vmt.__index = { length2 = function() return 0 end }
+      local me = { controls = { use = 0 }, position = setmetatable({}, vmt), rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+      setfenv(chunk, setmetatable({ self = me, shared = require('scripts.mp.shared'), forceUseUntil = 0, lastSend = 0, wasMoving = false,
+        SEND_INTERVAL = 1 / 15, uiModeOpen = function() return false end, useLatches = {}, core = { getRealTime = function() return 100 end },
+        mp = { set = function() end, bestAttack = function() return false end, sendMove = function(p) out[#out + 1] = p.flags end },
+        types = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, EQUIPMENT_SLOT = { CarriedRight = 16 }, getStance = function() return 1 end,
+          getEquipment = function() return nil end, getWalkSpeed = function() return 100 end, getCurrentSpeed = function() return 0 end },
+          Weapon = { objectIsInstance = function() return false end } } }, { __index = _G }))
+      local tick = chunk()
+      for i = 1, 60 do
+        me.controls.use = (i > 10 and i <= 40) and 1 or 0
+        me.controls.movement, me.controls.sideMovement = moveAt(i)
+        tick(10 + i / 60)
+      end
+      local list, press = {}, nil
+      for _, f in ipairs(out) do if math.floor(f / 8) % 2 == 1 then list[#list + 1] = math.floor(f / 64) else press = press or math.floor(f / 64) end end
+      return table.concat(list, ','), #out, press
+    end
+    for _, c in ipairs({ { 1, 0, 3, 'thrust' }, { 0, 1, 2, 'slash' }, { 0, 0, 1, 'chop' } }) do
+      local list = kinds(function() return c[1], c[2] end)
+      check(string.format('finding 570: moving %d/%d the friends are told %s', c[1], c[2], c[4]), list == tostring(c[3]), list)
+    end
+    local list, n, idle = kinds(function(i) if i > 20 then return 1, 0 end return 0, 1 end)
+    check('finding 570: a held slash stays a slash, and costs no extra pose', list == '2' and n <= 5, -- 5: what the same press sent before the kind rode along
+      list .. ' in ' .. n .. ' poses')
+    check('finding 570: control: no press, no kind', idle == 0, tostring(idle))
+  end
+end
+
+-- ====================================== OT3-1063 finding 570: an NPC's blow is the one it strikes
+print('actors.lua -- finding 570: an NPC\'s pose says chop, slash or thrust')
+do
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local a = src:find('\nlocal function actorPose(obj)', 1, true)
+  local b = a and src:find('\nend\n', a, true)
+  local chunk = a and b and loadstring(src:sub(a, b + 4) .. '\nreturn actorPose')
+  check('finding 570: actorPose is where this test expects it', chunk ~= nil)
+  local function flagsOf(attacking, kind)
+    setfenv(chunk, setmetatable({ speedsOf = function() return 100, 0 end, actualSpeed = function() return 0 end, movedFrom = {},
+      stanceOf = function() return 1 end, attackingOf = function() return attacking end, mp = { attackKind = kind },
+      types = { NPC = { objectIsInstance = function() return true end }, Actor = { STANCE = { Weapon = 1, Spell = 2 } } } }, { __index = _G }))
+    local p = chunk()({ id = 'x', position = { x = 0, y = 0, z = 0 }, rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } })
+    return p.flags
+  end
+  if chunk then
+    for k, name in ipairs({ 'chop', 'slash', 'thrust' }) do
+      local f = flagsOf(true, function() return k end)
+      check('finding 570: an NPC\'s ' .. name .. ' goes out as one', f == 24 + 64 * k, tostring(f))
+    end
+    check('finding 570: control: no kind while it is not attacking (no pose sent for it)', flagsOf(false, function() return 2 end) == 16, tostring(flagsOf(false, function() return 2 end)))
+    check('finding 570: control: a peer without the binding still sends the swing', flagsOf(true, nil) == 24, tostring(flagsOf(true, nil)))
   end
 end
 

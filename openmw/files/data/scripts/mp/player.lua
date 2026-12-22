@@ -300,7 +300,14 @@ local function poseFlags()
     -- stream sets it. It carried inAir here, which nothing read: in degraded mode every
     -- landing played a phantom chop on every other screen (backlog 136).
     -- ...and never from a menu (finding 381): the fallback poses showed a phantom swing.
-    if shared.useBit(self.controls.use, uiModeOpen(), core.getRealTime() < forceUseUntil) then flags = flags + 8 end
+    -- Bits 6-7 with it: which attack (finding 570; 1 chop, 2 slash, 3 thrust), as the engine picks it at the
+    -- press and keeps it, so a turn under a held button changes nothing and costs no pose.
+    if shared.useBit(self.controls.use, uiModeOpen(), core.getRealTime() < forceUseUntil) then
+        useLatches.kind = useLatches.kind or shared.pressKind(self, types, mp)
+        flags = flags + 8 + 64 * useLatches.kind
+    else
+        useLatches.kind = nil
+    end
     local stance = types.Actor.getStance(self)
     if stance == types.Actor.STANCE.Weapon then flags = flags + 16 end -- bit4
     if stance == types.Actor.STANCE.Spell then flags = flags + 32 end -- bit5
@@ -456,13 +463,7 @@ local function inputTick(now)
         flags = flags + 8
         -- Finding 429: bits 6-7, the attack this press is. The avatar's blow is the real one, and without
         -- this the peer's engine picked chop, slash or thrust at random (a spear did half its damage).
-        local okb, best = pcall(mp.bestAttack)
-        local rec
-        if okb and best == true then
-            local w = types.Actor.getEquipment(self, types.Actor.EQUIPMENT_SLOT.CarriedRight)
-            rec = w and types.Weapon.objectIsInstance(w) and types.Weapon.record(w) or nil
-        end
-        flags = flags + 64 * shared.attackKind(c.movement, c.sideMovement, okb and best == true, rec)
+        flags = flags + 64 * shared.pressKind(self, types, mp)
     end
     useLatched = false
     -- THE STANCE RIDES THE INPUT, or the avatar never swings. The engine only starts an attack

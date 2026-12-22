@@ -305,6 +305,9 @@ local SWING_GROUP_OF_TYPE = {
 -- fixed time after each half: the group played, what the right arm is running and how far in,
 -- and where the wind-up stops -- a blow that played is past that point, then back to idle.
 local swingGroup, swingKind = nil, 'chop'
+-- OT3-1063 finding 570: WHICH BLOW. Bits 6-7 of the pose that starts a swing; 0 (an engine without them) is a chop.
+local SWING_KINDS = { 'chop', 'slash', 'thrust' }
+local pressKind = nil
 local swingProbes = {}
 -- THE BLOW IS TWO SECTIONS, NOT ONE RANGE. A weapon group keeps chop, slash and thrust one after
 -- another, and each attack's three follow-throughs (large, medium, small) back to back: in
@@ -387,19 +390,19 @@ local function showSwing(release, full)
             end
         end
         local ranged = group == 'bowandarrow' or group == 'crossbow' or group == 'throwweapon'
-        local kind = ranged and 'shoot' or 'chop'
+        local kind = ranged and 'shoot' or SWING_KINDS[pressKind] or 'chop'
         swingGroup, swingKind = group, kind
         if release then
             local startKey = kind .. (full and ' start' or ' max attack')
             if ranged then
                 playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = 'shoot release' })
             else
-                playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = 'chop hit' })
+                playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = kind .. ' hit' })
                 -- The follow section once the strike has run, timed off the group's own keys.
                 local a = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. startKey)
-                local b = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': chop hit')
+                local b = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. kind .. ' hit')
                 followAt = core.getRealTime() + ((a and b and b > a) and (b - a) or (full and 0.8 or 0.4))
-                followGroup = group
+                followGroup = { name = group, kind = kind }
             end
             core.sound.playSound3d('Weapon Swish', self)
         else
@@ -801,9 +804,9 @@ local function onUpdate(dt)
             local anim = require('openmw.animation')
             -- SMALL follow: the sections exist as small/medium/large only (character.cpp picks one
             -- by attack strength); a size-less key is in no retail weapon group (s172).
-            playFresh(anim, followGroup, {
+            playFresh(anim, followGroup.name, {
                 priority = swingPriority(anim),
-                startKey = 'chop small follow start', stopKey = 'chop small follow stop' })
+                startKey = followGroup.kind .. ' small follow start', stopKey = followGroup.kind .. ' small follow stop' })
         end)
     end
     while swingProbes[1] and now >= swingProbes[1].at do guard.step('puppet.probeSwing', probeSwing, table.remove(swingProbes, 1).label) end
@@ -1213,7 +1216,7 @@ return guard.script({
                 if s and s.t < nowP - interp:delay() then Drift.noteLate(drift) end
             end
             local u = bit(e.flags, 3)
-            if u and not rxUse then pressLatch = true; aliveOnHolder() end
+            if u and not rxUse then pressLatch = true; pressKind = math.floor(e.flags / 64) % 4; aliveOnHolder() end
             if rxUse and not u then releaseLatch = true end
             rxUse = u
             -- The LAST pose this puppet was handed, and the tier it came at. With global.lua's

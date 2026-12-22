@@ -499,7 +499,12 @@ local function actorPose(obj)
         if stance == types.Actor.STANCE.Spell then flags = flags + 32 end
     end
     local okU, using = pcall(attackingOf, obj)
-    if okU and using then flags = flags + 8 end
+    if okU and using then
+        flags = flags + 8
+        -- Finding 570: bits 6-7, which attack (1 chop, 2 slash, 3 thrust), as a player's pose says it.
+        local okK, kind = pcall(function() return mp.attackKind(obj) end)
+        if okK and type(kind) == 'number' then flags = flags + 64 * (math.floor(kind) % 4) end
+    end
     local netId = deps and deps.netIdOf and deps.netIdOf(obj)
     return {
         obj = (not netId) and obj or nil,

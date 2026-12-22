@@ -95,6 +95,18 @@ function shared.attackKind(move, side, best, rec)
     return 1
 end
 
+-- The kind of the press our own body makes now. The engine modules are passed in (this file stays pure).
+function shared.pressKind(self, types, mp)
+    local okb, best = pcall(mp.bestAttack)
+    best = okb and best == true
+    local rec
+    if best then
+        local w = types.Actor.getEquipment(self, types.Actor.EQUIPMENT_SLOT.CarriedRight)
+        rec = w and types.Weapon.objectIsInstance(w) and types.Weapon.record(w) or nil
+    end
+    return shared.attackKind(self.controls.movement, self.controls.sideMovement, best, rec)
+end
+
 function shared.shortestArc(a)
     while a > math.pi do a = a - 2 * math.pi end
     while a < -math.pi do a = a + 2 * math.pi end

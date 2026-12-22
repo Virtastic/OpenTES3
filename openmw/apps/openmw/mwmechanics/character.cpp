@@ -3064,6 +3064,8 @@ namespace MWMechanics
     void CharacterController::setAIAttackType(std::string_view attackType)
     {
         mAttackType = attackType;
+        // MULTIPLAYER: and where the actor stream can read it (mwmp attackKind, finding 570).
+        mPtr.getClass().getCreatureStats(mPtr).setAttackType(attackType);
     }
 
     std::string_view CharacterController::getRandomAttackType()
