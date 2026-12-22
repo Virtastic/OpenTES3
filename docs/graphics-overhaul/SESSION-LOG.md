@@ -3353,3 +3353,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `hotfix15-webgpu-proof.md` section 5: a draw costs 23-28 µs of the main thread on the loaded Arc machine, and no pipelines are made once the world stands; `frameMs` is not the frame; two missing shaders on `0bc4bf81a`; the half-second frames of s1726 explained by finding 826, not measured.
 - Withdrawn by this pass: its own prototype of a hidden shader interface (OT3-2219 had landed); a fetch-ahead list for spell effects (the four live reads were at the start, not at a cast); another lane has since landed one from the code (finding 929, `2b26fc11b`). To be withdrawn by the maintainer: row 47.
 - Drafts that no longer apply: `rank7-hidpi-hu1-r2` (6 places), `hf16-43-smaa` (22), `hf16-47-shafts-mid` (25). INDEX top 10 ranked again. Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 327 (the first places, the water cameras' test, what pops at the cell edge)
+
+- `paging-what-pops-at-the-cell-edge.md` (new): counted over 5,200 crossings, a visible pop in 62% on mid, 11% on low, none on high; mid at 0.005 brings it to 19%. Draft `mid-far-objects.diff`, page only.
+- `first-ten-minutes.md`: no stills of the ship, creation or office exist. Scenario draft s2165, read by the scenario reviewer and corrected; not run.
+- `cameras-that-are-not-the-eye.md`: draft test `sidecameras-guard.diff`; the fog of the water cameras waits until after Christmas.
+- No new build to judge. Notes only; no bake, sweep, push or deploy.
