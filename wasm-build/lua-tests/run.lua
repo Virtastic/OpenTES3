@@ -32148,6 +32148,63 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+print('OT3-1063 finding 558: a place marked on the map (ShowMap) goes to the server and comes back at the next login (world.lua)')
+do
+  local function fresh()
+    package.loaded['scripts.mp.world'] = nil
+    local env8 = stubs.install({})
+    local mp8 = package.loaded['openmw.mp']
+    local shown, marked = {}, {}
+    mp8.takeMapShown = function() local out = shown; shown = {}; return out end
+    mp8.showMap = function(name) marked[#marked + 1] = name end
+    local worldmp = require('scripts.mp.world')
+    return { mp = mp8, worldmp = worldmp, marked = marked, show = function(n) shown[#shown + 1] = n end,
+      sent = function()
+        local out = {}
+        for _, c in ipairs(env8.calls.events) do if c.name == 'MapShown' then out[#out + 1] = c.body.names end end
+        return out
+      end }
+  end
+  local w = fresh()
+  local now = 1000
+  local function pass(sec) for _ = 1, sec do now = now + 1; w.worldmp.tick(now) end end
+  pass(10)
+  check('finding 558: nothing is sent while nothing was marked', #w.sent() == 0)
+  w.show('Ald Sotha'); w.show('Tel Fyr')
+  pass(6)
+  check('finding 558: the places a line marked are told to the server', #w.sent() == 1 and table.concat(w.sent()[1], '|') == 'ald sotha|tel fyr',
+    #w.sent() > 0 and table.concat(w.sent()[1], '|') or 'none')
+  w.show('ald sotha')
+  pass(6)
+  check('finding 558: ...once', #w.sent() == 1)
+  for i = 1, 70 do w.show('place ' .. i) end
+  pass(12)
+  check('finding 558: many places go in parts of 64', #w.sent() == 3 and #w.sent()[2] == 64 and #w.sent()[3] == 6)
+
+  w = fresh() -- the next login, on a fresh page
+  if w.worldmp.handlers.MP_MapShown then w.worldmp.handlers.MP_MapShown({ names = { 'ald sotha', 'tel fyr', 7 } }) end
+  check('finding 558: the record puts the marks back', table.concat(w.marked, '|') == 'ald sotha|tel fyr', table.concat(w.marked, '|'))
+  w.show('Tel Fyr'); w.show('Gnisis')
+  pass(6)
+  check('finding 558: only a place the server does not have is told', #w.sent() == 1 and table.concat(w.sent()[1], '|') == 'gnisis')
+  w.mp.takeMapShown, w.mp.showMap = nil, nil
+  pass(6)
+  check('finding 558: an engine without the bindings goes on', pcall(w.worldmp.handlers.MP_MapShown or error, { names = { 'x' } }))
+  package.loaded['scripts.mp.world'] = nil
+
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('finding 558: the restore replays record.mapShown', g:find('worldmp.handlers.MP_MapShown({ names = record.mapShown })', 1, true) ~= nil)
+  local o = io.open('./openmw/files/data/scripts/mp/outbox.lua'):read('*a')
+  check('finding 558: a mark outlives a closed tab', (o:match('local DURABLE = (%b{})') or ''):find('MapShown = true', 1, true) ~= nil)
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp')
+  if lb then
+    local src = lb:read('*a')
+    check('finding 558: the bindings exist', src:find('api["takeMapShown"]', 1, true) ~= nil and src:find('api["showMap"]', 1, true) ~= nil)
+    local ge = io.open('./openmw/apps/openmw/mwscript/guiextensions.cpp'):read('*a')
+    check('finding 558: ShowMap notes the place', (ge:match('class OpShowMap.-\n        };') or ''):find('MWMP::noteMapShown(cell)', 1, true) ~= nil)
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

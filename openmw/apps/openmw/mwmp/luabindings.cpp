@@ -3201,6 +3201,21 @@ namespace MWMP
                       "MPSetMapExplored");
               };
 
+        // OT3-2133 (finding 558): the names ShowMap marked since the last take ("I have marked it on
+        // your map"), and the same mark made again for a name the server kept.
+        api["takeMapShown"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (std::string& name : takeMapShown())
+                out[i++] = std::move(name);
+            return out;
+        };
+        api["showMap"] = [luaManager = context.mLuaManager](std::string_view place) {
+            if (place.empty())
+                return; // an empty name would match every cell
+            luaManager->addAction([name = std::string(place)] { showMapPlaces(name); }, "MPShowMap");
+        };
+
         // OT3: clear the local-map fog of a cell this character explored in an earlier
         // session (LocalMap::revealCell). cellKey is shared.cellKeyOf's form.
         api["revealMapCell"] = [luaManager = context.mLuaManager](std::string_view cellKey) {

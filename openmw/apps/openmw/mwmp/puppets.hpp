@@ -783,6 +783,12 @@ namespace MWMP
      *  global nobody started. ScriptManager::run calls it inside its ScriptRunScope. At most 2048
      *  ids per session; nothing anywhere else. */
     void noteScriptRun();
+    /** Finding 558 (OT3-2133): ShowMap. `showMapPlaces` puts every named exterior cell whose name
+     *  starts with `name` on this player's world map; `noteMapShown` remembers the name (lowercase,
+     *  a client only) until Lua takes it for the server, which gives it back at the next login. */
+    void showMapPlaces(std::string_view name);
+    void noteMapShown(std::string_view name);
+    std::vector<std::string> takeMapShown();
     /** The runs counted since the last take, per script id (ids with none left out). */
     std::vector<std::pair<std::string, unsigned>> takeScriptRuns();
     /** OT3-290: the WORLD scripts that read OnActivate (ScriptClasses `worldOnActivate`). A

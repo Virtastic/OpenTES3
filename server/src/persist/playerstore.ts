@@ -322,6 +322,8 @@ export interface PlayerDoc {
   // Backlog 260: exterior cells this character (or the campaign, when the map is shared)
   // has discovered, replayed on the welcome so the world map survives a relog.
   explored?: string[];
+  // Finding 558: the names ShowMap marked on this character's world map, lowercased (core/mapshown.ts).
+  mapShown?: string[];
   /** OT3-108: hours this character has rested/waited past the shared clock. Its own sky runs
    *  this far ahead of the world's; the world's clock never moves for a rest. */
   timeOffsetHours?: number;

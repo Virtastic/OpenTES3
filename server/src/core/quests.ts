@@ -35,6 +35,7 @@ import { boundedClaws } from './playerstate';
 import { WORLD_SETUP_SCRIPTS, isWorldSetupScript } from './worldsetup';
 import type { KillEffects } from './killeffects';
 import { GreetOwners } from './greetowners';
+import { addShown } from './mapshown';
 import { metrics, census } from '../metrics';
 import { TokenBucket } from '../net/ratelimit';
 import { fanOut } from '../proto/fanout';
@@ -257,6 +258,8 @@ export interface QuestCtx {
   // OT3-1063 (finding 085): the topics the stage's own dialogue adds (AddTopic beside its Journal);
   // party credit hands them on with the stage. Lowercased quest id.
   stageTopics?(questId: string, idx: number): readonly string[] | undefined;
+  // Finding 558: the places a ShowMap beside the stage's Journal marks on the map (lowercase names).
+  stageMaps?(questId: string, idx: number): readonly string[] | undefined;
   // OT3-1063 (finding 086): the faction reputation and rank the stage's writers always give with it
   // (ModPCFacRep / PCRaiseRank beside its Journal); party credit hands them on. Lowercased quest id.
   stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[]; join?: readonly string[] } | undefined;
@@ -1746,6 +1749,8 @@ export class Quests {
       // OT3-1063 (finding 087): the story globals the stage's writer sets with it (BM_Smugglers
       // 30's LuciusChosen, TR_Blade 60's BladeFix): the dialogue after the stage filters on them.
       const globals = this.creditGlobals(m, questId, idx);
+      // Finding 558: the places the line marks on the map: the member stood beside it, and is not told again.
+      const maps = this.ctx.stageMaps?.(ql, idx) ?? [];
       this.ctx.players.update(m.charId, (doc) => {
         (doc.journal ??= {})[questId] = idx;
         this.logEntry(doc, questId, idx, speaker);
@@ -1754,6 +1759,7 @@ export class Quests {
           for (const t of topics) set.add(t);
           doc.topics = [...set].slice(-MAX_TOPICS);
         }
+        if (maps.length > 0) addShown(doc, maps);
         for (const [name, value] of globals) putDocGlobal((doc.globals ??= {}), name, value);
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
@@ -1762,6 +1768,10 @@ export class Quests {
         m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
         // Logged so a run can tell "never sent" from "sent, not applied" (s1552 on f694ab05 could not).
         log('info', 'quest.party_credit_topics', { questId, index: idx, to: m.name, topics: [...topics] });
+      }
+      if (maps.length > 0) {
+        m.peer.sendEvent('MapShown', { names: [...maps] });
+        log('info', 'quest.party_credit_maps', { questId, index: idx, to: m.name, maps: [...maps] });
       }
       for (const [name, value] of globals) m.peer.sendEvent('GlobalVarUpdate', { name, value });
       if (globals.length > 0) log('info', 'quest.party_credit_globals', { questId, index: idx, to: m.name, globals: Object.fromEntries(globals) });

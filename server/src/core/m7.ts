@@ -28,6 +28,7 @@ import { metrics } from '../metrics';
 import { validateRecord, enchantPoints, type MagicCosts } from './recordschema';
 import { noteTimeSkip } from './stalestates';
 import { mapTilesOf, parseTiles, putMapTiles, TILES_PER_REPLY } from './maptiles';
+import { addShown, parseShown } from './mapshown';
 
 const MAX_CELL_KEY = 128;
 // A DoS bound, not a gameplay bound. 1024 is inside what a thorough player explores across
@@ -172,6 +173,7 @@ const M7_EVENTS = new Set([
   'WorldMapExplored',
   'WorldMapTiles',
   'WorldMapTilesGet',
+  'MapShown',
 ]);
 
 interface M7Ctx {
@@ -351,6 +353,7 @@ export class WorldM7 {
       case 'WorldMapExplored': this.mapExplored(player, body); break;
       case 'WorldMapTiles': this.mapTiles(player, body); break;
       case 'WorldMapTilesGet': this.mapTilesGet(player); break;
+      case 'MapShown': this.mapShown(player, body); break;
     }
     return true;
   }
@@ -742,6 +745,14 @@ export class WorldM7 {
       player.peer.sendEvent('WorldMapTiles', { tiles: all.slice(i, i + TILES_PER_REPLY) as never,
         ...(i + TILES_PER_REPLY >= all.length ? { last: true } : {}) });
     }
+  }
+
+  // Finding 558: C->S MapShown {names}: the places ShowMap marked on this character's world map.
+  private mapShown(player: Player, body: LTable): void {
+    if (player.system) return;
+    const names = parseShown(body.get('names'));
+    if (!names) { log('warn', 'map.dropped', { from: player.name, why: 'bad shown names' }); return; }
+    this.ctx.players?.update(player.charId, (doc) => addShown(doc, names));
   }
 
   // The keys a joining client replays through MP_WorldMapExplored: the campaign's when the

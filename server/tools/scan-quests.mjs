@@ -902,7 +902,7 @@ function alsoAsked(asked, locals, sets) {
 /**
  * Parse a script body into blocks of effects. Returns
  *   { effects: [{ op, ref, args, line, stages: [{quest, index}] }], stagesSet: [{quest,index}],
- *     alternatives: [{quest, a, b}], topics: [{quest, index, topic}] }
+ *     alternatives: [{quest, a, b}], topics: [{quest, index, topic}], maps: [{quest, index, name}] }
  * OT3-1463: `alternatives` are two stages of one quest written in different arms of the same
  * if/elseif/else chain (BILL_MT_WritSaren's OnDeath: "Journal MT_WritSaren 80" if the kill was
  * seen, else 90). One run of the script writes only one of them, so neither is ever a step on the
@@ -911,7 +911,7 @@ function alsoAsked(asked, locals, sets) {
  * enclosing GetJournalIndex conditions).
  */
 export function parseScript(text) {
-  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [], facreps: [] }];
+  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [], facreps: [], maps: [] }];
   let chains = 0;
   const all = [];
   // Enclosing if-frames; each has conds (the stage-attributing GetJournalIndex >=/==/> tests)
@@ -922,7 +922,7 @@ export function parseScript(text) {
   const locals = new Set(), sets = []; // OT3-2004: this script's own variables, and what it sets them to
   const askedNow = () => stack.flatMap((f) => f.asked ?? []);
   const armsNow = () => stack.slice(1).map((f) => [f.chain, f.arm]);
-  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [] }; blocks.push(cur); };
+  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [], maps: [] }; blocks.push(cur); };
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, ln) => {
     const line = stripComment(raw).trim();
@@ -991,6 +991,7 @@ export function parseScript(text) {
       if (Number.isFinite(n) && Number.isInteger(n)) cur.facreps.push({ delta: n, faction: w[2]?.toLowerCase() || null });
       return;
     }
+    if (op === 'showmap') { if (w[1]) cur.maps.push(w[1].toLowerCase()); return; } // finding 558: no world effect either
     if (!op || !EFFECTS.has(op)) return;
     const args = w.slice(1).map((a) => a.toLowerCase());
     if (op === 'set' && args[0] === undefined) return;
@@ -1002,6 +1003,8 @@ export function parseScript(text) {
     cur.effects.push(eff);
     all.push(eff);
   });
+  // Finding 558: the places a ShowMap in the same block marks on the reader's map ("I have marked it").
+  const maps = blocks.flatMap((b) => b.journals.flatMap((j) => [...new Set(b.maps)].map((name) => ({ quest: j.quest, index: j.index, name }))));
   const stagesSet = [];
   // OT3-1063 (finding 085): the topics an AddTopic in the SAME block as a `Journal quest index`
   // adds (EB_Express 20's "delivery for Llaalam Dredil"). Whoever's journal reaches the stage has
@@ -1107,7 +1110,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics, standing, globalSets, itemGives, spellGives };
+  return { effects: all, stagesSet, alternatives, topics, maps, standing, globalSets, itemGives, spellGives };
 }
 
 /**
@@ -2899,6 +2902,15 @@ export function scan(files, opts = {}) {
       if (!q) continue;
       const v = ((q.topics ??= {})[t.index] ??= []);
       if (!v.includes(t.topic)) v.push(t.topic);
+    }
+  }
+  // Finding 558: stage -> the places its writers mark on the map (phase-quests.json `maps`).
+  for (const s of sources) {
+    for (const m of s.parsed.maps ?? []) {
+      const q = quests[m.quest];
+      if (!q) continue;
+      const v = ((q.maps ??= {})[m.index] ??= []);
+      if (!v.includes(m.name)) v.push(m.name);
     }
   }
   // Finding 470: and the topics whoever heard that line knows: its own, and those its text links.

@@ -1183,6 +1183,7 @@ until the next login's `GlobalVarSync`. Persistence: a human's write lands on th
 | `WorldMapExplored` | C→S; relayed when `[sharing] map` | `{cellKeys={string,…}}` (≤8192) — exterior keys are stored on the sender's doc (and the owner's when shared; newest 8192, #388) and relayed as `{cellKeys, byId}`, sender excluded |
 | `WorldMapTiles` | C→S, S→C | C→S `{tiles={{cellKey, px}, …}}` (≤16; ≤60 messages a minute): the painted world map of exterior cells this character has explored (`px`: 18 x 18 pixels, 16 bits each, base64, 864 characters). Kept per character (`map_tiles`), the newer picture of a cell wins; anything else is dropped whole. S→C: the answer to `WorldMapTilesGet`, in parts of up to 32, the last with `last=true` (finding 723) |
 | `WorldMapTilesGet` | C→S | `{}` — once per page after a record with explored cells was restored; ≤4 a minute |
+| `MapShown` | C→S, S→C | `{names={string,…}}` (≤64, each ≤64 characters, stored lowercase): the places ShowMap marked on this character's world map. C→S: kept in the record (`mapShown`, newest 512) and given back in it at the next login. S→C: to a party member credited a stage, the places a ShowMap beside its `Journal` marks (`phase-quests.json` `maps`) (finding 558) |
 
 ## Ops (M8)
 
@@ -1267,7 +1268,7 @@ Every client→server event the Lua client sends, by kind:
 
 | kind | events | outbox |
 |---|---|---|
-| one-shot, saved progress | `JournalEntry`, `GlobalVarUpdate`, `FactionUpdate`, `CrimeUpdate` (its own `base` semantics unchanged), `TopicsLearned`, `DialogueMenu`, `MemberVarUpdate`, `PlayerTalkedTo`, `PlayerBooksRead`, `PlayerSpellbook`, `PlayerDeath` (the edge; the 5 s re-send while dead is plain), `WorldTimeRequest` (rest), `WorldMapExplored`, `WorldModRegion`, `ActorDisposition` from a conversation's end | stamped |
+| one-shot, saved progress | `JournalEntry`, `GlobalVarUpdate`, `FactionUpdate`, `CrimeUpdate` (its own `base` semantics unchanged), `TopicsLearned`, `DialogueMenu`, `MemberVarUpdate`, `PlayerTalkedTo`, `PlayerBooksRead`, `PlayerSpellbook`, `PlayerDeath` (the edge; the 5 s re-send while dead is plain), `WorldTimeRequest` (rest), `WorldMapExplored`, `MapShown`, `WorldModRegion`, `ActorDisposition` from a conversation's end | stamped |
 | one-shot, items and cell state | `PlayerItemAcquired`, `ItemGain`, `ContainerOpRequest`, `BarterDone`, `ObjectSpawnRequest` (a drop; a script's placement or actor spawn), `ObjectLock`, `ObjectEnabled`, `ScriptEffect`, `ObjectPose` | stamped; the ack covering a replayed one re-asks that cell (`ResyncRequest`) |
 | re-declared from state after every (re)join | `PlayerInventory`, `PlayerEquipment`, `PlayerSkills`, `PlayerAttributes`, `PlayerLevel`, `PlayerMark`, `PlayerStatsDynamic`, `PlayerActiveSpells`, `PlayerAppearance`, `PlayerCellChange`, `ChargenComplete`, `GlobalScriptsUpdate`, `RecordCreate` (re-registered on the next use), `WorldRegionChange`, `ClientVisibility`, `UiBusy`, `SetAvailability` | not stamped |
 | request whose native action waits for the answer | `ObjectTakeRequest` (a granted take whose answer was lost comes back through `invSrv`, below), `ContainerOpen`, `DialogueLock`, `ResyncRequest`, `ActorForkRequest`, `CharacterCreate`, `ProfileSetup`, the trade / mail / party / friend / duel / report / downed-revive ops, `TradeApplied` (the trade is already written; `invSrv`) | not stamped |

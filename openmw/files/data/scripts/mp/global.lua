@@ -1556,6 +1556,10 @@ local function restoreTick()
     if type(record.explored) == 'table' and #record.explored > 0 then
         worldmp.handlers.MP_WorldMapExplored({ cellKeys = record.explored })
     end
+    -- Finding 558: and the places somebody marked on it.
+    if type(record.mapShown) == 'table' and worldmp.handlers.MP_MapShown then
+        worldmp.handlers.MP_MapShown({ names = record.mapShown })
+    end
     end)
     run('mapIds', function()
     -- MAP THE RECORD IDS BEFORE IT LEAVES. equipment and spells are stored FLAT in the doc
