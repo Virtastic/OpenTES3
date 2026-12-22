@@ -18,6 +18,8 @@ MENU: scripts/omw/camera/settings.lua
 MENU: scripts/omw/input/settings.lua
 PLAYER: scripts/omw/input/playercontrols.lua
 PLAYER: scripts/omw/camera/camera.lua
+# OT3-212 / OT3-1887: the view distance follows the frame time, single player and online
+PLAYER: scripts/mp/viewdist.lua
 PLAYER: scripts/omw/input/actionbindings.lua
 PLAYER: scripts/omw/input/smoothmovement.lua
 PLAYER: scripts/omw/input/gamepadcontrols.lua

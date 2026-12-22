@@ -5,6 +5,9 @@
 -- tier's value (the engine's "viewing distance" setting, which play/index.html writes per tier).
 -- The decisions are in scripts/mp/viewdistctl.lua; this only feeds it frames and applies them.
 -- The ONLY thing that calls camera.setViewDistance: nothing else in the tree may.
+-- OT3-1887: runs in single player too (builtin.omwscripts), where most low-end machines play. There it
+-- tells the page nothing (window.omw.state is the online client's), and a distance the player picked in
+-- Options stays as picked. Online the setting is the ceiling, picked or not, as it always was.
 local camera = require('openmw.camera')
 local mp = require('openmw.mp')
 local ctl = require('scripts.mp.viewdistctl')
@@ -12,6 +15,11 @@ local guard = require('scripts.mp.guard') -- OT3-278
 
 -- The sim peer renders nothing; its frame time is the simulation's, not a player's.
 if mp.isSystem() then return {} end
+
+local online = mp.isEnabled()
+local tell = online and mp.set or function() end
+-- Single player: the ceiling the last look at the settings was for, and whether the player picked it.
+local lookedAt, picked = nil, false
 
 local state = nil
 local mirrorT, lastWhy = 0, nil
@@ -33,7 +41,7 @@ local function mirror(ceiling)
     if (s.futileRuns or 0) > 0 then why = why .. ' f' .. tostring(s.futileRuns) .. ' r' .. tostring(math.floor(s.restS)) .. 's' end
     if why ~= lastWhy then
         lastWhy = why
-        mp.set('viewDistanceWhy', why)
+        tell('viewDistanceWhy', why)
     end
 end
 
@@ -43,9 +51,17 @@ return guard.script({
     engineHandlers = {
         onFrame = function(dt) -- 0 while paused: the controller skips it
             local ceiling = camera.getBaseViewDistance()
+            if not online and ceiling ~= lookedAt then
+                lookedAt, picked = ceiling, camera.isBaseViewDistancePicked()
+                if picked then
+                    state = nil
+                    if camera.getViewDistance() ~= ceiling then camera.setViewDistance(ceiling, true) end
+                end
+            end
+            if picked then return end
             if not state then
                 state = ctl.new(math.min(camera.getViewDistance(), ceiling))
-                mp.set('viewDistance', tostring(math.floor(state.vd)))
+                tell('viewDistance', tostring(math.floor(state.vd)))
                 if pendingPin ~= false then ctl.pin(state, pendingPin); pendingPin = false end
             end
             local vd = ctl.update(state, dt, ceiling)
@@ -53,7 +69,7 @@ return guard.script({
                 -- OT3-1047: the culling distance steps; the land fog glides to it over ~1.5 s (webfog.hpp
                 -- ViewGlide). A pin (the A/B shots) and a moved ceiling (the settings menu) snap.
                 camera.setViewDistance(vd, state.pinned ~= nil or state.why == 'ceiling')
-                mp.set('viewDistance', tostring(math.floor(vd))) -- the page mirror (window.omw.state)
+                tell('viewDistance', tostring(math.floor(vd))) -- the page mirror (window.omw.state)
                 mirror(ceiling)
                 mirrorT = 0
             elseif dt and dt > 0 then

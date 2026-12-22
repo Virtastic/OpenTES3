@@ -95,6 +95,9 @@ namespace MWLua
             = [renderingManager](const FiniteFloat v) { renderingManager->setFieldOfView(osg::RadiansToDegrees(v)); };
 
         api["getBaseViewDistance"] = [] { return Settings::camera().mViewingDistance.get(); };
+        // OT3-1887: the player's own settings file holds it (the Options slider), not only the page's tier value
+        api["isBaseViewDistancePicked"]
+            = [] { return Settings::Manager::isUserSetting("viewing distance", "Camera"); };
         api["getViewDistance"] = [renderingManager]() { return renderingManager->getViewDistance(); };
         api["setViewDistance"]
             = [renderingManager](const FiniteFloat d, sol::optional<bool> snap) {

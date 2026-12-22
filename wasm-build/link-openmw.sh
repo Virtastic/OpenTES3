@@ -134,6 +134,12 @@ else
   done
 fi
 cp "$ROOT/openmw/files/data/mp.omwscripts" "$ROOT/fsroot/resources/vfs/mp.omwscripts"
+# OT3-1887: it starts scripts/mp/viewdist.lua in both modes; from a stale mirror neither would have it.
+cp "$ROOT/openmw/files/data/builtin.omwscripts" "$ROOT/fsroot/resources/vfs/builtin.omwscripts"
+# vfs-mw's copy is that list plus the game's lines (openmw/files/data-mw/CMakeLists.txt) and hides the one above.
+awk -v base="$ROOT/openmw/files/data/builtin.omwscripts" \
+  '$0 == "@BUILTIN_SCRIPTS@" { while ((getline line < base) > 0) print line; print ""; next } { print }' \
+  "$ROOT/openmw/files/data-mw/builtin.omwscripts.in" > "$ROOT/fsroot/resources/vfs-mw/builtin.omwscripts"
 # OT3-505 follow-up (2026-11-16): the MyGUI layouts are authored in openmw/files/data/mygui and
 # read by C++ (getWidget by name), so they must ship with the code that reads them. They were part
 # of the hand-kept mirror, and OT3-505's new DifficultyBox never reached a bake: every client

@@ -58,6 +58,17 @@ local pass, fail = 0, 0
 -- unguarded, so a hand-rolled mp mock answers any binding it does not name with a no-op.
 local function mpStub(t) return setmetatable(t, { __index = function() return function() end end }) end
 
+-- What starts the mp/ scripts: mp.omwscripts, and the lines of builtin.omwscripts naming one (OT3-1887).
+local function mpScriptList()
+  local f = io.open('./openmw/files/data/mp.omwscripts')
+  local out = { f:read('*a') }
+  f:close()
+  for line in io.lines('./openmw/files/data/builtin.omwscripts') do
+    if line:match('^[%u, ]+: scripts/mp/') then out[#out + 1] = line end
+  end
+  return table.concat(out, '\n')
+end
+
 local function check(name, ok, detail)
   if ok then pass = pass + 1; print('  ok   ' .. name)
   else fail = fail + 1; print('  FAIL ' .. name .. (detail and ('  -- ' .. detail) or '')) end
@@ -12003,8 +12014,19 @@ do
 
   local src = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
   local om = io.open('./openmw/files/data/mp.omwscripts'):read('*a')
-  check('viewdist.lua is a PLAYER script, capped by the base setting',
-    om:find('PLAYER: scripts/mp/viewdist.lua', 1, true) ~= nil and src:find('camera.getBaseViewDistance()', 1, true) ~= nil)
+  local bi = io.open('./openmw/files/data/builtin.omwscripts'):read('*a')
+  local link = io.open('./wasm-build/link-openmw.sh'):read('*a')
+  check('the bake packs the builtin list from the source, as it does mp.omwscripts (OT3-1887)',
+    link:find('cp "$ROOT/openmw/files/data/builtin.omwscripts" "$ROOT/fsroot/resources/vfs/builtin.omwscripts"', 1, true) ~= nil)
+  check('...and the copy with the game\'s own lines, which hides it when retail data is loaded',
+    link:find('> "$ROOT/fsroot/resources/vfs-mw/builtin.omwscripts"', 1, true) ~= nil)
+  for _, dir in ipairs({ 'vfs', 'vfs-mw' }) do
+    local packed = io.open('./fsroot/resources/' .. dir .. '/builtin.omwscripts')
+    check('the packed ' .. dir .. ' list starts viewdist.lua', packed ~= nil and packed:read('*a'):find('PLAYER: scripts/mp/viewdist.lua', 1, true) ~= nil)
+  end
+  check('viewdist.lua is a PLAYER script of both modes (OT3-1887), listed once, capped by the base setting',
+    bi:find('PLAYER: scripts/mp/viewdist.lua', 1, true) ~= nil and om:find('PLAYER: scripts/mp/viewdist.lua', 1, true) == nil
+      and src:find('camera.getBaseViewDistance()', 1, true) ~= nil)
   local others = 0
   for _, f in ipairs({ 'player.lua', 'social.lua', 'nameplates.lua', 'global.lua', 'menu.lua', 'avatar.lua', 'puppet.lua' }) do
     local t = io.open('./openmw/files/data/scripts/mp/' .. f):read('*a')
@@ -12014,6 +12036,40 @@ do
 end
 
 -- OT3-1047: a step moves the culling distance at once, the land fog glides (engine: webfog.hpp ViewGlide).
+print('viewdist.lua -- single player has the step-down too, and never moves a distance picked by hand (OT3-1887)')
+do
+  local savedMp, savedCam = package.loaded['openmw.mp'], package.loaded['openmw.camera']
+  -- the script on a fake engine: `cam.picked` = the player's own settings file holds a viewing distance
+  local function boot(online, picked, base)
+    local w = { set = 0, cam = { vd = base, base = base, picked = picked } }
+    package.loaded['openmw.mp'] = { isSystem = function() return false end, isEnabled = function() return online end,
+      set = function() w.set = w.set + 1 end }
+    package.loaded['openmw.camera'] = {
+      getBaseViewDistance = function() return w.cam.base end, getViewDistance = function() return w.cam.vd end,
+      isBaseViewDistancePicked = function() return w.cam.picked end,
+      setViewDistance = function(v) w.cam.vd = v end }
+    package.loaded['scripts.mp.viewdistctl'] = nil
+    local script = dofile('./openmw/files/data/scripts/mp/viewdist.lua')
+    w.run = function(dt, secs) for _ = 1, math.floor(secs / dt) do script.engineHandlers.onFrame(dt) end end
+    return w
+  end
+  local sp = boot(false, false, 12288)
+  sp.run(1 / 25, 6)
+  check('single player at 25 fps: the distance steps down', sp.cam.vd < 12288, tostring(sp.cam.vd))
+  check('single player writes nothing to the online page state', sp.set == 0, tostring(sp.set))
+  local kept = boot(false, true, 24576)
+  kept.run(1 / 25, 60)
+  check('single player: a distance picked by hand stays, however slow', kept.cam.vd == 24576, tostring(kept.cam.vd))
+  sp.cam.picked, sp.cam.base = true, 20480
+  sp.run(1 / 25, 60)
+  check('picked in the Options menu while lowered: that distance, for good', sp.cam.vd == 20480, tostring(sp.cam.vd))
+  local on = boot(true, true, 16384)
+  on.run(1 / 25, 6)
+  check('online as before: the setting is the ceiling, the page is told', on.cam.vd < 16384 and on.set > 0,
+    tostring(on.cam.vd) .. ' ' .. tostring(on.set))
+  package.loaded['openmw.mp'], package.loaded['openmw.camera'] = savedMp, savedCam
+  package.loaded['scripts.mp.viewdistctl'] = nil
+end
 print('viewdist.lua -- a view-distance step glides the land fog, a pin or a moved ceiling snaps it (OT3-1047)')
 do
   local src = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
@@ -12125,10 +12181,10 @@ do
   -- The mirror (window.omw.state.viewDistanceWhy) for the harness.
   local src = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
   check('viewdist.lua mirrors the decision, the frame estimate and the ceiling',
-    src:find("mp.set('viewDistanceWhy', why)", 1, true) ~= nil and src:find('s.why, (s.frame or 0) * 1000', 1, true) ~= nil)
+    src:find("tell('viewDistanceWhy', why)", 1, true) ~= nil and src:find('s.why, (s.frame or 0) * 1000', 1, true) ~= nil)
   check('viewdist.lua mirrors the frames it was last lowered on (l<ms>, OT3-978)',
     src:find("string.format(' l%.1fms', s.downFrame * 1000)", 1, true) ~= nil)
-  check('viewdist.lua mirrors the starting distance', src:find("mp.set('viewDistance', tostring(math.floor(state.vd)))", 1, true) ~= nil)
+  check('viewdist.lua mirrors the starting distance', src:find("tell('viewDistance', tostring(math.floor(state.vd)))", 1, true) ~= nil)
 end
 
 -- OT3-986: a box that cannot reach the target at ANY distance pumped: the ceiling, two futile steps
@@ -20470,7 +20526,7 @@ do
   for f in p:lines() do local nm = f:match('^([%w_]+)%.lua$'); if nm then names[#names + 1] = nm end end
   p:close()
   local function rd(path) local h = assert(io.open(path)); local s = h:read('*a'); h:close(); return s end
-  local all, ctxOf = sandbox.checkAll(MP, rd, names, rd('./openmw/files/data/mp.omwscripts'))
+  local all, ctxOf = sandbox.checkAll(MP, rd, names, mpScriptList())
   local rel, hook = {}, {}
   for _, it in ipairs(all) do
     local s = it.file .. ':' .. it.line .. ' [' .. it.kind .. '] ' .. it.msg
@@ -20482,7 +20538,7 @@ do
   check('...and so does every @testhook region (harness bakes run them)', #hook == 0, #hook .. ' issue(s) above')
   local unreached = {}
   for _, nm in ipairs(names) do if not ctxOf[nm] and nm ~= 'buildflags' then unreached[#unreached + 1] = nm end end
-  check('every mp/*.lua is reachable from mp.omwscripts (so its context is known)', #unreached == 0, table.concat(unreached, ','))
+  check('every mp/*.lua is reachable from the script lists (so its context is known)', #unreached == 0, table.concat(unreached, ','))
 
   -- openmw.mp: every binding a script names is one the engine registers.
   do
@@ -21647,7 +21703,7 @@ end
 do
   local MP = './openmw/files/data/scripts/mp/'
   local bare = {}
-  for line in io.open('./openmw/files/data/mp.omwscripts'):read('*a'):gmatch('[^\n]+') do
+  for line in mpScriptList():gmatch('[^\n]+') do
     local f = line:match('^[%u,]+:%s*scripts/mp/([%w_]+%.lua)')
     if f then
       local src = io.open(MP .. f):read('*a')
@@ -22036,7 +22092,7 @@ do
     return ok and script or nil, guard, err
   end
   local entries = {}
-  for line in io.open('./openmw/files/data/mp.omwscripts'):read('*a'):gmatch('[^\n]+') do
+  for line in mpScriptList():gmatch('[^\n]+') do
     local kind, f = line:match('^([%u,]+):%s*scripts/mp/([%w_]+%.lua)')
     if f then entries[#entries + 1] = { file = f, kind = kind } end
   end
