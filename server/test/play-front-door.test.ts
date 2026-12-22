@@ -190,7 +190,7 @@ test('mods come from the server list, not from guessing at file names', clientOp
   // buildLoadOrder only ever sees the TOP level of /mwdata, so a mod in its own folder would
   // mount and contribute nothing at all. The server knows which plugin belongs to which mod.
   srcMatch(index, /async function mountServerMods\(\)/);
-  srcMatch(index, /fetch\('mwdata-mods\.json'\)/);
+  srcMatch(index, /omwFileFetch\('mwdata-mods\.json'\)/);
 });
 
 test('a mod whose plugin did not arrive is dropped whole, not half-loaded', clientOpts, () => {

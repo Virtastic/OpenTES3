@@ -1791,6 +1791,25 @@ function omwBootResourceMarks(entries){
  // The browser's own version string is the only detail: no account, no address.
  /*PREFLIGHT*/
  var omwPreflightFailed = '';
+ // Finding 586: the server's game files are read with a cookie (the file worker cannot send a token), and
+ // the browser drops it 24 hours after it was last set. Play sets it; a reload, a rejoin and a long evening
+ // do not, and then every file is "not found". The token this page holds sets it again (/locker/needed).
+ function omwRenewFiles(){
+   var tok = window.__omwLockerToken || '';
+   if (!tok) return Promise.resolve(false);
+   return fetch((window.__lockerHttpBase ? window.__lockerHttpBase() : '') + '/locker/needed',
+                { cache: 'no-store', headers: { authorization: 'Bearer ' + tok } })
+     .then(function(r){ return r.ok ? r.json() : null; })
+     .then(function(j){ return !!(j && j.owned); }, function(){ return false; });
+ }
+ /** A game-file request that renews the cookie once when the server answers "not found". */
+ function omwFileFetch(url){
+   return fetch(url).then(function(r){
+     if (r.status !== 404 || !window.__omwLockerToken) return r;
+     if (!window.__omwFilesRenewed) window.__omwFilesRenewed = omwRenewFiles();
+     return window.__omwFilesRenewed.then(function(ok){ return ok ? fetch(url) : r; });
+   });
+ }
  function omwPreflightFail(check, title, detail, opts){
    if (omwPreflightFailed) return;
    omwPreflightFailed = check;
@@ -5407,7 +5426,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          if (/[?&]nomods=1\b/.test(location.search)) return out;
          var doc;
          try {
-           var r = await fetch('mwdata-mods.json');
+           var r = await omwFileFetch('mwdata-mods.json');
            if (!r.ok) return out;                       // 404 = no mods installed
            doc = await r.json();
          } catch (e) { return out; }
@@ -6412,6 +6431,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                { kicker: 'Game data', actionLabel: 'Back', actionHref: '/?play=sp' });
              throw new Error(why);
            }
+           // Finding 586: online the same 404 means the sign-in has ended (omwFileFetch already tried to renew it).
+           if (status === 404) {
+             fatalOverlay('Your session has ended', 'Sign in again to keep playing. Your character is saved on the server.', false,
+               { kicker: 'Morrowind Online', actionLabel: 'Sign in', actionHref: '/play#mperror=not_signed_in' });
+             throw new Error(why);
+           }
            fatalOverlay('No game data on this server',
              'This server does not host a copy of Morrowind, so there is nothing here to play. '
              + 'Ask the operator to install the game data.',
@@ -6426,7 +6451,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // Everything is StreamFS-mounted (lazy HTTP Range reads), so nothing is resident up
          // front.
          window.__mwRootFiles = new Map(); window.__mwHasVideoBik = false;
-         fetch('mwdata-manifest.json')
+         if (window.__omwLockerToken) setInterval(omwRenewFiles, 6 * 3600 * 1000); // finding 586
+         omwFileFetch('mwdata-manifest.json')
          .then(function(r){ if (!r.ok) return noGameData('no manifest (HTTP '+r.status+')', r.status); window.__mwDataOrigin = r.headers.get('x-mwdata-origin') || ''; return r.json(); },
                function(){ return noGameData('no manifest'); })
          .then(function(list){
