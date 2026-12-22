@@ -29375,6 +29375,20 @@ do
   use(a); run(4)
   a.blocked = nil; run(6)
   check('finding 452: shut while somebody stood in it on one screen: shut for everyone once it can', all() == 'shut shut shut shut', all())
+  -- Finding 453: an NPC opens a door on the sim peer (AiPackage::openDoors): how long until ours moves?
+  local worst = 0
+  for i = 0, 9 do
+    for _, e in ipairs(engines) do e.door.angle, e.door.state = 0, STATE.Idle end
+    server = false; run(3 + i * 0.1)
+    Door.activateDoor(peer.door, true)
+    local t0 = now
+    repeat run(0.05) until a.door.state == STATE.Opening or now - t0 > 5
+    worst = math.max(worst, now - t0)
+    run(4)
+    if all() ~= 'open open open open' then worst = 99 end
+  end
+  check('finding 453: a door an NPC opens starts to open on screen within the poll, not after its whole swing', worst <= 1.35,
+    string.format('worst %.2f s', worst))
   -- A cell state that left the server before our touch reached it is older than the touch.
   for _, open in ipairs({ false, true }) do
     for _, e in ipairs(engines) do e.door.angle, e.door.state = open and 90 or 0, STATE.Idle end

@@ -3613,10 +3613,11 @@ function objects.tick(now)
                         for _, obj in ipairs(okL and list or {}) do
                             if obj:isValid() then
                                 if peer and kind == types.Door and not types.Door.isTeleport(obj) then
-                                    -- Door swing (#289): report once settled (Idle), like doorPending.
-                                    local okS, st = pcall(types.Door.getDoorState, obj)
-                                    if okS and st == types.Door.STATE.Idle then
-                                        local open = not types.Door.isClosed(obj)
+                                    -- Door swing (#289). Finding 453: said as it STARTS. Reported once
+                                    -- settled, a door an escort opened moved on screen up to two seconds
+                                    -- later: they had walked through it shut.
+                                    local okS, open = pcall(objects.doorOpens, obj)
+                                    if okS then
                                         local had = doorStateWatch[obj.id]
                                         if had == nil then
                                             doorStateWatch[obj.id] = open
