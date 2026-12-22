@@ -2641,7 +2641,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        if (!pendingTimer) return;
        var cross = globalThis.__omwCross; // counts the cells entered (scene.cpp): the player is in the world
        if (!worldAt && cross && cross.n > 0) worldAt = Date.now();
-       if (worldAt && Date.now() - worldAt >= 20000 && M._omw_webgpu_frames && Number(M._omw_webgpu_frames()) >= 600) {
+       if (worldAt && Date.now() - worldAt >= 20000 && M.__omwRuntimeUp && M._omw_webgpu_frames && Number(M._omw_webgpu_frames()) >= 600) {
          pendingClear();
          // A start made lighter because of a death, and it held: this machine starts there from now on.
          if (pendingDeaths && window.__omwRt) rtKeep(window.__omwRt.mask);
@@ -2809,7 +2809,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var rtSent = '', rtModule = null;
    var rtSend = function(M, mask){
      var a = [mask & (1 << 7) ? 0.5 : mask & (1 << 4) ? 0.75 : 1, mask & (1 << 5) ? 1 : 0, mask & (1 << 6) ? 1 : 0];
-     if (!M || typeof M._omw_set_rt_caps !== 'function' || String(a) === (rtSent || '1,0,0')) return;
+     if (!M || !M.__omwRuntimeUp || typeof M._omw_set_rt_caps !== 'function' || String(a) === (rtSent || '1,0,0')) return;
      rtSent = String(a);
      try { M._omw_set_rt_caps(a[0], a[1], a[2]); } catch (e) { append('[gpu] rt caps: ' + e, 'err'); }
    };

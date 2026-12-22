@@ -125,7 +125,7 @@ async function gpuBoot(o: Any = {}) {
   const caps: number[][] = [];
   await b.g.omwSelectRenderer();
   b.g.__omwRtTier = { tier: 'high', shadowRes: 4096, shadowMaps: 2, rtt: 1024, fx: true };
-  b.g.omwRendererEngineReady({ canvas: 'orig', _omw_webgpu_start: () => 1, _omw_set_rt_caps: (...a: number[]) => { caps.push(a); } });
+  b.g.omwRendererEngineReady({ canvas: 'orig', __omwRuntimeUp: true, _omw_webgpu_start: () => 1, _omw_set_rt_caps: (...a: number[]) => { caps.push(a); } });
   return { b, caps };
 }
 const oom = (g: Any, target: string, o: Any = {}) => g.omwWebGpuRtOom(target, o.kind || 'oom', o.bytes || 1e8, o.ms ?? 4, 1, 1920 * 1080, o.hdr === false ? 0 : 1);

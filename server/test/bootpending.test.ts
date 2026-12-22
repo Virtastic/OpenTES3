@@ -44,7 +44,7 @@ async function page(o: { ls?: Map<string, string>; ss?: Map<string, string>; at?
       setInterval: (f: () => void) => every.push(f), clearInterval: (i: number) => { every[i - 1] = () => {}; } } });
   b.g.document.addEventListener = listen; b.g.document.hidden = false;
   const r = await b.g.omwSelectRenderer();
-  const start = () => b.g.omwRendererEngineReady({ canvas: 'orig', _omw_webgpu_start: () => 1, _omw_webgpu_frames: () => frames });
+  const start = () => b.g.omwRendererEngineReady({ canvas: 'orig', __omwRuntimeUp: true, _omw_webgpu_start: () => 1, _omw_webgpu_frames: () => frames });
   return { b, r, start, pass: (s: number, fps = 60) => { for (let i = 0; i < s; i += 3) { now += 3000; frames += 3 * fps; every.forEach((f) => f()); } },
     fire: (t: string) => (on[t] || []).forEach((f) => f()), marker: () => JSON.parse(b.ls.get(KEY) || 'null'), now: () => now };
 }
