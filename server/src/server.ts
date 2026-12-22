@@ -166,7 +166,7 @@ import { memberReplay, withoutMenuWaits, mirrorDelta, mirrorFor, type ViewMirror
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
-import { MovedIndex, placeOf, touchedDestinations } from './phase/relocate';
+import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
 import { laid } from './phase/layers';
 import type { VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
@@ -3352,7 +3352,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     for (const p of roster.inWorld()) {
       if (p.system === true) continue;
       const c = worldCharOf(p, cellKey);
-      const row = movedIndex.into(c, cellKey)?.find((r) => r.refKey === refKey);
+      const row = movedIndex.into(c, cellKey)?.find((r) => r.refKey === refKey) ?? hereRow(cellKey, refKey, factsOf(c)?.[cellKey]?.[refKey]);
       if (row && phases.keyOf(c, cellKey) === phase) return row;
     }
     return undefined;
@@ -3571,6 +3571,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return ok;
     },
     sharers: (charId, ev) => partyPhase.sharers(charId, ev),
+    placedApart: (charId, cellKey, refKey) => { // finding 763
+      const p = roster.activeForChar(charId);
+      return p !== undefined && world.placedApart(p, cellKey, refKey);
+    },
+    fightId: (id) => forks.owns(id),
     // The peer applied an enable/disable to its ONE copy of the ref that the world did not take.
     // A ref an active overlay names is re-tagged by the cell state changeFact re-sends (it lists
     // the ref enabled with its phase keys); any other goes back to the shared doc's row, or to the
@@ -3779,16 +3784,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // copy from the peer), so the body left lying on their screens can be looted; a quest item it
   // carries is owed as on a shared corpse: taken from the body, or given after the grace.
   const relocatedDeath = (d: VariantDeath): boolean => {
-    const home = d.from;
-    if (home === undefined) return false;
+    const home = d.from ?? d.cellKey; // finding 763: or placed within its own cell
     const holding = [...new Set(d.witnesses.map((id) => roster.get(id)?.charId).filter((c): c is string => !!c))].filter((c) => {
       const f = factsOf(c)?.[home]?.[d.refKey];
-      return f?.t === 'moved' && f.cell === d.cellKey;
+      return d.from === undefined ? placedHere(home, f) : f?.t === 'moved' && f.cell === d.cellKey;
     });
     if (holding.length === 0) return false;
-    const asked = world.seedVariantCorpse(d.cellKey, d.refKey, d.phase, d.recordId);
-    for (const c of holding) changeFact(c, home, d.refKey, () => setFact(playerStore, c, home, d.refKey, { t: 'dead' }, factCapOf(home)));
-    questLoot.onDead(holding, d.cellKey, d.refKey, d.recordId, 'shared');
+    // At home its body is a fork copy's: the row of (cell, ref) is the shared NPC's own pack.
+    const atHome = d.from === undefined;
+    const asked = atHome ? world.seedForkCorpse(d.cellKey, d.refKey, d.phase, holding, d.recordId) : world.seedVariantCorpse(d.cellKey, d.refKey, d.phase, d.recordId);
+    for (const c of holding) changeFact(c, home, d.refKey, () => setFact(playerStore, c, home, d.refKey, { t: 'dead' }, factCapOf(home)), undefined, atHome); // quiet: they saw it fall
+    questLoot.onDead(holding, d.cellKey, d.refKey, d.recordId, atHome ? 'fork' : 'shared');
     log('info', 'phase.relocated_killed', { cellKey: d.cellKey, home, refKey: d.refKey, refId: d.recordId ?? null, phase: d.phase, members: holding.length, corpseAsked: asked });
     return true;
   };

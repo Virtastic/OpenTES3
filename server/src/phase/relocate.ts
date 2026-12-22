@@ -75,6 +75,17 @@ export function stands(home: string, f: Fact | undefined): boolean {
   return f?.t !== 'dead' && f?.t !== 'disabled' && f?.t !== 'forked' && !crossCell(home, f);
 }
 
+/** Finding 763: placed by a quest within its own cell, with a copy of its own there on the peer? */
+export function placedHere(home: string, f: Fact | undefined): f is Extract<Fact, { t: 'moved' }> {
+  return f?.t === 'moved' && f.here === true && f.cell === home && f.id === undefined;
+}
+
+/** The row of the copy this fact asks the peer for in the ref's own cell; undefined: none. */
+export function hereRow(home: string, refKey: string, f: Fact | undefined): ArrivalRow | undefined {
+  const items = itemsOf(f);
+  return placedHere(home, f) ? { refKey, from: home, pos: f.pos, rot: f.rot, ...(items ? { items } : {}) } : undefined;
+}
+
 /** The viewer-body section for the rows moved into a cell; undefined when none. */
 export function foreignOf(rows: readonly ArrivalRow[] | undefined): Record<string, { from: string; x: number; y: number; z: number; rotZ: number }> | undefined {
   if (!rows || rows.length === 0) return undefined;
