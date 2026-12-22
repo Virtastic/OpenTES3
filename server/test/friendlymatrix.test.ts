@@ -7,6 +7,7 @@
 //   engine  mwmp/playersides.hpp, compiled here with the host c++: whom a swing or a shot can meet, and
 //           whether a harmful effect lands
 //   server  core/combat.ts with the real pvp plugin: every kind of spell cast at another player
+//   scripts the sim peer's Lua, one row per way to act (played in wasm-build/lua-tests/run.lua)
 // plus wiring checks that pin where the engine asks.
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
@@ -169,6 +170,41 @@ test('finding 966: the blast of an enchanted strike goes the way of its blow, fo
   srcMatch(read('mwmp', 'luabindings.cpp'), /e\["splash"\] = s\.mSplash;/);
   const lua = (f: string) => readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', f), 'utf8');
   srcMatch(lua('avatars.lua'), /pcall\(land, id, s\.victim, s\.item, s\.indexes, s\.splash\)/);
+});
+
+// The sim peer's scripts judge what the engine's rule leaves to them. One row per way to act; the behaviour is in
+// wasm-build/lua-tests/run.lua under the finding named, this pins that the place asked is still there.
+const LUA = (f: string) => readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', f), 'utf8');
+const SCRIPT_GATES: { way: string; finding: number; file: string; asks: RegExp }[] = [
+  { way: 'a blow at a player: damage, fatigue, knockdown', finding: 960, file: 'avatar.lua',
+    asks: /if not pvp\.allows\(attack\.attacker\) then sayVeto\('pvp pair not listed', attack\); return false end/ },
+  { way: 'an effect on a player: a heal or a buff stays, harm goes', finding: 960, file: 'avatar.lua',
+    asks: /not pvp\.allows\(sp\.caster\) and pvp\.harms\(sp\) then drop/ },
+  { way: 'a blow at a companion or a commanded creature', finding: 963, file: 'companion.lua',
+    asks: /if attack\.attacker and mayFight and mayFight\(attack\.attacker, self\.object\) == false then[\s\S]{0,200}?return false/ },
+  { way: 'a harmful spell or a Dispel at a companion or a summon', finding: 965, file: 'combat.lua',
+    asks: /if others and \(combat\.effectHarms\(e\) or \(string\.lower\(tostring\(e\.id\)\) == 'dispel'/ },
+  { way: 'Command, Frenzy, Calm, Demoralize, Rally at a companion or a summon', finding: 964, file: 'combat.lua',
+    asks: /if combat\.anothers\(victim, attackerId\) and \(id == 'commandcreature' or id == 'frenzycreature'/ },
+  { way: 'the blast of an enchanted strike on a peaceful bystander', finding: 966, file: 'combat.lua',
+    asks: /if splash then hitOrFork\(victim, data\); return end/ },
+  { way: 'a spell at a story character', finding: 967, file: 'combat.lua',
+    asks: /if not story\.open and not combat\.storyMayHurt\(victim, data\.attackerId\) then/ },
+  { way: 'my own stray blow at my companion', finding: 968, file: 'companion.lua',
+    asks: /info\.friendlyHits = true, countFriendly\(aid, by == 'leader' or info\.party\)/ },
+  { way: 'a duel between two worlds', finding: 970, file: 'global.lua',
+    asks: /if #keys > 0 and av\.pvpAble\[string\.format\('%\.0f', id\)\] then keys\[#keys \+ 1\] = 'pvp' end/ },
+];
+test('scripts: every way to act on somebody asks the rule, and the Lua runner plays it', srcOpts, () => {
+  const runner = join(ROOT, 'wasm-build', 'lua-tests', 'run.lua');
+  const run = existsSync(runner) ? readFileSync(runner, 'utf8') : undefined;
+  for (const g of SCRIPT_GATES) {
+    srcMatch(LUA(g.file), g.asks, `${g.way} (${g.file})`);
+    if (run !== undefined) assert.ok(new RegExp(`check\\(['"](finding )?${g.finding}:`).test(run), `${g.way}: finding ${g.finding} in run.lua`);
+  }
+  // Nobody starts a fight, whoever asks for it, between two sides that may not have one.
+  srcMatch(read('mwmechanics', 'mechanicsmanagerimp.cpp'),
+    /if \(MWMP::isAvatar\(ptr\.getCellRef\(\)\.getRefNum\(\)\) \|\| !playerSidesMayFight\(ptr, target\)\)\s*return;/);
 });
 
 // ------------------------------------------------------------------ spells cast at another player
