@@ -38,6 +38,28 @@ test('quest items: checked by a filter or a journal script, and unique in the wo
   assert.deepEqual(out.questContainers, {}, 'a barrel of common potions holds no quest item');
 });
 
+// OT3-1063 (finding 484): HR_LostBanner asks for four tagged shields; four guards carry one each and there are no
+// others. A private fight's body goes at its killer's next load of the cell, so one shield left on it (the killer
+// died to the next guard) ended the quest for good. Four copies were over the unique bound, so none was paid.
+test('finding 484: an item a quest wants every copy of, one on each body, is a quest item', () => {
+  const st = newState();
+  const intv = (n: number): [string, Buffer] => { const b = Buffer.alloc(4); b.writeInt32LE(n, 0); return ['INTV', b]; };
+  for (const r of [
+    rec('DIAL', [['NAME', z('andasreth')], ['DATA', Buffer.from([0])]]),
+    rec('INFO', [['SCVR', z('05IX2tagged_shield')], intv(3), ['SCVR', z('15IX2spare_shield')], intv(2), ['SCVR', z('25IX3loose_egg')], intv(4),
+      ['SCVR', z('35IX3hide')], intv(8)]),
+    rec('NPC_', [['NAME', z('guard')], ['NPCO', npco(1, 'tagged_shield')], ['NPCO', npco(1, 'spare_shield')]]),
+    rec('NPC_', [['NAME', z('trapper')], ['NPCO', npco(4, 'hide')]]),
+    cell('guard', 'guard', 'guard', 'guard', 'loose_egg', 'loose_egg', 'loose_egg', 'loose_egg', 'trapper', 'trapper'),
+  ]) collect(st, r);
+  const out = finish(st);
+  assert.ok(out.questItems.includes('tagged_shield'), 'all four are needed');
+  assert.deepEqual(out.questCarriers, { guard: ['tagged_shield'] }, 'so each guard\'s killer is paid it at the death');
+  assert.ok(!out.questItems.includes('spare_shield'), 'three of four: one may be left behind');
+  assert.ok(!out.questItems.includes('loose_egg'), 'a loose item is each character\'s own already');
+  assert.ok(!out.questItems.includes('hide'), 'a body holding several is looted: the payment is one per body');
+});
+
 test('OT3-445: reward artifacts are enchanted, unique, non-levelled items a journal step hands the player', () => {
   const st = newState();
   const enchanted = (type: string, id: string) => rec(type, [['NAME', z(id)], ['ENAM', z('some_ench')]]);

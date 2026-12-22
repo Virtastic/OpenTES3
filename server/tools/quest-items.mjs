@@ -15,6 +15,8 @@
 //              plus the inventories (NPCO) of NPCs, creatures and containers that are placed.
 //              A checked item with more copies (gold, a common potion, an ingredient a quest
 //              wants five of) stays an ordinary item, or every chest of it would be bottomless.
+//              Finding 484: more copies count as unique when a quest wants EVERY one of them and
+//              only bodies hold them, one each (HR_LostBanner's four tagged shields).
 // Plus the vanilla defaults (content-table.ts DEFAULT_QUEST_ITEMS) and anything an existing
 // table already lists. Also written, for the per-character loot paths:
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
@@ -45,6 +47,7 @@ const HOSTILE_FIGHT = 80; // forkrule.lua HOSTILE_FIGHT: such an actor fights in
 export function newState() {
   return {
     checked: new Set(),
+    wanted: new Map(), // finding 484: item -> the most of it one INFO filter asks for
     placedRefs: new Map(), // object id -> placed reference count
     inventories: new Map(), // NPC_/CREA/CONT id -> Map(item -> count)
     actorTypes: new Set(), // which inventory owners are actors
@@ -84,10 +87,16 @@ export function collect(state, rec) {
     if (speaker && /\bjournal\b/i.test(result)) state.speakers.add(speaker);
     // Any Item filter: a line that depends on carrying it (Dren's note, a Hortator Choice that
     // leads to the stage later). The uniqueness bound keeps common items out.
+    let filter; // the Item filter an INTV after it gives the count of
     for (const [k, v] of rec.subs) {
+      if (k === 'INTV' && filter && v.length >= 4) {
+        const n = v.readInt32LE(0) + (filter.cmp === '2' ? 1 : 0); // '2' is >, '3' is >=, '0' is =
+        if ('023'.includes(filter.cmp) && n > (state.wanted.get(filter.id) ?? 0)) state.wanted.set(filter.id, n);
+      }
       if (k !== 'SCVR') continue;
+      filter = undefined;
       const s = zs(v);
-      if (s[1] === '5') { const id = s.slice(5).toLowerCase(); if (id) state.checked.add(id); }
+      if (s[1] === '5') { const id = s.slice(5).toLowerCase(); if (id) { state.checked.add(id); filter = { id, cmp: s[4] }; } }
     }
     return;
   }
@@ -142,7 +151,13 @@ export function finish(state, keep = []) {
     if (placed === 0) continue; // a template nobody placed (levelled-list member, unused record)
     for (const [item, n] of inv) copies.set(item, (copies.get(item) ?? 0) + n * placed);
   }
-  const derived = [...state.checked].filter((id) => !/^gold_/.test(id) && (copies.get(id) ?? 0) > 0 && copies.get(id) <= MAX_PLACED);
+  // Finding 484: the last copies. A private fight's body goes at its killer's next load of the cell, so an item
+  // left on it is lost, and a quest that wants every copy is lost with it. Only where each body holds one (the
+  // payment at the death is one per body) and none lies about or in a chest (those are each character's own).
+  const lastCopies = (id) => copies.get(id) <= (state.wanted.get(id) ?? 0) && !state.placedRefs.has(id)
+    && [...state.inventories].every(([o, inv]) => !inv.has(id) || !state.placedRefs.has(o) || (state.actorTypes.has(o) && inv.get(id) === 1));
+  const derived = [...state.checked].filter((id) => !/^gold_/.test(id) && (copies.get(id) ?? 0) > 0
+    && (copies.get(id) <= MAX_PLACED || lastCopies(id)));
   const questItems = [...new Set([...DEFAULT_QUEST_ITEMS, ...keep.map((s) => s.toLowerCase()), ...derived])].sort();
   const set = new Set(questItems);
   const questCarriers = {}, questContainers = {};
