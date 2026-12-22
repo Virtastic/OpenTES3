@@ -12,6 +12,7 @@
 #include <osgDB/WriteFile>
 
 #include <components/files/memorystream.hpp>
+#include <components/misc/hiddendraw.hpp>
 #include <components/settings/values.hpp>
 
 #include <components/debug/debuglog.hpp>
@@ -92,6 +93,8 @@ namespace
 
         void operator()(osg::Camera* node, osg::NodeVisitor* nv)
         {
+            if (!Misc::hiddenDraw().drawn())
+                return; // finding 828: nothing is drawn this frame, so it does not count
             if (mRendered)
             {
                 if (mParent->copyResult(node, nv->getTraversalNumber()))

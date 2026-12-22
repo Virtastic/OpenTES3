@@ -23,6 +23,7 @@
 #include <components/esm3/loadcell.hpp>
 #include <components/files/memorystream.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/hiddendraw.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
@@ -939,6 +940,8 @@ namespace MWRender
 
     void CameraLocalUpdateCallback::operator()(LocalMapRenderToTexture* node, osg::NodeVisitor* nv)
     {
+        if (!Misc::hiddenDraw().drawn())
+            return; // finding 828: nothing is drawn this frame, so it does not count
         // DOES THIS EVER RUN. The map camera is created, its texture is real and attached, and
         // nothing is drawn into it -- so the open question is whether the node is traversed at
         // all. Four other theories died on the way here (fog, the pbuffer fallback, the

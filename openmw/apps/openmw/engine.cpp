@@ -66,6 +66,7 @@
 #include <components/loadinglistener/loadinglistener.hpp>
 
 #include <components/misc/frameratelimiter.hpp>
+#include <components/misc/hiddendraw.hpp>
 
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -374,8 +375,8 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
 #ifdef __EMSCRIPTEN__
             // Emscripten's SDL port can report the canvas as hidden/minimized at startup,
-            // which would pause the game forever. The requestAnimationFrame main loop already
-            // stops ticking when the browser tab is hidden, so always render here.
+            // which would pause the game forever. A hidden tab plays on (OT3-504: the page paces it,
+            // the world and the socket need it); its drawing is thinned out below.
             mSoundManager->resumePlayback();
 #else
             if (!mWindowManager->isWindowVisible())
@@ -509,6 +510,14 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     mStereoManager->updateSettings(Settings::camera().mNearClip, Settings::camera().mViewingDistance);
 
+#ifdef __EMSCRIPTEN__
+    // Finding 828: a frame a second in a hidden, minimised or covered window (__omwDrawHidden: all of them).
+    const bool drawFrame = Misc::hiddenDraw().next(
+        EM_ASM_INT({ return (document.hidden && !globalThis.__omwDrawHidden) ? 1 : 0; }) != 0, emscripten_get_now());
+#else
+    constexpr bool drawFrame = true;
+#endif
+
     {
 #ifdef __EMSCRIPTEN__
         const PhaseSplit::Scope phase(PhaseSplit::Update);
@@ -545,7 +554,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     // H1 sim-peer spike: simulation (AI, physics, scripts) ran in updateTraversal() above;
     // drawing is this call alone. Skipping it is the entire headless saving — GL is paid
     // once at init and zero per frame. allowUpdate/finishUpdate stay paired around it.
-    if (!sHeadless)
+    if (!sHeadless && drawFrame)
     {
 #ifdef __EMSCRIPTEN__
         const PhaseSplit::Scope phase(PhaseSplit::Render);

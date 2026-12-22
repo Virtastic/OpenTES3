@@ -16,6 +16,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/fallback/fallback.hpp>
+#include <components/misc/hiddendraw.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -62,6 +63,8 @@ namespace MWRender
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv)
         {
+            if (!Misc::hiddenDraw().drawn())
+                return; // finding 828: nothing is drawn this frame, so it does not count
 #ifdef OMW_WEBGPU
             // OT3-2084: one frame is not enough while a pipeline this picture needs is compiling (OT3-1789):
             // the piece of armour that nobody had drawn before was missing from the doll until the next
