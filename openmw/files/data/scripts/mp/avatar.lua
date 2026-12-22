@@ -636,8 +636,9 @@ return guard.script({
             end
             -- ONCE A SECOND while the owner moves: what this body did with it (#167 s172: one leg
             -- with the avatar nearly a run speed short of its owner). Speed, run flag, backlog,
-            -- owed: blocked, walking, or queued.
-            if (input.move or 0) ~= 0 or (input.side or 0) ~= 0 then
+            -- owed: blocked, walking, or queued. Finding 1028: not of a PLACED body, which does not walk: it said
+            -- speed=0 for every moving player every second, 200 lines a second in a full world.
+            if not placed and ((input.move or 0) ~= 0 or (input.side or 0) ~= 0) then
                 local nowS = core.getRealTime()
                 if nowS - (motionSaidAt or 0) >= 1 then
                     motionSaidAt = nowS

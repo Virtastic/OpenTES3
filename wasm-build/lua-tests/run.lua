@@ -8279,6 +8279,25 @@ do
     end
     return { final = me.position.y - owner, worst = worst, worstSeq = worstSeq, seq = seq, lag = lagAt24 }
   end
+  -- Finding 1028: the once-a-second line about how a body WALKS. A placed body (the live server's rule) does not
+  -- walk, so it said "speed=0" for every moving player every second: most of what the peer writes with 200 online.
+  local function motionLines(placedBody)
+    local lines, was = 0, print
+    print = function(l) if tostring(l):find('avatar motion', 1, true) then lines = lines + 1 end end
+    me.position = v3(0, 0, 0); me.controls = {}
+    local av = dofile('./openmw/files/data/scripts/mp/avatar.lua')
+    av.eventHandlers.mpAvatarPolicy({ me = '1', placed = placedBody, mayHitMe = {} })
+    for i = 1, 100 do
+      now = 50 + i * 0.05
+      av.eventHandlers.mpAvatarInput({ id = 1, seq = i, move = 1, side = 0, yaw = 0, pitch = 0, flags = 1, simMs = 50 })
+      av.engineHandlers.onUpdate(0.05)
+    end
+    print = was
+    return lines
+  end
+  local walks, stands = motionLines(false), motionLines(true)
+  check('control: a body that walks by its owner\'s inputs says how, once a second', walks >= 4 and walks <= 6, walks)
+  check('a body placed on its owner\'s poses says nothing', stands == 0, stands)
   local r = replay(false)
   check('after the hitch the avatar stands where its owner does (was ~200 u ahead)',
     math.abs(r.final) < 10, string.format('avatar-owner %.0f', r.final))
