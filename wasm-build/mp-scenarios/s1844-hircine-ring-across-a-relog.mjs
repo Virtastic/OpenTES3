@@ -7,12 +7,13 @@
 // What it proves (one player in Seyda Neen):
 //   1. A puts the ring on, answers Yes and becomes the wolf; the record holds the ring's `usering` 5;
 //   2. A relogs: still the wolf (the form was always restored), and the page says the ring's locals came back;
-//   3. A's clock runs on past the ring's hour: A is human again and stays so.
+//   3. A's clock runs on past the ring's hour: A is human again and stays so;
+//   4. the recorded maximum health is twice the man's for the wolf and the man's again after (finding 595).
 // THE HOOKS, plainly: equip: grants the ring and wears it through the engine's setEquipment (which sets
 // OnPCEquip as the hand does); rest: moves A's clock only (a wolf cannot sleep).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: bot:msgbox presses the ring's box; the change's video
 // (bm_werewolf2.bik) ends or is skipped by itself in the harness; skyHour is A's own hour.
-// SKIPS without Bloodmoon.esm. RETAIL DATA + sim peer + TEST_HOOKS; engine and server with OT3-1982.
+// SKIPS without Bloodmoon.esm. RETAIL DATA + sim peer + TEST_HOOKS; engine and server with OT3-1982, OT3-2019.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
 import { boxOf } from './_daedric.mjs';
@@ -50,10 +51,14 @@ export default async function run(ctx) {
   let box = null;
   await until(async () => { box = await boxOf(a); return box?.ok && box.msgbox; }, 30_000, 'the ring never asked');
   ctx.log(`the ring asks ${JSON.stringify(box.msgboxText)} ${JSON.stringify(box.msgboxButtons)}`);
+  const maxHealth = async () => Number((await doc())?.stats?.dynamic?.hp?.b);
+  const man = await maxHealth();
   await bot(a, 'msgbox:0', { what: 'Yes' });
   await until(isWolf, 90_000, 'A never became the wolf');
   await until(async () => (await doc())?.itemVars?.[RING]?.usering === 5, 60_000,
     `the record never held the ring's usering 5 (${JSON.stringify((await doc())?.itemVars)})`);
+  // Finding 595 (OT3-2019): the record takes the wolf's maximum, twice the man's.
+  await until(async () => Math.abs((await maxHealth()) - 2 * man) <= 1, 30_000, `the wolf's maximum health is ${await maxHealth()}, the man's ${man}`);
   ctx.log(`ok: the wolf, and the record holds ${JSON.stringify((await doc()).itemVars[RING])}`);
 
   // --- 2. the relog.
@@ -67,6 +72,7 @@ export default async function run(ctx) {
   await until(async () => !(await isWolf()), 60_000, `A is a werewolf for good (began at ${start}, now ${await hour()})`);
   await ctx.sleep(20_000);
   assert.equal(await isWolf(), false, 'the wolf came back');
+  assert.ok(Math.abs((await maxHealth()) - man) <= 1, `A was ${man} at most before the ring and is ${await maxHealth()} after it`);
   noLuaErrors(a);
   ctx.log('PASS: the ring let go of A after a relog');
 }

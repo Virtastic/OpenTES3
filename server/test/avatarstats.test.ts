@@ -1179,6 +1179,25 @@ test('a magicka maximum of 0 without lycanthropy is still refused', async (t) =>
   await new Promise((r) => setTimeout(r, 500));
   assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'a forged magicka maximum of 0 was not refused');
 });
+// OT3-1063 finding 595: the Ring of Hircine makes a wolf of anyone who wears it, and puts a lycanthrope's
+// PCWerewolf at -2 while it works. Both have the wolf's maxima; only PCWerewolf 1 and the disease were known.
+for (const [who, prepare] of [
+  ['a lycanthrope (PCWerewolf -2)', (a: TestClient) => a.sendEvent('GlobalVarUpdate', { name: 'PCWerewolf', value: -2 })],
+  ['a character who is none', (a: TestClient) => a.sendEvent('PlayerInventory', { items: [{ id: 'BM_ring_hircine', n: 1 }] })],
+] as const) {
+  test(`finding 595: the Ring of Hircine changes the maxima of ${who} there and back without a refusal`, async (t) => {
+    const { peer, a } = await werewolfWorld(t, false);
+    a.sendEvent('PlayerAttributes', { intelligence: 40 });
+    prepare(a);
+    await new Promise((r) => setTimeout(r, 300));
+    peer.inbox.events.length = 0; a.inbox.events.length = 0;
+    a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 200, d: 0 }, mp: { c: 0, b: 0, d: 0 } });
+    await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 200, 3000);
+    a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 100, d: 0 }, mp: { c: 0, b: 50, d: 0 } });
+    await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 100, 3000);
+    assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the ring\'s change was refused');
+  });
+}
 // OT3-1063 finding 401 (live 2026-12-13, a new character in a Seyda Neen tradehouse: "base_step mp
 // 20 -> 0" four times, 11 s apart): magicka is Intelligence times the multiplier, so an Intelligence
 // drained or damaged to 0 (Skooma's Drain Intelligence on a low-Intelligence character, a Damage

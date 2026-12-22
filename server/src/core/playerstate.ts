@@ -315,7 +315,7 @@ function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc)
       log('info', 'state.werewolf_form', { from: player.name, isWerewolf: a.isWerewolf === true });
       // OT3-328: the change of form clears attribute damage (the engine's setWerewolf, on the
       // avatar too): a cure cause, for a character the game made a lycanthrope.
-      if (doc && isLycanthrope(doc)) cureCheck.noteCause(player, 'transform');
+      if (doc && canTurnWolf(doc)) cureCheck.noteCause(player, 'transform');
     }
   }
   if (a.vampireSpell !== undefined && !(doc?.spells ?? []).includes(a.vampireSpell)) {
@@ -562,9 +562,9 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // "werewolf blood" OUT of the spellbook on the first transformation, so the disease alone named
     // a lycanthrope for one night only. The character's own werewolf global (PCWerewolf = 1, kept on
     // the character: quests.ts CHARACTER_GLOBALS) says it from then on.
+    // Finding 595: and the Ring of Hircine, for a lycanthrope (PCWerewolf -2 while it works) or anyone else.
     const lycanDoc = ctx.store.getCached(player.charId);
-    const lycanthrope = (lycanDoc?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY)
-      || Object.entries(lycanDoc?.globals ?? {}).some(([g, v]) => g.toLowerCase() === 'pcwerewolf' && v === 1);
+    const lycanthrope = canTurnWolf(lycanDoc);
     const intelSapped = (): boolean => {
       const dmg = attrs?.['intelligence_damage'];
       if (typeof intel === 'number' && typeof dmg === 'number' && dmg >= intel) return true;
@@ -3888,6 +3888,14 @@ function charGlobal(doc: PlayerDoc | undefined, name: string): number | undefine
 export function isLycanthrope(doc: PlayerDoc | undefined): boolean {
   const g = charGlobal(doc, 'pcwerewolf');
   return g === 1 || g === -2 || (doc?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY);
+}
+
+/** Finding 595: may this character take the wolf's form at all: a lycanthrope, or whoever carries the
+ *  Ring of Hircine (hircineRingScript: BecomeWereWolf for its wearer, six hours). The ring stays in the
+ *  pack while it works: a wolf's inventory is shut. */
+const HIRCINE_RING = 'bm_ring_hircine';
+export function canTurnWolf(doc: PlayerDoc | undefined): boolean {
+  return isLycanthrope(doc) || (doc?.inventory ?? []).some((i) => String(i.id).toLowerCase() === HIRCINE_RING);
 }
 
 /** OT3-348: is this character a known werewolf (their PCKnownWerewolf global, any case)? */
