@@ -16,7 +16,8 @@ import { respawn } from '../src/plugins/builtin/respawn';
 import type { PluginApi } from '../src/plugins/api';
 import type { Config } from '../src/config';
 import { loadConfig } from '../src/config';
-import { tmpDataDir } from './helpers';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
 
 const MIN = 60_000;
 
@@ -341,4 +342,70 @@ test('config: respawnDelaySeconds defaults to 60, parses, and refuses nonsense',
   assert.throws(() => loadConfig(write('respawnDelaySeconds = -1')));
   assert.throws(() => loadConfig(write('respawnDelaySeconds = 601')));
   assert.throws(() => loadConfig(write('respawnDelaySeconds = "soon"')));
+});
+
+// OT3-1063 finding 722 (live 2026-12-22 16:04): THE BODY A RELOG LAYS DOWN IS THE OLD DEATH, HOWEVER LATE.
+// The join tells the client `resume` and it lays its body down (deathwait.lua), which sends this page's
+// first PlayerDeath. A wait that ran out while the player was away respawns 1.5 s after the join, but
+// a client still loading lays the body down after that: the late report met no running wait and no
+// number the server knew. With the client's hp 0 in the record it was a NEW death: a second full
+// wait over a body the respawn had stood up; with hp 3 in it, an anomaly against an honest player.
+async function returnsAfterTheWait(t: { after(fn: () => unknown): void }) {
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { rules: { respawnDelaySeconds: 1 } as never, limits: { maxConnsPerIp: 16 }, admin: { dashboardToken: 'wait-dash' } } });
+  t.after(() => server.close());
+  const bars = (c: number) => ({ hp: { c, b: 35 }, mp: { c: 30, b: 30 }, ft: { c: 100, b: 100 } });
+  let a = await TestClient.connect(server.port);
+  await a.joinAsNew('Drelas');
+  await a.waitEvent('PlayerList');
+  a.sendCellChange('0,0', 10, 20, 30);
+  a.sendEvent('PlayerStatsDynamic', bars(35));
+  a.sendEvent('PlayerStatsDynamic', bars(0));
+  a.sendEvent('PlayerDeath', { n: 1 });
+  await a.waitEvent('PlayerDeathWait');
+  a.close(); await a.closed;
+  await new Promise((r) => setTimeout(r, 1200)); // the wait runs out while away
+  a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinExisting('Drelas');
+  await a.waitEvent('PlayerDeathWait', (v) => (v as { resume?: boolean }).resume === true, 3000);
+  a.sendCellChange('0,0', 10, 20, 30);
+  await a.waitEvent('PlayerResurrect', () => true, 4000);
+  a.inbox.events.length = 0;
+  const anomalies = async () => ((await (await fetch(`http://127.0.0.1:${server.port}/admin/api/overview`, { headers: { authorization: 'Bearer wait-dash' } })).json()) as { players: { account: string; anomalies: Record<string, number> }[] })
+    .players.find((p) => p.account === 'drelas')?.anomalies.death_unconfirmed ?? 0;
+  const count = (name: string) => a.inbox.events.filter((e) => e.name === name).length;
+  const settle = () => new Promise((r) => setTimeout(r, 400));
+  return { a, bars, anomalies, count, settle };
+}
+
+test('finding 722: the resumed body lying down after the respawn is no second death', async (t) => {
+  const { a, bars, count, settle } = await returnsAfterTheWait(t);
+  a.sendEvent('PlayerStatsDynamic', bars(0)); // the lay-down, late: the client's own death edge
+  a.sendEvent('PlayerDeath', { n: 1 });
+  await settle();
+  assert.equal(count('PlayerDeathWait'), 0, 'a second wait started for the death already waited out');
+  assert.equal(count('PlayerResurrect'), 1, 'told to stand up again, in case its own respawn came first');
+  a.sendEvent('PlayerStatsDynamic', bars(35)); // up
+  a.sendEvent('PlayerStatsDynamic', bars(0));
+  a.sendEvent('PlayerDeath', { n: 2 }); // killed at the respawn point: a new death, a new wait
+  await a.waitEvent('PlayerDeathWait', () => true, 3000);
+});
+
+test('finding 722: ...nor an anomaly when the record already holds the join\'s sliver of health', async (t) => {
+  const { a, bars, anomalies, count, settle } = await returnsAfterTheWait(t);
+  a.sendEvent('PlayerStatsDynamic', bars(3)); // the join's sliver, declared after the respawn (live: hp 3)
+  a.sendEvent('PlayerDeath', { n: 1 });
+  a.sendEvent('PlayerDeath', { n: 1 });
+  await settle();
+  assert.equal(await anomalies(), 0, 'an honest return counted as an unconfirmed death');
+  assert.equal(count('PlayerDeathWait'), 0);
+  assert.equal(count('PlayerResurrect'), 0, 'its own respawn is on the way');
+  await new Promise((r) => setTimeout(r, 3800)); // the client's 5 s resend: the body still lies there
+  a.sendEvent('PlayerDeath', { n: 1 });
+  await a.waitEvent('PlayerResurrect', (v) => (v as { standUp?: boolean }).standUp === true, 2000);
+  a.sendEvent('PlayerDeath', { n: 2 }); // a new death the record does not agree with is still judged
+  await settle();
+  assert.equal(await anomalies(), 1);
 });

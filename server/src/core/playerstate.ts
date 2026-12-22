@@ -170,6 +170,8 @@ export interface StateCtx {
   ownKind?(id: string): string | undefined | 'unchecked';
   // OT3-322 (M2): Downed.respawnOwed. Absent = no downed rules.
   respawnOwed?(player: Player): boolean;
+  // Finding 722: DeathWait.adoptResumed.
+  adoptResumedDeath?(player: Player): boolean;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
   // undefined = unchecked.
   chargenCeiling?(appearance: PlayerAppearanceDoc): { attributes: Record<string, number>; skills: Record<string, number> } | undefined;
@@ -3723,6 +3725,8 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
       const n = tbl(value)?.get('n');
       player.deathSeq = typeof n === 'number' && Number.isInteger(n) ? n : undefined;
     }
+    // Finding 722: the body a relog laid down, reported after its respawn: the death already waited out.
+    if (ctx.adoptResumedDeath?.(player) === true) player.deathTakenSeq = player.deathSeq;
     // A death the peer does not confirm is not a death. The peer rules this player's bars,
     // and the raise-only path already refuses a client's hp claim -- but the death EVENT
     // used to be taken on faith, and a respawn is a free full heal and a teleport.
@@ -3736,6 +3740,14 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
         // refilled the body (live: hp 55 one second after respawn.sent). Nothing to confirm, refuse
         // or stand up: dropped quietly, never counted against the player.
         log('debug', 'state.death_resend_after_respawn', { from: player.name, n: player.deathSeq, hp });
+        // Finding 722: the client repeats it every 5 s only while its body lies there, so the next one
+        // means the respawn did not stand it up: up where it lies, as a refused death below.
+        const since = player.deathResentAt === undefined ? Infinity : Date.now() - player.deathResentAt;
+        if (since > 15000) player.deathResentAt = Date.now();
+        else if (since >= 4000) {
+          player.peer.sendEvent('PlayerResurrect', { restoreHp: false, standUp: true, hp });
+          player.deathResentAt = undefined;
+        }
         return true;
       }
       if (hp !== undefined && hp > 0) {

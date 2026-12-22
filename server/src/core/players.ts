@@ -140,6 +140,8 @@ export interface Player {
    *  passed to onPlayerDeath). Its 5 s resend landing after the respawn healed the body is the
    *  same death, not a claim the peer contradicts. */
   deathTakenSeq?: number;
+  /** Finding 722: when a resend of that taken death last came for a body the record holds alive. */
+  deathResentAt?: number;
   // Wall-clock of the peer's newest avatar item-state (wear/charge/soul) report; while fresh
   // the client's own itemStates (inside PlayerInventory) are ignored -- counts still land.
   peerItemStatesAt?: number;

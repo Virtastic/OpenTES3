@@ -1559,6 +1559,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     itemEffects: (id) => contentTable.effectsOf(id), // finding 157: a brew's ingredients
     ownKind: (id) => contentTable.ownKind(id), // OT3-973: a client's `own` tag checked against the record
     respawnOwed: (p) => downed?.respawnOwed(p) === true || deathWait.isWaiting(p.id), // OT3-322 (M2) / OT3-1076: no heal off 0 before the respawn
+    adoptResumedDeath: (p) => deathWait.adoptResumed(p), // finding 722
     chargenCeiling: (a) => contentTable.chargenCeiling(a), // OT3-9: creation's stats, clamped at ChargenComplete
     chargenCeilingCheck: () => config.limits.chargenCeilingCheck, // OT3-654: observe until a playtest says
     // Chargen named the character: put that name on the slot, replacing the placeholder the

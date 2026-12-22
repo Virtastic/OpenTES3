@@ -32,6 +32,9 @@ export const AGAIN_GUARD_MS = 10_000;
 /** A wait that ran out while the player was away respawns this soon after they are back (their
  *  world loaded, a pose reported), never in the join's own frame. */
 export const RESUME_MIN_MS = 1_500;
+/** Finding 722: how long after a resumed wait's respawn this session's first death report is still
+ *  the old death: a client that is loading lays its body down (tell's `resume`) seconds late. */
+export const RESUMED_REPORT_MS = 30_000;
 
 export interface DeathRecord {
   /** Epoch ms of the death the wait started for. */
@@ -64,7 +67,7 @@ export type DeathReport = 'new' | 'resend' | 'again';
 
 export class DeathWait {
   private readonly armed = new Map<number, Armed>();
-  private readonly ended = new Map<number, { at: number; seq?: number }>();
+  private readonly ended = new Map<number, { at: number; seq?: number; resumed?: boolean }>();
   private readonly bypass = new Set<string>();
 
   constructor(private delayMs: number, private readonly d: DeathWaitDeps) {}
@@ -116,6 +119,19 @@ export class DeathWait {
     const rec = valid(this.d.load(p.charId));
     if (rec) { this.arm(p, rec, 'resume', RESUME_MIN_MS); this.logResume(p, rec); return 'resend'; }
     return 'new';
+  }
+
+  /** Finding 722: is this numbered report the body a resumed wait asked the client to lay down, come
+   *  in after that wait's respawn? A wait that ran out while away respawns 1.5 s after the join; a
+   *  loading client reports the lay-down later than that, with a number this session never heard. It
+   *  read as a new death (a second full wait over a body already stood up) or as one the record
+   *  contradicts (an anomaly). Taken once: the next number is a new death. */
+  adoptResumed(p: Player): boolean {
+    const e = this.ended.get(p.id);
+    if (e?.resumed !== true || e.seq !== undefined || p.deathSeq === undefined || this.d.now() - e.at >= RESUMED_REPORT_MS) return false;
+    this.ended.set(p.id, { at: this.d.now(), seq: p.deathSeq });
+    log('info', 'deathwait.resumed_report_late', { id: p.id, name: p.name, n: p.deathSeq, lateMs: this.d.now() - e.at });
+    return true;
   }
 
   /** In the world (every join: resume, fresh login, a reload). A stored wait goes on from where
@@ -183,7 +199,7 @@ export class DeathWait {
   }
 
   private respawnNow(p: Player, reason: string): void {
-    this.ended.set(p.id, { at: this.d.now(), ...(p.deathSeq !== undefined ? { seq: p.deathSeq } : {}) });
+    this.ended.set(p.id, { at: this.d.now(), ...(p.deathSeq !== undefined ? { seq: p.deathSeq } : reason === 'resume' ? { resumed: true } : {}) });
     this.d.respawn(p, reason);
   }
 
