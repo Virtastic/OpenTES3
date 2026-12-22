@@ -679,6 +679,16 @@ that ended under 8.
 `docs/quest-audit/` that name a fix, and plans with deaths, escorts or quest scripts). Tier 2: never
 played. Tier 3: played, changed since. Tier 4: the rest. Inside a tier, plans sorted by place.
 
+**The other endings (`--endings`, OT3-2308).** One character plays one way through a quest. A stage only another
+way reaches gets a plan and a character of its own (`hh_bankfraud+100`), played from the quest's start with no
+hook on its journal: 347 plans more, tier 5, after the rest. Off unless asked for.
+
+**What a step may ask of the runner:** `before` (lines asked first in the same talk), `leave` (the answer that
+puts a menu off, given before goodbye), `spots` (a speaker a script puts at one of several places), `bring` (a
+victim a script brings), `clothes`, `again` (a line behind a random number is asked again). A menu left open
+(finding 436) opens in place of the greeting, and the talk goes on from there. No browser had played these when
+this was written; the model had.
+
 **Time.** `--estimate` uses assumed step times until ten plans were played in that folder, then their own
 pace. Assumed: 1.0 h solo, 2.2 h pair. If no step gets faster than in f8a771dc: 1.4 h and 3.1 h. Not in
 either: plans played again alone, the wait for a shared victim to stand up again (2 game hours, about 4

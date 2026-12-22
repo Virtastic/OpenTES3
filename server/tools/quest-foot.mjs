@@ -210,7 +210,7 @@ export function footprints(plans, src) {
     const kill = (id, n = 1) => { for (let k = 1; k <= n; k++) add(dom, `d:${id}`, k); add(dom, `n:${id}`, 1); kills.set(id, (fights.get(id) ?? 30) >= SHARED_FIGHT); needs.add(id); };
     for (const step of plan.steps ?? []) {
       if (step.cell) cells.add(step.cell);
-      if (step.stage !== undefined && plan.kind === 'quest') add(dom, `j:${plan.id}`, step.stage);
+      if (step.stage !== undefined && plan.kind === 'quest') { add(dom, `j:${plan.quest ?? plan.id}`, step.stage); for (const x of step.before ?? []) add(dom, `j:${plan.quest ?? plan.id}`, x.stage); }
       if (step.follower || step.escort) last ??= `${step.follower ?? step.npc} follows the character`;
       if (step.script) watch.add(step.script);
       for (const s of step.seams ?? []) {
@@ -225,15 +225,17 @@ export function footprints(plans, src) {
         else if (s.k === 'pcreputation') add(dom, 'reputation', s.value);
         else if (s.k === 'disposition') add(dom, `o:${s.npc ?? step.npc}`, s.value);
         else if (s.k === 'local') add(dom, `l:${s.npc ?? step.npc}:${s.name}`, s.value);
+        else if (s.k === 'clothes') last ??= 'it changes what the character wears';
         else if (s.k === 'hour') last ??= 'it moves the character\'s clock';
         else if (s.k === 'dead') { kill(s.npc, Math.max(1, Number(s.n ?? 1))); for (const o of [s, ...(s.spots ?? [])]) if (o.cell) cells.add(o.cell); }
+
       }
       if (step.act === 'kill') kill(step.npc);
       if (step.act !== 'talk') continue;
       const npc = ex.npcs.get(step.npc);
       if (!npc) { last ??= `no NPC record ${step.npc}`; continue; }
       needs.add(npc.id);
-      const expect = [step.expectInfo, ...(step.choices ?? []).map((c) => c.expectInfo)].map((id) => infoById.get(id)).filter(Boolean);
+      const expect = [step, ...(step.before ?? [])].flatMap((x) => [x.expectInfo, ...(x.sameInfo ?? []), ...(x.choices ?? []).map((c) => c.expectInfo)]).map((id) => infoById.get(id)).filter(Boolean);
       for (const i of expect) for (const [k, v] of resultKeys(i, npc)) add(dom, k, v);
       add(dom, `t:${npc.id}`, 1);
       // The lines ahead of the one the step expects: every greeting, then the topic's up to it.
@@ -290,7 +292,7 @@ export function footprints(plans, src) {
 
   /** Why plan `p` would feel that its character played `q` before it, or null. */
   const feels = (p, q) => {
-    if (p.plan.kind === 'quest' && q.dom.has(`j:${p.plan.id}`)) return `journal ${p.plan.id}`;
+    if (p.plan.kind === 'quest' && q.dom.has(`j:${p.plan.quest ?? p.plan.id}`)) return `journal ${p.plan.quest ?? p.plan.id}`;
     if (p.plan.faction && (q.dom.has(`f:${p.plan.faction}`) || q.dom.has(`x:${p.plan.faction}`))) return `faction ${p.plan.faction}`;
     for (const a of p.needs) {
       if (q.dom.has(`n:${a}`)) return `${a} is not where the data puts it`;

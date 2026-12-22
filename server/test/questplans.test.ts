@@ -49,8 +49,8 @@ function info(o: { id: string; prev?: string; index?: number; disposition?: numb
   if (o.finished) subs.push(['QSTF', u8(1)]);
   return record('INFO', subs);
 }
-function npc(id: string, o: { faction?: string; rank?: number; script?: string; female?: boolean; race?: string } = {}): Buffer {
-  const npdt = Buffer.alloc(12); npdt.writeInt16LE(5, 0); npdt.writeUInt8(50, 2); npdt.writeUInt8(o.rank ?? 0, 4);
+function npc(id: string, o: { faction?: string; rank?: number; script?: string; female?: boolean; race?: string; level?: number } = {}): Buffer {
+  const npdt = Buffer.alloc(12); npdt.writeInt16LE(o.level ?? 5, 0); npdt.writeUInt8(50, 2); npdt.writeUInt8(o.rank ?? 0, 4);
   const subs: Sub[] = [['NAME', z(id)], ['RNAM', z(o.race ?? 'Dark Elf')], ['CNAM', z('Guard')], ['NPDT', npdt], ['FLAG', i32(o.female ? 1 : 0)]];
   if (o.faction) subs.push(['ANAM', z(o.faction)]);
   if (o.script) subs.push(['SCRI', z(o.script)]);
@@ -77,7 +77,7 @@ function run(recs: Buffer[], args: string[] = []) {
   const p = join(dir, 'Test.esm');
   writeFileSync(p, Buffer.concat([header(), ...recs]));
   const out = join(dir, 'out');
-  const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, ...args, p], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--endings', ...args, p], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const t = JSON.parse(readFileSync(join(out, 'plans.json'), 'utf8'));
   const byId = Object.fromEntries(t.plans.map((x: { id: string }) => [x.id, x]));
@@ -356,9 +356,9 @@ test('OT3-871: of two openers, the one no earlier line answers first wins (A2_6_
   const p = run([...quest('q_trial', [10, 15], 15),
     dial('begin', 0), info({ id: 'go', actor: 'sul', result: 'Journal q_trial 10' }),
     dial('third trial', 0),
+    info({ id: 'c1', actor: 'sul', conds: [['01500', 1]], result: 'Journal q_trial 15' }), // the answers stand first, as in the game's files
     info({ id: 'relics', actor: 'sul', conds: [['05IX3relic', 1]], result: 'Choice "c" 1' }),
     info({ id: 'held', actor: 'sul', conds: [['04JX3q_trial', 10]] }),
-    info({ id: 'c1', actor: 'sul', conds: [['01500', 1]], result: 'Journal q_trial 15' }),
     info({ id: 'plain', actor: 'sul', result: 'Choice "c" 1' }),
     npc('sul'), ...hall('sul')]).byId.q_trial;
   assert.deepEqual(stagesOf(p), [['talk', 10], ['talk', 15]]);
@@ -767,4 +767,212 @@ test('OT3-2308: a speaker whose own script hides them until another quest\'s sta
     npc('con', { script: 'constans' }), ...hall('con')];
   assert.deepEqual(run(recs('q_nine')).byId.q_end.steps[0].seams, [{ k: 'journal', quest: 'q_nine', value: 10 }]);
   assert.deepEqual(run(recs('q_end')).byId.q_end.steps[0].seams, [], 'the plan\'s own quest is not moved for it');
+});
+
+// ---- the planner against the engine's own rules (the quest matrix of 2026-12-22: 46 plans stopped where the game's rules stop them)
+type P = { act: string; stage: number; npc: string; topic: string | null; expectInfo: string; choices: { n: number; expectInfo: string }[]; seams: { k: string; [x: string]: unknown }[]; mayAnswerFirst?: string[]; [x: string]: unknown };
+const stepsOf = (p: { steps: P[] }) => p.steps.map((s) => [s.act, s.stage]);
+
+test('"Not ID x" means "not x" whatever it is compared with (filter.cpp Type_Inverted): rules_telvanni was asked of the one Telvanni who never answers it', () => {
+  const p = run([...quest('q_rules', [1], 1), dial('rules', 0), info({ id: 'r', faction: 'telv', conds: [['07XX0aqueen', 0]], result: 'Journal q_rules 1' }),
+    fact('telv', [0]), npc('aqueen', { faction: 'telv' }), npc('mage', { faction: 'telv' }), ...hall('aqueen', 'mage')]).byId;
+  assert.equal(p.q_rules.steps[0].npc, 'mage');
+});
+
+test('an earlier line with no Choice filter answers a choice too (ht_odirniran 60: Milyn Faram says goodbye once his first line wrote 50)', () => {
+  const p = run([...quest('q_od', [50, 60], 60), dial('od', 0),
+    info({ id: 'late', actor: 'milyn', conds: [['04JX3q_od', 50]], result: 'Goodbye' }),
+    info({ id: 'open', actor: 'milyn', result: 'Journal q_od 50\nChoice "Listen" 2' }),
+    info({ id: 'told', actor: 'milyn', conds: [['01500', 2]], result: 'Journal q_od 60' }),
+    npc('milyn'), ...hall('milyn')]).byId.q_od;
+  assert.ok(!p.steps.some((s: P) => s.choices?.some((c) => c.expectInfo === 'told') && !s.mayAnswerFirst?.includes('late')), JSON.stringify(p.steps));
+});
+
+test('a greeting that turns a vampire away by the speaker\'s level sends the plan to a speaker below it (va_vampmarara 10: Berwen)', () => {
+  const p = run([...quest('q_vamp', [10], 10), dial('greeting 2', 2), info({ id: 'hiss', conds: [['01603', 1], ['01613', 10]], result: 'Goodbye' }), dial('greeting 9', 2), info({ id: 'hi' }),
+    dial('rumors', 0), info({ id: 'v', conds: [['01600', 1]], result: 'Journal q_vamp 10' }), npc('berwen', { level: 12 }), npc('young', { level: 4 }), ...hall('berwen', 'young')]).byId.q_vamp;
+  assert.equal(p.steps[0].npc, 'young');
+});
+
+test('a disposition seam lifts no further than the line wants when a warmer line comes first, and lowers it when only the cold line will do (ic9_argonian_alms 10, town_tel_vos_ashur)', () => {
+  const p = run([...quest('q_alms', [10, 20], 20), ...quest('q_ash', [1], 1),
+    dial('alms', 0), info({ id: 'warm', actor: 'kilaya', disposition: 80, conds: [['04JX0q_alms', 10]], result: 'Journal q_alms 20' }), info({ id: 'warm0', actor: 'kilaya', disposition: 80 }),
+    info({ id: 'cool', actor: 'kilaya', disposition: 50, conds: [['04JX0q_alms', 0]], result: 'Journal q_alms 10' }),
+    dial('goods', 0), info({ id: 'camp', disposition: 30 }), info({ id: 'own', actor: 'ashur', result: 'Journal q_ash 1' }),
+    npc('kilaya'), npc('ashur'), ...hall('kilaya', 'ashur')]).byId;
+  const first = p.q_alms.steps[0] as P, lift = first.seams.find((x) => x.k === 'disposition')!;
+  assert.ok(lift && 45 + Number(lift.value) >= 50 && 45 + Number(lift.value) < 80, JSON.stringify(first.seams));
+  assert.equal(first.mayAnswerFirst, undefined);
+  const low = (p.q_ash.steps[0] as P).seams.find((x) => x.k === 'disposition')!;
+  assert.ok(low && 45 + Number(low.value) < 30, JSON.stringify(p.q_ash.steps[0].seams));
+});
+
+test('a line for outsiders is passed by joining, a line about the living by the death (mg_dwarves 10, tg_ss_generosity1, hh_odirniran 50)', () => {
+  const p = run([...quest('q_dwarf', [10], 10), ...quest('q_trip', [50], 50),
+    dial('duties', 0), info({ id: 'outsider', faction: 'mages', conds: [['01460', 0]] }), info({ id: 'd', actor: 'treb', result: 'Journal q_dwarf 10' }),
+    dial('travel', 0), info({ id: 'not yet', actor: 'ved', conds: [['06DX0milyn', 0]] }), info({ id: 't', actor: 'ved', result: 'Journal q_trip 50' }),
+    fact('mages', [0]), npc('treb', { faction: 'mages', rank: 5 }), npc('ved'), npc('milyn'), ...hall('treb', 'ved', 'milyn')]).byId;
+  assert.deepEqual(p.q_dwarf.steps[0].seams, [{ k: 'faction', id: 'mages', rank: 1 }]);
+  assert.deepEqual([p.q_trip.steps[0].seams.map((x: P['seams'][0]) => [x.k, x.npc]), p.q_trip.steps[0].mayAnswerFirst], [[['dead', 'milyn']], undefined]);
+});
+
+test('RankRequirement 3 is met with the faction\'s own table for the next rank (mg_advancement 10), and a readmission with the gold it costs (readmit:thieves guild)', () => {
+  const p = run([...quest('q_adv', [10], 10),
+    dial('advancement', 0), info({ id: 'not ready', faction: 'mages', conds: [['01020', 0]] }), info({ id: 'up', faction: 'mages', pcFaction: 'mages', conds: [['01020', 3]], result: 'Journal q_adv 10' }),
+    dial('amends', 0), info({ id: 'poor', faction: 'mages', conds: [['01390', 1], ['05IX4gold_001', 1000], ['02sX2expmages', 2]] }), info({ id: 'ask', faction: 'mages', conds: [['01390', 1], ['02sX2expmages', 2]], result: 'Choice "Pay" 1' }),
+    info({ id: 'paid', faction: 'mages', conds: [['01500', 1]], result: 'Player->RemoveItem gold_001 1000\nPCClearExpelled' }),
+    fact('mages', [5, 6, 7, 8]), npc('edwinna', { faction: 'mages', rank: 5 }), ...hall('edwinna')]).byId;
+  const s = p.q_adv.steps[0] as P;
+  assert.equal(s.mayAnswerFirst, undefined);
+  assert.ok(!s.seams.some((x) => x.k === 'unsupported'), JSON.stringify(s.seams));
+  assert.deepEqual([...new Set(s.seams.map((x) => x.k))].sort(), ['attribute', 'faction', 'reputation', 'skill']);
+  assert.ok(p['readmit:mages'].steps[0].seams.some((x: P['seams'][0]) => x.k === 'item' && x.id === 'gold_001' && Number(x.n) >= 1000), JSON.stringify(p['readmit:mages'].steps[0].seams));
+});
+
+test('what the plan\'s own lines did counts: a local they set, a speaker they took away, a stage their greeting wrote (merc_calvus 11, hh_ebonydelivery 100, mv_cultistvictim 50)', () => {
+  const p = run([...quest('q_hire', [1, 11], 11), ...quest('q_cult', [40, 50], 50), scpt('merc', 'begin merc\nshort companion\nend'),
+    dial('hire', 0), info({ id: 'busy', actor: 'calvus', conds: [['03LX0companion', 1]] }), info({ id: 'again', actor: 'calvus', conds: [['04JX0q_hire', 1]], result: 'Journal q_hire 11' }),
+    info({ id: 'first', actor: 'calvus', conds: [['04JX0q_hire', 0]], result: 'Set companion to 1\nJournal q_hire 1' }),
+    dial('greeting 5', 2), info({ id: 'freed', actor: 'malexa', conds: [['04JX0q_cult', 40]], result: 'Journal q_cult 50' }),
+    dial('escape', 0), info({ id: 'e', actor: 'malexa', conds: [['04JX0q_cult', 40]], result: 'Journal q_cult 50' }), dial('cult', 0), info({ id: 'c', actor: 'malexa', conds: [['04JX0q_cult', 0]], result: 'Journal q_cult 40' }),
+    npc('calvus', { script: 'merc' }), npc('malexa'), ...hall('calvus', 'malexa')]).byId;
+  assert.deepEqual((p.q_hire.steps[1] as P).seams, [{ k: 'local', npc: 'calvus', name: 'companion', value: 0 }]);
+  assert.deepEqual([p.q_cult.steps[1].topic, p.q_cult.steps[1].expectInfo], [null, 'freed'], 'the greeting is what writes 50');
+});
+
+test('a line that waits for a local below zero, or for a character with no clothes or costly ones, has a hook (merc_calvus_quit, hh_crassius 100, hh_disguisedarmor 50)', () => {
+  const p = run([...quest('q_quit', [1], 1), ...quest('q_bare', [100], 100), ...quest('q_rich', [50], 50), scpt('merc', 'begin merc\nfloat minimumprofit\nend'),
+    dial('greeting 1', 2), info({ id: 'quit', actor: 'calvus', conds: [['03LX4minimumprofit', 0]], result: 'Journal q_quit 1' }),
+    info({ id: 'bare', actor: 'curio', conds: [['01425', 0]], result: 'Journal q_bare 100' }),
+    info({ id: 'shabby', actor: 'nem', conds: [['01425', 167]], result: 'Goodbye' }),
+    dial('orphan', 0), info({ id: 'o', actor: 'nem', result: 'Journal q_rich 50' }),
+    npc('calvus', { script: 'merc' }), npc('curio'), npc('nem'), ...hall('calvus', 'curio', 'nem')]).byId;
+  assert.deepEqual(p.q_quit.steps[0].seams, [{ k: 'local', npc: 'calvus', name: 'minimumprofit', value: -1 }]);
+  assert.deepEqual(p.q_bare.steps[0].seams, [{ k: 'clothes', value: 0 }]);
+  assert.deepEqual(p.q_rich.steps[0].seams, [{ k: 'clothes', value: 168 }]);
+});
+
+// ---- the other way through a quest
+test('a stage only a character who took the other way can reach gets a plan of its own, played from the start with no hook on its journal (hh_bankfraud 100/110, il_courtesy 100/110)', () => {
+  const p = run([...quest('q_fraud', [10, 50, 60, 65, 100, 110], 110), dial('orders', 0),
+    info({ id: 'told all', actor: 'odral', conds: [['04JX3q_fraud', 60]], result: 'Journal q_fraud 110' }),
+    info({ id: 'told some', actor: 'odral', conds: [['04JX3q_fraud', 50]], result: 'Journal q_fraud 100' }),
+    info({ id: 'job', actor: 'odral', conds: [['04JX0q_fraud', 0]], result: 'Journal q_fraud 10' }),
+    dial('vault', 0), info({ id: 'more', actor: 'baren', conds: [['04JX0q_fraud', 50]], result: 'Journal q_fraud 60' }), info({ id: 'most', actor: 'baren', conds: [['04JX0q_fraud', 60]], result: 'Journal q_fraud 65' }), info({ id: 'some', actor: 'baren', conds: [['04JX0q_fraud', 10]], result: 'Journal q_fraud 50' }),
+    npc('odral'), npc('baren'), ...hall('odral', 'baren')]).byId;
+  assert.deepEqual(stepsOf(p.q_fraud), [['talk', 10], ['talk', 50], ['talk', 60], ['talk', 65], ['talk', 110]]);
+  const other = p['q_fraud+100'];
+  assert.ok(other, Object.keys(p).join());
+  assert.deepEqual([other.kind, other.quest, stepsOf(other)], ['quest', 'q_fraud', [['talk', 10], ['talk', 50], ['talk', 100]]]);
+  assert.ok(![...p.q_fraud.steps, ...other.steps].some((s: P) => s.mayAnswerFirst || s.seams.length), 'nothing of it is a hook');
+  assert.match(p.q_fraud.skipped.find((x: { stage: number }) => x.stage === 100).why, /q_fraud\+100/);
+});
+
+test('a stage no way reaches in the game\'s own rules is said to be so, and is not asked for (ht_odirniran 60)', () => {
+  const p = run([...quest('q_od', [50, 60, 100], 100), dial('od', 0),
+    info({ id: 'late', actor: 'milyn', conds: [['04JX3q_od', 50]], result: 'Goodbye' }),
+    info({ id: 'told', actor: 'milyn', conds: [['01500', 2]], result: 'Journal q_od 60' }),
+    info({ id: 'open', actor: 'milyn', result: 'Journal q_od 50\nChoice "Listen" 2' }),
+    dial('end', 0), info({ id: 'e', actor: 'aryon', conds: [['04JX3q_od', 50]], result: 'Journal q_od 100' }),
+    npc('milyn'), npc('aryon'), ...hall('milyn', 'aryon')]).byId;
+  assert.deepEqual(stepsOf(p.q_od), [['talk', 50], ['talk', 100]]);
+  assert.match(p.q_od.skipped.find((x: { stage: number }) => x.stage === 60).why, /no way.*late/);
+  assert.equal(p['q_od+60'], undefined);
+});
+
+// ---- what the runner is asked to do beyond one line in one talk
+test('a line behind a random one is asked for again, a line that writes the same stage counts as it (hospitality_papers, town_balmora 5; bm_morale 55)', () => {
+  const p = run([...quest('q_rnd', [1], 1), ...quest('q_mor', [55], 55),
+    dial('advice', 0), info({ id: 'dice', actor: 'dahni', conds: [['02fX4random100', 50]] }), info({ id: 'adv', actor: 'dahni', conds: [['02fX4random100', 70]], result: 'Journal q_rnd 1' }),
+    dial('booze', 0), info({ id: 'thanks', actor: 'guard', result: 'Journal q_mor 55' }), info({ id: 'fine', actor: 'guard', result: 'Journal q_mor 55' }),
+    npc('dahni'), npc('guard'), ...hall('dahni', 'guard')]).byId;
+  const r = p.q_rnd.steps[0] as P, m = p.q_mor.steps[0] as P;
+  assert.deepEqual([r.again, r.mayAnswerFirst, r.seams], [true, undefined, []]);
+  const said = [m.expectInfo, ...((m.sameInfo as string[] | undefined) ?? [])].sort();
+  assert.ok(said.includes('thanks'), said.join());
+  assert.equal(m.mayAnswerFirst, undefined);
+});
+
+test('a topic whose speaker turns the character away at the next talk is asked in the same one (va_vampcurse 30: Mastrius at exactly 20)', () => {
+  const p = run([...quest('q_curse', [10, 20, 30], 30), dial('greeting 2', 2),
+    info({ id: 'g1', actor: 'mast', conds: [['04JX4q_curse', 20]], result: 'Journal q_curse 10' }), info({ id: 'g2', actor: 'mast', conds: [['04JX2q_curse', 20]] }), info({ id: 'die', result: 'StartCombat Player\nGoodbye' }),
+    dial('prison', 0), info({ id: 'a', actor: 'mast', conds: [['04JX0q_curse', 10]], result: 'Journal q_curse 20' }),
+    dial('escape', 0), info({ id: 'b', actor: 'mast', conds: [['04JX4q_curse', 30]], result: 'Journal q_curse 30' }), npc('mast'), ...hall('mast')]).byId.q_curse;
+  assert.deepEqual(stepsOf(p), [['talk', 10], ['talk', 30]]);
+  assert.deepEqual([p.steps[1].topic, p.steps[1].before], ['escape', [{ stage: 20, topic: 'prison', expectInfo: 'a', choices: [] }]]);
+});
+
+test('a speaker a script puts at one of several places has them all, a victim a script brings has the place and the order (co_9 50: Carnius Magius; tg_killienith 100: Ranes Ienith; ms_badpets 150)', () => {
+  const p = run([...quest('q_nine', [10, 50], 50), ...quest('q_kill', [100], 100), ...quest('q_rats', [150], 150),
+    scpt('timer', 'begin timer\nshort initialized\nshort loc\nif ( initialized == 0 )\nif ( GetJournalIndex "q_nine" >= 10 )\nset loc to Random 2\nif ( loc == 0 )\n"carnius"->PositionCell 9000 100 5 0 "Woods"\nelseif ( loc == 1 )\n"carnius"->PositionCell 17000 100 5 0 "Plain"\nendif\nset initialized to 1\nendif\nendif\nend'),
+    scpt('navilscript', 'begin navilscript\nif ( OnDeath == 1 )\nPlaceAtPC "ranes" 1 128 1\nendif\nend'),
+    dial('report', 0), info({ id: 'r10', actor: 'carnius', conds: [['04JX0q_nine', 0]], result: 'Journal q_nine 10' }), info({ id: 'r50', actor: 'carnius', conds: [['04JX0q_nine', 10]], result: 'Journal q_nine 50' }),
+    dial('ienith', 0), info({ id: 'both', actor: 'stacey', conds: [['06DX3ranes', 1], ['06DX3navil', 1]], result: 'Journal q_kill 100' }),
+    dial('sale', 0), info({ id: 'buy', actor: 'rerlas', conds: [['01501', 9]], result: 'PlaceAtPC, rat, 1, 256, 0' }), info({ id: 'six', actor: 'rerlas', conds: [['06DX3rat', 6]], result: 'Journal q_rats 150' }),
+    npc('carnius'), npc('stacey'), npc('rerlas'), npc('navil', { script: 'navilscript' }), npc('ranes'), npc('rat'), ...hall('carnius', 'stacey', 'rerlas'), cell('Villa', [['navil', 1, 2, 3]])]).byId;
+  assert.deepEqual((p.q_nine.steps[1].spots as { cell: string }[]).map((x) => x.cell), ['1,0', '2,0']);
+  assert.deepEqual(p.q_kill.steps[0].seams.map((x: P['seams'][0]) => [x.npc, x.cell]), [['navil', 'villa'], ['ranes', 'villa']]);
+  assert.deepEqual(p.q_rats.steps[0].seams, [{ k: 'dead', npc: 'rat', n: 6, bring: true }]);
+});
+
+test('a line for every place but this one, for a bare hand, or for fewer dead does not come first (a1_7huleeyainformant 2, tg_ss_generosity1 10, eb_pest 40)', () => {
+  const p = run([...quest('q_hul', [2], 2), ...quest('q_glove', [10], 10), ...quest('q_rat', [40], 40),
+    scpt('glovescript', 'begin glovescript\nshort onpcequip\nif ( onpcequip == 1 )\nset wears to 1\nelse\nset wears to 0\nendif\nend'), record('GLOB', [['NAME', z('wears')], ['FNAM', raw('s')], ['FLTV', f32(0)]]),
+    dial('fools', 0), info({ id: 'elsewhere', actor: 'hul', conds: [['0BXX0Hall', 1]] }), info({ id: 'here', actor: 'hul', result: 'Journal q_hul 2' }),
+    dial('locket', 0), info({ id: 'no glove', actor: 'stacey', conds: [['02fX0wears', 0]] }), info({ id: 'glove', actor: 'stacey', result: 'Journal q_glove 10' }),
+    dial('rats', 0), info({ id: 'some', actor: 'aud', conds: [['06DX4vermin', 10]] }), info({ id: 'all', actor: 'aud', conds: [['06DX3vermin', 10]], result: 'Journal q_rat 40' }),
+    npc('hul'), npc('stacey'), npc('aud'), npc('vermin'), ...hall('hul', 'stacey', 'aud', 'vermin')]).byId;
+  assert.deepEqual([p.q_hul.steps[0].expectInfo, p.q_hul.steps[0].mayAnswerFirst, p.q_hul.steps[0].seams], ['here', undefined, []]);
+  assert.deepEqual([p.q_glove.steps[0].mayAnswerFirst, p.q_glove.steps[0].seams], [undefined, [{ k: 'global', name: 'wears', value: 1 }]]);
+  assert.deepEqual([p.q_rat.steps[0].mayAnswerFirst, p.q_rat.steps[0].seams[0].n], [undefined, 10]);
+});
+
+test('a menu whose every answer matters is answered before the speaker is asked anything else; one with a "not now" is left with it (mv_thieftrader 15, finding 436)', () => {
+  const p = run([...quest('q_menu', [10, 15, 20], 20), ...quest('q_shy', [10, 15], 15),
+    dial('favor', 0), info({ id: 'yes', actor: 'lucan', conds: [['01500', 1]], result: 'Journal q_menu 20' }), info({ id: 'no', actor: 'lucan', conds: [['01500', 2]], result: 'StartCombat Player' }),
+    info({ id: 'ask', actor: 'lucan', conds: [['04JX0q_menu', 0]], result: 'Journal q_menu 10\nChoice "Yes" 1 "No" 2' }),
+    dial('brother', 0), info({ id: 'b', actor: 'lucan', conds: [['04JX0q_menu', 10]], result: 'Journal q_menu 15' }),
+    dial('job', 0), info({ id: 'later', actor: 'shy', conds: [['01500', 2]], result: 'Goodbye' }), info({ id: 'go', actor: 'shy', conds: [['01500', 1]], result: 'Journal q_shy 99' }),
+    info({ id: 'offer', actor: 'shy', conds: [['04JX0q_shy', 0]], result: 'Journal q_shy 10\nChoice "Yes" 1 "Later" 2' }),
+    dial('gossip', 0), info({ id: 'g', actor: 'shy', conds: [['04JX0q_shy', 10]], result: 'Journal q_shy 15' }),
+    npc('lucan'), npc('shy'), ...hall('lucan', 'shy')]).byId;
+  // His first question is over once the journal reads 10, so only the open menu leads on to 20.
+  assert.deepEqual(stepsOf(p.q_menu), [['talk', 10], ['talk', 20]]);
+  assert.deepEqual([p.q_menu.steps[1].expectInfo, p.q_menu.steps[1].choices.map((c: { n: number }) => c.n), p.q_menu.steps[0].leave], ['ask', [1], undefined]);
+  assert.match(p.q_menu.skipped.find((x: { stage: number }) => x.stage === 15).why, /menu of INFO ask is answered before/);
+  assert.deepEqual([stepsOf(p.q_shy), p.q_shy.steps[0].leave], [[['talk', 10], ['talk', 15]], 2]);
+});
+
+test('the bribe that keeps the journal under the kill leads to the line the kill shuts (tr09_journalist 100)', () => {
+  const p = run([...quest('q_news', [40, 60, 70, 80, 100, 130], 130), dial('greeting 1', 2),
+    info({ id: 'bye', actor: 'trels', conds: [['04JX3q_news', 60]], result: 'Goodbye' }), info({ id: 'pay', actor: 'trels', conds: [['01500', 1]], result: 'Journal q_news 60\nGoodbye' }), info({ id: 'threat', actor: 'trels', conds: [['01500', 2]], result: 'Journal q_news 70\nGoodbye' }),
+    info({ id: 'what', actor: 'trels', conds: [['04JX0q_news', 40]], result: 'Choice "Pay" 1 "Threaten" 2' }),
+    dial('writer', 0), info({ id: 'well done', actor: 'tien', conds: [['04JX3q_news', 80]], result: 'Journal q_news 130' }), info({ id: 'spent', actor: 'tien', conds: [['04JX3q_news', 60]], result: 'Journal q_news 100' }), info({ id: 'find', actor: 'tien', conds: [['04JX0q_news', 0]], result: 'Journal q_news 40' }),
+    dial('fight', 0), info({ id: 'f', actor: 'ten', conds: [['04JX3q_news', 40], ['04JX4q_news', 80]], result: 'Journal q_news 80' }),
+    npc('trels'), npc('tien'), npc('ten'), ...hall('trels', 'tien', 'ten')]).byId;
+  const all = new Set((Object.values(p) as { id: string; quest?: string; steps: unknown }[]).filter((x) => x.id === 'q_news' || x.quest === 'q_news').flatMap((x) => (x.steps as P[]).filter((s) => !s.mayAnswerFirst && s.act === 'talk').map((s) => s.stage)));
+  assert.ok(all.has(60) && all.has(100) && all.has(130), [...all].join());
+});
+
+test('a stage the main path went past on another branch gets a way of its own (mv_strayedpilgrim 100, bm_trial 200)', () => {
+  const p = run([...quest('q_lost', [10, 20, 30, 40, 100], 100), dial('friend', 0),
+    info({ id: 'left', actor: 'pil', conds: [['01500', 1]], result: 'Journal q_lost 20\nGoodbye' }), info({ id: 'came', actor: 'pil', conds: [['01500', 2]], result: 'Journal q_lost 30\nGoodbye' }),
+    info({ id: 'ask', actor: 'pil', conds: [['04JX0q_lost', 10]], result: 'Choice "Go" 1 "Come" 2' }), info({ id: 'hi', actor: 'pil', conds: [['04JX0q_lost', 0]], result: 'Journal q_lost 10' }),
+    dial('home', 0), info({ id: 'h', actor: 'hem', conds: [['04JX0q_lost', 30]], result: 'Journal q_lost 40' }), info({ id: 'thanks', actor: 'hem', conds: [['04JX0q_lost', 40]], result: 'Journal q_lost 100' }),
+    npc('pil'), npc('hem'), ...hall('pil', 'hem')]).byId;
+  const all = (Object.values(p) as { id: string; quest?: string; steps: unknown }[]).filter((x) => x.id === 'q_lost' || x.quest === 'q_lost').map((x) => (x.steps as P[]).map((s) => s.stage).join(' '));
+  assert.ok(all.some((x) => x.endsWith('30 40 100')) && all.some((x) => x.startsWith('10 20')), all.join(' | '));
+});
+
+test('a journal never goes back: a stage that wants another quest at an earlier stage than the plan put it gets a character of its own (co_11 20: Falco wants CO_10 at 100, Carnius at 110)', () => {
+  const p = run([...quest('q_side', [10, 20, 60], 60), ...quest('q_vote', [100, 110], 110), dial('guards', 0),
+    info({ id: 'carnius', actor: 'car', conds: [['04JX0q_vote', 110]], result: 'Journal q_side 10' }), info({ id: 'falco', actor: 'fal', conds: [['04JX0q_vote', 100]], result: 'Journal q_side 20' }),
+    dial('done', 0), info({ id: 'end', actor: 'car', conds: [['04JX3q_side', 10]], result: 'Journal q_side 60' }),
+    npc('car'), npc('fal'), ...hall('car', 'fal')]).byId;
+  const plans = (Object.values(p) as { id: string; quest?: string; steps: unknown }[]).filter((x) => x.id === 'q_side' || x.quest === 'q_side');
+  for (const x of plans) {
+    let at = 0;
+    for (const s of x.steps as P[]) for (const g of s.seams) if (g.k === 'journal' && g.quest === 'q_vote') { assert.ok(Number(g.value) >= at, `${x.id}@${s.stage}: q_vote ${at} -> ${g.value}`); at = Number(g.value); }
+  }
+  assert.ok(plans.some((x) => (x.steps as P[]).some((s) => s.stage === 10)) && plans.some((x) => (x.steps as P[]).some((s) => s.stage === 20)), plans.map((x) => `${x.id}: ${(x.steps as P[]).map((s) => s.stage).join(' ')}`).join(' | '));
 });

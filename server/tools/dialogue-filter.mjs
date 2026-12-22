@@ -122,7 +122,7 @@ export function answer(db, { npc, topic, cell = '', state = {} }) {
       if (info.actor && info.actor !== n.id) continue;
       tried++;
       const v = judge(db, { ...info, dial: dn }, n, cell, state);
-      if (v === true) return { info: info.id, text: info.text, result: info.result, dial: dn, unsure, tried };
+      if (v === true) return { info: info.id, text: info.text, result: info.result, dial: dn, choice: info.conds.some((c) => { const k = decodeCond(c); return k.kind === 'func' && k.fn === 50; }), unsure, tried };
       if (typeof v === 'string') unsure.push({ id: info.id, why: v });
     }
   }

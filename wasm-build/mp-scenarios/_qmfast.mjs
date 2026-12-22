@@ -41,6 +41,8 @@ export const CHURN = [
 
 /** Which tier a plan plays in, 1 first, and why. `ran`: did a matrix run play it before 2026-12-04? */
 export function priorityOf(plan, audit, ran) {
+  // Another ending of a quest whose own plan comes earlier (quest-plans.mjs otherWays): last.
+  if (plan.quest) return { tier: 5, why: [`another way through ${plan.quest}`] };
   const row = audit.get(String(plan.id).toLowerCase());
   const why = [];
   if (row?.fixed.length) why.push(`fixed ${row.fixed.join(', ')}`);
@@ -291,7 +293,7 @@ export function strays(before, now, mine, others) {
 /** The hours of a selection. Before any fast run the numbers are the model's (talk 6 s, a seam 0.7 s,
  *  a kill 12 s, a script stage 14 s, a boot 16 s, a new shared body 240 s); a run writes its own
  *  seconds into the result files, and measuredPace makes the rest of the estimate from them. */
-export const STEP_S = { talk: 6, kill: 12, script: 14, hook: 2, seam: 0.7, dead: 10, boot: 16 };
+export const STEP_S = { talk: 6, kill: 12, script: 14, hook: 2, seam: 0.7, dead: 10, boot: 45 }; // boot: 35, 41 and 58 s apart in the trial of 2026-12-22 (WebGL2, others playing)
 export const planSeconds = (p, s = STEP_S) => (p.steps ?? []).reduce((a, x) => a + (s[x.act] ?? s.talk) + (x.seams ?? []).reduce((b, m) => b + (m.k === 'dead' ? s.dead : s.seam), 0), 0);
 export function estimateFast(bundles, { seats = 6, pair = false, s = STEP_S } = {}) {
   const teams = pair ? Math.max(1, Math.floor(seats / 2)) : seats;

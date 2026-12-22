@@ -14,13 +14,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { estimateFast, leftOf, measuredPace, pack, readResults, report } from './_qmfast.mjs';
 import { auditOf, choose, modelRows } from './s2073-quest-matrix-fast.mjs';
 
-const TIER = { 1: 'never played, and its code changed since 2026-12-04', 2: 'never played', 3: 'played before, its code changed', 4: 'played before' };
+const TIER = { 1: 'never played, and its code changed since 2026-12-04', 2: 'never played', 3: 'played before, its code changed', 4: 'played before', 5: 'another way through a quest: its other endings' };
 
 /** The rows of the estimate for one mode, and their sum. */
 export function estimateMode({ plans, foot, tierOf, results, mode, seats, size, minutes }) {
   const open = leftOf(plans, results), pace = measuredPace(plans, results), pair = mode === 'pair';
   const est = (ps) => estimateFast(pack(ps, foot, { size, tierOf }), { seats, pair, ...(pace ? { s: pace.s } : {}) });
-  const rows = [1, 2, 3, 4].map((tier) => ({ tier, plans: open.filter((p) => tierOf(p) === tier) })).filter((r) => r.plans.length).map((r) => ({ tier: r.tier, n: r.plans.length, ...est(r.plans) }));
+  const rows = [1, 2, 3, 4, 5].map((tier) => ({ tier, plans: open.filter((p) => tierOf(p) === tier) })).filter((r) => r.plans.length).map((r) => ({ tier: r.tier, n: r.plans.length, ...est(r.plans) }));
   const all = open.length ? est(open) : { hours: 0, boots: 0 };
   return { rows, n: open.length, hours: all.hours, boots: all.boots, slices: Math.ceil(all.hours * 60 / minutes), pace };
 }

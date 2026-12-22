@@ -16,9 +16,11 @@
 # --fast (OT3-2188): the same plans through s2073, about ten plans to a character and six browsers
 # in one world, in slices of --minutes (default 110) that go on where the last one stopped:
 #     run-quest-matrix.sh --fast [--modes "solo pair"] [--tiers "1 2"] [--slices n] [--minutes 110] \
-#       [--presets ...] [--model] [--out <dir inside the checkout>] [--dry-run | --estimate | --merge-only]
+#       [--presets ...] [--model] [--endings] [--out <dir inside the checkout>] [--dry-run | --estimate | --merge-only]
 #   --slices n    stop after n slices (default: until nothing is left); the same command goes on
-#   --tiers       1 never played and changed since 2026-12-04, 2 never played, 3 changed, 4 the rest
+#   --tiers       1 never played and changed since 2026-12-04, 2 never played, 3 changed, 4 the rest,
+#                 5 what --endings adds
+#   --endings     also the other endings of the quests, a plan each ("hh_bankfraud+100"), after all the rest
 #   --model       first play them without an engine (server/bots/questmodel.ts: CPU only, about 15 min),
 #                 so the report can tell a fault of the plan from a defect
 #   --estimate    the hours of what is left, from the pace measured in <out> once there is one
@@ -65,6 +67,7 @@ MINUTES=110
 SLICES=0
 TIERS=""
 MODEL=""
+ENDINGS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --presets) PRESETS="$2"; shift 2 ;;
@@ -79,6 +82,7 @@ while [ $# -gt 0 ]; do
     --slices) SLICES="$2"; shift 2 ;;
     --tiers) TIERS="$2"; shift 2 ;;
     --model) MODEL=1; shift ;;
+    --endings) ENDINGS=--endings; shift ;;
     -h|--help) sed -n '2,/^set -euo/{/^set -euo/!p}' "$0"; exit 0 ;;
     *) echo "run-quest-matrix.sh: unknown argument $1" >&2; exit 2 ;;
   esac
@@ -90,7 +94,7 @@ for p in $PRESETS; do
   case " $ALL_PRESETS " in *" $p "*) ;; *) echo "run-quest-matrix.sh: no preset \"$p\" (presets: $ALL_PRESETS)" >&2; exit 2 ;; esac
 done
 [ -n "$PRESETS" ] || { echo "run-quest-matrix.sh: no preset selected" >&2; exit 2; }
-if [ -z "$FAST" ] && [ -n "$TIERS$MODEL" ]; then echo "run-quest-matrix.sh: --tiers and --model need --fast" >&2; exit 2; fi
+if [ -z "$FAST" ] && [ -n "$TIERS$MODEL$ENDINGS" ]; then echo "run-quest-matrix.sh: --tiers, --model and --endings need --fast" >&2; exit 2; fi
 if [ -n "$ESTIMATE" ] && [ -z "$FAST" ]; then
   PLANS_DIR="$(mktemp -d)"
   node server/tools/quest-plans.mjs --out-dir "$PLANS_DIR" --data-dir "${MWDATA_DIR:-play/mwdata}" >/dev/null
@@ -113,8 +117,9 @@ if [ -n "$FAST" ]; then
   mkdir -p "$OUT"
   DATA="${MWDATA_DIR:-play/mwdata}"
   # The plans and who clashes with whom, once per folder: every slice and the model play the same.
-  if [ ! -s "$OUT/plans.json" ] || [ ! -s "$OUT/foot.json" ]; then
-    node server/tools/quest-plans.mjs --out-dir "$OUT" --data-dir "$DATA" >/dev/null
+  has=""; if head -c 300 "$OUT/plans.json" 2>/dev/null | grep -q '"endings":true'; then has=--endings; fi
+  if [ ! -s "$OUT/plans.json" ] || [ ! -s "$OUT/foot.json" ] || [ "$has" != "$ENDINGS" ]; then
+    node server/tools/quest-plans.mjs $ENDINGS --out-dir "$OUT" --data-dir "$DATA" >/dev/null
     node server/tools/quest-foot.mjs --plans "$OUT/plans.json" --out "$OUT/foot.json" --data-dir "$DATA" >/dev/null
   fi
   export S2073_DIR="$OUT" S2073_MINUTES="$MINUTES" S2073_HEAD="$HEAD_SHA" S2073_TIERS="$TIERS"
