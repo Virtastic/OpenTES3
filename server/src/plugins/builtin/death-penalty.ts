@@ -11,7 +11,7 @@
 import type { Plugin, PluginApi, PluginPlayer } from '../api';
 
 function apply(api: PluginApi, player: PluginPlayer): void {
-  if (api.config.rules.deathPenalty === 'none') return;
+  if (api.config.rules.deathPenalty === 'none' || api.config.rules.deathPenalty === 'weakened') return;
   api.log('warn', 'death_penalty.unknown_mode', { id: player.id, mode: api.config.rules.deathPenalty });
 }
 

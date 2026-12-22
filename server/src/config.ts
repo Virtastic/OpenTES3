@@ -405,7 +405,9 @@ export interface Config {
     respawnX: number;
     respawnY: number;
     respawnZ: number;
-    deathPenalty: 'none';
+    /** Optional cooldown in seconds before a solo/straight respawn fires (0 = instant). */
+    respawnDelaySec?: number;
+    deathPenalty: 'none' | 'weakened';
     pvp: boolean;
     // An accepted duel is consent whatever `pvp` says (pvp governs open/flagged PvP only).
     duels: boolean;
@@ -975,7 +977,7 @@ function optNum(t: Tree, sec: string, key: string, dflt: number): number {
  */
 export const ENUM_OPTIONS = {
   'content.enforce': ['strict', 'hashes', 'sizes', 'names', 'off'],
-  'rules.deathPenalty': ['none'],
+  'rules.deathPenalty': ['none', 'weakened'],
   'rules.pvpZone': ['all', 'wilderness', 'none'],
   'rules.sayScope': ['world', 'proximity'],
   'rules.timeSkip': ['anyone', 'owner', 'off'],
@@ -1289,6 +1291,14 @@ function validate(t: Tree): Config {
       respawnX: reqSignedNum(t, 'rules', 'respawnX'),
       respawnY: reqSignedNum(t, 'rules', 'respawnY'),
       respawnZ: reqSignedNum(t, 'rules', 'respawnZ'),
+      respawnDelaySec: (() => {
+        const v = (t['rules'] as Tree | undefined)?.['respawnDelaySec'];
+        if (v === undefined) return 0;
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 300) {
+          fail('[rules].respawnDelaySec', 'a number between 0 and 300');
+        }
+        return v;
+      })(),
       deathPenalty: reqEnum(t, 'rules', 'deathPenalty', ENUM_OPTIONS['rules.deathPenalty']),
       pvp: reqBool(t, 'rules', 'pvp'),
       duels: optBool(t, 'rules', 'duels', true),

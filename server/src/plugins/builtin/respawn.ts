@@ -41,6 +41,26 @@ const downedOf = (api: PluginApi) => {
   return m;
 };
 
+const cooldownBy = new WeakMap<PluginApi, Map<number, ReturnType<typeof setTimeout>>>();
+const cooldownOf = (api: PluginApi) => {
+  let m = cooldownBy.get(api);
+  if (!m) cooldownBy.set(api, (m = new Map()));
+  return m;
+};
+
+function scheduleOrRun(api: PluginApi, player: PluginPlayer, run: () => void): void {
+  const delaySec = api.config.rules.respawnDelaySec ?? 0;
+  if (!(delaySec > 0)) { run(); return; }
+  const cooldown = cooldownOf(api);
+  if (cooldown.has(player.id)) return;
+  const ms = Math.round(delaySec * 1000);
+  const timer = setTimeout(() => { cooldown.delete(player.id); run(); }, ms);
+  timer.unref?.();
+  cooldown.set(player.id, timer);
+  api.chat(player.id, serverLine(msg('srv.respawn.cooldown', { s: Math.max(1, Math.round(delaySec)) })));
+  api.log('info', 'respawn.cooldown', { id: player.id, delaySec });
+}
+
 const EXTERIOR = /^-?\d+,-?\d+$/;
 
 // OT3-175: the only cost of dying. A SECOND return to a shrine within REPEAT_MS comes back at
@@ -115,9 +135,12 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
   }
 
   // OT3-163: a duel or Arena death was agreed to; it neither weakens nor counts.
-  const weak = !api.diedInDuel?.(player.id) && weakened(api, player);
+  const duel = !!api.diedInDuel?.(player.id);
+  const repeatWeak = !duel && weakened(api, player);
+  const penaltyWeak = !duel && r.deathPenalty === 'weakened';
+  const weak = repeatWeak || penaltyWeak;
   api.sendEvent(player.id, 'PlayerResurrect', { ...dest, restoreHp: true, ...(weak ? { weakened: true } : {}) });
-  if (weak) api.chat(player.id, serverLine(msg('srv.respawn.weakened')));
+  if (weak) api.chat(player.id, serverLine(msg(repeatWeak ? 'srv.respawn.weakened' : 'srv.respawn.penalty_weakened')));
   api.log('info', 'respawn.sent', {
     id: player.id, cellKey: dest.cellKey,
     via: settlement ? `settlement:${town!.name}` : configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
@@ -135,6 +158,7 @@ export function respawnDowned(api: PluginApi, player: PluginPlayer, reason: stri
 
 /** OT3-294: [rules] downed = true. The state machine decides; this plugin says where. */
 function onDeathDowned(api: PluginApi, player: PluginPlayer) {
+  if (cooldownOf(api).has(player.id)) return;
   const r = api.downed!.onDeath(player.id);
   if (r === 'again') { respawnNow(api, player); return; }
   if (r !== 'respawn') return;
@@ -146,7 +170,7 @@ function onDeathDowned(api: PluginApi, player: PluginPlayer) {
     for (const p of api.players()) if (api.posOfPlayer?.(p.id)?.cellKey === cell) told.add(p.id);
   }
   for (const id of told) api.chat(id, serverLine(msg('srv.respawn.fallen', { name: player.name })));
-  respawnDowned(api, player, 'straight');
+  scheduleOrRun(api, player, () => respawnDowned(api, player, 'straight'));
 }
 
 export const respawn: Plugin = {
@@ -154,9 +178,9 @@ export const respawn: Plugin = {
 
   onPlayerDeath(api, player) {
     if (api.config.rules.downed === true && api.downed) { onDeathDowned(api, player); return; }
-    // The client resends PlayerDeath every 5 s while dead: a downed player is already waiting.
+    // The client resends PlayerDeath every 5 s while dead: a downed or cooling-down player is already waiting.
     const downed = downedOf(api);
-    if (downed.has(player.id)) return;
+    if (downed.has(player.id) || cooldownOf(api).has(player.id)) return;
 
     // TELL THE PEOPLE WHO CARE. A friend vanishing mid-fight with no message reads as a bug
     // or a disconnect rather than as a death. OT3-176: the same cell and the party only --
@@ -169,7 +193,7 @@ export const respawn: Plugin = {
     }
     for (const id of told) api.chat(id, serverLine(msg('srv.respawn.fallen', { name: player.name })));
 
-    if (party.length === 0) { respawnNow(api, player); return; }
+    if (party.length === 0) { scheduleOrRun(api, player, () => respawnNow(api, player)); return; }
     const timer = setTimeout(() => { downed.delete(player.id); respawnNow(api, player); }, DOWNED_MS);
     timer.unref?.();
     downed.set(player.id, timer);
@@ -201,6 +225,9 @@ export const respawn: Plugin = {
   },
 
   onPlayerDisconnect(api, player) {
+    const cooldown = cooldownOf(api);
+    clearTimeout(cooldown.get(player.id));
+    cooldown.delete(player.id);
     if (api.config.rules.downed === true && api.downed) { api.downed.onDisconnect(player.id); return; }
     const downed = downedOf(api);
     clearTimeout(downed.get(player.id));

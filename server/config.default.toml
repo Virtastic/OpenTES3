@@ -159,8 +159,11 @@ respawnCellKey = ""
 respawnX = 0.0
 respawnY = 0.0
 respawnZ = 0.0
-# Death penalty applied by the death-penalty plugin: "none" (M2 default; hook is a
-# documented no-op seed for operators/plugins to extend).
+# Optional cooldown in seconds before a solo/straight respawn fires (0..300; 0 = instant).
+# Set e.g. 5 to prevent instant solo death-respawn loops.
+respawnDelaySec = 0
+# Death penalty mode: "none" (default; only repeat deaths within 5 min at level 5+ weaken)
+# or "weakened" (every non-duel respawn returns at half health, magicka and fatigue).
 deathPenalty = "none"
 # M5: player-vs-player. false -> the pvp plugin drops CombatHit/CombatSpellHit aimed at
 # players (actor targets are unaffected). Swap the plugin for faction/team rules.

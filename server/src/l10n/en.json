@@ -108,6 +108,8 @@
   "srv.event.not_enough": "{end} You did not do enough to share the reward ({pts}/{threshold}).",
   "srv.event.reward": "For your part against the {event}: {gold} gold.",
   "srv.respawn.weakened": "You died again so soon: you return weakened (half health, magicka and fatigue).",
+  "srv.respawn.penalty_weakened": "You return weakened (half health, magicka and fatigue).",
+  "srv.respawn.cooldown": "You will respawn in {s} s.",
   "srv.respawn.fallen": "{name} has fallen.",
   "srv.stronghold.guest": "You are a guest in {owner}'s {place}: look around, but leave their things where they are.",
   "srv.stronghold.guest_friend": "You are a guest in your friend's {place}: look around, but leave their things where they are.",

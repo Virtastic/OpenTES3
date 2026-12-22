@@ -231,3 +231,70 @@ test('the last temple town beats even the operator\'s configured point', () => {
   const res = events.find((e) => e.name === 'PlayerResurrect');
   assert.equal((res!.body as { cellKey: string }).cellKey, '-3,-2');
 });
+
+test('rules.respawnDelaySec delays solo respawn, ignores resends, and cancels on disconnect', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { api, events, chats } = fakeApi({ positions: { 1: { cellKey: '-2,-9', x: 1, y: 2, z: 3 } } });
+  api.config.rules.respawnDelaySec = 5;
+  respawn.onPlayerDeath!(api, DEAD);
+  // Resend while cooling down must not duplicate chat or reset timer.
+  respawn.onPlayerDeath!(api, DEAD);
+  assert.equal(events.filter((e) => e.name === 'PlayerResurrect').length, 0, 'not respawned yet');
+  assert.equal(chats.filter((c) => c.target === 1 && /respawn in 5 s/i.test(c.text)).length, 1, 'told once');
+  t.mock.timers.tick(4999);
+  assert.equal(events.filter((e) => e.name === 'PlayerResurrect').length, 0, 'still waiting at 4999 ms');
+  t.mock.timers.tick(1);
+  assert.equal(events.filter((e) => e.name === 'PlayerResurrect').length, 1, 'respawned at 5000 ms');
+
+  // Disconnect cancels a pending cooldown cleanly.
+  events.length = 0;
+  respawn.onPlayerDeath!(api, DEAD);
+  respawn.onPlayerDisconnect!(api, DEAD);
+  t.mock.timers.tick(10_000);
+  assert.equal(events.filter((e) => e.name === 'PlayerResurrect').length, 0, 'cancelled on disconnect');
+});
+
+test('rules.deathPenalty = "weakened" weakens every non-duel respawn from level 1', async () => {
+  const { deathPenalty } = await import('../src/plugins/builtin/death-penalty');
+  const logs: Array<{ level: string; event: string }> = [];
+  const { api, events, chats } = fakeApi({ positions: { 1: { cellKey: '-2,-9', x: 1, y: 2, z: 3 } } });
+  api.config.rules.deathPenalty = 'weakened';
+  api.log = (level, event) => { logs.push({ level, event }); };
+  (api as { levelOfPlayer?: () => number }).levelOfPlayer = () => 1;
+  respawn.onPlayerDeath!(api, DEAD);
+  deathPenalty.onPlayerDeath!(api, DEAD);
+  const res = events.find((e) => e.name === 'PlayerResurrect')!.body as { weakened?: boolean };
+  assert.equal(res.weakened, true, 'first death at level 1 is weakened under deathPenalty=weakened');
+  assert.ok(chats.some((c) => c.target === 1 && /return weakened/i.test(c.text)), 'penalty chat line sent');
+  assert.equal(logs.some((l) => l.event === 'death_penalty.unknown_mode'), false, 'death-penalty plugin recognizes weakened');
+
+  // Duel death is still exempt.
+  events.length = 0;
+  (api as { diedInDuel?: () => boolean }).diedInDuel = () => true;
+  respawn.onPlayerDeath!(api, DEAD);
+  const duelRes = events.find((e) => e.name === 'PlayerResurrect')!.body as { weakened?: boolean };
+  assert.equal(duelRes.weakened, undefined, 'duel death stays exempt');
+});
+
+test('config parses rules.respawnDelaySec (0..300) and rules.deathPenalty = "weakened"', async () => {
+  const { loadConfig } = await import('../src/config');
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'ot3-cfg-'));
+  try {
+    const cfgDir = (name: string, body: string) => {
+      const d = join(dir, name);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, 'config.toml'), body);
+      return d;
+    };
+    const ok = loadConfig(cfgDir('ok', '[rules]\nrespawnDelaySec = 5\ndeathPenalty = "weakened"\n'));
+    assert.equal(ok.rules.respawnDelaySec, 5);
+    assert.equal(ok.rules.deathPenalty, 'weakened');
+    assert.throws(() => loadConfig(cfgDir('neg', '[rules]\nrespawnDelaySec = -1\n')), /respawnDelaySec/);
+    assert.throws(() => loadConfig(cfgDir('hi', '[rules]\nrespawnDelaySec = 301\n')), /respawnDelaySec/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
