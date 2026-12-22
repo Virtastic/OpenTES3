@@ -2647,14 +2647,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // (localStorage opentes3.gpuBootPending = { n, beat, tab, hidden }; RENDERER_BOOT writes it). Returns how
  // many starts in a row ended without a word: the browser or the driver killed the tab. 0 when the
  // marker is old, from a hidden tab (phones kill those for memory all the time), or another tab's that
- // is still beating.
+ // is still beating. Finding 1396: a duplicated tab has the first one's id; alive: the start that left the
+ // marker still holds its lock, so it is another tab's.
  var OMW_BOOT_PENDING_MS = 15 * 60 * 1000;
- function omwBootPending(raw, now, tab){
+ function omwBootPending(raw, now, tab, alive){
    var r = null; try { r = JSON.parse(String(raw || 'null')); } catch (e) { r = null; }
    if (!r || !(r.n > 0) || r.hidden) return 0;
    var age = now - r.beat;
    if (!(age >= 0 && age < OMW_BOOT_PENDING_MS)) return 0;
-   return r.tab !== tab && age < 10000 ? 0 : r.n;
+   return (r.tab !== tab || alive) && age < 10000 ? 0 : r.n;
  }
  // OT3-1823: 'Requested allocation size (16035840) is smaller than the image requires (17104896)'
  // (NVIDIA, Linux/Vulkan, a 2784x1437 canvas): the browser's side of the canvas texture has 1440 rows,
@@ -3166,7 +3167,18 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    window.__omwRefreshRendererPolicy = fetchPolicy;
    // OT3-1732 (W6): the boot-pending marker (omwBootPending). One timer while a start is unproven:
    // it keeps the marker alive and clears it after 20 s in the world with frames on the screen.
-   var PENDING_KEY = 'opentes3.gpuBootPending', pendingDeaths = 0, pendingTimer = 0;
+   var PENDING_KEY = 'opentes3.gpuBootPending', pendingDeaths = 0, pendingTimer = 0, pendingLock = '';
+   // Finding 1396: is the start that left a marker with this tab's id still running? The browser drops a page's locks
+   // with its process. Only then a promise: a marker is rare, and every other start decides at once.
+   var pendingAlive = false;
+   var pendingTwin = function(){
+     var r = null; try { r = JSON.parse(store('get', PENDING_KEY) || 'null'); } catch (e) {}
+     if (!r || !r.lock || r.tab !== sess('get', 'opentes3.tabId') || !navigator.locks || !navigator.locks.query) return null;
+     return Promise.race([navigator.locks.query(), new Promise(function(ok){ setTimeout(ok, 1000); })]).then(function(q){
+       pendingAlive = !!(q && q.held || []).some(function(l){ return l.name === r.lock; });
+       if (pendingAlive) sess('del', 'opentes3.tabId'); // the copy is a tab of its own
+     }, function(){});
+   };
    var tabId = function(){
      var id = sess('get', 'opentes3.tabId');
      if (!id) { id = Math.random().toString(36).slice(2, 12); sess('set', 'opentes3.tabId', id); }
@@ -3181,8 +3193,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (typeof setInterval !== 'function' || typeof window.addEventListener !== 'function') return;
      var worldAt = 0;
      var beat = function(){
-       store('set', PENDING_KEY, JSON.stringify({ n: pendingDeaths + 1, beat: Date.now(), tab: tabId(), hidden: !!document.hidden }));
+       store('set', PENDING_KEY, JSON.stringify({ n: pendingDeaths + 1, beat: Date.now(), tab: tabId(), hidden: !!document.hidden, lock: pendingLock }));
      };
+     if (navigator.locks && navigator.locks.request) {
+       var name = 'opentes3.gpuBoot.' + Math.random().toString(36).slice(2, 10);
+       try { navigator.locks.request(name, function(){ return new Promise(function(){}); }).catch(function(){}); pendingLock = name; } catch (e) {}
+     }
      pendingTimer = setInterval(function(){
        if (!pendingTimer) return;
        var cross = globalThis.__omwCross; // counts the cells entered (scene.cpp): the player is in the world
@@ -3225,6 +3241,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // Called by the engine loader with the versioned engine dir. Returns the decision directly
    // for a WebGL2 boot (the default: nothing awaited, nothing probed) or a Promise of it.
    window.omwSelectRenderer = function(){
+     var twin = pendingTwin();
+     if (!twin) return selectRenderer();
+     // The loader looks for the server's [fx] list at once, before this has asked for it: wait for it here (fetchPolicy ends itself).
+     return twin.then(selectRenderer).then(function(d){ return Promise.resolve(window.__omwFxReady).then(function(){ return d; }, function(){ return d; }); });
+   };
+   var selectRenderer = function(){
      var family = omwBrowserFamily(navigator.userAgent), stored = store('get', 'opentes3.renderer');
      var policy = cachedPolicy();
      var req = omwRendererRequest(location.search, stored, policy, family);
@@ -3248,7 +3270,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var softwareForced = omwGpuFallbackForced(location.search);
      window.__omwAllowSoftwareGpu = softwareForced;
      // OT3-1732: two WebGPU starts in a row that killed the tab: WebGL2 for this session, and only this one.
-     pendingDeaths = !tabFailed && req.want === 'webgpu' ? omwBootPending(store('get', PENDING_KEY), Date.now(), tabId()) : 0;
+     pendingDeaths = !tabFailed && req.want === 'webgpu' ? omwBootPending(store('get', PENDING_KEY), Date.now(), tabId(), pendingAlive) : 0;
      if (pendingDeaths >= 2) {
        tabFailed = 'boot-killed';
        markTab(tabFailed);
