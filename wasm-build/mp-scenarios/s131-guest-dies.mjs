@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { startGatewayAndClient, addClient, grantLockerSession } from './_gateway.mjs';
 import { drown } from './_death.mjs';
+import { watchViews } from './_viewwatch.mjs';
 
 // The world spawns its own peer (the gateway config carries simPeer under
 // managedPeer, s128/s143): a peer-ruled world where the guest's body can actually drown.
@@ -19,8 +20,10 @@ const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"nul
 export default async function run(ctx) {
   const BOOT = { retail: true, joinTimeoutMs: 420_000 }; // retail: the sea bed is in Morrowind.esm, and so is the peer's world
   const host = await startGatewayAndClient(ctx, { gwPort: GW_PORT, name: 'die-host', boot: BOOT });
+  let views;
   try {
     const guest = await addClient(ctx, GW_PORT, { name: 'die-guest', boot: BOOT });
+    views = watchViews([host.client, guest.client], ctx); // finding 1398: the host's view broke here as the guest went under
     const tag = String(ctx.runId).replace(/[^a-z0-9]/gi, '').slice(-6);
     const hostHandle = `dhost${tag}`, guestHandle = `dguest${tag}`;
     await host.client.cmd(`profile:die-host@example.com:${hostHandle}`);
@@ -95,6 +98,7 @@ export default async function run(ctx) {
     await host.client.waitFor(`${guestRow}.id !== undefined`, STEP, "the host still sees the guest after the respawn");
     ctx.log(`PASS: the guest died and respawned inside the world (${Math.round(Math.hypot(pose.x - before.x, pose.y - before.y))} units away), still a guest the host can see`);
   } finally {
+    await views?.stop().catch((e) => ctx.log(`the views could not be told: ${e}`));
     host.stop();
   }
 }
