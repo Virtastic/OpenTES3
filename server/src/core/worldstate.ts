@@ -41,7 +41,7 @@ import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } fr
 import { packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
 import { VariantRegistry, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
 import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
-import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
+import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, standsAsShared, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
 import { crossCell, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
@@ -1760,7 +1760,7 @@ export class WorldState {
       // cell, and their next WorldCellState says nothing about a ref they hold no fact on, so their
       // engine kept the body as the copy's fight left it. Owed to each such session, paid on its
       // next WorldCellState of the cell (payForkRestore).
-      if (before?.t === 'forked' && after === undefined) {
+      if (before?.t === 'forked' && standsAsShared(after)) {
         for (const p of this.roster.inWorld()) {
           if (p.system === true || viewers.includes(p) || this.viewerOf(p, cellKey) !== charId) continue;
           let set = this.forkRestoreOwed.get(p);
@@ -2529,7 +2529,8 @@ export class WorldState {
     const deltas: (Record<string, number> | undefined)[] = [];
     for (const p of this.roster.inWorld()) {
       if (p.system === true || !cellsVisible(p.cellKey, cellKey) || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== phase) continue;
-      deltas.push(invDeltaOf(this.factsFor(p, cellKey), refKey));
+      const facts = this.factsFor(p, cellKey), f = facts?.[refKey];
+      deltas.push(f?.t === 'forked' ? f.items : invDeltaOf(facts, refKey)); // finding 686: a fight keeps the gift
     }
     return variantInvDelta(deltas);
   }

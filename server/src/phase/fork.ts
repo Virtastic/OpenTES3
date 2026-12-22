@@ -90,7 +90,7 @@ import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { census } from '../metrics';
-import type { CellFacts, Fact } from './facts';
+import { standsAsShared, type CellFacts, type Fact } from './facts';
 import type { BlowOpts, VariantDeath, VariantStats, VariantWeaken } from './variants';
 
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
@@ -335,7 +335,7 @@ export class PhaseForks {
       // 177300fd: drarelAndusScript, script_order_dropped why=fork_refused).
       count('not_forkable_enabled');
       return 'not_forkable';
-    } else if (cur !== undefined) {
+    } else if (!standsAsShared(cur)) { // finding 686: an item a quest gave the NPC is no absence
       // dead / disabled / moved: the original is not in their world (a stale hit). Nothing to fork.
       count('refused_has_fact');
       return 'refused';
@@ -367,7 +367,7 @@ export class PhaseForks {
     const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
     if (running && this.deps.keyOf(world, req.cellKey) === running.phase) {
-      const join = running.members.filter((c) => this.deps.facts(c, req.cellKey)?.[req.refKey] === undefined || c === world);
+      const join = running.members.filter((c) => standsAsShared(this.deps.facts(c, req.cellKey)?.[req.refKey]) || c === world);
       if (!this.deps.writeFacts(join, req.cellKey, req.refKey, { t: 'forked', id: running.id })) {
         this.rollback(join, req.cellKey, req.refKey, running.id);
         count('refused_write');
@@ -394,7 +394,7 @@ export class PhaseForks {
     // stands in); an attacker with a story of their own about X (they killed X long ago and now help
     // a friend) fights beside them and keeps it.
     const members = [p.charId, world, ...listed].filter((c) => c === world
-      || (wanted(c) === mine && this.deps.facts(c, req.cellKey)?.[req.refKey] === undefined));
+      || (wanted(c) === mine && standsAsShared(this.deps.facts(c, req.cellKey)?.[req.refKey])));
     const uniq = [...new Set(members)];
 
     if (this.deps.hasRoom && !this.deps.hasRoom(req.cellKey)) return this.capped(p, req, 'budget');
@@ -498,7 +498,7 @@ export class PhaseForks {
   corpseTakers(d: VariantDeath): string[] {
     const f = this.find(d.cellKey, d.refKey, d.phase);
     if (f?.actors.get(d.refKey)?.state !== 'live') return [];
-    return [...f.members, ...this.latecomers(f, d).filter((c) => this.deps.facts(c, d.cellKey)?.[d.refKey] === undefined)];
+    return [...f.members, ...this.latecomers(f, d).filter((c) => standsAsShared(this.deps.facts(c, d.cellKey)?.[d.refKey]))];
   }
 
   /** Finding 630: a script's Resurrect stood a fork's copy up again while another fight of the same
@@ -544,7 +544,7 @@ export class PhaseForks {
       log('info', 'phase.fork_member_away', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, refId: a.recordId ?? null, away: away.length, held: held.length });
     }
     // Finding 196: a non-member witness (loaded, no fact of their own on it yet) takes the death too.
-    const seen = a.state === 'dead' ? (a.witnesses ?? []).filter((c) => this.deps.allFacts(c) !== undefined && this.deps.facts(c, f.cellKey)?.[a.refKey] === undefined) : [];
+    const seen = a.state === 'dead' ? (a.witnesses ?? []).filter((c) => this.deps.allFacts(c) !== undefined && standsAsShared(this.deps.facts(c, f.cellKey)?.[a.refKey])) : [];
     if (seen.length) {
       this.deps.writeFacts(seen, f.cellKey, a.refKey, { t: 'dead' });
       log('info', 'phase.fork_death_witness', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, witnesses: seen.length });
@@ -639,7 +639,7 @@ export class PhaseForks {
   }
 
   private join(f: Fork, charId: string): void {
-    const open = [...f.actors.values()].filter((a) => a.state === 'live' && this.deps.facts(charId, f.cellKey)?.[a.refKey] === undefined);
+    const open = [...f.actors.values()].filter((a) => a.state === 'live' && standsAsShared(this.deps.facts(charId, f.cellKey)?.[a.refKey]));
     if (open.length === 0) return; // a story of their own about the opponent: they keep it
     f.members.push(charId);
     (f.joined ??= new Set()).add(charId);

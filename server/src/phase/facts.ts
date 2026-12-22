@@ -63,7 +63,9 @@ export type Fact =
   // `id` names the fork (phase/fork.ts): everyone forked together holds the same id and so the
   // same peer key; two forks of one actor never share a phase. Becomes `dead` when the copy
   // dies, and is cleared when the fight is abandoned (the variant retired) or on a restart.
-  | { t: 'forked'; id: string };
+  // Finding 686: `items` = the invDelta they held on it before the fight, as a lock keeps one: the
+  // copy carries it, and it is theirs again when the fight is dropped (withGift).
+  | { t: 'forked'; id: string; items?: Record<string, number> };
 
 export type CellFacts = Record<string, Fact>;
 
@@ -96,9 +98,22 @@ export function validFact(f: unknown): f is Fact {
       && (o['id'] === undefined || (typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64));
     case 'invDelta': return validItems(o['items']);
     case 'lock': return Number.isInteger(o['level']) && (o['level'] as number) >= 0 && (o['items'] === undefined || validItems(o['items']));
-    case 'forked': return typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64;
+    case 'forked': return typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64 && (o['items'] === undefined || validItems(o['items']));
     default: return false;
   }
+}
+
+/** Finding 686: does this fact leave the actor standing in the character's world as everybody else sees it?
+ *  None, or only items a quest gave it or took from it. Such an actor can be fought and can die. */
+export const standsAsShared = (f: Fact | undefined): boolean => f === undefined || f.t === 'invDelta';
+
+/** Finding 686: what a fight (phase/fork.ts) writes over `was`. A ref has one fact per character, so the
+ *  gift rides in the `forked` fact and is a plain `invDelta` again when that is cleared. */
+export function withGift(was: Fact | undefined, next: Fact | undefined): Fact | undefined {
+  const items = was?.t === 'invDelta' || was?.t === 'forked' ? was.items : undefined;
+  if (!items) return next;
+  if (next === undefined) return { t: 'invDelta', items: { ...items } };
+  return next.t === 'forked' ? { ...next, items: { ...items } } : next;
 }
 
 /** Canonical JSON: object keys sorted at every level, so equal values serialise equally. */
@@ -575,7 +590,7 @@ export function factDelta(cellKey: string, base: RefBase, before: Fact | undefin
   if (a.on !== b.on) {
     const on = b.on ?? !a.on;
     events.push(revive && on ? { name: 'ObjectEnabled', enabled: true, revive: true } : { name: 'ObjectEnabled', enabled: on });
-  } else if (before?.t === 'forked' && after === undefined && !base.dead && b.on !== false) {
+  } else if (before?.t === 'forked' && standsAsShared(after) && !base.dead && b.on !== false) {
     // OT3-816 (s728 on 991aa2e6): a fork dropped (its end, or the stale sweep clearing a `forked`
     // a relog carried past the fork's end). The viewer's body puppeted a copy that is gone, and a
     // cell entered while they held the fact routed it to that copy's phase: their engine may

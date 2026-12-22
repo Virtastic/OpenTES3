@@ -155,7 +155,7 @@ import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer
 import { RemotePeers } from './peers/remotepeer';
 import { ClusterMap, isSpareKey, spareKey, type ClusterAction, type ClusterStats } from './peers/cluster';
 import { parseExterior, isChargenCell, isChargenArea, CHARGEN_EXTERIORS, cellsVisible } from './core/movement';
-import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
+import { PhaseIndex, setFact, clearFact, canonical, withGift, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
@@ -3624,8 +3624,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // {} for a loaded character with no fact anywhere yet (a new player): undefined means not loaded,
     // and finding 196's late friend was skipped as such (finding 681).
     allFacts: (charId) => { const doc = playerStore.getCached(charId); return doc ? doc.facts ?? {} : undefined; },
-    writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => changeFact(c, cellKey, refKey,
-      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey))).every(Boolean),
+    writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => {
+      const next = withGift(factsOf(c)?.[cellKey]?.[refKey], fact); // finding 686
+      return changeFact(c, cellKey, refKey,
+        next ? () => setFact(playerStore, c, cellKey, refKey, next, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey));
+    }).every(Boolean),
     keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
     worldOf: actsAs, // finding 680
@@ -3677,7 +3680,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         const doc = await playerStore.get(charId);
         const f = doc?.facts?.[cellKey]?.[refKey];
         if (f?.t === 'forked' && f.id === id) {
-          changeFact(charId, cellKey, refKey, () => clearFact(playerStore, charId, cellKey, refKey));
+          const gift = withGift(f, undefined); // finding 686
+          changeFact(charId, cellKey, refKey, gift ? () => setFact(playerStore, charId, cellKey, refKey, gift, factCapOf(cellKey)) : () => clearFact(playerStore, charId, cellKey, refKey));
           log('info', 'phase.fork_release_stored', { charId, cellKey, refKey, id });
         }
         if (roster.activeForChar(charId)) return;
