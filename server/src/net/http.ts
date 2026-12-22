@@ -504,6 +504,25 @@ export function observeClientLastRun(text: string): string | undefined {
   return end;
 }
 
+// Finding 1212: THE BROWSER'S OWN CRASH REPORTS. Chrome and Edge post why a page died to the address its
+// Reporting-Endpoints header names (deploy/Caddyfile): body.reason 'oom' or 'unresponsive', none for any other crash.
+// One line each, without the page's address (its query may carry what the page was opened with) and with only the
+// browser's name and version. Other kinds of report (deprecations, interventions) are dropped.
+const CRASH_REASONS = new Set(['oom', 'unresponsive']);
+function crashReportLines(reports: unknown[]): string[] {
+  const out: string[] = [];
+  for (const r of reports.slice(0, MAX_CLIENT_LOG_LINES)) {
+    const rep = r as { type?: unknown; age?: unknown; user_agent?: unknown; body?: { reason?: unknown; visibility_state?: unknown } } | null;
+    if (rep?.type !== 'crash') continue;
+    const said = String(rep.body?.reason ?? '');
+    const reason = CRASH_REASONS.has(said) ? said : 'crash', hidden = rep.body?.visibility_state === 'hidden' ? '1' : '0';
+    const ua = String(rep.user_agent ?? ''), browser = (/\b(?:Edg|OPR)\/\d{1,4}/.exec(ua) ?? /\bChrome\/\d{1,4}/.exec(ua))?.[0] ?? '-';
+    metrics.clientCrashReports.inc({ reason, hidden });
+    out.push(`[crash] reason=${reason} hidden=${hidden} ago=${typeof rep.age === 'number' ? Math.round(rep.age / 1000) : '-'}s browser=${browser}`);
+  }
+  return out;
+}
+
 // OT3-1074: the page's telemetry line carries ` draws=<n>` (draw calls per frame, both renderers)
 // and ` gpuMs=<ms>` where the browser has the timer query ('-' otherwise; WebGPU since OT3-1893); filed by
 // renderer (` renderer=webgpu` on a WebGPU boot, WebGL2 otherwise) and tier. Clamped like the rest.
@@ -638,7 +657,8 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
       let session = '';
       try {
         const parsed = JSON.parse(body) as { lines?: unknown; session?: unknown };
-        lines = parsed.lines;
+        const reports = String(req.headers['content-type'] ?? '').startsWith('application/reports+json'); // finding 1212
+        lines = !reports ? parsed.lines : Array.isArray(parsed) ? crashReportLines(parsed) : undefined;
         session = typeof parsed.session === 'string' ? parsed.session.slice(0, 64) : '';
       } catch { sendText(res, 400, 'bad json'); return; }
       if (!Array.isArray(lines)) { sendText(res, 400, 'lines must be an array'); return; }

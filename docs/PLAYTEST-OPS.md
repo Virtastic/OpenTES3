@@ -175,7 +175,10 @@ A page says once, at its next start, how each of its runs ended, online and in s
   stand-still the page never came out of is not in them.
 - **Hung or sudden?** Online, take the `conn.close` of the same place at the time `now - ago`: `silentMs` over about 5000 means the page had
   stopped before it went (unresponsive), a few ms means it went from full speed (memory, a crash).
-- Not told: a player who never comes back, private windows, a browser whose storage was cleared, `?clientlog=0`.
+- Chrome and Edge also say why themselves (finding 1212), within a minute or so, also when the player never comes back:
+  `[crash] reason=oom hidden=0 ago=66s browser=Chrome/159`, metric `omwmp_client_crash_reports_total{reason,hidden}`. `oom`: the tab ran out of
+  memory; `unresponsive`: it hung and was closed; `crash`: anything else. No memory figures: those are in the `last run` line.
+- Not told by the `last run` line: a player who never comes back, private windows, a browser whose storage was cleared, `?clientlog=0`.
 
 ## `/admin` two-factor (OT3-638)
 

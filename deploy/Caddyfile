@@ -119,6 +119,9 @@
 		not path /e/* /demo/* /admin/* /mwdata/*
 	}
 	header @html Cache-Control "no-cache"
+	# Finding 1212: where Chrome and Edge post why a page died (out of memory, unresponsive, a crash). The
+	# server logs the reason only (server/src/net/http.ts crashReportLines).
+	header @html Reporting-Endpoints `default="/clientlog"`
 
 	# --- Multiplayer gateway, on THIS origin -------------------------------------------------
 	# The game and the gateway are one origin on purpose. index.html only hands its session
