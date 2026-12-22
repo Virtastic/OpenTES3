@@ -6,8 +6,8 @@
 //
 // One retail client per renderer, tier high (object shadows on), clear sky, 9:00, the clearing of SPOT. The view goes
 // along the light (window.__omwShadowStats dx, dy: the sun is exactly behind), 25 degrees down onto the ground. The
-// ground patch (PATCH) is read, then a lighthouse is placed TOWER_AT units BEHIND the player
-// (PlaceAtPC "ex_common_lighthouse" 1 500 1): nothing in the picture changes but its shadow. FAILS when the patch
+// ground patch (PATCH) is read, then a tower is placed TOWER_AT units BEHIND the player
+// (PlaceAtPC "ex_common_tower_thatch" 1 500 1): nothing in the picture changes but its shadow. FAILS when the patch
 // is not at least DARKER (12%) darker afterwards. Then the player turns to look at the tower and back: the patch
 // must be as dark as before (the shadow does not come and go). Out: wasm-build/harness-out/s2004/.
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2004 ... bash ci/jenkins/run-harness.sh
@@ -28,9 +28,13 @@ export const timeoutMs = 30 * 60_000;
 export const serverRules = SERVER_RULES;
 export const windowSize = '1280,720';
 export const SPOT = 'hill-coast'; // open ground above Seyda Neen, no roof between it and the morning sun
-export const TOWER = 'ex_common_lighthouse';
+/** x\ex_common_tower_thatch.nif: 1332 units above its origin, which PlaceAtPC puts at the player's feet, 304 to a side.
+ *  (The lighthouse has its origin near the top, 321 below the roof: its shadow ends before the patch.) */
+export const TOWER = 'ex_common_tower_thatch', TOWER_TOP = 1332;
 export const TOWER_AT = 500;
-export const PATCH = { x: 0.35, y: 0.45, w: 0.3, h: 0.25 }; // of the canvas: the ground 200-400 units ahead, no HUD
+export const HOUR = 9;
+export const FORCED = REGIONS.slice(0, 2); // SPOT is in the Ascadian Isles, the start in the Bitter Coast
+export const PATCH = { x: 0.35, y: 0.45, w: 0.3, h: 0.25 }; // of the canvas: the ground 160-300 units ahead, no HUD
 export const DARKER = 0.12;
 
 /** The yaw (degrees, 0 north, 90 east) that looks along the light. Pure. */
@@ -52,7 +56,7 @@ export default async function run(ctx) {
   for (const renderer of RENDERERS) {
     const c = await bootClient(ctx, renderer, `shade-${renderer}`, '&tier=high');
     await c.dismissTour?.();
-    failures.push(...await sameWorld(ctx, c, { hour: 9, regions: REGIONS.slice(0, 1), weather: WEATHER.clear }));
+    failures.push(...await sameWorld(ctx, c, { hour: HOUR, regions: FORCED, weather: WEATHER.clear }));
     const spot = poseOf(SPOT);
     await atPose(ctx, c, spot);
     const sun = JSON.parse(String(await c.eval('JSON.stringify(window.__omwShadowStats||null)')) || 'null');

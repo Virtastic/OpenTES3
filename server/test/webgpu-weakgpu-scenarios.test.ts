@@ -145,6 +145,7 @@ test('s2000: each defect fails its verdict, and the lines and counters are the e
   assert.equal(s.keepVerdict({ leaves: 639, keptDraws: 560, keepRecords: 12 }).ok, true);
   assert.equal(s.keepVerdict({ leaves: 639, keptDraws: 0, keepRecords: 0 }).ok, false); // OT3-1874, live
   assert.equal(s.keepVerdict({ leaves: 639, keptDraws: 440, keepRecords: 168 }).ok, false); // OT3-1875, live records
+  assert.equal(s.keepVerdict({ leaves: 639, keptDraws: 105, keepRecords: 0 }).ok, false); // OT3-1875, live kept
   assert.equal(s.keepVerdict({ leaves: 0, keptDraws: 0, keepRecords: 0 }).ok, false);
   assert.equal(s.keepVerdict(null).ok, false);
   const good = { all: ['[gpu] wgsl fallback: compatibility/objects.frag 0123456789abcdef -> fedcba9876543210 (x)'], dropped: { dropped: 9, files: 27, error: '' },

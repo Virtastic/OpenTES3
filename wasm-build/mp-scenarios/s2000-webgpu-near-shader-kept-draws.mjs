@@ -14,7 +14,8 @@
 // FAILS when a boot is not on WebGPU, keepVerdict says no, nothing asked for a removed shader (then the run proves
 // nothing), a '[gpu] wgsl miss' or a missing texture or skipped draw is reported, no image was freed, or a
 // validation error or lost device is logged.
-// The keep limits are first guesses: tighten them after the first run (the numbers are logged).
+// The keep limits are set between the live numbers before the fixes and none measured after: tighten them after the
+// first run (the numbers are logged).
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2000 ... bash ci/jenkins/run-harness.sh
 // WRITTEN, NOT RUN (2026-12-22): the script and the verdicts are run without a browser by
 // server/test/webgpu-weakgpu-scenarios.test.ts.
@@ -30,7 +31,8 @@ export const serverRules = SERVER_RULES;
 export const windowSize = '1280,720';
 
 /** Shares of the scene's leaves: kept at least, recorded anew at most. */
-export const KEPT_MIN = 0.5, RECORDS_MAX = 0.1;
+// Live before the fixes, at rest: 0% kept without shadows (OT3-1874); 16% kept and 26% anew with them (OT3-1875).
+export const KEPT_MIN = 0.25, RECORDS_MAX = 0.15;
 export function keepVerdict(h) {
   if (!h || !(h.leaves > 50)) return { ok: false, why: `no scene in the window (leaves ${h?.leaves ?? 'unknown'})` };
   const kept = h.keptDraws / h.leaves, anew = h.keepRecords / h.leaves;

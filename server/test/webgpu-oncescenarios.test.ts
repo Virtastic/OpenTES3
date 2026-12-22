@@ -108,4 +108,32 @@ test('s2004: the view goes along the light, and only a darker ground that stays 
   assert.deepEqual(m.shadeVerdict({ lit: 100, shaded: 70, back: 71 }), []);
   assert.equal(m.shadeVerdict({ lit: 100, shaded: 99, back: 99 }).length, 1); // the defect
   assert.equal(m.shadeVerdict({ lit: 100, shaded: 70, back: 98 }).length, 1);
+
+  // The tower's shadow covers the patch: the sun's way (weather.cpp: 6 to 20, sunDir), its height over the horizon.
+  const { TOWER, TOWER_TOP, TOWER_AT, HOUR, FORCED, SPOT } = m as unknown as { TOWER: string; TOWER_TOP: number; TOWER_AT: number; HOUR: number; FORCED: string[]; SPOT: string };
+  assert.match(readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp'), 'utf8'), /sunDir\(-400\.f \* orbit, 75\.f, -100\.f\)/);
+  const tan = 100 / Math.hypot(400 * (1 - (2 * (HOUR - 6)) / 14), 75);
+  assert.ok(TOWER_TOP / tan - TOWER_AT > 600);
+  // Clear weather is forced where the view stands.
+  const { SPOTS, VIEWS } = await import(join(ROOT, 'wasm-build', 'look-ab.mjs')) as { SPOTS: Record<string, { x: number; y: number }>; VIEWS: Record<string, { spot: string }> };
+  const at = SPOTS[VIEWS[SPOT]!.spot]!;
+  const esm = join(process.env.OMW_MWDATA || join(ROOT, 'play', 'mwdata'), 'Morrowind.esm');
+  if (!existsSync(esm)) return;
+  const buf = readFileSync(esm), cell = [Math.floor(at.x / 8192), Math.floor(at.y / 8192)];
+  let region = '', tower = false;
+  for (let o = 0; o < buf.length; o += 16 + buf.readUInt32LE(o + 4)) {
+    const type = buf.toString('latin1', o, o + 4);
+    if (type !== 'CELL' && type !== 'STAT') continue;
+    let grid: number[] = [], rgn = '';
+    for (let s = o + 16, end = s + buf.readUInt32LE(o + 4); s < end; s += 8 + buf.readUInt32LE(s + 4)) {
+      const sub = buf.toString('latin1', s, s + 4), len = buf.readUInt32LE(s + 4), text = () => buf.toString('latin1', s + 8, s + 8 + len).replace(/\0+$/, '');
+      if (sub === 'FRMR') break;
+      if (type === 'STAT' && sub === 'NAME' && text().toLowerCase() === TOWER) tower = true;
+      if (sub === 'DATA' && len === 12 && !(buf.readUInt32LE(s + 8) & 1)) grid = [buf.readInt32LE(s + 12), buf.readInt32LE(s + 16)];
+      if (sub === 'RGNN') rgn = text();
+    }
+    if (grid[0] === cell[0] && grid[1] === cell[1]) region = rgn;
+  }
+  assert.ok(tower, TOWER);
+  assert.ok(FORCED.includes(region), `${SPOT} is in "${region}"`);
 });
