@@ -7,7 +7,7 @@
 // server/test/outdoorplan.test.ts. The first three looks are off by default until the maintainer says yes:
 //   seastate (?seastate=)    the sea follows the wind
 //   grasstint (?grasstint=)  grass as dark as its ground (with ?grass=1)
-// then what ships on: shore, stars, distland (and what the plan lists after them). A look is two boots,
+// then what ships on: shore, stars, distland, ownstage (and what the plan lists after them). A look is two boots,
 // ?look=0 and ?look=1, over the same scenes: the clock frozen and rested to the scene's hour, the weather
 // forced, first person, the view distance pinned at the tier's ceiling, each pose read back.
 //

@@ -549,6 +549,15 @@ namespace MWRender
             };
         }
 
+        ESM::RefId getScript(int type, ESM::RefId id, const MWWorld::ESMStore& store)
+        {
+            if (type == ESM::REC_ACTI)
+                return store.get<ESM::Activator>().searchStatic(id)->mScript;
+            if (type == ESM::REC_DOOR)
+                return store.get<ESM::Door>().searchStatic(id)->mScript;
+            return {};
+        }
+
         std::map<ESM::RefNum, PagedCellRef> collectESM3References(
             float size, const osg::Vec2i& startCell, const MWWorld::ESMStore& store)
         {
@@ -794,8 +803,16 @@ namespace MWRender
             }
 
             {
+                const ESM::RefId script = activeGrid ? ESM::RefId() : getScript(type, ref.mRefId, store);
                 std::lock_guard<std::mutex> lock(mRefTrackerMutex);
-                if (getRefTracker().mDisabled.count(refNum))
+                bool hidden = getRefTracker().mDisabled.count(refNum) != 0;
+                if (!script.empty())
+                {
+                    mScriptChunks[script].insert(std::make_tuple(center, size, activeGrid));
+                    hidden = mStates.hidden(script, static_cast<int>(std::floor(ref.mPosition.x() / cellSize)),
+                        static_cast<int>(std::floor(ref.mPosition.y() / cellSize)), hidden);
+                }
+                if (hidden)
                     continue;
             }
 
@@ -1122,9 +1139,51 @@ namespace MWRender
         return true;
     }
 
+    bool ObjectPaging::setSelfStates(PagedStates::Verdicts verdicts)
+    {
+        std::set<ChunkId> chunks;
+        {
+            std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+            for (const ESM::RefId& script : mStates.set(std::move(verdicts)))
+                if (const auto found = mScriptChunks.find(script); found != mScriptChunks.end())
+                {
+                    chunks.merge(found->second);
+                    mScriptChunks.erase(found);
+                }
+        }
+        for (const ChunkId& chunk : chunks)
+            mCache->removeFromObjectCache(chunk);
+        return !chunks.empty();
+    }
+
+    bool ObjectPaging::cellLeft(const osg::Vec2i& cell, const std::vector<LeftObject>& objects)
+    {
+        std::vector<osg::Vec3f> changed;
+        {
+            std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+            if (mRefTrackerLocked) // another game is being loaded: these were the last one's
+                return false;
+            for (const LeftObject& object : objects)
+                if (mStates.hidden(object.mScript, cell.x(), cell.y(), object.mHidden) != object.mHidden)
+                    changed.push_back(object.mPosition);
+            mStates.left(cell.x(), cell.y());
+        }
+        std::set<ChunkId> chunks;
+        for (const osg::Vec3f& position : changed)
+        {
+            CollectIntersecting ccf(false, position, cell, mWorldspace);
+            mCache->call(ccf);
+            chunks.insert(ccf.getCollected().begin(), ccf.getCollected().end());
+        }
+        for (const ChunkId& chunk : chunks)
+            mCache->removeFromObjectCache(chunk);
+        return !chunks.empty();
+    }
+
     void ObjectPaging::clear()
     {
         std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+        mForgotCells |= mStates.forgetCells();
         mRefTrackerNew.mDisabled.clear();
         mRefTrackerNew.mBlacklist.clear();
         mRefTrackerLocked = true;
@@ -1137,7 +1196,7 @@ namespace MWRender
         {
             std::lock_guard<std::mutex> lock(mRefTrackerMutex);
             mRefTrackerLocked = false;
-            if (mRefTracker == mRefTrackerNew)
+            if (mRefTracker == mRefTrackerNew && !std::exchange(mForgotCells, false))
                 return false;
             else
                 mRefTracker = mRefTrackerNew;

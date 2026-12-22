@@ -1,16 +1,14 @@
 #ifndef GAME_MWBASE_SCRIPTMANAGER_H
 #define GAME_MWBASE_SCRIPTMANAGER_H
 
+#include <map>
 #include <string_view>
+
+#include <components/esm/refid.hpp>
 
 namespace Interpreter
 {
     class Context;
-}
-
-namespace ESM
-{
-    class RefId;
 }
 
 namespace Compiler
@@ -57,6 +55,10 @@ namespace MWBase
         ///< Return locals for script \a name.
 
         virtual MWScript::GlobalScripts& getGlobalScripts() = 0;
+
+        virtual std::map<ESM::RefId, bool> getSelfStates() = 0;
+        ///< OT3-2064: for each script of an activator or door that hides or shows its own object: whether it
+        /// is hidden for the player's globals and journal now. Runs none of them on the world.
 
         virtual const Compiler::Extensions& getExtensions() const = 0;
     };

@@ -9,7 +9,7 @@
 // The first two wait for the maintainer's yes and are off by default: they stand first.
 import { SPOTS, VIEWS, WEATHER } from './look-ab.mjs';
 
-const BC = 'Bitter Coast Region', AI = 'Ascadian Isles Region', GL = 'Grazelands Region', WG = 'West Gash Region', ASH = 'Ashlands Region';
+const BC = 'Bitter Coast Region', AI = 'Ascadian Isles Region', GL = 'Grazelands Region', WG = 'West Gash Region', ASH = 'Ashlands Region', MM = 'Molag Mar Region';
 export const SPAWN = { ...SPOTS.spawn, yaw: 0, pitch: 0 };
 const from = (view) => ({ ...SPOTS[VIEWS[view].spot], yaw: VIEWS[view].yaw, pitch: VIEWS[view].pitch });
 // The point south-west of Seyda Neen's docks with open sea to the horizon (cell -2,-10), and the bank east of it.
@@ -74,8 +74,16 @@ export const LOOKS = {
       { name: 'far-street', ...from('inland'), hour: 12, weather: 'clear', region: BC, what: 'from the Seyda Neen street inland to the horizon' },
     ],
   },
+  ownstage: {
+    ticket: 'OT3-2064', line: 'object paging script state = true', what: 'a stronghold or Raven Rock is seen from afar only as far as this character has built it (a new character: bare ground, not every stage at once)',
+    scenes: [
+      { name: 'stage-odai', x: -24295, y: -36772, z: 1700, yaw: 269, pitch: -4, hour: 12, weather: 'clear', region: AI, what: 'from the Ascadian Isles (cell -3,-5) west to the Odai Plateau, 11,300 units: the Hlaalu stronghold no one has built' },
+      { name: 'stage-balisra', x: -24241, y: 78992, z: 5700, yaw: 272, pitch: 15, hour: 12, weather: 'clear', region: ASH, what: 'from the hill east of Bal Isra (cell -3,9), 11,300 units: the Redoran stronghold' },
+      { name: 'stage-uvirith', x: 85302, y: -707, z: 1100, yaw: 13, pitch: -8, hour: 12, weather: 'clear', region: MM, what: "from the south of Uvirith's Grave (cell 10,-1), 11,000 units: the Telvanni tower" },
+    ],
+  },
 };
-export const REGIONS = [BC, AI, GL, WG, ASH];
+export const REGIONS = [BC, AI, GL, WG, ASH, MM];
 
 /** The boots of a run: [{ look, side: 'before' | 'after', tier, query, line, wants, groups: [{ hour, weather, scenes }] }], in LOOKS' order. */
 export function outdoorPlan({ looks = [], tiers = ['high'] } = {}) {

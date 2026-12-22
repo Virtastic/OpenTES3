@@ -152,6 +152,7 @@
    "noopt",
    "novid",
    "objshadow",
+   "ownstage",
    "painted",
    "pass",
    "perfkeys",

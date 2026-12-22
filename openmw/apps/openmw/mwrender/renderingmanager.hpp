@@ -293,6 +293,10 @@ namespace MWRender
 
         bool pagingEnableObject(int type, const MWWorld::ConstPtr& ptr, bool enabled);
         void pagingBlacklistObject(int type, const MWWorld::ConstPtr& ptr);
+        /// OT3-2064: the distant chunks ask what scripted objects of cells not loaded say of themselves.
+        bool pagingAsksScripts() const;
+        bool pagingSetSelfStates(std::map<ESM::RefId, bool> hiddenByScript);
+        bool pagingCellLeft(const MWWorld::CellStore& cell);
         bool pagingUnlockCache();
         void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out);
 

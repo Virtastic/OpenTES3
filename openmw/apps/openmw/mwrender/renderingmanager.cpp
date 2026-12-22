@@ -61,7 +61,9 @@
 #include <components/terrain/terraingrid.hpp>
 
 #include <components/esm/util.hpp>
+#include <components/esm3/loadacti.hpp>
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loaddoor.hpp>
 #include <components/esm4/loadcell.hpp>
 
 #include <components/debug/debugdraw.hpp>
@@ -2062,6 +2064,38 @@ namespace MWRender
                 osg::Vec2i(ptr.getCell()->getCell()->getGridX(), ptr.getCell()->getCell()->getGridY())))
             mTerrain->rebuildViews();
     }
+    bool RenderingManager::pagingAsksScripts() const
+    {
+        return mObjectPaging != nullptr && Settings::terrain().mObjectPagingScriptState;
+    }
+
+    bool RenderingManager::pagingSetSelfStates(std::map<ESM::RefId, bool> hiddenByScript)
+    {
+        if (!pagingAsksScripts() || !mObjectPaging->setSelfStates(std::move(hiddenByScript)))
+            return false;
+        mTerrain->rebuildViews();
+        return true;
+    }
+
+    bool RenderingManager::pagingCellLeft(const MWWorld::CellStore& cell)
+    {
+        if (!pagingAsksScripts() || !cell.isExterior())
+            return false;
+        std::vector<ObjectPaging::LeftObject> objects;
+        const auto add = [&](const auto& list) {
+            for (const auto& ref : list.mList)
+                if (!ref.mBase->mScript.empty() && !ref.isDeleted())
+                    objects.push_back({ ref.mBase->mScript, ref.mRef.getPosition().asVec3(), !ref.mData.isEnabled() });
+        };
+        add(cell.getReadOnlyActivators());
+        add(cell.getReadOnlyDoors());
+        const osg::Vec2i position(cell.getCell()->getGridX(), cell.getCell()->getGridY());
+        if (!mObjectPaging->cellLeft(position, objects))
+            return false;
+        mTerrain->rebuildViews();
+        return true;
+    }
+
     bool RenderingManager::pagingUnlockCache()
     {
         if (mObjectPaging && mObjectPaging->unlockCache())
