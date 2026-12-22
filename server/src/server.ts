@@ -468,6 +468,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     return at !== undefined && Date.now() - at <= UNSTOLEN_GRACE_MS;
   };
   world.contentOrganic = (cellKey, refKey) => contentTable.refOrganic(cellKey, refKey); // OT3-585
+  world.contentContainer = (cellKey, refKey) => contentTable.refContainer(cellKey, refKey); // finding 655
   world.organicRoll = (cellKey, refKey, p, claim) => { // OT3-1607 (finding 137): vanilla rolls a plant at each regrowth
     const entries = contentTable.organicEntries(cellKey, refKey);
     if (!entries || !contentTable.organicLoot) return undefined;

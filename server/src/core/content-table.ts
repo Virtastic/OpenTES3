@@ -654,8 +654,17 @@ export class ContentTable {
     // OT3-585: a scan that records the Organic/Respawn flag marks those refs [x, y, z, 1]; a table
     // with no mark at all predates it (vanilla has thousands of plants) and says nothing.
     this.organicKnown = Object.values(lower).some((refs) => Object.values(refs).some((p) => Array.isArray(p) && p[3] === 1));
+    this.containersKnown = Object.values(lower).some((refs) => Object.values(refs).some((p) => Array.isArray(p) && p[3] === 0));
   }
   private organicKnown = false;
+  /** OT3-1063 finding 655: the scan marks plain containers too ([x, y, z, 0]). */
+  private containersKnown = false;
+  /** Finding 655: does the content place a CONTAINER as this ref? false = it is a door, an activator or
+   *  an item; undefined = the table does not list the ref (an actor, a net object) or predates the mark. */
+  refContainer(cellKey: string, refKey: string): boolean | undefined {
+    const p = this.containersKnown ? this.refPositions[cellKey.toLowerCase()]?.[refKey] : undefined;
+    return Array.isArray(p) ? p[3] === 0 || p[3] === 1 : undefined;
+  }
   /** OT3-585: is this ref an organic or respawning container (it refills per character)? undefined
    *  = the table cannot say; false for any ref it does not mark, net objects included. */
   refOrganic(cellKey: string, refKey: string): boolean | undefined {

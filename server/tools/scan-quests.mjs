@@ -1314,8 +1314,9 @@ export function refPositions(placed, kinds, organic = new Set()) {
   for (const [refKey, p] of placed) {
     if (!p.pos || !kinds.has(p.id)) continue;
     const at = p.pos.map((n) => Math.round(n));
-    // OT3-585: [x, y, z, 1] = an organic / respawning container (ContentTable.refOrganic).
-    (out[p.cell] ??= {})[refKey] = organic.has(p.id) ? [...at, 1] : at;
+    // OT3-585: [x, y, z, 1] = an organic / respawning container (ContentTable.refOrganic); finding
+    // 655: [x, y, z, 0] = any other container (refContainer). No mark: a door, an activator, an item.
+    (out[p.cell] ??= {})[refKey] = organic.has(p.id) ? [...at, 1] : kinds.get(p.id) === 'CONT' ? [...at, 0] : at;
   }
   return out;
 }

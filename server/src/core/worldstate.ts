@@ -1487,6 +1487,9 @@ export class WorldState {
   /** OT3-585: is this content ref an organic / respawning container (ContentTable.refOrganic)?
    *  undefined = the tables cannot say (no table, or one scanned before the flag was recorded). */
   contentOrganic?: (cellKey: string, refKey: string) => boolean | undefined;
+  /** OT3-1063 finding 655: is this content ref a container at all (ContentTable.refContainer)?
+   *  false = a door, an activator or an item; undefined = the tables cannot say. */
+  contentContainer?: (cellKey: string, refKey: string) => boolean | undefined;
   /** OT3-1607 (finding 137): this character's own roll of a plant (organic-loot.json at their
    *  level); undefined = the tables do not know the ref, so the copy is the shared row's. `claim`:
    *  what their engine shows in it, which is their roll when the plant could give it (finding 451). */
@@ -6759,6 +6762,15 @@ export class WorldState {
       }
       if (player.system !== true && mode !== 'fallback' && holder === undefined && this.outageHolds(cellKey, player)) { // OT3-278: unseeded until simulated
         log('info', 'world.container_seed_not_holder', { player: player.name, cellKey, key: ref.key, holder });
+        return;
+      }
+      // OT3-1063 finding 655: A DOOR HOLDS NOTHING. The holder never answers for a ref that is no
+      // container (it has no contents to read), so the fallback made a human's list the contents of a
+      // door, a lever or a cup, and any item could be taken out of it.
+      if (player.system !== true && ref.kind === 'ref' && this.contentContainer?.(cellKey, ref.key) === false) {
+        metrics.wireChecks.inc({ check: 'seed_not_a_container', result: 'refused' });
+        log('warn', 'world.container_seed_refused', { player: player.name, cellKey, key: ref.key, why: 'not_a_container' });
+        this.moderationNote?.(player.accountKey, 'container_first_open');
         return;
       }
       // First opener's contents are the leveled-loot roll and become canonical; an
