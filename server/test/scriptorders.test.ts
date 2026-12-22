@@ -221,6 +221,84 @@ test('ScriptOrders: a per-frame order is one order; repeats come back after the 
   assert.equal(await rr.orders.handle(c, o('stat', { op: 'mod', stat: 'fatigue', value: -50 })), 'forwarded', 'the minute passes');
 });
 
+// Finding 634: trackerScript stops the Skaal's three hunters (AiWander 0) while the player is more than 500
+// units behind and then gives them the SAME AiTravel again. Within ten seconds that was a repeat, and
+// the script, which orders each leg once, waited for an arrival that never came.
+const settled = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+test('finding 634: an order given again after a different one is no repeat; a flicker ends in the last one asked', async (t) => {
+  const step = ScriptOrders.RETURN_SETTLE_MS;
+  ScriptOrders.RETURN_SETTLE_MS = 5;
+  t.after(() => { ScriptOrders.RETURN_SETTLE_MS = step; });
+  const walk = o('ai', { package: 'travel', x: 100, y: 200, z: 0 }), stop = o('ai', { package: 'wander', range: 0, duration: 0 });
+  const last = (r: ReturnType<typeof rig>) => (r.toPeer().at(-1)?.body['args'] as Record<string, JsLike> | undefined)?.['package'];
+
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  assert.equal(await r.orders.handle(a, walk), 'forwarded');
+  r.tick(4000);
+  assert.equal(await r.orders.handle(a, stop), 'forwarded', 'too far behind: they wait');
+  r.tick(2000);
+  assert.equal(await r.orders.handle(a, walk), 'deferred', 'back beside them: the same leg again');
+  assert.equal(await r.orders.handle(a, walk), 'duplicate', 'still one order, however often the script repeats it');
+  await settled();
+  assert.equal(r.toPeer().length, 3);
+  assert.equal(last(r), 'travel', 'they walk on');
+
+  // At 500 to 512 units the script stops and starts them every frame.
+  const j = rig();
+  const c = j.add(7, 'Avis');
+  await j.orders.handle(c, walk);
+  for (let i = 0; i < 21; i++) { j.tick(16); await j.orders.handle(c, i % 2 === 0 ? stop : walk); }
+  await settled();
+  assert.equal(last(j), 'wander', 'it ended stopped');
+  assert.ok(j.toPeer().length <= 4, `a flicker is not a flood: ${j.toPeer().length}`);
+  j.tick(300);
+  await j.orders.handle(c, walk);
+  await settled();
+  assert.equal(last(j), 'travel', 'and started again');
+
+  // A fight stopped and started again.
+  const f = rig();
+  const d = f.add(7, 'Avis');
+  for (const [i, args] of [{ on: true, target: 'player' }, { on: false }, { on: true, target: 'player' }].entries()) {
+    f.tick(1000);
+    await f.orders.handle(d, o('combat', args as Record<string, JsLike>));
+    await settled();
+    assert.equal(f.toPeer().length, i + 1);
+  }
+});
+
+test('finding 634: a friend\'s copy of the same script, a moment behind, still changes nothing', async (t) => {
+  const step = ScriptOrders.RETURN_SETTLE_MS;
+  ScriptOrders.RETURN_SETTLE_MS = 5;
+  t.after(() => { ScriptOrders.RETURN_SETTLE_MS = step; });
+  const leg = (x: number) => o('ai', { package: 'travel', x, y: 0, z: 0 }), stop = o('ai', { package: 'wander', range: 0, duration: 0 });
+  const r = rig();
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Brannoc');
+  assert.equal(await r.orders.handle(a, leg(1)), 'forwarded');
+  assert.equal(await r.orders.handle(b, leg(1)), 'idempotent');
+  r.tick(1000);
+  assert.equal(await r.orders.handle(a, stop), 'forwarded');
+  r.tick(100);
+  assert.equal(await r.orders.handle(a, leg(2)), 'forwarded');
+  r.tick(500);
+  assert.equal(await r.orders.handle(b, stop), 'idempotent', 'B is behind: A\'s stop came after B\'s last order');
+  assert.equal(await r.orders.handle(b, leg(2)), 'idempotent');
+  await settled();
+  assert.equal(r.toPeer().length, 3);
+  // The minute's bound holds a returning order back; it is not lost.
+  const m = rig();
+  const c = m.add(7, 'Avis');
+  for (let i = 0; i < ScriptOrders.MAX_PER_REF_KIND_PER_MIN; i++) { m.tick(10); assert.equal(await m.orders.handle(c, leg(i)), 'forwarded'); }
+  assert.equal(await m.orders.handle(c, leg(0)), 'deferred');
+  await settled();
+  assert.equal(m.toPeer().length, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, 'over the bound: held');
+  m.tick(60_000);
+  await settled();
+  assert.equal(m.toPeer().length, ScriptOrders.MAX_PER_REF_KIND_PER_MIN + 1, 'sent once the minute allows');
+  m.orders.close();
+});
+
 test('ScriptOrders: argument bounds -- no lethal SetHealth, casts at the player or self only, travel within two cells', async () => {
   assert.equal(orderArgsOk('stat', { op: 'set', stat: 'health', value: 0 }), false, 'SetHealth 0 is a kill, never an order');
   assert.equal(orderArgsOk('stat', { op: 'set', stat: 'health', value: 50 }), true);

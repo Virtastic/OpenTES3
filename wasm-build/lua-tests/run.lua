@@ -16642,6 +16642,18 @@ do
   objects.onScriptEffect({ kind = 'ai', ref = npc, cellKey = '0,0', recordId = 'wander', x = 1, y = 2, z = 3, level = 512, value = 5, order = true })
   e = effects()
   check('an AiWander order carries its range and duration', e[3] and e[3].args.package == 'wander' and e[3].args.range == 512 and e[3].args.duration == 5)
+  do -- Finding 634: trackerScript's leg, its pause, and the same leg again within ten seconds.
+    local hunter = { id = 'rolf', contentFile = 'bloodmoon.esm', recordId = 'rolf long-tooth' }
+    local n0, sentBefore = #effects(), #env.calls.events
+    local function leg() objects.onScriptEffect({ kind = 'ai', ref = hunter, cellKey = '0,0', recordId = 'travel', x = 100, y = 200, z = 0, order = true }) end
+    local function pause() objects.onScriptEffect({ kind = 'ai', ref = hunter, cellKey = '0,0', recordId = 'wander', level = 0, value = 0, order = true }) end
+    leg(); env.advance(1); leg(); env.advance(2); pause(); env.advance(1); pause(); env.advance(1); leg()
+    local got = {}
+    for i, f in ipairs(effects()) do if i > n0 then got[#got + 1] = f.args.package end end
+    check('finding 634: the same AiTravel after an AiWander goes out again; a plain repeat does not',
+      table.concat(got, ',') == 'travel,wander,travel', table.concat(got, ','))
+    for i = #env.calls.events, sentBefore + 1, -1 do table.remove(env.calls.events, i) end -- the checks below count from here
+  end
   objects.onScriptEffect({ kind = 'stat', ref = npc, cellKey = '0,0', recordId = 'mod:health', value = -5, order = true })
   objects.onScriptEffect({ kind = 'stat', ref = npc, cellKey = '0,0', recordId = 'mod:health', value = -5, order = true })
   e = effects()

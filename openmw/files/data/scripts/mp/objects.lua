@@ -3450,7 +3450,9 @@ local function orderSig(args)
 end
 function objects.orderRepeated(kind, obj, args, now)
     if (kind == 'aisetting' or kind == 'stat') and tostring(args.op or ''):sub(1, 3) == 'mod' then return false end
-    local key = kind .. '|' .. tostring(obj and obj.id) .. '|' .. tostring(args.package or args.setting or args.stat or args.spell or '')
+    -- Finding 634: an AI package replaces the one before, so only the LAST package is repeated: trackerScript's
+    -- AiTravel, AiWander (the player lags behind), the same AiTravel are three orders, not two.
+    local key = kind .. '|' .. tostring(obj and obj.id) .. '|' .. tostring(args.setting or args.stat or args.spell or '')
     local sig = orderSig(args)
     local prev = sentOrders[key]
     if prev and prev.sig == sig and now - prev.at < ORDER_REPEAT_S then return true end

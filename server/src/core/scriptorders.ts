@@ -82,6 +82,14 @@
 //     (karrodFightStart is theirs); a friend in the throne room is still reported, Helseth keeps
 //     his Alarm for everyone, and the view ends with the duellist's session. worldstate.ts
 //     privateAiOrder keeps it and rewrites the holder's Fight/Alarm beats for that one player.
+//   - Finding 634: an order is a repeat only of the last thing asked of the actor. trackerScript stops
+//     the Skaal's hunters while the player lags behind (AiWander 0) and then gives them the SAME
+//     AiTravel; lookoutScript does it to Fargoth. Inside the ten seconds that was dropped and never
+//     asked again, so they stood for good. For the kinds that set a state (AI package, combat, an
+//     absolute AI setting) an order the character has asked for since asking for something else is
+//     taken: it settles RETURN_SETTLE_MS first, so a script that flickers between two orders every
+//     frame costs one, and over the minute's bound it waits instead of being lost. A friend's copy of
+//     the script that runs a moment behind is still a repeat.
 
 import { msg } from '../l10n';
 import { serverLine } from './chat';
@@ -239,9 +247,17 @@ export class ScriptOrders {
   static MAX_PER_CHAR_PER_MIN = 60;
   static ORDER_DEFER_STEP_MS = 2_000;
   static ORDER_DEFER_MAX_MS = 120_000;
+  static RETURN_SETTLE_MS = 500;
   private static readonly MAX_REMEMBERED = 4096;
 
-  private readonly recent = new Map<string, number>(); // dedupe key -> at
+  private readonly recent = new Map<string, { at: number; n: number }>(); // dedupe key -> when, and in what order
+  private seq = 0;
+  /** Finding 634: (character, actor, state slot) -> the last order asked, and the number of the last different one before it. */
+  private readonly asked = new Map<string, { sig: string; n: number; turnedAt: number }>();
+  /** Finding 634: (holder session, phase copy, actor, state slot) -> the order last sent. */
+  private readonly applied = new Map<string, string>();
+  /** Finding 634: (character, actor, state slot) -> the order it went back to, waiting to settle. */
+  private readonly returning = new Map<string, NodeJS.Timeout>();
   /** Finding 124: one-shot relative stat orders, key -> { net, first } (see the header). */
   private readonly modNet = new Map<string, { net: number; first: number }>();
   private readonly rates = new Map<string, number[]>(); // rate key -> times
@@ -279,19 +295,61 @@ export class ScriptOrders {
     return true;
   }
 
-  private seen(key: string, at: number): boolean {
+  /** The number of the same order inside the window, or undefined. */
+  private repeated(key: string, at: number): number | undefined {
     const prev = this.recent.get(key);
-    if (prev !== undefined && at - prev < ScriptOrders.ORDER_REPEAT_MS) return true;
+    return prev !== undefined && at - prev.at < ScriptOrders.ORDER_REPEAT_MS ? prev.n : undefined;
+  }
+
+  private remember(key: string, at: number): void {
     if (this.recent.size >= ScriptOrders.MAX_REMEMBERED) {
-      for (const [k, t] of this.recent) if (at - t >= ScriptOrders.ORDER_REPEAT_MS) this.recent.delete(k);
+      for (const [k, t] of this.recent) if (at - t.at >= ScriptOrders.ORDER_REPEAT_MS) this.recent.delete(k);
       if (this.recent.size >= ScriptOrders.MAX_REMEMBERED) this.recent.clear();
     }
-    this.recent.set(key, at);
-    return false;
+    this.recent.set(key, { at, n: ++this.seq });
+  }
+
+  /** Finding 634: note what the character asks of the slot now; returns the number of the last
+   *  DIFFERENT order it asked there (0 = none). A changed mind drops the order still settling. */
+  private turned(key: string, sig: string): number {
+    const cur = this.asked.get(key);
+    if (cur && cur.sig === sig) return cur.turnedAt;
+    this.stopReturning(key);
+    if (!cur && this.asked.size >= ScriptOrders.MAX_REMEMBERED) this.asked.clear();
+    // Its own number is taken now, whatever becomes of it: the next different order counts from here.
+    this.asked.set(key, { sig, n: ++this.seq, turnedAt: cur?.n ?? 0 });
+    return cur?.n ?? 0;
+  }
+
+  private stopReturning(key: string): void {
+    const t = this.returning.get(key);
+    if (t) { clearTimeout(t); this.returning.delete(key); }
+  }
+
+  /** Finding 634: send the order `playerId` went back to, once it has settled and the minute allows. */
+  private settle(playerId: number, o: OrderInput, key: string, rateKey: string): void {
+    this.stopReturning(key);
+    const since = this.now();
+    const step = (): void => {
+      this.returning.delete(key);
+      const player = this.deps.player(playerId);
+      if (!player) return;
+      const at = this.now();
+      const full = (k: string, max: number) => (this.rates.get(k) ?? []).filter((t) => at - t < 60_000).length >= max;
+      if ((full(rateKey, ScriptOrders.MAX_PER_REF_KIND_PER_MIN) || full(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN))
+        && at - since < ScriptOrders.ORDER_DEFER_MAX_MS) { arm(); return; }
+      this.handle(player, o, true).catch((err) => log('error', 'world.script_order_settle_failed', { from: player.name, key: o.ref.key, error: String(err) }));
+    };
+    const arm = (): void => {
+      const t = setTimeout(step, ScriptOrders.RETURN_SETTLE_MS);
+      t.unref?.();
+      this.returning.set(key, t);
+    };
+    arm();
   }
 
   /** One order from `player`. Returns what became of it (counted in omwmp_script_orders_total). */
-  async handle(player: Player, o: OrderInput): Promise<OrderResult> {
+  async handle(player: Player, o: OrderInput, settledReturn = false): Promise<OrderResult> {
     const { kind, cellKey, ref } = o;
     const args: Record<string, JsLike> = { ...o.args };
     delete args.order;
@@ -377,10 +435,33 @@ export class ScriptOrders {
     const at = this.now();
     const playerRelative = toPlayer || (kind === 'combat' && args.on !== true);
     const sig = argSig(args);
-    if (this.seen(`c|${player.charId}|${ref.key}|${kind}|${sig}`, at)) return drop('duplicate');
     // Finding 514: the same order to the same BODY. Two characters at one quest step each have their
-    // own copy of the NPC (`vphase`): without it here the second copy was never ordered.
-    if (!playerRelative && this.seen(`w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`, at)) return drop('idempotent');
+    // own copy of the NPC (`vphase`): without it in anyKey the second copy was never ordered.
+    const slot = stateSlot(kind, args);
+    const appliedKey = slot === undefined ? undefined : `${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`;
+    const mineKey = `c|${player.charId}|${ref.key}|${kind}|${sig}`, anyKey = playerRelative ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
+    if (!settledReturn) {
+      const askKey = `${player.charId}|${ref.key}|${slot ?? ''}`;
+      const since = slot === undefined ? 0 : this.turned(askKey, sig);
+      const mine = this.repeated(mineKey, at), anyone = anyKey === undefined ? undefined : this.repeated(anyKey, at);
+      if (mine !== undefined && mine > since) return drop('duplicate');
+      if (mine === undefined) this.remember(mineKey, at);
+      if (anyone !== undefined && anyone > since) {
+        // This character's script is where the other's was when it gave that order: what the other
+        // asked after it is still ahead of this one (a friend's copy running a moment behind).
+        const cur = slot === undefined ? undefined : this.asked.get(askKey);
+        if (cur) cur.n = anyone;
+        return drop('idempotent');
+      }
+      if (mine !== undefined || anyone !== undefined) {
+        this.remember(mineKey, at);
+        this.settle(player.id, o, askKey, `k|${player.charId}|${ref.key}|${kind}`);
+        return this.count(kind, 'deferred');
+      }
+    } else if (kind !== 'combat' && appliedKey !== undefined && this.applied.get(appliedKey) === sig) {
+      return drop('idempotent'); // it is what the actor was last told: the flicker ended where it began
+    }
+    if (anyKey !== undefined) this.remember(anyKey, at);
     // Finding 065 (s1343): a stat order is rated per STAT. Ra'tesh's bribe is seven stat orders on
     // Karrod in one frame (Short Blade, Block, Medium Armor, Strength, Speed, Health, Fatigue) and
     // the duel's end seven more: one bucket of six for the kind dropped the seventh (`rate`), so the
@@ -421,6 +502,7 @@ export class ScriptOrders {
         : undefined;
       // OT3-271: a phase-relevant NPC forks for this character; its copy carries the order.
       const forked = this.deps.escort?.(player, ref, cellKey, escort);
+      if (appliedKey !== undefined) this.applied.delete(appliedKey); // finding 634: its escort drives it now
       if (forked === 'forked' || forked === 'already') {
         log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script ?? null, escort: forked });
         return this.count(kind, forked === 'forked' ? 'escort_forked' : 'escort_already');
@@ -481,6 +563,11 @@ export class ScriptOrders {
       ...(vphase !== undefined ? { vphase } : {}),
     });
     if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase); // finding 703
+    const slot = stateSlot(kind, args);
+    if (slot !== undefined) {
+      if (this.applied.size >= ScriptOrders.MAX_REMEMBERED) this.applied.clear();
+      this.applied.set(`${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`, argSig(args));
+    }
     log(kind === 'ai' || kind === 'combat' ? 'debug' : 'info', 'world.script_order', {
       from: player.name, to: holder.name, kind, cellKey, key: ref.key, script: script ?? null,
     });
@@ -537,6 +624,9 @@ export class ScriptOrders {
     // twice within ORDER_REPEAT_MS had its second Resurrect (the same bare order) dropped as a
     // duplicate, and her script, which orders it once, waited for a third death for good.
     for (const k of this.recent.keys()) if (k.includes(tag)) this.recent.delete(k);
+    for (const k of this.asked.keys()) if (k.includes(tag)) this.asked.delete(k);
+    for (const k of this.applied.keys()) if (k.includes(tag)) this.applied.delete(k);
+    for (const k of [...this.returning.keys()]) if (k.includes(tag)) this.stopReturning(k);
     // OT3-1652: a respawned actor is a man again; its next BecomeWerewolf is a change.
     for (const k of this.werewolf.keys()) if (k.endsWith(`|${refKey}`)) this.werewolf.delete(k);
   }
@@ -545,7 +635,14 @@ export class ScriptOrders {
   close(): void {
     for (const d of this.deferred.values()) clearTimeout(d.timer);
     this.deferred.clear();
+    for (const k of [...this.returning.keys()]) this.stopReturning(k);
   }
+}
+
+/** Finding 634: the state of the actor an order sets, undefined for a one-shot (a cast, a relative change). */
+function stateSlot(kind: string, args: Record<string, JsLike>): string | undefined {
+  if (kind === 'ai' || kind === 'combat') return kind;
+  return kind === 'aisetting' && args.op === 'set' ? `aisetting:${String(args.setting)}` : undefined;
 }
 
 /** Order args as a stable string (numbers to the unit: a re-issued AiTravel recomputes floats). */
