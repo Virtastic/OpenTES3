@@ -637,6 +637,7 @@ export class Social {
       this.offlineTimers.delete(acct);
       this.sendFriendList(player);
       this.drainInvites(player);
+      this.offerAgain(player);
       this.pushParty(acct);
       this.sendFellowshipState(acct); // OT3-650
       return; // no PresenceUpdate at all — they were never shown offline
@@ -644,6 +645,7 @@ export class Social {
     this.sendFriendList(player);
     // Anything sent to them while they were in another world (or offline) arrives now.
     this.drainInvites(player);
+    this.offerAgain(player);
     // The party is persisted, so a reconnect lands straight back in it; the rest of the
     // party is re-pushed too so they see this member come online.
     this.pushParty(acct);
@@ -804,6 +806,16 @@ export class Social {
     }
   }
 
+
+  /** Finding 806: an offer to follow the leader (or a summon) lasts a minute here, but its card is on the page:
+   *  a reload in that minute lost it, and the friend was left behind. */
+  private offerAgain(player: Player): void {
+    const offer = this.follows.get(player.accountKey);
+    if (!offer || offer.expires < this.d.now()
+        || !this.d.store.partyOf(player.accountKey)?.members.includes(offer.leader)) return;
+    player.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(offer.leader),
+      leaderName: this.nameOf(offer.leader), fare: offer.fare, ...(offer.summon ? { summon: true } : {}) });
+  }
 
   private dropInvitesBetween(x: AccountKey, y: AccountKey): void {
     this.d.store.removeInvite(x, y);

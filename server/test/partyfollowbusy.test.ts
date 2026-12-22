@@ -45,7 +45,8 @@ function trip() {
   Object.assign(lead, { prevCellKey: HOME, cellKey: FAR, cellChangedAt: clock.now, pose: { x: 10, y: 20, z: 30 } });
   social.partyTravel(lead, HOME, 14);
   const go = () => sent.filter((e) => e.to === 'friend' && e.name === 'PartyFollowGo').map((e) => e.body);
-  return { social, lead, friend, talking, fighting, clock, purse, go, done: () => { social.stop(); store.close(); } };
+  const cards = () => sent.filter((e) => e.to === 'friend' && e.name === 'PartyFollowPrompt').map((e) => e.body);
+  return { social, lead, friend, talking, fighting, clock, purse, go, cards, done: () => { social.stop(); store.close(); } };
 }
 
 for (const what of ['talking', 'fighting'] as const) {
@@ -87,3 +88,35 @@ test('finding 461: the kept offer still runs out', () => {
   assert.equal(w.social.partyFollow(w.friend, 'lead'), 'no_request');
   w.done();
 });
+
+// Finding 806: the offer outlives a page reload (60 s on the server), the card did not.
+test('finding 806: a friend who reloads the page while the offer stands is shown the card again, and can ride', () => {
+  const w = trip();
+  assert.equal(w.cards().length, 1);
+  w.social.onLeave(w.friend);
+  w.clock.now += 25_000;
+  w.social.onJoin(w.friend);
+  assert.equal(w.cards().length, 2, 'the card comes back');
+  assert.deepEqual(w.cards()[1], w.cards()[0], 'the same offer: the same leader, the same fare');
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+  assert.equal(w.purse.gold, 986, 'paid once');
+  w.social.onLeave(w.friend);
+  w.social.onJoin(w.friend);
+  assert.equal(w.cards().length, 2, 'a ride taken is not offered again');
+  w.done();
+});
+
+for (const [what, gone] of [
+  ['ran out', (w: ReturnType<typeof trip>) => { w.clock.now += FOLLOW_TTL_MS + 1; }],
+  ['was declined', (w: ReturnType<typeof trip>) => { w.social.handleEvent(w.friend, 'PartyFollowDecline', new Map([['acct', 'lead']]) as never); }],
+  ['is of a party they left', (w: ReturnType<typeof trip>) => { w.social.partyLeave('friend'); }],
+] as const) {
+  test(`finding 806: an offer that ${what} does not come back`, () => {
+    const w = trip();
+    gone(w);
+    w.social.onLeave(w.friend);
+    w.social.onJoin(w.friend);
+    assert.equal(w.cards().length, 1);
+    w.done();
+  });
+}
