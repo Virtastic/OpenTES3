@@ -6,6 +6,7 @@
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
 // night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and twelve cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
+import { meshListErrors } from './harness-loglines.mjs';
 
 const outdoors = (place, hour, pitch) => {
   const p = placeNamed(place);
@@ -42,9 +43,23 @@ export const VIEWS = {
     interior: { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } }, yaw: -120, pitch: 5,
     what: 'a plastered wall with a stone foot, about 150 units from where the door puts one (tx_wall_plaster_interior, tx_stone_plain_01), between wooden posts',
   },
+  // OT3-2480, the repaired meshes: no pair, one picture each (MESH_STOPS). `stand`: on or between points of the room's own path grid.
+  'arrille-brace': {
+    interior: { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } }, stand: { x: -512, y: -512, z: 384 }, yaw: 102, pitch: 20,
+    what: 'Arrille upstairs: the slanted brace under the beam by the stair, seen from its back. It must be a whole piece of wood; before, one saw the room through it and only a thin line of it was drawn',
+  },
+  'mages-stairs': {
+    interior: placeNamed('balmora-mages').interior, stand: { x: -256, y: 0, z: -248 }, yaw: 174, pitch: -18,
+    what: 'Balmora Mages Guild, up at the wall of the stairs from behind: plaster to the edge; before, there was a hole and the next room showed in it',
+  },
   waistworks: {
     interior: placeNamed('vivec-waistworks').interior, yaw: 90, pitch: 5,
     what: 'Vivec, Foreign Quarter Upper Waistworks, down the corridor from the door: paper lanterns, the dark between them',
+  },
+  // At level 1 only the burial by the door can wake, 2,250 units from here; door:enter does not mind the lock.
+  'barrow-rock': {
+    interior: { cell: 'Solstheim, Eddard Barrow', outsideCell: '-23,21', outside: { x: -185223, y: 176670, z: 889 } }, stand: { x: 78, y: -2760, z: -128 }, yaw: 339, pitch: -40, dim: true,
+    what: 'Eddard Barrow on Solstheim, the round room, up at the vault over the way in: rock with its grain on every face; before, one face in the middle was grey streaks',
   },
 };
 
@@ -95,16 +110,30 @@ export const LOOKS = [
     what: 'lamp falloff 1/(1 + 8 (d/r)^2) (?lightquad=B)', look: 'The same, further: small pools of light.' },
 ];
 
-/** The looks asked for (all by default) -> { looks, boots: [{ name, query, cfg, views }] }: each view once a boot, outdoors
+/** OT3-2480: the repaired meshes, one picture each, taken by a boot that goes that way for its pairs (S2005_LOOKS=...,meshes). */
+export const MESH_STOPS = [['grainon', 'arrille-brace'], ['after', 'mages-stairs'], ['after', 'barrow-rock']];
+
+/** What a client's lines say against the mesh fix list this checkout ships (its text), or null: refused, another one, or entries that did not fit. */
+export function meshListProblem(lines, yaml) {
+  const refused = meshListErrors(lines)[0]; if (refused) return refused;
+  const want = new Set([...yaml.matchAll(/^  - mesh: (\S+)/gm)].map((m) => m[1].toLowerCase())).size;
+  const got = (lines ?? []).map((l) => /Mesh fix list: (\d+) meshes/.exec(l)).filter(Boolean).at(-1)?.[1];
+  if (got === undefined) return 'the engine never said it read the mesh fix list';
+  if (Number(got) !== want) return `the engine has another mesh fix list: ${got} meshes, ${want} in this checkout`;
+  return (lines ?? []).find((l) => /Mesh fixes \S+: \d+ applied, \d+ did not match/.test(l))?.trim() ?? null;
+}
+
+/** The looks asked for (all by default) -> { looks, boots: [{ name, query, cfg, views }], stops }: each view once a boot, outdoors
  *  first and by the hour from 10:00 on, so the clock is only ever rested forward. Throws on an unknown look. */
 export function lightPlan(only = []) {
-  for (const n of only) if (!LOOKS.some((l) => l.name === n)) throw new Error(`unknown look ${n} (${LOOKS.map((l) => l.name).join(', ')})`);
+  for (const n of only) if (n !== 'meshes' && !LOOKS.some((l) => l.name === n)) throw new Error(`unknown look ${n} (${[...LOOKS.map((l) => l.name), 'meshes'].join(', ')})`);
   const looks = LOOKS.filter((l) => !only.length || only.includes(l.name));
+  const stops = !only.length || only.includes('meshes') ? MESH_STOPS : [];
   const when = (v) => (VIEWS[v].interior ? 100 : (VIEWS[v].hour + 24 - 10) % 24);
   const boots = Object.keys(BOOTS).map((name) => ({ name, ...BOOTS[name],
-    views: Object.keys(VIEWS).filter((v) => looks.some((l) => (l.a === name || l.b === name) && l.views.includes(v))).sort((x, y) => when(x) - when(y)) }))
+    views: Object.keys(VIEWS).filter((v) => looks.some((l) => (l.a === name || l.b === name) && l.views.includes(v)) || stops.some(([b, s]) => b === name && s === v)).sort((x, y) => when(x) - when(y)) }))
     .filter((b) => b.views.length);
-  return { looks, boots };
+  return { looks, boots, stops };
 }
 
 /** Minutes for one renderer: a boot, then per hour a rest and a sky, per view a walk in and a settle. */
@@ -198,8 +227,9 @@ export function longestNote(long) {
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-/** The page to show: per look and view, before | after | what changed, one block a renderer. rows: { look, view, renderer, a, b, diff, notes }. */
+/** The page to show: per look and view, before | after | what changed, one block a renderer. rows: { look, view, renderer, a, b, diff, notes }; a row of look 'meshes' has one picture, b. */
 export function lookSheet(rows, title) {
+  const stops = rows.filter((r) => r.look === 'meshes');
   const block = (l) => {
     const mine = rows.filter((r) => r.look === l.name);
     if (!mine.length) return '';
@@ -213,5 +243,6 @@ export function lookSheet(rows, title) {
 small{font-weight:normal;opacity:.75}.r{display:grid;grid-template-columns:2fr 2fr 1fr;gap:8px}figure{margin:0}img{width:100%;height:auto;display:block}.n{font-size:13px;opacity:.85}</style>
 <h1>${esc(title)}</h1>
 ${LOOKS.map(block).join('\n')}
+${stops.length ? `<h2>Repaired meshes <small>OT3-2480, on in this build</small></h2>${stops.map((r) => `<h3>${esc(r.view)} <small>${esc(r.renderer)}: ${esc(VIEWS[r.view].what)}</small></h3>${r.b ? `<a href="${esc(r.b)}"><img src="${esc(r.b)}" alt="${esc(r.view)}"></a>` : '<p>no picture</p>'}`).join('')}` : ''}
 `;
 }

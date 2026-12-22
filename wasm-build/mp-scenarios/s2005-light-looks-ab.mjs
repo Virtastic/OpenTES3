@@ -12,6 +12,9 @@
 // FAILS: a settings line the boot should have written and did not (a stale page), an hour, sky, door or pose missed, a
 // frame that is no scene, a WebGPU error or a shader the bake lacks ('[gpu] wgsl miss'), and a look the engine's shadow
 // counters say did nothing (light-looks.mjs shadowProblem: the moon's direction, no pass without him, the lamps' turn).
+// THE REPAIRED MESHES (OT3-2480): S2005_LOOKS=...,meshes adds three single pictures to the boots `after` and `grainon` (light-looks.mjs
+// MESH_STOPS): a brace upstairs at Arrille's, the stair wall of the Balmora Mages Guild, the vault of Eddard Barrow. Every boot fails when
+// its engine refused the mesh fix list, has another one than this checkout, or an entry did not fit its file.
 // And no jump: a 6 s walk in the waistworks with the lamp shadows on; the shadow light may not turn faster than its own
 // ease (light-looks.mjs turnAllowed). How good it looks is for the eye.
 //
@@ -30,7 +33,8 @@
 // Run on e737b718 and fa9f1157 (2026-12-22), WebGPU only, on a loaded machine.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { measuring } from './_measure.mjs';
 import { enterDoor } from './_journey.mjs';
@@ -41,7 +45,7 @@ import { wgslMisses } from './_wgproof.mjs';
 import { SERVER_RULES, snapCommand } from '../look-ab.mjs';
 import { CLEAR, placeNamed, settingsSections } from '../drawup.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { VIEWS, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, longestNote, lookSheet, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
+import { VIEWS, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, longestNote, lookSheet, meshListProblem, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
 
 let PLAN = null, PLAN_ERROR = null;
 try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
@@ -71,7 +75,8 @@ export default async function run(ctx) {
   const pass = openPass(ctx, { dir: 's2005', title: 's2005 light looks: WebGL2 beside WebGPU', ticket: 'OT3-2060', sampleS: 5,
     intro: 'The same boot and view on both renderers. The before and after pairs are on light-looks.html.' });
   const { failures, out: OUT, renderer: R } = pass;
-  ctx.log(`pass ${R}: ${PLAN.looks.map((l) => l.name).join(', ')}; ${PLAN.boots.length} boots; budget ${Math.round(timeoutMs / 60_000)} min${EXTRA ? `; every page with ${EXTRA_QUERY}` : ''}`);
+  ctx.log(`pass ${R}: ${[...PLAN.looks.map((l) => l.name), ...(PLAN.stops.length ? ['meshes'] : [])].join(', ')}; ${PLAN.boots.length} boots; budget ${Math.round(timeoutMs / 60_000)} min${EXTRA ? `; every page with ${EXTRA_QUERY}` : ''}`);
+  const MESH_LIST = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../openmw/files/data/meshfixes/meshfixes.yaml'), 'utf8');
   const got = {}; // got[boot][view] = { file, casts, stats }
 
   async function toOutdoors(c) {
@@ -92,18 +97,18 @@ export default async function run(ctx) {
       await c.eval(HIDE_PAGE_NOTES).catch(() => {});
       await setupCamera(ctx, c);
       const start = placeNamed('seyda-street');
-      let hour = null;
+      let hour = null, home = null; // home: where the last door put one
       for (const name of boot.views) {
         const v = VIEWS[name];
         try {
-          await toOutdoors(c);
+          // A stop with a place of its own needs no second way in when the view before it was in the same room.
+          const here = v.stand && home && String(await c.eval('window.omw.state.cell||""').catch(() => '')).toLowerCase() === v.interior.cell.toLowerCase();
+          if (!here) await toOutdoors(c);
           let want;
           if (v.interior) {
-            await enterDoor(ctx, c, v.interior);
-            await ctx.sleep(3000); // the shadow light eases to the lamps
-            const p = await poseNow(c);
-            want = { x: p.x, y: p.y, z: p.z, yaw: v.yaw, pitch: v.pitch };
-            await reachPose(ctx, c, want, { snap: false });
+            if (!here) { await enterDoor(ctx, c, v.interior); await ctx.sleep(3000); home = await poseNow(c); } // the shadow light eases to the lamps
+            want = { ...(v.stand ?? { x: home.x, y: home.y, z: home.z }), yaw: v.yaw, pitch: v.pitch };
+            await reachPose(ctx, c, want, { snap: !!v.stand });
           } else {
             if (v.hour !== hour) {
               await reachPose(ctx, c, { ...start.spot, yaw: start.yaw, pitch: start.pitch }, { snap: true }); // Fargoth is here (ChangeWeather runs on him)
@@ -137,10 +142,12 @@ export default async function run(ctx) {
             if (seen.length < 10) fail(`the walk gave ${seen.length} readings of the shadow light`);
             for (const j of turns.jumps) fail(`the shadow light jumped ${j.deg.toFixed(1)} degrees in ${Math.round(j.ms)} ms while walking`);
           }
-          if (v.interior) { await c.cmd(snapCommand(want)).catch(() => {}); await ctx.sleep(1500); } // back at the door
+          if (v.interior) { await c.cmd(snapCommand(home)).catch(() => {}); await ctx.sleep(1500); } // back at the door
         } catch (e) { fail(`${name}: ${errMsg(e)}`); }
       }
       await pass.endClient(c);
+      const list = meshListProblem(c.logMatches(/Mesh fix/), MESH_LIST);
+      if (list) fail(`the repaired meshes: ${list.slice(0, 300)}`);
       for (const l of [...new Set(wgslMisses(c).map((x) => x.trim()))].slice(0, 5)) fail(`a shader the bake lacks: ${l.slice(0, 200)}`);
     } finally { await c.close?.(); }
   }
@@ -160,6 +167,12 @@ export default async function run(ctx) {
     const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms, p95 ${a.p95} -> ${b.p95}; ${costNote(a.perf, b.perf)}`;
     rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : [])] });
     ctx.log(`LOOK ${l.name} ${view} [${R}]: ${note}${problem ? `; ${problem}` : ''}`);
+  }
+  for (const [boot, view] of PLAN.stops) {
+    const file = got[boot]?.[view]?.file ?? null;
+    rows.push({ look: 'meshes', view, renderer: R, a: null, b: file, diff: null, notes: [] });
+    ctx.log(`MESH ${view} [${R}]: ${file ?? 'no picture'}`);
+    if (!file) failures.push(`meshes at ${view}: no picture`);
   }
   writeFileSync(join(OUT, `looks-${R}.json`), JSON.stringify(rows, null, 1) + '\n');
   const all = ['webgpu', 'webgl2'].flatMap((r) => { const f = join(OUT, `looks-${r}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : []; });

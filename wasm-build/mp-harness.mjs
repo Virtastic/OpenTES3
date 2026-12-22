@@ -18,7 +18,7 @@
 // server/dist and its own throwaway --user-data-dir (repo hard rule: the user's real Chrome must
 // be untouchable).
 import { spawn, execSync, spawnSync } from 'node:child_process';
-import { moveLines, tellRefused } from './harness-loglines.mjs';
+import { meshListErrors, moveLines, tellRefused } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
 import { imeStep, tabletEmulation, touchTracker } from './harness-input.mjs'; // OT3-326: a real IME composition; OT3-321: a tablet's fingers
 import { walkFailure, parseWalkReport, flatDist, WALK_MIRRORS_EXPR, nextHeading, headingText } from './harness-walk.mjs'; // OT3-997: a walk that went nowhere says who, where and why
@@ -1826,6 +1826,10 @@ for (const file of files) {
       console.error(`[harness] ${file}: ${peerLuaErrs.length} distinct LUA ERROR(s) on the SIM PEER during this scenario:`);
       for (const l of peerLuaErrs.slice(0, 5)) console.error('  ' + l.trim());
     }
+    // OT3-2480: an engine without the mesh fix list fails the scenario, whatever it tests.
+    const listErrs = meshListErrors([...clients.flatMap((c) => c.logMatches?.(/Mesh fix list /) ?? []), ...peerBufs.flatMap((b) => b.join('').split(NL)),
+      ...(server ? String(server.logTail(400_000)).split(NL).filter((l) => l.includes('"simpeer.output"')) : [])]);
+    if (!err && listErrs.length) err = new Error(`an engine ran without its mesh fix list: ${listErrs.slice(0, 3).join(' | ').slice(0, 600)}`);
     const luaErrs = [...new Set(clients.flatMap((c) => c.luaErrors?.() ?? []))];
     if (luaErrs.length) {
       console.error(`[harness] ${file}: ${luaErrs.length} distinct LUA ERROR(s) during this scenario —`

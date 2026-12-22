@@ -50,6 +50,37 @@ test('the plan: twelve boots for all, only the needed ones for one look, the clo
   assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 280, `${m.lightMinutes(p)} min`);
 });
 
+test('the repaired meshes: three single pictures in boots that go there anyway, each at a place of its own (OT3-2480)', opts, async () => {
+  const m = await lib();
+  const night = ['daycolour', 'indoorshadow', 'suncap', 'grain'], bare = m.lightPlan(night), p = m.lightPlan([...night, 'meshes']);
+  assert.deepEqual(p.boots.map((b: Any) => b.name), bare.boots.map((b: Any) => b.name), 'no boot more');
+  assert.deepEqual(bare.stops, []);
+  const added = p.boots.flatMap((b: Any, i: number) => b.views.filter((v: string) => !bare.boots[i].views.includes(v)).map((v: string) => [b.name, v]));
+  assert.deepEqual(added.sort(), [...m.MESH_STOPS].sort());
+  const views = (n: string) => p.boots.find((b: Any) => b.name === n).views;
+  for (const [boot, view] of m.MESH_STOPS) {
+    const v = m.VIEWS[view], before = views(boot)[views(boot).indexOf(view) - 1];
+    assert.ok(v.stand && [v.stand.x, v.stand.y, v.stand.z, v.yaw, v.pitch].every(Number.isFinite), view);
+    assert.ok(Math.hypot(v.stand.x, v.stand.y) > 0, `${view}: a real place, not a placeholder`);
+    if (view !== 'barrow-rock') assert.equal(m.VIEWS[before].interior.cell, v.interior.cell, `${view} follows a view of its own room`);
+  }
+  assert.equal(views('after').at(-1), 'barrow-rock');
+  const html = m.lookSheet([{ look: 'meshes', view: 'mages-stairs', renderer: 'webgpu', a: null, b: 'm.png', diff: null, notes: [] }], 'T');
+  assert.match(html, /Repaired meshes/); assert.match(html, /src="m\.png"/);
+});
+
+test('an engine without this checkout\'s mesh fix list is a failure with its reason (OT3-2480)', opts, async () => {
+  const { meshListProblem } = await lib();
+  const yaml = 'version: 1\nmeshes:\n  - mesh: meshes/x/a.nif\n    hash: 01\n  - mesh: meshes/x/A.nif\n    hash: 02\n  - mesh: meshes/x/b.nif\n    hash: 03\n';
+  const read = '[log] [23:00:00.000 I] Mesh fix list: 2 meshes';
+  assert.equal(meshListProblem([read], yaml), null, 'two entries for one mesh count once, as in the engine');
+  assert.match(meshListProblem(['[log] [E] Mesh fix list meshfixes/meshfixes.yaml ignored, error: bad'], yaml), /ignored, error: bad/);
+  assert.match(meshListProblem(['[log] [I] Mesh fix list: 327 meshes'], yaml), /327 meshes, 2 in this checkout/);
+  assert.match(meshListProblem([], yaml), /never said/);
+  assert.match(meshListProblem([read, '[W] Mesh fixes meshes/x/a.nif: 1 applied, 2 did not match'], yaml), /did not match/);
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'), /if \(list\) fail\(`the repaired meshes: /);
+});
+
 test('each boot writes the settings the plan expects of it', page, async () => {
   const m = await lib();
   const { settingsSections } = await import(join(WB, 'drawup.mjs')) as Any;

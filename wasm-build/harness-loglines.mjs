@@ -26,6 +26,15 @@ export function moveLines(log, cap = 40) {
   return cap > 0 && out.length > cap ? out.slice(-cap) : out;
 }
 
+/**
+ * OT3-2480: the lines in which an engine says it has no mesh fix list: it could not read it (one bad entry
+ * drops all of them) or did not find it. The world then looks like the original with all its faults, and a
+ * client and a sim peer that disagree on the list disagree on what is solid. Distinct, the log's stamp off.
+ */
+export function meshListErrors(lines) {
+  return [...new Set((lines ?? []).filter((l) => /Mesh fix list \S+ ignored/.test(l)).map((l) => l.slice(l.indexOf('Mesh fix list ')).trim()))];
+}
+
 /** Finding 1398: the engine writes "Refused, not a number: ..." when it keeps a broken value out of the
  *  camera, a body or a shadow view. A client's console is not kept after a run, so the first `cap` of a
  *  client go to the run log as they come, also in a scenario that passes. */
