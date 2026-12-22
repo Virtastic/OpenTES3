@@ -6,7 +6,8 @@
 // and fell. Now a changed set reaches the record within about a second.
 // Proof: cast Levitate, rise 300 u, close the tab (a reload) within 3 s of the cast landing,
 // relog: the effect is active again and the character is still up (no fall, no fall damage).
-// Written, not run (needs an engine rebake with 36ee46f71).
+// Needs finding 627 too (c40ea8828): without it a made spell's id is not known yet when the record is
+// put back, and the effect is dropped (that is how this failed on 2e333f582).
 import assert from 'node:assert/strict';
 
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -68,7 +69,8 @@ export default async function run(ctx) {
   if (!simPeer) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const a = await ctx.launchClient('bot-a', '', BOOT);
   await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'the character is settled');
-  await ctx.sleep(4_000);
+  // The quick save starts once the first scheduled one has gone, 10 s after the character settled.
+  await ctx.sleep(12_000);
   const ground = (await pose(a)).z;
   ctx.log(`on the ground at z=${ground.toFixed(0)}`);
 
@@ -99,8 +101,10 @@ export default async function run(ctx) {
     if (actives.split(',').includes(back)) break;
     await ctx.sleep(500);
   }
-  ctx.log(`after the relog: ${net} is ${back}; actives [${actives}]`);
-  assert.ok(actives.split(',').includes(back), `Levitate (${net}) was not in the saved record: actives [${actives}]`);
+  // identity.lua says how many saved effects it put back; no line at all means the record had none.
+  const resumed = a.logMatches(/\[mp\] restore: \d+\/\d+ active effect/).slice(-1)[0] ?? 'no saved effect in the record';
+  ctx.log(`after the relog: ${net} is ${back}; actives [${actives}]; ${resumed}`);
+  assert.ok(actives.split(',').includes(back), `Levitate (${net}) is not on after the relog: actives [${actives}]; ${resumed}`);
   await ctx.sleep(6_000); // a body without the effect falls in well under this
   const after = (await pose(a)).z;
   ctx.log(`6 s after the restore: z=${after.toFixed(0)} (logged out at ${up.toFixed(0)}, ground ${ground.toFixed(0)}); body ${await hp(a)}`);
