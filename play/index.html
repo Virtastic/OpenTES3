@@ -8583,6 +8583,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     chansEl.innerHTML = chans().map(function(c){
       return '<button type="button" role="tab" aria-selected="'+(c===chChan?'true':'false')+'" tabindex="'+(c===chChan?'0':'-1')+'" class="chan'+(c===chChan?' on':'')+'" data-c="'+esc(c)+'">'+esc(chanTab(c))+'</button>'; }).join('');
     clab.textContent = chanLabel(chChan);
+    tx.maxLength = omwChatMax(chChan);
     clab.style.color = 'var(--c-'+(String(chChan).indexOf('f:') === 0 ? 'faction' : chChan)+')';
     wto.style.display = (chChan === 'whisper') ? '' : 'none';
     if (chChan === 'whisper'){
@@ -8640,6 +8641,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // The same command is behind Social > Settings > Stuck?.
   function omwStuckLine(line){ return /^\/(?:stuck|unstuck|unstick)\s*$/i.test(line); }
   /*END STUCK*/
+  /*CHATLEN*/
+  // Finding 1103: what a channel carries (server chat.ts: MAX_GLOBAL_CHARS for the ones many hear, MAX_CHAT_CHARS).
+  // The field took 1024 for all of them and the server cut the end off without a word.
+  function omwChatMax(chan){ return /^(whisper|party|fellowship|novice)$/.test(chan) ? 1024 : 256; }
+  // [what goes now, what stays in the field]: a line typed for one channel can be too long for the next.
+  function omwChatSplit(t, max){
+    if (t.length <= max) return [t, ''];
+    var at = t.lastIndexOf(' ', max);
+    return at > 0 ? [t.slice(0, at), t.slice(at + 1)] : [t.slice(0, max), t.slice(max)];
+  }
+  /*END CHATLEN*/
   function sendChat(){
     var t = tx.value.trim(); if (!t){ closeChat(); return; }
     if (omwStuckLine(t)){ cmd('stuck'); tx.value = ''; return; } // never a chat line
@@ -8653,9 +8665,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       t = rp.text;
     }
     var to = (chChan === 'whisper') ? (chWhisper||'') : '';
+    var parts = omwChatSplit(t, omwChatMax(chChan)); t = parts[0]; tx.value = parts[1];
     // OT3-650: a faction tab sends on 'faction' with the faction's id where a whisper names its target.
-    if (String(chChan).indexOf('f:') === 0){ cmd('chatx:faction:'+chChan.slice(2)+':'+t); tx.value = ''; return; }
-    cmd('chatx:'+(WIRE[chChan]||chChan)+':'+to+':'+t); tx.value = '';
+    if (String(chChan).indexOf('f:') === 0){ cmd('chatx:faction:'+chChan.slice(2)+':'+t); return; }
+    cmd('chatx:'+(WIRE[chChan]||chChan)+':'+to+':'+t);
   }
   // Named so the window-capture shield can run it directly. The shield must stop the event
   // before it reaches this field (or SDL, listening on the same node, steals the keystroke),
