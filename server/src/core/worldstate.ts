@@ -1527,6 +1527,8 @@ export class WorldState {
   baseSelfDisable?: (script: string) => boolean;
   /** OT3-803: a phase copy's death became its witnesses' private fact (quests.greetOwners.forget). */
   onPhaseCopyDeath?: (cellKey: string, refKey: string) => void;
+  /** Finding 770: a phase copy goes on under another key, or in another cell: whoever talks to it still does. */
+  onVariantRenamed?: (fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string) => void;
   /** OT3-815 (s716): a shared death row was forgotten (liveDeaths: its reset, a respawn): the actor
    *  stands again for everyone, so the fight that killed it is over (quests.fightOver). */
   onDeathForgotten?: (cellKey: string, refKey: string) => void;
@@ -2833,6 +2835,7 @@ export class WorldState {
       const phase = v.phase;
       if (!this.variants.rehome(cellKey, v.refKey, phase, cellKey, to)) continue;
       peer.peer.sendEvent('VariantRehome', { ref: v.refKey, phase, toCellKey: cellKey, toPhase: to });
+      this.onVariantRenamed?.(cellKey, v.refKey, phase, cellKey, to);
       const ref = parseRefKey(v.refKey);
       if (ref && at && at.pos.join() !== v.place) {
         const [x, y, z] = at.pos, rotZ = at.rot[2];
@@ -3048,6 +3051,7 @@ export class WorldState {
     if (!v) return false;
     const peer = this.roster.get(peerId);
     if (peer?.system === true) peer.peer.sendEvent('VariantRehome', { ref: refKey, phase, toCellKey: toCell, toPhase });
+    this.onVariantRenamed?.(fromCell, refKey, phase, toCell, toPhase);
     log('info', 'phase.variant_rehome', { from: fromCell, to: toCell, key: refKey, phase, toPhase });
     this.resendPeerCell(toCell);
     if (toCell !== fromCell) this.resendPeerCell(fromCell);

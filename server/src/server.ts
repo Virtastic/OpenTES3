@@ -1011,6 +1011,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
   world.baseSelfDisable = (script) => contentTable.effectTables?.baseSelfDisablers.has(script) === true; // OT3-794
+  world.onVariantRenamed = (from, refKey, phase, to, toPhase) => quests.copyRenamed(from, refKey, phase, to, toPhase); // finding 770
   world.onPhaseCopyDeath = (cellKey, refKey) => { quests.greetOwners.forget(cellKey, refKey); }; // OT3-803
   const skyFall = new SkyFall({ // finding 1230
     humans: () => roster.humansInWorld(),
