@@ -765,6 +765,18 @@ local function freshTopicEntries()
     return out
 end
 quests._freshTopicEntries = freshTopicEntries -- test handle
+-- Finding 599: the engine fills %PCName, %PCRace, %PCClass and %PCRank as an entry is added, and keeps
+-- the text. The sync can land before the record is on the engine (the restore waits for the pack's own
+-- records): the tab then called the character "player" for the session. So the list waits.
+local topicLogDue, restoreGone = nil, 0 -- the list; how many ticks the record has been forwarded for
+local function topicLogTick()
+    if not topicLogDue then return end
+    restoreGone = (deps.restoreOwedFn and deps.restoreOwedFn()) and 0 or restoreGone + 1
+    if deps.restoreOwedFn and restoreGone < 2 then return end -- the player script applies it a frame later
+    local list = topicLogDue
+    topicLogDue = nil
+    quests.applyTopicEntries(list)
+end
 function quests.applyTopicEntries(list)
     if type(list) ~= 'table' then return 0 end
     local n = 0
@@ -1483,7 +1495,10 @@ handlers.MP_JournalSync = function(data)
     end
     if type(data.topics) == 'table' then guard.entry('JournalSync.topics', quests.applyTopics, data.topics) end
     for _, b in ipairs(outbox.stored('TopicsLearned', data.oseq)) do guard.entry('JournalSync.storedTopics', quests.applyTopics, b.topics) end -- finding 1157
-    if type(data.topicLog) == 'table' then guard.entry('JournalSync.topicLog', quests.applyTopicEntries, data.topicLog) end -- OT3-278 (state F4)
+    if type(data.topicLog) == 'table' then -- OT3-278 (state F4)
+        topicLogDue, restoreGone = data.topicLog, 0
+        if not deps.restoreOwedFn then guard.entry('JournalSync.topicLog', topicLogTick) end
+    end
     if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions) end -- OT3-278 (state F7)
     journalSynced = true
     syncEpoch = epoch
@@ -2611,6 +2626,7 @@ function quests.tick(now)
     guard.step('quests.exitRepairTick', exitRepairTick, now)
     guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
     guard.step('quests.itemVarsTick', quests.itemVarsTick, now) -- finding 594
+    guard.step('quests.topicLogTick', topicLogTick) -- finding 599
     if next(pendingApply) and playerObj() then
         local retry = pendingApply
         pendingApply = {}
@@ -2661,6 +2677,7 @@ function quests.reset()
     end
     syncEpoch = nil
     knownTopics = nil -- re-baseline on the next world; never replay a set across a switch
+    topicLogDue = nil -- finding 599: the next sync brings it again
     journal = {}
     applied = {}
     journalSent = 0

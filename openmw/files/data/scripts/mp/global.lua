@@ -1840,6 +1840,7 @@ local function start()
         farContainersSettledFn = objects.farContainersSettled, -- finding 498 (OT3-1882)
         resolveInCellFn = objects.resolveInCell, -- finding 130 (OT3-1594): cross-cell member-write targets (finding 499: given to actors.init before, so never used)
         charIdFn = function() return net.characterId end, -- finding 594
+        restoreOwedFn = function() return pendingRestore ~= nil end, -- finding 599
         noticeFn = notice,
         phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273
         rosterNameFn = rosterName,

@@ -5544,6 +5544,35 @@ do
     and fresh2[1].a == 'Arrille' and fresh2[1].text == nil)
   check('...and only once', q._freshTopicEntries() == nil)
   package.loaded['scripts.mp.quests'] = nil
+
+  -- Finding 599: the text of an entry is filled with the player's name, race, class and rank as it is added.
+  -- The journal sync can land before the record is on the engine (the restore waits for the pack's own records).
+  local owed, engineName = true, 'player'
+  env = stubs.install({})
+  added = {}
+  env.mp.addTopicEntry = function(t, i) added[#added + 1] = t .. '/' .. i .. '/' .. engineName end
+  env.types.Player.journal = function() return { topics = {}, journalTextEntries = {} } end
+  q = require('scripts.mp.quests')
+  q.init({ playerFn = function() return {} end, restoreOwedFn = function() return owed end })
+  q.handlers.MP_JournalSync({ quests = {}, journalLog = {}, topics = {}, topicLog = { { t = 'background', i = '111', a = 'Fargoth' } } })
+  q.tick(7000)
+  check('finding 599: the Topics tab waits for the character', #added == 0, tostring(added[1]))
+  owed = false -- restoreTick forwards the record; the player script puts it on in the next frame
+  q.tick(7000.02)
+  engineName = 'Alessia'
+  q.tick(7000.04)
+  check('finding 599: ...and names them', #added == 1 and added[1] == 'background/111/Alessia', tostring(added[1]))
+  q.tick(7000.06)
+  check('finding 599: ...once', #added == 1)
+  owed = true
+  q.handlers.MP_JournalSync({ quests = {}, journalLog = {}, topics = {}, topicLog = { { t = 'background', i = '222', a = 'Fargoth' } } })
+  q.reset() -- the link dropped before the record was on: the next sync brings the list again
+  owed = false
+  q.tick(7001); q.tick(7002); q.tick(7003)
+  check('finding 599: a list from a lost connection is dropped with it', #added == 1)
+  package.loaded['scripts.mp.quests'] = nil
+  check('finding 599: global.lua says when the record is still owed',
+    globalSrc():find('restoreOwedFn = function() return pendingRestore ~= nil end', 1, true) ~= nil)
 end
 
 print('OT3-278 state F9: MWScript is held for a returning character until its restore set is applied')
