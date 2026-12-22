@@ -165,7 +165,7 @@ export default async function run(ctx) {
   }
   for (const l of actor.luaErrors().slice(0, 3)) failures.push(`mover: Lua: ${l.slice(0, 200)}`);
   const refused = srvLines(ctx, /conn\.move_refused/, 5);
-  if (refused.length) failures.push(`the server refused a movement: ${String(refused[0]).slice(0, 200)}`);
+  if (refused.length) failures.push(`the server refused a movement: ${refused.trim().slice(0, 200)}`);
   ctx.log(`the page to show: ${join(OUT, 'index.html')}`);
   assert.equal(failures.length, 0, failures.join('; ').slice(0, 2000));
 }
