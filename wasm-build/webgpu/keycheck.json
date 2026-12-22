@@ -75,6 +75,7 @@
    "norefr": "waterRefraction 0/1",
    "norefl": "reflectionBlurEnabled 0/1",
    "refldetail": "reflectionBlurEnabled 0/1",
+   "mirror": "reflectionBlurEnabled 0/1",
    "caustics": "webWaterRealism 0/1",
    "uwcolor": "webWaterRealism 0/1",
    "foam": "webWaterRealism 0/1",

@@ -68,6 +68,16 @@ export const LOOKS = {
       { name: 'bliz-into', ...SNOW, yaw: 180, pitch: 0, hour: 12, weather: 'blizzard', region: IP, frames: 3, run: 6000, what: 'running south, into the wind' },
     ],
   },
+  mirror: {
+    ticket: 'OT3-2417', decides: true, line: 'web reflection distance = 8192', what: 'the banks, houses and trees stand in the water; before, it mirrors the pale sky where they are',
+    scenes: [
+      { name: 'mirror-street', ...from('street'), hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen, the channel seen from the start, the place of the picture with the milky water' },
+      { name: 'mirror-bank', ...BANK, yaw: 330, pitch: 8, hour: 12, weather: 'clear', region: BC, what: 'from the bank east of the docks back over the water to the town' },
+      { name: 'mirror-bay', ...from('bay'), hour: 12, weather: 'clear', region: BC, what: 'from the Seyda Neen street south onto the bay' },
+      { name: 'mirror-dusk', ...BANK, yaw: 330, pitch: 8, hour: 18, weather: 'clear', region: BC, what: 'the bank again at 18:00: no dark band along the waterline' },
+      { name: 'mirror-pond', ...from('bc-pond'), hour: 12, weather: 'clear', region: BC, what: 'a pond in the Bitter Coast swamp under trees' },
+    ],
+  },
   shore: {
     ticket: 'OT3-2067', line: 'web shore tint = true', what: 'shallow water turns light and sandy and the waterline is soft',
     scenes: [

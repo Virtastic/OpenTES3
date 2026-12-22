@@ -2728,7 +2728,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
      ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m },
      todease: { q: /[?&]todease=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ease time of day = true$/m },
-     blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m }
+     blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m },
+     mirror: { q: /[?&]mirror=([01])(?:&|#|$)/, tiers: '', igpu: false, cfg: /^web reflection distance = [1-9]/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -4947,10 +4948,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            'shader = true\n' +                     // real water shader (reflections/refractions)
            // reflection detail: 0=sky only (no scene geometry re-rendered into the reflection),
            // 2=statics+terrain, 3=World, 4=Objects, 5=Groundcover. Higher = more draw calls in the
-           // reflection pass (CPU cost). DEFAULT 0 for now: reflecting the dark near-shore bank produced
-           // an ugly dark band at the waterline, so we reflect only the sky (clean, vanilla-like) until
-           // that's tuned. ?refldetail=N to opt geometry reflections back in (e.g. 3 = World).
-           'reflection detail = ' + ((/[?&]refldetail=(\d+)/.exec(location.search)||[])[1] || (/[?&]norefl=1\b/.test(location.search) ? '0' : '0')) + '\n' +
+           // reflection pass (CPU cost). DEFAULT 0 for that cost; the dark band at the waterline that
+           // first cut it to the sky was a wrong clip plane (OT3-1016, fixed). ?mirror=1 below turns 2 on. ?refldetail=N to opt geometry reflections back in (e.g. 3 = World).
+           'reflection detail = ' + ((/[?&]refldetail=(\d+)/.exec(location.search)||[])[1] || (__outdoor('mirror') && !/[?&]norefl=1\b/.test(location.search) ? '2' : '0')) + '\n' +
+           // OT3-2417 (off until the maintainer's yes on the A/B pair; ?mirror=1): the banks, houses and trees within
+           // 8192 units in the water, instead of the pale sky where they stand. The land and buildings nearby are drawn twice.
+           (__outdoor('mirror') ? 'web reflection distance = 8192\n' : '') +
            'refraction = ' + (/[?&]norefr=1\b/.test(location.search) ? 'false' : 'true') + '\n' +   // ?norefr=1 disables refraction (QA isolation).
            // rtt size 1024 (was 512): sharper reflection/refraction (max-fidelity default). GPU cost
            // only (we're CPU-bound), and water.frag's reflectionBlur is rtt-aware (~3 texels) so the

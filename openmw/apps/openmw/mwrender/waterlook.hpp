@@ -126,6 +126,13 @@ namespace MWRender::WaterLook
         return swampBlend(swampinessOfRegion, enclosureOf(land, rings * dirs)) * shut;
     }
 
+    /// OT3-2417: the scene's fog as the mirror draws it: complete at the distance the mirror ends at.
+    inline void mirrorFog(float& start, float& end, float distance)
+    {
+        end = std::min(end, distance);
+        start = std::min(start, 0.6f * distance);
+    }
+
     /// The water at the camera: its class mixed toward the swamp by `swamp` (0..1).
     struct Mixed
     {

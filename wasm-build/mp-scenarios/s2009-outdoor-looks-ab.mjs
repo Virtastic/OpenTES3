@@ -4,11 +4,12 @@
 // not a gate: it SKIPS unless MEASURE_ON=1. Retail, the managed sim peer, one client at a time.
 //
 // The plan is wasm-build/outdoor-looks.mjs (exact places, views, hours, weathers), pinned by
-// server/test/outdoorplan.test.ts. The first five looks are off by default until the maintainer says yes:
+// server/test/outdoorplan.test.ts. The first six looks are off by default until the maintainer says yes:
 //   seastate (?seastate=)    the sea follows the wind
 //   grasstint (?grasstint=)  grass as dark as its ground (with ?grass=1)
 //   wind (?wind=)            plants bend in the wind
 //   todease (?todease=)      dawn and dusk without bends
+//   mirror (?mirror=)        the banks, houses and trees in the water, not the sky alone
 //   blizzard (?blizzard=)    a blizzard's flakes hold their place while the player runs (`run` scenes)
 // then what ships on: shore, stars, distland, ownstage (and what the plan lists after them). Clients are shared:
 // one with every look of the run off takes all the before pictures (one more with ?grass=1 for grasstint), an

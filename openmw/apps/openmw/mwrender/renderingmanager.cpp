@@ -1018,6 +1018,7 @@ namespace MWRender
         mStateUpdater->setFogStart(fogStart);
         mStateUpdater->setFogEnd(fogEnd);
         setFogColor(fogColor);
+        mWater->setSceneFog(fogStart, fogEnd, fogColor);
         {
             // OT3-1186: set only on a change, so the uniform's modified count (and WebGPU's material
             // block) stays put between weather updates.

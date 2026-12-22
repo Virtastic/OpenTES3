@@ -82,6 +82,17 @@ test('OT3-2416: Seyda Neen on the retail land: clear water at the start, the doc
   assert.deepEqual(out[0]!.trim().split(' ').map(Number), places.map((p) => p[3]), places.map((p) => p[0]).join(', '));
 });
 
+test('OT3-2417: the mirror ends in haze: its fog is complete at the distance limit, and a storm keeps its own', host, () => {
+  const out = runHost(`
+  for (const auto& f : { std::pair{ 9000.f, 16384.f }, std::pair{ -300.f, 1180.f } }) {
+    float start = f.first, end = f.second; mirrorFog(start, end, 8192.f); std::printf("%g %g ", start, end); }`);
+  assert.equal(out[0]!.trim(), '4915.2 8192 -300 1180');
+  const cpp = readFileSync(join(MW, 'water.cpp'), 'utf8');
+  srcMatch(cpp, /if \(\*mMaxDistance > 0\.f\)[^\n]*\n\s+cv->getProjectionCullingStack\(\)\.back\(\)\.getFrustum\(\)\.add\(osg::Plane\(0\.0, 0\.0, 1\.0, \*mMaxDistance\)\);/);
+  srcMatch(cpp, /mClipCullNode->setMaxDistance\(mInterior \? 0\.f : mDistance\);/, 'rooms keep their whole reflection');
+  srcMatch(readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8'), /setFogColor\(fogColor\);\n\s+mWater->setSceneFog\(fogStart, fogEnd, fogColor\);/);
+});
+
 test('OT3-1335: the underwater light -- noon 1, midnight at the floor (>= 2x darker), overcast dimmer, interiors untouched', host, () => {
   const out = runHost(`
   std::printf("%g %g %g %g %g\\n", underwaterLightScale(1.f, 1.f, false), underwaterLightScale(1.f, -0.6f, false),
