@@ -556,8 +556,10 @@ const liveSpecOn = (root: string): Record<string, unknown> => liveSpec(root, liv
 const placedIn = (root: string, cell = SN): CellDoc['placed'] => cells(root).get(cell)!.placed;
 /** Sent on a server tick, so whether one falls inside the short visit is chance. */
 const ON_A_TICK = ['PlayerTitles', 'FactionChannels', 'PlayerBusyMarks', 'WorldTime'];
-const settledView = (s: Seen): Seen => ({ ...s, record: noFights(s.record), told: Object.fromEntries(Object.entries(s.told).filter(([k]) => !ON_A_TICK.includes(k))) });
-/** A private fight ends with its server, on both builds: a sweep on a timer clears its mark, inside a short visit or after it. */
+const settledView = (s: Seen): Seen => ({ ...s, record: noFights(s.record), told: Object.fromEntries(Object.entries(s.told)
+  .filter(([k, v]) => !ON_A_TICK.includes(k) && !(k === 'ObjectEnabled' && JSON.stringify(v).includes('"index":9401'))) ) }); // 9401: noFights
+/** A private fight ends with its server, on both builds: a sweep on a timer clears its mark and
+ *  tells the player that the original stands there again, inside a short visit or after it. */
 function noFights(r: Seen['record']): Seen['record'] {
   if (!r) return r;
   const facts = Object.fromEntries(Object.entries((r['facts'] ?? {}) as NonNullable<PlayerDoc['facts']>)
