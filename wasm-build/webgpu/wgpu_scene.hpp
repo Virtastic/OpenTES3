@@ -412,6 +412,8 @@ namespace OmwWgpu
         OcclusionKey occlusion;
         // OT3-1029 (round 11): filled (valid) when the draw can be kept for a later frame (KeptDraw).
         KeptDraw* record = nullptr;
+        // Finding 827: the interface: never drawn without a piece (PipelineNeed::Now).
+        bool gui = false;
     };
 
     struct PassTarget

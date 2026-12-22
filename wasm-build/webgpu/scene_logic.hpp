@@ -989,6 +989,37 @@ namespace OmwWgpu
         }
     };
 
+    // Finding 827: what waits when the pipeline of a draw does not exist yet.
+    enum class PipelineNeed : std::uint8_t
+    {
+        Appears, // the object was not in this picture yet: it appears once its pipeline has landed
+        OnScreen, // it was (another shader or state now: a glow, a fade), or it is the ground: a hole
+        Now, // the interface, and a picture drawn once
+    };
+    // The formats and conventions a pass gives its pipelines, as one number (never 0).
+    std::uint64_t passSignature(const TexFormat* colors, std::uint8_t colorCount, std::uint8_t opaqueAlpha,
+        std::uint8_t samples, TexFormat depth, bool flipY);
+    // The kinds of pass (passSignature) a geometry was drawn in, the newest three.
+    class SeenPasses
+    {
+    public:
+        bool has(std::uint64_t pass) const
+        {
+            return pass != 0 && (mSeen[0] == pass || mSeen[1] == pass || mSeen[2] == pass);
+        }
+        void add(std::uint64_t pass)
+        {
+            if (has(pass))
+                return;
+            mSeen[mNext] = pass;
+            mNext = static_cast<std::uint8_t>((mNext + 1) % mSeen.size());
+        }
+
+    private:
+        std::array<std::uint64_t, 3> mSeen{};
+        std::uint8_t mNext = 0;
+    };
+
     // Counts pipeline creations and says when one happened after warm-up (acceptance: 0).
     struct PipelineStats
     {
@@ -1009,6 +1040,8 @@ namespace OmwWgpu
         // "page is slowing down" prompt). At most kSyncPerFrame are made synchronously in a frame
         // (so a one-shot render-to-texture still gets its pipeline at once), the rest go async.
         // OT3-2084: two were not enough for the pictures that are drawn once (OneShotPasses below).
+        // Finding 827: and while walking, where new pipelines come one at a time, two a frame meant each
+        // of them on the spot. The budget is for what is on the screen already.
         static constexpr std::uint64_t kSyncPerFrame = 2;
         std::uint64_t syncThisFrame = 0;
         std::uint64_t asyncStarted = 0, asyncPending = 0, asyncFailed = 0;
@@ -1023,8 +1056,10 @@ namespace OmwWgpu
             syncThisFrame = 0;
         }
         // True when the next new pipeline may be created synchronously in this frame.
-        // `now`: a pass that is drawn once with one small program (PassTarget::syncPipelines).
-        bool createSync(bool now = false) const { return now || syncThisFrame < kSyncPerFrame; }
+        bool createSync(PipelineNeed need) const
+        {
+            return need == PipelineNeed::Now || (need == PipelineNeed::OnScreen && syncThisFrame < kSyncPerFrame);
+        }
         void onSyncCreate()
         {
             ++syncThisFrame;

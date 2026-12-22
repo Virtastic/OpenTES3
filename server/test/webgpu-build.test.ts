@@ -194,7 +194,7 @@ test('finding 825: a pipeline refused off the main thread is not an invisible ob
   const cpp = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
   const known = cpp.slice(cpp.indexOf('for (PipelineSlot& slot : bucket)'), cpp.indexOf('if (!slot.noted)'));
   srcNoMatch(known, /if \(slot\.failed\)\s*return nullptr;/);
-  srcMatch(known, /if \(!slot\.failed && !lastTarget\.syncPipelines\)[^]*?return nullptr;\s*\}[^]*?slot\.pipeline = createNow\(d\);/);
+  srcMatch(known, /if \(!slot\.failed && need != PipelineNeed::Now\)[^]*?return nullptr;\s*\}[^]*?slot\.pipeline = createNow\(d\);/);
   const done = cpp.slice(cpp.indexOf('static void onPipelineAsync('), cpp.indexOf('// ---- ?wgdump=1'));
   srcMatch(done, /slot\.failed = !ok;/);
 });

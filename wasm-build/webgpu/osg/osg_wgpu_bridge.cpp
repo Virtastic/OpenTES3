@@ -3392,6 +3392,7 @@ namespace
         d.geometryId = &gGuiGeometryId;
         d.geometryVersion = 0;
         d.dynamic = true;
+        d.gui = true;
         PrimitiveSource p;
         p.id = &gGuiGeometryId;
         p.glMode = Gl::TRIANGLES;

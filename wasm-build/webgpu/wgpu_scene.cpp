@@ -728,6 +728,7 @@ namespace OmwWgpu
             };
             std::array<DrawRecord, 2> records;
             std::uint8_t nextRecord = 0;
+            SeenPasses seen; // finding 827: the kinds of pass it was drawn in
         };
         // OT3-983: scratch for the per-draw paths (capacity kept across draws).
         GeometryLayout scratchLayout;
@@ -2897,7 +2898,7 @@ namespace OmwWgpu
         }
 
         // ---- pipelines ----------------------------------------------------------------------
-        WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)
+        WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)
         {
             // OT3-983 (5e0d6f72 follow-up): encoded into kept capacity (a fresh vector per primitive
             // before), and a run of one material finds the previous primitive's key without the hash
@@ -2916,7 +2917,7 @@ namespace OmwWgpu
                 {
                     if (slot.pipeline == nullptr)
                     {
-                        if (!slot.failed && !lastTarget.syncPipelines) // OT3-1789: still in flight
+                        if (!slot.failed && need != PipelineNeed::Now) // OT3-1789: still in flight
                         {
                             pipelineStats.onWaitingDraw(); // OT3-2084
                             return nullptr;
@@ -2943,10 +2944,11 @@ namespace OmwWgpu
 
             WGPURenderPipeline p = nullptr;
             withDescriptor(key, prog, [&](const WGPURenderPipelineDescriptor& d) {
-                if (!pipelineStats.createSync(lastTarget.syncPipelines))
+                if (!pipelineStats.createSync(need))
                 {
                     const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
-                    // OT3-1789: past this frame's sync budget, compile off the main thread. The entry
+                    // OT3-1789, finding 827: new in the picture, or past this frame's sync budget: compile
+                    // off the main thread. The entry
                     // stays null (its draws are skipped, never recorded) until the callback fills it.
                     bucket.emplace_back(scratchKeyBytes, nullptr, true); // recorded when it lands
                     pipelineStats.onAsyncStart();
@@ -5251,6 +5253,15 @@ namespace OmwWgpu
                 maxDepth);
         const bool queried = draw.occlusion.geometry && I.passQueries;
 
+        // Finding 827: a mesh this kind of pass has drawn is on the screen, and so is the ground (its pieces
+        // take each other's place, each one a new geometry).
+        const std::uint64_t passSig = rec ? 0
+                                          : passSignature(I.passColor.data(), I.passColorCount, I.passOpaqueAlpha, I.passSamples,
+                                              I.passDepth, I.passConv.flipY);
+        const PipelineNeed need = draw.gui || I.lastTarget.syncPipelines ? PipelineNeed::Now
+            : cached.seen.has(passSig) || draw.fragment.templateName.substr(0, 21) == "compatibility/terrain"
+            ? PipelineNeed::OnScreen
+            : PipelineNeed::Appears;
         bool drew = false;
         bool pipelinePending = false; // OT3-1789
         // OT3-1029 (round 8): what this draw derives, kept for the next one like it (no record yet).
@@ -5300,7 +5311,7 @@ namespace OmwWgpu
                     = ib && (key.topology == Topology::TriangleStrip || key.topology == Topology::LineStrip)
                     ? ib->format
                     : IndexFormat::Undefined;
-                pipe = I.pipelineFor(key, *prog);
+                pipe = I.pipelineFor(key, *prog, need);
                 if (pipe == nullptr)
                 {
                     // OT3-1789: compiling off the main thread; drawn from the frame it lands. Nothing
@@ -5406,6 +5417,8 @@ namespace OmwWgpu
         {
             ++I.stats.draws;
             ++I.perf.draws;
+            if (!rec && !pipelinePending)
+                cached.seen.add(passSig);
         }
         if (I.passCmds.full())
             I.flushPass(); // OT3-1017: a long pass replays in pieces of ~kFlushWords

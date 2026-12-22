@@ -200,7 +200,7 @@ test('OT3-983: a draw of unchanged geometry reuses its layout, the pipeline key 
   srcMatch(draw, /PipelineKey& key = I\.scratchKey;[^\n]*\n[\s\S]*?\n\s*key\.attributes\.clear\(\);/);
   // Pipelines: one encode per primitive, compared as bytes (hash() and operator== encoded both
   // keys: 1 + 2 per bucket entry).
-  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
+  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)');
   // (5e0d6f72 follow-up: into kept capacity, PipelineKey::encodeInto, not a fresh vector.)
   assert.equal((pipe.match(/\.encode(Into)?\(/g) ?? []).length, 1);
   srcNoMatch(pipe, /key\.hash\(\)|k == key\b/);
@@ -419,7 +419,7 @@ test('OT3-983 (5e0d6f72 follow-up): a cached geometry keeps its pipeline attribu
   // Dropped with every upload of the geometry (a new layout), never kept for streamed geometry.
   srcMatch(draw, /for \(Impl::VertexBuf::AttributePlan& ap : cached\.plans\)\s*ap\.valid = false; \/\/ a new layout/);
   srcMatch(draw, /if \(!draw\.dynamic\)\s*for \(Impl::VertexBuf::AttributePlan& ap : cached\.plans\)/);
-  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
+  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)');
   srcMatch(pipe, /key\.encodeInto\(scratchKeyBytes\);\s*if \(const WGPURenderPipeline\* last = lastPipeline\.get\(scratchKeyBytes\)\)/);
   assert.ok(pipe.indexOf('lastPipeline.get(') < pipe.indexOf('wordHash('), 'the memo before the hash'); // OT3-1029: 8 bytes a step
   assert.equal((pipe.match(/lastPipeline\.remember\(scratchKeyBytes, (slot\.pipeline|p)\);/g) ?? []).length, 2, 'found and created');
@@ -1025,7 +1025,7 @@ test('OT3-1029 (round 7): a kept batch is refreshed in apply order and gone thro
   srcMatch(bind, /same = plan\.foundCount - written;/);
   // The maps' hash 8 bytes a step, and the watch memo sized for an exterior.
   srcMatch(read('wg_perf.hpp'), /inline std::uint64_t wordHash\(const void\* data, std::size_t n\)/);
-  srcMatch(body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)'), /omw::wg::perf::wordHash\(scratchKeyBytes\.data\(\), scratchKeyBytes\.size\(\)\)/);
+  srcMatch(body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)'), /omw::wg::perf::wordHash\(scratchKeyBytes\.data\(\), scratchKeyBytes\.size\(\)\)/);
   srcMatch(read('wg_perf.hpp'), /texMemo=%\.1f sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   srcMatch(read(join('test', 'wg_leaf_test.cpp')), /appliedRefresh\(\);/);
 });

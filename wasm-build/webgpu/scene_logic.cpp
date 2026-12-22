@@ -2692,6 +2692,21 @@ namespace OmwWgpu
         return p;
     }
 
+    std::uint64_t passSignature(const TexFormat* colors, std::uint8_t colorCount, std::uint8_t opaqueAlpha,
+        std::uint8_t samples, TexFormat depth, bool flipY)
+    {
+        std::uint64_t h = 0xcbf29ce484222325ull;
+        const auto mix = [&](std::uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
+        mix(colorCount);
+        for (std::uint8_t i = 0; i < colorCount; ++i)
+            mix(static_cast<std::uint64_t>(colors[i]));
+        mix(opaqueAlpha);
+        mix(samples);
+        mix(static_cast<std::uint64_t>(depth));
+        mix(flipY ? 1 : 0);
+        return h ? h : 1;
+    }
+
     MissKind classifyMiss(GlBinding b)
     {
         switch (b)
