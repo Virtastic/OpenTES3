@@ -20,6 +20,11 @@ const K = (i: number) => `c:${i}:1`;
 type Body = Record<string, unknown>;
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+/** Wait for an outcome, not for a time (this suite runs inside the peer image build, on a busy machine).
+ *  Never throws: the assertion after it says what is missing. */
+const until = async (pred: () => boolean, ms = 30_000): Promise<void> => {
+  for (const end = Date.now() + ms; !pred() && Date.now() < end;) await settle(50);
+};
 
 async function crowdWorld(t: test.TestContext, opts: { strangers?: number; content?: Body; config?: Record<string, unknown>;
   phaseRefs?: Record<string, Record<string, { id: string }>>; storyKills?: Record<string, { quest: string; index: number }[]> } = {}) {
@@ -67,7 +72,7 @@ test('finding 510: 100 strangers who each killed a different local do not take t
   const q = await join('Quester');
   // The quest: kill the outlaw (ref 50), who stands in the crowd.
   forkHit(q.id, 50, 'quest outlaw');
-  await settle(400);
+  await until(() => server.forks.size > 0 || evs(q.c, 'ChatMessage').some((e) => JSON.stringify(e).includes('srv.fork.refused')));
   assert.equal(evs(q.c, 'ChatMessage').filter((e) => JSON.stringify(e).includes('srv.fork.refused')).length, 0, 'not told the fight cannot start');
   assert.equal(server.forks.size, 1, 'the questing character got their own fight');
   const key = server.phases.keyOf(q.charId, CELL);
@@ -87,7 +92,7 @@ test('finding 511: 100 characters with 100 different worlds over 20 places: the 
     s.c.sendCellChange(cellOf(i), (3 * (i % 20) + 0.5) * 8192, 3.5 * 8192, 0);
     await s.c.waitUntil(() => server.roster.inWorld().some((p) => p.charId === s.charId && p.cellKey === cellOf(i)), 'moved');
   }));
-  await settle(300);
+  await until(() => strangers.every((s, i) => server.phases.keyOf(s.charId, cellOf(i)) !== undefined));
   const asBase = strangers.filter((s, i) => server.phases.keyOf(s.charId, cellOf(i)) === undefined);
   assert.equal(asBase.length, 0, 'characters the peer simulates in a world that is not theirs');
 });
@@ -97,7 +102,7 @@ test('finding 513: a boss 60 strangers and the questing character bring down tog
   const q = await join('Quester'); // the last to arrive: the highest player id
   peer.sendEvent('ActorDeath', { ref: R(60), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'smuggler boss',
     killerPlayerId: strangers[0]!.id, hitters: [...strangers.map((s) => s.id), q.id].sort((a, b) => a - b) });
-  await settle(400);
+  await until(() => [...strangers, q].every((p) => evs(p.c, 'WorldKillCount').length > 0));
   const uncounted = [...strangers, q].filter((p) => evs(p.c, 'WorldKillCount').length === 0).map((p) => p.name);
   assert.deepEqual(uncounted.length, 0, `${uncounted.length} fighters without the kill, e.g. ${uncounted.slice(0, 3).join(', ')}`);
 });
@@ -110,12 +115,12 @@ test('finding 513: 100 strangers open the same chest at once; the questing chara
   await peer.waitEvent('ContainerSeedAsk');
   await settle(300);
   peer.sendEvent('ContainerOpen', seed);
-  await settle(600);
+  await until(() => [...strangers, q].every((p) => evs(p.c, 'ContainerState').length > 0));
   const blind = [...strangers, q].filter((p) => evs(p.c, 'ContainerState').length === 0).map((p) => p.name);
   assert.equal(blind.length, 0, `${blind.length} openers were never shown the chest, e.g. ${blind.slice(0, 3).join(', ')}`);
   const take = (p: typeof q, opId: number) => p.c.sendEvent('ContainerOpRequest', { ref: R(70), cellKey: CELL, opId, op: 'take', itemId: 'quest_ring', n: 1 });
   strangers.forEach((s, i) => take(s, i + 1));
-  await settle(300);
+  await until(() => strangers.every((s) => evs(s.c, 'ContainerOpResult').length > 0));
   take(q, 999);
   const res = (await q.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === 999)).value as Body;
   assert.equal(res['ok'], true, JSON.stringify(res));
@@ -162,7 +167,7 @@ test('every kind of quest step goes through, and stays the questing character\'s
   });
   // 900 messages at once: a loaded machine answers in more than a second, so wait for the answers, not for a time.
   for (let i = 0; i < 200 && strangers.some((s) => evs(s.c, 'ObjectTakeResult').length === 0); ++i) await settle(100);
-  await settle(800);
+  await until(() => strangers.every((s) => evs(s.c, 'ObjectTakeResult').length > 0));
   assert.equal(strangers.filter((s) => (evs(s.c, 'ObjectTakeResult')[0] ?? {})['ok'] !== true).length, 0, 'each stranger took their own copy of the item');
 
   // 1. TALK: the giver is there, talks although 100 others are talking to them, and the stage is q's.
@@ -171,7 +176,7 @@ test('every kind of quest step goes through, and stays the questing character\'s
   assert.equal((await talk(q, 10))['granted'], true, 'the giver talks to q');
   q.c.sendEvent('JournalEntry', { questId: 'q_main', index: 10 });
   q.c.sendEvent('MemberVarUpdate', { ref: R(10), cellKey: CELL, name: 'questState', value: 1 });
-  await settle();
+  await until(() => doc(q.charId).memberVars?.[CELL]?.[K(10)]?.['questState'] === 1);
   assert.deepEqual(doc(q.charId).journal, { q_main: 10 });
   assert.equal(doc(q.charId).memberVars?.[CELL]?.[K(10)]?.['questState'], 1, 'the giver remembers q\'s own state');
 
@@ -194,7 +199,7 @@ test('every kind of quest step goes through, and stays the questing character\'s
   // 4. KILL: q's own fight with the outlaw while strangers fight the same one.
   strangers.slice(0, 4).forEach((s) => forkHit(s.id, 50, 'quest outlaw'));
   forkHit(q.id, 50, 'quest outlaw');
-  await settle(400);
+  await until(() => server.world.viewerFacts?.(q.charId, CELL)?.[K(50)]?.t === 'forked');
   assert.equal(server.world.viewerFacts?.(q.charId, CELL)?.[K(50)]?.t, 'forked', 'q has their own fight');
   peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: server.phases.keyOf(q.charId, CELL)!, deathNo: 1, killedRecordId: 'quest outlaw' });
   await q.c.waitUntil(() => evs(q.c, 'WorldKillCount').length > 0, 'q\'s kill counts');
@@ -204,13 +209,13 @@ test('every kind of quest step goes through, and stays the questing character\'s
   for (const s of strangers.slice(20, 24)) { await talk(s, 60); follow(s); }
   assert.equal((await talk(q, 60))['granted'], true);
   follow(q);
-  await settle(400);
+  await until(() => server.world.viewerFacts?.(q.charId, CELL)?.[K(60)]?.t === 'forked');
   assert.deepEqual(evs(q.c, 'ScriptOrderRefused'), []);
   assert.equal(server.world.viewerFacts?.(q.charId, CELL)?.[K(60)]?.t, 'forked', 'the captive follows q');
 
   // 6. TIMED: strangers rest for days; q's own calendar waits for q's own rest.
   strangers.slice(0, 50).forEach((s) => s.c.sendEvent('WorldTimeRequest', { reason: 'rest', advanceHours: 24 }));
-  await settle();
+  await until(() => strangers.slice(0, 50).every((s) => doc(s.charId).timeOffsetHours === 24));
   assert.equal(doc(strangers[0]!.charId).timeOffsetHours, 24);
   assert.equal(doc(q.charId).timeOffsetHours ?? 0, 0);
   q.c.sendEvent('WorldTimeRequest', { reason: 'rest', advanceHours: 24 });
@@ -218,7 +223,7 @@ test('every kind of quest step goes through, and stays the questing character\'s
 
   // 7. LOG OUT mid-step and come back: everything q did is still q's, nothing of the crowd's.
   q.c.close();
-  await settle(500);
+  await until(() => !server.roster.inWorld().some((p) => p.charId === q.charId));
   const again = await TestClient.connect(server.port);
   t.after(() => again.close());
   await again.joinExisting('Quester');
@@ -233,7 +238,7 @@ test('every kind of quest step goes through, and stays the questing character\'s
   assert.equal((await talk(back, 10))['granted'], true, 'and talks');
   again.sendEvent('JournalEntry', { questId: 'q_main', index: 100 });
   again.sendEvent('FactionUpdate', { factionId: 'fighters guild', rank: 1, reputation: 5 });
-  await settle();
+  await until(() => doc(q.charId).factions?.['fighters guild'] !== undefined);
   const d = doc(q.charId);
   assert.deepEqual(d.journal, { q_main: 100 });
   assert.deepEqual(Object.keys(d.factions ?? {}), ['fighters guild'], 'only q\'s own guild');
@@ -250,7 +255,8 @@ test('a quest item in an NPC\'s pocket or on the body is still there for the que
   const q = await join('Quester');
   const ITEM = 'dwemer puzzle box';
   peer.sendEvent('ContainerOpen', { ref: R(80), cellKey: CELL, gold: 20, contents: [{ id: ITEM, n: 1 }] });
-  await settle();
+  q.c.sendEvent('ContainerOpen', { ref: R(80), cellKey: CELL, contents: [] });
+  await until(() => evs(q.c, 'ContainerState').length > 0);
   const lift = (p: typeof q, opId: number, pick: boolean) => p.c.sendEvent('ContainerOpRequest',
     { ref: R(80), cellKey: CELL, opId, op: 'take', itemId: ITEM, n: 1, ...(pick ? { pick: true } : {}) });
   const got = async (p: typeof q, opId: number) => (await p.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === opId, 15_000)).value as Body;
@@ -268,8 +274,9 @@ test('a quest item in an NPC\'s pocket or on the body is still there for the que
     for (const s of strangers) s.c.sendEvent('ObjectSpawnRequest', { tempId: 100 + k, recordId: 'misc_junk', cellKey: CELL, x: 4096 + k, y: 4096, z: 0, rotZ: 0, count: 1 });
     await settle(250);
   }
-  const duelling = strangers.filter((s) => s.c.inbox.events.some((e) => JSON.stringify(e.value instanceof Map ? [...e.value] : e.value).includes('duel_begins')));
-  assert.ok(duelling.length >= 90, `${duelling.length} of 100 strangers are in a duel`);
+  const duelling = () => strangers.filter((s) => evs(s.c, 'ChatMessage').some((v) => JSON.stringify(v instanceof Map ? [...v] : v).includes('duel_begins')));
+  await until(() => duelling().length >= 90);
+  assert.ok(duelling().length >= 90, `${duelling().length} of 100 strangers are in a duel`);
   q.c.sendEvent('ResyncRequest', { cellKey: CELL });
   const ground = Object.keys(((await q.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL && Object.keys((v as { placed?: Body }).placed ?? {}).length > 0)).value as { placed: Body }).placed).length;
   assert.equal(ground, 500, 'the cell is at its litter cap');
@@ -280,12 +287,12 @@ test('a quest item in an NPC\'s pocket or on the body is still there for the que
   // once; another character on the same quest, who comes last, still finds the item on it.
   const late = await join('Latecomer');
   peer.sendEvent('ActorDeath', { ref: R(80), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'some thief', hitters: strangers.slice(0, 40).map((s) => s.id) });
-  await settle();
+  await until(() => strangers.slice(0, 40).every((s) => evs(s.c, 'WorldKillCount').length > 0));
   robbers.forEach((s) => lift(s, 2, false));
   const stripped = await Promise.all(robbers.map((s) => got(s, 2)));
   assert.equal(stripped.filter((r) => r['ok'] !== true).length, 0, `each robber takes their own copy: ${JSON.stringify(stripped.find((r) => r['ok'] !== true))}`);
   robbers.forEach((s) => s.c.close());
-  await settle(400);
+  await until(() => !server.roster.inWorld().some((p) => robbers.some((s) => s.charId === p.charId)));
   lift(late, 9, false);
   assert.equal((await got(late, 9))['ok'], true, 'the body still holds it for someone who has not taken it');
   assert.ok(server.roster.inWorld().some((p) => p.charId === q.charId), 'q is still connected');
