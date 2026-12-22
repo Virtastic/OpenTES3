@@ -2175,7 +2175,7 @@ do
     and pp:find("if wedgeSeen and now - wedgeSeen > 0.25 then wedgeAt = nil end", 1, true) ~= nil
     and pp:find("if actorKey == nil and steering and dist2d > WEDGE_GAP then", 1, true) ~= nil)
   check('puppet.lua runs to close a gap a walk cannot (s190)',
-    pp:find('or (steering and dist2d > 48)', 1, true) ~= nil)
+    pp:find('or (steering and gap2d > 48)', 1, true) ~= nil)
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('actors.lua sets the run bit from how fast the body actually moved (s190: root-motion creatures)',
     ac:find('local measured = isNpc and 0 or actualSpeed(id, pos)', 1, true) ~= nil and ac:find('math.max(speed, measured / 1.2)', 1, true) ~= nil)
@@ -6459,7 +6459,7 @@ do
     pp:find('local yawErr = shortestArc((target.yaw or curYaw) - curYaw)', 1, true) ~= nil
     and pp:find('if math.abs(yawErr) < YAW_DEADBAND then yawErr = 0 end', 1, true) ~= nil
     and pp:find('mp.puppetControls(self, fwd, side, yawErr, jumped,', 1, true) ~= nil
-    and pp:find('Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)', 1, true) ~= nil
+    and pp:find('Interp.bodyControls(cx, cy, curYaw + yawErr, top, PUPPET_MAX_SPEED)', 1, true) ~= nil
     and pp:find('math.atan(dx, dy) - curYaw', 1, true) == nil)
   -- OT3-1063 finding 380: A LEVITATING OR SWIMMING FRIEND MOVES IN 3D. The engine moves a flying or
   -- swimming body along its PITCHED heading (movementsolver.cpp), so a puppet steered by flat
@@ -6485,7 +6485,7 @@ do
     pp:find('Interp.flyControls(cx, cy, cz, curYaw, top, PUPPET_MAX_SPEED)', 1, true) ~= nil)
   local cc = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
   check('puppet steering may exceed top speed to close a gap',
-    pp:find('vx + dx / math.max(CATCHUP_S, dt or 0)', 1, true) ~= nil and pp:find('local PUPPET_MAX_SPEED = 1.25', 1, true) ~= nil)
+    pp:find('vx + gx / math.max(CATCHUP_S, dt or 0)', 1, true) ~= nil and pp:find('local PUPPET_MAX_SPEED = 1.25', 1, true) ~= nil)
   check('the engine honours it for puppets only',
     cc:find('MWMP::isPuppet(mPtr.getCellRef().getRefNum()) ? 1.25f : 1.f', 1, true) ~= nil)
   package.loaded['scripts.mp.interp'] = nil
@@ -29841,6 +29841,7 @@ dofile('./wasm-build/lua-tests/handshare.lua')(check, stubs)
 
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
+dofile('./wasm-build/lua-tests/slowview.lua').checks(check)
 dofile('./wasm-build/lua-tests/framecost.lua').musicChecks(check)
 do
   local cellpoll = dofile('./wasm-build/lua-tests/cellpoll.lua')
@@ -31294,7 +31295,7 @@ do
     and pp:find('if farOff then', 1, true) ~= nil
     and pp:find('if actorKey ~= nil and dist2d > FAR_GAP then', 1, true) == nil)
   check('...and a copy off its holder\'s floor does not park on an idle stream',
-    pp:find('if idle and dist2d <= STEER_STOP and not farOff then', 1, true) ~= nil)
+    pp:find('if idle and dist2d <= STEER_STOP and gap2d <= STEER_STOP and not farOff then', 1, true) ~= nil)
   local aSrc = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('the probe row of a puppet carries its holder\'s z (hz)',
     aSrc:find('puppetActors[key].hz = e.z', 1, true) ~= nil

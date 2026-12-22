@@ -455,6 +455,7 @@ local function requestSnap(target, why, force)
     -- past life of this script is exactly the case we cannot afford to miss.
     if not force and now - lastSnapReq < (SNAP_COOLDOWN_BY_TIER[tier] or SNAP_COOLDOWN) then return false end
     lastSnapReq = now
+    interp.flight = {} -- a teleport ends what was under way
     -- obj: WHICH body is asking (480). The id alone named whichever body global.lua
     -- currently tracks for this player, and that is not always this one: a despawn while a
     -- teleport is in flight cannot remove the body (count 0), so this script lived on, its
@@ -860,7 +861,8 @@ local function onUpdate(dt)
         rest.on, rest.n = false, 0
     end
     -- Everything this frame reads off the body, in one call (luabindings.cpp puppetState).
-    local px, py, pz, curYaw, curPitch, flying, stance, magicHits = mp.puppetState(self)
+    -- lag: how many frames pass before an order is seen in the body's place (finding 1405, interp.lua moved).
+    local px, py, pz, curYaw, curPitch, flying, stance, magicHits, lag = mp.puppetState(self)
     hitTick(magicHits)
     if dt <= 0 or (not playerId and not actorKey) then return end
     if dead then
@@ -896,7 +898,9 @@ local function onUpdate(dt)
         return
     end
     local idle = now - newest > IDLE_TIMEOUT
-    local target = interp:target(now)
+    -- What this body was told and has not shown yet: it will stand at px + ix, py + iy by itself.
+    local ix, iy = interp:moved(px, py, dt, lag)
+    local target = interp:target(now, (lag or 0) * (interp.frame or dt))
     if not target then
         zeroControls()
         return
@@ -919,6 +923,8 @@ local function onUpdate(dt)
     local dx, dy = target.x - px, target.y - py
     local dz = target.z - pz
     local dist2d = math.sqrt(dx * dx + dy * dy)
+    local gx, gy = dx - ix, dy - iy -- the gap nothing has been ordered for yet: this is the one to steer by
+    local gap2d = math.sqrt(gx * gx + gy * gy)
     local dist3d = math.sqrt(dx * dx + dy * dy + dz * dz)
 
     -- First placement after attach: teleport onto the authoritative position rather than
@@ -977,7 +983,7 @@ local function onUpdate(dt)
 
     -- Arrived, and nothing new is coming: park. (Still approaching on an idle stream falls
     -- through to the steering below -- see the IDLE note above.)
-    if idle and dist2d <= STEER_STOP and not farOff then
+    if idle and dist2d <= STEER_STOP and gap2d <= STEER_STOP and not farOff then
         -- Its posture with it. The engine hands run and sneak back a frame late, so zeros alone, written
         -- every frame, flipped the two for as long as it stood when a hitch had left one behind the pose.
         mp.puppetControls(self, 0, 0, 0, false, nil, false, bit(target.flags, 1))
@@ -999,8 +1005,8 @@ local function onUpdate(dt)
     -- #172: a friend 75 u behind at p50 while the wire was 27). Standing targets keep the
     -- hysteresis, so the overshoot-and-spin it cured stays cured.
     local tgtV = math.sqrt(vx * vx + vy * vy)
-    if steering and dist2d <= STEER_STOP and tgtV < 20 then steering = false end
-    if not steering and (dist2d >= STEER_START or (tgtV >= 20 and dist2d > STEER_STOP)) then steering = true end
+    if steering and gap2d <= STEER_STOP and tgtV < 20 then steering = false end
+    if not steering and (gap2d >= STEER_START or (tgtV >= 20 and gap2d > STEER_STOP)) then steering = true end
     -- OT3-1006: a still friend on our own spot, the copy already beside us: held (see MY_SPOT).
     -- Not steering, so the stuck and wedge checks below stand down and the movement is zero.
     if actorKey == nil and tgtV < 20 and dist2d <= BESIDE_ME and dist2d > STEER_STOP and onMySpot(target) then
@@ -1070,7 +1076,7 @@ local function onUpdate(dt)
     -- withheld inside STEER_START, which left a charging creature's puppet walking).
     -- ...and a puppet left well behind runs to catch up: a walk that cannot close the gap ends
     -- in the far-gap teleport (s190).
-    local run = (bit(target.flags, 0) and (steering or tgtV >= 20)) or (steering and dist2d > 48)
+    local run = (bit(target.flags, 0) and (steering or tgtV >= 20)) or (steering and gap2d > 48)
     if run then runUntil = now + RUN_HOLD_S end
     run = run or now < runUntil
     -- AHEAD OF A WALKING TARGET: DO NOT TURN AROUND. Steering at the target point from in front
@@ -1122,7 +1128,7 @@ local function onUpdate(dt)
     end
     if actorKey == nil then top = friend.keepPace(now, flying and math.sqrt(tgtV * tgtV + (vz or 0) ^ 2) or tgtV, top) end
     local cx, cy = vx, vy
-    if steering then cx, cy = vx + dx / math.max(CATCHUP_S, dt or 0), vy + dy / math.max(CATCHUP_S, dt or 0) end
+    if steering then cx, cy = vx + gx / math.max(CATCHUP_S, dt or 0), vy + gy / math.max(CATCHUP_S, dt or 0) end
     -- OT3-1063 finding 380: A LEVITATING OR SWIMMING COPY MOVES IN 3D. The engine moves it along its
     -- pitched heading, so flat controls never lifted or sank it: a friend levitating up a tower
     -- left the copy on the floor until the 256 u distance snap, then it snapped up every second;
@@ -1137,11 +1143,13 @@ local function onUpdate(dt)
         fwd, side, flyPitch = Interp.flyControls(cx, cy, cz, curYaw, top, PUPPET_MAX_SPEED)
         if not steering and not vertGap and tgtV < 20 and math.abs(cz) < 20 then fwd, side, flyPitch = 0, 0, nil end
     else
-        fwd, side = Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)
+        -- (The heading it moves along is the one it will have: the engine turns the body before it moves it.)
+        fwd, side = Interp.bodyControls(cx, cy, curYaw + yawErr, top, PUPPET_MAX_SPEED)
         -- A puppet that only needs to creep less than a step stands; the hysteresis above decides
         -- when it steers again.
         if not steering and tgtV < 20 then fwd, side = 0, 0 end
     end
+    interp:orderedControls(fwd, side, curYaw + yawErr, top, flyPitch)
     -- Look up and down too (avatar.lua applies the input's pitch the same way); a flying copy
     -- that is moving holds the pitch that carries its vertical motion.
     mp.puppetControls(self, fwd, side, yawErr, jumped, (flyPitch or target.pitch or 0) - curPitch, run, bit(target.flags, 1))

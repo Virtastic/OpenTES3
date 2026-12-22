@@ -26,6 +26,7 @@
 
 #include "../mwrender/bulletdebugdraw.hpp"
 
+#include "../mwmp/puppetmotion.hpp" // finding 1405
 #include "../mwworld/class.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -440,6 +441,7 @@ namespace MWPhysics
         , mFrameStart(0)
         , mWorkersSync(mNumThreads >= 1 ? std::make_unique<WorkersSync>() : nullptr)
     {
+        MWMP::puppetClock().mLagFrames = MWMP::puppetLagFrames(mNumThreads);
         if (mNumThreads >= 1)
         {
             Log(Debug::Info) << "Using " << mNumThreads << " async physics threads";

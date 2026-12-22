@@ -32,7 +32,7 @@ local EXTRAP_S = 0.09
 local OFF_CREEP = 0.01
 
 function Interp.new()
-    return setmetatable({ buf = {}, mean = nil, dev = 0.01, cur = START_DELAY, lastNow = nil, off = 0, out = {} }, Interp)
+    return setmetatable({ buf = {}, mean = nil, dev = 0.01, cur = START_DELAY, lastNow = nil, off = 0, out = {}, flight = {} }, Interp)
 end
 
 -- s = {t=arrival realTime, x=, y=, z=, yaw=, pitch=, flags=, animVel=, st=sender ms mod 65536 (optional)}
@@ -167,10 +167,52 @@ end
 
 -- Target pose at (now - delay). Called once a frame by the puppet: it also moves the delay.
 -- THE TABLE IS THE STREAM'S OWN and is written again by the next call: copy what must outlive the frame.
-function Interp:target(now)
-    if #self.buf == 0 then return nil end
+-- `ahead` (seconds, may be nil): how long until what is ordered now is on the screen (see moved). The pose
+-- of THAT moment, as far as the stream already knows it and never past its newest sample.
+function Interp:target(now, ahead)
+    local n = #self.buf
+    if n == 0 then return nil end
     advance(self, now)
-    return sample(self, now - self.cur, self.out)
+    local rt = now - self.cur
+    if ahead and ahead > 0 then rt = rt + math.max(0, math.min(ahead, self.buf[n].t - rt)) end
+    self.rt, self.rtNow = rt, now
+    return sample(self, rt, self.out)
+end
+
+-- OT3-1063 finding 1405: WHAT IS ORDERED IS NOT YET WHAT IS SEEN. In the browser physics has a thread of its
+-- own (async num threads = 1), so a body stands, one frame longer, where it stood before its last order. A
+-- puppet that measured its gap from there ordered the same correction twice. The part of the gap closed per
+-- frame is frame length / CATCHUP_S: a sixth at 60 fps, two thirds at 10, all of it at 6, and there every NPC
+-- ran past its place, walked back and ran past it again. So each order is kept until the body shows it.
+--   ordered(vx, vy): the ground speed (u/s) asked for this frame; 0, 0 when none.
+--   moved(x, y, dt, lag): at the start of the next frame. `dt`: the time that order was carried out for;
+--     `lag`: the frames between an order and the body showing it (the engine's word: 0 or 1). Returns the way
+--     (x, y) the body still has to go by itself. A body that did not do what it was told (a wall, a crowd)
+--     is not credited with what it is told now either.
+local FLIGHT_MAX = 3
+function Interp:ordered(vx, vy)
+    local f = self.flight
+    f.vx, f.vy = vx, vy
+end
+function Interp:moved(x, y, dt, lag)
+    local f = self.flight
+    for i = FLIGHT_MAX, 2, -1 do f[i], f[-i] = f[i - 1] or 0, f[1 - i] or 0 end
+    f[1], f[-1] = (f.vx or 0) * dt, (f.vy or 0) * dt
+    f.vx, f.vy = 0, 0
+    local mx, my = x - (f.x or x), y - (f.y or y)
+    f.x, f.y = x, y
+    self.frame = (self.frame or dt) + (math.min(dt, 0.25) - (self.frame or dt)) * GAP_GAIN
+    lag = math.min(lag or 0, FLIGHT_MAX - 1)
+    if lag <= 0 then return 0, 0 end
+    local ix, iy = 0, 0
+    for i = 1, lag do ix, iy = ix + f[i], iy + f[-i] end
+    local ex, ey = f[lag + 1], f[-lag - 1]
+    local e2 = ex * ex + ey * ey
+    if e2 > 1 then
+        local did = (mx * ex + my * ey) / e2
+        if did < 0.3 then did = math.max(0, did); ix, iy = ix * did, iy * did end
+    end
+    return ix, iy
 end
 
 -- Has the target stopped changing until the next push? Render time is past the newest sample and its
@@ -198,8 +240,9 @@ end
 -- sample() carries the last step on when it is not).
 function Interp:velocity(now)
     if #self.buf < 2 then return 0, 0, 0 end
-    local ax, ay, az = sampleXYZ(self, now - self.cur - SPEED_WINDOW / 2)
-    local bx, by, bz = sampleXYZ(self, now - self.cur + SPEED_WINDOW / 2)
+    local rt = self.rtNow == now and self.rt or now - self.cur
+    local ax, ay, az = sampleXYZ(self, rt - SPEED_WINDOW / 2)
+    local bx, by, bz = sampleXYZ(self, rt + SPEED_WINDOW / 2)
     -- third value: the vertical rate, for a flying or swimming copy (flyControls, finding 380)
     return (bx - ax) / SPEED_WINDOW, (by - ay) / SPEED_WINDOW, (bz - az) / SPEED_WINDOW
 end
@@ -214,6 +257,13 @@ function Interp.bodyControls(cx, cy, yaw, top, cap)
     local frac = math.min(cap or 1.25, want / top)
     local fx, fy = math.sin(yaw), math.cos(yaw)
     return frac * (cx * fx + cy * fy) / want, frac * (cx * fy - cy * fx) / want
+end
+
+-- The ground speed those controls give a body whose top speed is `top`: what `moved` counts.
+function Interp:orderedControls(fwd, side, yaw, top, pitch)
+    local fx, fy = math.sin(yaw), math.cos(yaw)
+    local f = fwd * (pitch and math.cos(pitch) or 1)
+    self:ordered((fx * f + fy * side) * top, (fy * f - fx * side) * top)
 end
 
 -- OT3-1063 finding 380: A FLYING OR SWIMMING BODY MOVES ALONG ITS PITCHED HEADING. The engine
@@ -266,6 +316,8 @@ function Interp:clear()
     self.cur = START_DELAY
     self.lastNow = nil
     self.off = 0
+    self.rtNow = nil
+    self.flight = {}
 end
 
 return Interp

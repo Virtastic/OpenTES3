@@ -4,6 +4,7 @@
 #include "heldclick.hpp" // finding 785
 #include "partymarkers.hpp"
 #include "phases.hpp"
+#include "puppetmotion.hpp"
 #include "puppets.hpp"
 #include "puppetgait.hpp" // OT3-1082
 #include "streamstamp.hpp"
@@ -2031,7 +2032,8 @@ namespace MWMP
         // the rotation twice, the swim and levitate checks, the stance, eight controls) a copy crossed
         // from Lua into the engine 19 times a frame standing and 37 walking, and in the browser those
         // crossings were most of its cost. The values are the ones the single properties give.
-        // -> x, y, z, yaw, pitch, flying (swims, or a levitate on it), stance, magic hits waiting
+        // -> x, y, z, yaw, pitch, flying (swims, or a levitate on it), stance, magic hits waiting, the frames
+        // between an order and the body showing it (puppetmotion.hpp, finding 1405)
         api["puppetState"] = [](const MWLua::SelfObject& self) {
             const MWWorld::Ptr& ptr = self.ptr();
             const ESM::Position& pos = ptr.getRefData().getPosition();
@@ -2040,7 +2042,7 @@ namespace MWMP
             const bool flying = MWBase::Environment::get().getWorld()->isSwimming(ptr)
                 || stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Levitate).getMagnitude() > 0;
             return std::make_tuple(pos.pos[0], pos.pos[1], pos.pos[2], angles.z(), angles.x(), flying,
-                stats.getDrawState(), hasMagicHitsFor(self.id()));
+                stats.getDrawState(), hasMagicHitsFor(self.id()), puppetClock().mLagFrames);
         };
         // The same fields self.controls sets, once. pitch, run and sneak left out keep their value.
         api["puppetControls"] = [](MWLua::SelfObject& self, float movement, float sideMovement, float yawChange,
