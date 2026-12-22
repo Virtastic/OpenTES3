@@ -339,6 +339,14 @@ namespace
     {
         auto& stats = target.getClass().getCreatureStats(target);
         auto& magnitudes = stats.getMagicEffects();
+        const bool isHarmful = magicEffect->mData.mFlags & ESM::MagicEffect::Harmful;
+        // Finding 962: NO HARM BETWEEN TWO PLAYERS' SIDES THAT MAY NOT FIGHT (sim peer; a duel, two
+        // flagged players and the Arena may: mwmp/playersides.hpp). A blow is refused by the struck
+        // body's script, but magic never asks it: the blast of an enchanted blade or of a summoned
+        // creature's spell burned a friend for a frame, staggered them, and killed their summon or their
+        // companion. Before Reflect and Spell Absorption: what may not land is not sent back either.
+        if (target != caster && !caster.isEmpty() && isHarmful && !MWMechanics::playerSidesMayFight(caster, target))
+            return MWMechanics::MagicApplicationResult::Type::REMOVED;
         // Apply reflect and spell absorption
         if (target != caster && spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary))
         {
@@ -376,7 +384,6 @@ namespace
             }
         }
         // Notify the target actor they've been hit
-        bool isHarmful = magicEffect->mData.mFlags & ESM::MagicEffect::Harmful;
         if (target.getClass().isActor() && target != caster && !caster.isEmpty() && isHarmful)
             target.getClass().onHit(target, {}, {}, caster, true, MWMechanics::DamageSourceType::Magical);
         // Apply resistances

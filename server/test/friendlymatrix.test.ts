@@ -138,3 +138,15 @@ test('finding 961: a body a shot passes by does not hide the one behind it in th
   const valid = src.indexOf('isValidTarget(hitObject)');
   assert.ok(valid > 0 && valid < base, 'asked before the base class takes its distance as the closest hit');
 });
+
+test('finding 962: no harmful effect passes between two sides that may not fight, whatever carried it', srcOpts, () => {
+  // The one gate every effect goes through once: a strike's enchantment and its blast, a summon's or a
+  // companion's area spell, a reflected spell, a spell relayed from the caster's own game.
+  const src = read('mwmechanics', 'spelleffects.cpp');
+  const fn = fnOf(src, 'MWMechanics::MagicApplicationResult::Type applyProtections(');
+  const gate = fn.search(/if \(target != caster && !caster\.isEmpty\(\) && isHarmful && !MWMechanics::playerSidesMayFight\(caster, target\)\)\s*return MWMechanics::MagicApplicationResult::Type::REMOVED;/);
+  assert.ok(gate > 0, 'refused');
+  assert.ok(gate < fn.indexOf('Type::REFLECTED'), 'before a Reflect could send it back at its caster');
+  assert.ok(gate < fn.indexOf('absorbSpell('), 'before Spell Absorption makes magicka of it');
+  assert.ok(gate < fn.indexOf('.onHit(target'), 'before anybody is struck (a stagger, a cry, a fight, a crime)');
+});
