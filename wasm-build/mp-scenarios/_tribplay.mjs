@@ -121,6 +121,15 @@ export async function playTwo(ctx, spec) {
     else if (cell !== low(st.cell)) await go(ctx, c, anch, st.cell, { x: at[0] + 120, y: at[1], z: at[2] + 10 }, `the walk to ${st.npc ?? st.kill ?? st.use}`);
   };
 
+  // A talk in the cell the step before ended in, but on the far side of it (s1743: from the caverns' entry down to Gualtierus
+  // Spurius, 7,400 units off and 1,003 lower): the approach follows nobody more than 1,000 above or below (_qmrun FELL_DZ).
+  const stepUp = async (c, st) => {
+    const me = JSON.parse(String(await c.eval('window.omw.state.pose||"null"')) || 'null');
+    if (!st.talk || !me || (Math.hypot(me.x - st.at[0], me.y - st.at[1]) < 3_000 && Math.abs(me.z - st.at[2]) < 500)) return;
+    await closeAll(c).catch(() => {}); // his forced greeting may be open already
+    await go(ctx, c, anch, st.cell, { x: st.at[0] + 120, y: st.at[1], z: st.at[2] + 10 }, `the walk through the cell to ${st.npc}`);
+  };
+
   const play = async (key, st) => {
     const c = who[key], other = who[key === 'a' ? 'b' : 'a'], ok = key === 'a' ? 'b' : 'a';
     const label = `${c.name}${st.q ? ` ${st.q} ${st.stage}` : ''} ${st.npc ?? st.kill ?? st.use ?? (st.near ? 'the walk' : 'hooks')}`;
@@ -133,13 +142,23 @@ export async function playTwo(ctx, spec) {
       await applyPre(ctx, c, p);
       if (p.quest) { last[key] ??= {}; last[key][low(p.quest[0])] = Math.max(last[key][low(p.quest[0])] ?? 0, p.quest[1]); }
     }
+    if (st.cell) await stepUp(c, st); // after the pre: a hostile speaker is calmed by the companion a `bring` puts beside him
     const who_ = st.npc ?? st.kill;
     if (who_) {
       const stands = await c.waitFor(standingExpr(who_), 60_000, 'x').then(() => true, () => false);
       if (!stands) find(`${c.name} does not see ${who_} standing in "${st.cell}" before ${st.q ?? 'the kill'} ${st.stage ?? ''}: the other character's turn changed an actor this one has not met`);
     }
     let played = true;
-    if (st.kill) { await closeAll(c).catch(() => {}); await slay(ctx, c, st.kill); } // a ForceGreeting may have opened on the way (Krish)
+    if (st.kill) {
+      await closeAll(c).catch(() => {}); // a ForceGreeting may have opened on the way (Krish)
+      await slay(ctx, c, st.kill);
+      // As _chain2p and _guildline do: a killing someone saw sends every Ordinator of the later rooms after the player, and the
+      // arrest speaks first (s1453: Ilnori Faustus dies among the craftsmen, then the bazaar and the courtyard).
+      await ctx.sleep(2_000);
+      const price = Number(await c.eval('window.omw.state.bounty||"0"')) || 0;
+      if (price > 0) seam(ctx, c, `the bounty of ${price} for ${st.kill} set to 0 by the bounty: hook (the arrest is not played)`);
+      await c.cmd('bounty:0');
+    }
     else if (st.use) {
       const hit = await activateAnswer(ctx, c, st.use);
       if (hit.missed) find(`${c.name} finds no ${st.use} in "${st.cell}" to activate`);
