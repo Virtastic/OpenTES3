@@ -7205,7 +7205,11 @@ export class WorldState {
     // this a merchant drained on day one stays drained for the life of the world: the engine
     // restocks on the client's own calendar, which only ever moved that client's LOCAL value,
     // and canonical is set once by the first opener and never again.
-    if (cont.goldOrigin !== undefined && cont.goldRestockAt !== undefined) {
+    // OT3-1063 finding 900: ...of a SHOP, which the content files place. Every live actor has a purse, so
+    // a bought pack animal's share (a runtime actor) is such a row too: its owner's goods were "sold-in
+    // stock", thrown away at the second restock.
+    const shop = ref.kind === 'ref';
+    if (shop && cont.goldOrigin !== undefined && cont.goldRestockAt !== undefined) {
       const nowH = absGameHours(this.cells.worldM7().time);
       if (nowH >= cont.goldRestockAt) {
         // Snapped forward from NOW rather than advanced by one period: a world left alone for
@@ -7246,7 +7250,7 @@ export class WorldState {
     }
     // OT3-640: the FIXED stock (first-seen, not a restocking entry) on its own per-item timer,
     // checked on every open like the 24h restock. Not on a corpse: a dead merchant sells nothing.
-    if (cont.gold !== undefined && this.fixedStockHours > 0 && doc.actorDeaths?.[ref.key] === undefined) {
+    if (shop && cont.gold !== undefined && this.fixedStockHours > 0 && doc.actorDeaths?.[ref.key] === undefined) {
       const fixed = restockFixedStock(cont, absGameHours(this.cells.worldM7().time), this.fixedStockHours, this.neverRestocks);
       if (fixed.changed) this.cells.markDirty(cellKey);
       if (fixed.added > 0) {
