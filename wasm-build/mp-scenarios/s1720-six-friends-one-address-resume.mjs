@@ -10,10 +10,17 @@
 import assert from 'node:assert/strict';
 
 const N = 6;
+// The harness lifts the password budget to 100000 a minute for its one-address fleet, and then no resume
+// can ever be refused: this run keeps production's 5 (server/src/testhost.ts HARNESS_LOGIN_PER_MIN). The
+// restarted server starts with a full bucket of 5, so on the old code the sixth resume gets RATE.
+export const serverEnv = { HARNESS_LOGIN_PER_MIN: '5' };
 
 export default async function run(ctx) {
   const cs = [];
-  for (let i = 0; i < N; i++) cs.push(await ctx.launchClient(`household-${i + 1}`));
+  for (let i = 0; i < N; i++) {
+    if (i === N - 1) await ctx.sleep(15_000); // the first joins draw on the same 5: one more token every 12 s
+    cs.push(await ctx.launchClient(`household-${i + 1}`));
+  }
   for (const [i, c] of cs.entries()) await c.waitFor('window.omw.state.state === "Joined"', 180_000, `friend ${i + 1} joined`);
   await ctx.sleep(3000); // poses reach the server, so every session is in-world (resumable)
 

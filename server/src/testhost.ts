@@ -71,6 +71,9 @@ const maxPlayers = maxPlayersArg ?? 64; // connsPerIp sizing only
 // own tests; here they would only measure themselves.
 const connsPerIp = Number(values['conns-per-ip'] ?? maxPlayers * 4 + 8);
 
+// s1720 (OT3-1745): the password budget itself is under test, at the production number.
+const loginPerMin = Number(process.env.HARNESS_LOGIN_PER_MIN) || 100000;
+
 const REAL_CHECKS = /^(1|true|on|yes)$/i.test(process.env.HARNESS_REAL_CHECKS ?? '');
 
 const server = await startServer({
@@ -89,7 +92,7 @@ const server = await startServer({
     // raises, level rate, cures, same-cell jumps, melee under a holder) and allows only the test
     // LOGIN ([login] allowHarnessAuth, which is also what admits a testHooks build): the
     // scenarios that play honestly then reach each check's honest edge.
-    limits: { maxConnsPerIp: connsPerIp, loginPerMinPerIp: 100000, harness: !REAL_CHECKS, ...(REAL_CHECKS ? { probationHours: 0 } : {}) },
+    limits: { maxConnsPerIp: connsPerIp, loginPerMinPerIp: loginPerMin, harness: !REAL_CHECKS, ...(REAL_CHECKS ? { probationHours: 0 } : {}) },
     ...(REAL_CHECKS ? { login: { allowHarnessAuth: true } } : {}),
     ...(values['metrics-token']
       ? { metrics: { enabled: true, token: values['metrics-token'] } }
