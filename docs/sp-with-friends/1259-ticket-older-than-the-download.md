@@ -7,8 +7,9 @@
   reloaded with a new one: the whole start a second time, and for a player in line the end of the waiting.
 - **Seen** in Chromium with today's engine, a line of 40 Mbit/s and tickets of 45 s: refused at the first dial, a
   second page load. The game data was kept (184 MB "from this device"), and so was the chosen character.
-- **Could it go round for ever?** Three reloads in ten minutes is the limit, so yes when each start takes longer than
-  that and the browser keeps nothing (a private window with little room): read, not run.
+- **Could it go round for ever?** Seen with tickets of 45 s and starts of about 50 s: three reloads, then the join
+  failed (240 s, four starts). The limit is three reloads in ten minutes, so starts of more than ten minutes each would
+  never reach it (a browser that keeps nothing of the download): read, not run.
 - **Who:** slow lines on their first visit. Live, 12 days: no expired ticket, 79 s the longest from ticket to joining.
   **Severity:** medium.
 - **Fix (OT3-2408):** before the first join nothing of a world is in memory, only the ticket is too old. The page puts
