@@ -14,7 +14,7 @@
 // spot is not the default, waits for the pose to reach the server; then the SAME tab reloads with
 // ?start REMOVED (what the launcher gives a returning character; the parked ticket resumes, s80).
 // Asserted on the second boot, from the client's console in order:
-//   - '[mp] default start released (<why>): AI back on N actor(s)', why 'left the default start' or
+//   - '[mp] default start released (<why>): held N actor(s), AI back on M', why 'left the default start' or
 //     'record applied in place', N >= 1 (the hold really held someone);
 //   - '[mp] placement done (...)' (finding 402: the cell announce waited);
 //   - no combat line ([combat], a hit, a death, CombatSpellHit) between the reload and the release;
@@ -24,12 +24,13 @@
 // No fight is staged before the logout (the spec's "mid-fight at the Seyda Neen bandits"): the
 // noise came from 0,0's own actors, which a fight elsewhere does not change.
 //   HARNESS_LANES=1 SCENARIOS=s1713 ... bash ci/jenkins/run-harness.sh   (either renderer)
-// WRITTEN, NOT RUN (2026-12-13). Needs a client-Lua bake with dafccc3a2 (bootquiet) and 74c8338dc.
+// 2026-12-22 on 0bc4bf81: failed for the release line only (it counted the actors still loaded after the
+// move home: none); s1831 measured no sound under the same loading screen. Needs a bake with the `held` line.
 import assert from 'node:assert/strict';
 import { RETAIL, lines, reloadJoined } from './_wgproof.mjs';
 
 export const bootTimeoutMs = 420_000;
-export const RELEASED = /\[mp\] default start released \(([^)]*)\): AI back on (\d+) actor/;
+export const RELEASED = /\[mp\] default start released \(([^)]*)\): held (\d+) actor/;
 export const PLACED = /\[mp\] placement done \(/;
 export const COMBAT = /\[combat\]|CombatSpellHit|\[mp\] hit\b|\bwas killed\b|\bdied\b/i;
 const POS_EPS = 256;

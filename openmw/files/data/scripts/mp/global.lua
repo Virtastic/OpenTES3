@@ -1336,7 +1336,13 @@ local function bootQuietTick(now)
     local n = bootQuiet.apply(hold, bootQuietFrozen, list, actors.isPuppetedActor, function(obj, on)
         pcall(function() obj:sendEvent('MP_BootQuiet', { on = on }) end)
     end)
-    if n > 0 and not hold then print('[mp] default start released (' .. tostring(bootQuietState.why) .. '): AI back on ' .. n .. ' actor(s)') end
+    -- Said with how many were held: after the move home none of them is loaded any more, and a line
+    -- for those still here alone was never printed (s1713, 2026-12-22).
+    if hold then bootQuietState.held = (bootQuietState.held or 0) + n
+    elseif (bootQuietState.held or 0) > 0 then
+        print('[mp] default start released (' .. tostring(bootQuietState.why) .. '): held ' .. bootQuietState.held .. ' actor(s), AI back on ' .. n)
+        bootQuietState.held = nil
+    end
 end
 
 local restoreWaitUntil = nil
