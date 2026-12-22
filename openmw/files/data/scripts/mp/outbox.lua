@@ -89,10 +89,17 @@ local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = 
     DialogueMenu = true, -- finding 436: kept with the stage it belongs to
     PlayerSpellbook = true } -- finding 987: the spells a stage or a transformation gives and takes
 
+-- Finding 1159: and the credit of what a SCRIPT put in the pack (a line's reward): its stage is stored and is never
+-- written twice, so nobody would give it again. Any other gain is not: the chest, the ground or the
+-- merchant it came from never heard of it either, and still has it.
+local function outlives(name, body)
+    return DURABLE[name] == true or (name == 'PlayerItemAcquired' and type(body) == 'table' and body.script == true)
+end
+
 -- Finding 987: a record this engine made is known by its own number here ("$dynamic3", "Generated:0x1"),
 -- which names another thing on the next page. The body to store, or nil for none.
 local function storedBody(name, body)
-    if not DURABLE[name] or not plainValue(body, 0) then return nil end
+    if not outlives(name, body) or not plainValue(body, 0) then return nil end
     if name ~= 'PlayerSpellbook' then return body end
     local out, n = {}, 0
     for _, field in ipairs({ 'add', 'remove' }) do
@@ -165,7 +172,7 @@ local function restore(character, ackSeq)
     if not ok or type(j) ~= 'table' or j.v ~= 1 or j.char ~= character or type(j.entries) ~= 'table' then return end
     local n = 0
     for _, e in ipairs(j.entries) do
-        if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and DURABLE[e.name]
+        if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and outlives(e.name, e.body)
             and type(e.body) == 'table' and (#queue == 0 or e.seq > queue[#queue].seq) then
             e.body.oseq = e.seq
             queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name, stored = true }

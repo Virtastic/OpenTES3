@@ -738,4 +738,37 @@ function R.absorbSum(instances, casterId)
     return levels, rates, any
 end
 
+-- Finding 1159: THE PACK OF A RELOADED PAGE. The record is what the server had; what a quest's line gave and took in
+-- the seconds before a page was closed on a dead link is in the outbox tail that page left (outbox.stored), beside the
+-- stage the line wrote. The stage is applied to the new engine (1157), so the reward has to be as well. `list` is
+-- the record's [{id,n}]; ids are the server's. Once: a second drop finds nothing here.
+function R.withStoredPack(list, outbox, since)
+    local delta, order, any = {}, {}, false
+    local function add(id, n)
+        if type(id) ~= 'string' or type(n) ~= 'number' then return end
+        local k = string.lower(id)
+        if not delta[k] then delta[k] = 0 order[#order + 1] = id end
+        delta[k] = delta[k] + n
+        any = true
+    end
+    for _, b in ipairs(outbox.stored('PlayerItemAcquired', since)) do add(b.id, b.n) end
+    for _, b in ipairs(outbox.stored('ItemGain', since)) do
+        for _, e in ipairs(type(b.took) == 'table' and b.took or {}) do add(e.id, type(e.n) == 'number' and -e.n or nil) end
+    end
+    outbox.storedTaken('PlayerItemAcquired', 'ItemGain')
+    if not any then return list end
+    local out = {}
+    for _, e in ipairs(list or {}) do
+        local k = string.lower(tostring(e.id))
+        local n = (e.n or 1) + (delta[k] or 0)
+        delta[k] = math.min(0, n) -- a second stack of it takes the rest
+        if n > 0 then out[#out + 1] = { id = e.id, n = n } end
+    end
+    for _, id in ipairs(order) do
+        local n = delta[string.lower(id)]
+        if n > 0 then out[#out + 1] = { id = id, n = n } end
+    end
+    return out
+end
+
 return R

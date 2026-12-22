@@ -1597,6 +1597,7 @@ local scriptItemOps = {} -- obj.id -> {obj=, at=, d={recordId->delta}}
 local packGains = {}  -- recordId -> { d=, why=, script= }
 local packCandidates = {} -- recordId -> n: engine-made pack adds this frame, a harvest if a plant lost them
 local packGainAt = nil
+local scriptGot = {} -- finding 1159: recordId -> { n=, at= }, what scripts put in and no credit has named yet
 local ITEM_GAIN_MAX = 16 -- entries per ItemGain (the server's cap)
 local uiState = { mode = nil, arg = nil } -- the player's window (player.lua UiModeChanged)
 function objects.setUiMode(mode, arg)
@@ -1619,6 +1620,7 @@ local function gainScript(scriptId)
     end
     return nil
 end
+local SCRIPT_GOT_S = 5
 local function notePackChange(recordId, count, added, script, scriptId)
     if mp.isSystem() then return end -- the peer's pack is a dummy's
     local why = nil
@@ -1639,6 +1641,11 @@ local function notePackChange(recordId, count, added, script, scriptId)
     end
     g.d = g.d + (added and count or -count)
     g.why = g.why or why
+    if why == 'script' then
+        local s, t = scriptGot[recordId], core.getRealTime()
+        if not s or t - s.at > SCRIPT_GOT_S then s = { n = 0 } scriptGot[recordId] = s end
+        s.n, s.at = math.max(0, s.n + (added and count or -count)), t
+    end
     if why == 'script' then g.script = gainScript(scriptId) or g.script end
     packGainAt = core.getRealTime() + SCRIPT_OP_DELAY
 end
@@ -1672,6 +1679,16 @@ local function notePlantTaken(container, recordId, count)
     harvestTaken[container.id] = h
 end
 
+-- Finding 1159: of `n` more `recordId` in the pack, how many a script gave (asked once per credit).
+function objects.scriptGave(recordId, n)
+    local s = scriptGot[recordId]
+    if not s or type(n) ~= 'number' then return 0 end
+    scriptGot[recordId] = nil
+    if core.getRealTime() - s.at > SCRIPT_GOT_S then return 0 end
+    if s.n > n then scriptGot[recordId] = { n = s.n - n, at = s.at } end
+    return math.min(s.n, n)
+end
+
 function objects.flushPackGains(now)
     if not packGainAt or now < packGainAt then return end
     packGainAt = nil
@@ -1680,7 +1697,7 @@ function objects.flushPackGains(now)
     -- and every later flush threw on it again (no ItemGain for the rest of the session).
     local gains = packGains
     packGains = {}
-    local items = {}
+    local items, took = {}, {}
     local ids = {}
     for id in pairs(gains) do ids[#ids + 1] = id end
     table.sort(ids)
@@ -1692,9 +1709,11 @@ function objects.flushPackGains(now)
             else
                 print(string.format('[mp] item gain: %s x %s (%s) over the %d-entry report, not said', guard.int(g.d), id, tostring(g.why), ITEM_GAIN_MAX))
             end
+        elseif g.d < 0 and g.why == 'script' and #took < ITEM_GAIN_MAX then
+            took[#took + 1] = { id = worldmp.toNet(id), n = -g.d } -- finding 1159: for a page that has to play it back (reconcile.withStoredPack)
         end
     end
-    if #items > 0 then outbox.send('ItemGain', { items = items }) end
+    if #items > 0 or #took > 0 then outbox.send('ItemGain', { items = items, took = #took > 0 and took or nil }) end
 end
 
 function objects.onItemTransferred(container, recordId, count, added, script, scriptId)

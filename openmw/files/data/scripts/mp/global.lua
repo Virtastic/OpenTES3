@@ -1512,6 +1512,9 @@ local function restoreTick()
     end
     if prog.firstHere == nil then prog.firstHere = net.restoredChar == nil and record.liveEngine ~= true end -- finding 540: this page's first character
     net.restoredChar = net.characterId
+    if prog.firstHere and net.outbox then -- finding 1159: a reloaded page: what the last lines gave and took
+        record.inventory = reconcile.withStoredPack(record.inventory, net.outbox, net.flags and net.flags.oseq)
+    end
     local items = {}
     for _, entry in ipairs(record.inventory or {}) do
         local lid = string.lower(tostring(entry.id or ''))
@@ -4402,7 +4405,10 @@ local eventHandlers = {
             if worldmp.creditOnRegister then worldmp.creditOnRegister(data.id, data.n) end
             return
         end
-        net.outbox.send('PlayerItemAcquired', { id = netId, n = data.n }) -- OT3-278: a credit, one-shot
+        local given = type(data.n) == 'number' and objects.scriptGave(data.id, data.n) or 0 -- finding 1159: a line's reward outlives the page
+        if given > 0 then net.outbox.send('PlayerItemAcquired', { id = netId, n = given, script = true }) end
+        if given == data.n then return end
+        net.outbox.send('PlayerItemAcquired', { id = netId, n = type(data.n) == 'number' and data.n - given or data.n }) -- OT3-278: a credit, one-shot
     end,
     -- OT3-278: a one-shot from the PLAYER script (identity.lua: the death edge, NPCs talked to,
     -- books read). The outbox lives in this context; the player script's copy would be a
