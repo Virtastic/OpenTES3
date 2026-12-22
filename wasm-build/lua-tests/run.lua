@@ -2332,6 +2332,54 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- OT3-1063 finding 554: A RECONNECT IN THE SAME PAGE FORGOT WHICH MADE ITEM IS WHICH. The engine still
+-- holds the enchanted sword it made (Generated:0x5), but the reset on a dropped link dropped its server
+-- id, and the join's RecordsSync built a second copy (Generated:0x9) under that id. The restored
+-- record then named the copy: a sword the pack does not hold came off the hand, a quick key pointed
+-- at nothing, and a potion the server had just moved was granted once more beside the old ones.
+print('world.lua -- made items keep their server ids across a reconnect (finding 554)')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env5 = stubs.install({})
+  local types = package.loaded['openmw.types']
+  local W = package.loaded['openmw.world']
+  local savedWeapon, savedCreate = types.Weapon, W.createRecord
+  types.Weapon = { records = { ['Generated:0x5'] = { name = 'Frost Blade', value = 90 } }, createRecordDraft = function(t) return t end }
+  local built = 0
+  W.createRecord = function() built = built + 1; return { id = 'Generated:0x' .. (8 + built) } end
+  local okLoad, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (reconnect test)', okLoad, tostring(worldmp))
+  if okLoad then
+    local function creates()
+      local out = {}
+      for _, c in ipairs(env5.calls.events) do if c.name == 'RecordCreate' then out[#out + 1] = c.body end end
+      return out
+    end
+    worldmp.registerRecord('Generated:0x5')
+    worldmp.handlers.MP_RecordCreateAck({ tempId = creates()[1] and creates()[1].tempId, recordNetId = 'mp_weapon_7' })
+    check('finding 554: the made sword has its server id', worldmp.toNet('Generated:0x5') == 'mp_weapon_7')
+    worldmp.reset() -- the link dropped; the same engine redials and is sent every record again
+    worldmp.handlers.MP_RecordsSync({ records = {
+      { recordNetId = 'mp_weapon_7', kind = 'weapon', data = { name = 'Frost Blade', value = 90 } },
+      { recordNetId = 'mp_weapon_8', kind = 'weapon', data = { name = 'A friend\'s axe' } } } })
+    check('finding 554: the record names the sword in the pack, not a second copy',
+      worldmp.toLocal('mp_weapon_7') == 'Generated:0x5', tostring(worldmp.toLocal('mp_weapon_7')))
+    check('finding 554: the first pack declaration names it by its server id',
+      worldmp.toNet('Generated:0x5') == 'mp_weapon_7', tostring(worldmp.toNet('Generated:0x5')))
+    check('finding 554: it is not registered again', #creates() == 1, '#creates=' .. #creates())
+    check('finding 554: only the record this engine never had is built',
+      built == 1 and worldmp.toLocal('mp_weapon_8') == 'Generated:0x9', 'built=' .. built)
+    -- One whose creation the dead link swallowed has no server id: it is asked again.
+    types.Weapon.records['Generated:0x6'] = { name = 'Half made' }
+    worldmp.registerRecord('Generated:0x6')
+    worldmp.reset()
+    check('finding 554: an unanswered creation is sent again after the reconnect',
+      worldmp.toNet('Generated:0x6') == 'Generated:0x6' and #creates() == 3 and creates()[3].data.name == 'Half made', '#creates=' .. #creates())
+  end
+  types.Weapon, W.createRecord = savedWeapon, savedCreate
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- Finding 092: a just-made spell's add goes out at its record's ack, not a spellbook diff later.
 print('world.lua -- a spell added before its record had a net id is added at the ack (finding 092)')
 do

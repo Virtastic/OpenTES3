@@ -1189,8 +1189,11 @@ function worldmp.reset()
     lastSaidTarget = {}
     personalReasserts = 0
     lastPersonalSkyAt = 0
-    netToLocal = {}
-    localToNet = {}
+    -- netToLocal / localToNet STAY (finding 554). This engine keeps every record it made or built
+    -- until the page goes, and the server never reuses an id (one registry for every world, backlog
+    -- 315). Cleared, a reconnect had a second copy of each built under the same server id: the
+    -- restored record named the copy, so the player's own enchanted gear came off, quick keys to
+    -- made spells and potions pointed at nothing, and the first declaration dropped the items.
     pendingRecords = {}
     pendingAcquired = {}
     pendingDeps = {}
