@@ -3751,10 +3751,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-511: ...and an actor whose death a quest stage needs (story-kills.json). The nest crabs of
   // HR_MudcrabNest are no script's ref, so they took the open-world rule: the first player's kill
   // left a shared corpse for 72 h, and every other Redoran's "kill the crabs" step was stranded.
-  // Finding 691: ...and one whose own death script pays or moves its killer, or counts the kill in a
-  // story global (Lord Dregas Volar, the Grahl of Castle Karstaag): the same 72 h, no stage to name.
-  world.storyRelevant = (cellKey, refKey, recordId) => contentTable.isPhaseRef(cellKey, refKey)
-    || (recordId !== undefined && (contentTable.storyActors.has(recordId) || contentTable.hasKillStage(recordId) || contentTable.hasDeathStory(recordId)));
+  world.storyRelevant = (cellKey, refKey, recordId) => contentTable.storyRelevant(cellKey, refKey, recordId);
   // Per-region peer bookkeeping (each peer is diffed against its own last pass).
   const regionRt = new Map<string, {
     claimed: Set<string>;               // cells this region's peer holds authority for (diffed, not re-entered)

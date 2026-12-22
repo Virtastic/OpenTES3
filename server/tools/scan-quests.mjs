@@ -611,6 +611,25 @@ export function selfToggleGates(text) {
   return [...out].sort();
 }
 
+/** Finding 632: the objects whose local a script's own bare Enable or Disable waits for
+ *  (ColonySpriggan2: `if ( "bm_spriggan_co1".deathvar >= 1 ) Enable`), lower case. */
+export function shownByMember(text) {
+  const out = new Set(), open = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim().toLowerCase();
+    const c = l.match(/^(if|elseif)\s*\((.*)\)$/);
+    if (c) {
+      if (c[1] === 'elseif') open.pop();
+      const m = c[2].trim().match(MEMBER_COND);
+      open.push(m ? m[1] ?? m[2] : null);
+    } else if (/^(if|while)\b/.test(l)) open.push(null);
+    else if (/^else\b/.test(l)) { open.pop(); open.push(null); }
+    else if (/^(endif|endwhile)\b/.test(l)) open.pop();
+    else if (/^(enable|disable)$/.test(l)) for (const o of open) if (o) out.add(o);
+  }
+  return [...out].sort();
+}
+
 /**
  * OT3-279: a full-text pass over one script body. Every statement and condition, comments
  * stripped, string literals kept apart from bare words (a quoted id is never a global read,
@@ -3198,6 +3217,18 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
     'dead-count', 'member-gate', 'mirror-gate', 'talk-gate']); // talk-gate: finding 641 (a freed slave leaves); mirror-gate: finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
   const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
+  // Finding 632: A REF ANOTHER QUEST REF'S LOCAL SHOWS. Raven Rock's second and third spriggan read
+  // `"bm_spriggan_co1".deathvar` and nothing of the player's, so they were no phase refs although the
+  // first one is: the simulator kept both standing for everyone and one kill took them from everyone.
+  // A player-run script that shows or hides its own object by a local of an object such a script
+  // keeps belongs to the same quest; repeated until nothing is added (co3 waits for co2).
+  const gatedShows = [...db.scripts].filter(([id]) => (db.attached.get(id) ?? []).length > 0 && analysis.get(id)?.readsPlayer.length > 0)
+    .map(([id, text]) => [id, shownByMember(text)]).filter(([, on]) => on.length > 0);
+  const keptBy = (obj) => [...reach.questGlobal].some((id) => (db.attached.get(id) ?? []).includes(obj));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [id, on] of gatedShows) if (!reach.questGlobal.has(id) && on.some(keptBy)) { reach.questGlobal.add(id); grew = true; }
+  }
   reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);
   // OT3-514: A LOCK A SCRIPT KEEPS FOR ONE CHARACTER. A script that WRITES a per-character (story)
   // global and locks/unlocks a ref is keeping that lock in step with the character's state: the

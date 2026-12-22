@@ -1142,6 +1142,21 @@ export class ContentTable {
     return this.deathStory.has(actor.toLowerCase());
   }
 
+  /** Does this ref, or this actor's death, belong to a character's quest rather than to the open world?
+   *  OT3-270: a phase-relevant ref or a story actor. OT3-511: an actor whose death a quest stage needs.
+   *  Finding 632: and one whose own OnDeath counts a global kept per character (Aesliip's ten frost
+   *  atronachs: `set deaddaedra to deaddaedra + 1`, and the tenth writes the journal), or whose own
+   *  death script pays or moves its killer (finding 691: Lord Dregas Volar). */
+  storyRelevant(cellKey: string, refKey: string, recordId: string | undefined): boolean {
+    return this.isPhaseRef(cellKey, refKey)
+      || (recordId !== undefined && (this.storyActors.has(recordId) || this.hasKillStage(recordId) || this.hasDeathStory(recordId) || this.countsForCharacter(recordId)));
+  }
+
+  private countsForCharacter(actor: string): boolean {
+    const set = this.onDeathGlobals.get(actor.toLowerCase());
+    return set !== undefined && [...set].some((g) => this.storyGlobals?.has(g) === true);
+  }
+
   /** OT3-292: is stage `quest:index` one the game data reaches through `actor`'s death? */
   isKillStage(actor: string, quest: string, index: number): boolean {
     const q = quest.toLowerCase();
