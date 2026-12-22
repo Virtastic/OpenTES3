@@ -3350,7 +3350,7 @@ do
   -- 263: the use bit is masked in a menu; the harness's forced press is not.
   check('inputTick masks the use bit while a UI mode is open',
     p:find('pcall(function() open = I.UI.getMode() ~= nil end)', 1, true) ~= nil
-      and p:find('if shared.useBit(c.use, inMenu, now < forceUseUntil) then flags = flags + 8 end', 1, true) ~= nil)
+      and p:find('if useLatched or shared.useBit(c.use, inMenu, now < forceUseUntil) then flags = flags + 8 end', 1, true) ~= nil)
   -- 256: the harness can spend a level.
   check("player.lua answers levelup:<a,b,c> with mp.applyLevelup",
     p:find("cmd:match('^levelup:(.+)$')", 1, true) ~= nil and p:find('mp.applyLevelup(attrs)', 1, true) ~= nil)
@@ -28173,6 +28173,56 @@ do
   local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
   check('finding 427: a jump made while staggering costs fatigue, as in the engine',
     av:find('local okk, down = pcall(function() return mp.isFloored(self.object) end)', 1, true) ~= nil)
+end
+
+-- ====================================== OT3-1063 finding 428: a quick click between two input frames is a swing too
+print('player.lua -- finding 428: a click that starts and ends between two input frames still reaches the peer')
+do
+  local src = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local a = src:find('\nlocal inputSeq = 0', 1, true)
+  local f = a and src:find('\nlocal function inputTick(now)', a, true)
+  local b = f and src:find('\nend\n', f, true)
+  local chunkSrc = a and b and (src:sub(a, b + 4) .. '\nreturn inputTick')
+  local chunk = chunkSrc and loadstring(chunkSrc)
+  check('finding 428: inputTick is where this test expects it', chunk ~= nil)
+  -- taps of `down` frames at `fps`, at every phase against the send clock -> taps, taps the peer heard
+  local function run(fps, down, stance, menu)
+    local sent = {}
+    local me = { controls = {}, position = { x = 0, y = 0, z = 0 }, rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    local env = setmetatable({ self = me, core = { sendGlobalEvent = function() end }, forceUseUntil = 0, uiModeOpen = function() return menu == true end,
+      shared = require('scripts.mp.shared'),
+      mp = { isSystem = function() return false end, sendInput = function(i) sent[#sent + 1] = i end },
+      types = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return stance or 1 end,
+        isOnGround = function() return true end, isSwimming = function() return false end } } }, { __index = _G })
+    setfenv(chunk, env)
+    local tick = chunk()
+    local taps, heard, stuck, t = 0, 0, 0, 10
+    for i = 1, 60 do
+      local gap = 20 + (i % 7) -- frames up between the taps, so every phase comes round
+      for k = 1, down + gap do
+        me.controls.use = k <= down and 1 or 0
+        local n = #sent
+        tick(t); t = t + 1 / fps
+        if #sent > n and math.floor(sent[#sent].flags / 8) % 2 == 1 then
+          if k <= down + 12 then me.heard = true end
+          if k > down + 12 then stuck = stuck + 1 end
+        end
+      end
+      taps = taps + 1; if me.heard then heard = heard + 1 end; me.heard = nil
+    end
+    return heard, taps, stuck
+  end
+  if chunk then
+    for _, c in ipairs({ { 60, 1 }, { 60, 2 }, { 144, 3 }, { 144, 5 } }) do
+      local heard, taps, stuck = run(c[1], c[2])
+      check(string.format('finding 428: %d fps, a %.0f ms click: every one reaches the peer, none sticks', c[1], c[2] * 1000 / c[1]),
+        heard == taps and stuck == 0, string.format('%d of %d heard, %d stuck', heard, taps, stuck))
+    end
+    local h, n = run(60, 6)
+    check('finding 428: control: a 100 ms click always did', h == n, h .. '/' .. n)
+    h = run(60, 1, 1, true)
+    check('finding 428: control: a click in a menu is still nothing', h == 0, tostring(h))
+  end
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

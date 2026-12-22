@@ -343,6 +343,7 @@ end
 local inputSeq = 0
 local lastInputSend = 0
 local jumpLatched = false -- a jump edge seen between two input frames (inputTick)
+local useLatched = false -- finding 428: and an attack press
 local INPUT_EVERY = 1 / 30
 -- WHERE WE STOOD WHEN EACH INPUT LEFT. The peer's pose acknowledges lastInputSeq, i.e. it is
 -- one RTT old; compared with where we stand NOW every stop, jump and doorway rubber-banded
@@ -425,6 +426,9 @@ local function inputTick(now)
         local okw, swimming = pcall(types.Actor.isSwimming, self)
         if not okg or onGround or (okw and swimming) then jumpLatched = true end
     end
+    -- OT3-1063 finding 428: AN ATTACK PRESS TOO. A click shorter than the send interval (a trackpad or
+    -- touch tap) swung here and often fell between two input frames, so the avatar never swung.
+    if (self.controls.use or 0) ~= 0 and types.Actor.getStance(self) == types.Actor.STANCE.Weapon and not uiModeOpen() then useLatched = true end
     if now - lastInputSend < INPUT_EVERY then return end
     lastInputSend = now
     inputSeq = inputSeq + 1
@@ -447,7 +451,8 @@ local function inputTick(now)
     -- key down (backlog 263), so the avatar stayed wound up for the whole menu. The harness's
     -- forced press is not a key and is kept.
     local inMenu = uiModeOpen()
-    if shared.useBit(c.use, inMenu, now < forceUseUntil) then flags = flags + 8 end
+    if useLatched or shared.useBit(c.use, inMenu, now < forceUseUntil) then flags = flags + 8 end
+    useLatched = false
     -- THE STANCE RIDES THE INPUT, or the avatar never swings. The engine only starts an attack
     -- from UpperBodyState::WeaponEquipped (mwmechanics/character.cpp), and nothing on the peer
     -- ever drew the avatar's weapon: the use bit arrived at a body standing at ease and did
