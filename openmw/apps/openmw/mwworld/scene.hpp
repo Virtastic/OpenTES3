@@ -7,6 +7,7 @@
 
 #include "positioncellgrid.hpp"
 #include "simanchorgrid.hpp"
+#include "roomentry.hpp"
 #include "simanchorqueue.hpp"
 #include "ptr.hpp"
 
@@ -105,6 +106,7 @@ namespace MWWorld
         CellStore* mCurrentCell; // the cell the player is in
         CellStoreCollection mActiveCells;
         bool mCellChanged;
+        RoomEntry<ESM::RefId> mRoomEntry; // sim peer only
         bool mCellLoaded = false;
         MWWorld::World& mWorld;
         MWPhysics::PhysicsSystem* mPhysics;
@@ -288,6 +290,10 @@ namespace MWWorld
 
         bool hasCellChanged() const;
         ///< Has the set of active cells changed, since the last frame?
+
+        /// MWScript's CellChanged for a script on something in \a cell (nullptr: a global script).
+        /// On the sim peer a room answers for itself (roomentry.hpp); everything else is hasCellChanged.
+        bool hasCellChangedFor(const CellStore* cell) const;
 
         bool hasCellLoaded() const { return mCellLoaded; }
 

@@ -1089,7 +1089,7 @@ namespace MWWorld
         // nothing changed, which is the common case (the server resends the same list).
         // changeEvent=true is what changeCellGrid passes to loadCell as `respawn` (same reason
         // as the interior load above); its other effect, one frame of mCellChanged, only
-        // makes MWScript `CellChanged` read 1 on the peer for that frame.
+        // makes MWScript `CellChanged` read 1 on the peer for that frame, outdoors (finding 729).
         if (exteriorsChanged && mCurrentCell != nullptr && mCurrentCell->getCell()->isExterior())
             requestChangeCellGrid(mLastPlayerPos, mCurrentGridCenter, true);
     }
@@ -1539,6 +1539,15 @@ namespace MWWorld
         return mCellChanged;
     }
 
+    bool Scene::hasCellChangedFor(const CellStore* cell) const
+    {
+        // Outdoors the peer's own flag is near enough: it is 1 whenever the exteriors it holds change, which
+        // is when somebody out there walks into another cell.
+        if (!MWMP::isSimPeer() || cell == nullptr || cell->getCell()->isExterior())
+            return mCellChanged;
+        return mRoomEntry.entered(cell->getCell()->getId());
+    }
+
     const Scene::CellStoreCollection& Scene::getActiveCells() const
     {
         return mActiveCells;
@@ -1658,6 +1667,20 @@ namespace MWWorld
     void Scene::markCellAsUnchanged()
     {
         mCellChanged = false;
+        if (!MWMP::isSimPeer())
+            return;
+        // Finding 729. A body can be in a room that is not loaded yet: the visit begins when it is, or
+        // the frame would pass before there is a script to see it.
+        std::set<ESM::RefId> occupied;
+        for (const ESM::RefNum& ref : MWMP::avatarRefs())
+        {
+            const Ptr body = mWorld.getWorldModel().getPtr(ref);
+            if (body.isEmpty() || !body.isInCell() || body.getCell()->getCell()->isExterior())
+                continue;
+            if (mActiveCells.find(body.getCell()) != mActiveCells.end())
+                occupied.insert(body.getCell()->getCell()->getId());
+        }
+        mRoomEntry.update(std::move(occupied));
     }
 
     void Scene::insertCell(
