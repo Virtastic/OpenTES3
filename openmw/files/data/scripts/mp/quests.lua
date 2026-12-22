@@ -1387,13 +1387,23 @@ local handlers = {}
 -- Rigmor's letter up writes 50: the friend who is credited with 50 keeps a letter whose click goes to a script that no
 -- longer asks. So once the scripts have run with the new stage, the loose scripted items let go of their clicks; one
 -- whose script still asks has it back on its next frame.
+-- Finding 785: SadriDoor (MS_Thief 40, writes 50) and WarlordOren (MS_Warlords_a 35, writes 40) do the same with a
+-- trapdoor and a person. Scripts also keep doors shut on purpose, so those let go only when their script reads one of
+-- the quests that moved, which are named here.
 local RELEASE_CLICKS_S = 0.25
 local releaseClicksAt = nil
+local movedQuests, movedSeen = {}, {}
+local function questMoved(questId)
+    local id = string.lower(questId)
+    if not movedSeen[id] then movedSeen[id] = true; movedQuests[#movedQuests + 1] = id end
+end
 local function stageCameFromServer() releaseClicksAt = core.getRealTime() + RELEASE_CLICKS_S end
 local function releaseClicks()
     if not releaseClicksAt or core.getRealTime() < releaseClicksAt then return end
     releaseClicksAt = nil
-    if mp.releaseItemActivations and not mp.isSystem() then mp.releaseItemActivations() end
+    local moved = movedQuests
+    movedQuests, movedSeen = {}, {}
+    if mp.releaseItemActivations and not mp.isSystem() then mp.releaseItemActivations(moved) end
 end
 
 handlers.MP_JournalEntry = function(data)
@@ -1402,6 +1412,7 @@ handlers.MP_JournalEntry = function(data)
     -- OT3-1063 (finding 011): a stage credited from someone else's dialogue names its speaker.
     local stamp = (type(data.actor) == 'string' and data.actor ~= '') and { n = data.actor } or nil
     applyJournalEntry(data.questId, index, stamp, data.regress == true)
+    questMoved(data.questId)
     stageCameFromServer()
 end
 
@@ -1411,6 +1422,8 @@ handlers.MP_JournalSync = function(data)
     -- player's campaign is gone, OT3-298: v2 starts on a fresh data dir, no v1 character
     -- can arrive holding a stashed journal.)
     local player = playerObj()
+    local before = {} -- finding 785: what this engine's scripts last ran with
+    for q, i in pairs(carry and carry.journal or journal) do before[q] = i end
     -- OT3-454: the same journal as the session that ended (see `carry`)? Then its stages are
     -- a floor, and what the server lacks goes back to it.
     local epoch = type(data.epoch) == 'string' and data.epoch or nil
@@ -1505,6 +1518,7 @@ handlers.MP_JournalSync = function(data)
     -- OT3-1669 (finding 186): objects that went active before the journal arrived (a relog into the
     -- Heart chamber) are held now, from the journal just restored.
     guard.entry('JournalSync.stageanims', require('scripts.mp.stageanims').recheck, function(q) return journal[q] end)
+    for q, i in pairs(journal) do if before[q] ~= i then questMoved(q) end end
     stageCameFromServer()
     carry = nil
     local nResent = 0

@@ -10309,8 +10309,8 @@ end
 print('finding 784: a stage that arrives from somebody else lets go of the clicks loose scripted items hold')
 do
   local e, q = questEnv()
-  local released = 0
-  e.mp.releaseItemActivations = function() released = released + 1 end
+  local released, moved = 0, nil
+  e.mp.releaseItemActivations = function(quests) released, moved = released + 1, table.concat(quests or {}, ',') end
   q.onQuestUpdate('bm_trial', 45)
   e.advance(1); q.tick(e.core.getRealTime())
   check('the player\'s own stage lets go of nothing', released == 0, tostring(released))
@@ -10319,15 +10319,32 @@ do
   check('not before the scripts have run with the new stage', released == 0, tostring(released))
   e.advance(0.3); q.tick(e.core.getRealTime())
   check('then once', released == 1, tostring(released))
+  check('finding 785: it names the quest that moved', moved == 'bm_trial', tostring(moved))
   e.advance(5); q.tick(e.core.getRealTime())
   check('and not again', released == 1, tostring(released))
   q.handlers.MP_JournalSync({ quests = { bm_trial = 60 } })
   e.advance(0.3); q.tick(e.core.getRealTime())
   check('a stage that was credited while the link was down counts too', released == 2, tostring(released))
+  q.handlers.MP_JournalEntry({ questId = 'MS_Thief', index = 50 })
+  q.handlers.MP_JournalEntry({ questId = 'ms_warlords_a', index = 40 })
+  q.handlers.MP_JournalEntry({ questId = 'MS_Thief', index = 60 })
+  e.advance(0.3); q.tick(e.core.getRealTime())
+  check('finding 785: two quests in one beat are both named, in lower case', released == 3 and moved == 'ms_thief,ms_warlords_a', tostring(moved))
   e.mp.releaseItemActivations = nil -- an engine baked before it
   q.handlers.MP_JournalEntry({ questId = 'bm_trial', index = 70 })
   e.advance(0.3)
   check('an older engine is not asked', pcall(q.tick, e.core.getRealTime()))
+end
+do
+  local e, q = questEnv()
+  local moved = nil
+  e.mp.releaseItemActivations = function(quests) moved = table.concat(quests or {}, ',') end
+  q.handlers.MP_JournalSync({ quests = { MS_Thief = 40, ms_warlords_a = 35 } })
+  e.advance(0.3); q.tick(e.core.getRealTime())
+  q.reset() -- the link dies; back with one stage credited meanwhile
+  q.handlers.MP_JournalSync({ quests = { MS_Thief = 50, ms_warlords_a = 35 } })
+  e.advance(0.3); q.tick(e.core.getRealTime())
+  check('finding 785: a rejoin names only what moved while it was away', moved == 'ms_thief', tostring(moved))
 end
 
 print('1.7.1 quests.lua -- a replayed stage is an echo for a moment, not for the session; a local restart is sent')

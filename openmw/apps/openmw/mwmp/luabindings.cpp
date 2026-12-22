@@ -1,6 +1,7 @@
 // Added by Virtastic (https://virtastic.app) for OpenTES3, 2026.
 // See WASM_ADAPTATIONS.md at the repository root for details.
 #include "luabindings.hpp"
+#include "heldclick.hpp" // finding 785
 #include "partymarkers.hpp"
 #include "phases.hpp"
 #include "puppets.hpp"
@@ -35,6 +36,7 @@
 #include <components/esm3/loadfact.hpp>
 #include <components/esm3/loadnpc.hpp> // OT3-826: resetToRecord (mAiData)
 #include <components/esm3/loadrace.hpp>
+#include <components/esm3/loadscpt.hpp> // finding 785: mp.releaseItemActivations
 #include <components/lua/luastate.hpp>
 #include <components/lua/serialization.hpp>
 #include <components/misc/mathutil.hpp> // mp.puppetState
@@ -2317,15 +2319,29 @@ namespace MWMP
         // OT3-2151 (finding 784): every loose item with a running script lets go of the click its script
         // holds (RefData Flag_SuppressActivate). A script that still asks OnActivate holds it again on
         // its next run; one that stopped asking leaves the item to the standard pick-up (quests.lua).
-        api["releaseItemActivations"] = [luaManager = context.mLuaManager]() {
+        // Finding 785: and a door, a chest or a body, when its script reads one of `quests` (lower case),
+        // the ones that just moved (heldclick.hpp).
+        api["releaseItemActivations"] = [luaManager = context.mLuaManager](const sol::optional<sol::table>& quests) {
+            std::vector<std::string> moved;
+            if (quests)
+                for (std::size_t i = 1; i <= quests->size(); ++i)
+                    if (const sol::optional<std::string> quest = quests->get<sol::optional<std::string>>(i))
+                        moved.push_back(*quest);
             luaManager->addAction(
-                [] {
+                [moved = std::move(moved)] {
+                    const auto& texts = MWBase::Environment::get().getESMStore()->get<ESM::Script>();
                     MWWorld::LocalScripts& scripts = MWBase::Environment::get().getWorld()->getLocalScripts();
                     std::pair<ESM::RefId, MWWorld::Ptr> script;
                     scripts.startIteration();
                     while (scripts.getNext(script))
-                        if (script.second.isInCell() && script.second.getClass().isItem(script.second))
+                    {
+                        if (!script.second.isInCell() || !script.second.getRefData().holdsActivation())
+                            continue;
+                        const ESM::Script* record = moved.empty() ? nullptr : texts.search(script.first);
+                        if (script.second.getClass().isItem(script.second)
+                            || (record != nullptr && namesQuest(record->mScriptText, moved)))
                             script.second.getRefData().releaseActivation();
+                    }
                 },
                 "mpReleaseItemActivations");
         };
