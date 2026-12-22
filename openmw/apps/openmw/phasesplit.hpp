@@ -22,6 +22,7 @@ namespace OMW::PhaseSplit
         Update, // event + update traversal: animation, particles, controllers
         Focus,
         Render, // rendering traversals: cull + draw (the WebGPU frameMs is inside this)
+        Gc, // the Lua collector's step of the frame, a part of Lua's time (left out of a frame's sum)
         PhaseCount
     };
 
@@ -32,7 +33,13 @@ namespace OMW::PhaseSplit
         double mMs[PhaseCount] = {};
         unsigned mFrames = 0;
         double mPublished = 0.0;
+        double mBefore[PhaseCount] = {}; // mMs when the last frame ended
+        double mLong[PhaseCount] = {}; // the longest frame of LongFrameMs or more since takeLongFrame
+        double mLongMs = 0.0;
     };
+
+    // An average over seconds hides one frame of a second, which is what a player feels as a hitch.
+    constexpr double LongFrameMs = 100.0;
 
     inline Totals& totals()
     {
@@ -51,10 +58,34 @@ namespace OMW::PhaseSplit
     {
         Totals& t = totals();
         ++t.mFrames;
+        double frame = 0.0;
+        for (int i = 0; i < PhaseCount; ++i)
+            if (i != Gc)
+                frame += t.mMs[i] - t.mBefore[i];
+        const bool longest = frame >= LongFrameMs && frame > t.mLongMs;
+        for (int i = 0; i < PhaseCount; ++i)
+        {
+            if (longest)
+                t.mLong[i] = t.mMs[i] - t.mBefore[i];
+            t.mBefore[i] = t.mMs[i];
+        }
+        if (longest)
+            t.mLongMs = frame;
         if (nowSeconds - t.mPublished < 1.0)
             return false;
         t.mPublished = nowSeconds;
         return true;
+    }
+
+    // The longest frame since the last call: its parts into `parts`, its ms returned (0: none was long).
+    inline double takeLongFrame(double (&parts)[PhaseCount])
+    {
+        Totals& t = totals();
+        const double ms = t.mLongMs;
+        for (int i = 0; i < PhaseCount; ++i)
+            parts[i] = ms > 0.0 ? t.mLong[i] : 0.0;
+        t.mLongMs = 0.0;
+        return ms;
     }
 
     inline double nowSeconds()

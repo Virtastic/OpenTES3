@@ -680,6 +680,15 @@ function omwBootResourceMarks(entries){
    out.sort(function(x, y){ return y[1] - x[1]; });
    return out.length ? ' phases=' + out.map(function(p){ return p[0] + ':' + p[1].toFixed(1); }).join(',') : '';
  }
+ // OT3-1825: ' long=1240/wrld:1100,lua:90,gc:61', the parts of the longest frame (100 ms or more) since the
+ // last line, in ms. gc is the Lua collector's step, a part of lua. '' when no frame was long.
+ function omwLongFrame(f){
+   if (!f || !(f.t > 0)) return '';
+   var out = [];
+   for (var k in f.ms) if (f.ms[k] >= 5) out.push([k, f.ms[k]]);
+   out.sort(function(x, y){ return y[1] - x[1]; });
+   return ' long=' + Math.round(f.t) + '/' + out.slice(0, 5).map(function(p){ return p[0] + ':' + Math.round(p[1]); }).join(',');
+ }
  // ?noactors=1 (QA, OT3-1108): hide every actor and the player in the main view, each frame (a menu
  // restores the cull mask it saved). Needs a TEST_HOOKS engine; a release one has no such export.
  function omwNoActors(search, M){
@@ -1462,6 +1471,7 @@ function omwBootResourceMarks(entries){
        + omwCrossTelemetry(lastCross, (lastCross = omwCrossSnap(globalThis.__omwCross, s.crossState))) // OT3-1676
        + omwUnrefTelemetry(globalThis.__omwUnref) // OT3-1653
        + omwPhaseTelemetry(lastPhases, (lastPhases = globalThis.__omwPhases || null)) // OT3-1825
+       + omwLongFrame(globalThis.__omwLong)
        + omwFxTelemetry(window.__omwFx, omwBrowserFamily(navigator.userAgent)) // OT3-1731: fx= fxOff= fam=
        + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
        + ' div p50=' + q(0.5) + ' p95=' + q(0.95) + ' max=' + q(0.999) + ' n=' + div.length
@@ -1494,6 +1504,7 @@ function omwBootResourceMarks(entries){
      frames = 0; worstGap = 0; div = []; snaps = 0; wsRx = {}; npcGap = []; npcPath = []; npcWorst = { d2: -1 }; npcLocalFar = 0; npcFacingN = 0; npcFacingBad = 0; npcFacingWhy = [];
      npcNoPose = 0; npcNoPoseRec = {}; wasHidden = false;
      if (mouse) { mouse.big = 0; mouse.max = 0; mouse.drop = 0; mouse.free = 0; }
+     globalThis.__omwLong = null;
      fetch('/clientlog', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' },
        body: JSON.stringify({ session: session, lines: [line] }) }).catch(function(){});
    }, 5000);

@@ -650,6 +650,27 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
             t.mMs[PhaseSplit::World], t.mMs[PhaseSplit::Gui], t.mMs[PhaseSplit::Update],
             t.mMs[PhaseSplit::Focus], t.mMs[PhaseSplit::Render]);
         // clang-format on
+        // The page takes it with its next [telemetry] line (long=) and starts again.
+        double part[PhaseSplit::PhaseCount];
+        if (const double ms = PhaseSplit::takeLongFrame(part); ms > 0.0)
+        {
+            // clang-format off
+            EM_ASM({
+                if (globalThis.__omwLong && globalThis.__omwLong.t >= $0) return;
+                var ms = {};
+                ms.inp = $1; ms.snd = $2; ms.lua = $3; ms.scr = $4; ms.mech = $5; ms.phys = $6;
+                ms.wrld = $7; ms.gui = $8; ms.upd = $9; ms.focus = $10; ms.rend = $11; ms.gc = $12;
+                var f = {};
+                f.t = $0;
+                f.ms = ms;
+                globalThis.__omwLong = f;
+            },
+                ms, part[PhaseSplit::Input], part[PhaseSplit::Sound], part[PhaseSplit::Lua],
+                part[PhaseSplit::Script], part[PhaseSplit::Mechanics], part[PhaseSplit::Physics],
+                part[PhaseSplit::World], part[PhaseSplit::Gui], part[PhaseSplit::Update],
+                part[PhaseSplit::Focus], part[PhaseSplit::Render], part[PhaseSplit::Gc]);
+            // clang-format on
+        }
     }
 #endif
 

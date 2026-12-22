@@ -28,6 +28,8 @@
 #include <components/lua_ui/registerscriptsettings.hpp>
 #include <components/lua_ui/util.hpp>
 
+#include "../phasesplit.hpp" // OT3-1825
+
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
@@ -253,7 +255,12 @@ namespace MWLua
     void LuaManager::update()
     {
         if (const int steps = Settings::lua().mGcStepsPerFrame; steps > 0)
+        {
+#ifdef __EMSCRIPTEN__
+            const OMW::PhaseSplit::Scope phase(OMW::PhaseSplit::Gc); // OT3-1825: a full collection is one long frame
+#endif
             lua_gc(mLua.unsafeState(), LUA_GCSTEP, steps);
+        }
 
         if (mPlayer.isEmpty())
             return; // The game is not started yet.
