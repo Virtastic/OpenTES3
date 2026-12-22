@@ -21,7 +21,7 @@
 
   In Drarayne Thelas' house: 3 of 5 before, 0 now. The last column's rest slips through a gap between two wall pieces;
   a second ray, straight down, now turns those spots down too.
-- **Reproduce:** `server/test/placespot.test.ts`; Lua runner, "finding 518".
+- **Reproduce:** `server/test/placespot.test.ts`; Lua runner, "finding 518"; scenario s2041 (unrun).
 - **Who:** everybody who sleeps indoors with Tribunal's assassins about, the sleepers' ash zombies, the summoning
   quests, Hircine's hunt. **Severity:** high (the encounter, and its quest, is lost).
 - **Fix:** one rule for the placement and for every spot that is only named. With a wall in all four directions
