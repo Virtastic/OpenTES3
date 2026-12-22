@@ -76,6 +76,7 @@
 #include "../mwbase/statemanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwscript/globalscripts.hpp"
+#include "../mwgui/inventorywindow.hpp" // finding 669: mp.applyChargen (every build)
 #include "../mwgui/mode.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwworld/datetimemanager.hpp" // OT3-1096
@@ -2696,8 +2697,15 @@ namespace MWMP
                         return !id.empty() && recordStore.search(ESM::RefId::deserializeText(id)) != nullptr;
                     };
                     if (resolves(store.get<ESM::Race>(), race))
+                    {
                         mechanics->setPlayerRace(ESM::RefId::deserializeText(race), isMale,
                             ESM::RefId::deserializeText(head), ESM::RefId::deserializeText(hair));
+                        // Finding 669: as the race menu does. The inventory window's figure otherwise stays
+                        // on the skeleton and height of the character the game started with.
+                        if (MWGui::InventoryWindow* w
+                            = MWBase::Environment::get().getWindowManager()->getInventoryWindow())
+                            w->rebuildAvatar();
+                    }
                     else if (!race.empty())
                         Log(Debug::Warning) << "[mp] chargen: unknown race '" << race << "', left as-is";
                     if (resolves(store.get<ESM::Class>(), cls))
