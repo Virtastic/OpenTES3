@@ -32,8 +32,11 @@ export function game(files: Record<string, Uint8Array>) {
     return new Response(files[path]!.slice(a, b + 1) as ConstructorParameters<typeof Response>[0], { status: 206 });
   };
   let page: { onmessage: ((e: { data: Msg }) => void) | null };
+  // A page blocked in a cell load hears nothing from its worker until the load ends.
+  const blocked = { on: false, held: [] as Msg[] };
+  const unblock = () => { blocked.on = false; for (const d of blocked.held.splice(0)) page.onmessage!({ data: d }); };
   const toWorker = new Function('postMessage', 'fetch', 'caches', 'navigator', `let onmessage;\n${tpl[1]!}\nreturn onmessage;`)(
-    (d: Msg) => { queueMicrotask(() => page.onmessage!({ data: d })); }, fetch, caches, {}) as (e: { data: Msg }) => void;
+    (d: Msg) => { queueMicrotask(() => (blocked.on ? void blocked.held.push(d) : page.onmessage!({ data: d }))); }, fetch, caches, {}) as (e: { data: Msg }) => void;
   class FakeWorker {
     onmessage = null; onerror = null; onmessageerror = null;
     constructor() { page = this; }
@@ -46,7 +49,7 @@ export function game(files: Record<string, Uint8Array>) {
     window, self: { crossOriginIsolated: true }, location, navigator: {}, caches,
     Worker: FakeWorker, Blob: class { constructor(public parts: unknown[]) {} },
     URL: Object.assign(class extends URL {}, { createObjectURL: () => 'blob:x' }),
-    SharedArrayBuffer, Atomics, Int32Array, Uint8Array, Map, Set, Math, Date, JSON, Object, String, Number, RegExp, Error, Promise,
+    SharedArrayBuffer, Atomics, Int32Array, Uint8Array, Float64Array, DataView, Map, Set, Math, Date, JSON, Object, String, Number, RegExp, Error, Promise,
     performance, setTimeout, clearTimeout, console,
     FS: { createFile: node, ErrnoError: class {} },
   });
@@ -54,7 +57,7 @@ export function game(files: Record<string, Uint8Array>) {
   const SF = window.StreamFS;
   SF.init();
   for (const [p, b] of Object.entries(files)) SF.mount('/mwdata/' + p, 'mwdata/' + p, b.length);
-  return { SF, fetched, store };
+  return { SF, fetched, store, blocked, unblock };
 }
 export const until = async (what: string, ok: () => boolean, ms = 4000) => {
   for (const by = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > by) assert.fail(`timed out: ${what}`);

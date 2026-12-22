@@ -44,7 +44,7 @@ function page(search = '') {
     Worker: FakeWorker, Blob: class { constructor(public parts: unknown[]) {} },
     URL: Object.assign(class extends URL {}, { createObjectURL: () => 'blob:x' }),
     SharedArrayBuffer, Atomics, Int32Array, Uint8Array, Map, Set, Math, Date, JSON, Object, String, Number, RegExp, Error, Promise,
-    performance, setTimeout, clearTimeout, console,
+    performance, setTimeout, clearTimeout, console, Float64Array,
     FS: { createFile: node, ErrnoError: class {} },
   });
   vm.runInContext(readFileSync(SFS, 'utf8'), ctx);
@@ -67,21 +67,19 @@ test('OT3-762: an urgent prefetch names a chunk once, however many of its paths 
   assert.deepEqual([...m.files[0].offs], [0, CHUNK, 2 * CHUNK], 'each chunk once');
 });
 
-test('OT3-762: the texture pass of an urgent prefetch is urgent too, not queued behind the game\'s reads', { skip }, () => {
+// Finding 666: the worker fetches the textures itself (streamfs-texture-urgent.test.ts runs it); the page,
+// blocked in the load, has told it beforehand where they are.
+test('OT3-762: the textures of an urgent prefetch are urgent too: the worker knows where they are before the request', { skip }, () => {
   const p = page();
   p.mount('meshes/x/ex_dock.nif', 1000);
   p.mount('textures/tx_dock.dds', 5000);
   p.SF.prefetchPaths(['meshes/x/ex_dock.nif'], undefined, true);
-  const first = p.sent[0]!;
-  assert.equal(first.urgent, 1);
-  assert.equal(first.meshes.length, 1, 'the model is scanned for the textures it names');
-  // The worker answers with the texture names it found in the model.
-  p.reply({ prefetched: first.id, fetched: 1, chunks: 1, tex: ['tx_dock.tga'] });
-  assert.equal(p.sent.length, 2, 'the texture pass went straight to the worker');
-  const tex = p.sent[1]!;
-  assert.equal(tex.urgent, 1, 'urgent: fetched four at a time beside the loading screen\'s reads');
-  assert.equal(tex.files.length, 1);
-  assert.equal(tex.files[0].url, 'https://play.example/mwdata/textures/tx_dock.dds', '.dds preferred, as the engine resolves it');
+  p.SF.prefetchPaths(['meshes/x/ex_dock.nif'], undefined, true);
+  assert.equal(p.sent.length, 3, 'told once');
+  assert.equal(p.sent[0]!.texDir.names, 'textures/tx_dock.dds');
+  assert.equal(p.sent[0]!.texDir.srcs[0].url, 'https://play.example/mwdata/textures/tx_dock.dds');
+  assert.equal(p.sent[1]!.urgent, 1);
+  assert.equal(p.sent[1]!.meshes.length, 1, 'the model is scanned for the textures it names');
 });
 
 test('OT3-762: an area prefetch is background (queued, one at a time) and counted in stats().pfArea', { skip }, () => {

@@ -525,15 +525,17 @@
       // No regex and no backslash here: this is a template literal.
       const TEX_ENDS = ['.dds', '.tga', '.bmp'];
       const texScanned = new Map(); // pkey|offset of a model -> the texture names it carries
+      // Looks for the extensions, then back to the name's start: 5 ms a MB of models, where building every
+      // printable run took 21, and the game's own reads wait while this thread is in here.
       function textureNames(bytes) {
-        const out = new Set();
-        let run = '';
-        for (let i = 0; i <= bytes.length; i++) {
-          const c = i < bytes.length ? bytes[i] : 0;
-          if (c >= 32 && c < 127) { if (run.length < 200) run += String.fromCharCode(c); continue; }
-          const low = run.toLowerCase();
-          if (run.length > 4 && TEX_ENDS.some((x) => low.endsWith(x))) out.add(low);
-          run = '';
+        const out = new Set(), printable = (c) => c >= 32 && c < 127;
+        for (let i = 4; i < bytes.length; i++) {
+          if (bytes[i - 3] !== 46 || printable(bytes[i + 1])) continue;
+          if (!TEX_ENDS.includes(String.fromCharCode(46, bytes[i - 2], bytes[i - 1], bytes[i]).toLowerCase())) continue;
+          let from = i, name = '';
+          while (from > 0 && i - from < 199 && printable(bytes[from - 1])) from--;
+          for (let p = from; p <= i; p++) name += String.fromCharCode(bytes[p]);
+          if (name.length > 4) out.add(name.toLowerCase());
         }
         return [...out];
       }
@@ -543,11 +545,35 @@
       // at a time beside it, so most of its reads find the chunk stored or already in flight (and
       // join it, pfFlight). It does not stand aside for the game's read (that read is this load)
       // and never yields; a chunk a background prefetch is already fetching is joined, not refetched.
+      // Finding 666: THE TEXTURES OF AN URGENT REQUEST ARE FETCHED BY THE SAME PASS. The page used to be
+      // told their names and to answer with a second request, but it is blocked in that very load and
+      // hears nothing until it is over: every texture of a journey or a crossing was read one at a time.
+      // The page sends where each texture is (texDir) before its first urgent request.
+      let texDir = null; // { srcs: [{url, pkey, key, size}], at: Map(path -> [src, offset, size]) }
+      function textureAt(name) {
+        let t = name.split(String.fromCharCode(92)).join('/'); // no backslash in this template
+        if (t.startsWith('data files/')) t = t.slice(11);
+        if (!t.startsWith('textures/')) t = 'textures/' + t;
+        return texDir.at.get(t.slice(0, t.lastIndexOf('.')) + '.dds') || texDir.at.get(t);
+      }
       async function prefetchFiles(m) {
         const urgent = !!m.urgent;
-        const chunk = m.chunk, jobs = [], keep = new Map(), want = new Set();
-        m.files.forEach((f, fi) => { for (const s of f.offs) jobs.push({ f, fi, s }); });
-        for (const [fi, off, size] of m.meshes || []) for (let s = Math.floor(off / chunk) * chunk; s < off + size; s += chunk) want.add(fi + ':' + s);
+        const chunk = m.chunk, jobs = [], keep = new Map(), had = new Set(), named = [];
+        m.files.forEach((f, fi) => { for (const s of f.offs) { jobs.push({ f, k: fi + ':' + s, s }); had.add(f.pkey + ':' + s); } });
+        // The models to scan for texture names, each as soon as the last of its chunks is in (left counts
+        // them down); a chunk is let go once no model waits for it.
+        const mine = new Set(jobs.map((j) => j.k)), waits = new Map(), uses = new Map(), here = [];
+        for (const [fi, off, size] of m.meshes || []) {
+          const x = { fi, off, size, ks: [], left: 0 };
+          for (let s = Math.floor(off / chunk) * chunk; s < off + size; s += chunk) {
+            const k = fi + ':' + s;
+            x.ks.push(k);
+            uses.set(k, (uses.get(k) || 0) + 1);
+            if (mine.has(k)) { x.left++; if (waits.has(k)) waits.get(k).push(x); else waits.set(k, [x]); }
+          }
+          if (!x.left) here.push(x);
+        }
+        here.sort((a, b) => a.fi - b.fi || a.off - b.off); // neighbours share a chunk
         let next = 0, fetched = 0;
         const one = async (j) => {
           if (!urgent) while (fg > 0) await nap(25); // the game is waiting on a read: it goes first
@@ -555,13 +581,14 @@
           const ckey = 'https://sfs.chunk/' + encodeURIComponent(j.f.pkey) + '/' + j.s;
           let buf;
           try {
+            if (!j.k && await opfsHas(j.f.pkey, j.s, chunk)) return; // a texture's: only to be stored
             buf = await opfsGet(j.f.pkey, j.s, end, chunk);
             if (!buf) {
               buf = cacheDead ? undefined : await cacheRead(ckey);
               if (buf) await opfsAdopt(j.f.pkey, ckey, j.s, buf, chunk);
             }
             const prior = urgent && !buf ? pfFlight.get(ckey) : undefined;
-            if (prior) { prior.wanted = true; buf = await prior.done; if (buf) { if (want.has(j.fi + ':' + j.s)) keep.set(j.fi + ':' + j.s, buf); return; } }
+            if (prior) { prior.wanted = true; buf = await prior.done; }
             if (!buf) {
               const fl = { wanted: urgent, done: null };
               const p = rangeFetch(j.f.url, j.s, end, 2, 20000, fl);
@@ -575,10 +602,9 @@
             if (err && err.yielded) return one(j); // waits out the game's read, then this chunk again
             buf = undefined; /* the engine reads it itself on entry */
           }
-          if (buf && want.has(j.fi + ':' + j.s)) keep.set(j.fi + ':' + j.s, buf);
+          if (buf && uses.has(j.k)) keep.set(j.k, buf);
+          for (const x of waits.get(j.k) || []) if (!--x.left) await scan(x);
         };
-        const lane = async () => { while (next < jobs.length) await one(jobs[next++]); };
-        await Promise.all(urgent ? [lane(), lane(), lane(), lane()] : [lane(), lane()]);
         // Finding 660: A MODEL WHOSE CHUNK THIS REQUEST DID NOT FETCH IS SCANNED TOO. The page leaves out
         // a chunk it holds in memory (most of the boot's) or named before, and only the chunks fetched
         // here were in keep: every model in the others was skipped, its textures never named, and each
@@ -600,28 +626,40 @@
           return b;
         };
         const tex = new Set();
-        const scan = (m.meshes || []).slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); // neighbours share a chunk
-        for (const [fi, off, size] of scan) {
-          const sk = m.files[fi].pkey + '|' + off;
+        const scan = async (x) => {
+          const { fi, off, size } = x, sk = m.files[fi].pkey + '|' + off;
           let names = texScanned.get(sk);
           if (!names) {
             const bytes = new Uint8Array(size);
-            let ok = true;
             try {
-              for (let s = Math.floor(off / chunk) * chunk; s < off + size && ok; s += chunk) {
-                const b = await held(fi, s);
-                if (!b) { ok = false; break; }
+              for (const k of x.ks) {
+                const s = +k.slice(k.indexOf(':') + 1), b = await held(fi, s);
+                if (!b) { names = []; break; }
                 const from = Math.max(off, s), to = Math.min(off + size, s + b.length);
                 bytes.set(b.subarray(from - s, to - s), from - off);
               }
-            } catch (err) { ok = false; }
-            if (!ok) continue;
-            names = textureNames(bytes);
-            texScanned.set(sk, names);
+              if (!names) texScanned.set(sk, names = textureNames(bytes));
+            } catch (err) { names = []; }
           }
-          for (const t of names) tex.add(t);
-        }
-        postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex] });
+          for (const k of x.ks) { const n = uses.get(k) - 1; uses.set(k, n); if (!n) keep.delete(k); }
+          for (const t of names) {
+            if (!urgent || !texDir) { tex.add(t); continue; }
+            const hit = textureAt(t);
+            if (!hit) continue;
+            const f = texDir.srcs[hit[0]];
+            for (let s = Math.floor(hit[1] / chunk) * chunk; s < hit[1] + hit[2]; s += chunk) {
+              if (had.has(f.pkey + ':' + s)) continue;
+              had.add(f.pkey + ':' + s);
+              named.push(f.key + ':' + s);
+              jobs.splice(next, 0, { f, s }); // next: the engine reads a model's textures with the model
+            }
+          }
+        };
+        const lane = async () => { while (next < jobs.length) await one(jobs[next++]); };
+        const lanes = () => Promise.all(Array.from({ length: urgent ? 4 : 2 }, lane));
+        await Promise.all([lanes(), (async () => { for (const x of here) await scan(x); })()]);
+        while (next < jobs.length) await lanes(); // textures found after a lane had run out of work
+        postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex], named });
       }
       // size: what a folder file was mounted with (a Blob mount sends none: it cannot be re-opened).
       async function readLocalChunk(id, start, end, size) {
@@ -650,6 +688,12 @@
       onmessage = async (e) => {
         const m = e.data;
         if (m.prefetch) { prefetchFiles(m); return; }
+        if (m.texDir) {
+          const { srcs, names, where } = m.texDir;
+          texDir = { srcs, at: new Map(names.split('|').map((n, i) => [n, where.subarray(i * 3, i * 3 + 3)])) };
+          return;
+        }
+        if (m.texUrl) { if (texDir) for (const f of texDir.srcs) if (f.pkey === m.texUrl[0]) f.url = m.texUrl[1]; return; }
         if (m.preload) { preload(m.preload, m.chunk, m.id); return; }
         if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); pageT0 = m.t0; return; }
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
@@ -933,9 +977,9 @@
     return dir;
   }
   const archiveRank = (p) => (/morrowind\.bsa$/i.test(p) ? 0 : /tribunal\.bsa$/i.test(p) ? 1 : /bloodmoon\.bsa$/i.test(p) ? 2 : 3);
+  const rankedArchives = () => [...S.urlSrcs.keys()].filter((p) => /\.bsa$/i.test(p)).sort((a, b) => archiveRank(b) - archiveRank(a));
   let looseIdx = null;
-  function resolveVfs(raw) {
-    const v = String(raw).toLowerCase().replace(/\\/g, '/').replace(/^\/+/, '');
+  function looseFiles() {
     if (!looseIdx) {
       looseIdx = new Map();
       for (const [p, src] of S.urlSrcs) {
@@ -943,14 +987,34 @@
         if (m && !/\.(bsa|esm|esp|omwaddon)$/i.test(p)) looseIdx.set(m[1].toLowerCase(), src);
       }
     }
-    const loose = looseIdx.get(v);
+    return looseIdx;
+  }
+  function resolveVfs(raw) {
+    const v = String(raw).toLowerCase().replace(/\\/g, '/').replace(/^\/+/, '');
+    const loose = looseFiles().get(v);
     if (loose) return { src: loose, off: 0, size: loose.size };
-    const archives = [...S.urlSrcs.keys()].filter((p) => /\.bsa$/i.test(p)).sort((a, b) => archiveRank(b) - archiveRank(a));
-    for (const a of archives) {
+    for (const a of rankedArchives()) {
       const d = bsaDir(a), e = d && d.get(v);
       if (e) return { src: S.urlSrcs.get(a), off: e[0], size: e[1] };
     }
     return null;
+  }
+  // Finding 666: where every texture is, resolved as above, for the worker (textureAt). Once.
+  function sendTexDir() {
+    if (S.texDir) return;
+    S.texDir = true;
+    const srcs = [], at = new Map(), seen = new Set(), names = [], where = [];
+    const add = (name, src, off, size) => {
+      if (!name.startsWith('textures/') || seen.has(name)) return;
+      seen.add(name); // a file that cannot be stored still hides the ones under it
+      if (!src.pkey) return;
+      if (!at.has(src)) { at.set(src, srcs.length); srcs.push({ url: src.url, pkey: src.pkey, key: src.key, size: src.size }); }
+      names.push(name);
+      where.push(at.get(src), off, size);
+    };
+    for (const [n, src] of looseFiles()) add(n, src, 0, src.size);
+    for (const a of rankedArchives()) for (const [n, e] of bsaDir(a) || []) add(n, S.urlSrcs.get(a), e[0], e[1]);
+    if (names.length) S.worker.postMessage({ texDir: { srcs, names: names.join('|'), where: new Float64Array(where) } });
   }
   // The worker named the textures its models carry: the engine's texture lookup is textures/<name>
   // with .dds preferred over the name's own extension.
@@ -1223,10 +1287,9 @@
     // OT3-482: `urgent` = the cell being loaded right now (its loading screen just began): sent
     // at once beside any background prefetch (not queued behind one stalled by the game's reads),
     // chunks a background prefetch already named are named again (the worker joins them), and the
-    // worker fetches four at a time without standing aside. OT3-762: its texture pass is urgent too
-    // (it used to go to the background queue, which stands aside for every read the game makes,
-    // and a loading screen is nothing but such reads: the models came early, their textures did
-    // not); and a chunk two of its files share is named once.
+    // worker fetches four at a time without standing aside. OT3-762: its textures are urgent too; and
+    // a chunk two of its files share is named once. Finding 666: the worker finds those textures itself
+    // (sendTexDir), since the page is blocked in the load.
     // `tag` 'area' (OT3-762): the surroundings of a nearby door's exterior landing (counted in
     // stats().pfArea, the chunks it named).
     prefetchPaths(paths, meshes, urgent, tag) {
@@ -1258,8 +1321,9 @@
         S.preloads.set(m.id, (d) => {
           S.preloads.delete(m.id);
           ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
-          if (d.tex && d.tex.length) window.StreamFS.prefetchPaths(texturePaths(d.tex), false, true);
+          for (const k of d.named || []) S.pfSeen.add(k);
         });
+        if (scan.length) sendTexDir();
         S.worker.postMessage(m);
       } else {
         S.pfQueue.push({ prefetch: 1, files, chunk: CHUNK, meshes: scan });
@@ -1298,7 +1362,9 @@
     // locker URL on a timer, before expiry, by calling this.
     setUrl(path, url) {
       const src = S.urlSrcs.get(path);
-      if (src) src.url = new URL(url, location.href).href;
+      if (!src) return;
+      src.url = new URL(url, location.href).href;
+      if (S.texDir) S.worker.postMessage({ texUrl: [src.pkey, src.url] });
     },
 
     // Mount a local `FileSystemFileHandle` at FS path `path` with known byte size. The handle
