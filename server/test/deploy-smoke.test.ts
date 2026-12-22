@@ -514,3 +514,14 @@ test('OT3-1486: no off-box backup cron on the host is a WARN in the pre-flight, 
   const pf = readFileSync(join(import.meta.dirname, '..', '..', 'deploy', 'lib', 'preflight-host.sh'), 'utf8');
   srcNoMatch(pf, /cat [^\n]*cron/, 'the cron line (its REMOTE) is never printed');
 });
+
+test('OT3-2126: dry run --set-pin: the pin is written after the backup and before the new containers start', skip, () => {
+  const h = fakeHost();
+  const r = deployRun(h, [...TAGS, '--set-pin', '--config-path', join(h.dataDir, 'config.toml')], { FAKE_ENGINE_VER: '35f9f483822b' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const at = (s: string) => r.stdout.indexOf(s);
+  assert.ok(at('==> 5/8 back up') > 0 && at('==> 5c/8 [engine] pin = 35f9f483822b') > at('==> 5/8 back up') && at('==> 6/8') > at('==> 5c/8'), r.stdout.slice(-2000));
+  const none = deployRun(fakeHost(), [...TAGS, '--set-pin']);
+  assert.equal(none.status, 2);
+  srcMatch(none.stderr, /--set-pin needs --config-path/);
+});

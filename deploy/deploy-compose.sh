@@ -12,13 +12,13 @@
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR] [--no-cdn-purge]
 #                            [--allow-test-env] [--skip-smoke] [--no-sudo] [--compose-file NAME]
 #                            [--config-path PATH [--config-profile playtest|production]
-#                             [--allow-config-errors]]
+#                             [--allow-config-errors] [--set-pin]]
 #                            [--displaced-npcs report|apply [--displaced-refs all|REFKEYS]]
 #
 # Every flag has an environment equivalent (HOST, ENGINE_DIR, PEER_DIR, ENGINE_TAG, PEER_TAG,
 # ENGINE_IMAGE, PEER_IMAGE, GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE,
 # HEALTH_TIMEOUT, PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE,
-# ALLOW_CONFIG_ERRORS=1, SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
+# ALLOW_CONFIG_ERRORS=1, SET_PIN=1, SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
 # GAMEDATA_DIR, HOST_SUDO=sudo|none, COMPOSE_FILE_NAME, DISPLACED_NPCS, DISPLACED_REFS).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
@@ -53,6 +53,12 @@
 #               $DATA_DIR/config.toml). Given: pre-flight checks it (OT3-304, below).
 #   CONFIG_PROFILE  playtest or production (default production)
 #               (overlays: deploy/config.production.example.toml, deploy/config.playtest.example.toml)
+#   SET_PIN       1 (--set-pin, OT3-2126; needs CONFIG_PATH): the deploy writes [engine] pin itself.
+#               Step 5c, server stopped and backed up: CONFIG_PATH is copied to
+#               CONFIG_PATH.pre-<stamp> and the pin becomes the build of ENGINE_IMAGE; a rollback
+#               puts the copy back before the old build starts. Without it the operator edits the
+#               pin by hand first, and then (1) a crash restart before the swap and (2) a rollback
+#               both run the OLD engine under the NEW pin: enforce = "refuse" lets nobody in.
 #   DISPLACED_NPCS  off (default), report or apply: OT3-876 step 5b, see below. Needs the
 #               maintainer's go-ahead for THIS deploy (docs/OPS-RECOVERY.md section 6).
 #   DISPLACED_REFS  with apply, REQUIRED: "all" (every restorable entry of the report) or the
@@ -131,6 +137,7 @@ while [ $# -gt 0 ]; do
     --config-path) CONFIG_PATH="$2"; shift ;;
     --config-profile) CONFIG_PROFILE="$2"; shift ;;
     --allow-config-errors) ALLOW_CONFIG_ERRORS=1 ;;
+    --set-pin) SET_PIN=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
     --compose-file) COMPOSE_FILE_NAME="$2"; shift ;;
     --no-cdn-purge) CDN_PURGE=0 ;;
@@ -172,6 +179,7 @@ ALLOW_TEST_ENV="${ALLOW_TEST_ENV:-0}"
 CONFIG_PATH="${CONFIG_PATH-}"
 CONFIG_PROFILE="${CONFIG_PROFILE:-production}"
 ALLOW_CONFIG_ERRORS="${ALLOW_CONFIG_ERRORS:-0}"
+SET_PIN="${SET_PIN:-0}"
 SKIP_SMOKE="${SKIP_SMOKE:-0}"
 SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-300}"
 SMOKE_PEER_MEM="${SMOKE_PEER_MEM:-3g}"
@@ -231,6 +239,7 @@ check GATE_URL "$GATE_URL" "$RE_URL"
 check PUBLIC_HOST "$PUBLIC_HOST" "$RE_HOST"
 [ -z "$APEX_HOST" ] || check APEX_HOST "$APEX_HOST" "$RE_HOST"
 [ -z "$COMPOSE_FILE_NAME" ] || check COMPOSE_FILE_NAME "$COMPOSE_FILE_NAME" '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+[ "$SET_PIN" != 1 ] || [ -n "$CONFIG_PATH" ] || { echo "--set-pin needs --config-path (the file that holds [engine] pin)" >&2; exit 2; }
 if [ -n "$CONFIG_PATH" ]; then
   check CONFIG_PATH "$CONFIG_PATH" "$RE_DIR"
   case "/$CONFIG_PATH/" in */../*|*/./*) bad_arg CONFIG_PATH "$CONFIG_PATH" "a path without . or .. components" ;; esac
@@ -374,6 +383,14 @@ while read -r t id; do
   [ -n "$t" ] || continue
   if [ "$id" = none ]; then echo "    :prev           $t (new)"; else echo "    :prev           $t will be OVERWRITTEN (now $id)"; OLD_PREV_IDS+=("$id"); fi
 done < <(printf '%s\n' "$pf_out" | sed -n 's/^prev //p')
+if [ "$SET_PIN" = 1 ]; then
+  if [ -z "$SERVED_ENGINE" ] && [ "$DRY" = 1 ]; then
+    echo "    WARN: --set-pin: the engine build of $ENGINE_IMAGE is unknown here (not built yet?); the real run refuses" >&2
+  elif [ -z "$SERVED_ENGINE" ]; then
+    pf_bad+=("--set-pin: cannot read the engine build out of $ENGINE_IMAGE (/srv/engine-version.txt)")
+  fi
+  case "$pf_pin_env" in none|"") ;; *) pf_bad+=("--set-pin: the compose env of $PEER_DIR sets the engine pin and wins over $CONFIG_PATH; change it there, and leave --set-pin out") ;; esac
+fi
 if [ "${#pf_bad[@]}" -gt 0 ]; then
   for m in "${pf_bad[@]}"; do echo "FAILED: $m" >&2; done
   echo "FAILED: host pre-flight; refusing to deploy. Nothing was changed." >&2
@@ -436,6 +453,13 @@ if [ -n "$CONFIG_PATH" ]; then
     # Held in memory only (it carries tokens); never echoed.
     cc_text="$(ssh -o BatchMode=yes -- "$HOST" "${SUDO}cat $(q "$CONFIG_PATH")")" \
       || { echo "FAILED: cannot read $CONFIG_PATH on $HOST; refusing to deploy" >&2; exit 1; }
+    # The pin as the file has it (not a secret), and with --set-pin the text as step 5c will leave it.
+    FILE_PIN="$(printf '%s\n' "$cc_text" | sed -n -E '/^[[:space:]]*\[engine\]/,/^[[:space:]]*\[/ s/^[[:space:]]*pin[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' | head -n1)"
+    if [ "$SET_PIN" = 1 ]; then
+      [ -n "$FILE_PIN" ] || { echo "FAILED: --set-pin: no pin line in [engine] of $CONFIG_PATH; add pin = \"<the live build>\" first, or leave --set-pin out. Nothing was changed." >&2; exit 1; }
+      echo "    --set-pin: [engine] pin $FILE_PIN -> $SERVED_ENGINE at step 5c; checked as it will be"
+      cc_text="$(printf '%s\n' "$cc_text" | sed -E '/^[[:space:]]*\[engine\]/,/^[[:space:]]*\[/ s/^([[:space:]]*pin[[:space:]]*=[[:space:]]*)"[^"]*"/\1"'"$SERVED_ENGINE"'"/')"
+    fi
     cc_rc=0
     printf '%s\n' "$cc_text" | docker run --rm -i --network none "${cc_env[@]}" -w "$cc_workdir" --entrypoint node "$PEER_TAG" \
       /app/dist/tools/check-config.mjs - --profile "$CONFIG_PROFILE" || cc_rc=$?
@@ -550,6 +574,15 @@ if [ "$DISPLACED_NPCS" != off ]; then
   fi
 fi
 
+# ---------------------------------------------------------------- 5c. the engine pin (OT3-2126)
+PIN_COPY="$CONFIG_PATH.pre-$STAMP"
+if [ "$SET_PIN" = 1 ]; then
+  say "5c/8 [engine] pin = ${SERVED_ENGINE:-<engine build>} in $CONFIG_PATH (the old file is kept as $PIN_COPY)"
+  if ! remote_script set "$HOST_SUDO" "$CONFIG_PATH" "$PIN_COPY" "$SERVED_ENGINE" < "$REPO/deploy/lib/engine-pin-host.sh"; then
+    echo "FAILED: could not write the engine pin; refusing to deploy" >&2; restore_tags; restart_old; exit 1
+  fi
+fi
+
 # ---------------------------------------------------------------- 6. up
 up_both() {
   compose "$PEER_DIR" "up -d"
@@ -592,9 +625,18 @@ rollback() {
   # the new build has players on it by now: the gateway gives each world 20 s to drain and flush.
   compose "$PEER_DIR" "stop -t $STOP_GRACE" || true
   compose "$ENGINE_DIR" "stop -t $STOP_GRACE" || true
+  # OT3-2126: the old build under the new build's pin would refuse every player.
+  if [ "$SET_PIN" = 1 ]; then
+    remote_script restore "$HOST_SUDO" "$CONFIG_PATH" "$PIN_COPY" < "$REPO/deploy/lib/engine-pin-host.sh" \
+      || echo "ROLLBACK: THE OLD PIN IS NOT BACK: copy $PIN_COPY over $CONFIG_PATH by hand and restart the peer project, or nobody can join." >&2
+  fi
   up_both || true
   echo "ROLLBACK: images restored. DATA IS NOT ROLLED BACK: if the new server wrote or migrated" >&2
   echo "the data, restore $BACKUP_DIR/sqlite-$STAMP (or data-$STAMP.tar.gz) by hand (server/README.md)." >&2
+  if [ "$SET_PIN" != 1 ] && { [ -z "${FILE_PIN-}" ] || [ "$FILE_PIN" = "$SERVED_ENGINE" ]; }; then
+    echo "ROLLBACK: if [engine] pin was set to the new build (${SERVED_ENGINE:-?}) for this deploy, the old build now" >&2
+    echo "refuses every player: put the old pin back and restart the peer project. --set-pin does both by itself." >&2
+  fi
   if wait_healthy; then echo "ROLLBACK: previous images healthy" >&2; exit 1; fi
   echo "ROLLBACK: the previous images did not become healthy either. THE SITE IS DOWN." >&2
   exit 3
