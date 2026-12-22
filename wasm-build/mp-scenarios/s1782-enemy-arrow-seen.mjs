@@ -7,18 +7,20 @@
 // its puppet of the archer.
 //
 // A retail `skeleton archer` (Morrowind.esm: long bow, iron arrows, Fight 90) is raised beside the
-// player with the scriptspawn: test hook (s345). Proof: the player's engine flew an iron arrow from
-// an actor's copy (projFlownLast, whose shooter key starts with `a` for an actor and is a player id
-// for a friend's shot, s520), while the player shot nothing (projSent stays 0).
+// player with the scriptspawn: test hook (s345), once the player stands on the spot: the hook takes the
+// place they are in at that moment. Proof: the player's engine flew an arrow (iron, or a better one
+// from the archer's levelled 50) from an actor's copy (projFlownLast, whose shooter key starts with `a`
+// for an actor and is a player id for a friend's shot, s520), while the player shot nothing (projSent 0).
 // Written without a run: needs a rebaked engine and peer.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { snapTo } from './_dayone.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
-const SPOT = '-12500,-53100,512';
+const SPOT = { x: -12500, y: -53100, z: 512 }; // cell -2,-7
 const RECORD = 'skeleton archer';
 
 export default async function run(ctx) {
@@ -29,12 +31,12 @@ export default async function run(ctx) {
     return;
   }
   const a = await ctx.launchClient('bot-a', '', BOOT);
-  await a.cmd('snapto:' + SPOT);
-  await a.waitFor('Number(window.omw.state.actorCount||0) > 0', 60_000, 'the cell\'s actors');
+  await snapTo(ctx, a, SPOT, { cell: '-2,-7', what: 'the open ground of -2,-7' });
+  await a.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 120_000, 'the peer holds -2,-7');
   await a.cmd('scriptspawn:' + RECORD);
   await a.waitFor(`Object.values(JSON.parse(window.omw.state.netObjects||"{}")).some((r) => String(r).toLowerCase() === ${JSON.stringify(RECORD)})`,
     60_000, 'the archer stands on the player\'s screen');
-  const flew = 'String(window.omw.state.projFlownLast||"").startsWith("arrow:iron arrow:a")';
+  const flew = '/^arrow:[^:]+:a/.test(String(window.omw.state.projFlownLast||""))';
   try {
     await a.waitFor(flew, 120_000, 'the archer\'s arrow flies on the player\'s screen');
   } finally {
