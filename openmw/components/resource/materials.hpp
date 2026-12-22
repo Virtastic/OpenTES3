@@ -36,6 +36,7 @@ namespace Resource
         bool mWet = false; ///< wetness darkens and smooths it when it faces up in rain (OT3-1216)
         bool mGlass = false; ///< G2: light through it (OT3-1243)
         bool mGrit = false; ///< P3: speck-dense metal, roughness floor kGritRoughness
+        bool mLightJoints = false; ///< its joints are painted lighter than the stones: light is low
         std::optional<NormalGen::MaterialClass> mNormal; ///< OT3-1157's class, when the table says
         bool mMatched = false; ///< a rule of the table matched (not the name heuristic's fallback)
     };
@@ -93,6 +94,7 @@ namespace Resource
         std::vector<std::string> mPaintedExcept;
         std::vector<std::string> mGrit;
         std::set<std::string, std::less<>> mGrain;
+        std::vector<std::string> mLightJoints;
         std::map<NormalGen::MaterialClass, std::string> mFallback;
     };
 

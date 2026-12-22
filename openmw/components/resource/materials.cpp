@@ -199,6 +199,7 @@ namespace Resource
         t.mGrit = readNames(root["grit"], "grit");
         for (std::string& name : readNames(root["grain"], "grain"))
             t.mGrain.insert(std::move(name));
+        t.mLightJoints = readNames(root["light-joints"], "light-joints");
 
         if (const YAML::Node fb = root["fallback"])
         {
@@ -254,6 +255,12 @@ namespace Resource
             if (globMatch(g, name))
             {
                 m.mPainted = 1.f;
+                break;
+            }
+        for (const std::string& g : mLightJoints)
+            if (globMatch(g, name))
+            {
+                m.mLightJoints = true;
                 break;
             }
         if (m.mMetal > 0.f)

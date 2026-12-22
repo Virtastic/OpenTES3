@@ -26,6 +26,7 @@
 #   painted-except: [globs]   P2: gear whose shine is NOT painted in: painted scale 1
 #   grit: [globs]             P3: speck-dense metal: roughness at least 0.55, so it does not sparkle
 #   grain: [names]            OT3-2213: even materials that may repeat themselves small as grain up close
+#   light-joints: [globs]     joints painted lighter than the stones: light is low in the normal map
 #   fallback:                 the name heuristic's class (NormalGen::classify) -> a class here
 #
 # The values: the glass-metal note's measured class table supersedes the pbr-lite note's first
@@ -325,6 +326,17 @@ grain:
   - tx_wood_redpaint_dark
   - tx_wood_swirlwood_leg
   - tx_wood_wethered
+
+# Walls and floors whose joints are painted LIGHTER than their stones (looked at one by one): in the
+# generated normal map light is low there, so the joints lie in the wall instead of standing out of it.
+light-joints:
+  - tx_redoran_tile_01
+  - tx_redoran_tile_03
+  - tx_strong_tile00
+  - tx_strong_tile01
+  - tx_telv_roof01
+  - tx_telv_podwalls
+  - tx_dwe_brick00
 
 fallback:
   off: none

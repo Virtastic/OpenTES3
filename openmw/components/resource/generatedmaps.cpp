@@ -248,8 +248,10 @@ namespace Resource
         // (materials.yaml), so the generated maps and PBR-lite agree on every texture.
         const Material material = sharedMaterials(mVFS).lookup(diffuse);
         options.mClass = material.mNormal.value_or(NormalGen::classify(diffuse));
-        if (material.mMatched)
-            options.mRoughness = material.mRoughness;
+        // The gloss map's shininess replaces the roughness uniform in the shader, so it is made from the same
+        // number: grit floor and painted bump included (else high shows a metal shinier than mid does).
+        options.mRoughness = effectiveRoughness(material, mConfig.mPainted);
+        options.mLightIsLow = material.mLightJoints;
         options.mDownscale = mConfig.mLevel >= 2 ? 1 : 2;
         options.mMaxSize = mConfig.mLevel >= 2 ? 256 : 128;
         options.mGloss = mConfig.mLevel >= 2;

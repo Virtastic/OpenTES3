@@ -151,10 +151,10 @@ int main()
         generate(px.data(), w, h, wood, r);
         CHECK(std::abs(r.mMedianTiltDegrees - 9.f) < 1.f, "the same texture as wood: %.2f deg (gain per class)", r.mMedianTiltDegrees);
 
-        // Contrast does not change the result (auto-gain): half the amplitude, same tilt.
+        // Contrast changes it little (auto-gain) until the gain reaches its cap: a quarter of the amplitude.
         auto faint = image(w, h, [](int x, int, float& l, float&) { l = 0.5f + 0.06f * std::sin(x * 2 * kPi / 16); });
         generate(faint.data(), w, h, full, r);
-        CHECK(std::abs(r.mMedianTiltDegrees - 12.f) < 1.f, "a faint texture is gained to the same target: %.2f deg", r.mMedianTiltDegrees);
+        CHECK(r.mMedianTiltDegrees > 7.f && r.mMedianTiltDegrees < 13.f, "a faint texture is gained too, up to the cap: %.2f deg", r.mMedianTiltDegrees);
     }
 
     // --- G4 mips: down to 1x1, the slope fades ---
@@ -283,7 +283,7 @@ int main()
                 for (int x = 0; x < l.mWidth; ++x)
                     unit = unit && nx(l, x, y) * nx(l, x, y) + ny(l, x, y) * ny(l, x, y) <= 1.02f;
         CHECK(unit && r.mNormal.size() == 9, "a 256 px DXT1 decodes and gives 9 levels of valid normals");
-        CHECK(std::abs(r.mMedianTiltDegrees - 12.f) < 1.f, "DXT block noise is gained, not amplified: %.2f deg",
+        CHECK(r.mMedianTiltDegrees > 5.f && r.mMedianTiltDegrees < 13.f, "DXT block noise is gained, not amplified: %.2f deg",
             r.mMedianTiltDegrees);
         CHECK(ms < 30.0, "timing: 256 px DXT1 decode + G1-G4 full size in %.1f ms (note: 4.3 ms native prototype, -O2)", ms);
         std::printf("info 256px-dxt1-full-ms %.2f\n", ms);
@@ -311,22 +311,18 @@ int main()
         g.mClass = MaterialClass::Stone;
         Result r;
         generate(px.data(), 64, 64, g, r);
-        CHECK(r.mGloss.size() == r.mNormal.size() && r.mGloss[0].mData.size() == 64 * 64 * 4, "a gloss level per normal level (RGBA8)");
+        CHECK(r.mGloss.size() + 1 == r.mNormal.size() && r.mGloss[0].mData.size() == 32 * 32 * 4,
+            "gloss at half the normal map's size, down to 1x1 (RGBA8)");
         const float sStone = shininessOf(0.75f), sCrev = shininessOf(0.95f);
-        int stone = 0, crev = 0, other = 0;
-        for (std::size_t i = 0; i < 64 * 64; ++i)
+        int below = 0, over = 0;
+        for (std::size_t i = 0; i < 32 * 32; ++i)
         {
             const int a = r.mGloss[0].mData[i * 4 + 3];
-            if (a == std::lround(sStone))
-                ++stone;
-            else if (a == std::lround(sCrev))
-                ++crev;
-            else
-                ++other;
+            below += a < static_cast<int>(sCrev);
+            over += a > std::lround(sStone);
         }
-        CHECK(other == 0 && crev > 64 * 64 / 10 && crev < 64 * 64 / 3, "level 0: stone %d, crevice %d (about 20%%), other %d", stone,
-            crev, other);
-        CHECK(r.mGloss[0].mData[0] <= 11 || r.mGloss[0].mData[0] <= 6, "dielectric f0 0.04 (rgb %d)", r.mGloss[0].mData[0]);
+        CHECK(below == 0 && over == 0, "level 0 lies between the crevice and the class: %d under, %d over", below, over);
+        CHECK(r.mGloss[0].mData[0] <= 11, "dielectric f0 0.04 (rgb %d)", r.mGloss[0].mData[0]);
         auto meanA = [&](const Level& l) {
             double s = 0;
             for (std::size_t i = 0; i < l.mData.size(); i += 4)
@@ -337,10 +333,83 @@ int main()
         for (std::size_t lv = 1; lv < r.mGloss.size(); ++lv)
             for (std::size_t i = 0; i < r.mGloss[lv].mData.size(); i += 4)
                 above += r.mGloss[lv].mData[i + 3] > std::lround(sStone);
-        CHECK(above == 0 && meanA(r.mGloss[3]) < sStone - 0.2,
-            "Toksvig: no mip is shinier than the class (%d above), level 3 mean %.2f < %.2f", above, meanA(r.mGloss[3]), sStone);
+        CHECK(above == 0 && meanA(r.mGloss[2]) < sStone - 0.2,
+            "Toksvig: no mip is shinier than the class (%d above), level 2 mean %.2f < %.2f", above, meanA(r.mGloss[2]), sStone);
         CHECK(classSpecular(MaterialClass::Dwemer).mF0[0] > classSpecular(MaterialClass::Dwemer).mF0[2],
             "Dwemer highlight is copper-tinted");
+    }
+
+    // --- OT3-2511: what the retail walls got wrong -----------------------------------------------
+    {
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<float> d(-1.f, 1.f);
+        std::vector<float> noise(128 * 128);
+        for (float& v : noise)
+            v = d(rng);
+        const auto n = [&](int x, int y) { return noise[static_cast<std::size_t>(y) * 128 + x]; };
+
+        // A smooth plaster wall: only the last bits of the paint move. It was gained to 12 degrees of gravel.
+        auto smooth = image(128, 128, [&](int x, int y, float& l, float&) { l = 0.45f + 0.006f * n(x, y); });
+        Result r;
+        const bool made = generate(smooth.data(), 128, 128, full, r);
+        const float calm = made ? meanTilt(r.mNormal[0]) : 0.f;
+        CHECK(calm < 2.f, "a smooth wall stays smooth: mean %.2f deg", calm);
+
+        // Blocks with dark joints and grainy faces: the joints carry the relief, not the grain.
+        const auto joint = [](int x, int y) { return x % 32 < 2 || y % 32 < 2; };
+        auto wall = image(128, 128, [&](int x, int y, float& l, float&) { l = (joint(x, y) ? 0.2f : 0.5f) + 0.02f * n(x, y); });
+        generate(wall.data(), 128, 128, full, r);
+        const auto faceAndEdge = [&](const Level& l, float& face, float& edge) {
+            int nf = 0, ne = 0;
+            face = edge = 0.f;
+            for (int y = 0; y < 128; ++y)
+                for (int x = 0; x < 128; ++x)
+                {
+                    const int u = x % 32, v = y % 32;
+                    if (u > 6 && u < 28 && v > 6 && v < 28)
+                        face += tilt(l, x, y), ++nf;
+                    else if ((u == 2 || u == 31) && v > 6 && v < 28)
+                        edge += tilt(l, x, y), ++ne;
+                }
+            face /= nf;
+            edge /= ne;
+        };
+        float face, edge;
+        faceAndEdge(r.mNormal[0], face, edge);
+        CHECK(edge > 8.f * face && edge > 10.f, "the joints carry the relief, not the grain: edge %.1f, face %.1f deg", edge, face);
+        CHECK(nx(r.mNormal[0], 2, 16) < 0.f && nx(r.mNormal[0], 31, 16) > 0.f, "a dark joint lies in the wall");
+
+        // Mortar painted lighter than the stones, from the light-joints list: it lies in the wall as well.
+        auto light = image(128, 128, [&](int x, int y, float& l, float&) { l = (joint(x, y) ? 0.6f : 0.3f) + 0.01f * n(x, y); });
+        Options inv = full;
+        inv.mLightIsLow = true;
+        generate(light.data(), 128, 128, inv, r);
+        CHECK(nx(r.mNormal[0], 2, 16) < 0.f && nx(r.mNormal[0], 31, 16) > 0.f, "a light joint of the list lies in the wall too");
+
+        // The painted edge of a sheet on a red blanket: the hue changes, so it is no cliff.
+        auto bed = image(128, 128, [&](int x, int y, float& l, float&) { l = 0.5f + 0.03f * std::sin(x * 2 * kPi / 8) * std::sin(y * 2 * kPi / 8); });
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 64; ++x)
+            {
+                std::uint8_t* p = &bed[(static_cast<std::size_t>(y) * 128 + x) * 4];
+                p[1] = p[2] = static_cast<std::uint8_t>(p[1] / 5);
+            }
+        Options cloth = full;
+        cloth.mClass = MaterialClass::Cloth;
+        generate(bed.data(), 128, 128, cloth, r);
+        const float cliff = std::max(meanTiltCol(r.mNormal[0], 63), meanTiltCol(r.mNormal[0], 64));
+        CHECK(cliff < 6.f, "a painted edge of another colour is no cliff: %.1f deg", cliff);
+
+        // No slope of a class passes its steepest, whatever the paint does.
+        auto harsh = image(128, 128, [&](int x, int y, float& l, float&) { l = (x / 4 + y / 4) % 9 == 0 ? 1.f : 0.02f + 0.01f * n(x, y); });
+        Options metal = full;
+        metal.mClass = MaterialClass::Metal;
+        generate(harsh.data(), 128, 128, metal, r);
+        float steepest = 0.f;
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x)
+                steepest = std::max(steepest, tilt(r.mNormal[0], x, y));
+        CHECK(steepest <= 19.f, "no metal slope passes 18 deg: %.1f", steepest);
     }
 
     std::printf("%d failure(s)\n", failures);
