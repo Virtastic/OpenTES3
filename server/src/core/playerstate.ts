@@ -161,6 +161,8 @@ export interface StateCtx {
   knownClass?(id: string): boolean | undefined;
   // OT3-322: the SPEL record's type (ContentTable.spellType). Absent/undefined = unknown.
   spellType?(id: string): number | undefined;
+  /** Finding 989: the largest magnitude of a content spell's effects (ContentTable.spellBounds). Absent = unknown. */
+  spellMag?(id: string): number | undefined;
   // OT3-322 (M1): an item's true maximum condition (h) and enchantment charge (ch) from the
   // content table (ContentTable.itemMax). Absent/undefined = the sanity bound only.
   itemMax?(id: string): { h?: number; ch?: number } | undefined;
@@ -1153,13 +1155,34 @@ export function judgeHeldStatRaises(ctx: StateCtx, player: Player, all = false, 
 }
 
 function noteAbilitiesLearned(ctx: StateCtx, player: Player, ids: readonly string[], nowMs: number): void {
+  let learned = false;
   for (const id of ids) {
-    for (const k of abilityFortifies(ctx, id)) {
+    const stats = new Set(abilityFortifies(ctx, id));
+    const seen = (player.abilitiesPaid ??= new Set()), low = id.toLowerCase();
+    const points = stats.size === 0 || seen.has(low) ? 0 : ctx.spellMag?.(id) ?? 0;
+    if (points > 0) seen.add(low);
+    for (const k of stats) {
+      learned = true;
       (player.abilityFortAt ??= {})[k] = nowMs;
+      if (points > 0) (player.abilityPoints ??= {})[k] = (player.abilityPoints[k] ?? 0) + points;
       if (k.startsWith('attributes:')) progressCheck.explainAttr(player, k.slice('attributes:'.length));
     }
   }
   if (player.abilityFortAt) judgeHeldStatRaises(ctx, player, false, nowMs);
+  if (learned && player.statPending) settlePendingStats(ctx, player); // the numbers came a frame earlier
+}
+
+/** FINDING 989: AN ABILITY'S POINTS ARE NOT A CLIMB. The book holds the ability at once, so the record's numbers must
+ *  hold its points at once too: the next login takes them off the stored numbers and lets the ability bring them again
+ *  (identity.abilityRestoreShift). Paced like a gain, a vampire who left within a minute of the change lost up to 35
+ *  points of a skill for good. Returns how many of `want` a fresh ability pays for: never more than its magnitude,
+ *  each ability once a session. The rest is the bucket's. */
+function abilityGrant(player: Player, field: 'attributes' | 'skills', key: string, want: number, nowMs: number): number {
+  if (want <= 0 || !abilityExplains(player, field, key, nowMs)) return 0;
+  const k = `${field}:${key}`, used = (player.abilityPointsUsed ??= {});
+  const grant = Math.max(0, Math.min(want, (player.abilityPoints?.[field === 'skills' ? 'skills:*' : k] ?? 0) - (used[k] ?? 0)));
+  if (grant > 0) used[k] = (used[k] ?? 0) + grant;
+  return grant;
 }
 
 function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'attributes' | 'skills'): boolean {
@@ -1194,7 +1217,8 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
         else holdStatRaise(ctx, player, field, k, declared[k] ?? 0, v, nowMs);
       }
       if (v <= from) continue;
-      const grant = spendBucket(player, `${field}:${k}`, v - from, nowMs);
+      const own = abilityGrant(player, field, k, v - from, nowMs); // finding 989
+      const grant = own + spendBucket(player, `${field}:${k}`, v - from - own, nowMs);
       if (grant < v - from) {
         map[k] = from + grant;
         pending[k] = v;
@@ -1283,11 +1307,12 @@ export function settlePendingStats(ctx: StateCtx, player: Player): boolean {
     for (const [k, v] of Object.entries(want)) {
       const from = next[k] ?? 0;
       if (v <= from) continue;
-      const grant = spendBucket(player, `${field}:${k}`, v - from, nowMs);
+      const own = abilityGrant(player, field, k, v - from, nowMs); // finding 989
+      const grant = own + spendBucket(player, `${field}:${k}`, v - from - own, nowMs);
       if (grant > 0) {
         next[k] = from + grant; changed = true;
         if (field === 'skills') progressCheck.noteSkillRise(player, Math.floor(from + grant) - Math.floor(from));
-        else progressCheck.noteAttrRise(player, k, cureCheck.causes(player));
+        else progressCheck.noteAttrRise(player, k, abilityExplains(player, field, k, nowMs) ? ['ability'] : cureCheck.causes(player));
       }
       if (from + grant < v) left = true;
     }

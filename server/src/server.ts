@@ -1568,6 +1568,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     knownRace: (id) => contentTable.knownRace(id), // OT3-278 (wire F5)
     knownClass: (id) => contentTable.knownClass(id),
     spellType: (id) => contentTable.spellType(id), // OT3-322: what a client may drop from its book
+    spellMag: (id) => contentTable.spellBounds(id)?.mag, // finding 989: an ability's own points
     itemMax: (id) => contentTable.itemMax(id), // OT3-322 (M1): condition/charge clamped to the record
     itemValue: (id) => world.itemValue?.(id), // finding 156: a purse rise explains bought units
     itemEffects: (id) => contentTable.effectsOf(id), // finding 157: a brew's ingredients

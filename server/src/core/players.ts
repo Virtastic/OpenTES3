@@ -303,6 +303,11 @@ export interface Player {
    *  and when an ability fortifying a stat ("attributes:strength", "skills:*") was learned. */
   statRaiseHeld?: { field: 'attributes' | 'skills'; key: string; from: number; to: number; at: number }[];
   abilityFortAt?: Record<string, number>;
+  /** Finding 989: the points the abilities learned this session bring to each stat (the same keys), how many of them
+   *  each stat has had, and the abilities counted (each once). */
+  abilityPoints?: Record<string, number>;
+  abilityPointsUsed?: Record<string, number>;
+  abilitiesPaid?: Set<string>;
   // #359: Σ(magnitude) of PlayerActiveSpells adds in the current window (playerstate.ts).
   activeMagWindowAt?: number;
   activeMagInWindow?: number;
