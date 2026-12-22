@@ -124,6 +124,9 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
     case 'dead': {
       seam(ctx, c, `${s.npc} killed by hitn: blows through the peer's holder (the fight is not played)`);
       const key = lc(s.cell);
+      // Before the way in, not beside the victim: a hostile one (Fight 90) and the others of its lair are on a new
+      // character's 40 health at once, and the ladder takes some 12 s a step.
+      if (!c.__toughened) { c.__toughened = true; await toughen(ctx, c, 4); }
       await goTo(ctx, c, cells, key, s.pos);
       await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(s.npc)}]`, 90_000, `${c.name} sees ${s.npc} in "${s.cell}"`);
       let v = await view(c, s.npc);
@@ -134,11 +137,13 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
         if (kind === 'private') h.f.add(`${c.name} finds ${s.npc} lying dead in "${s.cell}": A's kill of a non-hostile quest NPC is shared, not A's own`);
         else {
           ctx.log(`  (${c.name}: ${s.npc} lies dead from A's kill: a shared reset death (OT3-933); waiting for the ${SHARED_RESET_HOURS} h reset by the game clock)`);
-          const abs0 = await gameAbs(c);
-          for (const until = Date.now() + RESET_REAL_MS; Date.now() < until && !((await gameAbs(c)) >= abs0 + SHARED_RESET_HOURS + 0.1);) await ctx.sleep(10_000);
+          // Waited out in another cell: the lair's other hostiles would have four minutes with this character, and the
+          // server forgets the death at the entry after the reset.
           const away = spec.steps.find((x) => x.cell && x.cell !== key);
           assert.ok(away, 'no other cell in the line to step out to');
           await goTo(ctx, c, cells, away.cell, away.pos);
+          const abs0 = await gameAbs(c);
+          for (const until = Date.now() + RESET_REAL_MS; Date.now() < until && !((await gameAbs(c)) >= abs0 + SHARED_RESET_HOURS + 0.1);) await ctx.sleep(10_000);
           await goTo(ctx, c, cells, key, s.pos);
           await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(s.npc)}]`, 90_000, `${c.name} sees ${s.npc} again`);
           v = await view(c, s.npc);
@@ -146,7 +151,6 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
         }
       }
       if (v === 'dead') { ctx.log(`  (${c.name}: ${s.npc} is already dead here: no blow struck)`); return; }
-      if (!c.__toughened) { c.__toughened = true; await toughen(ctx, c, 2); }
       const k = await killUntil(ctx, c, s.npc, { dmg: 400, every: 1_500, budgetMs: 180_000 });
       assert.ok(k.n >= 0, `${c.name} could not kill ${s.npc} (${k.how}${k.why ? `: ${k.why}` : ''})`);
       await c.cmd('bounty:0');
