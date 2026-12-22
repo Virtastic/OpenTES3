@@ -9,6 +9,9 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Stuck, type StuckDeps } from '../src/core/stuck';
+import { questPlaceEntry } from '../src/core/questplace';
+import type { Player } from '../src/core/players';
 import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
@@ -56,3 +59,20 @@ test('808: the two scripts are as the model has them (retail)',
     srcMatch(script('Tribunal.esm', 'tribunalmain'), /if \( getpccell "sotha sil," == 1 \) disableteleporting else enableteleporting endif/, 'on again every frame');
     srcMatch(script('Bloodmoon.esm', 'bloodmoonmain'), /if \( disablestate != newstate \) if \( newstate == 1 \) disableteleporting/, 'off once');
   });
+
+// A friend who came by invite has no hunt, and the maze's last gate opens only for the hunter: /stuck and a death
+// (questplace692.test.ts "everybody else still goes home") are their ways out now that Recall is not.
+test('finding 808: /stuck takes a visitor out of the maze, and keeps the hunter in', () => {
+  const MAZE = 'solstheim, mortrag glacier: inner ring', street = { cellKey: '-22,17', x: -175000, y: 140000, z: 400 };
+  const at = (journal: Record<string, number>, arrival?: { x: number; y: number; z: number }) => {
+    const stuck = new Stuck({ enabled: true, channelMs: 0, cooldownMs: 0 }, {
+      questPlace: () => questPlaceEntry(MAZE, journal), fallbacks: () => [{ via: 'town', at: street }],
+    } as unknown as StuckDeps);
+    const pose = { x: 100, y: 100, z: 0 };
+    return stuck.destination({ cellKey: MAZE, pose, lastDoor: street, ...(arrival ? { arrival: { cellKey: MAZE, ...arrival } } : {}) } as unknown as Player);
+  };
+  assert.deepEqual(at({})?.to, street, 'the last street they stood in');
+  assert.equal(at({}, { x: 3000, y: 0, z: 0 })?.via, 'arrival', 'far from where they came in: there first...');
+  assert.deepEqual(at({}, { x: 100, y: 100, z: 0 })?.to, street, '...and from there out');
+  assert.equal(at({ BM_WildHunt: 30 })?.via, 'quest_place');
+});
