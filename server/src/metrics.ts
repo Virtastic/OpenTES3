@@ -850,6 +850,7 @@ export const metrics = {
   accountsCreated: reg(new Counter('opentes3_accounts_created_total', 'Accounts created (password and SSO).', [])),
   clientErrors: reg(new Counter('opentes3_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
   // OT3-586: /clientlog lines past the per-address or whole-endpoint byte budget (not logged).
+  clientLogThinned: reg(new Counter('opentes3_client_log_thinned_total', 'Renderer counters in /clientlog left out: one a minute from each page is kept (finding 1029).', [])),
   clientLogDropped: reg(new Counter('opentes3_client_log_dropped_total', '/clientlog lines dropped by the byte budget.', [])),
   // OT3-278: other players' puppets on a client vs their newest received pose (drift.lua), one
   // observation per client 10 s window and quantile; delay = the interpolation delay in use.
