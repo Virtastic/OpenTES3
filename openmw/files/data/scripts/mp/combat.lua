@@ -610,8 +610,9 @@ combat.handlers.MP_CombatSpellHit = function(data)
 end
 
 -- A player's spell reaches `victim`: it lands, or it waits for the private copy it asks for.
+-- Finding 967: with the licence `open` (OT3-644) the fork rule below judges a story actor, as for a blow.
 hitOrFork = function(victim, data)
-    if not combat.storyMayHurt(victim, data.attackerId) then
+    if not story.open and not combat.storyMayHurt(victim, data.attackerId) then
         print(string.format('[mp] story actor %s spared a spell from player %s', tostring(victim.recordId), tostring(data.attackerId)))
         return
     end

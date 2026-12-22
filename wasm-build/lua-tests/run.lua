@@ -17081,6 +17081,36 @@ do
     for _ = 1, 6 do step(0.3) end
     check('a story actor spared the blow is spared the enchantment', #cast == 0, #cast)
     combat.handlers.MP_StoryLicense({ actors = {}, players = {} })
+    -- OT3-1063 finding 967: OT3-644 lets a player without a quest licence fight a story actor in their own
+    -- world, by blow or by spell. The spell was refused before the fork rule was asked, by the record's
+    -- name, so neither the original forked nor the copy a blow had opened took it.
+    do
+      print('finding 967 -- a spell opens and goes on with a private fight with a story actor, as a blow does')
+      local made
+      local create = W.createObject
+      W.createObject = function(rid) made = create(rid); return made end
+      variants.applyCellState('3,4', nil)
+      cast, clock = {}, clock + 100
+      combat.handlers.MP_StoryLicense({ actors = { 'dura' }, players = { ['5'] = {} }, open = true })
+      local q0 = #reqs()
+      hit(origs[42])
+      check('finding 967: the shared story actor takes nothing, and the private fight is asked for', #cast == 0 and #reqs() == q0 + 1, #cast .. '/' .. (#reqs() - q0))
+      variants.applyCellState('3,4', row('c:42:1'))
+      for _ = 1, 6 do step(0.3) end
+      check('finding 967: ...the copy takes the spell', #cast == 1 and made ~= nil and cast[1].on == made.id, #cast)
+      cast = {}
+      if made then hit(made) end
+      check('finding 967: ...and the next one', #cast == 1 and made ~= nil and cast[1].on == made.id, #cast)
+      variants.applyCellState('3,4', nil)
+      cast, clock = {}, clock + 100
+      combat.handlers.MP_StoryLicense({ actors = { 'dura' }, players = { ['5'] = {} } })
+      q0 = #reqs()
+      hit(origs[42])
+      check('finding 967: with the operator\'s switch off it is spared, as a blow is', #cast == 0 and #reqs() == q0, #cast .. '/' .. (#reqs() - q0))
+      combat.handlers.MP_StoryLicense({ actors = {}, players = {} })
+      W.createObject = create
+      cast, clock = {}, clock + 100
+    end
     -- OT3-1063 finding 673: findings 532 and 525 met here. A friend's 4th and later blows on a party
     -- member's companion are withheld, the leader's own 4th forks, but the enchantment of each landed.
     do
