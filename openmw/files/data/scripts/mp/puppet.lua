@@ -827,6 +827,14 @@ function rest.friendly(dt)
     if now >= drift.nextAt or now - drift.windowAt >= Drift.WINDOW_S then sampleDrift(now, rest.x, rest.y, rest.z) end
 end
 
+-- Finding 1405: the steps back this copy is seen to take, for the page's telemetry line (drift.lua step).
+rest.steps = {}
+function rest.watch(now, dt, vx, vy, lag)
+    local f = interp.flight
+    local sum = Drift.step(rest.steps, f.mx or 0, f.my or 0, vx, vy, now, dt)
+    if sum then sum.lag = lag; core.sendGlobalEvent('mpPuppetDrift', { npc = actorKey ~= nil, steps = sum }) end
+end
+
 -- A press or a release played, the blow's recovery after it, and the probes of both.
 local function swingTick(now)
     if pressLatch or releaseLatch then
@@ -972,6 +980,7 @@ local function onUpdate(dt)
     -- ONE velocity read a frame: speed and velocity each re-sampled the same two points (5 buffer
     -- scans + 5 tables a frame per puppet, 3 now: the target above and the two ends of the window).
     local vx, vy, vz = interp:velocity(now)
+    rest.watch(now, dt, vx, vy, lag)
 
     -- Finding 458 (friend.offFloor). Not for a body that flies or swims: it is steered in 3D (380).
     -- BEFORE THE PARKING (finding 572): a friend who stands still sends no poses, so a copy straight under

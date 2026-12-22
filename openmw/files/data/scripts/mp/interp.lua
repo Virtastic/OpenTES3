@@ -200,7 +200,7 @@ function Interp:moved(x, y, dt, lag)
     f[1], f[-1] = (f.vx or 0) * dt, (f.vy or 0) * dt
     f.vx, f.vy = 0, 0
     local mx, my = x - (f.x or x), y - (f.y or y)
-    f.x, f.y = x, y
+    f.x, f.y, f.mx, f.my = x, y, mx, my
     self.frame = (self.frame or dt) + (math.min(dt, 0.25) - (self.frame or dt)) * GAP_GAIN
     lag = math.min(lag or 0, FLIGHT_MAX - 1)
     if lag <= 0 then return 0, 0 end

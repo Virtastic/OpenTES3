@@ -13,7 +13,9 @@
 - **Not the cause:** uneven frame lengths (measured with even ones: nearly the same), and lost or late data from the server.
 - **Fix (OT3-2600, client Lua and C++):** the script keeps what it has ordered until the body shows it, steers by the gap
   that is left, and aims at the place of the moment the order will be seen, never past the newest place it was told.
-  The engine says how many frames that takes: 1 with a physics thread, 0 without (the sim peer), and with 0 nothing changes.
+  The engine measures how many frames that takes: each frame it counts the orders it takes in and which of them the bodies
+  show (1 with a physics thread, 0 without, as on the sim peer or after a fallback). With 0 nothing changes. It says so in
+  the log once, "Physics: an order is seen N frame(s) after it is carried out", and again if it ever changes.
   A body held up by a wall or a crowd is not credited with a way it did not go.
 - **Proof:** `wasm-build/lua-tests/slowview.lua` runs the real scripts against a peer-like stream, uneven frames and
   an engine that shows orders 0, 1 or 2 frames late. 15 of its 22 checks fail on the old scripts. Way walked backwards, units a
@@ -28,10 +30,16 @@
   | to and fro on the spot in a fight | 3680 / 0 | 611 / 0 | 0 / 0 | 0 / 0 |
 
   Told of a lag that is not there, a copy walks 11 u further behind and does not swing. Also `puppetmotion.test.ts`. No engine was built with it yet and nobody has seen it in the game.
+- **In the live log (OT3-2633):** the page's `puppetDrift` line ends in `back=` for friends and `npcBack=` for NPCs, each
+  `steps:units:seconds walked:jumps` of the last window (10 s or a little more), and `lag=`. The page repeats a window in two or
+  three lines, so compare units per second walked, not sums. In the model today's scripts give about 9 units back per
+  second walked at 12 fps, with 1405 and 1406 about 1.5, and at 60 fps next to none.
+- **In a browser:** s2166 (one client slowed to about 10 fps). Not run yet.
 - **The price:** below 30 fps a moving copy is drawn a little further behind its NPC: 33 to 43 u in the middle at 12 fps
   walking, 69 to 91 u running. At 60 fps it is the same as before.
 - **Left:**
-  - the steps back that remain are at stops: the copy hears late that the NPC has stopped (next: poses reach it a frame earlier);
+  - the steps back that remain are at stops, where the copy hears late that the NPC has stopped: less with
+    [1406](1406-poses-waited-a-frame.md), which also takes the price back;
   - frames longer than 0.2 s still make a copy run after its NPC or jump;
   - in the model a friend who turns corners while the watcher's page stops for a whole second every 3 s goes back more
     than before (110 to 256 u a minute, with fewer jumps: 4 to 0).

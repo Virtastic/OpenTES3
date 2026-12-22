@@ -14119,12 +14119,30 @@ do
   check('a window summary: quantiles, delay, late, resets', sum and sum.n > 0 and sum.p50 <= sum.p95 and sum.p95 <= sum.max and sum.delayMs == 100 and sum.late == 2 and sum.resets == 1)
   check('the window restarts', #s.samples == 0 and s.late == 0)
   local line = D.merge({ { samples = { 1, 2, 3, 100 }, delayMs = 100, late = 1, resets = 0 }, { samples = { 4 }, delayMs = 200, late = 2, resets = 1 } })
+  -- Finding 1405: the steps back, counted from the drawn body.
+  local function steps(list) -- { dx, vx } a frame of 0.1 s
+    local st, t, got = {}, 0, nil
+    for _, f in ipairs(list) do t = t + 0.1; D.step(st, f[1], 0, f[2], 0, t, 0.1) end
+    for _ = 1, 110 do t = t + 0.1; got = D.step(st, 0, 0, 0, 0, t, 0.1) or got end
+    if got then return 'while it stood' end
+    got = D.step(st, 0, 0, 100, 0, t, 0.1)
+    return got and string.format('%d:%.0f:%.1f:%d', got.back, got.units, got.walk, got.jumps) or 'none'
+  end
+  local seen = steps({ { 0, 100 }, { 10, 100 }, { 10, 100 }, { 10, 100 }, { 8, 0 }, { -6, 0 }, { -5, 0 }, { 0, 0 }, { -0.5, 0 } })
+  check('past its stop and back is one step back of 11 u', seen == '1:11:0.5:0', seen)
+  seen = steps({ { 0, 100 }, { 10, 100 }, { 10, 100 }, { 5, -100 }, { -10, -100 }, { -10, -100 }, { -300, -100 }, { 3, -100 } })
+  check('an NPC that turns round takes none, and a jump is a jump', seen == '0:0:0.9:1', seen)
+  check('a copy pushed while it stands takes none', steps({ { -30, 0 }, { 0, 0 } }) == '0:0:0.1:0')
+  local sums = {}
+  D.addSteps(sums, true, { back = 2, units = 30.4, walk = 9, jumps = 1, lag = 1 }); D.addSteps(sums, true, { back = 1, units = 5, walk = 4, jumps = 0, lag = 1 })
+  D.addSteps(sums, false, { back = 0, units = 0, walk = 7.6, jumps = 0, lag = 1 })
+  check('...and the page gets them as numbers behind the old line', D.stepLine(sums) == ' back=0:0:8:0 npcBack=3:35:13:1 lag=1' and D.stepLine({}) == '', D.stepLine(sums))
   check('merged line for the page', line == 'p50=3 p95=100 max=100 n=5 delayMs=150 late=3 resets=1 puppets=2', line)
   local pu = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
   check('puppet.lua samples player puppets and sends the summary; global merges it into puppetDrift',
-    pu:find("core.sendGlobalEvent('mpPuppetDrift'", 1, true) ~= nil and gl:find("pcall(mp.set, 'puppetDrift', D.merge(list))", 1, true) ~= nil
+    pu:find("core.sendGlobalEvent('mpPuppetDrift'", 1, true) ~= nil and gl:find("pcall(mp.set, 'puppetDrift', D.merge(list) .. D.stepLine(st.steps))", 1, true) ~= nil
     and cm:find('scripts/mp/drift.lua', 1, true) ~= nil)
 end
 print('actors.lua -- combat voice gate (OT3-278)')

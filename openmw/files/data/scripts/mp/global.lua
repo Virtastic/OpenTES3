@@ -2239,17 +2239,19 @@ local eventHandlers = {
     -- OT3-278: each player puppet's 10 s drift summary; merged into one key for the page's
     -- telemetry line (drift.lua). Kept per id until the next merge, at most once a window.
     mpPuppetDrift = function(data)
-        if mp.isSystem() or type(data) ~= 'table' or type(data.sum) ~= 'table' then return end
+        if mp.isSystem() or type(data) ~= 'table' or type(data.sum or data.steps) ~= 'table' then return end
         local D = require('scripts.mp.drift')
-        plateState.drift = plateState.drift or { byId = {}, at = core.getRealTime() }
+        plateState.drift = plateState.drift or { byId = {}, at = core.getRealTime(), steps = {} }
         local st = plateState.drift
-        st.byId[data.id or 0] = data.sum
+        if data.sum then st.byId[data.id or 0] = data.sum end
+        if data.steps then D.addSteps(st.steps, data.npc == true, data.steps) end -- finding 1405
         local now = core.getRealTime()
-        if now - st.at >= D.WINDOW_S then
+        -- (With no friend in view the NPCs' steps make the line, a little later than a friend's sum would.)
+        if now - st.at >= D.WINDOW_S * (data.sum and 1 or 1.5) then
             local list = {}
             for _, s in pairs(st.byId) do list[#list + 1] = s end
-            pcall(mp.set, 'puppetDrift', D.merge(list))
-            st.byId, st.at = {}, now
+            pcall(mp.set, 'puppetDrift', D.merge(list) .. D.stepLine(st.steps))
+            st.byId, st.at, st.steps = {}, now, {}
         end
     end,
     MP_PartyInviteReceived = function(data) toPlayer('MP_PartyInviteReceived', data) end,

@@ -74,6 +74,7 @@ function M.sim(o)
   local stage, physLag = o.stage or 3, o.physLag or 1
   local path = M.paths[o.path] or o.path
   local clock, snaps, snapN = 0, {}, 0
+  M.told = {} -- what the script itself reported of its steps back (drift.lua step)
   local x0, y0, yaw0 = path(0)
   local shown, yaw = v3(x0, y0, 0), yaw0
   local pos, prev, accum, step = v3(x0, y0, 0), v3(x0, y0, 0), 0, 1 / 60 -- the physics' own
@@ -84,7 +85,8 @@ function M.sim(o)
   local frameReal, frameGame = 1 / 60, 1 / 60
   package.loaded['openmw.core'] = { getRealTime = function() return clock end, sound = { playSound3d = function() end },
     getGMST = function() return nil end,
-    sendGlobalEvent = function(name, d) if name == 'mpSnapRequest' then snaps[d.why] = (snaps[d.why] or 0) + 1; pending = d end end }
+    sendGlobalEvent = function(name, d) if name == 'mpSnapRequest' then snaps[d.why] = (snaps[d.why] or 0) + 1; pending = d end
+      if name == 'mpPuppetDrift' and d.steps then for k, v in pairs(d.steps) do M.told[k] = (M.told[k] or 0) + v end end end }
   package.loaded['openmw.self'] = me
   package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, setStance = function() end,
     getRunSpeed = function() return M.RUN end, getWalkSpeed = function() return M.WALK end,
@@ -107,7 +109,7 @@ function M.sim(o)
   pup.engineHandlers.onInit(o.friend and { playerId = 7 } or { actorKey = 'o:npc' })
 
   -- the stream: made every ~50 ms on the peer, stamped with its clock; a socket delivers in order
-  local inbox, routed, madeAt, lastArr = {}, {}, 0, 0
+  local inbox, routed, madeAt, lastArr, newest = {}, {}, 0, 0, nil
   local function stream(untilT)
     while madeAt <= untilT do
       local x, y, h, run = path(madeAt)
@@ -166,6 +168,7 @@ function M.sim(o)
     local at = start + len
     if start > 2 then
       local tx, ty = path(at)
+      if o.each then o.each(at, shown.x, shown.y, newest) end -- newest: the last place the server sent
       r.frames = r.frames + 1
       r.gaps[#r.gaps + 1] = math.sqrt((tx - shown.x) ^ 2 + (ty - shown.y) ^ 2)
       if last then
@@ -209,6 +212,7 @@ function M.sim(o)
     while inbox[1] and inbox[1].arr <= start do
       local e = table.remove(inbox, 1)
       e.t = now
+      newest = e
       routed[#routed + 1] = e
     end
     for _, e in ipairs(due) do pup.eventHandlers.MP_Pose(e) end
@@ -271,6 +275,13 @@ function M.checks(check)
   end
   local b, r = backOf('walk', { fps = 12, jitter = 0.3 }, { stage = 1, physLag = 0, told = 1 })
   check('1405: told of a lag that is not there it walks a little behind, and still not to and fro', b < 150 and r.p50 < 55, M.line(r))
+  -- The steps back it reports (the page's puppetDrift line) are the ones this model sees, at any rate.
+  for _, c in ipairs({ { 'walk', 12 }, { 'run', 12 }, { 'run', 30 }, { 'walk', 60 }, { 'corners', 12 } }) do
+    b, r = backOf(c[1], { fps = c[2], jitter = 0.3 }, { stage = 1, secs = 60 })
+    check(string.format('1405: %s at %d fps: it reports its own steps back', c[1], c[2]),
+      math.abs((M.told.units or -99) - r.back) <= 15 + 0.25 * r.back and M.told.walk > 25 and M.told.jumps == 0,
+      string.format('told %.0f u in %d steps, %.0f s walked, %d jumps; seen %.0f u in %d', M.told.units or -1, M.told.back or -1, M.told.walk or -1, M.told.jumps or -1, r.back, r.backs))
+  end
   -- Finding 1406: with a pose in the frame it came (mp.sendPose) it hears of a stop a frame earlier.
   for _, c in ipairs({ { 8, 90, 50 }, { 12, 70, 38 }, { 30, 5, 25 }, { 60, 2, 21 } }) do
     b, r = backOf('walk', { fps = c[1], jitter = 0.3 }, { stage = 2 })
