@@ -251,6 +251,7 @@ namespace SceneUtil
     void ShadowManager::enableOutdoorMode()
     {
         mOutdoors = true;
+        mShadowTechnique->setCastDirection({});
         if (mEnableShadows)
         {
             if (mSunGate.mSuppressed)
@@ -259,6 +260,12 @@ namespace SceneUtil
                 mShadowTechnique->enableShadows();
         }
         mShadowSettings->setCastsShadowTraversalMask(mOutdoorShadowCastingMask);
+    }
+
+    void ShadowManager::setIndoorLight(const osg::Vec3f& toLight)
+    {
+        if (!mOutdoors)
+            mShadowTechnique->setCastDirection(-osg::Vec3d(toLight));
     }
 
     void ShadowManager::setSunDirectness(float directness)

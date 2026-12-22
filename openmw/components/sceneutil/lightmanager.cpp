@@ -581,6 +581,7 @@ namespace SceneUtil
             mPPLightBuffer->clear(frameNum);
 
         mLights.clear();
+        mLampSum.begin({ mLampPoint.x(), mLampPoint.y(), mLampPoint.z() });
         mLightsInViewSpace.clear();
 #if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
         if (frameNum % 4 == 0)
@@ -652,6 +653,8 @@ namespace SceneUtil
         lightSource->getLight(frameNum)->setPosition(osg::Vec4f(pos, 1.f));
 
         mLights.push_back(l);
+        mLampSum.add({ pos.x(), pos.y(), pos.z() }, lightSource->getLampStrength(),
+            lightSource->getRadius() * mPointLightRadiusMultiplier);
     }
 
     void LightManager::setSunlight(osg::ref_ptr<osg::Light> sun)
@@ -821,6 +824,7 @@ namespace SceneUtil
         , mRadius(copy.mRadius)
         , mActorFade(copy.mActorFade)
         , mOwnAmbient(copy.mOwnAmbient)
+        , mLampStrength(copy.mLampStrength)
         , mLastAppliedFrame(copy.mLastAppliedFrame)
     {
         mId = sLightId++;

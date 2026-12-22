@@ -11,6 +11,8 @@
 
 #include "../mwmp/gridloadcells.hpp"
 
+#include <components/esm/refid.hpp>
+#include <components/sceneutil/lampaim.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -375,6 +377,11 @@ namespace MWRender
         std::unique_ptr<SceneUtil::ShadowManager> mShadowManager;
         osg::ref_ptr<PostProcessor> mPostProcessor;
         osg::ref_ptr<NpcAnimation> mPlayerAnimation;
+
+        // OT3-1178: indoors, people's shadows fall away from the lamps near the player (lampaim.hpp).
+        void updateLampShadows(float dt);
+        SceneUtil::LampAim::Aim mLampAim;
+        ESM::RefId mLampCell;
         osg::ref_ptr<SceneUtil::PositionAttitudeTransform> mPlayerNode;
         std::unique_ptr<Camera> mCamera;
         osg::ref_ptr<Debug::DebugDrawer> mDebugDraw;

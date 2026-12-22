@@ -643,6 +643,11 @@ namespace MWRender
     void RenderingManager::configureAmbient(const MWWorld::Cell& cell)
     {
         bool isInterior = !cell.isExterior() && !cell.isQuasiExterior();
+        if (isInterior && mLampCell != cell.getId())
+        {
+            mLampCell = cell.getId();
+            mLampAim.reset();
+        }
         bool needsAdjusting = false;
         needsAdjusting = isInterior && (!Settings::shaders().mClassicFalloff || Settings::shaders().mClusteredLighting);
 
@@ -686,6 +691,27 @@ namespace MWRender
         mPostProcessor->getStateUpdater()->setSunPos(interiorSunPos, false);
         mPostProcessor->getStateUpdater()->setSunVec(-interiorSunPos);
         mSunLight->setPosition(interiorSunPos);
+    }
+
+    void RenderingManager::updateLampShadows(float dt)
+    {
+        if (!Settings::shaders().mWebLampShadow || mPlayerAnimation == nullptr)
+            return;
+        if (mShadowManager->isOutdoors())
+        {
+            mLampCell = ESM::RefId(); // the next room is a new one, also the one just left
+            return;
+        }
+        const osg::Vec3f at = mPlayerAnimation->getPtr().getRefData().getPosition().asVec3() + osg::Vec3f(0, 0, 64);
+        // The sum is the last frame's. One taken from far away is from before a door or a teleport.
+        const SceneUtil::LampAim::Vec& from = mSceneRoot->getLampSum().at();
+        if ((osg::Vec3f(from.x, from.y, from.z) - at).length2() < 256.f * 256.f)
+            mLampAim.update(mSceneRoot->getLampSum(), dt);
+        else
+            mLampAim.reset();
+        mSceneRoot->setLampPoint(at);
+        const SceneUtil::LampAim::Vec& light = mLampAim.now();
+        mShadowManager->setIndoorLight(osg::Vec3f(light.x, light.y, light.z));
     }
 
     void RenderingManager::setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis)
@@ -915,6 +941,8 @@ namespace MWRender
                     static_cast<double>(mGeneratedMaps->bytesHeld()), static_cast<int>(mGeneratedMaps->queued()));
 #endif
         }
+
+        updateLampShadows(paused ? 0.f : dt);
 
         mWater->setRainIntensity(mSky->getRainRipplesEnabled() ? mSky->getPrecipitationAlpha() : 0.f);
 

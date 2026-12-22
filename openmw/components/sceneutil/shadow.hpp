@@ -1,6 +1,8 @@
 #ifndef COMPONENTS_SCENEUTIL_SHADOW_H
 #define COMPONENTS_SCENEUTIL_SHADOW_H
 
+#include <osg/Vec3f>
+
 #include <components/sceneutil/sungate.hpp>
 #include <components/shader/shadermanager.hpp>
 
@@ -49,6 +51,11 @@ namespace SceneUtil
         // OT3-1187: the weather's sun directness (Glare_View, interpolated). Outdoors, no direct sun
         // skips the shadow pass (the dummy state interiors use); see sungate.hpp.
         void setSunDirectness(float directness);
+
+        bool isOutdoors() const { return mOutdoors; }
+
+        // OT3-1178: where an interior's shadows come from (toward the light, unit length); outdoors the sun's own.
+        void setIndoorLight(const osg::Vec3f& toLight);
 
     protected:
         static ShadowManager* sInstance;

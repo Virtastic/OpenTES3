@@ -121,6 +121,10 @@ namespace SceneUtil
         osg::Group* attachTo = visitor.mFoundNode ? visitor.mFoundNode : node;
         osg::ref_ptr<LightSource> lightSource
             = createLightSource(esmLight, lightMask, isExterior, lampAmbient(esmLight, isExterior));
+        // OT3-1178: an interior's shadows fall away from the lamps one can see (lampaim.hpp).
+        if (!isExterior && !esmLight.mNegative && !esmLight.mModelless)
+            lightSource->setLampStrength(
+                std::max({ esmLight.mColor.r(), esmLight.mColor.g(), esmLight.mColor.b() }));
         attachTo->addChild(lightSource);
 
         CheckEmptyLightVisitor emptyVisitor;

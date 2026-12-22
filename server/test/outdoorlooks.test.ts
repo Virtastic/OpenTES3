@@ -14,6 +14,7 @@ const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 /** name -> the setting it writes, its value when on, the tiers it is on for, and whether a capped iGPU keeps it. */
 const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean }> = {
   lampamb: { key: 'Shaders/web lamp ambient', on: '0.08', tiers: ['low', 'mid', 'high'], igpu: true }, // no GPU name here: no HDR scene
+  lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
   seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   shore: { key: 'Water/web shore tint', on: 'true', tiers: ['mid', 'high'], igpu: true },

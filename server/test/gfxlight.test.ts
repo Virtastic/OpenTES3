@@ -5,7 +5,9 @@
 // engine sites the look depends on. The maths runs in the host tests; the pictures are s2005's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { srcMatch } from './srcassert';
@@ -16,6 +18,22 @@ const root = join(import.meta.dirname, '..', '..');
 const engine = existsSync(join(root, 'openmw', 'files', 'data')) ? {} : { skip: 'openmw/ is not part of the server image' };
 const page = existsSync(join(root, 'play', 'index.html')) ? {} : { skip: 'play/ is not part of the server image' };
 const read = (...p: string[]): string => readFileSync(join(root, ...p), 'utf8');
+
+// Compiles and runs wasm-build/<name>-hosttest/test.cpp against the engine's own header.
+const gxx = existsSync(join(root, 'openmw', 'components')) && spawnSync('g++', ['--version'], { stdio: 'ignore' }).status === 0
+  ? {} : { skip: 'no openmw/ or no host g++' };
+function hostTest(name: string, ...include: string[]): void {
+  const dir = mkdtempSync(join(tmpdir(), `${name}-`));
+  try {
+    const exe = join(dir, name);
+    execFileSync('g++', ['-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', ...['openmw', ...include].flatMap((d) => ['-I', join(root, d)]),
+      join(root, 'wasm-build', `${name}-hosttest`, 'test.cpp'), '-o', exe], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const run = spawnSync(exe, [], { encoding: 'utf8', maxBuffer: 1 << 20 });
+    assert.equal(run.status, 0, String(run.stdout).split('\n').filter((l) => l.startsWith('FAIL')).slice(0, 5).join('\n'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 // The page's own settings writer, run with a query string (and the server's [fx] off list): "Section/key" -> value.
 function pageSettings(search: string, fxOff: string[] = []): Map<string, string> {
@@ -61,4 +79,22 @@ test('OT3-2059: only an interior lamp one can see, at the flame\'s mean brightne
   // The term the look relies on, in the shader both renderers run.
   for (const tree of [['openmw', 'files', 'shaders'], ['fsroot', 'resources', 'shaders']])
     srcMatch(read(...tree, 'lib', 'light', 'util.glsl'), /ambientLight \+= light\.ambient\.xyz \* attenuation;/);
+});
+
+test('OT3-1178: where the lamps send the shadows: host test of lampaim.hpp', gxx, () => hostTest('lampaim'));
+
+test('OT3-1178: only the shadow map turns, the room keeps its light; no light is kept past its frame; off outdoors and outside the page', engine, () => {
+  const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
+  const fn = /void RenderingManager::updateLampShadows\(float dt\)\n {4}\{[\s\S]*?\n {4}\}\n/.exec(rm)?.[0] ?? '';
+  srcMatch(fn, /if \(!Settings::shaders\(\)\.mWebLampShadow/);
+  srcMatch(fn, /mShadowManager->setIndoorLight\(/);
+  assert.ok(!/mSunLight|setSunPos|setSunVec/.test(fn), 'the directional light itself is not touched');
+  srcMatch(rm, /updateLampShadows\(paused \? 0\.f : dt\);/);
+  const sh = read('openmw', 'components', 'sceneutil', 'shadow.cpp');
+  srcMatch(sh, /void ShadowManager::enableOutdoorMode\(\)\s*\{\s*mOutdoors = true;\s*mShadowTechnique->setCastDirection\(\{\}\);/);
+  srcMatch(read('openmw', 'components', 'sceneutil', 'mwshadowtechnique.cpp'),
+    /ld->setLightData\([^;]*\);\s*if \(ld->directionalLight && mCastDirection\.length2\(\) > 0\.0\)\s*ld->lightDir = mCastDirection;/);
+  srcMatch(read('openmw', 'components', 'sceneutil', 'lightmanager.cpp'), /mLampSum\.add\(\{ pos\.x\(\), pos\.y\(\), pos\.z\(\) \}, lightSource->getLampStrength\(\),/);
+  assert.ok(!/LightSource|\*\s*m[A-Z]/.test(read('openmw', 'components', 'sceneutil', 'lampaim.hpp').replace(/\/\/.*$/gm, '')), 'the sum holds numbers, not lights');
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb lamp shadow = false\n/);
 });
