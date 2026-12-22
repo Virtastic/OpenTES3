@@ -2032,38 +2032,44 @@ export class Quests {
   private humanMemberWrite = new Map<string, { id: number; at: number; value: number }>();
   // OT3-1063 (finding 096): a human's recent writes of NPC locals, and the credited members waiting
   // for the writer's write of a gating local (the result's Set may come before or after its Journal).
-  private recentOwnLocals = new Map<number, Array<{ cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number }>>();
-  private pendingLocalCredit = new Map<number, Array<{ names: Set<string>; charId: string; until: number }>>();
+  // Both by character: a writer whose page closed on the message box comes back on a new connection (finding 1270).
+  private recentOwnLocals = new Map<string, Array<{ cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number }>>();
+  private pendingLocalCredit = new Map<string, Array<{ names: Set<string>; charId: string; until: number }>>();
 
   private noteOwnLocal(player: Player, cellKey: string, ref: ObjRef, name: string, value: number, body: JsLike, now: number): void {
     const lower = name.toLowerCase();
-    const list = (this.recentOwnLocals.get(player.id) ?? []).filter((w) => now - w.at <= LOCAL_CREDIT_MS);
+    const list = (this.recentOwnLocals.get(player.charId) ?? []).filter((w) => now - w.at <= LOCAL_CREDIT_MS);
     list.push({ cellKey, ref, name, lower, value, body, at: now });
-    this.recentOwnLocals.set(player.id, list.slice(-32));
-    const pend = (this.pendingLocalCredit.get(player.id) ?? []).filter((p) => p.until >= now);
-    if (pend.length === 0) { this.pendingLocalCredit.delete(player.id); return; }
-    this.pendingLocalCredit.set(player.id, pend);
+    this.recentOwnLocals.set(player.charId, list.slice(-32));
+    const pend = (this.pendingLocalCredit.get(player.charId) ?? []).filter((p) => p.until >= now);
+    if (pend.length === 0) { this.pendingLocalCredit.delete(player.charId); return; }
+    this.pendingLocalCredit.set(player.charId, pend);
     for (const p of pend) {
       if (!creditWants(p.names, lower, ref.key)) continue;
       const m = this.ctx.roster.inWorld().find((h) => h.system !== true && h.charId === p.charId);
       if (m) this.mirrorLocal(m, cellKey, ref, name, value, body);
+      else { // finding 1270: their page closed meanwhile; it waits for them on their character
+        this.storeCharMemberVar(p.charId, cellKey, ref, name, value, player.name);
+        log('info', 'quest.party_credit_local', { to: p.charId, away: true, cellKey, ref: ref.key, name, value });
+      }
       p.until = Math.min(p.until, now + LOCAL_CREDIT_MS); // finding 885: it came; what the writer does with the object later is theirs
     }
   }
 
   private creditLocals(writer: Player, m: Player, names: readonly string[]): void {
+    if (m.bot === true) return;
     const now = Date.now();
     const want = new Set(names.map((n) => n.toLowerCase()));
     const came = new Set<string>();
-    for (const w of this.recentOwnLocals.get(writer.id) ?? []) {
+    for (const w of this.recentOwnLocals.get(writer.charId) ?? []) {
       if (now - w.at > LOCAL_CREDIT_MS || !creditWants(want, w.lower, w.ref.key)) continue;
       this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
       came.add(`${w.lower}@${w.ref.key.toLowerCase()}`);
     }
-    const pend = (this.pendingLocalCredit.get(writer.id) ?? []).filter((p) => p.until >= now);
+    const pend = (this.pendingLocalCredit.get(writer.charId) ?? []).filter((p) => p.until >= now);
     // One wait per name, so that one object's write ends its own wait only (finding 885).
     for (const n of want) pend.push({ names: new Set([n]), charId: m.charId, until: now + (n.includes('@') && !came.has(n) ? LOCAL_CREDIT_BOX_MS : LOCAL_CREDIT_MS) });
-    this.pendingLocalCredit.set(writer.id, pend.slice(-32));
+    this.pendingLocalCredit.set(writer.charId, pend.slice(-32));
     if (this.pendingLocalCredit.size > 1024) for (const [k, v] of this.pendingLocalCredit) if (v.every((p) => p.until < now)) this.pendingLocalCredit.delete(k);
     if (this.recentOwnLocals.size > 1024) for (const [k, v] of this.recentOwnLocals) if (v.every((x) => now - x.at > LOCAL_CREDIT_MS)) this.recentOwnLocals.delete(k);
   }

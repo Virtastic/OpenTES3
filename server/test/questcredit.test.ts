@@ -46,7 +46,7 @@ function harness(opts: { worldGlobals?: string[]; maps?: (q: string, i: number) 
   };
 
   const roster = {
-    inWorld: () => list,
+    inWorld: () => list.filter((p) => p.inWorld),
     activeForAccount: (a: string) => list.find((p) => p.accountKey === a),
   } as unknown as Roster;
   const quests = new Quests({
@@ -1127,6 +1127,37 @@ test('a credited object local that came with the stage is not waited for (findin
     w.quests.handleEvent(lead, 'MemberVarUpdate', at(2));
     assert.equal(w.players.getCached('mate')?.memberVars?.['0,0']?.['c:4242:0']?.state, 1);
     await w.close();
+  } finally { Date.now = real; }
+});
+
+// Finding 1270: the box may stay open for minutes, and the friend's page may close in them (or the writer's own: they
+// come back and click again). The wait looked for the friend among those in the world, and was kept under the writer's
+// connection: the value was dropped, and the friend's own copy never learned what the credited stage had already done.
+test('a credited object local reaches a friend whose page closed while the writer read the message box (finding 1270)', async () => {
+  let now = 1_800_000_000_000;
+  const real = Date.now; Date.now = () => now;
+  try {
+    const at = (index: number, name: string, value: number) =>
+      new Map<string, unknown>([['ref', { __refnum: { index, contentFile: 0 } }], ['cellKey', '0,0'], ['name', name], ['value', value]]) as never;
+    const play = async (between: (w: ReturnType<typeof harness>, lead: Player, mate: Player) => void): Promise<Sent[]> => {
+      const w = harness({ party: ['lead', 'mate'], rule: 'any', stages: { TR_SothaSil: [20, 50] }, locals: (q, i) => (`${q}:${i}` === 'tr_sothasil:50' ? ['state@c:4242:0'] : undefined) });
+      const lead = w.add('lead'), mate = w.add('mate');
+      (mate as { lastInputAt?: number }).lastInputAt = now;
+      w.setJournal('lead', 'TR_SothaSil', 20); w.setJournal('mate', 'TR_SothaSil', 20);
+      w.quests.handleEvent(lead, 'JournalEntry', entry('TR_SothaSil', 50));
+      between(w, lead, mate);
+      now += 40_000;
+      w.quests.handleEvent(lead, 'MemberVarUpdate', at(9999, 'state', 3));
+      w.quests.handleEvent(lead, 'MemberVarUpdate', at(4242, 'state', 1));
+      const vars = w.players.getCached('mate')?.memberVars?.['0,0'];
+      assert.equal(vars?.['c:4242:0']?.state, 1, 'on their character, for the next time the cell loads');
+      assert.equal(vars?.['c:9999:0'], undefined, 'and nothing else');
+      const told = w.events('mate', 'MemberVarUpdate');
+      await w.close();
+      return told;
+    };
+    assert.equal((await play((_w, _lead, mate) => { (mate as { inWorld: boolean }).inWorld = false; })).length, 0, 'nobody is there to be told');
+    assert.equal((await play((_w, lead) => { (lead as { id: number }).id = 77; })).length, 1, 'the writer came back on a new connection');
   } finally { Date.now = real; }
 });
 
