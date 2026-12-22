@@ -1856,3 +1856,61 @@ test('OT3-1063 finding 196 pure: a friend who partied up mid-fight and saw the c
   assert.deepEqual(h.facts.get('A')![CELL]![X], { t: 'dead' }, 'the mid-fight joiner\'s own world keeps the actor dead');
   assert.deepEqual(h.facts.get('C')![CELL]![X], { t: 'disabled' }, 'a witness with its own fact keeps it');
 });
+
+// OT3-1063 finding 693: a member of a private fight who had fallen and come back elsewhere (or had walked out) when
+// the others finished it got the `dead` fact all the same, and nothing else: no kill tally, no OnDeath (their engine
+// was not in the cell), no party credit (not near). Almalexia, a writ's target, a House councillor: dead for them for
+// good, with the stage their death gives out of reach. Someone who was not there keeps the actor, as a member who
+// logged out does (OT3-816) and as a shared death's rule has it (OT3-783).
+test('OT3-1063 finding 693 pure: a member who was not there when the copy fell keeps the actor; those who were hold the death', () => {
+  const h = harness({ sharers: ['B', 'A'] });
+  h.facts.set('B', {}); h.facts.set('A', {});
+  assert.equal(h.forks.request(req(1)), 'forked');
+  const K = h.keyOf('B')!;
+  assert.equal(h.facts.get('A')![CELL]![X]!.t, 'forked', 'A is in the fight');
+  assert.equal(h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K, witnesses: [1], deathNo: 1 }), true);
+  assert.deepEqual(h.facts.get('B')![CELL]![X], { t: 'dead' });
+  assert.equal(h.facts.get('A')![CELL]?.[X], undefined, 'A had left: the actor stands again in A\'s world');
+});
+
+test('OT3-1063 finding 693 wired: a friend who fell and respawned elsewhere can still fight the boss the other one killed', async (t) => {
+  const { server, peer, epoch, join, license, forkHit } = await world(t);
+  const a = await join('Avis'), b = await join('Brannoc');
+  await license(a); await license(b);
+  const me = (id: number) => server.roster.get(id)!;
+  assert.equal(server.social.partyInvite(me(a.id), me(b.id).accountKey), 'ok');
+  assert.equal(server.social.partyAccept(me(b.id), me(a.id).accountKey), 'ok');
+  await settle(300);
+  const fact = (c: string) => (server.world as unknown as { viewerFacts(c: string, k: string): Record<string, { t: string }> | undefined }).viewerFacts(c, CELL)?.[X]?.t;
+  forkHit(a.id);
+  await a.c.waitUntil(() => fact(a.charId) === 'forked' && fact(b.charId) === 'forked', 'both are in the fight');
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  b.c.sendCellChange('Seyda Neen, Arrille\'s Tradehouse', 0, 0, 0); // fell, and respawned there
+  await b.c.waitUntil(() => me(b.id).cellKey !== CELL, 'B is elsewhere');
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: a.id, hitters: [a.id, b.id] });
+  await a.c.waitUntil(() => fact(a.charId) === 'dead', 'A holds the death');
+  await settle(200);
+  assert.equal(fact(b.charId), undefined, 'B was not there: he stands again for B');
+  server.social.partyLeave(me(a.id).accountKey); // beside A in the party B is shown A's world (partyphase.ts): B's own is what counts
+  await settle(300);
+  const v = await viewOf(b);
+  assert.equal(v.disabled.includes(X) || v.deaths.includes(X), false, 'and B finds him on coming back');
+});
+
+// The same on the other private path: a boss the quest itself Enables (Almalexia in the Clockwork City) dies as a
+// phase copy (OT3-803/813), where having hit her was enough, from anywhere: the friend she had just killed.
+test('OT3-1063 finding 693 wired: a hitter who is elsewhere when a quest-enabled boss falls keeps her', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis'), b = await join('Brannoc');
+  const QB = 'c:63:1';
+  for (const who of [a, b]) assert.equal(server.phaseFacts.set(who.charId, CELL, QB, { t: 'enabled' }), true);
+  await settle(300);
+  const fact = (c: string) => (server.world as unknown as { viewerFacts(c: string, k: string): Record<string, { t: string }> | undefined }).viewerFacts(c, CELL)?.[QB]?.t;
+  server.world.phaseStream.peerState(CELL, { [QB]: [server.phases.keyOf(a.charId, CELL)!] });
+  b.c.sendCellChange('Seyda Neen, Arrille\'s Tradehouse', 0, 0, 0);
+  await b.c.waitUntil(() => server.roster.get(b.id)!.cellKey !== CELL, 'B is elsewhere');
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id, b.id] });
+  await a.c.waitUntil(() => fact(a.charId) === 'dead', 'A holds her death');
+  await settle(300);
+  assert.equal(fact(b.charId), 'enabled', 'B, killed by her a minute before, meets her again');
+});

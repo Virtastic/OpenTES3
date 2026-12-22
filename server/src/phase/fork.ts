@@ -132,7 +132,10 @@ export interface ForkPlayer { id: number; charId: string; cellKey?: string; syst
 export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 'dead' | 'gone'; /** the variant's last seen health (OT3-363) */ hp?: { c: number; b: number };
   /** OT3-1063 finding 196: characters who saw the copy die in the fork's phase without being
    *  members (a friend who partied up mid-fight and follows a member, OT3-273). */
-  witnesses?: string[] }
+  witnesses?: string[];
+  /** OT3-1063 finding 693: everyone who was there when the copy fell (the death's witnesses: in the
+   *  fork's phase and in sight of it, or its killer). Only they hold the death. */
+  there?: ReadonlySet<string> }
 
 export interface Fork {
   id: string;
@@ -458,7 +461,13 @@ export class PhaseForks {
     // GetDeadCount saying it was killed (finding 163's mismatch, through a fork). Every human
     // witness in the fork's phase takes the death with the members.
     const extra = this.latecomers(f, d);
+    const there = new Set<string>(); // finding 693
+    for (const id of d.witnesses ?? []) {
+      const w = this.deps.player(id);
+      if (w) there.add(w.charId);
+    }
     if (extra.length) a.witnesses = extra;
+    if (d.witnesses) a.there = there;
     metrics.phaseForks.inc({ result: 'killed' });
     log('info', 'phase.fork_killed', { id: f.id, cellKey: f.cellKey, refKey: d.refKey, refId: a.recordId ?? d.recordId ?? null,
       held: [...f.actors.values()].some((x) => x.state === 'live') });
@@ -516,14 +525,26 @@ export class PhaseForks {
    *  quest loot goes to who holds the fact). */
   private release(f: Fork, a: ForkActor): void {
     const holding = f.members.filter((c) => { const x = this.deps.facts(c, f.cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === f.id; });
-    if (holding.length) this.deps.writeFacts(holding, f.cellKey, a.refKey, a.state === 'dead' ? { t: 'dead' } : undefined);
+    // OT3-1063 FINDING 693: ONLY WHO WAS THERE. A member who had fallen and respawned elsewhere (or
+    // walked out) when the others finished the fight was still online, so they took the `dead` fact
+    // with them, and nothing else: the tally, OnDeath and party credit all ask that they are in sight.
+    // Almalexia, a writ's target: gone for them for good, the stage their death gives out of reach.
+    // The actor goes back to their world, whole, like an unloaded member's (OT3-816) and as a shared
+    // death does it (OT3-783): they can fight it again, alone or with the others beside them.
+    const away = a.state === 'dead' && a.there ? holding.filter((c) => !a.there!.has(c)) : [];
+    const held = away.length ? holding.filter((c) => !away.includes(c)) : holding;
+    if (held.length) this.deps.writeFacts(held, f.cellKey, a.refKey, a.state === 'dead' ? { t: 'dead' } : undefined);
+    if (away.length) {
+      this.deps.writeFacts(away, f.cellKey, a.refKey, undefined);
+      log('info', 'phase.fork_member_away', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, refId: a.recordId ?? null, away: away.length, held: held.length });
+    }
     // Finding 196: a non-member witness (loaded, no fact of their own on it yet) takes the death too.
     const seen = a.state === 'dead' ? (a.witnesses ?? []).filter((c) => this.deps.allFacts(c) !== undefined && this.deps.facts(c, f.cellKey)?.[a.refKey] === undefined) : [];
     if (seen.length) {
       this.deps.writeFacts(seen, f.cellKey, a.refKey, { t: 'dead' });
       log('info', 'phase.fork_death_witness', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, witnesses: seen.length });
     }
-    const credited = [...holding, ...seen];
+    const credited = [...held, ...seen];
     if (credited.length && a.state === 'dead') this.deps.onDead?.(credited, f.cellKey, a.refKey, a.recordId, 'fork');
     for (const c of f.members) {
       if (holding.includes(c) || this.deps.allFacts(c) !== undefined) continue; // loaded: facts() answered for them

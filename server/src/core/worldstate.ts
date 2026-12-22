@@ -4568,7 +4568,9 @@ export class WorldState {
       const copyOwners = this.killOwnerIds && deadRecord ? this.killOwnerIds(deathFor, sees) : undefined;
       for (const p of sees) {
         if (inBase && !copyHeld(p)) continue;
-        if (!(p.id === killerId || hit.includes(p.id) || cellsVisible(p.cellKey, cellKey))) continue;
+        // Finding 693: in sight, or its killer. A hitter who has fallen and respawned elsewhere is neither:
+        // their engine runs no OnDeath for it, so the death would only take the boss from them.
+        if (!(p.id === killerId || cellsVisible(p.cellKey, cellKey))) continue;
         if (copyOwners && !copyOwners.has(p.id)) { log('info', 'phase.copy_death_bystander', { cellKey, refKey: ref.key, name: p.name }); continue; }
         if (notTheirs.has(p)) { shownOnly.push(p); continue; }
         // OT3-814: the hide the write queues waits for the death to be shown (set before the write).
