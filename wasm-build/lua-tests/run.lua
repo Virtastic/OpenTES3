@@ -29129,10 +29129,15 @@ do
     if not opts.oldWiring then deps.netActorPlacedFn = function(o, ck) actors.puppetNetActor(o, ck) end end
     objects.init(deps)
     if opts.holder then actors.handlers.MP_ActorAuthorityInfo({ cellKey = 'solstheim, tombs of skaalara', holderId = opts.holder, epoch = 1 }) end
-    objects.handlers.MP_ObjectPlace({ netId = 2, actor = true, recordId = 'skaal_hunter', cellKey = 'solstheim, tombs of skaalara', x = 1, y = 2, z = 3 })
+    local tag = 'none'
+    local hadSet = env.mp.setRefPhases
+    env.mp.setRefPhases = function(o, keys) if o == made[1] then tag = table.concat(keys, '+') end end
+    objects.handlers.MP_ObjectPlace({ netId = 2, actor = true, recordId = 'skaal_hunter', cellKey = 'solstheim, tombs of skaalara', x = 1, y = 2, z = 3,
+      own = opts.own })
+    env.mp.setRefPhases = hadSet
     W.createObject = hadCreate
     local hunter = made[1]
-    local out = { puppet = hunter ~= nil and actors.isPuppetedActor(hunter), scripts = #scripts }
+    local out = { puppet = hunter ~= nil and actors.isPuppetedActor(hunter), scripts = #scripts, tag = tag }
     package.loaded['scripts.mp.quests'] = nil
     package.loaded['scripts.mp.objects'] = nil
     package.loaded['scripts.mp.actors'] = nil
@@ -29149,6 +29154,10 @@ do
   check('in a cell we hold it is not puppeted', mine.puppet == false, tostring(mine.puppet))
   local onPeer = run({ holder = 1, system = true })
   check('the peer never puppets its own net actor', onPeer.puppet == false, tostring(onPeer.puppet))
+  -- Finding 903: a private spawn the new engine builds from its row (a bought pack rat, a hunter).
+  local again = run({ holder = 1, system = true, own = 'own:c1' })
+  check('finding 903: the peer builds a private spawn of before the restart in its owner\'s world only', again.tag == 'own:c1', again.tag)
+  check('finding 903: any other placed actor is in every world', onPeer.tag == 'none', onPeer.tag)
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua wires the placement to actors.puppetNetActor',
     g:find('netActorPlacedFn = function(obj, cellKey) actors.puppetNetActor(obj, cellKey) end', 1, true) ~= nil)

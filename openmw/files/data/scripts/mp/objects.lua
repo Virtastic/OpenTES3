@@ -2221,6 +2221,8 @@ handlers.MP_ObjectPlace = function(data)
         end
         pcall(function() obj:teleport(cellArg, util.vector3(data.x, data.y, data.z),
             { rotation = util.transform.rotateZ(data.rotZ or 0) }) end)
+        -- Finding 903: on the peer, a private spawn from before a restart: its owner's world only.
+        if type(data.own) == 'string' and mp.isSystem() and mp.setRefPhases then pcall(mp.setRefPhases, obj, { data.own }) end
         netToObj[data.netId] = obj
         objIdToNet[obj.id] = data.netId
         netSpawned[obj.id] = true

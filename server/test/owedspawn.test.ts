@@ -179,15 +179,20 @@ test('its cell was let go while its character was away: the peer still has it, s
   assert.equal(asksFor(peer).length, 0, 'and not asked for a second time');
 });
 
-test('the peer died while its character was away: it stands again on their return', async (t) => {
+// Finding 903: the row of a private spawn outlives the engine that had its body, so the next one builds
+// the target from it, where it stood, instead of being asked for a second.
+test('the peer died while its character was away: the new one builds the target from its row, once', async (t) => {
   const r = await rig(t);
   const first = await r.peerIn();
   const a = await r.join('Ann');
-  await place(a, first.peer);
+  const net = await place(a, first.peer);
   await r.enter(a.c, 'Ann', AWAY);
   first.peer.close();
   await settle(500);
   const { peer } = await r.peerIn('simpeer-two');
+  const st = await peer.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);
+  assert.deepEqual((st.value as { placed: { netId: number }[] }).placed.map((p) => p.netId), [net]);
   await r.enter(a.c, 'Ann');
-  assert.equal((await again(peer, 'asked for again after the peer died'))['forId'], a.id);
+  await settle(6000);
+  assert.equal(asksFor(peer).length, 0, 'not placed twice');
 });

@@ -2512,6 +2512,15 @@ export class WorldState {
   private withPeerView(cellKey: string, body: Record<string, JsLike>,
     overlays: Record<string, PhaseOverlay> | undefined = this.phaseOverlays?.(cellKey)): void {
     withPeerPhases(body, overlays);
+    // Finding 903: a private spawn this engine builds from its row stands in its owner's world only
+    // (finding 120), as one it places itself does (QuestSpawn `phase`).
+    const doc = this.cells.getCached(cellKey);
+    if (doc && Object.values(doc.placed).some((p) => p.owner)) {
+      body['placed'] = (body['placed'] as Record<string, JsLike>[]).map((p) => {
+        const owner = doc.placed[netRefKey(p['netId'] as number)]?.owner;
+        return owner ? { ...p, own: WorldState.ownKey(owner.charId) } : p;
+      });
+    }
     this.syncArrivalVariants(cellKey, overlays);
     if (this.variants.hasAny(cellKey)) withPeerVariants(body, this.variants.inCell(cellKey), Object.keys(overlays ?? {}),
       (refKey, phase) => this.variantInv(cellKey, refKey, phase), (v) => {
@@ -3150,8 +3159,10 @@ export class WorldState {
     for (const [key, p] of Object.entries(doc.placed)) {
       if (p.actor !== true || (keep !== undefined && p.engine === keep)) continue;
       // A private spawn from before a restart is built again by the new engine from its row, and
-      // swept by its own rule (OT3-278, sendCellState).
-      if (keep !== undefined && p.owner) { p.engine = keep; continue; }
+      // swept by its own rule (OT3-278, sendCellState). Finding 903: so the row stays when the old
+      // engine goes, too: a bought pack rat was deleted with all it carried at every peer restart and
+      // every deploy. What a private spawn conjured ends with the engine that ran the spell.
+      if (p.owner && p.owner.summon !== true) { if (keep !== undefined) p.engine = keep; continue; }
       if (this.waitsForOwner(key, p, doc)) { delete p.engine; continue; } // finding 705
       delete doc.placed[key];
       delete doc.moved[key];
@@ -5392,6 +5403,7 @@ export class WorldState {
       this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now(), recordId: recordId.toLowerCase(),
         ...(owner.by !== undefined ? { by: owner.by } : {}) });
       if (ownKey === undefined) this.noteOwedSpawn(owner.by ?? owner.charId, recordId.toLowerCase(), { cellKey, x, y, z }); // finding 481; not its summons
+      else doc.placed[netRefKey(netId)]!.owner!.summon = true; // finding 903
       metrics.privateSpawns.inc({ result: 'placed' });
       this.reconcileOwnTags(); // finding 120: its world's avatars meet it from now
     }
