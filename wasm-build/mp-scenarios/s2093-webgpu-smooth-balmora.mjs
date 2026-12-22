@@ -13,11 +13,15 @@
 // plain run to see what that cost ("first" line). S2093_QUERY=wgappear=0 makes two new pipelines a frame on the spot, as
 // before finding 827: more frames over 100 ms, fewer draws left out. S2093_WORST, S2093_OVER100: other limits.
 //
+// S2093_LIST=1 (finding 830): the same with the list the release ships (play/gpu-pipelines.txt) in place of &wgprewarm=0,
+// which is what a player's first visit is. Run both: the frames over 100 ms and the draws left out are what the list saves.
+// It fails when the page had no list for these settings.
+//
 // The harness runs in a container: HARNESS_DOCKER_ARGS='-e S2093_QUERY=...' sets it there.
 // Run: HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2093 ... bash ci/jenkins/run-harness.sh (a TEST_HOOKS engine).
 // WRITTEN, NOT RUN (2026-12-22).
 import assert from 'node:assert/strict';
-import { RETAIL, LOADING_CLEAR, asyncPipes, decision, gpuErrors, webgpuRun } from './_wgproof.mjs';
+import { RETAIL, LOADING_CLEAR, asyncPipes, decision, gpuErrors, prewarm, webgpuRun } from './_wgproof.mjs';
 import { cellOf, poseOf, snapTo } from './_dayone.mjs';
 import { PLACES } from '../webgpu-walk.mjs';
 import { RECORD, line, smoothProblems, take } from './_smooth.mjs';
@@ -27,6 +31,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 const num = (k, d) => (Number(process.env[k]) > 0 ? Number(process.env[k]) : d);
 const LIMITS = { worstMs: num('S2093_WORST', 1000), over100: num('S2093_OVER100', 10) };
+const LIST = process.env.S2093_LIST === '1';
 const Q = (process.env.S2093_QUERY ?? '').trim().replace(/^[?&]+/, '');
 
 async function look(ctx, c) {
@@ -40,8 +45,11 @@ async function look(ctx, c) {
 
 export default async function run(ctx) {
   if (!webgpuRun()) { ctx.log('SKIP: not a WebGPU run (HARNESS_RENDERER=webgpu)'); return; }
-  const c = await ctx.launchClient('smooth', `&wgprewarm=0${Q ? `&${Q}` : ''}`, { ...RETAIL, renderer: 'webgpu', newDocScript: RECORD });
+  const c = await ctx.launchClient('smooth', `${LIST ? '' : '&wgprewarm=0'}${Q ? `&${Q}` : ''}`, { ...RETAIL, renderer: 'webgpu', newDocScript: RECORD });
   await c.waitFor(LOADING_CLEAR, 60_000, 'the loading screen cleared');
+  const list = await prewarm(c);
+  ctx.log(`prepared when the world came up ${JSON.stringify(list)}`);
+  if (LIST) assert.ok(list.total > 0, 'no shipped list for these settings: record it (s2096), or the page was served without it');
   await ctx.sleep(10_000);
   const problems = [], seen = async (what, limits) => { const s = await take(c); ctx.log(line(what, s)); problems.push(...smoothProblems(what, s, limits)); };
   await seen('first', LIMITS);
@@ -76,11 +84,11 @@ export default async function run(ctx) {
   await ctx.sleep(8_000);
   await seen('the border', { ...LIMITS, wholeAtEndMs: 2_000 });
 
-  ctx.log(`pipelines ${JSON.stringify(await asyncPipes(c))}`);
+  ctx.log(`pipelines ${JSON.stringify(await asyncPipes(c))}, prepared ${JSON.stringify(await prewarm(c))}`);
   assert.deepEqual(gpuErrors(c), []);
   const d = await decision(c);
   assert.deepEqual([d.chosen, !!d.fellBack], ['webgpu', false], JSON.stringify(d));
   assert.deepEqual(problems, []);
-  ctx.log('PASS: no freeze and no lasting hole on a first visit');
+  ctx.log(`PASS: no freeze and no lasting hole on a first visit${LIST ? ' with the shipped list' : ''}`);
   c.close();
 }

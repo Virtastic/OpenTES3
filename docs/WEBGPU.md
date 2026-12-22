@@ -231,6 +231,11 @@ into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE
   the engine hash: recording changes neither the engine nor the pin, and a list stays good until the shaders change.
   `pipeline-list.mjs check` (in `deploy/build-prod.sh`) says how much of it the fresh shader bake has. An empty or old list
   is a warning: the game then works as it does without one.
+- **The first visit after a release that changes the shaders** is a first visit for everybody: the browser's own list goes by the
+  content of all shaders together, and the browser's cache of compiled shaders by each shader. The old list is not read (its
+  name holds the content) and is removed when the first new one is saved. So the shipped list has to be recorded for that
+  release, from its own shaders; an old one gives little (`pipeline-list.mjs check` says how much). s2093 with `S2093_LIST=1`
+  is that visit, without it the same with nothing prepared.
 - **What is not hidden:** something of a new kind met on foot appears a moment late, once per browser and shader bake.
 - **Off switches, to compare** (the address wins over the flag; `[gpu] new things: ...` says which 827 runs):
   `?wgappear=0` / `globalThis.__omwWgpuAppear = false`: the first two new pipelines of a frame on the spot, whatever they
