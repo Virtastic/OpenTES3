@@ -1770,6 +1770,7 @@ end
 
 -- Finding 977: on a player's own client the server names only whom that player may hurt now (mostly nobody). Their
 -- shots fly past everybody else (mwworld/projectilemanager.cpp passedByOwnShot).
+M.ownMay = {}
 function M.applyOwnPairs(data)
     local may = {}
     for victim, list in pairs(type(data) == 'table' and type(data.v) == 'table' and data.v or {}) do
@@ -1777,6 +1778,7 @@ function M.applyOwnPairs(data)
         for _, a in pairs(type(list) == 'table' and list or {}) do set[string.format('%.0f', tonumber(a) or 0)] = true end
         may[string.format('%.0f', tonumber(victim) or 0)] = set
     end
+    M.ownMay = may -- finding 978 (combat.lua mayHurt)
     pcall(mp.setLocalPlayer, net.playerId or 0)
     pcall(mp.setPvpPairs, may)
 end

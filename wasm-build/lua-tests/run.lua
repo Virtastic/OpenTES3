@@ -1473,6 +1473,28 @@ do
   n0 = #env.calls.events
   combat.onPuppetSpellHit({ playerId = 2, effects = { mixed[1] }, spellId = 'fire_bite', beneficial = false })
   check('an all-harmful cast at a player is vetoed under PvP off', #env.calls.events == n0)
+  -- Finding 978: with duels on (the rule everywhere) the whole cast went to the server as harm, which refused it:
+  -- the heal was lost. The client knows whom its player may hurt (finding 977) and sends what can land.
+  do
+    local c2 = dofile('./openmw/files/data/scripts/mp/combat.lua')
+    local foe = false
+    c2.init({ playerFn = function() return { id = 'me' } end, ownIdFn = function() return 1 end, puppetObjOf = function() return nil end,
+      epochOf = function() return nil end, isHolderOf = function() return true end, cellKeyOfObj = function() return '0,0' end,
+      isPvpEnabled = function() return false end, duelsEnabled = function() return true end,
+      mayHurt = function(id) return foe and id == 2 end })
+    c2.onPuppetSpellHit({ playerId = 2, effects = mixed, spellId = 'fire_bite', beneficial = false })
+    sent = lastSpell()
+    check('finding 978: with duels on a friend gets the heal of a spell that burns, too',
+      sent.beneficial == true and #sent.effects == 1 and sent.effects[1].id == 'restorehealth' and #sent.indexes == 1, tostring(#sent.effects))
+    foe = true
+    c2.onPuppetSpellHit({ playerId = 2, effects = mixed, spellId = 'fire_bite', beneficial = false })
+    sent = lastSpell()
+    check('finding 978: ...and the opponent in a duel all of it', sent.beneficial == false and #sent.effects == 2)
+    foe = false
+    n0 = #env.calls.events
+    c2.onPuppetSpellHit({ playerId = 2, effects = { mixed[1] }, spellId = 'fire_bite', beneficial = false })
+    check('finding 978: ...a spell that only harms is the server\'s to judge, as before', #env.calls.events == n0 + 1 and lastSpell().beneficial == false)
+  end
   -- OT3-1063 (finding 263): a friendly cast with an effect that never lands on a player (Open)
   -- beside its heal: the server drops a claim naming Open whole, so the sender leaves it out.
   local healOpen = { { id = 'restorehealth', magnitude = 5, duration = 0, index = 0, beneficial = true },
@@ -32977,7 +32999,7 @@ do
   do
     local own = avs:match('function M%.applyOwnPairs%(data%)(.-)\nend\n') or 'error("missing")'
     local got, me
-    local e3 = { type = type, pairs = pairs, tonumber = tonumber, string = string, pcall = pcall, net = { playerId = 1 },
+    local e3 = { type = type, pairs = pairs, tonumber = tonumber, string = string, pcall = pcall, net = { playerId = 1 }, M = {},
       mp = { setPvpPairs = function(t) got = t end, setLocalPlayer = function(id) me = id end } }
     local s3 = 'return function(data)' .. own .. '\nend'
     local f3 = assert((loadstring or load)(s3))
@@ -32987,6 +33009,8 @@ do
     check('finding 977: the client\'s engine learns whom its player may hurt', me == 1 and got['4'] and got['4']['1'] == true)
     hear({ v = {} })
     check('finding 977: ...and that it is nobody any more', next(got) == nil)
+    check('finding 978: ...which the spells it sends ask', e3.M.ownMay == got
+      and g:find("mayHurt = function(id) return av.ownMay[string.format('%.0f', id)] ~= nil end", 1, true) ~= nil)
     check('finding 977: ...which a client hears, and the peer its whole table',
       avs:find('if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end', 1, true) ~= nil)
   end

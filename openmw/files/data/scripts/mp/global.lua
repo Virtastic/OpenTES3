@@ -1920,6 +1920,7 @@ local function start()
         -- PvP is a server rule (SessionWelcome.flags.pvp); default OFF until told otherwise.
         isPvpEnabled = function() return net.flags and net.flags.pvp == true end,
         duelsEnabled = function() return net.flags and net.flags.duels ~= false end, -- absent (older server): on
+        mayHurt = function(id) return av.ownMay[string.format('%.0f', id)] ~= nil end, -- finding 978
     })
     -- M6 quest layer (see scripts/mp/quests.lua): journal, MWScript globals/locals,
     -- factions, crime, dialogue locks. Global context because every writable end of it is
@@ -2072,6 +2073,7 @@ local function start()
             if not mp.isSystem() then
                 pcall(mp.setPlayerParties, {})
                 pcall(mp.setPvpPairs, {}) -- finding 977
+                av.ownMay = {}
                 pcall(mp.setLocalPlayer, 0)
             end
             -- OT3-278: the server ended our trade, released our locks and closed our barter

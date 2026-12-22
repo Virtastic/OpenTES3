@@ -343,13 +343,16 @@ function combat.onPuppetSpellHit(data)
         -- through. The veto is per EFFECT (spelleffects.cpp words each hit): a record that
         -- heals and burns loses the burn and keeps the heal. The server routes on the
         -- whole-cast word (combat.ts spellHit), so what goes out is all-beneficial or nothing.
-        -- ...unless duels are on: an accepted duel is consent with pvp off, and only the server
-        -- knows who duels (the pvp plugin judges the hit there).
-        if not deps.isPvpEnabled() and not (deps.duelsEnabled and deps.duelsEnabled()) and not beneficial then
-            local kept = {}
-            for _, e in ipairs(effects) do if e.beneficial == true then kept[#kept + 1] = e end end
-            if #kept == 0 then note('pvp-off') return end
-            effects, beneficial = kept, true
+        -- ...unless duels are on: an accepted duel is consent with pvp off, and the server judges
+        -- the hit (the pvp plugin). Finding 978: duels are on everywhere, so a spell that heals and
+        -- burns went out as harm and was refused whole. Whom our player may hurt the server has told
+        -- us (finding 977): anybody else gets the helpful half; pure harm is still the server's to judge.
+        if not beneficial and not (deps.mayHurt and deps.mayHurt(data.playerId)) then
+            local helps = {}
+            for _, e in ipairs(effects) do if e.beneficial == true then helps[#helps + 1] = e end end
+            local judged = deps.isPvpEnabled() or (deps.duelsEnabled and deps.duelsEnabled())
+            if #helps == 0 and not judged then note('pvp-off') return end
+            if #helps > 0 and (deps.mayHurt or not judged) then effects, beneficial = helps, true end
         end
         target = { playerId = data.playerId }
     elseif data.victim and data.victim:isValid() then
