@@ -1226,7 +1226,7 @@ local function snapshotCell(cellKey, epoch, live)
         if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(obj) then
             pcall(function() disp = types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj) end)
         end
-        local at = actors.voidheal.saved(refKeyOf(obj), obj.position) -- finding 519
+        local at = actors.voidheal.saved(refKeyOf(obj), obj.position, cellKey) -- findings 519, 677
         if addr and not variants.isVariant(obj) then snapActors[#snapActors + 1] = { -- OT3-268: runtime, re-sent by the server
             ref = addr.ref, net = addr.net,
             x = at.x, y = at.y, z = at.z,

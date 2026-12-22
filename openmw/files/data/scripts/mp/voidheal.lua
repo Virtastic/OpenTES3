@@ -74,10 +74,14 @@ function voidheal.spot(key, cellKey)
 end
 
 -- The pose for the cell's record (ActorSnapshot): never one from under the world, or every later
--- grant and restart puts the body back there.
-function voidheal.saved(key, pos)
+-- grant and restart puts the body back there. Finding 677: nor one from another room: a companion that
+-- had just come through a door, not yet over a floor, was written into the new cell where it stood in
+-- the old one. Outdoors every square is the same ground, so a spot in the next one still serves.
+local function outdoors(cellKey) return type(cellKey) == 'string' and cellKey:match('^(-?%d+),(-?%d+)$') ~= nil end
+function voidheal.saved(key, pos, cellKey)
     local r = key and rows[key]
-    return r and r.n > 0 and r.spot or pos
+    if not (r and r.n > 0 and r.spot) then return pos end
+    return (r.cell == cellKey or (outdoors(r.cell) and outdoors(cellKey))) and r.spot or pos
 end
 
 function voidheal.sweep(now)

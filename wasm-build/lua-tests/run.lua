@@ -29435,7 +29435,7 @@ do
   env.footing.a = { carried = false }
   a.position = { x = 400, y = 200, z = -900 }
   beats(env, actors, room.key, { a }, 1)
-  local p = actors.voidheal.saved('o:a', a.position)
+  local p = actors.voidheal.saved('o:a', a.position, room.key)
   check('while it falls the cell\'s record keeps the last good spot', p.x == 100 and p.z == 50, tostring(p.z))
   -- Finding 520: Blatta Hateria, 240 under her deck in the harbour. types.Actor.isSwimming takes a local
   -- script's own object only (sol refuses a global one); this is a global script.
@@ -29448,6 +29448,25 @@ do
   check('...and the line says it swam', table.concat(env.calls.prints, '\n'):find('swimming, placed at', 1, true) ~= nil)
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('...in the snapshot the holder sends', src:find('local at = actors.voidheal.saved(', 1, true) ~= nil and src:find('x = at.x, y = at.y, z = at.z,', 1, true) ~= nil)
+  -- Finding 677: a companion that comes in from the street, with nothing below it at the first reading.
+  do
+    local vh = actors.voidheal
+    vh.judge('o:walker', env.now(), { x = -20500, y = -12000, z = 300 }, '-3,-2', true)
+    local inside = { x = 40, y = 60, z = 10 }
+    vh.judge('o:walker', env.now(), inside, room.key, false)
+    local s = vh.saved('o:walker', inside, room.key)
+    check('finding 677: the record of a room never gets the spot the body had in the street', s.x == 40 and s.z == 10, tostring(s.x) .. ',' .. tostring(s.z))
+    vh.judge('o:walker', env.now(), inside, room.key, true)
+    local street = { x = -20480, y = -12010, z = 290 }
+    vh.judge('o:walker', env.now(), street, '-3,-2', false)
+    s = vh.saved('o:walker', street, '-3,-2')
+    check('...nor the street the spot it had in the room', s.x == -20480 and s.z == 290, tostring(s.x) .. ',' .. tostring(s.z))
+    vh.judge('o:walker', env.now(), street, '-3,-2', true)
+    vh.judge('o:walker', env.now(), { x = -20480, y = -12010, z = -9000 }, '-3,-3', false)
+    s = vh.saved('o:walker', { x = -20480, y = -12010, z = -9000 }, '-3,-3')
+    check('...but outdoors the next square is the same ground: not the place under the world', s.z == 290, tostring(s.z))
+    check('...and the holder says which cell it writes', src:find('actors.voidheal.saved(refKeyOf(obj), obj.position, cellKey)', 1, true) ~= nil)
+  end
   -- The table does not grow with everything that ever walked by.
   env.advance(actors.voidheal.KEEP + 10)
   actors.voidheal.sweep(env.now())
