@@ -107,11 +107,28 @@ const KEEPALIVE = keepAliveOn(process.env); // OT3-892: QUEST_KEEPALIVE=0 lets t
 const STAGE_MS = 15_000;
 const ATTR_CMD = { strength: 'SetStrength', intelligence: 'SetIntelligence', willpower: 'SetWillpower', agility: 'SetAgility', speed: 'SetSpeed', endurance: 'SetEndurance', personality: 'SetPersonality', luck: 'SetLuck' };
 const OUTDOOR = /^-?\d+,-?\d+$/;
+/** The waits no state answers. s2073 (the fast matrix, which plays these same steps) turns `states`
+ *  on: `settle` then ends as soon as the cell's actors stand still in the probe, and a poll looks
+ *  more often. This scenario keeps the times its recorded runs were measured with. */
+export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000 };
+async function settle(ctx, c, ms) {
+  if (!PACE.states) return ctx.sleep(ms);
+  const t0 = Date.now();
+  let last = null, same = 0;
+  await ctx.sleep(300);
+  while (Date.now() - t0 < ms) {
+    const now = String(await c.eval('Object.keys(JSON.parse(window.omw.state.actorProbe||"{}")).sort().join()+"|"+(window.omw.state.puppetedActors||0)'));
+    same = now === last && !now.startsWith('|') ? same + 1 : 0;
+    if (same >= 2) return;
+    last = now;
+    await ctx.sleep(150);
+  }
+}
 
 const lc = (s) => String(s ?? '').toLowerCase();
 const cellNow = async (c) => lc(await c.eval('window.omw.state.cell||""'));
 /** How many times the server logged this character's death (OT3-884, _qmrun.mjs deathsOf). */
-const deathCount = (ctx, c) => deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name);
+const deathCount = (ctx, c) => (ctx.deathsOf ? ctx.deathsOf(c.name) : deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name)); // ctx.deathsOf: s2073's running tally
 /** This client's probe row for a record (null when it lists none). */
 const probeRow = async (c, rec) => JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}')[rec] ?? null;
 /** The client's game clock in absolute hours (world.lua gameTime.abs), NaN when unread. */
@@ -149,7 +166,7 @@ async function awaitSharedReset(ctx, c, cells, rec, want, spot) {
   }
 }
 
-function loadPlans(ctx) {
+export function loadPlans(ctx) {
   let file = process.env.QUEST_PLANS; // inside the checkout when the harness runs in its container
   if (file && !isAbsolute(file)) file = join(ROOT, file);
   if (file && existsSync(file) && statSync(file).isDirectory()) file = join(file, 'plans.json');
@@ -173,7 +190,7 @@ async function viaHere(c, cells) {
 }
 
 /** Stand at `pos` in cell `key`: a snap inside the same worldspace, else a script move. */
-async function goTo(ctx, c, cells, key, pos, side = 0) {
+export async function goTo(ctx, c, cells, key, pos, side = 0) {
   const [x0, y0, z] = pos;
   const x = Math.round(x0 + 60 * Math.cos(side)), y = Math.round(y0 + 60 * Math.sin(side));
   const here = await cellNow(c);
@@ -181,7 +198,7 @@ async function goTo(ctx, c, cells, key, pos, side = 0) {
   if (here === key || (OUTDOOR.test(key) && OUTDOOR.test(here))) {
     await c.cmd(`snapto:${x},${y},${z + 10}`);
     await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, 60_000, `${c.name} snapped into ${key}`);
-    await ctx.sleep(1_500);
+    await settle(ctx, c, PACE.snap);
     return 'snap';
   }
   const via = await viaHere(c, cells);
@@ -191,7 +208,7 @@ async function goTo(ctx, c, cells, key, pos, side = 0) {
   // while the client had said "mpTestRunScript: no ref of prisonmarker").
   await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, 90_000, `${c.name} moved from "${here}" to "${key}"`)
     .catch((e) => { e.message += ` (mwscript:${via}:${line}; console: ${c.logMatches(/mpTestRunScript|nearestContentRef/).slice(-2).join(' | ')})`; throw e; });
-  await ctx.sleep(3_000); // the cell's actors arrive in the probe
+  await settle(ctx, c, PACE.move); // the cell's actors arrive in the probe
   return 'move';
 }
 
@@ -205,17 +222,17 @@ async function applySeam(ctx, c, cells, s, step) {
       await c.cmd(`quest:${s.quest}:${s.value}`);
       await c.waitFor(stageExpr(s.quest, s.value), 20_000, `${c.name}: seam ${label}`);
       break;
-    case 'global': await c.cmd(`gvar:${s.name}:${s.value}`); await ctx.sleep(1_500); break;
+    case 'global': await c.cmd(`gvar:${s.name}:${s.value}`); await ctx.sleep(PACE.global); break;
     case 'item': {
       const had = await countOf(c, s.id);
       if (s.n <= 3 && s.id !== 'gold_001') for (let i = 0; i < s.n; i++) await c.cmd(`give:${s.id}`);
       else await runLine(`Player->AddItem ${JSON.stringify(s.id)} ${s.n}`);
-      for (const until = Date.now() + 20_000; Date.now() < until && (await countOf(c, s.id)) < had + s.n;) await ctx.sleep(1_000);
+      for (const until = Date.now() + 20_000; Date.now() < until && (await countOf(c, s.id)) < had + s.n;) await ctx.sleep(PACE.poll);
       break;
     }
     case 'faction':
       await c.cmd(`faction:${s.id}:${s.rank}`);
-      for (const until = Date.now() + 20_000; Date.now() < until && !(Number(String((await factionOf(c, s.id)) ?? '0|').split('|')[0]) >= s.rank);) await ctx.sleep(1_000);
+      for (const until = Date.now() + 20_000; Date.now() < until && !(Number(String((await factionOf(c, s.id)) ?? '0|').split('|')[0]) >= s.rank);) await ctx.sleep(PACE.poll);
       break;
     case 'skill': await c.cmd(`setskill:${s.id}:${Math.max(5, s.value)}`); break;
     case 'attribute': await runLine(`Player->${ATTR_CMD[s.id] ?? 'SetStrength'} ${Math.max(30, s.value)}`); break;
@@ -223,7 +240,7 @@ async function applySeam(ctx, c, cells, s, step) {
     case 'pcreputation': await runLine(`Player->SetReputation ${s.value}`); break;
     case 'expel':
       await runLine(`Player->PCExpell ${JSON.stringify(s.faction)}`);
-      for (const until = Date.now() + 20_000; Date.now() < until && !String((await factionOf(c, s.faction)) ?? '').endsWith('|true');) await ctx.sleep(1_000);
+      for (const until = Date.now() + 20_000; Date.now() < until && !String((await factionOf(c, s.faction)) ?? '').endsWith('|true');) await ctx.sleep(PACE.poll);
       break;
     case 'disposition': await c.cmd(`mwscript:${s.npc ?? step.npc}:ModDisposition ${s.value}`); break;
     case 'local': await c.cmd(`mvar:${s.npc ?? step.npc}:${s.name}:${s.value}`); break;
@@ -235,7 +252,7 @@ async function applySeam(ctx, c, cells, s, step) {
       const h0 = await hourOf();
       const n = restHoursTo(h0, s.value);
       if (n > 0) await c.cmd(`rest:${n}`);
-      for (const until = Date.now() + 30_000; Date.now() < until && !hourNear(await hourOf(), s.value);) await ctx.sleep(1_000);
+      for (const until = Date.now() + 30_000; Date.now() < until && !hourNear(await hourOf(), s.value);) await ctx.sleep(PACE.poll);
       const h1 = await hourOf();
       if (!hourNear(h1, s.value)) throw new Error(`timeout: ${c.name}: seam ${label}: GameHour ${h0} -> ${h1} after rest:${n}, not ${s.value}`);
       await ctx.sleep(1_500); // a frame of the speaker's script at the new hour
@@ -297,7 +314,7 @@ async function applySeam(ctx, c, cells, s, step) {
     }
     default: break; // unsupported: logged, the step decides
   }
-  await ctx.sleep(500);
+  await ctx.sleep(PACE.seam);
   return s.k === 'unsupported' ? `UNSUPPORTED ${s.what}` : label + extra;
 }
 
@@ -393,8 +410,8 @@ async function bringNpc(ctx, c, cells, step) {
  *  70, the antechamber's witches after b2_ahemmusasafe 20) is a seam, and the step waits for the
  *  respawn to land before it travels, from where it put the character; a block in a step the
  *  character died in says so first (_qmrun.mjs diedNote). The count is per character (c.qmDeaths). */
-class Blocked extends Error {}
-async function playStep(ctx, c, cells, plan, step, side) {
+export class Blocked extends Error {}
+export async function playStep(ctx, c, cells, plan, step, side) {
   const now = deathCount(ctx, c);
   const before = c.qmDeaths ?? now;
   const pre = [];
@@ -427,6 +444,7 @@ async function playStep(ctx, c, cells, plan, step, side) {
  *  lowest health seen, so a blow that should not have come stays on the row. */
 function keepAlive(ctx, c) {
   const st = { on: true, refills: 0, low: Infinity, max: 0 };
+  let wake = () => {}; // stop() ends the second's sleep: up to a second of every step was spent waiting for it
   const run = (async () => {
     while (st.on) {
       try {
@@ -436,10 +454,10 @@ function keepAlive(ctx, c) {
         const hp = keepAliveHp(stats);
         if (hp !== null) { await c.cmd(`sethp:${hp}`, 10_000); st.refills++; }
       } catch { /* a closed page or a loading screen: the next second tries again */ }
-      if (st.on) await ctx.sleep(1_000);
+      if (st.on) await Promise.race([ctx.sleep(1_000), new Promise((r) => { wake = r; })]);
     }
   })();
-  return async () => { st.on = false; await run; return keptAliveNote(st); };
+  return async () => { st.on = false; wake(); await run; return keptAliveNote(st); };
 }
 async function playStepHere(ctx, c, cells, plan, step, side) {
   const seams = [];
@@ -459,10 +477,10 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
   }
   if (step.act === 'script') {
     const done = () => c.eval(stageExpr(plan.id, step.stage));
-    for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(1_000);
+    for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll);
     if (!(await done())) {
       await changeCellAndBack(ctx, c, { settleMs: 2_000 }).catch((e) => ctx.log(`  (${c.name}: no cell change for ${step.script}: ${e.message})`));
-      for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(1_000);
+      for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll);
     }
     if (!(await done())) {
       seams.push(`SCRIPT ${step.script} did not set ${step.stage}: set by quest:`);
@@ -565,7 +583,7 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   const taughtEarly = teachBeforeTrip(step)
     ? await teachIfUnknown(ctx, c, step, seams, `before the trip to ${step.npc} (${step.helloGreets ? `its Hello line ${step.helloGreets} ForceGreets as we come near` : 'firstTalk'})`)
     : false;
-  const deaths = () => deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name);
+  const deaths = () => deathCount(ctx, c);
   let died = deaths();
   let arrived = died; // OT3-911: the deaths counted when the character last stood by the speaker
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
@@ -779,7 +797,7 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
   }
   return r;
 }
-const verdictOf = (row) => (row.blocked ? `blocked@${row.blockedAt}` : row.seams.length ? 'seams' : 'played');
+export const verdictOf = (row) => (row.blocked ? `blocked@${row.blockedAt}` : row.seams.length ? 'seams' : 'played');
 
 export default async function run(ctx) {
   if (!ON) { ctx.log('SKIP: a measurement run (set QUEST_MATRIX=1; QUESTBOT.md "The matrix")'); return; }

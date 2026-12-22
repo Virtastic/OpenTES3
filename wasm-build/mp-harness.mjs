@@ -339,6 +339,9 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
     // the server's refusal (bad engine hash, content mismatch, full, banned) was sitting in a
     // buffer nobody printed. Every scenario failure now prints it.
     logTail: (n = 40) => out.join('').split('\n').slice(-n).join('\n'),
+    // The text since a mark, and the new mark: a run of hours that joins the whole log on every
+    // look spends more and more of its time there (s2073).
+    logSince: (mark = 0) => ({ text: out.slice(mark).join(''), mark: out.length }),
     // Abrupt death (no SessionDisconnect, no clean close) — for connection-lost scenarios.
     kill: () => killGroup(),
     // A SERVER RESTART, the world kept: TERM (drains and flushes, like a deploy) or KILL (a
@@ -1703,6 +1706,7 @@ for (const file of files) {
       syncPeerScripts,
       // The server's own stdout: the one place a death is undeniable (respawn.sent).
       serverLogTail: (n = 400) => server.logTail(n),
+      serverLogSince: (mark = 0) => server.logSince(mark),
       serverKill: server.kill,
       serverRestart: server.restart,
       sleep,

@@ -1,0 +1,139 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// The fast quest matrix's crew (wasm-build/mp-scenarios/_qmcrew.mjs) with toy characters: every plan
+// is played and has its file, a run goes on where the last one stopped, a plan that blocks in
+// company is played again alone, a lost browser gives its work back, and state that arrives with
+// the wrong character is a leak. The whole matrix goes through it in server/bots/questmodel.ts.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { pathToFileURL } from 'node:url';
+import { tmpDir } from './tmpdirs';
+
+const DIR = join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-scenarios');
+const skip = fs.existsSync(join(DIR, '_qmcrew.mjs')) ? false : 'wasm-build/ is not in this build context';
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+const load = async (f: string): Promise<Any> => import(pathToFileURL(join(DIR, f)).href);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.min(5, ms / 200)));
+
+class Toy {
+  journal: Record<string, number> = {};
+  gold = 0;
+  closed = false;
+  played: string[] = [];
+  constructor(readonly name: string) {}
+  async eval(expr: string): Promise<unknown> {
+    if (this.closed) throw new Error('Target closed');
+    return runInNewContext(expr, { window: { __fps: 30, omw: { state: this.state() } } });
+  }
+  private countOf = '';
+  state() { return { journalEngine: JSON.stringify(this.journal), countOf: this.countOf, uiMode: 'none' }; }
+  async cmd(c: string) { if (c.startsWith('countof:')) this.countOf = `${c.slice(8)}=${this.gold}`; }
+  async waitFor(expr: string) { if (!(await this.eval(expr))) throw new Error(`timeout: ${expr}`); }
+  logMatches() { return []; }
+  close() { this.closed = true; }
+}
+type Step = { act: string; stage: number; npc?: string };
+type Plan = { id: string; steps: Step[] };
+const plan = (id: string, n = 2, npc = `npc-${id}`) => ({ id, kind: 'quest', exp: 'mw', line: 'x', class: 'talk', steps: Array.from({ length: n }, (_, i) => ({ act: 'talk', stage: (i + 1) * 10, npc })) });
+const footOf = (plans: Plan[]) => Object.fromEntries(plans.map((p) => [p.id, { clash: {}, needs: [p.steps[0]!.npc], kills: [], sets: [p.id] }]));
+
+type Rule = (c: Toy, p: Plan, s: Step, all: Toy[]) => void;
+async function crew(plans: Plan[], dir: string, opts: Record<string, unknown> = {}, rule: Rule = () => {}) {
+  const m = await load('_qmcrew.mjs');
+  const all: Toy[] = [], said: string[] = [];
+  const out = await m.runCrew({ sleep, log: (s: string) => said.push(s) }, {
+    plans, cells: {}, foot: footOf(plans), dir, seats: 3, minutes: 1, freeGB: -1000, log: (s: string) => said.push(s),
+    launch: async (n: string) => { const c = new Toy(n); all.push(c); return c; },
+    playOne: async (_: unknown, c: Toy, __: unknown, p: Plan, s: Step) => {
+      await sleep(200);
+      rule(c, p, s, all);
+      c.journal[p.id] = s.stage;
+      c.played.push(`${p.id}:${s.stage}`);
+      return { seams: [] };
+    },
+    ...opts,
+  });
+  return { out, all, said, file: (id: string, mode = 'solo') => JSON.parse(fs.readFileSync(join(dir, mode, `${id}.json`), 'utf8')) };
+}
+
+test('every plan is played once and has its file; the next run plays only what is new', { skip }, async () => {
+  const dir = tmpDir('qm-crew-'), plans = Array.from({ length: 25 }, (_, i) => plan(`q${i}`));
+  const a = await crew(plans.slice(0, 20), dir);
+  assert.deepEqual([a.out.played, a.out.leaks.length, a.out.failed.length], [20, 0, 0]);
+  assert.ok(a.all.length < 20 && a.all.every((c) => c.closed), `${a.all.length} characters for 20 plans, all of them gone home`);
+  const b = await crew(plans, dir);
+  assert.equal(b.out.played, 5);
+  assert.deepEqual([...new Set(b.all.flatMap((c) => c.played.map((x) => x.split(':')[0])))].sort(), ['q20', 'q21', 'q22', 'q23', 'q24']);
+});
+
+test('a plan that blocks after others is played again by a new character, and only that one counts', { skip }, async () => {
+  const { Blocked } = await load('s710-quest-matrix.mjs');
+  const { classOf } = await load('_qmfast.mjs');
+  const dir = tmpDir('qm-crew-'), plans = [plan('a'), plan('b'), plan('z')];
+  const r = await crew(plans, dir, { seats: 1 }, (c, p) => { if (p.id === 'z' && c.played.some((x) => !x.startsWith('z'))) throw new Blocked('"tired": topic "work" not offered'); });
+  const z = r.file('z');
+  assert.deepEqual(z.attempts.map((x: Any) => [x.before.length > 0, x.row.verdict]), [[true, 'blocked@10'], [false, 'played']]);
+  assert.equal(classOf(plans[2], z.attempts).cls, 'company');
+  assert.equal(r.file('a').attempts.length, 1);
+});
+
+test('a browser that dies gives back what it had not finished; the plan it died in is tried once more', { skip }, async () => {
+  const dir = tmpDir('qm-crew-'), plans = ['a', 'b', 'c', 'd'].map((i) => plan(i));
+  let died = false;
+  const r = await crew(plans, dir, { seats: 1 }, (c, p) => { if (p.id === 'b' && !died) { died = true; c.closed = true; throw new Error('Protocol error: Target closed'); } });
+  assert.deepEqual(plans.map((p) => r.file(p.id).attempts.at(-1).row.verdict), ['played', 'played', 'played', 'played']);
+  assert.equal(r.file('b').attempts.length, 2);
+  assert.match(r.file('b').attempts[0].row.why, /^runner/);
+  assert.equal(r.file('a').attempts.length, 1, 'what was finished stays finished');
+});
+
+test('a pair: both characters play every step, each leads, and nothing moves the other', { skip }, async () => {
+  const dir = tmpDir('qm-crew-'), plans = ['a', 'b', 'c', 'd'].map((i) => plan(i));
+  const r = await crew(plans, dir, { mode: 'pair', seats: 2 });
+  assert.equal(r.out.leaks.length, 0);
+  for (const p of plans) { const x = r.file(p.id, 'pair').attempts[0]; assert.deepEqual([x.row.verdict, x.row.b.verdict, x.names.length], ['played', 'played', 2]); }
+  for (const c of r.all) assert.equal(c.played.length, 8);
+  assert.equal(new Set(plans.map((p) => r.file(p.id, 'pair').attempts[0].row.name)).size, 2, 'each of the two led');
+});
+
+test('a step that moves the other character\'s journal, or pays one of the two, is a leak', { skip }, async () => {
+  const plans = [plan('a', 1)];
+  const j = await crew(plans, tmpDir('qm-crew-'), { mode: 'pair', seats: 2 }, (c, p, s, all) => { for (const o of all) if (o !== c && !c.journal[p.id]) o.journal[p.id] = s.stage; });
+  assert.ok(j.out.leaks.some((l: string) => /moved .*'s journal/.test(l)), JSON.stringify(j.out.leaks));
+  let paid = 0;
+  const g = await crew(plans, tmpDir('qm-crew-'), { mode: 'pair', seats: 2 }, (c) => { if (!paid++) c.gold += 100; });
+  assert.ok(g.out.leaks.some((l: string) => /one purse by 100 and the other by 0/.test(l)), JSON.stringify(g.out.leaks));
+});
+
+test('another character\'s quest in this journal is named with who was playing it', { skip }, async () => {
+  const plans = [plan('a', 4), plan('b', 4)];
+  const r = await crew(plans, tmpDir('qm-crew-'), { seats: 2, size: 1 }, (c, p, s, all) => { if (p.id === 'a' && s.stage === 20) for (const o of all) if (o !== c) o.journal['a'] = 20; });
+  assert.ok(r.out.leaks.some((l: string) => /^b: .* journal a moved null -> 20, a quest .* was playing/.test(l)), JSON.stringify(r.out.leaks));
+});
+
+test('when the time is up nothing new begins, and a browser that never comes up stops the run', { skip }, async () => {
+  const dir = tmpDir('qm-crew-'), plans = Array.from({ length: 12 }, (_, i) => plan(`q${i}`));
+  const none = await crew(plans, dir, { minutes: 0 });
+  assert.equal(none.out.played, 0);
+  const r = await crew(plans, dir, { seats: 1, launch: async () => { throw new Error('no display'); } });
+  assert.equal(r.out.played, 0);
+  assert.match(r.out.failed.join(), /did not come up/);
+});
+
+test('the scenario: the tiers and filters choose the plans, off without QUEST_MATRIX', { skip }, async () => {
+  const s = await load('s2073-quest-matrix-fast.mjs');
+  const plans = [plan('fg_vas'), plan('hh_new'), { ...plan('r1'), kind: 'rank' }, { ...plan('hh_far') }];
+  const audit = new Map([['hh_new', { fixed: [700] }]]);
+  const ids = (env: object) => s.choose(plans, env, audit).plans.map((p: Plan) => p.id);
+  assert.equal(ids({}).length, 4);
+  assert.deepEqual(ids({ S2073_TIERS: '1' }), ['hh_new']);
+  assert.deepEqual(ids({ QUEST_KINDS: 'rank' }), ['r1']);
+  assert.deepEqual(ids({ QUEST_FILTER: '^hh_', QUEST_LIMIT: '1' }), ['hh_new']);
+  const said: string[] = [];
+  await s.default({ log: (x: string) => said.push(x) });
+  assert.match(said.join(), /^SKIP/);
+});

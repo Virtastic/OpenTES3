@@ -12,6 +12,10 @@
 //     kills   [{ npc, shared }]; shared when its Fight is 80 or more (server/src/phase/fork.ts: that
 //             death is everybody's until the 2 game hours are over)
 //     last    why nothing may follow this plan on its character (an escort, a moved clock)
+//     sets    the quests whose journal its people and scripts may write (any other entry that moves
+//             while it is played came from somewhere else)
+//
+//   node tools/quest-foot.mjs --plans <plans.json> --out <foot.json> (--data-dir <Data Files> | <files...>)
 //
 // HOW. What a plan leaves behind is a set of values per key: j:<quest> g:<global> i:<item>
 // d:<actor> (GetDeadCount) l:<actor>:<local> f:<faction> (rank from 1) x:<faction> (expelled)
@@ -30,6 +34,9 @@
 import { ATTRIBUTES, SKILLS, choicesOffered, compare, decodeCond, declaresLocal, estimatedDisposition, loadExtras, speakerFits } from './quest-plans.mjs';
 import { load } from './scan-quests.mjs';
 import { readRecords, sub, zstr } from './esm-reader.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { takeContentArgs } from './content-args.mjs';
 
 export const SHARED_FIGHT = 80; // server/src/phase/fork.ts: hostile by default, a shared death
 
@@ -198,7 +205,7 @@ export function footprints(plans, src) {
   // ---- what each plan leaves behind, and what it stands on
   const rows = new Map();
   for (const plan of plans) {
-    const dom = new Map(), needs = new Set(), kills = new Map(), cells = new Set(), talks = [], watch = new Set();
+    const dom = new Map(), needs = new Set(), kills = new Map(), cells = new Set(), talks = [], watch = new Set(), sets = new Set();
     let last = null;
     const kill = (id, n = 1) => { for (let k = 1; k <= n; k++) add(dom, `d:${id}`, k); add(dom, `n:${id}`, 1); kills.set(id, (fights.get(id) ?? 30) >= SHARED_FIGHT); needs.add(id); };
     for (const step of plan.steps ?? []) {
@@ -231,6 +238,7 @@ export function footprints(plans, src) {
       // The lines ahead of the one the step expects: every greeting, then the topic's up to it.
       const before = [];
       const greets = greetings.map((i) => lineFor(npc, i, step.cell)).filter(Boolean);
+      for (const l of [...greets, ...(linesOf.get(step.topic) ?? []).map((i) => lineFor(npc, i, step.cell)).filter(Boolean)]) for (const [k] of l.wrote) if (k.startsWith('j:')) sets.add(k.slice(2));
       const at = step.topic === null ? greets.findIndex((l) => l.id === String(step.expectInfo)) : -1;
       for (const l of at >= 0 ? greets.slice(0, at) : greets) if (!l.choice && (step.topic === null || l.heavy)) before.push(l);
       if (step.topic !== null) for (const i of linesOf.get(step.topic) ?? []) { if (i.id === String(step.expectInfo)) break; const l = lineFor(npc, i, step.cell); if (l && !l.choice) before.push(l); }
@@ -249,7 +257,8 @@ export function footprints(plans, src) {
         if (add(dom, e.k[0], e.k[1])) grew = true;
       }
     }
-    rows.set(plan.id, { plan, dom, needs, kills, talks, watch, last });
+    for (const k of dom.keys()) if (k.startsWith('j:')) sets.add(k.slice(2));
+    rows.set(plan.id, { plan, dom, needs, kills, talks, watch, last, sets });
   }
 
   /** An NPC's disposition for a character holding the ranks and additions of `doms`: its lowest and highest. */
@@ -303,7 +312,19 @@ export function footprints(plans, src) {
   for (const p of list) {
     const clash = {};
     for (const q of list) if (p !== q && (p.plan.steps ?? []).length && (q.plan.steps ?? []).length) { const why = feels(p, q); if (why) clash[q.plan.id] = why; }
-    out[p.plan.id] = { clash, needs: [...p.needs].sort(), kills: [...p.kills].map(([npc, shared]) => ({ npc, shared })), ...(p.last ? { last: p.last } : {}) };
+    out[p.plan.id] = { clash, needs: [...p.needs].sort(), kills: [...p.kills].map(([npc, shared]) => ({ npc, shared })), sets: [...p.sets].sort(), ...(p.last ? { last: p.last } : {}) };
   }
   return out;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const args = process.argv.slice(2);
+  const opt = (k) => { const i = args.indexOf(k); if (i === -1) return undefined; const v = args[i + 1]; args.splice(i, 2); return v; };
+  const plansFile = opt('--plans'), out = opt('--out');
+  const files = plansFile && out ? takeContentArgs(args) ?? args : [];
+  if (!files.length) { console.error('usage: quest-foot.mjs --plans <plans.json> --out <foot.json> (--data-dir <Data Files> | <content files...>)'); process.exit(2); }
+  const { plans } = JSON.parse(readFileSync(plansFile, 'utf8'));
+  const foot = footprints(plans, files);
+  writeFileSync(out, JSON.stringify(foot) + '\n');
+  console.log(`${plans.length} plans: ${Object.values(foot).reduce((n, f) => n + Object.keys(f.clash).length, 0)} pairs one character may not play in that order`);
 }

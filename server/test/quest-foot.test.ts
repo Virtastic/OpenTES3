@@ -13,7 +13,7 @@ import { askedKey, canHold, effectKey, footprints, statements } from '../tools/q
 // @ts-expect-error a plain .mjs tool
 import { buildPlans } from '../tools/quest-plans.mjs';
 
-type Foot = Record<string, { clash: Record<string, string>; needs: string[]; kills: { npc: string; shared: boolean }[]; last?: string }>;
+type Foot = Record<string, { clash: Record<string, string>; needs: string[]; kills: { npc: string; shared: boolean }[]; last?: string; sets: string[] }>;
 const J = (name: string, cmp: number, value: number) => ({ type: '4', fn: 'JX', cmp: String(cmp), name, value }); // cmp: 0 eq, 3 ge, 4 lt
 const info = (id: string, o: object = {}) => ({ id, conds: [], result: '', text: '', ...o });
 
@@ -41,7 +41,7 @@ const QA = plan('qa', [talk('ann', 'alpha', '11', 10)]), QB = plan('qb', [talk('
 test('two quests of different people that read nothing of each other share a character', () => {
   const f = footprints([QA, QB], world()) as Foot;
   assert.deepEqual([f.qa!.clash, f.qb!.clash], [{}, {}]);
-  assert.deepEqual(f.qa!.needs, ['ann']);
+  assert.deepEqual([f.qa!.needs, f.qa!.sets], [['ann'], ['qa']]);
 });
 
 test('a greeting that ends the talk once another quest is done keeps that quest after this one', () => {
