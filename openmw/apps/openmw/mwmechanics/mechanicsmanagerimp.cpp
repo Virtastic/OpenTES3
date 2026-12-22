@@ -1634,9 +1634,12 @@ namespace MWMechanics
 
                 if (!observerStats.getAiSequence().isInPursuit())
                 {
-                    observerStats.getAiSequence().stack(AiPursue(player), actor);
                     // Multiplayer client: the guard here is an AI-off puppet, so the arrest
                     // never ran. Claimed to the holder as a pursuit (scripts/mp crimepursue).
+                    // Finding 561: and not stacked on the puppet, where it never ends: once the thief
+                    // got away, Npc::activate refused them ("in combat") when they came to pay.
+                    if (!MWMP::isClient() || !MWMP::isPuppet(actor.getCellRef().getRefNum()))
+                        observerStats.getAiSequence().stack(AiPursue(player), actor);
                     if (MWMP::isClient() && player == getPlayer() && actor.isInCell())
                         MWMP::recordScriptNote({ "crimepursue", actor.getCellRef().getRefNum(), false, {}, 1,
                             MWMP::cellKeyOf(*actor.getCell()) });

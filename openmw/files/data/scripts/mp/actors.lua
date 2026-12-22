@@ -2133,6 +2133,13 @@ function actors.noteCrimeCombat(n, pursue)
     local cellKey = type(n.cellKey) == 'string' and n.cellKey ~= '' and n.cellKey or nil
     local me = deps and deps.ownIdFn and deps.ownIdFn()
     if not (obj and obj:isValid() and cellKey and me) or held[cellKey] then return end
+    -- Once per witness and reaction: a barrel emptied in front of a guard is one crime an item, and
+    -- the server takes five claims a minute (finding 561: the engine's copy no longer remembers it).
+    local claimed = actors.crimeClaimedAt or {}
+    actors.crimeClaimedAt = claimed
+    local now, key = core.getRealTime(), refKeyOf(obj) .. (pursue and '|pursue' or '|combat')
+    if claimed[key] and now - claimed[key] < 10 then return end
+    claimed[key] = now
     local body = withAddr({ cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = me, crime = true,
         pursue = pursue == true or nil }, obj)
     if body then mp.sendEvent('ActorAI', body) end
@@ -2700,6 +2707,11 @@ actors.handlers.MP_ActorAI = function(data)
         if foe then
             -- `pursue`: a guard's arrest chase for a small crime, not a fight.
             local pursue = data.pursue == true
+            -- OT3-1063 finding 561: only the engine that RUNS the guard chases. A viewer's copy never
+            -- executes a package, so a chase put on it never ended, and Npc::activate reads any
+            -- Pursue as "chasing the player here": the guard after a thief answered every bystander
+            -- "in combat" and could not be talked to for the rest of the visit.
+            if pursue and not mp.isSystem() and not held[data.cellKey or ''] then return end
             pcall(function() obj:sendEvent('StartAIPackage', { type = pursue and 'Pursue' or 'Combat', target = foe }) end)
             -- crime-law F4: a witness's fight over a client-judged theft carries no crime id
             -- here, so the engine's calm-down on a paid fine never ran. Remembered per thief;

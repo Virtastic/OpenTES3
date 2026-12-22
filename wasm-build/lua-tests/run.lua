@@ -8737,6 +8737,7 @@ do
       actors = { epochOf = function() return 7 end }, held = {},
       deps = { ownIdFn = function() return 42 end },
       withAddr = function(t) return t end,
+      refKeyOf = function() return 'other' end, core = { getRealTime = function() return 100 end },
       mp = { sendEvent = function(name, body) sent[#sent + 1] = { name, body } end },
     }, { __index = SANDBOX_G })
     local chunk = a and b and loadstring(al:sub(a, b))
@@ -8752,7 +8753,53 @@ do
       env.held.balmora = { epoch = 1 }
       env.actors.noteCrimeCombat({ ref = obj, cellKey = 'balmora' }, true)
       check('no claim for a cell we hold ourselves', #sent == 2)
+      -- Finding 561: our copy no longer keeps a chase of its own, so every item of one theft asks
+      -- again; the holder hears it once per witness (the server's bucket is five a minute).
+      env.held.balmora = nil
+      local N = { isValid = function() return true end }
+      env.refKeyOf = function(o) return o == N and 'n' or 'other' end
+      for _ = 1, 9 do env.actors.noteCrimeCombat({ ref = N, cellKey = 'balmora' }, true) end
+      check('finding 561: nine stolen items are one chase claim', #sent == 3, tostring(#sent - 2))
+      env.actors.noteCrimeCombat({ ref = N, cellKey = 'balmora' })
+      check('...and a fight with the same witness is its own claim', #sent == 4)
+      env.core.getRealTime = function() return 120 end
+      env.actors.noteCrimeCombat({ ref = N, cellKey = 'balmora' }, true)
+      check('...and a later theft calls the guard again', #sent == 5)
     end
+  end
+  do -- finding 561: A GUARD CHASING ONE PLAYER REFUSED TO TALK TO EVERYBODY ELSE. Npc::activate reads
+     -- any Pursue package on our copy as "chasing the player here" ("in combat", no talk), and the
+     -- relayed chase of a thief put one on every bystander's copy that nothing ever took off again.
+    package.loaded['scripts.mp.actors'] = nil
+    local wasQuests = package.loaded['scripts.mp.quests']
+    local function chase(system)
+      package.loaded['scripts.mp.actors'] = nil
+      package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+      local env = stubs.install({ system = system })
+      env.mp.isSystem = function() return system end
+      local acts = require('scripts.mp.actors')
+      local thief = { id = 'thief', isValid = function() return true end }
+      acts.init({ ownIdFn = function() return system and nil or 3 end, netIdOf = function() return 42 end,
+        playerObjOf = function(id) return id == 7 and thief or nil end })
+      local got = {}
+      local guard1 = { id = 'g1', isValid = function() return true end, cell = { isExterior = true, gridX = -2, gridY = -7 },
+        sendEvent = function(_, name, data) got[#got + 1] = { name, data } end }
+      acts.handlers.MP_ActorAI({ ref = guard1, cellKey = '-2,-7', combat = 7, crime = true, pursue = true })
+      local n = 0
+      for _, e in ipairs(got) do if e[1] == 'StartAIPackage' and e[2].type == 'Pursue' then n = n + 1 end end
+      return n
+    end
+    check('finding 561: the peer\'s guard chases the thief', chase(true) == 1)
+    check('finding 561: a bystander\'s copy of that guard takes no chase (it could not be talked to again)', chase(false) == 0)
+    package.loaded['scripts.mp.actors'] = nil
+    package.loaded['scripts.mp.quests'] = wasQuests
+    -- The thief's own copy: the AI-off puppet never runs the chase, so it never ends there either.
+    local a = mm:find('// Mark as Alarmed for dialogue', 1, true)
+    local b = a and mm:find('If Alarm is 0, treat it like 100', a, true)
+    local arrest = (a and b) and mm:sub(a, b) or ''
+    check('finding 561: reportCrime stacks the chase only on a guard this engine runs',
+      arrest:find('if (!MWMP::isClient() || !MWMP::isPuppet(actor.getCellRef().getRefNum()))\n                        observerStats.getAiSequence().stack(AiPursue(player), actor);', 1, true) ~= nil)
+    check('...and still claims it to the holder', arrest:find('"crimepursue"', 1, true) ~= nil)
   end
 
   -- 3. a relayed fight on an avatar goes through startCombat
