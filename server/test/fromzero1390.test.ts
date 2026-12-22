@@ -26,6 +26,7 @@ test('finding 1390: the scanner knows a script that does a lasting thing again w
   assert.deepEqual(S('if ( doOnce == 0 )\n"a chest"->AddItem "gold_001" 5\nset doOnce to 1\nendif'), { ...once, gives: ['gold_001'] });
   assert.deepEqual(S('if ( state == 0 )\n"bridge a"->disable\nset state to 10\nelseif ( state == 10 )\n"bridge a"->enable\nset state to 100\nendif', 'float timer\nshort state'),
     { locals: ['state', 'timer'], gives: [] }, 'the whole memory, not half of it');
+  assert.deepEqual(S('if ( doOnce == 0 )\nif ( GetJournalIndex q >= 10 )\nLock 100\nset doOnce to 1\nendif\nendif'), { ...once, locks: true }, 'finding 1411: a door it has locked once');
   assert.equal(S('if ( doOnce == 0 )\nif ( OnActivate == 1 )\nForceGreeting\nset doOnce to 1\nendif\nendif'), null, 'it waits for the player\'s click');
   assert.equal(S('if ( doOnce == 0 )\nPlaySound "bell"\nset doOnce to 1\nendif'), null, 'a sound');
   assert.equal(S('if ( doOnce == 0 )\nset doOnce to 1\nendif\nif ( GetJournalIndex q >= 10 )\nEnable\nendif'), null, 'done again by its own test, whatever it remembers');
@@ -58,7 +59,7 @@ for (const scriptClasses of [true, false]) {
 }
 
 test('finding 1391: with script classes off the page is told to keep what such a script remembers', async (t) => {
-  for (const [what, extra, named] of [['hides its object once', { hidesOnce: { doonce: 1 } }, ['chestscript']], ['hands something over', { givesAgain: ['gold_001'] }, ['chestscript']],
+  for (const [what, extra, named] of [['hides its object once', { hidesOnce: { doonce: 1 } }, ['chestscript']], ['hands something over', { givesAgain: ['gold_001'] }, ['chestscript']], ['locks its door once (1411)', { locksAgain: true }, ['chestscript']],
     ['neither', { actsFromZero: ['doonce'] }, undefined]] as const) {
     const w = await groupWorld(t, { sharing: { scriptClasses: false } }, { [GROUP_CELL]: { 'c:99:0': { id: 'other' } } }, rows(extra));
     const a = await w.join('Avis');
@@ -80,15 +81,16 @@ test('findings 1390 and 1391 on the retail masters', { skip }, async () => {
   }
   assert.deepEqual(Object.fromEntries(Object.entries(c).filter(([, x]) => x.run === 'client' && x.attachedTo?.length && x.analysis.givesAgain).map(([id, x]) => [id, x.analysis.givesAgain])),
     { colonychestmaryn: ['ingred_raw_ebony_01'], glenmorilravencave: ['glenmoril_ring_bm'], ulfgarghostscript: ['ulfgar_ring'] });
+  assert.deepEqual(Object.entries(c).filter(([, x]) => x.run === 'client' && x.attachedTo?.length && x.analysis.locksAgain).map(([id]) => id).sort(), ['colony_door_uryn']); // finding 1411
   const table = ContentTable.defaults();
   table.effectTables = buildEffectTables(scanned as never, scanned.quests as never);
   table.setClientLocalRefs(scanned.clientLocals);
   table.setScriptClasses(c as never);
   const named = ownLocalScriptIds(table.scriptClasses, table.scriptsToKeep());
-  // 131: Hircine's opening speech; 787 and 1270: the bear's pack; 887: the statues of the maze; 1390: Maryn's chest; 1410: Azura, twice, and the riekling.
+  // 131: Hircine's opening speech; 787 and 1270: the bear's pack; 887: the statues of the maze; 1390: Maryn's chest; 1410: Azura, twice, and the riekling; 1411: Uryn's door.
   const days = new Set(table.dayKeeperScripts); // finding 1280
   assert.ok(named.includes('expelledmg'), 'the day keepers stay');
-  assert.deepEqual(named.filter((id) => !days.has(id)).sort(), ['azuraend', 'beastbearscript', 'colonychestmaryn', 'daedraboethiah2', 'forcefieldscript', 'glenmorilravencave', 'hircine1script',
+  assert.deepEqual(named.filter((id) => !days.has(id)).sort(), ['azuraend', 'beastbearscript', 'colony_door_uryn', 'colonychestmaryn', 'daedraboethiah2', 'forcefieldscript', 'glenmorilravencave', 'hircine1script',
     'karrodguardscript', 'lorkhanheart', 'powerboxscript', 'prisonerscript', 'puzzlecanal', 'redorancouncilor', 'rockslide', 'sotha_sothasil', 'spuriousscript', 'therdonscript',
     'treesriekscript', 'tribend', 'ulfgarghostscript', 'weatherpowerscript', 'werestatue1script', 'werestatue2script'], 'filed with script classes off');
   assert.ok(!named.includes('lookoutscript'), 'not every script');

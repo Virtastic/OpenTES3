@@ -531,7 +531,7 @@ export class ContentTable {
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
         if (row.run === 'client' && Array.isArray(row.analysis?.globalsRead) && row.analysis.globalsRead.includes('day')) dayKeepers.add(id.toLowerCase());
-        if (row.run === 'client' && (row.analysis?.hidesOnce || wakes || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain))) onces.add(id.toLowerCase());
+        if (row.run === 'client' && (row.analysis?.hidesOnce || wakes || (row.analysis as { locksAgain?: unknown } | undefined)?.locksAgain === true || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain))) onces.add(id.toLowerCase());
         carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
       }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;

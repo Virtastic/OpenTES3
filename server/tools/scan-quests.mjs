@@ -373,7 +373,8 @@ export function actsFromZero(text) {
     const then = v !== 0 && locals.has(name) ? from(new Map([[name, v]])) : undefined;
     if (then) for (const x of fresh) if (!then.has(x)) again.add(x);
   }
-  return again.size > 0 ? { locals: [...locals].sort(), gives: [...new Set([...again].flatMap((x) => /\b(?:additem|placeitem)[\s,]+(?:"([^"]+)"|([^\s",]+))/i.exec(x)?.slice(1).filter(Boolean) ?? []).map((x) => x.toLowerCase()))].sort() } : null;
+  return again.size > 0 ? { locals: [...locals].sort(), gives: [...new Set([...again].flatMap((x) => /\b(?:additem|placeitem)[\s,]+(?:"([^"]+)"|([^\s",]+))/i.exec(x)?.slice(1).filter(Boolean) ?? []).map((x) => x.toLowerCase()))].sort(),
+    ...([...again].some((x) => /^(?:(?:"[^"]+"|[^\s"]+?)\s*->\s*)?lock\b/i.test(x)) ? { locks: true } : {}) } : null; // finding 1411
 }
 
 /** Finding 1418: does the script set somebody on the player only as the answer to a blow (`if ( OnPCHitMe == 1 )`)? KingHit and
@@ -994,7 +995,7 @@ export function analyzeScript(text, globalNames) {
   const wakes = wakesOnShow(text); // finding 1410
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(answersBlow(text) ? { answersBlow: true } : {}), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(wakes ? { wakesOnShow: wakes } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}) } : {}), ...(hazard ? { hazard: true } : {}),
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(answersBlow(text) ? { answersBlow: true } : {}), ...(otherRef ? { otherRef: true } : {}), ...(deadCounts.size ? { deadCounts: sorted(deadCounts) } : {}), ...(journalRead.size ? { journalRead: sorted(journalRead) } : {}), ...(once ? { hidesOnce: once } : {}), ...(wakes ? { wakesOnShow: wakes } : {}), ...(again ? { actsFromZero: again.locals, ...(again.gives.length ? { givesAgain: again.gives } : {}), ...(again.locks ? { locksAgain: true } : {}) } : {}), ...(hazard ? { hazard: true } : {}),
     ...(writes.has('setatstart') && !more ? { swing: true } : {}), ...(rolledPlace(text, isGlobal) ? { rolledPlace: true } : {}),
     ...(fights.size ? { fights: sorted(fights) } : {}) };
 }
