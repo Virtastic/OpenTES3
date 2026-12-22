@@ -92,7 +92,7 @@ test('OT3-683: a read the worker never picked up is read on the page by a synchr
   srcMatch(loop[1]!, /own = syncRange\(src\.url, start, end\);\s*break;/);
   srcMatch(loop[1]!, /Atomics\.store\(S\.ctrl, 6, gen\); \/\/ given up/, 'the 70 s timeout gives the read up too');
   srcMatch(sfs, /const ACK_MS = 4000;/);
-  srcMatch(sfs, /const ctrlBuf = new SharedArrayBuffer\(32\);/, 'room for ctrl[5] to ctrl[7]');
+  srcMatch(sfs, /const ctrlBuf = new SharedArrayBuffer\(32\),/, 'room for ctrl[5] to ctrl[7]');
   // The decoder, against a fake XHR: a 206 range and a 200 whole file give the same bytes.
   const fn = /function syncRange\(url, start, end\) \{[\s\S]*?\n  \}\n/.exec(sfs);
   assert.ok(fn, 'syncRange');

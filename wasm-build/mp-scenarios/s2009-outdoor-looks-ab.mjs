@@ -40,9 +40,11 @@ import { atPose, bootClient, comparePngs, errMsg, faultLines, poseHolds, shoot }
 import { forceWeather, pinHour, pinViewDistance, poseNow, settleScene, setupCamera, snapToSpot, standBeforeNpc } from './_fixedpose.mjs';
 import { awaitSky } from './_webgpuab.mjs';
 import { SERVER_RULES, SHADER_ERROR_RE, WEATHER, shaderErrors } from '../look-ab.mjs';
+import { RENDERER_EXPR } from '../gpu-modes.mjs';
+import { decodePng } from '../image-diff.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { clipName, clipScript, HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, shotName } from '../outdoor-looks.mjs';
+import { clipName, clipScript, HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, rendererLeft, shotName, skyCovered } from '../outdoor-looks.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'outdoor-looks');
@@ -195,6 +197,13 @@ async function shootBoot(ctx, b, n) {
           // fills the picture (`close`) has 18 to 79 colours by itself (counted on the retail textures): not empty, not black.
           const drawn = s.sky ? scene.colours > 60 : s.close ? scene.colours > 12 && scene.dominant < 0.85 && scene.meanLum > 8 && scene.meanLum < 245 : scene.scene;
           if (!drawn) out.problems.push(`${s.name}: not a rendered scene (${scene.colours} colours, ${Math.round(scene.dominant * 100)}% one colour)`);
+          const left = rendererLeft(RENDERER, JSON.parse(String(await c.eval(RENDERER_EXPR).catch(() => 'null')) || 'null'),
+            RENDERER === 'webgpu' ? c.logMatches(/\[gpu\] wgsl miss: \S*(objects|terrain|groundcover)\.(vert|frag)/) : []);
+          if (left) out.problems.push(`${s.name}: ${left}`);
+          if (s.openSky) {
+            const share = skyCovered(decodePng(readFileSync(join(OUT, files[0]))));
+            if (share > s.openSky) out.problems.push(`${s.name}: something stands in the open sky (${Math.round(share * 1000) / 10}% of it, at most ${s.openSky * 100}%)`);
+          }
           out.shots[s.name] = { files, file: files[0], clip, clock: g.clock, pose: at.pose, settled: at.settled, scene, ...await cost(c) };
           const o = out.shots[s.name];
           ctx.log(`  ${b.side} ${b.tier} ${s.name}: ${o.p50} ms p50, ${o.p95} p95, engine ${o.engineMs} ms, draws ${o.draws ?? '?'}${at.settled ? '' : ` NOT SETTLED ${at.reason}`}, sky after ${sky.waitedS} s -> ${files.join(', ')}`);

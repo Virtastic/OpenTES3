@@ -27,7 +27,7 @@ export const LOOKS = {
     scenes: [
       { name: 'grass-isles', x: -9088, y: -43648, z: 2000, yaw: 120, pitch: 8, hour: 12, weather: 'clear', region: AI, what: 'Ascadian Isles, cell -2,-6: grass across bright and dark ground' },
       { name: 'grass-isles-hill', x: 23936, y: -31104, z: 3000, yaw: 240, pitch: 8, hour: 12, weather: 'clear', region: AI, what: 'Ascadian Isles, cell 2,-4, the darkest grassland there' },
-      { name: 'grass-grazelands', x: 100224, y: 71808, z: 3000, yaw: 60, pitch: 8, hour: 12, weather: 'clear', region: GL, what: 'Grazelands, cell 12,8' },
+      { name: 'grass-grazelands', x: 100224, y: 71808, z: 3000, yaw: 60, pitch: 8, hour: 12, weather: 'clear', region: GL, openSky: 0.05, what: 'Grazelands, cell 12,8' },
       { name: 'grass-grazelands-dusk', x: 100224, y: 71808, z: 3000, yaw: 60, pitch: 8, hour: 18, weather: 'clear', region: GL, what: 'the same place at 18:00' },
     ],
   },
@@ -293,4 +293,26 @@ table{border-collapse:collapse}th,td{border:1px solid #8884;padding:6px;vertical
 ${body}
 </table>
 `;
+}
+
+/** Finding 1351: the share of the picture's top eighth that is not blue sky. A scene with `openSky` has nothing but
+ *  a few bare twigs there: more is a mesh torn over the view, which a before/after pair does not show (both have it).
+ *  The middle is left out (the page's notes). `png`: image-diff.mjs decodePng. */
+export function skyCovered({ width, height, data }) {
+  const n = data.length / (width * height);
+  let covered = 0, all = 0;
+  for (let y = 0; y < height * 0.12; y += 2) for (let x = 0; x < width; x += 2) {
+    if (Math.abs(x - width / 2) < width * 0.16) continue;
+    const i = (y * width + x) * n, [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+    all++;
+    if (b <= g + 2 || r + g + b < 230) covered++;
+  }
+  return covered / all;
+}
+
+/** Finding 1351: a client that began on `want` and is not on it at the picture ('' = it is). A page that has no
+ *  shader for something it draws goes on in WebGL2 without a word in the picture. */
+export function rendererLeft(want, decision, misses = []) {
+  const now = decision?.chosen ?? 'unknown';
+  return now === want && !misses.length ? '' : `the page is on ${now}, not ${want}${misses.length ? `; ${misses[0].slice(0, 160)}` : ''}`;
 }

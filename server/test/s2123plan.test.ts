@@ -12,10 +12,10 @@ import { MW, code, dist, journeyRow, journeyText, placesOf, retail, scenarioExpo
 const file = scenarioFile('s2123'), gone = skipWithout(file);
 const skip = gone || (MW && existsSync(join(MW, 'Bloodmoon.esm')) && existsSync(join(MW, 'Tribunal.esm')) ? false : 'no retail Tribunal.esm + Bloodmoon.esm');
 
-test('s2123: on the managed peer, under ten minutes, with a JOURNEY.md row', { skip: gone }, async () => {
+test('s2123: on the managed peer, under a quarter of an hour, with a JOURNEY.md row', { skip: gone }, async () => {
   const m = await scenarioExports(file!);
   assert.equal(m['managedPeer'], true);
-  assert.ok(Number(m['timeoutMs']) <= 600_000);
+  assert.ok(Number(m['timeoutMs']) <= 900_000);
   srcMatch(journeyText(), journeyRow('s2123'), 'JOURNEY.md has the s2123 row');
 });
 

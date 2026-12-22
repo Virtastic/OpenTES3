@@ -26,7 +26,9 @@ next page, which closes the question. With the answer "no" kept, nothing is aske
 - **Saves are not easier to lose:** with "yes" they are kept as before; without it the player is still told once to export a copy.
 - **The shared world does not ask in Firefox now.** Characters are on the server. What Firefox may clear when the disk is nearly full is the
   downloaded game files, which come again, and the settings.
-- **Not covered:** a direct link to the game page skips the question.
+- **Not covered:** a direct link to the game page skips the question. These are few. Live, 2026-12-01 to 12-22, page loads in Firefox that name
+  no page they came from: at most 10, by at most 5 visitors, against 214 that came from our own pages, reloads included. (The other browsers,
+  which do not ask: 146 against 1624.) So the game page does not ask later either. Whoever has answered on the front page once keeps the answer.
 
 Chrome, Edge and Safari: unchanged.
 

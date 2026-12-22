@@ -6,6 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groupWorld, until, eventsOf, type Friend, type GroupWorld } from './partygroup';
+import { foldOwedGives, oweLineItem } from '../src/core/owedgives';
+import type { Player } from '../src/core/players';
 
 const LINE = 'info:1', RING = 'ring_test_a', GOLD = 'gold_001';
 const tables = {
@@ -80,4 +82,25 @@ test('737: a stage a closed page left behind: its own report of the item follows
   stage(a, 'hort', 50, { stored: true });
   await said(w, a);
   assert.equal(a.me.owedGives, undefined);
+});
+
+test('737: a line that dropped and came back with the pack first, the stage after: one, however late the page goes', async (t) => {
+  const { w, a } = await world(t);
+  a.c.sendEvent('PlayerInventory', { items: [{ id: GOLD, n: 40 }, { id: RING, n: 1 }] });
+  await until(() => doc(w, a).inventory?.length === 2, 'the pack, with the item in it');
+  stage(a, 'hort', 50);
+  await said(w, a);
+  assert.equal(a.me.owedGives?.length, 1);
+  a.me.owedGives![0]!.at -= 6_000; // the page has lived on, with nothing new in its pack
+  a.c.sendEvent('PlayerLevel', { level: 1, reputation: 3 });
+  await until(() => doc(w, a).stats?.reputation === 3, 'it is heard');
+  assert.equal(await held(w, a), 1);
+});
+
+test('737: the line went dead with the stage, and the server noticed a minute later: the item is there', () => {
+  const p = {} as Player, now = Date.now();
+  oweLineItem(p, undefined, RING, 1, now - 60_000);
+  const inv: { id: string; n: number }[] = [];
+  assert.deepEqual(foldOwedGives(p, inv, now - 59_900), [RING]);
+  assert.deepEqual(inv, [{ id: RING, n: 1 }]);
 });

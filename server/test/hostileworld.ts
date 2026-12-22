@@ -9,7 +9,7 @@ import { startServer, type RunningServer } from '../src/server';
 import type { Player } from '../src/core/players';
 import type { JsLike } from '../src/proto/lser';
 import { TestClient, tmpDataDir } from './helpers';
-import { Body, PLAIN_FN, run, stateOf, type Did, type HPlan, type PlanStep, type Seam, type Tools } from './hostile';
+import { Body, PLAIN_FN, lineGives, run, stateOf, type Did, type HPlan, type PlanStep, type Seam, type Tools } from './hostile';
 
 type Json = Record<string, unknown>;
 const PEER_PASS = 'peer-secret-1';
@@ -32,8 +32,15 @@ export class HostileWorld {
   /** record id -> its placed refs a quest touches (phase-refs.json), as the wire names them. */
   readonly refs = new Map<string, { cell: string; key: string; index: number; file: number }[]>();
   constructor(readonly tools: Tools, readonly tablesDir: string, readonly config: Json = {}) {
-    tools.raises ??= new Map(Object.entries(JSON.parse(readFileSync(join(tablesDir, 'phase-quests.json'), 'utf8')) as Record<string, { raises?: Record<string, { reputation?: number }> }>)
-      .flatMap(([q, row]) => Object.entries(row.raises ?? {}).map(([i, v]): [string, number] => [`${q.toLowerCase()}:${i}`, v.reputation ?? 0])));
+    const json = (f: string): unknown => JSON.parse(readFileSync(join(tablesDir, f), 'utf8'));
+    const writers = (json('phase-ref-effects.json') as { writers?: Record<string, string[]> }).writers ?? {}, own = new Map(Object.entries(writers).map(([k, v]) => [k.toLowerCase(), v]));
+    lineGives.clear();
+    for (const [q, row] of Object.entries(json('phase-quests.json') as Record<string, { items?: Record<string, Record<string, number>>; raises?: Record<string, { reputation?: number }> }>)) {
+      for (const i of new Set([...Object.keys(row.items ?? {}), ...Object.keys(row.raises ?? {})])) {
+        const k = `${q.toLowerCase()}:${i}`, w = own.get(k)?.filter((x) => x.length > 0) ?? [];
+        lineGives.set(k, { lines: w.length ? w : [`stage:${k}`], items: Object.entries(row.items?.[i] ?? {}).filter(([id]) => !/^gold_/i.test(id)).map(([id, n]) => [id.toLowerCase(), n]), reputation: row.raises?.[i]?.reputation ?? 0 });
+      }
+    }
     for (const [cell, m] of Object.entries(JSON.parse(readFileSync(join(tablesDir, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id: string }>>)) {
       for (const [k, r] of Object.entries(m)) {
         const [, index, file] = k.split(':');
@@ -274,7 +281,8 @@ export class Soul {
       d['inventory'] = [...b.items].map(([id, n]) => ({ id, n }));
       d['factions'] = Object.fromEntries([...b.factions].filter(([, f]) => f.rank > 0 || f.rep !== 0 || f.out).map(([k, f]) => [k, { rank: f.rank, reputation: f.rep, expelled: f.out }]));
       d['stats'] = { ...((d['stats'] ?? {}) as Json), reputation: b.stats.get('reputation') ?? 0 };
-      delete d['creditedItems']; delete d['openMenus'];
+      delete d['openMenus'];
+      d['creditedItems'] = [...new Set([...lineGives.values()].flatMap((g) => g.lines.filter((l) => b.lines.has(l)).flatMap((l) => [...g.items.map(([id]) => `${l}|${id}`), ...(g.reputation ? [`${l}|raise`] : [])])))].slice(-512);
     });
     const facts = this.w.server.phaseFacts;
     for (const [cell, m] of Object.entries((this.w.server.playerStore.getCached(this.charId) as unknown as { facts?: Record<string, Record<string, unknown>> }).facts ?? {})) for (const k of Object.keys(m)) facts.clear(this.charId, cell, k);
@@ -299,7 +307,7 @@ export class Soul {
     this.oseq = Math.max(this.oseq, this.ack);
     this.queue = this.queue.filter((q) => q.seq > this.ack);
     b.stats = new Map([...was.stats].filter(([k]) => k.startsWith('fn') || k.startsWith('talked')));
-    b.disp = was.disp; b.locals = was.locals; b.dead = new Map(was.dead); // not modelled over a reload (see the report)
+    b.lines = was.lines; b.disp = was.disp; b.locals = was.locals; b.dead = new Map(was.dead); // not modelled over a reload (see the report)
     for (const i of (rec['inventory'] ?? []) as { id: string; n: number }[]) b.items.set(i.id, i.n);
     for (const [k, f] of Object.entries((rec['factions'] ?? {}) as Record<string, { rank: number; reputation?: number; expelled?: boolean }>)) b.factions.set(k, { rank: f.rank, rep: f.reputation ?? 0, out: f.expelled === true });
     for (const t of (rec['spells'] ?? []) as string[]) b.spells.add(t);
@@ -338,11 +346,7 @@ export function differ(a: Body, b: Body, tools: Tools): string[] {
     const x = a.factions.get(k), y = b.factions.get(k), z = '0|0|false';
     if ((x && (x.rank > 0 || x.rep !== 0) ? fpF(x) : z) !== (y && (y.rank > 0 || y.rep !== 0) ? fpF(y) : z)) out.push(`faction ${k}: ${x ? fpF(x) : '-'} / ${y ? fpF(y) : '-'}`);
   }
-  // Finding 736: the record takes a stage's reputation with the stage. A plan that begins at another quest's stage never had that
-  // line said, so `b` may have more than `a` by what the stages in the journal give; less is a loss, and more than that a second helping.
-  const most = [...(tools.raises ?? [])].reduce((n, [k, v]) => { const i = k.lastIndexOf(':'); return n + ((b.journal.get(k.slice(0, i)) ?? -1) >= Number(k.slice(i + 1)) ? v : 0); }, 0);
-  const more = (b.stats.get('reputation') ?? 0) - (a.stats.get('reputation') ?? 0);
-  for (const k of ['reputation', 'bounty']) if ((a.stats.get(k) ?? 0) !== (b.stats.get(k) ?? 0) && !(k === 'reputation' && more > 0 && more <= most)) out.push(`${k}: ${a.stats.get(k) ?? 0} / ${b.stats.get(k) ?? 0}`);
+  for (const k of ['reputation', 'bounty']) if ((a.stats.get(k) ?? 0) !== (b.stats.get(k) ?? 0)) out.push(`${k}: ${a.stats.get(k) ?? 0} / ${b.stats.get(k) ?? 0}`);
   return out;
 }
 export type { HPlan, PlanStep, Seam };

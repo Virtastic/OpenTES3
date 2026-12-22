@@ -14,12 +14,13 @@ test('Bloodmoon: a friend who drops at any step can still play every quest to it
     assert.ok(table.plans.length >= 66, `only ${table.plans.length} plans`);
     assert.deepEqual(bad.slice(0, 20), []);
 
-    // The walk can fail: with every death shared (before finding 1180), Hroldar is gone for a friend who never heard him.
+    // The walk can fail: with every death shared (before finding 1180), Tymvaul is gone for a friend whom Lassnr never asked to look
+    // for him, and Lassnr has nothing more to say.
     const spared = ContentTable.prototype.storyGoesOnWith;
     ContentTable.prototype.storyGoesOnWith = () => false;
     try {
-      const co9a = table.plans.find((p) => p.id.toLowerCase() === 'co_9a')!;
-      assert.match((await table.run(co9a, 1)).join(), /stands at 10 and cannot play talk 20 \(hroldar/);
+      const tymvaul = table.plans.find((p) => p.id.toLowerCase() === 'bm_tymvaul')!;
+      assert.match((await table.run(tymvaul, 0)).join(), /stands at -1 and cannot play talk 10 \(lassnr/);
     } finally { ContentTable.prototype.storyGoesOnWith = spared; }
   } finally { await table.world.close(); }
 });

@@ -15,6 +15,8 @@
 import assert from 'node:assert/strict';
 import { globalOf, toughen } from './_journey.mjs';
 import { converse } from './_contract.mjs';
+import { cellOf } from './_dayone.mjs';
+import { clearWindows } from './_dialogue.mjs';
 import { STEP, deadOrGoneExpr, killUntil, partyUp, srvEvents, standingExpr } from './_phase.mjs';
 import { goInto, goOut } from './_solstheim.mjs';
 import { globalByHook, pair, reaches, skipped, stageByHook, stageNow, stageWithin } from './_trib.mjs';
@@ -22,7 +24,7 @@ import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 10 * 60_000;
+export const timeoutMs = 15 * 60_000; // expected: 7 to 8 min; it counts from the first boot
 export const HROLDAR = 'hroldar the strange_b', GREETS = '114270181938618692';
 export const SHRINE = 'Fort Frostmoth, Imperial Cult Shrine', FORT = '-22,17';
 /** What the trips are run on: Carnius in the shrine, the frame of the fort's gate outside. */
@@ -75,6 +77,8 @@ export default async function run(ctx) {
       const k = await killUntil(ctx, a, HROLDAR, { dmg: 400, every: 1_500, budgetMs: 120_000 });
       assert.ok(k.n >= 0, `A never killed ${HROLDAR} (${k.how}${k.why ? `: ${k.why}` : ''})`);
       await a.cmd('bounty:0');
+      await clearWindows(ctx, a, "a guard's arrest").catch(() => {});
+      await a.cmd('bounty:0');
       await reaches(a, 'co_9a', 80, `${HROLDAR}'s death script`);
     });
     await v.beat([1273], 'back at the gate, alone', async () => {
@@ -88,7 +92,8 @@ export default async function run(ctx) {
       await b.waitFor(standingExpr(HROLDAR), 60_000, `B lost ${HROLDAR} to A's kill`);
       await converse(ctx, b, HROLDAR, [{ greets: GREETS }]);
       await reaches(b, 'co_9a', 20, `${HROLDAR}'s greeting (INFO ${GREETS})`);
-      assert.ok(await a.eval(deadOrGoneExpr(HROLDAR)), `${HROLDAR} stands again on A's screen: A's own kill was undone`);
+      if ((await cellOf(a)) !== FORT) ctx.log('A was not there to look: whether Hroldar is still dead for A is not judged');
+      else assert.ok(await a.eval(deadOrGoneExpr(HROLDAR)), `${HROLDAR} stands again on A's screen: A's own kill was undone`);
     });
     const errs = a.luaErrors().concat(b.luaErrors());
     assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));

@@ -25,6 +25,8 @@ export interface Peer {
   redirect?(wsPath: string, reason: string): void;
   /** Bytes this client has not read yet (Connection). Absent on test fakes. */
   readonly bufferedBytes?: number;
+  /** When this client last said anything (Connection). Absent on test fakes. */
+  readonly heardAt?: number;
 }
 
 // How recently a client must have sent PlayerInput to count as DRIVING the input tier --
@@ -427,7 +429,7 @@ export interface Player {
    *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */
   serverCredited?: Map<string, number>;
   /** OT3-1063 (finding 098): AdminGives not yet seen in a declaration (owedgives.ts); folded into the doc at logout. */
-  owedGives?: { id: string; n: number; base: number; at: number }[];
+  owedGives?: { id: string; n: number; base: number; at: number; line?: true }[];
   /** Finding 737: what the page reported as new in its pack in the last seconds, by lowercase id (owedgives.ts). */
   gainedLately?: Map<string, { n: number; at: number }>;
   /** OT3-1063 (finding 915): pickups answered and not yet seen in the client's pack (opentakes.ts). */

@@ -56,7 +56,8 @@ export const GLOBAL_DEFINES = {
   // play/index.html writes it (32 since OT3-1045; shadingpop.test.ts keeps the two equal)
   maxLights: '32', lightingMethodClustered: '0', simpleLighting: '0',
   // groundcover rendering distance 6144, stomp mode 2, stomp intensity 1 (settings-default.cfg)
-  groundcoverFadeStart: f(6144 * 0.9), groundcoverFadeEnd: f(6144), groundcoverStompMode: '2', groundcoverStompIntensity: '1',
+  // (finding 1351: the start is a product of floats, 5529.599609, not 5529.6)
+  groundcoverFadeStart: f(Math.fround(6144 * Math.fround(0.9))), groundcoverFadeEnd: f(6144), groundcoverStompMode: '2', groundcoverStompIntensity: '1',
 };
 Object.assign(GLOBAL_DEFINES, {
   forcePPL: '1', clamp: '0', preLightEnv: '1', classicFalloff: '0', radialFog: '1', exponentialFog: '0',
@@ -398,6 +399,9 @@ export function permutations() {
     'grass+normal': { maps: { diffuseMap: 0, normalMap: 1 }, alphaFunc: GL.GEQUAL }, 'grass opaque': {} })) {
     program('groundcover', materialDefines(m), `groundcover ${label}`);
   }
+  // finding 1351: a clump whose normal map (high: and gloss map) the page made
+  for (const [label, g] of Object.entries(generatedVariants({ maps: { diffuseMap: 0 }, alphaFunc: GL.GEQUAL })))
+    if (!label.includes('enchant')) program('groundcover', materialDefines(g), `groundcover grass+${label}`);
   for (const [label, t] of Object.entries({
     // material.cpp: writeNormals only on the LAST layer, a blendmap on every layer but the first.
     // 'blended layer' (a middle layer) was written without writeNormals: false, i.e. the same

@@ -221,11 +221,19 @@ namespace Resource
             // happens later, at the first draw).
             Misc::CrossTiming::Scope crossTex(Misc::CrossTiming::Tex);
             // A missing file stays the warning image for good. One that is there and still failed was
-            // cut off mid-read: hand the warning image back UNCACHED so the next load tries again.
+            // cut off mid-read: hand a warning image back UNCACHED so the next load tries again. It is the file's
+            // own, filled with the picture once that can be read (finding 1350: refillCutOff).
             // ponytail: a genuinely corrupt file is re-read on every load; cache it if that ever shows in a profile.
             const auto fail = [&]() -> osg::ref_ptr<osg::Image> {
                 if (mVFS->exists(path))
+                {
                     noteTransientLoadFailure();
+                    return mCutOff.standIn(std::string(path.value()), disableFlip, [&] {
+                        osg::ref_ptr<osg::Image> image = createWarningImage();
+                        image->setFileName(std::string(path.value()));
+                        return image;
+                    });
+                }
                 else
                     mCache->addEntryToObjectCache(path.value(), mWarningImage);
                 return mWarningImage;
@@ -458,6 +466,27 @@ namespace Resource
             mCache->addEntryToObjectCache(path.value(), image);
             return image;
         }
+    }
+
+    void ImageManager::refillCutOff()
+    {
+#ifdef __EMSCRIPTEN__
+        if (mCutOff.size() == 0)
+            return;
+        // play/streamfs.js soon(): 1 here, 0 being fetched now, 2 the fetch failed a moment ago.
+        const auto ready = [](const std::string& path) {
+            return EM_ASM_INT({
+                try { return Module.__omwSoon ? Module.__omwSoon(UTF8ToString($0)) | 0 : 1; } catch (e) { return 1; }
+            }, path.c_str());
+        };
+        std::string filled;
+        const auto load = [&](const std::string& path, bool disableFlip) {
+            filled = path;
+            return getImage(VFS::Path::Normalized(path), disableFlip);
+        };
+        if (mCutOff.refill(ready, load) != 0)
+            Log(Debug::Info) << "Texture cut off earlier is here now: " << filled;
+#endif
     }
 
     ImageRelease ImageManager::releaseUploaded(osg::Image& image, int uploads)

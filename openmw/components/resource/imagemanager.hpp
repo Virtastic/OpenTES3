@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_RESOURCE_IMAGEMANAGER_H
 
 #include <osg/Image>
+#include <osg/observer_ptr>
 #include <osg/Texture2D>
 #include <osg/ref_ptr>
 
@@ -11,6 +12,7 @@
 
 #include <components/vfs/pathutil.hpp>
 
+#include "cutoffimages.hpp"
 #include "imagerelease.hpp"
 #include "resourcemanager.hpp"
 
@@ -48,6 +50,10 @@ namespace Resource
         /// file decodes it again.
         ImageRelease releaseUploaded(osg::Image& image, int uploads);
 
+        /// Finding 1350: once a frame, on the thread that draws. A picture whose read failed while the connection
+        /// was away gets its real bytes when the page has them; the game never waits for one.
+        void refillCutOff();
+
         osg::Image* getWarningImage();
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
@@ -74,6 +80,7 @@ namespace Resource
         std::shared_ptr<GeneratedMaps> mGeneratedMaps;
 
         osg::ref_ptr<osg::Image> mWarningImage;
+        CutOffImages<osg::Image, osg::ref_ptr<osg::Image>, osg::observer_ptr<osg::Image>> mCutOff;
         osg::ref_ptr<osgDB::Options> mOptions;
 
         ImageManager(const ImageManager&);

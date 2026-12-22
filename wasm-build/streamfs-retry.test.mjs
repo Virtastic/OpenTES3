@@ -17,7 +17,8 @@ const src = readFileSync(new URL('../play/streamfs.js', import.meta.url), 'utf8'
   const tpl = src.slice(src.indexOf('return `') + 'return `'.length);
   assert.ok(!tpl.slice(0, tpl.indexOf('`;')).includes('${'), 'no interpolation inside the worker source');
 }
-const body = src.slice(src.indexOf('const ATTEMPTS'), src.indexOf('onmessage = async'));
+const bytesOf = /async function bytesOf\([\s\S]*?\n      \}\n/.exec(src)[0]; // above the part cut out here (finding 1340)
+const body = bytesOf + src.slice(src.indexOf('const ATTEMPTS'), src.indexOf('onmessage = async'));
 assert.ok(body.includes('async function rangeFetch'), 'rangeFetch is where this test expects it');
 
 function load(fetchImpl, attemptMs) {
@@ -26,7 +27,7 @@ function load(fetchImpl, attemptMs) {
   return new Function('fetch', 'AbortController', 'setTimeout', 'clearTimeout', code + '; return rangeFetch;')(
     fetchImpl, AbortController, setTimeout, clearTimeout);
 }
-const ok = (n) => new Response(new Uint8Array(n), { status: 206, headers: { 'content-range': 'bytes 0-' + (n - 1) + '/*' } });
+const ok = (n) => new Response(new Uint8Array(n), { status: 206 }); // says no place: one that names another is refused (OT3-2209)
 const status = (code) => new Response(null, { status: code });
 
 // Two network failures, then success.
@@ -263,7 +264,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const posted = [];
   const ctx = {
     URL, Blob, SharedArrayBuffer, Int32Array, Uint8Array, Map, location: { href: 'https://h/', origin: 'https://h', search: '' },
-    navigator: {}, self: { crossOriginIsolated: true }, Worker: class { constructor() { ctx.worker = this; } postMessage(m) { posted.push(m); } },
+    navigator: {}, self: { crossOriginIsolated: true }, Worker: class { constructor() { ctx.worker = this; } postMessage(m) { if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); posted.push(m); } },
     caches: {}, setTimeout, clearTimeout, Promise,
     FS: { createFile: () => ({ node_ops: {}, stream_ops: {} }) },
   };
@@ -286,9 +287,9 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const movies = new RegExp(html.match(/var BOOT_MOVIES = \/(.*)\/i;/)[1], 'i');
   assert.deepEqual(['Video/bethesda logo.bik', 'video/MW_Logo.bik', 'Video/mw_intro.bik', 'Video/mw_credits.bik', 'Video/mw_menu.bik']
     .map((p) => movies.test('/mwdata/' + p)), [true, true, true, false, false]);
-  const pfBg = html.match(/StreamFS\.prefetchPaths\(StreamFS\.mounted\(\/(.*?)\/i\)\.concat\(StreamFS\.mounted\(\/(.*?)\/i\)\)\.map\(function\(p\)\{ return p\.slice\(8\); \}\), false\)/);
-  assert.ok(pfBg && new RegExp(pfBg[1], 'i').test('/mwdata/Music/Explore/mx_explore_2.mp3') && '/mwdata/'.length === 8, 'explore music prefetched by VFS path, first');
-  assert.ok(pfBg && new RegExp(pfBg[2], 'i').test('/mwdata/Splash/Splash_Netch.tga'), 'splash screens prefetched by VFS path');
+  const pfBg = html.match(/StreamFS\.prefetchPaths\(StreamFS\.mounted\(\/([^)]*explore[^)]*)\/i\)\.map\(function\(p\)\{ return p\.slice\(8\); \}\), false\)/);
+  assert.ok(pfBg && new RegExp(pfBg[1], 'i').test('/mwdata/Music/Explore/mx_explore_2.mp3') && '/mwdata/'.length === 8, 'explore music prefetched by VFS path');
+  assert.ok(!new RegExp(pfBg[1], 'i').test('/mwdata/Splash/Splash_Netch.tga'), 'the splash screens are not (OT3-1231)');
   // The arrival soundscape rides the boot preload (prod 2026-10-24: wind, dock, silt strider stalls).
   const arrive = html.match(/StreamFS\.mounted\(\/(\^\\\/mwdata\\\/sound\\\/\(fx\\\/regn.*?)\/i\)\.forEach/);
   assert.ok(arrive, 'the arrival sounds are in the boot preload');
@@ -512,7 +513,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const ctx = {
     URL, Blob, SharedArrayBuffer, Int32Array, Uint8Array, DataView, Map, Set, Atomics, performance: { now: () => (ctx.clock = (ctx.clock || 0) + 60) }, location: { href: 'https://h/', origin: 'https://h', search: '' },
     navigator: {}, self: { crossOriginIsolated: true }, caches: {}, setTimeout, clearTimeout, Promise,
-    Worker: class { constructor() { ctx.worker = this; } postMessage(m) { posted.push(m); if (m.init) ctx.init = m; if (m.gen && ctx.serve) ctx.serve(m); } },
+    Worker: class { constructor() { ctx.worker = this; } postMessage(m) { posted.push(m); if (m.init) { ctx.init = m; Atomics.add(new Int32Array(m.ctrl), 7, 1); } if (m.gen && ctx.serve) ctx.serve(m); } },
     FS: { createFile: () => ({ node_ops: {}, stream_ops: {} }) },
   };
   ctx.window = ctx; ctx.URL = class extends URL { static createObjectURL() { return 'blob:x'; } };

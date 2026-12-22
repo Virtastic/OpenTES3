@@ -14,7 +14,7 @@ export type Npc = { id: string; faction?: string; rank?: number; disposition?: n
 export type DDb = { npcs: Map<string, Npc>; creatures?: Map<string, unknown> | Set<string>; scripts: Map<string, string>; scriptOf: Map<string, string>; globals: Map<string, number>;
   dials: Map<string, { infos: Map<string, { id: string; result?: string }> }> };
 export type Answer = { info: string | null; result?: string; dial?: string; unsure: { id: string; why: string }[] };
-export type Tools = { db: DDb; answer: (db: DDb, q: { npc: string; topic: string; cell?: string; state: unknown }) => Answer; raises?: Map<string, number> };
+export type Tools = { db: DDb; answer: (db: DDb, q: { npc: string; topic: string; cell?: string; state: unknown }) => Answer };
 
 const lc = (s: unknown): string => String(s ?? '').toLowerCase();
 /** AddItem of any of these gives that many single coins (containerextensions.cpp): "Gold_100 1000" is 1000 gold. */
@@ -34,12 +34,13 @@ export class Body {
   locals = new Map<string, number>(); // `npc|name`
   stats = new Map<string, number>(); // reputation, bounty, level, skills
   shown = new Map<string, boolean>(); // record id -> enabled or disabled by a line
+  lines = new Set<string>(); // the lines that gave what they give (`lineGives`)
   got = new Map<string, number>(); // what the quests' lines (or a friend's credit) handed over, ever
   clone(): Body {
     const b = new Body();
     b.journal = new Map(this.journal); b.globals = new Map(this.globals); b.items = new Map(this.items); b.dead = new Map(this.dead);
     b.factions = new Map([...this.factions].map(([k, f]) => [k, { ...f }])); b.topics = new Set(this.topics); b.scripts = new Set(this.scripts);
-    b.spells = new Set(this.spells); b.disp = new Map(this.disp); b.locals = new Map(this.locals); b.stats = new Map(this.stats); b.got = new Map(this.got); b.shown = new Map(this.shown);
+    b.spells = new Set(this.spells); b.disp = new Map(this.disp); b.locals = new Map(this.locals); b.stats = new Map(this.stats); b.got = new Map(this.got); b.lines = new Set(this.lines); b.shown = new Map(this.shown);
     return b;
   }
   item(id: string, n: number): void {
@@ -123,7 +124,7 @@ export function run(tools: Tools, b: Body, text: string | undefined, npcId: stri
       case 'journal': case 'setjournalindex': {
         const q = t[1] ?? '', n = num(2, 0), had = b.journal.get(q);
         const raised = had === undefined || (op === 'journal' ? n > had : n !== had);
-        if (raised) b.journal.set(q, n);
+        if (raised) { b.journal.set(q, n); lineGave(b, q, n, true); }
         did.push({ op, quest: q, stage: n, raised });
         break;
       }
@@ -210,6 +211,16 @@ const ATTRIBUTE_FN: Record<string, number> = { strength: 10, intelligence: 51, w
 export const PLAIN_FN: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 100, 5: 0, 6: 1, 7: 100, 8: 50, 9: 100, 38: 0, 40: 0, 41: 0, 42: 5, 43: 0, 44: 1, 45: 0, 47: 0, 48: 0, 49: 0, 58: 0, 59: 0, 60: 0, 61: 0, 62: 0, 63: 0,
   64: 0, 65: 0, 66: 0, 67: 0, 68: 0, 69: 0, 70: 0, 71: 0, 73: 0, ...Object.fromEntries(SKILLS.map((_, i) => [11 + i, 30])), ...Object.fromEntries(Object.values(ATTRIBUTE_FN).map((f) => [f, 40])) };
 
+/** `quest:stage` -> what every line that writes the stage gives beside it (phase-quests.json), and those lines. The server
+ *  holds it for a character with the stage, once per line (findings 736, 737). So a stage met without its talk brings it. */
+export const lineGives = new Map<string, { lines: string[]; items: [string, number][]; reputation: number }>();
+function lineGave(b: Body, quest: string, stage: number, said = false): void {
+  const g = lineGives.get(`${quest}:${stage}`);
+  if (!g) return;
+  if (!said && !g.lines.some((l) => b.lines.has(l))) { for (const [id, n] of g.items) b.give(id, n); if (g.reputation) b.stats.set('reputation', (b.stats.get('reputation') ?? 0) + g.reputation); }
+  for (const l of g.lines) b.lines.add(l);
+}
+
 /** Meets a step's seams on `b`: what the player does between two talks (finds the item, kills the target, joins). */
 export function meet(b: Body, seams: readonly Seam[] | undefined): { items: [string, number][]; kills: [string, number][]; stages: [string, number][]; unmet: string[] } {
   const items: [string, number][] = [], kills: [string, number][] = [], stages: [string, number][] = [], unmet: string[] = [];
@@ -219,7 +230,7 @@ export function meet(b: Body, seams: readonly Seam[] | undefined): { items: [str
     switch (s.k) {
       case 'item': b.item(lc(s.id), s.n ?? 1); items.push([lc(s.id), s.n ?? 1]); break;
       case 'dead': b.dead.set(lc(s.npc), Math.max(b.dead.get(lc(s.npc)) ?? 0, s.n ?? 1)); kills.push([lc(s.npc), s.n ?? 1]); break;
-      case 'journal': b.journal.set(lc(s.quest), s.value!); stages.push([lc(s.quest), s.value!]); break;
+      case 'journal': b.journal.set(lc(s.quest), s.value!); lineGave(b, lc(s.quest), s.value!); stages.push([lc(s.quest), s.value!]); break;
       case 'global': b.globals.set(lc(s.name), s.value!); break;
       case 'local': b.locals.set(`${lc(s.npc)}|${lc(s.name)}`, s.value!); break;
       case 'faction': { const f = fac(lc(s.id)); f.rank = Math.max(f.rank, s.rank ?? 1); break; }
@@ -251,7 +262,7 @@ export function play(tools: Tools, b: Body, plan: HPlan, s: PlanStep): Played {
     return t;
   }
   const had = b.journal.get(plan.id) ?? -1;
-  if (had < s.stage) b.journal.set(plan.id, s.stage);
+  if (had < s.stage) { b.journal.set(plan.id, s.stage); lineGave(b, plan.id, s.stage); }
   return { ok: true, infos: [], did: [{ op: 'journal', quest: plan.id, stage: s.stage, raised: had < s.stage }] };
 }
 /** The rest of the plan from where `b` stands, alone: ok when it reaches the stage the plan ends on. A step that

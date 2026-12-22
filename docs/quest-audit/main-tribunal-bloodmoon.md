@@ -55,6 +55,9 @@ dialogue and the server's own party credit.
 | s2063 | the night of the Hunt, the maze, Hircine, the last gate |
 | s2064 | Ignatius's robots (findings 472 and 473) |
 
+**Tribunal's 14 TR_ plans with a friend gone at every step** (OT3-2547): `server/test/tribunaldrops.test.ts`, the same walk as
+`bloodmoondrops.test.ts` (`bloodmoon.md`): the real server and the retail tables, no engine.
+
 ## Open
 
 - `co_9` (party): read, and only a run can settle it. `ms_battlebots1` (how long the robots fight; findings 472 and 473): s2064 measures it, never run.

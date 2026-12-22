@@ -28,6 +28,7 @@
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/groundcoverstore.hpp"
 
+#include "instancedivisor.hpp"
 #include "proceduralgroundcover.hpp"
 
 #include "vismask.hpp"
@@ -256,6 +257,9 @@ namespace MWRender
                 // Display lists do not support instancing in OSG 3.4
                 geom.setUseDisplayList(false);
                 geom.setUseVertexBufferObjects(true);
+#ifdef __EMSCRIPTEN__
+                geom.setCreateVertexArrayStateCallback(new InstancedVertexArray);
+#endif
 
                 geom.setVertexAttribArray(6, transforms.get(), osg::Array::BIND_PER_VERTEX);
                 geom.setVertexAttribArray(7, rotations.get(), osg::Array::BIND_PER_VERTEX);
@@ -402,8 +406,13 @@ namespace MWRender
         mStateset->setAttributeAndModes(alpha.get(), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         mStateset->setAttributeAndModes(new osg::BlendFunc, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
         mStateset->setRenderBinDetails(0, "RenderBin", osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
+#ifdef __EMSCRIPTEN__
+        mStateset->setAttribute(new InstanceDivisor(6, 1)); // finding 1351: GL has it from InstancedVertexArray
+        mStateset->setAttribute(new InstanceDivisor(7, 1));
+#else
         mStateset->setAttribute(new osg::VertexAttribDivisor(6, 1));
         mStateset->setAttribute(new osg::VertexAttribDivisor(7, 1));
+#endif
 
         mProgramTemplate = mSceneManager->getShaderManager().getProgramTemplate()
             ? Shader::ShaderManager::cloneProgram(mSceneManager->getShaderManager().getProgramTemplate())

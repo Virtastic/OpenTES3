@@ -2326,6 +2326,8 @@ per-instance array (`drawInstanceCount`). Before this, `aOffset`/`aRotation` wer
 vertex, so vertex i read instance i's offset and every instance drew the same mangled mesh; retail
 Morrowind has no groundcover, so only grass mods (`groundcover=` in the page's content stack) see it.
 The groundcover permutations are in permutations.mjs since WG5 (no wgsl/out change).
+Until finding 1351 none of them was ever used: the baked fade distance was not the engine's float product, the page
+logged a miss and went to WebGL2, where the divisor landed on another mesh's vertex array object.
 
 `Debug::DebugCustomDraw` is skipped on purpose (no log): it draws only what
 `DebugDrawer::drawCube/drawSphere/addLine` queued, and nothing in this tree calls them (no caller of

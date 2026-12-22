@@ -27,7 +27,7 @@ import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-route
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
 import { applyRaises } from './core/stageraises'; // finding 736
-import { giveItem, oweLineItem } from './core/owedgives'; // OT3-1063 findings 098, 735
+import { giveItem, oweLineItem, owedOnDisk, SETTLE_MS as OWED_SETTLE_MS } from './core/owedgives'; // OT3-1063 findings 098, 735, 1161
 import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
@@ -572,7 +572,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   // OT3-1063 (finding 557): a reward acknowledged to the client is on disk with its acknowledgement.
   playerStore.setLiveGainsProvider((key) => roster.activeForChar(key)?.pendingAcquired);
-  playerStore.setLiveOwedProvider((key) => roster.activeForChar(key)?.owedGives); // finding 1161
+  playerStore.setLiveOwedProvider((key) => owedOnDisk(roster.activeForChar(key))); // finding 1161
 
   // M7 needs the hook bus (map sharing policy) and the bus's api needs M7 (gui/world
   // actions), so the reference is closed over lazily — both are live before any hook or
@@ -1905,7 +1905,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (removed.length > 0) peerForImpl(m.cellKey)?.peer.sendEvent('AvatarRestore', { id: m.id, cure: removed });
       log('info', 'quest.stage_spells_applied', { to: m.name, questId: q, index: i, removed });
     },
-    oweLineItem: (p, item, count) => { oweLineItem(p, playerStore, item, count); }, // finding 737
+    oweLineItem: (p, item, count) => { // finding 737
+      if (oweLineItem(p, playerStore, item, count) > 0) // finding 1161: the row stops saying so once the debt is over (owedOnDisk)
+        guardedTimeout('line_debt', () => { if (playerStore.getCached(p.charId)) playerStore.update(p.charId, () => undefined, 'soon'); }, OWED_SETTLE_MS + 1_500).unref();
+    },
     stageRaises: (q, i) => contentTable.effectTables?.stageRaises?.get(`${q}:${i}`), // finding 736
     creditRaises: (p, raises, told, q, i) => {
       let gave: Record<string, number> = {};

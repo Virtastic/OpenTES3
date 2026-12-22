@@ -61,6 +61,7 @@ test('1210: release() empties the memory of every piece, and a page brought back
   class FakeWorker {
     onmessage: any = null; onerror: any = null; onmessageerror: any = null;
     postMessage(m: any) {
+      if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); // up (finding 1343)
       if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); }
       else if (m.own) { new Uint8Array(m.own, 32).fill(7); Atomics.store(new Int32Array(m.own, 0, 8), 0, 1); } // a piece in bites, whole already (OT3-2209)
       else if (m.gen) { data.fill(7); ctrl[1] = CHUNK; Atomics.store(ctrl, 0, m.gen); }

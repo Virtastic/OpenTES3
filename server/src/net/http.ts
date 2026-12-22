@@ -531,6 +531,19 @@ export function observeClientLastRun(text: string): string | undefined {
   return end;
 }
 
+// Finding 1393: a start that stood still (`[boot] stuck stage=<where> act=<again|button> ...`) and an engine worker the page
+// had to replace (`[boot] worker replaced ...`), said by the page's watch on its own start. Closed labels like the rest.
+const BOOT_STUCK_RE = /^\[boot\] (?:stuck stage=(\S+) act=(\S+)|worker replaced why=(\S+))/;
+const BOOT_STAGES = new Set(['workers', 'files', 'compile', 'download']);
+const BOOT_ACTS = new Set(['again', 'button']);
+export function observeClientBootStuck(text: string): string | undefined {
+  const m = BOOT_STUCK_RE.exec(text);
+  if (!m) return undefined;
+  const stage = m[3] !== undefined ? 'workers' : BOOT_STAGES.has(m[1]!) ? m[1]! : 'unknown';
+  metrics.clientBootStuck.inc({ stage, act: m[3] !== undefined ? 'replaced' : BOOT_ACTS.has(m[2]!) ? m[2]! : 'unknown' });
+  return stage;
+}
+
 // Finding 1212: THE BROWSER'S OWN CRASH REPORTS. Chrome and Edge post why a page died to the address its
 // Reporting-Endpoints header names (deploy/Caddyfile): body.reason 'oom' or 'unresponsive', none for any other crash.
 // One line each, without the page's address (its query may carry what the page was opened with) and with only the
@@ -700,6 +713,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         observePuppetDrift(text); // OT3-278
         observeClientMemory(text); // OT3-642
         observeClientLastRun(text); // finding 1211
+        observeClientBootStuck(text); // finding 1393
         observeClientDraws(text); // OT3-1074
         observeClientActorDraws(text); // OT3-1108
         observeClientGpuClass(text); // OT3-1499 IG4

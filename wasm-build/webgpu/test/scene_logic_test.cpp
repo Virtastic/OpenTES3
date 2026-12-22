@@ -1028,7 +1028,10 @@ int main()
         // unknown set, mismatched stage defines, nothing left to drop: no fallback (a true miss)
         CHECK(!idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + D, 2));
         CHECK(!idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + plain, 0));
-        CHECK(!idx.choose("compatibility/objects.vert|" + plain, "compatibility/objects.frag|" + plain, 0));
+        // finding 1351: the same key, whose source missed for one number among the global defines (the grass's
+        // fade distance): that pair, not a page sent to WebGL2
+        const auto same = idx.choose("compatibility/objects.vert|" + plain, "compatibility/objects.frag|" + plain, 0);
+        CHECK(same && same->fragHash == "bbbbbbbbbbbbbbbb" && same->defines == plain);
         CHECK(!idx.choose("", "", 0));
     });
 

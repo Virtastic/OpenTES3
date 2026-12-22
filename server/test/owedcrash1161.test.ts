@@ -42,7 +42,7 @@ const count = (w: Json, id: string): number =>
   (((w['playerRecord'] as Json | undefined)?.['inventory'] ?? []) as { id: string; n: number }[]).filter((i) => i.id === id).reduce((s, i) => s + i.n, 0);
 
 /** Ada and Bo in a party at B8_MeetVivec 40; Vivec hands Ada the glove (50), and Bo is credited beside her. */
-async function credited(t: { after(fn: () => unknown): void }) {
+async function credited(t: { after(fn: () => unknown): void }, before: (ada: TestClient) => void = () => undefined) {
   const dataDir = tmpDataDir(), server = await boot(dataDir);
   t.after(() => server.close());
   const all = [];
@@ -64,9 +64,10 @@ async function credited(t: { after(fn: () => unknown): void }) {
   const [ada, bo] = all as [typeof all[0], typeof all[0]];
   assert.equal(server.social.partyInvite(ada.me, bo.me.accountKey), 'ok');
   assert.equal(server.social.partyAccept(bo.me, ada.me.accountKey), 'ok');
+  before(ada.c);
   ada.c.sendEvent('JournalEntry', { questId: 'b8_meetvivec', index: 50 });
   await bo.c.waitEvent('AdminGive');
-  return { dataDir, bo: bo.c };
+  return { dataDir, bo: bo.c, ada: ada.c };
 }
 /** Bo (or `who`) signs in to what the disk held at this instant. */
 async function crash(t: { after(fn: () => unknown): void }, dataDir: string, who = 'Bo'): Promise<{ c: TestClient; w: Json; server: RunningServer; dir: string }> {
@@ -117,4 +118,12 @@ test('finding 1161 with 737: the one who talked has the item of the line after a
   const { dataDir } = await credited(t);
   const { w } = await crash(t, dataDir, 'Ada');
   assert.equal(count(w, 'wraithguard'), 1);
+});
+
+test('finding 1161 with 737: the pack came first and the stage after it, and the server is killed much later: once', async (t) => {
+  const { dataDir, ada } = await credited(t, (c) => c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 5 }, { id: 'wraithguard', n: 1 }] }));
+  await new Promise((r) => setTimeout(r, 5_500));
+  ada.sendEvent('PlayerLevel', { level: 2, reputation: 3 }); // the page is heard, with nothing new in its pack
+  await new Promise((r) => setTimeout(r, 2_500));
+  assert.equal(count((await crash(t, dataDir, 'Ada')).w, 'wraithguard'), 1);
 });
