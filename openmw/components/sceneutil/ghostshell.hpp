@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <type_traits>
 #include <vector>
 
@@ -72,10 +73,11 @@ namespace SceneUtil
                 collect(*child.second, depthOnly, out);
         }
 
-        // What the sorted bin draws next after something at `distance`: as good as the same place.
+        // What the sorted bin draws next after something at `distance`: as good as the same place. Less, also behind
+        // the eye: a friend who stands around it has his middle there, and the parts before it must keep their order.
         inline float next(float distance)
         {
-            return std::nextafter(distance, 0.f);
+            return std::nextafter(distance, -std::numeric_limits<float>::infinity());
         }
     }
 

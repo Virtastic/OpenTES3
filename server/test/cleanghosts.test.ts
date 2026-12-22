@@ -86,6 +86,9 @@ int main() {
   { Scene s; person(s); s.part('g', &glow, 350, 285); s.lay(true); std::string got = s.draw(false); expect(got == "rg", "the glow over the robe, got " + got); }
   { Scene s; person(s); s.part('f', &fire, 350, 340); s.lay(true); std::string got = s.draw(false); expect(got == "fr", "a flame behind him is seen through him, got " + got); }
   { Scene s; person(s); s.part('f', &fire, 250, 240); s.lay(true); std::string got = s.draw(false); expect(got == "rf", "a flame before him, got " + got); }
+  // he stands around the eye (friends do not collide): his middle is behind it, and the order stays
+  { Scene s; for (auto [id, set, at] : { std::tuple('a', &skin, 40.f), std::tuple('b', &skin, -30.f), std::tuple('r', &robe, -40.f) }) s.part(id, set, at, at + 50); s.part('g', &glow, -20, 5); s.lay(true);
+    std::string got = s.draw(false); expect(got == "rg", "around the eye: the robe, then the glow, got " + got); }
   // against everything else see-through he is one thing; and nothing to draw
   { Scene s; person(s); s.lay(true); for (Graph* g : s.bin) for (auto& l : g->_leaves) expect(l->_depth > 304.2f && l->_depth <= 304.3f, "all of him at one place among the see-through things"); }
   { Scene s; s.part('f', &fire, 350, 340); expect(s.lay(true) == 0 && s.draw(false) == "f", "no body, no shell"); }
