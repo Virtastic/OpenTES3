@@ -2050,10 +2050,18 @@ function omwBootResourceMarks(entries){
  // page's own, so it lets itself past the unsaved-progress beforeunload guard (otherwise the
  // browser asks "Reload site?" over the "Reloading…" overlay, and Cancel strands the player on a
  // dead canvas), and it waits (bounded) for the IndexedDB save flush started a moment earlier.
+ // Finding 823: and for the network. A laptop that wakes has often lost its GPU and has no network yet; a
+ // reload then ends on the browser's own error page. A server that answers with an error gets 30 s.
  window.__omwGpuReload = function(){
    window.__omwAllowLeave = true;
    try { sessionStorage.setItem('opentes3.gpuReloadAt', String(Date.now())); } catch (e) {} // omwGlRefused
-   var go = function(){ location.reload(); };
+   var errors = 0;
+   var go = function(){
+     var ctl = new AbortController(), late = setTimeout(function(){ ctl.abort(); }, 5000);
+     fetch(location.pathname, { method: 'HEAD', cache: 'no-store', signal: ctl.signal })
+       .then(function(r){ return r.status < 500 || ++errors > 15; }, function(){ return false; })
+       .then(function(ok){ clearTimeout(late); if (ok) location.reload(); else setTimeout(go, 2000); });
+   };
    try { if (window.__omwSyncIdle) { window.__omwSyncIdle(5000).then(go, go); return; } } catch (e) {}
    go();
  };

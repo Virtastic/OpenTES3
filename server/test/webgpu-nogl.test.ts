@@ -23,7 +23,8 @@ function start(backMs: number, ss = new Map<string, string>(), t0 = 1_800_000_00
     fatalOverlay: (title: string, detail: string, _r: unknown, o: unknown) => shown.push({ title, detail, opts: o }),
     setTimeout: (f: () => void, ms: number) => timers.push({ at: t + ms, f }), Date: { now: () => t }, JSON, Number, String, Math,
     sessionStorage: { getItem: (k: string) => ss.get(k) ?? null, setItem: (k: string, v: string) => ss.set(k, v) },
-    location: { reload: () => { reloads++; } },
+    location: { pathname: '/index.html', reload: () => { reloads++; } }, AbortController, clearTimeout: () => {},
+    fetch: () => new Promise(() => {}),
     document: { createElement: () => ({ getContext: () => (t - t0 >= backMs ? GL : null) }) } };
   g.window = g;
   vm.runInNewContext(`${rendererBlock('PREFLIGHT')}\n${rendererBlock('GLCHECK')}\n${rendererBlock('GLWAIT')}\n${rendererBlock('GPURELOAD')}`, g);
