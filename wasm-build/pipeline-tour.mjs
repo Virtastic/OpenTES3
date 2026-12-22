@@ -13,7 +13,7 @@ export const VARIANTS = [
   { id: 'high-hdr', name: 'maps=2 pbr=1 hdr=1', query: '&tier=high&hdr=1' },
   { id: 'high', name: 'maps=2 pbr=1 hdr=0', query: '&tier=high&hdr=0' },
   // an integrated GPU on mid or high: the caps the page puts on it, asked for one by one
-  { id: 'igpu', name: 'maps=2 pbr=0 hdr=0', query: '&tier=high&pbr=0&hdr=0&gennormals=0&contact=0&distland=0&godrays=0&bloom=0&vd=12288&shadowres=2048' },
+  { id: 'igpu', name: 'maps=2 pbr=0 hdr=0', query: '&tier=high&pbr=0&hdr=0&gennormals=0&contact=0&distland=0&godrays=0&bloom=0&vd=12288&shadowres=2048&smaa=0' },
   { id: 'low', name: 'maps=1 pbr=0 hdr=0', query: '&tier=low' },
 ];
 export function variantsOf(ids) {
@@ -37,11 +37,13 @@ const OFFICE = { cell: 'Seyda Neen, Census and Excise Office', outsideCell: '-2,
  * The legs, one client each, with an empty storage of its own; pipeline-list.mjs puts their files together in this order.
  * A stop: where (`spot`, `interior` through its door, `here`: where the player stands, `drive`: s2096 DRIVES does it),
  * `yaw` to look round from, `hour`, `full`: left out of the short form.
+ * A leg's `query` goes after the variant's.
  * `sky` forces a region's weather; that needs somebody to run the line on, so only stops in Seyda Neen have one (the
  * override stays for the regions further out). `weather`: wait until this sky is there. `acts`: s2096 ACTS.
  */
 export const LEGS = [
-  { id: '1-new', newGame: true, stops: [
+  // Mid has high's part of the list but not its SMAA (OT3-2069): one leg draws the edge pass that mid has.
+  { id: '1-new', newGame: true, query: '&smaa=0', stops: [
     { name: 'ship', here: true },
     { name: 'creation', drive: 'creation' },
     // Where chargen_shipdoor puts a new character (Morrowind.esm): live, 39 to 60 pipelines were made in one frame there.

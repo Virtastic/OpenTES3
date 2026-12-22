@@ -178,6 +178,11 @@ test('830: the recording tour: every part of the list, places and weathers that 
   const { VARIANT_RE, parseList, MAX_ENTRIES }: Any = await import(TOOL);
   assert.deepEqual(t.VARIANTS.map((v: Any) => v.name).sort(), ['maps=1 pbr=0 hdr=0', 'maps=2 pbr=0 hdr=0', 'maps=2 pbr=1 hdr=0', 'maps=2 pbr=1 hdr=1']);
   for (const v of t.VARIANTS) { srcMatch(v.name, VARIANT_RE); srcMatch(v.query, /^(&[a-z]+=[a-z0-9]+)+$/); }
+  // OT3-2069: SMAA is for high on a discrete GPU. Mid shares high's part of the list and keeps edgeaa, and the machine that
+  // records is a discrete GPU also when it stands in for an integrated one. Both ways are recorded.
+  srcMatch(t.VARIANTS.find((v: Any) => v.id === 'igpu').query, /&smaa=0\b/);
+  assert.deepEqual(t.LEGS.map((l: Any) => l.query ?? ''), ['&smaa=0', '', '']);
+  srcMatch(read('wasm-build', 'mp-scenarios', 's2096-pipeline-list-tour.mjs'), /`\$\{variant\.query\}\$\{leg\.query \?\? ''\}&wgprewarm=0`/);
   assert.deepEqual(t.variantsOf('low, igpu').map((v: Any) => v.id), ['igpu', 'low']);
   assert.equal(t.variantsOf('').length, 4);
   assert.throws(() => t.variantsOf('lwo'), /no variant lwo/);
