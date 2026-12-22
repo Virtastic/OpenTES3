@@ -8,7 +8,8 @@
 //   2. A leads the party; B, a human at BM_FrostGiant1 75 (Krish follows B's orders), is with A in the caverns. A kills the eight
 //      trolls: TrollsDead 8 for A and for B, KrishCount 8 for A.
 //   3. A kills Krish, B strikes nothing: KrishCount 9, a troll's script writes A 70. B's BM_FrostGiant1 is not 85.
-//   4. B leaves the party and the castle and comes back: Krish stands and speaks by himself (80: he opens the castle).
+//   4. B leaves the party and the castle and comes back: Krish stands and speaks by himself (80: he opens the castle). He is an
+//      enemy by nature (Fight 90), so his body is everybody's for two game hours: B sits those out before going back.
 //   5. Stored records and a relog of both.
 // SEAMS (logged): the stages before (quest:), the wolf's form (mwscript: BecomeWerewolf), the trips (PositionCell), toughen, health kept up.
 // NOT PLAYED: the dream before (10) and after (100); the castle above.
@@ -21,12 +22,14 @@ import { settledTallyOf, tallyAtLeastExpr } from './_dayone.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { go, slay } from './_daedric.mjs';
 import { hasExpr, toughen } from './_journey.mjs';
-import { STEP, hitUntil, partyUp, standingExpr } from './_phase.mjs';
+import { SCRIPT_CLASSES_RULES, STEP, hitUntil, partyUp, standingExpr, waitClasses } from './_phase.mjs';
+import { RESET_REAL_MS, SHARED_RESET_HOURS } from './_qmrun.mjs';
 import { SOL_ANCH, solSkip, tablesEnv } from './_solsplay.mjs';
 import { MARKS, findings, inDialogue, pair, reaches, relogBoth, runLine, seam, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
 export const serverEnv = tablesEnv;
+export const serverRules = SCRIPT_CLASSES_RULES; // as production runs: the trolls', Krish's and Dulk's scripts on each player's engine
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 50 * 60_000;
 export const START = "Skaal Village, Shaman's Hut", WOLF = 'bm_frostgiant2', HUMAN = 'bm_frostgiant1';
@@ -39,12 +42,14 @@ export const AT = { dulk: [121, 1497, -488], krish: [-8583, 3852, -1112] };
 export const INFO = { dulk: '2747519102473220701', krish: '112977253163236084' };
 const SEAMS = { a: [['bm_skaalattack', 50], ['bm_ceremony2', 100], ['bm_bearhunt2', 100], [WOLF, 10]], b: [['bm_cariusgone', 100], ['bm_ceremony1', 100], ['bm_bearhunt1', 100], [HUMAN, 75]] };
 const spot = ([x, y, z], dx = 100) => ({ x: x + dx, y, z: z + 20 });
+const gameAbs = async (c) => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"')) || '{}').abs);
 const partySizeExpr = (n) => `(JSON.parse(window.omw.state.party||'{}').members||[]).length === ${n}`;
 
 export default async function run(ctx) {
   if (solSkip('-24,27')(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'siege', START);
+  for (const c of [a, b]) await waitClasses(c);
   [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
   for (const [c, rows] of [[a, SEAMS.a], [b, SEAMS.b]]) for (const [q, s] of rows) await stageByHook(ctx, c, q, s, 'the quests before Castle Karstaag (s1462, s1464, s1744)');
   const stops = [keepFull(ctx, a), keepFull(ctx, b)];
@@ -78,6 +83,7 @@ export default async function run(ctx) {
     for (const c of [a, b]) if (await inDialogue(c)) await closeAll(c).catch(() => {}); // he may speak to B at once
     const b0 = await stageNow(b, HUMAN);
     await slay(ctx, a, KRISH);
+    const fell = await gameAbs(b);
     if (!(await stageWithin(a, WOLF, 70, STEP))) f.add(`A's ${WOLF} reads ${await stageNow(a, WOLF)} after the eight trolls and Krish, not 70`);
     await ctx.sleep(4_000);
     if ((await stageNow(b, HUMAN)) !== b0) f.add(`B's ${HUMAN} went ${b0} -> ${await stageNow(b, HUMAN)} with A's kill of Krish (85 = B's failure, finding 1180)`);
@@ -87,7 +93,7 @@ export default async function run(ctx) {
     await b.cmd('social:PartyLeave:');
     await b.waitFor(partySizeExpr(0), STEP, 'B is still in the party after PartyLeave');
     await go(ctx, b, ANCHORS, START.toLowerCase(), { x: 0, y: 60, z: -200 }, 'away from the castle');
-    await ctx.sleep(8_000);
+    for (const until = Date.now() + RESET_REAL_MS; Date.now() < until && !((await gameAbs(b)) >= fell + SHARED_RESET_HOURS + 0.1);) await ctx.sleep(5_000);
     await go(ctx, b, ANCHORS, CAVERNS, spot(AT.krish, 200), 'back to Krish');
     await b.waitFor(standingExpr(KRISH), 60_000, `B lost ${KRISH} to the werewolf's order (finding 1180)`);
     if (!(await stageWithin(b, HUMAN, 80, 60_000))) f.add(`Krish did not tell B that the castle is open (INFO ${INFO.krish}): ${HUMAN} ${await stageNow(b, HUMAN)}`);

@@ -21,12 +21,13 @@ import assert from 'node:assert/strict';
 import { converse } from './_contract.mjs';
 import { go } from './_daedric.mjs';
 import { countOf, relogFresh, toughen } from './_journey.mjs';
-import { STEP, deadOrGoneExpr, partyUp, rowOf, standingExpr } from './_phase.mjs';
+import { SCRIPT_CLASSES_RULES, STEP, deadOrGoneExpr, partyUp, rowOf, standingExpr, waitClasses } from './_phase.mjs';
 import { SOL_ANCH, solSkip, tablesEnv } from './_solsplay.mjs';
 import { MARKS, findings, pair, reaches, relogBoth, runLine, seam, stageByHook, stageNow, stageWithin, stored, storedHas, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
 export const serverEnv = tablesEnv;
+export const serverRules = SCRIPT_CLASSES_RULES; // as production runs: the draugr's script on each player's engine (finding 633)
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 45 * 60_000;
 export const START = "Skaal Village, Shaman's Hut", Q = 'bm_ingmar', TOPIC = 'valbrandr draugr', INGMAR = 'ingmar', DRAUGR = 'draugr_valbrandr';
@@ -40,6 +41,7 @@ export default async function run(ctx) {
   if (solSkip('-20,20')(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'duel', START);
+  for (const c of [a, b]) await waitClasses(c);
   const judged = [];
   const never40 = async (c, when) => { const s = await stageNow(c, Q); if (s === 40 || s === 45) f.add(`${c.name}'s ${Q} reads ${s} ${when}: the draugr's old wounds counted as ${c.name}'s own blow (finding 639)`); return s; };
   const hp = async (c) => { const r = await rowOf(c, DRAUGR); return r && r.dead !== true ? Number(r.hp) : null; };

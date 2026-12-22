@@ -167,8 +167,8 @@ door refs and the planner's matching steps on the retail masters.
 | Hircine's Hunt: the abduction and the aspect (BM_WildHunt) | s725, s726 | PASS, PASS (0ed2) | |
 | Raven Rock, the colony stages (CO_*, ColonyState) | s987, s462 | PASS (0ed2), PASS | the co_ line past CO_1 → Legion, Cult, EEC, Blades (s1140-1159) |
 | The fort's morale (BM_Morale) and Carius's people | **s1743** (10, 20 and the two partners), **s1881** (10 to 110, both endings) | never | Nuncius's death (200) |
-| Karstaag, the frost giant (BM_FrostGiant1/2) | **s1744** (1: 10, 30, 40, 85, 100) | never | the trolls, the creatures' talk, BM_FrostGiant2 (the werewolf's siege) |
-| The draugr, the Falmer, the Bloodskal blade, Brodir Grove, Tymvaul | **s1745** (all but the Bloodskal blade), **s1882** (the blade, Ingmar to 30) | never | Aesliip (a creature speaks), Ingmar's duel |
+| Karstaag, the frost giant (BM_FrostGiant1/2) | **s1744** (1: 10, 30, 40, 85, 100) | never | the trolls, the creatures' talk; BM_FrostGiant2 (the werewolf's siege): **s1885** (never) |
+| The draugr, the Falmer, the Bloodskal blade, Brodir Grove, Tymvaul | **s1745** (all but the Bloodskal blade), **s1882** (the blade, Ingmar to 30) | never | Aesliip (a creature speaks); Ingmar's duel: **s1884** (never) |
 | Skaal side quests (the bear hunt, the wolf-giver, the mead hall, the ceremony) | **s1462**, **s1463**, **s1465**, **s1746**, s1221 | never; s1221 PASS | a run |
 
 The 67 plans of the `bloodmoon` slice have never run in the matrix (the coordinator's run below).
@@ -283,7 +283,7 @@ cat quest-matrix/full-<head>/summary.txt quest-matrix/full-<head>-classes/summar
 | Temple, Morag Tong, Ashlanders (s1160-1179) | the Temple's middle (the pilgrimages) and end; the Morag Tong's middle (writs, Sanguine items, Dark Brotherhood contacts); the Ahemmusa, Zainab and Erabenimsun side lines. s494 passed since. |
 | Hlaalu, Redoran, Telvanni (s1180-1199) | the ends are done (s1180 to s1182). Each House's middle: the order of value is in [houses.md](quest-audit/houses.md). |
 | Tribunal (s1200-1219) | a passing run of s1741, s1742 (TR_Bamz, TR_Assassins), s1748 (Karrod after a relog), s1569 (TR_MHAttack), s1450 (TR_Blade) and s1452 to s1454 (the Mournhold side quests): all are written. |
-| Bloodmoon (s1220-1239) | a first run of s1743 to s1747, s1881, s1882, s1462, s1463 and s1465: all are written. Without a scenario: BM_FrostGiant2, Ingmar's duel. Audit by quest (not a played run): `quest-audit/bloodmoon.md`. |
+| Bloodmoon (s1220-1239) | a first run of s1743 to s1747, s1881, s1882, s1884 (Ingmar's duel), s1885 (BM_FrostGiant2), s1462, s1463 and s1465: all are written. Audit by quest (not a played run): `quest-audit/bloodmoon.md`. |
 | Systems (s1240-1259) | Mages Guild guide travel; Propylon chambers and the Vivec gondolas; the vampire clans' quests (VA_*); spellmaking, enchanting and repair for two players. Covered but FLAKY: s724 (OT3-1028). |
 | Side quests (s1260-1279, s1891-1896) | 29 of the 30 travelling encounters (MV_*), the 16 town quests (town_*), most MS_ quests. The misc slice holds all their plans: run it in pair. |
 
