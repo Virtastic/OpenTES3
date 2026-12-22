@@ -631,6 +631,8 @@ export class Social {
   // Tell this account's friends about a presence change. Blocks are honoured here too: a
   // block should stop presence leaking in both directions, not just stop messages.
   private notifyFriends(acct: AccountKey, online: boolean): void {
+    // Finding 1110: a player who chose Offline is connected and hidden. The join said "online" regardless.
+    if (online && !this.isAvailable(acct)) return;
     const p = online ? this.onlinePlayer(acct) : undefined;
     for (const f of this.d.store.friendsOf(acct)) {
       if (this.d.store.blockedEitherWay(acct, f.account)) continue;
