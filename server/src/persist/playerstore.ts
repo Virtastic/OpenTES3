@@ -236,6 +236,7 @@ export type ItemStateDoc = { n?: number; condition?: number; charge?: number; so
 import type { Fact } from '../phase/facts';
 import type { EscortGuest, EscortWait } from '../phase/escort';
 import type { RespawnDue } from '../phase/respawndead';
+import type { FollowerPack } from '../phase/followerpack';
 
 /** OT3-1849 (finding 436): one unanswered choice menu: the INFO that offers it, under its topic
  *  (or greeting), and the journal stage the menu belongs to. Quest and topic are lower case. A menu
@@ -413,6 +414,9 @@ export interface PlayerDoc {
   // OT3-1063 finding 414: the escorted NPCs that still follow this character (phase/escort.ts THE
   // WAIT), by content-ref key: a copy left behind walks on when they are back.
   escortWaits?: Record<string, EscortWait>;
+  // OT3-1063 finding 740: what the NPCs who walk, or walked, with this character carry (phase/followerpack.ts),
+  // by content-ref key.
+  followerPacks?: Record<string, FollowerPack>;
   // OT3-1063 finding 497: when a Respawn-flagged quest actor this character killed in a fight of their own
   // stands again for them (phase/respawndead.ts), by content-ref key.
   respawnDue?: Record<string, RespawnDue>;
@@ -478,6 +482,7 @@ export function remapPlayerDocKeys(doc: PlayerDoc, idxMap: Map<number, number>):
   if (doc.dispositions) doc.dispositions = rekey(doc.dispositions);
   if (doc.escortWaits) doc.escortWaits = rekey(doc.escortWaits);
   if (doc.escortGuests) doc.escortGuests = rekey(doc.escortGuests);
+  if (doc.followerPacks) doc.followerPacks = rekey(doc.followerPacks);
   if (doc.respawnDue) doc.respawnDue = rekey(doc.respawnDue);
   if (doc.talkedTo) {
     const out: string[] = [];

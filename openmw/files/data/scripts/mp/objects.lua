@@ -23,6 +23,7 @@ local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
 local variants = require('scripts.mp.variants') -- OT3-268
+variants.toLocal = worldmp.toLocal -- finding 740: a pack names items as the server does
 local scriptfx = require('scripts.mp.scriptfx') -- OT3-307
 
 local objects = {}
@@ -2655,6 +2656,15 @@ handlers.MP_ContainerSeedAsk = function(data)
 end
 
 handlers.MP_ContainerUpdate = function(data)
+    if data.vphase ~= nil then
+        -- Finding 740: the pack of one character's copy of a follower (the peer only). Never the
+        -- original: everybody else meets that one, and a sword handed to a companion was laid on it.
+        local d = data.delta or {}
+        if not mp.isSystem() or type(d.itemId) ~= 'string' or type(d.dn) ~= 'number' then return end
+        local copy = variants.packDelta(data, d.itemId, d.dn)
+        if copy then applyContainerDelta(copy, d.itemId, d.dn, type(d.st) == 'table' and d.st or nil) end
+        return
+    end
     local obj = resolveBody(data)
     local key = data.net and netKey(data.net) or (obj and refKeyOfObj(obj))
     applyMerchantGold(obj, data.gold)

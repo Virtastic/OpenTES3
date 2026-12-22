@@ -166,6 +166,7 @@ import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, touchedDestinations } from './phase/relocate';
 import type { VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
+import { FollowerPacks } from './phase/followerpack';
 import { RespawnDead } from './phase/respawndead';
 import { soakFactsSource } from './phase/soakfacts';
 
@@ -3726,6 +3727,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (Object.keys(doc.escortGuests).length === 0) delete doc.escortGuests;
     }, 'soon'),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
+  });
+  // OT3-1063 finding 740: what an NPC who walks with a character carries is that character's.
+  world.followerPacks = new FollowerPacks({
+    walkOf: (charId, refKey) => escorts.of(charId, refKey),
+    walks: () => escorts.all(),
+    worldOf: (p, cellKey) => actsAs(p.charId, cellKey),
+    phaseOf: (p, cellKey) => { const at = roster.get(p.id); return at && world.avatarPhaseKey(at, cellKey); },
+    online: () => roster.inWorld(),
+    near: (p, cellKey) => p.cellKey !== undefined && cellsVisible(p.cellKey, cellKey),
+    doc: (charId) => {
+      if (!playerStore.getCached(charId)) playerStore.update(charId, () => {}, 'sweep'); // the owner is away; a friend walks on with it
+      return playerStore.getCached(charId);
+    },
+    update: (charId, fn) => playerStore.update(charId, fn, 'soon'),
   });
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);

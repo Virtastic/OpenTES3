@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { serverLine } from './chat';
 import { msg } from '../l10n';
-import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike, PROTO_KEYS } from '../proto/lser';
+import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike, PROTO_KEYS, jsToL } from '../proto/lser';
 import { parseObjRef, objRefToJs, netRefKey, parseRefKey, contentRefKey, type ObjRef } from '../proto/ref';
 import { WEAKEN_SCRIPT, type Weakening } from './deathweakens';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS, type Player, type Roster } from './players';
@@ -37,6 +37,7 @@ import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
+import { packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
 import { VariantRegistry, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
 import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact, MAX_INV_DELTA_ITEMS } from '../phase/facts';
@@ -2471,6 +2472,8 @@ export class WorldState {
   onVariantDeath?: (death: VariantDeath) => void;
   /** OT3-1063 finding 496: does `p` only walk along with this escort copy (escort.ts guestOf)? */
   variantGuest?: (p: Player, cellKey: string, refKey: string, phase: string) => boolean;
+  /** Finding 740: what the NPCs who walk with a character carry (phase/followerpack.ts). */
+  followerPacks?: FollowerPacks;
   /** Finding 630: a script stood a variant up again (forks.noteRevive). */
   onVariantRevive?: (cellKey: string, refKey: string, phase: string) => void;
 
@@ -2481,7 +2484,11 @@ export class WorldState {
     withPeerPhases(body, overlays);
     this.syncArrivalVariants(cellKey, overlays);
     if (this.variants.hasAny(cellKey)) withPeerVariants(body, this.variants.inCell(cellKey), Object.keys(overlays ?? {}),
-      (refKey, phase) => this.variantInv(cellKey, refKey, phase));
+      (refKey, phase) => this.variantInv(cellKey, refKey, phase), (v) => {
+        const pack = this.followerPacks?.carried(cellKey, v.refKey, v.phase);
+        if (pack) v.ownThings = (pack.origin ?? []).map((i) => ({ id: i.id, n: i.n }));
+        return pack && packCounts(pack);
+      });
   }
 
   /** OT3-271: every active key whose overlay holds a ref moved in from another cell gets an
@@ -6521,7 +6528,7 @@ export class WorldState {
     return vphase !== undefined && this.variants.get(cellKey, refKey, vphase)?.from !== undefined ? vphase : undefined;
   }
   /** cell|ref|phase -> a corpse the holder was asked about at its death (seedVariantCorpse). */
-  private readonly variantSeeds = new Map<string, { until: number; recordId?: string }>();
+  private readonly variantSeeds = new Map<string, { until: number; recordId?: string; own?: ContainerItems }>();
 
   /** OT3-678: a relocated copy just died and its phase is about to lose it (the killers' `dead`
    *  fact takes the place of `moved`, so the holder drops the body with its next cell state).
@@ -6535,7 +6542,8 @@ export class WorldState {
     if (!ref || hp?.system !== true || this.variants.get(cellKey, refKey, phase)?.from === undefined) return false;
     const now = Date.now();
     if (this.variantSeeds.size > 256) for (const [k, v] of this.variantSeeds) if (v.until < now) this.variantSeeds.delete(k);
-    this.variantSeeds.set(`${cellKey}|${refKey}|${phase}`, { until: now + this.seedWaitMs + VARIANT_SEED_GRACE_MS, ...(recordId ? { recordId } : {}) });
+    const own = this.variants.get(cellKey, refKey, phase)?.ownThings; // finding 740
+    this.variantSeeds.set(`${cellKey}|${refKey}|${phase}`, { until: now + this.seedWaitMs + VARIANT_SEED_GRACE_MS, ...(recordId ? { recordId } : {}), ...(own ? { own } : {}) });
     hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
     log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, phase, why: 'relocated_corpse' });
     return true;
@@ -6687,6 +6695,57 @@ export class WorldState {
     return false;
   }
 
+  // Finding 740 (phase/followerpack.ts): nobody has looked into this follower's pack yet: the holder
+  // reads the copy that walks (never its original), and that is the pack. Asked again while somebody
+  // waits: the copy may still be on its way up.
+  static PACK_ASK_TRIES = 4;
+  private readonly packAsks = new Map<string, { waiters: { player: Player; body: LTable }[]; ops: { player: Player; body: LTable }[]; timer?: ReturnType<typeof setTimeout> }>();
+  private askFollowerPack(v: PackOf, ref: ObjRef, tries = 1): { waiters: { player: Player; body: LTable }[]; ops: { player: Player; body: LTable }[] } {
+    const k = `${v.owner}|${ref.key}`;
+    const had = this.packAsks.get(k);
+    if (had && tries === 1) return had;
+    const ask: NonNullable<typeof had> = had ?? { waiters: [], ops: [] };
+    this.packAsks.set(k, ask);
+    const e = this.followerPacks!.walk(v.owner, ref.key);
+    const hp = e && this.roster.get(this.authority.holderOf(e.cellKey) ?? -1);
+    if (e && hp?.system === true) hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey: e.cellKey, [VARIANT_FIELD]: e.phase });
+    log('info', 'world.follower_pack_ask', { key: ref.key, owner: v.owner, cellKey: e?.cellKey ?? null, holder: hp?.id ?? null, tries });
+    ask.timer = setTimeout(() => this.enqueue(async () => {
+      if (this.packAsks.get(k) !== ask) return;
+      if (tries < WorldState.PACK_ASK_TRIES && ask.waiters.some((w) => this.online(w.player))) { this.askFollowerPack(v, ref, tries + 1); return; }
+      this.packAsks.delete(k);
+      log('warn', 'world.follower_pack_unanswered', { key: ref.key, owner: v.owner });
+      for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body); // answered: nostate
+    }, v.cellKey ?? v.home), this.seedWaitMs);
+    ask.timer.unref?.();
+    return ask;
+  }
+  private async followerPackAnswered(cellKey: string, refKey: string, phase: string, body: LTable): Promise<boolean> {
+    const e = this.followerPacks?.walkAt(cellKey, refKey, phase);
+    const ask = e && this.packAsks.get(`${e.owner}|${refKey}`);
+    if (!e || !ask) return false;
+    const items = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
+    if (items === undefined) return false;
+    clearTimeout(ask.timer);
+    this.packAsks.delete(`${e.owner}|${refKey}`);
+    const gold = finite(body.get('gold'));
+    if (!this.followerPacks!.row(e.owner, refKey)) {
+      this.followerPacks!.seed(e.owner, refKey, { home: e.home, items, stateSeq: 1, origin: items.map((i) => ({ ...i })),
+        ...(gold !== undefined && gold >= 0 ? { gold: Math.floor(gold), goldOrigin: Math.floor(gold) } : {}) });
+      log('info', 'world.follower_pack_seeded', { key: refKey, owner: e.owner, cellKey, stacks: items.length });
+    }
+    for (const w of ask.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
+    for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body);
+    return true;
+  }
+  /** What went in or out of the pack, for the friends on the same walk and for the body that carries it. */
+  private relayFollowerPack(by: Player, v: PackOf, refKey: string, update: Record<string, JsLike>): void {
+    for (const id of this.followerPacks!.sharers(v.owner, refKey)) if (id !== by.id) this.roster.get(id)?.peer.sendEvent('ContainerUpdate', update);
+    if (v.cellKey === undefined || v.phase === undefined) return;
+    const hp = this.roster.get(this.authority.holderOf(v.cellKey) ?? -1);
+    if (hp?.system === true) hp.peer.sendEvent('ContainerUpdate', { ...update, cellKey: v.cellKey, [VARIANT_FIELD]: v.phase });
+  }
+
   /** hideCorpseFor from inside the cell's queue (the caller already holds it). */
   private async hideCorpseForNow(charIds: string[], cellKey: string, refKey: string): Promise<void> {
     const chars = new Set(charIds);
@@ -6790,6 +6849,7 @@ export class WorldState {
     let corpseStrip = false;
     if (vphase !== undefined) {
       const k = `${cellKey}|${ref.key}|${vphase}`;
+      if (await this.followerPackAnswered(cellKey, ref.key, vphase, body)) return; // finding 740
       const fork = this.forkCorpseAsks.get(k); // OT3-1063 (finding 069): a fork copy's body
       if (fork) {
         const contents = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
@@ -6801,6 +6861,9 @@ export class WorldState {
       }
       const asked = this.variantSeeds.get(k);
       this.variantSeeds.delete(k);
+      // Finding 740: this body carries what one character gave it; for everybody else it has its own things.
+      const own = asked?.own ?? this.variants.get(cellKey, ref.key, vphase)?.ownThings;
+      if (own) body.set('contents', jsToL(own.map((i) => ({ id: i.id, n: i.n }))));
       if (this.variants.get(cellKey, ref.key, vphase)?.from === undefined && !(asked && asked.until >= Date.now())) {
         log('info', 'phase.variant_stale', { name: 'ContainerOpen', cellKey, key: ref.key, phase: vphase });
         return;
@@ -6824,6 +6887,14 @@ export class WorldState {
       return;
     }
     if (vphase === undefined && this.parkOnForkCorpse(player, body, cellKey, ref.key)) return;
+    const packOf = player.system ? undefined : this.followerPacks?.of(player, cellKey, ref.key); // finding 740
+    if (packOf) {
+      const pack = this.followerPacks!.row(packOf.owner, ref.key);
+      if (!pack) { this.askFollowerPack(packOf, ref).waiters.push({ player, body }); return; }
+      const purse = pack.gold === undefined ? undefined : this.purseOf(player, pack, cellKey);
+      player.peer.sendEvent('ContainerState', { ...objRefToJs(ref), items: wireItems(pack.items), stateSeq: pack.stateSeq, ...(purse ? { gold: purse.gold } : {}) });
+      return;
+    }
     if (!this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase; OT3-785: but the shared corpse they killed
     this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     // OT3-272: locked in their world (their quest's lock, or a content lock only someone else's
@@ -7474,7 +7545,15 @@ export class WorldState {
     }
     const opId = finite(body.get('opId'));
     const forkCorpse = this.forkCorpseOf(player, doc, cellKey, ref.key); // OT3-1063 (finding 069): their own copy of it
-    if (opId !== undefined && !forkCorpse && !this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267; OT3-785
+    const packOf = forkCorpse || player.system ? undefined : this.followerPacks?.of(player, cellKey, ref.key); // finding 740
+    const pack = packOf && this.followerPacks!.row(packOf.owner, ref.key);
+    const packAsk = packOf && !pack ? this.packAsks.get(`${packOf.owner}|${ref.key}`) : undefined;
+    if (packAsk && packAsk.ops.filter((o) => o.player === player).length < SEED_ASK_MAX_PARKED) {
+      packAsk.ops.push({ player, body });
+      player.containerOpFailed = { key: ref.key, at: Date.now() }; // undecided, as below
+      return;
+    }
+    if (opId !== undefined && !forkCorpse && !packOf && !this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267; OT3-785
       if (!player.system) player.containerOpFailed = { key: ref.key, at: Date.now() }; // OT3-1063 finding 040
       player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: PHASE_REFUSED, stateSeq: doc.containers[ref.key]?.stateSeq ?? 0 });
       return;
@@ -7493,7 +7572,7 @@ export class WorldState {
       this.invalid(player, 'ContainerOpRequest');
       return;
     }
-    const cont = forkCorpse ?? doc.containers[ref.key];
+    const cont = forkCorpse ?? (packOf ? pack : doc.containers[ref.key]);
     const reply = (ok: boolean, reason: string | undefined, stateSeq: number) => {
       // OT3-1063 finding 040: a take or put that did not land, for settleDroppedBarter.
       if (!ok && !isGold && !player.system) player.containerOpFailed = { key: ref.key, at: Date.now() };
@@ -7557,6 +7636,7 @@ export class WorldState {
     }
     if (isGold) {
       this.merchantGold(player, cont, ref, cellKey, goldDelta ?? 0, reply);
+      if (packOf) this.followerPacks!.touch(packOf.owner);
       return;
     }
     // Past the gold branch this is take/put, so both are present -- but the validation above is
@@ -7582,7 +7662,8 @@ export class WorldState {
     // into this character's own per-character copy of a chest or corpse reaches nobody (containerView:
     // only a purse, the peer and a character-less account share the row), so a new account may store its
     // things; only a SHARED row (merchant, system) stays contained.
-    const ownCopy = !player.system && !!player.charId && cont.gold === undefined;
+    // Finding 740: a companion's pack is its owner's own; for a friend on the same walk it is somebody else's.
+    const ownCopy = !player.system && !!player.charId && (packOf ? packOf.owner === player.charId : cont.gold === undefined);
     if (op === 'put' && !ownCopy && this.contained(player)) {
       metrics.containedActions.inc({ action: 'put' });
       log('warn', 'contain.put_refused', { player: player.name, account: player.accountKey, itemId });
@@ -7590,11 +7671,16 @@ export class WorldState {
       return;
     }
     // OT3-82: take/put land on this character's own copy (shared for merchants and the peer).
-    const sharedRow = player.system === true || !player.charId || cont.gold !== undefined; // containerView returns the row
+    const sharedRow = !ownCopy; // containerView returns the row
     // OT3-178: a bound item never reaches anyone else, so it may not go into a SHARED row (a
     // merchant's stock, the peer's). OT3-367: a character's OWN copy of a chest is seen by
     // nobody else (a stronghold guest only looks), so an artifact can be stored at home.
     if (op === 'put' && !player.system && sharedRow && this.binding?.isBound(itemId)) {
+      reply(false, 'bound', cont.stateSeq);
+      return;
+    }
+    if (op === 'take' && packOf && sharedRow && this.binding?.isBound(itemId)) { // the owner's artifact stays the owner's
+      this.undoAcquired(player, itemId, n);
       reply(false, 'bound', cont.stateSeq);
       return;
     }
@@ -7608,7 +7694,7 @@ export class WorldState {
       const unowned = pre.held !== undefined && pre.held < n;
       if (unknown || unowned) {
         const tradeHeld = player.tradeHoldUntil !== undefined && Date.now() < player.tradeHoldUntil;
-        const refuse = this.refuseUnownedPuts && (sharedRow || tradeHeld);
+        const refuse = this.refuseUnownedPuts && (sharedRow || tradeHeld || packOf !== undefined); // a friend can take it out
         metrics.unownedPuts.inc({ row: sharedRow ? 'shared' : 'private', result: refuse ? 'refused' : 'counted' });
         this.moderationNote?.(player.accountKey, 'unowned_put');
         log('warn', 'world.unowned_put', { player: player.name, account: player.accountKey, cellKey, key: ref.key, itemId, n, held: pre.held ?? null, unknown, shared: sharedRow, tradeHeld, refused: refuse });
@@ -7623,8 +7709,8 @@ export class WorldState {
     const nowHView = worldHView + (player.system ? 0 : (this.personalOffsetHours?.(player) ?? 0));
     if (!player.system && expireOrganicViews(cont, worldHView, player.charId ? { charId: player.charId, nowH: nowHView } : undefined)) this.cells.markDirty(cellKey);
     if (doc.actorDeaths?.[ref.key] !== undefined && this.applyStuck(doc, ref.key, cont)) this.cells.markDirty(cellKey); // finding 294
-    const view = containerView(cont, player.charId, player.system === true, true, nowHView);
-    const shared = view === cont;
+    const view = packOf ? cont : containerView(cont, player.charId, player.system === true, true, nowHView);
+    const shared = view === cont && !packOf;
     const item = view.items.find((i) => i.id === itemId);
     let fromBase = n; // OT3-272: of a take, what the row gives (the rest is the taker's quest gift)
     let moved: ItemStateDoc[] = []; // OT3-969: the row's stacks a take hands the taker's record
@@ -7730,7 +7816,7 @@ export class WorldState {
       }
     }
     view.stateSeq++;
-    this.cells.markDirty(cellKey);
+    if (packOf) this.followerPacks!.touch(packOf.owner); else this.cells.markDirty(cellKey);
     // OT3-278: journal the move. Integration: a put prePut already took off the server's pack
     // copy (economy fix 2, at request time) is not debited a second time here; a parked op
     // replayed after its seed carries no `pre` (its request-time debit was given back) and is.
@@ -7766,6 +7852,7 @@ export class WorldState {
       player.peer.sendEvent('ContainerUpdate', update);
     } else if (shared) this.relayCell(cellKey, 'ContainerUpdate', update);
     else player.peer.sendEvent('ContainerUpdate', update);
+    if (packOf) this.relayFollowerPack(player, packOf, ref.key, update);
     return true;
   }
 
@@ -7860,7 +7947,8 @@ export class WorldState {
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
         : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey), rows !== viewer, this.staleSharedLocal);
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
-      player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
+      player.peer.sendEvent('WorldCellState', player.system ? body
+        : withoutPrivateSpawns(this.followerPacks?.inCellState(player, cellKey, body) ?? body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
         this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed

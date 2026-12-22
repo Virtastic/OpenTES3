@@ -97,6 +97,9 @@ export interface Variant {
   fightSeenBy?: number[];
   /** OT3-900: the ash vampire weakening the copy is stood up with (its row's `weaken`). */
   weaken?: VariantWeaken;
+  /** Finding 740: it was stood up with one character's pack, and this is what the NPC itself had: what
+   *  the holder reads off this body is not anybody else's to be handed. */
+  ownThings?: { id: string; n: number }[];
 }
 
 export type VariantRefusal = 'not_content_ref' | 'bad_phase' | 'cell_full' | 'full';
@@ -280,6 +283,9 @@ export interface PeerVariantRow { ref: string; phase: string; combat?: number; s
   /** OT3-272: recordId -> count the copy carries beyond (+) / short of (-) the original's
    *  inventory: what its phase's quests gave to / took from the NPC (inventory.ts). */
   inv?: Record<string, number>;
+  /** Finding 740: recordId -> count the copy carries instead of the original's inventory: the pack of
+   *  the character it follows (followerpack.ts). */
+  pack?: Record<string, number>;
   /** OT3-271: the original's home cell (the variant stands in another one) and the pose to stand
    *  it up at; an escort's player and AiEscort destination (re-applied by any peer that stands
    *  it up: a region handoff or a peer restart keeps the escort going). */
@@ -299,7 +305,8 @@ export interface PeerVariantRow { ref: string; phase: string; combat?: number; s
  * carries any. Returns the variants in force. None: the body is untouched (byte-identical to today's).
  */
 export function withPeerVariants(body: Record<string, unknown>, variants: readonly Variant[], activeKeys: readonly string[],
-  invOf?: (refKey: string, phase: string) => Record<string, number> | undefined): Variant[] {
+  invOf?: (refKey: string, phase: string) => Record<string, number> | undefined,
+  packOf?: (v: Variant) => Record<string, number> | undefined): Variant[] {
   if (variants.length === 0) return [];
   const active = [...new Set([BASE_PHASE, ...activeKeys])].sort();
   const prior = (body['phaseRefs'] as Record<string, string[]> | undefined) ?? {};
@@ -315,7 +322,8 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
       // only the copy is stood up here, at its pose, tagged [K].
       inForce.push(v);
       if (v.state === 'live') {
-        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(v.pose ? { pose: v.pose } : {}),
+        const pack = packOf?.(v);
+        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(pack ? { pack } : {}), ...(v.pose ? { pose: v.pose } : {}),
           ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}),
           ...(v.stats ? { seed: v.stats } : {}) });
       }
@@ -330,8 +338,8 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
     phaseRefs[v.refKey] = rest.length > 0 ? [...rest].sort() : [NO_PHASE];
     inForce.push(v);
     if (v.state === 'live') {
-      const inv = invOf?.(v.refKey, v.phase);
-      rows.push({ ref: v.refKey, phase: v.phase, ...(v.combat !== undefined ? { combat: v.combat } : {}),
+      const inv = invOf?.(v.refKey, v.phase), pack = packOf?.(v);
+      rows.push({ ref: v.refKey, phase: v.phase, ...(pack ? { pack } : {}), ...(v.combat !== undefined ? { combat: v.combat } : {}),
         ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}),
         ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}), ...(v.weaken ? { weaken: v.weaken } : {}),
         ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}) });

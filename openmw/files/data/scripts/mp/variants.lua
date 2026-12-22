@@ -222,10 +222,20 @@ end
 local function copyInventory(v)
     pcall(function()
         local want, have = {}, {}
-        for _, item in ipairs(types.Actor.inventory(v.orig):getAll()) do
-            want[item.recordId] = (want[item.recordId] or 0) + item.count
+        if v.pack then
+            -- Finding 740: it walks with a character who opened its pack: it has what that pack holds.
+            for rid, n in pairs(v.pack) do
+                if type(rid) == 'string' and type(n) == 'number' and n > 0 then
+                    rid = (variants.toLocal and variants.toLocal(rid) or rid):lower()
+                    want[rid] = (want[rid] or 0) + math.floor(n)
+                end
+            end
+        else
+            for _, item in ipairs(types.Actor.inventory(v.orig):getAll()) do
+                want[item.recordId] = (want[item.recordId] or 0) + item.count
+            end
         end
-        for rid, n in pairs(type(v.inv) == 'table' and v.inv or {}) do
+        for rid, n in pairs(not v.pack and type(v.inv) == 'table' and v.inv or {}) do
             if type(rid) == 'string' and type(n) == 'number' and n == math.floor(n) then
                 rid = rid:lower()
                 want[rid] = math.max(0, (want[rid] or 0) + n)
@@ -361,6 +371,7 @@ function variants.applyCellState(cellKey, rows)
         if r.blow == true and not v.blowDone then v.blow, v.crime = true, r.crime == true end
         v.seed = type(r.seed) == 'table' and r.seed or nil
         v.inv = type(r.inv) == 'table' and r.inv or nil -- OT3-272
+        v.pack = type(r.pack) == 'table' and r.pack or nil -- finding 740
         v.weaken = type(r.weaken) == 'table' and r.weaken or nil -- OT3-900
         -- OT3-271: another cell's original (`from`, `pose`), an escort (`follow`, `escort`)
         v.from = type(r.from) == 'string' and r.from or nil
@@ -449,6 +460,29 @@ function variants.struckCopy(orig, playerId, now)
                 and (tonumber(v.struck) == pid or tonumber(v.combat) == pid)
                 and now - (v.readyAt or now) >= STATS_MIN_INTERVAL then
                 return v.obj
+            end
+        end
+    end
+    return nil
+end
+
+-- Finding 740: something went into or out of the pack of the copy the body names (`ref` + `vphase`). Noted
+-- for the next body stood up from this row. -> the body to change now; nil while it is not stocked yet
+-- (copyInventory then reads the pack) or not here at all.
+function variants.packDelta(data, itemId, dn)
+    if type(data) ~= 'table' or type(data.vphase) ~= 'string' or data.ref == nil then return nil end
+    local okId, origId = pcall(function() return data.ref.id end)
+    if not okId then return nil end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            local orig = v.phase == data.vphase and (v.orig or resolveContentRef(v.refKey)) or nil
+            if orig and orig.id == origId then
+                if v.pack then
+                    local n = (v.pack[itemId] or 0) + dn
+                    v.pack[itemId] = n > 0 and n or nil
+                end
+                if v.state == 'stocked' or v.state == 'ready' then return valid(v.obj) and v.obj or nil end
+                return nil
             end
         end
     end

@@ -17220,6 +17220,25 @@ do
   local oc = {}
   for _, it in ipairs(invs[orig].items) do oc[it.recordId] = (oc[it.recordId] or 0) + it.count end
   check('the original keeps exactly its own inventory', oc.gift_key == nil and oc.gold_001 == 25 and oc.iron_dagger == 1)
+
+  -- OT3-1063 (finding 740): a copy that walks with a character has that character's pack, and what is put in later.
+  variants.toLocal = function(id) return id == 'net:blade' and 'dyn_blade' or id end
+  local function have(obj)
+    local c = {}
+    for _, it in ipairs(invs[obj].items) do c[it.recordId] = (c[it.recordId] or 0) + it.count - (it.removedN or 0) end
+    return c
+  end
+  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'P', pack = { ['net:blade'] = 1, gold_001 = 1 }, inv = { gift_key = 1 } } })
+  variants.tick(10)
+  local pobj = variants.resolve({ ref = orig, vphase = 'P' })
+  check('finding 740: not stocked yet: the change is noted for it, no body to change', variants.packDelta({ ref = orig, vphase = 'P' }, 'potion', 2) == nil)
+  pobj.cell = cell
+  variants.tick(11)
+  local pc = have(pobj)
+  check('finding 740: the copy has the pack, not the original\'s things', pc.dyn_blade == 1 and pc.gold_001 == 1 and pc.potion == 2
+    and pc.iron_dagger == nil and pc.gift_key == nil, tostring(pc.dyn_blade) .. '/' .. tostring(pc.gold_001) .. '/' .. tostring(pc.potion))
+  check('finding 740: stocked: the body to change now', variants.packDelta({ ref = orig, vphase = 'P' }, 'potion', -1) == pobj)
+  check('finding 740: another phase\'s name finds nobody, never the original', variants.packDelta({ ref = orig, vphase = 'Q' }, 'potion', 1) == nil)
   package.loaded['scripts.mp.variants'] = nil
 end
 
@@ -22886,6 +22905,17 @@ do
     check('a purse-only ContainerUpdate applies no item delta (it threw "table index is nil" in a barter); an item one still does',
       ok and #applied == 1 and applied[1] == 'iron dagger:-1', table.concat(applied, ','))
   end
+  -- OT3-1063 (finding 740): the pack of one character's copy of a follower: the copy, never the original.
+  local on = {}
+  local h2 = excerpt(OB, 'handlers.MP_ContainerUpdate = function(data)\n', '\nhandlers.MP_ContainerOpResult', 'local handlers = {}',
+    'return handlers.MP_ContainerUpdate', { resolveBody = function() return { id = 'original' } end, mp = { isSystem = function() return true end },
+      variants = { packDelta = function(d, _, _) return d.vphase == 'K' and { id = 'copy' } or nil end },
+      applyContainerDelta = function(o, itemId, dn) on[#on + 1] = o.id .. ' ' .. itemId .. ':' .. dn end })
+  if h2 then
+    h2()({ ref = 'R', vphase = 'K', delta = { itemId = 'katana', dn = 1 } })
+    h2()({ ref = 'R', vphase = 'gone', delta = { itemId = 'katana', dn = 1 } })
+  end
+  check('finding 740: a ContainerUpdate about a copy changes that copy, or nothing', table.concat(on, ',') == 'copy katana:1', table.concat(on, ','))
 end
 
 -- Finding 20: the holder tick had no per-cell isolation.
