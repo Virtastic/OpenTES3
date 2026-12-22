@@ -2113,6 +2113,42 @@ do
 end
 
 
+-- OT3-1063 finding 606: the built-in player controls, in a world that does not stop for a menu. The attack
+-- button's state was left as it was when the menu opened: a drawn weapon stayed drawn (the peer had
+-- struck at once), and a spell press, meant for one frame, cast again and again until the menu closed.
+do
+  local mode, paused, pressed, onUse = nil, false, false, nil
+  local ctl = { ATTACK_TYPE = { NoAttack = 0, Any = 1 }, controls = { use = 0 } }
+  local stance = 2
+  local mods = {
+    ['openmw.core'] = { isWorldPaused = function() return paused end, magic = { EFFECT_TYPE = { Paralyze = 'p' } } },
+    ['openmw.debug'] = { isGodMode = function() return true end },
+    ['openmw.input'] = { ACTION_TYPE = {}, registerAction = function() end, registerTrigger = function() end,
+      registerTriggerHandler = function() end, registerActionHandler = function(_, f) onUse = f end,
+      getRangeActionValue = function() return 0 end, getBooleanActionValue = function(k) return k == 'Use' and pressed end },
+    ['openmw.self'] = ctl,
+    ['openmw.storage'] = { playerSection = function() return { get = function() return true end } end },
+    ['openmw.ui'] = {}, ['openmw.async'] = { callback = function(_, f) return f end },
+    ['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return stance end },
+      Player = { CONTROL_SWITCH = {}, getControlSwitch = function() return true end } },
+    ['openmw.interfaces'] = { UI = { MODE = {}, WINDOW = {}, getMode = function() return mode end } },
+  }
+  local chunk = assert(loadfile('./openmw/files/data/scripts/omw/input/playercontrols.lua'))
+  setfenv(chunk, setmetatable({ require = function(n) return mods[n] end }, { __index = _G }))
+  local frame = chunk().engineHandlers.onFrame
+  pressed = true; onUse(true); frame()
+  check('finding 606: a spell press casts', ctl.controls.use == 1)
+  mode = 'Dialogue'; frame()
+  check('finding 606: ...once, though a menu opened on the next frame', ctl.controls.use == 0)
+  mode, stance = nil, 1; frame()
+  check('finding 606: the attack button holds the weapon drawn', ctl.controls.use == 1)
+  mode = 'Interface'; frame()
+  check('finding 606: a menu over a running world lets the blow go, as the peer does', ctl.controls.use == 0)
+  mode = nil; frame(); mode, paused = 'Interface', true; frame()
+  check('finding 606: single player stops the world with the menu: the weapon stays drawn, as in the original', ctl.controls.use == 1)
+end
+
+
 print('world.lua -- dayspassed counts from the vanilla start, on every engine alike')
 do
   package.loaded['scripts.mp.world'] = nil

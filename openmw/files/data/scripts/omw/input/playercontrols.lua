@@ -230,6 +230,11 @@ local function onFrame(_)
     end
     if combatAllowed() then
         processAttacking()
+    elseif I.UI.getMode() and not core.isWorldPaused() and not combatControlsOverridden then
+        -- The world goes on under this menu (multiplayer), so a press left standing would go on too: a
+        -- weapon held drawn, and a spell cast again and again until the menu closes.
+        self.controls.use = self.ATTACK_TYPE.NoAttack
+        startUse = false
     end
     attemptToJump = false
 end
