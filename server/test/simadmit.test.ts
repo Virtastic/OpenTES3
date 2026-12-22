@@ -60,6 +60,17 @@ test('sim/real floor: needs enough frames, clears at floor + 0.05', () => {
   assert.equal(v.admit({ cellKey: '1,1', held: false, rank: 0, region: 'world', loads: [load('world', 10)] }).ok, true);
 });
 
+// OT3-1063 finding 659: live, the only player of an empty world was told it was at capacity ("cells":0,
+// sim/real 0.79): the slow half minute was the load of the city they had just left.
+test('finding 659: a peer that holds nothing is never busy, whatever its last half minute was like', () => {
+  const v = valve(72, 0.9);
+  const q = (cells: number, sr: number) => v.admit({ cellKey: '-3,-2', held: false, rank: 0, region: 'world', loads: [load('world', cells, sr)] }).ok;
+  assert.equal(q(0, 0.79), true);
+  assert.equal(q(9, 0.79), false, 'with somebody in it, it is protected as before');
+  assert.equal(q(0, 0.79), true, 'they left: free at once, no hysteresis');
+  assert.deepEqual(v.busyRegions(), []);
+});
+
 test('static regions judge the cell\'s region; a cluster (no region) is refused only when every slot is busy', () => {
   const v = valve(50);
   const loads = [load('west', 60), load('east', 10)];

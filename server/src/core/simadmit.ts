@@ -135,6 +135,9 @@ export class SimAdmission {
     // looked like (sim/real is judged for the players it would slow down, and there are none).
     const sr = l.heldCells > 0 && l.recent !== undefined && l.recent.frames >= MIN_FRAMES ? l.recent.simReal : undefined;
     let now: 'cells' | 'sim_real' | undefined;
+    // OT3-1063 finding 659: holding nothing, it slows nobody down: its last half minute is the load of
+    // the cells somebody has just left (live: the only player of an empty world was sent to the queue).
+    if (l.heldCells === 0) { this.busy.delete(l.region); return undefined; }
     if (budget > 0 && l.heldCells >= budget) now = 'cells';
     else if (this.s.minSimReal > 0 && sr !== undefined && sr < this.s.minSimReal) now = 'sim_real';
     else if (was !== undefined) {
