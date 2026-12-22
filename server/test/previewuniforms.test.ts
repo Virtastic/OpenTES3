@@ -1,0 +1,22 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-2450: the inventory figure and the race preview (MWRender::CharacterPreview) are a scene of their own under the engine's
+// root. What the world's scene root gives every draw they must give too, or a draw keeps the last one's value; and what
+// the engine's root says of the weather outside must not reach them.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const dir = join(import.meta.dirname, '..', '..', 'openmw', 'apps', 'openmw', 'mwrender');
+const skip = existsSync(dir) ? {} : { skip: 'openmw/ is not part of the server image' };
+
+test('the inventory figure gives every value the scene root gives, and is lit as on a clear day whatever the weather', skip, () => {
+  const given = (file: string, on: RegExp): Map<string, string> => new Map([...readFileSync(join(dir, file), 'utf8').matchAll(on)].map((m) => [m[1]!, m[2]!]));
+  const world = given('renderingmanager.cpp', /sceneRoot->getOrCreateStateSet\(\)->addUniform\(\s*new osg::Uniform\("(\w+)", ([^;]+)\)\);/g);
+  const figure = given('characterpreview.cpp', /stateset->addUniform\(\s*new osg::Uniform\("(\w+)", ([^;]+)\)\);/g);
+  assert.ok(world.has('emissiveMult') && world.has('skinAmount'), 'the scene root is read');
+  for (const [name, value] of world) assert.equal(figure.get(name), value, name);
+  assert.equal(figure.get('sunDirectness'), '1.f');
+  assert.equal(figure.get('webDayCap'), '0.f');
+});
