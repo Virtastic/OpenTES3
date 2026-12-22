@@ -563,6 +563,8 @@ export function privateSpawnSweep(s: { charId: string; at: number; by?: string; 
   return now - s.at > ttlMs ? 'timeout' : undefined;
 }
 
+type PrivateAsk = { id: number; charId: string; by: string; left: number; at: number; x: number; y: number; z: number; to?: number };
+
 /** Finding 636: how long a counted spawn waits for a character who does not come back. */
 const COUNTED_SPAWN_TTL_MS = 60 * 24 * 3600_000;
 
@@ -3772,11 +3774,11 @@ export class WorldState {
           }
           if ([...this.privateSpawns.values()].some((s) => spawnInWorld(s, world) && s.recordId === recordId)) return;
           const now = Date.now();
-          const asked = this.privateAsks.get(`${at.cellKey}|${recordId}`)?.some((a) => spawnInWorld(a, world) && now - a.at < 60_000);
+          const asked = this.privateAsks.get(`${at.cellKey}|${recordId}`)?.some((a) => spawnInWorld(a, world) && (a.to === undefined || now - a.at < 60_000));
           const holder = this.authority.holderOf(at.cellKey);
           const to = holder === undefined ? undefined : this.roster.get(holder);
           if (asked || to?.system !== true || p.inWorld !== true) return;
-          this.notePrivateAsk(p, at.cellKey, recordId, 1);
+          this.notePrivateAsk(p, at.cellKey, recordId, 1, at, to.id);
           to.peer.sendEvent('QuestSpawn', { recordId, cellKey: at.cellKey, x: at.x, y: at.y, z: at.z, count: 1, forId: p.id,
             private: true, phase: WorldState.ownKey(world) });
           log('info', 'world.owed_spawn_restored', { recordId, cellKey: at.cellKey, by: p.name });
@@ -3784,8 +3786,9 @@ export class WorldState {
       }
     }
   }
-  /** OT3-278: the private asks forwarded to a holder and not named yet: cellKey|recordId -> asks. */
-  private privateAsks = new Map<string, { id: number; charId: string; by: string; left: number; at: number }[]>();
+  /** OT3-278: the private asks forwarded to a holder and not named yet: cellKey|recordId -> asks. `to`: the
+   *  sim peer that has it; undefined while none does (finding 889, replayPrivateAsks). */
+  private privateAsks = new Map<string, PrivateAsk[]>();
   /** Finding 120 (OT3-1584): the peer tag a private spawn of `world` stands under; the avatars
    *  that see that world carry it too while it has one (reconcileOwnTags), and nobody else. */
   static ownKey(world: string): string { return `own:${world}`; }
@@ -3836,14 +3839,35 @@ export class WorldState {
     for (const id of [...this.ownSent.keys()]) if (!seen.has(id)) this.ownSent.delete(id);
     for (const id of [...this.petsShown.keys()]) if (!seen.has(id)) this.petsShown.delete(id);
   }
-  private notePrivateAsk(player: Player, cellKey: string, recordId: string, count: number): void {
+  private notePrivateAsk(player: Player, cellKey: string, recordId: string, count: number, at: { x: number; y: number; z: number }, to?: number): void {
     const k = `${cellKey}|${recordId.toLowerCase()}`;
     const now = Date.now();
-    const list = (this.privateAsks.get(k) ?? []).filter((a) => now - a.at < 60_000);
+    const list = (this.privateAsks.get(k) ?? []).filter((a) => a.to === undefined || now - a.at < 60_000);
     // Finding 120: the spawn belongs to the WORLD the asker sees (a party follower: the anchor's),
     // the one it is shown in; owned by the follower's own character it was shown to nobody.
-    list.push({ id: player.id, charId: this.viewerOf(player, cellKey) ?? player.charId, by: player.charId, left: Math.max(1, Math.min(count, MAX_HUMAN_ACTOR_SPAWN_COUNT)), at: now });
+    list.push({ id: player.id, charId: this.viewerOf(player, cellKey) ?? player.charId, by: player.charId, left: Math.max(1, Math.min(count, MAX_HUMAN_ACTOR_SPAWN_COUNT)), at: now,
+      x: at.x, y: at.y, z: at.z, ...(to !== undefined ? { to } : {}) });
     this.privateAsks.set(k, list.slice(-16));
+  }
+  /** Finding 889, every sim-peer pass: AN ACTOR A SCRIPT PLACED WHILE NOBODY SIMULATED THE CELL. The script asks
+   *  once. An ask made in an outage, or one its peer had not named when it died, was forgotten: a hunter
+   *  `huntercount` already held never stood, and BM_Ceremony2 waits for zero. The next holder is asked for it. */
+  private replayPrivateAsks(): void {
+    const now = Date.now();
+    for (const [k, all] of [...this.privateAsks]) {
+      const cut = k.lastIndexOf('|'), cellKey = k.slice(0, cut), recordId = k.slice(cut + 1);
+      const holder = this.authority.holderOf(cellKey), to = holder === undefined ? undefined : this.roster.get(holder);
+      const list = all.filter((a) => now - a.at < (a.to === undefined ? WorldState.PRIVATE_SPAWN_TTL_MS : 60_000));
+      for (const a of list) {
+        if (a.to !== undefined && this.roster.get(a.to) === undefined) delete a.to; // it died with the ask
+        if (a.to !== undefined || to?.system !== true) continue;
+        a.to = to.id;
+        a.at = now;
+        to.peer.sendEvent('QuestSpawn', { recordId, cellKey, x: a.x, y: a.y, z: a.z, count: a.left, forId: a.id, private: true, phase: WorldState.ownKey(a.charId) });
+        log('info', 'world.actor_spawn_after_outage', { recordId, cellKey, to: to.name, count: a.left });
+      }
+      if (list.length > 0) this.privateAsks.set(k, list); else this.privateAsks.delete(k);
+    }
   }
   private takePrivateAsk(forId: number | undefined, cellKey: string, recordId: string): { id: number; charId: string; by?: string } | undefined {
     if (forId === undefined) return undefined;
@@ -3863,7 +3887,7 @@ export class WorldState {
    *  that just left; called on the sim-peer pass with none. */
   sweepPrivateSpawns(gone?: string): number {
     const n = this.sweepPrivateSpawnsOnly(gone);
-    if (gone === undefined) { this.restoreOwedSpawns(); this.sweepDueResets(); } // findings 481, 483
+    if (gone === undefined) { this.replayPrivateAsks(); this.restoreOwedSpawns(); this.sweepDueResets(); } // findings 481, 483
     this.reconcileOwnTags(); // finding 120: also follows party and cell changes, within a pass
     return n;
   }
@@ -5635,14 +5659,16 @@ export class WorldState {
         return;
       }
       const holder = this.authority.holderOf(cellKey);
-      if (holder === undefined && this.outageHolds(cellKey, player)) { // OT3-278: the peer spawns it once it is back
+      if (holder === undefined && (this.outageHolds(cellKey, player) || (isPrivate && this.simExpected()))) { // OT3-278: the peer spawns it once it is back
+        // Finding 889: the script asks once, and may have counted it (hunterScript: `huntercount`).
+        if (isPrivate) this.notePrivateAsk(player, cellKey, recordId, count, { x, y, z });
         player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'unsimulated' });
         return;
       }
       const to = (holder === undefined ? undefined : this.roster.get(holder)) ?? player; // no simulator: the asker's own engine
       if (isPrivate && to.system === true) {
         // OT3-278: the holder names it back with `forId`; only an ask we forwarded is honoured.
-        this.notePrivateAsk(player, cellKey, recordId, count);
+        this.notePrivateAsk(player, cellKey, recordId, count, { x, y, z }, to.id);
         // Finding 120: tagged with its world's own key, not the phase key friends may share (or
         // none in an unphased cell, which met every avatar): only the avatars shown it meet it.
         const phase = WorldState.ownKey(this.viewerOf(player, cellKey) ?? player.charId);
