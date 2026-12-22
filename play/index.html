@@ -3756,8 +3756,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // the old monitor's pixel count: soft on the denser screen, 2x the pixels for nothing on the
    // other. A one-shot resolution query re-armed at each change routes it through the same
    // debounced resize path (render size, SSAA, GUI scale).
+   // Finding 1318: and a look once a second. Chromium changed the ratio and told no query until the size changed too.
    function omwWatchDpr(win, onChange){
-     if (!win || typeof win.matchMedia !== 'function') return;
+     if (!win) return;
+     var seen = win.devicePixelRatio;
+     var look = function(){ if (win.devicePixelRatio !== seen) { seen = win.devicePixelRatio; onChange(); } };
+     if (typeof win.setInterval === 'function') win.setInterval(look, 1000);
+     if (typeof win.matchMedia !== 'function') return;
      var arm = function(){
        var mq;
        try { mq = win.matchMedia('(resolution: ' + (win.devicePixelRatio || 1) + 'dppx)'); } catch (e) { return; }
@@ -3766,7 +3771,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        var h = function(){
          if (fired) return; fired = true;
          try { if (mq.removeEventListener) mq.removeEventListener('change', h); else if (mq.removeListener) mq.removeListener(h); } catch (e) {}
-         onChange(); arm();
+         look(); arm();
        };
        if (mq.addEventListener) mq.addEventListener('change', h); else if (mq.addListener) mq.addListener(h);
      };
