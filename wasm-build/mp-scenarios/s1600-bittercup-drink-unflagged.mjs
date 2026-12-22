@@ -10,7 +10,9 @@
 //   DRINK: activate:artifact_bittercup_01 (the engine's own activation: the server sees the
 //     ObjectActivated of that ref), then bot:msgbox:0 ("Drink from the Bitter Cup").
 //   VERDICT: some base attribute rises by exactly 20, and the server logs no
-//     state.implausible_gain stat_raise / attr_no_level for A after the drink.
+//     state.implausible_gain stat_raise and no state.progress_implausible attr_no_level for A after
+//     the drink. A raise with no cause is noted late (held 10 s and judged on the next state event or
+//     at logout; the attribute after 30 s), so A waits and logs out before the log is read.
 // THE HOOKS: activate:, bot:msgbox:, attrof:. The stat-raise-refs table is a peer table (tier2
 // rebuild with finding 192's tables). RETAIL DATA + the managed sim peer, TEST_HOOKS engine.
 // Unrun at commit time.
@@ -36,6 +38,10 @@ export function drank(before, after) {
   return up.length === 1 ? null : `want one attribute +${RAISE}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`;
 }
 
+/** Both signals since `since` (ISO): stat_raise is a state.implausible_gain, attr_no_level a state.progress_implausible. */
+const flagsSince = (ctx, name, since) => statFlags([...srvEvents(ctx, 'state.implausible_gain', 1e9), ...srvEvents(ctx, 'state.progress_implausible', 1e9)], name)
+  .filter((e) => String(e.ts) >= since);
+
 async function attrOf(c, id) {
   await c.eval("if (window.omw.state) window.omw.state.attrOf = ''; 1");
   await c.cmd(`attrof:${id}`);
@@ -52,7 +58,7 @@ export default async function run(ctx) {
   await a.dismissTour(3_000).catch(() => {});
   await ctx.sleep(3_000);
   const before = await attrs(a);
-  const flags0 = statFlags(srvEvents(ctx, 'state.implausible_gain', 1e9), a.name).length;
+  const since = new Date().toISOString();
 
   await a.cmd(`activate:${CUP}`);
   const until = Date.now() + 15_000;
@@ -67,9 +73,12 @@ export default async function run(ctx) {
   await ctx.sleep(5_000);
   const after = await attrs(a);
   assert.equal(drank(before, after), null, drank(before, after) ?? '');
-  await ctx.sleep(5_000);
-  const flags = statFlags(srvEvents(ctx, 'state.implausible_gain', 1e9), a.name).slice(flags0);
+  await ctx.sleep(33_000); // past ATTR_LEVEL_MS (30 s, swept every 2 s)
+  const errs = a.luaErrors();
+  a.close(); // the logout judges whatever is still held
+  await ctx.sleep(8_000);
+  const flags = flagsSince(ctx, a.name, since);
   assert.equal(flags.length, 0, `the Bittercup's +${RAISE} was flagged (finding 192): ${JSON.stringify(flags)}`);
-  assert.equal(a.luaErrors().length, 0, 'Lua errors:\n' + a.luaErrors().join('\n'));
+  assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   ctx.log(`PASS: the Bittercup raised one attribute by ${RAISE}, no stat_raise`);
 }
