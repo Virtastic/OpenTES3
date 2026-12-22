@@ -2209,7 +2209,8 @@ namespace
         {
             const PassTarget t = targetFor(cam, state, &info);
             openRttReport(cam, t);
-            oneShots.begin(cam, scene.waitingDraws()); // OT3-2084
+            // OT3-2084
+            oneShots.begin(cam, scene.waitingDraws(), t.surface || t.color.empty() ? nullptr : t.color.front()->id);
             if (cam)
                 observer().watch(cam);
             if (!beginPostScene(cam, state, t)) // WG10: the scene camera renders into the post targets
@@ -4859,6 +4860,13 @@ namespace MWRender::WebGpu
     bool rttIncomplete(const osg::Camera* camera)
     {
         return Scene::instance().ready() && gRecorder.oneShots.incomplete(camera);
+    }
+
+    // OT3-2084: a render-to-texture picture that is to be copied once (a local map tile into the world map,
+    // globalmap.cpp) is not there yet, or has a hole.
+    bool rttTextureWaiting(const osg::Texture* texture)
+    {
+        return omw::wg::deviceStarting() || (Scene::instance().ready() && !gRecorder.oneShots.whole(texture));
     }
 }
 

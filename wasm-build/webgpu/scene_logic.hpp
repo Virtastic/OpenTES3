@@ -43,6 +43,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1057,33 +1058,45 @@ namespace OmwWgpu
     // the race preview, a local map tile) does not, and its picture kept the hole. This remembers, for
     // each render-to-texture camera, whether its newest frame skipped such a draw (waitingDraws grew
     // between begin and end) or had no surface to record into (lost): the engine asks before it switches
-    // the camera off (MWRender::WebGpu::rttIncomplete).
+    // the camera off (MWRender::WebGpu::rttIncomplete). `target`: the texture the camera draws into, for
+    // what copies it once (the world map takes a local map tile: whole).
     class OneShotPasses
     {
     public:
         void newFrame() { ++mFrame; }
         // `waiting`: PipelineStats::waitingDraws now. Closes the pass before, if it is still open.
-        void begin(const void* camera, std::uint64_t waiting)
+        void begin(const void* camera, std::uint64_t waiting, const void* target = nullptr)
         {
             end(waiting);
             Entry& e = entryOf(camera);
             mOpen = &e;
+            mTarget = target;
             mAtBegin = waiting;
         }
         void end(std::uint64_t waiting)
         {
-            if (mOpen && waiting != mAtBegin)
+            if (!mOpen)
+                return;
+            if (waiting != mAtBegin)
                 mOpen->incomplete = true;
+            if (mTarget && mOpen->incomplete)
+                mWhole.erase(mTarget);
+            else if (mTarget)
+                mWhole.insert(mTarget);
             mOpen = nullptr;
         }
+        // The newest frame drawn into the texture lacks nothing (false: never drawn into).
+        bool whole(const void* target) const { return mWhole.count(target) != 0; }
         void lost(const void* camera) { entryOf(camera).incomplete = true; }
         bool incomplete(const void* camera) const
         {
             const auto it = mCameras.find(camera);
             return it != mCameras.end() && it->second.incomplete;
         }
+        // A camera or a texture that is gone: its address may come back as another one.
         void forget(const void* camera)
         {
+            mWhole.erase(camera);
             const auto it = mCameras.find(camera);
             if (it == mCameras.end())
                 return;
@@ -1110,7 +1123,9 @@ namespace OmwWgpu
             return e;
         }
         std::unordered_map<const void*, Entry> mCameras;
+        std::unordered_set<const void*> mWhole; // textures
         Entry* mOpen = nullptr;
+        const void* mTarget = nullptr;
         std::uint64_t mAtBegin = 0;
         std::uint64_t mFrame = 1;
     };

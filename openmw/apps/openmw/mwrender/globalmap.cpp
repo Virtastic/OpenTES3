@@ -35,6 +35,15 @@
 
 #include "vismask.hpp"
 
+#ifdef OMW_WEBGPU
+// OT3-2084: the WebGPU engine (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines this): the picture a camera
+// draws into this texture is not there yet, or lacks a draw whose pipeline is still compiling.
+namespace MWRender::WebGpu
+{
+    bool rttTextureWaiting(const osg::Texture* texture);
+}
+#endif
+
 namespace
 {
 
@@ -73,9 +82,11 @@ namespace
     class CameraUpdateGlobalCallback : public SceneUtil::NodeCallback<CameraUpdateGlobalCallback, osg::Camera*>
     {
     public:
-        CameraUpdateGlobalCallback(MWRender::GlobalMap* parent)
+        // tile: the local map tile the camera copies, null for anything that is there already.
+        CameraUpdateGlobalCallback(MWRender::GlobalMap* parent, osg::ref_ptr<osg::Texture2D> tile)
             : mRendered(false)
             , mParent(parent)
+            , mTile(std::move(tile))
         {
         }
 
@@ -91,6 +102,20 @@ namespace
                 return;
             }
 
+#ifdef OMW_WEBGPU
+            // OT3-2084: the cell is explored in the frame its tile is first drawn, and a WebGPU tile can take
+            // some frames to be whole. Copied before that, the cell stayed blank or patchy on the world map (and
+            // in the save). Not culled while it waits; bounded, as the tile's own wait is (localmap.cpp).
+            constexpr int kMaxFramesHeld = 1200;
+            if (mTile && mFramesHeld < kMaxFramesHeld && MWRender::WebGpu::rttTextureWaiting(mTile))
+            {
+                ++mFramesHeld;
+                node->setNodeMask(MWRender::Mask_UpdateVisitor);
+                return;
+            }
+            node->setNodeMask(MWRender::Mask_RenderToTexture);
+#endif
+
             traverse(node, nv);
 
             mRendered = true;
@@ -98,7 +123,9 @@ namespace
 
     private:
         bool mRendered;
+        int mFramesHeld = 0;
         MWRender::GlobalMap* mParent;
+        osg::ref_ptr<osg::Texture2D> mTile;
     };
 
     std::vector<char> writePng(const osg::Image& overlayImage)
@@ -348,7 +375,8 @@ namespace MWRender
         else
             camera->setClearMask(GL_NONE);
 
-        camera->setUpdateCallback(new CameraUpdateGlobalCallback(this));
+        camera->setUpdateCallback(
+            new CameraUpdateGlobalCallback(this, texture && !texture->getImage() ? texture : nullptr));
 
         // NO PIXEL_BUFFER FALLBACK. PIXEL_BUFFER_RTT is a pbuffer, which does not exist under
         // WebGL at all -- so on this build the second argument names a path that cannot

@@ -56,7 +56,7 @@ test('OT3-2084: the world map overlay makes its pipeline at once, also over one 
 test('OT3-2084: the bridge knows which camera\'s last pass waited', opts, () => {
   const bridge = read(DIR, 'osg', 'osg_wgpu_bridge.cpp');
   const open = body(bridge, 'bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)');
-  srcMatch(open, /oneShots\.begin\(cam, scene\.waitingDraws\(\)\);/);
+  srcMatch(open, /oneShots\.begin\(cam, scene\.waitingDraws\(\), t\.surface \|\| t\.color\.empty\(\) \? nullptr : t\.color\.front\(\)->id\);/);
   srcMatch(open, /oneShots\.lost\(info\.getCurrentCamera\(\)\);\s*return false;/);
   srcMatch(body(bridge, 'void endFrame()\n'), /oneShots\.end\(Scene::instance\(\)\.waitingDraws\(\)\);\s*oneShots\.newFrame\(\);/);
   srcMatch(bridge, /oneShots\.forget\(object\);/);
@@ -90,4 +90,18 @@ test('OT3-2084: a composite map stops at a layer that waits and goes on from it 
   // The premise (OT3-811): the renderer queues a map again that is not finished.
   const cmr = join(ROOT, 'openmw', 'components', 'terrain', 'compositemaprenderer.cpp');
   if (existsSync(cmr)) srcMatch(read(cmr), /if \(node->mCompiled < node->mDrawables\.size\(\)\)\s*mCompileSet\.insert\(node\);/);
+});
+
+test('OT3-2084: the world map copies a minimap tile once the tile is whole, not in the tile\'s first frame', opts, () => {
+  const gm = read(MW, 'globalmap.cpp');
+  const cb = body(gm, 'void operator()(osg::Camera* node, osg::NodeVisitor* nv)');
+  const hold = cb.search(/if \(mTile && mFramesHeld < kMaxFramesHeld && MWRender::WebGpu::rttTextureWaiting\(mTile\)\)/);
+  assert.ok(hold > 0 && hold < cb.indexOf('mRendered = true;'), 'asked before the only frame it draws');
+  // Updated, not culled, while it waits: vismask.hpp keeps Mask_UpdateVisitor out of the view's cull mask.
+  srcMatch(cb, /node->setNodeMask\(MWRender::Mask_UpdateVisitor\);[\s\S]*return;[\s\S]*node->setNodeMask\(MWRender::Mask_RenderToTexture\);/);
+  srcMatch(read(MW, 'renderingmanager.cpp'), /auto mask = ~\(Mask_UpdateVisitor \| Mask_SimpleWater\);/);
+  // Only a tile is waited for: the overlay a save brings is a file image, and a clear has no texture.
+  srcMatch(gm, /new CameraUpdateGlobalCallback\(this, texture && !texture->getImage\(\) \? texture : nullptr\)/);
+  srcMatch(body(read(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'bool rttTextureWaiting(const osg::Texture* texture)'),
+    /return omw::wg::deviceStarting\(\) \|\| \(Scene::instance\(\)\.ready\(\) && !gRecorder\.oneShots\.whole\(texture\)\);/);
 });

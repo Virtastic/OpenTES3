@@ -353,6 +353,31 @@ int main()
         CHECK(!passes.incomplete(&doll));
     });
 
+    run("the world map copies a minimap tile once the tile is whole (OT3-2084)", [] {
+        PipelineStats st;
+        OneShotPasses passes;
+        int camera = 0, tile = 0;
+        CHECK(!passes.whole(&tile)); // not drawn yet: the overlay would copy an empty texture
+        auto pass = [&](int waits) {
+            passes.newFrame();
+            passes.begin(&camera, st.waitingDraws, &tile);
+            for (int i = 0; i < waits; ++i)
+                st.onWaitingDraw();
+            passes.end(st.waitingDraws);
+        };
+        pass(2);
+        CHECK(!passes.whole(&tile));
+        pass(0);
+        CHECK(passes.whole(&tile));
+        passes.forget(&camera); // the tile outlives its camera (LocalMap::cleanupCameras)
+        CHECK(passes.whole(&tile));
+        pass(1); // drawn again, with a hole
+        CHECK(!passes.whole(&tile));
+        pass(0);
+        passes.forget(&tile);
+        CHECK(!passes.whole(&tile));
+    });
+
     run("a one-shot pass of a small program makes its pipeline at once (OT3-2084)", [] {
         PipelineStats st;
         st.beginFrame(1);
