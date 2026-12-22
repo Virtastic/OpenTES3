@@ -31,7 +31,7 @@ test('quest audit: every imperial and misc plan: nothing a stage needs can be ta
 // Finding 495 on the retail data: EB_Unrequited's shop watch runs on the character's own client.
 test('finding 495 on the retail masters: gadaynscript is client class', { skip }, async () => {
   const { files } = await retail();
-  const { scan, loadOverrides, DEFAULT_OVERRIDES } = await import('../tools/scan-quests.mjs' as string) as {
-    scan: (f: string[], o: object) => { scriptClasses: Record<string, { run: string }> }; loadOverrides: (f: string) => object; DEFAULT_OVERRIDES: string };
-  assert.equal(scan(files, { overrides: loadOverrides(DEFAULT_OVERRIDES) }).scriptClasses['gadaynscript']?.run, 'client');
+  const { scan } = await import('../tools/scan-quests.mjs' as string) as {
+    scan: (f: string[]) => { scriptClasses: Record<string, { run: string }> } };
+  assert.equal(scan(files).scriptClasses['gadaynscript']?.run, 'client');
 });

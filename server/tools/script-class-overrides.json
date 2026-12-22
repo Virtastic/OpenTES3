@@ -110,6 +110,11 @@
    "run": "client",
    "reason": "OT3-1063 finding 182: the Dwemer Coherer in the TR_ShowPower power box (act_dwe_powerbox00) hides itself until act_dwe_powerbox00.PowerOn is 1, a local the client-class powerboxScript sets when the character places the coherer. On the peer PowerOn stayed 0, so the peer kept the coherer disabled over the client's Enable: the placed coherer never showed. The character's client runs it against its own box.",
    "textHash": "9902f202af64d558"
+  },
+  "fallingscript": {
+   "run": "both",
+   "reason": "OT3-1063 finding 644: Tarhiel's fall outside Seyda Neen (agronian guy). The script reads the player's distance, so it was client class; the server refuses a client's Enable of him in a cell the sim peer holds (he is no phase ref), and Fall is not an effect it knows, so with script classes on nobody ever saw him fall. His platform is one shared static and the fall is one event for everybody near (finding 027): the peer drops its own copy, as it does with script classes off, and each client's copy of the script plays his cries.",
+   "textHash": "b7f659c8e9d17781"
   }
  }
 }

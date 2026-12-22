@@ -16,4 +16,4 @@
   Retail diff: those five refs, and `enable`/`disable` on two of Ignatius Flaccus's centurions that were phase refs already.
 - **Proof:** questscan.test.ts "finding 643" (fails before), ambush.test.ts (server, both tables). That the peer's copy then
   takes the `StartCombat` order is by reading finding 177's table. Peer image rebuild. Not played.
-- **Left alone:** Tarhiel (`fallingScript`) has no fight. See docs/quest-audit/side-quests.md.
+- **Not this rule:** Tarhiel (`fallingScript`) has no fight. He is finding 644.

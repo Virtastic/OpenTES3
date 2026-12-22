@@ -45,7 +45,7 @@ export async function auditPlans(presets: string[], ids?: RegExp): Promise<Row[]
 async function audit(): Promise<Awaited<NonNullable<typeof cached>>> {
   const r = await retail();
   const scanner = await import('../tools/scan-quests.mjs' as string) as {
-    scan: (f: string[], o: object) => Tables; loadOverrides: (f: string) => object; DEFAULT_OVERRIDES: string;
+    scan: (f: string[]) => Tables;
     parseScript: (t: string) => { stagesSet: { quest: string; index: number }[] };
     killStages: (t: string) => { quest: string; actor: string }[]; choiceAnswerStages: (d: Dial, i: Info) => { quest: string }[] };
   const { decodeCond } = await import('../tools/quest-plans.mjs' as string) as { decodeCond: (c: Cond) => Decoded };
@@ -55,7 +55,7 @@ async function audit(): Promise<Awaited<NonNullable<typeof cached>>> {
   const { PRESETS } = await import(pathToFileURL(join(DIR, '_qmrun.mjs')).href) as { PRESETS: Record<string, { test: (p: unknown) => boolean }> };
   const { buildPlans } = await import('../tools/quest-plans.mjs' as string) as { buildPlans: (f: string[], o: object) => { plans: Plan[] } };
   const db = r.db as unknown as Db;
-  const T = scanner.scan(r.files, { overrides: scanner.loadOverrides(scanner.DEFAULT_OVERRIDES) });
+  const T = scanner.scan(r.files); // no `overrides`: the default file. scan() takes a path there, and an object read as no overrides at all
 
   const actors = new Map<string, Actor>();
   const holders = new Map<string, string[]>(); // item -> the containers and actors that carry it
