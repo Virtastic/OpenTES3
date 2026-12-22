@@ -2815,7 +2815,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      farlamps: { q: /[?&]farlamps=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^object paging lamps = true$/m },
      plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m },
      watercut: { q: /[?&]watercut=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web refraction sky = false$/m },
-     rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^rain ripple detail = 1$/m }
+     rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^rain ripple detail = 1$/m },
+     animblend: { q: /[?&]animblend=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^smooth animation transitions = true$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -5271,6 +5272,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // MP: 7168 so a friend stays drawn across a cell (backlog 348); solo keeps 4096 on mid/high.
            'actors processing range = ' + (ENV.OPENMW_MP_URL ? TIER.actors : (TIER.actors === '7168' ? '4096' : TIER.actors)) + '\n' +
            (__outdoor('todease') ? 'web ease time of day = true\n' : '') + // OT3-1515: dawn and dusk without bends (off until the maintainer's yes; ?todease=1)
+           (__outdoor('animblend') ? 'smooth animation transitions = true\n' : '') + // OT3-2570: people ease from one movement into the next (off until the maintainer's yes; ?animblend=1)
            (__outdoor('blizzard') ? 'web blizzard anchor = true\n' : '') + // OT3-1651: flakes stay put as you walk (off until the maintainer's yes; ?blizzard=1)
            // 347: waitdialog.cpp:193 autosaves on every Rest/Wait and statemanagerimp refuses
            // in MP with a "Saving is disabled in multiplayer" message box. Off at the baseline

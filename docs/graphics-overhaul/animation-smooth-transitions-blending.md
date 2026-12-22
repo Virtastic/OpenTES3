@@ -1,23 +1,27 @@
 # Animation blending: actors snap between poses; OpenMW's blend rules ship but are off (OT3-1065, pass 58)
 
-**Priority: P2** (AB1), **P3** (AB2). Look track, next tier after the top 10. Notes only, no run; read from the
+**Priority: P2** (AB1), **P3** (AB2). Look track, next tier after the top 10. The parts below "What we have now" are read from the
 engine code, `openmw/files/settings-default.cfg` and `fsroot/resources/vfs/`.
 
-## Where this stands (pass 326, 2026-12-22)
+## Where this stands (OT3-2570, 2026-12-22)
 
-**Still off, and nobody had picked it up since pass 58.** Code, rules file and setting were read again and still fit together. Every person and creature
-in the game snaps between movements, on every tier.
+**The switch is in: `?animblend=1`, off on every tier,** on the live `[fx] off` list. Page and server only, no engine rebake. **Never seen in the game yet**; scenario s2570 films
+the same movements without and with it. On for everybody is the maintainer's question (row 72), after seeing the films.
 
-- **Draft:** `~/opentes3-work/gfx-diffs-combined/smooth-movement-changes.diff`. A look like the others: `?animblend=1`, off on every tier, on the live off
-  list, in `fx=` of the telemetry. Page and server only, **no engine rebake**. Its page and server tests pass (59 of 59). Never run in the game.
-- **Before it may be on for everybody,** somebody has to see it move; stills cannot show it. Look at: a guard who starts to walk, a friend who draws and swings, a
-  fighter who falls, the player's own hands in first person, a jump, sneaking, and the figure in the inventory (its rules say 0 seconds).
-- **What it changes and what not:** hits, sounds and speed come from the animation itself and stay the same (read, below). An attack's first tenth of a second
-  looks different, because the arm starts from where it was.
-- **Cost:** small, by reading: one more blend a bone for a quarter of a second, and a few small allocations when a movement changes. **Not measured.** The place to measure is a
-  crowd, on low (s989 with and without the switch).
-- **When:** the switch can go in now, since it touches no engine code. On by default is the maintainer's question (row 72), after Christmas unless the motion has
-  been seen before.
+What is below was measured outside the game: the engine's own blend code and loader, built natively, on all 162 retail animation files (people, beast races, creatures, first-person
+hands, werewolf).
+
+- **It eases what it should.** 2,120 changes of movement: the worst bone turns 69 degrees in one frame today, 9.6 with easing (means). No broken pose, and after the easing every
+  bone is exactly where it is today. The sphere centurion still jumps (137 degrees, 156 today). 4,000 weapon and movement changes every 1 to 12 frames: also no broken pose.
+- **What counts stays the same** (read): text keys, the moment a blow lands, its strength, speed, and what is sent to others come from the animation's time, never from the bones. At the
+  hit the weapon hand is at the same place on and off (0.00 units). A friend's figure is eased on the watcher's screen only. The sim peer is told `false` in its own settings.
+- **The exception: the player's own arrows and thrown weapons** leave from the drawn hand. The aim is the same; the starting point moves by 0 to 2 units for a bow or crossbow at 30 to
+  60 frames a second in third person (up to 12 for the bow in first person), and for a knife thrown at once by 13 to 44 at 60 and about 62 at 30, mostly forward or back. The frame rate
+  alone already moves that point by 60 to 70 today.
+- **Cost, natively, 30 people:** about 8 microseconds a person while easing, 5 at rest, 22 on the frame of a change, 12 kB a person. **Not measured in a browser**, where a weak processor may
+  take several times that: s989 at a crowd with `MEASURE_TIER=low`, once plain and once with `MEASURE_AB_QUERY=animblend=1`.
+- **Before it is on for everybody, two engine fixes** (OT3-2571): the blend controllers of an old skeleton are never let go, so each change between first and third person, or into a werewolf,
+  keeps the old skeleton in memory until that person is gone (upstream has the same); and a 0-second rule for the release of a shot, so that thrown weapons start where they do today.
 
 ## What we have now
 

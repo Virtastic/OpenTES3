@@ -26,6 +26,11 @@ test('finding 292: the peer turns on NPC collision avoidance and give-way', () =
   srcMatch(game, /^NPCs give way = true$/m);
 });
 
+test('OT3-2570: the peer never eases between movements: the arrow that hits leaves from its drawn hand', () => {
+  const s = buildPeerSettings();
+  srcMatch(s.slice(s.indexOf('[Game]')), /^smooth animation transitions = false$/m);
+});
+
 test('finding 292: collision avoidance never steers an avatar or a puppet', { skip: !existsSync(ACTORS) }, () => {
   const src = readFileSync(ACTORS, 'utf8');
   const at = src.indexOf('void Actors::predictAndAvoidCollisions');
