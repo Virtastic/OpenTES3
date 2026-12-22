@@ -37,7 +37,7 @@ export default async function run(ctx) {
   await joined(ctx, a, 'A');
   await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'A settled');
   await a.cmd('snapto:' + FAR);
-  await a.waitFor(`String(window.omw.state.cell||"") === "${SAVED}"`, 30_000, 'A at -2,-7');
+  await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(SAVED)}`, 30_000, 'A at -2,-7');
   await ctx.sleep(8_000); // the debounced doc flush
   await a.close();
   await ctx.sleep(3_000);
@@ -46,7 +46,7 @@ export default async function run(ctx) {
   a = await ctx.launchClient('relog-a', '', BOOT);
   const id2 = await joined(ctx, a, 'A relog');
   await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'A relog settled');
-  await a.waitFor(`String(window.omw.state.cell||"") === "${SAVED}"`, 60_000, 'A relog home');
+  await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(SAVED)}`, 60_000, 'A relog home');
   await ctx.sleep(2_000);
   const first = cellChanges(ctx, id2);
   ctx.log(`relog session ${id2} cell changes: ${first.join(' -> ')}`);
