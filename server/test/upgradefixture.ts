@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Fact } from '../src/phase/facts';
+import type { PlayerDoc } from '../src/persist/playerstore';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SERVER = resolve(HERE, '..');
@@ -155,10 +156,15 @@ export function oldTree(commit: string): string {
   const hit = treeCache.get(commit);
   if (hit) return hit;
   const dir = tmpDir(`omw-oldtree-${commit}-`);
-  const tar = spawnSync('sh', ['-c', `git -C "${REPO}" archive ${commit} server/src server/test/helpers.ts server/config.default.toml server/package.json | tar -x -C "${dir}"`], { encoding: 'utf8' });
+  // What the newer builds' sources and helpers also import (an older commit does not have them).
+  const extra = ['server/test/tmpdirs.ts', 'server/tools/tables-schema.json']
+    .filter((f) => spawnSync('git', ['-C', REPO, 'cat-file', '-e', `${commit}:${f}`]).status === 0).join(' ');
+  const tar = spawnSync('sh', ['-c', `git -C "${REPO}" archive ${commit} server/src server/test/helpers.ts ${extra} server/config.default.toml server/package.json | tar -x -C "${dir}"`], { encoding: 'utf8' });
   if (tar.status !== 0) throw new Error(`git archive ${commit} failed: ${tar.stderr}`);
   symlinkSync(realpathSync(join(SERVER, 'node_modules')), join(dir, 'server', 'node_modules'));
   cpSync(join(HERE, 'fixtures', 'oldbuild.mjs'), join(dir, 'server', 'test', '__oldbuild.mjs'));
+  mkdirSync(join(dir, 'server', 'test', 'fixtures'), { recursive: true });
+  cpSync(join(HERE, 'fixtures', 'livebuild.mjs'), join(dir, 'server', 'test', 'fixtures', 'livebuild.mjs'));
   treeCache.set(commit, join(dir, 'server'));
   return join(dir, 'server');
 }
@@ -196,4 +202,108 @@ export function generateOldDataDir(commit = OLD_COMMIT, bulk = 0): OldDataDir {
   }
   const gen = runOld(commit, 'gen', spec);
   return { root, worldDir: join(root, 'worlds', WORLD_ID), tables, chars: gen['chars'] as Record<string, string>, gen, spec };
+}
+
+// ------------------------------------------------------------------------------------------
+// OT3-2120: THE BUILD THAT IS LIVE (play.opentes3.com), and a world people played on it. The driver
+// (fixtures/livebuild.mjs) runs under either build, so what a character is told on coming back can be
+// compared between them.
+
+/** What the live server runs until the Christmas release (hotfix 13, 2026-12-04). */
+export const LIVE_COMMIT = process.env.OT3_LIVE_COMMIT ?? '8093645c';
+export const LIVE_ACCOUNTS = ['ava', 'bram', 'cleo', 'dmitri'] as const;
+
+const gold = (n: number) => [{ id: 'gold_001', n }];
+/** State that takes hours of play, in the shape 8093645c's own types give it (persist/playerstore.ts
+ *  PlayerDoc, persist/cellstore.ts CellDoc). `@ava` is ava's character id. */
+export const LIVE_PLANT_PLAYERS: Record<string, Record<string, unknown>> = {
+  ava: {
+    facts: { [SN]: {
+      [K(100, 1)]: { t: 'dead' }, [K(101, 1)]: { t: 'disabled' }, [K(9401, 1)]: { t: 'forked', id: 'f-ava-1' },
+      [K(9402, 1)]: { t: 'moved', cell: XC, pos: [1, 2, 3], rot: [0, 0, 1], id: 'e-ava-1' },
+      [K(9403, 1)]: { t: 'moved', cell: XC, pos: [4, 5, 6], rot: [0, 0, 1] },
+      [K(9404, 1)]: { t: 'lock', level: 0, items: { 'p_restore_health_s': 1 } }, [K(9405, 1)]: { t: 'invDelta', items: { 'iron dagger': -1 } },
+    } },
+    kills: { rh_mudcrab: 2, rh_fargoth: 1 }, timeOffsetHours: 31.5,
+    dispositions: { [K(9001, 1)]: { cellKey: SN, d: 65, m: 12 } }, corprus: { w: 3, next: 900 },
+    questLoot: [`${SN}|${K(9300, 1)}|rh_quest_item`], questLootOwed: [{ cell: SN, ref: K(9300, 1), items: ['rh_quest_item2'], due: 4_000_000_000_000 }],
+    creditedItems: ['info:123|rh_ring'], claims: ['daily:2026-12-20'], explored: ['-2,-9', '-2,-8'],
+    shrines: [{ cellKey: XC, x: 1, y: 2, z: 3, ex: 4, ey: 5 }], settlement: { name: 'Balmora', cellKey: '-3,-2', x: 1, y: 2, z: 3 },
+    lastDoor: { cellKey: SN, x: 7, y: 8, z: 9 }, weatherOverrides: { modRegions: { 'red mountain region': [0, 0, 0, 0, 0, 0, 100, 0, 0, 0] } },
+    lootWindows: { rh_sword: { until: 4_000_000_000_000, party: ['@bram'] } },
+  },
+  bram: { facts: { [SN]: { [K(9401, 1)]: { t: 'forked', id: 'f-ava-1' } } } },
+  dmitri: { stats: { reputation: 4 }, factions: { 'mages guild': { rank: 2, reputation: 25 } }, factionsUnverified: { 'mages guild': 1 }, bounty: 15 },
+};
+export const LIVE_PLANT_CELLS: { cellKey: string; doc: Record<string, unknown> }[] = [
+  { cellKey: SN, doc: {
+    placed: {
+      'n:5001': { netId: 5001, recordId: 'rh_assassin', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 1, actor: true, owner: { charId: '@ava', at: 4_000_000_000_000 } },
+      'n:5002': { netId: 5002, recordId: 'iron dagger', cellKey: SN, x: 4, y: 5, z: 6, rotZ: 0, count: 1, byId: 2, byAccount: 'bram', state: { condition: 12 } },
+    },
+    traps: { [K(9106, 1)]: true }, deleted: [K(9107, 1)],
+    taken: { [K(9108, 1)]: ['@ava', '@cleo'] }, unlocked: { [K(9102, 1)]: ['@ava'] }, disarmed: { [K(9109, 1)]: ['@bram'] },
+    follows: { [K(9402, 1)]: { charId: '@ava' } },
+    awayActors: { [K(9406, 1)]: { cell: XC, x: 1, y: 2, z: 3, rotZ: 0 } },
+    actorDeaths: { [K(9407, 1)]: { deathNo: 1, atH: '#now', reset: true }, [K(9408, 1)]: { deathNo: 2, atH: '#now', openWorld: true, paced: true } },
+    forkCorpses: { [K(100, 1)]: { items: gold(7), stateSeq: 2, origin: gold(7), chars: ['@ava'], at: 4_000_000_000_000,
+      views: { '@ava': { items: gold(3), stateSeq: 3 } } } },
+    containers: {
+      [K(9201, 1)]: { items: [{ id: 'p_restore_health_s', n: 4 }], stateSeq: 9, origin: [{ id: 'p_restore_health_s', n: 5 }], gold: 120, goldOrigin: 500, goldRestockAt: 1000,
+        purses: { '@ava': { gold: 40, restockAt: 1000 } }, restock: [{ id: 'p_restore_health_s', n: 5 }], soldSeen: ['iron boots'], fixedOutAt: { 'iron dagger': 700 },
+        levStock: [{ l: 'random_potion', n: 2, got: [{ id: 'p_restore_health_s', n: 1 }] }] },
+      [K(9202, 1)]: { items: [{ id: 'flora_kreshweed', n: 1 }], stateSeq: 4, origin: [{ id: 'flora_kreshweed', n: 1 }], organic: true,
+        views: { '@bram': { items: [], stateSeq: 5, atH: 800, roll: [{ id: 'flora_kreshweed', n: 1 }] } } },
+      [K(9203, 1)]: { items: [], stateSeq: 1, stash: true, views: { '@cleo': { items: [{ id: 'iron_longsword', n: 1, st: [{ n: 1, condition: 77 }] }], stateSeq: 6 } } },
+    },
+  } },
+  { cellKey: XC, doc: { visitors: { [K(9406, 1)]: { from: SN, x: 1, y: 2, z: 3, rotZ: 0 } }, actorOverrides: { actors: [{ ref: ref0(9500), x: 1, y: 2, z: 3, rotZ: 0, hp: 20 }] } } },
+];
+function ref0(index: number): { index: number; contentFile: number } { return { index, contentFile: 1 }; }
+
+/** What this build writes that 8093645c has never heard of: every PlayerDoc and CellDoc field added
+ *  since it. A field added later belongs here too (upgraderehearsal.test.ts, the rollback). */
+export const NEW_SINCE_LIVE_PLAYERS = {
+  ava: {
+    scriptTargets: { rh_timer: 'rh_fargoth' }, itemVars: { rh_ring: { state: 2 } },
+    openMenus: { rh_fargoth: { topic: 'little secret', info: '123', quest: 'rh_qa', stage: 20 } },
+    escortWaits: { [K(9402, 1)]: { home: SN, at: { cell: XC, x: 1, y: 2, z: 3, rotZ: 0 } } },
+    escortGuests: { [K(9403, 1)]: { home: SN, joined: true } },
+    followerPacks: { [K(9402, 1)]: { home: SN, items: [{ id: 'iron dagger', n: 1 }], stateSeq: 3, origin: [] } },
+    respawnDue: { [K(100, 1)]: { cell: SN, atH: 4_000_000 } }, owedSpawns: { rh_boss: { cellKey: SN, x: 1, y: 2, z: 3 } }, calms: { rh_guard: 0 },
+    creditedItems: ['script:rh_stone|global:rh_stones'],
+  },
+  bram: { stats: { attributes: { strength: 125 }, skills: { sneak: 120 } } }, // vampire, Bittercup (finding 360)
+} satisfies Record<string, Partial<PlayerDoc>>;
+export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknown> }[] = [
+  { cellKey: SN, doc: {
+    placed: { 'n:5003': { netId: 5003, recordId: 'iron boots', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 2, byAccount: 'cleo', stolen: { from: '@cleo', marks: [{ item: 'iron boots', owner: 'arrille', count: 1 }] } } },
+    stuckArrows: { [K(9407, 1)]: { '@bram': { 'iron arrow': 2 } } },
+    forkCorpses: { [K(100, 1)]: { gifts: { '@ava': ['rh_gift'] } } },
+  } },
+];
+
+export interface LiveSpec extends Record<string, unknown> { root: string; tables: string }
+export function liveSpec(root: string, tables: string): LiveSpec {
+  return {
+    root, tables, worldId: WORLD_ID, peerPassword: PEER_PASS, password: PASSWORD, list: L0, accounts: [...LIVE_ACCOUNTS],
+    names: { ava: 'Ava Rel', bram: 'Bram Oth', cleo: 'Cleo Ven', dmitri: 'Dmitri Sal' },
+    cells: { outdoors: SN, indoors: EMPTY_CELL },
+    gamedata: ['Morrowind.esm', 'Morrowind.bsa', 'Tribunal.esm', 'Tribunal.bsa', 'Bloodmoon.esm', 'Bloodmoon.bsa'],
+    kills: [['rh_mudcrab', 3]], plantPlayers: LIVE_PLANT_PLAYERS, plantCells: LIVE_PLANT_CELLS,
+  };
+}
+
+/** The driver under the build `commit` ('current' = this tree). */
+export function runLive<T = Record<string, unknown>>(commit: string, cmd: 'play' | 'look' | 'resume' | 'plant', spec: Record<string, unknown>): T & { ok: boolean; error?: string } {
+  const tree = commit === 'current' ? SERVER : oldTree(commit);
+  const work = tmpDir('omw-liverun-');
+  const specPath = join(work, 'spec.json'), outPath = join(work, 'out.json');
+  writeFileSync(specPath, JSON.stringify(spec));
+  const r = spawnSync(process.execPath, ['--import', 'tsx', 'test/fixtures/livebuild.mjs', cmd, specPath, outPath],
+    { cwd: tree, encoding: 'utf8', timeout: 300_000, env: { ...process.env, OMW_LOG_LEVEL: 'warn' } });
+  if (r.status !== 0 || !existsSync(outPath)) throw new Error(`${commit} ${cmd} failed (${r.status}):\n${r.stderr.slice(-4000)}\n${r.stdout.slice(-3000)}`);
+  const out = JSON.parse(readFileSync(outPath, 'utf8')) as T & { ok: boolean; error?: string };
+  if (!out.ok) throw new Error(`${commit} ${cmd}: ${out.error}\n${r.stdout.slice(-3000)}`);
+  return out;
 }
