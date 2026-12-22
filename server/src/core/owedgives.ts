@@ -33,22 +33,40 @@ export function oweGive(p: Player, id: string, n: number, base: number, now = Da
   list.push({ id, n, base, at: now });
 }
 
-/** Puts `n` of `id` into the pack of `p` (`doc`: their record), and owes it until the client shows it. `note`: more fields
- *  for the event (the coded notice). */
-export function giveItem(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
+/** How many of `id` the record holds, with what the page reported since. */
+function heldOf(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string): number {
   const lc = id.toLowerCase();
   let base = 0;
   for (const i of doc?.inventory ?? []) if (i.id.toLowerCase() === lc) base += i.n;
   for (const [k, c] of p.pendingAcquired ?? []) if (k.toLowerCase() === lc) base += c;
-  oweGive(p, id, n, base);
+  return base;
+}
+
+/** Puts `n` of `id` into the pack of `p` (`doc`: their record), and owes it until the client shows it. `note`: more fields
+ *  for the event (the coded notice). */
+export function giveItem(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
+  oweGive(p, id, n, heldOf(p, doc, id));
   p.peer.sendEvent('AdminGive', { recordId: id, count: n, ...note });
+}
+
+/** Finding 737: the item a quest line gives the one who talked. Their page has it and is given nothing; it is owed until
+ *  the page shows it, since the page tells the stage at once and looks at its pack up to a quarter of a second later. What
+ *  it reported in the seconds before the stage was this item. */
+export function oweLineItem(p: Player, doc: { inventory?: { id: string; n: number }[] } | undefined, id: string, n: number, now = Date.now()): number {
+  const came = p.gainedLately?.get(id.toLowerCase());
+  const left = n - (came && now - came.at < SETTLE_MS ? came.n : 0);
+  if (left > 0) oweGive(p, id, left, heldOf(p, doc, id), now);
+  return Math.max(0, left);
 }
 
 /** The client reports `n` of `id` in its pack: from here Player.pendingAcquired carries them to the record, and a session
  *  that ends before the next declaration must not fold them in a second time (finding 735). */
-export function owedArrived(p: Player, id: string, n: number): void {
+export function owedArrived(p: Player, id: string, n: number, now = Date.now()): void {
   const lc = id.toLowerCase();
   let left = n;
+  const lately = (p.gainedLately ??= new Map());
+  for (const [k, g] of lately) if (now - g.at >= SETTLE_MS) lately.delete(k);
+  if (lately.size < MAX_OWED) lately.set(lc, { n: (lately.get(lc)?.n ?? 0) + n, at: now });
   for (const g of p.owedGives ?? []) {
     if (left <= 0) break;
     if (g.id.toLowerCase() !== lc) continue;

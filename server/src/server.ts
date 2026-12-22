@@ -27,7 +27,7 @@ import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-route
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
 import { applyRaises } from './core/stageraises'; // finding 736
-import { giveItem } from './core/owedgives'; // OT3-1063 findings 098, 735
+import { giveItem, oweLineItem } from './core/owedgives'; // OT3-1063 findings 098, 735
 import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
@@ -1880,6 +1880,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (removed.length > 0) peerForImpl(m.cellKey)?.peer.sendEvent('AvatarRestore', { id: m.id, cure: removed });
       log('info', 'quest.stage_spells_applied', { to: m.name, questId: q, index: i, removed });
     },
+    oweLineItem: (p, item, count) => { oweLineItem(p, playerStore.getCached(p.charId), item, count); }, // finding 737
     stageRaises: (q, i) => contentTable.effectTables?.stageRaises?.get(`${q}:${i}`), // finding 736
     creditRaises: (p, raises, told, q, i) => {
       let gave: Record<string, number> = {};
