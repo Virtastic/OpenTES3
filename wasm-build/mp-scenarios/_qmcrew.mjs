@@ -114,7 +114,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       const { row, step, leader } = t, { plan } = row, c = chars[who], o = chars[1 - who];
       let st = book.get(plan.id);
       if (!st) {
-        st = { plan, t0: Date.now(), mark: logMark(), names: [], before: seat.rows.filter((r) => r.lead !== null && r !== row).map((r) => r.plan.id), secs: [], leaks: [], notes: [], purse: [],
+        st = { plan, t0: Date.now(), mark: logMark(), names: [], before: [], secs: [], leaks: [], notes: [], purse: [],
           a: { id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, seams: [], stage: null }, b: pair ? { seams: [], stage: null } : null };
         book.set(plan.id, st);
       }
@@ -165,6 +165,8 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       const killed = [step.act === 'kill' ? step.npc : null, ...(step.seams ?? []).filter((s) => s.k === 'dead').map((s) => s.npc)].filter((n) => n && shared.has(n));
       for (const n of killed) dead.set(n, Date.now() + standsAgainMs);
       const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair ? Date.now() + standsAgainMs : 0 });
+      // Every other plan these characters have begun, also the one the pair's other half leads meanwhile (OT3-2186).
+      st.before = seat.rows.filter((r) => r.lead !== null && r !== row).map((r) => r.plan.id);
       if (over || (blocked && broken)) { saved.add(plan.id); save(st, bundle); } // a plan the other half of a lost pair was in the middle of is not over: it goes back
     };
 

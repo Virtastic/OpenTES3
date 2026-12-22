@@ -66,6 +66,13 @@ test('a filter of the expected line that the other quest breaks', () => {
   line.conds = [J('qa', 3, 5)];
   assert.deepEqual((footprints([QA, QB], w) as Foot).qb!.clash, {}, 'at least 5 only holds better with 10');
 });
+test('OT3-2186: two plans that both need the one greeting a seam brings out (tr07_guard, tr09_journalist: "attacked by assassins", once) do not share a character', () => {
+  const once = info('100', { actor: 'bob', conds: [{ type: '2', fn: 'sX', cmp: '0', name: 'fuse', value: 1 }, J('attack', 4, 30)], result: 'Journal attack 30' });
+  const seams = [{ k: 'global', name: 'fuse', value: 1 }];
+  const f = footprints([plan('qa', [talk('bob', 'alpha', '11', 10, { seams })]), plan('qb', [talk('bob', 'beta', '21', 10, { seams })])], world({ greet: [once], alpha: [info('11', { actor: 'bob', result: 'Journal qa 10' })] })) as Foot;
+  assert.match(f.qa!.clash.qb ?? '', /line 100: j:attack lt 30/);
+  assert.match(f.qb!.clash.qa ?? '', /line 100: j:attack lt 30/);
+});
 test('a killed speaker, and a shared death told from a private one', () => {
   const K = plan('qk', [{ act: 'kill', stage: 5, npc: 'bob', cell: 'yard', seams: [{ k: 'dead', npc: 'wolf', cell: 'yard' }] }]);
   const f = footprints([K, QB], world()) as Foot;
