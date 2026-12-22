@@ -32758,6 +32758,25 @@ do
   local got = actors.summonsOf(body)
   check('the avatar\'s own summon only: not a wild creature, not another player\'s', #got == 1 and got[1] == scamp, tostring(#got))
   check('no master: none', #actors.summonsOf(nil) == 0)
+  -- Finding 749: and the creature it has under Command, which follows it the same way.
+  local books = {
+    wolf = { { caster = { id = 'avatarA' }, effects = { { id = 'CommandCreature', magnitudeThisFrame = 10 } } } },
+    weak = { { caster = { id = 'avatarA' }, effects = { { id = 'commandcreature', magnitudeThisFrame = 3 } } } },
+    theirs = { { caster = { id = 'avatarB' }, effects = { { id = 'commandcreature', magnitudeThisFrame = 10 } } } },
+    burnt = { { caster = { id = 'avatarA' }, effects = { { id = 'firedamage', magnitudeThisFrame = 10 } } },
+      { caster = nil, effects = { { id = 'commandcreature', magnitudeThisFrame = 10 } } } },
+    scamp = { { caster = { id = 'avatarA' }, effects = { { id = 'commandcreature', magnitudeThisFrame = 10 } } } },
+  }
+  local types = package.loaded['openmw.types']
+  types.Actor.activeSpells = function(o) return books[o.id] or {} end
+  types.Actor.stats.level = function() return { current = 5 } end
+  local weak, theirs, burnt = { id = 'weak' }, { id = 'theirs' }, { id = 'burnt' }
+  body.cell = { getAll = function() return { scamp, wolf, other, weak, theirs, burnt } end }
+  local names = {}
+  for _, o in ipairs(actors.summonsOf(body)) do names[#names + 1] = o.id end
+  table.sort(names)
+  check('finding 749: a creature under the avatar\'s Command comes along; not one too strong for it, another player\'s, or one only hit by it; a summon once',
+    table.concat(names, ',') == 'scamp,wolf', table.concat(names, ','))
   package.loaded['scripts.mp.actors'] = nil
   stubs.install({ system = false })
   package.loaded['openmw.mp'].summonerOf = mp.summonerOf

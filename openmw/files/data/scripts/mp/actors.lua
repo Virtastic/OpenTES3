@@ -2936,6 +2936,22 @@ end
 -- summoned Scamp or Atronach stayed at the door outside, its owner arrived alone. The summons of
 -- `master` are the creatures in its cell the engine noted it summoning (mp.summonerOf). Peer
 -- only; read BEFORE the master moves (its cell is the one they stand in).
+-- OT3-1063 finding 749: and the creatures under its Command, whose package (AiFollow, commanded) follows
+-- through doors as a summon's does. The spell names its caster; it holds the creature while its magnitude
+-- reaches the creature's level (engine actors.cpp isCommanded). Humanoids are never commanded here (OT3-169).
+function actors.commandedBy(creature, masterId)
+    local ok, held = pcall(function()
+        for _, spell in pairs(types.Actor.activeSpells(creature)) do
+            if spell.caster and spell.caster.id == masterId then
+                for _, e in ipairs(spell.effects) do
+                    if string.lower(tostring(e.id)) == 'commandcreature' and (e.magnitudeThisFrame or 0) >= types.Actor.stats.level(creature).current then return true end
+                end
+            end
+        end
+        return false
+    end)
+    return ok and held
+end
 function actors.summonsOf(master)
     local out = {}
     if not (master and mp.isSystem() and mp.summonerOf) then return out end
@@ -2960,7 +2976,7 @@ function actors.summonsOf(master)
         local okL, list = pcall(function() return cell:getAll(types.Creature) end)
         for _, c in ipairs(okL and list or {}) do
             local okm, m = pcall(mp.summonerOf, c)
-            if okm and m and m.id == mid then out[#out + 1] = c end
+            if okm and m and m.id == mid or actors.commandedBy(c, mid) then out[#out + 1] = c end
         end
     end
     return out
