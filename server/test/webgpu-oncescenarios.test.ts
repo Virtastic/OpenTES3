@@ -1,7 +1,8 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// The pure halves of s2001 (what is drawn once is whole), s2002 (rain leans on WebGPU as on WebGL2) and s2003 (an
-// explored cell shows on the world map): a run costs an engine bake, so what the two scenarios judge by is checked here. Skips without wasm-build/.
+// The pure halves of s2001 (what is drawn once is whole), s2002 (rain leans on WebGPU as on WebGL2), s2003 (an
+// explored cell shows on the world map) and s2004 (what is behind the player shades the ground before them): a run
+// costs an engine bake, so what they judge by is checked here. Skips without wasm-build/.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -68,4 +69,13 @@ test('s2001, s2003: their probes read the lines and names the engine has', opts,
   const { TECHNIQUES } = await import(join(ROOT, 'wasm-build', 'webgpu-accept.mjs')) as { TECHNIQUES: string[] };
   for (const t of once.CHAINS.flat()) assert.ok(TECHNIQUES.includes(t), `${t} is a technique`);
   assert.equal(new Set(once.SET.map(([, slot]) => slot)).size, once.SET.length);
+});
+
+test('s2004: the view goes along the light, and only a darker ground that stays dark passes', opts, async () => {
+  const m = await import(join(DIR, 's2004-shadow-from-behind.mjs')) as { yawAlong: (x: number, y: number) => number; shadeVerdict: (v: { lit: number; shaded: number; back: number }) => string[] };
+  assert.equal(Math.round(m.yawAlong(-0.8, 0)), -90); // a morning sun in the east: look west
+  assert.equal(Math.round(m.yawAlong(0, 0.7)), 0);
+  assert.deepEqual(m.shadeVerdict({ lit: 100, shaded: 70, back: 71 }), []);
+  assert.equal(m.shadeVerdict({ lit: 100, shaded: 99, back: 99 }).length, 1); // the defect
+  assert.equal(m.shadeVerdict({ lit: 100, shaded: 70, back: 98 }).length, 1);
 });
