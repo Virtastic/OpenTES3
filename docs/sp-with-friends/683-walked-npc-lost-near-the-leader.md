@@ -22,7 +22,8 @@
   8fbe6980e, broke that for a friend without the quest, and the unit tests could not show it). When the owner's quest
   is done, the NPC stands for the guests where it stands for the owner, until they leave the place.
 - **Not covered:** the anchor has a story of their own about that NPC (moved, dead, or a walk of their own): the
-  member's copy is still not in the anchor's world.
+  member's copy is still not in the anchor's world. Since
+  [747](747-friends-own-companion-beside-the-leader.md) it stays with the member, out of sight, and is back when they part.
 - **Proof:** eight tests on the wired server, each failed before its change. `escort` and `phasefork` pass. Server rebuild
   only. How the browsers of the leader and the friends show the NPC arriving (`ObjectRelocate`, then the stream) was only
   read. s1630 and s1682 cover the take-over on a real peer; not run since. OT3-2016.

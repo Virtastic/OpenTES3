@@ -127,7 +127,7 @@ export interface ForkRequest {
   allyOf?: string;
 }
 
-export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string }
+export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string; pose?: { x: number; y: number; z: number } }
 
 /** live: its variant fights; dead: it died in the fork (the fact waits for the fork's end);
  *  gone: its variant was retired without a death (it goes back to the world). */
