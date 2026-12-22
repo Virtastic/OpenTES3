@@ -76,7 +76,7 @@ test('789: the local that makes the line above answer is credited with the rewar
 });
 
 const skip = MW === undefined || !existsSync(join(MW, 'Bloodmoon.esm'));
-type Line = { result?: string };
+type Line = { result?: string; actor?: string };
 type Scanned = { quests: Record<string, { stages?: (number | string)[]; creditLocals?: Record<string, string[]> }>; scriptClasses: object };
 /** The three masters, read and scanned once for this file. */
 let read: Promise<{ db: { scripts: Map<string, string>; placed: Map<string, unknown>; dials: Map<string, { type: number; infos: Map<string, Line> }> }; scanned: Scanned }> | undefined;
@@ -104,23 +104,31 @@ test('786, 787, 789: on the retail data that is Boethiah\'s shrine and the bear,
   });
 
 // The stages an NPC's line writes as it takes something from the player: a party of four stands at the stage before. One
-// of them hands in; then a friend does the same with their own copy.
+// of them hands in; then a friend does the same with their own copy. And the writer goes straight on to the next line of the
+// same person. No credit takes a friend's own copy away: another quest may ask for it too.
 test('a party of four at each hand-in of the three games: all of them or none are credited, and nobody is paid twice', { skip }, async () => {
   const { db, scanned } = await retail();
   const tables = buildEffectTables(scanned as never, scanned.quests as never);
   const FOUR = ['writer', 'f1', 'f2', 'f3'], friends = FOUR.slice(1);
   const seen = new Set<string>(), wrong: string[] = [];
-  let all = 0, own = 0;
-  for (const { type, infos } of db.dials.values()) for (const { result } of type === 4 ? [] : infos.values()) {
-    const text = String(result ?? '').replace(/;.*$/gm, '');
+  let all = 0, own = 0, goneOn = 0;
+  const stagesOf = (text: string): [string, number][] => [...text.matchAll(/^\s*journal[\s,]+"?([\w']+)"?[\s,]+(\d+)/gim)].map((m) => [m[1]!.toLowerCase(), Number(m[2])]);
+  const bare = (result?: string): string => String(result ?? '').replace(/;.*$/gm, '');
+  /** Every stage each person writes, for "their next line". */
+  const says = new Map<string, Set<number>>();
+  for (const { type, infos } of db.dials.values()) for (const { result, actor } of type === 4 ? [] : infos.values()) {
+    for (const [q, n] of stagesOf(bare(result))) { const k = `${actor?.toLowerCase()} ${q}`; says.set(k, (says.get(k) ?? new Set()).add(n)); }
+  }
+  for (const { type, infos } of db.dials.values()) for (const { result, actor } of type === 4 ? [] : infos.values()) {
+    const text = bare(result);
     if (!/player"?\s*->\s*removeitem/i.test(text)) continue;
-    for (const m of text.matchAll(/^\s*journal[\s,]+"?([\w']+)"?[\s,]+(\d+)/gim)) {
-      const q = m[1]!.toLowerCase(), stage = Number(m[2]), key = `${q} ${stage}`;
+    for (const [q, stage] of stagesOf(text)) {
+      const key = `${q} ${stage}`;
       const before = (scanned.quests[q]?.stages ?? []).map(Number).filter((n) => n < stage);
       if (seen.has(key) || before.length === 0) continue;
       seen.add(key);
-      const s = creditServer(FOUR, tables);
-      for (const who of FOUR) s.setJournal(who, q, Math.max(...before));
+      const party = () => { const c = creditServer(FOUR, tables); for (const who of FOUR) c.setJournal(who, q, Math.max(...before)); return c; };
+      const s = party();
       const first = s.write('writer', q, stage);
       const got = friends.filter((f) => first[f]!.stage === stage).length;
       if (got === friends.length) all++; else if (got === 0) own++; else wrong.push(`${key}: ${got} of 3 friends credited`);
@@ -128,9 +136,19 @@ test('a party of four at each hand-in of the three games: all of them or none ar
       if (got === 0 && Object.keys(first.f1!.items).length) wrong.push(`${key}: paid without the stage`);
       const second = s.write('f1', q, stage);
       for (const who of FOUR) if (Object.keys(second[who]!.items).length) wrong.push(`${key}: ${who} is paid again when a friend hands in too`);
+      if (friends.some((f) => Object.values(first[f]!.items).some((n) => n < 0))) wrong.push(`${key}: a friend's own copy is taken`);
+      const next = Math.min(...[...says.get(`${actor?.toLowerCase()} ${q}`) ?? []].filter((n) => n > stage));
+      if (Number.isFinite(next)) {
+        goneOn++;
+        const on = party();
+        on.write('writer', q, stage);
+        const then = on.write('writer', q, next);
+        if (new Set(friends.map((f) => `${then[f]!.stage} ${JSON.stringify(then[f]!.items)}`)).size > 1) wrong.push(`${key}, then ${next}: the friends stand apart`);
+        if (then.f1!.stage === stage && Object.keys(then.f1!.items).length) wrong.push(`${key}, then ${next}: paid without the stage`);
+      }
       if (second.f1!.stage !== stage || second.writer!.stage !== stage) wrong.push(`${key}: the friend's own hand-in did not count`);
     }
   }
   assert.deepEqual(wrong.slice(0, 10), []);
-  assert.ok(all > 200 && own > 50, `it looked at the hand-ins: ${all} credited to all, ${own} each on their own`);
+  assert.ok(all > 200 && own > 50 && goneOn > 50, `it looked at the hand-ins: ${all} credited to all, ${own} each on their own, ${goneOn} with a next line`);
 });

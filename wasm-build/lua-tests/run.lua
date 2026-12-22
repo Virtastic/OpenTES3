@@ -550,6 +550,23 @@ do
     (#ds - d1) .. ' declarations by 402.4 (the beat is 404.1)')
   idq.tick(402.7)
   check('finding 090: once', #decls() == d1 + 1, (#decls() - d1) .. ' declarations')
+
+  -- OT3-1063: handing in part of a stack, and what they have equipped, and to the next line of the same person at once.
+  local function at(now, pack) env.setInventory(pack); idq.tick(now); local d = decls(); return d[#d], #d end
+  mode = nil
+  at(410.0, { { recordId = 'pelt', count = 5 }, { recordId = 'ring_keley', count = 1, kind = 'Clothing' }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  at(412.1, { { recordId = 'pelt', count = 5 }, { recordId = 'ring_keley', count = 1, kind = 'Clothing' }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  mode = 'Dialogue'
+  local b, n0 = decls()[#decls()], #decls()
+  local b1, n1 = at(412.4, { { recordId = 'pelt', count = 2 }, { recordId = 'ring_keley', count = 1, kind = 'Clothing' }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  check('handing in: three of five pelts are declared at once, two are left', nOf(b, 'pelt') == 5 and n1 == n0 + 1 and nOf(b1, 'pelt') == 2, (n1 - n0) .. ' declarations, ' .. nOf(b1, 'pelt') .. ' pelts')
+  -- The next line, a quarter of a second later, takes the ring from the finger; the one after it one of two worn daggers.
+  at(412.65, { { recordId = 'pelt', count = 2 }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  local b2, n2 = at(412.95, { { recordId = 'pelt', count = 2 }, { recordId = 'note', count = 1 }, { recordId = 'dagger_q', count = 1, kind = 'Weapon' } })
+  local left = 0
+  for _, e in ipairs(b2.items or {}) do if e.id == 'dagger_q' then left = left + e.n end end
+  check('handing in: what the next two lines took is declared within half a second of the first', n2 == n1 + 1 and nOf(b2, 'ring_keley') == 0 and left == 1 and nOf(b2, 'note') == 1,
+    (n2 - n1) .. ' declarations, ' .. nOf(b2, 'ring_keley') .. ' rings, ' .. left .. ' daggers')
 end
 
 -- OT3-1063 (finding 092): a spellmaker's fee went out from the next acquisition pass (finding 040)
