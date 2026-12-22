@@ -53,6 +53,10 @@ namespace MWMechanics
         if (!MWMP::roomsMeet(actor, target))
             return true;
 
+        // Finding 805: nor does it follow a player who Recalled or took a strider out of town.
+        if (MWMP::chaseLost(actor, target))
+            return true;
+
         // AN AVATAR'S BOUNTY LIVES IN THE MP REGISTRY, not on its NpcStats (which is 0 for
         // every NPC). Reading NpcStats here ended the pursuit on its first frame, and
         // updateCrimePursuit stacked it again on the next -- the guard stood there restarting

@@ -1,5 +1,6 @@
 #include "puppets.hpp"
 #include "arrestprompt.hpp"
+#include "chaserange.hpp"
 #include "deferredorders.hpp"
 #include "playersides.hpp"
 #include "itemscript.hpp"
@@ -14,6 +15,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/lower.hpp>
+#include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/scriptmanager.hpp"
@@ -1365,6 +1367,32 @@ namespace MWMP
         if (!isSimPeer())
             return true;
         return roomCellOf(a) == roomCellOf(b);
+    }
+
+    namespace
+    {
+        bool chaseOutdoors(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+        {
+            return isSimPeer() && isAvatar(target.getCellRef().getRefNum()) && actor.isInCell() && target.isInCell()
+                && roomCellOf(actor) == nullptr && roomCellOf(target) == nullptr;
+        }
+
+        float distSqr(const MWWorld::Ptr& a, const MWWorld::Ptr& b)
+        {
+            return (a.getRefData().getPosition().asVec3() - b.getRefData().getPosition().asVec3()).length2();
+        }
+    }
+
+    bool chaseLost(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+    {
+        return chaseOutdoors(actor, target)
+            && chaseLost(distSqr(actor, target), static_cast<float>(Settings::game().mActorsProcessingRange));
+    }
+
+    bool chasePicks(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+    {
+        return !chaseOutdoors(actor, target)
+            || chasePicks(distSqr(actor, target), static_cast<float>(Settings::game().mActorsProcessingRange));
     }
 
     namespace

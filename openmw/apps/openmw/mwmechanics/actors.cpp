@@ -1400,6 +1400,9 @@ namespace MWMechanics
                     // OT3-875: nor one in another held interior (mwmp/puppets.hpp roomsMeet).
                     if (!MWMP::roomsMeet(ptr, body))
                         continue;
+                    // Finding 805: nor one too far off to be chased (a friend near the guard keeps it running).
+                    if (!MWMP::chasePicks(ptr, body))
+                        continue;
                     // A werewolf avatar is not pursued for its bounty (as the player is not, above).
                     if (body.getClass().isNpc() && body.getClass().getNpcStats(body).isWerewolf())
                         continue;

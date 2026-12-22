@@ -137,6 +137,13 @@ namespace MWMechanics
         // peer the rooms share coordinates, and the actor would chase a spot in its own room.
         if (!MWMP::roomsMeet(actor, target))
             return true;
+        // Finding 805: or a player far off outdoors (a Recall, a strider). A guard has no threat table to
+        // drop them and ran to the edge of the loaded cells.
+        if (MWMP::chaseLost(actor, target))
+        {
+            actor.getClass().getCreatureStats(actor).setAttackingOrSpell(false); // a swing wound up is let go
+            return true;
+        }
 
         // No actions for totally static creatures
         if (!actor.getClass().isMobile(actor))

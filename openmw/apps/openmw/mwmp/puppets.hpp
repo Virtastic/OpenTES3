@@ -490,6 +490,12 @@ namespace MWMP
      *  single player hold one interior at a time). */
     bool roomsMeet(const MWWorld::Ptr& a, const MWWorld::Ptr& b);
 
+    /** Finding 805 (mwmp/chaserange.hpp): is this player's body too far away outdoors for `actor` to
+     *  go on chasing or fighting it / near enough for a guard to start? Off the sim peer, indoors and
+     *  for any other target: never lost, always near enough. */
+    bool chaseLost(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    bool chasePicks(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+
     /** OT3-714: THE SLEEP: HOOK SLEEPS ACROSS FRAMES. GetPCSleep is the rest window's
      *  "sleeping and the time advancer is running", true for every frame of a real rest, and
      *  what VampireCheck (the day-3 wake), dbattackScript, wildhuntStartScript, the dream and
