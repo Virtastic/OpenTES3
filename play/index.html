@@ -8460,8 +8460,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   var chatPrior = [];
   try { chatPrior = JSON.parse(sessionStorage.getItem('opentes3:chatlog') || '[]') || []; } catch(e){ chatPrior = []; }
   var lastChatAt = Date.now();
+  /*CHATKEPT*/
+  // Finding 1105: the server sends its last lines again on every join, and a reload kept them here as well:
+  // the whole conversation stood in the chat twice. log without the replayed lines that prior already has.
+  function omwChatNew(prior, log){
+    var seen = 0;
+    prior.forEach(function(l){ if (l && l.at > seen) seen = l.at; });
+    return log.filter(function(l){ return !(l && l.replay && l.at <= seen); });
+  }
+  /*END CHATKEPT*/
   function chatLines(){
-    var all = chatPrior.concat(pj(mpState().chatLog) || []);
+    var all = chatPrior.concat(omwChatNew(chatPrior, pj(mpState().chatLog) || []));
     // OT3-370: in character creation the feed shows whispers only.
     return chatReady ? all : all.filter(function(l){ return l && l.channel === 'whisper'; });
   }
@@ -8532,8 +8541,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // OT3-124: a new message appends its own line(s) instead of rebuilding the whole feed.
   function appendFeed(n){
     if (!chatReady){ renderFeed(); applyChatVisibility(); return; }
-    var log = chatLines(), keep = chatOpen ? log.length : IDLE_LINES;
-    var fresh = log.slice(-Math.min(n, log.length)), now = Date.now();
+    var raw = pj(mpState().chatLog) || [], keep = chatOpen ? chatLines().length : IDLE_LINES;
+    var fresh = omwChatNew(chatPrior, raw.slice(-Math.min(n, raw.length))), now = Date.now(); // the n newest, less what a reload kept (1105)
     feed.insertAdjacentHTML('beforeend', fresh.map(lineHtml).join(''));
     for (var c = feed.lastElementChild, k = 0; c && k < fresh.length; c = c.previousElementSibling, k++) noticeStamp(c, now); // OT3-976
     while (feed.childElementCount > keep) feed.removeChild(feed.firstElementChild);

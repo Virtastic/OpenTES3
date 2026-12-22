@@ -1063,7 +1063,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // and 'whisper' is nobody else's business.
     // OT3-650: a fellowship's channel is replayed to its members (scope 'fellowship:<id>'),
     // which is what lets friends in different time zones read what was said while they slept.
-    history: (player, channel, text, factionScopeKey) => {
+    history: (player, channel, text, factionScopeKey, at) => {
       let scope: string = channel;
       if (channel === 'faction') { // OT3-650: one scope per faction, replayed to its members
         if (factionScopeKey === undefined) return;
@@ -1074,7 +1074,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         scope = fellowshipScope(id);
       } else if (channel !== 'global' && channel !== 'server' && channel !== 'world') return;
       socialStore.appendChat({
-        ts: Date.now(), channel, scope,
+        ts: at ?? Date.now(), channel, scope,
         acct: player.accountKey, name: player.name, text,
       }, CHAT_HISTORY_KEEP);
     },
@@ -2479,6 +2479,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           ...('faction' in l && typeof l.faction === 'string' ? { faction: l.faction } : {}),
           ...(l.channel === 'server' ? {} : { from: l.name }),
           text: l.text,
+          at: l.ts, replay: true, // finding 1105: a client that kept its chat drops the ones it has
         });
       }
     },

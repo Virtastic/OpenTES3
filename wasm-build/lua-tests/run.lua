@@ -27751,6 +27751,37 @@ do
   end
 end
 
+print('player.lua -- OT3-1063 finding 1105: a redial does not repeat the conversation')
+do
+  local src = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a'):gsub('\r\n', '\n')
+  local a = src:find('local CHAT_LOG_MAX = 50', 1, true)
+  local b = a and src:find('\n-- --- M1: own-pose sampler', a, true)
+  local shown, seq = {}, nil
+  local env = setmetatable({ json = { encode = function(t) return t end },
+    mp = { set = function(k, v) if k == 'chatLog' then shown = v elseif k == 'chatSeq' then seq = v end end } }, { __index = _G })
+  local chunk, err = (loadstring or load)((a and b and src:sub(a, b) or 'error()') .. '\nreturn pushMessage', 'chat', 't', env)
+  check('finding 1105: the chat log is where this test expects it', chunk ~= nil, err)
+  if chunk then
+    if setfenv then setfenv(chunk, env) end
+    local push = chunk()
+    local function text() local t = {}; for i, l in ipairs(shown) do t[i] = l.text end; return table.concat(t, ',') end
+    push({ channel = 'world', from = 'Ann', text = 'one', at = 10 })
+    push({ channel = 'whisper', from = 'Bob', text = 'psst' })
+    push({ channel = 'world', from = 'Ann', text = 'two', at = 20 })
+    push({ channel = 'server', text = 'back' }) -- the redial, then the server's replay
+    local before = seq
+    push({ channel = 'world', from = 'Ann', text = 'zero', at = 5, replay = true })
+    push({ channel = 'world', from = 'Ann', text = 'one', at = 10, replay = true })
+    push({ channel = 'world', from = 'Ann', text = 'two', at = 20, replay = true })
+    check('what we heard before the drop is not said again', text() == 'one,psst,two,back', text())
+    check('...and the page is not told of new lines', seq == before, tostring(seq))
+    push({ channel = 'world', from = 'Ann', text = 'while away', at = 30, replay = true })
+    push({ channel = 'world', from = 'Ann', text = 'also', at = 31, replay = true })
+    check('what was said while we were away is', text() == 'one,psst,two,back,while away,also', text())
+    check('the page can tell a replayed line and when it was said', shown[5].replay == true and shown[5].at == 30 and shown[1].replay == nil)
+  end
+end
+
 print('OT3-650: fellowships -- the client mirrors the roster and invites, and the ops reach the server (socialchan.lua)')
 do
   package.loaded['scripts.mp.socialchan'] = nil
