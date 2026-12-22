@@ -28594,6 +28594,47 @@ do
   check('pptoggle.lua is packed into openmw.data', cm:find('scripts/mp/pptoggle.lua', 1, true) ~= nil)
 end
 
+-- ============================== Finding 696: a speech cut short by a friend's stage (scripts/mp/controlhold.lua)
+print('controlhold.lua -- the controls a quest script took and can no longer give back')
+do
+  package.loaded['scripts.mp.controlhold'] = nil
+  local okCH, CH = pcall(require, 'scripts.mp.controlhold')
+  check('finding 696: controlhold.lua loads', okCH and type(CH) == 'table', tostring(CH))
+  if okCH then
+    -- Almalexia's Sotha_Alma: DisablePlayerControls at the start of her speech, EnablePlayerControls at its end, and
+    -- `if ( GetJournalIndex TR_SothaSil >= 70 ) return` above both. The friend's copy ends first: 70 is credited.
+    local on, waiting, sets = true, false, 0
+    local h = CH.new({ getControls = function() return on end,
+      setControls = function(v) on = v; sets = sets + 1 end, isWaiting = function() return waiting end })
+    h.onStage('TR_SothaSil', 50)
+    on = false -- her speech has begun on this engine
+    h.onStage('TR_SothaSil', 50)
+    h.onStage('A1_Dreams', 70)
+    check('finding 696: another quest, or the same stage again, leaves her speech alone', on == false and sets == 0)
+    check('finding 696: stage 70 credited in mid-speech gives the controls back',
+      h.onStage('TR_SothaSil', 70) == true and on == true and sets == 1, tostring(on))
+    on = false
+    h.onStage('TR_SothaSil', 100)
+    check('...once, when the stage passes the gate: a later script that takes them keeps them', on == false and sets == 1)
+    local h2 = CH.new({ getControls = function() return on end, setControls = function(v) on = v end, isWaiting = function() return false end })
+    h2.onStage('tr_sothasil', 50)
+    h2.onStage('tr_sothasil', 100)
+    check('finding 696: she falls in mid-speech (50 to 100): given back too', on == true)
+    on, waiting = false, true
+    local h3 = CH.new({ getControls = function() return on end, setControls = function(v) on = v end, isWaiting = function() return waiting end })
+    h3.onStage('tr_sothasil', 70)
+    check('...but never to a body in the death wait (the respawn does it, finding 695)', on == false)
+    on, sets = true, 0
+    CH.new({ getControls = function() return on end, setControls = function(v) sets = sets + 1 end, isWaiting = function() return false end })
+      .onStage('tr_sothasil', 70)
+    check('controls that are on are left alone', sets == 0)
+  end
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua: every journal change of this engine asks it', pl:find('pcall(downedUi.controlHold.onStage, questId, stage)', 1, true) ~= nil)
+  check('controlhold.lua is packed into openmw.data',
+    io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/controlhold.lua', 1, true) ~= nil)
+end
+
 -- ============================== OT3-1076: "You have died." -- the wait before a respawn (scripts/mp/deathwait.lua)
 print('deathwait.lua -- the notice and its countdown, the input lock, the window guard, the lifecycle')
 do

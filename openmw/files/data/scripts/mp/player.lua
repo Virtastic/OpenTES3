@@ -1164,6 +1164,13 @@ downedUi.death = (function()
         destroy = function() if denv then denv.destroy() end end,
     })
 end)()
+-- Finding 696: Almalexia's speech cut short by a friend's stage gives the controls back
+-- (scripts/mp/controlhold.lua; asked by onQuestUpdate below).
+downedUi.controlHold = require('scripts.mp.controlhold').new({
+    getControls = function() return types.Player.getControlSwitch(self, types.Player.CONTROL_SWITCH.Controls) end,
+    setControls = function(on) types.Player.setControlSwitch(self, types.Player.CONTROL_SWITCH.Controls, on) end,
+    isWaiting = function() return downedUi.death.isWaiting() end,
+})
 -- OT3-296: on-screen touch controls (scripts/mp/touch.lua). The page sends touch:<op>; the
 -- tick runs after playercontrols (mp.omwscripts is attached after the builtins) and before
 -- movementTick, so the input sent to the server carries it like a key press.
@@ -2315,6 +2322,7 @@ local script = {
         -- M6: the ONLY quest-layer signal that is player-context-only. Forward it to the
         -- global hub (scripts/mp/quests.lua), which owns the journal cache + echo guard.
         onQuestUpdate = function(questId, stage)
+            if not mp.isSystem() then pcall(downedUi.controlHold.onStage, questId, stage) end -- finding 696
             -- OT3-283: read NOW, inside the script run that wrote the journal (the global
             -- event lands next frame, after the run's causer has ended). 0 off the peer.
             local okBy, by = pcall(function() return mp.currentCauser and mp.currentCauser() or 0 end)
