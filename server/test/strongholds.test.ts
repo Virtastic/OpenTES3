@@ -56,6 +56,47 @@ test('finding 624: a visitor sent to kill the rival lord is in their own world, 
   assert.deepEqual(view({ HT_AttackRethan: 10 }, 'Indarys Manor', { hr_stronghold: 100 }), guest, 'another manor\'s rival changes nothing here');
 });
 
+// Finding 1020: the view is asked for every receiver of every NPC movement frame (20 a second and cell). The rivals
+// check of finding 624 read the whole journal first and looked at the cell afterwards, so 100 characters with 120
+// quests behind them cost the server more than all its other work, in towns that have no stronghold at all.
+test('finding 1020: a cell that is no stronghold costs no look at a journal or a party', () => {
+  let journals = 0, parties = 0;
+  const long = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`quest_${i}`, 10]));
+  const api = { config: { strongholds: { guestView: true } }, journalOf: () => { journals++; return long; },
+    partyOnline: () => { parties++; return [1]; } } as unknown as PluginApi;
+  for (const cell of ['-2,-9', 'Balmora, Council Club', 'Seyda Neen, Arrille\'s Tradehouse', 'Vivec, Foreign Quarter']) {
+    assert.equal(strongholds.onCellView!(api, { id: 2 } as never, cell), undefined);
+  }
+  assert.deepEqual([journals, parties], [0, 0], 'journal and party reads for cells without a stronghold');
+});
+
+test('finding 1020: the same answer as before, for random journals, parties and cells', () => {
+  // The answer as finding 624 wrote it, the journal first.
+  const before = (api: PluginApi, id: number, cell: string) => {
+    const rivals = strongholdAt(cell)?.rivals ?? [];
+    const rival = Object.entries(api.journalOf!(id) ?? {}).some(([q, idx]) => idx > 0 && idx < 100 && rivals.includes(q.toLowerCase()));
+    if (rival && (api.partyOnline!(id) ?? []).length > 0) return { hostId: id, readOnly: false };
+    const host = hostIn(api, id, cell);
+    return host === undefined ? undefined : { hostId: host, readOnly: true };
+  };
+  let seed = 1020;
+  const rnd = (n: number): number => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
+  const quests = ['HH_Stronghold', 'hr_stronghold', 'HT_Stronghold', 'HR_AttackRethan', 'HT_AttackRethan', 'hh_destroyindarysmanor',
+    'HT_AttackIndarys', 'HH_DestroyTelUvirith', 'HR_AttackUvirith', 'A1_1_FindSpymaster', 'constructor'];
+  const cells = ['Rethan Manor', 'Rethan Manor, Berendas\' House', 'Indarys Manor', 'Tel Uvirith, Tower Lower', 'Balmora', '-5,-5', 'tel uvirith'];
+  const seen = { none: 0, own: 0, guest: 0 };
+  for (let i = 0; i < 4000; i++) {
+    const journals: Record<number, Record<string, number>> = {};
+    for (const id of [1, 2, 3]) journals[id] = Object.fromEntries(quests.filter(() => rnd(3) === 0).map((q) => [q, [0, 1, 10, 99, 100, 120][rnd(6)]!]));
+    const api = fakeApi(journals, { 1: [[], [2], [3], [2, 3], [3, 2]][rnd(5)]! }, rnd(8) !== 0);
+    const cell = cells[rnd(cells.length)]!;
+    const now = strongholds.onCellView!(api, { id: 1 } as never, cell);
+    assert.deepEqual(now, before(api, 1, cell), `case ${i}: ${cell}`);
+    seen[now === undefined ? 'none' : (now as { readOnly: boolean }).readOnly ? 'guest' : 'own']++;
+  }
+  assert.ok(seen.none > 100 && seen.own > 100 && seen.guest > 100, JSON.stringify(seen));
+});
+
 const CELL = 'Indarys Manor';
 const REF = { __refnum: { index: 4242, contentFile: 0 } };
 type Items = { id: string; n: number }[];

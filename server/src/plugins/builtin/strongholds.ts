@@ -58,7 +58,8 @@ export function hostIn(api: PluginApi, playerId: number, cellKey: string): numbe
 
 /** Finding 624: is `player` here to kill the lord who holds this place against its owner's house? */
 function onRivalBusiness(api: PluginApi, id: number, cellKey: string): boolean {
-  const rivals = strongholdAt(cellKey)?.rivals ?? [];
+  const rivals = strongholdAt(cellKey)?.rivals;
+  if (!rivals) return false; // finding 1020: asked for every receiver of every NPC frame; the journal only in a stronghold
   return Object.entries(api.journalOf?.(id) ?? {}).some(([q, idx]) => idx > 0 && idx < 100 && rivals.includes(q.toLowerCase()));
 }
 
