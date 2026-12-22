@@ -1249,12 +1249,20 @@ export function parseScript(text) {
  * needs that actor dead. Returns [{ actor, quest, index }]. Finding 500 (OT3-1063): an item such a
  * branch gives the player is a row too, [{ actor, reward }]: the kill is worth something to that
  * character though it writes no stage (shrineKoalCave: the Dreugh Warlord's cuirass). `rewards`
- * asks for those rows; the stages alone otherwise.
+ * asks for those rows; the stages alone otherwise. Finding 1181: OnDeath is true once, so a stage its block writes only from
+ * a stage of the same quest on (`GetJournalIndex Q >= 40`) carries `from: 40`: the death of an actor who falls earlier is lost.
  */
 export function killStages(text, ownActor, rewards = false) {
   const out = [];
   const stack = [[]]; // per if-frame: the actors whose death the current branch requires
+  const froms = [{}]; // per if-frame: quest -> the lowest stage the branch asks for
   const lines = text.split(/\r?\n/);
+  const fromIn = (line) => {
+    const lows = {};
+    for (const m of line.matchAll(/getjournalindex\s*,?\s*"?(\w+)"?\s*\)?\s*(==|>=|>|=)\s*(\d+)/gi)) lows[m[1].toLowerCase()] = Number(m[3]) + (m[2] === '>' ? 1 : 0);
+    return lows;
+  };
+  const merge = (a, b) => { const out = { ...a }; for (const [q, n] of Object.entries(b)) out[q] = Math.max(out[q] ?? 0, n); return out; };
   const deadIn = (line) => {
     const actors = [];
     const re = /getdeadcount\s*,?\s*"?([^"\s,)]+(?:\s[^"\s,)]+)*?)"?\s*\)?\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+)/gi;
@@ -1274,16 +1282,17 @@ export function killStages(text, ownActor, rewards = false) {
     if (!line) continue;
     const head = line.toLowerCase().match(/^(if|elseif|else|endif)\b/)?.[1];
     const outer = () => stack[stack.length - 2] ?? [];
-    if (head === 'if') { stack.push([...stack[stack.length - 1], ...deadIn(line)]); continue; }
-    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; continue; }
-    if (head === 'else') { stack[stack.length - 1] = [...outer()]; continue; }
-    if (head === 'endif') { if (stack.length > 1) stack.pop(); continue; }
+    if (head === 'if') { stack.push([...stack[stack.length - 1], ...deadIn(line)]); froms.push(merge(froms[froms.length - 1], fromIn(line))); continue; }
+    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; froms[froms.length - 1] = merge(froms[froms.length - 2] ?? {}, fromIn(line)); continue; }
+    if (head === 'else') { stack[stack.length - 1] = [...outer()]; froms[froms.length - 1] = { ...froms[froms.length - 2] }; continue; }
+    if (head === 'endif') { if (stack.length > 1) { stack.pop(); froms.pop(); } continue; }
     const need = stack[stack.length - 1];
     if (!need.length) continue;
     const w = words(line.replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, ''));
     const op = w[0]?.toLowerCase();
     if ((op === 'journal' || op === 'setjournalindex') && w[1] && /^-?\d+$/.test(w[2] ?? '')) {
-      for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]) });
+      const from = froms[froms.length - 1][w[1].toLowerCase()];
+      for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]), ...(from > 0 && actor === ownActor ? { from } : {}) });
     }
     const gift = rewards && line.match(/^"?player"?\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/i);
     if (gift) for (const actor of new Set(need)) out.push({ actor, reward: (gift[1] ?? gift[2]).toLowerCase() });
@@ -3500,9 +3509,11 @@ export function scan(files, opts = {}) {
   // `Dead <actor>` at least one and whose result sets a stage; a script whose GetDeadCount
   // condition encloses a Journal call; and an actor's own local script's OnDeath block.
   const storyKills = {};
-  const addKill = (actor, quest, index, source) => {
+  const addKill = (actor, quest, index, source, from) => {
     const list = (storyKills[actor] ??= []);
-    if (!list.some((k) => k.quest === quest && k.index === index)) list.push({ quest, index, source });
+    const had = list.find((k) => k.quest === quest && k.index === index);
+    if (!had) list.push({ quest, index, source, ...(from !== undefined ? { from } : {}) });
+    else if (had.from !== undefined && !(from >= had.from)) { if (from === undefined) delete had.from; else had.from = from; } // the easiest road to the stage
   };
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
@@ -3524,7 +3535,7 @@ export function scan(files, opts = {}) {
   for (const [id, text] of db.scripts) {
     for (const k of killStages(text)) addKill(k.actor, k.quest, k.index, `script:${id}`);
     for (const obj of db.attached.get(id) ?? []) {
-      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`);
+      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from);
     }
   }
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);

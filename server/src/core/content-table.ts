@@ -341,7 +341,7 @@ export class ContentTable {
   readonly killedOnce: ReadonlySet<string>;
   readonly keyItems: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
-  private storyKills = new Map<string, { quest: string; index: number }[]>();
+  private storyKills = new Map<string, { quest: string; index: number; from?: number }[]>();
   // Finding 500: actors whose kill only an item of a script asks for (story-kills.json rows with `reward`).
   private rewardKills: ReadonlySet<string> = new Set();
   readonly stashes: ReadonlySet<string>;
@@ -1028,18 +1028,23 @@ export class ContentTable {
    *  death writes is as often the failure (Krish, a pilgrim, `deathEndings`) as the goal: a friend spared by mistake can still
    *  kill them, one who took the death by mistake has lost the quest. A kill no quest of the fighters asked for stays
    *  shared, as before, between friends on one quest with the actor, or on any quest when the body carries a quest item
-   *  (it may be what they came for). Journals keyed lower case. */
+   *  (it may be what they came for). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
+   *  death that writes their stage only `from` a later one on (OnDeath is true once) is no use to them now; of a quest they
+   *  have not begun only when the kill was asked for. Journals keyed lower case. */
   storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[]): boolean {
-    const id = actor.toLowerCase();
-    const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => { const at = journal[q] ?? 0; return at >= lo && at <= hi; });
-    if (lines.length === 0) return false;
+    const id = actor.toLowerCase(), kills = this.storyKills.get(id) ?? [], endings = this.effectTables?.deathEndings;
+    const at = (q: string): number => journal[q] ?? 0;
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
-    const orders = (j: Readonly<Record<string, number>>) => (this.storyKills.get(id) ?? []).filter((k) => on(j, k.quest) && j[k.quest]! < k.index);
+    const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
+    const asked = fighters.some((f) => orders(f).length > 0);
+    const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || (asked && journal[q] === undefined)));
+    const tooSoon = kills.some((k) => on(journal, k.quest) && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true);
+    if (lines.length === 0 && !tooSoon) return false;
     if (orders(journal).some((k) => fighters.some((f) => on(f, k.quest))
-      || (this.effectTables?.deathEndings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q]) => q === k.quest)))) return false;
-    if (fighters.some((f) => orders(f).length > 0)) return true;
+      || (endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo)))) return false;
+    if (asked) return true;
     const together = (q: string): boolean => on(journal, q) && fighters.some((f) => on(f, q));
-    return !lines.some(([q]) => together(q)) && !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together));
+    return (tooSoon || !lines.some(([q]) => together(q))) && !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together));
   }
 
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own
@@ -1222,11 +1227,11 @@ export class ContentTable {
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
-  setStoryKills(table: Record<string, { quest?: string; index?: number; reward?: string }[]>): void {
+  setStoryKills(table: Record<string, { quest?: string; index?: number; from?: number; reward?: string }[]>): void {
     this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
       [a.toLowerCase(), ks.flatMap((k) => (typeof k?.quest === 'string' && typeof k.index === 'number' && Number.isFinite(k.index)
-        ? [{ quest: k.quest.toLowerCase(), index: k.index }] : []))]));
+        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}) }] : []))]));
   }
 
   /** OT3-511: does the game data reach any quest stage through `actor`'s death (a Dead filter, a
