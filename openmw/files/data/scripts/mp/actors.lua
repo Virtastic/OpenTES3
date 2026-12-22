@@ -4163,7 +4163,8 @@ function actors.tick(now)
         for cellKey in pairs(held) do actors.snapQueue[#actors.snapQueue + 1] = cellKey end
         actors.snapsPerFrame = math.max(8, math.ceil(#actors.snapQueue / 40)) -- finding 612: all within 2 s
     end
-    for _ = 1, actors.snapQueue and actors.snapsPerFrame or 0 do
+    -- OT3-2337: no scan, no snapshot. One with nobody in it would take the place of the cell's last one on the server.
+    for _ = 1, okB and actors.snapQueue and actors.snapsPerFrame or 0 do
         local cellKey = table.remove(actors.snapQueue)
         if not cellKey then actors.snapQueue = nil; break end
         local cell = held[cellKey] -- nil: let go since

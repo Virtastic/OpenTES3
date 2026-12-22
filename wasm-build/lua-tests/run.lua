@@ -26670,6 +26670,25 @@ do
   actors.reportLoaded()
   check('a reported cell is reported once', #named('CellsLoaded') == 0)
   actors.handlers.MP_SimPrepare({ cells = {} })
+  -- OT3-2337: the server keeps the last snapshot in place of the one before, so an empty one is the loss of the cell.
+  local broken, bad = true, npc('c', 3, 4)
+  function bad:isValid() if broken then error('no such object') end return true end
+  package.loaded['openmw.world'].activeActors = { npc('a', 3, 4), bad }
+  env.calls.events = {}
+  local hadUnpack = table.unpack
+  table.unpack = hadUnpack or unpack -- the peer's LuaJIT has it
+  local say, said = print, {}
+  print = function(line) said[#said + 1] = tostring(line) end
+  actors.tick(1000)
+  print = say
+  check('OT3-2337: the scan of the frame failed', table.concat(said, '\n'):find('actors.actorsByCell', 1, true) ~= nil, table.concat(said, ' | '))
+  check('OT3-2337: and no empty snapshot is sent for it', #named('ActorSnapshot') == 0, tostring(#named('ActorSnapshot')))
+  broken = false
+  actors.tick(1000.05)
+  table.unpack = hadUnpack
+  local again = named('ActorSnapshot')
+  check('OT3-2337: the next frame sends the snapshot, with who is there', #again == 1 and #again[1].actors == 2,
+    again[1] and tostring(#again[1].actors) or 'none')
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('the tick checks pending loads at most every 0.5 s',
     src:find("if next(pendingLoad) ~= nil and now - lastLoadCheck >= 0.5 then", 1, true) ~= nil)
