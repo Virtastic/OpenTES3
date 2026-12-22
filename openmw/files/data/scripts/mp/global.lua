@@ -1235,6 +1235,8 @@ function kit.orderedMove(why)
     releaseRestoreHold(why)
     if pendingRestore then pendingRestore.position = nil end
     if net.playerRecord then net.playerRecord.position = nil end
+    -- Finding 804: a chest or corpse window left open came along, and every take from it was refused.
+    toPlayer('MP_OrderedMove', {})
 end
 
 -- OT3-1063 finding 803: ON THE GROUND UNDER THE FRIEND, NOT IN THE AIR BESIDE THEM. A Follow or an

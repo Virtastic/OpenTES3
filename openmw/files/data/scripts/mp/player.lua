@@ -2563,6 +2563,10 @@ local script = {
         MP_PeerEffect = function(data)
             if data then identity.applyPeerEffect(data) end -- OT3-712: mark and apply together
         end,
+        -- Finding 804: the server moves us (a Follow, an invite, a staff move, a respawn).
+        MP_OrderedMove = function()
+            pcall(shared.closeOwnedWindows, I.UI, true)
+        end,
         MP_OpenDialogue = function(data)
             local target = data and data.target
             local okv, valid = pcall(function() return target and target:isValid() end)

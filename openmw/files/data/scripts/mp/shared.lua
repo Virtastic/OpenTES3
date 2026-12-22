@@ -666,10 +666,14 @@ end
 -- what was bought or sold in it then was reported to nobody.
 local OWNED_WINDOWS = { Dialogue = true, Container = true, Barter = true, Training = true, Travel = true,
     SpellBuying = true, SpellCreation = true, Enchanting = true, MerchantRepair = true, Companion = true }
-function shared.closeOwnedWindows(UI)
+-- Finding 804: `moved` = the server is taking us somewhere else. A book or scroll closes too then: it
+-- may lie on a table there, and its window has a Take button.
+function shared.closeOwnedWindows(UI, moved)
     local snap, bottom = {}, nil
     for i = 1, #UI.modes do snap[i] = UI.modes[i] end
-    for i = 1, #snap do if OWNED_WINDOWS[snap[i]] then bottom = i; break end end
+    for i = 1, #snap do
+        if OWNED_WINDOWS[snap[i]] or (moved and (snap[i] == 'Book' or snap[i] == 'Scroll')) then bottom = i; break end
+    end
     if not bottom then return end
     for i = #snap, bottom, -1 do pcall(UI.removeMode, snap[i]) end
 end

@@ -6810,6 +6810,20 @@ do
     check('...but he interrupts a talk with somebody else', #pushes > 0 and pushes[#pushes][2] == guard)
     check('player.lua keeps who the conversation is with',
       pl:find("if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id", 1, true) ~= nil)
+    -- Finding 804: the server moves us away (a Follow, an invite, a staff move, a respawn) with a window open.
+    local mfn = pl:match('MP_OrderedMove = (function%(%).-\n        end),')
+    local mchunk = mfn and loadstring('return ' .. mfn)
+    check('finding 804: player.lua closes its windows when the server moves us', mchunk ~= nil)
+    if mchunk then setfenv(mchunk, env) end
+    local moved = mchunk and mchunk() or function() end
+    for _, c in ipairs({ { { 'Container' }, '' }, { { 'Interface', 'Container' }, 'Interface' }, { { 'Book' }, '' },
+      { { 'Scroll' }, '' }, { { 'Dialogue', 'Barter' }, '' }, { { 'Interface' }, 'Interface' }, { { 'Rest' }, 'Rest' },
+      { { 'Jail' }, 'Jail' } }) do
+      open(c[1])
+      moved()
+      check('finding 804: moved with ' .. table.concat(c[1], '+') .. ' open: ' .. (c[2] == '' and 'nothing' or c[2]) .. ' stays',
+        table.concat(engine, '+') == c[2], table.concat(engine, '+'))
+    end
   end
 end
 
@@ -31643,6 +31657,7 @@ do
     local LOGIN = { cellKey = 'login room', x = 10, y = 20, z = 30, deadline = 100 }
     local to = { cellKey = 'somewhere else', x = 900, y = 800, z = 700, restoreHp = true }
     local function run(name)
+      for i = #said, 1, -1 do said[i] = nil end
       player.cell, player.position = 'login room', { x = 10, y = 20, z = 30 }
       arm({ cellKey = LOGIN.cellKey, x = 10, y = 20, z = 30, deadline = 100 })
       local rec = { position = { cellKey = 'login room', x = 10, y = 20, z = 30 }, inventory = {} }
@@ -31658,6 +31673,7 @@ do
       local stays, stripped, d = run(c[1])
       check('finding 800: ' .. c[2] .. ' is not dragged back to the login spot', stays, d)
       check('finding 800: ...nor by the login record still waiting to be applied (' .. c[1] .. ')', stripped)
+      check('finding 804: ...and the windows of the place left behind are closed (' .. c[1] .. ')', said[1] == 'MP_OrderedMove', tostring(said[1]))
     end
     -- Stood up where they lie (a death the peer never confirmed): no move, so the login spot still holds.
     player.cell, player.position = 'login room', { x = 10, y = 20, z = 30 }
