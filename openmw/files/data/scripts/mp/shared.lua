@@ -590,6 +590,20 @@ function shared.closeConversation(UI)
     for i = #snap, bottom, -1 do pcall(UI.removeMode, snap[i]) end
 end
 
+-- Finding 563: every window that belongs to an NPC or a container, closed from the top down to the
+-- lowest of them, before a guard's arrest opens over them. Vanilla's guard never arrives while a
+-- window is open (the game is paused); here the trade under the arrest came back with no target, so
+-- what was bought or sold in it then was reported to nobody.
+local OWNED_WINDOWS = { Dialogue = true, Container = true, Barter = true, Training = true, Travel = true,
+    SpellBuying = true, SpellCreation = true, Enchanting = true, MerchantRepair = true, Companion = true }
+function shared.closeOwnedWindows(UI)
+    local snap, bottom = {}, nil
+    for i = 1, #UI.modes do snap[i] = UI.modes[i] end
+    for i = 1, #snap do if OWNED_WINDOWS[snap[i]] then bottom = i; break end end
+    if not bottom then return end
+    for i = #snap, bottom, -1 do pcall(UI.removeMode, snap[i]) end
+end
+
 -- OT3-1063 finding 381: THE USE BIT A FRIEND SEES. playercontrols leaves controls.use set when a menu
 -- opens with the key down (backlog 263), so a menu holds no swing; the harness's forced press is
 -- not a key and is kept. Both senders (the input tier and the fallback poses) use this one rule.

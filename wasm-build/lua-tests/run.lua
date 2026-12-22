@@ -6174,6 +6174,78 @@ do
   check('(proof) removeMode(Dialogue) under Barter re-pushed Barter with no target: an engine error', errors == 1)
 end
 
+print('finding 563: an arrest closes the trade it interrupts, and is asked once')
+do
+  -- The REAL omw/ui.lua and the REAL MP_OpenDialogue against a model of the engine's window stack
+  -- (WindowManager::pushGuiMode brings a mode already in the stack to the front and takes the
+  -- target; popGuiMode hands the window under it back with NO target).
+  local engine, pushes = {}, {}
+  local uiStub = {
+    _getAllUiModes = function() return {} end, _getAllWindowIds = function() return {} end,
+    _getAllowedWindows = function() return {} end, _setWindowDisabled = function() end,
+    _setUiModeStack = function(modes, target)
+      local common = 0
+      while common < math.min(#engine, #modes) and engine[common + 1] == modes[common + 1] do common = common + 1 end
+      while #engine > common do engine[#engine] = nil end
+      local function push(m)
+        if engine[#engine] ~= m then
+          for i = #engine, 1, -1 do if engine[i] == m then table.remove(engine, i) end end
+          engine[#engine + 1] = m
+        end
+        pushes[#pushes + 1] = { m, target }
+      end
+      if common == #modes and #modes > 0 and target then push(modes[#modes]) end
+      for i = common + 1, #modes do push(modes[i]) end
+    end,
+    _getUiModeStack = function() return engine end,
+  }
+  local saved = {}
+  for _, m in ipairs({ 'openmw.ui', 'openmw.util', 'openmw.self', 'openmw.core', 'openmw.ambient' }) do saved[m] = package.loaded[m] end
+  package.loaded['openmw.ui'] = uiStub
+  package.loaded['openmw.util'] = { makeReadOnly = function(t) return t end, makeStrictReadOnly = function(t) return t end }
+  package.loaded['openmw.self'] = { sendEvent = function() end }
+  package.loaded['openmw.core'] = { sendGlobalEvent = function() end }
+  package.loaded['openmw.ambient'] = { playSound = function() end, isSoundPlaying = function() return false end }
+  local omwui = assert(loadfile('./openmw/files/data/scripts/omw/ui.lua'))()
+  for m, v in pairs(saved) do package.loaded[m] = v end
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local fn = pl:match('MP_OpenDialogue = (function%(data%).-\n        end),')
+  local chunk = fn and loadstring('return ' .. fn)
+  check('finding 563: the MP_OpenDialogue handler is where this test expects it', chunk ~= nil)
+  if chunk then
+    local env = setmetatable({ I = { UI = omwui.interface }, shared = require('scripts.mp.shared'),
+      core = { getRealTime = function() return 50 end }, arrestDialoguePending = false, dialogueWith = nil }, { __index = _G })
+    setfenv(chunk, env)
+    local arrest = chunk()
+    local guard = { id = 'g1', isValid = function() return true end }
+    local function open(stack) engine = {}; for i, m in ipairs(stack) do engine[i] = m end; pushes = {}; omwui.engineHandlers._onUiModeChanged(false) end
+    for _, stack in ipairs({ { 'Dialogue', 'Barter' }, { 'Dialogue', 'Training' }, { 'Dialogue', 'Companion' }, { 'Container' } }) do
+      open(stack)
+      arrest({ target = guard })
+      check('finding 563: the guard\'s window opens over ' .. table.concat(stack, '+'),
+        engine[#engine] == 'Dialogue' and #pushes > 0 and pushes[#pushes][2] == guard)
+      omwui.engineHandlers._onUiModeChanged(true)
+      engine[#engine] = nil -- paid: Goodbye pops the conversation
+      check('...and once paid no window is left that belongs to nobody (its trades went unreported)', #engine == 0,
+        table.concat(engine, '+'))
+    end
+    open({ 'Interface' })
+    arrest({ target = guard })
+    check('...a window that belongs to no one else (the map, the pack) stays under it',
+      #engine == 2 and engine[1] == 'Interface' and engine[2] == 'Dialogue')
+    -- A bounty of 1000 or more: the peer's guard is beside the player and "reaches" them every 8 s.
+    open({ 'Dialogue' })
+    env.dialogueWith = 'g1'
+    arrest({ target = guard })
+    check('finding 563: a guard already talking to us does not start his speech again', #pushes == 0)
+    env.dialogueWith = 'someone else'
+    arrest({ target = guard })
+    check('...but he interrupts a talk with somebody else', #pushes > 0 and pushes[#pushes][2] == guard)
+    check('player.lua keeps who the conversation is with',
+      pl:find("if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id", 1, true) ~= nil)
+  end
+end
+
 print('the avatar catches up instead of dragging the player back (prod 2026-10-22, Addamasartus)')
 do
   local p = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
