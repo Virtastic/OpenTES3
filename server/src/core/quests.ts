@@ -1802,6 +1802,8 @@ export class Quests {
         for (const [name, value] of globals) putDocGlobal((doc.globals ??= {}), name, value);
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
+      // Finding 1001: who the stage shows is shown in the member's own world too, as for the writer (journal, OT3-676/681).
+      this.ctx.stageReached?.(m, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script');
       this.creditMenu(player, m, ql, idx);
       if (topics.length > 0) {
         m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
