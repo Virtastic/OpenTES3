@@ -5471,7 +5471,7 @@ export class WorldState {
       && doc.placed[ref.key] === undefined && doc.moved[ref.key] === undefined && ref.kind === 'ref') {
       const at = this.contentRefPos?.(cellKey, ref.key);
       const pose = player.pose;
-      if (at && pose && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
+      if (at && pose && !this.tradingIn(player, name, cellKey) && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
         const d = Math.sqrt((at.x - pose.x) ** 2 + (at.y - pose.y) ** 2 + (at.z - pose.z) ** 2);
         if (d > REACH_NEAR) {
           const refuse = this.reachCheck === 'enforce' && d > REACH_FAR;
@@ -5486,6 +5486,16 @@ export class WorldState {
     if (name !== 'ObjectDelete' && name !== 'ObjectTakeRequest' && doc.deleted.includes(ref.key))
       return undefined; // dead object
     return { doc, ref, cellKey };
+  }
+
+  /** OT3-1063 finding 901: a trader sells from their own crates and shelves, wherever the content files
+   *  stand them (Arrille's crates are 5400 units off, outside the walls). Whoever talks to somebody in this cell, or has
+   *  just closed a trade there, may be buying from one: their hand reaches nothing. */
+  private tradingIn(player: Player, name: string, cellKey: string): boolean {
+    if (!(name.startsWith('Container') || name === 'ObjectTakeRequest') || cellKey !== player.cellKey) return false;
+    const bd = player.lastBarter;
+    return (player.lastTalkKey !== undefined && this.talkingTo?.(player.lastTalkKey, player.id) === true)
+      || (bd?.cellKey === cellKey && Date.now() - bd.at <= BARTER_PAIR_MS);
   }
 
   private farEnableAllowed(player: Player, cellKey: string, hiding: boolean): boolean {

@@ -45,3 +45,38 @@ test('ContainerOpen / DoorState far from the content position: observed, refused
   c.sendEvent('DoorState', { ref: DOOR, cellKey: '0,0', open: false });
   await c.waitEvent('DoorState');
 });
+
+// OT3-1063 finding 901: 575 of the crates a retail trader sells from stand past 800 units from the
+// trader, many outside the walls (Arrille's: 5400 units off). The trade window sells from them.
+test('finding 901: buying from the trader one talks to is no reach, wherever the crate stands', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60, reachCheck: 'enforce' } } });
+  t.after(() => server.close());
+  const ARRILLE = { __refnum: { index: 70, contentFile: 0 } };
+  const CRATE = { __refnum: { index: 77, contentFile: 0 } };
+  const SHELF = { __refnum: { index: 79, contentFile: 0 } };
+  server.world.contentRefPos = (cell, key) => cell === '0,0' && (key === 'c:77:0' || key === 'c:79:0') ? { x: 0, y: 5400, z: -400 } : undefined;
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Buyer');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange');
+  const me = server.roster.inWorld().find((p) => p.name === 'Buyer')!;
+  me.pose = { ...(me.pose ?? { rotZ: 0 }), x: 0, y: 0, z: 0 } as typeof me.pose;
+  const open = () => c.sendEvent('ContainerOpen', { ref: CRATE, cellKey: '0,0', contents: [{ id: 'iron_tanto', n: 2 }] });
+  open();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(c.inbox.events.filter((e) => e.name === 'ContainerState').length, 0, 'nobody to buy from: out of reach');
+  c.sendEvent('DialogueLock', { ref: ARRILLE, cellKey: '0,0', want: true });
+  await c.waitEvent('DialogueLockResult');
+  open();
+  await c.waitEvent('ContainerState');
+  c.sendEvent('ContainerOpRequest', { ref: CRATE, cellKey: '0,0', opId: 1, op: 'take', itemId: 'iron_tanto', n: 1 });
+  assert.equal(((await c.waitEvent('ContainerOpResult')).value as { ok: boolean }).ok, true);
+  c.inbox.events.length = 0;
+  c.sendEvent('ObjectTakeRequest', { ref: SHELF, cellKey: '0,0', opId: 2, recordId: 'iron_dagger', count: 1 });
+  await c.waitEvent('ObjectTakeResult', (v) => (v as { ok?: boolean }).ok === true);
+  c.sendEvent('DoorState', { ref: CRATE, cellKey: '0,0', open: true });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(c.inbox.events.filter((e) => e.name === 'DoorState').length, 0, 'a door is no trade');
+});
