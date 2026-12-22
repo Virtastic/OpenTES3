@@ -1060,7 +1060,7 @@ namespace OmwWgpu
         float center[3] = { 0, 0, 0 };
         float halfExtent = 0; // current size * sqrt(level of detail)
         float rgba[4] = { 1, 1, 1, 1 };
-        float rotation = 0; // Particle::getAngle().z(): a turn of the align vectors about local z
+        float rotation[3] = { 0, 0, 0 }; // Particle::getAngle(): turns of the align vectors about local x, y, z
         float s = 0, t = 0, sTile = 1, tTile = 1;
     };
     // The system's corner axes (X, Y above) as drawImplementation computes them:
@@ -1070,8 +1070,9 @@ namespace OmwWgpu
     //              k = 1 / |MV * align| for LOCAL_COORDINATES, 1 / |MV * align|^2 for
     //              WORLD_COORDINATES (osgParticle's default: the size is in world units whatever
     //              scale the system's transforms carry).
-    // A rotated particle turns the (scaled) align vectors about local z first (R.makeRotate with
-    // the x/y angles 0, which nothing in OpenMW sets), then the billboard MV as above.
+    // A rotated particle turns the (scaled) align vectors first, about local x, then y, then z
+    // (v * R, R.makeRotate(ax, X, ay, Y, az, Z)), then the billboard MV as above. The ripples and the
+    // NIF systems turn about z; rain about x, by the wind (OT3-2056: skyutil.cpp RainShooter::shoot).
     struct ParticleFrame
     {
         bool billboard = true;
@@ -1080,7 +1081,7 @@ namespace OmwWgpu
         double mv[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
         bool worldScale = true; // ParticleScaleReferenceFrame WORLD_COORDINATES
     };
-    void particleAxes(const ParticleFrame& frame, float rotationZ, float outX[3], float outY[3]);
+    void particleAxes(const ParticleFrame& frame, const float rotation[3], float outX[3], float outY[3]);
     // Appends 4 vertices per particle: positions (3 floats), colours (4), texcoords (2).
     void buildParticleQuads(const ParticleIn* particles, std::size_t count, const ParticleFrame& frame,
         std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs);

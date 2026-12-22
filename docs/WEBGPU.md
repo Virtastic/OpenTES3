@@ -2330,8 +2330,8 @@ Risk: low once WG6 exists.
   is the full current size times sqrt(level of detail); corner order and texcoords were right):
   billboards now use the system's scale reference frame (WORLD_COORDINATES, osgParticle's default,
   divides by |MV*align|^2, so a scaled NIF emitter is no longer drawn too large) and its align
-  vectors; a rotation turns the align vectors about local z before the modelview (as `R.makeRotate`
-  does; x/y angles are logged, nothing in OpenMW sets them); QUAD_TRIANGLESTRIP, HEXAGON and USER draw
+  vectors; a rotation turns the align vectors about local x, y and z before the modelview (as `R.makeRotate`
+  does; the ripples turn about z, rain about x by the wind: OT3-2056); QUAD_TRIANGLESTRIP, HEXAGON and USER draw
   as quads as in osgParticle (only POINT/LINE are skipped); the level of detail and a sorted system's
   visibility distance are honoured. A `NifOsg::ParticleSystem` binds its constant normal
   (0.3, 0.3, 0.3) as GL does (`particle.cpp drawImplementation`); without it the lit particle shaders

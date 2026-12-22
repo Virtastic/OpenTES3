@@ -892,7 +892,7 @@ int main()
         CHECK(near(uv[0], 0.25f) && near(uv[2], 0.5f) && near(uv[5], 1.f));
         CHECK(col[3] == 0.5f && col[15] == 0.5f);
         // A quarter turn about z maps X onto Y (FIXED axes in the xy plane: the ripples).
-        p.rotation = 1.5707963f;
+        p.rotation[2] = 1.5707963f;
         pos.clear();
         ParticleFrame flat;
         flat.billboard = false;
@@ -916,7 +916,8 @@ int main()
         rain.alignX[1] = 0;
         rain.alignY[1] = 0;
         rain.alignY[2] = -1;
-        particleAxes(rain, 1.5707963f, x, y);
+        const float none[3] = { 0, 0, 0 }, quarterZ[3] = { 0, 0, 1.5707963f };
+        particleAxes(rain, quarterZ, x, y);
         CHECK(near(x[0], 0.f) && near(x[1], 0.1f) && near(x[2], 0.f));
         CHECK(near(y[0], 0.f) && near(y[1], 0.f) && near(y[2], -1.f));
         // BILLBOARD, the system under a uniform scale 2 (a NIF node scale; the view itself is a
@@ -929,24 +930,51 @@ int main()
         // MV*X*h has length h / 2 in local units and h in eye/world units. The old code
         // normalised (LOCAL), drawing every scaled billboard emitter s times too large.
         bb.worldScale = true;
-        particleAxes(bb, 0.f, x, y);
+        particleAxes(bb, none, x, y);
         // X = MV * ((1,0,0) * 1/4) = (MV(0,0), MV(1,0), MV(2,0)) / 4 = (0, 0, 0.5)
         CHECK(near(x[0], 0.f) && near(x[1], 0.f) && near(x[2], 0.5f));
         CHECK(near(y[0], 0.f) && near(y[1], 0.5f) && near(y[2], 0.f));
         bb.worldScale = false; // LOCAL: unit axes in local space
-        particleAxes(bb, 0.f, x, y);
+        particleAxes(bb, none, x, y);
         CHECK(near(x[2], 1.f) && near(y[1], 1.f));
         // The eye's x/y axes in local space for the default align vectors (columns of MV).
         CHECK(near(x[0], 0.f) && near(y[0], 0.f));
         // A billboard's rotation turns within the eye plane: a quarter turn, X becomes the eye's Y.
         bb.worldScale = false;
-        particleAxes(bb, 1.5707963f, x, y);
+        particleAxes(bb, quarterZ, x, y);
         CHECK(near(x[1], 1.f) && near(x[2], 0.f) && near(y[2], -1.f));
+        // OT3-2056: rain falls slanted by the wind: RainShooter::shoot gives each drop the angle
+        // (-mAngle, 0, 0), and OSG turns the align vectors about local x by it (v * R(x) * R(y) * R(z)).
+        const float tilt = 0.15f; // a thunderstorm: atan(windSpeed / 50)
+        const float ax3[3] = { tilt, 0, 0 };
+        particleAxes(rain, ax3, x, y);
+        CHECK(near(x[0], 0.1f) && near(x[1], 0.f) && near(x[2], 0.f)); // the drop's width stays level
+        CHECK(near(y[0], 0.f) && near(y[1], std::sin(tilt)) && near(y[2], -std::cos(tilt)));
+        // All three: x first, then y, then z, as osg::Matrix::makeRotate(ax, X, ay, Y, az, Z) for row vectors.
+        ParticleFrame unit;
+        unit.billboard = false;
+        const float quarter = 1.5707963f;
+        const float xy[3] = { quarter, quarter, 0 }, xz[3] = { quarter, 0, quarter }, yz[3] = { 0, quarter, quarter };
+        particleAxes(unit, xy, x, y); // Y -> Z -> X
+        CHECK(near(x[2], -1.f) && near(y[0], 1.f));
+        particleAxes(unit, xz, x, y); // X -> X -> Y; Y -> Z -> Z
+        CHECK(near(x[1], 1.f) && near(y[2], 1.f));
+        particleAxes(unit, yz, x, y); // X -> -Z -> -Z; Y -> Y -> -X
+        CHECK(near(x[2], -1.f) && near(y[0], -1.f));
+        // ... and it reaches the quads.
+        {
+            ParticleIn drop;
+            drop.halfExtent = 10;
+            drop.rotation[0] = tilt;
+            std::vector<float> pos, col, uv;
+            buildParticleQuads(&drop, 1, rain, pos, col, uv);
+            CHECK(near(pos[10], 10 * std::sin(tilt)) && near(pos[11], -10 * std::cos(tilt))); // corner -x+y
+        }
         // A degenerate modelview draws nothing rather than dividing by zero.
         ParticleFrame zero;
         for (double& m : zero.mv)
             m = 0;
-        particleAxes(zero, 0.f, x, y);
+        particleAxes(zero, none, x, y);
         CHECK(x[0] == 0.f && x[1] == 0.f && x[2] == 0.f && y[1] == 0.f);
     });
 

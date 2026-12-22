@@ -3081,9 +3081,8 @@ namespace
             q.rgba[1] = c.g();
             q.rgba[2] = c.b();
             q.rgba[3] = c.a() * p->getCurrentAlpha();
-            q.rotation = p->getAngle().z();
-            if (p->getAngle().x() != 0.f || p->getAngle().y() != 0.f)
-                logOnce("pangle", "[gpu] particle x/y rotation not reproduced (only z)");
+            for (int k = 0; k < 3; ++k)
+                q.rotation[k] = p->getAngle()[k];
             q.s = p->getSTexCoord();
             q.t = p->getTTexCoord();
             q.sTile = p->getSTexTile();

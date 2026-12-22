@@ -2215,7 +2215,7 @@ namespace OmwWgpu
     }
 
     // ---- particles ----------------------------------------------------------------------------
-    void particleAxes(const ParticleFrame& f, float rotationZ, float outX[3], float outY[3])
+    void particleAxes(const ParticleFrame& f, const float rotation[3], float outX[3], float outY[3])
     {
         // osg::Matrix::transform3x3(mv, v): component r = sum_c MV(r, c) * v[c].
         auto mvTimes = [&](const double v[3], double out[3]) {
@@ -2240,16 +2240,18 @@ namespace OmwWgpu
                 y[k] *= ky;
             }
         }
-        if (rotationZ != 0.f)
+        // transform3x3(v, R) with R = makeRotate(ax, X, ay, Y, az, Z): v * R turns v about x, then y, then z.
+        for (int axis = 0; axis < 3; ++axis)
         {
-            // transform3x3(v, R) with R = makeRotate(angle, z): v * R turns v about z by angle.
-            const double c = std::cos(rotationZ), sn = std::sin(rotationZ);
-            const double rx[3] = { c * x[0] - sn * x[1], sn * x[0] + c * x[1], x[2] };
-            const double ry[3] = { c * y[0] - sn * y[1], sn * y[0] + c * y[1], y[2] };
-            for (int k = 0; k < 3; ++k)
+            if (rotation[axis] == 0.f)
+                continue;
+            const double c = std::cos(rotation[axis]), sn = std::sin(rotation[axis]);
+            const int i = (axis + 1) % 3, j = (axis + 2) % 3; // a turn about `axis` takes i towards j
+            for (double* v : { x, y })
             {
-                x[k] = rx[k];
-                y[k] = ry[k];
+                const double vi = c * v[i] - sn * v[j], vj = sn * v[i] + c * v[j];
+                v[i] = vi;
+                v[j] = vj;
             }
         }
         if (f.billboard)
@@ -2277,12 +2279,13 @@ namespace OmwWgpu
         colors.reserve(colors.size() + count * 16);
         uvs.reserve(uvs.size() + count * 8);
         float ax[3], ay[3];
-        particleAxes(frame, 0.f, ax, ay);
+        const float unrotated[3] = { 0, 0, 0 };
+        particleAxes(frame, unrotated, ax, ay);
         for (std::size_t i = 0; i < count; ++i)
         {
             const ParticleIn& p = particles[i];
             float x[3], y[3];
-            if (p.rotation != 0.f)
+            if (p.rotation[0] != 0.f || p.rotation[1] != 0.f || p.rotation[2] != 0.f)
                 particleAxes(frame, p.rotation, x, y);
             else
                 for (int k = 0; k < 3; ++k)
