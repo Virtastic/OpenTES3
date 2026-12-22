@@ -5,7 +5,7 @@
 // TG_LootAldruhnMG 10 sends away and 100 brings back went from the world of a friend who had finished it, for good.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupWorld, settle, eventsOf, contentRef, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
+import { groupWorld, settle, until, eventsOf, contentRef, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
 
 const X = 'c:50:1', Y = 'c:51:1';
 const eff = (op: string, target: string, value: number, args: string[] = []) => ({ op, cmd: op, args, source: 'script:s', site: `script:s:${value}`, when: [{ quest: 'loot', cmp: 'ge', value }], target });
@@ -69,4 +69,26 @@ test('finding 1183: a friend whose quest stays a step behind keeps whom the lead
   await enabled(a, false);
   assert.equal(fact(w, a)?.t, 'disabled');
   assert.equal(fact(w, b), undefined, 'Brannoc has still to speak to her');
+});
+
+// Finding 1184: IL_RescueRagash asks 10, 40, then 50 "follow me". A friend still at 10 is not credited 50 (they would skip 40).
+test('finding 1184: a friend whose quest is not there yet only walks along: the one they have still to free is where they were', async (t) => {
+  const tables = { ...TABLES, 'phase-ref-effects.json': { stages: { 'loot:20': [eff('aifollow', 'edwinna', 20)] }, unattributed: [], writers: {} } };
+  const w = await groupWorld(t, {}, { [CELL]: { 'c:50:0': { id: 'edwinna', ops: ['aifollow'], stages: ['loot:20'] } } }, tables);
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra');
+  await journal(b, 5);
+  await journal(a, 10);
+  await journal(c, 10);
+  w.party(a, b, c);
+  await journal(a, 20);
+  assert.equal(credited(b), undefined, 'two steps behind');
+  assert.equal(credited(c), 20);
+  assert.equal(w.server.world.onEscortOrder!(a.me, CELL, CELL, X, undefined), 'forked');
+  assert.equal(fact(w, b)?.t, 'forked', 'the friend walks along with the same one');
+  w.peer.sendEvent('ActorDeath', { ref: contentRef(50), cellKey: CELL, epoch: w.epoch, vphase: w.server.phases.keyOf(a.charId, CELL)!, deathNo: 1, killedRecordId: 'edwinna' });
+  await until(() => fact(w, a)?.t === 'dead', 'she dies on the way');
+  assert.equal(fact(w, c)?.t, 'dead', 'on the same walk');
+  await w.walk(b, '40,40');
+  await until(() => fact(w, b) === undefined, 'she is alive where Brannoc has still to find her');
+  assert.equal(eventsOf(b.c, 'WorldKillCount').length, 0);
 });

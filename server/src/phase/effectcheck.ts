@@ -634,6 +634,22 @@ export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target
   return false;
 }
 
+/** Finding 1184: has this character's own quest come to the walk with `target` (at a stage that has them follow, or just before
+ *  it: the order may land before its stage)? undefined = no stage the tables know has them follow. */
+export function atWalk(t: EffectTables, target: string, journal: Record<string, number> | undefined): boolean | undefined {
+  const j = new Map(Object.entries(journal ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
+  let known: boolean | undefined;
+  for (const op of ['aifollow', 'aiescort']) {
+    for (const l of t.byOpTarget.get(`${op}|${target.toLowerCase()}`) ?? []) {
+      if (l.quest === undefined) continue;
+      const have = j.get(l.quest);
+      if (have !== undefined && have >= ((t.questStages.get(l.quest) ?? []).filter((s) => s < l.index!).pop() ?? 0)) return true;
+      known = false;
+    }
+  }
+  return known;
+}
+
 export interface EffectCheckDeps {
   mode: EffectCheckMode;
   /** Record ids always accepted (lowercased here). */
@@ -661,6 +677,12 @@ export class EffectCheck {
     const target = this.deps.refId(ev.cellKey, ev.refKey)?.toLowerCase();
     if (!t || target === undefined || !KIND_OPS[ev.kind]) return false;
     return sharedEffect(t, ev.kind, target, this.deps.journal(charId), this.deps.journal(causer));
+  }
+
+  /** Finding 1184: atWalk for the NPC at (`cellKey`, `refKey`). */
+  atWalk(cellKey: string, refKey: string, charId: string): boolean | undefined {
+    const t = this.deps.tables(), target = this.deps.refId(cellKey, refKey);
+    return t && target !== undefined ? atWalk(t, target, this.deps.journal(charId)) : undefined;
   }
 
   /** ok = write the fact; refuse = enforce mode and the tables do not know this effect. */

@@ -3796,6 +3796,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     setWait: setEscortWait,
     worldOf: actsAs, // finding 683
     onQuest: (charId, home, refKey) => { // OT3-1063 finding 496
+      const at = effectCheck.atWalk(home, refKey, charId); // finding 1184: not a friend whose quest is not there yet
+      if (at !== undefined) return at;
       const quests = contentTable.phaseRefQuests(home, refKey);
       const journal = lowerJournal(playerStore.getCached(charId)?.journal);
       return quests.length === 0 ? undefined : quests.some((q) => journal[q] !== undefined);
