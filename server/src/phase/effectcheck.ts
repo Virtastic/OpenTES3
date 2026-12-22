@@ -189,7 +189,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; pick?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; pick?: unknown; byDeath?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -426,6 +426,9 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         }
         const choice = new Set<number>();
         for (const m of valuesOf.values()) if (m.size > 1) for (const list of m.values()) for (const i of list) choice.add(i);
+        // OT3-1063 (finding 505): so is one that hinges on a death a lower ending does not need (TT_CuringTouch 200):
+        // the one who died is the writer's own copy, and the member's may be alive.
+        if (Array.isArray(row.byDeath)) for (const i of row.byDeath as unknown[]) if (typeof i === 'number' && fin.has(i)) choice.add(i);
         // OT3-1063 (finding 094): an ending written by one answer of a dialogue Choice is a choice too.
         if (Array.isArray(row.choices)) {
           const groups: number[][] = [];

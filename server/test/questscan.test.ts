@@ -330,6 +330,23 @@ test('quest table: a gift only a stranger to the quest misses is handed on, one 
   assert.deepEqual([q.q_same!.items, q.q_same!.pick], [{ 50: { ring: 1 } }, undefined], 'the same thing, more or less of it, is still handed on');
 });
 
+// OT3-1063 finding 505: an ending every line of which needs somebody dead, past an ending that does not (TT_CuringTouch
+// 200, Lette died; 100, she is cured), is told by the one in whose world they died.
+test('quest table: `byDeath` lists the endings that hinge on a death a lower ending does not need (finding 505)', () => {
+  const dead = (who: string): [string, number] => [`16003${who}`, 1];
+  const t = run([[
+    dial('Q_CURE', 4), info({ id: 'c10', index: 10 }), info({ id: 'c100', index: 100, finished: true }), info({ id: 'c200', index: 200, finished: true }),
+    dial('Q_KILL', 4), info({ id: 'k10', index: 10 }), info({ id: 'k100', index: 100, finished: true }), info({ id: 'k110', index: 110, finished: true }),
+    dial('talk', 0), info({ id: 's1', result: 'Journal Q_CURE 10' }), info({ id: 's2', result: 'Journal Q_CURE 100' }),
+    info({ id: 's3', conds: [dead('lette')], result: 'Journal Q_CURE 200' }),
+    info({ id: 's4', result: 'Journal Q_KILL 10' }), info({ id: 's5', conds: [dead('orc')], result: 'Journal Q_KILL 100' }),
+    info({ id: 's6', conds: [dead('orc'), ['26003witness', 0]], result: 'Journal Q_KILL 110' }), // >= 0: not a death
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { byDeath?: number[] }>).map(([k, v]) => [k.toLowerCase(), v.byDeath]));
+  assert.deepEqual(q.q_cure, [200]);
+  assert.equal(q.q_kill, undefined, 'both endings want the same death: it is the quest');
+});
+
 // OT3-1063 finding 503: the journal stages no line and no running script writes.
 test('quest table: `unwritten` lists the stages nothing that runs can write (finding 503)', () => {
   const t = run([[

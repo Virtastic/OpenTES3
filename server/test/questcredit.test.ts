@@ -973,6 +973,25 @@ test('party credit leaves a stage whose reward is picked to the friend (finding 
   }
 });
 
+// OT3-1063 (finding 505): two friends are sent to cure Lette. In one's world she dies, and they report it: TT_CuringTouch
+// 200. The other stood where they stood (471) and was credited the failure, with their own Lette alive to be cured.
+test('party credit never hands a friend the ending that hinges on a death in the writer\'s world (finding 505)', async () => {
+  const tables = buildEffectTables({}, { tt_curingtouch: { stages: [10, 100, 200], branches: [100, 200], byDeath: [200] } });
+  for (const rule of ['adjacent', 'any'] as const) {
+    const w = harness({ party: ['healer', 'friend'], rule, stages: { tt_curingtouch: [10, 100, 200] },
+      finishing: (q, i) => tables.questFinishing?.get(q)?.has(i) === true, choice: (q, i) => tables.choiceStages?.get(q)?.has(i) === true });
+    const writer = w.add('healer');
+    (w.add('friend') as { lastInputAt?: number }).lastInputAt = Date.now();
+    for (const who of ['healer', 'friend']) w.setJournal(who, 'TT_CuringTouch', 10);
+    w.quests.handleEvent(writer, 'JournalEntry', entry('TT_CuringTouch', 200));
+    assert.equal(w.journalOf('friend').TT_CuringTouch, 10, `${rule}: their own Lette lives`);
+    w.setJournal('healer', 'TT_CuringTouch', 10);
+    w.quests.handleEvent(writer, 'JournalEntry', entry('TT_CuringTouch', 100));
+    assert.equal(w.journalOf('friend').TT_CuringTouch, 100, `${rule}: the cure is still shared`);
+    await w.close();
+  }
+});
+
 // OT3-1063: docs/sp-with-friends/party-credit-rules.md is what people read instead of creditParty. Its refusal table
 // names each refusal by its log line, in the order the code asks.
 const RULES = fileURLToPath(new URL('../../docs/sp-with-friends/party-credit-rules.md', import.meta.url));

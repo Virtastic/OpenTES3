@@ -2798,6 +2798,24 @@ export function scan(files, opts = {}) {
     const none = q.stages.filter((i) => !written.has(`${id.toLowerCase()}:${i}`));
     if (none.length > 0 && none.length < q.stages.length) q.unwritten = none;
   }
+  // OT3-1063 (finding 505): the endings every line of which needs somebody dead, past an ending that does not need
+  // them (TT_CuringTouch 200, Lette died; 100, she is cured): phase-quests.json `byDeath`, 69 in retail, most of them
+  // the quest failed. The dead is the writer's own copy, so the ending is the writer's own (effectcheck.ts choiceStages).
+  const deathsAt = new Map(); // "quest:index" -> per writer, the ids it needs dead
+  for (const s of liveSources) {
+    const dead = new Set((s.conds ?? []).filter((c) => c.type === '6' && c.name && !['4', '5'].includes(c.cmp)
+      && (c.cmp === '2' ? c.value >= 0 : c.cmp === '1' ? c.value === 0 : c.value > 0)).map((c) => c.name));
+    for (const x of s.parsed.stagesSet) (deathsAt.get(`${x.quest}:${x.index}`) ?? deathsAt.set(`${x.quest}:${x.index}`, []).get(`${x.quest}:${x.index}`)).push(dead);
+  }
+  for (const [id, q] of Object.entries(quests)) {
+    const at = (i) => deathsAt.get(`${id.toLowerCase()}:${i}`);
+    const ends = q.branches.filter((i) => at(i));
+    const own = ends.filter((i) => {
+      const need = [...at(i)[0]].filter((d) => at(i).every((w) => w.has(d)));
+      return need.length > 0 && ends.some((o) => o < i && at(o).some((w) => !need.some((d) => w.has(d))));
+    });
+    if (own.length > 0) q.byDeath = own;
+  }
   // OT3-1463: the quest's alternative stage pairs ([a, b], a < b): written in different arms of one
   // if/else chain, so the 'adjacent' party-credit rule does not count one as skipped on the way to
   // the other (MT_WritSaren 80 seen / 90 unseen).
