@@ -555,9 +555,10 @@ export class EscortForks {
    *  the copy stays (a party that split); else it goes with whom it follows. Finding 683: a
    *  member's key is the one of the world they stand in. */
   /** At once on a fact write that moved a key in `cellKey` (server.ts changeFact), so the copy
-   *  is not gone from its player's screen until the 2 s sweep. */
-  rekeyCell(cellKey: string): void {
-    for (const e of this.escorts.values()) if (e.cellKey === cellKey) this.rekey(e);
+   *  is not gone from its player's screen until the 2 s sweep. Finding 766: also when the write is another
+   *  walk's (a second NPC told to follow); `but` = the walk that is writing, which files its own copy. */
+  rekeyCell(cellKey: string, but?: string): void {
+    for (const e of this.escorts.values()) if (e.cellKey === cellKey && e.id !== but) this.rekey(e);
   }
 
   private rekey(e: Escort): void {

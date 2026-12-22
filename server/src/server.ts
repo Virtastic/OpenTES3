@@ -172,7 +172,7 @@ import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
-import { itemsOf, laid, walked, withItems } from './phase/layers';
+import { itemsOf, laid, layer, walked, withItems } from './phase/layers';
 import type { VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
@@ -3475,14 +3475,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
     if (!r.ok) return false;
     const changed = phases.reconcile();
-    for (const ck of new Set([...changed, cellKey])) world.rekeyRest(ck); // finding 765
-    for (const ck of new Set([...changed, cellKey])) forks.rekeyCell(ck); // finding 682
+    // Findings 342, 682, 765, 766: whom they walk with, fight or have set down goes with the new key, before the
+    // peer is told of it. A walk's own bookkeeping (quiet) leaves that walk alone.
+    const walk = quiet ? layer(now, 'forked')?.id ?? layer(now, 'moved')?.id ?? layer(was, 'forked')?.id ?? layer(was, 'moved')?.id : undefined;
+    for (const ck of new Set([...changed, cellKey, ...dests])) { world.rekeyRest(ck); forks.rekeyCell(ck); escorts.rekeyCell(ck, walk); }
     for (const d of dests) changed.add(d); // its arrival variants follow the fact (withPeerView)
     for (const ck of changed) retagCell(ck);
     // Moved between phases the peer already holds (the set is unchanged): only the avatar's tag.
     // OT3-273: every avatar standing in the cell in that character's world (them, their followers).
     const tag = phases.keyOf(charId, cellKey);
-    if (tag !== tagBefore && !quiet) escorts.rekeyCell(cellKey); // OT3-1063 finding 342
     if (!changed.has(cellKey) && tag !== tagBefore) {
       for (const p of roster.inWorld()) {
         if (p.system === true || p.cellKey !== cellKey || worldCharOf(p, cellKey) !== charId) continue;
