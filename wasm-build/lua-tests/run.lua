@@ -974,6 +974,48 @@ local healed = false
 for _, b in ipairs(dynEvents(env.calls)) do if b.hp and b.hp.d == 5 then healed = true end end
 check('...while a heal after it is still claimed', healed)
 
+-- ==================================================== social.lua: the leader's trip, read ahead
+print('social.lua -- the place behind the Follow card is read ahead (OT3-1697)')
+do
+  local f = io.open('./openmw/files/data/scripts/mp/social.lua')
+  local src = f:read('*a'):gsub('\r\n', '\n'); f:close()
+  local update = src:match('\n        MP_PartyUpdate = (function%(data%).-\n        end),')
+  local prompt = src:match('\n        MP_PartyFollowPrompt = (function%(data%).-\n        end),')
+  check('the two handlers were found', update ~= nil and prompt ~= nil)
+  local named, sets = {}, {}
+  local env = {
+    mp = { set = function(k, v) sets[k] = v end,
+           prefetchPlace = function(cell, x, y, z) named[#named + 1] = table.concat({ cell, x, y, z }, '|') end },
+    json = { encode = function(v) return v end }, shared = require('scripts.mp.shared'),
+    notice = function() end, l10n = { msg = function() end }, followSeq = 0,
+    pcall = pcall, tonumber = tonumber, tostring = tostring, ipairs = ipairs, type = type, math = math, string = string,
+  }
+  local function handler(body)
+    local fn = assert((loadstring or load)('return ' .. body, 'social', 't', env))
+    if setfenv then setfenv(fn, env) end
+    return fn()
+  end
+  local onUpdate, onPrompt = handler(update), handler(prompt)
+  local function frame(cell, x, y) onUpdate({ members = {
+    { acct = 'other', cell = 'vivec, arena pit', x = 1, y = 2, z = 3 },
+    { acct = 'lead', cell = cell, x = x, y = y, z = 64 } } }) end
+  frame('-3,-2', -20000, -10000)
+  check('no card, nothing read', #named == 0)
+  onPrompt({ leaderAcct = 'lead', leaderName = 'L', fare = 10 })
+  check('the card is up', sets.partyFollow and sets.partyFollow.acct == 'lead')
+  frame('-3,-2', -11000, -71000) -- the frame's cell is the new one already, its position is not
+  check('a frame half-way through the move is not believed', #named == 0)
+  frame('-3,-2', -20000, -10000)
+  frame('-3,-2', -20010, -10000)
+  check('the leader\'s landing is named, once', #named == 1 and named[1] == '|-20000|-10000|64', table.concat(named, ' '))
+  onPrompt({ leaderAcct = 'lead', leaderName = 'L', summon = true })
+  frame('balmora, guild of mages', 10, 20)
+  check('a summons into a house names the house', #named == 2 and named[2] == 'balmora, guild of mages|10|20|64', named[2])
+  env.mp.prefetchPlace = nil -- an older engine
+  onPrompt({ leaderAcct = 'lead', leaderName = 'L' })
+  check('an engine without it is no error', pcall(frame, '-3,-2', -20000, -10000) and #named == 2)
+end
+
 -- ==================================================== social.lua: refusal text for the player
 -- SocialResult carries a WIRE CODE. It was rendered straight into the UI, so a refused op
 -- said things like "InviteSend: blocked" and a successful one said "InviteSend: ok".

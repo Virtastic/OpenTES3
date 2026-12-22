@@ -57,7 +57,7 @@ test('engine: crossings timed in scene.cpp, misses scoped in the scene and image
   const scene = join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'scene.cpp');
   if (!existsSync(scene)) return;
   const sc = readFileSync(scene, 'utf8');
-  assert.equal((sc.match(/const CrossingTimer crossing; \/\/ OT3-1676/g) ?? []).length, 2, 'changeCellGrid and changeToInteriorCell');
+  assert.equal((sc.match(/const CrossingTimer crossing\([^;]*\); \/\/ OT3-1676/g) ?? []).length, 2, 'changeCellGrid and changeToInteriorCell');
   srcMatch(sc, /globalThis\.__omwCross/);
   const sm = readFileSync(join(ROOT, 'openmw', 'components', 'resource', 'scenemanager.cpp'), 'utf8');
   srcMatch(sm, /Misc::CrossTiming::Scope crossNif\(Misc::CrossTiming::Nif\)/);

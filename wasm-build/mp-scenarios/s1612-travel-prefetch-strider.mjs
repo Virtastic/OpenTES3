@@ -6,7 +6,7 @@
 // loading screen (live 2026-12-01: 493 of 500 slow reads never named by the prefetch).
 //
 // Two passes, each a fresh client (its own browser profile, so the chunk store is cold) in Seyda Neen:
-//   "pf"    the page as it ships with t012-travel-prefetch.diff;
+//   "pf"    the page as it ships;
 //   "nopf"  the same bake with &pftravel=0 (the page drops the engine's mode-3 names): the A/B.
 // Each pass opens the strider's Travel window (svc:open:Travel, s1565's seam), holds it DWELL_S
 // (default 20 s, the player reading the list) while the page streams, then clicks a destination
@@ -18,7 +18,7 @@
 // (default 15000). "nopf" is logged only (the before). Result JSON beside s905's.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: each launchClient is a fresh profile (cold store); the
 // click scan reaches Balmora or another strider port (any landing counts: the destination was named).
-// Needs an engine bake WITH t012-travel-prefetch.diff. Unrun at commit time.
+// Needs an engine bake with OT3-1697. Unrun at commit time.
 //
 //   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
 //     SCENARIOS="s1612" LOG=/tmp/s1612.log bash ci/jenkins/run-harness.sh
@@ -107,7 +107,7 @@ async function onePass(ctx, pass) {
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
-  if (draftMissing(ctx, 'openmw/apps/openmw/mwworld/scene.cpp', '[cell] load to=', 'T0-T2, the travel prefetch (OT3-1697, t012-travel-prefetch-r2.diff),')) return;
+  if (draftMissing(ctx, 'openmw/apps/openmw/mwworld/scene.cpp', '[cell] load to=', 'the travel prefetch (OT3-1697)')) return;
   const passes = [];
   for (const pass of PASSES) passes.push(await onePass(ctx, pass));
   const file = writeResult('measure-travel-prefetch', { measure: 'strider-seyda-balmora', ticket: 'OT3-1697', dwellS: DWELL_S, passes });

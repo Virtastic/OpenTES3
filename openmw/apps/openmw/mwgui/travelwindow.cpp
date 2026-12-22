@@ -153,6 +153,12 @@ namespace MWGui
                 interior = !destCell->getCell()->isExterior();
             }
             addDestination(ESM::RefId::stringRefId(cellname), dest.mPos, interior);
+            // OT3-1697: the trip begins in the frame of the click, so this is the moment to have its landing read ahead.
+            const MWWorld::CellStore* landing
+                = interior ? worldModel.findCell(cellname, false) : &worldModel.getExterior(cellIndex);
+            if (landing != nullptr)
+                MWBase::Environment::get().getWorld()->prefetchDestination(
+                    landing->getCell()->getId(), dest.mPos.asVec3(), false);
         }
 
         updateLabels();

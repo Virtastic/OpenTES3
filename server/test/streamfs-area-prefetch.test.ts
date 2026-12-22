@@ -170,3 +170,18 @@ test('finding 668: the cells around the player go before the area behind a door'
   }
   assert.deepEqual(order, ['a', 'near', 'near2', 'b', 'c']);
 });
+
+test('OT3-1697: where a trip may take the player goes before the area behind a door, after the cells around them', { skip }, () => {
+  const p = page();
+  for (const n of ['a', 'b', 'c', 'near', 'trip', 'trip2']) p.mount(`meshes/x/${n}.nif`, 100);
+  for (const n of ['a', 'b', 'c']) p.SF.prefetchPaths([`meshes/x/${n}.nif`], false, false, 'area');
+  for (const n of ['trip', 'trip2']) p.SF.prefetchPaths([`meshes/x/${n}.nif`], false, false, 'trip');
+  p.SF.prefetchPaths(['meshes/x/near.nif'], false, false);
+  const order = [];
+  for (let i = 0; i < 6; i++) {
+    const m = p.sent[i]!;
+    order.push(/(\w+)\.nif/.exec(m.files[0].url)![1]);
+    p.reply({ prefetched: m.id, fetched: 1, chunks: 1, tex: [] });
+  }
+  assert.deepEqual(order, ['a', 'near', 'trip', 'trip2', 'b', 'c']);
+});

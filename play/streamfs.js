@@ -1453,8 +1453,9 @@
         S.worker.postMessage(m);
       } else {
         // Finding 668: the cells around the player before the area behind a door (up to 84 cells of it).
-        const area = tag === 'area', first = area ? -1 : S.pfQueue.findIndex((q) => q.area);
-        S.pfQueue.splice(first < 0 ? S.pfQueue.length : first, 0, { prefetch: 1, files, chunk: CHUNK, meshes: scan, area });
+        // OT3-1697: and between the two, where a trip may take them (a Travel window is open, or a Follow card).
+        const rank = tag === 'area' ? 2 : tag === 'trip' ? 1 : 0, first = S.pfQueue.findIndex((q) => q.rank > rank);
+        S.pfQueue.splice(first < 0 ? S.pfQueue.length : first, 0, { prefetch: 1, files, chunk: CHUNK, meshes: scan, rank });
         pfNext();
       }
       return live.reduce((n, f) => n + f.offs.length, 0);

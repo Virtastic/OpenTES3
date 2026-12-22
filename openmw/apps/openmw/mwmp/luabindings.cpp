@@ -1217,6 +1217,17 @@ namespace MWMP
             pos.rot[2] = rz.value_or(0.f);
             stats.setMarkedPosition(ESM::RefId::deserializeText(cell), pos);
         };
+        // OT3-1697: this player may soon be brought there (the party leader took a strider): have it read ahead.
+        // `cell` is an interior's name, or '' for the exterior at x, y.
+        api["prefetchPlace"] = [](std::string_view cell, float x, float y, float z) {
+            MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+            const MWWorld::CellStore* store = cell.empty()
+                ? &model.getExterior(ESM::positionToExteriorCellLocation(x, y))
+                : model.findCell(cell, false);
+            if (store != nullptr)
+                MWBase::Environment::get().getWorld()->prefetchDestination(
+                    store->getCell()->getId(), osg::Vec3f(x, y, z), true);
+        };
         // The skill books this character has read (OT3-16). NpcStats only, so every relog let
         // each book raise its skill again. usedIds hands out the set; markUsed puts one back.
         api["usedIds"] = [](sol::this_state state) {

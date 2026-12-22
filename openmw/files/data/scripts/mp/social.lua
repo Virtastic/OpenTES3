@@ -47,6 +47,7 @@ local tab = 'players' -- players | friends | chars
 
 local roster = {} -- everyone in the world: {id, name}
 local trade, tradeSeq = nil, 0 -- OT3-177
+local tripOf = nil -- acct whose place is to be read ahead once a party frame says where it is
 local mailSeq, mailUnseenSaid = 0, -1 -- OT3-650
 local friends = {} -- {acct, name, online, playerId, cellKey}
 local blocked = {} -- {acct, name}: who I have blocked, so the panel can offer unblock
@@ -607,11 +608,25 @@ return guard.script({
         -- Mirrored verbatim; the page draws the party frame and the compass from it.
         MP_PartyUpdate = function(data)
             mp.set('partyFrame', json.encode(data.members or {}))
+            -- OT3-1697: the page fetches the place behind a Follow card while the player reads it. The frame's cell
+            -- can be a step ahead of its position: such a frame is let pass, the next is 2 s away.
+            for _, m in ipairs(tripOf and mp.prefetchPlace and data.members or {}) do
+                if m.acct == tripOf and m.cell and tonumber(m.x) and tonumber(m.y) then
+                    local key = tostring(m.cell)
+                    local outside = key:match('^%-?%d+,%-?%d+$') ~= nil
+                    if not outside or key == math.floor(m.x / 8192) .. ',' .. math.floor(m.y / 8192) then
+                        tripOf = nil
+                        pcall(mp.prefetchPlace, outside and '' or key, m.x, m.y, tonumber(m.z) or 0)
+                    end
+                    break
+                end
+            end
         end,
         -- OT3-73: who is looking for a group. nudge = we just left the census office.
         -- OT3-79: the party leader took a strider/boat/guide from here.
         MP_PartyFollowPrompt = function(data)
             followSeq = followSeq + 1
+            tripOf = data.leaderAcct
             lastFollow = {
                 seq = followSeq, acct = data.leaderAcct, name = data.leaderName, fare = data.fare or 0,
                 summon = data.summon == true, -- OT3-450: they asked us to come to them

@@ -526,6 +526,10 @@ namespace MWBase
         /// @note id must be lower case
         virtual void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) = 0;
 
+        /// OT3-1697: the player may soon be moved there: name to the page the files that landing reads
+        /// (browser build only). \a whole: the distant land too, not only the cells around the landing.
+        virtual void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) = 0;
+
         enum DetectionType
         {
             Detect_Enchantment,

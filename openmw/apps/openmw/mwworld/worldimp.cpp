@@ -3500,6 +3500,14 @@ namespace MWWorld
         action.execute(ptr);
     }
 
+    void World::prefetchDestination(
+        [[maybe_unused]] const ESM::RefId& cellId, [[maybe_unused]] const osg::Vec3f& pos, [[maybe_unused]] bool whole)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchDestination(cellId, pos, whole);
+#endif
+    }
+
     void World::updateWeather(float duration, bool paused)
     {
         bool isExterior = isCellExterior() || isCellQuasiExterior();

@@ -613,6 +613,8 @@ namespace MWWorld
         /// @note id must be lower case
         void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) override;
 
+        void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) override;
+
         /// List all references (filtered by \a type) detected by \a ptr. The range
         /// is determined by the current magnitude of the "Detect X" magic effect belonging to \a type.
         /// @note This also works for references in containers.

@@ -3895,7 +3895,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    __omwPrefetch: function(text, mode){
      try {
        if (mode === 2 && /[?&]pfarea=0\b/.test(location.search)) return;
-       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1, mode === 2 ? 'area' : undefined);
+       // OT3-1697: mode 3 = where a trip may take the player: the rows of the Travel window, the Recall mark, the
+       // place a party leader went to (Scene::prefetchDestination). ?pftravel=0 drops them (A/B).
+       if (mode === 3 && /[?&]pftravel=0\b/.test(location.search)) return;
+       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1, mode === 2 ? 'area' : mode === 3 ? 'trip' : undefined);
      } catch (e) {}
    },
    monitorRunDependencies: function(left){
