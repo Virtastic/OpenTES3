@@ -682,6 +682,7 @@ namespace omw::wg::perf
         // wg_keep.hpp: none, epoch, geometry, chain, texture, uniform) and the records made (gKeepRecords).
         std::uint64_t keptDraws = 0;
         std::uint64_t keptRefused = 0;
+        std::uint64_t keptHeld = 0; // finding 1321: asked by name after something of the scene moved, and drawn kept
         std::uint64_t keepRecords = 0;
         std::array<std::uint64_t, 8> keepMisses{};
         // OT3-1514 (BR1): draws bound by the same-state fast path (LastBind), and the uniform blocks and
@@ -804,6 +805,7 @@ namespace omw::wg::perf
             mSum.sameGraphLeaves += f.sameGraphLeaves;
             mSum.sameMeshLeaves += f.sameMeshLeaves;
             mSum.keptDraws += f.keptDraws;
+            mSum.keptHeld += f.keptHeld;
             mSum.keptRefused += f.keptRefused;
             mSum.keepRecords += f.keepRecords;
             mSum.fastBinds += f.fastBinds;

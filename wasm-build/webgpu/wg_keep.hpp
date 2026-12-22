@@ -24,6 +24,8 @@
 // Anything else refuses (Verdict), and the leaf takes the full path, which records the draw again.
 #pragma once
 
+#include "wg_moved.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
