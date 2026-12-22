@@ -35,4 +35,4 @@ Not covered, on purpose: a fight the player began with a blow or a taunt. That o
 
 `server/test/questfightleft1378.test.ts`: leaving and coming back, a friend who fights on alone meanwhile, a reload, the script that writes its journal beside the
 order, and the three ways it ends. The first two failed before the fix ("he fights them again", "the duel goes on"). Not
-played in a browser. Server only (peer image); it needs `[sharing] scriptClasses` on, as every script order does.
+played in a browser yet: s2158 (unrun) leaves Karrod by Recall, death and reload, one verdict line each, and once beaten. Server only (peer image); it needs `[sharing] scriptClasses` on, as every script order does.
