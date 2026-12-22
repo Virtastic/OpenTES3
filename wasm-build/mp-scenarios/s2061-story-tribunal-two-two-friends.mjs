@@ -7,13 +7,14 @@
 // chambers; the weather machine: B powers it, A's own lever turns (finding 1002), both have the ash storm (1000), and B, who
 // did not pull it, is thanked for it (1003); the blade; the Clockwork City, each by their own teleport; Sotha Sil found
 // by A, Almalexia's speech for both, her death; HER BAND OFF HER BODY, ONE FOR EACH, AND THE WAY OUT WITH IT, which no
-// scenario had played; Azura; Helseth's armour.
+// scenario had played; Azura, on two pages that were reloaded after her death and had been in the courtyard before
+// (finding 1410); Helseth's armour.
 //
 // SEAMS: the walks between cells, plain talk (set), the blade up to its flame (s1450), the way through the Clockwork
 // City (s1556, s1577), Almalexia's enable in the chapel (s2060 plays it). A stranger finds the Dome without her.
 import assert from 'node:assert/strict';
 import { hitUntil } from './_phase.mjs';
-import { LONG, STEP, barsOf, countOf, hasExpr } from './_journey.mjs';
+import { LONG, STEP, barsOf, countOf, hasExpr, partySizeExpr, reloadPage } from './_journey.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { takeFrom } from './_daedric.mjs';
 import { activateAnswer } from './_hookanswer.mjs';
@@ -78,6 +79,17 @@ async function useBox(S, c, rec) {
   await pressBox(c, 0);
 }
 
+/** Finding 1410: both pages start again between Almalexia's death and Azura, whom both have been near before. By then the
+ *  server has her shown, and TribEnd only begins on a hidden Azura. Both, or the one's ending would be credited to the other. */
+async function pagesAnew(S) {
+  await S.ctx.sleep(6_000); // what the band and her death changed is on the server
+  for (const c of S.both) {
+    seam(S.ctx, c, 'the page is reloaded');
+    await reloadPage(c);
+    await c.waitFor(partySizeExpr(2), LONG, `${c.name} is back in the party after the reload`);
+  }
+}
+
 /** Out of the Clockwork City with the band from her body: put on, "Mournhold", and Almalexia's own chapel. */
 async function wayOut(S, c) {
   assert.equal(await countOf(c, BACK), 1, `${c.name} holds no single ${BACK}`);
@@ -118,6 +130,7 @@ export const STEPS = [
   { by: 'b', q: 'tr_showpower', stage: 100, ...almalexia, talk: [['karstangz-bcharn', '11288317631552513275']] },
   { set: [['tr_blade', 80]], why: 'the blade up to its flame (s1450)' },
   { by: 'a', q: 'tr_blade', stage: 100, ...almalexia, preBoth: [{ item: [FLAME, 1], why: 'reforged and lit (s1450)' }], talk: [['forge the blade', '21502324831334826970']] },
+  { by: 'a', friend: 'free', name: 'a walk through the Temple Courtyard, where Azura will stand', cell: COURT, at: [-90, -2060, 425], run: (S) => S.ctx.sleep(6_000) },
   { by: 'a', friend: 'own', q: 'tr_sothasil', stage: 20, ...almalexia, talk: [['must be stopped', '320352193233691170'], [1, '5011294721301725275']],
     also: async (S) => { for (const c of S.both) await inCell(c, 'Sotha Sil, Outer Flooded Halls', 'Almalexia sends them to the Clockwork City (SothaSilTeleport)'); } },
   { by: 'a', q: 'tr_sothasil', stage: 50, name: 'Sotha Sil is found', cell: DOME, at: [3782, 4095, 12304], locals: { [BODY]: { state: 1 } }, run: async (S, c) => { await useBox(S, c, BODY); } },
@@ -137,6 +150,7 @@ export const STEPS = [
       for (const c of S.both) if (!(await sky(c, CLEARING))) S.find(`${c.name}'s sky over Mournhold does not clear after her death`);
     } },
   { by: 'b', friend: 'first', name: 'the way out', run: wayOut },
+  { by: 'a', friend: 'free', name: 'both pages start again', run: pagesAnew },
   { by: 'a', q: 'tr_sothasil', stage: 110, name: 'Azura', cell: COURT, at: [-90, -2060, 425], ms: 180_000 },
   { by: 'b', q: 'tr_champion', stage: 110, ...king, talk: [['learn more about the attacks', '254703156420208724']], gets: ARMOUR, hands: ARMOUR },
 ];
