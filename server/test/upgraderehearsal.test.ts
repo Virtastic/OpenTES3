@@ -734,6 +734,22 @@ test('live build put back on what this one wrote (images-only rollback): what it
     assert.ok(then.length > 10 && now.length >= then.length, `${name}: read ${then.length} and ${now.length} fields`);
     assert.deepEqual(now.filter((f) => !then.includes(f) && !(planted as readonly string[]).includes(f)), [], `new ${name} fields: add them to NEW_SINCE_LIVE_* (upgradefixture.ts) and see what a rollback does with them`);
   }
+  // Nor may a field the live build knows change its shape, at any depth: it reads the new one as the old (finding 917: a
+  // list of ids became counts under the same name, and every such shop would have thrown). An optional part more at the end of a
+  // row (dispositions, forkCorpses) does not count: the live build does not read it.
+  const shapes = (src: string): Map<string, Set<string>> => {
+    const out = new Map<string, Set<string>>();
+    for (const m of src.replace(/\/\/.*$/gm, '').matchAll(/^ +(\w+)\??: ([^;=(]+);/gm)) out.set(m[1]!, (out.get(m[1]!) ?? new Set()).add(m[2]!.trim()));
+    return out;
+  };
+  const reshaped: string[] = [];
+  for (const file of ['playerstore.ts', 'cellstore.ts']) {
+    const then = shapes(spawnSync('git', ['show', `${LIVE_COMMIT}:./src/persist/${file}`], { cwd: SERVER_DIR, encoding: 'utf8' }).stdout);
+    const now = shapes(fs.readFileSync(join(SERVER_DIR, 'src', 'persist', file), 'utf8'));
+    assert.ok(then.size > 50, `${file}: read ${then.size} fields`);
+    for (const [k, types] of then) if (now.has(k) && [...types].some((x) => !now.get(k)!.has(x))) reshaped.push(k);
+  }
+  assert.deepEqual(reshaped, [], 'a stored field changed its shape: what does the live build do with it?');
 
   // Back to the live build. Everybody gets in, and every field it knows reads as before.
   const old = runLive<Look>(LIVE_COMMIT, 'look', { ...liveSpecOn(root),
