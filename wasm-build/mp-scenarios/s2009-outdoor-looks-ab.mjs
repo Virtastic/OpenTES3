@@ -7,9 +7,11 @@
 // server/test/outdoorplan.test.ts. The first three looks are off by default until the maintainer says yes:
 //   seastate (?seastate=)    the sea follows the wind
 //   grasstint (?grasstint=)  grass as dark as its ground (with ?grass=1)
-// then what ships on: shore, stars, distland, ownstage (and what the plan lists after them). A look is two boots,
-// ?look=0 and ?look=1, over the same scenes: the clock frozen and rested to the scene's hour, the weather
-// forced, first person, the view distance pinned at the tier's ceiling, each pose read back.
+// then what ships on: shore, stars, distland, ownstage (and what the plan lists after them). Clients are shared:
+// one with every look of the run off takes all the before pictures (one more with ?grass=1 for grasstint), an
+// after client has one look on, or two that no scene of the other shows (SHARE in the plan): each row of the
+// page is one look's change. The clock is frozen and rested to the scene's hour, the weather forced, first
+// person, the view distance pinned at the tier's ceiling, each pose and each sky read back.
 //
 // FAILS when a switch did not reach the engine (its settings.cfg line), a pose was not reached, a frame is
 // no rendered scene, the console has a shader error or a WebGPU fault, or an hour or a weather did not take.
@@ -19,18 +21,20 @@
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS="s2009" ENGINE_TAG=... PEER_TAG=... \
 //     bash ci/jenkins/run-harness.sh
 //   OUTDOOR_LOOKS=seastate,grasstint   only these; OUTDOOR_TIERS=high,mid,low (default high)
+//   OUTDOOR_SCENES=sea-storm,wind-fog  only these scenes, taken again: the page keeps the other rows it has
 //   OUTDOOR_RENDERER=webgl2            the same pairs on WebGL2 (HARNESS_RENDERER=webgl2)
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measuring, num } from './_measure.mjs';
 import { RETAIL } from './_phase.mjs';
-import { atPose, bootClient, comparePngs, errMsg, faultLines, poseHolds, sameWorld, shoot, WEATHER_S } from './_abrun.mjs';
-import { snapToSpot } from './_fixedpose.mjs';
+import { atPose, bootClient, comparePngs, errMsg, faultLines, poseHolds, shoot } from './_abrun.mjs';
+import { forceWeather, pinHour, pinViewDistance, setupCamera, snapToSpot } from './_fixedpose.mjs';
+import { awaitSky } from './_webgpuab.mjs';
 import { SERVER_RULES, SHADER_ERROR_RE, WEATHER, shaderErrors } from '../look-ab.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { LOOKS, SPAWN, outdoorMinutes, outdoorPlan, outdoorSheet, shotName } from '../outdoor-looks.mjs';
+import { HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, shotName } from '../outdoor-looks.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'outdoor-looks');
@@ -38,7 +42,7 @@ const list = (name) => (process.env[name] ?? '').split(',').map((s) => s.trim())
 const RENDERER = process.env.OUTDOOR_RENDERER === 'webgl2' ? 'webgl2' : 'webgpu';
 const SAMPLE_S = num('MEASURE_SAMPLE_S', 5);
 let PLAN = [], PLAN_ERROR = null;
-try { PLAN = outdoorPlan({ looks: list('OUTDOOR_LOOKS'), tiers: list('OUTDOOR_TIERS').length ? list('OUTDOOR_TIERS') : ['high'] }); } catch (e) { PLAN_ERROR = String(e?.message ?? e); }
+try { PLAN = outdoorPlan({ looks: list('OUTDOOR_LOOKS'), scenes: list('OUTDOOR_SCENES'), tiers: list('OUTDOOR_TIERS').length ? list('OUTDOOR_TIERS') : ['high'] }); } catch (e) { PLAN_ERROR = String(e?.message ?? e); }
 
 export const windowSize = process.env.MEASURE_WINDOW || '1920,1080';
 export const managedPeer = true;
@@ -56,42 +60,64 @@ async function cost(c) {
   return { p50: f.p50, p95: f.p95, engineMs: Number(await c.eval('window.__frameMs||0').catch(() => 0)) || null, draws: Math.round(perf?.draws ?? 0) || null, perf };
 }
 
+/** The hour and the weather of a group; the camera and the view distance. Fargoth, whose script line sets the
+ *  weather, stands at SPAWN. A teleport into another region sets its weather at once, so the spawn's own region
+ *  is entered again from HOP instead of waiting for its sky to turn (67 s and more). */
+async function enterGroup(ctx, c, g) {
+  const problems = [], want = WEATHER[g.weather];
+  await snapToSpot(ctx, c, SPAWN);
+  const clock = await pinHour(ctx, c, g.hour);
+  if (clock.problem) problems.push(clock.problem);
+  const regions = [...new Set([HOP.region, ...g.scenes.map((s) => s.region)])];
+  const filed = await forceWeather(ctx, c, regions, want);
+  for (const r of regions) if (!filed.includes(r)) problems.push(`weather ${g.weather} not filed in ${r}`);
+  await setupCamera(ctx, c);
+  const pin = await pinViewDistance(ctx, c, { to: 'max' });
+  if (!pin.ok) problems.push(pin.problem);
+  if (g.scenes[0].region === SPAWN_REGION) {
+    await snapToSpot(ctx, c, HOP);
+    await awaitSky(ctx, c, want);
+  }
+  ctx.log(`  ${c.name}: hour ${clock.h0} -> ${clock.hour} (want ${g.hour}), ${g.weather} filed in ${filed.length}/${regions.length} regions, view distance ${pin.pinned?.vd ?? 'NOT PINNED'}`);
+  return problems;
+}
+
 async function shootBoot(ctx, b, n) {
-  const out = { ...b, groups: undefined, problems: [], shots: {} };
+  const out = { ...b, groups: undefined, problems: [], shots: {}, minutes: null };
+  const t0 = Date.now();
   let c = null;
   try {
     c = await bootClient(ctx, RENDERER, `outdoor${String(n).padStart(2, '0')}`, b.query, { chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
-    const cfg = String(await c.eval(READ_CFG).catch(() => ''));
-    if (cfg.split('\n').includes(b.line) !== b.wants) out.problems.push(`the switch did not reach the engine: settings.cfg ${b.wants ? 'lacks' : 'has'} "${b.line}"`);
+    const cfg = String(await c.eval(READ_CFG).catch(() => '')).split('\n');
+    for (const l of b.lines) if (cfg.includes(l.line) !== l.wants) out.problems.push(`the ${l.look} switch did not reach the engine: settings.cfg ${l.wants ? 'lacks' : 'has'} "${l.line}"`);
     for (const g of b.groups) {
-      await snapToSpot(ctx, c, SPAWN); // Fargoth, whose script line sets the weather, stands here
-      out.problems.push(...await sameWorld(ctx, c, { hour: g.hour, regions: [...new Set(g.scenes.map((s) => s.region))], weather: WEATHER[g.weather] }));
-      let region = await c.eval('window.omw.state.region||""');
+      out.problems.push(...await enterGroup(ctx, c, g));
       for (const s of g.scenes) {
         try {
           await snapToSpot(ctx, c, s);
-          const now = await c.eval('window.omw.state.region||""');
-          if (now !== region) await ctx.sleep(WEATHER_S * 1000); // the sky of another region takes over slowly
-          region = now;
-          const at = await atPose(ctx, c, s);
+          const sky = await awaitSky(ctx, c, WEATHER[s.weather]);
+          if (!sky.arrived) out.problems.push(`${s.name}: ${sky.reason} after ${sky.waitedS} s`);
+          const at = await atPose(ctx, c, s, { snap: false });
           const files = [];
           let scene = null;
           for (let i = 0; i < (s.frames ?? 1); i++) {
             if (i) await ctx.sleep(700);
-            files.push(shotName(b, s, i));
+            files.push(shotName({ ...b, look: s.look }, s, i));
             const st = await shoot(c, join(OUT, files[i]), { maxDominant: s.sky ? 0.98 : 0.85 });
             scene ??= st;
           }
           const drift = await poseHolds(c, s);
           if (drift) out.problems.push(`${s.name}: ${drift}`);
+          const held = await awaitSky(ctx, c, WEATHER[s.weather], { timeoutS: 0 });
+          if (sky.arrived && !held.arrived) out.problems.push(`${s.name}: the sky did not hold for the picture: ${held.reason}`);
           // a night sky is dark and of few colours by itself: there the frame only must not be empty
           if (!(s.sky ? scene.colours > 60 : scene.scene)) out.problems.push(`${s.name}: not a rendered scene (${scene.colours} colours, ${Math.round(scene.dominant * 100)}% one colour)`);
           out.shots[s.name] = { files, file: files[0], pose: at.pose, settled: at.settled, scene, ...await cost(c) };
           const o = out.shots[s.name];
-          ctx.log(`  ${b.look} ${b.side} ${b.tier} ${s.name}: ${o.p50} ms p50, ${o.p95} p95, engine ${o.engineMs} ms, draws ${o.draws ?? '?'}${at.settled ? '' : ` NOT SETTLED ${at.reason}`} -> ${files.join(', ')}`);
+          ctx.log(`  ${b.side} ${b.tier} ${s.name}: ${o.p50} ms p50, ${o.p95} p95, engine ${o.engineMs} ms, draws ${o.draws ?? '?'}${at.settled ? '' : ` NOT SETTLED ${at.reason}`}, sky after ${sky.waitedS} s -> ${files.join(', ')}`);
         } catch (e) {
           out.problems.push(`${s.name}: ${errMsg(e)}`);
-          ctx.log(`  ${b.look} ${b.side} ${s.name}: FAILED ${errMsg(e)}`);
+          ctx.log(`  ${b.side} ${s.name}: FAILED ${errMsg(e)}`);
         }
       }
     }
@@ -103,7 +129,9 @@ async function shootBoot(ctx, b, n) {
   } finally {
     await c?.close?.();
   }
-  for (const p of out.problems) ctx.log(`  ${b.look} ${b.side} ${b.tier}: PROBLEM ${p}`);
+  out.minutes = Math.round((Date.now() - t0) / 6000) / 10;
+  ctx.log(`  ${b.name} ${b.tier}: ${out.minutes} min`);
+  for (const p of out.problems) ctx.log(`  ${b.name} ${b.tier}: PROBLEM ${p}`);
   return out;
 }
 
@@ -113,21 +141,25 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   assert.equal(PLAN_ERROR, null, `the plan: ${PLAN_ERROR}`);
   mkdirSync(OUT, { recursive: true });
-  ctx.log(`${PLAN.length} boots on ${RENDERER}: ${PLAN.map((b) => `${b.look}/${b.tier}/${b.side}`).join(', ')}; at most ${outdoorMinutes(PLAN)} min`);
+  ctx.log(`${PLAN.length} clients on ${RENDERER}: ${PLAN.map((b) => `${b.name} (${b.tier})`).join(', ')}; about ${outdoorExpected(PLAN)} min, stopped at ${outdoorMinutes(PLAN)}`);
+  // only some scenes taken again: the rows of the last run stay on the page beside the new ones
+  let old = [];
+  if (list('OUTDOOR_SCENES').length) try { const j = JSON.parse(readFileSync(join(OUT, 'index.json'), 'utf8')); if (j.renderer === RENDERER) old = j.rows; } catch { /* no earlier run */ }
   const boots = [];
   const report = () => {
     const rows = [];
     for (const b of boots.filter((x) => x.side === 'after')) {
-      const a = boots.find((x) => x.look === b.look && x.tier === b.tier && x.side === 'before');
-      for (const s of LOOKS[b.look].scenes) {
-        const before = a?.shots[s.name] ?? null, after = b.shots[s.name] ?? null, diff = shotName(b, s).replace(/-after\.png$/, '-diff.png');
+      const a = boots.find((x) => x.side === 'before' && x.tier === b.tier && x.base === b.base);
+      for (const s of PLAN.find((x) => x.name === b.name && x.tier === b.tier).groups.flatMap((g) => g.scenes)) {
+        const l = LOOKS[s.look], before = a?.shots[s.name] ?? null, after = b.shots[s.name] ?? null, diff = shotName({ ...b, look: s.look }, s).replace(/-after\.png$/, '-diff.png');
         const cmp = before && after ? comparePngs(join(OUT, before.file), join(OUT, after.file), join(OUT, diff)) : { error: 'a picture is missing' };
-        rows.push({ look: b.look, ticket: LOOKS[b.look].ticket, decides: LOOKS[b.look].decides ?? false, lookWhat: LOOKS[b.look].what, scene: s.name, what: s.what, tier: b.tier, hour: s.hour, weather: s.weather,
+        rows.push({ look: s.look, ticket: l.ticket, decides: l.decides ?? false, lookWhat: l.what, scene: s.name, what: s.what, tier: b.tier, hour: s.hour, weather: s.weather,
           before, after, diff: existsSync(join(OUT, diff)) ? diff : null, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null, problem: cmp.error ?? null });
       }
     }
-    writeFileSync(join(OUT, 'index.json'), JSON.stringify({ renderer: RENDERER, window: windowSize, rows, boots }, null, 1) + '\n');
-    writeFileSync(join(OUT, 'index.html'), outdoorSheet(rows, RENDERER));
+    const page = mergeRows(old, rows);
+    writeFileSync(join(OUT, 'index.json'), JSON.stringify({ renderer: RENDERER, window: windowSize, rows: page, boots }, null, 1) + '\n');
+    writeFileSync(join(OUT, 'index.html'), outdoorSheet(page, RENDERER));
     return rows;
   };
   let rows = [];
@@ -136,7 +168,7 @@ export default async function run(ctx) {
     if (b.side === 'after') rows = report(); // a run cut short keeps the pairs it has
   }
   for (const r of rows) ctx.log(`${r.look} ${r.tier} ${r.scene}: ${r.problem ?? `ssim ${r.ssim}, ${Math.round(r.diffShare * 1000) / 10}% differ; ${r.before.p50} -> ${r.after.p50} ms, draws ${r.before.draws ?? '?'} -> ${r.after.draws ?? '?'}`}`);
-  const failures = boots.flatMap((b) => b.problems.map((p) => `${b.look} ${b.tier} ${b.side}: ${p}`));
+  const failures = boots.flatMap((b) => b.problems.map((p) => `${b.name} ${b.tier}: ${p}`));
   ctx.log(`the page to show: ${join(OUT, 'index.html')}`);
   assert.equal(failures.length, 0, failures.join('; ').slice(0, 2000));
 }
