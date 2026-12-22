@@ -687,7 +687,7 @@ async function soundness(o: Check): Promise<Child> {
   for (const l of [a, b, slow]) l.ws.terminate();
 
   // A crash in the middle of everything.
-  // What it was told more than 5 s before must be on disk (1.5 s, plus the way there), unless it was late itself.
+  // What it was told more than 2.5 s before must be on disk (1.5 s, plus the way there), unless it was late itself.
   await o.host.ask({ t: 'mark' }, 'mark');
   await sleep(8000);
   const pause = (await o.host.ask({ t: 'unmark' }, 'unmark'))['max'] as number;
@@ -711,14 +711,14 @@ async function soundness(o: Check): Promise<Child> {
   const rest = await Promise.all(o.kids.map((k) => k.ask({ t: 'rest' }, 'resting', 300_000)));
   const waiting = rest.flatMap((r) => r['waiting'] as string[]);
   await sleep(3000);
-  // A death told less than 5 s before the crash may be gone with it: nothing makes the peer say it again.
-  const late = o.deaths.filter((d) => d.at <= at && d.at > at - 5000).map((d) => d.foe);
+  // A death told just before the crash may be gone with it ([persist] progressFlushMs, 1.5 s): nothing makes the peer say it again.
+  const late = o.deaths.filter((d) => d.at <= at && d.at > at - 2500).map((d) => d.foe);
   const seen = await Promise.all(o.kids.map((k) => k.ask({ t: 'verify', port: o.port, deaths: o.deaths.map((d) => d.foe), late }, 'verified', 600_000)));
   const faults = [...waiting.map((w) => `UNACKNOWLEDGED ${w}`), ...seen.flatMap((r) => r['faults'] as string[])];
   const sum = (k: string): number => seen.reduce((n, r) => n + (r[k] as number), 0);
   const gold = sum('gold');
   if (gold !== o.bots * 5000) faults.push(`GOLD in all: ${gold}, there were ${o.bots * 5000}`);
-  console.log(`  read back      ${o.bots} characters: ${sum('stages')} journal stages, ${sum('kills')} kill credits of ${o.deaths.length} deaths (${late.length} within 5 s of the crash), ${gold} gold: ${faults.length === 0 ? 'nothing lost, doubled or given to a stranger' : `${faults.length} FAULTS`}`);
+  console.log(`  read back      ${o.bots} characters: ${sum('stages')} journal stages, ${sum('kills')} kill credits of ${o.deaths.length} deaths (${late.length} within 2.5 s of the crash), ${gold} gold: ${faults.length === 0 ? 'nothing lost, doubled or given to a stranger' : `${faults.length} FAULTS`}`);
   const when = new Map(o.deaths.map((d) => [d.foe, ((d.at - at) / 1000).toFixed(1)]));
   for (const f of faults.slice(0, 40)) { const foe = /swarm_foe_\d+/.exec(f)?.[0]; console.log(`    ${f}${foe ? `; it died ${when.get(foe) ?? '?'} s from the crash` : ''}`); }
   const thr = socketsThrottled() - o.throttled;
