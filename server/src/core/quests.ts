@@ -31,6 +31,7 @@ import { hintGold } from './economy';
 import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
+import { boundedClaws } from './playerstate';
 import { WORLD_SETUP_SCRIPTS, isWorldSetupScript } from './worldsetup';
 import type { KillEffects } from './killeffects';
 import { GreetOwners } from './greetowners';
@@ -84,6 +85,11 @@ const CLIENT_GLOBALS = new Set(['chargenstate', 'random100']);
 const CHARACTER_GLOBALS = new Set([
   'pcvampire', 'vampclan', 'vampkills',
   'pcwerewolf', 'pcknownwerewolf', 'pcknownreset',
+  // Finding 596: the strength of the werewolf form's claws (25; Hircine's first dream sets 35). The
+  // peer rolls every claw with its own copy: one dreamer's 35 written there armed every werewolf of
+  // the world, and the reset when they left (0) made every claw harmless. The peer hears it for that
+  // body alone (AvatarClaws, AvatarState.claw).
+  'werewolfclawmult',
 ]);
 
 // Phase 4: mwscript globals split into WORLD-SHARED and CHARACTER-SHADOWED.
@@ -2083,6 +2089,10 @@ export class Quests {
         if (lower === 'pcknownwerewolf' && (before !== 0 && before !== undefined) !== (value !== 0)) {
           (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer
             .sendEvent('AvatarKnownWerewolf', { id: player.id, on: value !== 0 });
+        }
+        if (lower === 'werewolfclawmult' && before !== value) { // finding 596
+          (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer
+            .sendEvent('AvatarClaws', { id: player.id, mult: boundedClaws(value) });
         }
       }
       return;

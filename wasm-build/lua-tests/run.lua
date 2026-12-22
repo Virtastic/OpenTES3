@@ -2714,6 +2714,23 @@ do
     and cpp:find('(!avatar && isPlayerOrAvatar(target)', 1, true) ~= nil)
 end
 
+-- Finding 596: the claws of the werewolf form are the character's (AvatarState.claw, AvatarClaws).
+print('avatars.lua / global.lua / combat.cpp -- finding 596 a werewolf\'s claws are its own')
+do
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local cpp = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
+  local pup = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+  check('applyAvatarDoc hands the body its claws, and none when the doc has none',
+    av:find('pcall(mp.setAvatarClawMult, obj, tonumber(doc.claw))', 1, true) ~= nil)
+  check('MP_AvatarClaws keeps a mid-session change on the doc and reapplies it',
+    gl:find('MP_AvatarClaws = function(data)', 1, true) ~= nil and gl:find('doc.claw = tonumber(data.mult)', 1, true) ~= nil)
+  check('a claw blow is rolled with the avatar\'s own claws, a werewolf NPC\'s with those of the avatar it strikes',
+    cpp:find('const MWWorld::Ptr& whose = MWMP::isAvatar(attacker.getCellRef().getRefNum()) ? attacker : victim;', 1, true) ~= nil
+    and cpp:find('MWMP::avatarClawMult(whose.getCellRef().getRefNum())', 1, true) ~= nil)
+  check('the claws go with the avatar', pup:find('avatarClaws().erase(ref); // finding 596', 1, true) ~= nil)
+end
+
 -- OT3-469: the quick keys and map notes are reported on change (keys through global for net
 -- ids), restored from the record, and never read before that restore.
 print('identity.lua -- OT3-469 quick keys and map notes: reported on change, restored at join')

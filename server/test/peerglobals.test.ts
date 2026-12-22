@@ -406,3 +406,31 @@ test('a known werewolf: the peer hears the change once, and AvatarState carries 
   assert.equal((avatarStateBody(1, { globals: { PCKnownWerewolf: 1 } } as never) as { kw?: number }).kw, 1);
   assert.equal((avatarStateBody(1, { globals: { pcknownwerewolf: 0 } } as never) as { kw?: number }).kw, undefined);
 });
+
+// Finding 596: WerewolfClawMult (25 for every werewolf; Hircine's first dream sets 35) is one
+// body's. The peer rolls every claw with its own global, so a dreamer's 35 written there armed every
+// werewolf of the world, and the reset at their logout (0) left no werewolf's claws able to hurt.
+test('the claws Hircine gives are the dreamer\'s: the peer hears them for that body only, never as its global (finding 596)', async () => {
+  const CLAWS = 'WerewolfClawMult';
+  const h = harness(undefined, new Set([CLAWS.toLowerCase()])); // live: script classes off, isolation on
+  const a = h.add(1);
+  const b = h.add(2);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: CLAWS, value: 35 }));
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: CLAWS, value: 35 }));
+  assert.equal(h.docs.get('c1')?.globals?.[CLAWS], 35, 'kept on the character');
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [], 'the peer\'s own global arms every werewolf there is');
+  assert.deepEqual(sentOf(h.peer, 'AvatarClaws'), [{ id: 1, mult: 35 }], 'told once, for that body');
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), []);
+  h.quests.onCharacterLeft(a);
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [], 'and nothing to reset to 0 when they leave');
+  h.quests.sendGlobalSync(a);
+  assert.equal((sentOf(a, 'GlobalVarSync').at(-1) as { globals: Record<string, number> }).globals[CLAWS], 35, 'theirs again after a relog');
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: CLAWS, value: 9000 }));
+  assert.deepEqual(sentOf(h.peer, 'AvatarClaws').at(-1), { id: 2, mult: 35 }, 'never more than the game gives');
+  const { avatarStateBody } = await import('../src/core/playerstate');
+  const claw = (globals: object) => (avatarStateBody(1, { globals } as never) as { claw?: number }).claw;
+  assert.equal(claw({ werewolfclawmult: 35 }), 35);
+  assert.equal(claw({ WerewolfClawMult: 9000 }), 35);
+  assert.equal(claw({ WerewolfClawMult: -5 }), 0);
+  assert.equal(claw({}), undefined, 'no dream: the game\'s own 25');
+});

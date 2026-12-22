@@ -186,6 +186,8 @@ local function applyAvatarDoc(id)
     if actors.pushPersonals then actors.pushPersonals(id, obj) end -- finding 564: how the NPCs feel about this character
     -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
     if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
+    -- Finding 596: the claws of its werewolf form (nil = the game's own).
+    if mp.setAvatarClawMult then pcall(mp.setAvatarClawMult, obj, tonumber(doc.claw)) end
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,
     -- and an avatar in no faction was a stranger to every guild hall its owner belongs to.
     if type(doc.factions) == 'table' then

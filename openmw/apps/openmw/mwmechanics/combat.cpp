@@ -2,6 +2,7 @@
 #include "combat.hpp"
 
 #include <array>
+#include <optional>
 #include <vector>
 #include <cstdlib>
 
@@ -572,7 +573,13 @@ namespace MWMechanics
         {
             healthdmg = true;
             // GLOB instead of GMST because it gets updated during a quest
-            damage *= MWBase::Environment::get().getWorld()->getGlobalFloat(MWWorld::Globals::sWerewolfClawMult);
+            // Finding 596: on the sim peer that global is nobody's; the quest's value is the
+            // character's. An avatar strikes with its owner's claws, and a werewolf NPC strikes an
+            // avatar as hard as it would in that player's own game.
+            const MWWorld::Ptr& whose = MWMP::isAvatar(attacker.getCellRef().getRefNum()) ? attacker : victim;
+            const std::optional<float> own = MWMP::avatarClawMult(whose.getCellRef().getRefNum());
+            damage *= own ? *own
+                          : MWBase::Environment::get().getWorld()->getGlobalFloat(MWWorld::Globals::sWerewolfClawMult);
         }
         if (healthdmg)
         {

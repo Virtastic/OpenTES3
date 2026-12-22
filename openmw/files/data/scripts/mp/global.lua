@@ -2505,6 +2505,14 @@ local eventHandlers = {
         doc.kw = data.on == true and 1 or nil
         av.avatarDocDirty[data.id] = true
     end,
+    -- Finding 596: Hircine's dream gave the owner's werewolf form stronger claws: kept as above.
+    MP_AvatarClaws = function(data)
+        if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
+        local doc = av.avatarDocs[data.id]
+        if not doc then return end
+        doc.claw = tonumber(data.mult)
+        av.avatarDocDirty[data.id] = true
+    end,
 
     -- WHERE TO SIMULATE. Sent only to the sim peer: one anchor per populated region, so a
     -- single engine keeps several parts of the world active instead of one ~450MB process per

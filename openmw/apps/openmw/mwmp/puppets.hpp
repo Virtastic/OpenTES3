@@ -180,6 +180,13 @@ namespace MWMP
     void setAvatarCalms(ESM::RefNum avatar, std::map<ESM::RefId, int> calms);
     std::optional<int> avatarCalm(ESM::RefNum avatar, const ESM::RefId& actor);
 
+    /** Finding 596: the claws of the owner's werewolf form (their WerewolfClawMult global: 25, or 35
+     *  after Hircine's first dream). Per character like the flag above; the peer's own global stays
+     *  the game's 25. nullopt = no value of their own. Set from `mp.setAvatarClawMult` (avatars.lua,
+     *  AvatarState `claw`), read by combat.cpp getHandToHandDamage. */
+    void setAvatarClawMult(ESM::RefNum ref, std::optional<float> mult);
+    std::optional<float> avatarClawMult(ESM::RefNum ref);
+
     /** Under the WoW model ([limits] clientAuthority) the peer PLACES each avatar on its owner's
      * poses instead of walking it, and the owner's own engine measures every real fall and claims
      * it (hp.fall). Set from `mp.setAvatarsPlaced` (global.lua sendAvatarPolicy). While set, an

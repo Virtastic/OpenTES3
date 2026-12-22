@@ -3904,6 +3904,16 @@ export function knownWerewolf(doc: PlayerDoc): boolean {
   return false;
 }
 
+/** Finding 596: the claws of this character's werewolf form (their WerewolfClawMult), undefined when
+ *  no dream ever set it (the game's own 25). The client says it, so never more than the most the
+ *  game gives: 35, by the two scripts that write it. */
+const WOLF_CLAWS_MAX = 35;
+export const boundedClaws = (v: number): number => Math.min(WOLF_CLAWS_MAX, Math.max(0, v));
+export function wolfClaws(doc: PlayerDoc): number | undefined {
+  for (const [k, v] of Object.entries(doc.globals ?? {})) if (k.toLowerCase() === 'werewolfclawmult') return boundedClaws(v);
+  return undefined;
+}
+
 /** OT3-1076: the doc holds a death wait not yet ended by its respawn (deathwait.ts clears the
  *  record at the respawn, a heal's cancel and a staff respawn). Same shape check as deathwait.ts. */
 function deathWaitPending(doc: PlayerDoc): boolean {
@@ -3964,6 +3974,7 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
     // OT3-348: the character's PCKnownWerewolf (a CHARACTER global the peer never has): the
     // peer's NPCs add iWerewolfFightMod against this body.
     ...(knownWerewolf(doc) ? { kw: 1 } : {}),
+    ...(wolfClaws(doc) !== undefined ? { claw: wolfClaws(doc) } : {}), // finding 596
     // crime-law F2: the character key the peer files this body's crime marks under.
     ...(typeof player?.charId === 'string' && player.charId.length > 0 ? { ck: player.charId } : {}),
   } as unknown as JsLike;

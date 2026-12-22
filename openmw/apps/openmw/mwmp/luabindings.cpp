@@ -949,6 +949,12 @@ namespace MWMP
                             = std::clamp(static_cast<int>(v.as<double>()), 0, 100);
             setAvatarCalms(obj.as<MWLua::Object>().id(), std::move(calms));
         };
+        // Finding 596: the claws of the owner's werewolf form (nil = the game's own).
+        api["setAvatarClawMult"] = [](const sol::object& obj, sol::optional<float> mult) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            setAvatarClawMult(obj.as<MWLua::Object>().id(), mult ? std::optional<float>(*mult) : std::nullopt);
+        };
         api["clearAvatars"] = []() { clearAvatars(); };
         // The character this body belongs to (AvatarState `ck`): crime marks follow it.
         api["setAvatarKey"] = [](const sol::object& obj, std::string_view character) {
