@@ -153,11 +153,37 @@ export function costNote(a, b) {
   return `GPU ${ms(a.gpuMs)} -> ${ms(b.gpuMs)} ms, the shadow pass ${ms(a.gpuShadow)} -> ${ms(b.gpuShadow)}`;
 }
 
-/** The biggest turn between two readings of a walk's shadow light, in degrees (the counters come every 8th frame). */
-export function biggestTurn(samples) {
-  let most = 0;
-  for (let i = 1; i < samples.length; i++) most = Math.max(most, apartDeg(samples[i - 1], samples[i]) ?? 0);
-  return most;
+/**
+ * How far the lamps' shadow light may turn in `ms`, in degrees: lampaim.hpp eases it with a time constant of 0.3 s, over 90 degrees
+ * at most between two lamps; 5 for the readings. A limit per reading measured the frame rate (41 degrees at 23 fps, 2026-12-22).
+ */
+export const turnAllowed = (ms) => 90 * (1 - Math.exp(-Math.max(0, ms) / 300)) + 5;
+
+/** A walk's readings of the shadow light (`t` in ms): the biggest turn between two, and those faster than the ease can go. */
+export function turnsOf(samples) {
+  const out = { most: 0, ms: 0, jumps: [] };
+  for (let i = 1; i < samples.length; i++) {
+    const deg = apartDeg(samples[i - 1], samples[i]) ?? 0, ms = samples[i].t - samples[i - 1].t;
+    if (deg > out.most) { out.most = deg; out.ms = ms; }
+    if (deg > turnAllowed(ms)) out.jumps.push({ deg, ms });
+  }
+  return out;
+}
+
+/** The slow frames of a sample (frame times in ms, in order): those over twice the median, and when each ended, in s. */
+export function slowFrames(times) {
+  const sorted = [...times].sort((a, b) => a - b), p50 = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  const out = [];
+  let t = 0;
+  for (const ms of times) { t += ms; if (ms > 2 * p50) out.push({ ms: Math.round(ms), at: Math.round(t / 100) / 10 }); }
+  return out;
+}
+
+/** The engine's own longest frame of a view (globalThis.__omwLong, OT3-1825), its biggest parts first. */
+export function longestNote(long) {
+  if (!long || !long.ms) return 'the engine named no frame of 100 ms or more';
+  const parts = Object.entries(long.ms).filter(([, v]) => v >= 5).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  return `the engine's longest: ${Math.round(long.t)} ms, ${parts.map(([k, v]) => `${k} ${Math.round(v)}`).join(', ') || 'no part over 5 ms'}`;
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
