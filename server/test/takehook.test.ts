@@ -67,6 +67,6 @@ test('"take" answers no-book / no-take-button, and sits with the other steps', o
 
 test('the quest bot has bot:take', opts, () => {
   const qb = read(files.questbot);
-  srcMatch(qb, /if text == 'take' then return \{ kind = 'take' \} end/);
+  srcMatch(qb, /if text == 'take'(?: or text == '\w+')* then return \{ kind = text \} end/);
   srcMatch(qb, /function steps\.take\(p\)[\s\S]*?cppCall\('take'\)/);
 });

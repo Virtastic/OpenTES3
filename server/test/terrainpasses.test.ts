@@ -129,7 +129,7 @@ test('OT3-1073: terrain_layers.frag sums the group before lighting, guards an em
   assert.equal(strip(a!), strip(b!), 'the two copies are the same shader');
   for (let k = 1; k <= 3; k++) {
     srcMatch(a!, new RegExp(`#if @layerCount > ${k}\\nuniform sampler2D diffuseMap${k};\\nuniform sampler2D blendMap${k};`));
-    srcMatch(a!, new RegExp(`weight = texture2D\\(blendMap${k}, blendMapUV\\)\\.a;\\n\\s+layers \\+= texture2D\\(diffuseMap${k}, adjustedUV\\)\\.xyz \\* weight;\\n\\s+coverage \\+= weight;`));
+    srcMatch(a!, new RegExp(`weight = texture2D\\(blendMap${k}, blendMapUV\\)\\.a;\\n\\s+layers \\+= texture2D\\(diffuseMap${k}, adjustedUV\\)\\.xyz \\* weight \\* selfGrainScale\\(diffuseMap${k}, adjustedUV, uvStep, weight > 0\\.0 \\? layerGrain\\.${'xyzw'[k]} : 0\\.0\\);\\n\\s+coverage \\+= weight;`));
   }
   srcMatch(a!, /gl_FragData\[0\] = vec4\(layers \/ max\(coverage, 0\.00001\), coverage\);/);
   srcMatch(a!, /float shadowing = unshadowedLightRatio\(euclideanDepth\);/, 'the radial shadow fade (OT3-1042)');

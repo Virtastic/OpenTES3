@@ -64,7 +64,7 @@ test('page and link agree: the linked minimum is the smallest start, the maximum
 });
 
 test('page: the memory is made right before openmw.js loads', opts, () => {
-  srcMatch(page, /function start\(\)\{\s*try \{ omwGiveStartMemory\(\); \} catch \(e\) \{\}\s*document\.body\.appendChild\(s\); \}/);
+  srcMatch(page, /function start\(\)\{\s*try \{ omwGiveStartMemory\(\); \} catch \(e\) \{\}\s*(?:try \{ omwBootWatch\(\); \} catch \(e\) \{\}\s*)?document\.body\.appendChild\(s\); \}/);
   srcMatch(page, /if \(demo\) demo\.then\(start\); else start\(\);/);
   srcMatch(page, /Module\.wasmMemory = r\.memory/);
 });
