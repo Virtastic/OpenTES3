@@ -85,3 +85,7 @@ No room is over 25 MB, on any tier, since a room does not depend on the view dis
 and each object's own node (some 435 objects at most in the rooms above). Those would have to be four times the rest to reach
 100 MB. **Nothing was changed:** an earlier release would save about 20 MB and make the way back out read everything again. Not
 calculated: a journey from one place outdoors to another, where the smaller of the two is a town with its distant land.
+
+**Game proof:** s2147 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium against a real server without a sim peer,
+with the engine of e737b7183: after Exit from the menu the game was out of the tab's history and
+its memory let go. On the page from before the fix the same steps fail under this number.

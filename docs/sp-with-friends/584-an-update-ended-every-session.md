@@ -13,3 +13,7 @@
   still held somewhere on the way), the box says the game was updated and offers Reload.
 - **Proof:** `failurescreen.test.ts` (2 tests, both failing before) runs the page's own code. Page only. Not seen live:
   there was no update in the nine days of log. The first update after this ships still meets the old page in open tabs.
+
+**Game proof:** s2147 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium against a real server without a sim peer,
+with the engine of e737b7183: the page refused for its old build fetched the new game once and
+the player was back in the world. On the page from before the fix the same steps fail under this number.

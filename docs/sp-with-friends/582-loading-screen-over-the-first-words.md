@@ -10,3 +10,6 @@
 - **Fix (OT3-1919):** once the movie has ended, a new character has nothing to wait for: the screen is released there.
 - **Proof:** `loadingquiet.test.ts`, failing before. The older test for this ("never gets the loading screen back")
   passed because it left the restore wait out. Page only.
+
+**Game proof:** s2147 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium against a real server without a sim peer,
+with the engine of e737b7183: after a skipped movie the loading screen did not come back. On the page from before the fix the same steps fail under this number.
