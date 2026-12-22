@@ -1054,7 +1054,7 @@ export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'f
 
 /** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
-  'lampamb', 'lampshadow', 'moonlight', 'suncap', 'contact', // lamps, moon and shadows
+  'lampamb', 'lampshadow', 'moonlight', 'suncap', 'daycolour', 'contact', // lamps, moon and shadows
   'distland', 'seastate', 'shore', 'stars', 'grasstint', 'wind', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume',
 ] as const;
 /** Findings 827, 829, 830: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */

@@ -88,6 +88,18 @@ uniform_float uContrast {
     description = "#{OMWShaders:ContrastLevelDescription}";
 }
 
+// OT3-2529: 1.0 lifts the brightness by the strongest channel and scales the other two with it, so a colour stays as
+// strong as it was. Lifting each channel by itself (0.0) pulls them together: at 1.2 a blue sky and moss turn paler.
+uniform_float uKeepColour {
+    default = 0.0;
+    static = false;
+    step = 1.0;
+    min = 0.0;
+    max = 1.0;
+    display_name = "Keep colour";
+    description = "The brightness lift leaves the strength of colours alone.";
+}
+
 fragment main {
 
     omw_In vec2 omw_TexCoord;
@@ -149,7 +161,13 @@ fragment main {
         vec4 color = omw_GetLastShader(omw_TexCoord);
         color.rgb = uFilmic > 0.5 ? adjFilmic(color.rgb) : adjShoulder(color.rgb);
         color.rgb = (color.rgb - vec3(0.5)) * uContrast + 0.5;
-        color.rgb = pow(color.rgb, vec3(1.0 / uGamma));
+        if (uKeepColour > 0.5)
+        {
+            float top = max(max(color.r, color.g), max(color.b, 0.0001));
+            color.rgb *= pow(top, 1.0 / uGamma) / top;
+        }
+        else
+            color.rgb = pow(color.rgb, vec3(1.0 / uGamma));
         // The scene's dither (lib/util/dither.glsl) keeps the local average right, but this pass reads
         // an 8-bit target: its outputs are pow(k / 255, 1 / gamma) for whole k, and at gamma 1.2 the
         // dark ones lie 2-3 levels apart. Half a step of noise on the output fills the levels between.

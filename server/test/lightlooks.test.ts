@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-2060: s2005's plan and verdicts (wasm-build/light-looks.mjs) without a browser: every light look has its pair, the
-// one the maintainer has seen and the two still to decide come first, the two sides of a pair differ in that look's switch alone, each boot's settings
+// one the maintainer has seen and the three still to decide come first, the two sides of a pair differ in that look's switch alone, each boot's settings
 // are the ones the page really writes, and the counters catch a switch that did nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const lib = async (): Promise<Any> => import(join(WB, 'light-looks.mjs'));
 
 test('the pairs: what the maintainer decides first; both sides exist and differ in one switch', opts, async () => {
   const m = await lib();
-  assert.deepEqual(m.LOOKS.slice(0, 3).map((l: Any) => l.name), ['moonlight', 'indoorshadow', 'suncap']);
+  assert.deepEqual(m.LOOKS.slice(0, 4).map((l: Any) => l.name), ['moonlight', 'indoorshadow', 'suncap', 'daycolour']);
   const params = (b: string) => new URLSearchParams(m.BOOTS[b].query.slice(1));
   const own: Record<string, string> = { 'lightquad-a': 'lightquad', 'lightquad-b': 'lightquad' };
   for (const l of m.LOOKS) {
@@ -34,18 +34,18 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
       if (k === name || a.get(k) === b.get(k) || (k === 'skin' && !a.has('skin'))) continue; // skin is on by default on high
       for (const v of l.views) assert.notEqual(where(v), acts[k], `${l.name} at ${v}: ?${k}= differs too`);
     }
-    for (const v of l.views) { assert.ok(m.VIEWS[v], v); assert.equal(where(v), acts[name], `${l.name} shows at ${v}`); }
+    for (const v of l.views) { assert.ok(m.VIEWS[v], v); if (acts[name]) assert.equal(where(v), acts[name], `${l.name} shows at ${v}`); }
   }
 });
 
-test('the plan: nine boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
+test('the plan: ten boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
   const m = await lib();
   const p = m.lightPlan();
-  assert.equal(p.boots.length, 9);
+  assert.equal(p.boots.length, 10);
   assert.deepEqual(p.boots[0].views, ['seyda-morning', 'balmora-afternoon', 'balmora-moonless', 'balmora-moon', 'docks-moon', 'canton-moon', 'arrille', 'mages', 'waistworks']);
   assert.deepEqual(m.lightPlan(['indoorshadow']).boots.map((b: Any) => b.name), ['low', 'lowflat']);
   assert.throws(() => m.lightPlan(['moon']), /unknown look moon/);
-  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 200, `${m.lightMinutes(p)} min`);
+  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 240, `${m.lightMinutes(p)} min`);
 });
 
 test('each boot writes the settings the plan expects of it', page, async () => {

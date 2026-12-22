@@ -37,7 +37,7 @@ export const RETAIL_SETTINGS = [
 
 const RETAIL = '&tier=high&renderer=webgl2&vd=7168&dt=0&modernfog=0&volfog=0&noshadow=1&gamma=1'
   + '&ppchain=adjustments&hdr=0&postaa=0&contact=0&maxlights=8&clamplight=1&gennormals=0&nomaps=1&pbr=0&nosoft=1'
-  + '&skin=0&lampamb=0&lampshadow=0&moonlight=0&suncap=0&wxlight=0&stars=0&seastate=0&shore=0&caustics=0&foam=0&uwcolor=0&wind=0&grasstint=0&plume=0&distland=0&dither=0&meshalpha=0';
+  + '&skin=0&lampamb=0&lampshadow=0&moonlight=0&suncap=0&daycolour=0&wxlight=0&stars=0&seastate=0&shore=0&caustics=0&foam=0&uwcolor=0&wind=0&grasstint=0&plume=0&distland=0&dither=0&meshalpha=0';
 
 /** One client each, left to right. `cfg`: settings lines it must have written ("Section/key" -> value). */
 export const BOOTS = [

@@ -2798,6 +2798,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      lampshadow: { q: /[?&]lampshadow=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp shadow = true$/m },
      moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web moon light = true$/m },
      suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sun cap = true$/m },
+     daycolour:  { q: /[?&]daycolour=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web day colour = true$/m },
      contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
      seastate: { q: /[?&]seastate=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web sea state = [12]$/m },
@@ -5461,6 +5462,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                 // OT3-1133: contact shadows of the sun (shaders/contact.omwfx, an internal technique: the chain
                 // above stays as it is) on mid and high, not on a capped integrated GPU.
                 (__outdoor('contact') ? 'web contact shadows = true\n' : '') +
+                // OT3-2529: the last pass keeps colours as strong as drawn, and dims noon less. No pass more. Off until the
+                // maintainer has seen the pair (s2005).
+                (__outdoor('daycolour') ? 'web day colour = true\n' : '') +
                 // OT3-1110 (QA only; nothing is written without the parameter, so the engine default
                 // stands: off): ?floatscene=1 renders the scene to RGBA16F for one boot (WebGPU, or WebGL2 with
                 // EXT_color_buffer_float; the engine logs "[pp] scene target ..."), ?floatscene=0
