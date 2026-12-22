@@ -37,7 +37,7 @@ import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH
 import { MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH, MSG_PLAYER_STATE_BATCH, INPUT_PAYLOAD_BYTES, POSE_OBSERVER_BIT, packInputForward, unpackAvatarMoveBatch, packPlayerStateBatch, type AvatarMoveEntry } from '../proto/input';
 import { unpackMove, packMoveBatch } from '../proto/movement';
 import { eventPayload } from '../proto/fanout';
-import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose, POSE_EDGE_BITS } from '../core/movement';
+import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose, withPoseEdges } from '../core/movement';
 
 /** Distinct cells one session may enter. Vanilla Morrowind is around 1,800 cells in total and
  *  a long session sees a few hundred, so this is far above honest play — it exists only to
@@ -129,8 +129,9 @@ const LOSSY_KIND: Record<number, string> = {
   [MSG_PLAYER_MOVE_BATCH]: 'move', [MSG_PLAYER_STATE_BATCH]: 'state', [MSG_ACTOR_MOVE_BATCH]: 'actor',
 };
 
-// A PlayerMoveBatch entry is u16 id + the pose (writeMove): flags is pose byte 15.
+// A PlayerMoveBatch entry is u16 id + the pose (writeMove): flags is pose byte 15, animVel byte 16.
 const MOVE_FLAGS_AT = 2 + 15;
+const MOVE_ANIM_AT = 2 + 16;
 
 /** Two pending frames of one lossy stream folded into one: every entry of `newer`, plus each
  *  entry of `older` whose entity `newer` does not carry. A batch is not the whole picture --
@@ -141,7 +142,7 @@ const MOVE_FLAGS_AT = 2 + 15;
  *  OT3-725: `tally` says what the fold cost. `superseded`: older entries whose entity the newer
  *  frame carries -- latest state wins, the receiver still ends at that entity's newest pose, so
  *  nothing is lost. `lost`: older entries cut by the 255 cap, the only entities a fold really
- *  drops. A player pose's one-sample edges (jump/use, POSE_EDGE_BITS) ride over onto the newer
+ *  drops. A player pose's one-sample edges (jump/use, withPoseEdges) ride over onto the newer
  *  entry of the same player (as acceptPeerPose does between ticks), so a superseded jump is not
  *  lost either. `newer` may be shared by every recipient of a broadcast: it is never written. */
 export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: number; lost: number }): Buffer {
@@ -151,15 +152,16 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   const seen = new Map<string, number>();
   for (let off = h; off + l.size <= newer.length; off += l.size) seen.set(newer.toString('latin1', off, off + l.key), off);
   const parts: Buffer[] = [newer];
-  let edges: [number, number][] | undefined; // [offset in newer, flag bits to OR in]
+  let edges: [number, number, number][] | undefined; // [offset in newer, its flags, its animVel]
   let n = newer[h - 1]!;
   for (let off = h; off + l.size <= older.length; off += l.size) {
     const at = seen.get(older.toString('latin1', off, off + l.key));
     if (at !== undefined) {
       if (tally) tally.superseded++;
       if (type === MSG_PLAYER_MOVE_BATCH) {
-        const carry = older[off + MOVE_FLAGS_AT]! & POSE_EDGE_BITS & ~newer[at + MOVE_FLAGS_AT]!;
-        if (carry !== 0) (edges ??= []).push([at, carry]);
+        const was = older[off + MOVE_FLAGS_AT]!, is = newer[at + MOVE_FLAGS_AT]!;
+        const flags = withPoseEdges(is, was);
+        if (flags !== is) (edges ??= []).push([at, flags, (flags & ~is & 4) !== 0 ? older[off + MOVE_ANIM_AT]! : newer[at + MOVE_ANIM_AT]!]);
       }
       continue;
     }
@@ -173,7 +175,7 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   if (parts.length === 1 && !edges) return newer;
   const out = Buffer.concat(parts);
   out[h - 1] = n;
-  if (edges) for (const [at, carry] of edges) out[at + MOVE_FLAGS_AT] = out[at + MOVE_FLAGS_AT]! | carry;
+  if (edges) for (const [at, flags, anim] of edges) { out[at + MOVE_FLAGS_AT] = flags; out[at + MOVE_ANIM_AT] = anim; }
   return out;
 }
 import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation, judgeHeldStatRaises } from '../core/playerstate';

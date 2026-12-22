@@ -784,7 +784,8 @@ local function avatarStreamTick(now)
                 local matched = ap and now - ap.at < APPLIED_POSE_FRESH_S
                 local pos = matched and ap or body
                 local walkSpeed = types.Actor.getWalkSpeed(p.obj)
-                local animVel = walkSpeed > 0 and (types.Actor.getCurrentSpeed(p.obj) / walkSpeed) or 0
+                -- 0 in the pose of a jump: there it is a take-off speed (finding 577), which this stream does not know.
+                local animVel = walkSpeed > 0 and not jumpPending[id] and (types.Actor.getCurrentSpeed(p.obj) / walkSpeed) or 0
                 local e = {
                     id = id,
                     lastInputSeq = appliedSeq[id] or 0,

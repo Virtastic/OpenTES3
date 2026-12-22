@@ -8531,6 +8531,13 @@ do
     local npc = io.open('./openmw/apps/openmw/mwclass/npc.cpp'):read('*a')
     local j = npc:find('float Npc::getJump(', 1, true)
     local body = npc:sub(j, npc:find('\n    }\n', j, true))
+    do -- the peer's own avatar stream ([limits] clientAuthority = false) reads the walk ratio: never in a jump's pose
+      local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+      local expr = avs:match('local animVel = ([^\n]-currentSpeed[^\n]*)') or avs:match('local animVel = ([^\n]-getCurrentSpeed[^\n]*)') or 'nil'
+      local f = loadstring('local jumpPending, id, walkSpeed, types, p = ... return ' .. expr)
+      local T = { Actor = { getCurrentSpeed = function() return 300 end } }
+      check('finding 675: the peer says no walk ratio in the pose of a jump', f and f({ [5] = true }, 5, 100, T, {}) == 0 and f({}, 5, 100, T, {}) == 3, expr)
+    end
     check('finding 577: the engine jumps the copy at that speed, unless it cannot jump at all (npc.cpp)',
       body:find('return 0.f;\n\n        // MULTIPLAYER, finding 577.-if %(const float speed = MWMP::puppetJump%(ptr%.getCellRef%(%)%.getRefNum%(%)%); speed > 0%.f%)\n            return speed;') ~= nil)
   end

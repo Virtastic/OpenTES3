@@ -260,8 +260,19 @@ class CellIndex {
 // landed between two ticks was overwritten before it went out and observer puppets missed
 // ~25% of jumps (#202). Until a tick has carried the pose, a newer sample inherits them.
 export const POSE_EDGE_BITS = 4 | 8;
+// The flags of a newer pose with the events of the older one it replaces. Finding 675: an event brings
+// what belongs to it: a blow its kind (bits 6-7, finding 570), and a jump its take-off speed, which stands in
+// animVel in a jump's pose only (finding 577), so whoever carries a jump over copies that byte too.
+export function withPoseEdges(newer: number, older: number): number {
+  const carry = older & POSE_EDGE_BITS & ~newer;
+  return newer | carry | ((carry & 8) !== 0 ? older & 0xc0 : 0);
+}
 export function acceptPeerPose(p: Player, pose: PlayerPose): void {
-  if (p.pose && p.poseSentVersion !== p.poseVersion) pose.flags |= p.pose.flags & POSE_EDGE_BITS;
+  if (p.pose && p.poseSentVersion !== p.poseVersion) {
+    const flags = withPoseEdges(pose.flags, p.pose.flags);
+    if ((flags & ~pose.flags & 4) !== 0) pose.animVel = p.pose.animVel;
+    pose.flags = flags;
+  }
   p.pose = pose;
   p.poseVersion++;
 }
