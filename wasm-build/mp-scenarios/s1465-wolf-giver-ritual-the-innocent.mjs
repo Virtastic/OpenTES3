@@ -9,7 +9,7 @@
 //   GlenmorilRitual (glenmoril_witch_altar_2, client class) is shown at BM_WolfGiver 80..119 and
 //     ForceGreets within 220 u. At 80: "Behold the innocent" (1165936382809311282: BM_WolfGiver 90,
 //     TalkedToPC 0). WolfenderInnocent (wolfgiver_f_nord) is shown at >= 80; OnDeath it adds
-//     ingred_innocent_heart. With the heart in the pack at 90: 955897542081531163 takes it, gives
+//     ingred_innocent_heart to the body (its own AddItem, not the player's: finding 482). With the heart in the pack at 90: 955897542081531163 takes it, gives
 //     ingred_wolf_heart, writes 100. At 100 "put the Heart of the Wolf inside the innocent's corpse"
 //     (9387872647229403: the player puts the heart into the body; WolfenderInnocent then writes 105
 //     itself: a SEAM here). At 105: 1091322887126638188, StartScript RitualTransform and BM_WolfGiver
@@ -20,7 +20,7 @@
 //
 // What it proves (A and B werewolves at BM_WolfGiver 80: SEAMS for s1463 and the three errands):
 //   1. A, beside the witch, is force-greeted (90); B, 600 u away, is not, and still stands at 80.
-//   2. A kills A's innocent (A holds ingred_innocent_heart; B's innocent stands, B has no heart); the
+//   2. A kills A's innocent and takes ingred_innocent_heart from the body (B's innocent stands, B has no heart); the
 //      witch takes the heart and gives the wolf heart (100); A's heart-in-the-corpse is a SEAM (105);
 //      the witch's incantation (110) stands the innocent up as a werewolf that attacks A on A's
 //      screen only; A kills him again: 120, PCWerewolf -1, the witch's "cured" greeting.
@@ -28,19 +28,23 @@
 //      his ref and none for B.
 //   4. B plays the same rite to 120 and is cured on B's own; A's records do not move.
 //   5. The stored records agree (both 120, PCWerewolf -1); both relog and keep them.
-// THE HOOKS, plainly: quest: and gvar: for the SEAMS (80, PCWerewolf 1, and 105 for the heart in the
+// [sharing] scriptClasses is on, as production will have it: RitualTransform's Resurrect, BecomeWerewolf and
+// StartCombat are orders of a client class script, which the server refuses with the switch off (findings 184, 630).
+// THE HOOKS, plainly: loot: for the heart when the server has not paid it; quest: and gvar: for the SEAMS (80, PCWerewolf 1, and 105 for the heart in the
 // corpse); snapto: at the altar; hitn: for the blows; sethpbase:/sethp: (toughen, keepFull).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - -23,23 as ?start= lands at the altar's cell; snapto: (-183701,193640,2040) is within 220 u of the
 //     witch and (-183000,193000,2040) is out of it;
+//   - the body is still there for the take (killUntil polls once a second, the take begins 1.5 s after it);
 //   - RitualTransform, started by the dialogue result, runs on the speaker's client and its
 //     Resurrect/BecomeWerewolf/StartCombat reach that character's innocent only;
 //   - GetDeadCount counts the character's own deaths of him (his sacrifice and then his werewolf).
 // SKIPS without Bloodmoon.esm or the phase tables. RETAIL DATA + managed peer + TEST_HOOKS.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, killUntil, ownerToken, probeAll, realTables, standingExpr } from './_phase.mjs';
+import { BOOT, SCRIPT_CLASSES_RULES, killUntil, ownerToken, probeAll, realTables, standingExpr, waitClasses } from './_phase.mjs';
 import { LONG, countOf, relogFresh, toughen } from './_journey.mjs';
+import { closeAll } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
 import { keepFull, linesOf, maxHp, noDeath, stage0 } from './_bm2.mjs';
 import {
@@ -49,6 +53,7 @@ import {
 
 export const managedPeer = true;
 export const serverEnv = tablesEnv;
+export const serverRules = SCRIPT_CLASSES_RULES;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 50 * 60_000;
 
@@ -67,6 +72,22 @@ export const LINES = [
 const L = linesOf('s1465', LINES);
 const row = async (c, rec) => (await probeAll(c))[rec] ?? null;
 
+/** The heart from his body by the loot window's take, at once: WolfenderInnocent's OnDeath puts it on the body, and the server
+ *  hides a quest-enabled body from its killer 8 s after the death (worldstate.ts DEATH_SHOW_MS). */
+async function takeHeart(ctx, c, label) {
+  let said = '';
+  for (let i = 0; i < 4 && (await countOf(c, HEART)) < 1; i++) {
+    await ctx.sleep(1_500);
+    await c.eval('window.omw.state.lootTest = ""; 1');
+    await c.cmd(`loot:${INNOCENT}:${HEART}`);
+    await c.waitFor('String(window.omw.state.lootTest||"").length > 0', 10_000, 'the loot: hook').catch(() => {});
+    said = String(await c.eval('window.omw.state.lootTest||""'));
+    await ctx.sleep(1_000);
+  }
+  await closeAll(c).catch(() => {});
+  assert.ok((await countOf(c, HEART)) >= 1, `${label}: no ${HEART} from the innocent's body (WolfenderInnocent OnDeath; the loot: hook answered "${said}")`);
+}
+
 /** One character's rite from 80 to 120 (the heart-in-the-corpse is the one SEAM). */
 async function rite(ctx, c, who, side, label) {
   await snapTo(ctx, c, BY_WITCH, { cell: ALTAR, within: 300, what: 'beside the witch' });
@@ -77,7 +98,7 @@ async function rite(ctx, c, who, side, label) {
   await c.waitFor(standingExpr(INNOCENT), LONG, `${label}: ${INNOCENT} does not stand at BM_WolfGiver 90`);
   const k1 = await killUntil(ctx, c, INNOCENT, { dmg: 900, every: 1_000, budgetMs: 90_000 });
   assert.ok(k1.n >= 0, `${label}: the innocent was never killed (${k1.why ?? k1.how})`);
-  assert.ok((await countOf(c, HEART)) >= 1, `${label}: the innocent's death gave no ${HEART} (WolfenderInnocent OnDeath)`);
+  await takeHeart(ctx, c, label);
   await talkLines(ctx, c, WITCH, { greeting: L(who, 'greeting', 1), side });
   await stageIs(c, QUEST, 100, `${label}: the witch took the heart`);
   assert.ok((await countOf(c, WOLF_HEART)) >= 1 && (await countOf(c, HEART)) === 0, `${label}: the heart exchange did not happen (wolf heart ${await countOf(c, WOLF_HEART)}, innocent heart ${await countOf(c, HEART)})`);
@@ -100,6 +121,7 @@ export default async function run(ctx) {
   const keys = refsOf(ALTAR, INNOCENT);
   assert.equal(keys.length, 1, `the phase tables list ${keys.length} ${INNOCENT} refs at the altar, not 1`);
   let [a, b] = await pairIn(ctx, ALTAR, 'wr', MARKS);
+  for (const c of [a, b]) await waitClasses(c);
   const token = await ownerToken(ctx);
   [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
   const stops = [keepFull(ctx, a), keepFull(ctx, b)];

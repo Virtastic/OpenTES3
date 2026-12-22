@@ -355,7 +355,7 @@ test('s1460: ColonyAldam, ColonyEstateTimer and the ColonyFactor statics are wha
   for (const g of Object.keys(fa)) assert.ok(g in s.GROUPS, `layoutAfter names ${g}, not a GROUPS entry`);
 });
 
-interface S1461 { LINES: Line[]; INNER: string; FANG: string; FANG_AT: Spot }
+interface S1461 { serverRules: string; LINES: Line[]; INNER: string; FANG: string; FANG_AT: Spot }
 test('s1461: every Heart-Fang line it clicks is the line the ESMs give for the ally and the rival', { skip }, async () => {
   const s = await load<S1461>('s1461');
   await checkLines('s1461', s.LINES);
@@ -374,6 +374,12 @@ test("s1461: heartfanghuntScript and the Inner Ring's geometry are what the scen
   assert.match(t, /getdistance player <= 1024 \).*player->iswerewolf == 0 \) stopcombat player setfight 0 set playerwolf to 0 forcegreeting/);
   assert.match(t, /fangtalk == 4 \).*becomewerewolf startcombat player/);
   assert.equal(clientClass(sid), 'client', "heartfanghuntScript is not client class: his choice would not be the character's");
+  // As s1222 (OT3-1466): ?start= into the ring lands on its first static, among the Hounds. And B's own fight is the server's fork.
+  const src = readFileSync(join(SCEN, scenarioFile('s1461')!), 'utf8');
+  assert.doesNotMatch(src, /pairIn\(ctx, INNER\b|startCell: INNER\b/, 'a boot into the ring dies among the Hounds');
+  assert.match(src, /goInto\(ctx, c, HUT_VIA, INNER, ARRIVE\)/);
+  assert.doesNotMatch(src, /\.fight >= 100`/, "B's puppet keeps the shared Fight: the fork is the proof");
+  assert.match(s.serverRules, /scriptClasses = true/, 'BecomeWerewolf and StartCombat are orders of a client class script (finding 184)');
 });
 
 interface S1462 { LINES: Line[]; ROLF_CELL: string; BEAR_CELL: string; ROLF: string; BEAR: string; START: { a: Record<string, number>; b: Record<string, number> } }
@@ -429,7 +435,7 @@ test('s1464: WereChangeScript holds the dream ladder the scenario climbs', { ski
   assert.equal(clientClass('werechangescript'), 'client', "WereChangeScript is not client class: the dreams would not be the character's");
 });
 
-interface S1465 { LINES: Line[]; ALTAR: string; WITCH: string; INNOCENT: string; BY_WITCH: Spot; AWAY: Spot }
+interface S1465 { serverRules: string; LINES: Line[]; ALTAR: string; WITCH: string; INNOCENT: string; BY_WITCH: Spot; AWAY: Spot }
 test('s1465: the ritual witch says the lines the ESMs give at 80, 90 with the heart, 105 and 120', { skip }, async () => {
   const s = await load<S1465>('s1465');
   await checkLines('s1465', s.LINES);
@@ -446,6 +452,9 @@ test('s1465: RitualTransform, WolfenderInnocent and GlenmorilRitual are what the
   assert.match(text('ritualtransform'), /"wolfgiver_f_nord"->resurrect.*becomewerewolf "wolfgiver_f_nord"->startcombat player/);
   const innocent = text(scriptOf(s.INNOCENT)!);
   assert.match(innocent, /ondeath == 1 \) additem "ingred_innocent_heart" 1/);
+  // The heart is the body's (AddItem on the innocent, not Player->AddItem), so it is taken from it; the Resurrect is an order (finding 630).
+  assert.match(readFileSync(join(SCEN, scenarioFile('s1465')!), 'utf8'), /`loot:\$\{INNOCENT\}:\$\{HEART\}`/);
+  assert.match(s.serverRules, /scriptClasses = true/);
   assert.match(innocent, /getitemcount "ingred_wolf_heart" >= 1 \) if \(doonce==0\) journal bm_wolfgiver 105/);
 });
 
