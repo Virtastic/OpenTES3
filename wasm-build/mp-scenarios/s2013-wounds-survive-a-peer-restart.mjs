@@ -13,6 +13,7 @@
 //
 // Needs the peer image with finding 862 (peer Lua) and the engine bake (TEST_HOOKS: hitn). Written, not yet run.
 import assert from 'node:assert/strict';
+import { toughen } from './_journey.mjs';
 import { holderOf, restartPeer, until } from './_peerdown.mjs';
 import { BOOT, SHARED_MARK, pickShared, rowOf, srvEvents } from './_phase.mjs';
 
@@ -25,6 +26,8 @@ export default async function run(ctx) {
   const a = await ctx.launchClient('wd-a', '', BOOT);
   await a.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, 'A puppeted the cell actors');
   await until(ctx, 300_000, 'the server never brought its peer up', async () => (await holderOf(a)) !== 'none');
+
+  await toughen(ctx, a, 1); // the crab is after A for two minutes; a level-1 body has about 40 health
 
   // 1. The wound: 60% of its health.
   const rec = await pickShared(ctx, [a], [SHARED_MARK], 120_000);
