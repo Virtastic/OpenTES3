@@ -5710,6 +5710,64 @@ do
     check('finding 571: control: a friend in light clothes', n == 0, n .. ' teleports in 10 s')
     A.getRunSpeed, A.getWalkSpeed, A.getMaxSpeed, A.stats = savedA[1], savedA[2], savedA[3], savedA[4]
   end
+  -- OT3-1063 finding 573: A FRIEND WHO TAKES A BLOW ON THE MOVE KEEPS MOVING on the other screens, as they do on
+  -- their own (finding 427). A hit animation runs 1.0 to 1.13 s (xbase_anim.kf hit1..hit5) and stands over the
+  -- walk on the legs, and a body moves by its legs' animation (character.cpp): the copy stood still for it.
+  do
+    local T, A = package.loaded['openmw.types'], package.loaded['openmw.animation']
+    local savedD, savedB, savedM, savedC = T.Actor.stats, A.playBlended, A.BLEND_MASK, A.cancel
+    A.PRIORITY.Hit, A.BLEND_MASK = 4, { LowerBody = 1, Torso = 2, LeftArm = 4, RightArm = 8, UpperBody = 14, All = 15 }
+    local shown, legsUntil = {}, -1
+    A.playBlended = function(_, group, o)
+      if not group:find('^hit') then return end
+      local legs = o.blendMask == nil or o.blendMask % 2 == 1
+      shown[#shown + 1] = legs and 'all' or 'upper'
+      if legs then legsUntil = now + 1.0 end
+    end
+    A.cancel = function(_, group) if group:find('^hit') then legsUntil = -1; shown[#shown + 1] = 'cancel' end end
+    local function fight(init, vel, startAt)
+      local bars = { health = { base = 100, current = 100 }, magicka = { base = 1, current = 1 }, fatigue = { base = 100, current = 100 } }
+      T.Actor.stats = { dynamic = { health = function() return bars.health end, magicka = function() return bars.magicka end, fatigue = function() return bars.fatigue end },
+        attributes = { speed = function() return { base = 50 } end } }
+      package.loaded['scripts.mp.interp'] = nil
+      local fr = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+      fr.engineHandlers.onInit(init)
+      snaps, shown, legsUntil = {}, {}, -1
+      me.position = v3(0, 0, 0)
+      local t0, worst, hp, blowAt = now, 0, 100, now + 1.0
+      nextPose = now
+      local function at(t) return t < startAt and 0 or vel * (t - startAt) end
+      fr.eventHandlers.MP_Stats({ hp = { b = 100, c = hp }, mp = { b = 1, c = 1 }, ft = { b = 100, c = 100 } })
+      while now < t0 + 7 do
+        while nextPose <= now do
+          fr.eventHandlers.MP_Pose({ x = 0, y = at(nextPose - t0), z = 0, yaw = 0, pitch = 0, flags = 17, t = nextPose })
+          nextPose = nextPose + 1 / 15
+        end
+        if now >= blowAt then
+          blowAt = now + 1.5; hp = hp - 5
+          fr.eventHandlers.MP_Stats({ hp = { b = 100, c = hp }, mp = { b = 1, c = 1 }, ft = { b = 100, c = 100 } })
+        end
+        fr.engineHandlers.onUpdate(dt)
+        local v = now < legsUntil and 0 or math.max(-8, math.min(8, me.controls.movement or 0)) * 250
+        me.position = v3(0, me.position.y + v * dt, 0)
+        for _, d in ipairs(snaps) do if not d.done then d.done = true; me.position = v3(d.x, d.y, d.z) end end
+        now = now + dt
+        worst = math.max(worst, at(now - t0) - me.position.y)
+      end
+      local n = 0; for _, d in ipairs(snaps) do if d.why ~= 'attach' then n = n + 1 end end
+      return n, worst, table.concat(shown, ' ')
+    end
+    local n, worst, how = fight({ playerId = 13 }, 200, 0)
+    check('finding 573: a friend hit every 1.5 s while they back off at 200 u/s is kept up with', n == 0 and worst < 90, string.format('%d snaps, worst %.0f u behind (%s)', n, worst, how))
+    check('finding 573: ...and still flinches, from the waist up', how:find('upper', 1, true) ~= nil and how:find('all', 1, true) == nil, how)
+    n, worst, how = fight({ playerId = 13 }, 0, 99)
+    check('finding 573: control: standing still, the whole body flinches as before', how == 'all all all all', how)
+    n, worst, how = fight({ playerId = 13 }, 200, 1.2) -- hit at 1.0 standing, off at 1.2
+    check('finding 573: a friend who sets off during the flinch is not held to its end', n == 0 and worst < 110 and how:sub(1, 10) == 'all cancel', string.format('%d snaps, worst %.0f u behind (%s)', n, worst, how))
+    n, worst, how = fight({ actorKey = 'o:guard' }, 200, 0)
+    check('finding 573: control: an NPC still stops for it, as it does on its holder', how:find('upper', 1, true) == nil and how:find('all', 1, true) ~= nil, how)
+    T.Actor.stats, A.playBlended, A.BLEND_MASK, A.cancel = savedD, savedB, savedM, savedC
+  end
   -- and one that closes the gap in time is left alone (after a settle on the mark, which resets the timer)
   me.position = v3(0, 0, 0)
   run(0.5, false, 0)
@@ -7923,6 +7981,27 @@ do
       script.eventHandlers.MP_SelfStats({ hp = { c = c, b = 60 } })
       return thuds, flashes
     end
+    -- Finding 573: and the stagger of the player's own body, which third person showed nothing of.
+    local animWas, staggers = package.loaded['openmw.animation'], {}
+    package.loaded['openmw.animation'] = { PRIORITY = { Hit = 4 }, BLEND_MASK = { UpperBody = 14 }, hasGroup = function() return true end, cancel = function() end,
+      playBlended = function(_, group, o) staggers[#staggers + 1] = group:sub(1, 3) .. (o.blendMask == 14 and ' upper' or ' all') .. ' ' .. tostring(o.priority) end }
+    report(60, 60)
+    staggers = {}
+    local selfC = package.loaded['openmw.self'].controls
+    local mvWas = selfC.movement
+    selfC.movement = 0
+    report(48)
+    check('finding 573: a blow taken staggers the player\'s own body', #staggers == 1 and staggers[1] == 'hit all 4', table.concat(staggers, ', '))
+    staggers = {}; selfC.movement = 1; report(40)
+    check('finding 573: on the move from the waist up, and the feet are not held (finding 427)', #staggers == 1 and staggers[1] == 'hit upper 4', table.concat(staggers, ', '))
+    staggers = {}; report(40)
+    check('finding 573: control: no blow, no stagger', #staggers == 0, table.concat(staggers, ', '))
+    staggers = {}; hpBar.current = 40; script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 }, kd = true })
+    check('finding 573: control: a knockdown is the engine\'s own', #staggers == 0, table.concat(staggers, ', '))
+    staggers = {}; report(0)
+    check('finding 573: control: nor does the killing blow', #staggers == 0, table.concat(staggers, ', '))
+    selfC.movement = mvWas
+    package.loaded['openmw.animation'] = animWas
     report(60, 60)
     local th, fl = report(48)
     check('finding 430: a blow taken on the peer flashes the screen red and is heard, as in the game', th == 1 and fl == 1, th .. ' sounds, ' .. fl .. ' flashes')

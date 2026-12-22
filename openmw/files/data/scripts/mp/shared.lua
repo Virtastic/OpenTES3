@@ -107,6 +107,36 @@ function shared.pressKind(self, types, mp)
     return shared.attackKind(self.controls.movement, self.controls.sideMovement, best, rec)
 end
 
+-- THE STAGGER OF A BLOW: one of the five hit animations, as the engine plays it. OT3-1063 finding 573: it runs a
+-- second and stands over the walk on the legs, and a body moves by its legs' animation, so a body whose feet
+-- the blow does not hold (a player's: finding 427) plays it from the waist up while it moves, and gives the
+-- legs back when it sets off. `holds`: an NPC or a creature, whose real body stops for it on its holder.
+function shared.newFlinch(self)
+    local legs = nil -- the group that has our legs
+    local function moving() return math.abs(self.controls.movement or 0) > 0.01 or math.abs(self.controls.sideMovement or 0) > 0.01 end
+    local M = {}
+    function M.play(holds)
+        local okA, anim = pcall(require, 'openmw.animation')
+        if not okA then return end
+        local hits = {}
+        for i = 1, 5 do if anim.hasGroup(self, 'hit' .. i) then hits[#hits + 1] = 'hit' .. i end end
+        if #hits == 0 then return end
+        local group = hits[math.random(#hits)]
+        local upper = not holds and moving()
+        anim.playBlended(self, group, { priority = anim.PRIORITY.Hit, blendMask = upper and anim.BLEND_MASK.UpperBody or nil })
+        legs = not holds and not upper and group or nil
+    end
+    function M.tick() -- every frame, after the controls are set
+        if legs and moving() then
+            local group = legs
+            legs = nil
+            local okA, anim = pcall(require, 'openmw.animation')
+            if okA then pcall(anim.cancel, self, group) end
+        end
+    end
+    return M
+end
+
 function shared.shortestArc(a)
     while a > math.pi do a = a - 2 * math.pi end
     while a < -math.pi do a = a + 2 * math.pi end

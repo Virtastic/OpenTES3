@@ -463,8 +463,11 @@ local function requestSnap(target, why, force)
     return true
 end
 
--- M2: equip once the items granted by global.lua land (shared.equipWhenReady).
+-- M2: equip once the items granted by global.lua land (shared.equipWhenReady). The flinch's legs ride along
+-- (finding 573): onUpdate itself is at Lua's limit of 60 upvalues.
+local flinch = shared.newFlinch(self)
 local function equipTick(now)
+    flinch.tick()
     if pendingEquip and shared.equipWhenReady(types, self, pendingEquip, equipRetryUntil, now, 'puppet') then
         pendingEquip = nil
     end
@@ -486,12 +489,7 @@ end
 local hitPredictedAt = 0 -- real time of the last predicted, not yet confirmed, hit
 local hitPredictCount = 0 -- test mirror
 local blowMissedCount = 0 -- OT3-1093 test mirror: misses the peer rolled for our blows on this body
-local function playFlinch()
-    local anim = require('openmw.animation')
-    local hits = {}
-    for i = 1, 5 do if anim.hasGroup(self, 'hit' .. i) then hits[#hits + 1] = 'hit' .. i end end
-    if #hits > 0 then anim.playBlended(self, hits[math.random(#hits)], { priority = anim.PRIORITY.Hit }) end
-end
+local function playFlinch() flinch.play(playerId == nil) end
 -- OT3-1093: OFF unless the server turns it on. The local roll that decides `attack.successful`
 -- here is not the roll that lands: the peer's avatar rolls the blow again (npc.cpp evaluateHit),
 -- so a predicted hit was a coin flip against the real one, and with a fresh character's chances

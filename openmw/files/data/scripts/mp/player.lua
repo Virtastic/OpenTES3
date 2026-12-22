@@ -163,7 +163,7 @@ local lastSend = 0
 local lastSentPos = nil
 local lastSentYaw = nil
 local lastSentFlags = nil
-local useLatches = { pose = false } -- the attack control on the last frame (movementTick)
+local useLatches = { pose = false, flinch = shared.newFlinch(self) } -- the attack control on the last frame (movementTick)
 local wasMoving = false
 local forceUseUntil = 0 -- harness: attack:<ms> holds the use bit without a real keypress
 local jumpQueued = false
@@ -769,6 +769,7 @@ local function placePending()
     return ok and v == true
 end
 local function movementTick()
+    useLatches.flinch.tick()
     -- OT3-1063 finding 028: a session (re)joined in a background tab is told so.
     if pagevis.tick(visState, mp.status().state == 'Joined') then mp.sendEvent('ClientVisibility', { hidden = true }) end
     if mp.status().state ~= 'Joined' then
@@ -2610,6 +2611,9 @@ local script = {
                 if identity.hpFell and data.hp.c < d.health(self).current then
                     core.sound.playSound3d('Health Damage', self)
                     pcall(mp.hitFlash)
+                    -- Finding 573: and the stagger, which third person showed nothing of. Looks only: the
+                    -- feet are never held (finding 427). A knockdown and a death are the engine's own.
+                    if data.hp.c > 0 and data.kd ~= true then pcall(useLatches.flinch.play) end
                 end
                 -- HARNESS DIAGNOSTIC (s22 #178): the engine holds this body dead while the peer's
                 -- bar is above zero -- the latch the write below cannot clear.
