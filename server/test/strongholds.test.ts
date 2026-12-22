@@ -91,7 +91,8 @@ test('finding 1020: the same answer as before, for random journals, parties and 
     const api = fakeApi(journals, { 1: [[], [2], [3], [2, 3], [3, 2]][rnd(5)]! }, rnd(8) !== 0);
     const cell = cells[rnd(cells.length)]!;
     const now = strongholds.onCellView!(api, { id: 1 } as never, cell);
-    assert.deepEqual(now, before(api, 1, cell), `case ${i}: ${cell}`);
+    const want: unknown = before(api, 1, cell); // unknown: deepEqual must not narrow `now` to its type
+    assert.deepEqual(now, want, `case ${i}: ${cell}`);
     seen[now === undefined ? 'none' : (now as { readOnly: boolean }).readOnly ? 'guest' : 'own']++;
   }
   assert.ok(seen.none > 100 && seen.own > 100 && seen.guest > 100, JSON.stringify(seen));
