@@ -22,4 +22,5 @@
 - **Cost:** while a save is written over another, both are in memory.
 
 **Game proof:** s2146 (not run by the harness yet). In headless Chromium, with an engine from before the fix (e737b7183, 2026-12-22), it fails as it
-should: 28 KB took the place of the quicksave of 90 KB, and F9 did not load it. With the fix it has not run: that needs the next engine bake.
+should: 28 KB took the place of the quicksave of 90 KB, and F9 did not load it.
+With the engine of fa9f11571, which has the fix, it passes there: the first quicksave is still stored and F9 loads it.

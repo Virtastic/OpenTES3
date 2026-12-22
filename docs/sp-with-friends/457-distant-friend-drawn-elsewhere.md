@@ -15,3 +15,7 @@
 - **Proof:** Lua runner, block 457: 900 u off for good before, within 64 u after one reposition; a crowd of 20
   still gets 12; a walking friend in the mid tier costs no more repositions than before. Needs an engine rebake
   (client Lua). The frame time with friends at mid range is not measured. OT3-1863.
+
+**Game proof:** s2150 (not run by the harness yet). Its step ran on 2026-12-22 in two headless Chromiums against a
+real server without a sim peer. Engine of fa9f11571: A walked 844 u, 5,846 u from B, and 11 s after
+the last step B's copy stood 64 u from A. Both pages drew about one frame a second. The fault was not put back there.

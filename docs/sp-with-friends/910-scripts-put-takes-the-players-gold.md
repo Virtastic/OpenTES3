@@ -16,3 +16,6 @@
 - **Proof:** `server/test/questinventory.test.ts` "finding 910": 450 gold became 150 before the fix. All eleven containers
   that retail scripts fill or empty by name are in the scanner's tables, on which the recognition rests. Not played in a
   browser. Server rebuild.
+
+**Game proof:** s2150 (not run by the harness yet). It needs the sim peer: lookoutScript's own line hides a lockpick in the stump, and the
+server must still have the player's.

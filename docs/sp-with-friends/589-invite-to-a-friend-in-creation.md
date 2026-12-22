@@ -17,3 +17,8 @@
 - **Proof:** `creationinvite.test.ts` (4 tests, all failing before). Not run in a browser.
 - **Ships with:** the server part needs the server image; the prompt's words are page only.
 - **Not changed:** an invite to somebody in creation in another copy of the world still has its 2 minutes.
+
+**Game proof:** s2150 (not run by the harness yet). Its step ran on 2026-12-22 in two headless Chromiums against a
+real server without a sim peer. Engine of e737b7183: B, out of creation more
+than two minutes after the invite, read who had invited them and accepted; the party had two members. The fault was not put
+back there.

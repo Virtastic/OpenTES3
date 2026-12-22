@@ -35,3 +35,6 @@
   the private spawn's failed with the peer told nothing), `peergates.test.ts` changed to the new rule, Lua
   runner (3 checks "445", failed first). Needs a **server rebuild and a peer rebuild** (client Lua files
   shared with the browser: ship the engine bake with it). Not seen in a running game yet. OT3-1839.
+
+**Game proof:** s2150 (not run by the harness yet). It needs the sim peer: the undead of Samarys Ancestral Tomb must be there again after
+the room was let go.
