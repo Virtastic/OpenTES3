@@ -33667,7 +33667,7 @@ do
     check('finding 627: ...and never longer than 8 s', r.given() ~= nil)
   end
   local g = globalSrc()
-  check('finding 627: MP_RestoreDone says so, and a new session starts over', g:find('MP_RestoreDone = function()\n        kit.restoreSetIn = true', 1, true) ~= nil
+  check('finding 627: MP_RestoreDone says so, and a new session starts over', (g:match('MP_RestoreDone = function%(%).-\n    end') or ''):find('kit.restoreSetIn = true', 1, true) ~= nil
     and g:find('kit.restoreSetIn = false', 1, true) ~= nil)
 end
 
