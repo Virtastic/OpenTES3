@@ -2268,6 +2268,7 @@ local eventHandlers = {
     -- the set and re-flags each NPC as it comes near.
     -- OT3-278 (state F9): the server has sent the whole restore set (after GlobalScriptsSync).
     MP_RestoreDone = function()
+        quests.applyStoredTail() -- finding 1157: what this page's storage still held, before the scripts run
         quests.itemVarsReady() -- finding 594: what an item's script holds is filed from here on
         toPlayer('MP_ScriptGate', { done = true })
         av.holdPreRestoreToggles(false) -- OT3-1580: scripts run on the restored state from here
