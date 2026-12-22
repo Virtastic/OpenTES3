@@ -25713,7 +25713,7 @@ end
 -- that the first spare went, the receiver's own, and the one just received stayed.
 do
   local gone, inv, eq
-  local function item(tag, count, d) return { recordId = d.id or 'dagger', count = count, tag = tag, d = d,
+  local function item(tag, count, d) return { id = tag, recordId = d.id or 'dagger', count = count, tag = tag, d = d,
     remove = function(self, n) gone[#gone + 1] = self.tag .. n; self.count = self.count - n end } end
   local names = { playerScript = function() return {} end, reconcile = dofile('./openmw/files/data/scripts/mp/reconcile.lua'),
     types = { Actor = { inventory = function() return { getAll = function() return inv end } end, getEquipment = function() return eq end },
