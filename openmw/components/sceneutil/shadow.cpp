@@ -16,6 +16,7 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include "mwshadowtechnique.hpp"
+#include "noshadowuniforms.hpp"
 
 namespace SceneUtil
 {
@@ -147,9 +148,7 @@ namespace SceneUtil
                 ("shadowTexture" + std::to_string(i - mShadowSettings->getBaseShadowTextureUnit())).c_str(),
                 static_cast<int>(i)));
         }
-        stateset.addUniform(new osg::Uniform("maximumShadowMapDistance", 0.00001f));
-        stateset.addUniform(new osg::Uniform("shadowFadeStart", 0.0f));
-        stateset.addUniform(new osg::Uniform("shadowPcfTaps", 1.f)); // OT3-1065 SW2: the fake map needs one tap
+        addNoShadowUniforms(stateset, mShadowSettings->getNumShadowMapsPerLight());
     }
 
     ShadowManager::ShadowManager(osg::ref_ptr<osg::Group> sceneRoot, osg::ref_ptr<osg::Group> rootNode,

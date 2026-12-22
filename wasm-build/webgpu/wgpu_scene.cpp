@@ -752,6 +752,16 @@ namespace OmwWgpu
         // and whether something of it cannot be kept (then it is left invalid).
         KeptDraw* recording = nullptr;
         bool recordFail = false;
+        // OT3-1874: a uniform drawn states leave out stops every draw that reads it from being kept: named once
+        // each, as a frame member named here (binding 4, in every program) costs the whole frame.
+        std::vector<std::uint32_t> unkeepable;
+        void noteUnkeepable(std::uint32_t id, const std::string& name)
+        {
+            if (unkeepable.size() >= 32 || std::find(unkeepable.begin(), unkeepable.end(), id) != unkeepable.end())
+                return;
+            unkeepable.push_back(id);
+            std::printf("[gpu] draws not kept: no value for %s in the state (an earlier draw's is read)\n", name.c_str());
+        }
         std::vector<std::uint32_t> keptOffsets;
         std::vector<std::uintptr_t> keptKey;
 
@@ -3264,6 +3274,7 @@ namespace OmwWgpu
                 else if (prog.wasSet(mem.id))
                 {
                     recordFail = true;
+                    noteUnkeepable(mem.id, mem.m->reflection.uniforms[mem.ui].name);
                     return;
                 }
                 else

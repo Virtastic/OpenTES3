@@ -52,6 +52,7 @@ void SceneUtil::setWebShadowNight(bool night)
 #endif
 
 #include "glextensions.hpp"
+#include "noshadowuniforms.hpp"
 #include "shadowsbin.hpp"
 
 // NOLINTBEGIN(readability-identifier-naming)
@@ -1096,6 +1097,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     _disabledDummyStateSet->setTextureAttribute(i, _fallbackShadowMapTexture, osg::StateAttribute::ON);
                     _disabledDummyStateSet->addUniform(new osg::Uniform(("shadowTexture" + std::to_string(i - baseUnit)).c_str(), i));
                 }
+                addNoShadowUniforms(*_disabledDummyStateSet, numMaps); // OT3-1874
                 _disabledDummyBaseUnit = baseUnit;
                 _disabledDummyNumMaps = numMaps;
                 _disabledDummyTexture = _fallbackShadowMapTexture.get();
