@@ -162,3 +162,47 @@ test('finding 459: a wait somebody left behind days ago is not this viewer\'s wa
   peer.sendActorMoveBatch(epoch, [entry(1)]);
   await a2.waitUntil(() => refsIn(a2).includes(1), 'released after the fallback');
 });
+
+// OT3-1063 finding 447 (live, three times: waitedMs of 3, 5 and 8 DAYS): a wait that began on an earlier
+// visit and was never acknowledged (the player left first) was still counted from then, so on the
+// next visit the fallback let the holder's old-phase batches through at once.
+for (const letGo of [false, true]) test(`a wait left over from an earlier visit does not end the wait of this one (${letGo ? 'the peer let the cell go between' : 'the peer kept the cell'})`, async (t) => {
+  const was = WorldState.PHASE_ACK_FALLBACK_MS;
+  WorldState.PHASE_ACK_FALLBACK_MS = 600;
+  t.after(() => { WorldState.PHASE_ACK_FALLBACK_MS = was; });
+  const { server, peer, epoch, join, arrive, peerResync } = await world(t);
+  peer.ackPhaseSets = false;
+  const a = await join('Avis');
+  if (!letGo) await join('Brannoc');
+  server.phaseFacts.set(a.charId, CELL, 'c:44:0', { t: 'dead' });
+  await settle();
+  await peerResync();
+  peer.sendActorMoveBatch(epoch, [entry(44)]); // the wait begins
+  await settle(100);
+  a.c.close(); // A is off again before the peer applied the phase
+  if (letGo) {
+    await settle();
+    peer.sendCellChange('50,50', 0, 0, 0);
+    await settle(1_000);
+  } else {
+    await settle(2_500); // the peer pass releases A's key
+    await peerResync();
+  }
+
+  const a2 = await TestClient.connect(server.port);
+  t.after(() => a2.close());
+  await a2.joinExisting('Avis');
+  (await arrive(a2, 'Avis')).inChargen = false;
+  await settle(50);
+  let now = epoch;
+  if (letGo) {
+    peer.inbox.events.length = 0;
+    peer.sendCellChange(CELL, 4096, 4096, 0);
+    now = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { epoch: number }).epoch;
+  }
+  await peerResync();
+  a2.inbox.actorBatches.length = 0;
+  peer.sendActorMoveBatch(now, [entry(44)]);
+  await settle(100);
+  assert.deepEqual(refsIn(a2), [], 'the NPC A killed is not shown alive while the peer catches up');
+});

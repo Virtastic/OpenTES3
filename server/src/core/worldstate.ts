@@ -2326,6 +2326,8 @@ export class WorldState {
     const keys = new Set(Object.keys(this.phaseOverlays?.(cellKey) ?? {}));
     const ack = this.peerAckOf(peer, cellKey);
     for (const k of [...ack.held]) if (!keys.has(k)) ack.held.delete(k);
+    // Finding 447: nor does a wait for it go on: counted from an earlier visit, it was over at once.
+    for (const k of [...ack.waiting.keys()]) if (!keys.has(k)) ack.waiting.delete(k);
     const fresh = [...keys].some((k) => !ack.held.has(k));
     const gen = ++this.phaseSetsGen;
     if (fresh) ack.pending = { gen, keys };
@@ -2981,7 +2983,9 @@ export class WorldState {
       // retail game does. Purged here, a room taken again was streamed under names no client had
       // (creatures nobody could see, that still attack), and outdoors the delete reached the peer:
       // the list rolled again, so what was killed two minutes ago stood alive, its corpse gone.
-      if (!connected && this.authority.holderOf(cellKey) === undefined) await this.purgeNamedActors(cellKey);
+      if (this.authority.holderOf(cellKey) !== undefined) return;
+      this.peerAck.delete(cellKey); // finding 447: what it had applied, and the waits for it, are of this hold
+      if (!connected) await this.purgeNamedActors(cellKey);
     });
   }
 
