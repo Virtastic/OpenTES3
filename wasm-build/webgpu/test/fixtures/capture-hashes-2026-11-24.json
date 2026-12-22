@@ -109,13 +109,13 @@
   },
   {
    "key": "compatibility/sky.vert|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",
-   "hash": "e77d3287172e81f2",
-   "recomputed": "OT3-923: the capture (13a62c76775b55d9) predates textureMatrixUniforms; hash from permutations.mjs; OT3-1045: max lights 32 (was 8c87f9ccddf6f281); hash from permutations.mjs"
+   "hash": "2fd4d85bd1c259b4",
+   "recomputed": "OT3-923: the capture (13a62c76775b55d9) predates textureMatrixUniforms; hash from permutations.mjs; OT3-1045: max lights 32 (was 8c87f9ccddf6f281); hash from permutations.mjs; OT3-2068: the star field in sky.vert and sky.frag (was e77d3287172e81f2); hash from permutations.mjs"
   },
   {
    "key": "compatibility/sky.frag|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",
-   "hash": "b078a300ab90f26f",
-   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 603976653ca058c8); hash from permutations.mjs"
+   "hash": "cc9cfda6c3c0032e",
+   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 603976653ca058c8); hash from permutations.mjs; OT3-2068: the star field in sky.vert and sky.frag (was b078a300ab90f26f); hash from permutations.mjs"
   },
   {
    "omwfx": "omwfx/adjustments.omwfx:main.vert",

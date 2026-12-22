@@ -84,6 +84,8 @@ namespace Settings
         // OT3-1065 C1: wrap + rim on actor skin (NPC race body parts and head, flesh creatures).
         // Not a shader define (r2): off leaves skinAmount 0 on every draw, so objects.frag skips it.
         SettingValue<bool> mActorSkin{ mIndex, "Shaders", "actor skin" };
+        // OT3-2068: small stars and a faint Milky Way over the vanilla night sky (sky.frag omwStarField).
+        SettingValue<bool> mWebStarField{ mIndex, "Shaders", "web star field" };
     };
 }
 

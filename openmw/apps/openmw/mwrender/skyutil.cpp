@@ -2,8 +2,10 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "skyutil.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 #include <osg/AlphaFunc>
 #include <osg/BlendFunc>
@@ -648,6 +650,63 @@ namespace MWRender
 #ifdef __EMSCRIPTEN__
         syncSkyMaterialUniforms(*stateset, *mat);
 #endif
+    }
+
+    osg::ref_ptr<osg::Node> createStarDome()
+    {
+        // Rows by elevation in degrees; sky.frag takes the direction from the vertex and the fade from its alpha.
+        constexpr int sides = 24;
+        constexpr std::array<std::pair<float, float>, 4> rows{ { { 2.f, 0.f }, { 14.f, 1.f }, { 45.f, 1.f }, { 90.f, 1.f } } };
+        constexpr float radius = 1900.f; // the retail dome's is 2000
+        osg::ref_ptr<osg::Vec3Array> verts = new osg::Vec3Array;
+        osg::ref_ptr<osg::Vec4Array> colors = new osg::Vec4Array(osg::Array::BIND_PER_VERTEX);
+        osg::ref_ptr<osg::Vec2Array> uvs = new osg::Vec2Array;
+        osg::ref_ptr<osg::DrawElementsUShort> tris = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES);
+        for (const auto& [elevation, alpha] : rows)
+            for (int i = 0; i < sides; ++i)
+            {
+                const float up = osg::DegreesToRadians(elevation);
+                const float around = 2.f * osg::PIf * static_cast<float>(i) / sides;
+                verts->push_back(osg::Vec3f(std::cos(up) * std::cos(around), std::cos(up) * std::sin(around), std::sin(up)) * radius);
+                colors->push_back(osg::Vec4f(0.f, 0.f, 0.f, alpha));
+                uvs->push_back(osg::Vec2f());
+            }
+        for (int row = 0; row + 1 < static_cast<int>(rows.size()); ++row)
+            for (int i = 0; i < sides; ++i)
+            {
+                const int next = (i + 1) % sides;
+                for (int v : { row * sides + i, row * sides + next, (row + 1) * sides + next, row * sides + i,
+                         (row + 1) * sides + next, (row + 1) * sides + i })
+                    tris->push_back(static_cast<unsigned short>(v));
+            }
+        osg::ref_ptr<osg::Geometry> dome = new osg::Geometry;
+        dome->setName("omw-star-dome");
+        dome->setUseDisplayList(false);
+        dome->setUseVertexBufferObjects(true);
+        dome->setVertexArray(verts);
+        dome->setColorArray(colors);
+        dome->setTexCoordArray(0, uvs, osg::Array::BIND_PER_VERTEX);
+        dome->addPrimitiveSet(tris);
+
+        osg::StateSet* stateset = dome->getOrCreateStateSet();
+        stateset->addUniform(new osg::Uniform("starLayer", 1.f));
+        // light added to the sky; the target's alpha stays as it is
+        stateset->setAttributeAndModes(
+            new osg::BlendFunc(osg::BlendFunc::SRC_ALPHA, osg::BlendFunc::ONE, osg::BlendFunc::ZERO, osg::BlendFunc::ONE));
+        stateset->setMode(GL_CULL_FACE, osg::StateAttribute::OFF);
+        // sky.frag declares diffuseMap for every pass: a real texel, or WebGPU counts it missing (OT3-1788)
+        osg::ref_ptr<osg::Image> white = new osg::Image;
+        white->allocateImage(1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+        white->setInternalTextureFormat(GL_RGBA);
+        std::fill_n(white->data(), 4, static_cast<unsigned char>(255));
+        osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D(white);
+        texture->setUnRefImageDataAfterApply(false);
+        stateset->setTextureAttributeAndModes(0, texture);
+
+        // The updater swaps its node's state set each frame, so it sits on a parent of the dome.
+        osg::ref_ptr<osg::Group> group = new osg::Group;
+        group->addChild(dome);
+        return group;
     }
 
     AtmosphereNightUpdater::AtmosphereNightUpdater(Resource::ImageManager* imageManager)
