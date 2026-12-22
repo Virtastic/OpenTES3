@@ -30802,6 +30802,132 @@ do
     gl:find('record.sameEngine = (record.liveEngine == true and prog.sameChar == true) or nil', 1, true) ~= nil)
 end
 
+-- OT3-1063 finding 598: ...AND THE REST OF WHAT THE PLAYER DID IN THOSE SECONDS (556 left it open): the gear
+-- they put on, the spell they readied, quick keys, notes, a potion's effect, a daily power, a skill book read.
+print('identity.lua -- a reconnect in the same page keeps gear, selection, keys, notes, effects, powers and books (finding 598)')
+do
+  local E -- this engine's side
+  local mpPkg
+  local function boot()
+    fresh()
+    package.loaded['scripts.mp.shared'] = nil
+    env = stubs.install({})
+    mpPkg = package.loaded['openmw.mp']
+    E = { worn = { [16] = 'iron dagger' }, spell = nil, stance = 0, keys = { { type = 2, id = 'fireball' } }, notes = { { cell = '0,0', x = 1, y = 2, note = 'old' } },
+      powers = {}, books = { 'book a' }, stolen = {}, corprus = nil, actives = {}, pack = { 'iron dagger', 'silver sword', 'shirt' }, notesSet = 0 }
+    local A = env.types.Actor
+    A.getEquipment = function() local out = {}; for k, id in pairs(E.worn) do out[k] = { recordId = id } end return out end
+    A.setEquipment = function(_, slots) E.worn = {}; for k, id in pairs(slots) do E.worn[k] = id end end
+    A.inventory = function() return { getAll = function() local out = {}; for i, id in ipairs(E.pack) do out[i] = { recordId = id, count = 1, type = {} } end return out end } end
+    A.getSelectedSpell = function() return E.spell and { id = E.spell } or nil end
+    A.setSelectedSpell = function(_, id) E.spell = id end
+    A.getSelectedEnchantedItem = function() return nil end
+    A.getStance = function() return E.stance end
+    A.setStance = function(_, st) E.stance = st end
+    A.activeSpells = function() return setmetatable(E.actives, { __index = { add = function(_, o)
+      E.actives[#E.actives + 1] = { id = o.id, temporary = true, activeSpellId = 'r' .. #E.actives,
+        effects = { { index = 0, duration = 60, durationLeft = 60 - o.elapsed, magnitudeThisFrame = 5 } } } end } }) end
+    env.mp.clearActiveSpells = function() E.actives = {} end
+    env.core.getGMST = function(n) if n == 'sMagicBoundShieldID' then return 'bound_shield_x' end end
+    -- buildPlayer: spells, selection, used powers and effects gone; everything off, the best armour on
+    env.mp.applyChargen = function()
+      env.spellbook:clear(); E.spell = nil; E.powers = {}; E.actives = {}; E.corprus = nil; E.worn = { [1] = 'shirt' }
+    end
+    for k, f in pairs({ getQuickKeys = function() return E.keys end, setQuickKeys = function(l) E.keys = l end,
+      getMapNotes = function() return E.notes end, setMapNotes = function(l) E.notes = l; E.notesSet = E.notesSet + 1 end,
+      usedPowers = function() return E.powers end, setUsedPowers = function(l) E.powers = l end,
+      usedIds = function() return E.books end, setUsedIds = function(l) E.books = l end,
+      getStolenItems = function() return E.stolen end, setStolenItems = function(l) E.stolen = l end,
+      corprusState = function() return E.corprus end, setCorprusState = function(w, n) E.corprus = { worsenings = w, next = n } end }) do
+      rawset(mpPkg, k, f)
+    end
+    env.spellbook:add('fireball'); env.spellbook:add('shield')
+    local identity = require('scripts.mp.identity')
+    identity.markBaselineReady()
+    identity.tick(0)
+    return identity
+  end
+  local function record(same) -- the server's copy, some seconds old
+    return { sameEngine = same, appearance = { race = 'dark elf', class = 'nightblade' }, stats = { level = 1, dynamic = { hp = { c = 40, b = 52 } } },
+      spells = { 'fireball', 'shield' }, equipment = { [16] = 'iron dagger' }, selection = { stance = 0 },
+      quickKeys = { { type = 2, id = 'fireball' } }, mapNotes = { { cell = '0,0', x = 1, y = 2, note = 'old' } },
+      powers = {}, usedBooks = { 'book a', 'book c' }, stolen = {}, actives = { { id = 'old potion', effects = { 0 }, mags = { 5 }, elapsed = 1 } } }
+  end
+  local function play()
+    E.worn = { [16] = 'silver sword', [17] = 'bound_shield_x' }
+    E.spell, E.stance = 'shield', 2
+    E.keys = { { type = 2, id = 'shield' } }
+    E.notes = { { cell = '0,0', x = 1, y = 2, note = 'old' }, { cell = '1,1', x = 3, y = 4, note = 'the cave' } }
+    E.powers = { { id = 'ancestor guardian', at = 120.5 } }
+    E.books = { 'book a', 'book b' }
+    E.stolen = { { item = 'silver sword', owner = 'arrille', faction = false, count = 1 } }
+    E.corprus = { worsenings = 3, next = 200 }
+    E.actives = { { id = 'new potion', temporary = true, activeSpellId = 'n1', effects = { { index = 0, duration = 60, durationLeft = 40, magnitudeThisFrame = 7 } } } }
+  end
+  local function sent(name)
+    local n, last = 0, nil
+    for _, c in ipairs(env.calls.events) do if c.name == name then n, last = n + 1, c.body end end
+    return last, n
+  end
+  local function books() local l = {}; for _, id in ipairs(E.books) do l[#l + 1] = id end; table.sort(l); return table.concat(l, ',') end
+  local function restore(identity, same)
+    identity.applyRecord(record(same)) -- buildPlayer (applyChargen) runs in it
+    identity.equipRetryTick(1.0)
+    if E.corprus == nil and same then E.corprus = { worsenings = 0, next = 24 } end -- the disease applied afresh
+    identity.equipRetryTick(1.1)
+    E.early = E.worn[16]
+    identity.corprusTick()
+    identity.equipRetryTick(6.0)
+  end
+
+  local identity = boot()
+  play()
+  identity.reset(); identity.reset()
+  env.calls.events = {}
+  restore(identity, true)
+  check('finding 598: the sword drawn in those seconds stays in the hand', E.worn[16] == 'silver sword' and E.worn[1] == nil, tostring(E.worn[16]) .. '/' .. tostring(E.worn[1]))
+  check('finding 598: ...at once: a conjured shield is not waited for', E.early == 'silver sword' and E.worn[17] == nil, tostring(E.early))
+  check('finding 598: the readied spell and the raised hands stay', E.spell == 'shield' and E.stance == 2, tostring(E.spell))
+  check('finding 598: the quick key stays', E.keys[1] and E.keys[1].id == 'shield', E.keys[1] and tostring(E.keys[1].id))
+  check('finding 598: the note stays', #E.notes == 2, tostring(#E.notes))
+  check('finding 598: the daily power stays used', E.powers[1] and E.powers[1].id == 'ancestor guardian' and E.powers[1].at == 120.5)
+  check('finding 598: the skill book stays read, and one the server knows of is added', books() == 'book a,book b,book c', books())
+  check('finding 598: the stolen mark stays', #E.stolen == 1)
+  check('finding 598: the corprus count stays', E.corprus and E.corprus.worsenings == 3, E.corprus and tostring(E.corprus.worsenings))
+  check('finding 598: the potion just drunk runs on with the time it had, the one that ended does not come back',
+    #E.actives == 1 and E.actives[1].id == 'new potion' and E.actives[1].effects[1].durationLeft == 40, #E.actives .. ' ' .. tostring(E.actives[1] and E.actives[1].id))
+  identity.tick(5)
+  identity.reportUi(); identity.reportPowers(); identity.reportStolen(); identity.reportBooks(); identity.selectionTick()
+  local eq, keys, notes = sent('mpEquipmentOut'), sent('mpQuickKeysOut'), sent('PlayerMapNotes')
+  local pw, bk, st, sel = sent('PlayerPowers'), sent('PlayerBooksRead'), sent('PlayerStolen'), sent('mpSelectionOut')
+  for _, c in ipairs(env.calls.events) do if c.name == 'mpOutbox' and c.body.name == 'PlayerBooksRead' then bk = c.body.body end end
+  check('finding 598: the server is told all of it', eq and eq.slots[16] == 'silver sword' and keys and keys.list[1].id == 'shield'
+    and notes and #notes.list == 2 and pw and #pw.list == 1 and st and #st.list == 1 and sel and sel.spell == 'shield',
+    table.concat({ tostring(eq ~= nil), tostring(keys ~= nil), tostring(notes ~= nil), tostring(pw ~= nil), tostring(st ~= nil), tostring(sel ~= nil) }, ' '))
+  check('finding 598: of the books, only the one it lacks', bk and #bk.list == 1 and bk.list[1] == 'book b')
+
+  -- A fresh page takes the record.
+  identity = boot()
+  play()
+  identity.reset()
+  restore(identity, nil)
+  check('finding 598: a fresh page takes the record as it is', E.worn[16] == 'iron dagger' and E.keys[1].id == 'fireball' and #E.notes == 1
+    and #E.powers == 0 and books() == 'book a,book c' and #E.stolen == 0, tostring(E.worn[16]) .. ' ' .. books())
+
+  -- Dropped again before the last login's keys and notes were put back: the empty ones are nobody's.
+  identity = boot()
+  identity.reset()
+  identity.applyRecord(record(nil))
+  identity.equipRetryTick(1.0) -- the sheet is on; keys, notes and selection wait three seconds
+  E.keys, E.notes = {}, {}
+  identity.reset(); identity.reset()
+  identity.applyRecord(record(true))
+  identity.equipRetryTick(2.0); identity.equipRetryTick(9.0)
+  check('finding 598: a restore cut off half way is not kept', E.keys[1] and E.keys[1].id == 'fireball' and #E.notes == 1, tostring(#E.notes))
+  for _, k in ipairs({ 'getQuickKeys', 'setQuickKeys', 'getMapNotes', 'setMapNotes', 'usedPowers', 'setUsedPowers', 'usedIds', 'setUsedIds',
+    'getStolenItems', 'setStolenItems', 'corprusState', 'setCorprusState' }) do rawset(mpPkg, k, nil) end
+end
+
 -- OT3-1063 (finding 068): A COMPANION CARRIED OUT OF A CELL ITS HOLDER JUST LEFT. The server revokes
 -- the house the moment the peer's avatar walks out; the follower crosses on the avatar's landing, a
 -- frame later. Its ActorCellChange is still said, for the house, under the house's last epoch, while

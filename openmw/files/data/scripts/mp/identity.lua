@@ -174,6 +174,7 @@ local ABILITY_SETTLE_TICKS = 10
 local progressionHold = 0
 -- finding 556: the broadcasts were open when the link dropped, so this engine's sheet is the character's.
 local sheetOwn = false
+local extrasOwn = false -- finding 598: and its gear, selection, keys, notes, effects, powers, books
 -- OT3-899: a restored werewolf's health bar, put back on the update AFTER its transformation.
 -- NPC.setWerewolf is a deferred action queued behind the restore's own stat writes, and the
 -- transformation refills the bar (setHealth(float): current = the new base), so a bar written
@@ -1627,7 +1628,10 @@ function identity.forgetSpells(ids)
 end
 
 function identity.reset()
-    if baselineReady then sheetOwn = progressionHold == 0 end -- finding 556 (the hold: finding 063)
+    if baselineReady then
+        sheetOwn = progressionHold == 0 -- finding 556 (the hold: finding 063)
+        extrasOwn = not identity.restoreOwed() -- finding 598: before the pending parts are forgotten below
+    end
     last = {}
     forgets = {}
     for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil; t.peerB = nil; t.baseClaimAt = nil; t.baseRetries = nil end
@@ -2035,6 +2039,47 @@ local function keepLiveSheet(record, live)
     return told
 end
 
+-- Finding 598: THE REST OF THAT ENGINE. The gear put on, the spell or item readied, the quick keys, the
+-- effects running, the powers used today, the skill books read, the stolen marks and the corprus count
+-- of the seconds nobody heard were written over by the record's older copy as well. Read before the
+-- rebuild (buildPlayer takes the gear off and forgets spells, powers and effects), put in the record's
+-- place, and declared again. Map notes are not touched by the rebuild: the engine's stay as they are.
+local function keepLiveExtras(record)
+    local function read(f)
+        local ok, v = pcall(f)
+        return ok and type(v) == 'table' and v or nil
+    end
+    local worn = read(function() return snapEquipment().slots end)
+    if worn then
+        for slot, id in pairs(worn) do if isBoundRecord(id) then worn[slot] = nil end end -- its spell makes it again
+        record.equipment = worn
+    end
+    record.selection = snapSelection()
+    record.quickKeys = mp.getQuickKeys and read(mp.getQuickKeys) or record.quickKeys
+    record.actives = snapActivesForSave() or record.actives
+    record.stolen = mp.getStolenItems and read(mp.getStolenItems) or record.stolen
+    local powers = mp.usedPowers and read(mp.usedPowers)
+    if powers then
+        record.powers = {}
+        for _, e in ipairs(identity.powerList(powers)) do record.powers[e.id] = e.at end
+    end
+    if mp.corprusState then
+        local ok, st = pcall(mp.corprusState)
+        if ok then record.corprus = type(st) == 'table' and { w = st.worsenings, next = st.next } or nil end
+    end
+    -- Books are a union, as on the server: one it learned of from elsewhere counts too.
+    local books, have = {}, {}
+    for _, id in ipairs(type(record.usedBooks) == 'table' and record.usedBooks or {}) do
+        if type(id) == 'string' then books[#books + 1] = id; have[id] = true end
+    end
+    record._booksTold = have
+    for _, id in ipairs(mp.usedIds and read(mp.usedIds) or {}) do
+        if not have[id] then books[#books + 1] = id end
+    end
+    record.usedBooks = books
+    record._ownExtras = true
+end
+
 -- Phase 1 (chargen) must fully land before phase 2 (stats): applyChargen is deferred to
 -- synchronizedUpdate and its buildPlayer() RECALCULATES dynamic stats — writing hp first
 -- would be clobbered a frame later. So: chargen now, stats after a short settle delay.
@@ -2042,9 +2087,11 @@ function identity.applyRecord(record)
     restoring = true
     recordTaken = true -- OT3-987: the look goes out after this restore, with the record's name
     local live = record.sameEngine and liveSheet() or nil -- finding 556: before the rebuild below
-    if live then record._told = keepLiveSheet(record, live)
+    if live then
+        record._told = keepLiveSheet(record, live)
+        if extrasOwn then keepLiveExtras(record) end -- finding 598
     elseif not record.sameEngine then heldSpells = {} end
-    sheetOwn = false -- until this restore is done the numbers here are nobody's
+    sheetOwn, extrasOwn = false, false -- until this restore is done the numbers here are nobody's
     if record.appearance then
         pcall(mp.applyChargen, {
             race = record.appearance.race,
@@ -2271,6 +2318,10 @@ local function applyPhase2(record)
             last.progression, last.skills, last.level, last.levelExtra, last.mark = nil, nil, nil, nil, nil
             last.spells = record._told
         end
+        if record._ownExtras then -- finding 598: nor of these
+            last.powers, last.stolen = nil, nil
+            usedBooks = record._booksTold
+        end
     end)
     if not okSeed then
         -- A half-seeded cache is survivable: the next diff tick re-reads and sends whatever
@@ -2362,6 +2413,10 @@ function identity.equipRetryTick(now)
             pendingUi = { keys = type(record.quickKeys) == 'table' and record.quickKeys or {},
                 notes = type(record.mapNotes) == 'table' and record.mapNotes or {} }
             if not pendingSelection then selectionAt = now + 3 end
+            if record._ownExtras then -- finding 598: the pack is here already, and the player plays on
+                selectionAt = now
+                pendingUi.notes, pendingUi.own = nil, true
+            end
         end
     end
     tryApplyEquipment(now)
@@ -2374,7 +2429,13 @@ function identity.equipRetryTick(now)
         local ui = pendingUi
         pendingUi = nil
         identity.applyUi(ui)
+        if ui.own then last.quickKeys = nil end -- finding 598: said again
     end
+end
+
+-- Finding 598: parts of the last restore this engine has not been given yet?
+function identity.restoreOwed()
+    return (pendingActives or pendingCorprus or pendingSelection or pendingUi or pendingEquipment) ~= nil
 end
 
 -- OT3-1063 (finding 264): THE CASTER'S HALF OF OUR ABSORB HITS, from the peer (combat.absorbReport
