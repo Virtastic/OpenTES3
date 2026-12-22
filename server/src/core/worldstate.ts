@@ -1085,9 +1085,13 @@ export class WorldState {
   /** Integration (OT3-278): the quest items an actor record carries (content table questCarriers). */
   questItemsCarriedBy?: (recordId: string) => string[];
 
-  setQuestItems(ids: Iterable<string>): void {
+  setQuestItems(ids: Iterable<string>, keys: Iterable<string> = []): void {
     this.questItems = new Set([...ids].map((s) => s.toLowerCase()));
+    this.keptItems = new Set([...this.questItems, ...[...keys].map((s) => s.toLowerCase())]);
   }
+  /** What a shared row (a living NPC's pocket, a merchant) keeps for the next character: the quest
+   *  items, and the keys actors carry (finding 783). A key is not bound: only `questItems` are. */
+  private keptItems: ReadonlySet<string> = new Set();
 
   // OT3-51: each character's own GetDeadCount tally, kept on its doc. Absent (tests) = humans
   // get the world tally like the peer.
@@ -7845,7 +7849,7 @@ export class WorldState {
       // A pickpocket repeat is a free copy and is refused; any other repeat from a shared row (a
       // merchant: buy, sell back, buy again is honest) is only counted. A quest gift the
       // character's own world added (fromDelta) is theirs to take.
-      if (shared && plan.fromDelta === 0 && this.questItems.has(itemId.toLowerCase()) && !player.system && player.charId
+      if (shared && plan.fromDelta === 0 && this.keptItems.has(itemId.toLowerCase()) && !player.system && player.charId
           && this.questItemTakenBefore?.(player, cellKey, ref.key, itemId.toLowerCase())) {
         const pick = body.get('pick') === true;
         metrics.pickpocketChecks.inc({ result: pick ? 'quest_repeat_refused' : 'quest_repeat_observed' });
@@ -7881,7 +7885,7 @@ export class WorldState {
       // and again (a sellable dupe).
       // (OT3-278 worldevents: every quest-item take is noted, kept or depleted, for the quest
       // corpse-loot rule's "already looted it".)
-      const questItem = this.questItems.has(itemId.toLowerCase());
+      const questItem = this.keptItems.has(itemId.toLowerCase());
       if (questItem && !player.system) this.onQuestItemTaken?.(player, cellKey, ref.key, itemId.toLowerCase());
       if (shared && questItem) {
         reply(true, undefined, view.stateSeq);

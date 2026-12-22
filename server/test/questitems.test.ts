@@ -106,3 +106,19 @@ test('finding 497: respawnQuestActors: peaceful, Respawn-flagged, speaks a stage
   ]) collect(st, r);
   assert.deepEqual(finish(st).respawnQuestActors, ['road_pilgrim', 'shrine_dremora']);
 });
+
+// Finding 783: a key only an actor carries is kept in that actor's pocket for every character.
+test('finding 783: keyItems: the keys of placed locks that a placed actor carries, and no other key', () => {
+  const st = newState();
+  const npco = (id: string) => { const b = Buffer.alloc(36); b.writeInt32LE(1, 0); b.write(id, 4, 'latin1'); return b; };
+  const holds = (type: string, id: string, ...items: string[]) => rec(type, [['NAME', z(id)], ...items.map((i): [string, Buffer] => ['NPCO', npco(i)])]);
+  for (const r of [
+    holds('NPC_', 'jailer', 'Key_Vault', 'key_no_lock', 'key_checked'), holds('NPC_', 'nobody', 'key_unplaced'), holds('CONT', 'desk', 'key_desk'),
+    rec('DIAL', [['NAME', z('greeting 1')], ['DATA', Buffer.from([1])]]), rec('INFO', [['SCVR', z('05I30key_checked')]]),
+    rec('CELL', [['NAME', z('vaults')], ...['key_vault', 'key_unplaced', 'key_desk', 'key_checked'].flatMap((k): [string, Buffer][] => [['FRMR', Buffer.alloc(4)], ['NAME', z('door')], ['KNAM', z(k)]])]),
+    cell('jailer', 'desk'),
+  ]) collect(st, r);
+  const out = finish(st);
+  assert.ok(out.questItems.includes('key_checked'), 'a key a line asks for is a quest item already');
+  assert.deepEqual(out.keyItems, ['key_vault']);
+});

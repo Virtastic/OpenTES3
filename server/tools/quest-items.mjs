@@ -21,7 +21,9 @@
 // table already lists. Also written, for the per-character loot paths:
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
 //   respawnQuestActors - peaceful Respawn-flagged quest speakers placed once (finding 497);
-//   questContainers - container record id -> the quest items it holds (container seeding).
+//   questContainers - container record id -> the quest items it holds (container seeding);
+//   keyItems       - the keys of placed locks that a placed actor carries (finding 783): kept in a living
+//                    NPC's pocket for each character, and not bound as a quest item is.
 //
 // OT3-445 (decision OT3-410): `rewardArtifacts`, the quest-reward artifacts that bind to the
 // character at once (binding.ts: no trade, no drop, storable only in the character's own chests).
@@ -57,6 +59,7 @@ export function newState() {
     levelled: new Set(), // OT3-445: every item a levelled item list names
     respawners: new Set(), // finding 497: Respawn-flagged actors, AI Fight below 80
     speakers: new Set(), // finding 497: who a journal-writing INFO is filtered on
+    keys: new Set(), // finding 783: the keys placed doors and containers name (KNAM)
   };
 }
 
@@ -115,6 +118,7 @@ export function collect(state, rec) {
     let inRef = false;
     for (const [k, v] of rec.subs) {
       if (k === 'FRMR') inRef = true;
+      else if (k === 'KNAM') { const key = zs(v).toLowerCase(); if (key) state.keys.add(key); }
       else if (k === 'NAME' && inRef) {
         const id = zs(v).toLowerCase();
         state.placedRefs.set(id, (state.placedRefs.get(id) ?? 0) + 1);
@@ -173,5 +177,10 @@ export function finish(state, keep = []) {
   // world. The peer lets a blow on a Respawn-flagged actor land in the shared world (forkrule.lua); these
   // fork instead (content-table.ts storyActors), or one player's kill takes them from every other.
   const respawnQuestActors = [...state.respawners].filter((id) => state.speakers.has(id) && state.placedRefs.get(id) === 1).sort();
-  return { questItems, questCarriers, questContainers, respawnQuestActors, rewardArtifacts, derived: derived.length };
+  const carried = new Set();
+  for (const [owner, inv] of state.inventories) {
+    if (state.actorTypes.has(owner) && (state.placedRefs.get(owner) ?? 0) > 0) for (const item of inv.keys()) carried.add(item);
+  }
+  const keyItems = [...state.keys].filter((id) => carried.has(id) && !set.has(id)).sort();
+  return { questItems, questCarriers, questContainers, respawnQuestActors, rewardArtifacts, keyItems, derived: derived.length };
 }
