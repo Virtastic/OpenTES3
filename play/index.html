@@ -8951,6 +8951,34 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var x = el('button','btn',pageT('page.social.close')); x.onclick = function(){ closedInspectSeq = ins.seq; renderSocial(); };
     c.appendChild(x); sec.appendChild(c);
   }
+  /*PANELFIELDS*/
+  // Finding 1106: renderSocial builds the panel anew whenever something it shows changes (the other side's
+  // offer, a friend in another cell), and what was being typed went with the old fields. A field gets a name
+  // here once its value is set; keep = its text exists nowhere else. The letter form has its own draft: cursor only.
+  function omwField(x, name, keep){
+    x.setAttribute('data-f', name);
+    if (keep) x.setAttribute('data-was', String(x.value));
+    return x;
+  }
+  function omwFieldsTake(root, active){
+    var kept = { typed: {}, focus: null };
+    Array.prototype.forEach.call(root.querySelectorAll('[data-f]'), function(x){
+      var name = x.getAttribute('data-f'), was = x.getAttribute('data-was');
+      if (was !== null && x.value !== was) kept.typed[name] = x.value;
+      if (x === active) kept.focus = { name: name, from: x.selectionStart, to: x.selectionEnd };
+    });
+    return kept;
+  }
+  function omwFieldsPut(root, kept){
+    Array.prototype.forEach.call(root.querySelectorAll('[data-f]'), function(x){
+      var name = x.getAttribute('data-f'), f = kept.focus;
+      if (Object.prototype.hasOwnProperty.call(kept.typed, name)) x.value = kept.typed[name];
+      if (!f || f.name !== name) return;
+      x.focus({ preventScroll: true });
+      if (f.from !== null && f.from !== undefined) x.setSelectionRange(f.from, f.to); // null: a number field has none
+    });
+  }
+  /*END PANELFIELDS*/
   var lastSocialSig = null;
   function renderSocial(force){
     if (!socialOpen) return;
@@ -9028,6 +9056,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         sNav.appendChild(d);
       });
     // content
+    var keptFields = omwFieldsTake(sBody, document.activeElement); // finding 1106
     sBody.innerHTML = '';
     var sec = el('div');
     if (sTab === 'friends'){
@@ -9060,6 +9089,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
           var q = document.createElement('input'); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
           q.value = offered[String(i.id).toLowerCase()] || 0;
+          omwField(q, 'trade:' + tr.with + ':' + String(i.id).toLowerCase(), true);
           q.onkeydown = function(e){ e.stopPropagation(); };
           r.appendChild(el('span',null,esc(i.name)+(i.n > 1 ? ' ('+i.n+')' : ''))); r.appendChild(q);
           inputs.push([i.id, q]); mineCol.appendChild(r); });
@@ -9181,6 +9211,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var add = el('div','addrow'); var ai = el('input'); ai.placeholder = pageT('page.social.add_ph'); ai.setAttribute('aria-label',pageT('page.social.add_ph'));
       var ab = el('button','btn pri',pageT('page.social.add')); ab.onclick = function(){ if (ai.value.trim()){ cmd('social:FriendRequest:'+ai.value.trim()); setStatus(pageT('page.social.friend_sent_to', { name: ai.value.trim() })); ai.value=''; } };
       ai.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') ab.onclick(); };
+      omwField(ai, 'addfriend', true);
       add.appendChild(ai); add.appendChild(ab); sec.appendChild(add);
     } else if (sTab === 'players'){
       inspectCard(sec, m);
@@ -9287,14 +9318,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       subI.oninput = function(){ mailDraft.subject = subI.value; }; field(pageT('page.mail.subject'), subI);
       var bodyI = stopKeys(document.createElement('textarea')); bodyI.value = mailDraft.body; bodyI.rows = 4; bodyI.maxLength = 1000; bodyI.style.width = '100%';
       bodyI.oninput = function(){ mailDraft.body = bodyI.value; }; wc.appendChild(bodyI);
+      omwField(toI, 'mail:to', false); omwField(subI, 'mail:subject', false); omwField(bodyI, 'mail:body', false);
       var goldHave = 0; minv.forEach(function(i){ if (String(i.id).toLowerCase() === 'gold_001') goldHave += Number(i.n) || 0; });
       var goldI = stopKeys(document.createElement('input')); goldI.type = 'number'; goldI.min = 0; goldI.max = goldHave; goldI.style.width = '7em';
       goldI.value = mailDraft.gold; goldI.oninput = function(){ mailDraft.gold = goldI.value; }; field(pageT('page.mail.gold_of', { n: goldHave }), goldI);
+      omwField(goldI, 'mail:gold', false);
       wc.appendChild(el('div','st',pageT('page.mail.attach')));
       minv.filter(function(i){ return String(i.id).toLowerCase() !== 'gold_001'; }).forEach(function(i){
         var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
         var q = stopKeys(document.createElement('input')); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
         q.value = mailDraft.qty[i.id] || 0; q.oninput = function(){ mailDraft.qty[i.id] = q.value; };
+        omwField(q, 'mail:item:' + String(i.id).toLowerCase(), false);
         r.appendChild(el('span',null,esc(i.name)+(i.n > 1 ? ' ('+i.n+')' : ''))); r.appendChild(q); wc.appendChild(r); });
       var sendB = el('button','btn pri',pageT('page.mail.send'));
       sendB.onclick = function(){
@@ -9409,6 +9443,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       });
     }
     sBody.appendChild(sec);
+    omwFieldsPut(sBody, keptFields);
   }
 
   // ================================ FEATURE TOUR ================================
