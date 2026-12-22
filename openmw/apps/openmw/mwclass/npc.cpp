@@ -70,6 +70,17 @@
 
 namespace
 {
+    // MULTIPLAYER, finding 571: A COPY OF A REMOTE BODY CARRIES NO WEIGHT. Its speed is its owner's, and
+    // puppet.lua steers it as a fraction of what these formulas say. A friend's copy has the Strength of
+    // the game's first NPC record (30, so 150 to carry), wears the friend's armour and keeps what it wore
+    // before: in ebony, or after one change of a steel set, it was overloaded and its speed was 0.
+    float speedEncumbrance(const MWWorld::Ptr& ptr, const MWWorld::Class& cls)
+    {
+        if (MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+            return 0.f;
+        return cls.getNormalizedEncumbrance(ptr);
+    }
+
     struct NpcParts
     {
         const ESM::RefId mSwimLeft = ESM::RefId::stringRefId("Swim Left");
@@ -1023,7 +1034,7 @@ namespace MWClass
 
         const MWMechanics::MagicEffects& mageffects = stats.getMagicEffects();
 
-        const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
+        const float normalizedEncumbrance = speedEncumbrance(ptr, *this);
         const bool running = MWBase::Environment::get().getMechanicsManager()->isRunning(ptr);
 
         float moveSpeed;
@@ -1055,7 +1066,7 @@ namespace MWClass
 
     float Npc::getJump(const MWWorld::Ptr& ptr) const
     {
-        const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
+        const float normalizedEncumbrance = speedEncumbrance(ptr, *this);
         if (normalizedEncumbrance > 1.0f)
             return 0.f;
 
@@ -1519,7 +1530,7 @@ namespace MWClass
     {
         const GMST& gmst = getGmst();
         const MWMechanics::NpcStats& stats = getNpcStats(ptr);
-        const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
+        const float normalizedEncumbrance = speedEncumbrance(ptr, *this);
         const bool sneaking = MWBase::Environment::get().getMechanicsManager()->isSneaking(ptr);
 
         float walkSpeed = gmst.fMinWalkSpeed->mValue.getFloat()

@@ -5527,6 +5527,58 @@ do
     check('the same copy blocked 57 u off with our body elsewhere is still snapped as wedged', w2 >= 1, 'wedged snaps: ' .. w2)
     package.loaded['openmw.nearby'] = savedNearby
   end
+  -- OT3-1063 finding 571: A FRIEND'S COPY CARRIES NO WEIGHT. It is built from the first NPC record of the game,
+  -- which in Morrowind.esm is the record "player": Strength 30, so 150 to carry. It wears the friend's gear (a
+  -- full set of steel weighs 118, ebony 236, daedric 354) and keeps what it wore before, and an overloaded
+  -- body's speed is 0 (npc.cpp getMaxSpeed) while getRunSpeed, which the steering asks, still gives one.
+  do
+    local npc = io.open('./openmw/apps/openmw/mwclass/npc.cpp'):read('*a')
+    local function body(sig) local a = npc:find(sig, 1, true); local b = a and npc:find('\n    }\n', a, true); return a and b and npc:sub(a, b) or '' end
+    local helper = body('float speedEncumbrance(const MWWorld::Ptr& ptr')
+    local weightless = helper:find('if (MWMP::isPuppet(ptr.getCellRef().getRefNum()))\n            return 0.f;', 1, true) ~= nil
+    for _, f in ipairs({ 'getMaxSpeed', 'getWalkSpeed', 'getJump' }) do
+      local b = body('float Npc::' .. f .. '(')
+      local uses = b:find('speedEncumbrance(ptr, ', 1, true) ~= nil and b:find('= getNormalizedEncumbrance(ptr)', 1, true) == nil
+      weightless = weightless and uses
+      check('finding 571: a copy\'s weight is left out of ' .. f .. ' (npc.cpp)', uses)
+    end
+    local A = package.loaded['openmw.types'].Actor
+    local savedA = { A.getRunSpeed, A.getWalkSpeed, A.getMaxSpeed, A.stats }
+    local function runIn(weight)
+      local sp = { base = 50 }
+      local enc = weightless and 0 or weight / 150
+      A.stats = { attributes = { speed = function() return sp end } }
+      A.getWalkSpeed = function() return (100 + sp.base) * (1 - 0.3 * enc) end -- fEncumberedMoveEffect 0.3
+      A.getRunSpeed = function() return A.getWalkSpeed() * 1.80 end
+      A.getMaxSpeed = function() return enc > 1 and 0 or me.controls.run and A.getRunSpeed() or A.getWalkSpeed() end
+      package.loaded['scripts.mp.interp'] = nil
+      local fr = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+      fr.engineHandlers.onInit({ playerId = 11 })
+      snaps = {}
+      me.position = v3(0, 0, 0)
+      local t0 = now
+      nextPose = now
+      while now < t0 + 10 do
+        while nextPose <= now do
+          fr.eventHandlers.MP_Pose({ x = 0, y = 200 * (nextPose - t0), z = 0, yaw = 0, pitch = 0, flags = 1, t = nextPose })
+          nextPose = nextPose + 1 / 15
+        end
+        fr.engineHandlers.onUpdate(dt)
+        me.position = v3(0, me.position.y + math.max(-1.25, math.min(1.25, me.controls.movement or 0)) * A.getMaxSpeed() * dt, 0)
+        for _, d in ipairs(snaps) do if not d.done then d.done = true; me.position = v3(d.x, d.y, d.z) end end
+        now = now + dt
+      end
+      local n = 0; for _, d in ipairs(snaps) do if d.why ~= 'attach' then n = n + 1 end end
+      return n
+    end
+    local n = runIn(354)
+    check('finding 571: a friend in daedric armour walks beside you, and is not teleported along', n == 0, n .. ' teleports in 10 s')
+    n = runIn(118 + 121)
+    check('finding 571: ...and so does one who changed from an iron set to a steel one', n == 0, n .. ' teleports in 10 s')
+    n = runIn(20)
+    check('finding 571: control: a friend in light clothes', n == 0, n .. ' teleports in 10 s')
+    A.getRunSpeed, A.getWalkSpeed, A.getMaxSpeed, A.stats = savedA[1], savedA[2], savedA[3], savedA[4]
+  end
   -- and one that closes the gap in time is left alone (after a settle on the mark, which resets the timer)
   me.position = v3(0, 0, 0)
   run(0.5, false, 0)
