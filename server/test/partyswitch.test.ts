@@ -64,6 +64,20 @@ function wrong(w: GroupWorld, all: Friend[], before: Map<Friend, string>): strin
   return bad;
 }
 
+test('the leader logs out beside a friend: who their story had taken away stands there again, and their locked door is open', async (t) => {
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  for (const [i, f] of [[50, { t: 'disabled' }], [53, { t: 'dead' }], [54, { t: 'lock', level: 40 }]] as const) w.server.phaseFacts.set(a.charId, CELL, key(i), f);
+  for (const f of [a, b]) { await w.walk(f, FAR); await w.walk(f, CELL); }
+  w.party(a, b);
+  await until(() => screenOf(b, CELL).hidden.has(key(50)) && screenOf(b, CELL).hidden.has(key(53)) && screenOf(b, CELL).locks.get(key(54)) === 40, 'Brannoc sees the world of Avis');
+  a.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.name === a.name), 'Avis is gone');
+  await until(() => w.server.partyPhase.worldOf(b.me, CELL) === b.charId, 'Brannoc is in their own world');
+  await settle(600);
+  assert.deepEqual(shown(screenOf(b, CELL)), { hidden: [], locked: [`${key(51)}=20`] });
+});
+
 for (const where of ['beside the door', 'somewhere else']) {
   test(`a door locked, or opened, in the leader's story is as their own again for a friend who leaves the party ${where}`, async (t) => {
     const w = await groupWorld(t, {}, REFS, TABLES);
@@ -78,5 +92,61 @@ for (const where of ['beside the door', 'somewhere else']) {
     if (where === 'somewhere else') await w.walk(b, CELL);
     await settle(400);
     assert.deepEqual(shown(screenOf(b, CELL)).locked, [`${key(51)}=20`]);
+  });
+}
+
+for (const seed of (process.env['OMW_SWITCH_SEEDS'] ?? '1,2,3').split(',').map(Number)) {
+  test(`five friends change parties, leaders and places: everybody sees the world they stand in (order ${seed})`, async (t) => {
+    const w = await groupWorld(t, { limits: { harness: true, maxConnsPerIp: 64, loginPerMinPerIp: 600 } }, REFS, TABLES);
+    const all: Friend[] = [];
+    for (const n of ['Avis', 'Brannoc', 'Cyra', 'Dralas', 'Edras']) all.push(await w.join(n));
+    const r = rng(seed * 7919), pick = <T>(l: readonly T[]): T => l[Math.floor(r() * l.length)]!;
+    for (const f of all) for (const [cell, base] of [[CELL, 50], [NEXT, 60]] as const) for (let i = 0; i < 6; i++) {
+      if (r() < 0.5) assert.equal(w.server.phaseFacts.set(f.charId, cell, key(base + i), pick(ABSENT.has(key(base + i)) ? BROUGHT : FACTS)), true);
+    }
+    const cells = (w.server.world as unknown as { cells: { get(k: string): Promise<{ enabled?: Record<string, boolean> }>; markDirty(k: string): void } }).cells;
+    for (const [cell, base] of [[CELL, 50], [NEXT, 60]] as const) {
+      const doc = await cells.get(cell);
+      for (let i = 0; i < 6; i++) if (ABSENT.has(key(base + i))) (doc.enabled ??= {})[key(base + i)] = false;
+      cells.markDirty(cell);
+    }
+    // Everybody comes in fresh: the screen starts from the cell state.
+    for (const f of all) { await w.walk(f, FAR); await w.walk(f, CELL); }
+    await settle(400);
+    const before = new Map(all.map((f) => [f, JSON.stringify(w.server.playerStore.getCached(f.charId)?.facts ?? {})]));
+    assert.deepEqual(wrong(w, all, before), [], 'before any party');
+    const social = w.server.social, partyOf = (f: Friend) => (social as unknown as { d: { store: { partyOf(a: string): { leader: string; members: string[] } | undefined } } }).d.store.partyOf(f.me.accountKey);
+    const did: string[] = [];
+    for (let step = 0; step < 40; step++) {
+      const a = pick(all), b = pick(all.filter((f) => f !== a)), roll = r();
+      if (roll < 0.35) { if (partyOf(b)) social.partyLeave(b.me.accountKey); social.partyInvite(a.me, b.me.accountKey); did.push(`${a.name}+${b.name}:${social.partyAccept(b.me, a.me.accountKey)}`); }
+      else if (roll < 0.5) did.push(`${a.name} leaves:${social.partyLeave(a.me.accountKey)}`);
+      else if (roll < 0.6) did.push(`${a.name} kicks ${b.name}:${social.partyKick(a.me, b.me.accountKey)}`);
+      else if (roll < 0.7) did.push(`${a.name} leads->${b.name}:${social.partyLead(a.me, b.me.accountKey)}`);
+      else if (roll < 0.8) did.push(`${a.name} syncs ${b.name}:${social.partySync(a.me, b.me.accountKey)}`);
+      else if (roll < 0.92) { const to = pick([CELL, NEXT, FAR]); if (to === a.me.cellKey) continue; did.push(`${a.name}->${to}`); await w.walk(a, to); }
+      else {
+        did.push(`${a.name} relogs`);
+        a.c.close();
+        await until(() => !w.server.roster.inWorld().some((p) => p.name === a.name), 'gone');
+        await settle(300);
+        const left = all.filter((f) => f !== a);
+        let gone = wrong(w, left, before);
+        for (let i = 0; i < 25 && gone.length > 0; i++) { await settle(120); gone = wrong(w, left, before); }
+        assert.deepEqual(gone, [], `while ${a.name} is away: ${did.slice(-8).join(', ')}`);
+        a.c = await TestClient.connect(w.server.port);
+        const c = a.c;
+        t.after(() => c.close());
+        await c.joinExisting(a.name);
+        c.sendCellChange(CELL, 4096, 4096, 0);
+        await until(() => w.server.roster.inWorld().some((p) => p.name === a.name && p.cellKey === CELL), 'back');
+        a.me = w.server.roster.inWorld().find((p) => p.name === a.name)!;
+        a.id = a.me.id;
+      }
+      await settle(120);
+      let bad = wrong(w, all, before);
+      for (let i = 0; i < 25 && bad.length > 0; i++) { await settle(120); bad = wrong(w, all, before); } // the parting grace and the 2 s pass
+      assert.deepEqual(bad, [], did.slice(-8).join(', '));
+    }
   });
 }

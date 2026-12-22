@@ -2582,6 +2582,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     onPlayerLeftWorld: (accountKey: string): void => {
       const charId = roster.activeForAccount(accountKey)?.charId;
       if (charId) escorts.leaving(charId); // finding 745: before their record is let go
+      if (charId) keepLeftFacts(charId); // finding 1187
       // Only OUR row: a player who moved to another world has already written a row naming
       // that world, and deleting theirs from the world they left would blink them offline.
       socialStore.clearPresence(accountKey, worldId ?? 'default', Date.now());
@@ -3536,15 +3537,25 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // view differs: the minimal deltas from the old facts to the new (one per-viewer snapshot past
   // SHIFT_DIFF_CAP refs), then their avatar's peer tag and the stream groups follow. Cost: the
   // cells holding facts of either character x their refs, once per shift, never per tick.
+  // OT3-1063 finding 1187: THE LEADER LOGGED OUT. Their record is let go before their friends are told, and a shift
+  // that no longer knows what the leader's world looked like changed nothing but the friend's own: whoever the
+  // leader's story had taken away or brought in stayed so on the friend's screen. The facts are kept for that shift.
+  const leftFacts = new Map<string, { facts: NonNullable<ReturnType<typeof factsOf>>; at: number }>();
+  const keepLeftFacts = (charId: string): void => {
+    for (const [c, l] of leftFacts) if (Date.now() - l.at > 60_000) leftFacts.delete(c);
+    const facts = factsOf(charId);
+    if (facts && roster.inWorld().some((p) => partyPhase.anchorCharOf(p) === charId)) leftFacts.set(charId, { facts, at: Date.now() });
+  };
   const deliverShift = (s: Shift): void => {
     const p = s.player;
     const from = s.from ?? p.charId, to = s.to ?? p.charId;
     const hint = social.phaseHint(p.accountKey);
     p.peer.sendEvent('PhaseShift', { reason: s.reason, viewing: s.to ? 'party' : 'own', ...(hint ?? {}) } as unknown as JsLike);
-    const cells = new Set([...Object.keys(factsOf(from) ?? {}), ...Object.keys(factsOf(to) ?? {})]);
+    const was = factsOf(from) ?? leftFacts.get(from)?.facts;
+    const cells = new Set([...Object.keys(was ?? {}), ...Object.keys(factsOf(to) ?? {})]);
     for (const cellKey of cells) {
       if (!cellsVisible(p.cellKey, cellKey) || world.viewAs?.(p, cellKey)) continue; // a stronghold view wins
-      void world.pushViewShift(p, cellKey, factsOf(from)?.[cellKey], factsOf(to)?.[cellKey], SHIFT_DIFF_CAP);
+      void world.pushViewShift(p, cellKey, was?.[cellKey], factsOf(to)?.[cellKey], SHIFT_DIFF_CAP);
       roster.interest.rephase(cellKey);
     }
     if (p.cellKey) peerOfRegion(regionMap.regionOf(p.cellKey))?.peer.sendEvent(...avatarPhaseEvent(p.id, world.avatarPhaseKey(p, p.cellKey)));
