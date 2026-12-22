@@ -23,3 +23,8 @@
   member's copy is still not in the anchor's world.
 - **Proof:** four tests, all fail before. `escort` and `phasefork`: 88/0. Server rebuild only. How the browsers of the
   leader and the friends show the NPC arriving (`ObjectRelocate`, then the stream) was only read. OT3-2016.
+- **Follow-up (2026-12-22):** a walk started within seconds of the leader leaving still took them in (the party counts
+  as together for a moment), and nothing let them out when the party parted: the NPC was gone from the leader's own
+  world until the walk ended. Only who stands beside the NPC walks it now, and a leader taken in for their world alone
+  is let out as in `gather`. The first test above failed on a loaded machine for this reason. A fifth test starts the
+  walk at once; it fails before.

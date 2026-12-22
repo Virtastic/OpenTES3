@@ -92,3 +92,15 @@ test('finding 683: a friend walks the NPC through a door to where the leader wai
   assert.equal(copies.length, 1, 'he came through the door');
   for (const p of [a, b, c]) assert.equal(tag(w, p, '6,7'), copies[0]!.phase, `${p.name} stands with him`);
 });
+
+test('finding 683: the walk starts the moment the leader has gone: the leader still has the NPC at home once they are apart', async (t) => {
+  const w = await groupWorld(t, {}, REFS);
+  const b = await w.join('Brannoc'), a = await w.join('Avis');
+  w.party(a, b);
+  await settle();
+  await w.walk(a, FAR); // the party still counts as together for a moment
+  assert.equal(w.server.world.onEscortOrder?.(b.me, CELL, CELL, X), 'forked');
+  await until(() => own(w, a) === undefined, 'nothing of it in Avis\'s own record');
+  assert.equal(live(w, X).length, 1, 'Brannoc still has him');
+  assert.equal(tag(w, b), live(w, X)[0]!.phase, 'and sees him');
+});

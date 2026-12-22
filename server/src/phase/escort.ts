@@ -286,7 +286,8 @@ export class EscortForks {
     };
     if (this.deps.hasRoom && !this.deps.hasRoom(cellKey)) return full('budget');
     const mine = this.deps.wantedKeyOf(world, cellKey);
-    const listed = this.deps.sharers?.(p) ?? [p.charId];
+    // Who left a moment ago still counts as together (partyphase.ts): not one of the walkers any more.
+    const listed = (this.deps.sharers?.(p) ?? [p.charId]).filter((c) => c === p.charId || this.deps.near(c, cellKey));
     const members = [...new Set([p.charId, world, ...listed.filter((c) => c !== p.charId && !this.of(c, refKey)
       && this.deps.wantedKeyOf(this.world(c, cellKey), cellKey) === mine
       && sameFact(this.deps.facts(c, home)?.[refKey], cur))])];
@@ -300,10 +301,12 @@ export class EscortForks {
     const v = this.deps.requestVariant(cellKey, refKey, phase, { kind: 'escort', follow: p.id,
       ...(escortTo ? { escortTo } : {}), ...(cellKey !== home ? { from: home } : {}), ...(pose ? { pose } : {}) });
     if (!v.ok) { this.restore(members, home, refKey, id, cur); return full(v.reason ?? 'variant_refused'); }
-    this.escorts.set(id, { id, home, refKey, cellKey, phase, members, owner: p.charId, playerId: p.id, since: this.now(),
-      ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}) });
+    const e: Escort = { id, home, refKey, cellKey, phase, members, owner: p.charId, playerId: p.id, since: this.now(),
+      ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}) };
+    this.escorts.set(id, e);
     for (const c of members) {
       const joined = c === world && !listed.includes(c); // finding 683: away from the keyboard: only their world
+      if (joined) (e.joined ??= new Set()).add(c); // out of it when they part (gatherAt)
       this.mark(c, refKey, c === p.charId || (!joined && this.onQuest(c, home, refKey)) ? undefined : { home, ...(joined ? { joined: true } : {}) });
     }
     this.keepWait(members, home, refKey, cellKey, pose, escortTo);
