@@ -2451,6 +2451,49 @@ do
   package.loaded['scripts.mp.quests'] = nil
 end
 
+-- Finding 1123: a level gives Endurance x fLevelUpHealthEndMult (0.1) health (npcstats.cpp levelUp), so
+-- the maximum has tenths. The client declared it rounded, the record kept that, and every login after
+-- a level gave the rounded number back: nine levels at Endurance 43, a login after each, were 2.7 short.
+print('identity.lua -- the tenths of a level-up\'s health survive a login (finding 1123)')
+do
+  local function lastHp(e)
+    local v
+    for _, c in ipairs(e.calls.events) do if c.name == 'PlayerStatsDynamic' and c.body.hp then v = c.body.hp end end
+    return v
+  end
+  local over
+  local function levels(endurance, ruled)
+    local real, held = 45, 45
+    for _ = 1, 9 do -- nine sessions, one level each
+      fresh()
+      local e = stubs.install({})
+      local id = require('scripts.mp.identity')
+      id.markBaselineReady()
+      e.dyn.health.base, e.dyn.health.current = held, held
+      if ruled then id.notePeerBars(held, nil, nil, { hp = held }) end
+      id.tick(0)
+      e.dyn.health.base = held + endurance * 0.1
+      e.dyn.health.current = e.dyn.health.base
+      id.tick(0.5)
+      real = real + endurance * 0.1
+      local said = lastHp(e)
+      if said and said.c > said.b then over = said.c .. '/' .. said.b end
+      held = said and said.b or held -- the record, which the next login writes back
+    end
+    return real, held
+  end
+  for _, ruled in ipairs({ false, true }) do
+    local who = ruled and 'under the sim peer' or 'on the player\'s own word'
+    for _, endurance in ipairs({ 43, 46 }) do
+      local real, held = levels(endurance, ruled)
+      check(string.format('finding 1123: nine levels at Endurance %d, a login after each, %s', endurance, who),
+        math.abs(real - held) < 0.05, string.format('%.1f, not %.1f', held, real))
+    end
+  end
+  check('finding 1123: a full bar is never declared above its maximum', over == nil, over)
+end
+
+
 print('world.lua -- dayspassed counts from the vanilla start, on every engine alike')
 do
   package.loaded['scripts.mp.world'] = nil

@@ -284,10 +284,16 @@ end
 
 local function snapDynamic()
     local d = Actor.stats.dynamic
-    local function stat(s)
-        return { c = math.floor(s.current + 0.5), b = math.floor(s.base + 0.5) }
+    -- Finding 1123: the health maximum in TENTHS. A level gives Endurance x 0.1 (npcstats.cpp levelUp),
+    -- and the record's maximum is what the next login writes back: rounded to a whole point here, each
+    -- level lost or gained up to half a point there, for good. The other two are derived again by the
+    -- engine from the attributes.
+    local function stat(s, unit)
+        local c, b = math.floor(s.current + 0.5), math.floor(s.base * unit + 0.5) / unit
+        if s.current <= s.base then c = math.min(c, b) end
+        return { c = c, b = b }
     end
-    return { hp = stat(d.health(self)), mp = stat(d.magicka(self)), ft = stat(d.fatigue(self)) }
+    return { hp = stat(d.health(self), 10), mp = stat(d.magicka(self), 1), ft = stat(d.fatigue(self), 1) }
 end
 
 -- WHAT THE CLIENT HEALED, MEASURED PER FRAME. While the peer's avatar rules our bars
@@ -1280,7 +1286,7 @@ function identity.tick(now)
                         -- server applies: each claim in that window was BELOW the doc, ignored
                         -- as an echo, and its gain was zeroed here -- a 10x5 restore reached the
                         -- avatar as +6..+10 of 50 (s165). The server adds `d` to what it holds.
-                        claim[k] = { c = math.floor(math.max(0, math.min(dyn[k].b, t.peer + t.delta)) + 0.5), b = dyn[k].b,
+                        claim[k] = { c = math.min(dyn[k].b, math.floor(math.max(0, t.peer + t.delta) + 0.5)), b = dyn[k].b,
                             d = math.floor(t.delta * 10 + 0.5) / 10 }
                         any = true
                     end
