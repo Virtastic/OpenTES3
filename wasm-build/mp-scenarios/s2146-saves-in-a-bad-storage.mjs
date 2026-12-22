@@ -160,7 +160,7 @@ export default async function run(ctx) {
     seam(`${OLD.length} old saves of ${OLD_BYTES / 1e6} MB are written into the store`);
     await c.evalAsync(SEED);
     await v.need('the demo runs', async () => {
-      await c.eval(`location.href = ${JSON.stringify(demo)}; 1`);
+      await c.eval(`window.__omwAllowLeave = true; location.href = ${JSON.stringify(demo)}; 1`);
       await drawn();
       await press(SPACE, 'New Game');
     });

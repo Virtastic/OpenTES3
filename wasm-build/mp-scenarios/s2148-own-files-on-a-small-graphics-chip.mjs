@@ -78,7 +78,7 @@ export default async function run(ctx) {
     const S = async () => JSON.parse(await c.eval('JSON.stringify(window.__s2148)'));
     const bytes = await v.need('the folders', () => c.evalAsync(FOLDERS));
     ctx.log(`SEAM: ${ABOVE.join('/')} holds ${FILES.join(' and ')} (${Math.round(bytes / 1e6)} MB); the picker hands over ${WITHOUT[0]}, then ${ABOVE[0]}`);
-    await c.eval(`location.href = ${JSON.stringify(PAGE)}; 1`);
+    await c.eval(`window.__omwAllowLeave = true; location.href = ${JSON.stringify(PAGE)}; 1`);
     await v.beat([1085], 'the folder above the game', async () => {
       const note = () => c.eval("(document.getElementById('omw-local-note') || {}).textContent || ''");
       const pick = async () => {
@@ -98,6 +98,7 @@ export default async function run(ctx) {
     });
     await v.need('the game runs', () => c.waitFor('!!(window.Module && Module.__omwRunning) && window.__omwBoot.released !== undefined', STEP, 'the loading screen is gone'));
     await v.beat([663], 'Seyda Neen by day', async () => {
+      await c.dismissTour(2_000).catch(() => {}); // no card is due here; if one comes up it is not the picture
       await ctx.sleep(10_000);
       const s = await S(), pic = await c.frameStats(HILL, '/repo/wasm-build/harness-out/s2148-no-s3tc.png');
       ctx.log(`the picture: ${JSON.stringify(pic)}; ${JSON.stringify(s)}`);
