@@ -6,7 +6,7 @@ The `/goal` text is the block below. The rest of this file explains it.
 Make OpenTES3 (v2, branch OpenTES3, Plane project OT3) a game friends can play from start to finish on play.opentes3.com: multiplayer gameplay first, WebGPU as the default renderer that never breaks, smooth on low-end machines.
 
 DONE when A to E all hold on ONE release head, with the log lines, commit and engine hash shown here and in docs/GATE-EVIDENCE-V2.md:
-A. Gameplay: the 40-scenario gate list plus s170 and s241 passes twice in a row (HARNESS_RETRY=0, HARNESS_LANES=1, phase tables on, idle machine). A full sweep of the same head has no FAIL left unexplained. No urgent or high gameplay defect is open under OT3-1063.
+A. Gameplay: the 40-scenario gate list plus s170 and s241 passes twice in a row (HARNESS_RETRY=0, HARNESS_LANES=1, phase tables on, idle machine). A full sweep of the same head has no FAIL left unexplained. No urgent or high gameplay defect is open under OT3-1063. Loading in is quiet: no yelling, attacks or combat noise.
 B. Quests: docs/QUEST-COVERAGE.md shows the main quest and the first contract of every joinable faction passing for two players.
 C. WebGPU: default in Chrome, Edge and Firefox. The WebGPU scenario set passes with zero wgsl misses, no missing meshes or textures, no black screen, and no freeze over 1 s after loading. WebGL2 is used only when the browser has no WebGPU or as the last step after a GPU failure.
 D. Low-end: on the low tier at 1080p, Seyda Neen, Balmora, Vivec and one interior hold 30 fps (p50) with p95 frames under 50 ms, and a 60-minute session does not run out of memory. State which hardware each number came from; live telemetry from integrated GPUs counts, a fast desktop GPU alone does not.
@@ -18,10 +18,10 @@ HOW, every iteration:
 3. A defect counts only with a failing test, a scenario or a live log line. Fix the root cause, one ticket per commit, "CL (OT3-nnn): ...".
 4. Cherry-pick onto OpenTES3, run the Lua runner and full suite on a snapshot, bake engine and peer, prove on the Arc GPU with one lane. Every FAIL becomes a ticket. Code without a passing run is "unproven", never "done".
 5. Ship small: when a set is proven, build it and ask me to deploy it; do not hold it for the next bundle. After each deploy, read the next day's live logs and ticket every new error.
-6. New graphics must not cost the low tier its frame rate. The look stays Morrowind and the HUD stays vanilla.
+6. Keep making the graphics better (lighting, god rays, water, shadows, textures, distance), without costing the low tier its frame rate. The look stays Morrowind and the HUD stays vanilla.
 7. Review new GitHub pull requests and issues; tell me which are worth taking and why.
 
-LIMITS: follow CLAUDE.md and AGENTS.md (tests through ci/capped.sh, 8 GB RAM and 20 GB disk free). Do not roll WebGPU back to opt-in and do not re-plan the closed OT3-308 soak. Never touch v1 or other services on the VPS. Stop and ask me before any push, any deploy or restart, any GitHub comment, merge or close, any product decision, and anything destructive.
+LIMITS: follow CLAUDE.md and AGENTS.md (tests through ci/capped.sh, 8 GB RAM and 20 GB disk free). Fix WebGPU problems at the cause; do not roll it back to opt-in. Do not re-plan the closed OT3-308 soak. Never touch v1 or other services on the VPS. Stop and ask me before any push, any deploy or restart, any GitHub comment, merge or close, any product decision, and anything destructive.
 ```
 
 ## Why this shape
@@ -58,7 +58,7 @@ The evidence is in `docs/GATE-EVIDENCE-V2.md`; logs are in `~/opentes3-work/logs
 - **(2) Audit Phase 1:** the main-quest kill gates (s445, s446, OT3-438) and the nine faction first contracts
   (s480-s488) passed in the full sweep of `c2ab0bde`.
 
-## Snapshot when this goal was written (2026-11-15)
+## Snapshot when the first goal was written (2026-11-15)
 
 - Plane OT3 had 505 items:
   - 23 Backlog, 5 In Progress, 314 Awaiting Bake/Sweep, 137 Merged, 2 Shipped, 24 Cancelled.
