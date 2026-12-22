@@ -592,35 +592,29 @@
         }
         postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex] });
       }
-      async function readLocalChunk(id, start, end) {
+      // size: what a folder file was mounted with (a Blob mount sends none: it cannot be re-opened).
+      async function readLocalChunk(id, start, end, size) {
         const h = handles.get(id);
-        let f = files.get(id);
-        if (!f) { f = await h.getFile(); files.set(id, f); }
-        const want = Math.max(0, Math.min(end, f.size) - start);
-        try {
+        const read = async (f) => {
+          // ANOTHER FILE UNDER THE SAME NAME (OT3-1813): being rewritten (empty or half there for a
+          // while) or a new version, whose bytes are not where the archive directory the engine read
+          // at boot says. An error, which nothing keeps: the page caches whatever a read returns.
+          if (size !== undefined && f.size !== size) throw new Error('the file changed on disk: ' + f.size + ' bytes, was ' + size);
           const buf = new Uint8Array(await f.slice(start, end).arrayBuffer());
-          if (buf.byteLength === want || !h) return buf;
-        } catch (err) {
-          if (!h) throw err;
-        }
-        // A cached File snapshot from FileSystemFileHandle.getFile() can go stale on Windows/Chrome
-        // (NotReadableError or a short read). Drop the stale snapshot, re-open via the handle, and
-        // retry once so reads do not fail permanently until a tab refresh (#268).
-        files.delete(id);
-        try {
-          f = await h.getFile();
-          files.set(id, f);
-          const buf = new Uint8Array(await f.slice(start, end).arrayBuffer());
-          const freshWant = Math.max(0, Math.min(end, f.size) - start);
-          if (buf.byteLength < freshWant) {
-            files.delete(id);
-            throw new Error('local short read ' + buf.byteLength + '/' + freshWant);
-          }
+          if (buf.byteLength !== end - start) throw new Error('local short read ' + buf.byteLength + '/' + (end - start));
           return buf;
-        } catch (err) {
-          files.delete(id);
-          throw err;
+        };
+        const kept = files.get(id);
+        if (kept) {
+          // A cached File snapshot from FileSystemFileHandle.getFile() can go stale on Windows/Chrome
+          // (NotReadableError or a short read). Drop the stale snapshot, re-open via the handle, and
+          // retry once so reads do not fail permanently until a tab refresh (#268).
+          try { return await read(kept); } catch (err) { if (!h) throw err; files.delete(id); }
         }
+        const f = await h.getFile();
+        const buf = await read(f);
+        files.set(id, f); // only a snapshot that read well is kept
+        return buf;
       }
       onmessage = async (e) => {
         const m = e.data;
@@ -644,7 +638,7 @@
         try {
           let buf;
           if (m.id !== undefined) {
-            buf = await readLocalChunk(m.id, m.start, m.end);
+            buf = await readLocalChunk(m.id, m.start, m.end, m.size);
           } else {
             // Persistent chunk cache. The in-memory LRU dies with the page, so without this
             // every boot re-downloaded every byte the engine touched (~300MB measured). Keyed
@@ -1275,7 +1269,7 @@
     mountLocal(path, handle, size) {
       const id = S.nextId++;
       S.worker.postMessage({ mountLocal: { id, handle } });
-      const src = { id };
+      const src = { id, size }; // size: the worker refuses a re-opened file that is not this one
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, 'id' + id, size, buffer, offset, length, position);
       });

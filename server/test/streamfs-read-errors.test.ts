@@ -118,7 +118,7 @@ test('OT3-683: a read the worker never picked up is read on the page by a synchr
 
 test('#268: readLocalChunk refreshes a stale FileSystemFileHandle snapshot on error or short read', { skip }, async () => {
   const w = workerSrc();
-  const m = /async function readLocalChunk\(id, start, end\) \{[\s\S]*?\n      \}\n/.exec(w);
+  const m = /async function readLocalChunk\([^)]*\) \{[\s\S]*?\n      \}\n/.exec(w);
   assert.ok(m, 'readLocalChunk helper');
   const make = (handles: Map<number, unknown>, files: Map<number, unknown>) =>
     new Function('handles', 'files', m[0] + '; return readLocalChunk;')(handles, files) as (id: number, s: number, e: number) => Promise<Uint8Array>;
@@ -162,4 +162,40 @@ test('#268: readLocalChunk refreshes a stale FileSystemFileHandle snapshot on er
   const f4 = new Map<number, unknown>([[3, goodFile], [4, staleErrFile]]);
   assert.deepEqual(await make(new Map(), f4)(3, 0, 2), Uint8Array.from([10, 20]));
   await assert.rejects(() => make(new Map(), f4)(4, 0, 2), /NotReadableError/);
+});
+
+test('OT3-1813: a refreshed local file that is not the file the game mounted is a read error, never short or foreign bytes', { skip }, async () => {
+  const m = /async function readLocalChunk\([^)]*\) \{[\s\S]*?\n      \}\n/.exec(workerSrc());
+  assert.ok(m, 'readLocalChunk helper');
+  const file = (bytes: number[]) => ({
+    size: bytes.length,
+    slice: (s: number, e: number) => ({ arrayBuffer: async () => Uint8Array.from(bytes).slice(s, e).buffer }),
+  });
+  const stale = { size: 4, slice: () => ({ arrayBuffer: async () => { throw new Error('NotReadableError'); } }) };
+  const run = async (fresh: unknown, start: number, end: number) => {
+    const files = new Map<number, unknown>([[1, stale]]);
+    const read = new Function('handles', 'files', m[0] + '; return readLocalChunk;')(
+      new Map([[1, { getFile: async () => fresh }]]), files) as (id: number, s: number, e: number, size: number) => Promise<Uint8Array>;
+    // Twice: the second read opens the file with nothing cached, and must judge it the same way.
+    const out: string[] = [];
+    for (let i = 0; i < 2; i++) out.push(await read(1, start, end, 4).then((b) => [...b].join(), (e: Error) => 'error: ' + e.message));
+    return out;
+  };
+  // Being rewritten (a store's "verify files", a mod update): empty or half there for a while. The
+  // page keeps what a read returns, so a short answer would stay for the session.
+  for (const half of [[], [1, 2]]) {
+    for (const r of await run(file(half), 0, 4)) assert.match(r, /^error: .*changed on disk/, `${half.length} of 4 bytes there`);
+  }
+  // Another version of the archive: the directory the engine read at boot points elsewhere in it.
+  for (const r of await run(file([9, 9, 9, 9, 9, 9]), 0, 4)) assert.match(r, /^error: .*changed on disk/, 'a longer file');
+  // The same size with a new time (a backup or a scanner touched it) is the case #268 needs.
+  assert.deepEqual(await run(file([1, 2, 3, 4]), 1, 3), ['2,3', '2,3']);
+});
+
+test('OT3-1813: a local mount tells the worker the size it was mounted with', { skip }, () => {
+  const sfs = readFileSync(SFS, 'utf8');
+  const local = /mountLocal\(path, handle, size\) \{[\s\S]*?\n    \},/.exec(sfs);
+  assert.ok(local, 'mountLocal');
+  srcMatch(local[0], /const src = \{ id, size \};/);
+  srcMatch(workerSrc(), /readLocalChunk\(m\.id, m\.start, m\.end, m\.size\)/);
 });
