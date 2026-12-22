@@ -26,8 +26,8 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
-import { applyRaises } from './core/stageraises'; // finding 736
-import { giveItem, oweLineItem, owedOnDisk, SETTLE_MS as OWED_SETTLE_MS } from './core/owedgives'; // OT3-1063 findings 098, 735, 1161
+import { applyRaises, pendingRaises } from './core/stageraises'; // finding 736
+import { giveItem, giveName, oweLineItem, owedOnDisk, SETTLE_MS as OWED_SETTLE_MS } from './core/owedgives'; // OT3-1063 findings 098, 735, 1161
 import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
@@ -574,6 +574,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-1063 (finding 557): a reward acknowledged to the client is on disk with its acknowledgement.
   playerStore.setLiveGainsProvider((key) => roster.activeForChar(key)?.pendingAcquired);
   playerStore.setLiveOwedProvider((key) => owedOnDisk(roster.activeForChar(key))); // finding 1161
+  playerStore.setLiveRaisesProvider((key) => { const p = roster.activeForChar(key); return p && pendingRaises(p); }); // finding 1381
 
   // M7 needs the hook bus (map sharing policy) and the bus's api needs M7 (gui/world
   // actions), so the reference is closed over lazily — both are live before any hook or
@@ -1913,14 +1914,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     stageRaises: (q, i) => contentTable.effectTables?.stageRaises?.get(`${q}:${i}`), // finding 736
     creditRaises: (p, raises, told, q, i) => {
       let gave: Record<string, number> = {};
+      const k = giveName(); // finding 1381
       playerStore.update(p.charId, (doc) => {
         if (!doc.stats) return;
         const stats = { ...doc.stats };
-        gave = applyRaises(p, stats, raises, told);
+        gave = applyRaises(p, stats, raises, told, Date.now(), k);
         doc.stats = stats;
       }, 'now');
       if (Object.keys(gave).length === 0) return;
-      if (told) p.peer.sendEvent('SelfRaise', { add: gave });
+      if (told) p.peer.sendEvent('SelfRaise', { k, add: gave });
       log('info', 'quest.stage_raises_applied', { to: p.name, questId: q, index: i, gave, told });
     },
     stageSky: (q, i) => contentTable.effectTables?.stageSky?.get(`${q}:${i}`), // finding 1000

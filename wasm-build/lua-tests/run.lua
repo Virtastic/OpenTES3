@@ -27043,6 +27043,16 @@ do
     check('finding 1159: ...and never what came out of a chest: the chest has it still', pack.chest_loot == nil)
     local told = s.events('PlayerItemAcquired')
     check('finding 1159: the server is told of the reward too', #told == 2 and told[1].id == 'wraithguard', tostring(#told))
+    -- Finding 1381: the server heard the stage but not the item: the record it hands out counts the item already.
+    store = {}
+    s, q = boot()
+    s.net.onClose()
+    s.ob.send('PlayerItemAcquired', { id = 'wraithguard', n = 1, script = true })
+    s.ob.send('PlayerItemAcquired', { id = 'gold_001', n = 200, script = true })
+    s = boot()
+    pack = has(fold({ { id = 'Wraithguard', n = 1 }, { id = 'gold_001', n = 40 } }, s.ob, 5, { { id = 'Wraithguard', n = 1, line = true } }))
+    check('finding 1381: the item of the last line once, when the record has it already', pack.Wraithguard == 1 and pack.gold_001 == 240,
+      tostring(pack.Wraithguard) .. '/' .. tostring(pack.gold_001))
     check('finding 1159: a second drop does not give it again', has(fold({}, s.ob, 5)).wraithguard == nil)
     -- Finding 1416: the stage reached the server and the report of its item did not. The server put the item into the
     -- record when the session ended (737) and names it (invSrv); the page's own report of it is that same item.
@@ -33648,6 +33658,38 @@ do
   ty.Actor.isDead = wasDead
   identity.equipRetryTick(1.0)
   check('finding 556: a corpse\'s numbers are not kept', env.attrs.agility.base == 40, tostring(env.attrs.agility.base))
+  -- Finding 1381: a friend's step raised a skill and the reputation while the line was dead: on top of the player's own point.
+  local function raised(same)
+    local r = record(same)
+    r.stats.skills.longblade, r.stats.reputation = 31, 12
+    r.raises = { { k = 'r1', add = { ['skills:longblade'] = 1, reputation = 5 } } }
+    return r
+  end
+  identity = boot()
+  local rep = { current = 7 }
+  package.loaded['openmw.types'].NPC.stats.reputation = function() return rep end
+  play()
+  rep.current = 8
+  identity.reset()
+  identity.applyRecord(raised(true))
+  identity.equipRetryTick(1.0)
+  check('finding 1381: the friend\'s skill point is added to the one paid for meanwhile', env.skills.longblade.base == 32, tostring(env.skills.longblade.base))
+  check('finding 1381: ...and the reputation', rep.current == 13, tostring(rep.current))
+  identity.tick(5)
+  identity.reset()
+  identity.applyRecord(raised(true))
+  identity.equipRetryTick(6.0)
+  check('finding 1381: a second drop does not raise again', env.skills.longblade.base == 32 and rep.current == 13, env.skills.longblade.base .. '/' .. rep.current)
+  identity = boot()
+  package.loaded['openmw.types'].NPC.stats.reputation = function() return rep end
+  rep.current = 7
+  identity.selfRaise({ k = 'r1', add = { ['skills:longblade'] = 1, reputation = 5 } }) -- this one did arrive
+  identity.tick(1)
+  identity.reset()
+  identity.applyRecord(raised(true))
+  identity.equipRetryTick(3.0)
+  check('finding 1381: a raise that did arrive is not added again', env.skills.longblade.base == 31 and rep.current == 12, env.skills.longblade.base .. '/' .. rep.current)
+  package.loaded['openmw.types'].NPC.stats.reputation = nil
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('finding 556: global.lua says when this engine already held the character',
     gl:find('record.sameEngine = (record.liveEngine == true and prog.sameChar == true) or nil', 1, true) ~= nil)
@@ -36021,6 +36063,64 @@ do
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local a, b = g:find("tickStep('bootPackTick'", 1, true), g:find("tickStep('restoreTick'", 1, true)
   check('finding 540: wired (the pack is read before the first restore can run)', a ~= nil and b ~= nil and a < b)
+end
+
+-- ============================================================ global.lua restoreTick (finding 1381)
+print('finding 1381: what was given into a dead line is added to the pack; what the player did meanwhile stays')
+do
+  -- The pack this page holds, the record the Welcome brings, and what restoreTick leaves in the pack.
+  local function back(pack, record, had)
+    package.loaded['scripts.mp.reconcile'] = nil -- nothing on its way in from the case before
+    local inventory = {
+      countOf = function(_, id) return pack[id] or 0 end,
+      getAll = function()
+        local out = {}
+        for id, n in pairs(pack) do
+          if n > 0 then out[#out + 1] = { recordId = id, count = n, remove = function(_, k) pack[id] = pack[id] - k end } end
+        end
+        return out
+      end }
+    local net = { characterId = 'c1', restoredChar = 'c1', givesHad = had or {} }
+    local fn, env = excerpt('./openmw/files/data/scripts/mp/global.lua', 'local function restoreTick()\n', '\n-- OT3-99: nameplates.', nil, 'return restoreTick', {
+      playerScript = function() return { sendEvent = function() end } end, guard = freshGuard(), kit = {},
+      core = { getRealTime = function() return 100 end },
+      mp = { set = function() end, isSystem = function() return false end }, json = { encode = function() return '{}' end },
+      worldmp = { isNetRecord = function() return true end, toLocal = function(x) return x end, handlers = {} },
+      types = { Actor = { inventory = function() return inventory end } },
+      reconcile = require('scripts.mp.reconcile'),
+      world = { createObject = function(id, n) return { moveInto = function() pack[id] = (pack[id] or 0) + n end } end },
+      cellExists = function() return true end, teleportPlayerTo = function() end, RESTORE_HOLD_SECONDS = 5,
+      quests = { restoreStanding = function() end }, notice = function() end, restoreWaitUntil = false, net = net,
+    })
+    if not fn then check('finding 1381: restoreTick is where this test expects it', false, tostring(env)) return pack, net end
+    record.liveEngine = true
+    env.pendingRestore = record
+    captureLog(function() fn()() end)
+    return pack, net
+  end
+  -- 500 gold when the line died; 300 paid to the trainer since; a friend's step sent 40 the page never heard of.
+  local gives = { { k = 'g1', id = 'gold_001', n = 40 } }
+  local p, net = back({ gold_001 = 200 }, { inventory = { { id = 'gold_001', n = 540 } }, invSrv = {}, gives = gives })
+  check('finding 1381: the trainer stays paid and the 40 are there', p.gold_001 == 240, tostring(p.gold_001))
+  p = back({ gold_001 = 240 }, { inventory = { { id = 'gold_001', n = 540 } }, invSrv = {}, gives = gives }, net.givesHad)
+  check('finding 1381: a second drop does not give them again', p.gold_001 == 240, tostring(p.gold_001))
+  p = back({ gold_001 = 540 }, { inventory = { { id = 'gold_001', n = 540 } }, invSrv = {}, gives = gives }, { g1 = true })
+  check('finding 1381: what did arrive before the line went is not given again', p.gold_001 == 540, tostring(p.gold_001))
+  p = back({ gold_001 = 200 }, { inventory = { { id = 'gold_001', n = 540 } }, invSrv = { 'gold_001' }, gives = gives })
+  check('finding 1381: an id the server moved itself as well (a trade) takes the record\'s count, gives and all', p.gold_001 == 540, tostring(p.gold_001))
+  p = back({ ring = 1 }, { inventory = { { id = 'ring', n = 1 } }, invSrv = {}, gives = { { id = 'ring', n = 1, line = true } } })
+  check('finding 1381: what a quest line gave this page is here already', p.ring == 1, tostring(p.ring))
+  -- What arrives on a line that works is noted by its name (admin.lua).
+  package.loaded['scripts.mp.admin'] = nil
+  stubs.install({})
+  local admin, noted, moved = require('scripts.mp.admin'), nil, 0
+  package.loaded['openmw.world'].createObject = function() return { moveInto = function() moved = moved + 1 end } end
+  admin.init({ playerFn = function() return {} end, noticeFn = function() end, toLocalRecordFn = function(x) return x end, givenFn = function(k) noted = k end })
+  package.loaded['openmw.types'].Actor.inventory = function() return {} end
+  admin.handlers.MP_AdminGive({ recordId = 'gold_001', count = 40, k = 'g7' })
+  check('finding 1381: a give that arrives is noted', moved == 1 and noted == 'g7', tostring(noted))
+  package.loaded['scripts.mp.admin'] = nil
+  check('finding 1381: wired', io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a'):find('givenFn = function(k) net.givesHad = net.givesHad or {}; net.givesHad[k] = true end', 1, true) ~= nil)
 end
 
 -- ============================================================ a rest is told before the pack it recharged (finding 720)

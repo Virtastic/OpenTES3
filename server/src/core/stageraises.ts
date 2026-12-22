@@ -11,7 +11,11 @@
 //    (noteRose), and nothing is added;
 //  - a friend's page, or a new page that takes over a closed one's stage, is told to add it (SelfRaise). What it
 //    declared before that is the old total, so the raise stays on top until a declaration shows it (crossing).
+//
+// Finding 1381: a raise told into a line that was dead. The page keeps its own, newer sheet over the record's when it comes
+// back (finding 556), so the record names what no declaration has shown (`raises`), and the page adds what it has not had.
 import type { Player } from './players';
+import { giveName } from './owedgives';
 
 /** 'reputation' | 'attributes:<id>' | 'skills:<id>' -> points. */
 export type Raises = Readonly<Record<string, number>>;
@@ -20,7 +24,9 @@ type Stats = { reputation?: number; attributes?: Record<string, number>; skills?
 export const RAISE_SETTLE_MS = 10_000;
 const cap = (key: string): number => (key === 'reputation' ? 255 : 100); // NpcStats; mwscript's Mod<stat> stops at 100
 
-interface State { rose: Map<string, { n: number; at: number }>; owed: { key: string; want: number; n: number; at: number }[] }
+interface State { rose: Map<string, { n: number; at: number }>; owed: { k: string; key: string; want: number; n: number; at: number }[] }
+/** An entry of PlayerDoc.raises. */
+export type ListedRaise = { k: string; add: Record<string, number> };
 const states = new WeakMap<Player, State>();
 const stateOf = (p: Player): State => {
   let s = states.get(p);
@@ -47,7 +53,7 @@ export function noteRose(p: Player, key: string, n: number, now = Date.now()): v
 }
 
 /** Adds a stage's raises to the record's numbers. `told`: the page does not have them, and is told what to add. */
-export function applyRaises(p: Player, stats: Stats, raises: Raises, told: boolean, now = Date.now()): Record<string, number> {
+export function applyRaises(p: Player, stats: Stats, raises: Raises, told: boolean, now = Date.now(), k = giveName()): Record<string, number> {
   const s = stateOf(p), out: Record<string, number> = {};
   for (const [key, n0] of Object.entries(raises)) {
     const have = valueOf(stats, key);
@@ -63,7 +69,7 @@ export function applyRaises(p: Player, stats: Stats, raises: Raises, told: boole
     if (next <= have) continue;
     put(stats, key, next);
     out[key] = next - have;
-    if (told) s.owed.push({ key, want: next, n: next - have, at: now });
+    if (told) s.owed.push({ k, key, want: next, n: next - have, at: now });
   }
   return out;
 }
@@ -82,3 +88,18 @@ export function crossing(p: Player, key: string, declared: number, now = Date.no
   });
   return v;
 }
+
+/** What this page was told to add and has not shown. `heardAt`: when it last said anything; a page heard long enough after
+ *  has it (its line is in order). */
+export function pendingRaises(p: Player, heardAt = p.peer.heardAt ?? 0): ListedRaise[] {
+  const out = new Map<string, Record<string, number>>();
+  for (const o of states.get(p)?.owed ?? []) {
+    if (heardAt - o.at >= RAISE_SETTLE_MS) continue;
+    const add = out.get(o.k) ?? {};
+    add[o.key] = o.n;
+    out.set(o.k, add);
+  }
+  return [...out].map(([k, add]) => ({ k, add }));
+}
+/** They are in the record's list now. */
+export const forgetRaises = (p: Player): void => { states.delete(p); };

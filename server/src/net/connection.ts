@@ -222,7 +222,8 @@ import {
 } from '../proto/session';
 import { log } from '../log';
 import { OSEQ_KEY, admitOseq, markServerInv, validOseq } from './outbox';
-import { foldOwedGives } from '../core/owedgives';
+import { creditListed, foldOwedGives, listMore } from '../core/owedgives';
+import { forgetRaises, pendingRaises } from '../core/stageraises';
 import { closeTakes } from '../core/opentakes'; // OT3-1063 finding 915
 /** OT3-278: acks are batched this long (a replay of 100 events costs one Ack, not 100). */
 const ACK_DELAY_MS = 200;
@@ -986,9 +987,11 @@ export class Connection implements Peer {
           const owed = this.player!.owedGives?.length ? foldOwedGives(this.player!, (doc.inventory ??= []), this.lastInAt) : [];
           delete this.player!.owedGives;
           if (owed.length > 0) {
-            markServerInv(doc, owed);
-            log('info', 'state.owed_give_folded', { player: this.player!.name, items: owed });
+            doc.gives = listMore(doc.gives, owed); // finding 1381: as gives, not as the server's count
+            log('info', 'state.owed_give_folded', { player: this.player!.name, items: owed.map((g) => g.id) });
           }
+          const raised = pendingRaises(this.player!, this.lastInAt);
+          if (raised.length > 0) { doc.raises = listMore(doc.raises, raised); forgetRaises(this.player!); }
           // Finding 915: a pickup whose item the client never showed did not happen.
           delete doc.openTakes;
           const takes = closeTakes(this.player!, () => (doc.inventory ??= []));
@@ -3273,6 +3276,7 @@ export class Connection implements Peer {
     // OT3-1063 finding 063: before the record (the client restores its attributes from it).
     if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.abilityRepair?.(this.player.charId, doc);
     if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.stuckRepair?.(this.player.charId, doc);
+    creditListed(this.player, this.ctx.players.getCached(this.player.charId)?.gives ?? doc?.gives); // finding 1381
     const record = doc && (doc.appearance || forceRecord)
       ? { ...doc, ...(doc.stats ? { stats: settledBars(doc.stats) } : {}), // finding 1126
           bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),

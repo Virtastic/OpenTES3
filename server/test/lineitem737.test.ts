@@ -101,6 +101,6 @@ test('737: the line went dead with the stage, and the server noticed a minute la
   const p = {} as Player, now = Date.now();
   oweLineItem(p, undefined, RING, 1, now - 60_000);
   const inv: { id: string; n: number }[] = [];
-  assert.deepEqual(foldOwedGives(p, inv, now - 59_900), [RING]);
+  assert.deepEqual(foldOwedGives(p, inv, now - 59_900).map((g) => g.id), [RING]);
   assert.deepEqual(inv, [{ id: RING, n: 1 }]);
 });

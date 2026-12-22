@@ -89,7 +89,9 @@ test('rank gating', async (t) => {
   await t.test('rank 2 unlocks state changes but not escalation or console', async () => {
     srcMatch(await slash(owner, '/setrank Player 2', /admin/), /admin/);
     srcMatch(await slash(player, '/give Victim gold_001 5 event prize', /Gave 5x gold_001 to Victim/), /Gave 5x gold_001 to Victim/);
-    assert.deepEqual((await victim.waitEvent('AdminGive')).value, { recordId: 'gold_001', count: 5 });
+    const { k, ...gave } = (await victim.waitEvent('AdminGive')).value as { k?: string };
+    assert.deepEqual(gave, { recordId: 'gold_001', count: 5 });
+    assert.ok(k, 'by a name (finding 1381)');
     srcMatch(await slash(player, '/motd from an admin', /MOTD set to: from an admin/), /MOTD set to: from an admin/);
     srcMatch(await slash(player, '/console Victim print(1)', /requires rank 3/), /requires rank 3/);
     srcMatch(await slash(player, '/setrank Victim 1', /requires rank 3/), /requires rank 3/);

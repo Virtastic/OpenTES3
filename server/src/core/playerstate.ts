@@ -2374,6 +2374,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     doc.inventory = out;
     if (doc.openTakes) { const open = savedTakes(player); if (open) doc.openTakes = open; else delete doc.openTakes; } // finding 915
     delete doc.invSrv; // OT3-278: the client has spoken since; nothing is the server's alone now
+    delete doc.gives; delete doc.raises; // finding 1381: it came back, and has them
     // Phase 4D one-writer rule for item STATE: while the peer reports the avatar's wear /
     // charge / soul (it swings the weapon now -- 4C -- so it is where wear happens), the
     // client's own states are ignored; COUNTS above still land, those stay client/M3-owned.

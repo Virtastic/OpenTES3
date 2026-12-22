@@ -767,6 +767,25 @@ function R.absorbSum(instances, casterId)
     return levels, rates, any
 end
 
+-- Finding 1381: WHAT THE SERVER GAVE INTO A DEAD LINE (a friend's step: gold for the help, the item of the stage). The
+-- player went on for up to 12 s: sold, paid a trainer, was paid. Taking the record's count of the gold threw that away,
+-- or gave back what was spent. So the record names the gives nobody confirmed, `gives` [{k, id, n}], and a page that
+-- already held this character adds the ones it has not had (`had`, by k). None of an id whose count comes from the
+-- record (`only`: a trade moved it as well), and none of a quest line's own (`line`: this page ran the line). A page that
+-- starts from the record (`only` nil) has them all in it. Returns [{id, n}] to add.
+function R.lateGives(gives, only, had)
+    local out = {}
+    for _, g in ipairs(type(gives) == 'table' and gives or {}) do
+        if type(g.k) == 'string' and not had[g.k] then
+            had[g.k] = true
+            if only and not g.line and only[string.lower(tostring(g.id))] == nil and (tonumber(g.n) or 0) > 0 then
+                out[#out + 1] = { id = g.id, n = g.n }
+            end
+        end
+    end
+    return out
+end
+
 -- Finding 1159: THE PACK OF A RELOADED PAGE. The record is what the server had; what a quest's line gave and took in
 -- the seconds before a page was closed on a dead link is in the outbox tail that page left (outbox.stored), beside the
 -- stage the line wrote. The stage is applied to the new engine (1157), so the reward has to be as well. `list` is
@@ -774,7 +793,7 @@ end
 -- Finding 1416: `invSrv` = the ids whose count the server set itself since the last declaration. It had the stage and not
 -- the report: it has put the line's item into the record (737) and ignores this report, so it is not added here either.
 -- Gold is: the server owes none for a line, and a trade or a fee names it too.
-function R.withStoredPack(list, outbox, since, invSrv)
+function R.withStoredPack(list, outbox, since, invSrv, gives)
     local has = {}
     for _, id in ipairs(type(invSrv) == 'table' and invSrv or {}) do has[string.lower(tostring(id))] = true end
     has['gold_001'] = nil
@@ -786,8 +805,18 @@ function R.withStoredPack(list, outbox, since, invSrv)
         delta[k] = delta[k] + n
         any = true
     end
+    -- Finding 1381: ...less what the record counts already: the server heard the stage and not the item (`line`).
+    local counted = {}
+    for _, g in ipairs(type(gives) == 'table' and gives or {}) do
+        if g.line and type(g.id) == 'string' then counted[string.lower(g.id)] = (counted[string.lower(g.id)] or 0) + (tonumber(g.n) or 0) end
+    end
     for _, b in ipairs(outbox.stored('PlayerItemAcquired', since)) do
-        if not has[string.lower(tostring(b.id))] then add(b.id, b.n) end
+        local n, k = b.n, string.lower(tostring(b.id))
+        if type(n) == 'number' and counted[k] then
+            local use = math.min(n, counted[k])
+            counted[k], n = counted[k] - use, n - use
+        end
+        if not has[k] then add(b.id, n) end -- finding 1416
     end
     for _, b in ipairs(outbox.stored('ItemGain', since)) do
         for _, e in ipairs(type(b.took) == 'table' and b.took or {}) do add(e.id, type(e.n) == 'number' and -e.n or nil) end

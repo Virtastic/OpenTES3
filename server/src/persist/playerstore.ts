@@ -15,7 +15,6 @@ import { eraseCharMail } from './mailstore';
 import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 import { eraseMapTiles } from '../core/maptiles';
-import { markServerInv } from '../net/outbox';
 import { takeKey } from '../core/opentakes';
 
 const PLAYER_MIGRATIONS = [
@@ -475,7 +474,11 @@ export interface PlayerDoc {
   // into `inventory` when the row is read.
   gains?: { id: string; n: number }[];
   // Finding 1161: what the server gave and neither a report nor a declaration has shown yet (core/owedgives.ts). ON DISK ONLY, as `gains`.
-  owed?: { id: string; n: number }[];
+  owed?: { k?: string; id: string; n: number; line?: true }[];
+  // Finding 1381: what the server gave and raised that no declaration has shown yet; counted in `inventory` and `stats`
+  // already. A page that comes back with its own pack and sheet adds what it has not had (core/owedgives.ts, stageraises.ts).
+  gives?: { k?: string; id: string; n: number; line?: true }[];
+  raises?: { k: string; add: Record<string, number> }[];
   // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
   // restart resumes the time left from it.
@@ -785,7 +788,8 @@ export class PlayerStore {
   private livePosition: (key: string) => LivePosition | undefined = () => undefined;
   // Finding 557: the gains a live session holds that its record does not count yet.
   private liveGains: (key: string) => ReadonlyMap<string, number> | undefined = () => undefined;
-  private liveOwed: (key: string) => readonly { id: string; n: number }[] | undefined = () => undefined;
+  private liveOwed: (key: string) => PlayerDoc['owed'] = () => undefined;
+  private liveRaises: (key: string) => PlayerDoc['raises'] = () => undefined;
 
   private readonly worldId: string;
   private readonly db: DatabaseSync;
@@ -984,8 +988,11 @@ export class PlayerStore {
   setLiveGainsProvider(fn: (key: string) => ReadonlyMap<string, number> | undefined): void {
     this.liveGains = fn;
   }
-  setLiveOwedProvider(fn: (key: string) => readonly { id: string; n: number }[] | undefined): void {
+  setLiveOwedProvider(fn: (key: string) => PlayerDoc['owed']): void {
     this.liveOwed = fn;
+  }
+  setLiveRaisesProvider(fn: (key: string) => PlayerDoc['raises']): void {
+    this.liveRaises = fn;
   }
 
 
@@ -1057,8 +1064,8 @@ export class PlayerStore {
       delete loaded.gains;
       this.dirty.add(key);
     }
-    // Finding 1161: the same for what the server itself gave; the count is the server's until the client declares
-    // (a page that outlived the process may report the item once more).
+    // Finding 1161: the same for what the server itself gave; listed until the client declares (a page that
+    // outlived the process may report the item once more, or never got it).
     if (loaded.owed) {
       const inv = (loaded.inventory ??= []);
       for (const g of loaded.owed) {
@@ -1066,7 +1073,7 @@ export class PlayerStore {
         if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
         for (const t of loaded.openTakes ?? []) if (takeKey(t.id) === takeKey(g.id)) t.b += g.n; // not the picked-up one (finding 915)
       }
-      markServerInv(loaded, loaded.owed.map((g) => g.id));
+      loaded.gives = [...(loaded.gives ?? []), ...loaded.owed]; // finding 1381
       log('info', 'players.owed_folded', { player: key, items: loaded.owed });
       delete loaded.owed;
       this.dirty.add(key);
@@ -1423,7 +1430,9 @@ export class PlayerStore {
     const gains = this.liveGains(key);
     if (gains?.size) rest.gains = [...gains].map(([id, n]) => ({ id, n })); // finding 557
     const owed = this.liveOwed(key);
-    if (owed?.length) rest.owed = owed.map(({ id, n }) => ({ id, n })); // finding 1161
+    if (owed?.length) rest.owed = owed.map(({ k, id, n, line }) => ({ ...(k ? { k } : {}), id, n, ...(line ? { line } : {}) })); // finding 1161
+    const raised = this.liveRaises(key);
+    if (raised?.length) rest.raises = [...(rest.raises ?? []), ...raised]; // finding 1381
     const json = JSON.stringify(rest);
     const bytes = json.length + (full ? factBytes : 0);
     metrics.persistDocBytes.observe({ store: 'players' }, json.length);

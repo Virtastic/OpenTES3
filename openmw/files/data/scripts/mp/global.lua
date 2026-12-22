@@ -1550,7 +1550,7 @@ local function restoreTick()
     if prog.firstHere == nil then prog.firstHere = net.restoredChar == nil and record.liveEngine ~= true end -- finding 540: this page's first character
     net.restoredChar = net.characterId
     if prog.firstHere and net.outbox then -- finding 1159: a reloaded page: what the last lines gave and took
-        record.inventory = reconcile.withStoredPack(record.inventory, net.outbox, net.flags and net.flags.oseq, record.invSrv)
+        record.inventory = reconcile.withStoredPack(record.inventory, net.outbox, net.flags and net.flags.oseq, record.invSrv, record.gives)
     end
     local items = {}
     for _, entry in ipairs(record.inventory or {}) do
@@ -1582,6 +1582,15 @@ local function restoreTick()
             inventory = inventory, items = items, key = 'self', shed = only ~= nil, onlyListed = only ~= nil,
             createObject = function(rid, n) return world.createObject(rid, n) end,
         })
+    end
+    net.givesHad = net.givesHad or {}
+    for _, g in ipairs(record.gives and reconcile.lateGives(record.gives, only, net.givesHad) or {}) do -- finding 1381
+        local rid = worldmp.toLocal(g.id)
+        local okG, obj = pcall(world.createObject, rid, g.n)
+        if okG and obj then
+            reconcile.moveInto(obj, inventory, 'self', rid)
+            print(string.format('[mp] warm resume: %s x %s was given while the line was dead', guard.int(g.n), tostring(g.id)))
+        end
     end
     if prog.firstHere and type(record.inventory) == 'table' then -- finding 540 (no declared pack: chargen never ended)
         for _, e in ipairs(require('scripts.mp.restoregate').templateLeftovers(kit.bootPack, items, record.equipment, inventory)) do
@@ -2004,6 +2013,7 @@ local function start()
     })
     -- M8 ops (see scripts/mp/admin.lua): the client end of /tp, /give and /console.
     admin.init({
+        givenFn = function(k) net.givesHad = net.givesHad or {}; net.givesHad[k] = true end, -- finding 1381
         playerFn = playerScript,
         noticeFn = notice,
         teleportFn = function(to) kit.orderedMove('staff'); teleportPlayerTo(to) end, -- finding 800

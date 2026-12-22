@@ -19,8 +19,7 @@
 - **Proof:** `stageraises736.test.ts`, on the wire, 7 of 7; with the credit switched off, four of the six that existed then failed.
   The seventh covers a page closed between two stages of one line (the replayed stage must not add again). Lua runner, "finding 736".
   The scan of the retail file lists 154 stages. Not played.
-- **Left:** a skill point (six stages) credited in the very second the friend's line drops, if the same page comes back, is
-  overwritten by that page's older numbers; reputation is not. What friends missed before this ships cannot be told from the
+- **Left:** a skill point credited in the second the friend's line drops: closed with [1381](1381-given-into-a-dead-line.md). What friends missed before this ships cannot be told from the
   record. ModReputation without `Player->` (one line, Ingwold) raises the speaker's, as in the original.
 - **Needs:** a server and tables (peer image) rebuild and an engine rebake. Server without the engine: the record has it, the page
   shows it from the next login, unless the page declares its older total after ten seconds.

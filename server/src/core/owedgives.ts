@@ -12,8 +12,8 @@
 // So the give is OWED on the session until a declaration shows it (the id's count reaches what the doc
 // held at the give plus the give), or until a declaration arrives SETTLE_MS after it (the socket is in
 // order: by then the client applied it and the declaration counts it, even if the player has spent some
-// since, the gold case). The logout flush folds what is still owed into the doc and marks the id the
-// server's (invSrv), so the next session restores it, cold or warm. Never more than once: settled or
+// since, the gold case). The logout flush folds what is still owed into the doc and lists it
+// there (`gives`, finding 1381), so the next session restores it, cold or warm. Never more than once: settled or
 // folded, the entry is gone.
 //
 // Finding 735: EVERY give goes through giveItem. The quest item from a killed NPC's body was marked as paid and sent
@@ -22,6 +22,12 @@
 // Finding 1161: A SERVER KILLED OUTRIGHT runs no logout. What is owed stands in the character's row too (`owed`, on disk only:
 // folded into the pack when the row is read), written by giveItem before the item is sent and
 // by oweLineItem (737) with the note that the line has given it.
+//
+// Finding 1381: WHAT WAS GIVEN IS TOLD AS A GIVE, not as a count. The page on a line that died plays on for up to 12 s (it
+// sells, it pays a trainer), so "the record's count wins" threw that away or gave back what was spent. Each give has a name
+// (`k`, in AdminGive); what is folded in stands in the record's `gives` until a declaration, and a page that comes back
+// with its own pack adds the ones it has not had. What it reports of them is in the record already (creditListed).
+import { randomBytes } from 'node:crypto';
 import type { JsLike } from '../proto/lser';
 import type { Player } from './players';
 
@@ -34,15 +40,20 @@ export interface GiveStore {
   update(key: string, fn: () => void, flush: 'now'): unknown;
 }
 
-export type OwedGive = { id: string; n: number; base: number; at: number; line?: true };
+export type OwedGive = { id: string; n: number; base: number; at: number; k?: string; line?: true };
+/** An entry of PlayerDoc.gives. `line`: a quest line on the page itself gave it (finding 737); the page has it. */
+export type ListedGive = { k?: string; id: string; n: number; line?: true };
+export const giveName = (): string => randomBytes(6).toString('base64url');
 
 /** Notes a give sent to `p` now: `base` = how many of `id` the doc (plus pending credits) held. */
-export function oweGive(p: Player, id: string, n: number, base: number, now = Date.now(), line = false): void {
+export function oweGive(p: Player, id: string, n: number, base: number, now = Date.now(), line = false): string | undefined {
   const list = (p.owedGives ??= []);
-  if (list.length >= MAX_OWED) return;
+  if (list.length >= MAX_OWED) return undefined;
   const lc = id.toLowerCase();
   for (const g of list) if (g.id.toLowerCase() === lc) base += g.n; // two of one kind: the first to arrive settles one
-  list.push({ id, n, base, at: now, ...(line ? { line } : {}) });
+  const k = line ? undefined : giveName();
+  list.push({ id, n, base, at: now, ...(line ? { line } : { k: k! }) });
+  return k;
 }
 
 /** How many of `id` the record holds, with what the page reported since. */
@@ -57,9 +68,9 @@ function heldOf(p: Player, store: GiveStore | undefined, id: string): number {
 /** Puts `n` of `id` into the pack of `p` and owes it until the client shows it, on disk from here on. `note`: more
  *  fields for the event (the coded notice). */
 export function giveItem(p: Player, store: GiveStore | undefined, id: string, n: number, note: Record<string, JsLike> = {}): void {
-  oweGive(p, id, n, heldOf(p, store, id));
+  const k = oweGive(p, id, n, heldOf(p, store, id));
   store?.update(p.charId, () => undefined, 'now');
-  p.peer.sendEvent('AdminGive', { recordId: id, count: n, ...note });
+  p.peer.sendEvent('AdminGive', { recordId: id, count: n, ...(k ? { k } : {}), ...note });
 }
 
 /** Finding 737: the item a quest line gives the one who talked. Their page has it and is given nothing; it is owed until
@@ -108,20 +119,32 @@ export function owedOnDisk(p: Pick<Player, 'owedGives' | 'peer'> | undefined): O
 }
 const lineOver = (g: OwedGive, heardAt: number): boolean => g.line === true && heardAt - g.at >= SETTLE_MS;
 
-/** The logout flush: what is still owed goes into `inv`; returns the ids it changed. `heardAt`: when the page last said
+/** The logout flush: what is still owed goes into `inv`; returns them, for the record's `gives`. `heardAt`: when the page last said
  *  anything. A line's item (finding 737) is on the page from the start, so a page heard SETTLE_MS after the line without a
  *  word of it had shown it before (a line that dropped: the pack first, the replayed stage after), and it is not added twice. */
-export function foldOwedGives(p: Player, inv: { id: string; n: number }[], heardAt = Date.now()): string[] {
+export function foldOwedGives(p: Player, inv: { id: string; n: number }[], heardAt = Date.now()): ListedGive[] {
   const list = p.owedGives;
   delete p.owedGives;
   if (!list || list.length === 0) return [];
-  const ids: string[] = [];
+  const gives: ListedGive[] = [];
   for (const g of list) {
     if (lineOver(g, heardAt)) continue;
     const lc = g.id.toLowerCase();
     const have = inv.find((i) => i.id.toLowerCase() === lc);
     if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
-    ids.push(g.id);
+    gives.push(listed(g));
   }
-  return ids;
+  return gives;
+}
+export const listed = (g: ListedGive): ListedGive => ({ ...(g.k ? { k: g.k } : {}), id: g.id, n: g.n, ...(g.line ? { line: true } : {}) });
+
+/** Adds to a record's list of gives or raises, the newest kept. */
+export const listMore = <T>(had: T[] | undefined, more: readonly T[]): T[] => [...(had ?? []), ...more].slice(-MAX_OWED);
+
+/** At a join: the record counts these, and the page reports each once more (it had it unheard, or adds it now). */
+export function creditListed(p: Player, gives: readonly ListedGive[] | undefined): void {
+  for (const g of gives ?? []) {
+    const sc = (p.serverCredited ??= new Map()), lc = g.id.toLowerCase();
+    sc.set(lc, (sc.get(lc) ?? 0) + g.n);
+  }
 }

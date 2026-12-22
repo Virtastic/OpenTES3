@@ -24,9 +24,9 @@ number means a test exists there. None of it was played for this list.
 | Potions, enchanted and repaired things | page, stored until the record is made | made again | fine (913) |
 | Skill books | page: the skill, then the book, in one tick | both or neither | fine, read |
 | Birthsign, race, class | page, before creation ends | on the record | fine, read (553, 1213) |
-| First skills and attributes of a new character | "creation done" goes first, the numbers one or two frames later | the character is finished without numbers | open, read; a window of about 0.05 s |
+| First skills and attributes of a new character | "creation done" goes first, the numbers one or two frames later | the character is finished without numbers | open, read; about 0.05 s, once in a character's life. Turning the order round would touch how the server ends the creation (saves, health, the pack's first count), which is the larger risk |
 | Bounty, fines, jail | page, stored with its base | replayed | fine, read |
-| What a friend's credit raises, when the line drops and the same page comes back in that second | server | reputation is kept, a skill point is not | open, small (736) |
+| What a friend's credit raises, when the line drops and the same page comes back in that second | server | was lost, and gold undid the player's own | **1381**, fixed |
 
 **The speaker's variable.** Eleven stages of Morrowind.esm set one that the tables follow (the Redoran councillors' votes on the
 Telvanni monopoly, the wives for the Redoran stronghold, Goldbrand, four gifts). Read in the retail file: the votes and the wives' lines ask

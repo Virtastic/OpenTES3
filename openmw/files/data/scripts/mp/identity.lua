@@ -696,15 +696,29 @@ end
 -- closed page's stage the outbox brought here). The record has it; put on this body in the next tick, once the record
 -- itself is on it. A connection lost before that drops it: the next record holds it.
 local raises = {}
+local raisesHad = {} -- finding 1381: by the server's name for each, over every connection of this page
 function identity.selfRaise(data)
-    if type(data) == 'table' and type(data.add) == 'table' then raises[#raises + 1] = data.add end
+    if type(data) == 'table' and type(data.add) == 'table' then raises[#raises + 1] = data end
+end
+-- Finding 1381: the raises the server told into a line that was dead. The record names them; a page that keeps its own
+-- numbers over the record's (556) adds the ones it has not had, and lost a skill point otherwise.
+local function lateRaises(list)
+    local out = {}
+    for _, r in ipairs(type(list) == 'table' and list or {}) do
+        if type(r.k) == 'string' and type(r.add) == 'table' and not raisesHad[r.k] then
+            raisesHad[r.k] = true
+            out[#out + 1] = r.add
+        end
+    end
+    return out
 end
 local function takeRaises()
     if #raises == 0 or restoring or Actor.isDead(self) then return end
     local list = raises
     raises = {}
-    for _, add in ipairs(list) do
-        for key, n in pairs(add) do
+    for _, r in ipairs(list) do
+        if r.k then raisesHad[r.k] = true end
+        for key, n in pairs(r.add) do
             if type(n) == 'number' and n > 0 then
                 pcall(function()
                     if key == 'reputation' then
@@ -1792,6 +1806,7 @@ end
 -- Finding 1382: a quest line wrote a stage. What the same line gives (the gold of a reward is in no table of the server's)
 -- is looked at in this frame, not up to a quarter of a second later: a page closed in between kept the stage alone.
 function identity.lookAtPackNow() nextAt.acquire = 0 end
+
 -- Spells whose add went out under a local id (global.lua mpSpellbookOut): diffed again next
 -- tick, by which time the registry answers with the net id.
 function identity.forgetSpells(ids)
@@ -2205,8 +2220,16 @@ end
 -- Writes `live` over the record's sheet. Returns the book the server knows of ({id -> true}, in this
 -- engine's ids), for the diff that follows. A spell of the record this engine never held was given by
 -- the server meanwhile, and is taken; one it held and no longer does was cured or deleted here.
-local function keepLiveSheet(record, live)
+local function keepLiveSheet(record, live, late)
     local prog, stats = live.prog, type(record.stats) == 'table' and record.stats or {}
+    for _, add in ipairs(late) do -- finding 1381
+        for key, n in pairs(add) do
+            local field, id = string.match(tostring(key), '^(%a+):(%a+)$')
+            local t = (field == 'skills' or field == 'attributes') and prog[field]
+            if key == 'reputation' and type(prog.reputation) == 'number' then prog.reputation = math.min(255, prog.reputation + n)
+            elseif t and type(t[id]) == 'number' then t[id] = math.max(t[id], math.min(100, t[id] + n)) end
+        end
+    end
     local hp = type(stats.dynamic) == 'table' and stats.dynamic.hp
     if type(hp) == 'table' and prog.level ~= stats.level then hp.b = live.hpBase end -- a level-up's health
     stats.attributes, stats.skills, stats.level, stats.skillProgress = prog.attributes, prog.skills, prog.level, prog.skillProgress
@@ -2286,8 +2309,9 @@ function identity.applyRecord(record)
     restoring = true
     recordTaken = true -- OT3-987: the look goes out after this restore, with the record's name
     local live = record.sameEngine and liveSheet() or nil -- finding 556: before the rebuild below
+    local late = lateRaises(record.raises) -- finding 1381
     if live then
-        record._told = keepLiveSheet(record, live)
+        record._told = keepLiveSheet(record, live, late)
         record.statSpells = {} -- finding 987: these numbers were read with the book of this engine
         for id in pairs(live.spells) do record.statSpells[#record.statSpells + 1] = id end
         if extrasOwn then keepLiveExtras(record) end -- finding 598
