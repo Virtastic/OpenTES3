@@ -791,3 +791,17 @@ test('ScriptOrders: finding 188 an absolute Fight/Alarm order the privateAi hook
   assert.deepEqual(kept, ['karrodfightstopScript:alarm=0']);
   assert.equal(r.toPeer().length, 2);
 });
+
+test('ScriptOrders: finding 514: two characters at the same quest step order their OWN copies of an NPC within seconds; both copies are ordered', async () => {
+  const mine: Record<string, string | undefined> = { 'char-Avis': 'fkA', 'char-Bo': 'fkB' };
+  const r = rig({ extra: { variantRoute: (p) => mine[p.charId] } });
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Bo'), c = r.add(9, 'Cy'), d = r.add(10, 'Dee');
+  const walk = () => o('ai', { package: 'travel', x: 4000, y: 4000, z: 0 }, REF, '@dialogue:nadene');
+  assert.equal(await r.orders.handle(a, walk()), 'forwarded');
+  r.tick(2_000);
+  assert.equal(await r.orders.handle(b, walk()), 'forwarded', "b's copy is ordered too");
+  assert.deepEqual(r.toPeer().map((s) => s.body.vphase), ['fkA', 'fkB']);
+  // The shared original (nobody's copy) still takes the same order once, whoever sends it.
+  assert.equal(await r.orders.handle(c, walk()), 'forwarded');
+  assert.equal(await r.orders.handle(d, walk()), 'idempotent');
+});

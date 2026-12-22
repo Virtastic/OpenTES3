@@ -366,7 +366,9 @@ export class ScriptOrders {
     const playerRelative = toPlayer || (kind === 'combat' && args.on !== true);
     const sig = argSig(args);
     if (this.seen(`c|${player.charId}|${ref.key}|${kind}|${sig}`, at)) return drop('duplicate');
-    if (!playerRelative && this.seen(`w|${ref.key}|${kind}|${sig}`, at)) return drop('idempotent');
+    // Finding 514: the same order to the same BODY. Two characters at one quest step each have their
+    // own copy of the NPC (`vphase`): without it here the second copy was never ordered.
+    if (!playerRelative && this.seen(`w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`, at)) return drop('idempotent');
     // Finding 065 (s1343): a stat order is rated per STAT. Ra'tesh's bribe is seven stat orders on
     // Karrod in one frame (Short Blade, Block, Medium Armor, Strength, Speed, Health, Fatigue) and
     // the duel's end seven more: one bucket of six for the kind dropped the seventh (`rate`), so the
