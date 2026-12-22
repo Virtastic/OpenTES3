@@ -30,6 +30,14 @@ it shows *where* something changed, never whether it is better. Frame times on t
 | 9 | **Fine grain up close** (OT3-2213), indoors only | step `light`, `grain`: `arrille-wall`; `arrille` is the control | the wall has a surface at arm's length | a small copy of the painting repeated; a seam; **the face, hair or clothes in `arrille` change: they must not** | mid and high, not on integrated graphics; 0.3 to 0.5 ms on such a chip (estimate), less here |
 | 10 | **Calmer relief on walls** (OT3-2511) | step `relief`, about 17:00: `relief-adobe` (biggest change), `relief-telvanni` (likeliest to be too strong) | plaster lies flat; stones stand out of their joints a little | a wall like foil; stones that stick out too far; light joints that stand up | mid and high; nothing per frame, made while loading |
 
+**Repaired meshes** (OT3-2480), step `light`, at the end of `s2005/light-looks.html` under "Repaired meshes". Single pictures, no "before":
+
+| picture | where | good | fault |
+|---|---|---|---|
+| `mages-stairs` (shows the most) | Balmora, Guild of Mages: the wall of the stairs from behind | a whole wall | a hole one can look through |
+| `arrille-brace` | Arrille's Tradehouse, upstairs: the slanted brace under the beam | a whole piece of wood | a missing side |
+| `barrow-rock` | Eddard Barrow, Solstheim: the vault over the way in | rock on every face | grey streaks. It may be missing: a wolf skeleton can attack during the picture. That is no fault of the mesh |
+
 ## C. The whole picture beside the original (5 minutes)
 
 Step `retail`: `s2145/index.html`: the original (an imitation), high, mid, low in one row. Not a question, but five faults of the last build must be gone:
@@ -55,5 +63,5 @@ Step `retail`: `s2145/index.html`: the original (an imitation), high, mid, low i
 ## Not in these pictures
 
 - **People easing from one movement into the next** (row 72): not for Christmas. Two engine faults come first (OT3-2571), and nobody has fixed them.
-- May follow if the graphics card is free: grain outdoors, the other three relief walls, the first ten minutes, the films of movements, three pictures of repaired meshes. No answer is needed for them.
+- May follow if the graphics card is free: grain outdoors, the other three relief walls, the first ten minutes, the films of movements. No answer is needed for them.
 - **Nobody can judge these at Christmas, so they stay off:** softer ground far away on low (`aniso=8`, row 74), shoreline, foam, haze and moonlight on low, grass (rows 45, 62), lamp posts from afar, banks mirrored in water.
