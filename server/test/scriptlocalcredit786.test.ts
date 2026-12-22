@@ -75,12 +75,20 @@ test('789: the local that makes the line above answer is credited with the rewar
   assert.deepEqual(names(line('done', [is('givenDocuments', 1), choice])), [], 'an answer to a choice, not to the topic');
 });
 
+const skip = MW === undefined || !existsSync(join(MW, 'Bloodmoon.esm'));
+type Line = { result?: string };
+type Scanned = { quests: Record<string, { stages?: (number | string)[]; creditLocals?: Record<string, string[]> }>; scriptClasses: object };
+/** The three masters, read and scanned once for this file. */
+let read: Promise<{ db: { scripts: Map<string, string>; placed: Map<string, unknown>; dials: Map<string, { type: number; infos: Map<string, Line> }> }; scanned: Scanned }> | undefined;
+const retail = () => (read ??= (async () => {
+  // @ts-ignore -- a plain .mjs tool, no types
+  const { defaultContentList } = await import('../tools/content-args.mjs') as { defaultContentList(d: string): string[] };
+  return { db: sq.load(defaultContentList(MW!)) as never, scanned: sq.scan(defaultContentList(MW!)) as Scanned };
+})());
+
 test('786, 787, 789: on the retail data that is Boethiah\'s shrine and the bear, and the friend is credited 70 with Goldbrand and with it',
-  { skip: MW === undefined || !existsSync(join(MW, 'Bloodmoon.esm')) }, async () => {
-    // @ts-ignore -- a plain .mjs tool, no types
-    const { defaultContentList } = await import('../tools/content-args.mjs') as { defaultContentList(d: string): string[] };
-    const db = sq.load(defaultContentList(MW!));
-    const scanned = sq.scan(defaultContentList(MW!)) as { quests: Record<string, { creditLocals?: Record<string, string[]> }>; scriptClasses: object };
+  { skip }, async () => {
+    const { db, scanned } = await retail();
     assert.deepEqual(sq.scriptCreditLocals(db.scripts, scanned.scriptClasses, db.placed), {
       da_boethiah: { 70: ['state@c:320831:0'] },
       bm_beasts: { 30: ['companion@c:19439:2'], 40: ['companion@c:19439:2'] },
@@ -94,3 +102,35 @@ test('786, 787, 789: on the retail data that is Boethiah\'s shrine and the bear,
     const seen = s.write('first', 'da_boethiah', 70)['friend']!;
     assert.deepEqual([seen.stage, seen.items], [70, { katana_goldbrand_unique: 1 }]);
   });
+
+// The stages an NPC's line writes as it takes something from the player: a party of four stands at the stage before. One
+// of them hands in; then a friend does the same with their own copy.
+test('a party of four at each hand-in of the three games: all of them or none are credited, and nobody is paid twice', { skip }, async () => {
+  const { db, scanned } = await retail();
+  const tables = buildEffectTables(scanned as never, scanned.quests as never);
+  const FOUR = ['writer', 'f1', 'f2', 'f3'], friends = FOUR.slice(1);
+  const seen = new Set<string>(), wrong: string[] = [];
+  let all = 0, own = 0;
+  for (const { type, infos } of db.dials.values()) for (const { result } of type === 4 ? [] : infos.values()) {
+    const text = String(result ?? '').replace(/;.*$/gm, '');
+    if (!/player"?\s*->\s*removeitem/i.test(text)) continue;
+    for (const m of text.matchAll(/^\s*journal[\s,]+"?([\w']+)"?[\s,]+(\d+)/gim)) {
+      const q = m[1]!.toLowerCase(), stage = Number(m[2]), key = `${q} ${stage}`;
+      const before = (scanned.quests[q]?.stages ?? []).map(Number).filter((n) => n < stage);
+      if (seen.has(key) || before.length === 0) continue;
+      seen.add(key);
+      const s = creditServer(FOUR, tables);
+      for (const who of FOUR) s.setJournal(who, q, Math.max(...before));
+      const first = s.write('writer', q, stage);
+      const got = friends.filter((f) => first[f]!.stage === stage).length;
+      if (got === friends.length) all++; else if (got === 0) own++; else wrong.push(`${key}: ${got} of 3 friends credited`);
+      if (new Set(friends.map((f) => JSON.stringify(first[f]!.items))).size > 1) wrong.push(`${key}: the friends got different things`);
+      if (got === 0 && Object.keys(first.f1!.items).length) wrong.push(`${key}: paid without the stage`);
+      const second = s.write('f1', q, stage);
+      for (const who of FOUR) if (Object.keys(second[who]!.items).length) wrong.push(`${key}: ${who} is paid again when a friend hands in too`);
+      if (second.f1!.stage !== stage || second.writer!.stage !== stage) wrong.push(`${key}: the friend's own hand-in did not count`);
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 10), []);
+  assert.ok(all > 200 && own > 50, `it looked at the hand-ins: ${all} credited to all, ${own} each on their own`);
+});
