@@ -61,6 +61,31 @@ test('s1711: the page sends the fed objects.frag miss to WebGL2 and leaves the s
   assert.equal(s.FELL_LINE, '[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:wgsl-miss)');
 });
 
+test('s1713: nobody but levelled spots at the default start, and its readers fit the lines', { skip }, async () => {
+  const s = await load(fileOf('s1713'));
+  assert.match('[log] [17:11:09.603 I] Loading cell Ashlands Region (0, 0)', s.DEFAULT_START);
+  assert.doesNotMatch('Loading cell Ashlands Region (0, -1)', s.DEFAULT_START);
+  assert.match(readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'scene.cpp'), 'utf8'), /"Loading cell " << cell\.getCell\(\)->getDescription\(\)/);
+  const ev = (event: string, cellKey: string) => JSON.stringify({ ts: 't', level: 'info', event, id: 2, cellKey });
+  assert.deepEqual(s.cellsAfterResume([ev('player.cell_change', '0,0'), ev('player.resume', '-2,-9'), ev('player.cell_change', '-2,-9')].join('\n')), ['-2,-9']);
+  assert.deepEqual(s.cellsAfterResume([ev('player.resume', '-2,-9'), ev('player.cell_change', '0,0')].join('\n')), ['0,0']);
+  const mw = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => d && existsSync(join(d, 'Morrowind.esm')));
+  if (!mw) return; // the release line is printed only for somebody held (global.lua bootQuietTick)
+  const { readRecords, sub, zstr } = await load(join(ROOT, 'server', 'tools', 'esm-reader.mjs'));
+  const kind = new Map<string, string>(), near: string[] = [];
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(mw, f))) {
+    if (['NPC_', 'CREA', 'LEVC'].includes(r.type)) kind.set(zstr(sub(r, 'NAME')).toLowerCase(), r.type);
+    if (r.type !== 'CELL') continue;
+    const d = sub(r, 'DATA');
+    if (d.readUInt32LE(0) & 1 || Math.abs(d.readInt32LE(4)) > 1 || Math.abs(d.readInt32LE(8)) > 1) continue;
+    let inRef = false;
+    for (const [n, b] of r.subs) { if (n === 'FRMR') inRef = true; else if (inRef && n === 'NAME') near.push(zstr(b).toLowerCase()); }
+  }
+  const kinds = near.map((id) => kind.get(id)).filter(Boolean);
+  assert.ok(kinds.length > 40, `${kinds.length} actor spots around 0,0`);
+  assert.deepEqual([...new Set(kinds)], ['LEVC']);
+});
+
 test('s1715: the seed lands, and the page drops exactly the expected keys per renderer', { skip }, async () => {
   const s = await load(fileOf('s1715'));
   const c: Record<string, any> = {};
