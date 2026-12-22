@@ -29,6 +29,7 @@
 import { RETAIL, STEP, killUntil, srvEvents, standingExpr } from './_phase.mjs';
 import { converse, findings, jump, pair, reaches, relogBoth, seam, stageByHook, stageNow, stored, storedStage, MARKS } from './_trib.mjs';
 import { ensureDisposition } from './_mq.mjs';
+import { toughen } from './_journey.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -64,6 +65,7 @@ export default async function run(ctx) {
   // --- 2. A kills Urven Davor: a fork, A's fact only.
   const forks0 = srvEvents(ctx, 'phase.fork').length;
   seam(ctx, a, `kills ${KILLED} by hitn: blows`);
+  await toughen(ctx, a, 3); // three armed thugs against a new character: a death would send A back to Seyda Neen
   const k = await killUntil(ctx, a, KILLED, { dmg: 60, budgetMs: 120_000 });
   if (k.n < 0) throw new Error(`${a.name} never killed ${KILLED} (${k.how})`);
   if (!srvEvents(ctx, 'phase.fork').slice(forks0)[0]) f.add(`${a.name}'s blow on ${KILLED} forked nothing (racistSafe makes the three phase refs)`);
@@ -73,6 +75,8 @@ export default async function run(ctx) {
 
   // --- 3. B persuades Ethys Savil.
   await ensureDisposition(ctx, b, TALKED, 60);
+  // Her first greeting (Talked to PC = 0) is "push off" at any disposition: the persuaded one is the second.
+  await converse(ctx, b, TALKED, []);
   await converse(ctx, b, TALKED, []);
   await reaches(b, QUEST, 15, `${b.name}'s persuaded ${TALKED}`);
   await ctx.sleep(3_000);
