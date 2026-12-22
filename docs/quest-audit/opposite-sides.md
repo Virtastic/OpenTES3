@@ -63,7 +63,7 @@ The same question for people who live but are no longer where a friend needs the
 
 | what a quest does to them | people | who gets it in a party | verdict |
 |---|---|---|---|
-| sent away, and changed again at a later stage of the same quest | 26 | the quest's player and friends at the same step | fixed 1182, 1183 (ten people by name) |
+| sent away, and changed again at a later stage of the same quest | 26 | the quest's player and friends at the same step | fixed 1182, 1183 (twelve people by name) |
 | hidden, moved or killed by a quest's stage or script, and speak in another quest | 48 | the same; a friend not on that quest gets nothing | fine in their own world; beside the leader: decision B |
 | told to follow (escorts, bought and freed slaves) | 65 people and creatures | friends on the walk; a guest gets the NPC back (496) | fixed 1184 |
 | set fighting by a line or script | 84 people and creatures | a private copy for the party present (358, 625, 189); if they die in it, 1180 and 1181 decide | fine |
