@@ -4983,6 +4983,10 @@ return guard.script({
                 tickStep('av.stuckArrowTick', av.stuckArrowTick) -- OT3-1063 finding 294
                 tickStep('objects.tick', function() objects.tick(now) end)
                 tickStep('actors.tick', function() actors.tick(now) end)
+                if now - (av.duelTagsAt or 0) >= 1 then -- finding 976
+                    av.duelTagsAt = now
+                    tickStep('actors.tagDuelCompanions', function() actors.tagDuelCompanions(av.pvpAble) end)
+                end
                 tickStep('actors.knockoutTick', actors.knockoutTick) -- OT3-451: OnKnockout for the fighters only
                 tickStep('quests.tick', function() quests.tick(now) end)
                 tickStep('combat.pollLaunches', function() combat.pollLaunches(now) end) -- OT3-517: our shots, for the others' screens

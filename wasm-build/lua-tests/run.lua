@@ -32842,6 +32842,42 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+-- Finding 976: a duellist's quest companion, who stands in one version of the place only, meets the opponent.
+print('actors.lua -- the companion of a duellist meets the opponent across their worlds (finding 976)')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = true })
+  local mp = package.loaded['openmw.mp']
+  local tags = { quest = { 'kA' }, plain = {}, other = { 'kC' } }
+  local function body(id) return { id = id, isValid = function() return true end } end
+  mp.refPhases = function(o) return tags[o.id] or {} end
+  mp.setRefPhases = function(o, keys) tags[o.id] = keys end
+  local actors = require('scripts.mp.actors')
+  local follows = { [1] = { a = { obj = body('quest') }, b = { obj = body('plain') } }, [3] = { c = { obj = body('other') } } }
+  actors.followersOf = function(pid) return follows[pid] or {} end
+  local function of(id) return table.concat(tags[id], ' ') end
+  local tag = actors.tagDuelCompanions or function() end
+  local ps = { gen = 1, sets = { kA = 3 } }
+  tag({ ['1'] = true, ['4'] = true })
+  check('finding 976: the quest companion of a duellist carries the key the duellists share', of('quest') == 'kA pvp', of('quest'))
+  check('finding 976: ...one that stands in every version needs none', of('plain') == '', of('plain'))
+  check('finding 976: ...and nobody else gets it', of('other') == 'kC', of('other'))
+  check('finding 976: ...it is still streamed to its own world', actors.actorTagId(ps, {}, body('quest'), 10) == 3)
+  tag({ ['1'] = true, ['4'] = true })
+  check('finding 976: ...once', of('quest') == 'kA pvp', of('quest'))
+  tags.quest = { 'kA' } -- the server named the cell's tags again
+  tag({ ['1'] = true, ['4'] = true })
+  check('finding 976: ...and again when the cell is tagged anew', of('quest') == 'kA pvp', of('quest'))
+  tag({})
+  check('finding 976: the key goes with the duel', of('quest') == 'kA', of('quest'))
+  tag({ ['1'] = true }); follows[1] = {}; tag({ ['1'] = true })
+  check('finding 976: ...and with the companion who leaves', of('quest') == 'kA', of('quest'))
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('finding 976: global.lua keeps it up', gl:find('actors.tagDuelCompanions(av.pvpAble)', 1, true) ~= nil)
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 -- OT3-1596 (finding 132): the used greater powers are reported on change and put back whole at
 -- the restore, so a relog no longer recharges them (and a character switch drops the last one's).
 print('identity.lua -- OT3-1596 used greater powers: reported on change, restored whole at join')

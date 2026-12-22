@@ -638,7 +638,8 @@ local function actorTagId(ps, tracked, obj, now)
         -- held back for good: frozen on its owner's screen. Streamed by its phase keys alone.
         local sorted = {}
         for _, k in ipairs(keys) do
-            if type(k) ~= 'string' or k:sub(1, 4) ~= 'own:' then sorted[#sorted + 1] = k end
+            -- Finding 976: 'pvp' (tagDuelCompanions below) is a collision key too.
+            if type(k) ~= 'string' or (k:sub(1, 4) ~= 'own:' and k ~= 'pvp') then sorted[#sorted + 1] = k end
         end
         if #sorted > 0 then
             table.sort(sorted)
@@ -2592,6 +2593,45 @@ local followersOf = {}
 
 function actors.followersOf(playerId)
     return followersOf[playerId] or {}
+end
+
+-- Finding 976: A DUEL ACROSS TWO WORLDS IS THE COMPANION'S TOO. The two players carry one shared key while
+-- they may fight (finding 970, global.lua applyAvatarPhase); a quest companion who stands in its leader's
+-- version of the place only had none, so it and the opponent walked through each other's blows. `able`
+-- = avatars.lua pvpAble, {[player id string] = true}. Again each second: a cell's tags are set whole
+-- (objects.lua applyPhaseRefs), and companions come and go. An untagged one meets everybody already.
+local duelTagged = {} -- obj.id -> the actor
+function actors.tagDuelCompanions(able)
+    if not (mp.isSystem() and mp.refPhases and mp.setRefPhases) then return end
+    if next(able) == nil and next(duelTagged) == nil then return end
+    local now = {}
+    for pid in pairs(able) do
+        for _, f in pairs(actors.followersOf(tonumber(pid))) do
+            pcall(function()
+                if not f.obj:isValid() then return end
+                local keys, out = mp.refPhases(f.obj), {}
+                if type(keys) ~= 'table' or #keys == 0 then return end
+                now[f.obj.id] = f.obj
+                for _, k in ipairs(keys) do
+                    if k == 'pvp' then return end
+                    out[#out + 1] = k
+                end
+                out[#out + 1] = 'pvp'
+                mp.setRefPhases(f.obj, out)
+            end)
+        end
+    end
+    for id, obj in pairs(duelTagged) do
+        if not now[id] then
+            pcall(function()
+                if not obj:isValid() then return end
+                local out = {}
+                for _, k in ipairs(mp.refPhases(obj)) do if k ~= 'pvp' then out[#out + 1] = k end end
+                mp.setRefPhases(obj, out)
+            end)
+        end
+    end
+    duelTagged = now
 end
 
 -- OT3-1063 (finding 200): object id -> the player id each tracked companion follows or escorts.
