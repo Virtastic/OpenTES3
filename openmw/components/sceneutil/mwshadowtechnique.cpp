@@ -857,6 +857,7 @@ MWShadowTechnique::MWShadowTechnique(const MWShadowTechnique& vdsm, const osg::C
 {
     _shadowRecievingPlaceholderStateSet = new osg::StateSet;
     _enableShadows = vdsm._enableShadows;
+    _singleBuffered = vdsm._singleBuffered;
     mSetDummyStateWhenDisabled = vdsm.mSetDummyStateWhenDisabled;
 }
 
@@ -1051,8 +1052,8 @@ void SceneUtil::MWShadowTechnique::copyShadowStateSettings(osgUtil::CullVisitor&
 {
     for (const auto& sd : vdd->getShadowDataList())
     {
-        assignValidRegionSettings(cv, sd->_camera, sd->_sm_i, vdd->_uniforms[cv.getTraversalNumber()%2]);
-        assignShadowStateSettings(cv, sd->_camera, sd->_sm_i, vdd->_uniforms[cv.getTraversalNumber()%2]);
+        assignValidRegionSettings(cv, sd->_camera, sd->_sm_i, vdd->_uniforms[bufferIndex(cv.getTraversalNumber())]);
+        assignShadowStateSettings(cv, sd->_camera, sd->_sm_i, vdd->_uniforms[bufferIndex(cv.getTraversalNumber())]);
     }
 }
 
@@ -1146,7 +1147,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         return;
     }
     
-    Uniforms& vddUniforms = vdd->_uniforms[cv.getTraversalNumber() % 2];
+    Uniforms& vddUniforms = vdd->_uniforms[bufferIndex(cv.getTraversalNumber())];
 
     ShadowSettings* settings = getShadowedScene()->getShadowSettings();
 
@@ -3474,13 +3475,13 @@ osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependen
 
     stateset->setTextureAttributeAndModes(0, _fallbackBaseTexture.get(), osg::StateAttribute::ON);
 
-    for(const auto& uniform : _uniforms[traversalNumber % 2])
+    for(const auto& uniform : _uniforms[bufferIndex(traversalNumber)])
     {
         OSG_INFO<<"addUniform("<<uniform->getName()<<")"<<std::endl;
         stateset->addUniform(uniform);
     }
 
-    for(const auto& uniform : vdd._uniforms[traversalNumber % 2])
+    for(const auto& uniform : vdd._uniforms[bufferIndex(traversalNumber)])
     {
         OSG_INFO<<"addUniform("<<uniform->getName()<<")"<<std::endl;
         stateset->addUniform(uniform);

@@ -168,6 +168,11 @@ namespace SceneUtil
         sInstance = this;
     }
 
+    void ShadowManager::setSingleBuffered(bool single)
+    {
+        mShadowTechnique->setSingleBuffered(single);
+    }
+
     ShadowManager::~ShadowManager()
     {
         if (Stereo::getStereo())

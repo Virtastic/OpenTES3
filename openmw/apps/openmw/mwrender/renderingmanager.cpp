@@ -249,6 +249,13 @@ namespace MWRender
         resourceSystem->getSceneManager()->setAdjustCoverageForAlphaTest(
             Settings::shaders().mAdjustCoverageForAlphaTest);
 
+        // OT3-2413 (finding 1320): the web build draws each frame before the next update (SingleThreaded, engine.cpp).
+#ifdef __EMSCRIPTEN__
+        const bool stableSceneState = Settings::shaders().mWebStableSceneState;
+#else
+        const bool stableSceneState = false;
+#endif
+
         // Let LightManager choose which backend to use based on our hint.
         // Ultimately dependent on support for various OpenGL extensions.
         osg::ref_ptr<SceneUtil::LightManager> sceneRoot = new SceneUtil::LightManager(
@@ -259,6 +266,7 @@ namespace MWRender
                 .mLightFadeStart = Settings::shaders().mLightFadeStart,
                 .mLightRadiusMultiplier = Settings::shaders().mLightRadiusMultiplier,
                 .mStableLightSets = Settings::shaders().mWebStableLightSets,
+                .mSingleBuffered = stableSceneState,
             },
             resourceSystem);
 
@@ -391,10 +399,13 @@ namespace MWRender
         mObjectPaging = chunkMgr.mObjectPaging.get();
 
         mStateUpdater = new SceneUtil::StateUpdater();
+        mStateUpdater->setSingleBuffered(stableSceneState);
         sceneRoot->addUpdateCallback(mStateUpdater);
 
         mSharedUniformStateUpdater = new SceneUtil::SharedUniformStateUpdater(Settings::fog().mSkyBlendingStart);
+        mSharedUniformStateUpdater->setSingleBuffered(stableSceneState);
         rootNode->addUpdateCallback(mSharedUniformStateUpdater);
+        mShadowManager->setSingleBuffered(stableSceneState);
 
         mPerViewUniformStateUpdater = new SceneUtil::PerViewUniformStateUpdater(mResourceSystem->getSceneManager(),
             mResourceSystem->getSceneManager()->getShaderManager().reserveGlobalTextureUnits(

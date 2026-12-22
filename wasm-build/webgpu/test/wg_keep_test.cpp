@@ -800,6 +800,35 @@ namespace
         CHECK(full.take(1, nullptr, 2, empty)->leaf == 1);
     }
 
+    // OT3-2413 (finding 1320): the graph's nodes made anew, by whether the state above the scene stays one object.
+    void graphChurn()
+    {
+        const auto run = [](bool turns, bool moves) {
+            K::GraphChurn c;
+            static int root[2], light[3], mesh[40];
+            std::size_t looked = 0;
+            for (std::uint64_t f = 0; f < 70; ++f)
+            {
+                c.start(f);
+                if (!c.collecting())
+                    continue;
+                ++looked;
+                for (int i = 0; i < 40; ++i)
+                {
+                    const int l = moves && i == 0 ? static_cast<int>(f % 2) + 1 : 0;
+                    const void* path[3] = { &root[turns ? f % 2 : 0], &light[l], &mesh[i] };
+                    c.add(path, 3);
+                    c.add(path, 3); // a second leaf or pass under it: the same node
+                }
+            }
+            CHECK(looked == 4); // frames 0, 1, 64 and 65 of 70
+            return std::pair<std::size_t, std::size_t>{ c.made(), c.nodes() };
+        };
+        CHECK((run(true, false) == std::pair<std::size_t, std::size_t>{ 40, 40 }));
+        CHECK((run(false, false) == std::pair<std::size_t, std::size_t>{ 0, 40 }));
+        CHECK((run(false, true) == std::pair<std::size_t, std::size_t>{ 1, 40 }));
+    }
+
     void switches()
     {
         K::Backoff b;
@@ -836,6 +865,7 @@ int main()
     binStates();
     memoAndReplay();
     slots();
+    graphChurn();
     switches();
     std::printf("wg_keep_test: %d checks, %d failed\n", omwcheck::passes() + omwcheck::failures(), omwcheck::failures());
     return omwcheck::failures() ? 1 : 0;

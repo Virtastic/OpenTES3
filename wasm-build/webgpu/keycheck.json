@@ -140,6 +140,7 @@
    "lightdist",
    "lightquad",
    "lightsets",
+   "stablestate",
    "lodfactor",
    "membudget",
    "memcap",

@@ -71,6 +71,12 @@ namespace SceneUtil {
         /** Clean scene graph from any shadow technique specific nodes, state and drawables.*/
         void cleanSceneGraph() override;
 
+        /** OT3-2413: one receiver StateSet and uniform list instead of two that take turns (only without a draw thread;
+        * see StateSetUpdater::setSingleBuffered). Before the first cull. */
+        void setSingleBuffered(bool single) { _singleBuffered = single; }
+
+        unsigned int bufferIndex(unsigned int traversalNumber) const { return _singleBuffered ? 0 : traversalNumber % 2; }
+
         virtual void enableShadows();
 
         virtual void disableShadows(bool setDummyState = false);
@@ -217,7 +223,7 @@ namespace SceneUtil {
 
             ShadowDataList& getShadowDataList() { return _shadowDataList; }
 
-            osg::StateSet* getStateSet(unsigned int traversalNumber) { return _stateset[traversalNumber % 2].get(); }
+            osg::StateSet* getStateSet(unsigned int traversalNumber) { return _stateset[_viewDependentShadowMap->bufferIndex(traversalNumber)].get(); }
 
             virtual void releaseGLObjects(osg::State* = 0) const;
 
@@ -308,6 +314,7 @@ namespace SceneUtil {
         osg::Vec3d                              mCastDirection;
 
         bool                                    _enableShadows;
+        bool                                    _singleBuffered = false; // OT3-2413
         bool                                    mSetDummyStateWhenDisabled;
 
         double                                  _splitPointUniformLogRatio = 0.5;

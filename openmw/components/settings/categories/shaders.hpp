@@ -82,6 +82,7 @@ namespace Settings
         SettingValue<bool> mPbrGlass{ mIndex, "Shaders", "pbr glass" };
         SettingValue<bool> mPbrPainted{ mIndex, "Shaders", "pbr painted" };
         SettingValue<bool> mWebStableLightSets{ mIndex, "Shaders", "web stable light sets" };
+        SettingValue<bool> mWebStableSceneState{ mIndex, "Shaders", "web stable scene state" };
         // OT3-2059: an interior lamp's ambient share (lightutil.cpp). Per-light data, not a define.
         SettingValue<float> mWebLampAmbient{ mIndex, "Shaders", "web lamp ambient", makeClampSanitizerFloat(0, 0.5f) };
         // OT3-1178: interior shadows fall away from the lamps (renderingmanager.cpp updateLampShadows). Not a define.

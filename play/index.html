@@ -5260,6 +5260,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // OT3-1513 (QA only, as ?dither): ?lightsets=0 builds a fresh light-list StateSet per frame for one
            // boot (the A/B's base); ?lightsets=1 writes the default explicitly.
            (/[?&]lightsets=([01])(?:&|$)/.test(location.search) ? 'web stable light sets = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
+           // OT3-2413 (QA only, as ?lightsets): ?stablestate=0 lets the state above the whole scene (fog, shared
+           // uniforms, shadows) take turns between two objects again for one boot (the A/B's base).
+           (/[?&]stablestate=([01])(?:&|$)/.test(location.search) ? 'web stable scene state = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
            // max lights: the point lights one object (a terrain chunk, a merged object-paging chunk, a
            // mesh) is lit by; the nearest by radius/distance win when more reach it
            // (lightmanager.cpp LightListCallback). OT3-1045 (OT3-1032, "dark to light"): 16 was not

@@ -1831,6 +1831,7 @@ namespace
     void dropKeepReplay(omw::wg::keep::Record& r);
     void sweepSharedBlocks(); // OT3-1029 (round 13)
     void sweepKeptDraws(); // OT3-1875
+    void startGraphChurn(); // OT3-2413
 
     // ---- the recorder ----------------------------------------------------------------------------
     struct Recorder
@@ -2070,6 +2071,7 @@ namespace
             ++gKeepFrame; // OT3-1029 (round 11): the kept draws' per-frame memos start over
             sweepKeptDraws(); // OT3-1875 (before the blocks they share)
             sweepSharedBlocks(); // OT3-1029 (round 13)
+            startGraphChurn(); // OT3-2413
             ++gKeepSerial;
             applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
@@ -2496,6 +2498,14 @@ namespace
         }
     } gKeepMemo;
 
+    omw::wg::keep::GraphChurn gGraphChurn; // OT3-2413
+    void startGraphChurn()
+    {
+        gGraphChurn.start(gKeepFrame);
+        omw::wg::perf::gGraphNodes = gGraphChurn.nodes();
+        omw::wg::perf::gGraphMade = gGraphChurn.made();
+    }
+
     omw::wg::keep::SetHash keepSetHash(const osg::StateSet& ss)
     {
         bool fresh = false;
@@ -2526,6 +2536,8 @@ namespace
             osg::StateAttribute::TEXTURE, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, out);
         if (!parent) // AutoDepth mirrors every depth function under the engine's reverse-Z (glStateOf)
             out.structure = omw::wg::keep::mix(out.structure, SceneUtil::AutoDepth::isReversed() ? 1 : 2);
+        if (gGraphChurn.collecting() && !out.overflow) // OT3-2413
+            gGraphChurn.add(out.sets.data(), out.depth);
         return out;
     }
 

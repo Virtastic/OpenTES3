@@ -58,6 +58,9 @@ namespace SceneUtil
         // OT3-2420: who gets the scene camera's shadow maps of each frame.
         void setPostSunShadow(PostSunShadow* post);
 
+        // OT3-2413 (finding 1320): one receiver StateSet instead of two that take turns (no draw thread only).
+        void setSingleBuffered(bool single);
+
         bool isOutdoors() const { return mOutdoors; }
 
         // OT3-1178: where an interior's shadows come from (toward the light, unit length); outdoors the sun's own.

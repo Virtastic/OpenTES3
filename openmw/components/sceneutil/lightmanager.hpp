@@ -185,6 +185,9 @@ namespace SceneUtil
         // OT3-1513 (SG1): keep the light-list StateSets across frames ([Shaders] web stable light sets).
         // Off here so the editor and the unit tests keep the per-frame cache; the game passes the setting.
         bool mStableLightSets = false;
+        // OT3-2413 (finding 1320): one StateSet for the sun, above the whole scene, instead of two that take turns
+        // ([Shaders] web stable scene state). Only without a draw thread; per-object lighting only.
+        bool mSingleBuffered = false;
     };
 
     class LightManagerCullCallback;
@@ -245,6 +248,8 @@ namespace SceneUtil
         osg::ref_ptr<osg::Light> getSunlight();
 
         bool getClusteredLighting() const;
+
+        bool isSingleBuffered() const { return mSingleBuffered; } // OT3-2413
 
         int getMaxLights() const;
 
@@ -312,6 +317,7 @@ namespace SceneUtil
         };
         std::map<std::vector<int>, LightSetEntry> mLightListStateSetCache;
         bool mStableLightSets = false;
+        bool mSingleBuffered = false; // OT3-2413
         // OT3-1513: this frame's (camera, view) pairs in cull order, for viewSlot(). Cleared in update().
         std::vector<std::pair<const osg::Camera*, osg::Matrix>> mViewSlots;
         size_t mLightSetsNew = 0; // StateSets allocated since the last __omwLightStats publish

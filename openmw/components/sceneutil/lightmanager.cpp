@@ -302,7 +302,9 @@ namespace SceneUtil
             }
         }
 
-        auto& stateset = cache.mStateSet[frameId];
+        // OT3-2413: (the clustered path's buffers take turns with it)
+        const size_t stateId = node->isSingleBuffered() && !node->getClusteredLighting() ? 0 : frameId;
+        auto& stateset = cache.mStateSet[stateId];
 
         if (!stateset)
         {
@@ -469,6 +471,7 @@ namespace SceneUtil
 
         updateSettings(settings.mLightRadiusMultiplier, settings.mMaximumLightDistance, settings.mLightFadeStart);
         mStableLightSets = settings.mStableLightSets;
+        mSingleBuffered = settings.mSingleBuffered;
     }
 
     LightManager::LightManager(const LightManager& copy, const osg::CopyOp& copyop)
@@ -485,6 +488,7 @@ namespace SceneUtil
         , mPPLightBuffer(copy.mPPLightBuffer)
     {
         mStableLightSets = copy.mStableLightSets;
+        mSingleBuffered = copy.mSingleBuffered;
     }
 
     bool LightManager::getClusteredLighting() const

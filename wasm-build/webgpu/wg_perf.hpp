@@ -1388,6 +1388,10 @@ namespace omw::wg::perf
         }
         return out;
     }
+    // OT3-2413: the cull's state graph nodes with a draw, and those the frame before did not have (made anew and
+    // the old ones freed; wg_keep.hpp GraphChurn: of the last two frames looked at).
+    inline std::size_t gGraphNodes = 0;
+    inline std::size_t gGraphMade = 0;
     inline std::uint64_t gKeptDraws = 0; // the scene's kept draws since the start (osg-bench's share)
     // OT3-1029 (round 13): kept draws' shared blocks (wg_keep.hpp Shared): the records that joined one, the
     // shared blocks made, and their syncs (a chain's levels moved: read once for every record sharing it).

@@ -4795,6 +4795,8 @@ namespace OmwWgpu
                     w.avg(&FramePerf::keptDraws), w.keepMissesAvg(), w.avg(&FramePerf::keepRecords), w.keepMissesAvg(1),
                     w.keepMissesAvg(2), w.keepMissesAvg(3), w.keepMissesAvg(4), w.keepMissesAvg(5), w.keepMissesAvg(6),
                     w.keepMissesAvg(8));
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { graphNodes: $0, graphMade: $1 }); },
+                    double(omw::wg::perf::gGraphNodes), double(omw::wg::perf::gGraphMade)); // OT3-2413
                 EM_ASM({ globalThis.__omwWgpuPerf.unkept = UTF8ToString($0); }, unkept.c_str()); // OT3-2277
                 // OT3-1793: the window's health sums for [telemetry] (missModules= ... texSkipped=), not per frame.
                 I.health.addTotals(I.pipelineStats.deferredDraws, I.pipelineStats.asyncFailed, gTexSkipped);

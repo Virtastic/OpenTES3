@@ -32,7 +32,7 @@ namespace SceneUtil
             }
         }
 
-        osg::ref_ptr<osg::StateSet> stateset = mStateSetsUpdate[nv->getTraversalNumber() % 2];
+        osg::ref_ptr<osg::StateSet> stateset = mStateSetsUpdate[bufferIndex(nv->getTraversalNumber(), mSingleBuffered)];
         apply(stateset, nv);
         node->setStateSet(stateset);
         traverse(node, nv);
@@ -81,6 +81,7 @@ namespace SceneUtil
 
     StateSetUpdater::StateSetUpdater(const StateSetUpdater& copy, const osg::CopyOp& copyop)
         : SceneUtil::NodeCallback<StateSetUpdater>(copy, copyop)
+        , mSingleBuffered(copy.mSingleBuffered)
     {
     }
 
