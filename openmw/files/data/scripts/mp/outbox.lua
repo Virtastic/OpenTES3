@@ -85,6 +85,7 @@ end
 -- things a later session (or a restarted server) may number differently: those are not stored.
 local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
     TopicsLearned = true, WorldMapExplored = true, MapShown = true, ItemGain = true,
+    GlobalScriptsUpdate = true, GlobalScriptVars = true, -- finding 1156: the scripts a stage's line started
     DialogueMenu = true } -- finding 436: kept with the stage it belongs to
 
 -- OT3-1063 finding 406: ONE SLOT, MANY TABS. localStorage is per origin, so every tab of this

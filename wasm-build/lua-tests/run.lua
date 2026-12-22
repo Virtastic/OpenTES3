@@ -3352,6 +3352,51 @@ do
   check('469: no binding, no targets, the list still goes', ups[#ups].started[1] == 'sleepers' and ups[#ups].targets == nil)
 end
 
+-- Findings 1156, 1157: a page closed, reloaded or cut off in the seconds after a quest line.
+print('quests.lua -- what a line did goes out with its stage; a stored tail is this page\'s too')
+do
+  local function page(pre)
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    package.loaded['scripts.mp.outbox'] = nil
+    env = stubs.install({})
+    local st = { running = {}, onNpc = {}, factions = {}, engine = {}, globals = {} }
+    env.mp.runningGlobalScripts = function() return st.running end
+    env.mp.startGlobalScript = function(id, _, _, rec)
+      st.running[#st.running + 1] = id
+      st.onNpc[string.lower(id)] = rec or false
+    end
+    env.world.mwscript.getGlobalVariables = function() return st.globals end
+    if pre then pre(env, st) end
+    quests = require('scripts.mp.quests')
+    quests.init({ playerFn = function() return st.player end })
+    st.sent = function(name)
+      local out = {}
+      for _, c in ipairs(env.calls.events) do if c.name == name then out[#out + 1] = c.body end end
+      return out
+    end
+    return st
+  end
+  -- HH_Stronghold: "Journal HH_Stronghold 60 / StartScript Strong_Build1_H". The list of running scripts
+  -- was looked at every 5 s, so a page closed before the next look kept the stage and lost the builder:
+  -- the stronghold was never built, and the line that starts it is never offered again.
+  local st = page()
+  quests.handlers.MP_JournalSync({ quests = {} })
+  quests.tick(100.1)
+  local before = #st.sent('GlobalScriptsUpdate')
+  st.running = { 'Strong_Build1_H' }
+  st.globals = { StoryStep = 2 }
+  quests.onQuestUpdate('hh_stronghold', 60)
+  quests.tick(100.2) -- the next frame
+  local ups = st.sent('GlobalScriptsUpdate')
+  check('finding 1156: the script a line starts is reported in the frame its stage is', #ups == before + 1
+    and ups[#ups].started[1] == 'strong_build1_h', tostring(#ups - before))
+  local gv = st.sent('GlobalVarUpdate')
+  check('finding 1156: ...and so is the story global the line sets', #gv == 1 and gv[1].name == 'storystep' and gv[1].value == 2, tostring(#gv))
+  quests.tick(100.3)
+  check('finding 1156: once', #st.sent('GlobalScriptsUpdate') == before + 1)
+end
+
 -- ============================================================ quests.lua: the bot's talk activates the NPC it measured (s717)
 print('quests.lua -- testActivateNpc takes the NPC the bot measured, and says what it saw when it finds none')
 fresh()

@@ -277,6 +277,7 @@ local LOCK_OPEN_MIN_FRAMES = 5
 local lastLockMirror = nil
 
 local nextDiffAt = 0
+local stageWritten = false -- finding 1156: this engine wrote a stage: the next tick says all its line did
 local lastMirror = 0
 local scriptedCache = {} -- recordId -> first MWScript local name (mirror; slow refresh)
 local scriptedAt = 0
@@ -424,6 +425,11 @@ function quests.onQuestUpdate(questId, stage, by)
     -- OT3-1063 (finding 011): and the speaker whose dialogue wrote it, kept in the server's log
     -- so the relog's rebuild names them (%Name), not the player.
     outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by), actor = quests.entrySpeaker(questId, stage) })
+    -- Finding 1156: A STAGE NEVER TRAVELS ALONE. The line that wrote it also starts scripts, sets story
+    -- globals, joins factions and adds topics, and is not offered again once the stage is stored. Those went
+    -- out at their own polls (1 s; the script list 5 s): a page closed or reloaded in between kept the
+    -- stage and lost the rest for good (the stronghold's builder, the sleepers' dreams, Raven Rock's clock).
+    if not mp.isSystem() then stageWritten = true end
 end
 
 -- OT3-1063 (finding 011): the speaker of this stage's journal entry on this engine (the engine
@@ -1637,7 +1643,7 @@ local function readScriptVars(script)
     return out
 end
 
-local function diffScriptVars(ids)
+local function diffScriptVars(ids, fresh)
     if mp.isSystem() then return end -- the peer's scripts serve everyone; not kept
     for id in pairs(ids) do
         if not pendingScriptVars[id] then
@@ -1650,7 +1656,12 @@ local function diffScriptVars(ids)
                     if last[k] ~= v then changed[k] = v; any = true end
                 end
                 lastScriptVars[id] = now
-                if any then mp.sendEvent('GlobalScriptVars', { id = id, vars = changed }) end
+                if any then
+                    -- Finding 1156: a new script's go behind its start (the server files none for a script it
+                    -- does not know). The rest stay plain: some tick all the time, and a one-shot costs a disk write.
+                    local body = { id = id, vars = changed }
+                    if fresh[id] then outbox.send('GlobalScriptVars', body) else mp.sendEvent('GlobalScriptVars', body) end
+                end
             end
         end
     end
@@ -1862,9 +1873,11 @@ local function diffGlobalScripts()
     end
     reportedScripts = now
     if #started > 0 or #stopped > 0 then
-        mp.sendEvent('GlobalScriptsUpdate', { started = started, stopped = stopped, targets = targets })
+        outbox.send('GlobalScriptsUpdate', { started = started, stopped = stopped, targets = targets }) -- finding 1156: a one-shot, kept over a reload
     end
-    diffScriptVars(now) -- OT3-278 (after the list: the server files vars only for listed scripts)
+    local fresh = {}
+    for _, id in ipairs(started) do fresh[id] = true end
+    diffScriptVars(now, fresh) -- OT3-278 (after the list: the server files vars only for listed scripts)
 end
 
 -- OT3-153: the class table is off, so the engine runs everything; these client-class ids (the inn
@@ -2504,6 +2517,7 @@ function quests.tick(now)
         -- OT3-278: each isolated: one that throws must not lose the entries after it.
         for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end
     end
+    if stageWritten and journalSynced then stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 end -- finding 1156
     if now >= nextDiffAt then
         nextDiffAt = shared.nextBeat(now, 'diffs')
         guard.step('quests.diffGlobals', diffGlobals)
@@ -2554,6 +2568,7 @@ function quests.reset()
     factions = {}
     factionsSeeded = false
     reportedScripts = nil -- the next world hears the full running list again
+    stageWritten = false
     quests.itemVarsReset() -- finding 594
     bounty = nil
     memberWatch = {}
