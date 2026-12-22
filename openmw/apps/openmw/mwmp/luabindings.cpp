@@ -2464,6 +2464,18 @@ namespace MWMP
             res["ft"] = stats.getFatigue().getCurrent() - ft0;
             return res;
         };
+        // Finding 591: hours slept since the last call (mwmp/puppets.hpp noteSleptHours).
+        api["takeSleptHours"] = []() { return MWMP::takeSleptHours(); };
+        // Finding 591: an actor sleeps `hours`: what a player's sleep does to every NPC near them
+        // (CellStore::rest). The peer calls it for the followers of a player who slept.
+        api["sleepRestore"] = [](const sol::object& object, double hours) {
+            if (!object.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr ptr = object.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor() || !(hours > 0) || hours > 24 * 30)
+                return;
+            MWBase::Environment::get().getMechanicsManager()->restoreDynamicStats(ptr, hours, true);
+        };
         // OT3-714: the sleep: hook's "the player is asleep" (mwmp/puppets.hpp setHookSleep).
         // "start" / "stop" set it; every call answers the state: "sleeping", "woken" (a script's
         // WakeUpPC ended it) or "off". Read by GetPCSleep through WindowManager::getPlayerSleeping.

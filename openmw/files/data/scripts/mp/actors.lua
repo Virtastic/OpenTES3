@@ -2664,6 +2664,26 @@ function actors.summonsOf(master)
     return out
 end
 
+-- OT3-1063 (finding 591): A SLEEP HEALS WHO TRAVELS WITH THE SLEEPER. Vanilla restores every NPC near
+-- when the player sleeps, takes a strider or sits in jail; here the rest ran on the sleeper's client
+-- alone, on copies, and the wounded guar or escort stayed wounded for good. The server sends the slept
+-- hours of an accepted rest; the player's own followers sleep them too. Everyone else's NPCs do not:
+-- the world did not rest.
+actors.handlers.MP_FollowersRest = function(data)
+    if not mp.isSystem() or type(data) ~= 'table' or data.id == nil then return end
+    local hours = tonumber(data.hours)
+    if not (hours and hours > 0) then return end
+    local seen = {}
+    for _, f in pairs(actors.followersOf(data.id)) do
+        pcall(function()
+            local o = f.obj
+            if not (o and o:isValid()) or seen[o.id] then return end
+            seen[o.id] = true
+            mp.sleepRestore(o, hours)
+        end)
+    end
+end
+
 function actors.forgetFollowers(playerId)
     followersOf[playerId] = nil
 end

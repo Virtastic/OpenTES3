@@ -183,6 +183,8 @@ interface M7Ctx {
   maySkipTime?(player: Player): { may: true } | { may: false; why: Msg }; // OT3-721: a coded reason
   /** OT3-108: rest/wait move a personal clock offset instead of asking for the world's. */
   restsPersonal?(): boolean;
+  /** Finding 591: the peer that simulates a cell (it heals a sleeper's followers). */
+  peerFor?(cellKey?: string): Player | undefined;
   /** OT3-278: [rules] restSky: 'shared' (absent: only whole days of a rest offset reach the
    *  client's clock) or 'personal' (the OT3-108 rule: the whole offset). */
   restSky?(): 'shared' | 'personal';
@@ -321,7 +323,7 @@ export class WorldM7 {
         const hrs = wholeRestHours(body.get('advanceHours'));
         if (reason === 'rest' && typeof hrs === 'number' && hrs >= 1) cureCheck.noteCause(player, 'rest');
         if ((reason === 'rest' || reason === 'wait') && this.ctx.restsPersonal?.()) {
-          this.personalRest(player, hrs);
+          if (this.personalRest(player, hrs)) this.followersRest(player, body.get('slept'), hrs as number);
           break;
         }
         const verdict = this.ctx.maySkipTime?.(player) ?? { may: true };
@@ -401,11 +403,11 @@ export class WorldM7 {
   }
 
   /** OT3-108: a rest/wait moves this character's clock offset, never the world's. */
-  private personalRest(player: Player, measured: unknown): void {
+  private personalRest(player: Player, measured: unknown): boolean {
     const hours = wholeRestHours(measured); // OT3-658 (a jail sentence comes straight here)
     if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0 || hours > MAX_PERSONAL_HOURS) {
       log('warn', 'time.request_dropped', { from: player.name, hours: String(hours) });
-      return;
+      return false;
     }
     let total = 0;
     this.ctx.players?.update(player.charId, (doc) => {
@@ -420,6 +422,14 @@ export class WorldM7 {
     noteTimeSkip(player, hours); // OT3-968: items recharge over the skipped hours
     log('info', 'time.personal', { from: player.name, hours, total });
     player.peer.sendEvent('TimeOffset', this.offsetBody(total));
+    return true;
+  }
+
+  /** OT3-1063 finding 591: the slept hours of an accepted rest (a bed, a trip, jail; the client's
+   *  word, never more than it skipped) go to the peer, which heals this player's followers. */
+  private followersRest(player: Player, slept: unknown, rested: number): void {
+    if (typeof slept !== 'number' || !Number.isFinite(slept) || slept <= 0) return;
+    this.ctx.peerFor?.(player.cellKey)?.peer.sendEvent('FollowersRest', { id: player.id, hours: Math.min(slept, rested) });
   }
 
   onDisconnect(playerId: number): void {

@@ -31,6 +31,7 @@
 
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace
 {
@@ -1312,6 +1313,22 @@ namespace MWMP
             return false;
         sHookSleep = 2;
         return true;
+    }
+
+    namespace
+    {
+        double sSleptHours = 0;
+    }
+
+    void noteSleptHours(double hours)
+    {
+        if (isClient() && hours > 0)
+            sSleptHours += hours;
+    }
+
+    double takeSleptHours()
+    {
+        return std::exchange(sSleptHours, 0.0);
     }
 
     namespace

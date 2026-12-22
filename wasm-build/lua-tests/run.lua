@@ -13071,6 +13071,72 @@ do
       and w:find('getSunPercentage(mTimeManager->getSkyTimeStamp().getHour())', 1, true) ~= nil)
   end
 end
+-- OT3-1063 finding 591: a sleep heals who travels with the sleeper. The client says how many of the
+-- skipped hours were slept (mp.takeSleptHours); the peer restores that player's followers.
+print('world.lua / actors.lua -- a sleep heals the sleeper\'s followers on the peer (finding 591)')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local g = { gamehour = 12, day = 16, month = 7, year = 427, dayspassed = 1 }
+  local env = stubs.install({ globals = g })
+  local slept = 0
+  env.mp.takeSleptHours = function() local h = slept; slept = 0; return h end
+  local ok, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (slept hours)', ok, tostring(worldmp))
+  if ok then
+    worldmp.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end })
+    local now = 100
+    local function tick() now = now + 0.3; worldmp.tick(now) end
+    local function asks()
+      local out = {}
+      for _, c in ipairs(env.calls.events) do if c.name == 'WorldTimeRequest' then out[#out + 1] = c.body end end
+      return out
+    end
+    worldmp.handlers.MP_WorldTime({ gameHour = 12, day = 16, month = 8, year = 427, timeScale = 0 })
+    tick(); tick()
+    g.gamehour = 20; slept = 8
+    tick()
+    check('eight slept hours are said as slept', #asks() == 1 and asks()[1].slept == 8, tostring(asks()[1] and asks()[1].slept))
+    g.gamehour = 22
+    tick()
+    check('two waited hours are not', #asks() == 2 and asks()[2].slept == nil, tostring(asks()[2] and asks()[2].slept))
+    -- Hours slept with no jump found yet wait for it; a jail term sent in parts splits them.
+    env.calls.events = {}
+    g.day = g.day + 20; g.month = g.month + 1; slept = 24 * 50
+    tick()
+    local sum, over = 0, false
+    for _, b in ipairs(asks()) do sum = sum + (b.slept or 0); over = over or (b.slept or 0) > b.advanceHours + 0.05 end
+    check('a jail term in parts: each part says its own share', #asks() >= 2 and sum <= 24 * 50 and sum > 24 * 40 and not over,
+      #asks() .. ' parts, ' .. sum .. ' h')
+  end
+  package.loaded['scripts.mp.world'] = nil
+
+  package.loaded['scripts.mp.actors'] = nil
+  local env2 = stubs.install({ system = true })
+  local healed = {}
+  env2.mp.sleepRestore = function(o, h) healed[#healed + 1] = { o = o, h = h } end
+  local okA, A = pcall(require, 'scripts.mp.actors')
+  if okA and A.handlers.MP_FollowersRest then
+    local guar = { id = 'guar', isValid = function() return true end }
+    local gone = { id = 'gone', isValid = function() return false end }
+    local other = { id = 'other', isValid = function() return true end }
+    A.followersOf = (function(old) return function(pid) if pid == 5 then return { a = { obj = guar }, b = { obj = gone }, c = { obj = guar } } elseif pid == 6 then return { d = { obj = other } } end return old(pid) end end)(A.followersOf)
+    A.handlers.MP_FollowersRest({ id = 5, hours = 8 })
+    check('the peer restores the sleeper\'s follower, once, and nobody else\'s', #healed == 1 and healed[1].o == guar and healed[1].h == 8, tostring(#healed))
+    A.handlers.MP_FollowersRest({ id = 5, hours = 0 / 0 })
+    A.handlers.MP_FollowersRest({ id = 5, hours = -4 })
+    A.handlers.MP_FollowersRest('x')
+    check('nonsense hours heal nobody', #healed == 1, tostring(#healed))
+  else
+    check('actors.lua takes FollowersRest', false, tostring(okA and 'no handler' or A))
+  end
+  package.loaded['scripts.mp.actors'] = nil
+  local mm = io.open('./openmw/apps/openmw/mwmechanics/mechanicsmanagerimp.cpp'):read('*a')
+  check('the engine counts the hours of every sleep (bed, trip, jail)',
+    (mm:match('void MechanicsManager::rest%(double hours, bool sleep%)(.-)\n    }') or ''):find('MWMP::noteSleptHours(hours);', 1, true) ~= nil)
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('mp.sleepRestore is the engine\'s own sleep of an actor',
+    (lb:match('api%["sleepRestore"%](.-)\n        };') or ''):find('restoreDynamicStats(ptr, hours, true)', 1, true) ~= nil)
+end
 -- OT3-95: script classes. The engine consults the table; world scripts run on the holder only.
 print('scriptclasses.lua / engine -- each script class runs only where it should (OT3-95)')
 do

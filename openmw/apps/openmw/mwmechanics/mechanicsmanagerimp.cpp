@@ -451,7 +451,10 @@ namespace MWMechanics
     void MechanicsManager::rest(double hours, bool sleep)
     {
         if (sleep)
+        {
             MWBase::Environment::get().getWorld()->rest(hours);
+            MWMP::noteSleptHours(hours); // finding 591: the player's followers, on the peer, slept too
+        }
 
         mActors.rest(hours, sleep);
     }

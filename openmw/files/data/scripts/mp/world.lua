@@ -332,9 +332,15 @@ local function tickClock(now)
             -- over 3000 jails for more than the server's 30-day cap per request. That jump was
             -- never reported and the slew snapped the prisoner's clock back a month or more:
             -- the sentence's days were lost for their quests and timers. Sent in parts instead.
+            -- Finding 591: how many of these hours were slept (a bed, a trip, jail): the peer heals our
+            -- followers over them. A wait or a training session is none.
+            local okS, slept = pcall(function() return mp.takeSleptHours() end)
+            slept = okS and tonumber(slept) or 0
             for _, part in ipairs(worldmp.requestParts(jump)) do
                 timeRequests = timeRequests + 1
-                outbox.send('WorldTimeRequest', { advanceHours = part, reason = 'rest' }) -- OT3-278
+                local mine = math.min(slept, math.floor(part + 0.05)) -- (the engine sleeps whole hours)
+                slept = slept - mine
+                outbox.send('WorldTimeRequest', { advanceHours = part, reason = 'rest', slept = mine > 0 and mine or nil }) -- OT3-278
             end
             -- Adopt it locally: the server will echo it back as WorldTime and the slew
             -- must not then treat our own rest as a gap to close twice.
@@ -1170,6 +1176,7 @@ function worldmp.reset()
     splitSky = false
     pendingSky = 0
     applySkyLag()
+    pcall(function() mp.takeSleptHours() end) -- finding 591: hours slept before this world are not its followers'
     timeApplied = 0
     ownRegion = nil
     regionHolder = {}

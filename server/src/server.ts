@@ -700,6 +700,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return { may: true };
     },
     restsPersonal: () => config.rules.timeSkip !== 'off', // OT3-108
+    peerFor: (ck) => peerForImpl(ck), // finding 591
     weatherMode: () => config.sharing.weatherOverrides, // OT3-278
     regionTable: () => contentTable.weatherRegions, // OT3-582
     regionWeatherCheck: () => config.limits.regionWeatherCheck ?? 'observe', // OT3-582

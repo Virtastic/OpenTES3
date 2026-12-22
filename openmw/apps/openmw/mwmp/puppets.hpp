@@ -474,6 +474,13 @@ namespace MWMP
     /** WakeUpPC during a hook sleep: true when there was one to wake (the window is untouched). */
     bool wakeHookSleep();
 
+    /** Finding 591: THE HOURS THE PLAYER SLEPT (a bed, a trip, a jail term; never the Wait button or
+     *  training), since they were last taken. MechanicsManager::rest heals the NPCs of the loaded cells
+     *  over them; on a multiplayer client those are copies, so world.lua sends the hours with the rest
+     *  and the peer heals the player's real followers. Counted on a client only. */
+    void noteSleptHours(double hours);
+    double takeSleptHours();
+
     /** A SCRIPT DID SOMETHING ONLY THIS ENGINE SAW (backlog 213/214/216). Player-gated mwscripts
      *  -- dialogue results, OnActivate, GetPCSleep, Startup -- run on the client that triggered
      *  them and nowhere else: an Enable/Disable of a ref in a far cell, a PlaceAtPC actor the
