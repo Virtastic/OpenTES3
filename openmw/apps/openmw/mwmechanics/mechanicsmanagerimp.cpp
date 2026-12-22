@@ -2013,6 +2013,14 @@ namespace MWMechanics
         if (stats.isDead() || stats.getAiSequence().isInCombat(target))
             return;
 
+        // OT3-1063 (finding 525): A PLAYER'S BODY HOLDS NO COMBAT PACKAGE, as vanilla's player holds
+        // none. An avatar's AI is off, so a package given to it (actorAttacked, whenever a monster
+        // struck it) was never executed and never removed: the avatar read as "in combat" for the
+        // rest of its life. And no side of a player fights another player's that it may not hurt
+        // (a party member, no consented duel), whatever blow, spell or memory asks for it.
+        if (MWMP::isAvatar(ptr.getCellRef().getRefNum()) || !playerSidesMayFight(ptr, target))
+            return;
+
         // The target is somehow the same as the actor. Early-out.
         if (ptr == target)
         {

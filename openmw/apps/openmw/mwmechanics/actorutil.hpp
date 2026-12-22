@@ -91,6 +91,15 @@ namespace MWMechanics
      *  companion's crime is its leader's, and on the peer the leader is an avatar. */
     MWWorld::Ptr getPlayerLeader(const MWWorld::Ptr& actor);
 
+    /** OT3-1063 (finding 525), SIM PEER ONLY: the player whose side this body is on, 0 = nobody's (and
+     *  everywhere else). An avatar is its player's; a summon is its summoner's; a follower, an escort
+     *  and a commanded creature are their leader's, up the chain. When Command runs out the
+     *  package goes, and the creature is the world's again. */
+    int playerSide(const MWWorld::Ptr& actor);
+    /** May `actor` fight `target`, as far as the players they side with go (mwmp/playersides.hpp)?
+     *  Two players' sides only while the server lets the one hurt the other (PvpPairs). */
+    bool playerSidesMayFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+
     /** SIM PEER ONLY (OPENMW_MP_SYSTEM): the avatar nearest `ptr` -- same cell, or both outdoors
      *  -- for an mwscript that names "Player" (GetLOS, GetDetected). There the player is the
      *  peer's idle dummy, parked wherever, so a guard's "can I see the player" asked about

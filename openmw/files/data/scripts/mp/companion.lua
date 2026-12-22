@@ -386,10 +386,14 @@ return guard.script({
                         -- first ones, Npc::onHit friendlyHit), not a fight to fork.
                         -- OT3-1063 (finding 018): and a blow of a member of our leader's party is
                         -- one too, counted per attacker (the engine's friendlyHit does the same).
-                        if followsActor(attack.attacker)
-                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section)) ~= nil then
+                        local by = followsActor(attack.attacker) and 'leader'
+                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section))
+                        if by ~= nil then
                             friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
                             info.follower, info.friendlyHits = true, friendlyHits[aid]
+                            -- Finding 525: never against our leader's friend, unless they duel.
+                            local mayFight = require('openmw.mp').sidesMayFight
+                            info.party = by == 'party' and not (mayFight and mayFight(self.object, attack.attacker))
                         end
                         local verdict = fr.decide(info)
                         local nowR = core.getRealTime()
@@ -397,7 +401,7 @@ return guard.script({
                             verdict = nil -- OT3-808: the server refused this fork: the blow lands here
                         end
                         if verdict == 'spare' then
-                            print(string.format('[mp] story actor %s spared a hit from %s', rid, tostring(who)))
+                            print(string.format('[mp] %s %s spared a hit from %s', info.party and 'companion' or 'story actor', rid, tostring(who)))
                             return false
                         elseif verdict == 'fork' then
                             print(string.format('[mp] %s: blow from %s withheld, fight forks', rid, tostring(who)))
@@ -451,7 +455,10 @@ return guard.script({
                         local best, bestD = nil, 8192
                         for _, a in ipairs(require('openmw.nearby').actors) do
                             local okTheirs, theirs = pcall(mpapi.refPhases, a)
+                            -- OT3-1063 (finding 525): a follower told to fight "the player" fights its
+                            -- leader, never the leader's friend who stands nearer.
                             if avatars[a.id] and not types.Actor.isDead(a)
+                                and (mpapi.sidesMayFight == nil or mpapi.sidesMayFight(self.object, a))
                                 and shared.phasesMeet(okMine and mine or nil, okTheirs and theirs or nil) then
                                 local d = (a.position - self.position):length()
                                 if d < bestD then best, bestD = a, d end

@@ -12,17 +12,18 @@
 // companion and every follower beside it fighting the friend, and on a unique content actor a fork
 // (scripts/mp/forkrule.lua) whose copy then died for the whole party, a quest companion lost.
 //
-// A blow of a member of the leader's party is a friendly hit, as the leader's own is. It is counted
-// PER ATTACKER (CreatureStats::friendlyHitBy), never on the follower's own counter: the leader's
-// grace stays the leader's, so a friend's blows can never make the companion turn on its leader,
-// and the friend's own 4th blow turns it on the friend, as the leader's 4th turns it on the leader.
+// A blow of a member of the leader's party is a friendly hit, as the leader's own is. It is never
+// counted on the follower's own counter: the leader's grace stays the leader's, so a friend's blows
+// can never make the companion turn on its leader. Finding 525: nor on the friend. A friend's 4th
+// blow turned it as the leader's does; a summon or companion of a party member now never fights a
+// member of that party, however many blows land (mwmp/playersides.hpp).
 namespace MWMP
 {
     enum class FriendlyBy
     {
         None, // not a friendly hit: vanilla's assault and fight
         Leader, // the follower follows or escorts the attacker: vanilla's own counter
-        Party, // it follows or escorts a member of the attacker's party: the attacker's own counter
+        Party, // it follows or escorts a member of the attacker's party: never turns it
     };
 
     // `attackerLeads`: the target sides with the attacker (vanilla's test). `attackerParty`: the

@@ -1,0 +1,71 @@
+#ifndef OPENMW_MWMP_PLAYERSIDES_HPP
+#define OPENMW_MWMP_PLAYERSIDES_HPP
+
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+// OT3-1063 (finding 525): WHO MAY FIGHT WHOM BETWEEN TWO PLAYERS' SIDES (pure; the host compiler
+// tests it, server/test/playersides.test.ts).
+//
+// In single player there is one side: the player, and what follows it. An actor joins a fight
+// because an ally was struck by, or struck, the other body (the hit-attempt memory), and no ally of
+// the player can ever be struck by another player. With friends it can: a stray blow, an area spell,
+// an on-strike enchantment or a reflected spell of a friend left the summoner's body remembering
+// the friend as its foe, and every creature it summoned from then on came up fighting the friend.
+//
+// The rule: a body on one player's side (the player's avatar, its summons, followers, escorts and
+// commanded creatures) fights a body on another's only while the server lets the first player hurt
+// the second (PvpPairs: a consented duel, both flagged, the Arena; never two party members outside
+// a duel). It holds for starting, joining, remembering and continuing. Between a player's side and
+// the world, and inside one side, vanilla decides.
+namespace MWMP
+{
+    // How long a player's blow on another player counts as a fight in progress (a duel): a player's
+    // body holds no Combat package, so the blow is all that says the two are fighting.
+    constexpr float kPlayerBlowMemorySec = 30.f;
+
+    // Whose side `body` is on: the player whose avatar it is, else that of a master it serves, up
+    // the chain (a companion's summon is the player's). 0 = nobody's, the world's own actor.
+    // `playerOf(body)`: player id or 0. `mastersOf(body)`: the bodies it serves, in order.
+    template <class Body, class PlayerOf, class MastersOf>
+    int playerSideOf(const Body& body, const PlayerOf& playerOf, const MastersOf& mastersOf, int depth = 4)
+    {
+        if (const int player = playerOf(body); player > 0)
+            return player;
+        if (depth <= 0)
+            return 0; // two actors following each other
+        for (const Body& master : mastersOf(body))
+            if (const int side = playerSideOf(master, playerOf, mastersOf, depth - 1); side > 0)
+                return side;
+        return 0;
+    }
+
+    // `pairAllowed`: may the actor's player hurt the target's right now.
+    inline bool playerSidesMayFight(int actorSide, int targetSide, bool pairAllowed)
+    {
+        if (actorSide <= 0 || targetSide <= 0 || actorSide == targetSide)
+            return true;
+        return pairAllowed;
+    }
+
+    // The server's PvpPairs {victim: attackers who may hurt them}, a whole table each time. Default
+    // deny: until the first one arrives nobody may hurt another player, as in scripts/mp/avatar.lua.
+    class PvpPairTable
+    {
+    public:
+        void set(std::map<int, std::set<int>> attackersOf) { mAttackersOf = std::move(attackersOf); }
+
+        bool allowed(int attacker, int victim) const
+        {
+            const auto it = mAttackersOf.find(victim);
+            return it != mAttackersOf.end() && it->second.count(attacker) != 0;
+        }
+
+    private:
+        std::map<int, std::set<int>> mAttackersOf;
+    };
+}
+
+#endif

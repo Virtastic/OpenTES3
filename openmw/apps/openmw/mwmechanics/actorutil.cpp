@@ -14,6 +14,8 @@
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
 #include "../mwworld/simanchorgrid.hpp"
+#include "../mwworld/worldmodel.hpp"
+#include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include <components/settings/values.hpp>
@@ -100,6 +102,55 @@ namespace MWMechanics
                 return target;
         }
         return MWWorld::Ptr();
+    }
+
+    namespace
+    {
+        // The bodies `actor` serves (playerSide). A summon serves its summoner whatever its packages
+        // say. A follower that is fighting its own leader has turned on it: it is on nobody's side,
+        // so the leader's friends may fight it and it them.
+        std::vector<MWWorld::Ptr> mastersOf(const MWWorld::Ptr& actor)
+        {
+            std::vector<MWWorld::Ptr> masters;
+            if (actor.isEmpty() || !actor.getClass().isActor())
+                return masters;
+            const ESM::RefNum summoner = MWMP::summonerOf(actor.getCellRef().getRefNum());
+            if (summoner.isSet())
+            {
+                const MWWorld::Ptr master = MWBase::Environment::get().getWorldModel()->getPtr(summoner);
+                if (!master.isEmpty())
+                    masters.push_back(master);
+                return masters;
+            }
+            const AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+            for (const auto& package : ai)
+            {
+                if (!package->sideWithTarget())
+                    continue;
+                const MWWorld::Ptr target = package->getTarget();
+                if (!target.isEmpty() && !ai.isInCombat(target))
+                    masters.push_back(target);
+            }
+            return masters;
+        }
+    }
+
+    int playerSide(const MWWorld::Ptr& actor)
+    {
+        if (!MWMP::isSimPeer() || actor.isEmpty())
+            return 0;
+        return MWMP::playerSideOf(
+            actor, [](const MWWorld::Ptr& body) { return MWMP::avatarPlayer(body.getCellRef().getRefNum()); },
+            [](const MWWorld::Ptr& body) { return mastersOf(body); });
+    }
+
+    bool playerSidesMayFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+    {
+        const int actorSide = playerSide(actor);
+        if (actorSide <= 0)
+            return true;
+        const int targetSide = playerSide(target);
+        return MWMP::playerSidesMayFight(actorSide, targetSide, MWMP::pvpPairAllowed(actorSide, targetSide));
     }
 
     MWWorld::Ptr nearestAvatarTo(const MWWorld::Ptr& ptr)

@@ -4,6 +4,7 @@
 #include "actors.hpp"
 
 #include "../mwmp/phases.hpp"
+#include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include <algorithm>
@@ -2082,9 +2083,17 @@ namespace MWMechanics
                         const bool found = !foe.isEmpty() && foe.getClass().isActor();
                         const bool inCell = found && foe.isInCell();
                         const CreatureStats* foeStats = found ? &foe.getClass().getCreatureStats(foe) : nullptr;
+                        // OT3-1063 (finding 525): the foe may be another player's body (a duel), which
+                        // holds no Combat package: it fights while the two exchange blows. And a foe
+                        // this player may not fight (the duel is over, they partied up) is forgotten.
+                        const ESM::RefNum ownNum = actor.getPtr().getCellRef().getRefNum();
+                        const bool foeFights = MWMP::isAvatar(foeNum)
+                            ? MWMP::lastAvatarAttacker(foeNum, MWMP::kPlayerBlowMemorySec) == ownNum
+                                || MWMP::lastAvatarAttacker(ownNum, MWMP::kPlayerBlowMemorySec) == foeNum
+                            : foeStats != nullptr && foeStats->getAiSequence().isInCombat();
                         if (playerBodyHitAttemptStale(found, inCell, foeStats != nullptr && foeStats->isDead(),
-                                foeStats != nullptr && foeStats->getAiSequence().isInCombat(),
-                                inCell && inSimProcessingRange(foe)))
+                                foeFights, inCell && inSimProcessingRange(foe))
+                            || !playerSidesMayFight(actor.getPtr(), foe))
                             ownStats.setHitAttemptActor({});
                     }
                 }
@@ -2163,6 +2172,8 @@ namespace MWMechanics
                         {
                             if (!isPlayer)
                                 adjustCommandedActor(actor.getPtr());
+                            // OT3-1063 (finding 525): after the Command check above.
+                            const bool actorOnSide = playerSide(actor.getPtr()) > 0;
 
                             for (const Actor& otherActor : mActors)
                             {
@@ -2187,6 +2198,11 @@ namespace MWMechanics
                                 // own phase (mwmp/phases.hpp); untagged actors see everyone.
                                 if (!MWMP::phasesMeet(
                                         actor.getPtr().getCellRef().getRefNum(), other.getCellRef().getRefNum()))
+                                    continue;
+                                // OT3-1063 (finding 525): nor another player's side while the two may
+                                // not hurt each other, whatever an ally's memory says of it (a
+                                // friend's stray blow turned every later summon on the friend).
+                                if (actorOnSide && !playerSidesMayFight(actor.getPtr(), other))
                                     continue;
                                 // OT3-875: nor actors in another held interior, which share its
                                 // coordinates on the sim peer (mwmp/puppets.hpp roomsMeet).

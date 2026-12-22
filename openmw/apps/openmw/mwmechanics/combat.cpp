@@ -1002,20 +1002,21 @@ namespace MWMechanics
         const MWMP::FriendlyBy by = MWMP::friendlyBy(leads, attackerParty, leaderParties);
         if (by == MWMP::FriendlyBy::None)
             return false;
+        // Finding 525: two party members in a duel are opponents, and so are their followers; and a
+        // follower that turned on its own leader is no friend of the leader's party.
+        if (by == MWMP::FriendlyBy::Party && playerSidesMayFight(target, attacker))
+            return false;
 
         MWMechanics::CreatureStats& statsTarget = target.getClass().getCreatureStats(target);
         if (statsTarget.getAiSequence().isInCombat())
             return true;
-        int hits = 0;
+        // The leader's own 4th blow turns it, as vanilla. A friend's never does (finding 525).
         if (by == MWMP::FriendlyBy::Leader)
         {
             statsTarget.friendlyHit();
-            hits = statsTarget.getFriendlyHits();
+            if (statsTarget.getFriendlyHits() >= 4)
+                return false;
         }
-        else
-            hits = statsTarget.friendlyHitBy(attacker.getCellRef().getRefNum());
-        if (hits >= 4)
-            return false;
 
         if (complain)
             MWBase::Environment::get().getDialogueManager()->say(target, ESM::RefId::stringRefId("hit"));

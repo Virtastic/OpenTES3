@@ -9865,7 +9865,8 @@ do
   local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('avatars.lua applies PvpPairs on the peer and pushes the policy at once',
     avs:find("MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end", 1, true) ~= nil
-    and avs:find("M.pvpMay = may\n    pushAvatarPolicy()", 1, true) ~= nil)
+    and avs:find("M.pvpMay = may\n", 1, true) ~= nil
+    and avs:find("if mp.setPvpPairs then pcall(mp.setPvpPairs, may) end\n    pushAvatarPolicy()", 1, true) ~= nil) -- finding 525: the engine too
 end
 
 print('1.7.1 silent failures are said: a refused drop that cannot go back, an avatar detach that throws')
@@ -13345,6 +13346,8 @@ do
   check('OT3-801: the peer applies a named phase key as the avatar tag (base is a key like any other)',
     gls:find("avatarPhase[id] = (type(key) == 'string' and key ~= '') and key or nil", 1, true) ~= nil)
   check('a fork\'s actor does not see an avatar of another phase', not sh.phasesMeet({ 'fork1' }, { 'base' }))
+  check('finding 525: ...and only among those its side may fight (a follower scripted to turn goes for its leader, never a friend standing nearer)',
+    cs:find('(mpapi.sidesMayFight == nil or mpapi.sidesMayFight(self.object, a))', 1, true) ~= nil)
   check('companion.lua picks the nearest avatar only among those whose phases meet',
     cs:find('shared.phasesMeet(okMine and mine or nil, okTheirs and theirs or nil)', 1, true) ~= nil)
 end
@@ -13426,6 +13429,21 @@ do
     and fr.decide({ content = true, fight = 30, follower = true, friendlyHits = 3 }) == nil)
   check('OT3-551: the 4th hit turns it, and the fight forks as any assault', fr.decide({ content = true, fight = 30, follower = true, friendlyHits = 4 }) == 'fork')
   check('OT3-551: an unlicensed blow on a story follower is still spared', fr.decide({ story = true, licensed = false, content = true, follower = true, friendlyHits = 1 }) == 'spare')
+  -- OT3-1063 (finding 525): a friend's 4th blow and any later one never turns a party member's companion.
+  do
+    local function byFriend(n, more)
+      local i = { content = true, fight = 30, follower = true, party = true, friendlyHits = n }
+      for k, v in pairs(more or {}) do i[k] = v end
+      return fr.decide(i)
+    end
+    check('finding 525: a friend\'s first three blows land as friendly hits, as before', byFriend(1) == nil and byFriend(3) == nil)
+    check('finding 525: the 4th and later are withheld, never a fork against the friend', byFriend(4) == 'spare' and byFriend(30) == 'spare')
+    check('finding 525: ...on a story companion too', byFriend(4, { story = true, licensed = true }) == 'spare')
+    check('finding 525: ...and where nothing forks the engine\'s friendly hit decides (hostile by default, respawning, no content file, dead)',
+      byFriend(4, { fight = 90 }) == nil and byFriend(4, { respawning = true }) == nil and byFriend(4, { content = false }) == nil
+      and byFriend(4, { dead = true }) == nil)
+    check('finding 525: the leader\'s own 4th still turns it, as vanilla', fr.decide({ content = true, fight = 30, follower = true, friendlyHits = 4 }) == 'fork')
+  end
   -- OT3-1063 (finding 018): a blow of a member of the leader's party is a friendly hit too.
   local pts = { ['3'] = 7, ['5'] = 7, ['6'] = 9 }
   check('finding 018: the leader\'s own blow is the leader\'s friendly hit', fr.friendlyBy({ 3 }, 3, pts) == 'leader' and fr.friendlyBy({ 3 }, 3, nil) == 'leader')
@@ -13470,10 +13488,11 @@ do
   end
   local cpf = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('OT3-551: companion.lua counts its leader\'s blows into the verdict',
-    cpf:find('if followsActor(attack.attacker)\n', 1, true) ~= nil and cpf:find('info.follower, info.friendlyHits = true, friendlyHits[aid]', 1, true) ~= nil
+    cpf:find('local by = followsActor(attack.attacker)', 1, true) ~= nil and cpf:find('info.follower, info.friendlyHits = true, friendlyHits[aid]', 1, true) ~= nil
     and cpf:find('local function followsActor(actor)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
   check('finding 018: companion.lua counts a blow of its leader\'s party as a friendly hit, per attacker',
-    cpf:find("or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section)) ~= nil then", 1, true) ~= nil
+    cpf:find("local by = followsActor(attack.attacker) and 'leader'\n                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section))", 1, true) ~= nil
+    and cpf:find("local mayFight = require('openmw.mp').sidesMayFight\n                            info.party = by == 'party' and not (mayFight and mayFight(self.object, attack.attacker))", 1, true) ~= nil
     and cpf:find('local function leaderPids(avatars)', 1, true) ~= nil
     and cpf:find('local function leaderPids(avatars)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
   do
@@ -13529,7 +13548,28 @@ do
     check('finding 018: B\'s spell on A\'s companion (one party) is a friendly hit, not a fork (casts 1-3)',
       combat.friendlyLeaders(guar, 3) == 'party' and combat.forkGate(guar, 3) == false and combat.forkGate(guar, 3) == false
       and combat.forkGate(guar, 3) == false)
-    check('finding 018: ...the 4th forks as any assault', combat.forkGate(guar, 3) == true)
+    do
+      local n = #forks()
+      local held, spared = combat.forkGate(guar, 3)
+      check('finding 525: ...the 4th is withheld and no fork is asked: it never turns on the friend',
+        held == true and spared == true and #forks() == n)
+    end
+    do -- a duel of the two party members: its followers are opponents, so the 4th forks as before
+      local savedMp = package.loaded['openmw.mp'].sidesMayFight
+      local asked
+      package.loaded['openmw.mp'].sidesMayFight = function(actor, target) asked = { actor, target }; return true end
+      combat.init({ puppetObjOf = function() return avatar end, ownIdFn = function() return nil end,
+        cellKeyOfObj = function() return '0,0' end, isHolderOf = function() return holder end, epochOf = function() return 7 end })
+      local held, spared = combat.forkGate(guar, 3)
+      check('finding 525: ...in a duel with its leader it is an opponent: the 4th forks as before',
+        held == true and not spared and asked ~= nil and asked[1] == guar and asked[2] == avatar)
+      package.loaded['openmw.mp'].sidesMayFight = function() return false end
+      held, spared = combat.forkGate(guar, 3)
+      check('finding 525: ...and the engine\'s "no" (one party, no duel) withholds it', held == true and spared == true)
+      package.loaded['openmw.mp'].sidesMayFight = savedMp
+      combat.init({ puppetObjOf = function() return nil end, ownIdFn = function() return nil end,
+        cellKeyOfObj = function() return '0,0' end, isHolderOf = function() return holder end, epochOf = function() return 7 end })
+    end
     check('finding 018: the leader\'s own spell on its companion is the leader\'s friendly hit', combat.friendlyLeaders(guar, 5) == 'leader')
     check('finding 018: a player outside the party is no friend of it', combat.friendlyLeaders(guar, 4) == nil)
     values.parties = {}
@@ -13575,7 +13615,7 @@ do
   end
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
   check('MP_CombatSpellHit asks forkGate after the licence check, for a harmful cast only (OT3-550)',
-    cb:find('if combat.castHarms(data) and combat.forkGate(victim, data.attackerId) then', 1, true) ~= nil)
+    cb:find('if combat.castHarms(data) then held, spared = combat.forkGate(victim, data.attackerId) end', 1, true) ~= nil)
   -- OT3-550: a heal or a cure on a peaceful NPC is no attack: it never forks into a fight.
   env.core.magic = env.core.magic or {}
   env.core.magic.effects = { records = { restorehealth = { harmful = false }, curecommondisease = { harmful = false },

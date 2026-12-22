@@ -385,14 +385,19 @@ namespace MWClass
                 MWMP::noteAvatarHit(ptr.getCellRef().getRefNum(), attacker.getCellRef().getRefNum());
             // OT3-1077: any blow (a miss too) pulls its player into the threat table (sim peer).
             MWMechanics::Threat::notePull(ptr, attacker);
+            // OT3-1063 (finding 525): not between two players' sides that may not fight. Allies fight
+            // whom a body remembers, and this runs for a friend's area spell, on-strike enchantment
+            // or reflected spell too, which the veto on a friend's blow (avatar.lua) never sees.
             // First handle the attacked actor
             if (!stats.getHitAttemptActor().isSet()
-                && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker)))
+                && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker))
+                && MWMechanics::playerSidesMayFight(ptr, attacker))
                 stats.setHitAttemptActor(attacker.getCellRef().getRefNum());
 
             // Next handle the attacking actor
             if (!statsAttacker.getHitAttemptActor().isSet()
-                && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker)))
+                && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker))
+                && MWMechanics::playerSidesMayFight(attacker, ptr))
                 statsAttacker.setHitAttemptActor(ptr.getCellRef().getRefNum());
         }
 

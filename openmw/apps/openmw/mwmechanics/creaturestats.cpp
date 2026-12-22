@@ -299,12 +299,6 @@ namespace MWMechanics
     void CreatureStats::resetFriendlyHits()
     {
         mFriendlyHits = 0;
-        mFriendlyHitsBy.clear();
-    }
-
-    int CreatureStats::friendlyHitBy(ESM::RefNum attacker)
-    {
-        return ++mFriendlyHitsBy[attacker];
     }
 
     bool CreatureStats::hasTalkedToPlayer() const

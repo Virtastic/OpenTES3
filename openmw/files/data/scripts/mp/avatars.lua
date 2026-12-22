@@ -1666,6 +1666,9 @@ function M.applyPvpPairs(data)
         may[tostring(victim)] = set
     end
     M.pvpMay = may
+    -- OT3-1063 (finding 525): the engine's copy: whom a player's summons, followers and commanded
+    -- creatures may fight (mwmp/playersides.hpp).
+    if mp.setPvpPairs then pcall(mp.setPvpPairs, may) end
     pushAvatarPolicy()
     -- OT3-1063 (finding 018): the party of each player in a party (pt = {[player id] = party id};
     -- absent from an older server: nobody is in a party). A blow of a member of a follower's

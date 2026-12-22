@@ -535,8 +535,11 @@ combat.handlers.MP_CombatSpellHit = function(data)
     -- next cast from the attacker is routed to the variant by the server.
     -- OT3-550: only a cast that harms is an attack: a heal or a cure lands on the shared actor,
     -- as vanilla starts no fight over a spell with no harmful effect.
-    if combat.castHarms(data) and combat.forkGate(victim, data.attackerId) then
-        print(string.format('[mp] %s: spell from player %s withheld, fight forks', tostring(victim.recordId), tostring(data.attackerId)))
+    local held, spared = false, false
+    if combat.castHarms(data) then held, spared = combat.forkGate(victim, data.attackerId) end
+    if held then
+        print(string.format('[mp] %s: spell from player %s withheld, %s', tostring(victim.recordId), tostring(data.attackerId),
+            spared and 'a friend\'s companion' or 'fight forks'))
         return
     end
     -- activeSpells:add wants INDEXES into the spell record's own effect list, while the wire
@@ -959,7 +962,8 @@ function combat.friendlyLeaders(victim, attackerId)
 end
 local spellFriendly, spellFriendlyN = {}, 0 -- "<victim id>|<player id>" -> friendly spells so far
 
--- A player's spell on `victim`: true = withheld because the fight forks (the request is sent).
+-- A player's spell on `victim`: true = withheld because the fight forks (the request is sent), or
+-- (finding 525: true, true) because it is a friend's 4th or later on a party member's companion.
 function combat.forkGate(victim, attackerId)
     if attackerId == nil or variants.isVariant(victim) then return false end
     local okr, rid = pcall(function() return string.lower(victim.recordId) end)
@@ -969,7 +973,8 @@ function combat.forkGate(victim, attackerId)
     info.story = story.actors[rid] == true
     info.licensed = lic ~= nil and lic[rid] == true
     info.open = story.open == true -- OT3-644
-    if combat.friendlyLeaders(victim, attackerId) ~= nil then -- OT3-1063 (finding 018)
+    local by = combat.friendlyLeaders(victim, attackerId)
+    if by ~= nil then -- OT3-1063 (finding 018)
         local key = tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)
         if spellFriendly[key] == nil then
             if spellFriendlyN >= 512 then spellFriendly, spellFriendlyN = {}, 0 end
@@ -977,8 +982,11 @@ function combat.forkGate(victim, attackerId)
         end
         spellFriendly[key] = (spellFriendly[key] or 0) + 1
         info.follower, info.friendlyHits = true, spellFriendly[key]
+        local body = deps.puppetObjOf and deps.puppetObjOf(attackerId)
+        info.party = by == 'party' and not (mp.sidesMayFight and body and mp.sidesMayFight(victim, body)) -- not in a duel
     end
     local verdict = forkrule.decide(info)
+    if verdict == 'spare' and info.party then return true, true end
     if verdict ~= 'fork' then return false end
     if combat.requestFork(victim, tonumber(attackerId), nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553
     return true

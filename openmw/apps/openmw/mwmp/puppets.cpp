@@ -1,6 +1,7 @@
 #include "puppets.hpp"
 #include "arrestprompt.hpp"
 #include "deferredorders.hpp"
+#include "playersides.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1665,6 +1666,25 @@ namespace MWMP
     {
         const auto it = playerParties().find(playerId);
         return it == playerParties().end() ? 0 : it->second;
+    }
+
+    namespace
+    {
+        PvpPairTable& pvpPairTable()
+        {
+            static PvpPairTable table;
+            return table;
+        }
+    }
+
+    void setPvpPairs(std::map<int, std::set<int>> attackersOf)
+    {
+        pvpPairTable().set(std::move(attackersOf));
+    }
+
+    bool pvpPairAllowed(int attacker, int victim)
+    {
+        return pvpPairTable().allowed(attacker, victim);
     }
 
     void setGlobalScriptCauser(std::string_view scriptId, int playerId)

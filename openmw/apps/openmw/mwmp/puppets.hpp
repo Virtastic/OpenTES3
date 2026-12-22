@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -627,6 +628,12 @@ namespace MWMP
      *  ids), so a theft it judges is not witnessed by a party member's companion. */
     void setPlayerParties(std::map<int, int> parties);
     int partyOfPlayer(int playerId);
+    /** OT3-1063 (finding 525), SIM PEER: the server's PvpPairs {victim: attackers who may hurt them}
+     *  (mp.setPvpPairs, from avatars.lua applyPvpPairs), the whole table each time. The one truth for
+     *  a player's blow (avatar.lua's veto) is now also the one for whom its summons and followers may
+     *  fight (mwmp/playersides.hpp). Default deny. */
+    void setPvpPairs(std::map<int, std::set<int>> attackersOf);
+    bool pvpPairAllowed(int attacker, int victim);
     /** A global script started for a player (ScriptStart `by`, or a StartScript run while a
      *  causer was current) keeps that causer for every run until it stops. */
     void setGlobalScriptCauser(std::string_view scriptId, int playerId);

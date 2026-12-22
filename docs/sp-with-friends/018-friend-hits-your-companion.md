@@ -43,6 +43,7 @@ The peer had no notion of parties. Friendly fire was defined only as "the follow
   cleared by `resetFriendlyHits`), never on the leader's counter. Consequences:
   - a friend can never make the companion turn on its leader;
   - the friend's own 4th blow turns it on the friend, as the leader's 4th does in vanilla;
+    (superseded by finding 525: a friend's blows never turn it, the 4th and later are withheld)
   - while the companion is already fighting, every such blow is forgiven, as in vanilla.
 - **Melee verdict:** `companion.lua` uses the same rule (`forkrule.friendlyBy`, per-attacker count), so blows 1 to 3
   neither fork nor fight, and the 4th forks as any assault.

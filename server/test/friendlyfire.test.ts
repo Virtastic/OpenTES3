@@ -4,10 +4,11 @@
 // leader's first three blows (MWMechanics::friendlyHit); with friends, the other members of the
 // leader's party fight beside it too, and one stray swing of theirs was an assault (a crime, the
 // companion and its allies fighting the friend) and, on a unique content actor, a fork whose copy
-// then died for the whole party. Now a party member's blow is a friendly hit, counted per attacker:
-// the leader's grace stays the leader's (a friend can never make it turn on its leader), and the
-// friend's own 4th blow turns it on the friend. mwmp/friendlyfire.hpp is the rule, compiled here
-// with the host c++; the wiring checks pin combat.cpp, CreatureStats, the registry and the binding.
+// then died for the whole party. Now a party member's blow is a friendly hit, never counted on the
+// follower: the leader's grace stays the leader's (a friend can never make it turn on its leader).
+// Finding 525: nor on the friend, however many blows land (it used to turn on the friend's own 4th).
+// mwmp/friendlyfire.hpp is the rule, compiled here with the host c++; the wiring checks pin
+// combat.cpp, CreatureStats, the registry and the binding.
 
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
@@ -68,7 +69,7 @@ test('finding 018: a blow of a member of the leader\'s party is a friendly hit; 
   }
 });
 
-test('finding 018: friendlyHit counts a party member\'s blows apart from the leader\'s', srcOpts, () => {
+test('finding 018, 525: friendlyHit never counts a party member\'s blows; the leader\'s own 4th still turns it', srcOpts, () => {
   const src = readFileSync(COMBAT, 'utf8');
   srcMatch(src, /#include "\.\.\/mwmp\/friendlyfire\.hpp"/);
   const at = src.indexOf('bool friendlyHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target, bool complain)');
@@ -81,15 +82,12 @@ test('finding 018: friendlyHit counts a party member\'s blows apart from the lea
   srcMatch(fn, /ally == attacker \? 0 : MWMP::avatarPlayer\(ally\.getCellRef\(\)\.getRefNum\(\)\)/);
   srcMatch(fn, /MWMP::friendlyBy\(leads, attackerParty, leaderParties\)/);
   srcMatch(fn, /if \(by == MWMP::FriendlyBy::None\)\s*return false;/);
-  // The leader keeps vanilla's counter; a party member has its own.
-  srcMatch(fn, /if \(by == MWMP::FriendlyBy::Leader\)\s*\{\s*statsTarget\.friendlyHit\(\);\s*hits = statsTarget\.getFriendlyHits\(\);\s*\}\s*else\s*hits = statsTarget\.friendlyHitBy\(attacker\.getCellRef\(\)\.getRefNum\(\)\);/);
-  srcMatch(fn, /if \(hits >= 4\)\s*return false;/);
+  // The leader keeps vanilla's counter and its 4th blow; a party member's blows turn nothing.
+  srcMatch(fn, /if \(by == MWMP::FriendlyBy::Leader\)\s*\{\s*statsTarget\.friendlyHit\(\);\s*if \(statsTarget\.getFriendlyHits\(\) >= 4\)\s*return false;\s*\}/);
+  srcNoMatch(fn, /friendlyHitBy/, 'no count of a friend\'s blows');
 });
 
-test('finding 018: the per-attacker count is forgotten with the leader\'s, and the peer learns the parties', srcOpts, () => {
-  const cs = readFileSync(join(APP, 'mwmechanics', 'creaturestats.cpp'), 'utf8');
-  srcMatch(cs, /void CreatureStats::resetFriendlyHits\(\)\s*\{\s*mFriendlyHits = 0;\s*mFriendlyHitsBy\.clear\(\);\s*\}/);
-  srcMatch(cs, /int CreatureStats::friendlyHitBy\(ESM::RefNum attacker\)\s*\{\s*return \+\+mFriendlyHitsBy\[attacker\];\s*\}/);
+test('finding 018: the peer learns the parties', srcOpts, () => {
   const pc = readFileSync(join(MWMP, 'puppets.cpp'), 'utf8');
   srcMatch(pc, /void setPlayerParties\(std::map<int, int> parties\)/);
   srcMatch(pc, /int partyOfPlayer\(int playerId\)/);

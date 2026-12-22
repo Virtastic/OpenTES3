@@ -2211,6 +2211,35 @@ namespace MWMP
             }
             setPlayerParties(std::move(parties));
         };
+        // OT3-1063 (finding 525), peer: {[victim player id] = {[attacker player id] = true}}, the whole
+        // table each time (avatars.lua applyPvpPairs): whom a player's summons, followers and
+        // commanded creatures may fight (mwmp/playersides.hpp).
+        api["setPvpPairs"] = [](const sol::table& t) {
+            const auto idOf = [](const sol::object& k) {
+                return k.get_type() == sol::type::string ? std::atoi(k.as<std::string>().c_str())
+                    : k.get_type() == sol::type::number  ? static_cast<int>(k.as<double>())
+                                                         : 0;
+            };
+            std::map<int, std::set<int>> attackersOf;
+            for (const auto& kv : t)
+            {
+                const int victim = idOf(kv.first);
+                if (victim <= 0 || kv.second.get_type() != sol::type::table)
+                    continue;
+                for (const auto& row : kv.second.as<sol::table>())
+                    if (const int attacker = idOf(row.first); attacker > 0)
+                        attackersOf[victim].insert(attacker);
+            }
+            setPvpPairs(std::move(attackersOf));
+        };
+        // Peer: may `actor` fight `target` as far as the players they side with go? Always true
+        // elsewhere, and for anything that is not an object.
+        api["sidesMayFight"] = [](const sol::object& actor, const sol::object& target) {
+            if (!actor.is<MWLua::Object>() || !target.is<MWLua::Object>())
+                return true;
+            return MWMechanics::playerSidesMayFight(
+                actor.as<MWLua::Object>().ptrOrEmpty(), target.as<MWLua::Object>().ptrOrEmpty());
+        };
         api["partyLevel"] = []() { return partyLevel(); };
         api["setLocalSpawns"] = [](bool enabled) { setLocalSpawns(enabled); };
         api["isEnabled"] = []() { return std::getenv("OPENMW_MP_URL") != nullptr; };
