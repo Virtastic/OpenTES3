@@ -2852,12 +2852,17 @@ export class WorldState {
 
   /** Finding 763: does a quest that places the actor `refKey` within `cellKey` for `p` leave the running
    *  one alone and give them a copy at the place? Not in a fight: a private one's copy, or the shared
-   *  one while it fights (Dagoth Ur goes to the Heart in the middle of his), is moved itself. */
+   *  one while it fights (Dagoth Ur goes to the Heart in the middle of his), is moved itself. Finding 768:
+   *  one that quests brought in for them and for a stranger alike is moved only by whose fight it is. */
   placedApart(p: Player, cellKey: string, refKey: string): boolean {
     if (this.contentActorCell?.(refKey) === undefined) return false; // a door, a crate: no copy of those
     const phase = this.variantRouteFor(p, cellKey, refKey);
     const kind = phase === undefined ? undefined : this.variants.get(cellKey, refKey, phase)?.kind;
-    return phase === undefined ? !this.combatOf.has(refKey) : kind !== undefined;
+    if (phase !== undefined) return kind !== undefined;
+    const foe = this.combatOf.get(refKey);
+    if (foe === undefined) return true;
+    if (!layer(this.factAt(p, cellKey, refKey).fact, 'enabled')) return false;
+    return this.killOwnerIds?.({ recordId: '', cellKey, refKey, foe, hitters: this.recentHitters(refKey) }, [p]).has(p.id) === false;
   }
 
   /** The variant a human's request about `refKey` is routed to: its phase, or undefined (the
