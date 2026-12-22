@@ -6,16 +6,19 @@
 //   1. A and B in the dome, partied, both at TR_SothaSil 20; A finds Sotha Sil's body: both at 50.
 //   2. both stand within 240 of her spot, B about 8 s after A: neither can walk (her speech holds them).
 //   3. both read 70 (A by the script, B by credit). Each then walks with a held W key: both must move.
-// SEAMS (logged): journal: hook for 20, activate:, msgbox bot, snapTo.
+// SEAMS (logged): journal: hook for 20, activate:, msgbox bot, snapTo, 300 more health each and topped up from the speech
+// on: at 70 she is level 100 with 3000 health and a level-1 player dies at once, and a death here is a respawn in Seyda
+// Neen, a "walk" of thousands of units.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: B's own copy has begun before A's ends (8 s against about 90 s); the W
 // key moves a body the script does not hold more than 60 units in 3 s in the middle of the dome.
 // SERVER CONFIG: real phase tables, managed sim peer. RETAIL (Tribunal). Needs an engine rebake
 // (mp/controlhold.lua) and a peer of the same head. Unrun.
 import { partyUp, realTables, standingExpr } from './_phase.mjs';
-import { LONG, STEP } from './_journey.mjs';
+import { keepFull, maxHp, noDeath } from './_bm2.mjs';
+import { LONG, STEP, toughen } from './_journey.mjs';
 import { bot } from './_dialogue.mjs';
 import { poseOf, snapTo } from './_dayone.mjs';
-import { W } from './_realfight.mjs';
+import { W, focus } from './_realfight.mjs';
 import { findings, pair, skipped, stageByHook, stageNow, stageWithin } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -29,8 +32,10 @@ const ALMA = { rec: 'almalexia_warrior', at: { x: 4048, y: 3358, z: 12287 } };
 const QUEST = 'tr_sothasil';
 const SPEECH_MS = 4 * 60_000;
 
-/** How far 3 s of a held W key takes this player. */
+/** How far 3 s of a held W key takes this player, facing the middle of the dome. */
 async function strides(ctx, c) {
+  await c.cmd(`face:${BODY.at.x},${BODY.at.y},${BODY.at.z + 100}`);
+  await ctx.sleep(500);
   const from = await poseOf(c);
   await c.keyHold(W, 3_000);
   await ctx.sleep(500);
@@ -46,6 +51,13 @@ export default async function run(ctx) {
   const { a, b } = await pair(ctx, 'alm', DOME);
   await partyUp(ctx, a, [[b, 'alm-b']]);
   for (const c of [a, b]) await stageByHook(ctx, c, QUEST, 20, 'both at the Clockwork City stage');
+  await Promise.all([a, b].map(async (c) => { maxHp[c.name] = await toughen(ctx, c, 5); }));
+  for (const c of [a, b]) {
+    await focus(c);
+    const free = await strides(ctx, c);
+    ctx.log(`  ${c.name} before the speech: 3 s of W moved ${Math.round(free)} units`);
+    if (free <= 60) throw new Error(`${c.name} moved ${Math.round(free)} units with W held before anything took the controls: the key does not reach the game, so this run proves nothing`);
+  }
 
   // --- 1. A finds the body, B beside A: both at 50.
   await snapTo(ctx, b, { x: BODY.at.x + 250, y: BODY.at.y - 250, z: BODY.at.z }, { cell: DOME, within: 400, what: 'B beside the body' });
@@ -67,13 +79,17 @@ export default async function run(ctx) {
   ctx.log(`  B in her speech: 3 s of W moved ${Math.round(held)} units`);
   if (held > 60) throw new Error(`B walked ${Math.round(held)} units during the speech: their copy never took the controls, so this run proves nothing`);
 
-  // --- 3. the speech is over for both.
+  // --- 3. the speech is over for both, and she attacks.
+  const stops = [a, b].map((c) => keepFull(ctx, c));
   for (const c of [a, b]) if (!(await stageWithin(c, QUEST, 70, SPEECH_MS))) throw new Error(`${c.name} never reached 70 (reads ${await stageNow(c, QUEST)})`);
   for (const [c, who] of [[a, 'A'], [b, 'B']]) {
-    const d = await strides(ctx, c);
+    let d = 0;
+    for (let i = 0; i < 3 && d <= 60; i++) d = Math.max(d, await strides(ctx, c)); // a blow or her body can stop one try
+    noDeath(ctx, c.name, 'before their walk was measured');
     ctx.log(`  ${who} at 70: 3 s of W moved ${Math.round(d)} units`);
     if (d <= 60) f.add(`${who} cannot move after the speech (${Math.round(d)} units in 3 s): the controls never came back (finding 696)`);
   }
+  await Promise.all(stops.map((stop) => stop()));
   for (const [c, w] of [[a, 'A'], [b, 'B']]) if (c.luaErrors().length) f.add(`${w} Lua errors:\n${c.luaErrors().join('\n')}`);
   f.check('s1941');
   ctx.log('PASS: both friends could move when Almalexia attacked');
