@@ -373,6 +373,17 @@ local scriptShown = { hp = 0, ft = 0 }
 local scriptInflight = { hp = {}, ft = {} }
 identity._scriptShown, identity._scriptInflight = scriptShown, scriptInflight -- test handles
 local SCRIPT_LOSS_HOLD_S = 2 -- a claim's round trip (0.25 s claim step + server + the peer's 4 Hz report) with room
+-- Finding 984: what the rest window healed, held on the bar the same way. vampDreamScript takes a
+-- vampire's sleep healing back from GetHealth asleep and awake; a report in between (it cannot know the
+-- rest yet) put the bar back, the script saw no gain, and the heal claimed a moment later stayed.
+local restHeal = { n = 0, at = 0 }
+local function keepRest(k, v, localNow, now)
+    if k ~= 'hp' or restHeal.n <= 0 then return v end
+    if now - restHeal.at > SCRIPT_LOSS_HOLD_S or type(localNow) ~= 'number' then restHeal.n = 0 return v end
+    v = math.max(v, math.min(localNow, v + restHeal.n))
+    if tracked.hp.prev then tracked.hp.prev = v end -- measured already: not a new gain
+    return v
+end
 function identity.scriptLossWatch()
     for k, i in pairs(SCRIPT_LOSS_INDEX) do
         local ok, v = pcall(function() return mp.takeSelfScriptLoss(i) or 0 end)
@@ -395,8 +406,8 @@ function identity.heldBar(k, report, localNow, now)
     for i = #list, 1, -1 do
         if now - list[i].at > SCRIPT_LOSS_HOLD_S then table.remove(list, i) else held = held + list[i].n end
     end
-    if held <= 0 or type(localNow) ~= 'number' then return report end
-    return math.min(report, math.max(localNow, report - held))
+    if held <= 0 or type(localNow) ~= 'number' then return keepRest(k, report, localNow, now) end
+    return keepRest(k, math.min(report, math.max(localNow, report - held)), localNow, now)
 end
 -- The peer rules our bars: put what is owed on `claim` (a bar not claimed yet gets the peer's
 -- last word as `c` and `d = 0`, so the server reads no gain from it). Tenths are sent; the rest
@@ -479,6 +490,7 @@ end
 function identity.rebaseBars(skip)
     for _, t in pairs(tracked) do
         t.prev = nil
+        restHeal.n = 0 -- finding 984: that healing was the last body's
         if skip then t.skip = skip; t.skipUntil = core.getRealTime() + 0.3; t.delta = 0 end -- two reads AND past this frame
     end
 end
@@ -515,6 +527,7 @@ trackLocalChange = function()
                 if r and r > 0 then d = d - r * math.max(0, simNow - t.at) end
             end
             if d > 0 or not t.gainsOnly then t.delta = t.delta + d end
+            if resting and d > 0 and t == tracked.hp then restHeal.n, restHeal.at = restHeal.n + d, core.getRealTime() end
         end
         if ok and cur then t.prev = cur; t.prevMod = mod; t.at = simNow end
     end

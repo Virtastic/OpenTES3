@@ -946,6 +946,50 @@ said = 0
 for _, b in ipairs(dynEvents(env.calls)) do if b.hp and b.hp.b == 160 then said = said + 1 end end
 check('a base claim the avatar took is not said again', said == 0, 'said=' .. said)
 
+-- OT3-2183 finding 984: WHAT A SLEEP HEALED STAYS ON THE BAR OVER A REPORT THAT CANNOT KNOW IT YET.
+-- vampDreamScript takes a vampire's sleep healing back: it reads GetHealth asleep and awake. A report
+-- in between (4 a second) put the bar back, the script saw no gain, and the claimed heal stayed.
+print('identity.lua -- a sleep\'s healing is on the bar when the vampire wakes (finding 984)')
+fresh()
+env = stubs.install({})
+identity = require('scripts.mp.identity')
+identity.markBaselineReady()
+do
+  local mode = 'Rest'
+  local ui = package.loaded['openmw.interfaces']
+  local old = rawget(ui, 'UI')
+  rawset(ui, 'UI', setmetatable({ getMode = function() return mode end }, { __index = old }))
+  local bar = env.dyn.health
+  local function report(v) -- player.lua MP_SelfStats
+    identity.notePeerBars(v)
+    bar.current = identity.heldBar('hp', v, bar.current, env.now and env.now() or 0)
+  end
+  bar.base, bar.current = 100, 50
+  report(50); identity.tick(0)
+  env.calls.events = {}
+  for hour = 1, 8 do
+    bar.current = bar.current + 5 -- the rest window: an hour a frame
+    if hour == 5 then report(50) end
+    identity.tick(0.1 + hour / 60)
+  end
+  report(50) -- and one on the last frame
+  mode = nil
+  check('the vampire wakes with every hour\'s healing on the bar', bar.current == 90, tostring(bar.current))
+  identity.tick(1)
+  local ev = dynEvents(env.calls)
+  local d = 0
+  for _, b in ipairs(ev) do d = d + ((b.hp and b.hp.d) or 0) end
+  check('the heal is claimed once, not again for what the report left standing', d == 40, tostring(d))
+  report(45)
+  check('a blow on the sleeper shows', bar.current == 85, tostring(bar.current))
+  report(95)
+  check('a report never lifts the bar by it', bar.current == 95, tostring(bar.current))
+  env.advance(3)
+  report(50)
+  check('after the hold the report rules', bar.current == 50, tostring(bar.current))
+  rawset(ui, 'UI', old)
+end
+
 -- OT3-175 follow-up (s631): a weakened respawn's refill (the corpse's 0 -> 17) was banked as a
 -- +17 heal and claimed (d); the body ended at 34 of 35. After MP_DoResurrect's rebase the refill
 -- and the halved magicka are no gain and no spend.
