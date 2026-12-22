@@ -1462,6 +1462,8 @@ export class WorldState {
   /** Finding 1375: the actors a dialogue result of `speaker` has cast `spell` at the player
    *  (content-table.json dialogueCasts). Unset = none: every dialogue cast order is refused. */
   dialogueCastActors?: (speaker: string, spell: string) => string[];
+  /** Finding 1379: the quests of `speaker`'s lines that set `actor` on the player and cannot be said again (questAttacks). */
+  questAttackQuests?: (speaker: string, actor: string) => string[];
   /** Finding 056: the actors a dialogue-started script may calm (content table dialogueCalms).
    *  Unset = none: such an order is refused without a class table, as before. */
   dialogueCalmActors?: (script: string, what: 'stopcombat' | 'fight', fight?: number) => string[];
@@ -2461,7 +2463,7 @@ export class WorldState {
   /** Finding 703: the walks characters' scripts wait for (core/aiwaits.ts). */
   private readonly aiWaits = new AiWaits();
   /** Finding 1378 (server.ts): the fights quest scripts ordered against their player (core/calledout.ts). */
-  onQuestFight?: { begun(p: Player, o: OrderInput): void; over(p: Player, refKey: string): void };
+  onQuestFight?: { begun(p: Player, o: OrderInput, quests?: string[]): void; over(p: Player, refKey: string): void };
   /** Finding 1378: one of them given again; past the repeat checks, it is not the script's own repeat. */
   orderAgain(p: Player, o: OrderInput): Promise<OrderResult> {
     return new Promise((done) => this.enqueue(async () => { done(p.inWorld ? await this.scriptOrders.handle(p, o, true) : 'out_of_reach'); }));
@@ -7058,6 +7060,7 @@ export class WorldState {
       return;
     }
     metrics.scriptEffects.inc({ kind, result: 'accepted' });
+    if (kind === 'combat' && !player.system && player.charId) this.noteLineFight(player, cellKey, ref, args, script);
     if (kind === 'move' && !player.system) { // OT3-278 (wire F2): the cause a position claim needs
       const mk = `${player.id}|${ref.key}`;
       this.moveEffects.delete(mk); // re-inserted last: the map is pruned oldest-first
@@ -7244,6 +7247,18 @@ export class WorldState {
     if (!talking) return undefined;
     const actors = this.dialogueFightActors?.(script.slice('@dialogue:'.length), target) ?? [];
     return actors.length > 0 ? actors : undefined;
+  }
+
+  /** Finding 1379: a quest line that cannot be said again set its NPC on the player (the fight itself is their combat
+   *  claim), or a line called him off. Only a line the content has, from a conversation the server granted. */
+  private noteLineFight(player: Player, cellKey: string, ref: ObjRef, args: Record<string, JsLike>, script: string | undefined): void {
+    if (args.on === false) { this.onQuestFight?.over(player, ref.key); return; }
+    if (args.on !== true || script?.startsWith('@dialogue:') !== true || String(args.target).toLowerCase() !== 'player') return;
+    if (player.lastTalkKey === undefined || this.talkingTo?.(player.lastTalkKey, player.id) !== true) return;
+    const speaker = script.slice('@dialogue:'.length);
+    const actor = this.contentRefId?.(cellKey, ref.key) ?? (ref.key === player.lastTalkKey ? speaker : undefined);
+    const quests = actor === undefined ? [] : this.questAttackQuests?.(speaker, actor) ?? [];
+    if (quests.length > 0) this.onQuestFight?.begun(player, { kind: 'combat', cellKey, ref, args: { on: true, target: 'player' }, script }, quests);
   }
 
   /** Finding 1375: the actors that may carry out this dialogue-result cast order (a spell the speaker's

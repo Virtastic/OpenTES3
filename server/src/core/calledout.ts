@@ -8,7 +8,8 @@
 // given again when they are back in his cell. It ends when their script calls the fight off, when he is dead for
 // them, or when a quest that script reads has moved on without the fight.
 //
-// Only a SCRIPT's order. A fight the player began, or a talk that turned him (a taunt), is over when they break it off.
+// A line of talk that sets him on them counts only when it cannot be said again (finding 1379: `quests` is given). A
+// fight the player began, a taunt or any other line's fight is over when they break it off: they can begin it again.
 import { log } from '../log';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { Player } from './players';
@@ -69,10 +70,10 @@ export class CalledOutFights {
   }
 
   /** `p`'s script set him on them (the order went to the sim peer). */
-  begun(p: Player, o: OrderInput): void {
-    if (o.script === undefined || o.script.startsWith('@') || o.ref.kind !== 'ref') return;
+  begun(p: Player, o: OrderInput, quests?: string[]): void {
+    if (o.script === undefined || (o.script.startsWith('@') && !quests) || o.ref.kind !== 'ref') return;
     const script = o.script.toLowerCase(), key = o.ref.key;
-    const next: CalledOut = { cell: o.cellKey, script, stages: this.stagesOf(p.charId, this.deps.reads(script) ?? []) };
+    const next: CalledOut = { cell: o.cellKey, script, stages: this.stagesOf(p.charId, quests ?? this.deps.reads(script) ?? []) };
     const kept = this.deps.doc(p.charId)?.calledOut ?? {};
     this.state(p).delete(key);
     this.begunNow.add(`${p.charId} ${key}`);

@@ -22,7 +22,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
-import { dialogueCastsOf, dialogueFightsOf, scriptsStartedBy, calmLinesOf, rankRaisesOf } from './dialogue-fights.mjs';
+import { dialogueCastsOf, dialogueFightsOf, questAttacksOf, scriptsStartedBy, calmLinesOf, rankRaisesOf } from './dialogue-fights.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
 // `questContainers` (who holds them); OT3-445: `rewardArtifacts` (bound at once, binding.ts).
 const questState = newState();
@@ -91,6 +91,7 @@ const dialogueMagic = {};
 // Finding 055: the NPC-on-NPC fights dialogue results start (dialogue-fights.mjs).
 const dialogueFights = new Set();
 const dialogueCasts = new Set(); // finding 1375
+const questAttacks = new Set(); // finding 1379
 const resultCalms = new Set();
 // Finding 621: [result, speaker, the INFO's faction filter] of each result that raises a rank, and NPC -> faction.
 const rankResults = [];
@@ -196,6 +197,7 @@ function scan(path) {
       if (!result) continue;
       for (const f of dialogueFightsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueFights.add(f.join('\0'));
       for (const c of dialogueCastsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueCasts.add(c.join('\0'));
+      for (const a of questAttacksOf(result, zstr(sub(rec, 'ONAM')), rec.subs, zstr)) questAttacks.add(a.join('\0'));
       for (const id of scriptsStartedBy(result)) dialogueStarted.add(id);
       // Finding 620: and what the result itself calms, on anybody but its speaker.
       const talker = zstr(sub(rec, 'ONAM')).toLowerCase();
@@ -368,10 +370,10 @@ for (const [result, speaker, filter] of rankResults) {
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
 Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, factionSteps, effects, objectEffects, dialogueEffects,
-  dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCasts: [...dialogueCasts].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, itemMax, itemValues, ownKinds,
+  dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCasts: [...dialogueCasts].sort().map((k) => k.split('\0')), questAttacks: [...questAttacks].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
   rewardArtifacts: quest.rewardArtifacts, respawnQuestActors: quest.respawnQuestActors, killedOnce: quest.killedOnce, keyItems: quest.keyItems, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
-  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${dialogueFights.size} dialogue fights, ${dialogueCasts.size} dialogue casts, ${dialogueCalms.length} dialogue calms, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);
+  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${dialogueFights.size} dialogue fights, ${dialogueCasts.size} dialogue casts, ${questAttacks.size} quest attacks, ${dialogueCalms.length} dialogue calms, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);

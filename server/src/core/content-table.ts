@@ -66,7 +66,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'questAttacks', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'magic']);
 
 interface ContentTableDoc {
@@ -116,6 +116,9 @@ interface ContentTableDoc {
   // Finding 1375 (same tool): the spells a dialogue result has an actor cast at the player, as
   // [speaker ('*' = any speaker), the caster, the spell] lower case (Mehra Helas's Almalexia's Blessing).
   dialogueCasts?: [string, string, string][];
+  // Finding 1379 (same tool): the quest lines that set an actor on the player and cannot be said again, as
+  // [speaker ('*' = any speaker), the actor, the quest whose stage bars the line] lower case.
+  questAttacks?: [string, string, string][];
   // Finding 056 (same tool): the CALMING lines of the global scripts dialogue results start, as
   // [script, actor, 'fight' | 'stopcombat', value] lower case (PrisonSafe's "ervas aradil"->SetFight
   // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
@@ -1455,6 +1458,12 @@ export class ContentTable {
       if ((r[0] === sp || r[0] === '*') && r[2] === id && !out.includes(r[1])) out.push(r[1]);
     }
     return out;
+  }
+  /** Finding 1379: the quests of `speaker`'s lines that set `actor` on the player once and for all (questAttacks). */
+  questAttackQuests(speaker: string, actor: string): string[] {
+    const sp = speaker.toLowerCase(), ac = actor.toLowerCase();
+    const rows = Array.isArray(this.doc.questAttacks) ? this.doc.questAttacks : [];
+    return rows.filter((r) => Array.isArray(r) && (r[0] === sp || r[0] === '*') && r[1] === ac && typeof r[2] === 'string').map((r) => r[2]);
   }
   /** Finding 626: does a dialogue result set this actor on another NPC, or another NPC on it (dialogueFights)?
    *  Its death there is a quest's: dead for the characters whose fight it was, back for the others soon. */

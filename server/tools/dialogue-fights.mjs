@@ -50,6 +50,34 @@ export function dialogueCastsOf(result, speaker) {
   return out;
 }
 
+// Finding 1379: THE FIGHTS WITH THE PLAYER THAT A LINE BEGINS ONCE AND FOR ALL. Of the 36 quest lines that set
+// somebody on the player, 31 can be said again after a fight that was broken off (Umbra's "die like a warrior").
+// The rest are barred by the very stage they write: Carnius Magius's "Skaal attack" asks CO_13 40's own 30. The
+// server keeps those fights for the character (content-table.json questAttacks, core/calledout.ts).
+const JOURNAL_RE = new RegExp(String.raw`^\s*journal\s*,?\s*` + ARG + String.raw`\s*,?\s*(\d+)\s*$`, 'i');
+const CMP = [(a, b) => a === b, (a, b) => a !== b, (a, b) => a > b, (a, b) => a >= b, (a, b) => a < b, (a, b) => a <= b];
+
+/** [speaker ('*' when the INFO names none), actor, quest] for each such line, lower case; `subs` are the INFO's
+ *  subrecords. The quest is the one whose stage bars it. */
+export function questAttacksOf(result, speaker, subs, zstr) {
+  const sp = String(speaker ?? '').toLowerCase(), stages = new Map(), actors = new Set();
+  for (const raw of String(result).split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '');
+    const j = JOURNAL_RE.exec(line), f = FIGHT_RE.exec(line);
+    if (j) stages.set((j[1] ?? j[2]).toLowerCase(), Number(j[3]));
+    if (f && (f[3] ?? f[4]).toLowerCase() === 'player') actors.add((f[1] ?? f[2] ?? sp).toLowerCase());
+  }
+  const out = [];
+  subs.forEach(([k, v], i) => { // SCVR: index, type ('4' = journal), function (2), comparison, name; its INTV follows
+    if (k !== 'SCVR') return;
+    const cond = zstr(v), quest = cond.slice(5).toLowerCase(), next = subs[i + 1];
+    if (cond[1] !== '4' || !stages.has(quest) || next?.[0] !== 'INTV') return;
+    if (CMP[Number(cond[4])]?.(stages.get(quest), next[1].readInt32LE(0)) !== false) return;
+    for (const a of actors) if (a) out.push([sp || '*', a, quest]);
+  });
+  return out;
+}
+
 // Finding 056: THE CALMS A DIALOGUE-STARTED SCRIPT ORDERS. A dialogue result's `StartScript
 // PrisonSafe` (the Temple's pass into the Ministry of Truth prison), CorprusBeastSafe (Divayth
 // Fyr's corprus beasts), fightStopOrdinators, fightStopWitches, ColonyAssassin ... run on the
