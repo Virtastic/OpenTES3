@@ -10,9 +10,10 @@
 // shown only to dashboard owners (the overview's invite link). Nobody types one into a file.
 //
 // Guesses are budgeted on their own, per caller key (the IP, and the SSO identity when there
-// is one) AND server-wide, so rotating addresses or accounts buys nothing. EVERY ATTEMPT THAT
-// CARRIES A CODE IS CHARGED, RIGHT OR WRONG, BEFORE THE COMPARISON: a legitimate player spends
-// one, and a correct guess made while locked out is refused like any other. An attempt with
+// is one) AND server-wide, so rotating addresses or accounts buys nothing. A code is charged
+// before it is compared, and a correct guess made while locked out is refused like any other.
+// Finding 1252: A RIGHT CODE GIVES ITS TRY BACK (200 invited guests on one evening are not 200
+// guesses), and a code that was never compared costs nothing. An attempt with
 // NO code is not a guess and charges nothing (v1 prod, 2026-10: strangers signing in without a
 // code drained the server-wide bucket and locked invited players out).
 //
@@ -26,10 +27,14 @@ import { saveSection } from '../net/admin/settings-store';
 import { DASHBOARD_FILE, type Config } from '../config';
 import { log } from '../log';
 
-let perKey = new IpRateLimiter(5 / 60, 5); // 5 tries, then one every 12 minutes
-// Server-wide ceiling, 20 an hour. The cost: somebody burning it holds up NEW players for up
-// to an hour (returning players never reach this gate). Logged, so the operator sees it.
-let serverWide = new TokenBucket(20 / 3600, 20);
+// Wrong codes only (finding 1252). A generated code has about 59 bits: 600 guesses an hour are one
+// chance in 150 billion a year, so these keep the log and the box quiet, they do not guard the code.
+// 20 per address: a school or a mobile network shares one. A SHORT CODE WRITTEN INTO THE CONFIG BY
+// HAND is guessable at these rates: let the server generate it.
+const newPerKey = (): IpRateLimiter => new IpRateLimiter(20 / 60, 20); // 20 tries, then one every 3 minutes
+const newServerWide = (): TokenBucket => new TokenBucket(600 / 3600, 600);
+let perKey = newPerKey();
+let serverWide = newServerWide();
 
 // A TYPED CODE IS READ, NOT COPIED (v1 2026-10-26): case, spaces, dashes and the look-alikes
 // 0/O and 1/l/I do not count. Generated codes avoid those characters altogether.
@@ -75,14 +80,19 @@ export function inviteRequired(cfg: Pick<Config, 'login'>): boolean {
  */
 export function checkInvite(expected: string, given: string | undefined, keys: string[]): 'ok' | 'wrong' | 'locked' {
   if (!given || given.trim() === '') return 'wrong'; // no code is not a guess
+  const charged: string[] = [];
+  const giveBack = (): void => { for (const k of charged) perKey.refund(k); };
   for (const k of keys) {
-    if (!perKey.allow(k)) { log('warn', 'auth.invite_locked', { scope: 'caller' }); return 'locked'; }
+    if (!perKey.allow(k)) { giveBack(); log('warn', 'auth.invite_locked', { scope: 'caller' }); return 'locked'; }
+    charged.push(k);
   }
-  if (!serverWide.take(1)) { log('warn', 'auth.invite_locked', { scope: 'server' }); return 'locked'; }
+  if (!serverWide.take(1)) { giveBack(); log('warn', 'auth.invite_locked', { scope: 'server' }); return 'locked'; }
   if (fold(expected) === '') return 'wrong';
   // Hashed first so the constant-time compare gets equal lengths, and a length mismatch
   // leaks nothing either.
-  return timingSafeEqual(digest(readCode(given, expected)), digest(fold(expected))) ? 'ok' : 'wrong';
+  if (!timingSafeEqual(digest(readCode(given, expected)), digest(fold(expected)))) return 'wrong';
+  giveBack(); serverWide.give(1);
+  return 'ok';
 }
 
 /** Finding 1251: how long a 'locked' caller has to wait, in seconds, so the page can say it. */
@@ -119,6 +129,6 @@ export function ensureInviteCode(dataDir: string, cfg: Config, sharedDir?: strin
 
 /** Tests only: fresh budgets. */
 export function resetInviteBudgets(): void {
-  perKey = new IpRateLimiter(5 / 60, 5);
-  serverWide = new TokenBucket(20 / 3600, 20);
+  perKey = newPerKey();
+  serverWide = newServerWide();
 }
