@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildEffectTables } from '../src/phase/effectcheck';
 import { Quests } from '../src/core/quests';
+import { clientRef, inWorldOrder } from './creditserver';
 import type { Player, Roster } from '../src/core/players';
 import { PlayerStore } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
@@ -35,7 +36,7 @@ const data = () => (cached ??= (async () => {
   const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => any };
   const f = await import('../tools/dialogue-filter.mjs' as string) as { loadDialogue: (f: string[]) => any; answer: (db: unknown, q: object) => Ans };
   const t = scan(files);
-  return { db, tables: buildEffectTables(t.refEffects, t.quests), D: f.loadDialogue(files), answer: f.answer };
+  return { db, tables: inWorldOrder(buildEffectTables(t.refEffects, t.quests)), D: f.loadDialogue(files), answer: f.answer };
 })());
 
 /** What a dialogue result or a script's block writes, read line by line. */
@@ -76,15 +77,33 @@ export async function rig() {
   const doc = (n: string): any => players.getCached(n)!;
   const stage = (n: string, q: string): number | undefined => doc(n).journal?.[q];
   const write = (n: string, q: string, i: number): void => { P[n]!.lastInputAt = Date.now(); quests.handleEvent(P[n]!, 'JournalEntry', new Map<string, unknown>([['questId', q], ['index', i]]) as never); };
+  // An object's local is the character's own; it goes through the server, which hands a credited stage's on to the friend
+  // (state@c:14127:2, a speaker's flag). `alone`: on the record only, as below.
+  const where = (id: string): { cell: string; key: string; ref: ReturnType<typeof clientRef> } | undefined => {
+    const e = [...db.placed.entries()].find(([, p]) => p.id === id) as [string, { cell: string }] | undefined, ref = e && clientRef(e[0]);
+    return e && { cell: e[1].cell, ref: ref!, key: `c:${ref!.__refnum.index}:${ref!.__refnum.contentFile}` };
+  };
+  const setLocal = (n: string, id: string, name: string, v: number, alone = false): void => {
+    const p = where(id);
+    if (!p) { (st[n]!.locals[id] ??= {})[name] = v; return; } // brought in by a script: nothing to name it by
+    if (alone) { players.update(n, (d) => { (((d.memberVars ??= {})[p.cell] ??= {})[p.key] ??= {})[name] = v; }, 'debounced'); return; }
+    for (const x of list) x.cellKey = p.cell;
+    quests.handleEvent(P[n]!, 'MemberVarUpdate', new Map<string, unknown>([['ref', p.ref], ['cellKey', p.cell], ['name', name], ['value', v]]) as never);
+  };
+  const localsOf = (n: string, id: string): Num => {
+    const p = where(id), own = p && players.getCached(n)!.memberVars?.[p.cell]?.[p.key];
+    return { ...st[n]!.locals[id], ...Object.fromEntries(Object.entries(own ?? {}).map(([k, v]) => [low(k), v as number])) };
+  };
   /** What the lines wrote goes on the record; each journal write through the server, so the friend is credited (`alone`: written on the record only). */
   const apply = (n: string, text: string, npc?: string, alone = false): ReturnType<typeof effectsOf> => {
     const e = effectsOf(text), s = st[n]!;
     players.update(n, (d) => {
-      for (const [g, v] of Object.entries(e.globals)) if (D.globals.has(g)) (d.globals ??= {} as never)[g as never] = v as never; else if (npc) (s.locals[npc] ??= {})[g] = v;
+      for (const [g, v] of Object.entries(e.globals)) if (D.globals.has(g)) (d.globals ??= {} as never)[g as never] = v as never;
       for (const f of e.join) (d.factions ??= {})[f] ??= { rank: 1, reputation: 0 } as never;
       for (const r of e.raise) { const f = r || D.npcs.get(npc ?? '')?.faction; if (f) (d.factions ??= {})[f] = { reputation: 0, ...(d.factions?.[f] ?? {}), rank: (d.factions?.[f]?.rank ?? 0) + 1 } as never; }
       if (e.scripts.length) d.scripts = [...new Set([...(d.scripts ?? []), ...e.scripts])];
     }, 'debounced');
+    if (npc) for (const [g, v] of Object.entries(e.globals)) if (!D.globals.has(g)) setLocal(n, npc, g, v, alone);
     for (const [i, k] of e.items) s.items[i] = Math.max(0, (s.items[i] ?? 0) + k);
     for (const [q, i] of e.journal) if (alone) players.update(n, (d) => { (d.journal ??= {})[q] = Math.max(d.journal?.[q] ?? 0, i); }, 'debounced'); else write(n, q, i);
     return e;
@@ -92,13 +111,13 @@ export async function rig() {
   /** The line `npc` says to `n` (disposition: the record's, 10 lower for a plain newcomer, unless a pre raised it). */
   const ask = (n: string, npc: string, topic: string, cell: string, choice?: number): Ans => {
     const d = doc(n), s = st[n]!;
-    return answer(D, { npc, topic, cell, state: { journal: d.journal ?? {}, globals: d.globals ?? {}, items: s.items, dead: s.dead, locals: { nolore: 0, ...s.locals[npc] },
+    return answer(D, { npc, topic, cell, state: { journal: d.journal ?? {}, globals: d.globals ?? {}, items: s.items, dead: s.dead, locals: { nolore: 0, ...localsOf(n, npc) },
       disposition: { [npc]: s.disposition[npc] ?? Math.max(0, (D.npcs.get(npc)?.disposition ?? 50) - 10) },
       factions: Object.fromEntries(Object.entries(d.factions ?? {}).map(([f, r]: [string, any]) => [f, r.rank - 1])),
       funcs: { PCWerewolf: 0, PCVampire: 0, PCCorprus: 0, PCBlightDisease: 0, PCCommonDisease: 0, PCCrimeLevel: 0, SameSex: 1, PCLevel: 1, PCReputation: 0, 5: 0, 6: 1, 42: 100, 49: 0, 58: 0, TalkedToPC: s.talked.has(npc) ? 1 : 0 },
       ...(choice === undefined ? {} : { choice }) } });
   };
-  return { db, D, tables: t, st, doc, stage, write, apply, ask, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
+  return { db, D, tables: t, st, doc, stage, write, apply, ask, setLocal, localsOf, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
 }
 
 const tagOf = (s: Beat): string => (s.set ? `set ${s.set.map((x) => x.join(' ')).join(', ')}` : `${s.q ?? ''} ${s.stage ?? ''} ${s.name ?? s.npc ?? ''} (${s.by ?? 'a'}, ${s.friend ?? 'credit'})`);
@@ -132,7 +151,7 @@ export async function replayStory(spec: Spec): Promise<string[]> {
     const st = r.st[n]!;
     if (!alone || s.friend === 'free') for (const d of n === (s.by ?? 'a') ? s.dead ?? [] : []) for (const x of ['a', 'b']) r.st[x]!.dead[d] = (r.st[x]!.dead[d] ?? 0) + 1; // the party shares a kill (killeffects.ts)
     for (const [g, v] of Object.entries(s.gvars ?? {})) r.apply(n, `set ${g} to ${v}`, undefined, true);
-    for (const [npc, l] of Object.entries(s.locals ?? {})) Object.assign(st.locals[npc] ??= {}, l);
+    for (const [npc, l] of Object.entries(s.locals ?? {})) for (const [k, v] of Object.entries(l)) r.setLocal(n, npc, k, v, alone);
     const texts: string[] = [];
     if (s.talk) {
       let topic = '';
