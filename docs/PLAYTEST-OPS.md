@@ -73,7 +73,7 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 ## Characters stuck since before the Christmas release (finding 942)
 
 The server repairs what a record proves, at the player's next login (`players.stuck_repair` in the log names the findings:
-465, 466, 467, 469, 470, 481, 497, 640, 642), and shows hidden freed slaves again (941). Ask the player to log in once
+465, 466, 467, 469, 470, 481, 497, 640, 642, 987), and shows hidden freed slaves again (941). Ask the player to log in once
 first. The cases below look the same as healthy play in the record, so they need the player's own account of what happened.
 Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest set` without `live` disconnects the player. A
 `/restore` reaches back 7 days, and takes back everything since. All rows are **R**: stages and commands checked, not played.
@@ -93,6 +93,8 @@ Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest s
 | The people of Shishi or Odirniran attack on sight (620) | have the line that calmed them said again; staff cannot set a calm |
 | A friend lacks a kill the leader has (631) | they still have the actor in their own world: party off, kill it there |
 | Things handed to Calvus or the bear are gone (740); made gear lost after a dropped connection (554) | `/restoreitem <player> <recordId> <count> live <reason>` |
+| Skills or attributes dropped after they became a vampire or were cured (989) | `/restore` to before the logout, within 7 days. Else search the log for `state.stat_deferred` with their name: the last line before the logout holds the numbers they had. Give back only the difference, once: `/console <player> Player->ModMysticism 35` (a base stops at 100). They stay in the game two minutes: the record takes big rises slowly |
+| Cured by Molag Bal in the journal, MS_VampireCure 50, and still a vampire (110, 987) | first a new login. No change: `/quest set <player> MS_VampireCure 40`, then activate Molag Bal's statue in Bal Ur again |
 | Still a wolf after the Ring of Hircine (594); half the health since then (595); a stat above 110 cut (360) | `/restore` to before it, within 7 days. After that nothing puts it back |
 | The colony moved past an open job (468); a creature merchant was led away (881) | no command. Write it down for the maintainer |
 

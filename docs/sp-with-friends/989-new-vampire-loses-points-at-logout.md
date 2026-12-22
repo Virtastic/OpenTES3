@@ -27,4 +27,5 @@ the two messages comes first. Each ability pays once a session. Everything above
 **Proof.** `server/test/abilitypoints989.test.ts`: both orders, the limit and a real connection closed right after the
 change. All failed before and pass after. Not run in a browser.
 
-Needs a server rebuild. Characters who already lost points this way are not repaired.
+Needs a server rebuild. Characters who already lost points this way are not
+repaired: the record cannot say how many were lost (finding 1260). Staff steps: `docs/PLAYTEST-OPS.md`.

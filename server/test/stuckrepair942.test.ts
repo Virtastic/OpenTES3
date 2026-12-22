@@ -10,7 +10,7 @@ import { startServer } from '../src/server';
 import { recentLogs } from '../src/log';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { PlayerStore } from '../src/persist/playerstore';
-import { NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
+import { CORPRUS_IMMUNITIES, NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, VAMPIRE_CLANS, VAMPIRE_COMMON, VAMPIRE_POINTS, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
 // @ts-expect-error plain JS tool, no types
 import { newState, collect, finish } from '../tools/quest-items.mjs';
 // @ts-expect-error plain JS tool, no types
@@ -127,6 +127,52 @@ test('finding 470: a friend who never heard the line gets the topics its credit 
   healthy('a record from before topics were kept', { journal: { ms_x: 20 } });
 });
 
+// ---- finding 1260: characters the live build left between a stage and its spells (987) ----
+const GIFTS = [...VAMPIRE_COMMON, 'vampire aundae specials'];
+const MAN = { attributes: { strength: 40, willpower: 50, speed: 30, agility: 40, endurance: 40, luck: 40, intelligence: 40 },
+  skills: { sneak: 15, athletics: 20, acrobatics: 5, handtohand: 10, unarmored: 15, illusion: 25, mysticism: 40, destruction: 35, shortblade: 5, longblade: 45 } };
+const FIEND = { attributes: { ...MAN.attributes, strength: 60, willpower: 90, speed: 50 },
+  skills: { sneak: 45, athletics: 50, acrobatics: 35, handtohand: 40, unarmored: 45, illusion: 55, mysticism: 90, destruction: 85, shortblade: 25, longblade: 45 } };
+const numbers = (d: PlayerDoc) => ({ attributes: d.stats?.attributes, skills: d.stats?.skills });
+const sorted = (d: PlayerDoc) => [...(d.spells ?? [])].sort();
+
+test('finding 1260: cured by the journal and still a vampire: the spells go, with their points', () => {
+  const [f, d] = run({ globals: { PCVampire: -1, VampClan: -1 }, journal: { ms_vampirecure: 50 }, spells: ['fireball', ...GIFTS, 'vampire blood berne'],
+    spellSrc: { fireball: 'c', 'vampire touch': 'c' }, appearance: { vampireSpell: 'vampire sun damage' } as never, stats: { level: 9, ...structuredClone(FIEND) } });
+  assert.deepEqual([f, d.spells, d.spellSrc], [[987], ['fireball', 'vampire blood berne'], { fireball: 'c' }], 'a new bite is only a disease, and stays');
+  assert.deepEqual(numbers(d), MAN);
+  assert.equal(d.appearance?.vampireSpell, undefined);
+  once(d);
+  // Points an earlier logout lost (989) cannot come out below nothing.
+  assert.equal(run({ globals: { pcvampire: -1 }, spells: GIFTS, stats: { ...structuredClone(FIEND), skills: { mysticism: 45 } } })[1].stats?.skills?.['mysticism'], 0);
+  healthy('cured', { globals: { pcvampire: -1 }, spells: ['fireball'], stats: { ...MAN } });
+  healthy('cured and bitten again', { globals: { pcvampire: -1 }, spells: ['vampire blood quarra'], stats: { ...MAN } });
+  healthy('a vampire', { globals: { pcvampire: 1, vampclan: 1 }, spells: GIFTS, stats: { ...FIEND } });
+  healthy('the journal says cured, PCVampire does not: a friend\'s credit looks the same', { globals: { pcvampire: 1, vampclan: 1 }, journal: { ms_vampirecure: 50 }, spells: GIFTS, stats: { ...FIEND } });
+});
+
+test('finding 1260: a vampire without powers gets the clan\'s, with their points', () => {
+  for (const [clan, special] of Object.entries(VAMPIRE_CLANS)) {
+    const [f, d] = run({ globals: { pcvampire: 1, vampclan: Number(clan) }, spells: ['fireball', `vampire blood ${special.split(' ')[1]}`], stats: { level: 9, ...structuredClone(MAN) } });
+    assert.deepEqual([f, sorted(d)], [[987], ['fireball', ...VAMPIRE_COMMON, special].sort()], special);
+    once(d);
+    if (clan === '1') assert.deepEqual(numbers(d), FIEND);
+  }
+  healthy('bitten, not turned yet', { globals: { pcvampire: 0 }, spells: ['vampire blood aundae'], stats: { ...MAN } });
+  healthy('deleted Vampire Touch from the book', { globals: { pcvampire: 1, vampclan: 1 }, spells: GIFTS.filter((s) => s !== 'vampire touch'), stats: { ...FIEND } });
+  healthy('no clan in the record: which gifts is not known', { globals: { pcvampire: 1 }, spells: ['fireball'], stats: { ...MAN } });
+  healthy('never a vampire', { spells: ['fireball'], stats: { ...MAN } });
+});
+
+test('finding 1260: Corprus after the potion goes, and the potion\'s immunities come', () => {
+  const [f, d] = run({ journal: { A2_3_CorprusCure: 50 }, spells: ['fireball', 'corprus', 'corprus immunity'], corprus: { w: 3, next: 900 }, stats: { ...structuredClone(MAN) } });
+  assert.deepEqual([f, sorted(d), d.corprus], [[987], ['fireball', ...CORPRUS_IMMUNITIES].sort(), undefined]);
+  assert.deepEqual(numbers(d), MAN);
+  once(d);
+  healthy('before the potion', { journal: { a2_2_6thhouse: 50, a2_3_corpruscure: 25 }, spells: ['corprus'], corprus: { w: 3, next: 900 } });
+  healthy('cured', { journal: { a2_3_corpruscure: 50 }, spells: [...CORPRUS_IMMUNITIES] });
+});
+
 test('a record no rule can read is left alone and the login goes on', () => {
   const seen: string[] = [];
   const bad = { journal: { ms_x: 20 }, topics: ['background', 7] } as unknown as PlayerDoc;
@@ -153,10 +199,24 @@ test('killedOnce: placed once, asked for exactly once, and nothing brings them b
 
 // ---- the constants, against the game files ----
 const MW = process.env.OMW_MWDATA;
+const ATTRS = ['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck'];
+const SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 'longblade', 'axe', 'spear', 'athletics', 'enchant', 'destruction', 'alteration', 'illusion', 'conjuration',
+  'mysticism', 'restoration', 'alchemy', 'unarmored', 'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand'];
 test('the names and places the repairs rely on are the game\'s own', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
   const starts = new Map<string, Set<string>>(), sales = new Map<string, string>(), scripts = new Map<string, string>(), results: string[] = [];
   let navil: number[] | undefined;
+  const points: Record<string, Record<string, Record<string, number>>> = {};
   for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) {
+    if (r.type === 'SPEL' && zstr(sub(r, 'NAME')).toLowerCase() in VAMPIRE_POINTS) {
+      const of = (points[zstr(sub(r, 'NAME')).toLowerCase()] = {} as Record<string, Record<string, number>>);
+      assert.equal(sub(r, 'SPDT')!.readUInt32LE(0), 1, 'an ability');
+      for (const [k, v] of r.subs) if (k === 'ENAM') { // effect, skill, attribute, range, area, duration, min, max
+        const eff = v.readUInt16LE(0), skill = eff === 83;
+        assert.ok(skill || eff === 79);
+        assert.equal(v.readUInt32LE(16), v.readUInt32LE(20));
+        (of[skill ? 'skills' : 'attributes'] ??= {})[skill ? SKILLS[v.readInt8(2)]! : ATTRS[v.readInt8(3)]!] = v.readUInt32LE(16);
+      }
+    }
     if (r.type === 'SCPT') scripts.set(zstr(sub(r, 'SCHD')!.subarray(0, 32)).toLowerCase(), zstr(sub(r, 'SCTX')).toLowerCase());
     if (r.type === 'INFO') {
       const who = zstr(sub(r, 'ONAM')).toLowerCase(), result = zstr(sub(r, 'BNAM')).toLowerCase();
@@ -182,6 +242,21 @@ test('the names and places the repairs rely on are the game\'s own', { skip: !MW
     assert.equal(by[0]![1].match(/set stones to \( stones \+ 1 \)/g)?.length, 1, `${q}: and counts once`);
     assert.ok(!results.some((r) => new RegExp(`journal[\\s,]+"?${q}\\b`).test(r)), `${q}: no line writes it`);
   }
+  // Finding 1260: PCVampire is written by these four scripts alone, each beside all the spells.
+  const spellsOf = (id: string, op: string) => [...scripts.get(id)!.matchAll(new RegExp(`player->${op},?\\s*"([^"]+)"`, 'g'))].map((m) => m[1]!).sort();
+  const clans = Object.values(VAMPIRE_CLANS), clanOf = (c: string) => `vampire_${c.split(' ')[1]}_pc`;
+  assert.deepEqual([...scripts].filter(([, text]) => /set "?pcvampire"? to/.test(text)).map(([id]) => id).sort(), [...clans.map(clanOf), 'vampire_cure_pc'].sort());
+  assert.ok(!results.some((r) => /set "?pcvampire"? to/.test(r)), 'and by no line');
+  for (const [n, c] of Object.entries(VAMPIRE_CLANS)) {
+    assert.deepEqual(spellsOf(clanOf(c), 'addspell'), [...VAMPIRE_COMMON, c].sort());
+    assert.deepEqual(spellsOf(clanOf(c), 'removespell'), [`vampire blood ${c.split(' ')[1]}`]);
+    assert.match(scripts.get(clanOf(c))!, new RegExp(`pcvampire != 0[\\s\\S]*return[\\s\\S]*set pcvampire to 1[\\s\\S]*set vampclan to ${n}`));
+  }
+  assert.deepEqual(spellsOf('vampire_cure_pc', 'removespell'), [...VAMPIRE_COMMON, ...clans].sort());
+  const fyr = results.filter((r) => /journal[\s,]+"?a2_3_corpruscure"?[\s,]+50/.test(r) && /removespell/.test(r));
+  assert.ok(fyr.length > 0 && fyr.every((r) => /player->removespell,?\s*"?corprus"?/.test(r) && CORPRUS_IMMUNITIES.every((s) => r.includes(`addspell "${s}"`))));
+  assert.ok(![...scripts.values(), ...results].some((text) => new RegExp(`journal[\\s,]+"?a2_3_corpruscure"?[\\s,]+(5[1-9]|[6-9]\\d|1\\d\\d)`).test(text)), '50 is the last stage');
+  assert.deepEqual(points, VAMPIRE_POINTS);
   assert.deepEqual(navil, [NAVIL.x, NAVIL.y, NAVIL.z]);
   for (const s of ['colonytimer', 'warlord_ascript']) assert.ok(![...scripts.values(), ...results].some((t) => new RegExp(`stopscript[\\s,]+"?${s}`).test(t)), `${s} never stops`);
   assert.match(scripts.get('matchmakertimer')!, /getjournalindex ms_matchmaker == 118 \)\s*stopscript matchmakertimer/, 'it stops at 118 only');
@@ -208,13 +283,13 @@ test('wired: the stuck character is repaired at the login, before anything is se
   };
   const look = { race: 'dark elf', isMale: true, head: 'h', hair: 'h', class: 'warrior', name: 'Known Name' } as unknown as NonNullable<PlayerDoc['appearance']>;
   const ids: Record<string, string> = {};
-  const login = async (port: number, name: string): Promise<{ topics: string[]; scripts: string[] }> => {
+  const login = async (port: number, name: string): Promise<{ topics: string[]; scripts: string[]; record: PlayerDoc }> => {
     const c = await TestClient.connect(port);
     try {
-      await c.joinExisting(name);
+      const record = ((await c.joinExisting(name)) as unknown as { playerRecord: PlayerDoc }).playerRecord;
       const j = (await c.waitEvent('JournalSync')).value as { topics?: string[] };
       const s = c.inbox.events.find((e) => e.name === 'GlobalScriptsSync')?.value as { running?: string[] } | undefined;
-      return { topics: j.topics ?? [], scripts: s?.running ?? [] };
+      return { topics: j.topics ?? [], scripts: s?.running ?? [], record };
     } finally { c.close(); }
   };
   const first = await start();
@@ -229,7 +304,8 @@ test('wired: the stuck character is repaired at the login, before anything is se
   await edit(async (s) => {
     for (const [name, topics] of [['Stucky', ['background']], ['Healthy', ['background', 'the errand']]] as const) {
       await s.get(ids[name]!);
-      s.update(ids[name]!, (d) => { d.appearance = look; d.journal = { ms_x: 20, co_1: 50 }; d.topics = [...topics]; d.scripts = name === 'Healthy' ? ['colonytimer'] : []; }, 'now');
+      s.update(ids[name]!, (d) => { d.appearance = look; d.journal = { ms_x: 20, co_1: 50 }; d.topics = [...topics]; d.scripts = name === 'Healthy' ? ['colonytimer'] : [];
+        d.globals = { pcvampire: name === 'Healthy' ? 1 : -1, vampclan: name === 'Healthy' ? 1 : -1 }; d.spells = ['fireball', ...GIFTS]; d.stats = { level: 9, ...structuredClone(FIEND) }; }, 'now');
     }
   });
 
@@ -244,10 +320,13 @@ test('wired: the stuck character is repaired at the login, before anything is se
   const second = await start();
   const got = await login(second.server.port, 'Stucky');
   assert.deepEqual(got.topics.sort(), ['background', 'the delivery', 'the errand']);
-  assert.deepEqual((await login(second.server.port, 'Healthy')).topics.sort(), ['background', 'the errand']);
+  assert.deepEqual([got.record.spells, numbers(got.record)], [['fireball'], MAN], 'the page builds the character from the repaired record');
+  const well = await login(second.server.port, 'Healthy');
+  assert.deepEqual(well.topics.sort(), ['background', 'the errand']);
+  assert.deepEqual([well.record.spells, numbers(well.record)], [['fireball', ...GIFTS], FIEND], 'a vampire stays one');
   const mine = lines().slice(seen0 + 1);
   assert.equal(mine.length, 1, 'one line, for the one who was stuck');
-  assert.deepEqual([mine[0]!['charId'], mine[0]!['applied'], (mine[0]!['repairs'] as { finding: number }[]).map((r) => r.finding)], [ids['Stucky'], true, [466, 470]]);
+  assert.deepEqual([mine[0]!['charId'], mine[0]!['applied'], (mine[0]!['repairs'] as { finding: number }[]).map((r) => r.finding)], [ids['Stucky'], true, [466, 987, 470]]);
   assert.doesNotMatch(JSON.stringify(mine[0]), /Stucky|Known Name/, 'no name in the log');
   await login(second.server.port, 'Stucky');
   assert.equal(lines().length, seen0 + 2, 'the second login has nothing to do');
