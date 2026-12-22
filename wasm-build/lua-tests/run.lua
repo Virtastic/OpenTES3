@@ -26713,6 +26713,7 @@ dofile('./wasm-build/lua-tests/heldcost.lua')(check, stubs, fresh)
 
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
+dofile('./wasm-build/lua-tests/framecost.lua').musicChecks(check)
 do
   local cellpoll = dofile('./wasm-build/lua-tests/cellpoll.lua')
   cellpoll.checks(check, stubs)

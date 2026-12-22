@@ -257,4 +257,63 @@ function M.checks(check)
   check('framecost: ...and those copies did rest', rested >= 12, rested .. ' of 24')
 end
 
+-- Finding 713: the combat-music script on every NPC and creature (omw/music/actor.lua), against the one OpenMW
+-- ships. Same inputs, same events; `count` is how often it asks the engine.
+function M.music(source, frames, seed)
+  local names, saved = { 'openmw.interfaces', 'openmw.self', 'openmw.types', 'openmw.nearby' }, {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local A = { dead = false, near = true, stance = 0, flee = false, targets = {} }
+  local asked, log, foes = 0, {}, { { id = 'a' }, { id = 'b' } }
+  local function ask(v) asked = asked + 1; return v end
+  package.loaded['openmw.self'] = { id = 'me' }
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 },
+    isDeathFinished = function() return ask(A.dead) end, isInActorsProcessingRange = function() return ask(A.near) end,
+    getStance = function() return ask(A.stance) end } }
+  package.loaded['openmw.interfaces'] = { AI = { isFleeing = function() return ask(A.flee) end,
+    getTargets = function() asked = asked + 1; return { A.targets[1], A.targets[2] } end } }
+  package.loaded['openmw.nearby'] = { players = { { sendEvent = function(_, name, d)
+    local ids = {}
+    for i, t in ipairs(d.targets) do ids[i] = t.id end
+    log[#log + 1] = name .. '=' .. table.concat(ids, ',')
+  end } } }
+  local h = (loadstring or load)(source)().engineHandlers
+  local perFrame = {}
+  for f = 1, frames do
+    if seed then
+      seed = (seed * 16807) % 2147483647
+      local what = seed % 40
+      if what == 0 then A.dead = not A.dead elseif what == 1 then A.near = not A.near elseif what <= 3 then A.stance = 1 - A.stance
+      elseif what == 4 then A.flee = not A.flee elseif what <= 7 then A.targets = { foes[seed % 3], foes[seed % 2 + 1] } 
+      elseif what == 8 then A.targets = {} elseif what == 9 then h.onInactive() end
+    end
+    asked = 0
+    h.onUpdate(seed and seed % 11 == 0 and 0 or 0.03)
+    perFrame[f] = asked
+    log[#log + 1] = '|'
+  end
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+  return table.concat(log, ' '), perFrame
+end
+
+function M.musicChecks(check)
+  print('OT3-1063 finding 713: the combat-music script asks half as often about an NPC in no fight')
+  local path = 'omw/music/actor.lua'
+  local new = io.open('./openmw/files/data/scripts/' .. path):read('*a')
+  check('the copy the page boots with is the same file', new == io.open('./fsroot/resources/vfs/scripts/' .. path):read('*a'))
+  local _, asked = M.music(new, 10)
+  check('an NPC in no fight is asked two things a frame', asked[5] == 2, asked[5] .. ' things')
+  -- OpenMW's own order: dead or far first, then the stance.
+  local from, to = new:find('    %-%- Early%-out.-\n    end\n\n')
+  local early = new:sub(from, to)
+  local old = new:sub(1, from - 1) .. new:sub(to + 1):gsub('        return\n    end\n\n', function(s) return s .. early end, 1)
+  local _, before = M.music(old, 10)
+  check('...where OpenMW\'s order asks four', old ~= new and before[5] == 4, before[5] .. ' things')
+  local wrong
+  for seed = 1, 300 do
+    local a, b = M.music(old, 400, seed * 7919), M.music(new, 400, seed * 7919)
+    if a ~= b then wrong = wrong or seed end
+  end
+  check('...and the music hears of the same fights at the same moments (300 lives)', wrong == nil, 'seed ' .. tostring(wrong))
+end
+
 return M
