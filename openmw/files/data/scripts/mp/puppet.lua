@@ -358,6 +358,9 @@ local function showSwing(release, full)
         -- a biped's attack at WeaponLowerBody on the legs (character.cpp); so do we.
         local pri = swingPriority(anim)
         if types.Actor.getStance(self) == types.Actor.STANCE.Spell then
+            -- Finding 534: a FRIEND's cast is played by MP_CastFx, which knows the spell. The use bit
+            -- does not: every fireball and every healing touch looked like a spell cast on oneself.
+            if playerId ~= nil then return end
             if not release or full then
                 playFresh(anim, 'spellcast', {
                     priority = pri, startKey = 'self start', stopKey = 'self stop' })
@@ -1337,9 +1340,20 @@ return guard.script({
         -- animation group must never break the puppet).
         MP_CastFx = function(data)
             local anim = require('openmw.animation')
-            pcall(function()
-                anim.playBlended(self, 'spellcast', { priority = anim.PRIORITY.Weapon })
-            end)
+            -- Finding 534: the gesture the caster makes: on self, touch or target, by the first effect
+            -- (character.cpp). An enchanted item or a scroll moves no arm on the caster's own screen.
+            if not (data and data.kind == 'enchant') then
+                pcall(function()
+                    local how = 'self'
+                    pcall(function()
+                        local R, spell = core.magic.RANGE, core.magic.spells.records[data.spellId]
+                        local range = spell and spell.effects[1] and spell.effects[1].range
+                        how = range == R.Touch and 'touch' or range == R.Target and 'target' or 'self'
+                    end)
+                    playFresh(anim, 'spellcast', {
+                        priority = swingPriority(anim), startKey = how .. ' start', stopKey = how .. ' stop' })
+                end)
+            end
             -- The school's cast sound and the effect's casting glow, as the caster's own
             -- engine played them. Best effort: a spell this client has no record for is silent.
             pcall(function()

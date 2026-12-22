@@ -29323,6 +29323,58 @@ do
   end
 end
 
+-- ====================================== finding 534: a friend's cast looks like the spell they cast
+print('puppet.lua -- finding 534: a friend\'s cast shows the gesture of its spell')
+do
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation', 'scripts.mp.interp' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local vec = function(x, y, z) return { x = x, y = y, z = z } end
+  local now, played = 10, {}
+  local spell = function(range) return { effects = { { range = range, effect = { id = 'e', school = 'destruction', castStatic = '' } } } } end
+  package.loaded['openmw.core'] = { getRealTime = function() return now end, sound = { playSound3d = function() end },
+    sendGlobalEvent = function() end, stats = { Skill = { records = {} } },
+    magic = { RANGE = { Self = 0, Touch = 1, Target = 2 }, spells = { records = { heal = spell(0), bite = spell(1), ball = spell(2) } } } }
+  package.loaded['openmw.self'] = { object = {}, controls = {}, position = vec(0, 0, 0),
+    rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end }, enableAI = function() end }
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return 2 end },
+    Static = { record = function() return nil end } }
+  package.loaded['openmw.interfaces'] = {}
+  package.loaded['openmw.mp'] = mpStub({ set = function() end })
+  -- As the engine: a section whose start key the group does not have plays nothing. The keys are the
+  -- retail ones (xbase_anim.kf has no "SpellCast: Start").
+  local keys = {}
+  for _, how in ipairs({ 'self', 'touch', 'target' }) do keys[how .. ' start'] = true end
+  package.loaded['openmw.animation'] = { PRIORITY = { Weapon = 5, WeaponLowerBody = 4, Block = 6 },
+    BONE_GROUP = { LowerBody = 0, Torso = 1, LeftArm = 2, RightArm = 3 }, cancel = function() end, addVfx = function() end,
+    playBlended = function(_, group, o) if group == 'spellcast' and keys[o.startKey or 'start'] then played[#played + 1] = o.startKey end end }
+  local function cast(init, fx)
+    package.loaded['scripts.mp.interp'] = nil
+    local pup = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+    pup.engineHandlers.onInit(init)
+    played = {}
+    local pose = function(flags) return { x = 0, y = 0, z = 0, yaw = 0, pitch = 0, flags = flags, t = now } end
+    pup.eventHandlers.MP_Pose(pose(32 + 8)) -- the press: the spell stance and the use bit, for one frame
+    pup.eventHandlers.MP_Pose(pose(32))
+    if fx then pup.eventHandlers.MP_CastFx(fx) end
+    pcall(pup.engineHandlers.onUpdate, 0.016)
+    return table.concat(played, ', ')
+  end
+  for _, v in ipairs({ { 'heal', 'self start' }, { 'bite', 'touch start' }, { 'ball', 'target start' } }) do
+    local got = cast({ playerId = 7 }, { spellId = v[1], kind = 'spell' })
+    check('finding 534: a friend casts ' .. v[1] .. ': the arms show "' .. v[2] .. '", once', got == v[2], got)
+  end
+  local got = cast({ playerId = 7 }, { spellId = 'a_scroll', kind = 'enchant' })
+  check('finding 534: a friend uses a scroll or a ring: no gesture, as on their own screen', got == '', got)
+  got = cast({ playerId = 7 }, { spellId = 'made_by_a_spellmaker', kind = 'spell' })
+  check('finding 534: a spell this client has no record of still shows a cast', got == 'self start', got)
+  got = cast({ actorKey = 'o:mage' })
+  check('finding 534: control: an NPC\'s cast still plays from its pose', got == 'self start', got)
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+  local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
+  check('finding 534: the relay says whether it was a spell or an item', cb:find("kind = data.kind })", 1, true) ~= nil)
+end
+
 -- ============================================================ cutmenu.lua (finding 436, OT3-1849)
 print('cutmenu.lua -- a choice menu that wrote a journal stage is kept until it is answered (finding 436)')
 do

@@ -678,7 +678,7 @@ end
 combat.handlers.MP_CombatCast = function(data)
     local caster = data.casterId and deps.puppetObjOf(data.casterId)
     if caster and caster:isValid() then
-        pcall(function() caster:sendEvent('MP_CastFx', { spellId = worldmp.toLocal(data.spellId) }) end)
+        pcall(function() caster:sendEvent('MP_CastFx', { spellId = worldmp.toLocal(data.spellId), kind = data.kind }) end)
     end
 end
 
