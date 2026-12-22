@@ -777,8 +777,8 @@ namespace MWPhysics
                 changed = false;
             }
         }
-        for (auto& [_, object] : mObjects)
-            object->resetCollisions();
+        // What was touched in the last step no longer counts (finding 619: no walk over every object).
+        StepCollisions::nextStep();
 
 #ifndef BT_NO_PROFILE
         CProfileManager::Reset();

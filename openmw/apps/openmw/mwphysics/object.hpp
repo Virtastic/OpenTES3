@@ -2,6 +2,7 @@
 #define OPENMW_MWPHYSICS_OBJECT_H
 
 #include "ptrholder.hpp"
+#include "stepcollisions.hpp"
 
 #include <LinearMath/btTransform.h>
 #include <osg/Node>
@@ -48,7 +49,6 @@ namespace MWPhysics
         bool animateCollisionShapes();
         bool collidedWith(ScriptedCollisionType type) const;
         void addCollision(ScriptedCollisionType type);
-        void resetCollisions();
 
     private:
         osg::ref_ptr<Resource::BulletShapeInstance> mShapeInstance;
@@ -61,7 +61,7 @@ namespace MWPhysics
         bool mTransformUpdatePending = false;
         mutable std::mutex mPositionMutex;
         PhysicsTaskScheduler* mTaskScheduler;
-        char mCollidedWith;
+        StepCollisions mCollisions;
     };
 }
 
