@@ -8646,6 +8646,49 @@ do
       -- 3. A body already simulated takes an op at once, as before.
       op({ { key = '5', id = 'own_light', effects = { 0 } } })
       check('finding 865: control: a simulated body takes a new effect at once, at full length', #on == 1 and on[1]:match('own_light@0$') ~= nil, table.concat(on, ' '))
+      -- 4. OT3-2347: handed over a second time, an effect is another instance to the engine (ActiveSpells::addToSpells: not
+      -- stackable, same spell and caster: the old one's time is up and a new one starts; both are listed for a frame).
+      local inst, instNo = {}, 0
+      local acts = { add = function(_, opt)
+        if not opt.stackable then for _, i in ipairs(inst) do if i.id == opt.id and i.caster == opt.caster then i.effects[1].durationLeft = 0 end end end
+        instNo = instNo + 1
+        inst[#inst + 1] = { id = opt.id, caster = opt.caster, activeSpellId = 'i' .. instNo, temporary = true, effects = { { index = 0, durationLeft = 60 } } }
+      end, remove = function(_, aid) for k, i in ipairs(inst) do if i.activeSpellId == aid then table.remove(inst, k); break end end end }
+      env.types.Actor.activeSpells = function() -- a plain list: Lua 5.1 has no __pairs
+        local t = {}
+        for k, i in ipairs(inst) do t[k] = i end
+        return setmetatable(t, { __index = acts })
+      end
+      local function endFrame() for k = #inst, 1, -1 do if inst[k].effects[1].durationLeft == 0 then table.remove(inst, k) end end end
+      local function gone(id) -- how often the owner was told that `id` is over
+        local n = 0
+        for _, e in ipairs(env.calls.events) do if e.name == 'AvatarEffectsBatch' then
+          for _, entry in ipairs(e.body.entries) do for _, r in ipairs(entry.effectsRemove or {}) do if r.id == id then n = n + 1 end end end
+        end end
+        return n
+      end
+      local function frame() tick(0.5); av.avatarEffectsTick(now) end -- the tick runs in a joined world only (test setup)
+      local function beat(s) for _ = 1, s * 2 do frame(); endFrame() end end
+      env.calls.events = {}
+      op({ { key = 'w:9', id = 'friends_ward', effects = { 0 }, elapsed = 5 } }) -- what a restarted peer is told
+      beat(3)
+      check('OT3-2347: the friend\'s effect is on the body (test setup)', #inst == 1 and gone('friends_ward') == 0, #inst .. '/' .. gone('friends_ward'))
+      for try = 1, 4 do -- a door, and a potion drunk before the peer has loaded the room; the beat may fall on any frame
+        worldm.activeActors = {}
+        op({ { key = 'p' .. try, id = 'potion_' .. try, effects = { 0 } } })
+        beat(1)
+        worldm.activeActors = { spawned }
+        frame(); if try % 2 == 0 then frame() end
+        endFrame()
+        beat(3)
+      end
+      local wards = 0
+      for _, i in ipairs(inst) do if i.id == 'friends_ward' then wards = wards + 1 end end
+      check('OT3-2347: after each door it is there once (test setup)', wards == 1 and instNo > 5, wards .. '/' .. instNo)
+      check('OT3-2347: and the owner is never told that it is over', gone('friends_ward') == 0, tostring(gone('friends_ward')))
+      for k = #inst, 1, -1 do if inst[k].id == 'friends_ward' then table.remove(inst, k) end end
+      beat(3)
+      check('OT3-2347: control: dispelled on the body, the owner is told, once', gone('friends_ward') == 1, tostring(gone('friends_ward')))
       pcall(script.eventHandlers.MP_PlayerLeaveWorld, { id = 865 })
       check('finding 865: a player who left is forgotten', av.observedActives[865] == nil and av.activesReplay[865] == nil)
       mpm.isSystem, corem.getRealTime, worldm.createObject, worldm.activeActors = saved.isSystem, saved.clock, saved.create, saved.active

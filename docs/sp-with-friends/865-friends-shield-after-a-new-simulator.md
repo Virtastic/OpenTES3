@@ -30,11 +30,17 @@ The server keeps what others put on a player, since when, and which simulators h
 player's body is told, with the time each effect has run; its end is told to all of them. The simulator remembers
 what each player is under and puts it on the body once it runs that body.
 
+**Later (OT3-2347):** putting the effects on a body again gives each one a new instance in the engine, and the simulator
+told the owner that the old one was over. So a friend's Shield given back after a restart ended early on the player's
+screen once they drank or cast something while their body waited for a room to load. An effect is reported as over only
+when none of that spell is left on the body.
+
 ## Proof
 
 - `server/test/worldeffects.test.ts`: a restart, and a border between two simulators. Both failed before the fix.
 - Lua runner "finding 865", with the real global.lua: an effect for a missing and for a waiting body, and one that
   ended meanwhile. It failed before the fix.
+- Lua runner "OT3-2347": four doors, four false reports before that fix, none after; a real end is still told once.
 - Not run with a real simulator. **s2015** is the play: a friend's Shield, the simulator is killed, and the new
   engine must list the Shield on the body with the time it had left.
 
