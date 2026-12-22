@@ -29,6 +29,7 @@ import { alignToRecord, judgeStaleStates, soulStaysInPack, STALE_RECHARGE_PER_S,
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
+import { fortifiedBy } from './brewlimit';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { blessings } from './blessings';
 import { statRaises } from './statraises';
@@ -583,6 +584,13 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const steps = (player.baseStepAt ??= {});
       const racialMagicka = k === 'mp' && typeof intel === 'number' && v.b >= 1 && v.b <= Math.min(MAX_BASE, intel * MP_MULT_MAX);
       if (racialMagicka) return v.b;
+      // OT3-2158 (finding 1120): and the MODIFIED Intelligence: a brewed Fortify Intelligence of
+      // hundreds (an alchemy loop) raises the maximum past five times the stored one. The records of
+      // the running potions say how much; without one this is the step rule's, as before.
+      if (k === 'mp' && typeof intel === 'number' && v.b >= 1) {
+        const fortified = fortifiedBy(player, ctx.recordOf, 'fortifyattribute', 'intelligence');
+        if (fortified > 0 && v.b <= (intel + fortified) * MP_MULT_MAX) return v.b;
+      }
       // OT3-733 (s431 step 4): FATIGUE IS STRENGTH + WILLPOWER + AGILITY + ENDURANCE, each MODIFIED
       // (creaturestats.cpp setAttribute), so a Damage Strength lowers the base at once and every
       // Restore potion raises it 10 a drink. A 50-point drain was refused as one implausible step
@@ -3200,12 +3208,16 @@ const MAX_EFFECT_INDEXES = 8; // ESM spells carry at most 8 effects
 const ACTIVE_MAG_WINDOW_MS = 10_000;
 const ACTIVE_MAG_BUDGET = 4_000;
 const NOMINAL_EFFECT_MAG = 50;
+// OT3-2158 (finding 1120): ...and a potion past 100 was judged when it was brewed (brewlimit.ts), so it
+// is charged as the 100 this budget was sized for: two strong potions in ten seconds spent it, and the
+// avatar (the body that fights) got the third one weakened.
+const CHARGED_EFFECT_MAG = 100;
 function effectMagnitudes(ctx: StateCtx, op: ActiveOp): number[] {
   const data = ctx.recordOf?.(op.id)?.data as { effects?: { magnitudeMax?: unknown }[] } | undefined;
   const fx = Array.isArray(data?.effects) ? data.effects : undefined;
   return (op.effects ?? []).map((i) => {
     const m = fx?.[i]?.magnitudeMax;
-    return typeof m === 'number' && Number.isFinite(m) ? Math.max(0, m) : NOMINAL_EFFECT_MAG;
+    return typeof m === 'number' && Number.isFinite(m) ? Math.min(CHARGED_EFFECT_MAG, Math.max(0, m)) : NOMINAL_EFFECT_MAG;
   });
 }
 function effectMagnitude(ctx: StateCtx, op: ActiveOp): number {

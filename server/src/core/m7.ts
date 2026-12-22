@@ -26,6 +26,7 @@ import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
 import { validateRecord, enchantPoints, type MagicCosts } from './recordschema';
+import { brewLimits } from './brewlimit';
 import { noteTimeSkip } from './stalestates';
 import { mapTilesOf, parseTiles, putMapTiles, TILES_PER_REPLY } from './maptiles';
 import { addShown, parseShown } from './mapshown';
@@ -495,7 +496,10 @@ export class WorldM7 {
       const rec = this.ctx.records.get(id);
       return !!rec && rec.kind === 'enchantment' && !rec.quarantined
         && (rec.byAccount === accountKey || !!player.knownRecords?.has(id));
-    }, magic ? {
+    }, {
+      // OT3-2158: the potion is judged by its brewer's Alchemy, Intelligence, Luck and running potions.
+      ...(kind === 'potion' ? { brew: brewLimits(this.ctx.players?.getCached(player.charId)?.stats, player, (id) => this.ctx.records.get(id)) } : {}),
+      ...(magic ? {
       magic,
       // OT3-581: the enchantment an item names must fit the item's capacity.
       enchantPoints: (id) => {
@@ -503,7 +507,8 @@ export class WorldM7 {
         const d = rec?.kind === 'enchantment' ? rec.data as Record<string, unknown> : undefined;
         return d ? enchantPoints(d['effects'], d['type'], magic) : undefined;
       },
-    } : undefined) ?? this.bookTextOverBudget(kind, jsData, accountKey);
+      } : {}),
+    }) ?? this.bookTextOverBudget(kind, jsData, accountKey);
     if (verdict) {
       metrics.recordsRefused.inc();
       log('warn', 'records.dropped', { from: player.name, account: accountKey, kind, why: verdict.why });
