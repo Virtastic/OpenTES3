@@ -167,6 +167,14 @@ test('a friend who stood where the writer stood is never told to catch up (findi
   assert.equal(bad.length, 0, `friends in step told to catch up, ${first(bad)}`);
 });
 
+// Finding 472 (OT3-2003): the retail files hold this shape in one house; a new match means a fight a friend shared is not shared now.
+test('the deaths only the orderer owns are Ignatius\'s robots (finding 472)', { skip }, async () => {
+  const { t } = await data();
+  assert.deepEqual(Object.fromEntries(Object.entries(t.quests as Record<string, any>).filter(([, r]) => r.ownDeaths).map(([q, r]) => [q, r.ownDeaths.length])),
+    { ms_battlebots1: 2, ms_battlebots2: 8 });
+  assert.deepEqual(t.quests.ms_battlebots1.ownDeaths, ['centurion_sphere_bbot1', 'centurion_steam_bbot2']);
+});
+
 const RUNNER = fileURLToPath(new URL('../../wasm-build/mp-scenarios/_qmrun.mjs', import.meta.url));
 test('strangers and a relog cannot take a plan\'s people, kills or scripts away', { skip: skip || (existsSync(RUNNER) ? false : 'no wasm-build') }, async () => {
   const { t, db } = await data();

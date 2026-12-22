@@ -591,6 +591,31 @@ test('finding 054: an NPC killed in a fight a character\'s script ordered is tha
 });
 
 // Finding 136: the fork's stand-down reads the ordered fight of the original: target and orderers.
+// Finding 472 (OT3-2003): MS_BattleBots1. Ignatius's own script reads GetDeadCount of his two robots into BotDead / WinLose,
+// which his payout lines filter on. A friend who only stood beside the bet held the count and the `dead` facts: BotDead was
+// set before they ever bet, so their own bet never ended and he said goodbye for good.
+test('finding 472: a robot that dies in the fight a bet ordered is the better\'s own death, not the party\'s', () => {
+  const k = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false,
+    sharesKill: (f, p) => f === 1 && p.id === 3, isHuman: (id) => id < 50, ownDeath: (r) => r === 'centurion_sphere_bbot1' });
+  const t0 = 5_000_000, house = "mournhold, ignatius flaccus' house";
+  const kill = { recordId: 'centurion_sphere_bbot1', cellKey: house, refKey: 'c:8229:1', killerId: 99 };
+  k.noteOrderedFight('c:8228:1', 'centurion_sphere_bbot1', 1, t0);
+  const own = k.deathOwners(kill, [fake(1), fake(2), fake(3)], t0 + 60_000);
+  assert.deepEqual(own.owners.map((p) => p.id), [1], 'the one who bet, not the friend (3) nor the stranger (2)');
+  assert.equal(k.tallyCredit(fake(3), kill, t0 + 60_000), false, 'no GetDeadCount for the friend: their own bet still counts');
+  assert.equal(k.tallyCredit(fake(1), kill, t0 + 60_000), true);
+  // Two friends who both bet each own it.
+  k.noteOrderedFight('c:8228:1', 'centurion_sphere_bbot1', 3, t0 + 1000);
+  assert.deepEqual(k.deathOwners(kill, [fake(1), fake(3)], t0 + 60_000).owners.map((p) => p.id), [1, 3]);
+  // A robot the party fights itself (MS_BattleBots2) is shared as every kill is, ordered or not.
+  k.noteKill(kill, t0 + 60_000);
+  k.noteOrderedFight('c:8228:1', 'centurion_sphere_bbot1', 1, t0 + 70_000);
+  assert.deepEqual(k.deathOwners({ ...kill, hitters: [1] }, [fake(1), fake(2), fake(3)], t0 + 71_000).owners.map((p) => p.id), [1, 3]);
+  // An ordered fight on anyone else is still the party's (finding 054).
+  k.noteOrderedFight('c:357797:0', "ra'zahr", 1, t0);
+  assert.deepEqual(k.deathOwners({ ...kill, recordId: "ra'zahr", refKey: 'c:357795:0' }, [fake(1), fake(2), fake(3)], t0 + 20_000).owners.map((p) => p.id), [1, 3]);
+});
+
 test('finding 136: orderedFightOf names the target and the live orderers; a death or ORDER_MS ends it', () => {
   const k = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false, sharesKill: () => false, isHuman: (id) => id < 50 });
   const t0 = 5_000_000;

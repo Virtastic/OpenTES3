@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { buildEffectTables } from '../src/phase/effectcheck';
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'scan-quests.mjs');
 
@@ -1150,6 +1151,25 @@ test('finding 164: a kill tally of actors a client script toggles (IgnatiusScrip
   assert.equal(c.ignatiusbbot2script.run, 'client');
   assert.deepEqual([c.ignatiusscript2.run, c.ignatiusscript2.analysis.readsPlayer], ['client', ['dead-tally']]);
   assert.equal(c.twintally.run, 'world', 'a tally of actors only a world script toggles stays world');
+});
+
+// OT3-2003 (finding 472): Ignatius's script counts his robots' deaths into WinLose, which his payout line filters on. The twin
+// counts a death a stage needs (its own Dead-gated journal line): that one stays a kill the party shares.
+test('finding 472: a death a speaker\'s script counts for its own journal line is listed; a stage\'s kill is not', () => {
+  const count = (name: string, a: string) => `Begin ${name}\nshort WinLose\nif ( GetDeadCount "${a}" == 1 )\n\tset WinLose to 1\nendif\nEnd`;
+  const t = run([[
+    scpt('ignatiusscript', count('IgnatiusScript', 'sphere_bot')), npc('ignatius', 'IgnatiusScript'), npc('sphere_bot', ''),
+    scpt('twinscript', count('TwinScript', 'wanted_man')), npc('twin', 'TwinScript'), npc('wanted_man', ''),
+    dial('Q_Bots', 4), info({ id: 'b1', name: true, text: 'Warbots' }), info({ id: 'b80', index: 80, text: 'won' }),
+    dial('Q_Hunt', 4), info({ id: 'h1', name: true, text: 'Hunt' }), info({ id: 'h50', index: 50, text: 'dead' }), info({ id: 'h60', index: 60, text: 'told' }),
+    dial('greeting 1', 2),
+    info({ id: 'g1', actor: 'ignatius', text: 'You won.', conds: [['03sX0WinLose', 1]], result: 'Journal "Q_Bots" 80' }),
+    info({ id: 'g2', actor: 'twin', text: 'So he is dead.', conds: [['06DX3wanted_man', 1]], result: 'Journal "Q_Hunt" 50' }),
+    info({ id: 'g3', actor: 'twin', text: 'Well done.', conds: [['03sX0WinLose', 1]], result: 'Journal "Q_Hunt" 60' }),
+  ]]);
+  assert.deepEqual(t.quests.q_bots?.ownDeaths, ['sphere_bot']);
+  assert.equal(t.quests.q_hunt?.ownDeaths, undefined, 'its death is the quest\'s own step');
+  assert.deepEqual([...(buildEffectTables(t.refEffects, t.quests).ownDeaths ?? [])], ['sphere_bot']);
 });
 
 // OT3-1639 (finding 165): Drulene Falen's druleneScript sets her own corkyFollow to 1 once Corky

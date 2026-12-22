@@ -69,6 +69,9 @@ export interface KillEffectsCtx {
   talking?(p: Player): boolean;
   /** The killer's party members this reporter shares the kill with (OT3-90 rule). */
   sharesKill(killerId: number, reporter: Player): boolean;
+  /** Finding 472: does a speaker's own script count this record's deaths into a local their journal
+   *  lines filter on (Ignatius's robots: BotDead)? A fight ordered on it is the orderer's alone. */
+  ownDeath?(recordId: string): boolean;
   /** OT3-319: is this id an online human (not the sim peer, not a bot)? ActorDeath's
    *  killerPlayerId is the reporting HOLDER (actors.lua ownIdFn), so a peer-held NPC's death
    *  names the peer: that is no killer at all. Unset (tests) = every id is a human. */
@@ -86,7 +89,8 @@ export interface KillInfo { recordId: string; cellKey: string; killerId?: number
 // target, and anyone who hit it or was its target within ASSIST_MS. Empty = no human killer
 // known (a guard, a fall, and -- ActorDeath names the HOLDER -- most peer-held deaths).
 // `owners` (OT3-616): the charIds it belongs to, when a human fought it and they could be resolved.
-interface Death { recordId: string; cellKey: string; fighters: number[]; at: number; owners?: Set<string>; replay?: true }
+// `solo` (finding 472): the fighters whose party does not share this death (soloOf).
+interface Death { recordId: string; cellKey: string; fighters: number[]; solo?: number[]; at: number; owners?: Set<string>; replay?: true }
 type Recent = Map<string, Map<number, number>>;
 
 export class KillEffects {
@@ -190,8 +194,18 @@ export class KillEffects {
   }
 
   /** Is `p` the death's own: a fighter, a party member sharing a fighter's kill, or anyone when no human fought it? */
-  private owns(fighters: number[], p: Player): boolean {
-    return fighters.length === 0 || fighters.includes(p.id) || fighters.some((f) => this.ctx.sharesKill(f, p));
+  private owns(fighters: number[], p: Player, solo: readonly number[] = []): boolean {
+    return fighters.length === 0 || fighters.includes(p.id) || fighters.some((f) => !solo.includes(f) && this.ctx.sharesKill(f, p));
+  }
+
+  /** Finding 472 (OT3-2003, MS_BattleBots1): the fighters whose party does not share this death. Ignatius's script
+   *  reads GetDeadCount of his robots into BotDead / WinLose, once: a friend beside the bet who got the count and the
+   *  `dead` facts could never settle a bet of their own. Such a death is only the orderer's (each of them, when two
+   *  bet), unless a human fought the robot too; the friend gets the stage by party credit. */
+  private soloOf(kill: KillInfo, fighters: number[], now: number): number[] {
+    if (this.ctx.ownDeath?.(kill.recordId.toLowerCase()) !== true) return [];
+    const hit = kill.refKey !== undefined ? this.fights.get(kill.refKey) : undefined;
+    return fighters.filter((f) => f !== kill.killerId && !kill.hitters?.includes(f) && now - (hit?.get(f) ?? -Infinity) > KillEffects.ASSIST_MS);
   }
 
   constructor(private readonly ctx: KillEffectsCtx) {}
@@ -201,8 +215,9 @@ export class KillEffects {
     if (this.ctx.mode() === 'off') return;
     this.prune(now);
     const fighters = this.fightersOf(kill, now);
-    const owners = this.ownersOf(fighters, kill.witnesses ?? []);
-    const d: Death = { recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters, at: now, ...(owners ? { owners } : {}) };
+    const solo = this.soloOf(kill, fighters, now);
+    const owners = this.ownersOf(fighters, kill.witnesses ?? [], solo);
+    const d: Death = { recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters, ...(solo.length > 0 ? { solo } : {}), at: now, ...(owners ? { owners } : {}) };
     this.deaths.push(d);
     if (owners) {
       this.settled.push({ ...d, replay: true });
@@ -219,13 +234,13 @@ export class KillEffects {
 
   /** OT3-616: the characters a fought death belongs to: its fighters and the witnesses sharing
    *  their kill now. undefined = nobody fought it, or the players cannot be resolved. */
-  private ownersOf(fighters: number[], witnesses: number[]): Set<string> | undefined {
+  private ownersOf(fighters: number[], witnesses: number[], solo: readonly number[]): Set<string> | undefined {
     const playerOf = this.ctx.playerOf;
     if (fighters.length === 0 || !playerOf) return undefined;
     const out = new Set<string>();
     for (const id of new Set([...fighters, ...witnesses])) {
       const p = playerOf(id);
-      if (p && p.system !== true && this.owns(fighters, p)) out.add(p.charId);
+      if (p && p.system !== true && this.owns(fighters, p, solo)) out.add(p.charId);
     }
     return out.size > 0 ? out : undefined;
   }
@@ -240,7 +255,7 @@ export class KillEffects {
     for (const d of this.deaths) {
       if (!linked(d.recordId) || !cellsVisible(reporter.cellKey, d.cellKey)) continue;
       // By character too: the killer who relogged inside the window has a new player id.
-      if (this.owns(d.fighters, reporter) || d.owners?.has(reporter.charId) === true) own = true;
+      if (this.owns(d.fighters, reporter, d.solo) || d.owners?.has(reporter.charId) === true) own = true;
       else foreign ??= d;
     }
     if (own || foreign || !replayLinked || this.settled.length === 0) return own ? undefined : foreign;
@@ -288,7 +303,7 @@ export class KillEffects {
     this.prune(now);
     const lower = name.toLowerCase();
     return this.deaths.some((d) => this.ctx.isKillGlobal(d.recordId, lower) && cellsVisible(credited.cellKey, d.cellKey)
-      && (this.owns(d.fighters, credited) || d.owners?.has(credited.charId) === true));
+      && (this.owns(d.fighters, credited, d.solo) || d.owners?.has(credited.charId) === true));
   }
 
   /** OT3-616: A SPELL A DEAD NPC'S ONDEATH GIVES (s445). Dagoth Gares' CorprusOnPC says
@@ -327,7 +342,7 @@ export class KillEffects {
     if (reporter.system === true || !this.ctx.isKillEffect) return false;
     this.prune(now);
     return this.deaths.some((d) => this.ctx.isKillEffect!(d.recordId, kind) && cellsVisible(reporter.cellKey, d.cellKey) &&
-      (this.owns(d.fighters, reporter) || d.owners?.has(reporter.charId) === true));
+      (this.owns(d.fighters, reporter, d.solo) || d.owners?.has(reporter.charId) === true));
   }
 
   /** OT3-319: does witness `p`'s own kill tally (GetDeadCount, Dead filters) count this death?
@@ -342,7 +357,7 @@ export class KillEffects {
   tallyCredit(p: Player, kill: KillInfo, now = Date.now()): boolean {
     if (this.ctx.mode() === 'off' || p.system === true) return true;
     const fighters = this.fightersOf(kill, now);
-    if (this.owns(fighters, p)) return true;
+    if (this.owns(fighters, p, this.soloOf(kill, fighters, now))) return true;
     this.flag(p, 'tally', kill.recordId, { recordId: kill.recordId, cellKey: kill.cellKey, fighters, at: now });
     return false;
   }
@@ -355,8 +370,9 @@ export class KillEffects {
    *  this is the server's own delivery, so it holds in every killEffectCheck mode. */
   deathOwners(kill: KillInfo, witnesses: Player[], now = Date.now()): { owners: Player[]; bystanders: Player[] } {
     const fighters = this.fightersOf(kill, now);
+    const solo = this.soloOf(kill, fighters, now);
     const owners: Player[] = [], bystanders: Player[] = [];
-    for (const p of witnesses) (this.owns(fighters, p) ? owners : bystanders).push(p);
+    for (const p of witnesses) (this.owns(fighters, p, solo) ? owners : bystanders).push(p);
     return { owners, bystanders };
   }
 

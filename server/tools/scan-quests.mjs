@@ -1075,6 +1075,53 @@ export function killStages(text, ownActor, rewards = false) {
 }
 
 /**
+ * Finding 472 (OT3-2003): quest -> the actors whose deaths a SPEAKER'S OWN script counts into a local its journal lines
+ * filter on: `if ( GetDeadCount "centurion_sphere_bbot1" == 1 ) set WinLose to 1` on Ignatius, whose payout lines
+ * (Journal MS_BattleBots1 70/80) read WinLose. What the count means depends on what that character did before (their bet),
+ * so a fight a script ordered on such an actor is the orderer's alone (killeffects.ts soloOf). An actor a stage needs dead
+ * (story-kills.json) is not listed: its death is the quest's step, which a friend shares.
+ */
+export function ownDeaths(db, storyKills = {}) {
+  const infos = [...db.dials.values()].flatMap((d) => [...d.infos.values()])
+    .filter((i) => i.actor && i.result && i.conds.some((c) => c.type === '3' && c.name));
+  const out = {};
+  for (const [id, text] of db.scripts) {
+    const on = db.attached.get(id) ?? [];
+    if (!on.length || !/getdeadcount/i.test(text)) continue;
+    for (const { actor, local } of deadCountLocals(text)) {
+      if (storyKills[actor]?.length) continue;
+      for (const i of infos) {
+        if (!on.includes(i.actor.toLowerCase()) || !i.conds.some((c) => c.type === '3' && c.name?.toLowerCase() === local)) continue;
+        for (const st of parseScript(i.result).stagesSet) (out[st.quest] ??= new Set()).add(actor);
+      }
+    }
+  }
+  return Object.fromEntries(Object.entries(out).map(([q, s]) => [q, [...s].sort()]));
+}
+
+/** The locals a script sets where an enclosing `if` reads GetDeadCount of an actor as at least one. */
+function deadCountLocals(text) {
+  const out = [], stack = [[]];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = stripComment(raw).trim().toLowerCase();
+    if (!line) continue;
+    const dead = [...line.matchAll(/getdeadcount\s*,?\s*"?([^"\s,)]+(?:\s[^"\s,)]+)*?)"?\s*\)?\s*(==|>=|>|=)\s*(\d+)/g)]
+      .filter((m) => (OPS[m[2]] === 'gt' ? true : Number(m[3]) >= 1)).map((m) => m[1]);
+    const head = line.match(/^(if|elseif|else|endif)\b/)?.[1];
+    const outer = stack[stack.length - 2] ?? [];
+    if (head === 'if') stack.push([...stack[stack.length - 1], ...dead]);
+    else if (head === 'elseif') stack[stack.length - 1] = [...outer, ...dead];
+    else if (head === 'else') stack[stack.length - 1] = [...outer];
+    else if (head === 'endif') { if (stack.length > 1) stack.pop(); }
+    else {
+      const local = line.match(/^set\s+([a-z0-9_]+)\s+to\b/)?.[1];
+      if (local) for (const actor of new Set(stack[stack.length - 1])) out.push({ actor, local });
+    }
+  }
+  return out;
+}
+
+/**
  * OT3-1063 finding 186: the ONE-SHOT ANIMATIONS a quest stage leaves behind. A `PlayGroup`/`LoopGroup`
  * of a terminal group (Death, Death1..n: a group that ends and holds its last frame, the wreck) run by
  * a script under a journal stage: an enclosing `if ( GetJournalIndex Q >= N )` (or `== N`, `> N-1`), or,
@@ -3084,6 +3131,13 @@ export function scan(files, opts = {}) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.clock = rows;
   }
+  // Finding 472: the actors whose deaths a speaker's own script counts for its journal lines (`ownDeaths`).
+  const counted = ownDeaths(db, storyKills);
+  for (const [q, list] of Object.entries(counted)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.ownDeaths = list;
+  }
+  report.ownDeaths = counted;
   report.clockStages = Object.values(clock).reduce((n, r) => n + Object.keys(r).length, 0);
   report.ownEngineStages = Object.fromEntries(Object.entries(engine));
   // Finding 501: and a vow the next greeting of anybody breaks, in the same `journey` list.
