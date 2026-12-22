@@ -1174,7 +1174,7 @@ export class ContentTable {
         || this.inDialogueFight(recordId)));
   }
 
-  private countsForCharacter(actor: string): boolean {
+  countsForCharacter(actor: string): boolean {
     const set = this.onDeathGlobals.get(actor.toLowerCase());
     return set !== undefined && [...set].some((g) => this.storyGlobals?.has(g) === true);
   }

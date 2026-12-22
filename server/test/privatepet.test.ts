@@ -27,7 +27,7 @@ test('finding 270: any other private spawn is swept as before', () => {
 
 test('finding 270 wired: the sweep reads the follow claim, and expireFollows keeps an own pet', () => {
   const src = readFileSync(new URL('../src/core/worldstate.ts', import.meta.url), 'utf8');
-  srcMatch(src, /privateSpawnSweep\(s, gone, online, now, WorldState\.PRIVATE_SPAWN_TTL_MS, this\.followedBy\.get\(key\)\?\.charId\)/);
+  srcMatch(src, /privateSpawnSweep\(s, gone, online, now, WorldState\.PRIVATE_SPAWN_TTL_MS, this\.followedBy\.get\(key\)\?\.charId, /);
   srcMatch(src, /if \(this\.privateSpawns\.get\(key\)\?\.charId === f\.charId\) continue;/);
 });
 

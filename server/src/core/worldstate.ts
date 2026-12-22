@@ -539,13 +539,20 @@ export function actorStreamed(p: Pick<Player, 'system' | 'inChargen'>): boolean 
  *  companion the player paid for: Rerlas Mon's pets (MS_BadPets: PlaceAtPC rat_pack_rerlas for
  *  100 gold, the pack rat whose inventory is a companion share, and the rat and scrib) vanished
  *  15 minutes after the purchase or at the owner's logout, with everything stored in the pack
- *  rat. It is kept while its follow claim names its owner's character (`followCharId`). */
+ *  rat. It is kept while its follow claim names its owner's character (`followCharId`).
+ *  Finding 636: and a LIVING spawn its owner's quest counts (`countedAlive`): hunterScript adds one
+ *  to `huntercount` for the Skaal hunter it places, the hunter's OnDeath takes it back and BM_Ceremony2
+ *  waits for zero. The count is saved with the character, so the hunter waits for them too. */
 export function privateSpawnSweep(s: { charId: string; at: number }, gone: string | undefined, online: ReadonlySet<string>,
-  now: number, ttlMs: number, followCharId: string | undefined): 'owner_left' | 'timeout' | undefined {
+  now: number, ttlMs: number, followCharId: string | undefined, countedAlive = false): 'owner_left' | 'timeout' | undefined {
   if (followCharId !== undefined && followCharId === s.charId) return undefined;
+  if (countedAlive) return now - s.at > COUNTED_SPAWN_TTL_MS ? 'timeout' : undefined;
   if (s.charId === gone || !online.has(s.charId)) return 'owner_left';
   return now - s.at > ttlMs ? 'timeout' : undefined;
 }
+
+/** Finding 636: how long a counted spawn waits for a character who does not come back. */
+const COUNTED_SPAWN_TTL_MS = 60 * 24 * 3600_000;
 
 /** OT3-1063 finding 271: may this character claim the follow of this private spawn without a
  *  conversation with it? Only its own (a pet its PlaceAtPC bought: nobody else can see it). */
@@ -3301,6 +3308,8 @@ export class WorldState {
   static PRIVATE_SPAWN_TTL_MS = 15 * 60_000;
   /** OT3-278: net refKey -> the private spawn's owner. */
   private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string }>();
+  /** Finding 636: does a character's quest count this actor's death (ContentTable.countsForCharacter)? */
+  countsForCharacter?: (recordId: string) => boolean;
   /** OT3-1063 finding 481: A SCRIPT-PLACED KILL TARGET IS OWED UNTIL IT IS KILLED. Navil Ienith's
    *  script places Ranes Ienith once (its doOnce persists) and Ranes stands nowhere in the content, so
    *  a private spawn that went (15 min, the owner's logout, a released cell, a restart) left
@@ -3421,7 +3430,9 @@ export class WorldState {
     const online = new Set(this.roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId));
     let n = 0;
     for (const [key, s] of [...this.privateSpawns]) {
-      const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId);
+      const counted = s.recordId !== undefined && this.countsForCharacter?.(s.recordId) === true
+        && this.cells.getCached(s.cellKey)?.actorDeaths?.[key] === undefined;
+      const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId, counted);
       if (!why) continue;
       // Finding 481: a target they still have to kill is not taken away under their eyes.
       if (why === 'timeout' && this.spawnOwed(s.charId, s.recordId)

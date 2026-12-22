@@ -3771,6 +3771,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // HR_MudcrabNest are no script's ref, so they took the open-world rule: the first player's kill
   // left a shared corpse for 72 h, and every other Redoran's "kill the crabs" step was stranded.
   world.storyRelevant = (cellKey, refKey, recordId) => contentTable.storyRelevant(cellKey, refKey, recordId);
+  world.countsForCharacter = (recordId) => contentTable.countsForCharacter(recordId); // finding 636
   // Per-region peer bookkeeping (each peer is diffed against its own last pass).
   const regionRt = new Map<string, {
     claimed: Set<string>;               // cells this region's peer holds authority for (diffed, not re-entered)
