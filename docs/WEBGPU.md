@@ -209,7 +209,7 @@ unchanged against a run with the wrappers off; GPU process memory (WG15 / `chrom
 manager) drops by about the table's figure against the previous WebGPU bake; the EM_JS calls
 into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE` too).
 
-### When a pipeline is made, and what is seen until then (findings 826-829)
+### When a pipeline is made, and what is seen until then (findings 826-830)
 
 - **Where it is made** (`PipelineNeed`, `scene_logic.hpp`): the interface and the world map overlay on the spot; a mesh
   this kind of pass has drawn before, and the ground, on the spot within two a frame (`kSyncPerFrame`); everything new off
@@ -217,12 +217,27 @@ into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE
 - **What hides the wait:** the loading screen holds for the prepared list (OT3-1792, at most 3 s); after a door, a journey
   or a new game the black does not lift while the last frame left something out (`mwgui/fadehold.hpp`, at most 1 s).
   Pictures that are drawn once are drawn again until they are whole (OT3-2084).
+- **What is prepared:** this browser's own list (`localStorage omw.wgpu.prewarm/...`, what earlier visits drew with), and behind
+  it the one a release ships (finding 830, `play/gpu-pipelines.txt`), so that a first visit has one. The page fetches the file
+  beside the engine and nothing waits for it. It has a part per set of baked shaders and targets, named by the settings
+  (`maps=2 pbr=1 hdr=1`: `omwGpuListVariant`); an entry whose shader this build does not have, or that the device refuses,
+  is left out (an error scope keeps it from the page's fallback to WebGL2). With no list of its own the loading screen waits for
+  the first 64 (`kShippedHold`), inside the same 3 s. At most 8 are in the making, 4 on the low tier, 2 once the player
+  plays, and then none while a draw waits for its own. A card that is lost, or a tab that dies, while the shipped list is
+  made does not get it again on that engine version (`localStorage opentes3.gpuList`).
+- **No draw waits for ever:** a pipeline the browser has not answered in 600 frames is made by the draw (`PipelineWait`).
+- **Recording the shipped list:** s2096 walks `wasm-build/pipeline-tour.mjs` on test images of the release head, then
+  `node wasm-build/webgpu/pipeline-list.mjs write`, then commit `play/gpu-pipelines.txt`. The entries go by shader content, not by
+  the engine hash: recording changes neither the engine nor the pin, and a list stays good until the shaders change.
+  `pipeline-list.mjs check` (in `deploy/build-prod.sh`) says how much of it the fresh shader bake has. An empty or old list
+  is a warning: the game then works as it does without one.
 - **What is not hidden:** something of a new kind met on foot appears a moment late, once per browser and shader bake.
 - **Off switches, to compare** (the address wins over the flag; `[gpu] new things: ...` says which 827 runs):
   `?wgappear=0` / `globalThis.__omwWgpuAppear = false`: the first two new pipelines of a frame on the spot, whatever they
   are for, as before finding 827. `?wgfadehold=0` / `globalThis.__omwFadeHold = false`: the black lifts at once, as before
-  finding 829. The server's live kill list turns either off for every browser at its next page load:
-  `[fx] off = ["wgappear"]`, `["wgfadehold"]`, then a restart of the server.
+  finding 829. `?wgshipped=0`: the shipped list is not fetched; `?wgprewarm=0`: nothing is prepared at all. The server's live
+  kill list turns any of the first three off for every browser at its next page load: `[fx] off = ["wgappear"]`,
+  `["wgfadehold"]`, `["wgshipped"]`, then a restart of the server.
 - **To look at it:** `Module._omw_wgpu_picture_waiting()` is 1 when the last frame left something out;
   `_omw_wgpu_pipelines_async(0..3)`: pending, started, draws left out, failed. Scenarios s2093, s2094.
 - **A hidden tab** draws one frame a second (`misc/hiddendraw.hpp`); `globalThis.__omwDrawHidden = true` draws them all.

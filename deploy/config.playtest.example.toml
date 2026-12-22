@@ -87,7 +87,8 @@ webgpuFor = []
 # Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, moonlight, contact.
 # The outdoor looks (OT3-1065): distland, seastate, shore, stars, grasstint, wind, ownstage, todease, blizzard.
 # WebGPU's off switches, not looks (docs/WEBGPU.md): wgappear (new things wait off the main thread),
-# wgfadehold (the black after a door waits for a whole picture).
+# wgfadehold (the black after a door waits for a whole picture),
+# wgshipped (a browser without a list of its own prepares the shipped pipelines).
 # off = []
 
 [auth]

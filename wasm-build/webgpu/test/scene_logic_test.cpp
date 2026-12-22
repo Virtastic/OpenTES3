@@ -2408,6 +2408,115 @@ int main()
         CHECK(sk.phase == PrewarmState::Ready && !sk.holdLoadingScreen(0));
     });
 
+    run("830: the shipped list: this variant's part, only what fits, nothing twice", [] {
+        auto entry = [](const std::string& v, const std::string& f, int bias) {
+            PipelineKey k;
+            k.vertexModule = fnv1a64(v);
+            k.fragmentModule = fnv1a64(f);
+            k.state.depthBias = bias;
+            return PrewarmEntry{ v, f, k.encode(), 1 };
+        };
+        const PrewarmEntry a = entry("a.vert.wgsl", "a.frag.wgsl", 0), clip = entry("b.vert.clip.wgsl", "b.frag.wgsl", 0),
+                           plain = entry("b.vert.wgsl", "b.frag.wgsl", 0), high = entry("c.vert.wgsl", "c.frag.wgsl", 0);
+        const std::string low = "= maps=1 pbr=0 hdr=0\n" + formatPrewarmLine(a) + formatPrewarmLine(clip) + formatPrewarmLine(plain);
+        const std::string text = "omw-pipelines 2\n# a note\n" + low + "= maps=2 pbr=1 hdr=1\n" + formatPrewarmLine(high);
+        const std::string v = "maps=1 pbr=0 hdr=0";
+        const auto got = shippedPrewarm(text, v, true, {}, 256);
+        CHECK(got.size() == 3 && got[0].key == a.key && got[1].key == clip.key && got[2].key == plain.key);
+        CHECK(shippedPrewarm(text, "maps=2 pbr=1 hdr=1", true, {}, 256).size() == 1);
+        // a variant nobody recorded, a prefix of one, none, another key format, a page instead of the file, nothing
+        CHECK(shippedPrewarm(text, "maps=2 pbr=0 hdr=0", true, {}, 256).empty());
+        CHECK(shippedPrewarm(text, "maps=1", true, {}, 256).empty() && shippedPrewarm(text, "", true, {}, 256).empty());
+        CHECK(shippedPrewarm("omw-pipelines 1\n" + low, v, true, {}, 256).empty());
+        CHECK(shippedPrewarm("omw-pipelines 22\n" + low, v, true, {}, 256).empty());
+        CHECK(shippedPrewarm(low, v, true, {}, 256).empty() && shippedPrewarm("", v, true, {}, 256).empty());
+        CHECK(shippedPrewarm("<!doctype html>\n" + low, v, true, {}, 256).empty());
+        // A card without clip distances: a module that asks for them is a WebGPU error there, and that sends the
+        // player to WebGL2. The same shader without them, once.
+        const auto noClip = shippedPrewarm(text, v, false, {}, 256);
+        CHECK(noClip.size() == 2 && noClip[0].key == a.key && noClip[1].key == plain.key && noClip[1].vertexPath == "b.vert.wgsl");
+        // what this browser has recorded itself is made already; the list as a whole never grows past the cap
+        CHECK(shippedPrewarm(text, v, true, { a }, 255).size() == 2 && shippedPrewarm(text, v, true, {}, 1).size() == 1);
+        CHECK(shippedPrewarm(text, v, true, {}, 0).empty());
+        // damaged lines go, the others stay; Windows line ends
+        CHECK(shippedPrewarm("omw-pipelines 2\r\n= " + v + "\r\ngarbage\n" + formatPrewarmLine(a), v, true, {}, 256).size() == 1);
+    });
+
+    run("830: a small card never has many pipelines in the making, and a player who plays only two", [] {
+        CHECK(prewarmInFlightFor("maps=1 pbr=0 hdr=0") == 4 && prewarmInFlightFor("maps=2 pbr=1 hdr=1") == kPrewarmInFlight);
+        for (const std::size_t limit : { std::size_t(4), kPrewarmInFlight })
+        {
+            PrewarmState st;
+            st.inFlight = limit;
+            st.begin(0);
+            st.add(200, kShippedHold, false);
+            CHECK(st.phase == PrewarmState::Running && st.total == 200);
+            std::size_t most = 0, held = 0;
+            for (int frame = 0; frame < 2000 && st.phase != PrewarmState::Ready; ++frame)
+            {
+                const bool screen = st.holdLoadingScreen(frame * 16.0);
+                held += screen;
+                const std::size_t before = st.started - st.done;
+                for (std::size_t n = st.toStart(0, true); n > 0; --n)
+                    st.onStarted();
+                const std::size_t now = st.started - st.done;
+                most = std::max(most, now);
+                CHECK(screen || now == before || now <= kPrewarmBehind);
+                st.onDone(true); // the driver finishes one a frame
+            }
+            CHECK(st.phase == PrewarmState::Ready && most == limit);
+            CHECK(held == kShippedHold); // the first 64 of them, not all 200
+        }
+    });
+
+    run("830: behind the player the list gives way: nothing of it starts while a draw waits", [] {
+        PrewarmState st;
+        st.begin(100);
+        CHECK(st.toStart(3, false) == kPrewarmInFlight - 3); // the world is loading: both go on
+        CHECK(st.holdLoadingScreen(0) && st.toStart(3, true) == kPrewarmInFlight - 3); // it is drawn behind the screen
+        CHECK(!st.holdLoadingScreen(kPrewarmHoldMs));
+        CHECK(st.toStart(1, true) == 0 && st.toStart(0, true) == kPrewarmBehind);
+    });
+
+    run("830: the loading screen waits for what is there: never for a file on its way, never twice", [] {
+        PrewarmState st;
+        st.begin(0); // no list of its own
+        CHECK(!st.holdLoadingScreen(0)); // the file is still on its way when the screen goes
+        st.add(150, kShippedHold, true); // it arrives while the player plays
+        CHECK(st.phase == PrewarmState::Running && !st.holdLoadingScreen(0)); // the next door does not wait for it
+        CHECK(st.toStart(0, true) == kPrewarmBehind);
+        PrewarmState own;
+        own.begin(10);
+        own.add(100, 0, false); // a browser with a list of its own waits for that one only
+        for (int i = 0; i < 10; ++i)
+        {
+            CHECK(own.holdLoadingScreen(0));
+            own.onSkipped();
+        }
+        CHECK(!own.holdLoadingScreen(0) && own.phase == PrewarmState::Running);
+        PrewarmState none;
+        none.begin(3);
+        none.add(0, 0, false);
+        CHECK(none.phase == PrewarmState::Running && none.total == 3 && none.holdLoadingScreen(0));
+        // The game's own data loads behind a loading screen of its own, before the world's: nothing drawn yet.
+        PrewarmState two;
+        two.begin(0);
+        two.add(100, kShippedHold, false);
+        CHECK(two.holdLoadingScreen(0)); // that screen is replaced by the next one at once, without another question
+        CHECK(two.toStart(0, false) == kPrewarmInFlight && two.holdLoadingScreen(0));
+    });
+
+    run("830: a mesh whose pipeline never lands is not left out for good", [] {
+        PipelineWait w;
+        int frames = 0;
+        for (std::uint64_t f = 5; !w.over(f); ++f, ++frames)
+            for (int draw = 0; draw < 50; ++draw)
+                CHECK(!w.over(f)); // counted once a frame, however many draws wait
+        CHECK(frames == static_cast<int>(kPipelineWaitFrames));
+        PipelineWait back; // the page slept an hour: one frame more, not an hour
+        CHECK(!back.over(1) && !back.over(2));
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

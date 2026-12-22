@@ -1,0 +1,3 @@
+omw-pipelines 2
+# The WebGPU pipelines a browser without a list of its own prepares (finding 830, docs/WEBGPU.md).
+# None recorded yet: a run of s2096, then node wasm-build/webgpu/pipeline-list.mjs write.

@@ -114,8 +114,9 @@
 	# of them COOP/COEP/CORP.
 	# /ui/* is the shared page theme (omw-theme.css and its fonts): stable names, so it revalidates
 	# like the pages that link it; a theme change must not wait out a browser cache.
+	# /gpu-pipelines.txt (finding 830) keeps its name too: a release replaces it.
 	@html {
-		path / /join /import-save *.html *.js *.mjs /ui/*
+		path / /join /import-save *.html *.js *.mjs /ui/* /gpu-pipelines.txt
 		not path /e/* /demo/* /admin/* /mwdata/*
 	}
 	header @html Cache-Control "no-cache"

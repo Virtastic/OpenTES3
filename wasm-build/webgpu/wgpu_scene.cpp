@@ -840,6 +840,7 @@ namespace OmwWgpu
             WGPURenderPipeline pipeline = nullptr; // null: createRenderPipelineAsync in flight or refused (OT3-1789)
             bool noted = false; // OT3-1836: a draw of this session is in the prewarm list
             bool failed = false; // the async creation was refused (OT3-2084): the next draw makes it
+            PipelineWait wait; // finding 830: an answer that never comes
             PipelineSlot(std::vector<std::uint8_t> k, WGPURenderPipeline p, bool n)
                 : key(std::move(k))
                 , pipeline(p)
@@ -1059,6 +1060,7 @@ namespace OmwWgpu
         bool prewarmDirty = false, prewarmLoaded = false;
         double prewarmSavedAt = 0;
         std::vector<PrewarmEntry> prewarmList; // to start at boot, most recently seen first
+        bool shippedRead = false; // finding 830: the page's answer about the shipped list is in
 
         void recordPipeline(const Program& prog, const std::vector<std::uint8_t>& bytes)
         {
@@ -1087,6 +1089,58 @@ namespace OmwWgpu
                 } catch (e) {}
             }, prewarmKey.c_str(), kPrewarmStoragePrefix, text.c_str());
             // clang-format on
+        }
+
+        // Finding 830: the shipped list goes behind this browser's own (shippedPrewarm), once the page has it. The page
+        // fetches it beside the engine; until it is here nothing waits for it.
+        void shippedTick(PrewarmState& st)
+        {
+            // clang-format off
+            char* raw = static_cast<char*>(EM_ASM_PTR({
+                var l = globalThis.__omwGpuList;
+                if (l && l.state === "loading") return 0;
+                var t = "";
+                if (l && l.state === "here") { t = l.variant + "\n" + l.text; l.state = "taken"; l.text = ""; }
+                return stringToNewUTF8(t);
+            }));
+            // clang-format on
+            if (!raw)
+                return;
+            shippedRead = true;
+            const std::string text = raw;
+            std::free(raw);
+            const std::size_t eol = text.find('\n');
+            if (eol == std::string::npos)
+                return;
+            const std::string variant = text.substr(0, eol);
+            const std::vector<PrewarmEntry> more = shippedPrewarm(text.substr(eol + 1), variant,
+                omw::wg::hasFeature(WGPUFeatureName_ClipDistances), prewarmKept.entries(),
+                kPrewarmMaxEntries - std::min(kPrewarmMaxEntries, prewarmList.size()));
+            std::printf("[gpu] prewarm: %zu shipped pipelines for %s\n", more.size(), variant.c_str());
+            if (more.empty())
+                return;
+            st.inFlight = prewarmInFlightFor(variant);
+            st.add(more.size(), prewarmList.empty() ? kShippedHold : 0, fallbackSet >= 0);
+            prewarmList.insert(prewarmList.end(), more.begin(), more.end());
+            shippedState("running");
+        }
+
+        // The page keeps a mark while the shipped list is being made (index.html omwGpuListStart): a card that is lost or
+        // a tab that dies meanwhile does not get it again.
+        static void shippedState(const char* state)
+        {
+            EM_ASM({ var l = globalThis.__omwGpuList; if (l && l.on) l.on(UTF8ToString($0)); }, state);
+        }
+
+        // Finding 830: an entry the device refuses is skipped. Without a scope of its own the error would reach the page,
+        // which sends the tab to WebGL2 for a shader or a pipeline that cannot be made (index.html omwGpuErrorFatal).
+        static void onPrewarmScope(
+            WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void* self, void*)
+        {
+            if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError)
+                static_cast<Impl*>(self)->logOnce("prewarm-refused",
+                    "[gpu] prewarm: refused, left to the draws: " + std::string(message.data ? message.data : "",
+                        message.data ? (message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length) : 0));
         }
 
         // Once per frame: the first call reads the recorded list and starts the prewarm; each call
@@ -1121,7 +1175,12 @@ namespace OmwWgpu
                     std::printf("[gpu] prewarm: %zu recorded pipelines\n", prewarmList.size());
                 }
             }
-            for (std::size_t n = st.toStart(pipelineStats.asyncPending); n > 0; --n)
+            if (!shippedRead)
+                shippedTick(st);
+            const std::size_t now = st.toStart(pipelineStats.asyncPending, fallbackSet >= 0);
+            if (now > 0)
+                wgpuDevicePushErrorScope(omw::wg::device(), WGPUErrorFilter_Validation);
+            for (std::size_t n = now; n > 0; --n)
             {
                 const PrewarmEntry& e = prewarmList[st.started];
                 PipelineKey key;
@@ -1148,8 +1207,17 @@ namespace OmwWgpu
                 withDescriptor(key, *prog,
                     [&](const WGPURenderPipelineDescriptor& d) { startAsync(h, e.key, d, *prog, true); });
             }
-            if (st.phase == PrewarmState::Ready && !prewarmList.empty())
+            if (now > 0)
             {
+                WGPUPopErrorScopeCallbackInfo cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+                cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                cb.callback = onPrewarmScope;
+                cb.userdata1 = this;
+                wgpuDevicePopErrorScope(omw::wg::device(), cb);
+            }
+            if (shippedRead && st.phase == PrewarmState::Ready && !prewarmList.empty())
+            {
+                shippedState("done");
                 std::printf("[gpu] prewarm: ready (%zu of %zu landed, %zu failed)\n", st.done - st.failed, st.total,
                     st.failed);
                 prewarmList.clear();
@@ -2927,8 +2995,13 @@ namespace OmwWgpu
                     {
                         if (!slot.failed && need != PipelineNeed::Now) // OT3-1789: still in flight
                         {
-                            pipelineStats.onWaitingDraw(); // OT3-2084
-                            return nullptr;
+                            if (!slot.wait.over(frameSerial))
+                            {
+                                pipelineStats.onWaitingDraw(); // OT3-2084
+                                return nullptr;
+                            }
+                            logOnce("pipeline-overdue", "[gpu] a pipeline has not landed in "
+                                    + std::to_string(kPipelineWaitFrames) + " frames: made by the draw");
                         }
                         // OT3-2084: this pass is drawn once and cannot wait for the one in flight (the
                         // prewarm's, at a load): made now; onPipelineAsync drops the late one.

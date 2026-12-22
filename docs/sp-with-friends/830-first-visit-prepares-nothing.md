@@ -1,0 +1,24 @@
+# 830: on a first visit nothing was prepared
+
+- **Where:** WebGPU; `wasm-build/webgpu/wgpu_scene.cpp` (`prewarmTick`, `shippedTick`), `play/index.html` (`omwGpuListStart`).
+- **What a player sees:** on the first visit every new kind of thing (a wall, a creature, rain, a spell) appears a moment
+  late or costs a hitch, on every new place. A second visit is better.
+- **Cause:** pipelines are prepared from a list this browser recorded on earlier visits (OT3-1792). A new browser has none. The
+  live version does not have that preparation at all, so after the release every player starts without a list.
+- **Who:** every WebGPU player on the first visit after this release, and after a release that changes the shaders.
+- **Severity:** medium.
+- **Fix (OT3-2302, engine rebake and page):** a release ships a recorded list, `play/gpu-pipelines.txt`. How it is chosen,
+  prepared and recorded: docs/WEBGPU.md, "When a pipeline is made".
+- **What must not happen, and what stands against it:**
+  - a mesh missing for good: an entry that is refused, skipped or fails leaves the draw to make its own; one that is never
+    answered is made by the draw after 600 frames;
+  - a black screen: the loading screen waits 3 s at most in all, for the first 64, and never for the file;
+  - a card lost by preparing too much: 8 in the making at most, 4 on the low tier, 2 while playing; a card lost, out of memory
+    or a tab killed meanwhile does not get the list again on that engine version;
+  - WebGL2 because of an old entry: a shader this build lacks is skipped, one that needs clip distances is replaced by its
+    plain twin on a card without them, and errors stay in a scope of their own.
+- **Not covered:** the file in the repository is still empty: until s2096 has run and its list is committed, a first visit is as
+  before. Mournhold and the start on the prison ship are not on the tour. Whether 256 entries hold the whole tour, and how
+  long the preparation takes on a small card, is not measured.
+- **Off switch:** `?wgshipped=0`, or `wgshipped` on the server's `[fx] off` list.
+- **Proof:** `webgpu-shippedlist.test.ts` and the "830" checks of `scene_logic_test.cpp`. Not run in a browser.

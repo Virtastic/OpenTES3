@@ -59,6 +59,10 @@ verify_engine_image() {
     if [ "$OMW_WEBGPU" = 0 ]; then echo "ok   WebGL2-only engine, as asked (OMW_WEBGPU=0)"
     elif [ "$n" -lt 400 ]; then echo "FAIL openmw.data carries $n WebGPU shader files, expected 400 or more (built without OMW_WEBGPU=1, or the shader bake did not run)"; exit 1
     else echo "ok   WebGPU: $n baked shader files"; fi
+    # Finding 830: the recorded pipelines for first visits. Without them the game works, new things appear late.
+    l=$(grep -c "\.wgsl" /srv/gpu-pipelines.txt 2>/dev/null || true)
+    if [ "${l:-0}" -gt 0 ]; then echo "ok   $l recorded WebGPU pipelines for first visits (/srv/gpu-pipelines.txt)"
+    else echo "WARN no recorded WebGPU pipelines (/srv/gpu-pipelines.txt): a first visit prepares nothing"; fi
     echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua, the demo in its own package ($d)"'
 }
 

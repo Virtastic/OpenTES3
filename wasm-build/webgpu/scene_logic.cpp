@@ -2220,6 +2220,53 @@ namespace OmwWgpu
         return out;
     }
 
+    std::vector<PrewarmEntry> shippedPrewarm(const std::string& text, const std::string& variant, bool clipDistances,
+        const std::vector<PrewarmEntry>& own, std::size_t room)
+    {
+        std::vector<PrewarmEntry> out;
+        std::string records;
+        bool first = true, mine = false;
+        for (std::size_t pos = 0; pos < text.size();)
+        {
+            const std::size_t eol = std::min(text.find('\n', pos), text.size());
+            std::string line = text.substr(pos, eol - pos);
+            pos = eol + 1;
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (std::exchange(first, false) && line != "omw-pipelines " + std::to_string(kPrewarmFormat))
+                return out;
+            if (line.rfind("= ", 0) == 0)
+                mine = line.substr(2) == variant;
+            else if (mine)
+                records += line + '\n';
+        }
+        std::set<std::vector<std::uint8_t>> have;
+        for (const PrewarmEntry& e : own)
+            have.insert(e.key);
+        static constexpr std::string_view clip = ".vert.clip.wgsl";
+        for (PrewarmEntry& e : parsePrewarmList(records))
+        {
+            const std::size_t at = e.vertexPath.rfind(clip);
+            if (!clipDistances && at != std::string::npos && at + clip.size() == e.vertexPath.size())
+            {
+                PipelineKey k;
+                e.vertexPath.replace(at, clip.size(), ".vert.wgsl");
+                if (!decodePipelineKey(e.key.data(), e.key.size(), k))
+                    continue;
+                k.vertexModule = fnv1a64(e.vertexPath);
+                k.encodeInto(e.key);
+            }
+            if (out.size() < room && have.insert(e.key).second)
+                out.push_back(std::move(e));
+        }
+        return out;
+    }
+
+    std::size_t prewarmInFlightFor(const std::string& variant)
+    {
+        return variant.rfind("maps=1 ", 0) == 0 ? kPrewarmInFlight / 2 : kPrewarmInFlight;
+    }
+
     std::uint64_t PipelineKey::hash() const
     {
         const std::vector<std::uint8_t> b = encode();

@@ -933,6 +933,20 @@ namespace OmwWgpu
         std::vector<PrewarmEntry> mEntries;
         std::uint32_t mSession = 1;
     };
+
+    // Finding 830: a first visit has no list, so a release ships one (play/gpu-pipelines.txt, which s2096 records and
+    // wasm-build/webgpu/pipeline-list.mjs writes; the page fetches it beside the engine). Its text and `variant`, which
+    // shaders and render targets this session uses ("maps=2 pbr=1 hdr=1", index.html omwGpuListVariant), give the entries
+    // to make after `own`, in the order a tour of the world drew them, at most `room`. Without clip distances the plain
+    // module takes the place of the .clip one, which would be a WebGPU error there. Another format, another variant, a
+    // damaged line or no list at all give less or nothing, never an error.
+    std::vector<PrewarmEntry> shippedPrewarm(const std::string& text, const std::string& variant, bool clipDistances,
+        const std::vector<PrewarmEntry>& own, std::size_t room);
+    constexpr std::size_t kShippedHold = 64; // so many of them the loading screen waits for: the start's
+    constexpr std::size_t kPrewarmBehind = 2; // in flight while the player plays
+    // One shadow map is the low tier: a small card compiles fewer at once.
+    std::size_t prewarmInFlightFor(const std::string& variant);
+
     struct PrewarmState
     {
         enum Phase : int
@@ -944,20 +958,39 @@ namespace OmwWgpu
         };
         int phase = Idle;
         std::size_t total = 0, started = 0, done = 0, failed = 0;
+        std::size_t needed = 0; // the loading screen waits for the first so many
+        std::size_t inFlight = kPrewarmInFlight;
+        bool holding = false; // a loading screen waits
         void begin(std::size_t n)
         {
-            total = n;
+            total = needed = n;
             started = done = failed = 0;
             phase = n ? Running : Ready;
         }
-        // How many more to start now (keeps at most kPrewarmInFlight in flight). OT3-1836: `drawsWaiting` is
-        // the async creations draws are waiting for (OT3-1789): they start at once and the prewarm makes room.
-        std::size_t toStart(std::size_t drawsWaiting = 0) const
+        // Finding 830: `n` more behind them; the loading screen waits for the first `wait` of those too, unless the
+        // world is on the screen already (`worldDrawn`: the file came late).
+        void add(std::size_t n, std::size_t wait, bool worldDrawn)
         {
-            const std::size_t inFlight = started - done + drawsWaiting;
-            if (started >= total || inFlight >= kPrewarmInFlight)
+            if (n == 0)
+                return;
+            needed = worldDrawn ? needed : total + std::min(n, wait);
+            total += n;
+            if (phase != TimedOut)
+                phase = Running;
+        }
+        // How many more to start now (keeps at most `inFlight` in flight). OT3-1836: `drawsWaiting` is
+        // the async creations draws are waiting for (OT3-1789): they start at once and the prewarm makes room.
+        // Finding 830: while the player plays, two at a time, and none while a draw waits.
+        std::size_t toStart(std::size_t drawsWaiting = 0, bool worldDrawn = false) const
+        {
+            const bool behind = worldDrawn && !holding;
+            if (behind && drawsWaiting > 0)
                 return 0;
-            return std::min(total - started, kPrewarmInFlight - inFlight);
+            const std::size_t limit = behind ? std::min(kPrewarmBehind, inFlight) : inFlight;
+            const std::size_t now = started - done + drawsWaiting;
+            if (started >= total || now >= limit)
+                return 0;
+            return std::min(total - started, limit - now);
         }
         void onStarted() { ++started; }
         void onDone(bool ok)
@@ -978,15 +1011,32 @@ namespace OmwWgpu
         // past kPrewarmHoldMs the answer is no for good (phase TimedOut).
         bool holdLoadingScreen(double heldMs)
         {
-            if (phase != Running)
-                return false;
-            if (heldMs >= kPrewarmHoldMs)
-            {
+            holding = phase == Running && done < needed && heldMs < kPrewarmHoldMs;
+            if (phase == Running && done < needed && !holding)
                 phase = TimedOut;
-                return false;
-            }
-            return true;
+            return holding;
         }
+    };
+
+    // Finding 830: how long the draws of one pipeline wait for it. A creation the browser never answers would leave its
+    // mesh out for good: past this many frames that were drawn without it, the draw makes its own.
+    constexpr std::uint32_t kPipelineWaitFrames = 600; // 10 s at 60 fps
+    class PipelineWait
+    {
+    public:
+        bool over(std::uint64_t frame)
+        {
+            if (frame != mFrame)
+            {
+                mFrame = frame;
+                ++mFrames;
+            }
+            return mFrames > kPipelineWaitFrames;
+        }
+
+    private:
+        std::uint64_t mFrame = 0;
+        std::uint32_t mFrames = 0;
     };
 
     // Finding 827: what waits when the pipeline of a draw does not exist yet.

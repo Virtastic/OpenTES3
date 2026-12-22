@@ -97,6 +97,9 @@ build_engine() {
     run bash "$REPO/wasm-build/webgpu/fetch-shader-tools.sh"
     run node "$REPO/wasm-build/webgpu/permutations.mjs"
     run node "$REPO/wasm-build/webgpu/wgsl-bake.mjs"
+    # Finding 830: how much of the recorded pipeline list (play/gpu-pipelines.txt) is in this bake. A list that is
+    # empty or of other shaders warns: players prepare less, nothing breaks. Only a damaged file stops the build.
+    run node "$REPO/wasm-build/webgpu/pipeline-list.mjs" check
   fi
   run env DOCKER_BUILDKIT=1 docker build --network=host --build-arg CCACHE=1 --build-arg "OMW_WEBGPU=$OMW_WEBGPU" \
     --build-arg TEST_HOOKS=0 -t "$ENGINE_TAG" -f "$REPO/Dockerfile" "$REPO"

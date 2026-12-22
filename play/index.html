@@ -2699,7 +2699,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
  var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass',
-   'wgappear', 'wgfadehold']; // no look (finding 827): the off switches of the WebGPU path (omwGpuSwitches)
+   'wgappear', 'wgfadehold', 'wgshipped']; // no look (finding 827): the off switches of the WebGPU path (omwGpuSwitches)
  // The engine reads its own switches from the address or from these flags (?wgappear=1 in the address wins), so
  // the kill list reaches it through them.
  function omwGpuSwitches(search, g){
@@ -2765,6 +2765,20 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var looks = omwOutdoorLooks();
    for (var name in looks) fx[name] = looks[name].cfg.test(t);
    return fx;
+ }
+ // Finding 830: a browser that never played has no list of WebGPU pipelines to prepare, so a release ships
+ // some (gpu-pipelines.txt, docs/WEBGPU.md). Which part of it fits: the settings that go into the baked
+ // shaders (wasm-build/webgpu/permutations.mjs GLOBAL_DEFINE_SETS) and the scene's target.
+ function omwGpuListVariant(cfg){
+   var fx = omwFxFromSettings(cfg), maps = /^number of shadow maps = (\d)$/m.exec(String(cfg || ''));
+   return 'maps=' + (maps ? maps[1] : 1) + ' pbr=' + (fx.pbr ? 1 : 0) + ' hdr=' + (fx.hdr ? 1 : 0);
+ }
+ // Why this boot does without it ('' = it has it). troubled: this tab lost the graphics card, or the last
+ // start here died; mark: the engine version whose list was being made when that happened.
+ function omwGpuListRefused(ctx){
+   if (/[?&](?:wgprewarm|wgshipped)=0(?:&|#|$)/.test(ctx.search)) return 'switched off';
+   if (ctx.troubled) return 'this tab has lost the graphics card';
+   return ctx.mark && ctx.mark === ctx.version ? 'it was not finished here last time' : '';
  }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
  // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
@@ -2989,7 +3003,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
      sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
-     sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap');
+     sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap'); store('del', LIST_KEY);
      pendingClear(); store('del', PENDING_KEY);
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
@@ -3054,6 +3068,29 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      beat();
      document.addEventListener('visibilitychange', function(){ if (pendingTimer) beat(); });
      window.addEventListener('pagehide', pendingClear);
+   };
+   // Finding 830: fetches the shipped pipeline list beside the engine. The engine asks for it every frame and
+   // waits for nothing (wgpu_scene.cpp shippedTick); no answer in 30 s, a 404 or another page = none.
+   var LIST_KEY = 'opentes3.gpuList';
+   var listLost = function(){ var l = window.__omwGpuList; if (l && l.state === 'running') l.state = 'lost'; };
+   window.omwGpuListStart = function(cfg, search){
+     var r = window.__omwRenderer, l = window.__omwGpuList = { variant: omwGpuListVariant(cfg), state: 'none', text: '' };
+     if (!r || r.chosen !== 'webgpu' || typeof fetch !== 'function') return;
+     var why = omwGpuListRefused({ search: search, troubled: pendingDeaths > 0 || !!sess('get', 'opentes3.gpuRetry'),
+       mark: store('get', LIST_KEY), version: engineVer() });
+     if (why) { append('[gpu] shipped pipelines not used: ' + why); return; }
+     // The mark stands while the list is being made. Leaving the page takes it back; a lost card does not.
+     l.on = function(state){ l.state = state; if (state === 'running') store('set', LIST_KEY, engineVer()); else store('del', LIST_KEY); };
+     window.addEventListener('pagehide', function(){ if (l.state === 'running') l.on('left'); });
+     var end = function(text){
+       if (l.state !== 'loading') return;
+       l.text = /^omw-pipelines \d/.test(text) ? text : '';
+       l.state = l.text ? 'here' : 'none';
+     };
+     l.state = 'loading';
+     setTimeout(function(){ end(''); }, 30000);
+     Promise.resolve().then(function(){ return fetch('gpu-pipelines.txt', { cache: 'no-cache' }); })
+       .then(function(res){ return res && res.ok ? res.text() : ''; }).then(end, function(){ end(''); });
    };
    // Called by the engine loader with the versioned engine dir. Returns the decision directly
    // for a WebGL2 boot (the default: nothing awaited, nothing probed) or a Promise of it.
@@ -3319,6 +3356,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      sess('set', 'opentes3.gpuLost', String(n));
      if (window.__omwRenderer) window.__omwRenderer.lost = n;
      append('[gpu] device lost (WebGPU context lost) reason=' + reason + ' n=' + n + ' ' + String(message || '').slice(0, 200), 'err');
+     listLost();
      var r = window.__omwRenderer, rt = window.__omwRt, now = Date.now(), rec = null, hidden = false;
      if (failing || !r || r.chosen !== 'webgpu') return;
      try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
@@ -3342,6 +3380,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // device. Only when that did not cure it does this tab go on with WebGL2; it is never remembered.
    function gpuFull(detail){
      if (failing) return;
+     listLost();
      var rt = window.__omwRt, now = Date.now(), rec = null;
      try { rec = JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { rec = null; }
      var plan = omwGpuLostPlan({ message: detail, runMs: -1, hidden: false, rtMs: 0, rec: rec, now: now });
@@ -5311,6 +5350,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // OT3-1731: what this boot's defaults layer turns on, for fx= on [telemetry].
          try { var __fxOn = omwFxFromSettings(settingsCfg); for (var __fk in __fxOn) window.__omwFx[__fk] = __fxOn[__fk];
                if (__fxOff.length) append('[fx] server kill list: ' + __fxOff.join(',')); } catch(e){}
+         try { if (window.omwGpuListStart) window.omwGpuListStart(settingsCfg, __fxQ); } catch(e){}
          append('[cfg] render resolution ' + rW + 'x' + rH);
        } catch(e){ append('[settings err] '+e,'err'); }
        FS.mkdirTree('/userdata');
