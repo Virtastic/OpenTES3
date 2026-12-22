@@ -106,6 +106,7 @@
 #include "../mwworld/player.hpp"
 
 #include "netmanager.hpp"
+#include "openmenu.hpp"
 
 namespace MWMP
 {
@@ -1319,6 +1320,15 @@ namespace MWMP
             if (ptr.isEmpty() || !ptr.getClass().isActor())
                 return;
             luaManager->addAction([ptr] { ptr.getClass().getCreatureStats(ptr).talkedToPlayer(); }, "MPSetTalkedTo");
+        };
+        // OT3-1849 (finding 436): the choice menu `npc` still has open for this character
+        // (scripts/mp/cutmenu.lua); without a topic, it has none.
+        api["setOpenMenu"] = [](std::string_view npc, sol::optional<std::string> topic, sol::optional<std::string> info,
+                                 sol::optional<std::string> quest, sol::optional<int> stage) {
+            if (topic && info && quest && stage)
+                openMenus()[openMenuKey(npc)] = OpenMenu{ *topic, *info, *quest, *stage };
+            else
+                openMenus().erase(openMenuKey(npc));
         };
         // OT3-505: COMBAT MEMORY for the dialogue filters FriendHit / Attacked / Alarmed
         // (mwdialogue/filter.cpp). The flags live on CreatureStats of the engine that ran the

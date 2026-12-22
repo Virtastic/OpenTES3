@@ -48,6 +48,7 @@
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/npcstats.hpp"
+#include "../mwmp/openmenu.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "filter.hpp"
@@ -172,6 +173,13 @@ namespace MWDialogue
 
         mActorKnownTopics.clear();
 
+        // OT3-1849 (finding 436): a menu left open is asked again before anything else is said.
+        if (reopenMenu(callback))
+        {
+            creatureStats.talkedToPlayer();
+            return true;
+        }
+
         // greeting
         const MWWorld::Store<ESM::Dialogue>& dialogs = MWBase::Environment::get().getESMStore()->get<ESM::Dialogue>();
 
@@ -204,6 +212,35 @@ namespace MWDialogue
             }
         }
         return false;
+    }
+
+    bool DialogueManager::reopenMenu(ResponseCallback* callback)
+    {
+        const MWMP::OpenMenu* menu = MWMP::openMenuOf(mActor.getCellRef().getRefId().toString());
+        if (menu == nullptr
+            || MWBase::Environment::get().getJournal()->getJournalIndex(ESM::RefId::stringRefId(menu->mQuest))
+                != menu->mStage)
+            return false;
+        const ESM::Dialogue* dialogue = searchDialogue(ESM::RefId::stringRefId(menu->mTopic));
+        if (dialogue == nullptr
+            || (dialogue->mType != ESM::Dialogue::Topic && dialogue->mType != ESM::Dialogue::Greeting))
+            return false;
+        const auto info = std::find_if(dialogue->mInfo.begin(), dialogue->mInfo.end(),
+            [&](const ESM::DialInfo& i) { return i.mId.serializeText() == menu->mInfo; });
+        if (info == dialogue->mInfo.end())
+            return false;
+        const std::string choices = MWMP::choiceLinesOf(info->mResultScript);
+        if (choices.empty())
+            return false;
+
+        MWScript::InterpreterContext interpreterContext(&mActor.getRefData().getLocals(), mActor);
+        callback->addResponse(dialogue->mType == ESM::Dialogue::Topic ? std::string_view(dialogue->mStringId) : "",
+            Interpreter::fixDefinesDialog(info->mResponse, interpreterContext));
+        MWBase::Environment::get().getLuaManager()->onDialogueResponse(mActor, *info, *dialogue);
+        mLastTopic = dialogue->mId; // questionAnswered looks the answer up under it
+        executeScript(choices, mActor);
+        addTopicsFromText(info->mResponse);
+        return true;
     }
 
     std::optional<Interpreter::Program> DialogueManager::compile(const std::string& cmd, const MWWorld::Ptr& actor)

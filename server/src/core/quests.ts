@@ -21,7 +21,7 @@ const PEER_MEMBER_TTL_MS = 10 * 60_000; // backlog 196: how long a peer-written 
 import { cellsVisible } from './movement';
 import { partyNear } from '../phase/partyphase';
 import { cellMapFull, type CellStore, type FactionState } from '../persist/cellstore';
-import type { PlayerDoc, PlayerStore } from '../persist/playerstore';
+import type { OpenMenu, PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { calendarAfter, daysPassed } from './worldtime';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
@@ -122,6 +122,7 @@ export const MAX_DOC_FACTIONS = 256;
 export const MAX_CAMPAIGN_GLOBALS = 4096;
 const MAX_TOPIC_ID = 64;
 const MAX_TOPICS_PER_EVENT = 64;
+const MAX_OPEN_MENUS = 16; // OT3-1849: unanswered choice menus kept per character, newest last
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
 const MAX_CREDITED_ITEMS = 2000; // OT3-1063 finding 096: retail has 436 item stages
 const LOCAL_CREDIT_MS = 5_000; // OT3-1063 finding 096: a result's Set and its Journal land together
@@ -147,6 +148,7 @@ export const QUEST_EVENTS = new Set([
   'CrimeUpdate',
   'DialogueLock',
   'TopicsLearned',
+  'DialogueMenu', // OT3-1849 (finding 436): a choice menu opened with a journal stage, or answered
   'FactionReactions', // OT3-278 (state F7)
   'GlobalScriptsUpdate',
   'GlobalScriptVars', // OT3-278: a running global script's locals, per character
@@ -591,6 +593,7 @@ export class Quests {
       case 'FactionUpdate': this.faction(player, body); break;
       case 'CrimeUpdate': this.crime(player, body); break;
       case 'TopicsLearned': this.topics(player, body); break;
+      case 'DialogueMenu': this.dialogueMenu(player, body); break;
       case 'FactionReactions': this.factionReactions(player, body); break;
       case 'DialogueLock': this.dialogueLock(player, body); break;
       case 'GlobalScriptsUpdate': this.scripts(player, body); break;
@@ -1452,6 +1455,82 @@ export class Quests {
     return out;
   }
 
+  // OT3-1849 (finding 436): THE MENU GOES WITH THE STAGE. A line that writes a stage and opens a
+  // choice menu is said once: at that stage its topic never offers the menu again (EB_Deed 20).
+  // The client reports the menu when it opens and when it is answered (cutmenu.lua); it stays on
+  // the character until then. A member credited the stage never saw the menu, and an answer that is
+  // an ending is never made for them (finding 094), so they get the menu to answer themselves. The
+  // stage and the menu are two reports in either order: whichever comes second hands it over.
+  /** charId -> the last stage party credit gave them, per lower-case quest. */
+  private creditedStage = new Map<string, Map<string, { idx: number; from: string }>>();
+
+  private creditMenu(from: Player, m: Player, quest: string, idx: number): void {
+    let mine = this.creditedStage.get(m.charId);
+    if (!mine) this.creditedStage.set(m.charId, mine = new Map());
+    mine.set(quest, { idx, from: from.charId });
+    const old = Object.entries(this.ctx.players.getCached(m.charId)?.openMenus ?? {}).filter(([, o]) => o.quest === quest && o.stage !== idx);
+    if (old.length > 0) this.setOpenMenus(m, (menus) => { for (const [npc] of old) delete menus[npc]; });
+    for (const [npc, menu] of Object.entries(this.ctx.players.getCached(from.charId)?.openMenus ?? {})) {
+      if (menu.quest === quest && menu.stage === idx) this.giveMenu(from, m, npc, menu);
+    }
+  }
+
+  private giveMenu(from: Player, m: Player, npc: string, menu: OpenMenu): void {
+    this.setOpenMenus(m, (menus) => { delete menus[npc]; menus[npc] = { ...menu }; });
+    m.peer.sendEvent('DialogueMenus', { menus: [{ npc, ...menu }] });
+    log('info', 'quest.party_credit_menu', { questId: menu.quest, index: menu.stage, npc, from: from.name, to: m.name });
+  }
+
+  private setOpenMenus(player: Player, change: (menus: Record<string, OpenMenu>) => void): void {
+    this.ctx.players.update(player.charId, (doc) => {
+      const menus = { ...(doc.openMenus ?? {}) };
+      change(menus);
+      const keys = Object.keys(menus);
+      for (const k of keys.slice(0, Math.max(0, keys.length - MAX_OPEN_MENUS))) delete menus[k];
+      if (Object.keys(menus).length > 0) doc.openMenus = menus; else delete doc.openMenus;
+    }, 'debounced');
+  }
+
+  /** C->S DialogueMenu {npc, menu?}: a line opened a choice menu with a journal stage (menu
+   *  {topic, info, quest, stage}), or the speaker's menu was answered (no menu). */
+  private dialogueMenu(player: Player, body: LTable): void {
+    if (player.system === true) return;
+    const npc = str(body.get('npc'), MAX_TOPIC_ID)?.toLowerCase();
+    if (!npc) { this.drop(player, 'DialogueMenu', 'bad speaker'); return; }
+    const raw = body.get('menu');
+    if (raw === undefined || raw === null) {
+      if (this.ctx.players.getCached(player.charId)?.openMenus?.[npc]) this.setOpenMenus(player, (menus) => { delete menus[npc]; });
+      return;
+    }
+    const t = tbl(raw);
+    const topic = str(t?.get('topic'), MAX_TOPIC_ID)?.toLowerCase();
+    const info = str(t?.get('info'), MAX_TOPIC_ID);
+    const quest = str(t?.get('quest'), MAX_TOPIC_ID)?.toLowerCase();
+    const stage = t?.get('stage');
+    if (!topic || !info || !quest || typeof stage !== 'number' || !Number.isInteger(stage) || stage < 0 || stage > MAX_INDEX
+      || !this.realStage(quest, stage)) { this.drop(player, 'DialogueMenu', 'bad menu'); return; }
+    const menu: OpenMenu = { topic, info, quest, stage };
+    this.setOpenMenus(player, (menus) => { delete menus[npc]; menus[npc] = menu; });
+    for (const acct of this.ctx.partyMembers?.(player.accountKey) ?? []) {
+      const m = acct === player.accountKey ? undefined : this.ctx.roster.activeForAccount(acct);
+      if (!m) continue;
+      const c = this.creditedStage.get(m.charId)?.get(quest);
+      if (c?.from === player.charId && c.idx === stage && this.storedStage(m.charId, quest) === stage) this.giveMenu(player, m, npc, menu);
+    }
+  }
+
+  /** At join: the menus still open for this character. One whose quest has moved on is dropped. */
+  sendOpenMenus(player: Player): void {
+    const menus = Object.entries(this.ctx.players.getCached(player.charId)?.openMenus ?? {});
+    if (player.system === true || menus.length === 0) return;
+    const live = menus.filter(([, m]) => this.storedStage(player.charId, m.quest) === m.stage);
+    if (live.length < menus.length) {
+      const keep = new Set(live.map(([npc]) => npc));
+      this.setOpenMenus(player, (doc) => { for (const npc of Object.keys(doc)) if (!keep.has(npc)) delete doc[npc]; });
+    }
+    if (live.length > 0) player.peer.sendEvent('DialogueMenus', { menus: live.map(([npc, m]) => ({ npc, ...m })) });
+  }
+
   private creditParty(player: Player, questId: string, idx: number, speaker?: string): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
@@ -1545,6 +1624,7 @@ export class Quests {
         for (const [name, value] of globals) putDocGlobal((doc.globals ??= {}), name, value);
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
+      this.creditMenu(player, m, ql, idx);
       if (topics.length > 0) {
         m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
         // Logged so a run can tell "never sent" from "sent, not applied" (s1552 on f694ab05 could not).
@@ -2053,6 +2133,7 @@ export class Quests {
   onCharacterLeft(player: Player): void {
     if (player.system === true || !player.charId) return;
     if (this.ctx.roster.inWorld().some((p) => p.id !== player.id && p.charId === player.charId)) return;
+    this.creditedStage.delete(player.charId); // OT3-1849: only a menu opened this session is handed on
     const peers = this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined);
     for (const [lower, v] of this.peerStoryOf) {
       if (v.charId !== player.charId) continue;

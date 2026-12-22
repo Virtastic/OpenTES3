@@ -1863,6 +1863,7 @@ local function start()
             quests.reset()
             worldmp.reset()
             admin.reset()
+            require('scripts.mp.cutmenu').reset() -- finding 436
             -- OT3-546: the ghosts were the old session's: the server that named them forgot that
             -- viewer (no GhostActorEnd comes), and a restarted server hands the same gids to
             -- other targets. The next session's subscriptions draw them again.
@@ -4505,7 +4506,7 @@ local eventHandlers = {
     for _, mod in ipairs(mods) do
         for name, fn in pairs(mod.handlers) do eventHandlers[name] = fn end
     end
-end)({ objects, actors, worldmp, admin, quests, combat, require('scripts.mp.scriptorders'), require('scripts.mp.ghosts'), require('scripts.mp.pickpocket') }) -- OT3-291/OT3-274/OT3-386: required here (no new top-level local)
+end)({ objects, actors, worldmp, admin, quests, combat, require('scripts.mp.cutmenu'), require('scripts.mp.scriptorders'), require('scripts.mp.ghosts'), require('scripts.mp.pickpocket') }) -- OT3-291/OT3-274/OT3-386: required here (no new top-level local)
 -- OT3-294 part 4: the peer's downed handlers CHAIN onto whatever a client module put under the
 -- same name (PlayerDowned & co. reach humans too); each half guards on mp.isSystem() itself.
 ;(function(hs)

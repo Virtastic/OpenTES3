@@ -28474,6 +28474,48 @@ do
   end
 end
 
+-- ============================================================ cutmenu.lua (finding 436, OT3-1849)
+print('cutmenu.lua -- a choice menu that wrote a journal stage is kept until it is answered (finding 436)')
+do
+  package.loaded['scripts.mp.cutmenu'] = nil
+  local okM, cm = pcall(require, 'scripts.mp.cutmenu')
+  check('finding 436: cutmenu.lua loads', okM, tostring(cm))
+  if okM then
+    local OFFER = 'Journal "EB_Deed" 20\r\nChoice "I\'ll do it." 1 "No." 2'
+    local p = cm.parse(OFFER)
+    check('finding 436: a menu line and its stage are read', p.menu and p.quest == 'eb_deed' and p.stage == 20, tostring(p.quest) .. ' ' .. tostring(p.stage))
+    check('finding 436: a commented-out Choice is no menu', not cm.parse(';Choice "x" 1\nJournal EB_Deed 30').menu)
+    check('finding 436: a line that ends the talk is no menu', not cm.parse('Choice "x" 1\nGoodbye').menu)
+    check('finding 436: no script is no menu', not cm.parse(nil).menu)
+    local menus, sent, set = {}, {}, {}
+    local env = { send = function(npc, m) sent[#sent + 1] = { npc = npc, m = m } end, set = function(npc, m) set[#set + 1] = { npc = npc, m = m } end }
+    local function line(npc, topic, info, script) cm.line(menus, env, { npc = npc, topic = topic, info = info, script = script }) end
+    line('alusaron', 'get that contract', '11', OFFER)
+    check('finding 436: the menu is kept, told to the server and to the engine', menus.alusaron ~= nil and #sent == 1 and #set == 1
+      and sent[1].m.topic == 'get that contract' and sent[1].m.info == '11' and sent[1].m.stage == 20 and set[1].m.quest == 'eb_deed')
+    line('alusaron', 'get that contract', '11', OFFER)
+    check('finding 436: the same menu opened again is not told twice', #sent == 1, tostring(#sent))
+    line('bolrin', 'greeting 5', '40', 'ModDisposition 5')
+    check('finding 436: another speaker\'s line leaves it', menus.alusaron ~= nil and #sent == 1)
+    line('alusaron', 'get that contract', '12', 'Choice "Sure?" 3 "Never mind." 4')
+    check('finding 436: a second question of the same talk takes its place, at the same stage',
+      menus.alusaron and menus.alusaron.info == '12' and menus.alusaron.stage == 20 and #sent == 2)
+    line('alusaron', 'get that contract', '13', 'Journal "EB_Deed" 30')
+    check('finding 436: the answer clears it everywhere', menus.alusaron == nil and #sent == 3 and sent[3].m == nil and #set == 3 and set[3].m == nil)
+    line('alusaron', 'latest rumors', '14', 'Choice "a" 1 "b" 2')
+    check('finding 436: a menu with no stage behind it is not kept (its topic offers it again)', menus.alusaron == nil and #sent == 3)
+  end
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local cml = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  local dm = io.open('./openmw/apps/openmw/mwdialogue/dialoguemanagerimp.cpp'):read('*a')
+  check('finding 436: wired (engine binding, reopened before the greeting, module merged, reset, shipped)',
+    lb:find('api["setOpenMenu"]', 1, true) ~= nil and (dm:find('reopenMenu(callback)', 1, true) or math.huge) < (dm:find('// greeting', 1, true) or 0)
+    and g:find("require('scripts.mp.cutmenu')", 1, true) ~= nil and g:find("require('scripts.mp.cutmenu').reset()", 1, true) ~= nil
+    and pl:find("core.sendGlobalEvent('mpDialogueLine'", 1, true) ~= nil and cml:find('scripts/mp/cutmenu.lua', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

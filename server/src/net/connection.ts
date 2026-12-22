@@ -109,7 +109,7 @@ export function noteTestBuildRefused(ip: string, now = Date.now()): void {
 // OT3-90/105: events only a player at the keyboard sends (no timer or regen sends these), so
 // they count as presence for party credit alongside PlayerInput (Player.lastActivityAt).
 const USER_ACTIVITY_EVENTS = new Set([
-  'UiBusy', 'DialogueLock', 'TopicsLearned', 'ContainerOpen', 'ContainerOpRequest', 'ObjectTakeRequest', 'ChatSend', 'StuckRequest',
+  'UiBusy', 'DialogueLock', 'TopicsLearned', 'DialogueMenu', 'ContainerOpen', 'ContainerOpRequest', 'ObjectTakeRequest', 'ChatSend', 'StuckRequest',
 ]);
 // OT3-278: item handling refused while downed. ObjectSpawnRequest (script PlaceItem shares it)
 // and BarterDone (the close of a barter the down itself closed) are counted only.
@@ -3272,6 +3272,7 @@ export class Connection implements Peer {
     this.ctx.quests.sendJournalSync(this.player); // M6 full journal state at join
     this.ctx.quests.sendGlobalSync(this.player); // Phase 4 character-shadowed quest globals
     this.ctx.quests.sendScriptsSync(this.player); // backlog 219: the campaign's running global scripts
+    this.ctx.quests.sendOpenMenus(this.player); // OT3-1849 (finding 436): choice menus not answered yet
     // OT3-278 (state F9): the restore set is out. The client holds MWScript shut for a returning
     // character until this (and its own record pass) has landed; same socket, so in order.
     this.player.peer.sendEvent('RestoreDone', {});

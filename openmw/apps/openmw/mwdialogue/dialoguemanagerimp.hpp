@@ -76,6 +76,10 @@ namespace MWDialogue
         /// "@dialogue:<record>". Empty = a dialogue result.
         void executeScript(const std::string& script, const MWWorld::Ptr& actor, const std::string& scope = {});
 
+        /// OT3-1849 (finding 436): opens the choice menu this character never answered with mActor again
+        /// (mwmp/openmenu.hpp). False when there is none, or the quest has left the menu's stage.
+        bool reopenMenu(ResponseCallback* callback);
+
         void executeTopic(const ESM::RefId& topic, ResponseCallback* callback);
 
         const ESM::Dialogue* searchDialogue(const ESM::RefId& id);

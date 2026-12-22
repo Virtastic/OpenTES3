@@ -2479,6 +2479,13 @@ local script = {
             -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
             pcall(questbot.onResponse, data) -- OT3-404: which INFO answered the bot's click
             -- @testhook end
+            -- finding 436: a menu this line opened or answered (cutmenu.lua)
+            if type(data) == 'table' and (data.type == 'greeting' or data.type == 'topic') and not mp.isSystem() then
+                local okA, npc = pcall(function() return data.actor.recordId end)
+                if okA and npc then
+                    core.sendGlobalEvent('mpDialogueLine', { npc = npc, kind = data.type, record = data.recordId, info = data.infoId })
+                end
+            end
             if not (type(data) == 'table' and data.type == 'voice') then return end
             local rec = type(data.recordId) == 'string' and data.recordId:lower() or ''
             -- OT3-510: our OWN witness's "Thief!" is not read here: the engine notes the
