@@ -18,7 +18,7 @@ const plan = async (): Promise<Any> => import(FILE);
 
 test('the outdoor looks have their pairs, and the ones waiting for a yes stand first and are off by default', opts, async () => {
   const m = await plan(), page = outdoorLooksOf();
-  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'ownstage', 'todease', 'blizzard', 'mirror']) assert.ok(m.LOOKS[name], `${name} has a pair`);
+  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps']) assert.ok(m.LOOKS[name], `${name} has a pair`);
   for (const name of Object.keys(m.LOOKS)) assert.ok(page[name], `${name} is a look of the page`); // the lamp and moon looks have pairs of their own
   const decides = Object.values(m.LOOKS).map((l: Any) => !!l.decides);
   assert.deepEqual(decides, [...decides].sort((a, b) => Number(b) - Number(a)), 'waiting ones first');

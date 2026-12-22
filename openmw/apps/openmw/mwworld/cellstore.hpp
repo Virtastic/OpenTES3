@@ -301,6 +301,7 @@ namespace MWWorld
         inline const CellRefList<ESM::Activator>& getReadOnlyActivators() const { return get<ESM::Activator>(); }
         inline const CellRefList<ESM::Door>& getReadOnlyDoors() const { return get<ESM::Door>(); }
         inline const CellRefList<ESM4::Door>& getReadOnlyEsm4Doors() const { return get<ESM4::Door>(); }
+        inline const CellRefList<ESM::Light>& getReadOnlyLights() const { return get<ESM::Light>(); }
         inline const CellRefList<ESM::Static>& getReadOnlyStatics() const { return get<ESM::Static>(); }
         inline const CellRefList<ESM4::Static>& getReadOnlyEsm4Statics() const { return get<ESM4::Static>(); }
 

@@ -20,6 +20,7 @@
 #include <components/esm/esmterrain.hpp>
 #include <components/esm/records.hpp>
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadligh.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/crosstiming.hpp>
@@ -2397,7 +2398,8 @@ namespace MWWorld
             // OT3-762: a ring cell past the grid is read only by object paging (objectpaging.cpp:
             // statics, activators, doors, containers); its actors and items wait for its own load.
             if (pagedOnly && ptr.getType() != ESM::Static::sRecordId && ptr.getType() != ESM::Activator::sRecordId
-                && ptr.getType() != ESM::Door::sRecordId && ptr.getType() != ESM::Container::sRecordId)
+                && ptr.getType() != ESM::Door::sRecordId && ptr.getType() != ESM::Container::sRecordId
+                && !(ptr.getType() == ESM::Light::sRecordId && Settings::terrain().mObjectPagingLamps)) // OT3-1406
                 return true;
             collectRefModels(store, ptr, models);
             return true;

@@ -38,6 +38,7 @@ namespace Settings
         SettingValue<float> mObjectPagingMinSizeCostMultiplier{ mIndex, "Terrain",
             "object paging min size cost multiplier", makeMaxStrictSanitizerFloat(0) };
         SettingValue<bool> mObjectPagingScriptState{ mIndex, "Terrain", "object paging script state" };
+        SettingValue<bool> mObjectPagingLamps{ mIndex, "Terrain", "object paging lamps" };
         SettingValue<bool> mWaterCulling{ mIndex, "Terrain", "water culling" };
         SettingValue<bool> mWebCompositeCheck{ mIndex, "Terrain", "web composite check" };
     };

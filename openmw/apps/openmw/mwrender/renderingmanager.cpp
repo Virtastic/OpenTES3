@@ -2135,6 +2135,8 @@ namespace MWRender
         };
         add(cell.getReadOnlyActivators());
         add(cell.getReadOnlyDoors());
+        if (Settings::terrain().mObjectPagingLamps)
+            add(cell.getReadOnlyLights());
         const osg::Vec2i position(cell.getCell()->getGridX(), cell.getCell()->getGridY());
         if (!mObjectPaging->cellLeft(position, objects))
             return false;
