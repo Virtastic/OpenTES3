@@ -267,7 +267,12 @@ test('OT3-1073: s989 measures the ground with its normal maps on: the land is le
     assert.ok(Math.max(Math.abs(a.x - v.x), Math.abs(a.y - v.y)) > 3 * 8192, `${sc.scene}: outside the cells around the spot`);
   }
   const s = readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
-  srcMatch(s, /if \(GENMAPS && firstAtSpot && !sc\.interior\) \{\n\s+await reachPose\(.*\n\s+await rebuildLand\(/);
+  srcMatch(s, /if \(GENMAPS && firstAtSpot && !sc\.interior\) \{\n\s+await reachPose\(.*\n\s+made = await rebuildLand\(/);
+  // three reads alike 6 s apart, and none but 0 with maps held: a full budget empties the queue too
+  srcMatch(s, /quiet = g && g\.queued === 0 && g\.maps > 0 && g\.maps === now\?\.maps \? quiet \+ 1 : 0;/);
+  srcMatch(s, /if \(g\.maps > made\.maps\) made\.problems\.push\(/, 'looked at again after the return');
+  srcMatch(s, /for \(const x of made\.problems\) run\.problems\.push\(/);
+  srcMatch(readFileSync(join(ROOT, 'openmw', 'components', 'resource', 'generatedmaps.cpp'), 'utf8'), /"Generated maps: budget of/, 'the line BUDGET_RE looks for');
   srcMatch(s, /genMaps=\$\{gen\?\.maps \?\? 'none'\} genQueued=/);
 });
 

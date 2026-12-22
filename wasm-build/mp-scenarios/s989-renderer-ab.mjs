@@ -120,7 +120,8 @@ const MAX_DIFF = num('MEASURE_PARITY_MAX_DIFF', 0.1);
 // GEN_CAP_S), go five cells away until the land is let go of ([Cells] cache expiry delay, 5 s), and come back. The
 // same trips are made with ?gennormals=0, so the two runs differ in the maps alone.
 const GENMAPS = process.env.MEASURE_AB_GENMAPS === '1';
-const GEN_CAP_S = num('MEASURE_AB_GEN_CAP_S', 180);
+const GEN_CAP_S = num('MEASURE_AB_GEN_CAP_S', 180), GEN_WAIT_S = 90;
+const BUDGET_RE = /Generated maps: budget of/;
 const GEN_AWAY_S = 45;
 const PERF_TOL = num('MEASURE_PERF_TOLERANCE', 0.05);
 const PERF_GATE = process.env.MEASURE_PERF_GATE === '1';
@@ -144,7 +145,7 @@ try { PLAN = abPlan(SCENES, ONLY); } catch (e) { PLAN_ERROR = String(e?.message 
 export const windowSize = process.env.MEASURE_WINDOW || '1280,720';
 export const managedPeer = true; // the server's peer follows the client to Balmora and Vivec
 const runMinutes = (sc) => 8 + (SETTLE_S + PROBE_S + 60 + WEATHER_S + 60) / 60
-  + sc.views.length * (SPOT_SETTLE_S + QUIET_S + SAMPLE_S + 25) / 60 + new Set(sc.views.map((v) => v.spot)).size * (SPOT_MIN_S + 40 + (GENMAPS && !sc.interior ? GEN_CAP_S + GEN_AWAY_S + 60 : 0)) / 60;
+  + sc.views.length * (SPOT_SETTLE_S + QUIET_S + SAMPLE_S + 25) / 60 + new Set(sc.views.map((v) => v.spot)).size * (SPOT_MIN_S + 40 + (GENMAPS && !sc.interior ? GEN_CAP_S + GEN_AWAY_S + 2 * GEN_WAIT_S + 100 : 0)) / 60;
 export const timeoutMs = ((PLAN ?? []).reduce((m, sc) => m + RENDERERS.length * runMinutes(sc), 0) + 15) * 60_000;
 // The clock frozen and a rest kept whole on the rester's own sky (OT3-979, s990/s992).
 export const serverRules = SERVER_RULES;
@@ -179,21 +180,37 @@ async function sampleWindow(ctx, c, ms) {
   return { raf, eng, presented, frame: frameSummary(raf), engine: frameSummary(eng) };
 }
 
+const GENMAPS_OFF = TIER === 'low' || /[?&]gennormals=0(?:&|#|$)/.test(EXTRA_QUERY);
 const genMaps = async (c) => JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwGenMaps || null)').catch(() => 'null')) || 'null');
 
-/** The land around `v` built again with every normal map it asked for; says what was still queued. */
-async function rebuildLand(ctx, c, v, label) {
-  let quiet = 0;
-  for (const until = Date.now() + GEN_CAP_S * 1000; Date.now() < until && quiet < 3;) {
-    const g = await genMaps(c); // null: no maps in this run (?gennormals=0, the low tier)
-    if (!g) break;
-    quiet = g.queued === 0 ? quiet + 1 : 0;
-    await ctx.sleep(3000);
+/** Waits until no generated map is queued and none is added: three reads 6 s apart (the engine writes the counter every
+ *  120 frames), the first after 6 s. { ok, maps, queued }; a run without maps is ok at once. */
+async function mapsQuiet(ctx, c, capS) {
+  if (GENMAPS_OFF) return { ok: true, maps: 0, queued: 0 };
+  let now = null, quiet = 0;
+  for (const end = Date.now() + capS * 1000; Date.now() < end && quiet < 3;) {
+    await ctx.sleep(6000);
+    const g = await genMaps(c);
+    quiet = g && g.queued === 0 && g.maps > 0 && g.maps === now?.maps ? quiet + 1 : 0;
+    now = g;
   }
-  const before = await genMaps(c);
+  return { ok: quiet >= 3, maps: now?.maps ?? 0, queued: now?.queued ?? null };
+}
+
+/** The land around `v` let go of, so that it is built again with the normal maps it asked for when the caller comes
+ *  back. Returns { maps, problems }: the maps held by then, and why the ground may lack some. */
+async function rebuildLand(ctx, c, v, label) {
+  const problems = [], full = c.logMatches(BUDGET_RE).length;
+  const here = await mapsQuiet(ctx, c, GEN_CAP_S);
+  if (!here.ok) problems.push(`the generated maps were not all made in ${GEN_CAP_S} s: ${JSON.stringify(here)}`);
   await snapToSpot(ctx, c, awayFrom(v));
   await ctx.sleep(GEN_AWAY_S * 1000);
-  ctx.log(`${label}: generated maps before the land is built again ${JSON.stringify(before)}${before?.queued ? ` STILL QUEUED after ${GEN_CAP_S} s: the ground will lack some` : ''}`);
+  const away = await mapsQuiet(ctx, c, GEN_WAIT_S); // the place in between asks for maps of its own
+  if (!away.ok) problems.push(`generated maps still being made in between: ${JSON.stringify(away)}`);
+  // a full budget empties the queue and makes no more, which reads like "all made" (resource/generatedmaps.cpp)
+  if (c.logMatches(BUDGET_RE).length > full) problems.push('the memory for generated maps is full: some were never made');
+  ctx.log(`${label}: ${here.maps} generated maps, ${away.maps} after the place in between${GENMAPS_OFF ? ' (off in this run)' : ''}`);
+  return { maps: away.maps, problems };
 }
 
 async function measureRun(ctx, sc, renderer) {
@@ -255,11 +272,11 @@ async function measureRun(ctx, sc, renderer) {
     let spot = null;
     for (const v of views) {
       const firstAtSpot = v.spot !== spot;
-      let reached;
+      let reached, made = null;
       try {
         if (GENMAPS && firstAtSpot && !sc.interior) {
           await reachPose(ctx, c, v, { rec: sc.ref });
-          await rebuildLand(ctx, c, v, `${scene} ${renderer} ${v.name}`);
+          made = await rebuildLand(ctx, c, v, `${scene} ${renderer} ${v.name}`);
         }
         reached = await reachPose(ctx, c, v, { snap: firstAtSpot && !sc.interior, rec: sc.ref });
       } catch (e) {
@@ -274,6 +291,13 @@ async function measureRun(ctx, sc, renderer) {
         if (region && !sc.regions.some((r) => r.toLowerCase() === region.toLowerCase())) run.problems.push(`${v.name}: the ${v.spot} spot is in ${region}, whose weather was not forced`);
       }
       const st = await settleScene(ctx, c, { minS: firstAtSpot ? SPOT_MIN_S : SPOT_SETTLE_S, quietS: QUIET_S, capS: Math.max(CAP_S, (firstAtSpot ? SPOT_MIN_S : SPOT_SETTLE_S) + 30) });
+      if (made) { // a map made since the land was built again is one this ground does not show, and making it costs time
+        const g = await mapsQuiet(ctx, c, GEN_WAIT_S), full = c.logMatches(BUDGET_RE).length;
+        if (!g.ok) made.problems.push(`generated maps still being made at the measurement: ${JSON.stringify(g)}`);
+        if (g.maps > made.maps) made.problems.push(`${g.maps - made.maps} generated maps were made after the return`);
+        if (full && !made.problems.some((x) => /is full/.test(x))) made.problems.push('the memory for generated maps is full: some were never made');
+        for (const x of made.problems) run.problems.push(`${v.name}: ${x}: the ground may lack some`);
+      }
       // The settle may take a while: the pose is read again right before the shot.
       let chk = poseCheck(v, await poseNow(c));
       if (!chk.ok) {
