@@ -31,6 +31,7 @@ import type { BusyFlags } from '../core/busy';
 import type { Moderation } from '../core/moderation';
 import { TokenBucket, SustainedBucket, IpRateLimiter } from './ratelimit';
 import { socketRttMs, pongTimeoutSilenceMs } from './ws';
+import { TurnWriter } from './turnwriter';
 import { closeFields } from './closeinfo';
 import { netDelayFromEnv } from './netdelay';
 import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH, ProtoError, unpackEnvelope, unpackEvent, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
@@ -598,6 +599,7 @@ export class Connection implements Peer {
   private corked = false;
   private corkBase = 0;
   private corkLossy: { waiting: boolean; done: boolean }[] = [];
+  private readonly turn: TurnWriter;
   // The page reported its tab hidden (ClientVisibility): lossy streams wait in `held` until it
   // is shown again, the avatar stands still, and a backlog does not end the session.
   private hidden = false;
@@ -611,6 +613,7 @@ export class Connection implements Peer {
     private readonly ctx: ServerCtx,
     private readonly onClosed: () => void,
   ) {
+    this.turn = new TurnWriter(ws);
     this.msgBucket = new SustainedBucket(ctx.config.limits.msgsPerSec, ctx.config.limits.msgsBurst);
     // Byte budget gets a BURST allowance above the sustained rate. Entering a dense cell is
     // legitimately bursty (the cell's container/object state goes up in one go), and with
@@ -656,7 +659,10 @@ export class Connection implements Peer {
   // socket, and the socket may have closed while a frame waited.
   private wsSend(frame: string | Buffer, opts?: { compress: boolean }): void {
     if (peerFrameCapture && this.player?.system === true) peerFrameCapture.record(frame); // OT3-745: harness only
-    const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn(); this.ws.send(frame, opts ?? {}); } };
+    const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn();
+      if (this.corked && typeof frame !== 'string' && this.turn.add(frame, opts?.compress !== false)) return; // finding 1021
+      this.turn.flush();
+      this.ws.send(frame, opts ?? {}); } };
     if (this.outQ) this.outQ.push(go);
     else go();
   }
@@ -670,6 +676,7 @@ export class Connection implements Peer {
   // (its sendFrame corks/uncorks around header+payload; nested, so ours holds), so message
   // boundaries, order and bytes are what they were; the added latency is the rest of the loop
   // iteration. [limits].coalesceWrites=false turns it off.
+  // Finding 1021: the frames of the turn wait in `turn` and reach the corked socket as one chunk (net/turnwriter.ts).
   private sock(): Socket | undefined {
     return (this.ws as unknown as { _socket?: Socket })._socket;
   }
@@ -688,6 +695,7 @@ export class Connection implements Peer {
   /** @internal uncorkAll only. */
   uncorkTurn(): void {
     this.corked = false;
+    this.turn.flush();
     const s = this.sock();
     if (s && s.writableCorked > 0) s.uncork();
     const lossy = this.corkLossy;
@@ -736,7 +744,7 @@ export class Connection implements Peer {
   private get hardBufferedBytes(): number {
     const backlog = this.bufferedBytes;
     if (!this.corked || backlog === 0 || Connection.bufferedAmountReader?.(this) !== undefined) return backlog;
-    return Math.max(backlog, this.ws.bufferedAmount);
+    return Math.max(backlog, this.ws.bufferedAmount + this.turn.bytes);
   }
 
   // Returns FALSE when the frame was shed (or the socket is gone). Callers that track what
@@ -817,10 +825,11 @@ export class Connection implements Peer {
       const rec = { waiting: false, done: false };
       metrics.bytesOut.inc({}, frame.length);
       this.corkTurn();
-      this.ws.send(frame, { compress: false }, () => {
+      const done = (): void => {
         rec.done = true;
         if (rec.waiting && --this.inflight === 0) this.flushHeld();
-      });
+      };
+      if (!this.corked || !this.turn.add(frame, false, done)) { this.turn.flush(); this.ws.send(frame, { compress: false }, done); }
       // OT3-525: corked over a draining socket, the write is decided at the uncork (uncorkTurn).
       // Corked over a backlog it cannot go straight out: in flight now, so the rest of this turn's
       // lossy frames fold into `held` (latest wins) instead of piling up behind it.
@@ -892,7 +901,7 @@ export class Connection implements Peer {
     this.cleanup();
     // Behind the disconnect frame on the harness FIFO (backlog 339): a synchronous close
     // overtook the delayed frame and the client only ever saw the close code.
-    const close = () => this.ws.close(1000, code);
+    const close = () => { this.turn.flush(); this.ws.close(1000, code); };
     if (this.outQ) this.outQ.push(close); else close();
   }
 
@@ -1497,6 +1506,7 @@ export class Connection implements Peer {
       log('info', 'conn.leaving', { player: this.player.name });
       this.leftDeliberately = true; // OT3-322 (M4): no resume ticket for a deliberate exit
       this.cleanup();
+      this.turn.flush();
       this.ws.close(1000, 'leaving');
       return;
     }
