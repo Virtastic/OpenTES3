@@ -71,8 +71,9 @@ const AT_CONSTANS = { x: 3411, y: 4300, z: 16407 }, AT_FALCO = { x: -197322, y: 
 export const TORCH = { 1: { x: -201400, y: 159678, z: 1134, cell: '-25,19' }, 2: { x: -193860, y: 161347, z: 1172, cell: '-24,19' }, 3: { x: -193420, y: 158615, z: 998, cell: '-24,19' } };
 const MARKS = [12280, 12281], SIDES = [0, Math.PI];
 export const START = {
-  a: { journal: { co_5: 100, co_13: 70 }, globals: { colonyside: 1, colonystate: 30 } },
-  b: { journal: { co_5: 100, co_13a: 60 }, globals: { colonyside: 2, colonystate: 30 } },
+  // co_9 10: ColonyConstans (Bloodmoon.esm) keeps Constans disabled below it (s1142, OT3-1459).
+  a: { journal: { co_5: 100, co_9: 10, co_13: 70 }, globals: { colonyside: 1, colonystate: 30 } },
+  b: { journal: { co_5: 100, co_9: 10, co_13a: 60 }, globals: { colonyside: 2, colonystate: 30 } },
 };
 const S = (who, journal = {}, extra = {}) => ({ journal: { ...START[who].journal, ...journal }, globals: START[who].globals, ...extra });
 const A = (j, e) => S('a', j, e), B = (j, e) => S('b', j, e);
