@@ -7,10 +7,11 @@
 // with Urvel Dulni; Barilzar and his band; Almalexia, seen by the friend who never spoke to Gavas Drin (finding 1001);
 // a day later the fabricants in the plaza. s2061 is the second half.
 //
+// [sharing] scriptClasses is on: with it off Dulni never cleanses the shrine (TR_ShrineDead 60).
 // SEAMS: the walks between cells, plain talk (set), Dulni's walk to the shrine (he is put there), one rest of 24 h.
 // A stranger in the High Chapel sees no Almalexia. Strangers side by side stay with s712 to s716.
 import assert from 'node:assert/strict';
-import { hitUntil } from './_phase.mjs';
+import { SCRIPT_CLASSES_RULES, hitUntil } from './_phase.mjs';
 import { LONG, STEP, hasExpr, mirror } from './_journey.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { takeFrom } from './_daedric.mjs';
@@ -18,7 +19,7 @@ import { runLine } from './_trib.mjs';
 import { STORY_RULES, playStory, seam, storyEnv } from './_story.mjs';
 
 export const managedPeer = true;
-export const serverRules = STORY_RULES;
+export const serverRules = STORY_RULES + SCRIPT_CLASSES_RULES; // dulniScript walks him up to the shrine: with the switch off that order is dropped (finding 184, OT3-2531)
 export const serverEnv = storyEnv;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 75 * 60_000;
