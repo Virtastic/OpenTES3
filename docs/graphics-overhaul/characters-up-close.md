@@ -108,7 +108,7 @@ Never more than 13 people outdoors and 15 indoors were in view, so **30 people h
 
 | part | a person | known how |
 |---|---|---|
-| draws, 25 at 3-5 us | 0.08-0.13 ms, about the same again with shadows | from the same fits |
+| draws, 25 at 3-5 us | 0.08-0.13 ms, about the same again with shadows | from the same fits; the shadow half is not measured |
 | skinning on the CPU: 1,122 of 2,298 vertices, 10 of 23 shapes | 0.036 ms natively on the laptop, est. 0.05-0.07 in the browser | measured with the engine's loop and OSG's matrices; counts from all 3,041 retail NPCs as dressed |
 | the rest: scripts, animation, AI, movement and collision | **0.3-0.7 ms** | what is left |
 
@@ -127,7 +127,7 @@ So the scene is **not** where a crowd costs most. This changes two older plans:
 3. **Animate people far away less often.** `Animation::runAnimation` moves the bones of everybody in range (7,168 units) and `RigGeometry::cull` skins everybody in view, on every
    frame. Beyond 1,500 units a person is under 80 pixels tall at 1080p: every second frame there, every third beyond 3,000, each person on their own frame.
    *The server's positions still apply every frame*, so nobody slides or lags; only the pose steps. **Not** for anyone who is fighting, casting or being hit, for the
-   player's target, or for friends in the party: a friend's swing must look the same to everybody. Est. 40-50% of the animation part in a town square. Engine, a day and a half,
+   player's target, or for friends in the party: a friend's swing must look the same to everybody. How much it saves is not known: it depends on `upd` and on how many stand far off. Engine, a day and a half,
    P2 **after** the `phases=` numbers say that animation (`upd`) is worth it.
 4. **People's shadows:** on mid and high each person inside the shadow distance is drawn again. Past 1,500 units one merged, unanimated body would do. P3.
 

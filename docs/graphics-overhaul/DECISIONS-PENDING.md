@@ -12,15 +12,15 @@ god rays + haze (`355639e45`), real water + HDR + SSAO (`8be17efb2`), iGPU cap (
 rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.md`.
 **Rank1-all (row 1) now ships in hotfix 15** (pass 289), with the served `[fx] off` switch and fx=/fam= telemetry; proof window
 `hotfix15-proof-window.md` (~6 h 45 min, 1 lane). **Pass 298:** hotfix 15 now carries round 2 in full (rows 4, 5, 22/37, 25, 33, 34, 36, 38, bloom) and procedural grass OFF.
-**Next ask:** hotfix 16 = round-3 stack + rows 46/47 + grass default (`hotfix16-plan.md`); still open: 7 localmap, 24 travel prefetch.
+**Next ask:** hotfix 16 = round-3 stack + rows 46/47 + grass default (`hotfix16-plan.md`); still open: 7 localmap (24, travel prefetch, landed `a79c1ea07`).
 
 ## Waiting for the maintainer now (pass 323, 2026-12-22), in plain words
 
-Every look here is in code, off, behind a switch, and has a scenario that takes its before and after pictures. Nothing below stops the release.
+Rows 60 to 63 and 65 are in code, off, behind a switch, and a scenario (not run yet) takes their before and after pictures. Rows 66 to 68 are proposals. Nothing below stops the release.
 
 | row | question | what a player gets | recommendation |
 |---|---|---|---|
-| **66** | May we re-order the files inside the hosted Morrowind archives? Every file stays the same, byte for byte; only its place in the container changes. `docs/LEGAL.md` speaks of "repacked textures", so it is your call | a new player's first loads take a quarter of the time or less: 246 s becomes 61 s on 10 Mbit/s, 52 becomes 13 on 50 ([`loading-archive-order.md`](loading-archive-order.md)) | **yes**, with the next engine release after Christmas; our own asset pack can go first without the question |
+| **66** | May we re-order the files inside the hosted Morrowind archives? Every file stays the same, byte for byte; only its place in the container changes. `docs/LEGAL.md` speaks of "repacked textures", so it is your call | a new player's first loads take about a quarter of the time, on a test bench: 246 s becomes 61 s on 10 Mbit/s, 52 becomes 13 on 50 ([`loading-archive-order.md`](loading-archive-order.md)) | **yes**, with the first engine release after the Christmas one; our own asset pack can go first without the question |
 | 63 | No people's shadows indoors on the **low** tier? | rooms run a little faster; people lose the soft shadow that falls the wrong way there | yes, after the pictures of s2005 |
 | 65 | Light from the big moon at night? | shadows and the path on the sea agree with the moon; nights without a moon have no shadows | yes, after the pictures of s2005 |
 | 60, 61 | A sea that follows the wind? | rough in storms, calm when clear | yes, after the pictures of s2009 |
@@ -60,7 +60,7 @@ Every look here is in code, off, behind a switch, and has a scenario that takes 
 | 35 | bloom on HDR, mid/high | TIER `bloom` + chain push | +0.3 / +0.6 ms | **ON for hotfix 15** (maintainer 2026-12-10, OT3-1107; with HDR only, iGPU off, [fx] off `bloom`) |
 | 36 | high view distance 24576 | TIER high `vd` | +1-2 ms high, +100-200 MB | **ON for hotfix 15** (maintainer 2026-12-10, OT3-1768; iGPU 12288, [fx] off `vd24k`) |
 | 7 | rank10-localmap (OT3-1526) | `rank10-localmap.diff` | -1..-3 ms on crossings | |
-| 24 | OT3-1697 travel prefetch | `t012-travel-prefetch-r2.diff` | 0 ms/frame | |
+| 24 | OT3-1697 travel prefetch | **landed `a79c1ea07`** (2026-12-22), not baked; Interventions left out; the draft is superseded | 0 ms/frame | no answer needed |
 | 26 | PE1 particle freeze off screen (OT3-1720) | `pe1-freeze-offscreen.diff` | CPU only | |
 | 27 | TX1 texture-bytes counter (OT3-1724) | `tx1-texture-bytes.diff` | ~0 | telemetry |
 | 39 | Round 3 A: distant land quality on high (`round3-candidates.md`): composite map resolution 1024, lod factor 1.5, minSize 0.003 | sharper, closer-detailed terrain and more distant rocks/trees on the horizon | est. +0.3-0.8 ms high GPU, +30-60 MB, far-shore draw calls +5-10%; mid/low unchanged | stacks on row 36's CPU cost; 8 GB memory | **decided yes (maintainer, approved for the build after hotfix 15); ships in hotfix 16.** Draft: `r3-39-distantland.diff` (page only: TIER.distland high; iGPU cap keeps 512/1.0/0.005; `?distland=0`, `[fx] off distland`; fx= telemetry) | s994 far shore + s992 crossing p95, 1 lane, WebGL2+WebGPU; `?compres=`/`?lodfactor=` already exist as off switches. Cut: lod factor first |
@@ -306,4 +306,4 @@ Verified pass 216: #20 (b) = the written diff (default `whole`, bands reported, 
 | 65 | Pass 322, night light from Masser ([`night-light-from-masser.md`](night-light-from-masser.md)): light, shadows and the sea's glint come from the moon, every tier, `?moonlight=`, `[fx] off moonlight` | shadows agree with the moon in the sky; a silver path on the sea; no flat smeared shadows at 20:00 and 06:00 | 0 ms with a moon, **saves the shadow pass** about half of the night; 0 keys, 0 MB; engine rebake | nights without a moon have no shadows; brightness is unchanged | yes/no after the s1280 pair; recommend yes (draft `r7-moon-light.diff`) |
 | 66 | Pass 323: hosted archives in play order ([`loading-archive-order.md`](loading-archive-order.md)) | ship 58 -> 7 pieces of 2 MB, ship and Seyda Neen 127 -> 27 | 0 ms, 0 MB; one new download for returning players; half a day and a boot recording | the swap needs an engine release; upload hashes must stay those of the genuine files; Seyda Neen straight to Vivec 4.3 -> 7.7 s | yes/no (licence wording); recommend yes |
 | 67 | Pass 323: the texture's own grain up close ([`textures-sharper-up-close.md`](textures-sharper-up-close.md)) | 60-70% of town and room surfaces and all ground, `?grain=` | est. < 0.1 ms Arc, 0.3-0.5 ms iGPU; 0 keys, 0 MB; engine rebake | ghosts on pictures and trims if the list is wrong | yes/no to a trial |
-| 68 | Pass 323: low tier may spend 3 ms GPU, 0 ms main thread ([`low-tier-looks.md`](low-tier-looks.md)) | haze, grain, stars, shore on low | est. 1.1-2.6 ms GPU on a UHD 620 | no GPU time measured on any integrated GPU yet | yes/no after `g1-gpu-time.diff` |
+| 68 | Pass 323: low tier may spend 3 ms GPU, 0 ms main thread ([`low-tier-looks.md`](low-tier-looks.md)) | haze, grain, stars, shore on low | est. 0.8-2.6 ms GPU on a UHD 620 | no GPU time measured on any integrated GPU yet | yes/no after `g1-gpu-time.diff` |

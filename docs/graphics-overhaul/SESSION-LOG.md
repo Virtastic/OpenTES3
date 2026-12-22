@@ -3326,3 +3326,17 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `hitches-streamed-reads-live.md`: 947 live hitch windows, 78% with a blocked read, 23% with a cell change, 10% with a new pipeline;
   100 of 212 slow reads in a cell are voice lines. Draft `v1-voice-no-block.diff` (`632ce7d5b41a`), page tests 5/5, compile 6/6.
 - INDEX top 10 re-ranked. Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 323 (loading order, crowds, textures, low tier at 30 fps, upstream's autumn)
+
+- `loading-archive-order.md` (new): why a first visit waits, and archives in play order. Computed: ship and Seyda Neen 127 -> 27 pieces. Measured on a
+  bench in Chromium, not in the game: 246 -> 61 s at 10 Mbit/s, 51.6 -> 13.2 s at 50. Tool `reorder/reorder-bsa.mjs`, every file compared byte for byte. Row 66, OT3-2208 to 2210.
+- `hitches-streamed-reads-live.md`: correction box. The slow read log stops at 30 lines a session; the counters say 448 s blocked in 9.7 visible hours.
+- `characters-up-close.md` section 7: people are 15-19% of the draws live, 0.5-1.0 ms of main thread each, most of it not drawing. OT3-1114 and GPU skinning to P3.
+- `textures-sharper-up-close.md` (new): coarseness of the retail textures, three filters measured, the texture's own grain (row 67, OT3-2213). The server upscaling route is closed by
+  `docs/LEGAL.md`; `archive/realism-track.md` corrected.
+- `low-tier-looks.md`: a budget at 30 fps (row 68). Two live sessions "at 24 fps" fit a 24 Hz screen, not a slow machine.
+- `upstream-rendering-since-fork.md`: 290 merges since September. Draft `up-5506-lua.diff` (`e13d5e0de790`, OT3-2211); !5790 for the main-thread lane (OT3-2212).
+- `hotfix15-webgpu-proof.md` section 5: the first lines from the proof of `0bc4bf81a`. No screenshots or graphics scenarios yet.
+- INDEX first screen rewritten, older pass summaries moved under section 3. Notes only; no bake, sweep, push or deploy.

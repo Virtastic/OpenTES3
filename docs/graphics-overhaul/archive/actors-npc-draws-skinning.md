@@ -1,3 +1,6 @@
+> **Pass 323: the merge (OT3-1114) and GPU skinning are now P3.** Live, people are 15-19% of the draws, between this note's two gates, and the CPU skinning a merged body needs
+> eats what the merge saves. Numbers and what helps a crowd instead: [`../characters-up-close.md`](../characters-up-close.md) section 7.
+
 > Status (pass 81): the actor draw counter OT3-1108 is Shipped; its measurement (batch item 22, look-ab 1108) and OT3-1114 are still open.
 
 # Characters: an NPC is 20-25 draws, skinned on the CPU, and an MMO has many of them

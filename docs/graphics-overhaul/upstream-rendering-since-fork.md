@@ -21,8 +21,8 @@ apply" is `git apply --check` on our tree. Speed figures are **upstream's own**,
 
 | MR | merged | what players get | hunks that do not apply | P |
 |---|---|---|---|---|
-| **!5506** Lua frame time | 09-16 | one cached Lua object per game object instead of a new one at every read; no walk of every script for statistics each frame. Upstream aims it at "heavy script loads", and ours is one: 4.8 to 5.4 ms of a town frame is Lua (finding 710) | 4 of 4 files' worth is trivial; **drafted: `up-5506-lua.diff`** | **P1**, for the main-thread lane |
-| **!5790** Bullet | 12-13 | physics 20-40% less, more where many people push against each other: towns with friends, and the sim peer | 9 files (we changed the actor callbacks and the line-of-sight cache) | **P1**, main-thread lane; by hand |
+| **!5506** Lua frame time (OT3-2211) | 09-16 | one cached Lua object per game object instead of a new one at every read; no walk of every script for statistics each frame. Upstream aims it at "heavy script loads", and ours is one: 4.8 to 5.4 ms of a town frame is Lua (finding 710) | 4 small ones; **drafted: `up-5506-lua.diff`** | **P1**, for the main-thread lane |
+| **!5790** Bullet (OT3-2212) | 12-13 | physics 20-40% less, more where many people push against each other: towns with friends, and the sim peer | 9 files (we changed the actor callbacks and the line-of-sight cache); its per-step flag reset we already dropped (OT3-2113) | **P1**, main-thread lane; by hand |
 | !5772 people's clothes loaded ahead | 11-21 | `loadCells` 20-30% less where many NPCs stand. Our network prefetch names the clothes already (OT3-1922); this also **parses** them on the preload thread. `Npc::getModelsToPreload` (`npc.cpp:478`) still skips everyone without an inventory, which is every NPC not met yet | small | **P2** |
 | !5809 cell references | 11-25 | a cell's references looked up in O(n log n), not O(n^2) | 2 | P2 |
 | !5903 Intel Gen8 driver | 12-21 | everything black on Intel HD 5500 with Windows GL: the driver returns zeros when a uniform struct is read whole | 6 | P3: a browser goes through Direct3D there, so we should not see it. Remember it if a report says "black world, right sky" |
@@ -36,7 +36,8 @@ Not for us: !5887 (other worldspaces), !5855, !5840, !5774 (ESM4). !5532, !5554,
 
 **`up-5506-lua.diff`** (`~/opentes3-work/gfx-diffs-combined/`, base `d433dc5d4`): upstream's change with our two loops (the sim peer's skipped scripts, OT3-288) kept.
 Checked: the cache keys a cell by its address, and ours frees cells only when the world is cleared, which also clears the cache; no script of ours
-compares objects by identity. SYNRESULT Not run. Proof: `lua` in the new `phases=` telemetry (OT3-1825) in a town, before and after.
+compares objects by identity. Compile check only (syn-hooks, g++ and clang, with and without test hooks, and as Emscripten): 11 files, 66 of 66 ok on the base; it applies on
+`2e333f582` but was not compiled there. Not baked, not run, and upstream's own test is left out. Proof: `lua` in the new `phases=` telemetry (OT3-1825) in a town, before and after.
 
 ## Ranked
 

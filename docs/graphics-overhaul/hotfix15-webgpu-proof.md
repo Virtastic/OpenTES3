@@ -94,3 +94,31 @@ Pinned without a browser by a `server/test/s17xxplan.test.ts`, like s1614.
 3. Grep every client log for the section-0 strings; one table per ticket on Plane, then INDEX/GATE-EVIDENCE.
 Cost: about 2.5-3 h at one lane. Before step 1: apply `hf15-canvas-one-owner.diff` and `hf15-s1712-r2.diff`. On a bake without the
 first one, leg A asks the Arc for about 3.9 GB of targets: run s1712 last then, and expect it to fail.
+
+## 5. First lines from the proof of `0bc4bf81a` (pass 323, 2026-12-22, 17:50 UTC; the run goes on for hours)
+
+Ten scenarios have a result (passed: s80, s98, s1719, s1831, s1334, s1709, s1725; failed: s1713, s1717, s1726), all on WebGPU on the Arc. **None of them was written to judge graphics**: the
+ones that are (s1711, s1714, s1613 in batch `gpu1`, then `gpu2` to `gpu4`, and s1770 with 30 bots) come later. **A log shows the browser's own lines only when a scenario
+fails**, so everything below comes from three scenarios, s1713 (Seyda Neen, a cold visit), s1717 (two players) and s1726 (Caius's house). For the seven that passed, "no error seen" means nothing.
+
+| prediction (section 1) | seen | holds? |
+|---|---|---|
+| at most 2 pipelines made in one frame while playing (OT3-1789) | all 7 lines say "worst 2" | yes, in s1713 |
+| at most 12 pipelines after the warm-up (OT3-1789) | 52 before, 8 after | yes, in s1713; **not 0**, which is WG6's older aim |
+| a complete bake has no missing shader (OT3-1787) | no `wgsl miss` in the three | so far |
+| no refused texture, no lost device, no reload on WebGL2 | none in the three | so far |
+| sun mask bound (OT3-1788), 16,384 limit (OT3-1790), prewarm on a second visit (OT3-1792), health fields (OT3-1793) | not in these logs | open |
+
+**Speed, not a verdict** (load average 45 to 100 on 32 cores while it ran):
+
+| | draws | frame time, mean of 5 s | worst frame | handing the frame to the GPU |
+|---|---|---|---|---|
+| s1713, Seyda Neen, high | 1,214-1,643 | 23.9-38.1 ms | 80 ms | 0.8-1.0 ms |
+| s1717, two players | 410-834 | 12.3-21.8 ms | 53 ms | 0.45-0.7 ms |
+| s1726, a room | 205-218 | 8.9-36.5 ms | 529 ms | 0.44-0.8 ms |
+
+What can be taken from it: handing a frame over takes under 1 ms even at 1,600 draws; the rest of the frame is elsewhere. The three failures: s1713 waits for a log line that the scenario
+got wrong (fixed by `0eb140d52`); s1717 says "B's fireball never reached the scamp on the peer: nothing was tested"; s1726 says
+"the package came back: this run does not test the cut". No message is about the picture. The half-second frames in s1726 are not explained.
+
+**No screenshots yet**, so no look has been judged. `phases=` (OT3-1825) is on the build, but its line is not printed into these logs: read it from s1770's own output.

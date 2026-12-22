@@ -3,13 +3,13 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## Status (pass 323, 2026-12-22, branch `ot3-fan-hf15scen` at `d433dc5d4`)
+## Status (pass 323, 2026-12-22, branch `ot3-fan-hf15scen` at `2e333f582`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
-- **Being proven:** candidate `0bc4bf81a` (hotfix 15 and what followed). First seven scenarios: no missing shader, no refused texture, no lost device; 8 pipelines made
-  after the warm-up (12 allowed). Its measuring scenarios have not run yet ([`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md), end).
+- **Being proven:** candidate `0bc4bf81a` (hotfix 15 and what followed). Ten scenarios have a result and none was written to judge graphics. In the three whose logs show it, no shader was
+  missing; in the one that counts them, at most 2 pipelines were made in a frame, as predicted. The graphics scenarios, pictures and the 30-bot crowd come later ([`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md), end).
 - **In code on the lanes, not baked:** lamp light, soft skin on low, lamp-aimed shadows, contact shadows, moonlight, distant land, sea wind, shore, stars, plants in the wind, grass tint,
-  voices and music that never block. **Two approved drafts are left:** SMAA (`r3-43`) and shafts of light indoors on mid (`r4-47`).
+  voices and music that never block, and travel that fetches its landing first (OT3-1697, `a79c1ea07`). **Two approved drafts are left:** SMAA (`r3-43`) and shafts of light indoors on mid (`r4-47`).
 - **Decisions waiting: seven**, in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). The one that matters most: **may we re-order the files inside the hosted archives?** (row 66)
 
 ## 1. Open top 10
@@ -19,18 +19,18 @@ Order: stability on WebGPU first (a failure there is a blank world), then what l
 | # | item | what players get | effort | state | note |
 |---|---|---|---|---|---|
 | 1 | **Prove the WebGPU set** on one bake | a world that always draws | running | `0bc4bf81a` | [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) |
-| 2 | **Archives in play order**, with a new first-download list | first loads in a quarter of the time (measured on a bench) | half a day, one recording, a release | tool written; row 66 | [`loading-archive-order.md`](loading-archive-order.md) |
+| 2 | **Archives in play order** (OT3-2208), with a new first-download list | first loads in a quarter of the time (measured on a bench) | half a day, one recording, a release | tool written; row 66 | [`loading-archive-order.md`](loading-archive-order.md) |
 | 3 | **GPU time on WebGPU** (OT3-1893) | nothing yet; without it every look's cost is a guess | land a draft | `g1-gpu-time.diff`, nobody has it | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
 | 4 | **The before and after pictures** (s2005, s2009), then rows 60-63 and 65 | moonlight, a sea with weather, rooms on low | two runs, five answers | in code, off | [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) |
-| 5 | **Upstream's Lua and Bullet savings** (!5506, !5790) | smoother towns, most with friends | land a draft; port one by hand, 2 days | `up-5506-lua.diff` | [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md) |
-| 6 | **A blocked read asks for its own bytes first** | shorter freezes when something new comes into view; slow lines most | 1-2 days, page only | designed | [`loading-archive-order.md`](loading-archive-order.md) step 4 |
-| 7 | **Own grain up close** | walls, floors and ground without blur, on every tier later | 1.5 days | designed, tried offline; row 67 | [`textures-sharper-up-close.md`](textures-sharper-up-close.md) |
+| 5 | **Upstream's Lua and Bullet savings** (OT3-2211, OT3-2212) | smoother towns, most with friends (upstream's figures, none of ours) | land a draft; port one by hand, 2 days | `up-5506-lua.diff` | [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md) |
+| 6 | **A blocked read asks for its own bytes first** (OT3-2209) | shorter freezes when something new comes into view; slow lines most | 1-2 days, page only | designed | [`loading-archive-order.md`](loading-archive-order.md) step 4 |
+| 7 | **Own grain up close** (OT3-2213) | walls, floors and ground without blur, on every tier later | 1.5 days | designed, tried offline; row 67 | [`textures-sharper-up-close.md`](textures-sharper-up-close.md) |
 | 8 | **Low tier at 30 fps**: haze, grain, stars, shore | depth and night sky on small laptops | page settings, after 3 | row 68 | [`low-tier-looks.md`](low-tier-looks.md) |
 | 9 | Memory measured again, then texture copies freed by default (OT3-1653) | fewer lost tabs on 8 GB | one bake, 3 runs | `?wgunref=1` in code | [`used-memory-rebase.md`](used-memory-rebase.md) |
-| 10 | Travel prefetch (OT3-1697) | calmer cell borders | land a draft | **measure after 2**: the new order changes what it must fetch | row 24 |
+| 10 | Shaders ready per cell, and a list shipped with the game (W10, W11) | fewer first-look hitches | 2.5-3 days | only 10% of live hitch windows made a pipeline; read the proof's counts first | [`webgpu-prewarm-per-cell.md`](webgpu-prewarm-per-cell.md) |
 
-**Moved since pass 322.** In: 2, 5, 6, 7, 8. Out: voices and music (landed), low interiors and moonlight (landed, now in 4), PBR proof (part of 1), prewarm per cell (landed, OT3-1836), local-map
-redraw (1-3 ms by estimate, still row 7). Down: travel prefetch 7 -> 10. **One draw per person's body (OT3-1114) is dropped to P3**: live numbers and a timing show nothing is
+**Moved since pass 322.** In: 2, 5, 6, 7, 8. Out: voices and music (landed), low interiors and moonlight (landed, now in 4), PBR proof (part of 1), travel prefetch (landed today by another lane, with party
+Follow added and the Interventions left out), local-map redraw (1-3 ms by estimate, still row 7). Down: shaders per cell 9 -> 10. **One draw per person's body (OT3-1114) is dropped to P3**: live numbers and a timing show nothing is
 left of its saving ([`characters-up-close.md`](characters-up-close.md) section 7).
 
 ## 1a. Live / shipping (no decision left)

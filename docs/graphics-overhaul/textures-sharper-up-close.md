@@ -1,6 +1,6 @@
 # Sharper surfaces up close, from the player's own textures (pass 323)
 
-OT3-1065, notes only. **Priority P2** (a look). Covers OT3-1158 (sharper textures) and replaces the hand-made detail texture of OT3-1143. Nothing here is
+OT3-1065, notes only; ticket OT3-2213. **Priority P2** (a look). Covers OT3-1158 (sharper textures) and replaces the hand-made detail texture of OT3-1143. Nothing here is
 hosted, so no licence question for steps 1 and 2.
 
 ## How coarse the textures are (computed from the retail files)
@@ -13,7 +13,7 @@ A point (texel) of the texture covers this much of the surface, weighed by area;
 | Vivec | 1.11 | 2.22 | 1,040 | 2,080 |
 | Seyda Neen | 1.02 | 2.00 | 950 | 1,910 |
 | all rooms | 0.91 | 1.33 | 850 | 1,700 |
-| the ground | 2.0 everywhere | | 1,870 | 3,740 |
+| the ground | 2.0 with a 256-point texture | | 1,870 | 3,740 |
 | faces | 0.14 | | 130 | 260 |
 
 So **every wall of a room and every piece of ground near the player is stretched**, 2 to 10 times at arm's length. Faces are the sharpest thing in the game;
@@ -31,8 +31,8 @@ down, brightness only, limited to 0.7-1.35. It fades in from 2x to 4x stretching
   pictures and trims it fails**: a carved coat of arms showed small ghosts of itself, a wall texture with a border showed the border again as lines.
 - **So only on even materials.** A texture qualifies when its name says wood, stone, plaster, brick, soil, bark, metal and so on, **and** its roughest and its
   smoothest eighth are alike (grain under 2.3, brightness under 1.6). Share of the surface that qualifies: rooms 71%, Ald-ruhn 72%, Sadrith Mora 69%,
-  Balmora 65%, Seyda Neen 60%, Vivec 30%. All ground textures tile, so the ground is the best case. The test is not perfect (one plaster passes narrowly, some
-  banners pass the evenness test and only the name keeps them out): the list needs one look by eye.
+  Balmora 65%, Seyda Neen 60%, Vivec 30%. All ground textures tile, so the ground is the best case. The test is not perfect (two imperial stuccos miss it narrowly,
+  and 31 banners pass the evenness test, so only the name keeps them out): the list needs one look by eye.
 - **How.** The list goes into `openmw/files/data/materials/materials.yaml` (OT3-1199) as `grain: 1`; `ShaderVisitor` sets a uniform `selfGrain` where it sets the material's other
   values, 0 by default at the scene root, as `skinAmount` does. In `compatibility/objects.frag` and `terrain.frag`, after the diffuse read:
 
@@ -65,7 +65,7 @@ if (near > 0.0) {
 | Catmull-Rom, clamped | 35.7 dB | 73% | 9 (5 with a shortcut) |
 | edge-directed (the idea of FSR 1) | 35.7 dB | 72% | 12 |
 
-Better on every texture but one, yet by eye the difference at five times size is slight: diagonals are smoother, nothing is added. Not worth 5 to 12 reads. Do step 1.
+Both beat bilinear on at least 149 of the 150, yet by eye the difference at five times size is slight: diagonals are smoother, nothing is added. Not worth 5 to 12 reads. Do step 1.
 
 ## 3. Real upscaling in the browser (later, high only)
 
@@ -74,11 +74,11 @@ list it. What stays open: the player's browser works out sharper textures from t
 
 | | twice the size | note |
 |---|---|---|
-| GPU memory, Balmora | 15.5 -> 62 MB | if compressed again (BC1/BC3 in a compute shader); uncompressed it is 8 times that |
+| GPU memory, Balmora | 15.5 -> 62 MB | if compressed again (BC1/BC3 in a compute shader); uncompressed it is 4 to 8 times that |
 | work, a small network of 0.6 M weights | about 40 GFLOP a texture of 180 x 180 | estimate |
 | time for Balmora's 714 | 5-10 s on the Arc, 3-5 minutes on a UHD 620, in the background | estimate, 30-40% of peak speed |
 | download | 1-2 MB of weights, and our own WGSL instead of a 20 MB runtime | estimate |
-| licence | train on CC0 photographs of surfaces (ambientCG, Poly Haven), then nothing is borrowed | public models carry research-only training sets: ask before using one |
+| licence | train on CC0 photographs of surfaces (ambientCG, Poly Haven), then nothing is borrowed | public models are often trained on research-only pictures; not looked up one by one |
 
 Effort: 2-3 weeks with training. It competes with step 1, which gives most of the impression for a day of work. **Decide after step 1 has been seen.**
 

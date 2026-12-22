@@ -92,7 +92,7 @@ time and 0 ms of main thread** in all, as soon as `gpuMs` is on the bake; a mach
 | 8 | small stars, clear nights only | 0.2-0.5 | 0 | 0 | landed, OT3-2068 |
 | 9 | shore tint and depth colour of the water | 0.2-0.4, only where water is seen | 0 | 0 | landed, OT3-2067, needs water colour 2 |
 | 10 | bloom at a quarter of the size | 0.4-0.7 | 0.05 | 3 MB | exists, off on low |
-| | **all of them** | **about 1.1-2.6 ms net** | **saves 0.2-0.4 ms** | **3 MB** | |
+| | **all of them** | **about 0.8-2.6 ms net** | **saves 0.2-0.4 ms** | **3 MB** | |
 
 GPU figures are **estimates** from the work a pixel does against the chip's data-sheet speed (24 units, about 0.4 TFLOPS); none is measured. Main-thread figures
 are the earlier estimates of this note. With 1 to 9 a low machine has warm rooms, faces with form, depth in the landscape, walls that hold up at arm's length and a night sky.

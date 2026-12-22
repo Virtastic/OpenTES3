@@ -87,10 +87,10 @@ times changed.
 |---|---|---|---|
 | 1 | what the branch already has: textures of every model named, people's clothes, no piece fetched twice, cut-off pieces kept (OT3-1921, 1922, 1677, 2020, 2021) | about a third of slow archive reads were people's parts, which nothing named (62 of the loading ones, 21 in play) | landed, not live |
 | 2 | voices and music never block (OT3-1124, 1657) | 70 s of the named waits | landed on `ot3-fan-b2-gfxlight`, not live |
-| 3 | **this note** | both halves of the table above: fewer pieces to wait for, and a neighbour's file is already here | tool written, row 66 |
-| 4 | **ask for the needed bytes first** (below) | the 47%: single reads; slow lines most | designed only |
+| 3 | **this note** (OT3-2208) | both halves of the table above: fewer pieces to wait for, and a neighbour's file is already here | tool written, row 66 |
+| 4 | **ask for the needed bytes first** (below; OT3-2209) | the 47%: single reads; slow lines most | designed only |
 | 5 | parse people's clothes ahead on the preload thread (upstream !5772, [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md)) | the engine's own work at a cell change | port |
-| 6 | count every wait | the next ranking | below |
+| 6 | count every wait (OT3-2210) | the next ranking | below |
 
 ### Step 4: ask for the needed bytes first (P2, page only)
 
