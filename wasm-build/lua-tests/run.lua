@@ -20382,6 +20382,41 @@ do
   objects.handlers.MP_WorldCellState({ cellKey = '2,-9', deaths = { 'c:9:1' },
     foreign = { ['c:812:1'] = { from = 'Vivec, Arena', x = 100, y = 200, z = 300, rotZ = 1.5 } } })
   check('finding 1142: an NPC a quest moved here is named once, with the others\' deaths', times == 1, times)
+  -- Finding 773: the world we see has it at home again (we left the leader whose quest had moved it).
+  local home, cells = {}, { room = { isExterior = false, name = 'Ebonheart' }, home = { isExterior = false, name = 'Vivec, Arena' } }
+  objects.reset()
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return 'Ebonheart' end, noticeFn = function() end,
+    homeFromQuestFn = function(o) home[#home + 1] = o.id; o.cell = cells.home; return true end })
+  local function bring()
+    home = {}
+    objects.handlers.MP_ObjectRelocate({ refKey = 'c:812:1', from = 'vivec, arena', cellKey = 'ebonheart', x = 1, y = 2, z = 3, rotZ = 0 })
+    mehra.cell = cells.room
+  end
+  bring()
+  objects.handlers.MP_ObjectRelocate({ refKey = 'c:812:1', from = 'vivec, arena', cellKey = 'vivec, arena', home = true })
+  check('finding 773: told that it stands at home again, the game takes it there', #home == 1 and mehra.enabled == true, #home)
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
+  check('finding 773: once', #home == 1, #home)
+  bring()
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = { 'c:812:1' } })
+  check('finding 773: a home that still hides it leaves it where it is', #home == 0 and mehra.enabled == true, #home)
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
+  check('finding 773: a home that does not hide it any more has it back', #home == 1 and mehra.enabled == true, #home)
+  bring()
+  objects.handlers.MP_WorldCellState({ cellKey = 'ebonheart', foreign = { ['c:812:1'] = { from = 'vivec, arena', x = 1, y = 2, z = 3, rotZ = 0 } } })
+  check('finding 773: the cell it was brought to names it: it stays', #home == 0 and mehra.enabled == true)
+  objects.handlers.MP_CellSnapshotReplace({ cellKey = 'ebonheart', disabled = {} })
+  check('finding 773: a replaced frame says nothing about it', mehra.enabled == true)
+  objects.handlers.MP_WorldCellState({ cellKey = 'ebonheart' })
+  check('finding 773: that cell does not name it any more: it is not shown there', #home == 0 and mehra.enabled == false)
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
+  check('finding 773: and it stands at home at the next visit there', #home == 1 and mehra.enabled == true, #home)
+  -- Our companion walks with us: the stream places it.
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return 'Ebonheart' end, noticeFn = function() end,
+    homeFromQuestFn = function() return false end })
+  bring()
+  objects.handlers.MP_WorldCellState({ cellKey = 'vivec, arena', disabled = {} })
+  check('finding 773: one that walks with us is not sent home', mehra.cell == cells.room and mehra.enabled == true)
   local gl = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('VariantRehome reaches variants.lua', gl:find('handlers.MP_VariantRehome = function(data) variants.rehome(data) end', 1, true) ~= nil)
   package.loaded['scripts.mp.objects'] = nil

@@ -2070,12 +2070,31 @@ export class WorldState {
       const rows = this.rowsCharOf(p, cellKey);
       const foreign = rows !== this.viewerOf(p, cellKey);
       for (const r of refs) {
+        if (this.sendMoveShift(p, cellKey, r, before?.[r], after?.[r])) continue;
         const own = rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
         const to = own && foreign ? withLock(after?.[r], undefined) : after?.[r];
         for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], to, own)) this.sendDelta(p, doc, cellKey, r, name, body);
       }
       sent = 'deltas';
     }).then(() => sent);
+  }
+
+  /** Finding 773: a quest of one of the two worlds has this NPC in another cell: `p`'s own object goes there, or comes back
+   *  from there. The hide at home (refDeltaEvents) would switch it off wherever it stands. False: nothing more to say
+   *  than about any other ref. */
+  private sendMoveShift(p: Player, home: string, refKey: string, before: Fact | undefined, after: Fact | undefined): boolean {
+    const ref = parseRefKey(refKey), was = crossCell(home, before) ? before.cell : undefined;
+    if (!ref) return false;
+    if (crossCell(home, after)) {
+      const at = layer(before, 'moved');
+      if (at && at.cell === after.cell && was !== undefined && canonical([at.pos, at.rot]) === canonical([after.pos, after.rot])) return true;
+      p.peer.sendEvent('ObjectRelocate', { ...objRefToJs(ref), refKey, cellKey: after.cell, from: home, x: after.pos[0], y: after.pos[1], z: after.pos[2], rotZ: after.rot[2] });
+      return true;
+    }
+    if (was === undefined) return false;
+    if (after?.t !== 'forked' && !stands(home, after)) { p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey: was, byId: 0, enabled: false }); return true; }
+    p.peer.sendEvent('ObjectRelocate', { ...objRefToJs(ref), refKey, cellKey: home, from: home, home: true });
+    return after === undefined;
   }
 
   // OT3-1063 finding 812: A WORLD THAT IS NOT THE VIEWER'S OWN HOLDS AGAINST THEIR SCRIPTS. Some 320 scripts

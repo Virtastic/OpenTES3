@@ -164,7 +164,7 @@ import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer
 import { RemotePeers } from './peers/remotepeer';
 import { ClusterMap, isSpareKey, spareKey, type ClusterAction, type ClusterStats } from './peers/cluster';
 import { parseExterior, isChargenCell, isChargenArea, CHARGEN_EXTERIORS, cellsVisible } from './core/movement';
-import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
+import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type CellFacts, type Fact } from './phase/facts';
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
@@ -173,7 +173,7 @@ import { memberReplay, withoutMenuWaits, mirrorDelta, mirrorFor, type ViewMirror
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
-import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
+import { MovedIndex, crossCell, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
 import { itemsOf, laid, layer, walked, withItems, without } from './phase/layers';
 import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
@@ -3554,7 +3554,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const was = factsOf(from) ?? leftFacts.get(from)?.facts;
     const cells = new Set([...Object.keys(was ?? {}), ...Object.keys(factsOf(to) ?? {})]);
     for (const cellKey of cells) {
-      if (!cellsVisible(p.cellKey, cellKey) || world.viewAs?.(p, cellKey)) continue; // a stronghold view wins
+      if (world.viewAs?.(p, cellKey)) continue; // a stronghold view wins
+      if (!cellsVisible(p.cellKey, cellKey)) { // finding 773: whom a quest brought from there to where they stand
+        const here = (facts: CellFacts | undefined, refs: string[]) => (facts && refs.length ? Object.fromEntries(refs.flatMap((r) => (facts[r] ? [[r, facts[r]]] : []))) : undefined);
+        const a = was?.[cellKey], b = factsOf(to)?.[cellKey];
+        const refs = [...new Set([a, b].flatMap((x) => Object.keys(x ?? {}).filter((r) => { const f = x![r]; return crossCell(cellKey, f) && cellsVisible(p.cellKey, f.cell); })))];
+        if (refs.length) void world.pushViewShift(p, cellKey, here(a, refs), here(b, refs), SHIFT_DIFF_CAP);
+        continue;
+      }
       void world.pushViewShift(p, cellKey, was?.[cellKey], factsOf(to)?.[cellKey], SHIFT_DIFF_CAP);
       roster.interest.rephase(cellKey);
     }

@@ -387,6 +387,7 @@ end
 -- refKey -> the cell it was relocated to this session (a home-cell `disabled` for it is then
 -- about a cell it is no longer in, and is not applied to it where it stands now).
 local relocated = {}
+objects.relocatedFrom = {} -- finding 773: refKey -> its home cell
 
 local function loadCellStore(cellKey)
     if type(cellKey) ~= 'string' then return end
@@ -414,13 +415,43 @@ local function relocate(refKey, from, cellKey, m)
         or type(m.x) ~= 'number' or type(m.y) ~= 'number' or type(m.z) ~= 'number' then return false end
     local obj = resolveRelocated(refKey, from)
     if not obj or not inWorld(obj) then return false end
-    relocated[refKey] = cellKey
+    relocated[refKey], objects.relocatedFrom[refKey] = cellKey, from
     applyEnabled(obj, true)
     retry.teleport(obj, cellArgFor(cellKey), util.vector3(m.x, m.y, m.z), nil,
         { rotation = util.transform.rotateZ(m.rotZ or 0) })
     return true
 end
 objects.relocate = relocate
+
+-- Finding 773: IT STANDS AT HOME AGAIN. The world we see changed (we left the party whose leader's quest had
+-- brought it here, or lost the leader) or a quest took the move back. The object went back to its place only at
+-- the next session: until then it was missing at home. Not a companion's: that one walks with the stream.
+function objects.takeHome(refKey, from)
+    if type(refKey) ~= 'string' or not deps.homeFromQuestFn then return false end
+    local obj = resolveRelocated(refKey, from or objects.relocatedFrom[refKey])
+    if not obj or not inWorld(obj) or deps.homeFromQuestFn(obj) == false then return false end
+    relocated[refKey], objects.relocatedFrom[refKey] = nil, nil
+    applyEnabled(obj, true)
+    return true
+end
+-- What a cell state says of the refs we have moved: its home cell does not hide it any more (it is there), or the
+-- cell it was brought to does not name it (it is not here).
+function objects.settleRelocated(data)
+    local hidden, back = {}, {}
+    for _, refKey in ipairs(type(data.disabled) == 'table' and data.disabled or {}) do hidden[refKey] = true end
+    local foreign = type(data.foreign) == 'table' and data.foreign or {}
+    for refKey, at in pairs(relocated) do
+        local from = objects.relocatedFrom[refKey]
+        if from ~= nil and from ~= at then
+            if from == data.cellKey and not hidden[refKey] then back[#back + 1] = refKey
+            elseif at == data.cellKey and not foreign[refKey] then
+                local obj = resolveRefKey(refKey)
+                if obj and obj:isValid() and obj.cell and shared.cellKeyOf(obj.cell) == at then applyEnabled(obj, false) end
+            end
+        end
+    end
+    for _, refKey in ipairs(back) do objects.takeHome(refKey) end
+end
 
 -- OT3-1063 (finding 048): A SHARED ACTOR AWAY FROM ITS HOME CELL (actors.lua atContentHome). The
 -- cell state of the cell it stands in names it in `visitors` (refKey -> {from = home, x, y, z,
@@ -2458,6 +2489,7 @@ end
 -- OT3-271: a quest moved this NPC to another cell for our character (live; the cell state's
 -- `foreign` says the same on every load).
 handlers.MP_ObjectRelocate = function(data)
+    if data.home == true then objects.takeHome(data.refKey, data.from) return end -- finding 773
     relocate(data.refKey, data.from, data.cellKey, data)
 end
 
@@ -2977,6 +3009,7 @@ handlers.MP_CellSnapshotReplace = function(data)
     end
     -- Containers in the snapshot carry the RESTOCKED contents, so the normal state apply
     -- (setContainerContents) refills the chest the player is standing in front of.
+    data.replaced = true -- finding 773: such a frame does not name `foreign`
     handlers.MP_WorldCellState(data)
 end
 
@@ -3180,6 +3213,7 @@ handlers.MP_WorldCellState = function(data)
             if obj then setContainerContents(obj, cont.items or {}) end
         end)
     end
+    if not data.replaced then guard.entry('WorldCellState.relocated', objects.settleRelocated, data) end -- finding 773
     if type(data.invDeltas) == 'table' then guard.entry('WorldCellState.invDeltas', objects.applyInvDeltas, data.invDeltas) end -- OT3-272
     -- Phase 4: refs a script disabled, and (backlog 218) refs a script re-enabled after a
     -- persisted disable -- a reveal the content files do not know about. Everything absent
@@ -4146,7 +4180,7 @@ function objects.forgetCell(cellKey)
 end
 
 function objects.reset()
-    relocated = {} -- OT3-271
+    relocated, objects.relocatedFrom = {}, {} -- OT3-271, finding 773
     -- OT3-723: a queued view is the old link's; viewOff is this ENGINE's state and is kept (the
     -- next full view turns back on what it no longer lists).
     viewQueue = {}

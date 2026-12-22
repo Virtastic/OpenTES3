@@ -2807,6 +2807,16 @@ function actors.sendHome(obj, why)
     return retry.teleport(obj, cellArg, sp, nil, sr and { rotation = sr } or nil)
 end
 
+-- Finding 773: the world we see has this NPC at home again (objects.lua takeHome). False: it stays where it is.
+function actors.homeFromQuest(obj)
+    local own = deps and deps.ownIdFn and deps.ownIdFn() or nil
+    local mine = own ~= nil and followersOf[own] or {}
+    if mine[refKeyOf(obj)] then return false end -- it walks with this player: the stream places it
+    local ok, at, home = pcall(function() return shared.cellKeyOf(obj.cell), shared.cellKeyOf(obj.startingCell) end)
+    if ok and at ~= nil and at == home then return true end
+    return actors.sendHome(obj, 'no quest has it away')
+end
+
 -- KILL CREDIT FOR WHAT THE SERVER NEVER SEES. Melee, arrows and summons resolve here on the
 -- peer, so the server's assist list (killeffects.ts) only knew relayed spells and the actor's
 -- own targets. companion.lua reports each blow (mpActorHitBy, once a second per attacker); the
