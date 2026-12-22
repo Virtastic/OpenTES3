@@ -207,3 +207,37 @@ export function rendererDetail(decision) {
   return (a && a.description ? ` gpu=${String(a.description).replace(/\s+/g, '_').slice(0, 80)}` : '')
     + (sw ? ` software=${sw}` : '') + (decision.engineAdapter ? ' from=engine' : '');
 }
+
+/**
+ * OT3-2467: the WebGPU validation errors that have a ticket and a fix. A build older than the fix
+ * still prints them; they are counted apart, so any OTHER error stands out. Match the whole fault,
+ * not only the object's name. Take an entry out once no build in use has the fault.
+ */
+export const KNOWN_GPU_ERRORS = [
+  { ticket: 'OT3-2457', re: /\[Buffer "omw-gpu-time-read"\] used in submit while mapped/ }, // fixed in bf63ab424
+];
+
+/**
+ * The validation errors of a scenario's clients, for its verdict line beside the renderer:
+ * ' [WebGPU errors: A 0; B 3 + 12 known (OT3-2457), first: <text>]'. Every line counts, repeats too;
+ * the text is the first error that is not known. Only a note: it fails nothing. A client that asked
+ * for or ran WebGPU is always named, any other only when it has errors ('' when none is named).
+ * clients: [{ name, renderer: { asked, chosen } | null, logs: [console line] }].
+ */
+export function gpuErrorNote(clients) {
+  const parts = [];
+  for (const { name, renderer, logs } of clients) {
+    let other = 0, first = '';
+    const known = new Map();
+    for (const l of logs) {
+      const text = /\[gpu\] error type=\d+: ([^\r\n]*)/.exec(l)?.[1];
+      if (text === undefined) continue;
+      const k = KNOWN_GPU_ERRORS.find((e) => e.re.test(text));
+      if (k) known.set(k.ticket, (known.get(k.ticket) ?? 0) + 1);
+      else if (!other++) first = text.slice(0, 160);
+    }
+    if (!other && !known.size && renderer?.asked !== 'webgpu' && renderer?.chosen !== 'webgpu') continue;
+    parts.push(`${name} ${other}` + [...known].map(([t, n]) => ` + ${n} known (${t})`).join('') + (first ? `, first: ${first}` : ''));
+  }
+  return parts.length ? ` [WebGPU errors: ${parts.join('; ')}]` : '';
+}

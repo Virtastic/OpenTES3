@@ -48,6 +48,8 @@ cd "$SRC"
 # as before (ANGLE gl-egl on Mesa; the Vulkan ICDs are not used by WebGL2, docs/WEBGPU.md WG14).
 # Every game client's '[harness] <client>: renderer <tag>' line and every verdict line say what
 # really ran ('webgpu adapter=intel/gen-12hp', 'webgl2'); a client on the other renderer fails.
+# After it, per WebGPU client, the number of WebGPU validation errors in its console and the first text;
+# the ones that have a ticket are counted apart as known (gpu-modes.mjs KNOWN_GPU_ERRORS). A note only.
 HARNESS_RENDERER="${HARNESS_RENDERER:-webgl2}"
 case "$HARNESS_RENDERER" in webgl2|webgpu|both) ;; *) echo "FATAL: HARNESS_RENDERER must be webgl2, webgpu or both (got $HARNESS_RENDERER)"; exit 1;; esac
 # HARNESS_IMAGE: the harness image to build and run (default openmw-harness-peer:local).

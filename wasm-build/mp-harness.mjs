@@ -29,7 +29,7 @@ import os, { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
-import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor } from './gpu-modes.mjs'; // OT3-256, OT3-960
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
 import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
@@ -547,7 +547,11 @@ function startSimPeer(port, password, cellKey, gameDataDir, watch) {
 let currentWindowSize = null; // a scenario's `export const windowSize = '1280,720'` (s162)
 // OT3-256: what this scenario's game clients really ran (rendererTag), for its verdict line.
 const scenarioRenderers = new Set();
-const rendererNote = () => (scenarioRenderers.size ? ` [renderer ${[...scenarioRenderers].sort().join(', ')}]` : '');
+// OT3-2467: and every browser it started (one whose boot failed too), whose console is counted for
+// WebGPU validation errors on that line.
+const scenarioConsoles = [];
+const rendererNote = () => (scenarioRenderers.size ? ` [renderer ${[...scenarioRenderers].sort().join(', ')}]` : '')
+  + gpuErrorNote(scenarioConsoles.map(({ handle, logs }) => ({ name: handle.name, renderer: handle.renderer, logs })));
 // OT3-248 (HARNESS_SHADERLOG=1): what smoke.mjs saves for one browser, per harness client. The
 // page's omwShaderDump() clicks a download link; the Blob is caught and the click suppressed (a
 // navigation would end the page).
@@ -795,6 +799,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       });
     },
   };
+  scenarioConsoles.push({ handle, logs });
   try {
     // --remote-debugging-port=0 -> Chrome prints the actual endpoint on stderr (no port race).
     let wsUrl = null;
@@ -1609,6 +1614,7 @@ for (const file of files) {
   let ceilingTimer; // the per-scenario ceiling, cleared in the finally
   console.log(`\n=== scenario ${file} ===`);
   scenarioRenderers.clear();
+  scenarioConsoles.length = 0;
   try {
     // Import first: a scenario may declare server rules it needs (e.g. pvp = true).
     const { default: run, serverRules, serverEnv, critical, managedPeer, diagnostic, allowLuaErrors, windowSize } = await import(pathToFileURL(join(SCENARIO_DIR, file)));
