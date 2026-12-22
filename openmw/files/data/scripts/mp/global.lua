@@ -3973,6 +3973,7 @@ local eventHandlers = {
     mpTestObjPose = function(data)
         local best = nearestContentRef(data.id, function() return true end)
         if not best then mp.set('objPose', 'none'); return end
+        mp.set('objOn', tostring(best.enabled == true)) -- s2107: is it switched on here
         local ok, z, y, x = pcall(function() return best.rotation:getAnglesZYX() end)
         if not ok then mp.set('objPose', 'error'); return end
         local p = best.position
