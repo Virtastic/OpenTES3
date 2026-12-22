@@ -3734,28 +3734,31 @@ export class WorldState {
     if (here && !k.held) { k.held = true; metrics.actorRespawnHeld.inc(); }
     return here;
   }
-  /** OT3-1063 finding 1145: NOR ON TOP OF ANYBODY ELSE. Where the body of each recorded death lies ("<cellKey>|<refKey>"), and is
-   *  somebody within RISE_CLEAR of it who did not come in just now? A cell is judged whenever anybody is sent it, so a friend who
-   *  walked in late stood the strangers' dead up around the party already inside, out of the body it was searching. The original
-   *  brings a place back as you enter it, never around you. It waits killerHoldHours from the first time it had to (`heldH`), not
-   *  from when it was due: whose turn it is changes with every visitor. Memory only, as `killers`. */
-  private readonly deathSpots = new Map<string, { x: number; y: number; z: number; heldH?: number }>();
+  /** OT3-1063 finding 1145: NOR ON TOP OF ANYBODY ELSE. By "<cellKey>|<refKey>", where the body of each recorded death
+   *  lies and where it will rise (its own place, finding 529). Is somebody within RISE_CLEAR of either who did not come in
+   *  just now? A cell is judged whenever anybody is sent it, so a friend who walked in late stood the strangers' dead up
+   *  around the party already inside, out of the body it was searching. The original brings a place back as you enter it,
+   *  never around you. It waits killerHoldHours from the first time it had to (`heldH`), not from when it was due: when
+   *  that is changes with every visitor. Memory only, as `killers`. */
+  private readonly deathSpots = new Map<string, { at: { x: number; y: number; z: number }[]; heldH?: number }>();
   private static readonly RISE_CLEAR = 1_500; // about a room
-  private noteDeathSpot(cellKey: string, refKey: string, at: { x: number; y: number; z: number } | undefined): void {
+  private noteDeathSpot(cellKey: string, refKey: string, body: LTable): void {
+    const home = body.get('home');
+    const at = [fellAt(body), home instanceof Map ? fellAt(home as LTable) : undefined].filter((p) => p !== undefined);
     const k = `${cellKey}|${refKey}`;
     this.deathSpots.delete(k);
-    if (!at) return;
+    if (at.length === 0) return;
     if (this.deathSpots.size >= WorldState.KILLERS_MAX) this.deathSpots.delete(this.deathSpots.keys().next().value!);
-    this.deathSpots.set(k, { x: at.x, y: at.y, z: at.z });
+    this.deathSpots.set(k, { at });
   }
   private somebodyBeside(cellKey: string, refKey: string, nowH: number): boolean {
-    const at = this.deathSpots.get(`${cellKey}|${refKey}`), hold = this.respawnRules.killerHoldHours;
-    if (!at || hold <= 0 || (at.heldH !== undefined && nowH - at.heldH >= hold)) return false;
+    const spot = this.deathSpots.get(`${cellKey}|${refKey}`), hold = this.respawnRules.killerHoldHours;
+    if (!spot || hold <= 0 || (spot.heldH !== undefined && nowH - spot.heldH >= hold)) return false;
     const since = Date.now() - WorldState.SETTLED_IN_MS;
     const here = this.roster.humansInWorld().some((p) => p.pose !== undefined && cellsVisible(p.cellKey, cellKey)
       && Math.max(p.cellChangedAt ?? 0, p.joinedWorldAt ?? 0) <= since
-      && Math.hypot(p.pose.x - at.x, p.pose.y - at.y, p.pose.z - at.z) <= WorldState.RISE_CLEAR);
-    if (here && at.heldH === undefined) { at.heldH = nowH; metrics.actorRespawnHeld.inc(); }
+      && spot.at.some((at) => Math.hypot(p.pose!.x - at.x, p.pose!.y - at.y, p.pose!.z - at.z) <= WorldState.RISE_CLEAR));
+    if (here && spot.heldH === undefined) { spot.heldH = nowH; metrics.actorRespawnHeld.inc(); }
     return here;
   }
   /** Distinct characters using `cellKey` (an exterior: its 3x3): whoever entered within the
@@ -5483,7 +5486,7 @@ export class WorldState {
     this.followWaiters.delete(ref.key); // a corpse is free for nobody
     const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
     if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
-    if (!phased) this.noteDeathSpot(cellKey, ref.key, fellAt(body)); // finding 1145
+    if (!phased) this.noteDeathSpot(cellKey, ref.key, body); // finding 1145
     this.combatOf.delete(ref.key);
     this.chaseOf.delete(ref.key);
     this.fightToldBy.delete(ref.key);

@@ -725,6 +725,12 @@ function shared.fell(obj, body)
         body.x, body.y, body.z = p.x, p.y, p.z
         body.rotZ = obj.rotation:getYaw()
     end)
+    -- Finding 1145: and its own place, where the world brings it back (actors.riseAtHome), when that is in this room or outdoors.
+    pcall(function()
+        local home, to = obj.startingCell, obj.startingPosition
+        if not obj.contentFile or not (home == obj.cell or (home.isExterior and obj.cell.isExterior)) then return end
+        body.home = { x = to.x, y = to.y, z = to.z }
+    end)
     return body
 end
 

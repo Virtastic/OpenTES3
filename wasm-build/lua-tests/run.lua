@@ -36613,6 +36613,13 @@ do
   local o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 })
   check('a bandit killed at the entrance comes back at his own place, facing as he was placed',
     #o.moves == 1 and went(o) == 'Addamasartus|10,20,30' and o.moves[1].opts and o.moves[1].opts.rotation == o.startingRotation, went(o))
+  local function told(cell, home, content) -- finding 1145: the server is told where that will be
+    local b = require('scripts.mp.shared').fell({ contentFile = content, cell = cell, startingCell = home, position = { x = 1, y = 2, z = 3 },
+      startingPosition = { x = 10, y = 20, z = 30 }, rotation = { getYaw = function() return 0 end } }, {})
+    return b.x .. '>' .. (b.home and b.home.x .. ',' .. b.home.y .. ',' .. b.home.z or 'none')
+  end
+  check('finding 1145: a death says where its actor will rise', told(cave, cave, 'm') == '1>10,20,30' and told(road, field, 'm') == '1>10,20,30'
+    and told(cave, road, 'm') == '1>none' and told(cave, cave, nil) == '1>none', told(cave, cave, 'm'))
   check('...once he is alive, and wanders around that place', o.moves[1] ~= nil and not o.moves[1].dead and homes[o] == '10,20,30', homes[o])
   o = rise('-3,-8', road, field, { x = 900, y = 20, z = 30 })
   check('...outdoors over a cell border too', #o.moves == 1 and went(o) == '|10,20,30', went(o))

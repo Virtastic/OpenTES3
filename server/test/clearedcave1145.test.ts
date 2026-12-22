@@ -116,3 +116,17 @@ test('a cave strangers emptied: the quest item on the body and in the chest is t
     assert.equal(await take(x, i, 'quest_key'), false, `ref ${i}: once`);
   }
 });
+
+test('finding 1145: nor does one rise at its own place beside somebody, when it was killed elsewhere', async (t) => {
+  const w = await cave(t);
+  const s = await w.enter('Stranger', NEAR);
+  await w.kill(61, s.id, FAR, { home: { x: NEAR[0], y: NEAR[1], z: 0 } }); // drawn away and killed there
+  await w.leave(s);
+  w.advance(40);
+  const a = await w.enter('Avis', NEAR);
+  await settle(600);
+  await w.enter('Brannoc', DOOR);
+  assert.deepEqual((await w.enter('Cyra', DOOR)).deaths, ['c:61:1'], 'Avis rests where it belongs');
+  await w.leave(a);
+  assert.deepEqual((await w.enter('Dorn', DOOR)).deaths, []);
+});
