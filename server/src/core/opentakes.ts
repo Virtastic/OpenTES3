@@ -1,0 +1,102 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 (finding 915): A PICKUP IS OPEN UNTIL THE CLIENT SHOWS THE ITEM.
+//
+// The server files the take and answers; the game puts the item in the pack when the answer arrives. A page
+// closed, reloaded or cut off in between left the item nowhere: this character could never take it again, and
+// it was in no pack. A quest item lost so ends its quest.
+//
+// A take is settled by the client's report of the item (PlayerItemAcquired), by a declaration that counts it,
+// or by any declaration SETTLE_MS later (the line is in order: the item came, and has been used or dropped).
+// What is still open when the session ends did not happen. A content item goes back for this character (the
+// server has only the client's word for what it is, so it is never put in the pack from here). A dropped item
+// was the server's to name and is in the record already, unless a declaration sent before the answer took it
+// out again: then it is put back.
+//
+// The same page may come back with the item after all (the answer arrived, the report did not): its replayed
+// report, or its first declaration, files the take again.
+import type { Player } from './players';
+
+export const SETTLE_MS = 10_000;
+const MAX_OPEN = 64;
+const MAX_UNDONE = 2_000;
+
+export interface OpenTake {
+  id: string; // the record, as the client or the placement names it
+  n: number;
+  base: number; // how many the pack held when it was taken
+  at: number;
+  /** A content item: takes the record of the take back, and files it again. */
+  undo?: () => void;
+  redo?: () => void;
+}
+
+const undone = new Map<string, OpenTake[]>(); // charId -> what the last session's end took back
+
+export const takeKey = (id: string): string => (/^gold_\d+$/i.test(id) ? 'gold_001' : id.toLowerCase()); // a pile is coins in the pack
+
+export function openTake(p: Player, t: OpenTake): void {
+  const list = (p.openTakes ??= []);
+  if (list.length >= MAX_OPEN) list.shift();
+  // An equal content item still open is in no count yet: this one is on top of it. (A dropped item is credited
+  // to the record at the take, so the caller's count has it.)
+  if (t.undo) for (const o of list) if (o.undo && takeKey(o.id) === takeKey(t.id)) t.base += o.n;
+  list.push(t);
+}
+
+/** The client reports `n` of `id` in its pack. */
+export function takeArrived(p: Player, id: string, n: number): void {
+  const k = takeKey(id);
+  if (!p.invDeclared) redo(p.charId, (t) => takeKey(t.id) === k);
+  const list = p.openTakes;
+  if (!list?.length) return;
+  let left = n;
+  p.openTakes = list.filter((t) => {
+    if (left <= 0 || takeKey(t.id) !== k) return true;
+    left -= k === 'gold_001' ? left : t.n;
+    return false;
+  });
+}
+
+/** An accepted declaration; `first` = this session's first. */
+export function takesDeclared(p: Player, declared: readonly { id: string; n: number }[], first: boolean, now = Date.now()): void {
+  if (!p.openTakes?.length && !(first && undone.has(p.charId))) return;
+  const have = new Map<string, number>();
+  for (const i of declared) have.set(takeKey(i.id), (have.get(takeKey(i.id)) ?? 0) + i.n);
+  const shows = (t: OpenTake): boolean => (have.get(takeKey(t.id)) ?? 0) >= t.base + t.n;
+  if (p.openTakes) p.openTakes = p.openTakes.filter((t) => !shows(t) && now - t.at < SETTLE_MS);
+  if (first) { redo(p.charId, shows); undone.delete(p.charId); }
+}
+
+function redo(charId: string, which: (t: OpenTake) => boolean): void {
+  const list = undone.get(charId);
+  if (!list) return;
+  for (const t of list) if (which(t)) t.redo?.();
+  const rest = list.filter((t) => !which(t));
+  if (rest.length) undone.set(charId, rest); else undone.delete(charId);
+}
+
+/** The session ends: undoes the open content takes and returns the ids of the dropped items it put back
+ *  into `inv`. A take still waiting in its cell's lane is refused from here on (Player.takesClosed). */
+export function closeTakes(p: Player, inv: () => { id: string; n: number }[]): { back: string[]; undone: string[] } {
+  const list = p.openTakes ?? [];
+  delete p.openTakes;
+  p.takesClosed = true;
+  const out = { back: [] as string[], undone: [] as string[] };
+  const kept: OpenTake[] = [];
+  for (const t of list) {
+    if (t.undo) { t.undo(); kept.push(t); out.undone.push(t.id); continue; }
+    const pack = inv();
+    const have = pack.filter((i) => takeKey(i.id) === takeKey(t.id)).reduce((a, i) => a + i.n, 0);
+    const missing = Math.min(t.n, t.base + t.n - have);
+    if (missing <= 0) continue;
+    const row = pack.find((i) => i.id.toLowerCase() === t.id.toLowerCase());
+    if (row) row.n += missing; else pack.push({ id: t.id, n: missing });
+    out.back.push(t.id.toLowerCase());
+  }
+  if (kept.length) {
+    if (undone.size >= MAX_UNDONE) undone.delete(undone.keys().next().value!);
+    undone.set(p.charId, kept);
+  }
+  return out;
+}

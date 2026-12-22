@@ -221,6 +221,7 @@ import {
 import { log } from '../log';
 import { OSEQ_KEY, admitOseq, markServerInv, validOseq } from './outbox';
 import { foldOwedGives } from '../core/owedgives';
+import { closeTakes } from '../core/opentakes'; // OT3-1063 finding 915
 /** OT3-278: acks are batched this long (a replay of 100 events costs one Ack, not 100). */
 const ACK_DELAY_MS = 200;
 /** ...and wait at most this long for the doc's own flush before writing it for the Ack. */
@@ -982,6 +983,11 @@ export class Connection implements Peer {
             markServerInv(doc, owed);
             log('info', 'state.owed_give_folded', { player: this.player!.name, items: owed });
           }
+          // Finding 915: a pickup whose item the client never showed did not happen.
+          const takes = closeTakes(this.player!, () => (doc.inventory ??= []));
+          if (takes.back.length > 0) markServerInv(doc, takes.back);
+          if (takes.back.length + takes.undone.length > 0)
+            log('info', 'state.open_takes_closed', { player: this.player!.name, back: takes.back, undone: takes.undone });
         }));
         this.ctx.track?.(this.ctx.players.flushKey(charId));
       }

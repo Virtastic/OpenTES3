@@ -27,6 +27,7 @@ import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-route
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
 import { oweGive } from './core/owedgives'; // OT3-1063 finding 098
+import { takeKey } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
 import { checkStamp, describeProblem, resolveTablesDir, sizesOf, tableContentList } from './core/tables';
@@ -1335,6 +1336,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // character's doc now (a take/pickup credits it, a put debits it; a drop was debited by
   // setInventoryDebit above), and both docs reach disk together through the intent journal --
   // a crash in between used to dupe the item (chest restocked, pack kept it) or lose it.
+  world.packCount = (player, recordId) => { // finding 915
+    const k = takeKey(recordId);
+    let n = 0;
+    for (const i of playerStore.getCached(player.charId)?.inventory ?? []) if (takeKey(i.id) === k) n += i.n;
+    for (const [id, c] of player.pendingAcquired ?? []) if (takeKey(id) === k) n += c;
+    return n;
+  };
   world.valueMoved = (player, cellKey, credit) => {
     if (player.system || !player.charId || !playerStore.getCached(player.charId)) return;
     let debited: ItemStateDoc[] | undefined;

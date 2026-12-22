@@ -31,6 +31,7 @@ import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
+import { openTake } from './opentakes'; // OT3-1063 finding 915
 import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
@@ -1404,6 +1405,8 @@ export class WorldState {
    *  character, when the server knows it): both docs are persisted together (persist/atomic.ts). */
   /** OT3-969: a take's `states` (the row's stacks it moved) land on the character's record; a
    *  debit returns the record's stacks it took off (for the row). */
+  /** Finding 915: how many of a record the character holds: the doc plus the credits not declared yet. */
+  packCount?: (player: Player, recordId: string) => number;
   valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[] }) => ItemStateDoc[] | void;
   /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
    *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
@@ -6132,6 +6135,7 @@ export class WorldState {
       reply(false, 'unreachable'); // out of reach or unaddressable -- never leave a client waiting
       return;
     }
+    if (player.takesClosed) return; // finding 915: the session ended while this waited: it did not happen
     const { doc, ref, cellKey } = got;
     if (this.phaseRefused(player, 'ObjectTakeRequest', cellKey, ref.key)) { reply(false, PHASE_REFUSED); return; } // OT3-267
     if (!player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy'); return; } // OT3-503: an overflow copy
@@ -6197,6 +6201,7 @@ export class WorldState {
       // avatar's copy, a trade and the relog all held it empty.
       const rs = this.contentRefSoul?.(ref.key);
       if (rs) notePickedSoul(player, rs.id, rs.soul);
+      this.openContentTake(player, body, cellKey, ref.key); // finding 915
       reply(true); // the client runs the real take; nothing to relay
       return;
     }
@@ -6219,10 +6224,33 @@ export class WorldState {
     delete doc.containers[ref.key];
     delete doc.stuckArrows?.[ref.key];
     this.cells.markDirty(cellKey);
+    if (!player.system && placedObj && body.get('native') !== true) // finding 915
+      openTake(player, { id: placedObj.recordId, n: placedObj.count, base: this.packCount?.(player, placedObj.recordId) ?? 0, at: Date.now() });
     if (!player.system) this.valueMoved?.(player, cellKey, placedObj ? { id: placedObj.recordId, n: placedObj.count } : undefined); // OT3-278
     if (!player.system) player.questTriggerAt = Date.now(); // a pickup runs OnPCAdd (quests.ts guestWriteUnbacked)
     reply(true);
     this.relayCell(cellKey, 'ObjectDelete', { ...objRefToJs(ref), cellKey, byId: player.id });
+  }
+
+  // Finding 915: until the client shows the item, the take can still be taken back (opentakes.ts). `native`:
+  // the item was in the pack before the ask (a book window's Take, the cursor, a shelf purchase).
+  private openContentTake(player: Player, body: LTable, cellKey: string, refKey: string): void {
+    const id = str(body.get('itemId'), MAX_RECORD_ID);
+    if (!id || body.get('native') === true) return;
+    const n = body.get('n') === undefined ? 1 : itemCount(body.get('n'), id.toLowerCase());
+    if (n === undefined) return;
+    const charId = player.charId;
+    const file = (taken: boolean): void => {
+      const change = (doc: CellDoc): void => {
+        const list = (doc.taken?.[refKey] ?? []).filter((c) => c !== charId);
+        if (taken) list.push(charId);
+        if (list.length) (doc.taken ??= {})[refKey] = list; else if (doc.taken) delete doc.taken[refKey];
+        this.cells.markDirty(cellKey);
+      };
+      const now = this.cells.getCached(cellKey);
+      if (now) change(now); else void this.cells.get(cellKey).then(change).catch(() => {});
+    };
+    openTake(player, { id, n, base: this.packCount?.(player, id) ?? 0, at: Date.now(), undo: () => file(false), redo: () => file(true) });
   }
 
   // OT3-314: WHAT A CONTENT PICKUP CREDITS. The server does not have the content's refs (only

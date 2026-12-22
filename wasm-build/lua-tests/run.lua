@@ -23294,6 +23294,7 @@ do
   check('a window pickup of an unnamed drop waits for its name', #takes() == 1)
   objects.handlers.MP_ObjectSpawnAck({ tempId = t2, netId = 702 })
   local t = takes()[2]
+  check('finding 915: ...and says the item is in the pack already', t ~= nil and t.native == true)
   check('the ack asks for the take by its net id', t ~= nil and t.net == 702 and t.itemId == 'misc_com_bucket_01'
     and t.n == 1 and t.cellKey == '-2,-10')
   objects.handlers.MP_ObjectTakeResult({ opId = t and t.opId, ok = true })
@@ -23342,6 +23343,16 @@ do
   end
   local bucket, cup = item('bucket'), item('cup')
   check('the first click asks', handlers[1](bucket, me) == false and #takes() == 1)
+  check('finding 915: a take that waits for its answer does not say the item is in the pack', takes()[1].native == nil)
+  do -- the four takes made after the fact (a book window, the cursor, an own drop, a shelf purchase)
+    local src, n, marked = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a'), 0, 0
+    for at in src:gmatch('taken = { rec = ()') do
+      n = n + 1
+      local to = src:find("}", src:find("mp.sendEvent('ObjectTakeRequest'", at, true), true)
+      if src:sub(at, to):find('native = true', 1, true) then marked = marked + 1 end
+    end
+    check('finding 915: every take of something already in the pack says so', n == 4 and marked == 4, marked .. ' of ' .. n)
+  end
   check('a second click before the answer is held and asks nothing', handlers[1](bucket, me) == false and #takes() == 1, #takes())
   check('another item is another ask', handlers[1](cup, me) == false and #takes() == 2)
   objects.handlers.MP_ObjectTakeResult({ opId = takes()[2].opId, ok = false, reason = 'gone' })

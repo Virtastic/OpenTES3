@@ -1071,7 +1071,7 @@ function objects.pollBookReads(now)
             if gained > 0 then
                 opCounter = opCounter + 1
                 pendingTakes[opCounter] = { obj = r.obj, at = now, taken = { rec = r.rec, n = gained, owner = r.owner } }
-                local body = { opId = opCounter, cellKey = r.ck }
+                local body = { opId = opCounter, cellKey = r.ck, native = true } -- finding 915: in the pack already
                 for k, v in pairs(r.addr) do body[k] = v end
                 body.itemId = worldmp.toNet(r.rec)
                 body.n = math.floor(gained)
@@ -1112,7 +1112,7 @@ function objects.pollWindowPickups(now)
                 opCounter = opCounter + 1
                 pendingTakes[opCounter] = { obj = obj, at = now, taken = { rec = pk.recordId, n = n,
                     owner = pk.owner and { id = pk.owner, faction = pk.ownerFaction or nil } } }
-                local body = { opId = opCounter, cellKey = pk.cellKey }
+                local body = { opId = opCounter, cellKey = pk.cellKey, native = true } -- finding 915
                 for k, v in pairs(addr) do body[k] = v end
                 body.itemId = worldmp.toNet(pk.recordId)
                 body.n = n
@@ -1137,7 +1137,7 @@ end
 local function askUnackedTake(u, netId)
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = u.obj, at = core.getRealTime(), taken = { rec = u.rec, n = u.n } }
-    mp.sendEvent('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId,
+    mp.sendEvent('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId, native = true, -- finding 915
         itemId = worldmp.toNet(u.rec), n = u.n })
 end
 
@@ -1582,7 +1582,7 @@ function objects.reportOwnedSources(session, packNow, linkWatch)
                 linkWatch.takes = linkWatch.takes or {}
                 linkWatch.takes[#linkWatch.takes + 1] = opCounter
             end
-            local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n }
+            local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n, native = true } -- finding 915
             for k, v in pairs(s.addr) do body[k] = v end
             mp.sendEvent('ObjectTakeRequest', body)
         end

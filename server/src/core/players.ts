@@ -425,6 +425,10 @@ export interface Player {
   serverCredited?: Map<string, number>;
   /** OT3-1063 (finding 098): AdminGives not yet seen in a declaration (owedgives.ts); folded into the doc at logout. */
   owedGives?: { id: string; n: number; base: number; at: number }[];
+  /** OT3-1063 (finding 915): pickups answered and not yet seen in the client's pack (opentakes.ts). */
+  openTakes?: import('./opentakes').OpenTake[];
+  /** ...and the session's end has settled them: a take still in its lane is dropped. */
+  takesClosed?: boolean;
   /** OT3-736: container takes received and not yet decided, by lowercase record id (takesinflight.ts). */
   takesInFlight?: Map<string, { n: number; at: number }>;
   /** OT3-886: gains a declaration stored with no server-seen source yet, by lowercase record id
