@@ -627,7 +627,7 @@ export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target
       for (const i of at) {
         const prev = (t.questStages.get(q) ?? []).filter((s) => s < i).pop();
         if (i > his && have < i && (prev === undefined || (have >= prev && his >= prev))
-          && ![t.choiceStages, t.dreamStages, t.bodyStages, t.journeyStages, t.pickStages].some((own) => own.get(q)?.has(i))) return true;
+          && ![t.choiceStages, t.dreamStages, t.bodyStages, t.journeyStages, t.pickStages].some((own) => own?.get(q)?.has(i))) return true;
       }
     }
   }

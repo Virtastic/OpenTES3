@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { srcMatch } from './srcassert';
+// @ts-expect-error -- plain .mjs without a d.ts
 import { readRecords, sub, zstr } from '../tools/esm-reader.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
