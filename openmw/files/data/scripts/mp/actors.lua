@@ -1232,7 +1232,7 @@ local function snapshotCell(cellKey, epoch, live)
         } end
     end
     actors.keepWaiting(cellKey, live, snapActors) -- finding 862
-    mp.sendEvent('ActorSnapshot', { cellKey = cellKey, epoch = epoch, actors = snapActors })
+    mp.sendEvent('ActorSnapshot', { cellKey = cellKey, epoch = epoch, actors = snapActors, copies = variants.snapshot(cellKey) })
 end
 
 -- --------------------------------------------------------------- non-holder puppets
@@ -4305,6 +4305,8 @@ function actors.init(d)
         aiPackageState = actors.aiPackageState, -- ... and GetTarget, for the phase's clients
         follow = followVariant, -- OT3-271
         takeHitPos = takeHitPos, -- finding 633
+        effectsOf = effectsDelta, applyEffects = function(obj, fx) applyScriptState(obj, { fx = fx }) end, -- finding 864
+        standPose = function(orig, p, cellKey) return actors.grantPose(orig, p, cellKey) end,
     })
     ghosts.init({ playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end }) -- OT3-274
 end

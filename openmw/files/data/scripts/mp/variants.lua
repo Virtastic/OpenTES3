@@ -206,9 +206,11 @@ local function trySpawn(v, now)
     v.obj, v.orig, v.state, v.tracked, v.fails = obj, orig, 'placed', {}, nil
     byObj[obj.id] = v
     registerReaders(v) -- OT3-562
-    if type(v.pose) == 'table' and type(v.pose.x) == 'number' then -- OT3-271: where the server says
-        retry.teleport(obj, cellArgForKey(v.cellKey), util.vector3(v.pose.x, v.pose.y or 0, v.pose.z or 0), nil,
-            { rotation = util.transform.rotateZ(tonumber(v.pose.rotZ) or 0) })
+    if type(v.pose) == 'table' and type(v.pose.x) == 'number' then -- OT3-271, finding 864: where the server says
+        local p = { x = v.pose.x, y = v.pose.y or 0, z = v.pose.z or 0, rotZ = tonumber(v.pose.rotZ) or 0 }
+        local to, opts = p, { rotation = util.transform.rotateZ(p.rotZ) }
+        if not v.from and deps and deps.standPose then to, opts = deps.standPose(orig, p, v.cellKey) end -- never under its spot
+        retry.teleport(obj, cellArgForKey(v.cellKey), util.vector3(to.x, to.y, to.z), nil, opts)
     else
         retry.teleport(obj, cellArgOf(orig.cell), orig.position, nil, { rotation = orig.rotation })
     end
@@ -283,9 +285,46 @@ local function feelOf(obj)
 end
 variants._feelOf = feelOf
 
+-- Finding 864: whom the copy fights when it stands up: whom it was last reported fighting (`fight`; false: it
+-- had been calmed), else the one it was forked against. That player's body may not be here yet (a new
+-- peer builds both at once): then it is asked again each second, for a minute.
+local FIGHT_WAIT_SECONDS = 60
+local function startFight(v, now)
+    local target = v.combat
+    if v.fight ~= nil then target = v.fight or nil end
+    if target == nil or not (deps and deps.playerObjOf) or (v.fightTill and now > v.fightTill) then
+        v.fightTill = nil
+        return
+    end
+    local foe = deps.playerObjOf(target)
+    if not (foe and foe:isValid()) then
+        v.fightTill, v.fightNext = v.fightTill or now + FIGHT_WAIT_SECONDS, now + 1
+        return
+    end
+    v.fightTill = nil
+    local struck = v.struck ~= nil and v.struck == target
+    if struck and v.blow and not v.blowDone and mp.forkFirstBlow then
+        -- OT3-540 / OT3-548: the first stand-up after the blow replays it on the copy, once:
+        -- the assault (with v.crime), OnPCHitMe, and vanilla's choice to fight back -- a
+        -- Fight 0 actor with an OnPCHitMe local does not, its script decides.
+        v.blowDone = true
+        local okB, fights = pcall(mp.forkFirstBlow, v.obj, foe, v.crime == true)
+        if okB then return end
+        print('[mp] variant first blow failed: ' .. tostring(fights))
+    end
+    -- OT3-451: the fork's first blow (withheld on the original, replayed here as the
+    -- variant's starting health) is the player striking first. Noted BEFORE the fight
+    -- starts: once the variant is engaged no later blow is an assault, so its death was
+    -- never a murder (mechanicsmanagerimp.cpp actorKilled) and OnMurder never fired.
+    -- OT3-547: only when a blow of THIS player forked it; a script's StartCombat (OT3-358)
+    -- is the NPC attacking, and killing it is no murder.
+    if struck then pcall(mp.noteForkAssault, v.obj, foe) end
+    pcall(function() v.obj:sendEvent('StartAIPackage', { type = 'Combat', target = foe }) end)
+end
+
 -- Equipment (setEquipment is Self-gated: companion.lua mpSetEquipment), bars and Fight/Flee/
 -- Alarm (mpSetStats, same), disposition (global-context call), and the fight it was forked for.
-local function copyState(v)
+local function copyState(v, now)
     local okEq, eq = pcall(function() return types.Actor.getEquipment(v.orig) end)
     if okEq and eq then
         local slots = {}
@@ -302,7 +341,7 @@ local function copyState(v)
             if type(v.seed[k]) == 'table' then stats[k] = v.seed[k] end
         end
     end
-    stats.ai = deps and deps.aiSettings and deps.aiSettings(v.orig) or nil
+    stats.ai = v.ai or deps and deps.aiSettings and deps.aiSettings(v.orig) or nil -- v.ai: its own (finding 864)
     pcall(function() v.obj:sendEvent('mpSetStats', stats) end)
     if type(v.weaken) == 'table' then -- OT3-900: the fork's ash vampire kills (attributes; companion.lua)
         pcall(function() v.obj:sendEvent('MP_ScriptOrderSelf', { kind = 'weaken', args = v.weaken }) end)
@@ -310,35 +349,15 @@ local function copyState(v)
     local ownPlayer = world.players[1]
     if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(v.orig) then
         pcall(function()
-            types.NPC.setBaseDisposition(v.obj, ownPlayer, types.NPC.getBaseDisposition(v.orig, ownPlayer))
+            types.NPC.setBaseDisposition(v.obj, ownPlayer, v.disp or types.NPC.getBaseDisposition(v.orig, ownPlayer))
         end)
     end
     if v.follow ~= nil and deps and deps.follow then -- OT3-271: an escort in progress
         pcall(deps.follow, v.obj, v.follow, v.escort)
     end
-    if v.combat ~= nil and deps and deps.playerObjOf then
-        local foe = deps.playerObjOf(v.combat)
-        if foe and foe:isValid() then
-            local struck = v.struck ~= nil and v.struck == v.combat
-            if struck and v.blow and not v.blowDone and mp.forkFirstBlow then
-                -- OT3-540 / OT3-548: the first stand-up after the blow replays it on the copy, once:
-                -- the assault (with v.crime), OnPCHitMe, and vanilla's choice to fight back -- a
-                -- Fight 0 actor with an OnPCHitMe local does not, its script decides.
-                v.blowDone = true
-                local okB, fights = pcall(mp.forkFirstBlow, v.obj, foe, v.crime == true)
-                if okB then return end
-                print('[mp] variant first blow failed: ' .. tostring(fights))
-            end
-            -- OT3-451: the fork's first blow (withheld on the original, replayed here as the
-            -- variant's starting health) is the player striking first. Noted BEFORE the fight
-            -- starts: once the variant is engaged no later blow is an assault, so its death was
-            -- never a murder (mechanicsmanagerimp.cpp actorKilled) and OnMurder never fired.
-            -- OT3-547: only when a blow of THIS player forked it; a script's StartCombat (OT3-358)
-            -- is the NPC attacking, and killing it is no murder.
-            if struck then pcall(mp.noteForkAssault, v.obj, foe) end
-            pcall(function() v.obj:sendEvent('StartAIPackage', { type = 'Combat', target = foe }) end)
-        end
-    end
+    if v.fx and deps and deps.applyEffects then pcall(deps.applyEffects, v.obj, v.fx) end -- finding 864
+    v.fightTill = nil
+    startFight(v, now)
 end
 
 -- ------------------------------------------------------------------ the cell state
@@ -376,6 +395,11 @@ function variants.applyCellState(cellKey, rows)
         -- OT3-271: another cell's original (`from`, `pose`), an escort (`follow`, `escort`)
         v.from = type(r.from) == 'string' and r.from or nil
         v.pose = type(r.pose) == 'table' and r.pose or nil
+        -- Finding 864: how it was when last seen: its own mood, what it is under, whom it fights
+        v.ai = type(r.ai) == 'table' and r.ai or nil
+        v.disp, v.fx = tonumber(r.disp), type(r.fx) == 'table' and r.fx or nil
+        v.fight = nil
+        if r.fight == false or type(r.fight) == 'number' then v.fight = r.fight end
         local follow = tonumber(r.follow)
         if v.state == 'ready' and follow ~= nil and follow ~= v.follow and deps and deps.follow then
             pcall(deps.follow, v.obj, follow, type(r.escort) == 'table' and r.escort or nil)
@@ -655,6 +679,24 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
     return tagged
 end
 
+-- Finding 864: where each copy of the cell stands and how it is, for the peer that stands it up next (a
+-- restarted one, or another). Rides the 5 s ActorSnapshot beside the shared actors. nil: none.
+function variants.snapshot(cellKey)
+    local out
+    for _, v in pairs(byCell[cellKey] or {}) do
+        local ok, row = pcall(function()
+            if v.state ~= 'ready' or not (valid(v.obj) and valid(v.orig)) or types.Actor.isDead(v.obj)
+                or shared.cellKeyOf(v.obj.cell) ~= cellKey or retry.pendingTeleport(v.obj) then return nil end
+            local p, fc, fo = v.obj.position, feelOf(v.obj), feelOf(v.orig)
+            local own = fc and fo and fc.fp ~= fo.fp -- as the feeling's beat: only what differs from the original
+            return { ref = v.orig, vphase = v.phase, x = p.x, y = p.y, z = p.z, rotZ = v.obj.rotation:getYaw(),
+                ai = own and fc.ai or nil, disp = own and fc.disp or nil, fx = deps.effectsOf and deps.effectsOf(v.obj) or nil }
+        end)
+        if ok and row then out = out or {}; out[#out + 1] = row end
+    end
+    return out
+end
+
 -- ------------------------------------------------------------------ tick
 
 function variants.tick(now)
@@ -682,10 +724,12 @@ function variants.tick(now)
                     -- through types.* and would throw here every frame, cutting actors.tick short.
                     removeBody(v, 'original gone')
                 elseif now - (v.stockedAt or now) >= STATS_MIN_INTERVAL then
-                    copyState(v)
+                    copyState(v, now)
                     v.state, v.readyAt = 'ready', now
                     print(string.format('[mp] variant %s|%s ready', v.refKey, v.phase))
                 end
+            elseif v.fightTill and now >= (v.fightNext or 0) then
+                if valid(v.obj) then startFight(v, now) end
             end
         end
     end

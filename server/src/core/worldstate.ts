@@ -4008,6 +4008,27 @@ export class WorldState {
     return 'ok';
   }
 
+  /** Finding 864: the snapshot's private copies: where each stands, its own mood, what it is under. */
+  private noteCopies(cellKey: string, copies: LValue | undefined): void {
+    if (!(copies instanceof Map)) return;
+    for (const row of copies.values()) {
+      const ref = row instanceof Map ? parseObjRef(row) : undefined;
+      if (!ref || !(row instanceof Map)) continue;
+      const phase = str(row.get(VARIANT_FIELD), 128);
+      const [x, y, z] = [finite(row.get('x')), finite(row.get('y')), finite(row.get('z'))];
+      if (!phase || x === undefined || y === undefined || z === undefined) continue;
+      const ai: Record<string, number> = {};
+      const mood = row.get('ai'), fx = row.get('fx'), disp = finite(row.get('disp'));
+      if (mood instanceof Map) for (const k of ['fight', 'flee', 'alarm', 'hello']) {
+        const n = finite(mood.get(k));
+        if (n !== undefined) ai[k] = Math.max(0, Math.min(100, n));
+      }
+      this.variants.noteSeen(cellKey, ref.key, phase, { x, y, z, rotZ: finite(row.get('rotZ')) ?? 0 }, {
+        ...(Object.keys(ai).length > 0 ? { ai } : {}), ...(disp !== undefined ? { disp } : {}),
+        ...(fx instanceof Map && fx.size > 0 ? { fx: Object.values(lToJs(fx) as Record<string, JsLike>).slice(0, 8) } : {}) });
+    }
+  }
+
   private async actorEvent(player: Player, name: string, body: LTable): Promise<void> {
     if (name === 'ActorSnapshot') {
       // Snapshot has no single ref; validate cell+epoch+holder directly, then store.
@@ -4023,6 +4044,7 @@ export class WorldState {
         return;
       }
       this.authority.setSnapshot(cellKey, { actors: lToJs(actors) as JsLike });
+      if (player.system === true) this.noteCopies(cellKey, body.get('copies'));
       this.onActorSnapshot?.(player, cellKey);
       return;
     }

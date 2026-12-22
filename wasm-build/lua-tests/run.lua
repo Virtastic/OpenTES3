@@ -18859,6 +18859,83 @@ do
   package.loaded['scripts.mp.variants'] = nil
 end
 
+-- Finding 864: a private copy on a new peer. The row says where it stood, how it felt, what it was under and
+-- whom it was fighting; it used to stand up at the original's place against the first who struck it.
+print('finding 864 variants.lua -- a new peer stands a private copy up as it was')
+do
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  local W = package.loaded['openmw.world']
+  package.loaded['openmw.util'].transform = { rotateZ = function(y) return { yaw = y } end }
+  env.types.Actor.objectIsInstance = function() return true end
+  env.types.Actor.isDead = function() return false end
+  env.types.Actor.getEquipment = function() return {} end
+  env.types.Actor.inventory = function() return { getAll = function() return {} end } end
+  env.types.NPC.objectIsInstance = function(o) return o.recordId == 'athyn' end
+  local base = { orig = 50 }
+  env.types.NPC.getBaseDisposition = function(o) return base[o.id] or 50 end
+  env.types.NPC.setBaseDisposition = function(o, _, n) base[o.id] = n end
+  W.players = { { id = 'dummy', isValid = function() return true end } }
+  local cell = { isExterior = true, gridX = 0, gridY = 0 }
+  local made, tele = {}, {}
+  local function mk(id)
+    local o = { id = id, recordId = 'athyn', count = 1, position = { x = 10, y = 20, z = 5 }, sent = {},
+      rotation = { getYaw = function() return 0.25 end } }
+    function o:isValid() return true end
+    function o:sendEvent(n, d) self.sent[#self.sent + 1] = { n = n, d = d } end
+    function o:teleport(c, p, opts) tele[self.id] = { pos = p, opts = opts }; self.cell = cell end
+    function o:remove() self.count = 0 end
+    return o
+  end
+  local orig = mk('orig'); orig.cell, orig.contentFile = cell, 'morrowind.esm'
+  env.core.getFormId = function(_, i) return i end
+  W.getObjectByFormId = function(i) return i == 42 and orig or nil end
+  W.createObject = function() local o = mk('copy' .. (#made + 1)); made[#made + 1] = o; return o end
+  local bodies, under = { [5] = mk('avatar5') }, {}
+  local mood = { orig = { fight = 30, flee = 0, alarm = 0 } }
+  local variants = require('scripts.mp.variants')
+  variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return true end,
+    playerObjOf = function(id) return bodies[id] end, aiSettings = function(o) return mood[o.id] or mood.orig end,
+    effectsOf = function(o) return under[o.id] end,
+    applyEffects = function(o, fx) under[o.id] = fx end,
+    standPose = function(_, p) return p.z > -900 and p or { x = 10, y = 20, z = 5 }, { rotation = 'R' } end })
+  local fx = { { id = 'paralysis', effects = { 0 }, mags = { 1 }, elapsed = 3 } }
+  local function stand(row, t)
+    variants.applyCellState('0,0', nil)
+    row.ref, row.phase = 'c:42:0', 'K'
+    variants.applyCellState('0,0', { row })
+    variants.tick(t); variants.tick(t + 1); variants.tick(t + 1.6)
+    return made[#made]
+  end
+  local function got(o, n) for _, e in ipairs(o.sent) do if e.n == n then return e.d end end end
+  local c = stand({ combat = 5, struck = 5, fight = 6, seed = { hp = { c = 4, b = 60 } }, pose = { x = 900, y = 800, z = 70, rotZ = 1.5 },
+    ai = { fight = 100, flee = 0, alarm = 0 }, disp = 12, fx = fx }, 10)
+  check('it stands where it stood', tele[c.id].pos.x == 900 and tele[c.id].pos.y == 800, tostring(tele[c.id].pos.x))
+  local st = got(c, 'mpSetStats')
+  check('with its health and its own mood', st.hp.c == 4 and st.ai.fight == 100 and base[c.id] == 12)
+  check('still under what it was under', under[c.id] == fx)
+  check('the friend it fought has no body here yet: it waits, and does not turn on the first striker', got(c, 'StartAIPackage') == nil)
+  bodies[6] = mk('avatar6')
+  variants.tick(13)
+  local f = got(c, 'StartAIPackage')
+  check('...and goes on with that friend', f ~= nil and f.type == 'Combat' and f.target == bodies[6])
+  local n = #c.sent
+  variants.tick(15); variants.tick(20)
+  check('...once', #c.sent == n)
+  mood[c.id] = { fight = 100, flee = 0, alarm = 0 }
+  local rows = variants.snapshot('0,0')
+  check('the 5 s snapshot says all of it, under the original and the phase', #rows == 1 and rows[1].ref == orig and rows[1].vphase == 'K'
+    and rows[1].x == 10 and rows[1].rotZ == 0.25 and rows[1].ai.fight == 100 and rows[1].disp == 12 and rows[1].fx == fx)
+  c = stand({ combat = 5, struck = 5, fight = false }, 30)
+  check('one that had been calmed does not attack again', got(c, 'StartAIPackage') == nil)
+  c = stand({ combat = 5, pose = { x = 900, y = 800, z = -5000, rotZ = 0 } }, 40)
+  check('one that had fallen through the ground is put on the original\'s spot', tele[c.id].pos.z == 5)
+  check('nothing reported yet: the fight it was forked for', (got(c, 'StartAIPackage') or {}).target == bodies[5])
+  variants.reset()
+  package.loaded['scripts.mp.variants'] = nil
+end
+
 -- OT3-274: ghosts on a viewer's client (scripts/mp/ghosts.lua): a player puppet fades to a local
 -- Chameleon while engaged across phases; a ghost target is a local copy, tagged out of our
 -- physics/melee, driven by ghost-addressed poses, inert, faded out and removed at the end.

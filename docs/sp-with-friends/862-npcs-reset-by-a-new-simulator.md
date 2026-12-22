@@ -36,7 +36,7 @@ A peer that already has the cell loaded does what it did before.
 - Lua runner, "finding 862": the empty snapshot, the lost place, health and mood, the late death, the fight and the
   companion. All of them fail without the fix.
 - The load order was read in the code (`Scene::setSimAnchors`) and fits the live log, where all grants come within
-  two milliseconds of the anchors. No real peer has run this yet: **s2013** does (one blow that kills only an NPC
-  that kept its wounds).
+  two milliseconds of the anchors. No real peer has run this yet: **s2013** does (one blow that kills only a
+  mudcrab that kept its wounds; a townsperson would become a private copy, finding 864).
 
 Needs the peer image (peer Lua).
