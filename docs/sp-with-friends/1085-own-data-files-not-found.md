@@ -20,3 +20,6 @@
 - **Proof:** `server/test/spownfiles.test.ts` runs the page's function with both kinds of picker (failed first). In
   headless Chromium 159 with real directory handles: a folder two above the game was accepted, one without the game got the
   text. Not run: Windows itself, a full start with retail files, and Firefox's folder input in a browser.
+
+**Game proof:** s2148 (not run by the harness yet). Its steps ran on 2026-12-22 in headless Chromium: a folder three above Data Files started the
+retail game in Seyda Neen, one without the game got the text. Windows and Firefox's folder input stay unseen.
