@@ -731,6 +731,10 @@ namespace MWMechanics
         if (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum()))
         {
             const ESM::RefId script = actor.getClass().getScript(actor);
+            // Finding 982: the clan has cast this character out (server clanout.ts): attacked on sight.
+            const std::optional<int> clan = MWMP::avatarCalm(target.getCellRef().getRefNum(), script);
+            if (clan && *clan >= 100)
+                return true;
             const auto& spells = target.getClass().getCreatureStats(target).getSpells();
             if (script.is<ESM::StringRefId>()
                 && MWMP::vampireSpares(script.getRefIdString(),
