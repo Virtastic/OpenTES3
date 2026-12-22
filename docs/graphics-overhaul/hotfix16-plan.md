@@ -176,8 +176,8 @@ Apply order: `hf16-stack-r2.diff` -> `r5-50-lampamb.diff` -> `r5-51-lightquad-fi
 
 ## 8. Pass 322: the one order that applies (replaces section 7's lists)
 
-All in `~/opentes3-work/gfx-diffs-combined/`. Applied in this order without a reject on `835f00fd7`, `31a0a184f`, `0bc4bf81a` and
-`1fa7bff42` (ot3-fan-hf15scen, 2026-12-22, which now holds both WebGPU branches). `hf15-canvas-one-owner` and `hf15-s1712-r2` have landed (`16ec9873a`,
+All in `~/opentes3-work/gfx-diffs-combined/`. Applied in this order without a reject on `835f00fd7`, `31a0a184f`, `0bc4bf81a`,
+`1fa7bff42` and `03ed43bc2` (ot3-fan-hf15scen, 2026-12-22, which now holds both WebGPU branches). `hf15-canvas-one-owner` and `hf15-s1712-r2` have landed (`16ec9873a`,
 `7f720f7fd`). Older versions of these files no longer apply or fail a test: do not use them.
 
 | # | file | why it is new | alone, after 0 |
@@ -203,4 +203,5 @@ All in `~/opentes3-work/gfx-diffs-combined/`. Applied in this order without a re
 2282 pass, 185 skipped, 5 fail. None of the five is from a draft. Three fail on the bare branch too (`1fa7bff42`): `interiorrooms.test.ts` (OT3-875)
 and `s1690plan.test.ts` look for older source text, and `playtest-mq.test.ts` (s996 plan) expects a gold credit that is not paid. The other
 two (`normalgen`, `admin-redesign`) ran 30-40 s on a machine at load 111 and pass when run again. `tsc` is clean, and the key checker passes
-on `1fa7bff42` with the full stack. None of this has been baked or seen in a browser.
+on `1fa7bff42` with the full stack. On `03ed43bc2` the streaming, WebGPU, voice and light tests pass with the full stack (139 tests; the two failures
+are `s1690plan` and `playtest-mq` again, OT3-875 is fixed there). None of this has been baked or seen in a browser.

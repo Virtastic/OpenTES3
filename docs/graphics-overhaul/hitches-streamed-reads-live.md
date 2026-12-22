@@ -40,12 +40,17 @@ hitches at most. Voice and music were in the backlog as OT3-1124 and OT3-1657 wi
 | # | file | reads | total | half / 90% / worst | what covers it |
 |---|---|---|---|---|---|
 | 1 | **voice lines** | 101 | 52.8 s | 0.56 / 0.64 / 0.96 s | V1 below; the prefetch named none |
-| 2 | textures in the archives | 38 | 44.0 s | 0.87 / 1.89 / 7.16 s | OT3-1677 (`31a0a184f`, on the branch), then `t012-travel-prefetch-r3.diff` |
+| 2 | textures in the archives | 38 | 44.0 s | 0.87 / 1.89 / 7.16 s | OT3-1677 (`31a0a184f`) and OT3-2020, 2021 (all on the branch), then `t012-travel-prefetch-r3.diff` |
 | 3 | meshes in the archives | 27 | 32.2 s | 0.90 / 2.61 / 7.94 s | OT3-1922 and 1951 (on the branch), then t012 |
 | 4 | **music** | 20 | 17.7 s | 0.45 / 2.74 / 3.29 s | V2 below; 15 of the 20 are battle tracks |
 | 5 | meshes in our asset pack | 13 | 16.7 s | 0.79 / 1.91 / 5.80 s | as 3 |
 | 6 | loose sound effects (`.wav`) | 7 | 3.9 s | | nothing yet; V1's way would fit, small |
 | 7 | book art, pack textures, game file | 6 | 2.9 s | | nothing; rare |
+
+**How sure the kinds are.** Voices, music, sounds and splashes are loose files, so the line names the file itself. For an archive it named three
+neighbours in the same 2 MB piece, not the file that was read (OT3-2053, `149229784`, fixes that; not live yet). Rows 2, 3, 5 and part of 7 are sorted by
+those neighbours. In all 82 such reads they were of one kind, so the kind is a good guess; the exact file is unknown. Voices lead as one kind of file.
+**All archive reads together are more: 82 reads, 95 s.** Rank them again from the first live logs with OT3-2053.
 
 With no cell yet (loading, so no frozen play): archive textures 74 s, splash screens 55 s (worst 7.7 s), game files 36 s, pack meshes
 28 s, archive meshes 23 s, voices 16 s, archive directories 27 s. The splash is a picture nobody needs to wait for: next in line.

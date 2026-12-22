@@ -3,7 +3,7 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-**One draft order, voices finished, GPU time, moonlight (pass 322):** [`hotfix16-plan.md`](hotfix16-plan.md) section 8 (fourteen drafts, one order, checked on `1fa7bff42`; start with `hf16-0-head-tests.diff`, the branch itself fails three tests), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (every blocking read ranked; voice and music drafts finished, late lines decided), [`webgpu-gpu-time.md`](webgpu-gpu-time.md) (OT3-1893 drafted), [`low-tier-looks.md`](low-tier-looks.md) (low interiors drafted; s989 gets two rooms), [`night-light-from-masser.md`](night-light-from-masser.md) (row 65: the best look per millisecond left, and it saves time on moonless nights).
+**One draft order, voices finished, GPU time, moonlight (pass 322):** [`hotfix16-plan.md`](hotfix16-plan.md) section 8 (fourteen drafts, one order, checked on `03ed43bc2`; start with `hf16-0-head-tests.diff`, the branch itself fails three tests), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (every blocking read ranked; voice and music drafts finished, late lines decided), [`webgpu-gpu-time.md`](webgpu-gpu-time.md) (OT3-1893 drafted), [`low-tier-looks.md`](low-tier-looks.md) (low interiors drafted; s989 gets two rooms), [`night-light-from-masser.md`](night-light-from-masser.md) (row 65: the best look per millisecond left, and it saves time on moonless nights).
 
 **Wrong numbers, wrong canvas, real hitches (pass 321):** [`canvas-size-one-owner.md`](canvas-size-one-owner.md) (the 36 MP canvas is the DPR applied twice; OT3-1799 hides it from the canvas but not from the engine; draft fix, **land before the hotfix 15 proof**), [`used-memory-rebase.md`](used-memory-rebase.md) (every `usedMb` conclusion: what falls, what stands, how to measure again), [`low-tier-looks.md`](low-tier-looks.md) (what low can afford on WebGPU, three next improvements; rows 63-64), [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md) (78% of live hitches hold a blocked streamed read; voice lines lead; draft `v1-voice-no-block.diff`). s1712 rewritten in [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md).
 
@@ -45,7 +45,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 **Round 3 (pass 293):** [`round3-candidates.md`](round3-candidates.md) — top 6 after round 2: distant land quality, wind sway, shoreline tint, night sky, SMAA 1x, groundcover spike (DECISIONS-PENDING rows 39-44). **Pass 294:** rows 39-43 decided yes (hotfix 16); ready diffs `r3-39-distantland`, `r3-40-wind`, `r3-41-shore`, `r3-42-stars`, `r3-43-smaa` in `~/opentes3-work/gfx-diffs-combined/` (apply in that order).
 
-## 1. Open top 10 (pass 322, 2026-12-22, head `1fa7bff42`)
+## 1. Open top 10 (pass 322, 2026-12-22, head `03ed43bc2`)
 
 **Where things stand.** Live: hotfix 13 (engine `541aa95e601e`) plus the live-config WebGPU default (row 29).
 **Hotfix 15 (built, proof window open):** rank1-all, god rays + haze, real water/HDR/eye adaptation/SSAO, iGPU cap,
