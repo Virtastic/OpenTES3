@@ -53,7 +53,7 @@ if (near > 0.0) {
   shader key** (a uniform branch). Engine rebake and WGSL bake.
 - **Tiers:** mid and high; low after its GPU time is known ([`low-tier-looks.md`](low-tier-looks.md)). Switch `?grain=0|1`, `[fx] off grain`.
 - **Risk:** the look (row 67); sparkle under movement if the fade is too early. None for multiplayer.
-- **Proof:** s1280 pairs in the Balmora Mages Guild, a Vivec canton, the ground at the Seyda Neen dock; `gpuMs` with `g1-gpu-time.diff`.
+- **Proof:** s1280 pairs in the Balmora Mages Guild, a Vivec canton, the ground at the Seyda Neen dock; `gpuMs` (OT3-1893).
 
 ## 2. A better stretching filter (small, P3)
 

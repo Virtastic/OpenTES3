@@ -58,7 +58,7 @@ those neighbours. In all 82 such reads they were of one kind, so the kind is a g
 **All archive reads together are more: 82 reads, 95 s.** Rank them again from the first live logs with OT3-2053.
 
 With no cell yet (loading, so no frozen play): archive textures 74 s, splash screens 55 s (worst 7.7 s), game files 36 s, pack meshes
-28 s, archive meshes 23 s, voices 16 s, archive directories 27 s. The splash is a picture nobody needs to wait for: next in line.
+28 s, archive meshes 23 s, voices 16 s, archive directories 27 s. The splash is a picture nobody needs to wait for: fixed on the branch the same day (OT3-1231, `96957270c`), not live.
 
 Counted by file name, 132 reads were voices, in 16 of the 43 sessions that sent streaming telemetry. The time hardly depends on the
 file: it is a round trip, not size. The edge answers this machine in 0.10-0.15 s, so some 0.4 s of each wait is unexplained and was not

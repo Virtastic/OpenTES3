@@ -118,7 +118,8 @@ fails**, so everything below comes from three scenarios, s1713 (Seyda Neen, a co
 | s1726, a room | 205-218 | 8.9-36.5 ms | 529 ms | 0.44-0.8 ms |
 
 What can be taken from it: handing a frame over takes under 1 ms even at 1,600 draws; the rest of the frame is elsewhere. The three failures: s1713 waits for a log line that the scenario
-got wrong (fixed by `0eb140d52`); s1717 says "B's fireball never reached the scamp on the peer: nothing was tested"; s1726 says
-"the package came back: this run does not test the cut". No message is about the picture. The half-second frames in s1726 are not explained.
+got wrong (fixed by `0eb140d52`); s1717 ("nothing was tested") cast a spell the server refuses (corrected in `e0b8f6e9f`); s1726
+("the package came back") met the login repair, which is no part of its check (`0ec72ba60`). None is about the picture; none has run again. The half-second frames in
+s1726 are not explained. Another lane found that 4 of 12 boots stood about three minutes on the loading screen (OT3-2223, `8c5a781ca`): not a graphics fault, but leave such boots out of any loading time.
 
 **No screenshots yet**, so no look has been judged. `phases=` (OT3-1825) is on the build, but its line is not printed into these logs: read it from s1770's own output.

@@ -3339,4 +3339,5 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `low-tier-looks.md`: a budget at 30 fps (row 68). Two live sessions "at 24 fps" fit a 24 Hz screen, not a slow machine.
 - `upstream-rendering-since-fork.md`: 290 merges since September. Draft `up-5506-lua.diff` (`e13d5e0de790`, OT3-2211); !5790 for the main-thread lane (OT3-2212).
 - `hotfix15-webgpu-proof.md` section 5: the first lines from the proof of `0bc4bf81a`. No screenshots or graphics scenarios yet.
+- Landed by other lanes during the pass: GPU time on WebGPU (OT3-1893), travel prefetch (OT3-1697), loading pictures (OT3-1231). Ranks 3 and 10 changed for it.
 - INDEX first screen rewritten, older pass summaries moved under section 3. Notes only; no bake, sweep, push or deploy.

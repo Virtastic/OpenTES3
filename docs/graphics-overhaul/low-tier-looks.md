@@ -100,7 +100,7 @@ are the earlier estimates of this note. With 1 to 9 a low machine has warm rooms
 **Still not for low:** building and tree shadows (hundreds of draws: main thread), swaying plants (they leave the merged batches), people drawn further out (25 draws each),
 SSAO, HDR, god rays, generated maps (memory and passes).
 
-**Next step:** land `g1-gpu-time.diff`, then run s989 low with 1, 2, 3, 6, 7, 10 on and off. The Arc gives the main-thread half; the GPU half needs `gpuMs` from live integrated GPUs for a week.
+**Next step:** GPU time is in code since today (OT3-1893, `5dd422188`): on the next bake run s989 low with 1, 2, 3, 6, 7, 10 on and off. The Arc gives the main-thread half; the GPU half needs `gpuMs` from live integrated GPUs for a week.
 
 ## How to measure
 

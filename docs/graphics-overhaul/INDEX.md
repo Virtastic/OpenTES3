@@ -3,13 +3,13 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## Status (pass 323, 2026-12-22, branch `ot3-fan-hf15scen` at `2e333f582`)
+## Status (pass 323, 2026-12-22, branch `ot3-fan-hf15scen` at `355eb026c`)
 
 - **Live:** hotfix 13 (`541aa95e601e`), WebGPU by default.
 - **Being proven:** candidate `0bc4bf81a` (hotfix 15 and what followed). Ten scenarios have a result and none was written to judge graphics. In the three whose logs show it, no shader was
   missing; in the one that counts them, at most 2 pipelines were made in a frame, as predicted. The graphics scenarios, pictures and the 30-bot crowd come later ([`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md), end).
 - **In code on the lanes, not baked:** lamp light, soft skin on low, lamp-aimed shadows, contact shadows, moonlight, distant land, sea wind, shore, stars, plants in the wind, grass tint,
-  voices and music that never block, and travel that fetches its landing first (OT3-1697, `a79c1ea07`). **Two approved drafts are left:** SMAA (`r3-43`) and shafts of light indoors on mid (`r4-47`).
+  voices and music that never block, travel that fetches its landing first (OT3-1697, `a79c1ea07`), and GPU time on WebGPU (OT3-1893, `5dd422188`). **Two approved drafts are left:** SMAA (`r3-43`) and shafts of light indoors on mid (`r4-47`).
 - **Decisions waiting: seven**, in plain words at the top of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md). The one that matters most: **may we re-order the files inside the hosted archives?** (row 66)
 
 ## 1. Open top 10
@@ -20,7 +20,7 @@ Order: stability on WebGPU first (a failure there is a blank world), then what l
 |---|---|---|---|---|---|
 | 1 | **Prove the WebGPU set** on one bake | a world that always draws | running | `0bc4bf81a` | [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) |
 | 2 | **Archives in play order** (OT3-2208), with a new first-download list | first loads in a quarter of the time (measured on a bench) | half a day, one recording, a release | tool written; row 66 | [`loading-archive-order.md`](loading-archive-order.md) |
-| 3 | **GPU time on WebGPU** (OT3-1893) | nothing yet; without it every look's cost is a guess | land a draft | `g1-gpu-time.diff`, nobody has it | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
+| 3 | **Read GPU time** (OT3-1893): each look on and off on the next bake, then a week of live laptops | nothing by itself; until then every look's cost is a guess | one s989 run, one log query | landed today, not baked | [`webgpu-gpu-time.md`](webgpu-gpu-time.md) |
 | 4 | **The before and after pictures** (s2005, s2009), then rows 60-63 and 65 | moonlight, a sea with weather, rooms on low | two runs, five answers | in code, off | [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) |
 | 5 | **Upstream's Lua and Bullet savings** (OT3-2211, OT3-2212) | smoother towns, most with friends (upstream's figures, none of ours) | land a draft; port one by hand, 2 days | `up-5506-lua.diff` | [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md) |
 | 6 | **A blocked read asks for its own bytes first** (OT3-2209) | shorter freezes when something new comes into view; slow lines most | 1-2 days, page only | designed | [`loading-archive-order.md`](loading-archive-order.md) step 4 |
@@ -29,7 +29,7 @@ Order: stability on WebGPU first (a failure there is a blank world), then what l
 | 9 | Memory measured again, then texture copies freed by default (OT3-1653) | fewer lost tabs on 8 GB | one bake, 3 runs | `?wgunref=1` in code | [`used-memory-rebase.md`](used-memory-rebase.md) |
 | 10 | Shaders ready per cell, and a list shipped with the game (W10, W11) | fewer first-look hitches | 2.5-3 days | only 10% of live hitch windows made a pipeline; read the proof's counts first | [`webgpu-prewarm-per-cell.md`](webgpu-prewarm-per-cell.md) |
 
-**Moved since pass 322.** In: 2, 5, 6, 7, 8. Out: voices and music (landed), low interiors and moonlight (landed, now in 4), PBR proof (part of 1), travel prefetch (landed today by another lane, with party
+**Moved since pass 322.** In: 2, 5, 6, 7, 8. Changed: 3, whose code landed today, so what is left is to read it. Out: voices and music (landed), low interiors and moonlight (landed, now in 4), PBR proof (part of 1), travel prefetch (landed today by another lane, with party
 Follow added and the Interventions left out), local-map redraw (1-3 ms by estimate, still row 7). Down: shaders per cell 9 -> 10. **One draw per person's body (OT3-1114) is dropped to P3**: live numbers and a timing show nothing is
 left of its saving ([`characters-up-close.md`](characters-up-close.md) section 7).
 
