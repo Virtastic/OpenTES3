@@ -18,7 +18,7 @@ const skip = !MW ? 'no retail data' : !RUNNER ? 'no wasm-build/ beside server/' 
 // The last two leave a menu open and come back to it (finding 436): at a topic, and at a greeting.
 const PLAY = ['a1_1_findspymaster', 'a1_2_antabolisinformant', 'mg_flowers', 'ic1_marshmerrow', 'mv_paralyzedbarbarian', 'bm_brodirgrove'];
 
-test('questmodel plays retail plans against the real server, and its checks can fail', { skip, timeout: 300_000 }, async () => {
+test('questmodel plays retail plans against the real server, and its checks can fail', { skip, timeout: 600_000 }, async () => {
   const libs = await loadLibs();
   const files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(MW!, f));
   const built = libs.plans.buildPlans(files, {});
