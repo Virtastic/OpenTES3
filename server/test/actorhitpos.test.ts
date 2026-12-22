@@ -52,4 +52,9 @@ test('ActorStatsDynamic hit position: bounded, rounded, else stripped', async (t
     send({ x: 1, y: 2, z: 3, by });
     assert.deepEqual((await next())['hit'], { x: 1, y: 2, z: 3 }, `by ${JSON.stringify(by).slice(0, 20)} is dropped, the point kept`);
   }
+
+  // Finding 639: what last wounded it, for who comes later: a record id or nothing.
+  const was = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, was: v } as never); return (await next())['was']; };
+  assert.equal(await was('solvistapp'), 'solvistapp');
+  for (const v of ['x'.repeat(200), 7, '', { a: 1 }]) assert.equal(await was(v), undefined);
 });

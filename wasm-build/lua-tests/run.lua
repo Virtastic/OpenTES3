@@ -5374,6 +5374,13 @@ do
     actors.noteHitPos(mob, 1, 2, 3, 'solvistapp')
     h = actors._takeHitPos(mob, true)
     check('finding 633: ...in either order', h and h.by == nil)
+    -- Finding 639: who comes into the fight later hears what last wounded it, not only that it is wounded.
+    actors.noteHitPos(mob, 1, 2, 3, 'Solvistapp')
+    actors._takeHitPos(mob, true)
+    check('finding 639: a report without a blow still knows what an NPC last struck it with', actors.lastBlowBy(mob) == 'solvistapp')
+    actors.noteHitPos(mob, 1, 2, 3)
+    check('finding 639: ...and no weapon once a player struck last', actors.lastBlowBy(mob) == nil)
+    actors._takeHitPos(mob, true)
     actors.noteHitPos(mob, 'x', 2, 3)
     check('a non-number point is ignored', actors._takeHitPos(mob, true) == nil)
   end
@@ -5431,7 +5438,7 @@ do
   check('...and without hit falls back to the body point (after the hit branch)', hitAt ~= nil and bodyAt ~= nil and bodyAt > hitAt)
   local a = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('the bar report carries hit and the watcher passes it to MP_Stats',
-    a:find('ft = dyn.ft, hit = hit }', 1, true) ~= nil and a:find('ft = data.ft, hit = data.hit }', 1, true) ~= nil)
+    a:find('ft = dyn.ft, hit = hit,', 1, true) ~= nil and a:find('ft = data.ft, hit = data.hit, was = data.was }', 1, true) ~= nil)
   package.loaded['scripts.mp.actors'] = nil
 end
 
@@ -15988,6 +15995,13 @@ do
   notes = {}
   pup.eventHandlers.MP_Stats({ hp = { c = 80, b = 100 }, ft = { c = 100, b = 100 }, hit = { x = 1, y = 2, z = 3 } })
   check('finding 633: a player\'s blow names no weapon here (the peer\'s verdict does, for the one who swung)', #notes == 0)
+  -- Finding 639: a page reload in the middle of the fight. The body stands here whole and falls to the simulator's value.
+  check('finding 639: a later report without a blow notes nothing', (function()
+    pup.eventHandlers.MP_Stats({ hp = { c = 70, b = 100 }, ft = { c = 90, b = 100 }, was = 'solvistapp' }); return #notes == 0 end)())
+  local late = load({ actorKey = 'late' })
+  hp.current = 100
+  late.eventHandlers.MP_Stats({ hp = { c = 60, b = 100 }, ft = { c = 90, b = 100 }, was = 'solvistapp' })
+  check('finding 639: the first health this body hears of names what wounded it', #notes == 1 and notes[1].id == 'solvistapp' and notes[1].hpAt == 100, #notes)
   -- The peer's miss, routed here by combat.lua: vanilla's miss cue on this body.
   reset()
   pup.eventHandlers.mpBlowMissed({})

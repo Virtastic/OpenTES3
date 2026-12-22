@@ -613,7 +613,8 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                             local hit = deps.takeHitPos and deps.takeHitPos(v.obj, t.statsHp ~= nil and bars.hp.c < t.statsHp) or nil
                             t.statsHp = bars.hp.c
                             mp.sendEvent('ActorStatsDynamic', { cellKey = cellKey, epoch = epoch, ref = v.orig,
-                                vphase = v.phase, hp = bars.hp, mp = bars.mp, ft = bars.ft, hit = hit })
+                                vphase = v.phase, hp = bars.hp, mp = bars.mp, ft = bars.ft, hit = hit,
+                                was = bars.hp.c < bars.hp.b and deps.lastBlowBy and deps.lastBlowBy(v.obj) or nil })
                         end
                     end
                 end

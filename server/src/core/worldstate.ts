@@ -365,6 +365,8 @@ function coord(v: LValue | undefined): number | undefined {
 // puppet bleeds at the contact point. Cosmetic: only a finite in-world x/y/z, in whole units,
 // travels; anything else is stripped and the bars relay without it.
 function boundHitPos(out: Record<string, JsLike>): void {
+  const was = out['was']; // finding 639: what an NPC last wounded it with
+  if (was !== undefined && !(typeof was === 'string' && was.length > 0 && was.length <= 64)) delete out['was'];
   const h = out['hit'];
   if (h === undefined) return;
   const t = h !== null && typeof h === 'object' && !Array.isArray(h) ? h as Record<string, JsLike> : undefined;

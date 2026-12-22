@@ -1321,9 +1321,9 @@ return guard.script(waking({
             end
             -- Finding 633: another actor's blow landed there. A client-class script here asks HitOnMe and
             -- compares the health in the same frame (ValbrandrDraugr), so it is noted before the bar falls.
-            if type(data.hit) == 'table' and type(data.hit.by) == 'string' then
-                pcall(mp.notePcHit, self.object, data.hit.by, true, true)
-            end
+            -- Finding 639: the first health this body hears of (a reload, or a friend who comes later) is a fall too.
+            local by = type(data.hit) == 'table' and data.hit.by or (not statsSeen and data.was) or nil
+            if type(by) == 'string' then pcall(mp.notePcHit, self.object, by, true, true) end
             local hpDrop = apply(d.health(self), data.hp)
             local resync = not statsSeen
             statsSeen = true
