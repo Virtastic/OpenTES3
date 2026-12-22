@@ -67,3 +67,21 @@ cache is bounded; what it adds to the engine's memory cannot be read from the li
 
 Not lowered: 128 pieces instead of 192 on 8 GB machines would save 128 MB and was measured to stall (August: 2.7 s against 1.9 s
 in Balmora), and freezes are the other complaint.
+
+## What a door holds at once (calculated, 2026-12-22)
+
+`changeToInteriorCell` unloads the old cells first, but their models and textures stay in the resource cache for 5 s
+(`cache expiry delay`), so for those seconds both places are in memory. Letting go of everything before the load could save at most the
+smaller of the two, and that is the room. All 1,325 interiors of the retail files with the asset pack on top, each counted
+as its models three times (as read, for drawing, for collision) and its textures twice (memory and GPU):
+
+| | models | textures | together |
+|---|---|---|---|
+| the largest room (Ald-ruhn, Guild of Mages) | 5.4 MB | 2.9 MB | 21.9 MB |
+| the middle one | | | 4.9 MB |
+| for comparison, Seyda Neen, 5x5 cells | 10.5 MB | 6.7 MB | 44.9 MB |
+
+No room is over 25 MB, on any tier, since a room does not depend on the view distance. Not counted: the bodies of the people in it
+and each object's own node (some 435 objects at most in the rooms above). Those would have to be four times the rest to reach
+100 MB. **Nothing was changed:** an earlier release would save about 20 MB and make the way back out read everything again. Not
+calculated: a journey from one place outdoors to another, where the smaller of the two is a town with its distant land.
