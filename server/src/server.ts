@@ -153,7 +153,7 @@ import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer, type CellOwnership } from './peers/regions';
 import { RemotePeers } from './peers/remotepeer';
 import { ClusterMap, isSpareKey, spareKey, type ClusterAction, type ClusterStats } from './peers/cluster';
-import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
+import { parseExterior, isChargenCell, isChargenArea, CHARGEN_EXTERIORS, cellsVisible } from './core/movement';
 import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
@@ -2369,6 +2369,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Approved cosmetic mods (meshes/textures) may differ between players; record-bearing
 
   const ctx: ServerCtx = {
+    // OT3-1063 finding 552: the opening's own cells only (its two rooms are local to each engine).
+    creationRestarted: (charId) => {
+      if (!playerStore.startOver(charId, isChargenArea)) { log('warn', 'player.creation_over_played_record', { charId }); return; }
+      world.forgetCharacter(charId, CHARGEN_EXTERIORS);
+      afterRestore?.(charId);
+    },
     // OT3-1063 finding 063: [persist] abilityRepair (report by default; apply is the maintainer's).
     abilityRepair: (charId, doc) => { abilityRepairAtLogin(config.persist.abilityRepair, contentTable, charId, doc,
       (fn) => playerStore.update(charId, (d) => { fn(d); repairBases(d); }, 'now'), (ev, f) => log('info', ev, f)); },

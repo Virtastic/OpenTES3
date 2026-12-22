@@ -72,6 +72,9 @@ export function isChargenArea(cellKey: string | undefined): boolean {
   return e !== null && Math.abs(e.x + 2) <= 1 && Math.abs(e.y + 9) <= 1;
 }
 
+/** The exteriors of isChargenArea: the dock, the courtyard and the cells around them. */
+export const CHARGEN_EXTERIORS: readonly string[] = [-3, -2, -1].flatMap((x) => [-10, -9, -8].map((y) => `${x},${y}`));
+
 export function parseExterior(cellKey: string): { x: number; y: number } | null {
   const m = EXTERIOR_RE.exec(cellKey);
   return m ? { x: parseInt(m[1]!, 10), y: parseInt(m[2]!, 10) } : null;

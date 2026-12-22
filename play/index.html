@@ -3731,7 +3731,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        //                           restores position/stats/inventory on auth (M2 record).
        // Hash read here works: this IIFE runs at script parse, before preRun scrubs it.
        if (bootParam('mp')) {
-         if (/[#&]mpnew=1/.test(location.hash || '')) { window.__omwNewGame = true; return ['--skip-menu', '--new-game']; }
+         // A NEW GAME NEVER RESUMES (finding 552). Reloaded in creation after a crash (no goodbye was
+         // sent, so the server still held the seat), the fresh engine presented the old page's resume
+         // token and was put back in the courtyard with no name, race or papers. It logs in instead.
+         if (/[#&]mpnew=1/.test(location.hash || '')) {
+           try { sessionStorage.removeItem('opentes3:resume'); localStorage.removeItem('opentes3:resume'); } catch(e){}
+           window.__omwNewGame = true;
+           return ['--skip-menu', '--new-game'];
+         }
          // Returning character: the default start, behind __omwAwaitRestore's held loading
          // screen until the server's record has teleported us (no --start: backlog 406).
          return ['--skip-menu'];

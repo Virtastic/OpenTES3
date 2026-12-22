@@ -690,6 +690,25 @@ export class PlayerStore {
   }
   allowSaves(key: string): void { this.creating.delete(key); }
 
+  /** OT3-1063 finding 552: CREATION STARTED AGAIN. A page reloaded in the opening boots a new game
+   *  under the same provisional id, so what the first run left under that id (a doc still in memory,
+   *  or the row the sweep wrote once that session had closed) is not this character's: its facts,
+   *  topics and globals would be filed on the finished one. Never a character with a slot (the
+   *  caller's check); a doc that stands outside the opening's cells is somebody who played on
+   *  without a slot (the slots were full), and is kept. Returns whether the run starts clean. */
+  startOver(key: string, inOpening: (cellKey: string | undefined) => boolean): boolean {
+    const old = this.cache.get(key) ?? this.loadSync(key);
+    if (!old) return true;
+    if (old.position && !inOpening(old.position.cellKey)) return false;
+    this.forget(key);
+    clearTimeout(this.debounce.get(key));
+    this.debounce.delete(key);
+    try {
+      for (const t of ['players', 'player_facts', 'player_rev']) this.db.prepare(`DELETE FROM ${t} WHERE key = ?`).run(key);
+    } catch (err) { log('warn', 'players.start_over_failed', { player: key, error: String(err) }); }
+    return true;
+  }
+
   private cache = new Map<string, PlayerDoc>(); // key = account nameLower
   private dirty = new Set<string>();
   private debounce = new Map<string, NodeJS.Timeout>();

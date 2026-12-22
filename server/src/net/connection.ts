@@ -311,6 +311,8 @@ export interface ServerCtx {
   /** OT3-1063 finding 063: judge (and per [persist] abilityRepair, repair) a stored character's
    *  base attributes lowered by a corpse's lost abilities, before the Welcome carries them. */
   abilityRepair?(charId: string, doc: PlayerDoc): void;
+  /** OT3-1063 finding 552: this id's character creation starts again from nothing. */
+  creationRestarted?(charId: string): void;
   stateCtx: StateCtx;
   world: WorldState;
   combat: Combat;
@@ -3097,7 +3099,12 @@ export class Connection implements Peer {
     // works out which is which from evidence (a journal entry, or a position outside the
     // chargen cells) and self-migrates the flag; this reuses that answer rather than
     // second-guessing it. Cleared when ChargenComplete arrives (below).
-    else if (this.creationInProgress) this.ctx.players.suppressSaves(this.player.charId);
+    else if (this.creationInProgress) {
+      // Finding 552: an id with no slot that logs in (a resume goes on in the same engine) is a page
+      // that just booted a new game: a first creation, or one started again by a reload.
+      if (this.provisionalCharId !== undefined && op !== 'resume') this.ctx.creationRestarted?.(this.player.charId);
+      this.ctx.players.suppressSaves(this.player.charId);
+    }
     // Finding 550: taken over from a session still in creation, whose release no longer clears it.
     else this.ctx.players.allowSaves(this.player.charId);
     // Visible to authority: a cell with a player still creating their character must NOT be

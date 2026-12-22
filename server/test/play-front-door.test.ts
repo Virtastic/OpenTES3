@@ -91,7 +91,7 @@ test('chargenDone drops mpnew from the address bar too: the ownership reboot lea
   // creation booting --skip-menu --new-game on a finished character.
   srcMatch(index, /hf\.push\('mplocker=' \+ encodeURIComponent\(TOKEN\), 'mwdata=1'\);[\s\S]{0,400}?history\.replaceState\(null, '', location\.pathname \+ location\.search \+ '#' \+ hf\);\s*location\.reload\(\);/,
     'the ownership reboot no longer leaves its fragment in the address bar: this guard may be moot');
-  srcMatch(index, /if \(\/\[#&\]mpnew=1\/\.test\(location\.hash \|\| ''\)\) \{ window\.__omwNewGame = true; return \['--skip-menu', '--new-game'\]; \}/,
+  srcMatch(index, /if \(\/\[#&\]mpnew=1\/\.test\(location\.hash \|\| ''\)\) \{[\s\S]{0,200}?window\.__omwNewGame = true;\s*return \['--skip-menu', '--new-game'\];\s*\}/,
     'the boot arguments no longer read mpnew from location.hash');
   const m = /OT3-688 MPNEW-HASH: BEGIN([\s\S]*?)OT3-688 MPNEW-HASH: END/.exec(index);
   assert.ok(m, 'one delimited block');

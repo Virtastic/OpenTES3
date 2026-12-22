@@ -22,7 +22,7 @@ import { peekActorMoveBatchEpoch } from '../proto/movement';
 import { MSG_ACTOR_MOVE_BATCH, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { Authority, snapshotEntryKey, snapshotWithHomes, withoutSnapshotActor, type ActorSnapshot } from './authority';
 import { CellQueue } from '../world/cellqueue';
-import { CellStore, cellMapFull, depositsOver, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
+import { CellStore, cellMapFull, depositsOver, emptyCellDoc, pruneCharacters, type CellDoc, type ContainerItems } from '../persist/cellstore';
 import { log } from '../log';
 import { levStockIds } from './organic-loot';
 import { cureCheck } from './curecheck';
@@ -6337,6 +6337,18 @@ export class WorldState {
     ops: { player: Player; body: LTable }[];
     timer: ReturnType<typeof setTimeout>;
   }>();
+  /** OT3-1063 finding 552: a creation started again: what its first run took, opened or unlocked in
+   *  these cells is there again (the ring in the courtyard barrel, which the captain's door asks for). */
+  forgetCharacter(charId: string, cellKeys: Iterable<string>): void {
+    for (const cellKey of cellKeys) this.enqueue(async () => { // behind the first run's own last ops there
+      if (!this.cells.has(cellKey)) return;
+      const n = pruneCharacters(await this.cells.get(cellKey), (id) => id === charId);
+      if (n === 0) return;
+      this.cells.markDirty(cellKey);
+      log('info', 'world.creation_restarted', { charId, cellKey, entries: n });
+    }, cellKey);
+  }
+
   setContainerSeeding(waitMs: number, fallback: boolean): void {
     this.seedWaitMs = Math.max(0, waitMs);
     this.seedFallback = fallback;
