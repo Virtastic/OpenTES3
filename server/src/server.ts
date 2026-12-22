@@ -71,6 +71,7 @@ import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
 import { DeathWait, RESPAWN_DELAY_DEFAULT_SEC } from './core/deathwait';
 import { Stuck } from './core/stuck';
+import { questPlaceEntry } from './core/questplace';
 import { OwnWater } from './core/ownwater'; // OT3-943
 import { Mail } from './core/mail'; // OT3-650
 import { MailStore } from './persist/mailstore';
@@ -2143,6 +2144,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     inCombat: (p) => busy.inCombat(p.id),
     downed: (p) => downed?.isDowned(p.id) ?? false,
     talking: (p): boolean => quests.holdsDialogue(p.id), // OT3-1063 finding 302
+    questHeld: (p) => questPlaceEntry(p.cellKey, playerStore.getCached(p.charId)?.journal) !== undefined, // finding 692
     // OT3-450: the group travel fare comes off the server's copy of the pack (trades is built
     // below; this runs only on a PartyFollow, long after both exist).
     chargeGold: (p, gold, reason) => trades.charge(p, [{ id: GOLD_ID, n: gold }], reason) === 'ok',
@@ -2325,6 +2327,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     inDuel: (p) => pvpConsent.inDuel(p.id),
     talking: (p) => quests.talkingOrJustTalked(p.id),
     savedDoor: (p) => playerStore.getCached(p.charId)?.lastDoor,
+    questPlace: (p) => questPlaceEntry(p.cellKey, playerStore.getCached(p.charId)?.journal), // finding 692
     // Respawn's own places, in respawn's order (plugins/builtin/respawn.ts respawnNow).
     fallbacks: (p) => {
       const town = playerStore.getCached(p.charId)?.settlement;

@@ -72,6 +72,9 @@ export interface StuckDeps {
   savedDoor?(p: Player): Point | undefined;
   /** Respawn's places for this character, in respawn's order (may be empty). */
   fallbacks(p: Player): { via: string; at: Point }[];
+  /** Finding 692: the arrival spot of the place this character was sent into once (questplace.ts), or
+   *  undefined. Inside it nothing may take them out: they could not come back. */
+  questPlace?(p: Player): Point | undefined;
   /** OT3-534: `at` when dry, the cell's nearest dry landing, or undefined. Absent = all dry. */
   dry?(at: Point): Point | undefined;
   tell(p: Player, m: Msg): void; // OT3-721: a coded server line
@@ -163,10 +166,13 @@ export class Stuck {
     const here = where(p);
     if (!here) return undefined;
     const door = p.lastDoor ?? this.d.savedDoor?.(p);
+    const held = this.d.questPlace?.(p);
     const candidates = [
       ...(p.arrival && p.arrival.cellKey === here.cellKey ? [{ via: 'arrival', at: p.arrival }] : []),
-      ...(door ? [{ via: 'last_door', at: door }] : []),
-      ...this.d.fallbacks(p),
+      ...(held ? [{ via: 'quest_place', at: held }] : [
+        ...(door ? [{ via: 'last_door', at: door }] : []),
+        ...this.d.fallbacks(p),
+      ]),
     ];
     for (const c of candidates) {
       if (isChargenCell(c.at.cellKey)) continue;

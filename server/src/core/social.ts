@@ -194,6 +194,9 @@ interface SocialDeps {
   /** OT3-450: a player who may not be moved or move someone right now (summon). */
   inCombat?(player: Player): boolean;
   downed?(player: Player): boolean;
+  /** Finding 692: this player is in a place their open quest sent them into once (questplace.ts):
+   *  a party teleport would leave them outside for good. Vanilla turns teleporting off there. */
+  questHeld?(player: Player): boolean;
   /** OT3-1063 (finding 302): the player holds an NPC conversation (a DialogueLock). */
   talking?(player: Player): boolean;
   /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
@@ -1216,7 +1219,7 @@ export class Social {
     // end in chargen, combat or downed, and the host's cell must take arrivals.
     const why = this.summonBlocked(player) ?? this.summonBlocked(host);
     if (why) return { ok: false, reason: why };
-    if (this.summonDenied(host.cellKey)) return { ok: false, reason: 'no_teleport' };
+    if (this.summonDenied(host.cellKey) || this.d.questHeld?.(player)) return { ok: false, reason: 'no_teleport' };
     this.d.store.removeInvite(fromAcct, player.accountKey);
     return { ok: true, cellKey: host.cellKey, x: host.pose.x, y: host.pose.y, z: host.pose.z };
   }
@@ -1636,7 +1639,7 @@ export class Social {
     const land = moved ? offer.dest! : { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z };
     const why = (moved ? undefined : this.summonBlocked(leader)) ?? this.summonBlocked(player);
     if (why) return later(why);
-    if (this.summonDenied(land.cellKey)) return 'no_teleport';
+    if (this.summonDenied(land.cellKey) || this.d.questHeld?.(player)) return 'no_teleport';
     let fare = offer.fare, paid = 0;
     if (fare > 0 && this.d.chargeGold) {
       if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return later('cannot_afford');
@@ -1673,7 +1676,7 @@ export class Social {
     if (this.d.store.blockedEitherWay(me, targetAcct)) return 'blocked';
     const why = this.summonBlocked(player) ?? this.summonBlocked(target);
     if (why) return why;
-    if (this.summonDenied(player.cellKey)) return 'no_teleport';
+    if (this.summonDenied(player.cellKey) || this.d.questHeld?.(target)) return 'no_teleport';
     const now = this.d.now();
     const last = this.lastSummonAt.get(me);
     if (last !== undefined && now - last < rules.cooldownMs) return 'cooldown';
