@@ -24,6 +24,14 @@ files as stored, without generated maps). Memory does not forbid sharper ones.
 
 ## 1. The texture's own grain (recommended)
 
+> **Drafted in pass 324: `~/opentes3-work/gfx-diffs-combined/self-grain.diff`, off on every tier until row 67 is answered (`?grain=1` shows it).** What changed against the text below:
+> - **The list is 184 names, not a rule by word.** With the evenness test alone bricks showed small bricks inside them, `tx_imp_plain_01` lines and
+>   `tx_wall_stone_01` stones in stones. A second test throws out textures with a joint or a seam (a row or column that stands out by 1.6 times the average detail). So brick, tile and jointed walls stay as they are,
+>   and the shares of 60-72% below are too high; they were not worked out again. Tool: `grain/grain-scan.mjs`. About 8 of the 184 were looked at, enlarged six times: docks, grass, two cobblestones, Dwemer wall, cave rock, stucco, thatch. All good.
+> - **The ground near the player is drawn by `terrain_layers.frag`, not `terrain.frag`:** up to four layers in one pass, so up to 8 more reads there, not 2. The cost on the ground is therefore above the estimate below. Measure it with `gpuMs` before it goes on for low.
+> - Pieces merged into a texture atlas have no name of their own and get no grain.
+
+
 Close up, multiply the surface by the texture's own fine structure at four times the frequency: itself at `uv * 4` divided by its own mip two levels
 down, brightness only, limited to 0.7-1.35. It fades in from 2x to 4x stretching, so nothing changes further off.
 

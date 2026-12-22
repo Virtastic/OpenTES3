@@ -5,6 +5,17 @@
 > stood still **448 s in 9.7 visible hours**, in 6,859 reads; the named ones explain about 170 s of it. The "unexplained 0.4 s" is not a sleeping connection
 > (checked). V1 and V2 have landed (`50cbf9048`, `99acc249a`). What removes the rest: [`loading-archive-order.md`](loading-archive-order.md).
 
+> **Pass 324: what a long frame waits for.** 6,602 five-second windows of 216 h, WebGPU, by the worst frame in the window (measured):
+>
+> | worst frame | windows | the game waited for a file (50 ms or more) | a new shader, no wait | neither |
+> |---|---|---|---|---|
+> | 0.2 s or more | 739 | **75%** | 6% | 19% |
+> | 0.4 s or more | 432 | 81% | 5% | 14% |
+> | 1 s or more | 98 | 80% | 10% | 10% |
+>
+> With no wait at all 2% of windows have a frame of 0.2 s; with 50-100 ms of waiting 48%; above 250 ms nearly all (98.5-100%). The voices and music that led
+> the list are fixed in this release. What helps the rest is [`loading-archive-order.md`](loading-archive-order.md), step 4 (drafted) and step 1 (row 66).
+
 OT3-1065, notes only. Live telemetry 2026-12-13..22, hotfix 13: 6346 five-second windows, 24 sessions, 8.8 hours, tab
 visible, more than 2 minutes after load. A hitch is a window whose worst frame is >= 100 ms: 947 windows (15%).
 
