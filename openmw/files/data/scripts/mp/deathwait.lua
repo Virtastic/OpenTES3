@@ -73,7 +73,7 @@ function M.new(env)
     local function now() return env.now and env.now() or 0 end
 
     -- The engine's switches off for the wait. What each was is kept, and given back at the end
-    -- (a quest script that had them off keeps them off). Re-asserted every tick: an mwscript
+    -- (a switch only chargen turns off stays off), but for Controls: see unlock. Re-asserted every tick: an mwscript
     -- EnablePlayerControls during the wait does not hand the body back.
     local function lock()
         if not S.held then
@@ -89,7 +89,12 @@ function M.new(env)
     end
     local function unlock()
         if not S.held then return end
-        for _, k in ipairs(M.SWITCHES) do env.setSwitch(k, S.held[k] ~= false) end
+        -- Finding 695: Controls always come back on. A quest script that had them off at the death
+        -- (Hircine's ring turning them, a werewolf's change, Almalexia's speech) let go during the
+        -- wait, where lock() overrode it, or its room is no longer loaded: put back "off", nobody
+        -- turned them on again and the respawned player stood frozen until a reload. Vanilla never
+        -- meets this: a death ends the game.
+        for _, k in ipairs(M.SWITCHES) do env.setSwitch(k, k == 'Controls' or S.held[k] ~= false) end
         S.held = nil
     end
     local function mirror()

@@ -28669,6 +28669,21 @@ do
   check('a session reset closes it too (the next join re-tells it)', not w.isWaiting() and hides == 2 and sw.Controls == true)
   w.onWait({})
   check('a PlayerDeathWait without leftMs is ignored', not w.isWaiting())
+  -- Finding 695: a quest script held the controls when they died (Hircine's ring turning them, Almalexia's
+  -- speech). It let go during the wait, or its room is gone: nobody gives the controls back after the respawn.
+  do
+    local s3 = { Controls = false, Fighting = true, Magic = true, Jumping = false, ViewMode = true }
+    local w3 = DW.new({ now = function() return t end, text = T, render = function() end, hide = function() end,
+      getSwitch = function(k) return s3[k] end, setSwitch = function(k, on) s3[k] = on end })
+    w3.onWait({ leftMs = 60000, totalMs = 60000 })
+    s3.Controls = true -- the ring's EnablePlayerControls, during the wait
+    w3.update(1, {})
+    check('finding 695: held off while they lie dead, whatever a script says', s3.Controls == false)
+    w3.onResurrect()
+    check('finding 695: the respawned player can move, though a script held the controls when they died',
+      s3.Controls == true, tostring(s3.Controls))
+    check('...and a switch only a script turns off (Jumping) stays as it was', s3.Jumping == false)
+  end
   -- s1300's relog frame (fb7ea79e): the join restored the corpse standing at a sliver of health
   -- and the resumed minute drew "You have died." over a body on its feet. The server marks the
   -- first word of a resumed wait (`resume`); the body lies down for that one only.
