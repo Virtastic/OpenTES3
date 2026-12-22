@@ -79,7 +79,7 @@ export const LOOKS = {
     ],
   },
   shore: {
-    ticket: 'OT3-2067', line: 'web shore tint = true', what: 'shallow water turns light and sandy and the waterline is soft',
+    ticket: 'OT3-2067', decides: true, line: 'web shore tint = true', what: 'shallow water turns light and sandy and the waterline is soft',
     scenes: [
       { name: 'shore-point', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen, the point past the docks: down at the waterline' },
       { name: 'shore-bank', ...BANK, yaw: 210, pitch: 16, hour: 12, weather: 'clear', region: BC, what: 'the bank east of the docks, a long shallow shelf' },
