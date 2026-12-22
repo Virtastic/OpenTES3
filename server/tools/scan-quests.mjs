@@ -91,7 +91,8 @@ const TIME_GLOBALS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed'])
 const WORLD_GLOBALS = new Set(['weather', 'nextweather', 'weatherregion', 'currentweather', 'blightdisease', 'ghostfence', 'gamehourlast']);
 // OT3-1063 (finding 087): globals a stage sets that party credit never hands on: one body's state
 // (quests.ts CHARACTER_GLOBALS, and BM_Ceremony2's WerewolfClawMult, the werewolf form's claws),
-// the engine's own (CLIENT_GLOBALS) and Mournhold's sky (AMBIENT_GLOBALS).
+// the engine's own (CLIENT_GLOBALS) and Mournhold's sky (AMBIENT_GLOBALS) -- but for a stage whose block gives
+// that sky too (finding 1003): it is handed on (finding 1000), and MournWeather says which sky it is.
 const NOT_CREDITED_GLOBALS = new Set(['pcvampire', 'vampclan', 'vampkills', 'pcwerewolf', 'pcknownwerewolf', 'pcknownreset',
   'werewolfclawmult', 'chargenstate', 'random100', 'mournweather']);
 
@@ -3211,7 +3212,8 @@ export function scan(files, opts = {}) {
       if (!quests[st.quest]) continue;
       const key = `${st.quest}:${st.index}`;
       if (!globalRows.has(key)) globalRows.set(key, []);
-      globalRows.get(key).push(new Map(st.sets.filter(([g]) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && !NOT_CREDITED_GLOBALS.has(g))));
+      const sky = (s.parsed.skies ?? []).some((k) => k.quest === st.quest && k.index === st.index && k.sky.length > 0);
+      globalRows.get(key).push(new Map(st.sets.filter(([g]) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && (!NOT_CREDITED_GLOBALS.has(g) || (sky && AMBIENT_GLOBALS.has(g))))));
     }
   }
   for (const [key, rows] of globalRows) {
