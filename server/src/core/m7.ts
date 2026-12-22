@@ -374,6 +374,14 @@ export class WorldM7 {
     // goes out: a client waiting on RecordsSync to know the set has arrived must not wait forever.
     player.knownRecords ??= new Set(); // (chat history may already have named some)
     this.sendRecordsSync(player, this.ctx.records.authoredBy(player.accountKey).filter((r) => !r.quarantined));
+    // Finding 609: and those the join record names, whoever made them. The Welcome is no event, so
+    // nothing shipped them: a friend's potion or sword in the pack was an unknown id to the page that
+    // restored it, was not created, and the next declaration of the pack dropped it.
+    const doc = this.ctx.players?.getCached(player.charId);
+    if (doc) {
+      const { inventory, equipment, spells, quickKeys, selection, actives } = doc;
+      this.deliverRecords(player, { inventory, equipment, spells, quickKeys, selection, actives } as unknown as JsLike);
+    }
   }
 
   /** OT3-81: lazy delivery. Called before any event body goes to `player`: ships (ahead of that
