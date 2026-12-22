@@ -573,30 +573,24 @@ function omwBootResourceMarks(entries){
  // The [telemetry] fields: the same names on both renderers (WebGPU from its recorder's 5 s window;
  // it has no program or texture-bind counts and no GPU timer here). '' when nothing was published.
  // OT3-1547: memory actually in use in the wasm heap. heapMb is the wasm memory's size, which
- // never moves off the 1.5 GiB INITIAL_MEMORY, so it says nothing about per-tier use. mimalloc's
- // mi_process_info (exported by link-openmw.sh) gives the allocator's committed bytes now and at
- // peak, process-wide (every pthread shares the one allocator). Returns '' before the export exists
- // (an older engine) or before the runtime is up, else ' usedMb=<n> peakUsedMb=<n>'. Pointers are
- // i64 on wasm64: the call is tried with Numbers, then BigInts, whichever the export wrapper takes.
- var omwMiBuf = 0;
+ // rarely moves off its initial reservation, so it says nothing about per-tier use. usedMb is the
+ // allocator's break, sbrk(0) (exported by link-openmw.sh): every byte below it has been handed to
+ // the allocator, and a touched wasm page never goes back to the browser, so this is what the tab
+ // holds and it never falls. (OT3-1819: it was mimalloc's mi_process_info committed counter. On
+ // emscripten a purge lowers that counter but the pages stay committed, so reusing them never raises it
+ // again: live it fell by hundreds of MB a minute, passed zero and read 17592186044415 MB.) Returns ''
+ // without the export (an older engine), before the runtime is up, or on an impossible reading. The
+ // argument and result are i64 on wasm64: Number first, then BigInt, whichever the export takes.
  function omwUsedHeapTelemetry(mod){
    try {
-     // OT3-1063 finding 455: the exports exist as soon as the wasm is instantiated, but the allocator is
-     // not set up before initRuntime, which the run dependencies hold until the game data is in. A
-     // _malloc before that never returns: every first visit (277 MB to download, this called at 5 s)
-     // froze for good, and only a reload, with the data stored, got in.
-     if (!mod || !mod.__omwRuntimeUp || typeof mod._mi_process_info !== 'function' || typeof mod._malloc !== 'function' || !mod.wasmMemory) return '';
-     if (!omwMiBuf) omwMiBuf = Number(mod._malloc(64));
-     if (!omwMiBuf) return '';
-     var b = omwMiBuf, cur = b + 40, peak = b + 48; // 8 size_t out-params; current_commit, peak_commit = 6th, 7th
-     var args = [b, b + 8, b + 16, b + 24, b + 32, cur, peak, b + 56];
-     try { mod._mi_process_info.apply(null, args); }
-     catch (e) { mod._mi_process_info.apply(null, args.map(function(x){ return BigInt(x); })); }
-     var dv = new DataView(mod.wasmMemory.buffer);
-     // Finding 424: signed. On the web mimalloc's committed count drifts below zero within minutes
-     // (95% of live lines; read unsigned, 17592186044376 MB): then there is no "now", only the peak.
-     var used = Number(dv.getBigInt64(cur, true)), top = Math.max(Number(dv.getBigInt64(peak, true)), used);
-     return (used > 0 ? ' usedMb=' + Math.round(used / 1048576) : '') + (top > 0 ? ' peakUsedMb=' + Math.round(top / 1048576) : '');
+     // OT3-1063 finding 455: the exports exist as soon as the wasm is instantiated, but nothing may call into
+     // the engine before initRuntime, which the run dependencies hold until the game data is in (a _malloc
+     // there never returned: every first visit froze for good). The rule is kept for sbrk as well.
+     if (!mod || !mod.__omwRuntimeUp || typeof mod._sbrk !== 'function' || !mod.wasmMemory) return '';
+     var top;
+     try { top = Number(mod._sbrk(0)); } catch (e) { top = Number(mod._sbrk(BigInt(0))); }
+     if (!(top > 0 && top <= mod.wasmMemory.buffer.byteLength)) return '';
+     return ' usedMb=' + Math.round(top / 1048576);
    } catch (e) { return ''; }
  }
  // OT3-1793: why a WebGPU frame lacks a texture or a mesh, summed over the 5 s window (wgpu_scene.cpp
@@ -1038,7 +1032,7 @@ function omwBootResourceMarks(entries){
    var BUDGET_MB = { low: 2048, mid: 3072, high: 4096 };
    // OT3-1655: heapMb is the wasm memory's size, which sits at the 1.5 GiB INITIAL_MEMORY reservation
    // (pages commit on first touch), so judging it never tripped. What the tab really holds is the
-   // allocator's committed bytes (usedMb, mi_process_info via omwUsedHeapTelemetry, OT3-1547) plus
+   // allocator's break (usedMb, sbrk(0) via omwUsedHeapTelemetry, OT3-1547) plus
    // the JS heap (jsMb, Chrome only). These budgets judge usedMb + jsMb (PROVISIONAL, from the
    // measured 0.9-1.15 GB lines; docs/graphics-overhaul/memory-budget.md). An engine without the
    // export keeps the old heapMb judgement. Usage past a budget is a [mem] line only: no note on
@@ -1142,7 +1136,7 @@ function omwBootResourceMarks(entries){
      if (!M.heapMb) return;
      var level = M.growFailed > 0 || M.judgedMb >= M.budgetMb * 1.5 ? 'critical' : (M.judgedMb >= M.budgetMb ? 'warn' : 'ok');
      // OT3-1655: usage-only levels are log lines, also while the allocator has no reading (finding 424).
-     var shown = !(window.Module && window.Module._mi_process_info) || M.growFailed > 0;
+     var shown = !(window.Module && (window.Module._sbrk || window.Module._mi_process_info)) || M.growFailed > 0; // OT3-1819: _sbrk replaced the other export
      if (level === M.level) return;
      var rank = { ok: 0, warn: 1, critical: 2 };
      var worse = rank[level] > rank[M.level];
@@ -1380,7 +1374,7 @@ function omwBootResourceMarks(entries){
      var mouse = window.__omwMouse; // the pointer-lock filter's counters (see mouseFilter)
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
        + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
-       + omwUsedHeapTelemetry(window.Module) // OT3-1547: allocator in-use and peak MB ('' on an older engine)
+       + omwUsedHeapTelemetry(window.Module) // OT3-1547: MB below the allocator's break ('' on an older engine)
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
        + omwRtTelemetry(window.__omwRt) // OT3-1822: '' on WebGL2
        // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).

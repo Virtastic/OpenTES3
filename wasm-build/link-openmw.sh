@@ -318,7 +318,7 @@ fi
   `# The wasm64 ceiling is MAX_MEMORY above: 16 GiB, V8's hard maximum (an earlier comment here` \
   `# said 8GB; that was the first step and is no longer true). Growth is lazy, so the ceiling` \
   `# costs nothing until used; play/index.html still tiers the engine by navigator.deviceMemory.` \
-  `# What a tier really uses is the telemetry usedMb/peakUsedMb (OT3-1547), not heapMb.` \
+  `# What a tier really uses is the telemetry usedMb (sbrk(0), OT3-1547), not heapMb.` \
   "-sMAXIMUM_MEMORY=$MAX_MEMORY" \
   -sASSERTIONS=0 -sMALLOC=mimalloc \
   -sENVIRONMENT=web,worker \
@@ -365,7 +365,7 @@ fi
   `# device tiering in play/index.html sizes itself against the heap, and on wasm64 the` \
   `# ceiling is no longer a constant that can be assumed -- so it has to be observable.` \
   -sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory'] \
-  -sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_mi_process_info'] \
+  -sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_sbrk'] \
   ${WEBGPU_LINK[@]+"${WEBGPU_LINK[@]}"} \
   ${GL_GLUE_LINK[@]+"${GL_GLUE_LINK[@]}"} \
   `# OT3-1072: openmw.data is the ENGINE's files only (resources, client Lua, shaders, fonts,` \

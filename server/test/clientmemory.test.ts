@@ -54,14 +54,14 @@ function page(search: string, tier: string, mp = true, used?: { mb: number | nul
   const body = fakeEl();
   let reloaded = 0;
   const win: Record<string, unknown> = {
-    __omwTier: { tier }, __omwMPEnabled: mp, Module: { wasmMemory: new Memory(), ...(used ? { _mi_process_info() {} } : {}) },
+    __omwTier: { tier }, __omwMPEnabled: mp, Module: { wasmMemory: new Memory(), ...(used ? { _sbrk() {} } : {}) },
     omw: { state: { puppets: JSON.stringify({ 1: {}, 2: {}, 3: {} }) } },
   };
   const ctx = {
     window: win, location: { search, reload: () => { reloaded++; } }, performance: { memory: { usedJSHeapSize: 50 * 1048576 } },
     document: { body, createElement: () => fakeEl() }, setInterval: () => 0, setTimeout: () => 0, clearTimeout: () => {},
     WebAssembly: { Memory }, Date: { now: () => now }, append: (t: string, c?: string) => logs.push([t, c]),
-    ...(used ? { omwUsedHeapTelemetry: () => (used.mb === null ? ' peakUsedMb=676' : ' usedMb=' + used.mb + ' peakUsedMb=' + used.mb) } : {}),
+    ...(used ? { omwUsedHeapTelemetry: () => (used.mb === null ? '' : ' usedMb=' + used.mb) } : {}),
   };
   new Function(...Object.keys(ctx), m[1]!)(...Object.values(ctx));
   const M = win.__omwMem as { sample(): void; report(): Record<string, unknown>; level: string; heapMb: number; budgetMb: number;

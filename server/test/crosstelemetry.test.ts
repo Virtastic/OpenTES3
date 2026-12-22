@@ -65,7 +65,7 @@ test('engine: crossings timed in scene.cpp, misses scoped in the scene and image
   srcMatch(im, /Misc::CrossTiming::Scope crossTex\(Misc::CrossTiming::Tex\)/);
 });
 
-const LINE = '[telemetry] fps=58.0 worstFrameMs=1308 pumps=58 frameMs=9 tier=mid heapMb=900 usedMb=700 peakUsedMb=800 draws=410'
+const LINE = '[telemetry] fps=58.0 worstFrameMs=1308 pumps=58 frameMs=9 tier=mid heapMb=900 usedMb=700 draws=410'
   + ' crossN=1 crossMs=1290 crossSfs=640 crossNif=410 crossTex=180 crossPhys=60 crossState=220 uw=0.000 actorDraws=12 actorShadowDraws=3'
   + ' sfsMiss=12 sfsStallMs=640 cell=Balmora';
 
