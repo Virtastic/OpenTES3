@@ -144,6 +144,19 @@ local exploredPending = {} -- cellKey -> true (not yet sent)
 local exploredSent = {} -- cellKey -> true
 local exploredIn = {} -- cellKeys received from peers (see the note in the handler)
 local lastMapFlush = 0
+-- OT3-2104 (finding 723): THE PAINTED PART OF THE WORLD MAP. The engine paints an exterior cell into the
+-- map when it is entered; a save game keeps that picture and online there is none, so the ground was
+-- blank again at every login. Each explored cell's small picture goes to the server once it is painted
+-- (mp.getWorldMapTile), and a fresh page asks for the character's pictures and has them painted back.
+local MAP_TILE_SETTLE = 5.0 -- the overlay's picture lands a few frames after the cell is entered
+local MAP_TILE_TRIES = 6
+local MAP_TILES_PER_MSG = 16 -- the server's cap (server/src/core/maptiles.ts)
+local mapTileDue = {} -- cellKey -> { at=, tries= }
+local mapTileKnown = {} -- cellKey -> the picture the server holds, as far as we know
+local mapTilesWanted = false -- a record with explored cells was restored: ask for their pictures
+local mapTilesPainted = false -- once per page: the engine keeps the painted map across a reconnect
+local mapTilesIn = {} -- the parts of the answer so far
+local mapTilesOut = 0 -- pictures sent by this page (s1786)
 
 local lastMirror = 0
 local nextTickAt = 0
@@ -977,6 +990,24 @@ handlers.MP_WorldMapExplored = function(data)
         end
     end
     mp.set('mapExploredIn', string.format('%.0f', applied))
+    if not mapTilesPainted and #(data.cellKeys or {}) > 0 then mapTilesWanted = true end -- asked for in tickMap
+end
+
+-- Finding 723: the pictures of the cells this character explored, in parts; painted in one go.
+handlers.MP_WorldMapTiles = function(data)
+    for _, t in ipairs(type(data.tiles) == 'table' and data.tiles or {}) do
+        local gx, gy = tostring(t.cellKey):match('^(-?%d+),(-?%d+)$')
+        if gx and type(t.px) == 'string' then
+            mapTilesIn[#mapTilesIn + 1] = { x = tonumber(gx), y = tonumber(gy), px = t.px }
+            if mapTileKnown[t.cellKey] == nil then mapTileKnown[t.cellKey] = t.px end -- never over one sent since
+        end
+    end
+    if data.last ~= true then return end
+    local tiles = mapTilesIn
+    mapTilesIn = {}
+    mapTilesPainted = true
+    if #tiles > 0 and mp.setWorldMapTiles then mp.setWorldMapTiles(tiles) end
+    mp.set('mapTilesIn', string.format('%.0f', #tiles))
 end
 
 worldmp.handlers = handlers
@@ -1047,16 +1078,52 @@ function worldmp.onCellEntered(cellKey)
     end
 end
 
+-- Finding 723: ask once for the painted map, and send the pictures of the cells painted since.
+local function tickMapTiles(now)
+    if not mp.getWorldMapTile then return end -- an engine without the binding
+    if mapTilesWanted then
+        mapTilesWanted, mapTilesIn = false, {}
+        mp.sendEvent('WorldMapTilesGet', {})
+    end
+    local tiles = {}
+    for key, due in pairs(mapTileDue) do
+        if now >= due.at and #tiles < MAP_TILES_PER_MSG then
+            local gx, gy = key:match('^(-?%d+),(-?%d+)$')
+            local px = mp.getWorldMapTile(tonumber(gx), tonumber(gy))
+            if px then
+                mapTileDue[key] = nil
+                if px ~= mapTileKnown[key] then
+                    mapTileKnown[key] = px
+                    tiles[#tiles + 1] = { cellKey = key, px = px }
+                end
+            else
+                due.tries = due.tries + 1
+                due.at = now + MAP_TILE_SETTLE
+                if due.tries >= MAP_TILE_TRIES then mapTileDue[key] = nil end
+            end
+        end
+    end
+    if #tiles > 0 then
+        mp.sendEvent('WorldMapTiles', { tiles = tiles })
+        mapTilesOut = mapTilesOut + #tiles
+        mp.set('mapTilesOut', string.format('%.0f', mapTilesOut))
+    end
+end
+
 local function tickMap(now)
     if now - lastMapFlush < MAP_FLUSH then return end
     lastMapFlush = now
+    guard.step('worldmp.tickMapTiles', tickMapTiles, now)
     local keys = {}
     for key in pairs(exploredPending) do keys[#keys + 1] = key end
     if #keys == 0 then return end
     outbox.send('WorldMapExplored', { cellKeys = keys })
     -- OT3-278: remembered as sent only once the send went out (it is tried again at the next
     -- flush otherwise; the cells were marked sent and dropped before it).
-    for _, key in ipairs(keys) do exploredSent[key] = true end
+    for _, key in ipairs(keys) do
+        exploredSent[key] = true
+        if key:match('^%-?%d+,%-?%d+$') then mapTileDue[key] = { at = now + MAP_TILE_SETTLE, tries = 0 } end
+    end
     exploredPending = {}
 end
 
@@ -1214,6 +1281,10 @@ function worldmp.reset()
     recordsSynced = 0
     exploredPending = {}
     exploredSent = {}
+    -- Finding 723: what the lost connection carried may not have arrived; a cell entered again says
+    -- its picture again. The painted map itself is this page's and stays (mapTilesPainted); an answer
+    -- cut off half way is asked for again at the next restore.
+    mapTileDue, mapTileKnown, mapTilesIn, mapTilesWanted = {}, {}, {}, false
 end
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)

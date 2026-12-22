@@ -142,6 +142,8 @@ export interface Player {
   deathTakenSeq?: number;
   /** Finding 722: when a resend of that taken death last came for a body the record holds alive. */
   deathResentAt?: number;
+  /** Finding 723 (core/m7.ts): this minute's painted-map messages, and requests for the whole map. */
+  mapTileWindow?: { at: number; n: number; asks: number };
   // Wall-clock of the peer's newest avatar item-state (wear/charge/soul) report; while fresh
   // the client's own itemStates (inside PlayerInventory) are ignored -- counts still land.
   peerItemStatesAt?: number;

@@ -23,6 +23,8 @@
 #include <emscripten.h>
 #endif
 
+#include "../../../extern/Base64/Base64.h" // OT3-2104: mp.setWorldMapTiles
+
 #include <components/debug/debuglog.hpp>
 #include <components/esm/attr.hpp>
 #include <components/esm/defs.hpp> // mp.cellWatch
@@ -3186,11 +3188,9 @@ namespace MWMP
         // -> MapWindow, which is what the engine itself calls when the player enters a named
         // exterior cell (mwgui/windowmanagerimp.cpp:1181).
         //
-        // NOTE the deliberate limit: the sibling call there, MapWindow::cellExplored, paints
-        // the global-map fog from `mLocalMapRender->getMapTexture(x, y)` — a texture that only
-        // exists for cells THIS client has actually rendered. A peer's exploration therefore
-        // transfers as the discovered-location marker, not as uncovered fog; the fog is not
-        // transferable without shipping the map texture itself.
+        // The sibling call there, MapWindow::cellExplored, paints the ground from
+        // `mLocalMapRender->getMapTexture(x, y)`, a texture that only exists for cells THIS client
+        // has rendered: the painted ground travels as pictures (setWorldMapTiles below, OT3-2104).
         api["setMapExplored"]
             = [luaManager = context.mLuaManager](std::string_view cellName, int gridX, int gridY) {
                   std::string name(cellName);
@@ -3207,6 +3207,36 @@ namespace MWMP
             std::string key(cellKey);
             luaManager->addAction(
                 [key] { MWBase::Environment::get().getWindowManager()->revealMapCell(key); }, "MPRevealMapCell");
+        };
+
+        // OT3-2104 (finding 723): THE PAINTED PART OF THE WORLD MAP, one small picture per explored
+        // exterior cell, base64 (GlobalMap::getTile / setTiles). A save game keeps the whole overlay;
+        // online there is none, so the ground was blank again at every login. get: nil while the cell
+        // is not painted yet (the overlay's copy lands a few frames after the cell is entered). set:
+        // a list of {x=, y=, px=}; a cell painted since the page opened keeps its newer picture.
+        api["getWorldMapTile"] = [](int x, int y) -> sol::optional<std::string> {
+            const std::string pixels = MWBase::Environment::get().getWindowManager()->getWorldMapTile(x, y);
+            if (pixels.empty())
+                return sol::nullopt;
+            return base64Encode(pixels);
+        };
+        api["setWorldMapTiles"] = [luaManager = context.mLuaManager](const sol::table& list) {
+            std::vector<MWBase::WorldMapTile> tiles;
+            for (std::size_t i = 1; i <= list.size(); ++i)
+            {
+                const sol::optional<sol::table> e = list[i];
+                MWBase::WorldMapTile tile{};
+                if (!e || !Base64::Base64::Decode((*e).get_or<std::string>("px", ""), tile.mPixels).empty())
+                    continue; // Decode answers with what is wrong, or nothing
+                tile.mX = (*e).get_or("x", 0);
+                tile.mY = (*e).get_or("y", 0);
+                tiles.push_back(std::move(tile));
+            }
+            luaManager->addAction(
+                [tiles = std::move(tiles)] {
+                    MWBase::Environment::get().getWindowManager()->setWorldMapTiles(tiles);
+                },
+                "MPSetWorldMapTiles");
         };
 
         // OT3-469: the QUICK KEYS and the custom MAP NOTES, which only a save game carried (MP

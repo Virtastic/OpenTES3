@@ -27,6 +27,7 @@ import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
 import { validateRecord, enchantPoints, type MagicCosts } from './recordschema';
 import { noteTimeSkip } from './stalestates';
+import { mapTilesOf, parseTiles, putMapTiles, TILES_PER_REPLY } from './maptiles';
 
 const MAX_CELL_KEY = 128;
 // A DoS bound, not a gameplay bound. 1024 is inside what a thorough player explores across
@@ -37,6 +38,9 @@ const MAX_MAP_CELLS = 8192;
 // inside one Vvardenfell + mainland campaign, and the oldest -- Seyda Neen -- went first.
 // ~64 KB per doc at the cap; the welcome record stays well under maxMsgBytes.
 const MAX_EXPLORED = 8192;
+// Finding 723: a cell is entered every few seconds at most; a reconnect sends what it could not.
+const MAX_TILE_MSGS_PER_MIN = 60;
+const MAX_TILE_ASKS_PER_MIN = 4;
 const MAX_RECORD_FIELDS = 128;
 // A DEPLOYMENT-WIDE CEILING ON CUSTOM RECORDS (the store is shared by every world since backlog
 // 315), for the same reason regions have one and for a worse consequence. Every RecordCreate is appended to the store, INSERTed into SQLite, and -- this is
@@ -166,6 +170,8 @@ const M7_EVENTS = new Set([
   'WorldModRegion',
   'RecordCreate',
   'WorldMapExplored',
+  'WorldMapTiles',
+  'WorldMapTilesGet',
 ]);
 
 interface M7Ctx {
@@ -343,6 +349,8 @@ export class WorldM7 {
       case 'WorldModRegion': this.weather.handleModRegion(player, body); break;
       case 'RecordCreate': this.recordCreate(player, body); break;
       case 'WorldMapExplored': this.mapExplored(player, body); break;
+      case 'WorldMapTiles': this.mapTiles(player, body); break;
+      case 'WorldMapTilesGet': this.mapTilesGet(player); break;
     }
     return true;
   }
@@ -706,6 +714,34 @@ export class WorldM7 {
     }
     // OT3-59: the map is the character's own. It is kept above and replayed to them at join
     // (exploredFor); no other player is told what they have explored.
+  }
+
+  // Finding 723: C->S WorldMapTiles {tiles={{cellKey, px}}}, the painted map of cells it explored.
+  private mapTiles(player: Player, body: LTable): void {
+    if (player.system || !this.ctx.players) return;
+    const w = this.mapTileWindow(player);
+    const tiles = ++w.n > MAX_TILE_MSGS_PER_MIN ? 'rate'
+      : parseTiles(body.get('tiles'), this.ctx.players.getCached(player.charId)?.explored);
+    if (typeof tiles === 'string') { log('warn', 'map.tiles_dropped', { from: player.name, why: tiles }); return; }
+    try { putMapTiles(this.ctx.players.database, player.charId, tiles); }
+    catch (err) { log('warn', 'map.tiles_failed', { from: player.name, error: String(err) }); } // a picture, never the session
+  }
+
+  private mapTileWindow(player: Player): { at: number; n: number; asks: number } {
+    const now = Date.now();
+    const w = player.mapTileWindow;
+    return w && now - w.at < 60_000 ? w : (player.mapTileWindow = { at: now, n: 0, asks: 0 });
+  }
+
+  // C->S WorldMapTilesGet {}: once after a login; answered in parts, the last one marked.
+  private mapTilesGet(player: Player): void {
+    if (player.system || !this.ctx.players) return;
+    if (++this.mapTileWindow(player).asks > MAX_TILE_ASKS_PER_MIN) return;
+    const all = mapTilesOf(this.ctx.players.database, player.charId);
+    for (let i = 0; i === 0 || i < all.length; i += TILES_PER_REPLY) {
+      player.peer.sendEvent('WorldMapTiles', { tiles: all.slice(i, i + TILES_PER_REPLY) as never,
+        ...(i + TILES_PER_REPLY >= all.length ? { last: true } : {}) });
+    }
   }
 
   // The keys a joining client replays through MP_WorldMapExplored: the campaign's when the

@@ -1613,6 +1613,11 @@ local function dispatch(cmd)
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
         -- OT3-744 (s880): the map window alone, in the Interface mode that uimode:off removes.
         if ui_mode == 'map' then I.UI.addMode('Interface', { windows = { 'Map' } }) end
+        -- OT3-2104 (s1786): maptile:<x>,<y>: the world map's picture of that cell ('' = not painted).
+        local mapTileX, mapTileY = cmd:match('^maptile:(%-?%d+),(%-?%d+)$')
+        if mapTileX then
+            mp.set('mapTile', mapTileX .. ',' .. mapTileY .. '=' .. (mp.getWorldMapTile(tonumber(mapTileX), tonumber(mapTileY)) or ''))
+        end
         -- @testhook end
         -- NO-OP ON PURPOSE. This used to try to stop the world behind the pre-chargen intro
         -- modal, first through UI modes (which never took effect: omw/ui.lua only recomputes

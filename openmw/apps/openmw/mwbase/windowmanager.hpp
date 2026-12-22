@@ -100,6 +100,14 @@ namespace SFO
 
 namespace MWBase
 {
+    /// MP (OT3-2104): one explored exterior cell of the world map's overlay (GlobalMap::getTile).
+    struct WorldMapTile
+    {
+        int mX;
+        int mY;
+        std::string mPixels;
+    };
+
     /// \brief Interface for widnow manager (implemented in MWGui)
     class WindowManager : public SDLUtil::WindowListener
     {
@@ -246,6 +254,10 @@ namespace MWBase
 
         virtual void addVisitedLocation(const std::string& name, int x, int y) = 0;
         virtual void revealMapCell(const std::string& cellKey) = 0; // MP: see LocalMap::revealCell
+        // MP (OT3-2104): the painted part of the world map, which only a save game carried
+        // (GlobalMap::getTile / setTiles). An empty string: nothing is painted in that cell yet.
+        virtual std::string getWorldMapTile(int x, int y) const = 0;
+        virtual void setWorldMapTiles(const std::vector<WorldMapTile>& tiles) = 0;
         // MP (OT3-469): the quick keys and the custom map notes, which only a save game carried.
         virtual ESM::QuickKeys getQuickKeys() = 0;
         virtual void setQuickKeys(const ESM::QuickKeys& keys) = 0;

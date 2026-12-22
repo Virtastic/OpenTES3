@@ -1181,6 +1181,8 @@ until the next login's `GlobalVarSync`. Persistence: a human's write lands on th
 | `RecordsSync` | S→C | `{records={{recordNetId, kind, data}, …}}` — custom records are delivered LAZILY (OT3-81): at join the client gets only the records it authored (an empty batch when none, so it knows the set arrived); every other record is sent once, immediately ahead of the first event that names its id. Batches merge on the client. A creation pushes nothing to peers |
 | `WorldCellReset` | S→C (all players) | `{cellKey=string}` — cell doc wiped on the operator's schedule (`[cellReset]`, persisted across restarts); clients drop local deltas and reload |
 | `WorldMapExplored` | C→S; relayed when `[sharing] map` | `{cellKeys={string,…}}` (≤8192) — exterior keys are stored on the sender's doc (and the owner's when shared; newest 8192, #388) and relayed as `{cellKeys, byId}`, sender excluded |
+| `WorldMapTiles` | C→S, S→C | C→S `{tiles={{cellKey, px}, …}}` (≤16; ≤60 messages a minute): the painted world map of exterior cells this character has explored (`px`: 18 x 18 pixels, 16 bits each, base64, 864 characters). Kept per character (`map_tiles`), the newer picture of a cell wins; anything else is dropped whole. S→C: the answer to `WorldMapTilesGet`, in parts of up to 32, the last with `last=true` (finding 723) |
+| `WorldMapTilesGet` | C→S | `{}` — once per page after a record with explored cells was restored; ≤4 a minute |
 
 ## Ops (M8)
 

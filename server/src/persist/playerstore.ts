@@ -14,6 +14,7 @@ import { checkpoint, checkpointSoon, openDb, tx } from './sqlite';
 import { eraseCharMail } from './mailstore';
 import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
+import { eraseMapTiles } from '../core/maptiles';
 
 const PLAYER_MIGRATIONS = [
   {
@@ -124,6 +125,14 @@ const PLAYER_MIGRATIONS = [
     name: '007-cell-redo',
     up: (db: DatabaseSync) => {
       db.exec('CREATE TABLE cell_redo (world TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, why TEXT NOT NULL, cells TEXT NOT NULL, PRIMARY KEY (world, seq))');
+    },
+  },
+  {
+    // OT3-2104 (finding 723): the painted part of each character's world map, a small picture per
+    // explored exterior cell (core/maptiles.ts). A new table only: an older build never reads it.
+    name: '008-map-tiles',
+    up: (db: DatabaseSync) => {
+      db.exec('CREATE TABLE map_tiles (key TEXT NOT NULL, cell TEXT NOT NULL, px BLOB NOT NULL, PRIMARY KEY (key, cell)) WITHOUT ROWID');
     },
   },
 ];
@@ -944,6 +953,7 @@ export class PlayerStore {
       this.db.prepare('DELETE FROM player_rev WHERE key = ?').run(key);
       this.db.prepare('DELETE FROM snapshots WHERE key = ?').run(key); // OT3-184: erasure means the history too
       eraseCharMail(this.db, key); // OT3-650
+      eraseMapTiles(this.db, key); // finding 723
       this.db.prepare('INSERT OR REPLACE INTO erased (key, at) VALUES (?, ?)').run(key, Date.now());
     } catch (err) {
       log('warn', 'playerstore.erase_failed', { key, error: String(err) });

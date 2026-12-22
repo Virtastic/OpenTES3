@@ -29,6 +29,7 @@
 #include <components/esm3/loadland.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/windowmanager.hpp"
 
 #include "../mwworld/esmstore.hpp"
 
@@ -671,5 +672,120 @@ namespace MWRender
         // Use deep copy to avoid any sychronization
         mWritePng = new WritePng(new osg::Image(*mOverlayImage, osg::CopyOp::DEEP_COPY_ALL));
         mWorkQueue->addWorkItem(mWritePng, /*front=*/true);
+    }
+
+    namespace
+    {
+        bool isRgba8(const osg::Image* image)
+        {
+            return image != nullptr && image->getPixelFormat() == GL_RGBA && image->getDataType() == GL_UNSIGNED_BYTE;
+        }
+    }
+
+    std::string GlobalMap::getTile(int cellX, int cellY) const
+    {
+        // mWorkItem: the map is still being built, so no cell has been painted. The sim peer never builds one.
+        if (mWorkItem != nullptr || !isRgba8(mOverlayImage) || cellX > mMaxX || cellX < mMinX || cellY > mMaxY
+            || cellY < mMinY)
+            return {};
+
+        const int cellSize = Settings::map().mGlobalMapCellSize;
+        const int left = (cellX - mMinX) * cellSize;
+        const int bottom = (cellY - mMinY) * cellSize; // the image's first row is the south edge, as in copyResult
+        std::string out;
+        out.reserve(sTileSize * sTileSize * 2);
+        bool painted = false;
+        for (int y = 0; y < sTileSize; ++y)
+            for (int x = 0; x < sTileSize; ++x)
+            {
+                const unsigned char* p
+                    = mOverlayImage->data(left + x * cellSize / sTileSize, bottom + y * cellSize / sTileSize);
+                unsigned value = 0;
+                if (p[3] >= 128)
+                {
+                    painted = true;
+                    value = 0x8000u | (p[0] >> 3) << 10 | (p[1] >> 3) << 5 | (p[2] >> 3);
+                }
+                out.push_back(static_cast<char>(value >> 8));
+                out.push_back(static_cast<char>(value & 0xff));
+            }
+        return painted ? out : std::string();
+    }
+
+    void GlobalMap::setTiles(const std::vector<MWBase::WorldMapTile>& tiles)
+    {
+        if (tiles.empty() || (mWorkItem == nullptr && mOverlayImage == nullptr))
+            return;
+        ensureLoaded();
+        if (!isRgba8(mOverlayImage))
+            return;
+
+        const int cellSize = Settings::map().mGlobalMapCellSize;
+        osg::ref_ptr<osg::Vec3Array> verts = new osg::Vec3Array;
+        osg::ref_ptr<osg::Vec2Array> texcoords = new osg::Vec2Array;
+        for (const MWBase::WorldMapTile& tile : tiles)
+        {
+            if (tile.mPixels.size() != sTileSize * sTileSize * 2 || tile.mX > mMaxX || tile.mX < mMinX
+                || tile.mY > mMaxY || tile.mY < mMinY || !getTile(tile.mX, tile.mY).empty())
+                continue;
+            const int left = (tile.mX - mMinX) * cellSize;
+            const int bottom = (tile.mY - mMinY) * cellSize;
+            for (int y = 0; y < cellSize; ++y)
+                for (int x = 0; x < cellSize; ++x)
+                {
+                    const std::size_t at = (y * sTileSize / cellSize * sTileSize + x * sTileSize / cellSize) * 2;
+                    const unsigned value = static_cast<unsigned char>(tile.mPixels[at]) << 8
+                        | static_cast<unsigned char>(tile.mPixels[at + 1]);
+                    const auto channel = [value](int shift) {
+                        const unsigned c = (value >> shift) & 31;
+                        return static_cast<unsigned char>(c << 3 | c >> 2);
+                    };
+                    unsigned char* p = mOverlayImage->data(left + x, bottom + y);
+                    p[0] = channel(10);
+                    p[1] = channel(5);
+                    p[2] = channel(0);
+                    p[3] = (value & 0x8000u) != 0 ? 255 : 0;
+                }
+            const float u0 = left / static_cast<float>(mWidth);
+            const float v0 = bottom / static_cast<float>(mHeight);
+            const float u1 = (left + cellSize) / static_cast<float>(mWidth);
+            const float v1 = (bottom + cellSize) / static_cast<float>(mHeight);
+            for (const osg::Vec2f& uv : { osg::Vec2f(u0, v0), osg::Vec2f(u1, v0), osg::Vec2f(u1, v1),
+                     osg::Vec2f(u0, v0), osg::Vec2f(u1, v1), osg::Vec2f(u0, v1) })
+            {
+                texcoords->push_back(uv);
+                verts->push_back(osg::Vec3f(uv.x() * 2.f - 1.f, uv.y() * 2.f - 1.f, 0.f));
+            }
+        }
+        if (verts->empty())
+            return;
+
+        // One camera over the whole overlay that clears nothing and draws only the tiles' own squares, from
+        // a copy of the image: a cell explored a moment ago, whose picture is not in the image yet, stays.
+        osg::ref_ptr<osg::Texture2D> texture(
+            new osg::Texture2D(new osg::Image(*mOverlayImage, osg::CopyOp::DEEP_COPY_ALL)));
+        texture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
+        texture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
+        texture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::NEAREST);
+        texture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::NEAREST);
+        texture->setResizeNonPowerOfTwoHint(false);
+
+        osg::ref_ptr<osg::Geometry> geom = new osg::Geometry;
+        geom->setVertexArray(verts);
+        geom->setTexCoordArray(0, texcoords, osg::Array::BIND_PER_VERTEX);
+        osg::ref_ptr<osg::Vec4Array> colors = new osg::Vec4Array;
+        colors->push_back(osg::Vec4(1.f, 1.f, 1.f, 1.f));
+        geom->setColorArray(colors, osg::Array::BIND_OVERALL);
+        geom->addPrimitiveSet(new osg::DrawArrays(osg::PrimitiveSet::TRIANGLES, 0, static_cast<int>(verts->size())));
+        osg::StateSet* stateset = geom->getOrCreateStateSet();
+        osg::ref_ptr<osg::Depth> depth = new SceneUtil::AutoDepth;
+        depth->setWriteMask(false);
+        stateset->setAttribute(depth);
+        stateset->setTextureAttributeAndModes(0, texture, osg::StateAttribute::ON);
+        stateset->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
+
+        requestOverlayTextureUpdate(0, 0, mWidth, mHeight, osg::ref_ptr<osg::Texture2D>(), false, false);
+        mActiveCameras.back()->addChild(geom);
+        Log(Debug::Info) << "[mp] world map: " << verts->size() / 6 << " explored cells painted back";
     }
 }

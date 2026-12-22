@@ -284,6 +284,8 @@ namespace MWGui
 
         void addVisitedLocation(const std::string& name, int x, int y) override;
         void revealMapCell(const std::string& cellKey) override;
+        std::string getWorldMapTile(int x, int y) const override;
+        void setWorldMapTiles(const std::vector<MWBase::WorldMapTile>& tiles) override;
         ESM::QuickKeys getQuickKeys() override;
         void setQuickKeys(const ESM::QuickKeys& keys) override;
         std::vector<ESM::CustomMarker> getCustomMarkers() const override;

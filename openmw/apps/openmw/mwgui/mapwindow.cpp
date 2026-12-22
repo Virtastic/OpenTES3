@@ -1252,6 +1252,17 @@ namespace MWGui
         mGlobalMapRender->exploreCell(x, y, mLocalMapRender->getMapTexture(x, y));
     }
 
+    std::string MapWindow::getWorldMapTile(int x, int y) const
+    {
+        return mGlobalMapRender->getTile(x, y);
+    }
+
+    void MapWindow::setWorldMapTiles(const std::vector<MWBase::WorldMapTile>& tiles)
+    {
+        mGlobalMapRender->cleanupCameras();
+        mGlobalMapRender->setTiles(tiles);
+    }
+
     void MapWindow::onFrame(float dt)
     {
         LocalMapBase::onFrame(dt);

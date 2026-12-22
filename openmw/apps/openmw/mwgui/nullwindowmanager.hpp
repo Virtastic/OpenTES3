@@ -118,6 +118,8 @@ namespace MWGui
         void notifyInputActionBound() override {}
         void addVisitedLocation(const std::string&, int, int) override {}
         void revealMapCell(const std::string&) override {}
+        std::string getWorldMapTile(int, int) const override { return {}; }
+        void setWorldMapTiles(const std::vector<MWBase::WorldMapTile>&) override {}
         ESM::QuickKeys getQuickKeys() override { return {}; }
         void setQuickKeys(const ESM::QuickKeys&) override {}
         std::vector<ESM::CustomMarker> getCustomMarkers() const override { return {}; }

@@ -16,6 +16,11 @@
 #include <components/esm3/custommarkerstate.hpp>
 #include <components/misc/constants.hpp>
 
+namespace MWBase
+{
+    struct WorldMapTile;
+}
+
 namespace MWRender
 {
     class GlobalMap;
@@ -267,6 +272,9 @@ namespace MWGui
 
         // reveals this cell's map on the global map
         void cellExplored(int x, int y);
+        // MP (OT3-2104): GlobalMap::getTile / setTiles.
+        std::string getWorldMapTile(int x, int y) const;
+        void setWorldMapTiles(const std::vector<MWBase::WorldMapTile>& tiles);
 
         void setGlobalMapPlayerPosition(float worldX, float worldY);
         void setGlobalMapPlayerDir(const float x, const float y);

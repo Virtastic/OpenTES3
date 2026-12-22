@@ -31848,6 +31848,72 @@ do
   end
 end
 
+print('OT3-1063 finding 723: the painted world map goes to the server and comes back at the next login (world.lua)')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env7 = stubs.install({})
+  local mp7 = package.loaded['openmw.mp']
+  local painted, given = {}, {}
+  mp7.getWorldMapTile = function(x, y) return painted[x .. ',' .. y] end
+  mp7.setWorldMapTiles = function(list) given[#given + 1] = list end
+  local worldmp = require('scripts.mp.world')
+  local function sent(name)
+    local out = {}
+    for _, c in ipairs(env7.calls.events) do if c.name == name then out[#out + 1] = c.body end end
+    return out
+  end
+  local now = 1000
+  local function pass(sec) for _ = 1, sec do now = now + 1; worldmp.tick(now) end end
+  pass(10)
+  check('finding 723: nothing is asked or sent before a cell is known', #sent('WorldMapTiles') == 0 and #sent('WorldMapTilesGet') == 0)
+  worldmp.onCellEntered('-2,-9')
+  worldmp.onCellEntered('Balmora, Guild of Mages')
+  pass(16)
+  check('finding 723: a cell not painted yet is not sent', #sent('WorldMapExplored') == 1 and #sent('WorldMapTiles') == 0)
+  painted['-2,-9'] = 'PX1'
+  pass(11)
+  local m = sent('WorldMapTiles')
+  check('finding 723: its picture is sent once it is painted, the room\'s never', #m == 1 and #m[1].tiles == 1
+    and m[1].tiles[1].cellKey == '-2,-9' and m[1].tiles[1].px == 'PX1')
+  worldmp.onCellEntered('-2,-9')
+  pass(20)
+  check('finding 723: ...and only once', #sent('WorldMapTiles') == 1)
+  worldmp.onCellEntered('9,9') -- never painted (outside the map): given up
+  pass(120)
+  local asks = 0
+  mp7.getWorldMapTile = function(x, y) asks = asks + 1; return painted[x .. ',' .. y] end
+  pass(60)
+  check('finding 723: a cell that is never painted is given up', asks == 0, tostring(asks))
+
+  -- The next login, on a fresh page.
+  package.loaded['scripts.mp.world'] = nil
+  env7 = stubs.install({})
+  mp7 = package.loaded['openmw.mp']
+  mp7.getWorldMapTile = function(x, y) return painted[x .. ',' .. y] end
+  mp7.setWorldMapTiles = function(list) given[#given + 1] = list end
+  worldmp = require('scripts.mp.world')
+  worldmp.handlers.MP_WorldMapExplored({ cellKeys = { '-2,-9', '-3,-9' } }) -- the record's
+  pass(6)
+  check('finding 723: a restored character asks for the painted map', #sent('WorldMapTilesGet') == 1)
+  worldmp.handlers.MP_WorldMapTiles({ tiles = { { cellKey = '-2,-9', px = 'PX1' } } })
+  check('finding 723: nothing is painted before the last part', #given == 0)
+  worldmp.handlers.MP_WorldMapTiles({ tiles = { { cellKey = '-3,-9', px = 'PX2' }, { cellKey = 'junk', px = 'PX3' } }, last = true })
+  check('finding 723: the whole map is painted back in one go', #given == 1 and #given[1] == 2
+    and given[1][1].x == -2 and given[1][1].y == -9 and given[1][1].px == 'PX1' and given[1][2].px == 'PX2')
+  worldmp.onCellEntered('-2,-9')
+  pass(20)
+  check('finding 723: a picture the server already holds is not sent again', #sent('WorldMapTiles') == 0)
+  painted['-2,-9'] = 'PX9'
+  worldmp.reset() -- a dropped connection; the page and its painted map stay
+  worldmp.handlers.MP_WorldMapExplored({ cellKeys = { '-2,-9', '-3,-9' } })
+  worldmp.onCellEntered('-2,-9')
+  pass(20)
+  check('finding 723: after a reconnect the map is not asked for again, and a cell entered again says its picture',
+    #sent('WorldMapTilesGet') == 1 and #sent('WorldMapTiles') == 1 and sent('WorldMapTiles')[1].tiles[1].px == 'PX9')
+  mp7.getWorldMapTile, mp7.setWorldMapTiles = nil, nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

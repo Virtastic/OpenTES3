@@ -22,6 +22,7 @@
 //     what to grep for instead of pretending it can rewrite an operator's log pipeline.
 
 import { eraseCharMail } from './mailstore';
+import { eraseMapTiles } from '../core/maptiles';
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -164,6 +165,7 @@ function erasePlayerDocs(dataDir: string, key: string, charIds: string[] = accou
       try { if (Number(db.prepare('DELETE FROM player_facts WHERE key = ?').run(k).changes) > 0) erased = true; } catch { /* pre-005 */ }
       try { db.prepare('DELETE FROM player_rev WHERE key = ?').run(k); } catch { /* pre-005 */ }
       try { eraseCharMail(db, k); } catch { /* pre-006: no mail table */ }
+      try { eraseMapTiles(db, k); } catch { /* pre-008: no map tiles */ }
       // THE TOMBSTONE. A world that still has this doc cached writes it straight back at its
       // next flush unless the `erased` table says not to (playerstore.ts flushKey). The
       // in-process eraser wrote it; this one did not, so a dashboard delete on a gateway

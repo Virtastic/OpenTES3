@@ -1973,6 +1973,16 @@ namespace MWGui
         mLocalMapRender->revealCell(cellKey);
     }
 
+    std::string WindowManager::getWorldMapTile(int x, int y) const
+    {
+        return mMap->getWorldMapTile(x, y);
+    }
+
+    void WindowManager::setWorldMapTiles(const std::vector<MWBase::WorldMapTile>& tiles)
+    {
+        mMap->setWorldMapTiles(tiles);
+    }
+
     // MP (OT3-469): what write()/readRecord() keep in a save game, for a session that has none.
     ESM::QuickKeys WindowManager::getQuickKeys()
     {
