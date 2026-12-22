@@ -18,5 +18,5 @@
 - **Proof:** Lua runner, "finding 529": the real `actors.lua` through grant, revive and answer; 3 of its 8 checks failed before.
   Not run in an engine: s2116, unrun.
 - **Tarhiel otherwise:** each character finds his body, his journal and the three scrolls (two players took theirs from one body,
-  live). The fall itself happens once in 72 hours of game time, for whoever is near: OT3-2422.
+  live). His second fall: finding 1230.
 - **Needs:** peer rebuild (its Lua). OT3-2419.

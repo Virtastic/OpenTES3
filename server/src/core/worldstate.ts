@@ -6753,6 +6753,21 @@ export class WorldState {
     return { wasDead, wasDisabled };
   }
 
+  /** Finding 1230: the server's own Enable or Disable of a content ref, for everybody (core/skyfall.ts). */
+  setSharedEnabled(cellKey: string, refKey: string, on: boolean): void {
+    const ref = parseRefKey(refKey);
+    if (!ref) return;
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey);
+      const map = (doc.enabled ??= {});
+      if (map[refKey] === on || cellMapFull(map, refKey, cellKey, 'enabled', 'server')) return;
+      map[refKey] = on;
+      this.cells.markDirty(cellKey);
+      this.relayCell(cellKey, 'ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: on, byId: 0 });
+      log('info', 'world.enabled_by_server', { cellKey, key: refKey, enabled: on });
+    }, cellKey);
+  }
+
   // OT3-283: who caused an applied object event, in the one shape later tickets read.
   private noteCaused(player: Player, body: LTable, event: CausedObjectEvent['event'], cellKey: string, key: string): void {
     const { causerCharId } = countedCauserOf(player, body, this.roster, event);

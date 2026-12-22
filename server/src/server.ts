@@ -152,6 +152,7 @@ import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { CombatStats } from './core/combatstats';
 import { parseCliffStand, packageLabel } from './core/cliffstands';
+import { SkyFall, SKYFALL_ACTOR, SKYFALL_CELL, SKYFALL_PLATFORM } from './core/skyfall';
 import { SimHealth } from './core/simhealth';
 import { SimAdmission, SIM_ADMIT_DEFAULTS, projectHeld, footprint } from './core/simadmit';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
@@ -1010,7 +1011,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
   world.baseSelfDisable = (script) => contentTable.effectTables?.baseSelfDisablers.has(script) === true; // OT3-794
   world.onPhaseCopyDeath = (cellKey, refKey) => { quests.greetOwners.forget(cellKey, refKey); }; // OT3-803
-  world.onDeathForgotten = (cellKey, refKey) => { quests.fightOver(cellKey, refKey); }; // OT3-815 (s716)
+  const skyFall = new SkyFall({ // finding 1230
+    humans: () => roster.humansInWorld(),
+    row: async () => { const r = await world.staffRefState(SKYFALL_CELL, SKYFALL_ACTOR); return { dead: r.death !== undefined, platform: (await world.staffRefState(SKYFALL_CELL, SKYFALL_PLATFORM)).enabled }; },
+    setPlatform: (on) => world.setSharedEnabled(SKYFALL_CELL, SKYFALL_PLATFORM, on),
+  });
+  world.onDeathForgotten = (cellKey, refKey) => { quests.fightOver(cellKey, refKey); skyFall.forgotten(cellKey, refKey); }; // OT3-815 (s716)
   world.scriptRiseTarget = (cellKey, refKey) => contentTable.risesByScript(cellKey, refKey); // finding 630
   world.scriptEnableTarget = (cellKey, refKey) => contentTable.enableTargets().get(cellKey)?.has(refKey) === true; // OT3-817 (s718)
   world.onCapturedDeath = (chars, cellKey, refKey, recordId, hide) => questLoot.onDead(chars, cellKey, refKey, recordId, 'fork', { hide }); // OT3-799, OT3-807
@@ -4520,7 +4526,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
     awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
-    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); }, respawnDead: () => { respawnDead.sweep(); },
+    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
   }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
