@@ -98,6 +98,15 @@ export const LOOKS = {
       { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
     ],
   },
+  watercut: { // the pictures must be ALIKE: what is saved is drawn where the water covers it
+    ticket: 'OT3-2486', decides: true, line: 'web refraction sky = false', what: 'a saving: before and after must look the same (the sky is no longer drawn under the water)',
+    scenes: [
+      { name: 'watercut-shore', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen, the point past the docks: down at the waterline, where a thin line would show' },
+      { name: 'watercut-bank', ...BANK, yaw: 210, pitch: 16, hour: 12, weather: 'clear', region: BC, what: 'the bank east of the docks, a long shallow shelf' },
+      { name: 'watercut-lowsun', ...POINT, yaw: 270, pitch: 2, hour: 19, weather: 'clear', region: BC, what: 'west out to sea with the sun low: no floor under the far water, up to the edge of the drawn land' },
+      { name: 'watercut-night', ...from('bay'), hour: 0, weather: 'clear', region: BC, what: 'the bay at midnight, when the sky is 10 to 12 draws' },
+    ],
+  },
   stars: {
     ticket: 'OT3-2068', line: 'web star field = true', what: 'many small stars and a faint Milky Way on clear nights',
     scenes: [

@@ -2812,7 +2812,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m },
      mirror: { q: /[?&]mirror=([01])(?:&|#|$)/, tiers: '', igpu: false, cfg: /^web reflection distance = [1-9]/m },
      farlamps: { q: /[?&]farlamps=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^object paging lamps = true$/m },
-     plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m }
+     plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m },
+     watercut: { q: /[?&]watercut=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web refraction sky = false$/m }
    };
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
@@ -5084,6 +5085,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // 8192 units in the water, instead of the pale sky where they stand. The land and buildings nearby are drawn twice.
            (__outdoor('mirror') ? 'web reflection distance = 8192\n' : '') +
            'refraction = ' + (/[?&]norefr=1\b/.test(location.search) ? 'false' : 'true') + '\n' +   // ?norefr=1 disables refraction (QA isolation).
+           // OT3-2486: a saving, not a look: the sky stays out of the refraction while the eye is above the water, where the
+           // water's own colour covers it. Off until its pictures are alike (s2009 watercut-*).
+           (__outdoor('watercut') ? 'web refraction sky = false\n' : '') +
            // rtt size 1024 (was 512): sharper reflection/refraction (max-fidelity default). GPU cost
            // only (we're CPU-bound), and water.frag's reflectionBlur is rtt-aware (~3 texels) so the
            // sharper buffer reads sharper instead of over-blurring. ?rtt=N overrides (QA).
