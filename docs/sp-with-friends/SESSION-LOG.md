@@ -2184,3 +2184,10 @@ Next finding 414.
 - **Open, not proven:** whether every retail escort re-issues its order when spoken to again after that abandonment. PLAYTEST-OPS row 4 already says "not checked". An ESM scan found 62 NPCs whose dialogue results AiEscort/AiFollow the player. 7 re-issue from a Greeting; most of the rest use a topic such as "travel together". Whether that topic still passes its filters after the start stage needs a per-NPC filter judgement (dialogue-filter.mjs answer() with the post-start journal). That is the next pass's first item.
 - **Magic edges: audited, no failing test.** The player puppet seam (spelleffects.cpp) returns before applyProtections, so a friend's Reflect or Spell Absorption is rolled once, on the owner's engine, against the forwarded beneficial effects (vanilla: absorption eats a heal and gives magicka). A reflection comes back flagged ignoreReflect (backlog 254). Absorb and Drain are harmful, so the PvP veto drops them between friends. Dispel is not Harmful in its record, so it crosses the veto onto a PARTY friend only (strangers are phased out), like a Dispel on a vanilla companion. It also cures a friend's poison or paralysis, so it stays allowed.
 Next finding 414.
+
+## Pass 199 (2026-12-22): escort restart after abandonment, finding 414
+
+- **Finding 414 (OT3-1816), fixed:** an escort left behind for 120 s, by a logout or by a restart ended for good. It now waits (PlayerDoc.escortWaits) and follows again when its character is back. escortwait.test.ts (failed first).
+- **Per-NPC check:** 66 speakers order a follow of the player; 38 can always order it again, 28 have at least one start that cannot (list and limits in the finding). All the NPCs ordered are phase-relevant except Rerlas's rats, which are restartable.
+- Not yet checked: the resumed copy on a real peer (no harness scenario; s1708 is free for it).
+Next finding 415.

@@ -41,12 +41,19 @@
 // vanilla leaves an abandoned NPC standing where it was left, and a fact is the one thing that
 // survives relog -- unless it never left its home cell, in which case the fork is simply dropped
 // and the NPC is back at its place for them (a same-cell `moved` cannot be held by the peer).
-// Talking to it again lets the quest script re-issue the order: a new escort from there.
+// Vanilla's NPC still holds its AiFollow there and walks on when the player is back, and most quests
+// order the follow ONCE (no topic re-issues it): see THE WAIT.
+//
+// THE WAIT (OT3-1063 finding 414). Each member's doc keeps, per escorted NPC, that it still follows
+// them and where the server last placed it (EscortWait: written at the start and at each crossing).
+// It outlives the copy: an abandonment, a logout, a restart, a full budget. The sweep starts the
+// escort again when that character is in or beside the cell and their fact still has the NPC at that
+// place. Only a real end drops it: arrival (their fact changed), a non-follow order, a death, staff.
 //
 // RESTART. Variants are runtime state: on a restart every escort is gone. The fact sweep then
 //   - clears a `forked` fact no live fork owns (fork.ts sweep, ownsId): the NPC is home again;
 //   - drops the `id` from a `moved` fact no live escort owns: the NPC stays at the last
-//     crossing point for that character (consistent with abandonment).
+//     crossing point for that character (consistent with abandonment), waiting for them.
 //
 // THE BUDGET. An escort needs a new peer phase in the cell like a fight. No slot: the escort is
 // refused (ScriptOrderRefused escort_capped, the player is told, counted), nothing is written,
@@ -61,6 +68,8 @@ import type { ForkPlayer } from './fork';
 
 export const ESCORT_REFUSED_TEXT = msg('srv.escort.refused');
 export const ESCORT_GRACE_MS = 120_000;
+/** Finding 414: how long after a copy was lost, or a restart of the escort refused, before the next try. */
+export const REATTACH_RETRY_MS = 15_000;
 /** Finding 296: how long the followed leader may be away from the copy before a member beside it takes it on. */
 export const LEAD_AWAY_MS = 15_000;
 const CONTENT_REF = /^c:\d+:\d+$/;
@@ -69,6 +78,10 @@ export type Pose = { x: number; y: number; z: number; rotZ: number };
 export type EscortOutcome = 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
 
 export interface EscortOrder { x: number; y: number; z: number; duration: number }
+
+/** Finding 414: an NPC that still follows this character (PlayerDoc.escortWaits, by refKey). `at` =
+ *  where the server last placed it; absent = it never left its home cell. */
+export interface EscortWait { home: string; at?: { cell: string } & Pose; escortTo?: EscortOrder }
 
 export interface Escort {
   id: string;
@@ -112,6 +125,9 @@ export interface EscortDeps {
   near(charId: string, cellKey: string): boolean;
   /** The peer holding `cellKey` (its VariantRehome re-tags a re-keyed copy). */
   holderOf?(cellKey: string): number | undefined;
+  /** Finding 414: the character's waits, and the write of one (undefined = drop it). */
+  waits?(charId: string): Record<string, EscortWait> | undefined;
+  setWait?(charId: string, refKey: string, w: EscortWait | undefined): void;
   tell?(playerId: number, m: Msg): void; // OT3-721: a coded server line
   now?(): number;
 }
@@ -119,6 +135,8 @@ export interface EscortDeps {
 export class EscortForks {
   private escorts = new Map<string, Escort>();
   private told = new Map<number, number>();
+  /** Finding 414: `charId refKey` -> no new try to resume that escort before this time. */
+  private retryAt = new Map<string, number>();
 
   constructor(private deps: EscortDeps) {}
 
@@ -136,9 +154,48 @@ export class EscortForks {
     return undefined;
   }
 
+  /** Finding 414: `charIds` are still followed by the NPC, last placed at `pose` in `cellKey`. */
+  private keepWait(charIds: string[], home: string, refKey: string, cellKey: string, pose?: Pose, escortTo?: EscortOrder): void {
+    for (const c of charIds) {
+      this.deps.setWait?.(c, refKey, { home, ...(cellKey !== home && pose ? { at: { cell: cellKey, ...pose } } : {}), ...(escortTo ? { escortTo } : {}) });
+    }
+  }
+
+  private dropWait(charId: string, refKey: string): void {
+    this.retryAt.delete(`${charId} ${refKey}`);
+    if (this.deps.waits?.(charId)?.[refKey]) this.deps.setWait?.(charId, refKey, undefined);
+  }
+
+  /** Finding 414: starts again every escort whose character is back beside the NPC. */
+  private resumeWaits(): number {
+    const now = this.now();
+    let n = 0;
+    for (const [k, t] of this.retryAt) if (t <= now) this.retryAt.delete(k);
+    for (const p of this.deps.online()) {
+      if (p.system === true || p.bot === true) continue;
+      for (const [refKey, w] of Object.entries(this.deps.waits?.(p.charId) ?? {})) {
+        if (this.of(p.charId, refKey)) continue;
+        const f = this.deps.facts(p.charId, w.home)?.[refKey];
+        if (f?.t === 'forked') continue; // a fight, or a stale fork the next fork.ts sweep clears
+        const still = w.at
+          ? f?.t === 'moved' && f.cell === w.at.cell && f.pos[0] === w.at.x && f.pos[1] === w.at.y && f.pos[2] === w.at.z
+          : f === undefined;
+        if (!still) { this.dropWait(p.charId, refKey); continue; } // the quest moved it on, or it died
+        const at = w.at?.cell ?? w.home;
+        const k = `${p.charId} ${refKey}`;
+        if (this.retryAt.has(k) || !this.deps.near(p.charId, at)) continue;
+        if (this.start(p.id, w.home, at, refKey, w.escortTo, true) !== 'forked') { this.retryAt.set(k, now + REATTACH_RETRY_MS); continue; }
+        this.count('resumed');
+        log('info', 'phase.escort_resumed', { charId: p.charId, home: w.home, refKey, at });
+        n++;
+      }
+    }
+    return n;
+  }
+
   /** A quest script of `playerId` ordered `refKey` (home cell `home`, standing in `cellKey` for
-   *  them) to follow / escort them. */
-  start(playerId: number, home: string, cellKey: string, refKey: string, escortTo?: EscortOrder): EscortOutcome {
+   *  them) to follow / escort them. `resume`: the sweep's own try (finding 414), nobody is told. */
+  start(playerId: number, home: string, cellKey: string, refKey: string, escortTo?: EscortOrder, resume = false): EscortOutcome {
     const p = this.deps.player(playerId);
     if (!p || p.system === true || p.bot === true || !CONTENT_REF.test(refKey) || !this.deps.isPhaseRef(home, refKey)) return 'not_relevant';
     const running = this.of(p.charId, refKey);
@@ -146,7 +203,10 @@ export class EscortForks {
       // The leader's script re-ordering (a relog gives them a new player id): the copy follows them.
       if (running.members[0] === p.charId && (running.playerId !== p.id || escortTo)) {
         running.playerId = p.id;
-        if (escortTo) running.escortTo = escortTo;
+        if (escortTo) {
+          running.escortTo = escortTo;
+          this.keepWait(running.members, home, refKey, running.cellKey, running.pose, escortTo);
+        }
         this.deps.requestVariant(running.cellKey, refKey, running.phase, { follow: p.id, ...(escortTo ? { escortTo } : {}) });
       }
       this.count('already');
@@ -168,7 +228,7 @@ export class EscortForks {
       log('info', 'phase.escort_refused', { charId: p.charId, home, refKey, has: cur.t });
       return 'refused';
     }
-    if (this.deps.hasRoom && !this.deps.hasRoom(cellKey)) return this.capped(p, home, refKey, 'budget');
+    if (this.deps.hasRoom && !this.deps.hasRoom(cellKey)) return this.capped(p, home, refKey, 'budget', resume);
     const mine = this.deps.wantedKeyOf(p.charId, cellKey);
     const listed = this.deps.sharers?.(p) ?? [p.charId];
     const members = [...new Set([p.charId, ...listed.filter((c) => c !== p.charId && !this.of(c, refKey)
@@ -180,19 +240,21 @@ export class EscortForks {
       return 'refused';
     }
     const phase = this.deps.keyOf(p.charId, cellKey);
-    if (phase === undefined) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, 'not_admitted'); }
+    if (phase === undefined) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, 'not_admitted', resume); }
     const v = this.deps.requestVariant(cellKey, refKey, phase, { kind: 'escort', follow: p.id,
       ...(escortTo ? { escortTo } : {}), ...(cellKey !== home ? { from: home } : {}), ...(pose ? { pose } : {}) });
-    if (!v.ok) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, v.reason ?? 'variant_refused'); }
+    if (!v.ok) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, v.reason ?? 'variant_refused', resume); }
     this.escorts.set(id, { id, home, refKey, cellKey, phase, members, playerId: p.id, since: this.now(),
       ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}) });
+    this.keepWait(members, home, refKey, cellKey, pose, escortTo);
     this.count('forked');
     log('info', 'phase.escort', { id, home, cellKey, refKey, phase, player: p.id, members: members.length, escort: escortTo !== undefined });
     return 'forked';
   }
 
-  private capped(p: ForkPlayer, home: string, refKey: string, why: string): EscortOutcome {
+  private capped(p: ForkPlayer, home: string, refKey: string, why: string, resume: boolean): EscortOutcome {
     this.count('capped');
+    if (resume) return 'capped'; // the sweep tries again: no log or chat line each time
     log('warn', 'phase.escort_capped', { home, refKey, player: p.id, why, effect: 'no escort started; the shared NPC is untouched; the script may order again' });
     const now = this.now();
     if (this.told.size > 256) for (const [k, t] of this.told) if (t <= now - 10_000) this.told.delete(k); // finding 350
@@ -220,6 +282,7 @@ export class EscortForks {
     const fact: Fact = toCell === e.home ? { t: 'forked', id: e.id }
       : { t: 'moved', cell: toCell, pos: [pose.x, pose.y, pose.z], rot: [0, 0, pose.rotZ], id: e.id };
     this.deps.writeFacts(holding, e.home, refKey, fact, true);
+    this.keepWait(holding, e.home, refKey, toCell, pose, e.escortTo);
     const toPhase = this.deps.keyOf(e.members[0]!, toCell);
     if (toPhase === undefined) {
       // No slot for them in the new cell: the escort stops at the door, where it stands now.
@@ -257,9 +320,15 @@ export class EscortForks {
   }
 
   /** A member's quest script gave the escorted NPC a non-follow order (the escort is over). */
-  orderOnEscorted(charId: string, refKey: string): boolean {
+  /** `spoken` false = their client only reports that its puppet follows nobody: true of a copy at
+   *  rest, so it ends a running escort but not a waiting one (finding 414). */
+  orderOnEscorted(charId: string, refKey: string, spoken = true): boolean {
     const e = this.of(charId, refKey);
-    if (!e) return false;
+    if (!e) {
+      if (spoken) this.dropWait(charId, refKey);
+      return false;
+    }
+    for (const c of e.members) this.dropWait(c, refKey);
     if (e.escortTo && e.cellKey !== e.home) e.pose = { x: e.escortTo.x, y: e.escortTo.y, z: e.escortTo.z, rotZ: e.pose?.rotZ ?? 0 };
     this.deps.retireVariant(e.cellKey, refKey, e.phase, 'escort_order_end');
     this.end(e, 'order_end', true);
@@ -272,6 +341,7 @@ export class EscortForks {
     if (!e) return false;
     this.escorts.delete(e.id);
     const holding = e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id));
+    for (const c of holding) this.dropWait(c, e.refKey);
     if (holding.length) this.deps.writeFacts(holding, e.home, e.refKey, { t: 'dead' }, false);
     this.count('killed');
     log('info', 'phase.escort_end', { id: e.id, refKey: e.refKey, why: 'killed' });
@@ -287,6 +357,8 @@ export class EscortForks {
       ? { t: 'moved', cell: e.cellKey, pos: [e.pose.x, e.pose.y, e.pose.z], rot: [0, 0, e.pose.rotZ] }
       : undefined;
     if (holding.length) this.deps.writeFacts(holding, e.home, e.refKey, fact, false);
+    // Finding 414: a copy that was lost (not left behind) is not stood up again at once.
+    if (why !== 'abandoned') for (const c of holding) this.retryAt.set(`${c} ${e.refKey}`, this.now() + REATTACH_RETRY_MS);
     this.count(why);
     log('info', 'phase.escort_end', { id: e.id, refKey: e.refKey, why, at: fact ? e.cellKey : 'home', members: holding.length });
   }
@@ -325,7 +397,12 @@ export class EscortForks {
     let n = 0;
     for (const e of [...this.escorts.values()]) {
       // A member whose fact moved on (the quest positioned the NPC, a staff reset) is out of it.
-      e.members = e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id));
+      // One who logged out has no facts loaded: out of it too, but the NPC still waits for them.
+      e.members = e.members.filter((c) => {
+        if (this.holds(c, e.home, e.refKey, e.id)) return true;
+        if ([...this.deps.online()].some((p) => p.charId === c)) this.dropWait(c, e.refKey);
+        return false;
+      });
       if (e.members.length === 0) {
         this.escorts.delete(e.id);
         this.deps.retireVariant(e.cellKey, e.refKey, e.phase, 'escort_arrived');
@@ -361,7 +438,7 @@ export class EscortForks {
         }
       }
     }
-    return n;
+    return n + this.resumeWaits();
   }
 
   /** OT3-323 staff (/forks end): end a stuck escort. Its copy is retired on the peer; `here` keeps
@@ -372,10 +449,11 @@ export class EscortForks {
     if (!e) return undefined;
     this.deps.retireVariant(e.cellKey, e.refKey, e.phase, 'staff');
     const members = e.members.length;
+    for (const c of e.members) this.dropWait(c, e.refKey);
     this.end(e, 'staff', here);
     log('warn', 'phase.escort_staff_end', { id, refKey: e.refKey, cellKey: e.cellKey, by, here });
     return { cellKey: e.cellKey, home: e.home, members, at: here && e.cellKey !== e.home && e.pose ? e.cellKey : e.home };
   }
 
-  clear(): void { this.escorts.clear(); }
+  clear(): void { this.escorts.clear(); this.retryAt.clear(); }
 }

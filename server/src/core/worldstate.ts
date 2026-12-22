@@ -2150,7 +2150,8 @@ export class WorldState {
    *  standing in `cellKey` for the player), and a non-follow order on an escorted one. */
   onEscortOrder?: (p: Player, home: string, cellKey: string, refKey: string,
     escort?: { x: number; y: number; z: number; duration: number }) => 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
-  onEscortOrderEnd?: (p: Player, refKey: string) => boolean;
+  /** `spoken` false: the client's own report, outside a conversation (escort.ts orderOnEscorted). */
+  onEscortOrderEnd?: (p: Player, refKey: string, spoken?: boolean) => boolean;
 
   /** A viewer's phase key for a cell: their character's (a stronghold guest: the host's);
    *  undefined = base. A system peer has none (it holds every phase). */
@@ -3373,7 +3374,7 @@ export class WorldState {
         log('info', 'actor.variant_follow_end_in_fight', { from: player.name, cellKey, key: ref.key });
         return;
       }
-      const ended = this.onEscortOrderEnd?.(player, ref.key) === true;
+      const ended = this.onEscortOrderEnd?.(player, ref.key, this.talkingTo?.(ref.key, player.id) === true) === true;
       log('info', 'actor.variant_follow_end', { from: player.name, cellKey, key: ref.key, ended });
       return;
     }

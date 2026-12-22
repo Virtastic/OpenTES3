@@ -3604,10 +3604,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     sharers: (p) => partyPhase.sharers(p.charId),
     near: (charId, cellKey) => roster.inWorld().some((p) => p.system !== true && p.charId === charId && cellsVisible(p.cellKey, cellKey)),
     holderOf: (cellKey) => world.holderOf(cellKey), // OT3-1063 finding 342: re-keys a copy
+    waits: (charId) => playerStore.getCached(charId)?.escortWaits, // OT3-1063 finding 414
+    setWait: (charId, refKey, w) => playerStore.update(charId, (doc) => {
+      if (w) { (doc.escortWaits ??= {})[refKey] = w; return; }
+      if (!doc.escortWaits) return;
+      delete doc.escortWaits[refKey];
+      if (Object.keys(doc.escortWaits).length === 0) delete doc.escortWaits;
+    }, 'soon'),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
   });
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
-  world.onEscortOrderEnd = (p, refKey) => escorts.orderOnEscorted(p.charId, refKey);
+  world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
   world.onForkRequest = (req) => forks.request(req); // OT3-808: the outcome answers the peer
   world.onCombatOrderFork = (p, home, refKey) => forks.request({ cellKey: home, refKey, playerId: p.id }); // OT3-358
