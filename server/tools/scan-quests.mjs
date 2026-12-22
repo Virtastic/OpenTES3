@@ -815,6 +815,23 @@ export function isDayCounter(a) {
     && !a.onActivate && !a.onDeath && a.cosmetic.length === 0;
 }
 
+/** Finding 724: AN ACTOR'S SCRIPT THAT ONLY KEEPS LOCALS FOR ITS OWN LINES TO READ. It writes nothing but its
+ *  own locals, reads nothing that moves without the player (no clock, no AI, no health, no other object),
+ *  and a dialogue line the actor speaks filters on one of them: Galms Seles's shell game rolls `gamble`
+ *  every frame, the dancers of Desele's House set `dancingGirl` on their first, Baren Alen notes that he
+ *  has the land deed, Creeper's greeting count goes round. The line is judged in the player's own engine.
+ *  On the sim peer the value was one second old at best, stood still for a character once it was filed as
+ *  theirs (the shells then fell the same way at every bet of the same stake), and one set on the first
+ *  frame never left (the peer's watch starts from it). Day counters keep their own switch (OT3-777). */
+const PEER_STATE = /\b(?:get(?!itemcount\b|disabled\b|secondspassed\b)\w+|cellchanged|on(?:death|murder|knockout|activate)|saydone|scriptrunning)\b/i;
+export function talkLocals(text, a) {
+  if (a.readsPlayer.length || a.globalsRead.length || a.globalsWritten.length || a.refWrites.length || a.starts.length
+    || a.otherRef === true || a.onActivate || a.onDeath || a.cosmetic.length) return [];
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim()).filter((l) => !/^(?:begin|end|short|long|float)\b/i.test(l));
+  if (lines.some((l) => PEER_STATE.test(l))) return [];
+  return [...new Set(lines.map((l) => /^set\s+"?([a-z_]\w*)"?\s+to\b/i.exec(l)?.[1].toLowerCase()).filter(Boolean))];
+}
+
 /** OT3-616: a GLOB's value as the engine loads it (components/esm3/variantimp.cpp, Format_Global):
  *  FLTV is always a float; a short ('s') or long ('l') is that float truncated, and the retail
  *  files hold junk there for many of them (denormals, NaN, 7.7e34). A NaN or a value outside
@@ -2342,6 +2359,10 @@ function classifyScripts(db, classes, overrides, analysis) {
   }
   memberGates(db, classes, analysis, names, fromDialogue); // finding 116 (OT3-1579)
   const counts = { world: 0, client: 0, both: 0 }, reasons = {};
+  const asked = new Map(); // finding 724: local -> the speakers whose lines filter on it (undefined: anybody's line)
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) for (const c of info.conds) {
+    if (c.type === '3' || c.type === 'C') (asked.get(c.name) ?? asked.set(c.name, new Set()).get(c.name)).add(info.actor);
+  }
   for (const [id, e] of Object.entries(classes)) {
     const a = analysis.get(id) ?? analyzeScript('', names);
     const story = [...a.globalsRead, ...a.globalsWritten].filter(isStoryGlobal);
@@ -2356,6 +2377,9 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (e.attachedTo.length && e.attachedTo.every((o) => db.kinds.get(o) === 'CONT') && readsOwnContents(db.scripts.get(id) ?? '')) why.push('container-view');
       // finding 700 (OT3-1943): the water a crank moves is the character's own.
       if (e.attachedTo.length && !db.actorAttached.has(id) && watchesWater(db.scripts.get(id) ?? '')) why.push('own-water');
+      // finding 724: locals kept for the actor's own lines, which the player's engine judges.
+      if (db.actorAttached.has(id) && talkLocals(db.scripts.get(id) ?? '', a).some((v) => asked.has(v)
+        && (asked.get(v).has(undefined) || e.attachedTo.some((o) => asked.get(v).has(o))))) why.push('talk-local');
       if (why.length) run = 'client';
       else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = [a.hazard ? 'hazard' : 'ambient']; }
       else if (isSwing(a, db.actorAttached.has(id))) { run = 'both'; why = ['swing']; } // finding 702
