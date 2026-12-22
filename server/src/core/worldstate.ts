@@ -6229,7 +6229,9 @@ export class WorldState {
       this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
       return;
     }
-    if (cellMapFull(doc.doors, ref.key, cellKey, 'doors', player.name)) return;
+    // OT3-1063 finding 654: a full map forgets its oldest swing, it does not stop the doors. Refusing
+    // here left every door not listed yet shut on the others' screens and for the sim peer.
+    if (cellMapFull(doc.doors, ref.key, cellKey, 'doors', player.name)) delete doc.doors[Object.keys(doc.doors)[0]!];
     doc.doors[ref.key] = open;
     this.cells.markDirty(cellKey);
     this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
