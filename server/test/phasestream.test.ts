@@ -42,12 +42,12 @@ test('pure: tag-set ids are stable, and present() answers untagged / in-phase / 
   assert.equal(s.peerState('c', undefined), undefined);
 });
 
-test('pure: ids wrap after 255 sets', () => {
+test('pure: after 255 sets a new one takes the id longest out of use (finding 512)', () => {
   const s = new PhaseStreamState();
   for (let i = 0; i < MAX_TAG_SET_ID; i++) s.peerState('c', { 'c:1:0': [`K${i}`] });
   assert.equal(s.idWraps, 0);
   const r = s.peerState('c', { 'c:1:0': ['Knew'] })!;
-  assert.equal(s.idWraps, 1);
+  assert.equal(s.idWraps, 0);
   assert.deepEqual(r.sets, { Knew: 1 });
 });
 

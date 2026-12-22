@@ -260,10 +260,38 @@ test('index + budget: a capped character keeps their viewer key but is base on t
 test('stream: a tag-set id wrap is counted on the metric', () => {
   resetMetrics();
   const s = new PhaseStreamState();
-  for (let i = 0; i <= MAX_TAG_SET_ID; i++) s.peerState('X', { [`c:${i}:0`]: [`k${i}`] });
+  // Every id in use at once, then a state that shares no set with it: nothing older to reuse.
+  const all = (from: number) => Object.fromEntries(Array.from({ length: MAX_TAG_SET_ID }, (_, i) => [`c:${i}:0`, [`k${from + i}`]]));
+  s.peerState('X', all(0));
+  assert.equal(s.idWraps, 0);
+  s.peerState('X', all(1000));
   assert.equal(s.idWraps, 1);
   srcMatch(renderMetrics(), /^omwmp_phase_tagset_id_wraps_total 1$/m);
   void metrics;
+});
+
+// OT3-1063 finding 512: in a crowd every arrival changes every tagged ref's set (the newcomer's key
+// joins them all), so 24 worlds used up the 255 ids within ten arrivals and the ids restarted at 1:
+// batches the peer had already built then named another set, one phase's actors sent to another.
+test('stream: finding 512: in a crowd that comes and goes an id never changes meaning while batches of the last states are in flight', () => {
+  const s = new PhaseStreamState();
+  const live: string[] = [];
+  const meant: Map<number, string>[] = []; // the last states' id -> set
+  let bad = 0;
+  for (let n = 0; n < 400; n++) {
+    live.push(`k${n}`);
+    if (live.length > 24) live.shift();
+    // Each character killed a different local: that ref is present in every world but theirs.
+    const refs = Object.fromEntries(live.map((k) => [`c:${k}:0`, ['base', ...live.filter((o) => o !== k)]]));
+    const { sets } = s.peerState('X', refs)!;
+    const now = new Map(Object.entries(sets).map(([set, id]) => [id, set]));
+    for (const [id, set] of now) if (meant.some((m) => m.has(id) && m.get(id) !== set)) bad++;
+    for (const id of now.keys()) assert.ok(id >= 1 && id <= MAX_TAG_SET_ID);
+    meant.push(now);
+    if (meant.length > 5) meant.shift();
+  }
+  assert.equal(bad, 0, 'ids handed to another set within five states');
+  assert.equal(s.idWraps, 0);
 });
 
 // ------------------------------------------------------------------ soak facts
