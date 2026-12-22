@@ -5,17 +5,18 @@
 // still held one-shots behind its 20/s pace; the server ended the session on PlayerLeaving and the
 // tail (stages, globals) was lost. Now the Exit drains the outbox first (net.leaving) and the page
 // waits for leaving=sent before it navigates.
-// Proof: write a burst of 40 journal stages (past the outbox's 30-event replay burst, so a tail is
-// held), the LAST one being the stage under test, press Exit (the page's __omwExitToLauncher, the
-// main menu's own path) at once, relog: the engine journal holds every stage, the last included.
+// Proof: write a burst of 79 journal stages (past the outbox's 30-event replay burst: at 20/s the tail
+// is held about 2.4 s, longer than the wait below), the LAST one being the stage under test, press Exit
+// (the page's __omwExitToLauncher, the main menu's own path) at once, relog: the engine journal holds every stage, the last included.
 // Written, not run (needs an engine rebake with a3c4b3c40).
 import assert from 'node:assert/strict';
 import { stageExpr, stageOf } from './_dialogue.mjs';
 
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const STEP = 120_000;
-// Retail journal DIALs (checked against Morrowind.esm): the burst is 39 quests at stage 10 (Journal
-// is unconditional), the proof stage A1_1_FindSpymaster 1 is the last one-shot before the Exit.
+// Retail journal DIALs (checked against Morrowind.esm): the burst is 39 quests at stage 10, then 11 (the
+// engine sets an index whether or not the quest has an entry for it), the proof stage A1_1_FindSpymaster 1
+// is the last one-shot before the Exit.
 const BURST = [
   'a1_2_antabolisinformant',
   'a1_4_muzgobinformant',
@@ -57,6 +58,7 @@ const BURST = [
   'mv_thieftrader',
   'mv_angrytrader',
 ];
+const TOP = 11; // the burst's second round
 const PROOF = { quest: 'a1_1_findspymaster', stage: 1 };
 
 export default async function run(ctx) {
@@ -66,11 +68,14 @@ export default async function run(ctx) {
   await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', STEP, 'the character is settled');
   await ctx.sleep(4_000);
 
-  for (const q of BURST) await a.cmd(`quest:${q}:10`);
-  await a.cmd(`quest:${PROOF.quest}:${PROOF.stage}`);
+  // In ONE eval: cmd() waits for each command's ack, a frame or more, and 79 of those take longer than the
+  // outbox needs to send them: there would be no tail left at the Exit.
+  const burst = [10, TOP].flatMap((stage) => BURST.map((q) => `quest:${q}:${stage}`)).concat(`quest:${PROOF.quest}:${PROOF.stage}`);
+  await a.eval(`${JSON.stringify(burst)}.forEach(function (t) { window.omw.send(t); }); 1`);
   await a.waitFor(stageExpr(PROOF.quest, PROOF.stage), 20_000, 'the proof stage is in the engine journal');
   const depth = Number(await a.eval('window.omw.state.outboxDepth||0'));
   ctx.log(`outbox depth at the Exit: ${depth} (a tail held behind the pace is what this proves)`);
+  assert.ok(depth > 0, 'NO VERDICT: the server had acknowledged everything before the Exit, so no tail was at risk');
 
   // The Exit, at once: the main menu's own path (mainmenu.cpp -> __omwExitToLauncher -> 'leaving').
   await a.eval('window.__omwExitToLauncher(); "bye"');
@@ -82,9 +87,9 @@ export default async function run(ctx) {
   await a2.waitFor('String(window.omw.state.baselineReady||"") === "1"', STEP, 'back in the world after the relog');
   await a2.waitFor('window.omw.state.journalSynced === "true"', STEP, 'journal synced');
   const lost = [];
-  for (const q of BURST) if (Number(await stageOf(a2, q) ?? 0) < 10) lost.push(q);
+  for (const q of BURST) if (Number(await stageOf(a2, q) ?? 0) < TOP) lost.push(q);
   const proof = await stageOf(a2, PROOF.quest);
-  ctx.log(`after the relog: ${PROOF.quest} = ${proof}; ${lost.length} of ${BURST.length - 1} burst stage(s) missing`);
+  ctx.log(`after the relog: ${PROOF.quest} = ${proof}; ${lost.length} of ${BURST.length} burst quests short of stage ${TOP}`);
   assert.equal(Number(proof), PROOF.stage, `the stage written just before the Exit was lost (${PROOF.quest} = ${proof})`);
   assert.deepEqual(lost.slice(0, 5), [], `${lost.length} burst stage(s) lost at the Exit, first: ${lost.slice(0, 5).join(', ')}`);
   a2.close();
