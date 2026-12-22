@@ -6909,7 +6909,8 @@ export class WorldState {
     const skip = !open ? undefined : (p: Player) => p.system !== true && p.id !== player.id
       && !doorOpenRelayed(docLockFor(doc, ref.key, p.charId), mine, this.factsFor(p, cellKey)?.[ref.key], content);
     // OT3-381: opened by hand for this character only: their swing is theirs too (not stored).
-    if (privateSwing(mine) || (!player.system && myLock !== doc.locks[ref.key])) {
+    // Finding 524: and so is the peer's when a companion opens a door only its leader has unlocked (`own`).
+    if (privateSwing(mine) || (!player.system && myLock !== doc.locks[ref.key]) || (player.system && open && body.get('own') === true)) {
       this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
       return;
     }

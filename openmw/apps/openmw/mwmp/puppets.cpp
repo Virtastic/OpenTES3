@@ -4,6 +4,7 @@
 #include "deferredorders.hpp"
 #include "playersides.hpp"
 #include "itemscript.hpp"
+#include "openeddoors.hpp" // finding 524
 #include "personaldisposition.hpp"
 #include "viewhold.hpp"
 
@@ -613,6 +614,11 @@ namespace MWMP
             static PersonalDispositions<ESM::RefNum> sDreads;
             return sDreads;
         }
+        OpenedDoors<ESM::RefNum>& openedDoors() // finding 524
+        {
+            static OpenedDoors<ESM::RefNum> sOpened;
+            return sOpened;
+        }
         std::string keyOf(ESM::RefNum avatar)
         {
             const auto it = avatarKeys().find(avatar);
@@ -620,6 +626,16 @@ namespace MWMP
                 return it->second;
             return "#" + std::to_string(avatar.mContentFile) + ":" + std::to_string(avatar.mIndex);
         }
+    }
+
+    void noteDoorOpened(ESM::RefNum door, ESM::RefNum avatar, int lockLevel)
+    {
+        openedDoors().note(door, keyOf(avatar), lockLevel);
+    }
+
+    bool doorOpenedBy(ESM::RefNum door, ESM::RefNum actor, int lockLevel)
+    {
+        return !openedDoors().empty() && isAvatar(actor) && openedDoors().opened(door, keyOf(actor), lockLevel);
     }
 
     void setAvatarKey(ESM::RefNum avatar, const std::string& character)
@@ -636,6 +652,7 @@ namespace MWMP
         keyBodies().erase(old);
         personalDispositions().rename(old, character);
         avatarDreads().rename(old, character);
+        openedDoors().rename(old, character);
         if (const auto m = crimeMarks().find(old); m != crimeMarks().end())
         {
             const CrimeMarks moved = m->second;
@@ -893,6 +910,7 @@ namespace MWMP
         witnessCrimes().clear();
         personalDispositions().clear();
         avatarDreads().clear();
+        openedDoors().clear();
     }
 
     void recordMagicHit(const MagicHit& hit)

@@ -1811,6 +1811,10 @@ local function start()
         netActorHeldFn = function(obj, netId, cellKey) actors.trackNamed(obj, netId, cellKey) end, -- finding 445
         heldCellsFn = function() return actors.heldCells() end,
         memberVarFn = function(data) quests.handlers.MP_MemberVarUpdate(data) end,
+        avatarOfFn = function(id) -- finding 524
+            local p = puppets[id]
+            return p and p.obj and p.obj:isValid() and p.obj or nil
+        end,
         allAvatarsFn = function()
             local out = {}
             for _, p in pairs(puppets) do

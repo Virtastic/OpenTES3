@@ -33985,6 +33985,70 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-1063 (finding 524): WHO WALKS WITH YOU PASSES THE DOOR YOU UNLOCKED. A lock opened by hand is that
+-- character's own (OT3-381), so the sim peer's door stays locked and it stopped the companion once the door
+-- was shut again. The peer notes who has opened a door that is locked there, and says of a swing it makes on
+-- such a door that it is not the world's.
+print('objects.lua -- the sim peer notes who has opened a door that is locked there (finding 524)')
+do
+  local function run(system, lock, trap)
+    package.loaded['scripts.mp.objects'] = nil
+    local env = stubs.install({ system = system })
+    local ty, C, W, mpS = package.loaded['openmw.types'], package.loaded['openmw.core'], package.loaded['openmw.world'], package.loaded['openmw.mp']
+    local now, noted = 1000, {}
+    mpS.noteDoorOpened = function(door, body) noted[#noted + 1] = door.id .. ' by ' .. body.id end
+    ty.Weapon = ty.Weapon or {}
+    ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    local STATE = { Idle = 0, Opening = 1, Closing = 2 }
+    local Door = { STATE = STATE, objectIsInstance = function(o) return o.isDoor == true end, isTeleport = function() return false end,
+      getDoorState = function(o) return o.state end, isOpen = function(o) return o.open end, isClosed = function(o) return not o.open end,
+      record = function() return {} end, activateDoor = function(o, open) o.open = open end }
+    ty.Door = Door
+    ty.Lockable = { objectIsInstance = function(o) return o.isDoor == true end, isLocked = function() return lock end,
+      getLockLevel = function() return lock and 50 or 0 end, getTrapSpell = function() return trap end }
+    ty.Container = ty.Container or {}
+    for _, k in ipairs({ 'Container', 'Item', 'Player', 'Actor' }) do ty[k].objectIsInstance = function() return false end end
+    C.getRealTime = function() return now end
+    C.contentFiles = { list = { 'morrowind.esm' } }
+    C.getFormId = function(_, i) return i end
+    local door = { id = 'door', recordId = 'in_c_door_wood_square', contentFile = 'morrowind.esm', isDoor = true, enabled = true,
+      state = STATE.Idle, open = false, isValid = function() return true end, type = Door }
+    local cell = { isExterior = false, name = 'an inn', getAll = function(_, kind) return (kind == nil or kind == Door) and { door } or {} end }
+    door.cell = cell
+    W.getObjectByFormId = function() return door end
+    local me = { id = 'dummy', cell = cell, isValid = function() return true end }
+    local objects = require('scripts.mp.objects')
+    objects.init({ playerFn = function() return me end, ownCellKeyFn = function() return 'an inn' end, noticeFn = function() end,
+      ownIdFn = function() return 9 end, placeholderItemFn = function() return nil end, heldCellsFn = function() return {} end,
+      avatarOfFn = function(id) return id == 4 and { id = 'anna' } or nil end })
+    local function tick(s) for _ = 1, s * 10 do now = now + 0.1; objects.tick(now) end end
+    tick(3) -- the poll has its baseline
+    for _, who in ipairs({ 4, 5 }) do -- 5 has no body here
+      objects.handlers.MP_DoorState({ ref = door, cellKey = 'an inn', open = true, byId = who })
+      objects.handlers.MP_DoorState({ ref = door, cellKey = 'an inn', open = false, byId = who })
+    end
+    tick(3)
+    local seen = #env.calls.events
+    door.open = true -- a walker opens it
+    tick(3)
+    local said = {}
+    for i = seen + 1, #env.calls.events do
+      local e = env.calls.events[i]
+      if e.name == 'DoorState' then said[#said + 1] = tostring(e.body.open) .. (e.body.own and ' own' or '') end
+    end
+    package.loaded['scripts.mp.objects'] = nil
+    return table.concat(noted, ',') .. ' / ' .. table.concat(said, ',')
+  end
+  local got = run(true, true)
+  check('finding 524: a door locked on the peer is noted for who opened it, and a walker\'s swing of it is not the world\'s', got == 'door by anna / true own', got)
+  got = run(true, false, 'a trap')
+  check('finding 524: ...so is one that is only trapped', got == 'door by anna / true own', got)
+  got = run(true, false)
+  check('finding 524: control: a door that is open to all is noted for nobody and swings for all', got == ' / true', got)
+  got = run(false, true)
+  check('finding 524: control: a player\'s own engine notes nothing', got == ' / ', got)
+end
+
 -- OT3-1063 (finding 452): A DOOR SHUT WHILE IT STILL SWINGS OPEN IS SHUT FOR EVERYONE. types.Door.isOpen
 -- is false for as long as a door turns (mwlua/types/door.cpp), so a close that arrived inside the
 -- one-second swing read as "already shut" and was dropped: the friend's door and the sim peer's went

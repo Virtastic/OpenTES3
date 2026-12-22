@@ -205,6 +205,13 @@ namespace MWMP
     /** Record an avatar's bounty, mirrored from the owning player's CrimeUpdate. */
     void setAvatarBounty(ESM::RefNum ref, int bounty);
 
+    /** Finding 524, SIM PEER: this avatar's character has opened a door that is locked or trapped here (their
+     *  own unlock, OT3-381). doorOpenedBy: has the character of `actor` (an avatar) opened it, with the lock it
+     *  has now? 0 = not locked, only trapped. Set from `mp.noteDoorOpened` (objects.lua MP_DoorState), read by
+     *  AiPackage::openDoors for whoever follows, escorts or chases them. */
+    void noteDoorOpened(ESM::RefNum door, ESM::RefNum avatar, int lockLevel);
+    bool doorOpenedBy(ESM::RefNum door, ESM::RefNum actor, int lockLevel);
+
     /** Forget every avatar — session loss, world switch. */
     void clearAvatars();
 

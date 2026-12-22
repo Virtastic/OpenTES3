@@ -1084,6 +1084,16 @@ namespace MWMP
                 return;
             setAvatarKey(obj.as<MWLua::Object>().id(), std::string(character));
         };
+        // Finding 524: this avatar's character has opened a door that is locked or trapped here.
+        api["noteDoorOpened"] = [](const sol::object& door, const sol::object& avatar) {
+            if (!door.is<MWLua::Object>() || !avatar.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr ptr = door.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty())
+                return;
+            const MWWorld::CellRef& ref = ptr.getCellRef();
+            noteDoorOpened(ref.getRefNum(), avatar.as<MWLua::Object>().id(), ref.isLocked() ? ref.getLockLevel() : 0);
+        };
         // Finding 564: how this NPC feels about this avatar's character, over the shared value.
         api["setPersonalDisposition"] = [](const sol::object& npc, const sol::object& avatar, int modifier) {
             if (!npc.is<MWLua::Object>() || !avatar.is<MWLua::Object>())

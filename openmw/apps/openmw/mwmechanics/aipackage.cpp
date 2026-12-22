@@ -430,6 +430,24 @@ namespace
             return !door.getCellRef().getTeleport() && isDoorOnTheWay(actor, door, nextPathPoint);
         });
     }
+
+    // Finding 524: has somebody this actor follows, escorts or fights opened that locked or trapped door? The
+    // lock they opened is theirs alone (OT3-381) and stays on the sim peer's door, which stopped a companion or
+    // an escort for good once it was shut again. In the original it was open to them from then on.
+    bool isOpenToCompany(const MWWorld::Ptr& actor, const MWWorld::Ptr& door)
+    {
+        if (!MWMP::isSimPeer())
+            return false;
+        const MWWorld::CellRef& ref = door.getCellRef();
+        const int lock = ref.isLocked() ? ref.getLockLevel() : 0;
+        for (const auto& package : actor.getClass().getCreatureStats(actor).getAiSequence())
+        {
+            const MWWorld::Ptr target = package->getTarget();
+            if (!target.isEmpty() && MWMP::doorOpenedBy(ref.getRefNum(), target.getCellRef().getRefNum(), lock))
+                return true;
+        }
+        return false;
+    }
 }
 
 void MWMechanics::AiPackage::evadeObstacles(const MWWorld::Ptr& actor)
@@ -470,14 +488,15 @@ void MWMechanics::AiPackage::openDoors(const MWWorld::Ptr& actor)
     }
 
     const ESM::RefId& keyId = door.getCellRef().getKey();
-    if (keyId.empty())
-        return;
-
-    MWWorld::ContainerStore& invStore = actor.getClass().getContainerStore(actor);
-    MWWorld::Ptr keyPtr = invStore.search(keyId);
-
-    if (!keyPtr.isEmpty())
+    if (!keyId.empty() && !actor.getClass().getContainerStore(actor).search(keyId).isEmpty())
+    {
         MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
+        return;
+    }
+
+    // Not by an activation: that would find it locked. The lock stays for everybody else.
+    if (isOpenToCompany(actor, door))
+        MWBase::Environment::get().getWorld()->activateDoor(door, MWWorld::DoorState::Opening);
 }
 
 const MWMechanics::PathgridGraph& MWMechanics::AiPackage::getPathGridGraph(const ESM::Pathgrid* pathgrid) const

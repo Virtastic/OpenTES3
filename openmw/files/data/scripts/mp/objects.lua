@@ -2535,6 +2535,14 @@ function objects.doorOpens(obj)
     return st ~= types.Door.STATE.Closing and types.Door.isOpen(obj)
 end
 
+-- Finding 524: locked or trapped in this engine.
+function objects.isShutToOthers(obj)
+    local ok, shut = pcall(function()
+        return types.Lockable.isLocked(obj) or types.Lockable.getTrapSpell(obj) ~= nil
+    end)
+    return ok and shut == true
+end
+
 handlers.MP_DoorState = function(data)
     local obj = resolveBody(data)
     if isOwnEcho(data) then
@@ -2548,6 +2556,12 @@ handlers.MP_DoorState = function(data)
     -- Network wins over a pending local read -- except the stale-open race: a DoorState
     -- for a door WE just activated that contradicts what we already sent is the other
     -- side's echo of the state before our touch (#199); keep ours.
+    -- Finding 524: opened by a player though it is locked (or trapped) here: their own unlock. Whoever walks
+    -- with them opens it too (AiPackage::openDoors).
+    if data.open == true and mp.isSystem() and objects.isShutToOthers(obj) and mp.noteDoorOpened then
+        local body = deps.avatarOfFn and deps.avatarOfFn(data.byId)
+        if body then pcall(mp.noteDoorOpened, obj, body) end
+    end
     local pending = doorPending[obj.id]
     if pending and pending.sent ~= nil and pending.sent ~= data.open and not pending.heard
         and core.getRealTime() - (pending.activatedAt or 0) < 1.5 then
@@ -3778,7 +3792,10 @@ function objects.tick(now)
                                             doorStateWatch[obj.id] = open
                                         elseif had ~= open then
                                             doorStateWatch[obj.id] = open
-                                            sendAddressed('DoorState', obj, { open = open })
+                                            -- Finding 524: a walker opened a door that is still locked here:
+                                            -- it goes with somebody who may. Heard, not kept for the world.
+                                            sendAddressed('DoorState', obj, { open = open,
+                                                own = open and objects.isShutToOthers(obj) or nil })
                                         end
                                     end
                                 end
