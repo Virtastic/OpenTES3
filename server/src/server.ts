@@ -4499,7 +4499,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     calms: () => pushCalms(), partyUpdates: () => { social.pushPartyUpdates(); }, pvpPairs: () => pushPvpPairs(undefined, true),
     casts: () => { for (const p of roster.humansInWorld()) castCheck.sweep(p); },
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
-    awayLeads: () => { social.sweepAwayLeads(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
+    awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
     escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); }, respawnDead: () => { respawnDead.sweep(); },
   }), 2_000);

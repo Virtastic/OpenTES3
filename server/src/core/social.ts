@@ -961,6 +961,19 @@ export class Social {
     log('info', 'social.server_mute', { account: targetAcct, muted, until, reason });
   }
 
+  private readonly heldMutes = new Set<AccountKey>();
+  /** Finding 1117: on the 2 s tick, tell a player in the world that their staff mute ran out or was lifted. */
+  sweepMutes(): void {
+    const here = new Set<AccountKey>();
+    for (const p of this.d.roster.inWorld()) {
+      if (p.system || p.bot) continue;
+      here.add(p.accountKey);
+      if (this.isMuted(SocialStore.SERVER_MUTER, p.accountKey)) this.heldMutes.add(p.accountKey);
+      else if (this.heldMutes.delete(p.accountKey)) p.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.mute_over')));
+    }
+    for (const a of this.heldMutes) if (!here.has(a)) this.heldMutes.delete(a);
+  }
+
   isMuted(listener: AccountKey, speaker: AccountKey): boolean {
     return this.d.store.isMuted(listener, speaker, this.d.now());
   }
