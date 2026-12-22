@@ -492,6 +492,7 @@ export class Connection implements Peer {
   private internalErrors = 0; // informational for the event tier
   private helloTimer?: NodeJS.Timeout;
   private systemAuthTimer?: NodeJS.Timeout; // OT3-278 (wire F8)
+  private refusedCellTimer?: NodeJS.Timeout; // finding 807 (retryRefusedCell)
   static SYSTEM_AUTH_DEADLINE_MS = 10_000;
   // Server-measured round trips (ws.ts ping stamps, every 5 s), logged as net.rtt every five
   // minutes and on close. There was NO latency number anywhere -- the pong handler computed one
@@ -918,6 +919,7 @@ export class Connection implements Peer {
     }
     clearTimeout(this.helloTimer);
     clearTimeout(this.systemAuthTimer);
+    clearTimeout(this.refusedCellTimer);
     clearTimeout(this.ackTimer);
     this.ctx.sessions.remove(this.sessionToken); // Phase B: no linking after the socket dies
     if (this.contentHeld) this.ctx.content.release();
@@ -1842,6 +1844,8 @@ export class Connection implements Peer {
     // coordinates are another room's. Consumed and dropped, never taken under the old cell.
     if (player.cellRefusedTo !== undefined && !this.isSystem) {
       player.moveSeq = seq;
+      const at = unpackMove(payload);
+      this.refusedCellBody?.set('x', at.x).set('y', at.y).set('z', at.z); // finding 807: where they are taken
       return;
     }
     const pose = unpackMove(payload);
@@ -2075,6 +2079,25 @@ export class Connection implements Peer {
     return true;
   }
 
+  /** OT3-1063 finding 807: A REFUSED CELL CHANGE IS ONLY LATE. The client stands in the new room and says
+   *  so once, so a refusal for good left the server (and the body on the peer) in the old one until the next
+   *  door: moves dropped, the room's NPCs frozen. The same declaration is taken when the cap next has
+   *  room, at the spot the dropped moves have reached; a cell change accepted before that ends it. The
+   *  peer still loads no more than the cap. */
+  private refusedCellBody?: LTable;
+  private retryRefusedCell(player: Player, cellKey: string, body: LTable): void {
+    this.refusedCellBody = new Map(body) as LTable;
+    clearTimeout(this.refusedCellTimer);
+    const cap = this.ctx.config.limits.cellLoadsPer10s;
+    const full = (player.cellHops?.length ?? 0) >= cap * 2 ? player.cellHops! : player.cellLoads ?? [];
+    this.refusedCellTimer = setTimeout(() => {
+      const again = this.refusedCellBody;
+      this.refusedCellBody = undefined;
+      if (again && this.state === 'IN_WORLD' && player.cellRefusedTo === cellKey) this.handleCellChange(again);
+    }, Math.max(0, (full[0] ?? 0) + 10_000 - Date.now()) + 20);
+    this.refusedCellTimer.unref?.();
+  }
+
   /** OT3-388 (decision OT3-426), OBSERVE mode: a load-type cell change to a cell the origin has no
    *  door to (door-links.json), with nothing behind it that moves a player legitimately, is counted
    *  (omwmp_refused_total{check="door_link"}) and let through. Cells the table does not know (mods)
@@ -2203,6 +2226,7 @@ export class Connection implements Peer {
       // until a cell change is accepted, so the saved spot never pairs the old cell with the new
       // room's coordinates (a login inside a wall or the void).
       player.cellRefusedTo = cellKey;
+      this.retryRefusedCell(player, cellKey, body as LTable);
       return;
     }
     player.cellRefusedTo = undefined; // finding 314: the server and the client agree on the cell again
