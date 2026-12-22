@@ -17,15 +17,16 @@
 //     decided webgl2, fellBack, reason failed-this-tab:wgsl-miss, logged
 //     '[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:wgsl-miss)', Joined again,
 //     and the world draws (a rendered scene on the WebGL2 canvas). The pre-reload line
-//     '[renderer] webgpu failed: wgsl-miss ... reloading on webgl2' is read from the client's console
-//     (the handle keeps it across the reload) and asserted.
+//     '[renderer] webgpu failed: wgsl-miss ... reloading on webgl2' is read from the page log (#log)
+//     in the 2.5 s before the reload and asserted.
 // Needs a WebGPU run (HARNESS_RENDERER=webgpu, the WEBGPU=1 image): otherwise SKIP with a NOTE.
 // Order in a sweep: last (with s1613), it writes the sessionStorage fallback mark; the profile is
 // fresh per launch anyway. One lane (HARNESS_LANES=1).
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s1711 ... bash ci/jenkins/run-harness.sh
-// WRITTEN, NOT RUN (2026-12-13).
+// First run 2026-12-22 (351078be5): the fallback worked, the scenario read the pre-reload line from
+// the console, where page lines never go; it now reads #log.
 import assert from 'node:assert/strict';
-import { RETAIL, decision, lines, notScene, pageLines, webgpuRun } from './_wgproof.mjs';
+import { RETAIL, decision, notScene, pageLines, webgpuRun } from './_wgproof.mjs';
 
 export const bootTimeoutMs = 420_000;
 export const windowSize = '1280,720';
@@ -51,16 +52,18 @@ export default async function run(ctx) {
   assert.equal(d1 && d1.chosen, 'webgpu', `control: a sky.frag miss changed the renderer (${JSON.stringify(d1)})`);
   assert.ok(!d1.failed, `control: a sky.frag miss marked the renderer failed (${d1.failed})`);
   assert.equal(await c.eval('window.omw.state.state'), 'Joined', 'control: the client left Joined after a sky.frag miss');
-  assert.ok(!lines(c).some((l) => l.includes('[renderer] webgpu failed: wgsl-miss')), 'control: a sky.frag miss logged a wgsl-miss failure');
+  assert.ok(!(await pageLines(c)).some((l) => l.includes('[renderer] webgpu failed: wgsl-miss')), 'control: a sky.frag miss logged a wgsl-miss failure');
   ctx.log('control PASS: "[gpu] wgsl miss: sky.frag" -> still webgpu, no reload for 15 s');
 
   // ---- Fatal: an objects.frag miss -> reload on WebGL2.
   assert.equal(await c.eval(feed(FATAL_MISS)), 'fed', 'the page has no Module.print to feed');
+  // append() writes page lines to #log (and the server log), never to the console, and omwWebGpuFail
+  // logs synchronously and reloads 2.5 s later: read it now, the reload empties #log.
+  const failed = (await pageLines(c)).find((l) => l.includes('[renderer] webgpu failed: wgsl-miss') && l.includes('reloading on webgl2'));
   await c.waitFor('window.__omwRenderer && window.__omwRenderer.reason === "failed-this-tab:wgsl-miss" && window.omw && window.omw.state.state === "Joined"',
     420_000, 'reloaded onto WebGL2 (failed-this-tab:wgsl-miss) and Joined again');
   const d2 = await decision(c);
   assert.deepEqual([d2.chosen, d2.fellBack, d2.reason], ['webgl2', true, 'failed-this-tab:wgsl-miss'], `decision after the reload ${JSON.stringify(d2)}`);
-  const failed = lines(c).find((l) => l.includes('[renderer] webgpu failed: wgsl-miss') && l.includes('reloading on webgl2'));
   assert.ok(failed, 'the page never logged "[renderer] webgpu failed: wgsl-miss ... reloading on webgl2" before the reload');
   assert.ok(failed.includes('compatibility/objects.frag 0123456789abcdef'), `the failure line does not name the miss: ${failed}`);
   const pl = await pageLines(c);
