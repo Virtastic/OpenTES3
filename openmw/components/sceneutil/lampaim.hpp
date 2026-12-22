@@ -46,6 +46,10 @@ namespace SceneUtil::LampAim
     /// everyone's shadow as they turn, nor a candle one walks past.
     constexpr float sNear = 40.f, sFull = 100.f;
 
+    /// How far a side turned from the lamps is looked up toward them, so that it does not stand in its own body's shade
+    /// (shaders lib/light/lampbias.glsl): through the largest creature one meets indoors, from its feet up.
+    constexpr float sOwnShade = 256.f;
+
     /// One frame's lamps as seen from one point. Every lamp counts by its light there, which falls to 0 at its
     /// reach, so the answer moves smoothly as one walks: no lamp is ever picked or dropped. Lamps on opposite sides
     /// cancel out and leave the light overhead. Holds no pointer to a light.

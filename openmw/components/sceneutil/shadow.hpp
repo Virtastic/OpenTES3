@@ -1,7 +1,9 @@
 #ifndef COMPONENTS_SCENEUTIL_SHADOW_H
 #define COMPONENTS_SCENEUTIL_SHADOW_H
 
+#include <osg/Uniform>
 #include <osg/Vec3f>
+#include <osg/ref_ptr>
 
 #include <components/sceneutil/sungate.hpp>
 #include <components/shader/shadermanager.hpp>
@@ -71,6 +73,7 @@ namespace SceneUtil
 
         unsigned int mOutdoorShadowCastingMask;
         unsigned int mIndoorShadowCastingMask;
+        osg::ref_ptr<osg::Uniform> mLampBias; // OT3-1178: shaders lib/light/lampbias.glsl; 0 but in a room lit by lamps
     };
 }
 

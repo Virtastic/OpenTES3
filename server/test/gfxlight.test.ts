@@ -99,6 +99,27 @@ test('OT3-1178: only the shadow map turns, the room keeps its light; no light is
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb lamp shadow = false\n/);
 });
 
+test('OT3-1178: no hard line where a body turns from the lamp: host test of lampbias.glsl', gxx, () => hostTest('lampbias'));
+
+test('OT3-1178: the shadow look-up moves toward the lamp only in a room lit by lamps, for a vertex, never a pixel or a shader key', engine, () => {
+  const strip = (t: string): string => t.replace(/^(\/\/ (?:Modified by|See WASM).*\n)+/, '');
+  for (const f of ['compatibility/shadows_vertex.glsl', 'lib/light/lampbias.glsl'])
+    assert.equal(strip(read('openmw', 'files', 'shaders', f)), strip(read('fsroot', 'resources', 'shaders', f)), `${f}: the two shader trees match`);
+  const vert = read('openmw', 'files', 'shaders', 'compatibility', 'shadows_vertex.glsl');
+  srcMatch(vert, /#if SHADOWS\n[^]*?uniform float shadowLampBias;[^]*?#include "lib\/light\/lampbias\.glsl"\n#endif/);
+  srcMatch(vert, /#if SHADOWS\n(?:\s*\/\/.*\n)*\s*if \(shadowLampBias > 0\.0\)\s*viewPos\.xyz \+= lampShadowOffset\(viewNormal, vec3\(shadowSpaceMatrix0\[0\]\.z, shadowSpaceMatrix0\[1\]\.z, shadowSpaceMatrix0\[2\]\.z\), shadowLampBias\);\s*vec4 shadowOffset;/, 'before any map is looked up');
+  assert.ok(!/@/.test(read('openmw', 'files', 'shaders', 'lib', 'light', 'lampbias.glsl')), 'no define, so no shader key');
+  srcMatch(read('openmw', 'files', 'shaders', 'CMakeLists.txt'), /lib\/light\/lampbias\.glsl/);
+  // 0 outdoors, with ?lampshadow=0 and on the peer: nothing calls setIndoorLight there
+  const sh = read('openmw', 'components', 'sceneutil', 'shadow.cpp');
+  srcMatch(sh, /mLampBias\(new osg::Uniform\("shadowLampBias", 0\.f\)\)/);
+  srcMatch(sh, /shadowedState->addUniform\(mLampBias\);/);
+  srcMatch(sh, /void ShadowManager::enableOutdoorMode\(\)[^]{0,120}?mLampBias->set\(0\.f\);/);
+  srcMatch(sh, /void ShadowManager::setIndoorLight[^]*?if \(mOutdoors\)\s*return;[^]*?mLampBias->set\(LampAim::sOwnShade\);/);
+  // one float in the block every program shares: it still fits one 512-byte slice
+  srcMatch(read('wasm-build', 'webgpu', 'wgsl-prep.mjs'), /\['shadowLampBias', 'float'\],\n {2}\],/);
+});
+
 test('OT3-1672: indoor shadows stay on every tier until the maintainer\'s yes; ?indoorshadow=0|1 decides for one boot', page, () => {
   const key = 'Shadows/enable indoor shadows';
   for (const tier of ['low', 'mid', 'high']) {

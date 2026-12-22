@@ -35,6 +35,7 @@ set(SHADER_FILES
     lib/light/bindings-legacy.glsl
     lib/light/clamp.glsl
     lib/light/skylight.glsl
+    lib/light/lampbias.glsl
     lib/light/pbrlite.glsl
     lib/light/pbrlite_brdf.glsl
     lib/light/util.glsl

@@ -22,6 +22,7 @@ namespace SceneUtil
         stateset.addUniform(new osg::Uniform("shadowFadeStart", 0.f));
         stateset.addUniform(new osg::Uniform("shadowPcfTaps", 1.f)); // OT3-1065 SW2: one tap
         stateset.addUniform(new osg::Uniform("shadowMapTexel", 1.f));
+        stateset.addUniform(new osg::Uniform("shadowLampBias", 0.f)); // OT3-1178
         for (unsigned int i = 0; i < numShadowMaps; ++i)
             stateset.addUniform(new osg::Uniform(("shadowSpaceMatrix" + std::to_string(i)).c_str(), osg::Matrixf()));
     }
