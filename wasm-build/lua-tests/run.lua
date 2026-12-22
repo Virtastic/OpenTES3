@@ -9312,7 +9312,7 @@ do
   check('a same-cell teleport does not re-add a running local script',
     obb:find('!world->getLocalScripts().isRunning(script, newPtr)', 1, true) ~= nil)
   check('a refused death stands up at the peer hp, baselined first',
-    pl:find('if hp then identity.notePeerBars(hp) end', 1, true) ~= nil and g:find('if not data.standUp then teleportPlayerTo(data) end', 1, true) ~= nil)
+    pl:find('if hp then identity.notePeerBars(hp) end', 1, true) ~= nil and g:find("if not data.standUp then kit.orderedMove('respawn'); teleportPlayerTo(data) end", 1, true) ~= nil)
   check('the probe marks bodies past processing range', a:find('> 7168 * 7168 or nil', 1, true) ~= nil)
 end
 
@@ -31510,6 +31510,73 @@ do
     check('finding 720: a declaration with no rest before it says no rest', order() == 'pack', order())
   end
   package.loaded['scripts.mp.world'] = nil
+end
+
+print('finding 800: a respawn, a Follow or a staff move ordered in the first seconds after a login stands')
+do
+  local GL = './openmw/files/data/scripts/mp/global.lua'
+  local g = io.open(GL):read('*a')
+  local function cut(from, to)
+    local a = g:find(from, 1, true)
+    local b = a and g:find(to, a + 1, true)
+    return a and b and g:sub(a, b - 1) or ''
+  end
+  local function fnOf(name) return cut('local function ' .. name .. '(', '\nend\n') .. '\nend\n' end
+  local ordered = cut('function kit.orderedMove(', '\nend\n')
+  local stafffn = g:match('admin%.init%(.-teleportFn = (.-),[^\n]*\n        toLocalRecordFn')
+  local src = 'local kit, restoreTarget, pendingRestore = {}, nil, nil\nlocal RESTORE_EPSILON = 25\n'
+    .. fnOf('dist3') .. fnOf('teleportPlayerTo') .. fnOf('placeDone') .. fnOf('releaseRestoreHold') .. fnOf('restorePositionTick')
+    .. (ordered ~= '' and ordered .. '\nend\n' or '')
+    .. 'local h = {\n' .. cut('    MP_InviteAccepted = function(data)', '\n    MP_ChatMessage = function(data)')
+    .. '\n' .. cut('    MP_PlayerResurrect = function(data)', '\n    -- OT3-1076: the wait before a respawn') .. '\n}\n'
+    .. 'h.staff = ' .. tostring(stafffn) .. '\n'
+    .. 'return h, restorePositionTick, function(t) restoreTarget = t end, function(r) pendingRestore = r end\n'
+  local fn, err = loadstring(src)
+  check('finding 800: the ordered moves and the hold cut out of global.lua compile', fn ~= nil, tostring(err))
+  if fn then
+    local player, said, netT = nil, {}, {}
+    player = { position = { x = 0, y = 0, z = 0 }, cell = 'login room' }
+    function player:teleport(cell, pos) self.cell = cell; self.position = { x = pos.x, y = pos.y, z = pos.z } end
+    local names = {
+      playerScript = function() return player end, print = function() end, net = netT,
+      mp = { set = function() end, isSystem = function() return false end }, notice = function() end,
+      l10n = { msg = function(k) return k end }, toPlayer = function(n) said[#said + 1] = n end,
+      util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
+      parseExteriorKey = function() return nil end, inviteCellArg = function(k) return k end,
+      require = function(n) return n == 'openmw.storage' and { globalSection = function() return { get = function() end, set = function() end } end } or require(n) end,
+    }
+    setfenv(fn, setmetatable({}, { __index = function(_, k)
+      if names[k] ~= nil then return names[k] end
+      return SANDBOX_G[k]
+    end }))
+    local h, tick, arm, queue = fn()
+    local LOGIN = { cellKey = 'login room', x = 10, y = 20, z = 30, deadline = 100 }
+    local to = { cellKey = 'somewhere else', x = 900, y = 800, z = 700, restoreHp = true }
+    local function run(name)
+      player.cell, player.position = 'login room', { x = 10, y = 20, z = 30 }
+      arm({ cellKey = LOGIN.cellKey, x = 10, y = 20, z = 30, deadline = 100 })
+      local rec = { position = { cellKey = 'login room', x = 10, y = 20, z = 30 }, inventory = {} }
+      queue(rec); netT.playerRecord = { position = { cellKey = 'login room', x = 10, y = 20, z = 30 }, inventory = {} }
+      local ok, e = pcall(h[name], to)
+      tick(50) -- the hold's next beat, still inside its 8 s
+      return ok and player.cell == 'somewhere else' and player.position.x == 900,
+        rec.position == nil and netT.playerRecord.position == nil and rec.inventory ~= nil, tostring(e) .. ' at ' .. tostring(player.cell)
+    end
+    for _, c in ipairs({ { 'MP_PlayerResurrect', 'a respawn (the death wait ended while they were away)' },
+      { 'MP_PartyFollowGo', 'a Follow to the party leader, fare paid' }, { 'MP_InviteAccepted', 'an accepted invite' },
+      { 'staff', 'a staff move or /stuck' } }) do
+      local stays, stripped, d = run(c[1])
+      check('finding 800: ' .. c[2] .. ' is not dragged back to the login spot', stays, d)
+      check('finding 800: ...nor by the login record still waiting to be applied (' .. c[1] .. ')', stripped)
+    end
+    -- Stood up where they lie (a death the peer never confirmed): no move, so the login spot still holds.
+    player.cell, player.position = 'login room', { x = 10, y = 20, z = 30 }
+    arm({ cellKey = 'login room', x = 10, y = 20, z = 30, deadline = 100 })
+    h.MP_PlayerResurrect({ standUp = true })
+    player.position = { x = 5000, y = 0, z = 0 } -- the engine's late placement
+    tick(50)
+    check('finding 800: standing up where they lie leaves the login hold on', player.position.x == 10)
+  end
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

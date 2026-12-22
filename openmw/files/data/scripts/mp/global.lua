@@ -1225,6 +1225,18 @@ local function releaseRestoreHold(why)
     end
 end
 
+-- OT3-1063 finding 800: A MOVE THE SERVER ORDERS IS WHERE THE PLAYER BELONGS. The hold above and the
+-- login record (queued, or still in net before the Joined transition) both carry the LOGOUT spot, and
+-- only an accepted invite dropped them. A respawn whose wait ran out while the player was away comes
+-- 1.5 s after the login: they stood at the respawn point for 70 ms, then were back where they had died (live
+-- 2026-12-22). A Follow took the fare and brought them back; so did a staff move and /stuck. Every
+-- ordered move calls this first.
+function kit.orderedMove(why)
+    releaseRestoreHold(why)
+    if pendingRestore then pendingRestore.position = nil end
+    if net.playerRecord then net.playerRecord.position = nil end
+end
+
 -- OT3-722: player.lua drained a script move of us (mp.takeSelfScriptMove) and forwarded it.
 -- The event lands a frame or two after the move, and the hold may have re-asserted the login
 -- spot in between (a teleport, deferred); so once the hold lets go, the script's destination
@@ -1827,7 +1839,7 @@ local function start()
     admin.init({
         playerFn = playerScript,
         noticeFn = notice,
-        teleportFn = teleportPlayerTo,
+        teleportFn = function(to) kit.orderedMove('staff'); teleportPlayerTo(to) end, -- finding 800
         toLocalRecordFn = worldmp.toLocal,
     })
     net.onStateChanged = function(state)
@@ -2613,12 +2625,10 @@ local eventHandlers = {
         -- joined straight from the launcher was put beside the host for a frame and then
         -- teleported back to wherever they last logged out. The invite is where they meant
         -- to go: it wins.
-        releaseRestoreHold('invite')
-        pendingRestore = pendingRestore and (function(r) r.position = nil return r end)(pendingRestore) or nil
-        -- ...and one NOT QUEUED YET: the Welcome has handed net its record, but the Joined
+        -- ...and over a record NOT QUEUED YET: the Welcome has handed net its record, but the Joined
         -- transition that queues it runs on a later update, and on a fast client the invite comes
         -- first -- the record then took the guest back to where they logged out (s154 #158).
-        if net.playerRecord then net.playerRecord.position = nil end
+        kit.orderedMove('invite')
         local ok, err = pcall(function()
             player:teleport(inviteCellArg(tostring(data.cellKey)), util.vector3(data.x or 0, data.y or 0, data.z or 0))
         end)
@@ -2649,6 +2659,7 @@ local eventHandlers = {
         end
         local paid = math.max(0, math.floor(tonumber(data.paid) or 0))
         if paid > 0 then notice(l10n.msg('cl.travel.paid', { fare = paid })) end
+        kit.orderedMove('follow') -- finding 800
         local ok, err = pcall(function()
             player:teleport(inviteCellArg(tostring(data.cellKey)), util.vector3(data.x or 0, data.y or 0, data.z or 0))
         end)
@@ -3106,7 +3117,7 @@ local eventHandlers = {
     -- M2 respawn service: teleport self, then let player.lua revive/refill.
     MP_PlayerResurrect = function(data)
         -- standUp: a death the peer never confirmed (playerstate.ts) -- up where we lie.
-        if not data.standUp then teleportPlayerTo(data) end
+        if not data.standUp then kit.orderedMove('respawn'); teleportPlayerTo(data) end -- finding 800
         toPlayer('MP_DoResurrect', { restoreHp = data.restoreHp == true, standUp = data.standUp == true, hp = data.hp, weakened = data.weakened == true,
             fatigueFraction = data.fatigueFraction, protectMs = data.protectMs }) -- OT3-294: a hold revive's stand-up
     end,
