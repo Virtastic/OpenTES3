@@ -380,7 +380,8 @@ export class ContentTable {
   /** Finding 691: the actors whose own OnDeath script IS what a character fights them for, though no
    *  quest stage names them: a client-class script that writes a story global (the Grahl of Castle
    *  Karstaag: trollsdead) or gives to / moves the player (Lord Dregas Volar: the Crescent and the
-   *  only way out of his room). Their shared death is a story death (server.ts storyRelevant). */
+   *  only way out of his room); or the actors an object's OnActivate script counts (finding 694: the
+   *  Imperfect's door). Their shared death is a story death (server.ts storyRelevant). */
   private deathStory = new Set<string>();
   /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
    *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
@@ -429,7 +430,7 @@ export class ContentTable {
    *  (lists and census): each character's client runs it on that character's own calendar, so a
    *  personal rest advances that character's "come back tomorrow" count, and its locals are filed
    *  on the character (the client-class watch; with the class table off, ownLocalScripts). */
-  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; deadCounts?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
     this.onDeathKinds = new Map();
@@ -491,6 +492,11 @@ export class ContentTable {
           for (const g of row.analysis.globalsWritten) if (typeof g === 'string') set.add(g.toLowerCase());
           if (set.size > 0) this.onDeathGlobals.set(a.toLowerCase(), set);
         }
+      }
+      // Finding 694: an object that answers its user by a kill (the Imperfect's door, the Koal Cave
+      // shrine): that death has to be there for every character to earn.
+      if (row?.analysis?.onActivate === true && Array.isArray(row.attachedTo) && row.attachedTo.length > 0 && Array.isArray(row.analysis.deadCounts)) {
+        for (const a of row.analysis.deadCounts) if (typeof a === 'string') this.deathStory.add(a.toLowerCase());
       }
       if (run === 'client' && row?.analysis?.onDeath === true && Array.isArray(row.attachedTo) && deathIsStory(row.analysis)) {
         for (const a of row.attachedTo) if (typeof a === 'string') this.deathStory.add(a.toLowerCase());
@@ -1137,8 +1143,8 @@ export class ContentTable {
     return (this.storyKills.get(actor.toLowerCase())?.length ?? 0) > 0 || this.rewardKills.has(actor.toLowerCase());
   }
 
-  /** Finding 691: does `actor`'s own death script pay or move the character who killed it, or count
-   *  the kill in a story global? (false for everything without a script-classes table) */
+  /** Finding 691/694: does `actor`'s own death script pay or move the character who killed it, or
+   *  count the kill in a story global, or does an object a player uses ask for that kill? (false for everything without a script-classes table) */
   hasDeathStory(actor: string): boolean {
     return this.deathStory.has(actor.toLowerCase());
   }
