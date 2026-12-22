@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const repo = join(import.meta.dirname, '..', '..');
@@ -77,4 +77,32 @@ test('verify-images.sh refuses an engine without WebGPU shaders, and one with on
 test('verify-images.sh: OMW_WEBGPU=0 says the WebGL2-only engine is meant', skip, () => {
   const r = verifyEngine(0, { OMW_WEBGPU: '0' });
   assert.equal(r.status, 0, r.out);
+});
+
+// OT3-2139: the live tables stamp says "8093645c32aa-dirty": hotfix 13 was built from a tree with changes that
+// are in no commit, and build-prod.sh only wrote it down.
+test('build-prod.sh refuses a tree with uncommitted changes to tracked files; ALLOW_DIRTY=1 insists', skip, () => {
+  const dir = tmpDir('build-dirty-');
+  const tree = join(dir, 'tree'), bin = join(dir, 'bin');
+  mkdirSync(bin); mkdirSync(tree);
+  cpSync(join(repo, 'deploy'), join(tree, 'deploy'), { recursive: true });
+  writeFileSync(join(tree, 'Dockerfile'), 'FROM scratch\n');
+  const git = (...a: string[]) => assert.equal(spawnSync('git', ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.org', ...a], { encoding: 'utf8' }).status, 0, a.join(' '));
+  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'x');
+  // docker stops the run at the first build: reaching it is what "went on" means here.
+  writeFileSync(join(bin, 'docker'), '#!/bin/sh\necho DOCKER-REACHED\nexit 7\n'); chmodSync(join(bin, 'docker'), 0o755);
+  const go = (env: Record<string, string> = {}) => {
+    const r = spawnSync('bash', [join(tree, 'deploy', 'build-prod.sh'), '--only', 'peer'], { encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MWDATA_DIR: dir, MIN_FREE_GB: '0', LOCK: join(dir, 'lock'), ALLOW_DIRTY: '', ...env } });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  srcMatch(go().out, /DOCKER-REACHED/, 'a clean tree builds');
+  writeFileSync(join(tree, 'untracked.txt'), 'x');
+  srcMatch(go().out, /DOCKER-REACHED/, 'an untracked file (game data, shader bake) is no change');
+  writeFileSync(join(tree, 'Dockerfile'), 'FROM scratch\n# changed\n');
+  const bad = go();
+  assert.notEqual(bad.status, 0);
+  srcNoMatch(bad.out, /DOCKER-REACHED/);
+  srcMatch(bad.out, /uncommitted changes[\s\S]*Dockerfile/);
+  srcMatch(go({ ALLOW_DIRTY: '1' }).out, /DOCKER-REACHED/);
 });
