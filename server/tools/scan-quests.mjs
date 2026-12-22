@@ -2240,9 +2240,26 @@ function visitLocals(lines, locals) {
  *  pose, a CellChanged block) are left alone. */
 const POSE_MOVES = /^\s*(?:(?:"[^"]+"|\w+)\s*->\s*)?(?:move|moveworld|rotate|rotateworld)\b/i;
 const POSE_LASTING = /\b(?:additem|removeitem|journal|setjournalindex|addtopic|enable|disable|placeitem\w*|placeatpc|placeatme|startscript|stopscript|addspell|removespell|lock|unlock|cast|explodespell|setpos|setangle|position\w*|moddisposition|setdisposition|playgroup|loopgroup|setwaterlevel|modwaterlevel|cellchanged|getbuttonpressed|aiwander|aifollow\w*|aiescort\w*|aitravel|startcombat|sethealth|modhealth|setscale|drop|equip|activate)\b/i;
+/** Finding 819: Nchuleftingth's crank turns a wall out of the way, and its CellChanged block hides that wall at the next
+ *  visit. That is the same pose again, no lasting effect: after a relog or a restart the wall is back, "The crank seems
+ *  to be stuck", and the block had run before the saved local came. Without such a block (it only disables what the
+ *  script itself moves). */
+function withoutHidingWhatItMoved(lines) {
+  const moved = new Set(lines.map((l) => /^\s*"?([^"]+?)"?\s*->\s*(?:move|moveworld|rotate|rotateworld)\b/i.exec(l)?.[1].toLowerCase()).filter(Boolean));
+  const from = lines.findIndex((l) => /^\s*if\s*\(?\s*cellchanged\s*==\s*1\s*\)?\s*$/i.test(l));
+  if (from < 0) return lines;
+  let to = from + 1, hides = false;
+  for (let d = 1; to < lines.length; to++) {
+    if (/^\s*if\b/i.test(lines[to])) d++;
+    else if (/^\s*endif\b/i.test(lines[to])) { if (--d === 0) break; }
+    else if (moved.has(/^\s*"?([^"]+?)"?\s*->\s*disable\s*$/i.exec(lines[to])?.[1].toLowerCase())) hides = true;
+    else if (/\S/.test(lines[to])) return lines;
+  }
+  return hides ? [...lines.slice(0, from), ...lines.slice(to + 1)] : lines;
+}
 function poseLocals(lines, locals) {
   if (!lines.some((l) => POSE_MOVES.test(l))) return {};
-  const body = lines.filter((l) => !/^\s*(short|long|float|begin|end)\b/i.test(l));
+  const body = withoutHidingWhatItMoved(lines.filter((l) => !/^\s*(short|long|float|begin|end)\b/i.test(l)));
   if (body.some((l) => POSE_LASTING.test(l))) return {};
   const out = {};
   const wild = new Set(); // a local set from an expression (a timer): every value is pose-only

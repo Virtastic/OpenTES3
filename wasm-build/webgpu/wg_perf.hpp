@@ -682,6 +682,7 @@ namespace omw::wg::perf
         // wg_keep.hpp: none, epoch, geometry, chain, texture, uniform) and the records made (gKeepRecords).
         std::uint64_t keptDraws = 0;
         std::uint64_t keptRefused = 0;
+        std::uint64_t keptHeld = 0; // finding 1321: asked by name after something of the scene moved, and drawn kept
         std::uint64_t keepRecords = 0;
         std::array<std::uint64_t, 8> keepMisses{};
         // OT3-1514 (BR1): draws bound by the same-state fast path (LastBind), and the uniform blocks and
@@ -804,6 +805,7 @@ namespace omw::wg::perf
             mSum.sameGraphLeaves += f.sameGraphLeaves;
             mSum.sameMeshLeaves += f.sameMeshLeaves;
             mSum.keptDraws += f.keptDraws;
+            mSum.keptHeld += f.keptHeld;
             mSum.keptRefused += f.keptRefused;
             mSum.keepRecords += f.keepRecords;
             mSum.fastBinds += f.fastBinds;
@@ -1388,6 +1390,10 @@ namespace omw::wg::perf
         }
         return out;
     }
+    // OT3-2413: the cull's state graph nodes with a draw, and those the frame before did not have (made anew and
+    // the old ones freed; wg_keep.hpp GraphChurn: of the last two frames looked at).
+    inline std::size_t gGraphNodes = 0;
+    inline std::size_t gGraphMade = 0;
     inline std::uint64_t gKeptDraws = 0; // the scene's kept draws since the start (osg-bench's share)
     // OT3-1029 (round 13): kept draws' shared blocks (wg_keep.hpp Shared): the records that joined one, the
     // shared blocks made, and their syncs (a chain's levels moved: read once for every record sharing it).

@@ -22,6 +22,7 @@
 
 #include "scene_logic.hpp"
 #include "wg_device.hpp"
+#include "wg_moved.hpp"
 #include "wg_perf.hpp"
 #include "wg_post.hpp"
 #include "wg_shadows.hpp"
@@ -362,6 +363,7 @@ namespace OmwWgpu
         const void* geometry = nullptr; // the scene's VertexBuf
         std::uint64_t geometryVersion = 0;
         std::uint64_t epoch = 0, bindGroupEpoch = 0, texGen = 0, setGen = 0;
+        omw::wg::keep::Names names; // finding 1321: what it names, asked when one of the first three moved
         // the pass it was drawn in (formats and conventions)
         std::array<TexFormat, 4> colors{};
         std::uint8_t colorCount = 0, opaqueAlpha = 0, samples = 1;

@@ -52,6 +52,11 @@ test('OT3-1187: the weather feeds the interpolated Glare_View to the shadow mana
   srcMatch(s, /wxlight=0/, 'the A/B page switch');
 });
 
+test('OT3-2469: a room entered from rain or a moonless night has its shadows: the interior mode opens the gate', skip, () => {
+  const s = read(sh), at = s.indexOf('void ShadowManager::enableIndoorMode'), body = s.slice(at, s.indexOf('\n    }', at));
+  srcMatch(body, /if \(settings\.mEnableIndoorShadows\)\s*\{[^}]*if \(mEnableShadows\)\s*mShadowTechnique->enableShadows\(\);\s*\}\s*else\s*mShadowTechnique->disableShadows\(true\);/);
+});
+
 test('OT3-1187: the light-space fit (mwshadowtechnique.cpp) is untouched by the skip', skip, () => {
   assert.ok(!/SunShadowGate|setSunDirectness|wxlight/.test(read(mwst)));
 });

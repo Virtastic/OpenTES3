@@ -708,7 +708,9 @@ namespace OmwWgpu
                     std::uint32_t drawInstances = 0;
                 };
                 bool valid = false;
-                std::uint64_t epoch = 0, geometryVersion = 0;
+                mutable std::uint64_t epoch = 0; // (matchRecord brings it up to date)
+                std::uint64_t geometryVersion = 0;
+                omw::wg::keep::Names names; // finding 1321: its shaders and index lists, asked when the epoch moved
                 const void* vsId = nullptr;
                 const void* fsId = nullptr;
                 bool clip = false;
@@ -752,6 +754,34 @@ namespace OmwWgpu
         // OT3-1029 (round 8): moved by every forgetObject (VertexBuf::DrawRecord: a module, program
         // or index list it names may be gone).
         std::uint64_t recordEpoch = 1;
+        // Finding 1321: which objects moved the epochs (recordEpoch, bindGroupEpoch, texGen): beside each of their
+        // increments. ?wgkeepnames=0: any of them refuses every record, as before.
+        omw::wg::keep::Moved moved;
+        const bool keepNames = EM_ASM_INT({
+            return typeof location !== "undefined" && (new RegExp("[?&]wgkeepnames=0(&|#|$)")).test(location.search) ? 0 : 1;
+        }) != 0;
+        bool recordHolds(const VertexBuf::DrawRecord& r) const
+        {
+            if (r.epoch == recordEpoch)
+                return true;
+            if (!keepNames || !moved.holds(r.names))
+                return false;
+            r.epoch = recordEpoch;
+            return true;
+        }
+        // A bind group holds what its sources bound as then, so a source that binds as another texture now has moved.
+        bool keptHolds(KeptDraw& k)
+        {
+            if (k.epoch == recordEpoch && k.bindGroupEpoch == bindGroupEpoch && k.texGen == texGen)
+                return true;
+            if (!keepNames || !moved.holds(k.names))
+                return false;
+            k.epoch = recordEpoch;
+            k.bindGroupEpoch = bindGroupEpoch;
+            k.texGen = texGen;
+            ++perf.keptHeld;
+            return true;
+        }
         // OT3-1029 (round 11): the KeptDraw the draw in progress fills (Scene::draw with DrawSource::record),
         // and whether something of it cannot be kept (then it is left invalid).
         KeptDraw* recording = nullptr;
@@ -1462,6 +1492,7 @@ namespace OmwWgpu
                 wgpuBindGroupRelease(bg);
             bindGroups.clear();
             ++bindGroupEpoch; // OT3-1023: every Program::GroupMemo is stale
+            moved.all();
             releasedViews.clear();
             encState.reset();
         }
@@ -1491,6 +1522,7 @@ namespace OmwWgpu
                 if (names)
                 {
                     wgpuBindGroupRelease(it->second);
+                    moved.one(it->second);
                     it = bindGroups.erase(it);
                     ++bindGroupEpoch; // OT3-1023: a Program::GroupMemo may hold it
                 }
@@ -1616,7 +1648,7 @@ namespace OmwWgpu
                 return nullptr; // an upload comes first
             for (const VertexBuf::DrawRecord& r : v.records)
             {
-                if (!r.valid || r.epoch != recordEpoch || r.geometryVersion != d.geometryVersion || r.vsId != d.vertex.id
+                if (!r.valid || !recordHolds(r) || r.geometryVersion != d.geometryVersion || r.vsId != d.vertex.id
                     || r.fsId != d.fragment.id || r.clip != clip || r.primCount != d.primitives.size()
                     || !recordPassMatches(r) || !sameGlState(r.gl, d.gl))
                     continue;
@@ -2155,7 +2187,7 @@ namespace OmwWgpu
 
         void releaseTex(Tex& t)
         {
-            ++texGen; // OT3-1029: a kept texture group may name its view
+            ++texGen; // OT3-1029: a kept texture group may name its view (finding 1321: its group goes, purgeReleasedViews)
             if (t.attachView && t.attachView != t.view)
                 wgpuTextureViewRelease(t.attachView);
             if (t.view)
@@ -2418,6 +2450,8 @@ namespace OmwWgpu
             }
             if (it != textures.end())
                 releaseTexKeepingBindGroups(it->second);
+            if (it != textures.end())
+                moved.one(src->id); // finding 1321: beside releaseTex's texGen: a source may get no texture below
             Tex t;
             if (src->renderTarget)
             {
@@ -2482,6 +2516,7 @@ namespace OmwWgpu
             Tex& slot = textures[src->id];
             slot = t;
             ++texGen; // OT3-1029: a source binds as another texture now
+            moved.one(src->id);
             return &slot;
         }
 
@@ -2587,6 +2622,7 @@ namespace OmwWgpu
                 shadowGraveyard.push_back(it->second.map);
             shadowArrays.erase(it);
             ++texGen; // OT3-1029: its cascades bind as defaults now
+            moved.all();
             dropBindGroups();
         }
 
@@ -2618,6 +2654,7 @@ namespace OmwWgpu
                     if (auto it = I.textures.find(key); it != I.textures.end())
                     {
                         ++I.texGen;
+                        I.moved.one(key);
                         I.releaseTexKeepingBindGroups(it->second);
                         I.textures.erase(it);
                     }
@@ -2679,7 +2716,10 @@ namespace OmwWgpu
             const bool had = cascades.find(src.id, before);
             const CascadeSlot slot = cascades.assign(src.id, res);
             if (!had || before.group != slot.group || before.layer != slot.layer)
+            {
                 ++texGen; // OT3-1029: the source binds another cascade layer (shadowTexture) now
+                moved.one(src.id);
+            }
             // Arrays of groups that emptied (a resolution change moves every cascade) go too.
             for (auto it = shadowArrays.begin(); it != shadowArrays.end();)
             {
@@ -2695,6 +2735,7 @@ namespace OmwWgpu
                 if (a.map.texture)
                     shadowGraveyard.push_back(a.map);
                 ++texGen; // OT3-1029: the group's layers are other views now
+                moved.all();
                 a = ShadowArray();
                 const std::string label = "omw-shadow-array-" + std::to_string(slot.group);
                 if (!createShadowMap(a.map, res, need, label.c_str()))
@@ -4383,6 +4424,7 @@ namespace OmwWgpu
     void Scene::samplersChanged()
     {
         ++mImpl->texGen;
+        mImpl->moved.all();
     }
 
     bool Scene::pictureWaiting() const
@@ -4791,11 +4833,13 @@ namespace OmwWgpu
                 // OT3-1029 (round 11): kept draws, and why the others were not (wg_keep.hpp Verdict; keepScene: the
                 // scene refused a checked record).
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { keptDraws: $0, keepMiss: $1, keepRecords: $2, keepNone: $3,
-                    keepEpoch: $4, keepGeometry: $5, keepChain: $6, keepTexture: $7, keepUniform: $8, keepScene: $9 }); },
+                    keepEpoch: $4, keepGeometry: $5, keepChain: $6, keepTexture: $7, keepUniform: $8, keepScene: $9, keptHeld: $10 }); },
                     w.avg(&FramePerf::keptDraws), w.keepMissesAvg(), w.avg(&FramePerf::keepRecords), w.keepMissesAvg(1),
                     w.keepMissesAvg(2), w.keepMissesAvg(3), w.keepMissesAvg(4), w.keepMissesAvg(5), w.keepMissesAvg(6),
-                    w.keepMissesAvg(8));
+                    w.keepMissesAvg(8), w.avg(&FramePerf::keptHeld)); // keptHeld: finding 1321
                 EM_ASM({ globalThis.__omwWgpuPerf.unkept = UTF8ToString($0); }, unkept.c_str()); // OT3-2277
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { graphNodes: $0, graphMade: $1 }); },
+                    double(omw::wg::perf::gGraphNodes), double(omw::wg::perf::gGraphMade)); // OT3-2413
                 // OT3-1793: the window's health sums for [telemetry] (missModules= ... texSkipped=), not per frame.
                 I.health.addTotals(I.pipelineStats.deferredDraws, I.pipelineStats.asyncFailed, gTexSkipped);
                 {
@@ -5529,6 +5573,12 @@ namespace OmwWgpu
             keep->reads = reads;
             keep->usesConstant = usesConstant;
             keep->usesInstance = usesInstance;
+            keep->names.clear(); // finding 1321: (its geometry is what holds it)
+            omw::wg::keep::Moved::name(keep->names, draw.vertex.id);
+            omw::wg::keep::Moved::name(keep->names, draw.fragment.id);
+            for (const PrimitiveSource& p : draw.primitives)
+                omw::wg::keep::Moved::name(keep->names, p.id);
+            I.moved.seal(keep->names);
             keep->valid = true;
         }
         if (I.recording) // OT3-2277: for the record this does not make
@@ -5557,6 +5607,16 @@ namespace OmwWgpu
             kr->usesConstant = usesConstant;
             kr->usesInstance = usesInstance;
             kr->primCount = static_cast<std::uint8_t>(draw.primitives.size());
+            kr->names.clear(); // finding 1321
+            for (const void* id : { draw.geometryId, draw.vertex.id, draw.fragment.id })
+                omw::wg::keep::Moved::name(kr->names, id);
+            for (const PrimitiveSource& p : draw.primitives)
+                omw::wg::keep::Moved::name(kr->names, p.id);
+            for (const KeptDraw::Texture& t : kr->textures)
+                omw::wg::keep::Moved::name(kr->names, t.src ? t.src->id : nullptr);
+            for (const KeptDraw::Group& kg : kr->groups)
+                omw::wg::keep::Moved::name(kr->names, kg.bindGroup);
+            I.moved.seal(kr->names);
             kr->valid = true;
         }
         if (drew)
@@ -5629,7 +5689,7 @@ namespace OmwWgpu
         // first, so the epochs below say whether any bind group the record names is gone.
         I.purgeReleasedViews();
         const bool clipHw = I.passClip && omw::wg::hasFeature(WGPUFeatureName_ClipDistances);
-        if (k.epoch != I.recordEpoch || k.bindGroupEpoch != I.bindGroupEpoch || k.texGen != I.texGen || k.clip != clipHw
+        if (!I.keptHolds(k) || k.clip != clipHw
             || k.colorCount != I.passColorCount || k.opaqueAlpha != I.passOpaqueAlpha || k.samples != I.passSamples
             || k.depth != I.passDepth || k.reversedZ != I.passConv.reversedZ || k.flipY != I.passConv.flipY)
             return refuse();
@@ -6279,9 +6339,13 @@ namespace OmwWgpu
             it = (std::get<0>(it->first) == id || std::get<1>(it->first) == id) ? I.fallbackByPair.erase(it) : std::next(it);
         I.programMemo = Impl::ProgramMemo(); // OT3-983: a new shader may come back at this address
         ++I.recordEpoch; // OT3-1029 (round 8): no kept draw record names what went
+        I.moved.one(id);
         // WG9: a cascade texture; its array goes when it held the last cascade.
         if (omw::wg::shadows::CascadeSlot slot; I.cascades.find(id, slot))
+        {
             ++I.texGen; // OT3-1029: its slot may go to another source
+            I.moved.all();
+        }
         if (const int g = I.cascades.forget(id); g >= 0)
         {
             I.retireShadowArray(g);

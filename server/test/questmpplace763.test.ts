@@ -129,3 +129,38 @@ test('finding 709: set down in the same cell and then told to follow, it follows
   assert.deepEqual(rows(w).map((v) => [v['phase'] === phaseOf(w, a), v['follow'], v['pose']]), [[true, a.id, { ...SPOT, rotZ: 1.5 }]], 'one copy, at the stairs, behind its owner');
   assert.equal(phaseOf(w, b), undefined, 'the stranger still finds the slave for sale');
 });
+
+test('finding 768: a stranger\'s quest does not pull a brought-in NPC out of somebody else\'s fight', async (t) => {
+  const w = await questWorld(t, { [NPC]: 'drarel andus' }, { tables: HOMES });
+  const doc = await (w.server.world as unknown as { cells: { get(k: string): Promise<{ enabled?: Record<string, boolean> }> } }).cells.get(CELL);
+  (doc.enabled ??= {})[K(NPC)] = false; // hidden until a quest shows him
+  const a = await w.join('Ada'), b = await w.join('Bo');
+  for (const p of [a, b]) p.c.sendEvent('ObjectEnabled', { ref: R(NPC), cellKey: CELL, enabled: true, script: 'drarelandusscript' });
+  await settle(300);
+  w.peer.sendEvent('ActorAI', { ref: R(NPC), cellKey: CELL, epoch: w.epoch, combat: a.id });
+  await settle(200);
+  await place(w, b, SPOT);
+  assert.equal(orders(w).length, 0, 'the one Ada fights stays where the fight is');
+  assert.deepEqual(poseOf(w, b), { ...SPOT, rotZ: 1.5 }, 'Bo has a copy of their own at the place');
+  await place(w, a, BENCH);
+  assert.equal(orders(w).length, 1, 'Ada\'s own quest moves the one in the fight');
+});
+
+test('finding 769: set down again in the middle of the fight, the one their quest had set down before is the same one', async (t) => {
+  const w = await questWorld(t, { [NPC]: 'bolvyn venim' }, { tables: HOMES });
+  const a = await w.join('Ada'), b = await w.join('Bo');
+  await place(w, a, SPOT);
+  await place(w, b, SPOT); // a stranger at the same stage
+  const old = phaseOf(w, a)!;
+  w.peer.sendEvent('ActorHitBy', { ref: R(NPC), cellKey: CELL, epoch: w.epoch, vphase: old, by: a.id });
+  w.peer.sendEvent('ActorAI', { ref: R(NPC), cellKey: CELL, epoch: w.epoch, vphase: old, combat: a.id });
+  await settle(200);
+  await place(w, a, BENCH);
+  const now = phaseOf(w, a)!;
+  assert.notEqual(now, old);
+  const moved = evs(w.peer, 'VariantRehome').find((e) => e['ref'] === K(NPC) && e['phase'] === old);
+  assert.equal(moved?.['toPhase'], now, 'the body they fight goes along, wounds and all');
+  assert.deepEqual(orders(w).map((o) => [o['vphase'], (o['position'] as Body)['x']]), [[now, BENCH.x]], 'and is moved to the new place');
+  assert.deepEqual(poseOf(w, a), { ...BENCH, rotZ: 1.5 });
+  assert.deepEqual(poseOf(w, b), { ...SPOT, rotZ: 1.5 }, 'the stranger has one where their quest put it');
+});

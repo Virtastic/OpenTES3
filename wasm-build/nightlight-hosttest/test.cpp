@@ -53,6 +53,22 @@ int main()
     for (const Light& l : { fromMoon(0.f, 35.f, 0.f, 0), fromMoon(60.f, 35.f, 1.f, 4) })
         CHECK(l.mDirectness == 0.f && l.mX == 0.f && l.mY == 0.f && l.mZ == 1.f);
 
+    // The night never gets darker on open ground than it was under the unseen sun, whatever the hour, moon and weather,
+    // and is never lifted by more than that takes: a third at midnight without a moon, nothing at nightfall.
+    CHECK(near(onGround(0.98f, 1.f), 0.98f) && near(onGround(0.98f, 0.f), 0.75f) && near(onGround(-0.2f, 1.f), 0.f));
+    for (float glare : { 1.f, 0.5f, 0.f })
+        for (float before = 0.f; before < 0.99f; before += 0.01f)
+            for (float a = 0.f; a <= 180.f; a += 5.f)
+                for (int phase = 0; phase < 8; ++phase)
+                {
+                    const Light l = fromMoon(a, 35.f, a >= 40.f && a <= 140.f ? 1.f : 0.f, phase);
+                    const float directness = glare * l.mDirectness, lift = keepGround(before, glare, l.mZ, directness);
+                    const float now = onGround(l.mZ, directness), was = onGround(before, glare);
+                    CHECK(lift >= 1.f && lift < 1.56f && now * lift > was - 1e-4f);
+                    CHECK(now < was || lift == 1.f);
+                }
+    CHECK(near(keepGround(0.983f, 1.f, 1.f, 0.f), 0.983f / 0.75f) && keepGround(0.f, 1.f, 1.f, 0.f) == 1.f);
+
     CHECK(handover(20.f, 6.f, 20.f) == 0.f && handover(6.f, 6.f, 20.f) == 0.f);
     CHECK(near(handover(20.25f, 6.f, 20.f), 0.5f) && near(handover(5.75f, 6.f, 20.f), 0.5f));
     CHECK(handover(23.f, 6.f, 20.f) == 1.f && handover(12.f, 6.f, 20.f) == 1.f);

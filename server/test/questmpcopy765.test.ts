@@ -131,3 +131,29 @@ test('finding 567: the friend whose kill it was not leads: nobody rises before t
   await w.reread();
   assert.ok(row(w, b), 'and the simulator has him');
 });
+
+test('finding 567: whoever walks in while the body is kept down for its killer finds a body, and so does whoever asks again', async (t) => {
+  const w = await arena(t);
+  const a = await w.join('Ada'), b = await w.join('Bo'), c = await w.join('Cy');
+  await w.party(b, a);
+  w.server.roster.get(b.id)!.lastInputAt = Date.now() - 3600_000;
+  for (const p of [a, b, c]) await place(w, p);
+  c.c.sendCellChange('40,40', 164000, 164000, 0);
+  await settle(300);
+  await hit(w, a);
+  await falls(w, phaseOf(w, b)!);
+  await settle(2600); // past the two seconds: it stays down for Ada
+  const deaths = async (p: Who, go: () => void): Promise<boolean> => {
+    p.c.inbox.events.length = 0;
+    go();
+    await p.c.waitUntil(() => evs(p.c, 'WorldCellState').some((e) => e['cellKey'] === CELL), 'the cell');
+    return ((evs(p.c, 'WorldCellState').filter((e) => e['cellKey'] === CELL).at(-1)!['deaths'] as unknown[] | undefined) ?? []).includes(K(NPC));
+  };
+  assert.equal(phaseOf(w, c), phaseOf(w, b), 'one stage, one copy');
+  assert.equal(await deaths(c, () => c.c.sendCellChange(CELL, 100, 100, 0)), true, 'Cy walks in: he lies there');
+  assert.equal(await deaths(a, () => a.c.sendEvent('ResyncRequest', { cellKey: CELL })), true, 'Ada\'s own screen keeps him down');
+  a.c.sendCellChange('40,40', 164000, 164000, 0);
+  await settle(5000);
+  assert.equal(evs(c.c, 'ActorRevive').length, 1, 'Ada is gone: he stands up for Cy');
+  assert.equal(await deaths(c, () => c.c.sendEvent('ResyncRequest', { cellKey: CELL })), false);
+});

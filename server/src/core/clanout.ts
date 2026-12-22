@@ -11,7 +11,14 @@ const CAST_OUT: Readonly<Record<string, readonly [stage: number, script: string]
   va_vampamulet: [50, 'vampire_quarra'],
 };
 
-/** Script ids of the clans whose vampires attack the character with this (lower-case) journal. */
-export function clansAgainst(journal: Readonly<Record<string, number>>): string[] {
-  return Object.entries(CAST_OUT).filter(([quest, [stage]]) => journal[quest] === stage).map(([, [, script]]) => script);
+/** Script ids of the clans whose vampires attack the character with this journal, whatever the case of its quest ids.
+ *  Asked for every player every two seconds, so the journal is not copied for it (finding 1024). */
+export function clansAgainst(journal: Readonly<Record<string, number>> | undefined): string[] {
+  const out: string[] = [];
+  for (const q in journal) {
+    if (q.length < 13 || q.length > 15) continue; // the three names above
+    const [stage, script] = CAST_OUT[q.toLowerCase()] ?? [];
+    if (script !== undefined && journal[q] === stage) out.push(script);
+  }
+  return out;
 }

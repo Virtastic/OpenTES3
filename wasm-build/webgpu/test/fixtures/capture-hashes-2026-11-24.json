@@ -35,29 +35,29 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "8a4679a844c0ff36",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 762334e40c0bf727); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was b86fd2227645147d); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 0a4c7fabe00671cb); hash from permutations.mjs"
+   "hash": "d3b13c205051210b",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 762334e40c0bf727); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was b86fd2227645147d); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 0a4c7fabe00671cb); hash from permutations.mjs; OT3-2456: the light sum's cap (was 8a4679a844c0ff36); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "86e0eccb7bcd1a05",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 8a7c529f97202498); hash from permutations.mjs"
+   "hash": "d32e9759b417ab4d",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 8a7c529f97202498); hash from permutations.mjs; OT3-2456: the light sum's cap (was 86e0eccb7bcd1a05); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "12c98b440941a37f",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was dd40342b7573f401); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 563d3c5600c97f65); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 72b1f8d8eee0b9d4); hash from permutations.mjs"
+   "hash": "0568ec398de66579",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was dd40342b7573f401); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 563d3c5600c97f65); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 72b1f8d8eee0b9d4); hash from permutations.mjs; OT3-2456: the light sum's cap (was 12c98b440941a37f); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "c9bf97efb5aabf71",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 80b2319bc52a01f5); hash from permutations.mjs"
+   "hash": "6b78de5601a80cbd",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 80b2319bc52a01f5); hash from permutations.mjs; OT3-2456: the light sum's cap (was c9bf97efb5aabf71); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
    "osgDefines": "#define FORCE_OPAQUE 1\n",
-   "hash": "bad677371b029e55",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 80b2319bc52a01f5); hash from permutations.mjs"
+   "hash": "eba145ab21b43694",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 80b2319bc52a01f5); hash from permutations.mjs; OT3-2456: the light sum's cap (was bad677371b029e55); hash from permutations.mjs"
   },
   {
    "key": "compatibility/ripples_blobber.frag|rippleMapSize=1024.0",
@@ -70,13 +70,13 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "16aff7701a0da918",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7b2768f5b16794d8); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 2fe78be9e8dfab78); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was f2001279af2a9e95); hash from permutations.mjs"
+   "hash": "f5f4d45809fb020a",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7b2768f5b16794d8); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 2fe78be9e8dfab78); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was f2001279af2a9e95); hash from permutations.mjs; OT3-2456: the light sum's cap (was 16aff7701a0da918); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "e978b56d606acdbc",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was ddd427ccdaae293b); hash from permutations.mjs"
+   "hash": "589e009610c4824d",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was ddd427ccdaae293b); hash from permutations.mjs; OT3-2456: the light sum's cap (was e978b56d606acdbc); hash from permutations.mjs"
   },
   {
    "key": "compatibility/terrain_composite.vert|blendMap=0|textureMatrixUniforms=0,1",
@@ -89,23 +89,23 @@
   },
   {
    "key": "compatibility/terrain.vert|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "52735f706b9d3767",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 2cf74bfcbe9cf047); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 1e856e795b12cdf9); hash from permutations.mjs"
+   "hash": "d377bb917e94aca1",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 2cf74bfcbe9cf047); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 1e856e795b12cdf9); hash from permutations.mjs; OT3-2456: the light sum's cap (was 52735f706b9d3767); hash from permutations.mjs"
   },
   {
    "key": "compatibility/terrain.frag|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "681add33d2dd358a",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 11fbf34d651c7b62); hash from permutations.mjs"
+   "hash": "a3235c92a68b1439",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 11fbf34d651c7b62); hash from permutations.mjs; OT3-2456: the light sum's cap (was 681add33d2dd358a); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "68a05b8c508137b7",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7dd6a63a7bf39213); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 2f34970dfb98f4d4); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was c0a12a273d12a5d3); hash from permutations.mjs"
+   "hash": "86a218fb3abd97ee",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7dd6a63a7bf39213); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 2f34970dfb98f4d4); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was c0a12a273d12a5d3); hash from permutations.mjs; OT3-2456: the light sum's cap (was 68a05b8c508137b7); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "52e30250d029ec4d",
-   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was c1996d9c5e7a7dab); hash from permutations.mjs"
+   "hash": "92bb4e80e87621e5",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was c1996d9c5e7a7dab); hash from permutations.mjs; OT3-2456: the light sum's cap (was 52e30250d029ec4d); hash from permutations.mjs"
   },
   {
    "key": "compatibility/sky.vert|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",

@@ -15,10 +15,11 @@ const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean }> = {
   lampamb: { key: 'Shaders/web lamp ambient', on: '0.08', tiers: ['low', 'mid', 'high'], igpu: true }, // no GPU name here: no HDR scene
   lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
-  moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: ['mid', 'high'], igpu: true }, // the maintainer's yes, 2026-12-22
+  suncap: { key: 'Shaders/web sun cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   contact: { key: 'Post Processing/web contact shadows', on: 'true', tiers: ['mid', 'high'], igpu: false },
   distland: { key: 'Terrain/composite map resolution', on: '1024', tiers: ['high'], igpu: false },
-  seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  seastate: { key: 'Water/web sea state', on: { low: '1', mid: '2', high: '2' }, tiers: ['low', 'mid', 'high'], igpu: true }, // the maintainer's yes of 2026-12-22
   shore: { key: 'Water/web shore tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   stars: { key: 'Shaders/web star field', on: 'true', tiers: ['mid', 'high'], igpu: true },
   grasstint: { key: 'Groundcover/web ground tint', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes
@@ -28,6 +29,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   blizzard: { key: 'Game/web blizzard anchor', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   mirror: { key: 'Water/web reflection distance', on: '8192', tiers: [], igpu: false }, // off until the maintainer's yes (A/B first)
   farlamps: { key: 'Terrain/object paging lamps', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  plume: { key: 'Shaders/web plume light', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
 };
 
 test('the page and this file name the same looks, and the server can switch each off', opts, () => {

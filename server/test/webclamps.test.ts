@@ -72,6 +72,7 @@ int main(){char fn[64];while(std::scanf("%63s",fn)==1){
  else if(!std::strcmp(fn,"uw")){float v,u;std::scanf("%f %f",&v,&u);auto r=classicUnderwaterFog(v,u);std::printf("%.3f %.3f\\n",r.mStart,r.mEnd);}
  else if(!std::strcmp(fn,"reach")){float r,m;std::scanf("%f %f",&r,&m);std::printf("%.4f %.1f\\n",modellessReach(r,m),sModellessConstantAttenuation);}
  else if(!std::strcmp(fn,"cap")){float p,b;std::scanf("%f %f",&p,&b);std::printf("%.5f\\n",dayCapPoint(p,b));}
+ else if(!std::strcmp(fn,"level")){int l,s,f;std::scanf("%d %d %d",&l,&s,&f);std::printf("%.0f\\n",dayCapLevel(l,s,f));}
  else if(!std::strcmp(fn,"lit")){char p[256];std::scanf("%255s",p);std::printf("%.2f\\n",selfLitParticleLevel(p));}
 }}
 `);
@@ -113,6 +114,21 @@ test('OT3-1269: the day cap leaves night lamps alone and rolls them off under fu
   assert.ok(hot! <= 0.8 + 1e-6 && hot! > 0.7, `a hot spot rolls off below the headroom 0.8 (${hot})`);
   assert.equal(noon, 0, 'no headroom at noon: no lamp pool');
   assert.ok(edge! < 0.001, `sun + ambient at 1: nothing left (${edge})`);
+});
+
+test('OT3-2456: outdoors the whole light sum stops at 1 when asked, and never over the display curve', engine, (t) => {
+  const out = run(['level 0 0 0', 'level 1 0 0', 'level 1 1 0', 'level 0 1 0', 'level 1 1 1']);
+  if (!out) return t.skip('no host compiler');
+  assert.deepEqual(out.map(Number), [0, 1, 2, 2, 1]);
+  for (const tree of [shaders, join(root, 'fsroot', 'resources', 'shaders')]) {
+    const clamp = readFileSync(join(tree, 'lib', 'light', 'clamp.glsl'), 'utf8');
+    srcMatch(clamp, /#else\s*lighting = max\(lighting, 0\.0\);[^#]*if \(webDayCap > 1\.5\)\s*lighting = min\(lighting, vec3\(1\.0\)\);\s*#endif/);
+    srcMatch(clamp, /mix\(point, capped, min\(webDayCap, 1\.0\)\)/, 'the lamps\' roll-off stays a share');
+    assert.ok(clamp.indexOf('uniform float webDayCap;') < clamp.indexOf('void clampLighting'), 'declared before its first use');
+  }
+  const cpp = readFileSync(join(engineDir, 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), 'utf8');
+  srcMatch(cpp, /setWebDayCap\(0\.f\);/, 'rooms keep their light');
+  srcMatch(cpp, /dayCapLevel\(\s*Settings::shaders\(\)\.mWebLightDayCap, Settings::shaders\(\)\.mWebSunCap, WebScene::floatSceneActive\(\)\)/);
 });
 
 test('OT3-1312: the self-lit list matches normalised paths, with levels', engine, (t) => {

@@ -1905,6 +1905,25 @@ do
     check('the restore index is dropped, light and fatigue stay', #kept == 2 and kept[1] == 1 and kept[2] == 2)
     local unknown = without('no_such_record', { 0, 1 })
     check('an unknown record is left alone', #unknown == 2)
+    -- Finding 1370: the engine names a ring, an amulet, a scroll and an ingredient by the ITEM (ActiveSpells
+    -- mSourceSpellId). None was found, so a healing ring healed on the player's bar and again on the avatar.
+    local T = require('openmw.types')
+    local was = { T.Clothing, T.Book, T.Ingredient, T.Potion }
+    local function only(id, rec) return { record = function(i) if i == id then return rec end error('no record') end } end
+    T.Clothing, T.Book = only('ring_keley', { enchant = 'heal_en' }), only('sc_healing', { enchant = 'heal_en' })
+    T.Ingredient, T.Potion = only('ingred_marshmerrow_01', { effects = { { id = 'restorehealth' }, { id = 'detectanimal' } } }), only('p_none', {})
+    core.magic.enchantments.records['heal_en'] = { effects = { { id = 'restorehealth' }, { id = 'light' } } }
+    for _, id in ipairs({ 'ring_keley', 'sc_healing' }) do
+      local k = without(id, { 0, 1 })
+      check('finding 1370: the heal of ' .. id .. ' is on the bars already, its light goes over', #k == 1 and k[1] == 1, table.concat(k, ','))
+    end
+    check('finding 1370: so is an eaten ingredient\'s', #without('ingred_marshmerrow_01', { 0 }) == 0)
+    T.Clothing, T.Book, T.Ingredient, T.Potion = was[1], was[2], was[3], was[4]
+    core.magic.enchantments.records['heal_en'] = nil
+    -- Finding 1372: what a Dispel took off goes over as removals; the Dispel itself rolled again there.
+    core.magic.spells.records['dispel_and_ward'] = { effects = { { id = 'dispel' }, { id = 'shield' } } }
+    local kd = without('dispel_and_ward', { 0, 1 })
+    check('finding 1372: a Dispel is not mirrored, what comes with it is', #kd == 1 and kd[1] == 1, table.concat(kd, ','))
   end
 end
 
@@ -7692,6 +7711,27 @@ do
     env.dialogueWith = 'someone else'
     arrest({ target = guard })
     check('...but he interrupts a talk with somebody else', #pushes > 0 and pushes[#pushes][2] == guard)
+    -- Finding 1305: two guards after one player. In the original the first one's window stops the second.
+    open({ 'Dialogue' })
+    env.dialogueWith, env.dialogueGuard = 'g2', true
+    arrest({ target = guard })
+    check('finding 1305: a second guard does not take the window from the first', #pushes == 0)
+    env.dialogueWith, env.dialogueGuard = nil, false
+    open({})
+    arrest({ target = guard })
+    check('finding 1305: ...and once that window is closed he makes his arrest', #pushes > 0 and pushes[#pushes][2] == guard)
+    check('finding 1305: player.lua keeps whether the conversation is with a guard',
+      pl:find('dialogueGuard = isGuard(data.arg)', 1, true) ~= nil)
+    local gfn = pl:match('local function isGuard%(npc%)(.-)\nend\n')
+    local gchunk = gfn and loadstring('return function(npc)' .. gfn .. '\nend')
+    check('finding 1305: isGuard is where this test expects it', gchunk ~= nil)
+    if gchunk then
+      setfenv(gchunk, setmetatable({ types = { NPC = { objectIsInstance = function(o) return o.cls ~= nil end,
+        record = function(o) return { class = o.cls } end } } }, { __index = _G }))
+      local isGuard = gchunk()
+      check('...a guard is one, a smith is none, nor a creature', isGuard({ cls = 'guard' }) == true and isGuard({ cls = 'Guard' }) == true
+        and isGuard({ cls = 'smith' }) == false and isGuard({}) == false)
+    end
     check('player.lua keeps who the conversation is with',
       pl:find("if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id", 1, true) ~= nil)
     -- Finding 804: the server moves us away (a Follow, an invite, a staff move, a respawn) with a window open.
@@ -9095,6 +9135,44 @@ do
       for k = #inst, 1, -1 do if inst[k].id == 'friends_ward' then table.remove(inst, k) end end
       beat(3)
       check('OT3-2347: control: dispelled on the body, the owner is told, once', gone('friends_ward') == 1, tostring(gone('friends_ward')))
+      -- Finding 1371: TWO IDENTICAL POTIONS ARE TWO EFFECTS (spellcasting.cpp: a potion is Flag_Stackable). The
+      -- second one replaced the first on the avatar, and the first one's end took it off as well.
+      do
+        local savedPotion = rawget(env.types, 'Potion')
+        env.types.Potion = { record = function(id) if id == 'sujamma' then return { effects = { { id = 'fortifyattribute' } } } end error('no record') end }
+        local function count(id) local n = 0; for _, i in ipairs(inst) do if i.id == id then n = n + 1 end end return n end
+        for k = #inst, 1, -1 do inst[k] = nil end
+        beat(1)
+        env.calls.events = {}
+        op({ { key = 's1', id = 'sujamma', effects = { 0 } } }); beat(1)
+        op({ { key = 's2', id = 'sujamma', effects = { 0 } } }); beat(1)
+        check('finding 1371: two identical potions are both on the body that fights', count('sujamma') == 2, tostring(count('sujamma')))
+        op(nil, { { key = 's1', id = 'sujamma' } }); beat(2)
+        check('finding 1371: the first one\'s end leaves the second', count('sujamma') == 1, tostring(count('sujamma')))
+        op({ { key = 's3', id = 'sujamma', effects = { 0 } } }); beat(1)
+        for k, i in ipairs(inst) do if i.id == 'sujamma' then table.remove(inst, k); break end end -- its own timer ran out here first
+        op(nil, { { key = 's2', id = 'sujamma' } }); beat(2)
+        check('finding 1371: ...also when the body\'s own copy of the first had just run out', count('sujamma') == 1, tostring(count('sujamma')))
+        op({ { key = 's4', id = 'sujamma', effects = { 0 } } }); beat(1)
+        worldm.activeActors = {}
+        op({ { key = 's5', id = 'other', effects = { 0 } } }); beat(1)
+        worldm.activeActors = { spawned }
+        frame(); endFrame(); beat(2)
+        check('finding 1371: a door hands both over again, not three and not one', count('sujamma') == 2, tostring(count('sujamma')))
+        check('finding 1371: and the player is never told that one is over', gone('sujamma') == 0, tostring(gone('sujamma')))
+        op({ { key = 'c1', id = 'a_spell', effects = { 0 } } }); beat(1)
+        op({ { key = 'c2', id = 'a_spell', effects = { 0 } } }, { { key = 'c1', id = 'a_spell' } }); beat(2)
+        check('finding 1371: control: a spell cast again is still one', count('a_spell') == 1, tostring(count('a_spell')))
+        env.types.Potion = savedPotion
+        -- Finding 1370: what a ring's or a scroll's magic shows on another player's screen.
+        local savedCloth, mag = rawget(env.types, 'Clothing'), corem.magic
+        env.types.Clothing = { record = function(id) if id == 'ring_unseen' then return { enchant = 'unseen_en' } end error('no record') end }
+        mag.enchantments.records['unseen_en'] = { effects = { { id = 'invisibility', duration = 30 }, { id = 'fortifyluck' }, { id = 'fireshield', duration = 30 } } }
+        local vis, fx = av.visibleEffectIndexes('ring_unseen', { 0, 1, 2 }), av.effectFxOf('ring_unseen', { 0, 1, 2 }) or { burst = {}, glow = {} }
+        check('finding 1370: a ring\'s Invisibility is put on the copy others see, its shield glows there',
+          #vis == 1 and vis[1] == 0 and fx.burst[1] == 'invisibility' and fx.glow[1] == 'fireshield', #vis .. '/' .. #fx.glow)
+        mag.enchantments.records['unseen_en'], env.types.Clothing = nil, savedCloth
+      end
       pcall(script.eventHandlers.MP_PlayerLeaveWorld, { id = 865 })
       check('finding 865: a player who left is forgotten', av.observedActives[865] == nil and av.activesReplay[865] == nil)
       mpm.isSystem, corem.getRealTime, worldm.createObject, worldm.activeActors = saved.isSystem, saved.clock, saved.create, saved.active
@@ -15742,6 +15820,28 @@ do
   check('OT3-820: ...once only', #added == 3, #added .. ' added')
   e.advance(5); id.equipRetryTick(e.now())
   check('OT3-820: ...and the recheck stops after 5 s', not id._restoreCheckActive())
+end
+
+do
+  -- Finding 1371: two identical potions running at a logout came back as one (the second add replaced the first).
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local was = rawget(e.types, 'Potion')
+  e.types.Potion = { record = function(r) if r == 'sujamma' then return { effects = {} } end error('no record') end }
+  local added = {}
+  e.setActive(setmetatable({}, { __index = { add = function(_, o) added[#added + 1] = o end, remove = function() end } }))
+  id.applyRecord({ stats = { level = 1 }, actives = {
+    { id = 'sujamma', effects = { 0 }, mags = { 50 }, elapsed = 12 }, { id = 'sujamma', effects = { 0 }, mags = { 50 }, elapsed = 2 },
+    { id = 'fire_bite', effects = { 0 }, mags = { 7 }, elapsed = 2 },
+  } })
+  e.advance(1.0); id.equipRetryTick(e.now())
+  e.advance(0.016); id.equipRetryTick(e.now())
+  check('finding 1371: a login gives both back, side by side; a spell still replaces itself', #added == 3 and added[1].stackable == true
+    and added[2].stackable == true and not added[3].stackable, #added .. ' ' .. tostring(added[2] and added[2].stackable))
+  e.advance(0.6); id.equipRetryTick(e.now())
+  check('finding 1371: ...the re-add of a missing one too', #added == 6 and added[4].stackable == true and added[5].stackable == true and not added[6].stackable, #added)
+  e.types.Potion = was
 end
 
 do
@@ -23779,6 +23879,27 @@ do
     and sent[1].body.rotZ == 1.5 and sent[1].body.x == 1 and sent[1].body.cellKey == 'balmora, clagius clanler: outfitter')
   fx.flushPoses(now + 5)
   check('...once', #sent == 1)
+  -- Finding 817, the open end: the server forgets the poses of a sim peer that redials, and hears none while the line is
+  -- down. A room granted again is told where the peer's scripts left its things.
+  sent = {}
+  fx.sayAgain('Balmora, Clagius Clanler: Outfitter')
+  check('finding 817: a room granted again is told where its gate stands, as a place and not as a turn',
+    #sent == 1 and sent[1].name == 'ObjectPose' and sent[1].body.ref == gate and math.abs(sent[1].body.rotX - 1.92) < 1e-6
+    and sent[1].body.x == 1 and sent[1].body.t == nil, tostring(#sent))
+  fx.sayAgain('vivec, high fane')
+  check('finding 817: another room is told nothing', #sent == 1)
+  fx.take({ kind = 'pose', ref = gate, cellKey = 'balmora, clagius clanler: outfitter', x = 1, y = 2, z = 3, rotX = 0.5, rotY = 0, rotZ = 1.5 }, now + 6)
+  fx.sayAgain('balmora, clagius clanler: outfitter')
+  check('finding 817: a gate on its way is said once it rests, not where it stood before', #sent == 1)
+  fx.flushPoses(now + 7); sent = {}
+  fx.sayAgain('balmora, clagius clanler: outfitter')
+  check('finding 817: ...and then the last place', #sent == 1 and sent[1].body.rotX == 0.5)
+  do
+    local act = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+    local grant = act:match('actors%.handlers%.MP_ActorAuthorityGrant = function.-\nend') or ''
+    check('finding 817: the grant of a cell asks for it', grant:find('deps.posesAgainFn(cellKey)', 1, true) ~= nil
+      and io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a'):find('posesAgainFn = function(cellKey) objects.scriptfx.sayAgain(cellKey) end', 1, true) ~= nil)
+  end
   check('a pose is consumed before the meter', fx.take({ kind = 'pose', ref = gate, cellKey = 'x', x = 0 }, now) == true)
   sent = {}
   fx.flushPoses(now + 1); sent = {} -- the gate's pose above

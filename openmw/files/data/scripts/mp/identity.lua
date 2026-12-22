@@ -923,7 +923,8 @@ local function restoreActives(list, now)
             end
             local okAdd = pcall(function()
                 Actor.activeSpells(self):add({ id = a.id, effects = a.effects, magnitudes = magnitudes,
-                    elapsed = type(a.elapsed) == 'number' and math.max(0, a.elapsed) or 0, quiet = true })
+                    elapsed = type(a.elapsed) == 'number' and math.max(0, a.elapsed) or 0, quiet = true,
+                    stackable = shared.stacksOnBody(types, a.id) }) -- finding 1371: two identical potions stay two
             end)
             if okAdd then
                 n = n + 1
@@ -962,7 +963,7 @@ local function recheckRestored(now)
             local elapsed = (type(en.a.elapsed) == 'number' and math.max(0, en.a.elapsed) or 0) + math.max(0, now - rc.at)
             local okAdd = pcall(function()
                 Actor.activeSpells(self):add({ id = rid, effects = en.a.effects, magnitudes = en.magnitudes,
-                    elapsed = elapsed, quiet = true })
+                    elapsed = elapsed, quiet = true, stackable = shared.stacksOnBody(types, rid) })
             end)
             print('[mp] restore: ' .. rid .. ' missing after resume, re-added' .. (okAdd and '' or ' (add failed)'))
         end

@@ -239,17 +239,22 @@ The rules behind "test", in words:
 | va_vampmarara (40, 100) | talk only | read | read | test | read | Marara is hostile and speaks: a phase ref and a story kill, back after 2 game hours |
 | va_vamprich (80, 90) | own script | needs a run | needs a run | needs a run | needs a run | stage 65 needs Sanvyn Llethri's own script to see the fight begin and end: GetTarget is mirrored (OT3-356). Written, never run: s1755 |
 
-### Rank-ups and readmissions (7)
+### Rank-ups and readmissions (8)
 
 | Plan | Solo | Party | Strangers | Relog, restart | Notes |
 |---|---|---|---|---|---|
-| rank: fighters guild | played: s1123 | played: s1123 | read | read | the rank is each character's own; the member beside is refused by the same NPC |
-| rank: mages guild | played: s1123 | played: s1123 | read | read | as above; dues start at rank 3 and were not played (mg_advancement) |
-| rank: thieves guild | played: s1123 | played: s1123 | read | read | as above |
-| rank: morag tong | read | read | read | read | the same line and check with another faction |
-| readmit: thieves guild | played: s1123 | played: s1123 | read | read | the fine and the count of expulsions are the character's own |
-| readmit: fighters guild | read | read | read | read | same mechanism, no scenario |
-| readmit: morag tong | read | read | read | read | same mechanism, no scenario |
+| rank: fighters guild | played: s1123 | played: s1123 | test | test | the rank is each character's own; the member beside is refused by the same NPC |
+| rank: mages guild | played: s1123 | played: s1123 | test | test | as above; dues start at rank 3 and were not played (mg_advancement) |
+| rank: thieves guild | played: s1123 | played: s1123 | test | test | as above |
+| rank: morag tong | read | read | test | test | the same line and check with another faction |
+| readmit: thieves guild | played: s1123 | played: s1123 | test | test | the fine and the count of expulsions are the character's own |
+| readmit: fighters guild | read | read | test | test | same mechanism, no scenario |
+| readmit: morag tong | read | read | test | test | same mechanism, no scenario |
+| readmit: mages guild | fixed 1280, 1281 | read | read | test | no line of dialogue: a script on a ring in each hall counts the days between visits. Written, never run: s2126 |
+
+"Test" here is `server/test/guildcareer.test.ts`: the server's record over a whole career (join, every rank, expulsion,
+pardon, last rank) in 18 factions, a friend beside the player in the same, a rival or no faction, with a dropped connection, a
+simulator restart and a server restart. It sends what a client reports; the dialogue itself is not in it.
 
 ## What needs a run, in order of value
 

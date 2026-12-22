@@ -60,11 +60,25 @@ namespace SceneUtil
         /// Reset mStateSets, forcing a setDefaults() on the next frame. Can be used to change the defaults if needed.
         void reset();
 
+        /// OT3-2413 (finding 1320): one StateSet instead of the two that take turns, when used as an update callback.
+        /// Only without a draw thread (the last frame is drawn before the next update), and only for an updater whose
+        /// apply() writes uniforms and attributes GL reads nothing of: osg::State skips an attribute it applied last,
+        /// so one changed in place could stay unsent. The state graph is keyed by StateSet address, so two that take
+        /// turns above a scene have the cull rebuild and free the graph of all of it every frame.
+        void setSingleBuffered(bool single) { mSingleBuffered = single; }
+
+        /// The StateSet an update of this traversal writes (0 or 1).
+        static unsigned int bufferIndex(unsigned int traversalNumber, bool single)
+        {
+            return single ? 0 : traversalNumber % 2;
+        }
+
     private:
         void applyCull(osg::Node* node, osgUtil::CullVisitor* cv);
         void applyUpdate(osg::Node* node, osg::NodeVisitor* nv);
         osg::StateSet* getCvDependentStateset(osgUtil::CullVisitor* cv);
 
+        bool mSingleBuffered = false;
         std::array<osg::ref_ptr<osg::StateSet>, 2> mStateSetsUpdate;
         std::map<osgUtil::CullVisitor*, osg::ref_ptr<osg::StateSet>> mStateSetsCull;
     };

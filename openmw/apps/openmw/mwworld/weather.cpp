@@ -951,7 +951,8 @@ namespace MWWorld
                 const NightLight::Light light = NightLight::fromMoon(masser.mRotationFromHorizon,
                     masser.mRotationFromNorth, masser.mMoonAlpha, static_cast<int>(masser.mPhase));
                 directness *= light.mDirectness;
-                mRendering.setMoonLight(osg::Vec3f(light.mX, light.mY, light.mZ), directness);
+                mRendering.setMoonLight(
+                    osg::Vec3f(light.mX, light.mY, light.mZ), directness, mResult.mGlareView);
             }
         }
         mRendering.setSunDirectness(directness); // OT3-1187

@@ -172,7 +172,7 @@ import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
-import { itemsOf, laid, walked, withItems } from './phase/layers';
+import { itemsOf, laid, layer, walked, withItems } from './phase/layers';
 import type { VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
 import { FollowerPacks } from './phase/followerpack';
@@ -1011,6 +1011,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
   world.baseSelfDisable = (script) => contentTable.effectTables?.baseSelfDisablers.has(script) === true; // OT3-794
+  world.onVariantRenamed = (from, refKey, phase, to, toPhase) => quests.copyRenamed(from, refKey, phase, to, toPhase); // finding 770
   world.onPhaseCopyDeath = (cellKey, refKey) => { quests.greetOwners.forget(cellKey, refKey); }; // OT3-803
   const skyFall = new SkyFall({ // finding 1230
     humans: () => roster.humansInWorld(),
@@ -1135,6 +1136,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const script = contentTable.clientLocalScriptOf(refKey);
     return script !== undefined && contentTable.censusClassOf(script) === 'client';
   };
+  world.sharedWaits = (cellKey, mv) => withoutMenuWaits(cellKey, mv, contentTable.isMenuWait.bind(contentTable)); // finding 818
   world.hidByOwnScript = (cellKey, refKey, vars) => contentTable.hidByOwnScript(cellKey, refKey, vars); // finding 887
   world.charMemberVars = (charId, cellKey) => withoutMenuWaits(cellKey, playerStore.getCached(charId)?.memberVars?.[cellKey], contentTable.isMenuWait.bind(contentTable));
   world.setQuarantineCheck(isQuarantined);
@@ -3475,14 +3477,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
     if (!r.ok) return false;
     const changed = phases.reconcile();
-    for (const ck of new Set([...changed, cellKey])) world.rekeyRest(ck); // finding 765
-    for (const ck of new Set([...changed, cellKey])) forks.rekeyCell(ck); // finding 682
+    // Findings 342, 682, 765, 766: whom they walk with, fight or have set down goes with the new key, before the
+    // peer is told of it. A walk's own bookkeeping (quiet) leaves that walk alone.
+    const walk = quiet ? layer(now, 'forked')?.id ?? layer(now, 'moved')?.id ?? layer(was, 'forked')?.id ?? layer(was, 'moved')?.id : undefined;
+    for (const ck of new Set([...changed, cellKey, ...dests])) { world.rekeyRest(ck); forks.rekeyCell(ck); escorts.rekeyCell(ck, walk); }
     for (const d of dests) changed.add(d); // its arrival variants follow the fact (withPeerView)
     for (const ck of changed) retagCell(ck);
     // Moved between phases the peer already holds (the set is unchanged): only the avatar's tag.
     // OT3-273: every avatar standing in the cell in that character's world (them, their followers).
     const tag = phases.keyOf(charId, cellKey);
-    if (tag !== tagBefore && !quiet) escorts.rekeyCell(cellKey); // OT3-1063 finding 342
     if (!changed.has(cellKey) && tag !== tagBefore) {
       for (const p of roster.inWorld()) {
         if (p.system === true || p.cellKey !== cellKey || worldCharOf(p, cellKey) !== charId) continue;
@@ -3859,13 +3862,25 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // (and like an escort's death). The holder is asked for the corpse first (the write drops the
   // copy from the peer), so the body left lying on their screens can be looted; a quest item it
   // carries is owed as on a shared corpse: taken from the body, or given after the grace.
+  /** The character's own quest put this NPC here. */
+  const broughtHere = (charId: string, home: string, cellKey: string, refKey: string): boolean => {
+    const f = factsOf(charId)?.[home]?.[refKey];
+    return home === cellKey ? placedHere(home, f) : f?.t === 'moved' && f.cell === cellKey;
+  };
+  /** Finding 567: the leader's quest brought this NPC here and `p`, who follows them, has not got that far: at home he
+   *  still stands for them. Vivec's arena brings its four opponents only while GetDeadCount says 0, so a kill counted
+   *  now took their own duel away. They see him fall. One with the kill still ahead in a quest under way shares it. */
+  const onlyWatches = (p: Player, cellKey: string, refKey: string, phase: string, recordId?: string): boolean => {
+    const v = world.variants.get(cellKey, refKey, phase), home = v?.from ?? cellKey;
+    if (v?.kind !== 'rest' || broughtHere(p.charId, home, cellKey, refKey) || factsOf(p.charId)?.[home]?.[refKey]?.t === 'dead') return false;
+    if (recordId !== undefined && contentTable.killAhead(recordId, lowerJournal(playerStore.getCached(p.charId)?.journal))) return false;
+    return roster.humansInWorld().some((q) => q.id !== p.id && broughtHere(q.charId, home, cellKey, refKey) && world.playerPhaseKey?.(q.charId, cellKey) === phase);
+  };
   const relocatedDeath = (d: VariantDeath): boolean => {
     const home = d.from ?? d.cellKey; // finding 763: or placed within its own cell
-    const holding = [...new Set(d.witnesses.map((id) => roster.get(id)?.charId).filter((c): c is string => !!c))].filter((c) => {
-      const f = factsOf(c)?.[home]?.[d.refKey];
-      return d.from === undefined ? placedHere(home, f) : f?.t === 'moved' && f.cell === d.cellKey;
-    });
-    if (holding.length === 0) return false;
+    const saw = [...new Set(d.witnesses.map((id) => roster.get(id)?.charId).filter((c): c is string => !!c))];
+    if (!saw.some((c) => broughtHere(c, home, d.cellKey, d.refKey))) return false;
+    const holding = saw.filter((c) => factsOf(c)?.[home]?.[d.refKey]?.t !== 'dead'); // finding 567: whose kill it is has nobody left at home either
     // At home its body is a fork copy's: the row of (cell, ref) is the shared NPC's own pack.
     const atHome = d.from === undefined;
     const asked = atHome ? world.seedForkCorpse(d.cellKey, d.refKey, d.phase, holding, d.recordId) : world.seedVariantCorpse(d.cellKey, d.refKey, d.phase, d.recordId,
@@ -3886,7 +3901,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const f = forks.find(kill.cellKey, kill.refKey, phase);
     return f !== undefined && f.begunBy !== p.charId && killEffects.spared(kill, p);
   };
-  world.variantGuest = (p, cellKey, refKey, phase) => escorts.guestOf(p.charId, cellKey, refKey, phase); // finding 496
+  world.variantGuest = (p, cellKey, refKey, phase, recordId) => escorts.guestOf(p.charId, cellKey, refKey, phase) || onlyWatches(p, cellKey, refKey, phase, recordId); // findings 496, 567
   // OT3-1063 findings 645 and 743: the body of an NPC who walked with somebody, settled before the `dead`
   // facts take the copy off the holder: what each of them finds on it is kept with them
   // (followerpack.ts bury), and the holder is asked first when nobody ever looked into it. Its quest
@@ -4440,7 +4455,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         for (const [rec, v] of Object.entries(own ?? {})) fight[rec] = Math.min(fight[rec] ?? 100, v);
       }
       // Finding 982: a vampire clan's anger is not shared with the party.
-      for (const script of clansAgainst(lowerJournal(playerStore.getCached(p.charId)?.journal))) fight[script] = 100;
+      for (const script of clansAgainst(playerStore.getCached(p.charId)?.journal)) fight[script] = 100;
       if (Object.keys(fight).length > 0) calms.push({ id: p.id, fight });
     }
     const sig = JSON.stringify(calms);

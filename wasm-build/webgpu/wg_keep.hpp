@@ -24,6 +24,8 @@
 // Anything else refuses (Verdict), and the leaf takes the full path, which records the draw again.
 #pragma once
 
+#include "wg_moved.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -608,11 +610,13 @@ namespace omw::wg::keep
         // name), or the same ones with another modified count (each source's count read). A level whose
         // three are as recorded holds the same values: its sources are not looked at.
         r.found.resize(r.sources.size());
+        std::uint64_t moved = 0; // the levels
         for (std::uint32_t l = 0; l < c.depth; ++l)
         {
             const bool refind = c.sets[l] != r.sets[l] || c.uniforms[l] != r.uniforms[l];
             if (!refind && c.versions[l] == r.versions[l])
                 continue;
+            moved |= 1ull << l;
             if (refind)
                 refound |= 1ull << l;
             for (std::uint32_t i = r.levelStart[l]; i < r.levelStart[l + 1]; ++i)
@@ -647,9 +651,15 @@ namespace omw::wg::keep
             r.sources[i].uniform = r.found[i].uniform;
             r.sources[i].version = r.found[i].version;
         }
-        r.sets = c.sets;
-        r.uniforms = c.uniforms;
-        r.versions = c.versions;
+        // Finding 1322: only those levels. The three arrays are 768 bytes, written into every record of the frame
+        // whether anything had moved or not.
+        for (; moved; moved &= moved - 1)
+        {
+            const unsigned l = static_cast<unsigned>(__builtin_ctzll(moved));
+            r.sets[l] = c.sets[l];
+            r.uniforms[l] = c.uniforms[l];
+            r.versions[l] = c.versions[l];
+        }
         return Verdict::Keep;
     }
 
@@ -795,6 +805,61 @@ namespace omw::wg::keep
 
     // Whether the WebGPU leaf keeps unchanged draws (?wgkeep=0 / globalThis.__omwWgpuKeep = false turn
     // it off for an A/B): url and flag are -1 (unset), 0 or 1; the URL wins; on by default.
+    // OT3-2413 (finding 1320): how much of the cull's state graph is another one than the frame before. OSG keys the
+    // graph by StateSet address: a node whose path of StateSets the last frame had is found again, any other is
+    // allocated and last frame's freed. Two frames in every kEvery are looked at (the paths of the nodes with a leaf
+    // drawn): nothing is stored or hashed in the others. A StateSet freed and another made at its address counts as
+    // the same one.
+    class GraphChurn
+    {
+    public:
+        static constexpr std::uint64_t kEvery = 64;
+        void start(std::uint64_t frame)
+        {
+            const std::uint64_t phase = frame % kEvery;
+            if (phase == 2 && mSecond)
+            {
+                unique(mNow);
+                mNodes = mNow.size();
+                mMade = 0;
+                for (const std::uint64_t p : mNow)
+                    mMade += std::binary_search(mBefore.begin(), mBefore.end(), p) ? 0 : 1;
+            }
+            mSecond = phase == 1 && mCollecting;
+            mCollecting = phase == 0 || mSecond;
+            if (phase == 0)
+                mNow.clear();
+            if (mSecond)
+            {
+                unique(mNow);
+                mBefore.swap(mNow);
+                mNow.clear();
+            }
+        }
+        bool collecting() const { return mCollecting; }
+        template <class Set>
+        void add(const Set* const* path, std::size_t depth)
+        {
+            std::uint64_t h = 0x67a9;
+            for (std::size_t i = 0; i < depth; ++i)
+                h = mixPtr(h, path[i]);
+            mNow.push_back(h);
+        }
+        // Of the last two frames looked at: the second's nodes, and those the first did not have.
+        std::size_t nodes() const { return mNodes; }
+        std::size_t made() const { return mMade; }
+
+    private:
+        static void unique(std::vector<std::uint64_t>& v)
+        {
+            std::sort(v.begin(), v.end());
+            v.erase(std::unique(v.begin(), v.end()), v.end());
+        }
+        std::vector<std::uint64_t> mBefore, mNow;
+        std::size_t mNodes = 0, mMade = 0;
+        bool mCollecting = false, mSecond = false;
+    };
+
     inline bool keepWanted(int url, int flag)
     {
         if (url >= 0)

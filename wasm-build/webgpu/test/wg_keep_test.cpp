@@ -222,7 +222,16 @@ namespace
 
     K::Verdict check(K::Record& r, const World& w, Ops& ops, std::vector<std::uint32_t>& changed, std::uint64_t& refound)
     {
-        return K::check(r, w.chain(), w.geometry, w.epoch, ops, changed, refound);
+        const K::Chain c = w.chain();
+        const auto sets = r.sets;
+        const auto versions = r.versions;
+        const K::Verdict v = K::check(r, c, w.geometry, w.epoch, ops, changed, refound);
+        // Finding 1322: kept, the record is at the chain's levels, each of them; refused, it is as it was.
+        for (std::uint32_t l = 0; l < std::min(c.depth, r.depth); ++l)
+            if (v == K::Verdict::Keep ? r.sets[l] != c.sets[l] || r.uniforms[l] != c.uniforms[l] || r.versions[l] != c.versions[l]
+                                      : r.sets[l] != sets[l] || r.versions[l] != versions[l])
+                CHECK(!"the record's levels");
+        return v;
     }
     K::Verdict check(K::Record& r, const World& w)
     {
@@ -449,6 +458,23 @@ namespace
         CHECK((movedNames(r, changed) == std::vector<std::string>{ "PointLightCount" }));
         CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
         CHECK(changed.empty());
+    }
+
+    // Finding 1322: a level that did not change is not written into the record (each kept draw of a frame has one).
+    void onlyMovedLevelsWritten()
+    {
+        World w;
+        K::Record r = w.record();
+        static const int mark = 0;
+        for (std::uint32_t l = r.depth; l < K::kMaxDepth; ++l)
+            r.sets[l] = &mark; // no level of the chain's: whoever writes all of them loses these
+        Ops ops;
+        std::vector<std::uint32_t> changed;
+        std::uint64_t refound = 0;
+        CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
+        ++w.root->uniforms["fogColor"].first->modified;
+        CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
+        CHECK(r.depth < K::kMaxDepth && r.sets[r.depth] == &mark && r.sets[K::kMaxDepth - 1] == &mark);
     }
 
     // OT3-1029 (round 13): two leaves under the same root share its frame sources (wg_keep.hpp Shared, made
@@ -800,6 +826,84 @@ namespace
         CHECK(full.take(1, nullptr, 2, empty)->leaf == 1);
     }
 
+    // Finding 1321: a record holds through what happens to others, and through nothing that happens to its own.
+    void movedRecords()
+    {
+        static int objects[4000];
+        auto moved = std::make_unique<K::Moved>();
+        std::vector<K::Names> records(400);
+        const auto own = [](std::size_t r, std::size_t i) { return &objects[r * 5 + i]; };
+        for (std::size_t r = 0; r < records.size(); ++r)
+        {
+            for (std::size_t i = 0; i < 5; ++i)
+                K::Moved::name(records[r], own(r, i));
+            K::Moved::name(records[r], nullptr); // nothing named
+            moved->seal(records[r]);
+        }
+        const auto holding = [&] {
+            std::size_t n = 0;
+            for (const K::Names& r : records)
+                n += moved->holds(r) ? 1 : 0;
+            return n;
+        };
+        CHECK(holding() == records.size());
+        moved->one(&objects[3999]); // an object of no record: few or none share its bucket
+        CHECK(holding() >= records.size() - 4);
+        for (std::size_t i = 0; i < 5; ++i) // each of its own, whichever it is
+        {
+            moved->seal(records[7]);
+            CHECK(moved->holds(records[7]));
+            moved->one(own(7, i));
+            CHECK(!moved->holds(records[7]));
+            moved->one(own(7, i)); // gone, and another one at its address gone: still not the record's
+            CHECK(!moved->holds(records[7]));
+        }
+        for (K::Names& r : records)
+            moved->seal(r);
+        for (std::size_t i = 0; i < 30; ++i) // a frame of streaming: most of the picture stays
+            moved->one(&objects[3000 + i]);
+        CHECK(holding() >= records.size() * 9 / 10 && holding() <= records.size());
+        moved->all();
+        CHECK(holding() == 0);
+        K::Names many;
+        for (std::size_t i = 0; i <= K::Names::kMost; ++i)
+            K::Moved::name(many, &objects[i]);
+        moved->seal(many);
+        CHECK(many.over && !moved->holds(many));
+        many.clear();
+        moved->seal(many);
+        CHECK(!many.over && moved->holds(many));
+    }
+
+    // OT3-2413 (finding 1320): the graph's nodes made anew, by whether the state above the scene stays one object.
+    void graphChurn()
+    {
+        const auto run = [](bool turns, bool moves) {
+            K::GraphChurn c;
+            static int root[2], light[3], mesh[40];
+            std::size_t looked = 0;
+            for (std::uint64_t f = 0; f < 70; ++f)
+            {
+                c.start(f);
+                if (!c.collecting())
+                    continue;
+                ++looked;
+                for (int i = 0; i < 40; ++i)
+                {
+                    const int l = moves && i == 0 ? static_cast<int>(f % 2) + 1 : 0;
+                    const void* path[3] = { &root[turns ? f % 2 : 0], &light[l], &mesh[i] };
+                    c.add(path, 3);
+                    c.add(path, 3); // a second leaf or pass under it: the same node
+                }
+            }
+            CHECK(looked == 4); // frames 0, 1, 64 and 65 of 70
+            return std::pair<std::size_t, std::size_t>{ c.made(), c.nodes() };
+        };
+        CHECK((run(true, false) == std::pair<std::size_t, std::size_t>{ 40, 40 }));
+        CHECK((run(false, false) == std::pair<std::size_t, std::size_t>{ 0, 40 }));
+        CHECK((run(false, true) == std::pair<std::size_t, std::size_t>{ 1, 40 }));
+    }
+
     void switches()
     {
         K::Backoff b;
@@ -836,6 +940,9 @@ int main()
     binStates();
     memoAndReplay();
     slots();
+    movedRecords();
+    onlyMovedLevelsWritten();
+    graphChurn();
     switches();
     std::printf("wg_keep_test: %d checks, %d failed\n", omwcheck::passes() + omwcheck::failures(), omwcheck::failures());
     return omwcheck::failures() ? 1 : 0;

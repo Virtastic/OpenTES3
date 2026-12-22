@@ -993,10 +993,10 @@ test('OT3-1029 (round 7): a texture group asks its units in one batch and binds 
   srcMatch(body(scene, 'void releaseTex(Tex& t)'), /\+\+texGen;/);
   srcMatch(body(scene, 'const Tex* textureFor(const TextureSource* src)'), /slot = t;\s*\+\+texGen;/);
   const cascade = body(scene, 'const Tex* cascadeTarget(const TextureSource& src)');
-  srcMatch(cascade, /if \(!had \|\| before\.group != slot\.group \|\| before\.layer != slot\.layer\)\s*\+\+texGen;/);
+  srcMatch(cascade, /if \(!had \|\| before\.group != slot\.group \|\| before\.layer != slot\.layer\)\s*\{\s*\+\+texGen;/);
   srcMatch(cascade, /\+\+texGen; \/\/ OT3-1029: the group's layers are other views now/);
   srcMatch(body(scene, 'void retireShadowArray(int group)'), /\+\+texGen;/);
-  srcMatch(body(scene, 'void Scene::forgetObject(const void* id)'), /I\.cascades\.find\(id, slot\)\)\s*\+\+I\.texGen;/);
+  srcMatch(body(scene, 'void Scene::forgetObject(const void* id)'), /I\.cascades\.find\(id, slot\)\)\s*\{\s*\+\+I\.texGen;/);
   // A comparison sampler the GL compiler dropped is inactive as any other (no ask by name).
   srcMatch(body(scene, 'GlBinding samplerVerdict('), /if \(t\.sample == TextureSample::Depth && gl != GlBinding::Inactive\)\s*return GlBinding::Unknown;/);
   // The perf line and __omwWgpuPerf say how many texture groups the memo bound.
@@ -1075,7 +1075,7 @@ test('OT3-1029 (round 8): a geometry keeps its draw record (modules, program, bu
   // What a record must match: everything the derivations read.
   const match = body(scene, 'const VertexBuf::DrawRecord* matchRecord(const VertexBuf& v, const DrawSource& d, bool clip) const');
   srcMatch(match, /if \(v\.version != d\.geometryVersion \|\| !\(v\.buffer \|\| v\.range\.valid\(\)\)\)\s*return nullptr;/);
-  for (const k of ['r.epoch != recordEpoch', 'r.geometryVersion != d.geometryVersion', 'r.vsId != d.vertex.id', 'r.fsId != d.fragment.id',
+  for (const k of ['!recordHolds(r)', 'r.geometryVersion != d.geometryVersion', 'r.vsId != d.vertex.id', 'r.fsId != d.fragment.id',
     'r.clip != clip', 'r.primCount != d.primitives.size()', '!recordPassMatches(r)', '!sameGlState(r.gl, d.gl)'])
     assert.ok(match.includes(k), k);
   srcMatch(match, /q\.id == p\.id && q\.version == p\.version && q\.glMode == p\.glMode && q\.first == p\.first\s*&& q\.count == p\.count && q\.instances == p\.instances/);
@@ -1278,7 +1278,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   const block = body(scene, 'void recordKeptBlock(const Program& prog, std::uint32_t g, std::size_t bi, const ReflectedBlock& b,');
   srcMatch(block, /else if \(prog\.wasSet\(mem\.id\)\)\s*\{\s*recordFail = true;/);
   const kept = body(scene, 'bool Scene::drawKept(KeptDraw& k, const DrawInputs& matrices)');
-  const first = ['I.purgeReleasedViews();', 'k.epoch != I.recordEpoch || k.bindGroupEpoch != I.bindGroupEpoch || k.texGen != I.texGen',
+  const first = ['I.purgeReleasedViews();', '!I.keptHolds(k)',
     'cached.version != k.geometryVersion', 'if (!matrices.drawMatrices(dm))', 'const bool timed = I.drawTimes.tick(I.perf);'].map((m) => kept.indexOf(m));
   assert.ok(first.every((v, i) => v > 0 && (i === 0 || v > first[i - 1]!)), 'drawKept checks before it binds');
   assert.ok(kept.indexOf('I.passSetBindGroup(') > kept.indexOf('const bool timed'), 'nothing bound before the checks');

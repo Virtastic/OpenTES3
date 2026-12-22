@@ -20,6 +20,8 @@ function world(aGives: Item[], bGives: Item[], packs: Record<string, Item[]> = {
   const ledger: LedgerEntry[] = [];
   const noted: string[] = [];
   let now = 1_000;
+  const timers = new Set<() => void>();
+  let wait = 0;
   const trades = new Trades({
     findByName: (name) => players.find((p) => p.name === name),
     inventoryOf: (c) => docs.get(c) ?? [],
@@ -28,6 +30,7 @@ function world(aGives: Item[], bGives: Item[], packs: Record<string, Item[]> = {
     ledger: (e) => ledger.push(e),
     noteAnomaly: (_a, k) => noted.push(k),
     now: () => now,
+    later: (ms, fn) => { wait = ms; timers.add(fn); return () => timers.delete(fn); },
   });
   const ev = (p: Player, name: string, body: Record<string, string> = {}) => trades.handleEvent(p, name, new Map(Object.entries(body)));
   const [a, b, c] = players as [Player, Player, Player];
@@ -43,7 +46,7 @@ function world(aGives: Item[], bGives: Item[], packs: Record<string, Item[]> = {
   const applied = (p: Player, short: Item[] = [], tid = id) => trades.handleEvent(p, 'TradeApplied', new Map<string, LValue>([
     ['id', tid], ['short', new Map<number, LValue>(short.map((s, k) => [k + 1, new Map<string, LValue>([['id', s.id], ['n', s.n]])]))]]));
   const has = (ch: string, item: string) => docs.get(ch)!.find((i) => i.id === item)?.n ?? 0;
-  return { a, b, c, docs, sent, ledger, noted, trades, id, applied, ev, open, has, pass: (ms: number) => { now += ms; } };
+  return { a, b, c, other: { ...c, id: 9, name: 'Nine', charId: 'c9' } as Player, waits: () => wait, docs, sent, ledger, noted, trades, id, applied, ev, open, has, pass: (ms: number) => { now += ms; }, fire: () => { for (const f of [...timers]) { timers.delete(f); f(); } } };
 }
 
 test('finding 652: "short" on what was paid gives the other side its own goods back', () => {
@@ -78,7 +81,7 @@ test('finding 652: what a swap handed over cannot leave the pack until both engi
   assert.equal(w.trades.lockedFor(w.a, 'daedric_katana'), 1, 'not dropped, sold, stored or mailed away first');
   assert.equal(w.trades.lockedFor(w.b, 'gold_001'), 5000);
   w.open(w.a, w.c, [{ id: 'daedric_katana', n: 1 }], []); // nor traded on
-  assert.equal(w.sent.filter((s) => s.to === 1 && s.event === 'TradeEnd').at(-1)?.body.why, 'not_held:daedric_katana');
+  assert.deepEqual(w.sent.filter((s) => s.to === 3 && s.event === 'TradeState').at(-1)?.body.theirs, [], 'it does not come onto the table (finding 792: it waits)');
   w.ev(w.a, 'TradeCancel');
   w.applied(w.b);
   assert.equal(w.trades.lockedFor(w.a, 'daedric_katana'), 1);
@@ -152,4 +155,99 @@ test('finding 1116: an undone swap takes back the stack it gave, not the receive
   assert.deepEqual(undone([{ n: 1 }], [{ n: 1, soul: 'golden saint' }]),
     { giver: [{ n: 1, soul: 'golden saint' }], receiver: [{ n: 1 }], st: [{ n: 1, soul: 'golden saint' }] }, 'a filled gem takes its soul with it');
   assert.deepEqual(undone([{ n: 1, condition: 5 }], [{ n: 1 }], 1, { h: 400 }).st, [{ n: 1, condition: 400 }], 'an untouched one is named whole');
+});
+
+// Finding 792: trade-integrity.test.ts, seed 20261115. Trader3 was paid a sword, and offered it on to somebody else 9 ms
+// later, 1 ms before the first partner's game had answered: "You do not have that many iron longsword to offer". The
+// record held the sword all along. The offer waits for that answer now, and the lock pressed with it waits behind it.
+const KATANA = [{ id: 'daedric_katana', n: 1 }];
+const paidKatana = () => {
+  const w = world([{ id: 'gold_001', n: 5000 }], KATANA);
+  w.applied(w.a);
+  const told = (to: number, event: string) => w.sent.filter((s) => s.to === to && s.event === event);
+  const table = () => told(3, 'TradeState').at(-1)!.body as { theirs: Item[]; theirStage: number };
+  return { ...w, told, table };
+};
+
+test('finding 792: what was just paid is offered on before the first partner\'s game has answered: it comes onto the table with the answer', () => {
+  const w = paidKatana();
+  const refused = w.told(1, 'TradeEnd').length;
+  w.open(w.a, w.c, KATANA, []);
+  w.ev(w.a, 'TradeConfirm'); // "Lock offer" sends both
+  assert.equal(w.told(1, 'TradeEnd').length, refused, 'refused what they hold');
+  assert.deepEqual(w.table().theirs, [], 'not yet: it may still have to go back');
+  assert.equal(w.table().theirStage, 0, 'and the empty table is not locked instead');
+  w.applied(w.b);
+  assert.deepEqual([w.table().theirs, w.table().theirStage], [KATANA, 1], 'the katana, locked');
+  w.ev(w.c, 'TradeConfirm'); w.ev(w.a, 'TradeConfirm'); w.ev(w.c, 'TradeConfirm');
+  assert.deepEqual([w.has('c1', 'daedric_katana'), w.has('c2', 'daedric_katana'), w.has('c3', 'daedric_katana')], [0, 0, 1], 'one katana');
+});
+
+test('finding 792: the first trade is undone instead: the offer is refused then, and nothing is locked', () => {
+  const w = paidKatana();
+  w.open(w.a, w.c, KATANA, []);
+  w.ev(w.a, 'TradeConfirm');
+  w.applied(w.b, KATANA); // "I had none"
+  assert.equal(w.has('c1', 'daedric_katana') + w.has('c2', 'daedric_katana') + w.has('c3', 'daedric_katana'), 0);
+  assert.deepEqual([w.table().theirs, w.table().theirStage], [[], 0]);
+  assert.ok(w.told(1, 'TradeEnd').some((s) => s.body.open === true && s.body.why === 'not_held:daedric_katana'), 'they are told');
+});
+
+test('finding 792: the partner leaves: the offer comes onto the table; they never answer: it is refused, as ever, when the lock ends', () => {
+  const gone = paidKatana();
+  gone.open(gone.a, gone.c, KATANA, []);
+  gone.trades.end(gone.b, 'left');
+  assert.deepEqual(gone.table().theirs, KATANA);
+  const mute = paidKatana();
+  mute.open(mute.a, mute.c, KATANA, []);
+  mute.ev(mute.a, 'TradeConfirm');
+  const before = mute.told(1, 'TradeEnd').length;
+  mute.pass(HOLD_MS + 1);
+  mute.fire();
+  // Never silence: the ordinary refusal, the trade still open, nothing on the table and nothing locked.
+  assert.deepEqual(mute.told(1, 'TradeEnd').slice(before).map((s) => s.body), [{ ok: false, why: 'not_held:daedric_katana', open: true }]);
+  assert.deepEqual([mute.table().theirs, mute.table().theirStage], [[], 0]);
+  mute.ev(mute.a, 'TradeOffer', { payload: JSON.stringify(KATANA) });
+  assert.deepEqual(mute.table().theirs, KATANA, 'offered again, it is taken: the lock is over');
+});
+
+test('finding 792: other people\'s trades do not make the wait longer: it ends 20 s after the swap', () => {
+  const w = paidKatana();
+  w.pass(HOLD_MS - 5_000);
+  w.open(w.a, w.c, KATANA, []);
+  assert.equal(w.waits(), 5_050);
+  w.pass(3_000);
+  w.trades.end(w.other, 'left'); // anybody's leaving looks at the waiting offers again
+  assert.equal(w.waits(), 2_050);
+});
+
+test('finding 792: another offer or a cancel takes the waiting one back; more than one has is refused at once', () => {
+  const w = paidKatana();
+  w.open(w.a, w.c, KATANA, []);
+  w.ev(w.a, 'TradeOffer', { payload: '[]' });
+  w.applied(w.b);
+  assert.deepEqual(w.table().theirs, []);
+  const x = paidKatana();
+  x.open(x.a, x.c, KATANA, []);
+  x.ev(x.a, 'TradeCancel');
+  const sent = x.sent.length;
+  x.applied(x.b); x.pass(HOLD_MS + 1); x.fire();
+  assert.equal(x.sent.length, sent, 'nothing comes of it any more');
+  const y = paidKatana();
+  y.open(y.a, y.c, [{ id: 'daedric_katana', n: 2 }], []);
+  assert.equal(y.told(1, 'TradeEnd').at(-1)?.body.why, 'not_held:daedric_katana');
+});
+
+test('finding 792: they change an accepted offer and the new one waits: the partner cannot close the old deal meanwhile', () => {
+  const w = world([{ id: 'gold_001', n: 5000 }], [...KATANA, { id: 'p_heal', n: 1 }]);
+  w.applied(w.a);
+  w.docs.set('c1', [...w.docs.get('c1')!, { id: 'ruby', n: 1 }]);
+  w.open(w.a, w.c, [{ id: 'ruby', n: 1 }], []);
+  w.ev(w.a, 'TradeConfirm'); w.ev(w.c, 'TradeConfirm'); w.ev(w.a, 'TradeConfirm'); // only c's last accept is missing
+  w.ev(w.a, 'TradeOffer', { payload: JSON.stringify(KATANA) }); // no: the katana instead
+  w.ev(w.c, 'TradeConfirm');
+  assert.deepEqual([w.has('c1', 'ruby'), w.has('c3', 'ruby')], [1, 0], 'the ruby was taken off the table');
+  w.applied(w.b);
+  const t = w.sent.filter((s) => s.to === 3 && s.event === 'TradeState').at(-1)!.body;
+  assert.deepEqual([t.theirs, t.myStage, t.theirStage], [KATANA, 0, 0]);
 });

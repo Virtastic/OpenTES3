@@ -16,7 +16,7 @@ rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.m
 
 ## Waiting for the maintainer now (pass 324, 2026-12-22), in plain words
 
-Rows 60 to 63 and 65 are in code, off, behind a switch, and a scenario (not run yet) takes their before and after pictures. Rows 66 to 70 are proposals. Nothing below stops the release.
+Rows 60 to 63 and 65 are in code, off, behind a switch, and a scenario (not run yet) takes their before and after pictures. Rows 66 to 68 and 70 are proposals. Nothing below stops the release.
 
 | row | question | what a player gets | recommendation |
 |---|---|---|---|
@@ -28,13 +28,13 @@ Rows 60 to 63 and 65 are in code, off, behind a switch, and a scenario (not run 
 | 67 | Walls, floors and ground with their own grain up close? | no blur at arm's length, on 184 even materials (wood, stone, plaster, soil, metal); bricks and carved walls stay as they are. Tested draft, off, `?grain=1` shows it ([`textures-sharper-up-close.md`](textures-sharper-up-close.md)) | yes to landing it switched off; on after you have seen the pictures |
 | 68 | May the **low** tier spend up to 3 ms of graphics time, never main-thread time? The rule today is "nothing at all" | low gets haze, grain, stars and a shore, and still holds 30 fps ([`low-tier-looks.md`](low-tier-looks.md)) | yes, once the build measures graphics time |
 | **47** | You approved shafts of light indoors on the mid tier. **May we take that back?** | nothing is lost: the draft looks for bright window panes, and in Morrowind's rooms they are dark, so it would draw streaks from candles and lit walls. The high tier had the same fault until today (OT3-2146) | **yes, take it back**; real shafts are step 11 of [`roadmap-after-christmas.md`](roadmap-after-christmas.md) |
-| 69 | Chimney smoke that takes the light of the hour? | dark at night, coloured at sunset, a little greyer by day; today it shines at midnight. The original has the fault too, so this is a small step away from it. Tested draft ([`what-players-see-up-close.md`](what-players-see-up-close.md)) | yes |
 | 70 | Which steps of the roadmap after Christmas, and in which order? | twelve steps with days, risk and needs | the order in [`roadmap-after-christmas.md`](roadmap-after-christmas.md); stop after step 9 and look at the numbers |
 
 ## A. Decided and shipping (or live)
 
 | row | item | where | state |
 |---|---|---|---|
+| 69 | chimney smoke and fumarole steam take the light of the hour outdoors (OT3-1296), `?plume=0` ([`what-players-see-up-close.md`](what-players-see-up-close.md)) | commit "CL (OT3-1296)" | **decided: yes (maintainer, 2026-12-22)**; in code, on for every tier, needs an engine rebake; pictures `plume-*` of s2009 not taken yet |
 | 1 | rank1-all CPU bundle (OT3-1503/1514/1513/1506/1502/1510), `rank1-all.diff` `fb4978c9dfe0` | coordinator landing; proof `hotfix15-proof-window.md` | hotfix 15, unproven; bar no worse + no visual diff |
 | - | served `[fx] off` list + fx=/fam= telemetry | coordinator landing; run 5 of the window | hotfix 15, unproven |
 | 2 | iGPU cap IG1/IG4 + FX1 (OT3-1499/1500), `rank2-all-r2.diff` | `3cf6baf4a`; s1614 `cdb44dd97` | hotfix 15, unproven |
@@ -301,7 +301,7 @@ Verified pass 216: #20 (b) = the written diff (default `whole`, bands reported, 
 
 | # | item | what players see | cost | risk | ask |
 |---|---|---|---|---|---|
-| 60 | Round 6: sea state follows the weather's wind (`windSpeed` frame uniform -> bigger, faster, choppier waves), every tier, `?seastate=`, `[fx] off seastate` | a Thunderstorm/Ashstorm/Blight sea is rough, Clear stays calm | ~6 MADs/pixel, 0 keys, 0 MB; engine rebake | storm waves too busy (tune 1.5x) | yes/no for hotfix 17 (draft `r6-sea-wind.diff`, after r5-52) |
+| 60 | **Decided: yes, on for every tier (maintainer, 2026-12-22).** Round 6: sea state follows the weather's wind (`windSpeed` frame uniform -> bigger, faster, choppier waves), every tier, `?seastate=`, `[fx] off seastate` | a Thunderstorm/Ashstorm/Blight sea is rough, Clear stays calm | ~6 MADs/pixel, 0 keys, 0 MB; engine rebake | storm waves too busy (tune 1.5x) | yes/no for hotfix 17 (draft `r6-sea-wind.diff`, after r5-52) |
 | 61 | Round 6: far-sea tiling fade (6000-16000 u toward a 4x octave + flat), same switch as 60 | no grid on the open sea at 24576 view distance | +1 fetch/pixel, 0 keys | far sea a bit glassy at glare | ships with 60 (one switch) or split |
 | 62 | Round 6 (pass 319, [`grass-ground-tint.md`](grass-ground-tint.md)): grass multiplied by the land vertex colour under it (`[Groundcover] web ground tint`), every tier with grass | grass as dark as the shaded ground it stands on, no bright "pasted on" tufts | 16 B/instance, 1 mul/pixel, **1 new WebGPU program** (groundcoverTint=1), 0 MB; engine rebake | too dark on deep VCLR shade (knob: mix 0.8); tinted twins for a2c/normal/opaque grass mods are captured-key only | yes/no for hotfix 17 (draft `r6-grass-tint.diff`, after r6-sea-wind) |
 | 63 | Pass 321, low tier interiors ([`low-tier-looks.md`](low-tier-looks.md) 1): lamp ambient 0.08, skin wrap + rim, no indoor shadow pass (= row 17) | warmer rooms and faces; NPCs and the player cast no shadow indoors on low | est. 0 ms + < 0.02 ms - 0.2-0.4 ms CPU; page only once r5-50 is baked | the player loses their indoor shadow | yes/no after the s989 low pair; recommend yes; pass 322: drafted, `low-interiors.diff` |

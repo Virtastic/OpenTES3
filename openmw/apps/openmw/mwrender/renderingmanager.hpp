@@ -154,8 +154,9 @@ namespace MWRender
         // OT3-1187: the weather's interpolated Glare_View, for the sunless-weather shadow skip
         void setSunDirectness(float directness);
         /// OT3-1142: after setSunDirection and setSunColour, at night: the light stands at `toMoon` (unit length), and
-        /// highlights and the sea's glint are as strong as `directness` (0..1). The sky and the effects keep the unseen sun.
-        void setMoonLight(const osg::Vec3f& toMoon, float directness);
+        /// highlights and the sea's glint are as strong as `directness` (0..1); `glare` is the weather's share of direct
+        /// light. Open ground is never darker than under the unseen sun (NightLight::keepGround). The sky and the effects keep the unseen sun.
+        void setMoonLight(const osg::Vec3f& toMoon, float directness, float glare);
         void setNight(bool isNight);
 
         void configureAmbient(const MWWorld::Cell& cell);
@@ -164,8 +165,8 @@ namespace MWRender
         void configureFog(
             float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour);
 #ifdef __EMSCRIPTEN__
-        // OT3-1269: the scene root's webDayCap uniform (0 interiors, the setting outdoors).
-        void setWebDayCap(bool on);
+        // OT3-1269: the scene root's webDayCap uniform (0 interiors, WebClamps::dayCapLevel outdoors).
+        void setWebDayCap(float level);
 #endif
 
         void addCell(const MWWorld::CellStore* store);

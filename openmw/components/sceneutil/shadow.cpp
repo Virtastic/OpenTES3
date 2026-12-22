@@ -168,6 +168,11 @@ namespace SceneUtil
         sInstance = this;
     }
 
+    void ShadowManager::setSingleBuffered(bool single)
+    {
+        mShadowTechnique->setSingleBuffered(single);
+    }
+
     ShadowManager::~ShadowManager()
     {
         if (Stereo::getStereo())
@@ -229,7 +234,12 @@ namespace SceneUtil
     {
         mOutdoors = false;
         if (settings.mEnableIndoorShadows)
+        {
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
+            // OT3-2469: the sun gate may have switched them off outside (rain, a night without a moon).
+            if (mEnableShadows)
+                mShadowTechnique->enableShadows();
+        }
         else
             mShadowTechnique->disableShadows(true);
     }

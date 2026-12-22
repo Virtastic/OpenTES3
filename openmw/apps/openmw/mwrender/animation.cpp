@@ -43,6 +43,8 @@
 #include <components/vfs/pathutil.hpp>
 #include <components/vfs/recursivedirectoryiterator.hpp>
 
+#include <components/nifosg/particle.hpp>
+
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/lightmanager.hpp>
@@ -52,6 +54,7 @@
 #include <components/sceneutil/statesetupdater.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/sceneutil/visitor.hpp>
+#include <components/sceneutil/webclamps.hpp>
 
 #include <components/settings/values.hpp>
 
@@ -2197,6 +2200,11 @@ namespace MWRender
             mObjectRoot->accept(visitor);
             visitor.remove();
         }
+
+        // OT3-1296: indoors there is no hour to follow, and a cave is dark: the smoke there keeps its own light.
+        if (mObjectRoot && Settings::shaders().mWebPlumeLight && SceneUtil::WebClamps::isPlume(model)
+            && (ptr.getCell()->isExterior() || ptr.getCell()->isQuasiExterior()))
+            NifOsg::lightPlume(*mObjectRoot);
 
         if (Settings::game().mDayNightSwitches && SceneUtil::hasUserDescription(mObjectRoot, Constants::NightDayLabel))
         {

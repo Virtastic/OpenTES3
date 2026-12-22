@@ -128,6 +128,8 @@ export class ScriptFx {
     if (x === undefined || y === undefined || z === undefined || rotX === undefined || rotY === undefined || rotZ === undefined) {
       return this.count('ObjectPose', 'invalid');
     }
+    const kept = this.poses.get(cellKey)?.get(ref.key); // finding 817: the peer says it again at each grant of the cell
+    if (kept && body.get('t') === undefined && this.stands(kept, cellKey) && Object.entries({ x, y, z, rotX, rotY, rotZ }).every(([k, v]) => kept.body[k] === v)) return this.count('ObjectPose', 'duplicate');
     if (!this.allow(cellKey)) return this.count('ObjectPose', 'rate');
     const out = { ...objRefToJs(ref), cellKey, x, y, z, rotX, rotY, rotZ };
     this.keep(this.poses, cellKey, ref.key, out, player);

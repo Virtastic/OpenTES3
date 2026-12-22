@@ -303,6 +303,9 @@ export function acceptPeerPose(p: Player, pose: PlayerPose): void {
   p.poseVersion++;
 }
 
+/** Players in one batch: its count is a byte. */
+const MAX_BATCH = 255;
+
 // Per-(recipient, sender) relay state. Presence in the recipient's map IS the hysteresis
 // "currently in view" bit.
 interface View {
@@ -613,7 +616,7 @@ export class MoveBroadcaster {
       // puppet appears immediately rather than up to a second later. The id term spreads
       // the low-rate tiers across ticks instead of bunching every far peer onto one frame.
       if (view.version >= 0 && st > 1 && (tickNo + sender.id) % st !== 0) continue;
-      if (this.entries.length >= 255) break;
+      if (this.entries.length >= MAX_BATCH) break;
       this.entries.push(sender);
       // Staged, NOT committed: the send below can be shed under backpressure, and marking
       // a pose delivered that never left leaves this recipient stale until the sender
@@ -678,6 +681,9 @@ export class MoveBroadcaster {
   // at the boundary forever — a stale timeout is not good enough, it leaves visible corpses
   // standing around for seconds.
   private sweep(recipient: Player, views: Map<number, View>, tickNo: number): void {
+    // Finding 1024: buildBatch has just marked everybody in the interest set, so as many views as that is nobody to forget.
+    // Reading every view of every recipient 15 times a second to find that out was most of the tick's own time.
+    if (views.size === this.inSet.length && this.inSet.length <= MAX_BATCH) return;
     for (const [id, view] of views) {
       if (view.seenTick === tickNo) continue;
       views.delete(id);

@@ -3418,6 +3418,14 @@ export class Quests {
     for (const [k, b] of this.parkBudget) if (b.lastEnd !== undefined && now - b.lastEnd >= Math.max(cap, 1)) this.parkBudget.delete(k);
   }
 
+  /** Finding 770: the copy somebody talks to goes on under another key (their quest moved on in the talk, or it
+   *  walked through a door): the end of the talk lets go of that one. Under the old key it stood still for good. */
+  copyRenamed(fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string): void {
+    for (const t of this.dialogueLocks.get(refKey)?.values() ?? []) {
+      if (t.vphase === phase && t.cellKey === fromCell) { t.vphase = toPhase; t.cellKey = toCell; }
+    }
+  }
+
   // One talker leaves; the NPC is let go when the last one does.
   private endTalk(refKey: string, playerId: number): void {
     const talkers = this.dialogueLocks.get(refKey);
@@ -3456,7 +3464,10 @@ export class Quests {
   /** Economy fix 8: the peer arrested this player by this guard (connection.ts PlayerArrest).
    *  The arrest is held open for FORCED_DIALOGUE_MS, and the guard becomes a known guard. */
   noteArrest(player: Player, guardKey: string): void {
-    player.arrestBy = { key: guardKey, at: Date.now() };
+    const now = Date.now(), prev = player.arrestBy;
+    const others = prev && now - prev.at <= Quests.FORCED_DIALOGUE_MS
+      ? [prev.key, ...(prev.others ?? [])].filter((k) => k !== guardKey).slice(0, 8) : [];
+    player.arrestBy = { key: guardKey, at: now, ...(others.length > 0 ? { others } : {}) };
     if (this.knownGuards.size >= 50_000) this.knownGuards.clear(); // ponytail: bounded
     this.knownGuards.add(guardKey);
   }

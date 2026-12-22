@@ -84,6 +84,15 @@ export function approachSides(side = 0, tries = 3) {
   return Array.from({ length: Math.max(1, tries) }, (_, i) => side + turns[i % turns.length]);
 }
 
+/** Where to stand 60 units beside `pos`, outdoors never over the border of the speaker's own cell `key`:
+ *  goTo waits for that cell, and co_7's Dralora stands 56 units from the next one. */
+export function besideSpot(key, pos, side = 0) {
+  const spot = [pos[0] + 60 * Math.cos(side), pos[1] + 60 * Math.sin(side)].map(Math.round);
+  const cell = /^(-?\d+),(-?\d+)$/.exec(key);
+  if (!cell) return spot;
+  return spot.map((v, i) => { const low = Number(cell[i + 1]) * 8192; return Math.max(low + 4, Math.min(low + 8188, v)); });
+}
+
 /** How we stand to the NPC: the 3D distance the Activate uses, the flat one, and the height gap
  *  (positive: the NPC is above us). `ok` once within `reach`; `fell` when the gap says the body is
  *  out of the world. Null when either position is unknown. */

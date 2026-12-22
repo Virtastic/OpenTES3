@@ -1253,6 +1253,11 @@ export class ContentTable {
     return n;
   }
 
+  /** Finding 567: is `actor`'s death still to come in a quest this character has begun (story-kills.json)? Journal keyed lower case. */
+  killAhead(actor: string, journal: Readonly<Record<string, number>>): boolean {
+    return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => journal[k.quest] !== undefined && journal[k.quest]! < k.index);
+  }
+
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
   setStoryKills(table: Record<string, { quest?: string; index?: number; from?: number; reward?: string }[]>): void {
     this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));

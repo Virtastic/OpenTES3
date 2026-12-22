@@ -32,6 +32,8 @@ local SOUND_MODE = { sound3d = 'once', soundloop = 'loop', soundstop = 'stop' }
 -- injected by objects.init: { sendAddressed, send, resolveBody, cellArgFor, teleport, playerFn }
 local deps = {}
 local settling = {} -- obj.id -> { obj, n, at, since }: a pose not yet at rest
+local resting = {} -- cellKey (lower case) -> obj.id -> the ObjectPose last sent: where our scripts left it
+local MAX_RESTING = 64 -- per cell, as the server keeps
 local loopsSent, loopsSentN = {}, 0 -- 'objId|sound' -> realtime it last went out
 
 function M.init(d) deps = d or {} end
@@ -114,6 +116,28 @@ end
 
 M.KINDS = { messagebox = true, sound2d = true, sound3d = true, soundloop = true, soundstop = true }
 
+-- Finding 817: the script remembers that it moved the thing for as long as this process runs; the server keeps the
+-- place only while the line holds, and hears nothing said while it is down. So at every grant of a cell the
+-- peer says again where its things rest (the server passes on only what is news).
+local function rest(id, body)
+    local key = body.cellKey:lower()
+    local cell = resting[key] or {}
+    if cell[id] == nil then
+        local n = 0
+        for _ in pairs(cell) do n = n + 1 end
+        if n >= MAX_RESTING then return end
+    end
+    local kept = {}
+    for k, v in pairs(body) do if k ~= 't' then kept[k] = v end end
+    cell[id], resting[key] = kept, cell
+end
+function M.sayAgain(cellKey)
+    if not mp.isSystem() or type(cellKey) ~= 'string' then return end
+    for id, body in pairs(resting[cellKey:lower()] or {}) do
+        if not settling[id] then deps.send('ObjectPose', body) end -- on its way: flushPoses says where it ends
+    end
+end
+
 -- Every frame on the peer: each pose that has not changed for POSE_SETTLE_S goes out once
 -- (and one still changing after POSE_MAX_WAIT_S goes out as it stands, then waits again).
 function M.flushPoses(now)
@@ -122,9 +146,10 @@ function M.flushPoses(now)
             settling[id] = nil
             local n = p.n
             if valid(p.obj) then
-                deps.sendAddressed('ObjectPose', p.obj, { cellKey = n.cellKey, x = n.x, y = n.y or 0, z = n.z or 0,
+                local body = { cellKey = n.cellKey, x = n.x, y = n.y or 0, z = n.z or 0,
                     rotX = num(n.rotX, 0), rotY = num(n.rotY, 0), rotZ = num(n.rotZ, 0), script = n.script,
-                    t = p.at > p.since and p.at - p.since or nil }) -- finding 731: how long it took (nil: one jump)
+                    t = p.at > p.since and p.at - p.since or nil } -- finding 731: how long it took (nil: one jump)
+                if deps.sendAddressed('ObjectPose', p.obj, body) then rest(id, body) end
             end
         end
     end

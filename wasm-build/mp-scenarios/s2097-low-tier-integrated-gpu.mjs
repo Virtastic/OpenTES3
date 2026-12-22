@@ -77,7 +77,7 @@ async function sample(ctx, c, name, { turnFrom = null } = {}) {
   const vd = await viewDistNow(c), dead = deadClient({ frame, presented });
   const kept = perf?.leaves > 0 ? Math.round((100 * perf.keptDraws) / perf.leaves) : null;
   ctx.log(`S2097 ${name.replace(/ /g, '_')} p50=${frame.p50} p95=${frame.p95} max=${frame.max} bound=${boundBy(perf?.gpuMs, mainMs)} mainMs=${mainMs} gpuMs=${perf?.gpuMs ?? null} `
-    + `draws=${Math.round(perf?.draws ?? 0)} kept=${kept}% vd=${vd.raw}${perf?.unkept ? `; not kept a frame: ${perf.unkept}` : ''}${dead ? ` DEAD: ${dead}` : ''}`);
+    + `draws=${Math.round(perf?.draws ?? 0)} kept=${kept}% vd=${vd.raw}${perf?.graphNodes > 0 ? ` graphMade=${perf.graphMade}/${perf.graphNodes}` : ''}${perf ? ` held=${Math.round(perf.keptHeld ?? 0)} refused=${Math.round(perf.keepScene ?? 0)}` : ''}${perf?.unkept ? `; not kept a frame: ${perf.unkept}` : ''}${dead ? ` DEAD: ${dead}` : ''}`);
   return { name, frame, dead, perf, mainMs, viewDist: vd.vd, bound: boundBy(perf?.gpuMs, mainMs) };
 }
 

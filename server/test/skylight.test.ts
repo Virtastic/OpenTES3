@@ -7,7 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { srcMatch } from './srcassert';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,7 +53,7 @@ test('OT3-1175: both shader trees split the sun behind @weatherLight, the shadow
 test('OT3-1175: the uniform and the define are fed from the weather and the setting, interiors keep the sun whole', skip, () => {
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
   srcMatch(rm, /globalDefines\["weatherLight"\] = Settings::shaders\(\)\.mWeatherLight \? "1" : "0";/);
-  srcMatch(rm, /mSharedUniformStateUpdater->setSunDirectness\(Settings::shaders\(\)\.mWeatherLight \? directness : 1\.f\);/);
+  srcMatch(rm, /const float beam = Settings::shaders\(\)\.mWeatherLight \? directness : 1\.f;\s*mSharedUniformStateUpdater->setSunDirectness\(beam\);/);
   srcMatch(rm, /setSunColour\(diffuse, diffuse, 1\.f\);[^]*?mSharedUniformStateUpdater->setSunDirectness\(1\.f\);/, 'an interior resets it');
   // the value is the interpolated Glare_View, never the night glareFade (Clear nights keep moon shadows)
   srcMatch(read('openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp'), /float directness = mResult\.mGlareView;[^]*?setSunDirectness\(directness\)/);
@@ -76,4 +76,13 @@ test('OT3-1175: WebGPU bakes the define on; the corpus carries the split and the
   const perm = read('wasm-build', 'webgpu', 'permutations.mjs');
   srcMatch(perm, /sceneDither: '0', weatherLight: '0',/);
   srcMatch(perm, /sceneDither: '1',[^]*?weatherLight: '1',\n[^]*?\}\);/);
+});
+
+test('a hidden sun has no highlight: its strength follows the beam, once, after the colour and the moon are set', skip, () => {
+  const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), w = read('openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp');
+  const body = (name: string): string => { const i = rm.indexOf(`void RenderingManager::${name}(`); return rm.slice(i, rm.indexOf('\n    }', i)); };
+  srcMatch(body('setSunDirectness'), /mSunLight->setSpecular\(osg::Vec4f\(specular\.x\(\) \* beam, specular\.y\(\) \* beam, specular\.z\(\) \* beam, specular\.w\(\)\)\);/);
+  srcNoMatch(body('setMoonLight'), /getSpecular\(\) \* directness/);
+  const order = ['setSunColour(', 'setMoonLight(', 'setSunDirectness('].map((c) => w.indexOf(`mRendering.${c}`));
+  assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]!, String(order));
 });

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { boxScene, effectDefaults, project, renderEffect, sunMap, unit, type Camera, type Vec } from './fxrender';
+import { boxScene, effectDefaults, noSunMap, project, renderEffect, sunMap, unit, type Camera, type Vec } from './fxrender';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const A = join(ROOT, 'openmw', 'files', 'data', 'shaders', 'ssao.omwfx');
@@ -65,6 +65,10 @@ test('OT3-2420: ambient occlusion darkens the sky light only, and is whole where
   assert.ok(share > 0.33 && share < 0.5, `in the sun ${lit}, in shade ${shade}: ${share}`);
   assert.ok(Math.abs(veiled - shade) < 0.005, `no direct sun: ${veiled}`);
   assert.ok(Math.abs(room - shade) < 0.005, `a room: ${room}`);
+  // The effect comes after the fog is in the picture: it may darken what still shows through the fog, not the fog.
+  const thin = (await left([roof], 1, { omw_fogNear: 0, omw_fogFar: 840 }))!, thick = (await left([roof], 1, { omw_fogNear: 0, omw_fogFar: 300 }))!;
+  assert.ok(Math.abs((1 - thin) / (1 - shade) - 0.5) < 0.05, `half in the fog: ${thin}, in clear air ${shade}`);
+  assert.ok(thick > 0.999, `behind the fog: ${thick}`);
 });
 
 test('OT3-2420: both effects ask the shadow map in the same words, and only in the pass that reads it', opts, () => {
@@ -85,4 +89,19 @@ test('OT3-2420: the engine gives both effects every name they ask, on units of i
   const technique = cpp('components', 'sceneutil', 'mwshadowtechnique.cpp');
   srcMatch(technique, /getName\(\) == Constants::SceneCamera\s*\? mPostSunShadow\.get\(\)/);
   srcMatch(technique, /if \(!_enableShadows\)\s*\{\s*if \(post\)\s*post->setReach\(0, 0\.f, 0\.f\);/); // indoors, a hidden sun
+});
+
+// Half the picture's size puts a pixel of these passes exactly on the edge between two pixels of the depth: which one a
+// nearest read takes is the rounding of the coordinate, a pattern 15 pixels wide on a 1920 screen (s2005, the rock at Vivec).
+test('a flat wall close to the camera has no stripes: every read is at the middle of a pixel', opts, async (t) => {
+  const camera: Camera = { eye: [0, 0, 120], at: [100, 400, 110], width: 1920, height: 1080, fovY: 55, near: 1, far: 7168 };
+  const wall: [Vec, Vec] = [[60, -200, -10], [80, 900, 400]], half = { scale: 0.5, format: 'r16f' };
+  const row = Array.from({ length: 240 }, (_, i): [number, number] => [(1300 + i + 0.5) / 1920, 0.6]);
+  const uniforms = { ...effectDefaults(readFileSync(A, 'utf8')), ...noSunMap.uniforms, omw_sunVec: [0, 0, -1, 0], omw_sunVis: 1, omw_gameHour: 1,
+    omw_isInterior: 0, omw_sunColor: [0, 0, 0, 1], omw_ambientColor: [0.3, 0.3, 0.4, 1] };
+  const shot = await renderEffect('ssao.omwfx', { ao: { target: 'RT_AO', ...half }, blurh: { target: 'RT_AOBlur', ...half, reads: { RT_AO: 'RT_AO' } },
+    blurv: { target: 'RT_AO', ...half, reads: { RT_AOBlur: 'RT_AOBlur' } }, final: { reads: { RT_AO: 'RT_AO' } } }, camera, boxScene([wall], [0, 0, 1]), uniforms, row, process.env.AO_PNG, noSunMap.shadows);
+  if (!shot) return t.skip('no software GLES here');
+  const left = shot.after.map((p, i) => p[0]! / shot.before[i]![0]!), low = Math.min(...left), high = Math.max(...left);
+  assert.ok(high - low < 0.01, `a flat wall runs from ${low.toFixed(3)} to ${high.toFixed(3)} along one row`);
 });

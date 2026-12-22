@@ -1035,6 +1035,7 @@ export class Connection implements Peer {
           charId: this.player.charId,
           ...(this.player.cellKey ? { cellKey: this.player.cellKey } : {}),
           ...(this.player.pose ? { pose: this.player.pose } : {}),
+          ...(this.serverCloseCode === 'SERVER_FULL' ? { seatUntil: this.seatHad() } : {}), // the valve, at the first placement
         });
       }
       // Phase C: BEFORE roster.remove, so the grace-window timer is armed while the
@@ -3321,6 +3322,10 @@ export class Connection implements Peer {
     this.disconnect('SHUTDOWN', detail, { recovering: true });
   }
 
+  /** Finding 1025: who is sent away by the valve did not drop out of a place. They keep the one they came back to, for as
+   *  long as it was kept, and take none: each dial of the wait renewed it, and the world was "full" with places free. */
+  private seatHad(): number { return this.resumed?.seatUntil ?? 0; }
+
   /** OT3-308: like refuseEnterUnsimulated, but SERVER_FULL (the world is up, just busy) and not
    *  counted as an outage refusal. The parked resume ticket brings the redial back to this character. */
   private refuseEnterBusy(detail: string, cellKey: string | undefined): void {
@@ -3333,6 +3338,7 @@ export class Connection implements Peer {
       this.ctx.resume.park(this.sessionToken, {
         accountKey: p.accountKey, accountName: p.name, charId: p.charId,
         ...(cellKey && pose ? { cellKey, pose } : {}),
+        seatUntil: this.seatHad(),
       });
     }
     this.disconnect('SERVER_FULL', detail);

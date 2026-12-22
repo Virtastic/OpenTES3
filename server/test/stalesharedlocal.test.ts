@@ -52,8 +52,8 @@ test('finding 185: the server filters only while peer client-class writes are no
   const server = readFileSync(join(HERE, '../src/server.ts'), 'utf8');
   srcMatch(server, /world\.staleSharedLocal = \(refKey\) => \{\s*if \(!config\.sharing\.scriptClasses && config\.sharing\.peerClientLocals === 'observe'\) return false;[\s\S]{0,160}censusClassOf\(script\) === 'client'/);
   const ws = readFileSync(join(HERE, '../src/core/worldstate.ts'), 'utf8');
-  assert.equal(ws.match(/false, this\.staleSharedLocal\)/g)?.length, 2, 'sharedCellBase: both builds');
-  srcMatch(ws, /rows !== viewer, this\.staleSharedLocal\);/);
+  assert.equal(ws.match(/false, this\.staleSharedLocal, this\.sharedWaits\)/g)?.length, 2, 'sharedCellBase: both builds');
+  srcMatch(ws, /rows !== viewer, this\.staleSharedLocal, this\.sharedWaits\);/);
   const ct = readFileSync(join(HERE, '../src/core/content-table.ts'), 'utf8');
   srcMatch(ct, /client-local-refs\.json/);
 });

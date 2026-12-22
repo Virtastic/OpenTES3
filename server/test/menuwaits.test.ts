@@ -91,8 +91,9 @@ test('retail: Fort Frostmoth altar and the temple shrines are found', { skip: !e
   assert.deepEqual(menuLocals(texts.get('bardoor')), { on: [1], open: [1], timer: ['*'] });
   assert.deepEqual(menuLocals(texts.get('holamayancover')).timer, ['*']);
   assert.deepEqual(menuLocals(texts.get('holamayancover')).open, [1]);
-  // pose scripts with a lasting effect are left alone (the crank's CellChanged Disable, the plague rock's global)
-  assert.deepEqual(menuLocals(texts.get('nchulfetingthright')), {});
+  // finding 819: the crank's visit block only hides the wall it has moved out of the way
+  assert.deepEqual(menuLocals(texts.get('nchulfetingthright')), { doonce: [1, 2], counter: ['*'] });
+  // pose scripts with a lasting effect are left alone (the plague rock's global)
   assert.deepEqual(menuLocals(texts.get('plaguerock1')), {});
 });
 

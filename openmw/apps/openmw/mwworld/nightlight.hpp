@@ -10,7 +10,7 @@
 /// that crosses the sky whatever the moons do: shadows point away from nothing (median 51 degrees off Masser), lie
 /// flat for a fifth of the night and are as hard with no moon up. With [Shaders] web moon light the light stands where
 /// Masser is and is as direct as the moon is full. While Masser is down or new (half of the night) it is soft sky light:
-/// no shadow, so SceneUtil::SunShadowGate skips the shadow pass. The colour, and so the brightness, stays the weather's.
+/// no shadow, so SceneUtil::SunShadowGate skips the shadow pass. The colour stays the weather's, and open ground is never darker than it was (keepGround).
 /// Secunda alone (3% of the night) counts as no moon: it has an eighth of the light, and the light never jumps.
 /// Plain floats: wasm-build/nightlight-hosttest compiles this file by itself.
 namespace MWWorld::NightLight
@@ -43,6 +43,21 @@ namespace MWWorld::NightLight
         out.mY = (std::cos(up) * std::cos(north) + beside * std::sin(north)) / length;
         out.mZ = std::sin(up) / length;
         return out;
+    }
+
+    /// What open ground gets of the light: a beam by its height, and the sky's share for what is not direct
+    /// (files/shaders/lib/light/skylight.glsl sunSkySplit, SKYLIGHT_FILL).
+    inline float onGround(float up, float directness)
+    {
+        return std::max(up, 0.f) * directness + 0.75f * (1.f - directness);
+    }
+
+    /// The unseen sun stood almost overhead round midnight, where Masser is lower or down: the light is turned up by
+    /// what open ground would lose, at most a third with Masser down. 1 where it loses nothing (most of the night).
+    /// glare: the weather's share of direct light, which was the unseen sun's directness.
+    inline float keepGround(float unseenUp, float glare, float moonUp, float directness)
+    {
+        return std::max(1.f, onGround(unseenUp, glare) / onGround(moonUp, directness));
     }
 
     /// 0 at sunrise and at nightfall, 1 from half an hour away: the light changes place there, unseen.

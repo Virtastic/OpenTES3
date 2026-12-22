@@ -56,5 +56,5 @@ test('s2097: the low tier at 1080p, the view distance as played, and the names i
   assert.doesNotMatch(src, /pinViewDistance\(|sameWorld\(/); // both hold it at the ceiling
   srcMatch(page, /window\.__omwTier = \{ tier: __tier, deviceMemory: __devMem \|\| null, gpu: __gpuClass, cores: __cores \}/);
   const scene = readFileSync(join(ROOT, 'wasm-build', 'webgpu', 'wgpu_scene.cpp'), 'utf8');
-  for (const k of ['gpuMs', 'keptDraws', 'leaves', 'unkept']) srcMatch(scene, new RegExp(`[{ .]${k}(?:: | = )`), k);
+  for (const k of ['gpuMs', 'keptDraws', 'leaves', 'unkept', 'graphNodes', 'graphMade', 'keptHeld', 'keepScene']) srcMatch(scene, new RegExp(`[{ .]${k}(?:: | = )`), k);
 });

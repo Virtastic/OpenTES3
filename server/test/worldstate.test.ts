@@ -1557,6 +1557,24 @@ test('OT3-795: a talker\'s combat claim on a hostile-by-default NPC still reache
   const aliceChar = server.roster.inWorld().find((p) => p.name === 'Alice')!.charId!;
   assert.equal(server.phases.wantedKeyOf(aliceChar, '0,0'), undefined, 'no fork');
 });
+// Finding 1305: with a second guard at the player's side the server took HIM for the arresting one, and the first,
+// whose window was on the screen, was an ordinary talker: resisting him became a private fight.
+test('finding 1305: a second guard who arrives does not make the first one\'s arrest a private fight', async (t) => {
+  const { server, bob, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: alicePid } = await human('Alice');
+  const guard2 = { __refnum: { index: 778, contentFile: 0 } };
+  let forks = 0;
+  server.world.onCombatOrderFork = () => { forks++; return 'forked'; };
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 30, flee: 0, alarm: 100 } });
+  await bob.waitEvent('ActorDisposition');
+  for (const guard of [NPC, guard2]) peer.sendEvent('PlayerArrest', { id: alicePid, guard });
+  await alice.waitEvent('PlayerArrest', (v) => (v as { guard: { __refnum: { index: number } } }).guard.__refnum.index === 778);
+  peer.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch: 0, combat: alicePid }); // "Then pay with your blood, outlaw!"
+  const claim = (await peer.waitEvent('ActorAI', (v) => (v as { combat?: number }).combat !== undefined, 4000)).value as { combat?: number };
+  assert.equal(claim.combat, alicePid, 'the guard who spoke fights in everybody\'s world');
+  assert.equal(forks, 0, 'no private copy of him');
+});
 const settleMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // OT3-802 (s716 on 31b30b2e): the talker's claim came before the holder's `ai` report, and an

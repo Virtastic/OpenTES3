@@ -102,7 +102,9 @@ export interface LedgerEntry {
 }
 
 /** `away` (OT3-953): this side's connection dropped at `at`; `cancel` disarms its expiry. */
-interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number; cancel: () => void }; worn?: Worn }
+interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number; cancel: () => void }; worn?: Worn;
+  /** Finding 792: an offer of what an unanswered swap handed over, and the lock pressed after it (`lock`). */
+  waiting?: { payload: string; lock?: { worn?: Worn }; cancel: () => void } }
 /** Finding 393: what a giver wears, by record: the stacks its engine gives away last. */
 export type Worn = Map<string, NamedStack[]>;
 interface Trade { id: number; a: Side; b: Side }
@@ -193,6 +195,7 @@ export class Trades {
     const t = this.byPlayer.get(p.id);
     if (!t) return;
     const me = mine(t, p);
+    this.stopWaiting(me);
     this.byPlayer.delete(p.id);
     const grace = this.d.awayGraceMs ?? AWAY_GRACE_MS;
     me.away = { at: this.d.now(), cancel: this.later(grace, () => this.awayExpired(t, me)) };
@@ -290,6 +293,7 @@ export class Trades {
   private offer(p: Player, payload: string): void {
     const t = this.byPlayer.get(p.id);
     if (!t) return this.fail(p, 'no_trade');
+    this.stopWaiting(mine(t, p));
     if (this.held(t, p, 'TradeOffer')) return;
     const items = parseOffer(payload);
     if (!items) return this.refuseOffer(p, t, 'bad_offer');
@@ -299,8 +303,21 @@ export class Trades {
     }
     this.d.foldPending?.(p);
     // Finding 652: what an unanswered swap handed over is not to be passed on yet.
-    const short = shortOf(items.map((i) => ({ id: i.id, n: i.n + this.unsettled(p, i.id) })), this.d.inventoryOf(p.charId));
+    // Finding 792: but they do hold it. The answer is a moment away as a rule, and the offer waits for it.
+    const inv = this.d.inventoryOf(p.charId);
+    const short = shortOf(items, inv);
     if (short) return this.refuseOffer(p, t, `not_held:${short}`);
+    const locked = shortOf(items.map((i) => ({ id: i.id, n: i.n + this.unsettled(p, i.id) })), inv);
+    if (locked) {
+      // The wait ends with the newest swap's lock, however often the offer is looked at again. No answer by then: the
+      // ordinary refusal, never silence.
+      const last = Math.max(...[...this.swaps.values()].filter((s) => s.a.p.id === p.id || s.b.p.id === p.id).map((s) => s.at));
+      mine(t, p).waiting = { payload, cancel: this.later(last + HOLD_MS + 50 - this.d.now(), () => this.offerExpired(p, locked)) };
+      log('info', 'trade.offer_waits', { id: t.id, player: p.name });
+      // What is on the table is no longer what they offer: nobody's accept of it counts.
+      if (t.a.stage !== 0 || t.b.stage !== 0) { t.a.stage = 0; t.b.stage = 0; this.push(t); }
+      return;
+    }
     const to = theirs(t, p).p.charId;
     const bound = items.find((i) => this.d.binding && !this.d.binding.mayTrade(p.charId, to, i.id));
     if (bound) return this.refuseOffer(p, t, `bound:${bound.id}`);
@@ -310,11 +327,40 @@ export class Trades {
     this.push(t);
   }
 
+  private stopWaiting(s: Side): void { s.waiting?.cancel(); delete s.waiting; }
+
+  /** Finding 792: nobody answered for p's waiting offer while the lock lasted. */
+  private offerExpired(p: Player, id: string): void {
+    const t = this.byPlayer.get(p.id);
+    if (!t || !mine(t, p).waiting) return;
+    this.stopWaiting(mine(t, p));
+    this.refuseOffer(p, t, `not_held:${id}`);
+  }
+
+  /** Finding 792: the swap p's waiting offer is about was answered or undone: the offer as if it came
+   *  now, and the lock that followed it, unless the offer is refused (that would lock the table without it). */
+  private offerAgain(p: Player): void {
+    const t = this.byPlayer.get(p.id);
+    const w = t && mine(t, p).waiting;
+    if (!t || !w) return;
+    this.offer(p, w.payload);
+    const me = mine(t, p);
+    if (!w.lock) return;
+    if (me.waiting) me.waiting.lock = w.lock; // another swap is still open
+    else if (JSON.stringify(me.offer) === JSON.stringify(parseOffer(w.payload))) this.confirm(p, w.lock.worn);
+  }
+
+  /** A swap is settled: whoever waits for one asks again. */
+  private settled(): void {
+    for (const t of new Set(this.byPlayer.values())) for (const s of [t.a, t.b]) if (s.waiting) this.offerAgain(s.p);
+  }
+
   private confirm(p: Player, worn?: Worn): void {
     const t = this.byPlayer.get(p.id);
     if (!t) return this.fail(p, 'no_trade');
-    if (this.held(t, p, 'TradeConfirm')) return;
     const me = mine(t, p), them = theirs(t, p);
+    if (me.waiting) { me.waiting.lock = { ...(worn ? { worn } : {}) }; return; }
+    if (this.held(t, p, 'TradeConfirm')) return;
     me.worn = worn;
     if (me.stage === 0) me.stage = 1;
     else if (me.stage === 1 && them.stage >= 1) me.stage = 2;
@@ -634,6 +680,7 @@ export class Trades {
       log('warn', 'trade.short', { player: p.name, short: [...short.values()].length, ...(late ? { late } : {}) });
       if (swap && me && first && !late) this.reclaim(swap, me, short);
     }
+    this.settled();
   }
 
   /** Finding 392: the giver's engine could not remove `short` of what the swap gave (consumed
@@ -696,6 +743,7 @@ export class Trades {
       half.answered = true;
       if (s.a.answered && s.b.answered) this.swaps.delete(s.id);
     }
+    this.settled();
   }
 
   private cancel(p: Player, why: string): void {
@@ -727,6 +775,7 @@ export class Trades {
 
   private close(t: Trade): void {
     for (const s of [t.a, t.b]) {
+      this.stopWaiting(s);
       if (this.byPlayer.get(s.p.id) === t) this.byPlayer.delete(s.p.id);
       if (s.away) { s.away.cancel(); delete s.away; }
       if (this.awayByChar.get(s.p.charId) === t) this.awayByChar.delete(s.p.charId);

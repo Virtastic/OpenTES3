@@ -1483,6 +1483,7 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
     holderOfCell[cellKey] = deps.ownIdFn()
     held[cellKey] = { epoch = data.epoch or 0, actors = {}, at = core.getRealTime() } -- at: OT3-890's hold age
     mp.sendEvent('ResyncRequest', { cellKey = cellKey }) -- doors, locks, the dead (see broadcastCell)
+    if deps.posesAgainFn then deps.posesAgainFn(cellKey) end -- finding 817
     -- Apply the handoff snapshot: teleport actors to their last authoritative pose + stats.
     local snap = data.snapshot and data.snapshot.actors or {}
     if type(snap) ~= 'table' then snap = {} end

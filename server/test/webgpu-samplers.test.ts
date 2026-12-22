@@ -39,5 +39,5 @@ test('OT3-2095: a change of the texture filter reaches the samplers of the textu
   srcMatch(fn(scene, 'void Scene::samplersChanged()'), /\+\+mImpl->texGen;/);
   // texGen is what the kept texture groups, the last bind and the kept draws are checked against.
   srcMatch(scene, /tp->memo\.find\(tp->now\.data\(\), n, texGen, bindGroupEpoch\)/);
-  srcMatch(scene, /k\.texGen != I\.texGen/);
+  srcMatch(scene, /k\.texGen == texGen\)/); // keptHolds
 });

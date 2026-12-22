@@ -1029,13 +1029,27 @@ local ownerActive = {} -- id -> { localRecordId -> count } effects the OWNER app
 local VISIBLE_EFFECT = { invisibility = true, chameleon = true, light = true,
     levitate = true, slowfall = true, waterwalking = true }
 local function magicRecordOf(localId)
+    local ENCHANTED_TYPES = { 'Book', 'Clothing', 'Weapon', 'Armor' }
     local rec
     pcall(function()
         rec = core.magic.spells.records[localId]
             or core.magic.enchantments.records[localId]
             or (types.Potion.record and types.Potion.record(localId))
     end)
-    return rec and rec.effects and rec or nil
+    if rec and rec.effects then return rec end
+    -- Finding 1370: a ring, an amulet or a scroll is named by the ITEM, an ingredient by itself (the
+    -- engine's source id). Unknown here, a healing ring healed twice (bars and mirror), and nobody
+    -- else saw the Invisibility, Levitate, Light or shield an item gave.
+    for _, name in ipairs(ENCHANTED_TYPES) do
+        local T = types[name]
+        local ok, item = pcall(function() return T and T.record(localId) end)
+        if ok and item and type(item.enchant) == 'string' and item.enchant ~= '' then
+            local okE, ench = pcall(function() return core.magic.enchantments.records[item.enchant] end)
+            return okE and ench and ench.effects and ench or nil
+        end
+    end
+    local okI, ingr = pcall(function() return types.Ingredient and types.Ingredient.record(localId) end)
+    return okI and ingr and ingr.effects and ingr or nil
 end
 local function visibleEffectIndexes(localId, indexes)
     local rec = magicRecordOf(localId)
@@ -1065,7 +1079,9 @@ end
 -- Healing healed ~40, a helper's durational heal 2x (backlog 248). Damage Health stays: the
 -- server takes no LOWER health claim from the client, so the mirror is its only road.
 -- Fatigue stays: nothing on the bar channel restores it.
-local BAR_CARRIED_EFFECT = { restorehealth = true, restoremagicka = true, damagemagicka = true }
+-- Finding 1372: a Dispel's result travels too, as the removals of what it took off. Mirrored as
+-- well (it stays a second on the body) it was rolled again there, and took more than it should.
+local BAR_CARRIED_EFFECT = { restorehealth = true, restoremagicka = true, damagemagicka = true, dispel = true }
 local function withoutBarCarried(localId, indexes)
     local rec = magicRecordOf(localId)
     if not rec then return indexes end

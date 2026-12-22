@@ -155,7 +155,7 @@ test('a stage write mid-escort moves the escort copy to the members\' new key in
   r.escorts.sweep();
   assert.equal(r.rehomes.length, 1, 'the sweep finds nothing more to do');
   const server = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  srcMatch(server, /tag !== tagBefore && !quiet\) escorts\.rekeyCell\(cellKey\)/, 'changeFact re-keys escorts at the write');
+  srcMatch(server, /forks\.rekeyCell\(ck\); escorts\.rekeyCell\(ck, walk\);/, 'changeFact re-keys escorts at the write');
   srcMatch(server, /holderOf: \(cellKey\) => world\.holderOf\(cellKey\), \/\/ OT3-1063 finding 342/, 'the escort deps name the holder');
 });
 

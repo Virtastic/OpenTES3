@@ -75,6 +75,7 @@
 #include "../mwworld/datetimemanager.hpp" // OT3-1096
 #include "../mwworld/timestamp.hpp"
 #include "../mwworld/groundcoverstore.hpp"
+#include "../mwworld/nightlight.hpp"
 #include "../mwworld/scene.hpp"
 
 #include "../mwgui/postprocessorhud.hpp"
@@ -248,6 +249,13 @@ namespace MWRender
         resourceSystem->getSceneManager()->setAdjustCoverageForAlphaTest(
             Settings::shaders().mAdjustCoverageForAlphaTest);
 
+        // OT3-2413 (finding 1320): the web build draws each frame before the next update (SingleThreaded, engine.cpp).
+#ifdef __EMSCRIPTEN__
+        const bool stableSceneState = Settings::shaders().mWebStableSceneState;
+#else
+        const bool stableSceneState = false;
+#endif
+
         // Let LightManager choose which backend to use based on our hint.
         // Ultimately dependent on support for various OpenGL extensions.
         osg::ref_ptr<SceneUtil::LightManager> sceneRoot = new SceneUtil::LightManager(
@@ -258,6 +266,7 @@ namespace MWRender
                 .mLightFadeStart = Settings::shaders().mLightFadeStart,
                 .mLightRadiusMultiplier = Settings::shaders().mLightRadiusMultiplier,
                 .mStableLightSets = Settings::shaders().mWebStableLightSets,
+                .mSingleBuffered = stableSceneState,
             },
             resourceSystem);
 
@@ -390,10 +399,13 @@ namespace MWRender
         mObjectPaging = chunkMgr.mObjectPaging.get();
 
         mStateUpdater = new SceneUtil::StateUpdater();
+        mStateUpdater->setSingleBuffered(stableSceneState);
         sceneRoot->addUpdateCallback(mStateUpdater);
 
         mSharedUniformStateUpdater = new SceneUtil::SharedUniformStateUpdater(Settings::fog().mSkyBlendingStart);
+        mSharedUniformStateUpdater->setSingleBuffered(stableSceneState);
         rootNode->addUpdateCallback(mSharedUniformStateUpdater);
+        mShadowManager->setSingleBuffered(stableSceneState);
 
         mPerViewUniformStateUpdater = new SceneUtil::PerViewUniformStateUpdater(mResourceSystem->getSceneManager(),
             mResourceSystem->getSceneManager()->getShaderManager().reserveGlobalTextureUnits(
@@ -510,7 +522,7 @@ namespace MWRender
         // above-water geometry — the scene collapses to just water + sky + the shoreline base.
         mRootNode->getOrCreateStateSet()->addUniform(new osg::Uniform("clipPlane", osg::Vec4f(0.f, 0.f, 0.f, 0.f)));
         // OT3-1269: 1 = cap the point lights by the sun's headroom (lib/light/clamp.glsl dayCapPoint).
-        // configureFog sets it per cell: 0 in interiors, the setting outdoors.
+        // configureFog sets it per cell: 0 in interiors, dayCapLevel outdoors.
         {
             osg::ref_ptr<osg::Uniform> dayCap = new osg::Uniform("webDayCap", 0.f);
             dayCap->setDataVariance(osg::Object::DYNAMIC);
@@ -733,18 +745,31 @@ namespace MWRender
         // OT3-1175 (O1): the lighting shader's split of the sun into a shadowed beam and unshadowed sky light.
         // [Shaders] weather light = false (?wxlight=0) keeps the old look on both renderers: the WebGPU
         // modules are baked with the define on, so the off state is the uniform at 1.
-        mSharedUniformStateUpdater->setSunDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
-        mPostProcessor->getSunShadow()->setDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
+        const float beam = Settings::shaders().mWeatherLight ? directness : 1.f;
+        mSharedUniformStateUpdater->setSunDirectness(beam);
+        mPostProcessor->getSunShadow()->setDirectness(beam);
+        // OT3-2474: a highlight is a reflection of the beam. With the hidden sun's at full strength, wet rocks shone like
+        // lamps in the rain. The alpha is the water's own (water.frag). setSunColour and setMoonLight come first, every frame.
+        const osg::Vec4f specular = mSunLight->getSpecular();
+        mSunLight->setSpecular(osg::Vec4f(specular.x() * beam, specular.y() * beam, specular.z() * beam, specular.w()));
     }
 
-    void RenderingManager::setMoonLight(const osg::Vec3f& toMoon, float directness)
+    void RenderingManager::setMoonLight(const osg::Vec3f& toMoon, float directness, float glare)
     {
+        // setSunDirection put the unseen sun here this frame.
+        const osg::Vec4f unseen = mSunLight->getPosition();
+        const float unseenUp = unseen.z() / osg::Vec3f(unseen.x(), unseen.y(), unseen.z()).length();
+        const float lift = MWWorld::NightLight::keepGround(unseenUp, glare, toMoon.z(), directness);
+        const osg::Vec4f diffuse = mSunLight->getDiffuse();
+        const osg::Vec4f lifted(diffuse.x() * lift, diffuse.y() * lift, diffuse.z() * lift, diffuse.w());
+        mSunLight->setDiffuse(lifted);
+        mPostProcessor->getStateUpdater()->setSunColor(lifted);
         mSunLight->setPosition(osg::Vec4f(toMoon, 0.f));
         mPostProcessor->getStateUpdater()->setSunVec(osg::Vec4f(-toMoon, 0.f));
-        // A highlight is the moon's own: it fades out with Masser, before the light changes place. water.frag alone reads
-        // the alpha, at full strength from SUN_SPEC_FADING_THRESHOLD (0.15) on; by night it was 0 (WeatherManager's
-        // glareFade), so the sea had no glint at all.
-        osg::Vec4f specular = mSunLight->getSpecular() * directness;
+        // A highlight is the moon's own: setSunDirectness fades it out with Masser, before the light changes place. water.frag
+        // alone reads the alpha, at full strength from SUN_SPEC_FADING_THRESHOLD (0.15) on; by night it was 0
+        // (WeatherManager's glareFade), so the sea had no glint at all.
+        osg::Vec4f specular = mSunLight->getSpecular();
         specular.w() = 0.15f * directness;
         mSunLight->setSpecular(specular);
     }
@@ -898,7 +923,7 @@ namespace MWRender
     {
         mFog->configure(mFogViewDistance.mInit ? mFogViewDistance.mCur : mViewDistance, cell);
 #ifdef __EMSCRIPTEN__
-        setWebDayCap(false);
+        setWebDayCap(0.f);
 #endif
     }
 
@@ -908,15 +933,16 @@ namespace MWRender
         mFog->configure(mFogViewDistance.mInit ? mFogViewDistance.mCur : mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color);
 #ifdef __EMSCRIPTEN__
         // The weather's fog: exteriors and quasi-exteriors, where the sun is real.
-        setWebDayCap(Settings::shaders().mWebLightDayCap);
+        setWebDayCap(SceneUtil::WebClamps::dayCapLevel(
+            Settings::shaders().mWebLightDayCap, Settings::shaders().mWebSunCap, WebScene::floatSceneActive()));
 #endif
     }
 
 #ifdef __EMSCRIPTEN__
-    void RenderingManager::setWebDayCap(bool on)
+    void RenderingManager::setWebDayCap(float level)
     {
         if (osg::Uniform* u = mRootNode->getOrCreateStateSet()->getUniform("webDayCap"))
-            u->set(on ? 1.f : 0.f);
+            u->set(level);
     }
 #endif
 

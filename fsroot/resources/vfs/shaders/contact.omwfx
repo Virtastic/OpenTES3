@@ -159,12 +159,14 @@ fragment march(target=RT_Contact) {
         float shade = 0.0;
         if (csStrength() > 0.0)
         {
-            vec3 p = csViewPos(omw_TexCoord);
+            // The middle of a pixel: at half size omw_TexCoord lies on the edge of two (ssao.omwfx, its ao pass).
+            vec2 at = (floor(omw_TexCoord * omw.resolution) + 0.5) * omw.rcpResolution;
+            vec3 p = csViewPos(at);
             float dist = -p.z;
             if (dist < uFadeEnd)
             {
                 vec3 toSun = normalize((omw.viewMatrix * vec4(-omw.sunVec.xyz, 0.0)).xyz);
-                vec3 n = csNormal(omw_TexCoord, p);
+                vec3 n = csNormal(at, p);
                 float facing = smoothstep(0.05, 0.25, dot(n, toSun)) * sunReaches(p, n);
                 if (facing > 0.0)
                 {
@@ -200,7 +202,8 @@ fragment final(rt1=RT_Contact) {
         vec4 color = omw_GetLastShader(omw_TexCoord);
         float dist = omw_GetLinearDepth(omw_TexCoord);
         float lit = omw_Texture2D(RT_Contact, omw_TexCoord).r;
-        color.rgb *= mix(1.0, lit, csStrength() * (1.0 - smoothstep(uFadeEnd * 0.6, uFadeEnd, dist)));
+        float clear = 1.0 - omw_EstimateFogCoverageFromUV(omw_TexCoord); // the fog in front of the shade stays as it is
+        color.rgb *= mix(1.0, lit, clear * csStrength() * (1.0 - smoothstep(uFadeEnd * 0.6, uFadeEnd, dist)));
         omw_FragColor = color;
     }
 }

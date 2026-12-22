@@ -10,7 +10,7 @@ numbers. *Read*: from the code. *Estimated*: neither. No new frame was taken in 
 
 | # | thing | today | best next step | cost | P |
 |---|---|---|---|---|---|
-| 1 | Fire and smoke | flames keep their colour with OT3-1188 (in this release); **chimney smoke shines at midnight** | **drafted**: `plume-light.diff` | 0 ms, 0 shaders | **P1** |
+| 1 | Fire and smoke | flames keep their colour with OT3-1188 (in this release); **chimney smoke shines at midnight** (live) | **in code, on**, `?plume=0` | 0 ms, 0 shaders | **P1** |
 | 2 | Inventory doll | all of it is drawn on WebGPU from this release on; **edges are stairs** | **drafted**: `doll-supersample.diff` | 0 a frame, 0 MB | **P2** |
 | 3 | Invisibility, chameleon, ghosts | right strength; you see the far arm through the chest, and coloured gear turns white | keep the colours, then draw one clean shell | under 0.1 ms | P2 |
 | 4 | God rays indoors | none any more (OT3-2146), rightly | **withdraw the approved draft (row 47)**; shafts as part of the window models later | 1-2 weeks | P3 |
@@ -22,7 +22,7 @@ numbers. *Read*: from the code. *Estimated*: neither. No new frame was taken in 
 | 10 | Hands and weapon in first person | walls no longer cut the blade (OT3-1185, live) | nothing cheap is left | - | - |
 | 11 | Fog of war on the map | good | **nothing**: a finer one looks the same | - | - |
 
-## 1. Smoke that shines at night (P1, drafted)
+## 1. Smoke that shines at night (P1, landed 2026-12-22, not baked)
 
 **What we have.** Four models: `chimney_smoke02`, `chimney_smoke_small`, `chimney_smoke_green`, `x/ex_volcano_steam`. Their puffs are born nearly black, and
 the original hides that with light of the smoke's own: 0.76, 0.89, 0.95 and 0.65 (computed, read from the four files). That light is added after the sun's, so it stays when the
@@ -41,13 +41,39 @@ sun goes. OT3-1188 (in this release, not live yet) caps particles at white, whic
 This fits the picture of release 2c, where Seyda Neen's smoke at night was six times as bright as the wall beside it
 ([`archive/smoke-steam-plumes-lit-wind-distance.md`](archive/smoke-steam-plumes-lit-wind-distance.md), finding SM1, P1 since 1 December and never built).
 
-**The draft** (`~/opentes3-work/gfx-diffs-combined/plume-light.diff`, OT3-1296) moves that light into the smoke's colour when the model is loaded, so the smoke is pale and takes the light of the hour. No shader changes, so the WebGPU shader bake stays the same. Steam over
-lava is left alone: lava does light it. `?selflit=0` turns it off together with the older rule of the same kind, for before and after pictures.
-**Checked:** `webclamps.test.ts` 8 of 8, compile check 12 of 12. **Not seen in the game.**
+**What landed** (OT3-1296, decided yes 2026-12-22; `NifOsg::lightPlume`, `[Shaders] web plume light`, `?plume=0`). When one of the four models appears
+outdoors, its own light moves into the colour of its puffs, so the smoke is pale and takes the light of the hour. No shader changed: no new pipeline on
+WebGPU, and the shader bake stays the same. Two things differ from the draft:
+
+- **The draft went half dark in broad daylight.** Every particle system has one normal, (1, 1, 1), turned with its object. For all 15 chimneys
+  of `chimney_smoke02` the sun is behind it from about 16:00 to nightfall; the table above is a mean over all directions and hides
+  that. The smoke now faces up, however its house was turned, so it has the light of open ground at every hour, also under row 65's
+  moon, which stands in the north. Its colour is at most 0.8, or it would look like chalk at night.
+- **Indoors nothing changes.** 23 steams of the volcano model stand in caves, tombs and Sotha Sil, some over lava, and six smokes in Velas Manor. The
+  change is made on the object that appears, not on the model, so these keep their own light. Mournhold's open streets follow the hour.
+
+`chimney_smoke02`, clear sky, not turned; computed from the same table, mean over a puff's life:
+
+| hour | before | the draft | landed |
+|---|---|---|---|
+| 12:00 | 0.99, 0.99, 0.99 | 0.99, 0.99, 1.00 | 1.00, 1.00, 1.00 |
+| 16:00 | 0.98, 0.98, 0.99 | 0.53, 0.54, 0.62 | 1.00, 1.00, 1.00 |
+| 18:00 | 0.97, 0.98, 0.98 | 0.41, 0.42, 0.50 | 0.62, 0.55, 0.59 |
+| 19:00 | 0.93, 0.94, 0.97 | 0.28, 0.31, 0.39 | 0.35, 0.31, 0.36 |
+| 0:00 | 0.88, 0.91, 0.96 | 0.19, 0.24, 0.36 | 0.28, 0.40, 0.65 |
+
+At midnight that is 0.43 of today without row 65, and 0.39 to 0.40 with it, whatever Masser's phase and place. In rain at noon it is 0.72 of today,
+in an ash storm 0.55 and brown like the air. At 9:00 it is 0.80.
+
+**What keeps its own light** (every particle system of the retail archives was read, 678): fires, candles, sparks, spells, ghosts, weather; the steam over lava
+(`terrain_lava_vent*`, `steam_lavariver`); the blue-green steam of the Sixth House; the steam of Sotha Sil; the red cloud over Red Mountain
+(`active_blight_large`: blight, not smoke). The steam in the Chamber of Song (`act_bm_pipe_parts00`) has no light of its own to begin with, stands indoors and is not on the list. 66 of the 194 fumaroles outdoors stand within 1,000 units of lava or a lava vent; they follow the hour too, and the lava does not light them.
+
+**Checked:** `plumelight.test.ts`, the page and s2009 plan tests, the syntax gate, and `lightPlume` run natively on a small scene of real OSG nodes. **Not seen in the game**; the pictures are `plume-midnight`, `-sunset`, `-noon` and `-steam` of s2009.
 
 **Rest of SM1-SM7:** smoke that leans with the wind (SM3) and widens as it rises (SM4) are the next two, P2, a day each. **Fire:** the heart of a flame could be brighter than white on high now that HDR is on (FL4, P3).
 
-**Cost** 0. **Risk** low; the look by day changes slightly. **Multiplayer** none. **Needs** an engine rebake; no assets, no licence.
+**Cost** computed, not measured: 0 shaders, 0 draws, 0 passes; one addition a puff and frame, one small state copy when a chimney appears. The same on low. **Risk** low. **Multiplayer** none. **Needs** an engine rebake; no assets, no licence.
 
 ## 2. The doll in the inventory window (P2, drafted)
 
@@ -145,7 +171,7 @@ a wide soft ramp, not blocks. **Nothing to do.** What does look rough is the coa
 
 ## Order
 
-1. `plume-light.diff` and `doll-supersample.diff`: ready, small, seen by everyone. One picture pair each.
+1. `plume-light.diff` (landed 2026-12-22) and `doll-supersample.diff`: ready, small, seen by everyone. One picture pair each.
 2. The size of the picture in the telemetry line.
 3. TR1, then TR2: friends are ghosts more often here than in any other Morrowind.
 4. HU1 and SMAA, rebased.

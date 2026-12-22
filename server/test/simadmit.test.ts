@@ -232,3 +232,32 @@ test('on the wire: a burst of newcomers placing in separate far cells is held at
   await again.waitDisconnect('SERVER_FULL', 5_000);
   for (const c of admitted) assert.ok(!c.inbox.json.some((m) => m.t === 'SessionDisconnect'), 'an admitted player was disconnected');
 });
+
+// OT3-1063 finding 1025: whoever the valve sent away was taken for a player who dropped, whose place in a full world is kept
+// for two minutes (finding 1257), and every dial of the wait renewed it.
+test('finding 1025: who waits at the valve takes no place from somebody who could come in', async (t) => {
+  const PASS = 'peer-secret-seat';
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS, maxPlayers: 2 }, limits: { maxConnsPerIp: 16, loginPerMinPerIp: 1000 }, simPeer: { admitHeldCellsPerPeer: 9 } } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  const peer = await TestClient.simPeer(server.port, PASS);
+  t.after(() => peer.close());
+  const come = async (name: string, at: [number, number]): Promise<TestClient> => {
+    const c = await TestClient.connect(server.port); t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(`${at[0]},${at[1]}`, at[0] * 8192 + 4096, at[1] * 8192 + 4096, 0);
+    return c;
+  };
+  await come('Pioneer', [5, 0]);
+  const end = Date.now() + 15_000;
+  while (server.world.peerHolds?.('6,1') !== true) { if (Date.now() > end) assert.fail('the 3x3 around 5,0 was never held'); await new Promise((r) => setTimeout(r, 50)); }
+  const far = await come('Latecomer', [20, 20]);
+  await far.waitDisconnect('SERVER_FULL', 10_000);
+  await far.closed;
+  assert.equal(server.roster.humanCount, 1, 'one of two places is free');
+  const friend = await come('Friend', [5, 0]); // before: "The world is full (2 players)", with one player in it
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!friend.inbox.json.some((m) => m.t === 'SessionDisconnect'), JSON.stringify(friend.inbox.json.find((m) => m.t === 'SessionDisconnect')));
+  assert.equal(server.roster.humanCount, 2);
+});
