@@ -9,44 +9,56 @@
 // temple respawn far away is what players hit, played here by mwscript: PositionCell).
 //   1. Within 20 s of A arriving in the temple (15 s LEAD_AWAY_MS + the 2 s sweep) the copy is
 //      rebound to B (phase.escort_rebound with B's charId).
-//   2. The copy follows B (B strides, the copy closes >= 100 u on B's screen).
-//   3. B can still finish it: B leads the copy toward the destination in 300 u strides and the
-//      copy gains >= 600 u toward it on B's screen; the escort is never ended as abandoned.
+//   2. B can finish it: B walks on with the copy (behind it, s340) and it gets 600 u nearer the
+//      destination on B's screen, or arrives; the escort is never ended as abandoned.
+// A walks off in two hops of 600 u before going under: a leader's jump from within 800 u of the
+// copy carries it along (global.lua MP_PlayerCellChange), and it would drown with A.
 // Before OT3-1777 the copy kept following A's live session across the world, and B, beside it,
 // had a frozen escort that never counted as abandoned.
 import assert from 'node:assert/strict';
 import { pickUntil } from './_probe.mjs';
-import { srvEvents } from './_phase.mjs';
+import { FARGOTH, VODUNIUS, srvEvents } from './_phase.mjs';
 import { drown } from './_death.mjs';
 import { scriptMove } from './_contract.mjs';
 
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
+export const managedPeer = true; // the drowning cell and the temple are simulated too (s22)
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 15 * 60_000;
 const acct = (ctx, label) => `${label}-${ctx.runId}`;
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
-const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 const dist2 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 const DEST = { x: -12288, y: -69632, z: 87 }; // s123/s340's dry spawn point
+const PICK = [VODUNIUS.id, FARGOTH.id]; // the phase-relevant walkers of Seyda Neen (phase-refs.json): any other NPC gets no private copy
 
-/** c strides 400 u from the copy (away from DEST) and the copy must close >= 100 u on c's screen within `ms`. */
-async function follows(ctx, c, rec, ms, why) {
-  let q;
-  for (const until = Date.now() + 20_000; !q && Date.now() < until;) { q = (await probeOf(c))[rec]; if (!q) await ctx.sleep(1_000); }
-  assert.ok(q, `${why}: "${rec}" is not on ${c.name}'s screen`);
-  const dx = q.x - DEST.x, dy = q.y - DEST.y, l = Math.hypot(dx, dy) || 1;
-  const to = { x: q.x + dx * 400 / l, y: q.y + dy * 400 / l, z: q.z + 8 };
-  await c.cmd(`snapto:${Math.round(to.x)},${Math.round(to.y)},${Math.round(to.z)}`);
-  const gap0 = dist2(q, to);
-  let best = 0;
-  for (const until = Date.now() + ms; Date.now() < until;) {
-    await ctx.sleep(1_000);
-    const r = (await probeOf(c))[rec];
-    if (r) best = Math.max(best, gap0 - dist2(r, to));
-    if (best >= 100) break;
+/** c walks on with the guide, and the copy must get `want` u nearer DEST on c's screen within `ms`
+ *  (or arrive). An AiEscort copy never comes to its charge: it walks to DEST while the charge is
+ *  within about 450 u and stands otherwise, so c strides after it, behind it (s340). */
+async function leads(ctx, c, rec, ms, why, want = 100) {
+  let q0; // read until it stands still: a copy just handed over may still pop to its place
+  for (const until = Date.now() + 30_000; Date.now() < until;) {
+    const r = (await probeOf(c))[rec], still = r && q0 && dist2(r, q0) < 30;
+    q0 = r ?? q0;
+    if (still) break;
+    await ctx.sleep(1_500);
   }
-  ctx.log(`${why}: "${rec}" closed ${Math.round(best)} u on ${c.name}`);
-  assert.ok(best >= 100, `${why}: "${rec}" did not follow ${c.name} (closed ${Math.round(best)} u of ${Math.round(gap0)} in ${ms / 1000} s): a copy bound to a dead session stands frozen (finding 210)`);
+  assert.ok(q0, `${why}: "${rec}" is not on ${c.name}'s screen`);
+  const behind = (q, k) => { const dx = q.x - DEST.x, dy = q.y - DEST.y, l = Math.hypot(dx, dy) || 1; return { x: q.x + dx * k / l, y: q.y + dy * k / l }; };
+  let q = q0, stood = null, gained = 0;
+  for (const until = Date.now() + ms; Date.now() < until;) {
+    q = (await probeOf(c))[rec] ?? q;
+    gained = dist2(q0, DEST) - dist2(q, DEST);
+    if (gained >= want || dist2(q, DEST) < 300) break;
+    if (!stood || dist2(q, stood) >= 330) {
+      let land = behind(q, 100);
+      for (let k = 100; stood && k <= 220 && dist2(land, stood) < 300; k += 30) land = behind(q, k);
+      stood = land;
+      await c.cmd(`snapto:${Math.round(land.x)},${Math.round(land.y)},${Math.round(q.z + 8)}`);
+    }
+    await ctx.sleep(2_000);
+  }
+  ctx.log(`${why}: "${rec}" led ${c.name} ${Math.round(gained)} u toward the destination (${Math.round(dist2(q, DEST))} u left)`);
+  assert.ok(gained >= want || dist2(q, DEST) < 300, `${why}: "${rec}" got only ${Math.round(gained)} u nearer the destination in ${ms / 1000} s with ${c.name} beside it: the copy does not follow ${c.name} (finding 296)`);
 }
 
 export default async function run(ctx) {
@@ -62,10 +74,10 @@ export default async function run(ctx) {
   await b.cmd(`social:PartyAccept:${JSON.parse(await b.eval("window.omw.state.partyInvites||'[]'"))[0].acct}`);
   await ctx.sleep(3_000);
 
-  // A recruits an NPC both see, away from the spawn; only a forked copy is what finding 210 is about.
-  const { found: rec, probes: [pa] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard
-    && !/mudcrab|scrib|rat|slaughterfish|kwama|cliff/.test(r) && dist2(pa[r], DEST) > 800));
-  assert.ok(rec, 'need a living NPC visible to both, standing away from the spawn');
+  // A recruits a phase-relevant NPC both see, far enough from DEST for the walk.
+  const { found: rec, probes: [pa] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]),
+    (pa, pb) => PICK.find((r) => pa[r] && pb[r] && !pa[r].dead && dist2(pa[r], DEST) > 1_300), 120_000);
+  assert.ok(rec, `need one of ${PICK.join(', ')} visible to both, over 1300 u from the destination`);
   const s = pa[rec];
   await a.cmd(`snapto:${Math.round(s.x + 80)},${Math.round(s.y)},${Math.round(s.z + 8)}`);
   await b.cmd(`snapto:${Math.round(s.x - 80)},${Math.round(s.y)},${Math.round(s.z + 8)}`);
@@ -81,12 +93,19 @@ export default async function run(ctx) {
   const claimant = String(await a.eval('window.omw.state.playerId||""'));
   const started = srvEvents(ctx, 'phase.escort', 1e9).filter((e) => String(e.player) === claimant);
   assert.ok(started.length, `"${rec}" got no phase.escort fork: pick a phase-relevant NPC`);
-  const escId = started[started.length - 1].id;
+  const { id: escId, members } = started[started.length - 1];
+  assert.equal(members, 2, `B does not share A's escort (${JSON.stringify(started[started.length - 1])})`);
   const rebinds = () => srvEvents(ctx, 'phase.escort_rebound', 1e9).filter((e) => e.id === escId);
 
-  // A dies by drowning (a real cause), B stays beside the copy.
+  // A walks off (the copy waits), then dies by drowning (a real cause); B stays beside the copy.
   const q0 = (await probeOf(b))[rec] || s;
   await b.cmd(`snapto:${Math.round(q0.x - 80)},${Math.round(q0.y)},${Math.round(q0.z + 8)}`);
+  const l0 = dist2(q0, DEST) || 1, ux = (q0.x - DEST.x) / l0, uy = (q0.y - DEST.y) / l0;
+  for (const k of [600, 1_200]) {
+    await a.cmd(`snapto:${Math.round(q0.x + ux * k)},${Math.round(q0.y + uy * k)},${Math.round(q0.z + 300)}`);
+    await ctx.sleep(4_000);
+  }
+  const left = Date.now();
   const nSent = srvEvents(ctx, 'respawn.sent', 1e9).length;
   await drown(a, ctx);
   for (const until = Date.now() + 300_000; srvEvents(ctx, 'respawn.sent', 1e9).length === nSent && Date.now() < until;) await ctx.sleep(2_000);
@@ -99,32 +118,14 @@ export default async function run(ctx) {
   await scriptMove(ctx, a, rec, 'Player->PositionCell 3500 4100 14724 0 "Ald-ruhn, Temple"', /^ald-ruhn, temple$/i, 'A placed in Ald-ruhn, Temple');
 
   // 1. Rebound to B within 20 s.
-  const bId = String(await b.eval('window.omw.state.playerId||window.omw.state.selfId||""'));
-  const bChar = String(await b.eval('window.omw.state.characterId||""'));
-  const toB = () => rebinds().filter((e) => (bId && String(e.player) === bId) || (bChar && String(e.charId) === bChar) || (!bId && !bChar));
-  const nB0 = toB().length;
-  for (const until = Date.now() + 20_000; toB().length === nB0 && Date.now() < until;) await ctx.sleep(500);
-  assert.ok(toB().length > nB0, `escort ${escId} was not rebound to B within 20 s of A arriving far away (rebinds: ${JSON.stringify(rebinds().slice(-3))}): the copy still follows A's live session (finding 296)`);
+  const bId = String(await b.eval('window.omw.state.playerId||""'));
+  const toB = () => rebinds().filter((e) => String(e.player) === bId && Date.parse(e.ts) >= left);
+  for (const until = Date.now() + 20_000; !toB().length && Date.now() < until;) await ctx.sleep(500);
+  assert.ok(toB().length, `escort ${escId} was not rebound to B within 20 s of A arriving far away (rebinds: ${JSON.stringify(rebinds().slice(-3))}): the copy still follows A's live session (finding 296)`);
 
-  // 2. It follows B.
-  await follows(ctx, b, rec, 15_000, 'after A respawned far away, B beside the copy');
-
-  // 3. B leads it toward the destination.
-  const start = (await probeOf(b))[rec];
-  assert.ok(start, `"${rec}" is not on B's screen`);
-  let gain = 0;
-  for (let i = 0; i < 12 && gain < 600; i++) {
-    const q = (await probeOf(b))[rec] || start;
-    const dx = DEST.x - q.x, dy = DEST.y - q.y, l = Math.hypot(dx, dy) || 1;
-    if (l < 300) { gain = Math.max(gain, dist2(start, DEST) - l); break; }
-    await b.cmd(`snapto:${Math.round(q.x + dx * 300 / l)},${Math.round(q.y + dy * 300 / l)},${Math.round(q.z + 8)}`);
-    await ctx.sleep(4_000);
-    const r = (await probeOf(b))[rec];
-    if (r) gain = Math.max(gain, dist2(start, DEST) - dist2(r, DEST));
-  }
-  ctx.log(`B led "${rec}" ${Math.round(gain)} u toward the destination`);
-  assert.ok(gain >= 600, `"${rec}" gained only ${Math.round(gain)} u toward the destination with B leading: B cannot finish the escort`);
-  const ended = srvEvents(ctx, 'phase.escort_end', 1e9).filter((e) => e.id === escId && e.why === 'abandoned');
-  assert.equal(ended.length, 0, `the copy was ended as abandoned while B led it: ${JSON.stringify(ended)}`);
+  // 2. B walks on with it.
+  await leads(ctx, b, rec, 120_000, 'after A respawned far away', 600);
+  const ended = srvEvents(ctx, 'phase.escort_end', 1e9).filter((e) => e.id === escId);
+  assert.equal(ended.length, 0, `the copy was ended while B walked with it: ${JSON.stringify(ended)}`);
   ctx.log(`PASS: escort ${escId} of "${rec}" went over to B after A died and respawned far away, and B led it on`);
 }
