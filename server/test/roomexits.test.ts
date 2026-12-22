@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { MW } from './esmfacts';
+import { entersSealedPlace } from '../src/core/questplace';
 
 const APP = join(import.meta.dirname, '..', '..', 'openmw', 'apps', 'openmw');
 const MWMP = join(APP, 'mwmp');
@@ -134,6 +135,7 @@ test('813: every interior of the game: the rooms whose way out is no plain door 
   assert.ok(w.rooms.size > 1200, `${w.rooms.size} rooms read`);
   const none = shut(w, () => true);
   same(none, [...Object.keys(BY_SCRIPT), ...UNUSED], 'no door leads out');
+  for (const c of Object.keys(BY_SCRIPT)) assert.ok(entersSealedPlace(OUT, c), `${c}: nobody is brought along into it (finding 814)`);
   for (const c of UNUSED) assert.equal(w.doors.filter((d) => d.to === c && d.from !== c).length, 0, `${c}: a door leads in`);
   const scripted = shut(w, (d) => d.script === '');
   same(scripted.filter((c) => !none.includes(c)), Object.keys(SCRIPTED), 'only a scripted door leads out');
