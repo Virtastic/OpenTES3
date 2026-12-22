@@ -75,6 +75,7 @@ local function chargenTick()
     -- Re-sent each session (idempotent): the server's flag is the record, this only confirms it.
     if chargenDone and not chargenReported and net.state == 'Joined' then
         mp.sendEvent('ChargenComplete', {})
+        mp.set('chargenReported', '1') -- finding 553: from here a page reload is a returning character
         -- ...AND THE PLAYER SCRIPT, every connection, not only the first. identity.reset() runs
         -- on every tick spent outside Joined and shuts the baseline gate; the block above only
         -- reopened it the ONE time chargenstate flipped. A brand-new character whose page

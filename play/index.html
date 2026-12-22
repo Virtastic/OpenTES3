@@ -7680,7 +7680,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // a restart mid-creation reached this with chargen unfinished: the page booted without
     // mpnew, the engine skipped the opening, reported chargenstate -1, and the server stored
     // a character with no race, class or sign, standing at the origin (dev box, 2026-09-23).
-    var stillCreating = !swChar && String(window.omw.state.chargenDone || '') !== '1';
+    var stillCreating = !swChar && !window.__omwCreationRecorded(window.omw.state);
     var keep = frag.split('&').filter(function(kv){
       var k = kv.split('=')[0];
       if (swChar && (k === 'mpchar' || k === 'mpcharname')) return false;
@@ -10240,22 +10240,31 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       + frag.split('&').filter(function(kv){ return kv && !/^mpnew=/.test(kv); }).join('&'));
     return true;
   };
+  // CREATION IS OVER WHEN THE SERVER HAS BEEN TOLD (OT3-1063 finding 553), not when the engine says
+  // so: the opening runs on this engine and can end with the link down. A page that dropped mpnew
+  // then and was reloaded booted past the opening for an id the server had never seen finish, and
+  // the engine's blank template became the character. Kept, the reload is a creation again.
+  window.__omwCreationRecorded = function(st){ return st.chargenDone === '1' && st.chargenReported === '1'; };
   // OT3-688 MPNEW-HASH: END
+  var recorded = false;
   setInterval(function(){
     var m = mpState();
     // Chargen gate: no chat feed, no hotkeys, no panels until the character exists — there is
     // nothing to do in multiplayer before race/class/sign are chosen. Signals are absorbed so
     // a press during chargen doesn't pop a panel the moment it completes.
     var r = (m.chargenDone === '1');
-    if (r !== ready){
-      ready = r;
+    if (!recorded && window.__omwCreationRecorded(m)){
+      recorded = true;
       // Creation is over: an F5 from here is a returning character, not a new one (405).
-      if (ready) try {
+      try {
         var bf = sessionStorage.getItem('opentes3:bootfrag');
         if (bf && /(^|&)mpnew=/.test(bf)) sessionStorage.setItem('opentes3:bootfrag', bf.split('&').filter(function(kv){ return !/^mpnew=/.test(kv); }).join('&'));
       } catch (e) {}
       // ...and in the address bar, where the ownership reboot left it (OT3-688, above).
-      if (ready) try { window.__omwDropMpnewFromHash(location, history); } catch (e) {}
+      try { window.__omwDropMpnewFromHash(location, history); } catch (e) {}
+    }
+    if (r !== ready){
+      ready = r;
       // Through the shared applier: the player's own hide-chat preference has to win over
       // "chargen finished", or unlocking multiplayer would silently turn chat back on.
       chatReady = ready;
