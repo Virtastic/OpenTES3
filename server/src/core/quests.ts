@@ -34,7 +34,7 @@ import { countedCauserOf } from './causer';
 import { boundedClaws } from './playerstate';
 import { WORLD_SETUP_SCRIPTS, isWorldSetupScript } from './worldsetup';
 import type { KillEffects } from './killeffects';
-import { GreetOwners } from './greetowners';
+import { GreetOwners, type FoughtRow } from './greetowners';
 import { addShown } from './mapshown';
 import type { SkyRow } from './weather';
 import { metrics, census } from '../metrics';
@@ -234,6 +234,8 @@ export interface QuestCtx {
   // OT3-269: the variant (its phase key) a human naming `refKey` is routed to (worldstate.ts
   // variantRouteFor); undefined = the original. A conversation parks the copy it is held with.
   variantRoute?(player: Player, cellKey: string, refKey: string): string | undefined;
+  /** Finding 775: is this actor dead in the world `player` sees? */
+  deadFor?(player: Player, cellKey: string, refKey: string): boolean;
   // OT3-274: a conversation started / an object was used (pulse) / a conversation ended: the
   // ghost view (phase/ghosts.ts via worldstate.engageGhost) of everyone outside that ref's phase.
   ghostEngage?(player: Player, kind: 'talk' | 'use', cellKey: string, refKey: string, vphase?: string): void;
@@ -912,8 +914,7 @@ export class Quests {
       for (const p of this.ctx.roster.inWorld()) {
         if (p.system === true || !cellsVisible(p.cellKey, cellKey)) continue;
         if ((this.ctx.variantRoute?.(p, cellKey, refKey) ?? undefined) !== row.vphase) continue;
-        p.peer.sendEvent('ForcedGreeting', { ...objRefToJs(row.ref), cellKey,
-          ...(row.vphase !== undefined ? { vphase: row.vphase } : {}), mine: true });
+        this.tellGreeting(p, row, true);
       }
     }
     log('info', 'quest.forced_greeting_over', { cellKey, ref: refKey, rows: rows.length });
@@ -931,8 +932,43 @@ export class Quests {
   }
 
   private sendForcedGreeting(p: Player, row: { cellKey: string; ref: ObjRef; vphase?: string; owners: Map<string, number> }): void {
-    p.peer.sendEvent('ForcedGreeting', { ...objRefToJs(row.ref), cellKey: row.cellKey,
-      ...(row.vphase !== undefined ? { vphase: row.vphase } : {}), mine: GreetOwners.mine(row, p.charId) });
+    this.tellGreeting(p, row, GreetOwners.mine(row, p.charId));
+  }
+  /** playerId -> the actors whose greeting they were told is not theirs, and not since that it is. */
+  private readonly greetHeld = new Map<number, Map<string, { cellKey: string; ref: ObjRef }>>();
+  private tellGreeting(p: Player, at: { cellKey: string; ref: ObjRef }, mine: boolean): void {
+    const held = this.greetHeld.get(p.id);
+    if (!mine) { if (held) held.set(at.ref.key, { cellKey: at.cellKey, ref: at.ref }); else this.greetHeld.set(p.id, new Map([[at.ref.key, { cellKey: at.cellKey, ref: at.ref }]])); }
+    else if (held?.delete(at.ref.key) && held.size === 0) this.greetHeld.delete(p.id);
+    // Without the copy's key: a player's game has the one NPC, and looked for a copy and did nothing (finding 775).
+    p.peer.sendEvent('ForcedGreeting', { ...objRefToJs(at.ref), cellKey: at.cellKey, mine });
+  }
+  private greetsNot(p: Player, row: FoughtRow): boolean {
+    return !GreetOwners.mine(row, p.charId) && (this.ctx.variantRoute?.(p, row.cellKey, row.ref.key) ?? undefined) === row.vphase && this.seesFight(p, row);
+  }
+  /** Finding 775: `p` sees another world now (they joined or left a party): the fights of it are told, and whoever they
+   *  were held from greets them again when the one that stands there now is not the one others fought. A hold never
+   *  ends by itself on the client, and with it the NPC's own script stands still. */
+  worldChanged(p: Player): void {
+    if (p.system === true || p.inWorld !== true) return;
+    this.freeGreetings(p);
+    for (const row of this.greetOwners.all()) {
+      if (cellsVisible(p.cellKey, row.cellKey) && !this.greetHeld.get(p.id)?.has(row.ref.key) && this.greetsNot(p, row)) this.tellGreeting(p, row, false);
+    }
+  }
+  /** Finding 775, every sim-peer pass: also when the fight they watched has ended without a death. */
+  settleGreetings(): void {
+    for (const id of [...this.greetHeld.keys()]) {
+      const p = this.ctx.roster.get(id);
+      if (p) this.freeGreetings(p); else this.greetHeld.delete(id);
+    }
+  }
+  private freeGreetings(p: Player): void {
+    for (const at of [...(this.greetHeld.get(p.id)?.values() ?? [])]) {
+      if (this.ctx.deadFor?.(p, at.cellKey, at.ref.key) === true) continue; // nobody to greet them; their next one is told
+      if (this.greetOwners.rowsOf(at.cellKey, at.ref.key).some((row) => this.greetsNot(p, row))) continue;
+      this.tellGreeting(p, at, true);
+    }
   }
 
   // OT3-451: ONKNOCKOUT IS THE FIGHTERS'. An actor the peer simulates was knocked out; every
@@ -3454,6 +3490,8 @@ export class Quests {
   /** Finding 770: the copy somebody talks to goes on under another key (their quest moved on in the talk, or it
    *  walked through a door): the end of the talk lets go of that one. Under the old key it stood still for good. */
   copyRenamed(fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string): void {
+    this.greetOwners.rename(fromCell, refKey, phase, toCell, toPhase); // finding 775
+    for (const held of this.greetHeld.values()) { const at = held.get(refKey); if (at?.cellKey === fromCell) at.cellKey = toCell; }
     for (const t of this.dialogueLocks.get(refKey)?.values() ?? []) {
       if (t.vphase === phase && t.cellKey === fromCell) { t.vphase = toPhase; t.cellKey = toCell; }
     }
