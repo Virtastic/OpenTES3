@@ -199,6 +199,7 @@ export interface PhaseFacts {
 import { avatarPhaseEvent } from './phase/peertags';
 import { RetagBurst } from './phase/retagburst';
 import { PartyPhase, SHIFT_DIFF_CAP, partyAround, type Shift } from './phase/partyphase';
+import { RecentKills } from './phase/recentkills'; // finding 2201
 import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
 import { CalledOutFights } from './core/calledout';
@@ -320,6 +321,7 @@ export interface RunningServer {
   social: Social;
   /** OT3-273: whose world each player sees (party anchor / stronghold host / own). */
   partyPhase: PartyPhase;
+  recentKills: RecentKills;
   /** OT3-269: fights forked into the attacker's phase. */
   forks: PhaseForks;
   /** OT3-271: escorts of phase-relevant NPCs forked into the escort's phase. */
@@ -3952,6 +3954,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     houseShifts(true);
   };
   const moveParty = (mover?: Player): void => {
+    recentKills.lend(); // finding 2201
     // OT3-525: a cell change re-derives the mover and its party only (partyphase.ts refreshFor).
     const shifts = mover ? partyPhase.refreshFor(mover) : partyPhase.refresh();
     if (shifts.length === 0) return;
@@ -4231,6 +4234,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     onLoan: (charIds, cellKey, refKey) => respawnDead.loan(charIds, cellKey, refKey), // finding 1180
     onDead: (charIds, cellKey, refKey, recordId, how) => {
       questLoot.onDead(charIds, cellKey, refKey, recordId, how);
+      if (how === 'fork') recentKills.note(charIds, cellKey, refKey, recordId); // finding 2201
       if (how === 'fork') respawnDead.note(charIds, cellKey, refKey, recordId); // OT3-1063 finding 497 (a shared death: onSharedUniqueDeath)
     },
     // OT3-816: a member who left while the fight ran: load, clear the fork's fact, write, release
@@ -4274,6 +4278,26 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       delete doc.respawnDue[refKey];
       if (Object.keys(doc.respawnDue).length === 0) delete doc.respawnDue;
     }, 'soon'),
+  });
+  const recentKills = new RecentKills({ // finding 2201
+    online: (charId) => { const p = roster.activeForChar(charId); return p?.inWorld && p.system !== true && p.bot !== true ? p : undefined; },
+    partyOf: (charId) => { const p = roster.activeForChar(charId); return p && socialStore.partyOf(p.accountKey)?.id; },
+    leaderOf: (p) => {
+      const party = p.inChargen === true ? undefined : socialStore.partyOf(p.accountKey), a = party && roster.activeForAccount(social.phaseAnchorOf(party));
+      return a?.inWorld && a.system !== true && a.inChargen !== true && a.id !== p.id ? a : undefined;
+    },
+    dead: (k) => factsOf(k.charId)?.[k.cellKey]?.[k.refKey]?.t === 'dead',
+    stands: (a, k) => !world.viewAs?.(a, k.cellKey) && stands(k.cellKey, factsOf(a.charId)?.[k.cellKey]?.[k.refKey]),
+    // Whose quest needs him, alive or by their own hand: the leader, or a third friend, who sees the leader's world.
+    wants: (a, k) => k.recordId !== undefined && (socialStore.partyOf(a.accountKey)?.members ?? [a.accountKey]).some((acct) => {
+      const p = roster.activeForAccount(acct);
+      return p?.inWorld === true && p.charId !== k.charId && (world.stillToKill?.(p.charId, k.recordId!) === true || world.stillToHear?.(p.charId, k.recordId!) === true);
+    }),
+    lend: (a, k) => {
+      respawnDead.loan([a.charId], k.cellKey, k.refKey); // first: it keeps what `dead` ends (finding 1956)
+      changeFact(a.charId, k.cellKey, k.refKey, () => setFact(playerStore, a.charId, k.cellKey, k.refKey, { t: 'dead' }, factCapOf(k.cellKey)));
+      log('info', 'phase.late_leader_lent', { charId: a.charId, cellKey: k.cellKey, refKey: k.refKey, refId: k.recordId ?? null });
+    },
   });
   // OT3-271: a quest script's follow / escort of a phase-relevant NPC forks it (phase/escort.ts).
   const escorts = new EscortForks({
@@ -5800,6 +5824,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     phaseCapture,
     social,
     partyPhase: partyPhaseRef!,
+    recentKills,
     forks,
     escorts,
     quests,
