@@ -14,9 +14,11 @@
 - **Fix:** the simulator says with the request that the actor was fighting already. The copy keeps that for as long as it lives: no assault, and
   their death is a murder only if the original had seen a crime of this player's. They fight on whatever their script says.
 - **Second step (23 December):** the simulator now asks the engine at the moment of the blow, the arrow or the spell (`mp.foughtAlready`),
-  by the original's rule (`canCommitCrimeAgainst`). Three cases were wrong:
+  by the original's rule (`canCommitCrimeAgainst`). Four cases were wrong:
   - a guard on the way to arrest the player was struck: an assault here, none in the original. He has no fight yet, and only fights were
     asked for. It concerns the guards who do not respawn (49 of the 82 guard records); the others never had a private fight;
+  - the same guard in the first 3 seconds after he has reached the player: his pursuit is over, but the arrest is still on its way to their
+    page. A blow on the shared guard was no crime there already (OT3-1083); a blow that opened a private fight was one, for 40 gold;
   - a spell that struck back within the first second, because the simulator's own note came once a second;
   - somebody who only fought off an animal could be struck for free. The original calls that an assault.
   Also, a story actor whose own script turned them hostile (script classes off) counted as struck by the player. Nobody had struck them.

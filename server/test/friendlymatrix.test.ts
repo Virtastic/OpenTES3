@@ -220,6 +220,7 @@ test('finding 1615: a blow at somebody who was fighting already is no assault, a
   // What the request says is the engine's own rule, the package half of canCommitCrimeAgainst: a guard on the way to arrest them too.
   const at = src.indexOf('api["foughtAlready"]'), ask = src.slice(at, at + 2200);
   srcMatch(ask, /if \(seq\.isPursuing\(by\)\)\s*return true;/, 'on the way to arrest them');
+  srcMatch(ask, /if \(arrestPromptPending\(by\.getCellRef\(\)\.getRefNum\(\), ptr\.getCellRef\(\)\.getRefNum\(\)\)\)\s*return true;/, 'and in the seconds after he reached them (OT3-1083)');
   srcMatch(ask, /&& fightExcusesBlow\(side, foeSide, foe\.getClass\(\)\.isNpc\(\), party > 0 && partyOfPlayer\(foeSide\) == party\)/, 'a fight, but not a stranger\'s');
   srcMatch(fnOf(read('mwmechanics', 'mechanicsmanagerimp.cpp'), 'bool MechanicsManager::canCommitCrimeAgainst('),
     /!seq\.isEngagedWithActor\(\)\s*&& !seq\.isPursuing\(attacker\)/, 'the same two');

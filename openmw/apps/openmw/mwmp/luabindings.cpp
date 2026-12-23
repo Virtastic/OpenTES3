@@ -3011,6 +3011,9 @@ namespace MWMP
                 return false;
             if (seq.isPursuing(by))
                 return true;
+            // He has just reached them and the pursuit is over, but the arrest still travels to their page (OT3-1083, actorAttacked).
+            if (arrestPromptPending(by.getCellRef().getRefNum(), ptr.getCellRef().getRefNum()))
+                return true;
             const int side = MWMechanics::playerSide(by);
             const int party = partyOfPlayer(side);
             for (const auto& package : seq)
