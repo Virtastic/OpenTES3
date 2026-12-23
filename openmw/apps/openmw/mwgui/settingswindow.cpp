@@ -807,13 +807,17 @@ namespace MWGui
 
     void SettingsWindow::onLightsResetButtonClicked(MyGUI::Widget* /*sender*/)
     {
-        std::vector<std::string> buttons = { "#{Interface:Yes}", "#{Interface:No}" };
-        MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
-            "#{OMWEngine:LightingResetToDefaults}", buttons, true);
-        int selectedButton = MWBase::Environment::get().getWindowManager()->readPressedButton();
-        if (selectedButton == 1 || selectedButton == -1)
-            return;
+        // Finding 2108: asked as the other two questions of this window are. The box that stood here waits for its answer on
+        // the desktop only: in the browser it returned at once, "not answered yet", and Yes did nothing.
+        ConfirmationDialog* dialog = MWBase::Environment::get().getWindowManager()->getConfirmationDialog();
+        dialog->askForConfirmation("#{OMWEngine:LightingResetToDefaults}");
+        dialog->eventOkClicked.clear();
+        dialog->eventOkClicked += MyGUI::newDelegate(this, &SettingsWindow::onLightsResetAccept);
+        dialog->eventCancelClicked.clear();
+    }
 
+    void SettingsWindow::onLightsResetAccept()
+    {
         Settings::shaders().mForcePerPixelLighting.reset();
         Settings::shaders().mClassicFalloff.reset();
         Settings::shaders().mClampLighting.reset();

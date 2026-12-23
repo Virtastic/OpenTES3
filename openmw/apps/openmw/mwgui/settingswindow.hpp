@@ -102,6 +102,7 @@ namespace MWGui
         void onWaterRainRippleDetailChanged(MyGUI::ComboBox* sender, size_t pos);
 
         void onLightsResetButtonClicked(MyGUI::Widget* sender);
+        void onLightsResetAccept();
         void onMaxLightsChanged(MyGUI::ComboBox* sender, size_t pos);
 
         void onPrimaryLanguageChanged(MyGUI::ComboBox* sender, size_t pos) { onLanguageChanged(0, sender, pos); }

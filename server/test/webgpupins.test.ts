@@ -105,7 +105,7 @@ test('settings window: WebGPU disables the pinned controls; the web reset restor
     const f = new RegExp('void SettingsWindow::' + fn + '\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n    \\}\\n').exec(sw);
     assert.ok(f && f[0].includes('applyWebGpuPins();'), fn + ' reapplies');
   }
-  const r = /void SettingsWindow::onLightsResetButtonClicked[\s\S]*?\n    \}\n/.exec(sw)![0];
+  const r = /void SettingsWindow::onLightsResetAccept[\s\S]*?\n    \}\n/.exec(sw)![0];
   for (const s of ['mMaxLights.set(WebGpuPins::sPageMaxLights)', 'mForcePerPixelLighting.set(WebGpuPins::sPageForcePerPixelLighting)',
     'mClampLighting.set(WebGpuPins::sPageClampLighting)', 'mMatchSunlightToSun.set(WebGpuPins::sPageMatchSunlightToSun)',
     'mMinimumInteriorBrightness.set(WebGpuPins::sPageMinimumInteriorBrightness)'])
@@ -114,4 +114,12 @@ test('settings window: WebGPU disables the pinned controls; the web reset restor
   const lay = readFileSync(layoutPath, 'utf8');
   for (const k of ['clustered lighting', 'force per pixel lighting', 'classic falloff', 'clamp lighting', 'particle point lighting', 'sunlight scattering', 'wobbly shores'])
     assert.ok(lay.includes(`value="${k}"`), 'layout still names ' + k);
+});
+
+test('2108: no question reads its answer in the call that asks it: the browser does not wait there', eng, () => {
+  const sw = readFileSync(swPath, 'utf8');
+  assert.ok(!sw.includes('readPressedButton'), 'the settings window');
+  const ask = /void SettingsWindow::onLightsResetButtonClicked[\s\S]*?\n    \}\n/.exec(sw)![0];
+  assert.ok(/askForConfirmation\("#\{OMWEngine:LightingResetToDefaults\}"\);\s*dialog->eventOkClicked\.clear\(\);\s*dialog->eventOkClicked \+= MyGUI::newDelegate\(this, &SettingsWindow::onLightsResetAccept\);\s*dialog->eventCancelClicked\.clear\(\);/.test(ask));
+  assert.ok(!ask.includes('.reset()'), 'nothing is reset before the answer');
 });
