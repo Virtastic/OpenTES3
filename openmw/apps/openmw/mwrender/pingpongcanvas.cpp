@@ -72,6 +72,16 @@ namespace MWRender
         fbo->setAttachment(component, Stereo::createMultiviewCompatibleAttachment(clone));
     }
 
+    // Finding 1682: FrameBufferObject::apply makes a texture it lacks on whatever texture unit is active and does not tell
+    // osg::State (as in finding 1772, PostProcessor::makeTargets). Here that was the unit of the sun's second shadow map, so
+    // ssao and contact were given a colour texture for the map, and WebGL2 refuses such a draw. Call this before such an
+    // apply: the texture lands on unit 0, and State, told that it does not know what is there, binds unit 0 anew.
+    void PingPongCanvas::makeTexturesOnUnitZero(osg::State& state)
+    {
+        state.setActiveTextureUnit(0);
+        state.haveAppliedTextureAttribute(0, osg::StateAttribute::TEXTURE);
+    }
+
     void PingPongCanvas::drawImplementation(osg::RenderInfo& renderInfo) const
     {
         osg::State& state = *renderInfo.getState();
@@ -124,6 +134,7 @@ namespace MWRender
 
         if (handle == 0 || mDirty)
         {
+            makeTexturesOnUnitZero(state);
             for (auto& fbo : mFbos)
             {
                 fbo = new osg::FrameBufferObject;
@@ -217,6 +228,7 @@ namespace MWRender
 
             fbo->setAttachment(
                 osg::FrameBufferObject::BufferComponent::COLOR_BUFFER0, osg::FrameBufferAttachment(attachment.mTarget));
+            makeTexturesOnUnitZero(state); // for each: the mipmaps below bind through State
             fbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
 
             glViewport(0, 0, attachment.mTarget->getTextureWidth(), attachment.mTarget->getTextureHeight());

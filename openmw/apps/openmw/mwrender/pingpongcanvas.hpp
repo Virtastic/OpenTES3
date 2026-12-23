@@ -29,6 +29,9 @@ namespace MWRender
 
         void drawImplementation(osg::RenderInfo& renderInfo) const override;
 
+        /// Before a FrameBufferObject::apply that may make a texture (finding 1682).
+        static void makeTexturesOnUnitZero(osg::State& state);
+
         void dirty() { mDirty = true; }
 
         void setDirtyAttachments(const std::vector<Fx::Types::RenderTarget>& attachments)
