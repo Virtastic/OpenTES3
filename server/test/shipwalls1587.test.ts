@@ -24,6 +24,7 @@ async function boot(t: test.TestContext, scriptClasses: boolean, dataDir = tmpDa
   writeFileSync(join(tables, 'client-local-refs.json'), JSON.stringify({ [CELL]: { [`c:${WALL}:1`]: 'chargendisable', [`c:${HIDER}:1`]: 'hiderscript' } }));
   writeFileSync(join(tables, 'script-classes.json'), JSON.stringify({
     chargendisable: { run: 'client', why: ['story-global'], attachedTo: ['chargencollision - extra'], analysis: { globalsRead: ['chargenstate'], refWrites: ['disable'] } },
+    bmstartupscript: { run: 'client', why: ['reads-player'], attachedTo: [], analysis: { refWrites: ['disable'] } },
     hiderscript: { run: 'client', why: ['reads-player'], attachedTo: ['somebody'], analysis: { refWrites: ['disable'] } },
     gatescript: { run: 'world', why: ['world-only'], attachedTo: ['ex_gate'] },
   }));
@@ -84,6 +85,17 @@ test('1587: walls an older version filed as gone for everybody stand again', asy
   const { gone } = await newcomer(t, server);
   assert.deepEqual(gone, [`c:${SWITCH}:1`]);
   assert.equal((await server.world.staffRefState(CELL, `c:${WALL}:1`)).enabled, undefined, 'and the row is gone from the record');
+});
+
+test('1587: what the start-up scripts hide for the whole world stays hidden, though the table gives one to the clients', async (t) => {
+  const server = await boot(t, true);
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 0, 0, 0);
+  peer.sendEvent('ObjectEnabled', { ref: ref(SWITCH), cellKey: CELL, enabled: false, script: 'BMStartUpScript' });
+  await settle();
+  assert.deepEqual((await newcomer(t, server)).gone, [`c:${SWITCH}:1`]);
 });
 
 const TABLES = process.env.OMW_PHASE_TABLES;

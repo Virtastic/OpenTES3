@@ -16,7 +16,7 @@ const EVENING: Route = [
   ['a1_4_muzgobinformant', [1, 10, 12, 15, 20, 25]],
 ];
 
-test('the first hours, a friend one step behind, a reload at every step', { skip: MW === undefined }, async (t) => {
-  const { step, own } = await playRoute(t, EVENING);
+for (const classes of [false, true]) test(`the first hours, a friend one step behind, a reload at every step (script classes ${classes ? 'on' : 'off'})`, { skip: MW === undefined }, async (t) => {
+  const { step, own } = await playRoute(t, EVENING, classes);
   assert.ok(own < step / 2, `${own} of ${step} steps had to be done by the friend as well`);
 });

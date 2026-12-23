@@ -18,7 +18,7 @@ const VIVEC: Route = [
   ['a2_4_milogone', [1, 10, 15, 20, 25, 30, 40, 50]], ['a2_4_milo_hola_go', [1]], ['a2_4_milogone_books', [1]],
 ];
 
-test('the errands of Vivec, a friend one step behind, a reload at every step', { skip: MW === undefined }, async (t) => {
-  const { step, own } = await playRoute(t, VIVEC);
+for (const classes of [false, true]) test(`the errands of Vivec, a friend one step behind, a reload at every step (script classes ${classes ? 'on' : 'off'})`, { skip: MW === undefined }, async (t) => {
+  const { step, own } = await playRoute(t, VIVEC, classes);
   assert.ok(own < step / 2, `${own} of ${step} steps had to be done by the friend as well`);
 });

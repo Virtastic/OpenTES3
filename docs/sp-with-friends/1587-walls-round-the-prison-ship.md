@@ -24,6 +24,9 @@
   start-up scripts `MarkTRStartScript` and `BMStartUpScript`, which are the world's defaults and are kept (OT3-543). The other client
   scripts in its nine boot cells were read: they wait for a journal stage, an activation or a player close by, or only turn a sign.
   The rule covers every client script, not this one alone: with classes on the simulator never runs it again to correct itself.
+- **The simulator's own copy** of a wall stays hidden after the report is dropped. That does no harm: its people do not walk there. If
+  `[simPeer] startCell` is ever changed to a place where such a script hides a person, answer the simulator with the state the record
+  has, as `world.startup_kept_row` does.
 - **The newcomer's own engine** keeps the walls: it starts with `--new-game`, so `CharGenState` is 1 from its first frame.
 - **On the live server:** the reports are dropped there (classes off). Whether old rows are still in its record was not looked at. A
   read-only count, on a copy of `world/world.db` (with its `-wal` file, if there is one):
@@ -36,7 +39,8 @@
   ```
   No line: no old rows. All of them: 9, 9 and 4 (-1,-9, -2,-9, -2,-10). It finds those 22 in a database a server wrote, and leaves
   out other objects of the cells. The 23rd wall is inside the ship, where the simulator never goes.
-- **Proof:** `server/test/shipwalls1587.test.ts` 4 of 4 (the fourth reads the retail tables and is skipped without them); without the
+- **Proof:** `server/test/shipwalls1587.test.ts` (one case reads the retail tables and is skipped without them; one shows that what
+  `BMStartUpScript` hides for the whole world stays hidden); without the
   fix the two cases that matter fail (classes on; a stored row) and the classes-off case passes. The 20 closest test files (toggles,
   creation, script orders, private copies) on the merged branch: 200 passed, 0 failed, 4 skipped.
 - **Not proven:** nobody has walked off the plank in a running game for this. A calculation over the collision shapes of the ship, the

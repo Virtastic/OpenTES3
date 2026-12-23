@@ -30,12 +30,13 @@ interface Standing { rank: number; rep: number }
 interface Life { fac: Record<string, Standing>; gifts: Record<string, string[]>; book: Set<string>; bounty: number; base: number }
 interface BadLine { f: Friend; token: string; pack: Pack; nums: Pack; had: Set<string>; seq: number; unacked: { seq: number; name: string; body: Record<string, unknown> }[]; read: number; gold: number }
 
-export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ step: number; own: number }> {
+/** `scriptClasses`: as the game ships since 2026-12-25 (each script on the page or on the simulator, not on both). */
+export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses = false): Promise<{ step: number; own: number }> {
   const dir = tmpDataDir();
   execFileSync(process.execPath, [join(import.meta.dirname, '..', 'tools', 'scan-quests.mjs'), '--out-dir', dir, join(MW!, 'Morrowind.esm')], { stdio: 'ignore' });
   const tables = Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => [f, JSON.parse(readFileSync(join(dir, f), 'utf8'))]));
   const table = tables['phase-quests.json'] as Record<string, Quest>;
-  const w = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 1000 } }, undefined, tables) /* a reload a second */;
+  const w = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 1000 }, ...(scriptClasses ? { sharing: { scriptClasses } } : {}) }, undefined, tables) /* a reload a second */;
   const a = await w.join('Avis'), b = await w.join('Brannoc');
   w.party(a, b);
   const doc = (f: Friend) => w.server.playerStore.getCached(f.charId)!;
