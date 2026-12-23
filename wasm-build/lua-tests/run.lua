@@ -36499,9 +36499,9 @@ do
   check('deathwait.lua is packed into openmw.data', cm:find('scripts/mp/deathwait.lua', 1, true) ~= nil)
   -- Finding 2261: Keening or Sunder in the hand of somebody without Wraithguard, at the respawn.
   local body = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a'):match('pcall%((function%(%) %-%- finding 2261.-\n                end)%)')
-  local function rises(weapon, gauntlet)
-    local S = { CarriedRight = 16, LeftGauntlet = 6 }
-    local worn = { [16] = weapon and { recordId = weapon }, [6] = gauntlet and { recordId = gauntlet }, [1] = { recordId = 'cuirass' } }
+  local function rises(weapon, gauntlet, right)
+    local S = { CarriedRight = 16, LeftGauntlet = 6, RightGauntlet = 7 }
+    local worn = { [16] = weapon and { recordId = weapon }, [6] = gauntlet and { recordId = gauntlet }, [7] = right and { recordId = right }, [1] = { recordId = 'cuirass' } }
     local actor = { EQUIPMENT_SLOT = S, getEquipment = function() local t = {}; for k, v in pairs(worn) do t[k] = v end; return t end,
       setEquipment = function(_, t) worn = t end }
     local f = loadstring('local types, self = ...; return ' .. tostring(body))
@@ -36511,7 +36511,8 @@ do
   end
   check('finding 2261: nobody gets up with Keening in hand and no Wraithguard', rises('keening') == 'empty/dressed', rises('keening'))
   check('finding 2261: nor with Sunder, whatever else is on the hand', rises('Sunder', 'iron_gauntlet_left') == 'empty/dressed', rises('Sunder', 'iron_gauntlet_left'))
-  check('finding 2261: with Wraithguard, or the one Yagrum mended, it stays in hand', rises('keening', 'wraithguard') == 'keening/dressed' and rises('sunder', 'wraithguard_jury_rig') == 'sunder/dressed')
+  check('finding 2261: with Wraithguard, worn on the right hand, or the one Yagrum mended, on the left, it stays in hand', rises('keening', nil, 'wraithguard') == 'keening/dressed' and rises('sunder', 'wraithguard_jury_rig') == 'sunder/dressed')
+  check('finding 2261: another right gauntlet is no Wraithguard', rises('keening', nil, 'iron_gauntlet_right') == 'empty/dressed')
   check('finding 2261: any other weapon stays', rises('iron dagger') == 'iron dagger/dressed' and rises(nil) == 'empty/dressed')
 end
 print('OT3-1063 finding 012: a friend\'s magic shows on a copy -- the burst of what is applied, the glow of what never is (effectfx.lua)')

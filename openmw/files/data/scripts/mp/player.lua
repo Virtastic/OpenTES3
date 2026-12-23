@@ -2859,7 +2859,7 @@ local script = {
                 pcall(function() -- finding 2261: it goes back into the pack
                     local worn, S = types.Actor.getEquipment(self), types.Actor.EQUIPMENT_SLOT
                     local function id(slot) return worn[slot] and worn[slot].recordId end
-                    if require('scripts.mp.deathwait').deadlyInHand(id(S.CarriedRight), id(S.LeftGauntlet)) then
+                    if require('scripts.mp.deathwait').deadlyInHand(id(S.CarriedRight), id(S.LeftGauntlet), id(S.RightGauntlet)) then
                         worn[S.CarriedRight] = nil
                         types.Actor.setEquipment(self, worn)
                     end

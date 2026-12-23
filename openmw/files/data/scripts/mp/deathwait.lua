@@ -71,9 +71,11 @@ end
 M.DEADLY = { keening = true, sunder = true }
 M.GUARDS = { wraithguard = true, wraithguard_jury_rig = true }
 --- Is the weapon in hand one that kills its bearer, with no Wraithguard on? (record ids, nil = nothing there)
-function M.deadlyInHand(weaponId, gauntletId)
+--- Vivec's Wraithguard is a right gauntlet, Yagrum's a left one: both hands are asked.
+function M.deadlyInHand(weaponId, leftId, rightId)
     return M.DEADLY[string.lower(tostring(weaponId or ''))] == true
-        and M.GUARDS[string.lower(tostring(gauntletId or ''))] ~= true
+        and M.GUARDS[string.lower(tostring(leftId or ''))] ~= true
+        and M.GUARDS[string.lower(tostring(rightId or ''))] ~= true
 end
 
 -- env = { now(), text(code, args), render(view), hide(),
