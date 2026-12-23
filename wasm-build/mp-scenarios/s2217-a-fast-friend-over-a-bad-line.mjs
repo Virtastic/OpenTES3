@@ -70,29 +70,37 @@ export function shapeLine(w, lag, hole, every) {
   return 'ok';
 }
 
-/** What a stretch's drift lines say: { p50, p95 } (their middle and their worst), { back, units, walk } added up. */
+/** The teleports of player `id`'s copy in a page's log. The engine writes the number as 1.0 ("puppet snap #1.0 (distance)"): asked for as
+ *  "#1 (", none was ever found, and the run on 60271e3a passed. `any`: the first placement too, which every page writes. */
+export const snapRe = (id, any = false) => new RegExp(`puppet snap #${id}(?:\\.0)? \\((${any ? 'attach|' : ''}distance|wedged|stuck)\\)`);
+
+/** What a stretch's drift lines say: { p50, p95 } (their middle and their worst), { back, units, walk, jumps } added up. */
 export function behind(lines) {
   const n = (l, re) => { const m = re.exec(l); return m ? Number(m[1]) : null; };
   const seen = lines.filter((l) => n(l, /\bn=(\d+)/) > 0);
   const mid = seen.map((l) => n(l, /\bp50=(\d+)/)).sort((a, b) => a - b);
-  const out = { lines: seen.length, p50: mid[Math.floor(mid.length / 2)] ?? -1, p95: Math.max(-1, ...seen.map((l) => n(l, /\bp95=(\d+)/))), back: 0, units: 0, walk: 0 };
+  const out = { lines: seen.length, p50: mid[Math.floor(mid.length / 2)] ?? -1, p95: Math.max(-1, ...seen.map((l) => n(l, /\bp95=(\d+)/))), back: 0, units: 0, walk: 0, jumps: 0 };
   for (const l of lines) {
     const m = /(?:^| )back=(\d+):(\d+):(\d+):(\d+)/.exec(l);
-    if (m) { out.back += +m[1]; out.units += +m[2]; out.walk += +m[3]; }
+    if (m) { out.back += +m[1]; out.units += +m[2]; out.walk += +m[3]; out.jumps += +m[4]; }
   }
   return out;
 }
 
-/** good, bad: { snaps, legs: [u, ...] }; line: { holes, held, same } of the bad stretch. ['ok' | 'bad' | 'skip', why]. */
-export function judge(good, bad, line) {
-  const said = `${bad.snaps} teleports in ${bad.legs.length} legs over the bad line (at most ${MAX}; a build without the fix about 12), ${good.snaps} in ${good.legs.length} over the good one`;
+/** good, bad: { snaps, jumps, legs: [u, ...] } (jumps: moves of the copy no legs make, as B's page counted them by itself), placed: B's log
+ *  has the copy's first placement, so its teleports can be read; line: { holes, held, same } of the bad stretch. ['ok' | 'bad' | 'skip', why]. */
+export function judge(good, bad, line, placed) {
+  const said = `${bad.snaps} teleports in ${bad.legs.length} legs over the bad line (at most ${MAX}; a build without the fix about 12), ${good.snaps} in ${good.legs.length} over the good one; the page itself saw ${bad.jumps} and ${good.jumps} jumps`;
   const slowest = Math.min(...good.legs, ...bad.legs);
   if (bad.legs.length < BAD_LEGS || good.legs.length < GOOD_LEGS) return ['skip', `too few legs: ${said}`];
   if (slowest < FAST_U) return ['skip', `A ran only ${slowest} u in ${RUN_MS / 1000} s, under ${FAST_U}: ${said}`];
   if (!line.same) return ['skip', `B's socket was replaced or closed, so its line was good again: ${said}`];
   if (line.holes < BAD_LEGS || line.held < line.holes) return ['skip', `the line had only ${line.holes} holes, ${line.held} messages held: ${said}`];
   if (good.snaps > 1) return ['skip', `teleported on the good line too, so it is not the line: ${said}`];
-  return [bad.snaps <= MAX ? 'ok' : 'bad', said];
+  if (bad.snaps > MAX) return ['bad', said];
+  if (!placed) return ['skip', `B's log has not even the copy's first placement, so no teleport could be counted: ${said}`];
+  if (bad.jumps > bad.snaps + MAX) return ['skip', `the copy jumped more often than it was teleported: ${said}`];
+  return ['ok', said];
 }
 
 export default async function run(ctx) {
@@ -130,7 +138,7 @@ export default async function run(ctx) {
       await b.waitFor(`(function(){var q=JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(id)}];return !!q&&Math.hypot(q.x-(${FROM.x}),q.y-(${FROM.y}))<250;})()`, 60_000, 'B sees A at the start');
     });
 
-    const snapLines = () => b.logMatches(new RegExp(`puppet snap #${id} \\((distance|wedged|stuck)\\)`)).length;
+    const snapLines = () => b.logMatches(snapRe(id)).length;
     let leg = 0;
     /** `n` legs; the teleports, A's ways, and what B's page said of the copy meanwhile. */
     const stretch = async (what, n) => {
@@ -152,9 +160,9 @@ export default async function run(ctx) {
       } finally { done = true; await reader; }
       const snaps = snapLines() - from, min = (Date.now() - t0) / 60_000, d = behind(lines);
       const fps = await b.evalAsync('new Promise(function(r){var n=0,t0=performance.now();function f(){n++;if(performance.now()-t0<2000)requestAnimationFrame(f);else r(n/((performance.now()-t0)/1000));}requestAnimationFrame(f);})');
-      ctx.log(`${what}: ${snaps} teleports (${(snaps / min).toFixed(1)} a minute), behind by p50 ${d.p50} u, p95 ${d.p95} u, ${d.back} steps back of ${d.units} u in ${d.walk} s of running, B at ${Number(fps).toFixed(0)} fps; A ran ${legs.join(', ')} u`);
+      ctx.log(`${what}: ${snaps} teleports (${(snaps / min).toFixed(1)} a minute), behind by p50 ${d.p50} u, p95 ${d.p95} u, ${d.back} steps back of ${d.units} u and ${d.jumps} jumps in ${d.walk} s of running, B at ${Number(fps).toFixed(0)} fps; A ran ${legs.join(', ')} u`);
       ctx.log(`  B's drift lines: ${lines.join(' / ') || 'none'}`);
-      return { snaps, legs };
+      return { snaps, legs, jumps: d.jumps };
     };
 
     const good = await v.need('the good line', () => stretch('good line', GOOD_LEGS));
@@ -163,7 +171,7 @@ export default async function run(ctx) {
     const bad = await v.need('the bad line', () => stretch('bad line', BAD_LEGS));
     const line = JSON.parse(await b.eval('(function(){var L=window.__s2217;return JSON.stringify({holes:L.holes,held:L.held,frames:L.frames,worst:Math.round(L.worst),same:L.same()});})()'));
     ctx.log(`B's line: ${line.frames} messages ${LAG_MS} ms late, ${line.held} of them held in ${line.holes} holes, ${line.worst} ms at most`);
-    const [how, why] = judge(good, bad, line);
+    const [how, why] = judge(good, bad, line, b.logMatches(snapRe(id, true)).length > 0);
     if (how === 'ok') v.ok(1915, why); else if (how === 'bad') v.fail(1915, `the copy was teleported after its friend: ${why}`); else v.skip(1915, why);
     };
     await fast().catch((e) => v.skip(1915, String(e?.message ?? e).split('\n')[0]));

@@ -12,15 +12,16 @@ import { WebSocketServer } from 'ws';
 import { ROOT, journeyRow, journeyText, scenarioFile, skipWithout } from './sideplan';
 
 const FILE = scenarioFile('s2217'), skip = skipWithout(FILE);
-type Stretch = { snaps: number; legs: number[] };
+type Stretch = { snaps: number; jumps: number; legs: number[] };
 type Line = { holes: number; held: number; same: boolean };
 type L = { on: boolean; frames: number; held: number; holes: number; worst: number; waiting(): number; same(): boolean };
 type Mod = {
   LAG_MS: number; HOLE_MS: number; EVERY_MS: number; GOOD_LEGS: number; BAD_LEGS: number; MAX: number; FAST_U: number;
   CATCH: string;
   shapeLine(w: unknown, lag: number, hole: number, every: number): string;
-  behind(l: string[]): { lines: number; p50: number; p95: number; back: number; units: number; walk: number };
-  judge(good: Stretch, bad: Stretch, line: Line): [string, string];
+  behind(l: string[]): { lines: number; p50: number; p95: number; back: number; units: number; walk: number; jumps: number };
+  snapRe(id: string, any?: boolean): RegExp;
+  judge(good: Stretch, bad: Stretch, line: Line, placed: boolean): [string, string];
 };
 const load = async () => await import(FILE!) as Mod;
 
@@ -96,15 +97,26 @@ for (const keeps of [true, false]) test(`s2217: it finds the game's socket in a 
 test('s2217: judged only when A was fast and the line was the difference', { skip }, async () => {
   const m = await load();
   const legs = (n: number, u = 2000) => Array<number>(n).fill(u), line = { holes: 30, held: 900, same: true };
-  const good = { snaps: 0, legs: legs(m.GOOD_LEGS) }, bad = (snaps: number, u = 2000) => ({ snaps, legs: legs(m.BAD_LEGS, u) });
-  assert.equal(m.judge(good, bad(0), line)[0], 'ok');
-  assert.equal(m.judge(good, bad(m.MAX), line)[0], 'ok');
-  assert.equal(m.judge(good, bad(12), line)[0], 'bad', 'what the model gives without the fix');
-  assert.equal(m.judge(good, bad(12, m.FAST_U - 1), line)[0], 'skip', 'A was slow');
-  assert.equal(m.judge({ ...good, snaps: 2 }, bad(12), line)[0], 'skip', 'teleported on the good line too');
-  assert.equal(m.judge(good, bad(0), { ...line, same: false })[0], 'skip', 'a new socket has a good line');
-  assert.equal(m.judge(good, bad(0), { ...line, holes: 1 })[0], 'skip', 'no bad line');
-  assert.equal(m.judge(good, { snaps: 0, legs: legs(3) }, line)[0], 'skip');
+  const good = { snaps: 0, jumps: 0, legs: legs(m.GOOD_LEGS) }, bad = (snaps: number, u = 2000, jumps = snaps) => ({ snaps, jumps, legs: legs(m.BAD_LEGS, u) });
+  assert.equal(m.judge(good, bad(0), line, true)[0], 'ok');
+  assert.equal(m.judge(good, bad(m.MAX), line, true)[0], 'ok');
+  assert.equal(m.judge(good, bad(12), line, true)[0], 'bad', 'what the model gives without the fix');
+  assert.equal(m.judge(good, bad(12, m.FAST_U - 1), line, true)[0], 'skip', 'A was slow');
+  assert.equal(m.judge({ ...good, snaps: 2 }, bad(12), line, true)[0], 'skip', 'teleported on the good line too');
+  assert.equal(m.judge(good, bad(0), { ...line, same: false }, true)[0], 'skip', 'a new socket has a good line');
+  assert.equal(m.judge(good, bad(0), { ...line, holes: 1 }, true)[0], 'skip', 'no bad line');
+  assert.equal(m.judge(good, { snaps: 0, jumps: 0, legs: legs(3) }, line, true)[0], 'skip');
+  assert.equal(m.judge(good, bad(0), line, false)[0], 'skip', 'no line of the copy at all: nothing could be counted');
+  assert.equal(m.judge(good, bad(0, 2000, 7), line, true)[0], 'skip', '60271e3a: seven jumps and no teleport counted');
+});
+
+// The lines as five thousand of them stand in the logs of real runs: the number always with ".0" (60271e3a: none was counted).
+test('s2217: it counts a teleport as the engine writes it, of this friend only', { skip }, async () => {
+  const m = await load(), line = (id: string, why: string) => `[log] [08:20:44.688 I] Global[scripts/mp/global.lua]:\t[mp] puppet snap #${id} (${why})`;
+  for (const why of ['distance', 'wedged', 'stuck']) assert.match(line('1.0', why), m.snapRe('1'), why);
+  assert.match(line('1', 'distance'), m.snapRe('1'));
+  for (const other of [line('11.0', 'distance'), line('1.0', 'attach'), line('1.0', 'pause')]) assert.doesNotMatch(other, m.snapRe('1'), other);
+  assert.match(line('1.0', 'attach'), m.snapRe('1', true));
 });
 
 test('s2217: it reads what the engine writes, and has its row', { skip }, async () => {
@@ -114,7 +126,7 @@ test('s2217: it reads what the engine writes, and has its row', { skip }, async 
     'p50=60 p95=110 max=131 n=50 delayMs=120 late=0 resets=0 puppets=1 back=2:9:10:0 npcBack=7:70:9:0 lag=1',
     'p50=200 p95=410 max=431 n=50 delayMs=120 late=0 resets=0 puppets=1 back=1:4:8:0 lag=1',
     'p50=90 p95=300 max=431 n=50 delayMs=120 late=0 resets=0 puppets=1',
-    'p50=0 p95=0 max=0 n=0 delayMs=0 late=0 resets=0 puppets=0']), { lines: 3, p50: 90, p95: 410, back: 3, units: 13, walk: 18 });
+    'p50=0 p95=0 max=0 n=0 delayMs=0 late=0 resets=0 puppets=0']), { lines: 3, p50: 90, p95: 410, back: 3, units: 13, walk: 18, jumps: 0 });
   const lua = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua');
   if (existsSync(lua)) assert.ok(readFileSync(lua, 'utf8').includes("print('[mp] puppet snap #' .. tostring(data.id) .. ' (' .. tostring(data.why) .. ')')"), 'the line a teleport is counted by');
   const page = join(ROOT, 'play', 'index.html');
