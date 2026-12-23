@@ -74,7 +74,8 @@ import type { EffectTables, JournalCond, StageAct } from './effectcheck';
 
 export interface StageRef { cellKey: string; refKey: string; target: string; stage: string; selfBase?: true;
   /** Finding 1414: the refs the same lines hide in its place. */
-  hides?: { cellKey: string; refKey: string }[] }
+  hides?: { cellKey: string; refKey: string }[];
+  staleOff?: true } // finding 2205 (GatedEnable)
 const hiddenBeside = (g: { hides?: string[] }, refsById: RefsById): Pick<StageRef, 'hides'> => {
   const hides = (g.hides ?? []).map((t) => refsById(t)).filter((r) => r.length === 1).map(([r]) => ({ cellKey: r!.cellKey, refKey: r!.refKey }));
   return hides.length > 0 ? { hides } : {};
@@ -140,7 +141,7 @@ export function gatedEnableRefs(tables: EffectTables | undefined, refsById: Refs
     for (const r of refs) {
       if (seen.has(r.refKey)) continue;
       seen.add(r.refKey);
-      out.push({ cellKey: r.cellKey, refKey: r.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}), ...hiddenBeside(g, refsById) });
+      out.push({ cellKey: r.cellKey, refKey: r.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}), ...(g.staleOff ? { staleOff: true as const } : {}), ...hiddenBeside(g, refsById) });
     }
   }
   return out;
@@ -159,7 +160,7 @@ export function missedGatedEnables(tables: EffectTables | undefined, refsById: R
       if (seen.has(r.refKey)) continue;
       seen.add(r.refKey);
       const fact = doc.facts?.[r.cellKey]?.[r.refKey];
-      if (fact !== undefined) {
+      if (fact !== undefined && !(r.staleOff && fact.t === 'disabled')) {
         // Finding 1414: shown before the server hid what it replaces: that is still owed.
         if (fact.t === 'enabled' && r.hides?.some((h) => doc.facts?.[h.cellKey]?.[h.refKey] === undefined)) out.push(r);
         continue;

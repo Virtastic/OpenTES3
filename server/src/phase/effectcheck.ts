@@ -197,7 +197,9 @@ export interface GatedEnable { target: string; stage: string; script: string; wh
   /** Finding 1001: hidden by their own script, shown again only by a dialogue line outside every stage. */
   shownByLine?: true;
   /** Finding 1648: the script shows the object it is on, so every placed copy of the record shows itself. */
-  own?: true }
+  own?: true;
+  /** Finding 2205: while the gate holds nothing hides the target, so a `disabled` fact is an old one: the join goes over it. */
+  staleOff?: true }
 const CMPS = new Set<JournalCmp>(['ge', 'gt', 'eq', 'lt', 'le', 'ne']);
 /** OT3-794: a non-empty `when` of GetJournalIndex `lt` comparisons with positive values only: it
  *  holds on a fresh journal (every quest at 0). */
@@ -440,6 +442,13 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     const a = gatedEnables.get(c.quest);
     if (!a) gatedEnables.set(c.quest, [g]); else a.push(g);
   }
+  // FINDING 2205: ALMALEXIA IN THE CLOCKWORK CITY SHOWS HERSELF ONLY TO WHO COMES WITHIN 240 UNITS BELOW TR_SothaSil 70, and 70 is written as
+  // her speech ends. A friend who stood further off is credited with it, and their own Sotha_Alma returns at 70: she was hidden in their
+  // world for good, her death was the leader's alone, and her body has the Mazed Band, the only way out. So 70 gives her, at the
+  // next login too: from 70 on nothing hides her, so a `disabled` fact of theirs is from before (`staleOff`).
+  const alma: GatedEnable = { target: 'almalexia_warrior', stage: 'tr_sothasil:70', script: 'sotha_alma', selfBase: true, staleOff: true,
+    when: [{ quest: 'tr_sothasil', cmp: 'ge', value: 70 }, { quest: 'tr_sothasil', cmp: 'lt', value: 100 }] };
+  gatedEnables.set('tr_sothasil', [...(gatedEnables.get('tr_sothasil') ?? []), alma]);
   for (const [q, row] of Object.entries(quests ?? {})) {
     if (Array.isArray(row?.unlisted)) {
       const u = new Set(row.unlisted.filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
