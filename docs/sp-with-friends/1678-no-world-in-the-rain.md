@@ -15,6 +15,7 @@
 - **Fix (OT3-2909, engine):** the stand-in is `createLitShadowMap()`, the 1x1 depth map that water, sky and the local map use.
 - **Proof:** the refusal measured in Chromium 159 and Firefox 161: RGBA8 `0x502` and nothing drawn, with and without the comparison; DEPTH_COMPONENT32F
   no error, reads as lit. `server/test/shadowsamplerdepth1678.test.ts` fails on the old source. The file passes the syntax check.
-  **Not run in the game:** s2205 plays it and needs the next engine build.
+  **The fault in the game:** s2205 on 60271e3a, without the fix, clear and rain: 1,797 of 2,112 draws refused in rain on low, 1,381 of
+  1,500 on high, all with 0x502, none in clear weather. **The fix is not run in the game:** s2205 needs the next engine build.
 - **Left:** a frame in which no shadow map could be made while shadows are on (a view that is not a number, finding 1398) binds no
   stand-in; WebGL draws it, in shade.
