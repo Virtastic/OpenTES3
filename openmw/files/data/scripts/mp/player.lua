@@ -1932,6 +1932,9 @@ local function dispatch(cmd)
             end
             local meId, meN, meTo, meTool = cmd:match('^mendone:([^:]+):([%d.]+):([%d.]+):([^:]+)$')
             if meId then core.sendGlobalEvent('mpTestMend', { id = meId, from = tonumber(meN), to = tonumber(meTo), tool = meTool }) end
+            -- rechargeone:<id>:<to>:<gem> (s2206): one filled gem brings the item's charge to `to`; Azura's Star is emptied, any other is gone.
+            local reId, reTo, reGem = cmd:match('^rechargeone:([^:]+):([%d.]+):([^:]+)$')
+            if reId then core.sendGlobalEvent('mpTestRecharge', { id = reId, to = tonumber(reTo), gem = reGem }) end
         end
         -- @testhook end
         -- itemstate: the first stack; itemstates: every stack of the record, `;`-joined with

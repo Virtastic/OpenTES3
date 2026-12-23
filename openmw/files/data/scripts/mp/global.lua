@@ -3583,6 +3583,21 @@ local eventHandlers = {
         end)
         if not ok then print('[mp] mpTestMend: ' .. tostring(err)) end
     end,
+    -- Test hook (rechargeone:, s2206): what the recharge window writes, all in one frame, so one declaration has both:
+    -- the item's charge, and the filled gem gone (Azura's Star: its soul gone).
+    mpTestRecharge = function(data)
+        local player = playerScript()
+        if not player then return end
+        local ok, err = pcall(function()
+            local inv = types.Actor.inventory(player)
+            local item, gem = inv:find(data.id), nil
+            for _, g in ipairs(inv:findAll(data.gem)) do if types.Item.itemData(g).soul then gem = g; break end end
+            if not (item and gem) then error('no ' .. (item and 'filled gem' or 'item')) end
+            types.Item.itemData(item).enchantmentCharge = data.to
+            if data.gem == reconcile.STAR then types.Item.itemData(gem).soul = nil else gem:remove(1) end
+        end)
+        if not ok then print('[mp] mpTestRecharge: ' .. tostring(err)) end
+    end,
     -- Test hook (contstates:<where>:<id>, OT3-972/975 s1030): what THIS engine holds of a record
     -- inside a container or an actor, stack by stack: '<where>|<id>=<n>x<cond>/<charge>/<soul>;...'
     -- (itemstates:'s form), '...=none' when it holds none, '...=no-holder' when <where> names
