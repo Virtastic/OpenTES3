@@ -3362,33 +3362,36 @@ export class WorldState {
    *  any more (the fact changed) goes. Escort variants (escort.ts) are left alone. Runs while
    *  the peer's body is built, so the rows below already reflect it. */
   private syncArrivalVariants(cellKey: string, overlays: Record<string, PhaseOverlay> | undefined): void {
-    const want = new Set<string>();
+    const want = new Map<string, { k: string; r: string; row: ArrivalRow }>();
     for (const [k, o] of Object.entries(overlays ?? {})) {
       for (const r of o.arrived ?? []) {
         const row = this.arrivalFor?.(cellKey, k, r);
-        if (!row || row.id !== undefined) continue; // an escort still walking it owns its variant
-        want.add(`${r}|${k}`);
-        const have = this.variants.get(cellKey, r, k);
-        if (have?.kind === 'escort') continue;
-        if (have?.kind === 'rest') { // finding 765: it stands where it was last seen, not back at the quest's spot
-          if (this.restRises(cellKey, have)) this.raiseRest(cellKey, have);
-          have.viewers = this.phaseChars(cellKey, k);
-          continue;
-        }
-        const pose = { x: row.pos[0], y: row.pos[1], z: row.pos[2], rotZ: row.rot[2] };
-        const res = this.variants.request(cellKey, r, k, { from: row.from, pose, kind: 'rest' });
-        if (!res.ok) { log('warn', 'phase.variant_refused', { cellKey, key: r, phase: k, reason: res.reason, why: 'relocated' }); continue; }
-        res.variant.place = row.pos.join();
-        res.variant.viewers = this.phaseChars(cellKey, k);
-        if (res.created) log('info', 'phase.relocated_variant', { cellKey, key: r, phase: k, from: row.from });
+        if (row && row.id === undefined) want.set(`${r}|${k}`, { k, r, row }); // an escort still walking it owns its variant
       }
     }
+    // Finding 2154: who goes, goes first. In a cell with all sixteen copies out the place of one that was no longer needed came
+    // free after the newcomer had been refused, and nothing looked again until something else in the cell changed.
     for (const v of this.variants.inCell(cellKey)) {
       if (v.kind === 'rest' && !want.has(`${v.refKey}|${v.phase}`)) {
         this.variants.retire(cellKey, v.refKey, v.phase);
         this.calmVariantFight(cellKey, v); // OT3-679
         log('info', 'phase.variant_retire', { cellKey, key: v.refKey, phase: v.phase, why: 'relocation_gone', state: v.state });
       }
+    }
+    for (const { k, r, row } of want.values()) {
+      const have = this.variants.get(cellKey, r, k);
+      if (have?.kind === 'escort') continue;
+      if (have?.kind === 'rest') { // finding 765: it stands where it was last seen, not back at the quest's spot
+        if (this.restRises(cellKey, have)) this.raiseRest(cellKey, have);
+        have.viewers = this.phaseChars(cellKey, k);
+        continue;
+      }
+      const pose = { x: row.pos[0], y: row.pos[1], z: row.pos[2], rotZ: row.rot[2] };
+      const res = this.variants.request(cellKey, r, k, { from: row.from, pose, kind: 'rest' });
+      if (!res.ok) { log('warn', 'phase.variant_refused', { cellKey, key: r, phase: k, reason: res.reason, why: 'relocated' }); continue; }
+      res.variant.place = row.pos.join();
+      res.variant.viewers = this.phaseChars(cellKey, k);
+      if (res.created) log('info', 'phase.relocated_variant', { cellKey, key: r, phase: k, from: row.from });
     }
   }
 
