@@ -33,6 +33,7 @@ import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
 import { fortifiedBy } from './brewlimit';
+import type { MagickaRaise } from './content-table';
 import { bookSettled, bookTaken } from './bookgone'; // finding 1383
 import { editBook, movePoints, vampireBook } from './stuckrepair';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
@@ -184,6 +185,8 @@ export interface StateCtx {
   respawnOwed?(player: Player): boolean;
   /** Finding 916: the ranges (by effect index) of a player-made item's constant enchantment. Absent = not known here. */
   constantRanges?(id: string): readonly (readonly [number, number])[] | undefined;
+  /** Finding 1870: what an item or a running effect's record adds to the magicka maximum. Absent = not known here. */
+  magickaRaise?(id: string): MagickaRaise | undefined;
   // Finding 722: DeathWait.adoptResumed.
   adoptResumedDeath?(player: Player): boolean;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
@@ -582,6 +585,23 @@ function parseDynamicStat(v: LValue | undefined): DynamicStatDoc | undefined {
   return e !== undefined && e !== 0 && Math.abs(e) <= PEER_MAX_CEILING ? { c, b, e } : { c, b };
 }
 
+/** Finding 1870: the most that the content's running effects and the constant enchantments in the pack add to the magicka
+ *  maximum. In the pack, not worn: the page says the maximum up to half a second before it says what is worn. Two of a
+ *  kind at most (rings). */
+function magickaRaises(ctx: StateCtx, player: Player): { int: number; mult: number } {
+  const out = { int: 0, mult: 0 };
+  if (!ctx.magickaRaise) return out;
+  const add = (id: string, n: number, worn: boolean): void => {
+    const r = ctx.magickaRaise!(id);
+    if (r && r.worn === worn) { out.int += r.int * n; out.mult += r.mult * n; }
+  };
+  for (const a of player.actives?.values() ?? []) add(a.id, 1, false);
+  const held = new Map((ctx.store.getCached(player.charId)?.inventory ?? []).map((i) => [i.id, i.n]));
+  for (const [id, n] of player.pendingAcquired ?? []) held.set(id, (held.get(id) ?? 0) + n);
+  for (const [id, n] of held) if (n > 0) add(id, Math.min(n, 2), true);
+  return out;
+}
+
 function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolean {
   const hp = parseDynamicStat(body.get('hp'));
   const mp = parseDynamicStat(body.get('mp'));
@@ -665,8 +685,11 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // hundreds (an alchemy loop) raises the maximum past five times the stored one. The records of
       // the running potions say how much; without one this is the step rule's, as before.
       if (k === 'mp' && typeof intel === 'number' && v.b >= 1) {
-        const fortified = fortifiedBy(player, ctx.recordOf, 'fortifyattribute', 'intelligence');
-        if (fortified > 0 && v.b <= (intel + fortified) * MP_MULT_MAX) return v.b;
+        // Finding 1870: and the gear's: a Fortify Intelligence ring on a High Elf Atronach (4.5 times), the Mantle
+        // of Woe (5 times on top). The simulator's own body still says the maximum a moment later.
+        const gear = magickaRaises(ctx, player);
+        const fortified = fortifiedBy(player, ctx.recordOf, 'fortifyattribute', 'intelligence') + gear.int;
+        if ((fortified > 0 || gear.mult > 0) && v.b <= (intel + fortified) * (MP_MULT_MAX + gear.mult)) return v.b;
       }
       // OT3-733 (s431 step 4): FATIGUE IS STRENGTH + WILLPOWER + AGILITY + ENDURANCE, each MODIFIED
       // (creaturestats.cpp setAttribute), so a Damage Strength lowers the base at once and every

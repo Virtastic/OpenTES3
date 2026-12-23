@@ -15,6 +15,7 @@ import { loadConfig, assertMultiplayer, harnessAuthExposure, type Config, type D
 import { logProfileCheck } from './configcheck';
 import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
+import { raiseOfEffects } from './core/brewlimit';
 import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
 import { siteAt, strongholdAt } from './plugins/builtin/strongholds'; // OT3-1063 finding 330
 import { rollContainer, claimedRoll, seedLevStock, restockLevelled } from './core/organic-loot'; // OT3-1607, OT3-1608
@@ -1681,6 +1682,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const d = typeof ench === 'string' ? recordStore.get(ench)?.data as { type?: unknown; effects?: unknown } | undefined : undefined;
       if (d?.type !== 3 || !Array.isArray(d.effects)) return undefined;
       return (d.effects as { magnitudeMin?: number; magnitudeMax?: number }[]).map((e) => [e.magnitudeMin ?? 0, e.magnitudeMax ?? 0] as const);
+    },
+    magickaRaise: (id) => { // finding 1870: a player-made item's enchantment, or the content's record
+      const ench = (recordStore.get(id)?.data as { enchant?: unknown } | undefined)?.enchant;
+      if (typeof ench !== 'string') return contentTable.magickaRaise(id);
+      const d = recordStore.get(ench)?.data as { type?: unknown; effects?: unknown } | undefined;
+      return d && { ...raiseOfEffects(d.effects), worn: d.type === 3 };
     },
     recordOf: (id) => recordStore.get(id), // #359: active-effect adds budgeted by real magnitude
     isKnownItem: (id) => knownItem(id), // P4: invented record ids are dropped

@@ -48,6 +48,19 @@ export function fortifiedBy(player: Pick<Player, 'actives'>, recordOf: RecordOf 
   return sum;
 }
 
+/** Finding 1870: what a player-made record's effects add to the magicka maximum: points of Intelligence, and multiples
+ *  of it (Fortify Maximum Magicka: a tenth each; the enchanter does not offer it, a content record may). */
+export function raiseOfEffects(effects: unknown): { int: number; mult: number } {
+  let int = 0, mult = 0;
+  for (const e of Array.isArray(effects) ? effects as Record<string, unknown>[] : []) {
+    const id = String(e?.['id']).toLowerCase(), m = e?.['magnitudeMax'];
+    if (typeof m !== 'number' || !Number.isFinite(m) || m <= 0) continue;
+    if (id === 'fortifyattribute' && String(e['affectedAttribute']).toLowerCase() === 'intelligence') int += m;
+    else if (id === 'fortifymaximummagicka') mult += m / 10;
+  }
+  return { int, mult };
+}
+
 export interface BrewStats { attributes?: Record<string, number>; skills?: Record<string, number> }
 
 /** The largest magnitude and duration this character's brew of an effect can have, by its base cost. */

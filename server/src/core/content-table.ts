@@ -62,13 +62,15 @@ export const CONTENT_TABLE_SECTIONS: readonly { key: string; impact: string; che
   { key: 'magic', impact: 'the enchanting floor (a custom enchantment\'s cost and its fit in the item\'s capacity are unchecked)',
     check: (d) => nonEmpty((d.magic as { costs?: unknown } | undefined)?.costs) },
 ];
+/** Finding 1870: points of Intelligence, multiples of Intelligence, and whether wearing it is enough. */
+export interface MagickaRaise { int: number; mult: number; worn: boolean }
 const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object.keys(v).length > 0;
 /** Sections only the generator writes: in a set's own content-table.json they win over an
  *  operator's <shared>/content-table.json (a hand-kept copy of them goes stale silently). */
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'questAttacks', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'questAttacks', 'dialogueCalms', 'constantCures', 'magickaRaises', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
   'questCarriers', 'questContainers', 'handsOver', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'soldKept', 'magic']);
 
 interface ContentTableDoc {
@@ -137,6 +139,9 @@ interface ContentTableDoc {
   // OT3-946 (same tool; absent in older tables): item ids whose CONSTANT-effect enchantment cures
   // (Restore Attribute, Cure Disease, Remove Curse): a cause while worn. Vanilla has none.
   constantCures?: string[];
+  // Finding 1870 (same tool; absent in older tables): potion, spell or enchanted item -> [points of Fortify
+  // Intelligence, multiples of Intelligence (Fortify Maximum Magicka), 1 = while worn], at their largest.
+  magickaRaises?: Record<string, [number, number, number]>;
   // OT3-322 (M1): item id -> its true maximum condition (h: weapon/armor health, tool uses) and
   // enchantment charge (ch; only for a non-autocalc enchantment).
   itemMax?: Record<string, { h?: number; ch?: number }>;
@@ -1599,6 +1604,11 @@ export class ContentTable {
   /** OT3-946: is this a content item whose constant-effect enchantment cures (its effects: effectsOf)? */
   isConstantCure(id: string): boolean {
     return this.doc.constantCures?.some((x) => x === id.toLowerCase()) === true;
+  }
+  /** Finding 1870: what a content potion, spell or enchanted item adds to the magicka maximum. */
+  magickaRaise(id: string): MagickaRaise | undefined {
+    const r = ownOf(this.doc.magickaRaises, id);
+    return r && { int: r[0], mult: r[1], worn: r[2] === 1 };
   }
   /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (dialogueFights);
    *  empty when the data has no such line (or the table predates it). */
