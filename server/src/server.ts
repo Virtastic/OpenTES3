@@ -4031,6 +4031,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
     ownsId: (id) => escorts.owns(id), // OT3-271
+    stale: (charId, cellKey, refKey) => escorts.staleFork(charId, cellKey, refKey), // finding 1928
     onLoan: (charIds, cellKey, refKey) => respawnDead.loan(charIds, cellKey, refKey), // finding 1180
     onDead: (charIds, cellKey, refKey, recordId, how) => {
       questLoot.onDead(charIds, cellKey, refKey, recordId, how);
@@ -4110,6 +4111,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const journal = lowerJournal(playerStore.getCached(charId)?.journal);
       return quests.length === 0 ? undefined : quests.some((q) => journal[q] !== undefined);
     },
+    orderedHere: (charId, home, refKey) => effectCheck.orderedHere(home, refKey, charId), // finding 1928
     ahead: (a, b, home, refKey) => effectCheck.aheadOnWalk(home, refKey, a, b, contentTable.phaseRefQuests(home, refKey)), // finding 1600
     guests: (charId) => playerStore.getCached(charId)?.escortGuests,
     setGuest: (charId, refKey, g) => playerStore.update(charId, (doc) => {

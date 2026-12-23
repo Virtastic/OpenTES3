@@ -205,6 +205,8 @@ export interface EscortDeps {
   /** Finding 496: does this character's own journal hold a quest that moves this NPC? undefined = no quest
    *  names it (finding 750: whose it is, is who told it to follow). No such dep = yes. */
   onQuest?(charId: string, home: string, refKey: string): boolean | undefined;
+  /** Finding 1928: does their journal stand exactly where the line was that had this NPC follow them? */
+  orderedHere?(charId: string, home: string, refKey: string): boolean;
   /** Finding 1600: has a quest that moves this NPC, which both hold, gone further for `a` than for `b`? */
   ahead?(a: string, b: string, home: string, refKey: string): boolean;
   /** Finding 496: the character's guest marks, and the write of one (undefined = drop it). */
@@ -252,6 +254,24 @@ export class EscortForks {
       if (!this.theirs(c, home, refKey)) continue; // finding 496: it never followed them
       this.deps.setWait?.(c, refKey, { home, ...(cellKey !== home && pose ? { at: { cell: cellKey, ...pose } } : {}), ...(escortTo ? { escortTo } : {}) });
     }
+  }
+
+  /** Finding 1928: A WALK THE BUILD OF 16 NOVEMBER LEFT IN THE RECORD. It kept no wait and no guest mark, only the walk's id on the
+   *  fact, and that stays when somebody logs out on the way or the server stops: the NPC was following them. Written down
+   *  as this build would have. Without a wait it stood there for good: most quests order the follow once. */
+  private unkept(c: string, home: string, refKey: string, f: Extract<Fact, { t: 'moved' }> | undefined): void {
+    if (!this.deps.waits || this.deps.waits(c)?.[refKey] || this.guest(c, refKey)) return;
+    // No quest names the NPC (a hireling): nobody can tell who hired it from who only lent the walk their world (finding 683).
+    const quest = this.deps.onQuest?.(c, home, refKey);
+    if (quest === undefined || (!quest && !f)) return;
+    if (!quest) this.mark(c, refKey, { home }); // finding 496
+    else this.keepWait([c], home, refKey, f?.cell ?? home, f && { x: f.pos[0], y: f.pos[1], z: f.pos[2], rotZ: f.rot[2] });
+    log('info', 'phase.escort_unkept', { charId: c, home, refKey, at: f?.cell ?? home, guest: !quest });
+  }
+  /** ...and one still in its own cell looks like a fight that is over (fork.ts returned): a walk, if the journal stands at the
+   *  line that ordered it. */
+  staleFork(c: string, home: string, refKey: string): void {
+    if (this.deps.orderedHere?.(c, home, refKey) === true) this.unkept(c, home, refKey, undefined);
   }
 
   /** Finding 745: reads where the copy stands now; false = no live copy. */
@@ -778,6 +798,7 @@ export class EscortForks {
         }
         if (f?.t !== 'moved' || f.id === undefined) continue;
         const { id: _drop, under: _u, ...rest } = f;
+        this.unkept(p.charId, home, refKey, f);
         this.deps.writeFacts([p.charId], home, refKey, rest, false);
         this.count('stale');
         log('info', 'phase.escort_stale', { charId: p.charId, home, refKey, at: f.cell });

@@ -797,6 +797,14 @@ export class EffectCheck {
     return t && target !== undefined ? atWalk(t, target, this.deps.journal(charId)) : undefined;
   }
 
+  /** Finding 1928: does their journal stand at the very stage whose line has this NPC follow? */
+  orderedHere(cellKey: string, refKey: string, charId: string): boolean {
+    const t = this.deps.tables(), target = this.deps.refId(cellKey, refKey)?.toLowerCase();
+    const j = new Map(Object.entries(this.deps.journal(charId) ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
+    return t !== undefined && target !== undefined && ['aifollow', 'aiescort'].some((op) =>
+      (t.byOpTarget.get(`${op}|${target}`) ?? []).some((l) => l.quest !== undefined && j.get(l.quest) === l.index));
+  }
+
   /** Finding 1600: has the walk's own quest gone further for `a`, while `b` still has it open? One that also names the NPC but has
    *  nobody follow it says nothing about the walk (`named`: used where the tables know no walk), nor does an ending of another kind. */
   aheadOnWalk(cellKey: string, refKey: string, a: string, b: string, named: readonly string[]): boolean {
