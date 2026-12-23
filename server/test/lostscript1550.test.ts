@@ -183,6 +183,8 @@ test('finding 1553: who shared a quest\'s enemies out with a friend, and has the
   const trolls = (kills: number, trollsdead: number, stage = 70): PlayerDoc => ({ journal: { BM_FrostGiant1: stage }, kills: { bm_icetroll_fg_uni: kills }, globals: { TrollsDead: trollsdead } });
   assert.deepEqual(run(trolls(8, 4)), [[1553], { trollsdead: 8 }]);
   for (const d of [trolls(7, 4), trolls(8, 8), trolls(8, 4, 80), trolls(8, 4, 0), trolls(9, 9)]) assert.deepEqual(run(d), [[], d.globals]);
+  const open = { ...trolls(8, 7), deathScenes: [{ cell: 'c', ref: 'r', rec: 'bm_icetroll_fg_uni', fx: true as const }] };
+  assert.deepEqual(run(open), [[], open.globals], 'finding 1554: the eighth is still to be read, and nine would be too many for Krish');
   const five = { 'mol gro-shat': 1, 'mazorn gro-gar': 1, 'mus roscius': 1, sorian: 1 };
   assert.deepEqual(run({ journal: { bm_smugglers: 93 }, kills: { ...five, 'gualtierus spurius': 1 } }), [[1553], { smugdead: 5 }]);
   assert.deepEqual(run({ journal: { bm_smugglers: 93 }, kills: { ...five, sorian: 3 } }), [[], undefined], 'four of them, one twice');

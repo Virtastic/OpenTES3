@@ -235,6 +235,7 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
   for (const c of SHARED_OUT) {
     const had = ci(doc.globals, c.global) ?? 0, dead = c.dead.reduce((n, id) => n + Math.min(c.each, killed(id)), 0);
     if (stage(c.quest) < c.from || stage(c.quest) >= c.below || dead < c.need) continue;
+    if (doc.deathScenes?.some((s) => s.fx && !s.done && c.dead.includes(s.rec))) continue; // finding 1554: that death is still to be read, and adds its own
     if (c.stage === undefined) {
       if (had >= c.need) continue;
       putDocGlobal((doc.globals ??= {}), c.global, c.need);

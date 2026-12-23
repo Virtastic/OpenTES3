@@ -1017,6 +1017,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     mode: () => config.sharing.killEffectCheck,
     isKillStage: (a, q, i) => contentTable.isKillStage(a, q, i),
     isKillGlobal: (a, n) => contentTable.isKillGlobal(a, n),
+    reported: (p, kind, what) => { if (p.charId) deathScenes.onEffect(p.charId, kind, what); }, // finding 1554
     isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
     isKillSpell: (a, s) => contentTable.isKillSpell(a, s), // OT3-616: Dagoth Gares' corprus
     ownDeath: (r) => contentTable.effectTables?.ownDeaths?.has(r) === true, // finding 472: Ignatius's robots
@@ -2140,6 +2141,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     at: (p) => (p.pose ? { x: p.pose.x, y: p.pose.y } : undefined),
     livesThere: (p, cellKey, ref) => world.livesInTheirWorld(p, cellKey, ref), // finding 1481
     stagesOf: (rec) => contentTable.deathStagesOf(rec),
+    doesMore: (rec) => contentTable.deathDoesMore(rec), // finding 1554
+    does: (rec, kind, what) => (kind === 'global' ? contentTable.isKillGlobal(rec, what) : contentTable.isKillEffect(rec, kind as 'item' | 'faction' | 'topic')),
     deadIn: (charId, cellKey) => Object.entries(playerStore.getCached(charId)?.facts?.[cellKey] ?? {}).flatMap(([ref, f]) => {
       const stages = f.t === 'dead' ? contentTable.deathStagesAt(ref) : undefined;
       return stages ? [{ ref, stages }] : [];

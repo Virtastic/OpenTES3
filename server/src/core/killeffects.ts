@@ -67,6 +67,8 @@ export interface KillEffectsCtx {
   isKillSpell?(actor: string, spell: string): 'exact' | 'coarse' | false;
   /** OT3-319: is this player in a conversation, or just out of one? Its effects are its own. */
   talking?(p: Player): boolean;
+  /** Finding 1554: `p`'s own engine reports something a death's script may have done. */
+  reported?(p: Player, kind: 'global' | 'item' | 'faction' | 'topic', what: string): void;
   /** The killer's party members this reporter shares the kill with (OT3-90 rule). */
   sharesKill(killerId: number, reporter: Player): boolean;
   /** Finding 472: does a speaker's own script count this record's deaths into a local their journal
@@ -319,6 +321,7 @@ export class KillEffects {
   }
 
   allowGlobal(reporter: Player, name: string, now = Date.now()): boolean {
+    if (reporter.system !== true) this.ctx.reported?.(reporter, 'global', name);
     if (reporter.system === true || this.ctx.mode() === 'off' || this.idle()) return true;
     const linked = (a: string) => this.ctx.isKillGlobal(a, name);
     const d = this.foreignKill(reporter, linked, now, linked);
@@ -364,6 +367,7 @@ export class KillEffects {
    *  Not while the reporter is talking (a dialogue result is theirs). true = apply; items are
    *  only ever counted (nothing can be taken back server-side). */
   allowEffect(reporter: Player, kind: 'item' | 'faction' | 'topic', what: string, now = Date.now()): boolean {
+    if (reporter.system !== true) this.ctx.reported?.(reporter, kind, what);
     if (reporter.system === true || this.ctx.mode() === 'off' || this.deaths.length === 0 || !this.ctx.isKillEffect) return true;
     if (this.ctx.talking?.(reporter) === true) return true;
     const d = this.foreignKill(reporter, (a) => this.ctx.isKillEffect!(a, kind), now);

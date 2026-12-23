@@ -421,6 +421,8 @@ export class ContentTable {
    *  only way out of his room); or the actors an object's OnActivate script counts (finding 694: the
    *  Imperfect's door). Their shared death is a story death (server.ts storyRelevant). */
   private deathStory = new Set<string>();
+  /** The first of these alone: whose own death script does it (finding 1554). */
+  private ownDeathStory = new Set<string>();
   /** Finding 638: the actors a character's quest script sets on each other (analysis.fights of the
    *  client-run scripts, and what those scripts hang on). */
   private scriptFighters = new Set<string>();
@@ -498,6 +500,7 @@ export class ContentTable {
     this.onDeathKinds = new Map();
     this.onDeathSpells = new Map();
     this.deathStory = new Set();
+    this.ownDeathStory = new Set();
     this.scriptFighters = new Set();
     const onActivate: string[] = [];
     const story = new Set<string>();
@@ -593,7 +596,7 @@ export class ContentTable {
         for (const a of row.analysis.deadCounts) if (typeof a === 'string') this.deathStory.add(a.toLowerCase());
       }
       if (run === 'client' && row?.analysis?.onDeath === true && Array.isArray(row.attachedTo) && deathIsStory(row.analysis)) {
-        for (const a of row.attachedTo) if (typeof a === 'string') this.deathStory.add(a.toLowerCase());
+        for (const a of row.attachedTo) if (typeof a === 'string') { this.deathStory.add(a.toLowerCase()); this.ownDeathStory.add(a.toLowerCase()); }
       }
       if (row?.analysis?.onDeath === true && Array.isArray(row.attachedTo)) {
         const kinds = onDeathKindsOf(row.analysis);
@@ -1473,6 +1476,10 @@ export class ContentTable {
   isKillStage(actor: string, quest: string, index: number): boolean {
     const q = quest.toLowerCase();
     return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => k.quest === q && k.index === index);
+  }
+  /** Finding 1554: does `actor`'s own OnDeath do something for one character, and write no stage the scan sees? */
+  deathDoesMore(actor: string): boolean {
+    return this.deathStagesOf(actor) === undefined && (this.countsForCharacter(actor) || this.ownDeathStory.has(actor.toLowerCase()));
   }
   /** OT3-319: does an OnDeath script on `actor` give the player this kind of effect? */
   isKillEffect(actor: string, kind: OnDeathKind): boolean {

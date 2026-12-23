@@ -21,7 +21,9 @@ export const MAX_DEATH_SCENES = 128;
 /** `at`: where the character stood. `had`: their stages of the quests this death writes to, at the death. */
 export interface DeathScene { cell: string; ref: string; rec: string; at?: { x: number; y: number }; had?: Record<string, number>;
   /** Finding 1553: the stage this one is played for, where the scan names none (the script writes it by a count of deaths). */
-  to?: [string, number]; done?: true }
+  to?: [string, number];
+  /** Finding 1554: the script writes no stage. It counts, pays, promotes or moves its killer; that, reported, says it was read. */
+  fx?: true; done?: true }
 export interface DeathSceneDoc { deathScenes?: DeathScene[]; journal?: Record<string, number>; kills?: Record<string, number> }
 export interface Who { id: number; charId: string }
 /** What a death's script writes: quest (lower case) -> its stages; and the records that carry the script. `asked`: the stages of
@@ -41,6 +43,10 @@ export interface DeathSceneDeps<P extends Who> {
   /** Finding 1481: does `p` look at a friend's world now, in which it is alive? Then it stood up again on their page. */
   livesThere?(p: P, cell: string, ref: string): boolean;
   stagesOf(rec: string): DeathStages | undefined;
+  /** Finding 1554: no stage, but something else for this one character. */
+  doesMore?(rec: string): boolean;
+  /** ... and is this (a global, an item, a faction, a topic) what the script on `rec` does? */
+  does?(rec: string, kind: string, what: string): boolean;
   /** The refs of `cell` that are dead for this character alone, and what the script on each of them writes at its death. */
   deadIn(charId: string, cell: string): { ref: string; stages: DeathStages }[];
   finished(quest: string, index: number): boolean;
@@ -65,7 +71,7 @@ export class DeathScenes<P extends Who> {
 
   private static over(s: DeathScene): DeathScene { return { cell: s.cell, ref: s.ref, rec: s.rec, ...(s.to ? { to: s.to } : {}), done: true }; }
   private stagesFor(s: DeathScene): DeathStages | undefined {
-    return s.to ? { quests: new Map([[s.to[0], new Set([s.to[1]])]]), recs: [s.rec] } : this.d.stagesOf(s.rec);
+    return s.to ? { quests: new Map([[s.to[0], new Set([s.to[1]])]]), recs: [s.rec] } : this.d.stagesOf(s.rec) ?? (s.fx ? { quests: new Map(), recs: [s.rec] } : undefined);
   }
 
   private key(charId: string, cell: string, ref: string): string { return `${charId}|${cell}|${ref}`; }
@@ -75,8 +81,10 @@ export class DeathScenes<P extends Who> {
   /** This death is `p`'s own, and their page was just told of it. `cell`: where the actor belongs; `seenIn`: where it fell. */
   onDeath(p: P, cell: string, ref: string, recordId: string, seenIn = cell): void {
     const stages = p.charId ? this.d.stagesOf(recordId.toLowerCase()) : undefined;
-    if (!stages) return;
-    this.file(p.charId, this.scene(p.charId, cell, ref, recordId.toLowerCase(), stages, seenIn === cell ? this.d.at(p) : undefined));
+    const fx = !stages && !!p.charId && !DeathScenes.isSpawn(ref) && this.d.doesMore?.(recordId.toLowerCase()) === true;
+    if (!stages && !fx) return;
+    const s = this.scene(p.charId, cell, ref, recordId.toLowerCase(), stages ?? { quests: new Map(), recs: [] }, seenIn === cell ? this.d.at(p) : undefined);
+    this.file(p.charId, fx ? { ...s, fx } : s);
     this.watch(p, cell, ref, seenIn);
   }
 
@@ -149,6 +157,14 @@ export class DeathScenes<P extends Who> {
   /** `p`'s page wrote this stage: the oldest death still open that writes it has been read. */
   onJournal(charId: string, quest: string, index: number): void {
     const s = this.rows(charId).find((x) => !x.done && this.stagesFor(x)?.quests.get(quest.toLowerCase())?.has(index) === true);
+    if (!s) return;
+    this.file(charId, DeathScenes.over(s));
+    this.watched.delete(this.key(charId, s.cell, s.ref));
+  }
+
+  /** `p`'s page reports a global, an item, a rank or a topic: the oldest open death whose script does that has been read. */
+  onEffect(charId: string, kind: string, what: string): void {
+    const s = this.rows(charId).find((x) => x.fx && !x.done && this.d.does?.(x.rec, kind, what) === true);
     if (!s) return;
     this.file(charId, DeathScenes.over(s));
     this.watched.delete(this.key(charId, s.cell, s.ref));

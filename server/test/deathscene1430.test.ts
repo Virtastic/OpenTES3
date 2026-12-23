@@ -266,6 +266,38 @@ test('finding 1553: a death the login repair owes (its script writes the stage b
   assert.equal(deaths(a), 0, 'once');
 });
 
+// Finding 1554: Lord Dregas Volar's script moves and pays his killer, Karstaag's trolls and the Skaal hunters' trackers count: no stage.
+const COUNTS = { 'script-classes.json': { troll: { run: 'client', attachedTo: ['townsman'], analysis: { onDeath: true, globalsRead: ['trollsdead'], globalsWritten: ['trollsdead'] } } } };
+const REFS2 = { [CELL]: { 'c:50:0': { id: 'townsman' } } };
+test('finding 1554: a death whose script writes no stage but a count: left too soon it is played again, once', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS2, COUNTS), a = await w.join('Avis');
+  await kill(w, a);
+  assert.equal(row(w, a)?.fx, true, 'noted');
+  await w.walk(a, FAR); await settle(300); clear(a);
+  await w.walk(a, CELL);
+  await replayed(a, 'the uncounted one');
+  a.c.sendEvent('GlobalVarUpdate', { name: 'TrollsDead', value: 1 });
+  await until(() => row(w, a)?.done === true, 'counted');
+  clear(a);
+  await w.walk(a, FAR); await w.walk(a, CELL);
+  await settle(1500);
+  assert.equal(deaths(a), 0, 'once');
+});
+test('finding 1554: the count came before they left: nothing is played again', async (t) => {
+  quick(t, 60_000);
+  const w = await groupWorld(t, {}, REFS2, COUNTS), a = await w.join('Avis');
+  await kill(w, a);
+  a.c.sendEvent('GlobalVarUpdate', { name: 'gamehourish', value: 3 });
+  await settle(200);
+  assert.equal(row(w, a)?.done, undefined, 'another global says nothing');
+  a.c.sendEvent('GlobalVarUpdate', { name: 'trollsdead', value: 1 });
+  await until(() => row(w, a)?.done === true, 'counted');
+  await w.walk(a, FAR); clear(a); await w.walk(a, CELL);
+  await settle(1500);
+  assert.equal(deaths(a), 0);
+});
+
 test('finding 1430: stuck from before, where the script only notes the deed (Bedal Alen): the quest it serves is under way', async (t) => {
   quick(t);
   const w = await groupWorld(t, {}, REFS, { ...TABLES, 'story-kills.json': { townsman: [{ quest: 'tr08', index: 170, source: 'info:conspiracy:1' },
