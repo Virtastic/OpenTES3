@@ -137,6 +137,8 @@ The rollback puts the old images on the data the new ones wrote. Rehearsed again
 - **Unseen until the release runs again** (kept in the record, not deleted): items in a companion's pack, an open
   dialogue choice, a waiting escort, a quest target still owed, saved states of scripted items, places marked on the
   world map, what somebody had laid on a body that stood up again (1721). Whoever a quest's script killed is hidden instead of lying there as a body (finding 1490).
+- **Somebody who only looked dead to a bystander** (a death lent to them, findings 1180 and 1956) at the moment of the rollback stays dead for that character
+  while the old build runs, even after they leave. With the release back he stands up again, as their own quest had left him (run against 8093645c's own code).
 - **Do not restore the pre-deploy backup** for any of this: that throws away everything played since the deploy.
 - **The engine pin goes back with the images** (`deploy-compose.sh --set-pin` does it, OT3-2126). If players get
   BAD_ENGINE after a rollback, this is why.

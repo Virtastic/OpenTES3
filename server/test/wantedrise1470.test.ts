@@ -364,3 +364,23 @@ test('finding 2450: the same for what he carries: the report your quest asks for
   await settle(7000);
   assert.equal(s.revives(), 0, `the leader's: ${String(mine)}`);
 });
+
+test('finding 2451: with several dead beside them a player\'s journal is read once in a pass, and anew in the next', async (t) => {
+  const TALK4 = { ...TABLES, 'story-talk.json': Object.fromEntries(['a', 'b', 'c', 'd'].map((x) => [`${x}_dead`, [['parley', 30, 74]]])) };
+  const s = await scene(t, TALK4), { w } = s, p = await w.join('Talker');
+  const doc = w.server.playerStore.getCached(p.charId)!, W = w.server.world as unknown as { sweepDueResets(): void; wantersOf(c: string, k: string, d: unknown): unknown[]; cells: { getCached(c: string): { actorDeaths?: Body } } };
+  let read = 0;
+  const journal: Record<string, number> = { Parley: 10 };
+  doc.journal = new Proxy(journal, { ownKeys: (j) => { read++; return Reflect.ownKeys(j); } });
+  const dead = Object.fromEntries(['a', 'b', 'c', 'd'].map((x, i) => [`c:${900 + i}:1`, { deathNo: 1, atH: 1, rec: `${x}_dead`, by: [] }]));
+  W.cells.getCached(CELL).actorDeaths = dead;
+  read = 0;
+  W.sweepDueResets();
+  assert.equal(read, 1, 'once for the four of them');
+  assert.equal(W.wantersOf(CELL, 'c:900:1', dead['c:900:1']).length, 0);
+  journal['Parley'] = 40;
+  assert.equal(W.wantersOf(CELL, 'c:900:1', dead['c:900:1']).length, 1, 'outside the pass nothing old is kept');
+  read = 0;
+  W.sweepDueResets();
+  assert.ok(read >= 1, 'and the next pass looks again');
+});

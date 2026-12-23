@@ -4407,14 +4407,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     return chars;
   };
   if (config.rules.partyTarget === 'needed') world.lentRoom = (p) => { const to = partyPhaseRef?.lentTo(p); return to !== undefined && to !== p.accountKey; }; // finding 1802
+  const journalNow = (charId: string): Record<string, number> => { // finding 2451
+    const had = world.passJournals?.get(charId);
+    if (had) return had;
+    const j = lowerJournal(playerStore.getCached(charId)?.journal);
+    world.passJournals?.set(charId, j);
+    return j;
+  };
   world.stillToKill = (charId, recordId) => { // finding 1470
     const carries = contentTable.questItemsCarriedBy(recordId).length > 0; // finding 1849: his death is no stage, what he carries is
     if (!carries && !contentTable.hasKillStage(recordId)) return false;
-    const doc = playerStore.getCached(charId), journal = lowerJournal(doc?.journal), have = doc?.kills?.[recordId.toLowerCase()] ?? 0;
+    const doc = playerStore.getCached(charId), journal = journalNow(charId), have = doc?.kills?.[recordId.toLowerCase()] ?? 0;
     return contentTable.killAhead(recordId, journal, have)
       || (carries && have === 0 && contentTable.thingAhead(recordId, journal, (item) => doc?.inventory?.some((i) => i.id.toLowerCase() === item && i.n > 0) === true));
   };
-  world.stillToHear = (charId, recordId) => contentTable.hasStoryTalk(recordId) && contentTable.talkAhead(recordId, lowerJournal(playerStore.getCached(charId)?.journal)); // finding 1605
+  world.stillToHear = (charId, recordId) => contentTable.hasStoryTalk(recordId) && contentTable.talkAhead(recordId, journalNow(charId)); // finding 1605
   world.stoodBy = (by, cellKey) => { // finding 2450
     const accounts = new Set(by.flatMap((c) => { const a = roster.activeForChar(c)?.accountKey; return a ? social.partyMembers(a) : []; }));
     return roster.inWorld().filter((p) => !!p.charId && !!p.accountKey && accounts.has(p.accountKey) && !by.includes(p.charId) && cellsVisible(p.cellKey, cellKey)).map((p) => p.charId);

@@ -10429,6 +10429,13 @@ export class WorldState {
    *  the same writ saw a corpse until somebody else came in. Story resets only (`reset`: their killers keep
    *  them dead by their own fact); every other corpse keeps the cell-entry rule, as vanilla's does. */
   private sweepDueResets(): void {
+    this.passJournals = new Map();
+    try { this.sweepDeadHere(); } finally { this.passJournals = undefined; }
+  }
+  /** Finding 2451: the journals looked at in this pass, in lower case (server.ts stillToKill, stillToHear): once for each player, not
+   *  once for each dead person beside them. Set only while the pass runs; nothing in it writes a journal. */
+  passJournals?: Map<string, Record<string, number>>;
+  private sweepDeadHere(): void {
     const nowH = absGameHours(this.cells.worldM7().time);
     const cells = new Set(this.roster.inWorld().filter((p) => p.system !== true && !p.bot && p.cellKey).flatMap((p) => cellsAround(p.cellKey!)));
     for (const cellKey of cells) {
