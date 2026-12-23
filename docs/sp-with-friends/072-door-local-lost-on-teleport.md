@@ -13,7 +13,7 @@
   is the Cavern of the Incarnate. The door's filed value stays `state 10`. On the next replay of
   that cell's locals (a relog), the 5 s countdown runs again: DisablePlayerControls, then
   Activate, and the player is pulled back inside. In the chapel and Helseth doors, `done`
-  is lost, which does no harm. Chargen drops were only warn noise, because nothing a character
+  is lost, which does no harm (kept, it did: [2280](2280-a-door-that-opened-once-was-dead-at-the-next-login.md)). Chargen drops were only warn noise, because nothing a character
   writes in chargen is filed.
 - **Fix (unbaked, peer):** for 5 s after a cell change, a write that names the cell just left
   (`prevCellKey`, `cellChangedAt`) is still accepted. refClaim takes a `seeFrom` cell for that

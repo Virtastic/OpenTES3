@@ -287,6 +287,11 @@ export function wakesOnShow(text) {
  *  PlaceItem of; null for a script that may start from zero. */
 const FRESH_ZERO = /^(?:onactivate|ondeath|onmurder|onknockout|onpc\w+|getattacked|hitonme\b.*|menumode)$/;
 const LASTING = /^(?:(?:"[^"]+"|[^\s"]+?)\s*->\s*)?(?:enable|disable|journal|additem|removeitem|placeitem|placeitemcell|placeatpc|placeatme|positioncell|position|lock|unlock|setdelete|startscript|startcombat|forcegreeting|resurrect|cast|explodespell|addspell|removespell|becomewerewolf|undowerewolf|raiserank|pcraiserank|pcjoinfaction|pcexpell|pcclearexpelled|gotojail|drop|ai(?:follow|escort)\w*|aitravel|aiwander|disable(?:player|teleport)\w*|mod(?!region)\w+|set(?!pos\b|angle\b|atstart\b)\w+)\b/i;
+/* Finding 2280: THE CLICK IS SUCH AN EFFECT TOO. A script that has once asked OnActivate gets every click on its object until it
+ *  calls Activate. chapeldoorScript lets the player through itself the first time (`set done to 1, Activate`) and returns before
+ *  the question ever after, so the door is a plain door again. On a new page it had asked before `done` came back, and then asked
+ *  no more: nobody opened the door to Almalexia. Only for a script that calls Activate: the others keep their object shut. */
+const CLICK = '@click';
 const COMPARE = { '==': (a, b) => a === b, '=': (a, b) => a === b, '!=': (a, b) => a !== b, '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b };
 export function actsFromZero(text) {
   const locals = new Set(), later = new Map(); // later: local -> the numbers the script gives it
@@ -317,6 +322,7 @@ export function actsFromZero(text) {
       const v = p.own.get(what);
       return v === undefined ? {} : { is: holds(v, n) };
     }
+    if (what === 'onactivate') reached.add(CLICK); // finding 2280
     if (FRESH_ZERO.test(what)) return { is: holds(0, n) };
     if (what === 'getbuttonpressed') return { is: holds(-1, n) };
     return { what, holds: (x) => holds(x, n), n };
@@ -368,10 +374,10 @@ export function actsFromZero(text) {
     walk(root, 0, { own, said: new Map() }, () => {});
     return steps > 20_000 ? undefined : reached;
   };
-  const again = new Set(), fresh = from(new Map([...locals].map((x) => [x, 0]))) ?? new Set();
+  const again = new Set(), opens = /^\s*activate\b/im.test(text), fresh = from(new Map([...locals].map((x) => [x, 0]))) ?? new Set();
   if (fresh.size > 0) for (const [name, values] of later) for (const v of values) {
     const then = v !== 0 && locals.has(name) ? from(new Map([[name, v]])) : undefined;
-    if (then) for (const x of fresh) if (!then.has(x)) again.add(x);
+    if (then) for (const x of fresh) if (!then.has(x) && (x !== CLICK || opens)) again.add(x);
   }
   return again.size > 0 ? { locals: [...locals].sort(), gives: [...new Set([...again].flatMap((x) => /\b(?:additem|placeitem)[\s,]+(?:"([^"]+)"|([^\s",]+))/i.exec(x)?.slice(1).filter(Boolean) ?? []).map((x) => x.toLowerCase()))].sort(),
     ...([...again].some((x) => /^(?:(?:"[^"]+"|[^\s"]+?)\s*->\s*)?lock\b/i.test(x)) ? { locks: true } : {}) } : null; // finding 1411
