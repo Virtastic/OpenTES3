@@ -9267,7 +9267,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 #omw-social .content{ flex:1; overflow-y:auto; padding:10px 14px 16px; overflow-wrap:break-word; }
 /* Finding 1944: a letter's head is the only place its subject stands: all of it, on as many lines as it takes. */
 #omw-social .card[data-mail] .nm{ white-space:normal; }
-#omw-social .seg{ display:inline-flex; border:1px solid var(--mw-frame-lo, #2e2416); }
+#omw-social .seg{ display:inline-flex; flex-wrap:wrap; border:1px solid var(--mw-frame-lo, #2e2416); }
 #omw-social .seg button{ background:rgba(20,15,9,.8); color:var(--faint); border:none; border-right:1px solid var(--mw-frame-lo, #2e2416); padding:4px 13px;
   cursor:pointer; font:inherit; font-size:15px; letter-spacing:.03em; }
 #omw-social .seg button:last-child{ border-right:none; }
@@ -9298,9 +9298,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 #omw-social .note{ color:var(--faint); font-size:15px; line-height:1.45; margin-top:8px; }
 /* Settings rows: label on the left, the control on the right, matching the person rows'
    alignment so the tab does not read as a different panel. */
-#omw-social .setrow{ display:flex; align-items:center; justify-content:space-between;
-  gap:12px; padding:7px 4px; border-bottom:1px solid var(--line-soft); }
+#omw-social .setrow{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:6px 12px; padding:7px 4px; border-bottom:1px solid var(--line-soft); }
 #omw-social .setlbl{ font-size:16px; }
+/* Finding 1947: the two sides of a trade stand one below the other where the window is too narrow for both. */
+#omw-social .sides{ display:grid; grid-template-columns:repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap:12px; }
 #omw-social select{ font:inherit; font-size:15px; color:var(--ink); background:var(--mw-fill-sunken, rgba(0,0,0,.55));
   border:1px solid var(--mw-frame-lo, #2e2416); border-radius:0; padding:3px 6px; }
 @media (max-width:560px){
@@ -11196,15 +11198,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         var line = function(i){ return (i.n > 1 ? i.n+' × ' : '') + esc(nameOf[String(i.id).toLowerCase()] || i.id); };
         var stage = function(s){ return pageT(s === 2 ? 'page.trade.st_accepted' : s === 1 ? 'page.trade.st_locked' : 'page.trade.st_choosing'); };
         sec.appendChild(el('h3',null,pageT('page.trade.with', { name: esc(tr.with) })));
-        var cols = el('div'); cols.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:12px';
+        var cols = el('div','sides');
         var mineCol = el('div','card'), theirCol = el('div','card');
         mineCol.style.display = theirCol.style.display = 'block';
         mineCol.appendChild(el('div','st',pageT('page.trade.you_give', { stage: stage(tr.myStage) })));
         var offered = {}; lst(tr.mine).forEach(function(i){ offered[String(i.id).toLowerCase()] = i.n; });
         var inputs = [];
         lst(tr.inv).forEach(function(i){
-          var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
-          var q = document.createElement('input'); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
+          var r = el('div'); r.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;margin:2px 0';
+          var q = document.createElement('input'); q.type = 'number'; q.min = 0; q.max = i.n; q.style.cssText = 'width:4.5em;flex:none';
           q.value = offered[String(i.id).toLowerCase()] || 0;
           omwField(q, 'trade:' + tr.with + ':' + String(i.id).toLowerCase(), true);
           q.onkeydown = function(e){ e.stopPropagation(); };

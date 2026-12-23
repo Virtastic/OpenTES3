@@ -135,3 +135,11 @@ test('1946: B on a controller closes the window on top, A answers a message box'
   assert.equal(omwPadButton(dlg('omw-social'), b, 5000), null);
   assert.equal(omwPadButton(null, b, 5000), null);
 });
+
+test('1947: a narrow window: the sides of a trade and a row of Settings break, nothing runs out sideways', opts, () => {
+  assert.match(html, /#omw-social \.sides\{ display:grid; grid-template-columns:repeat\(auto-fit, minmax\(min\(210px, 100%\), 1fr\)\)/);
+  assert.match(html, /var cols = el\('div','sides'\);/);
+  assert.ok(!html.includes('grid-template-columns:1fr 1fr'), 'a fixed pair of columns is as wide as its longest word');
+  assert.match(html, /#omw-social \.setrow\{ display:flex; flex-wrap:wrap;/);
+  assert.match(html, /#omw-social \.seg\{ display:inline-flex; flex-wrap:wrap;/);
+});

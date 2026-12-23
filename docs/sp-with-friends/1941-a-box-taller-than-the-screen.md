@@ -8,7 +8,7 @@
 - **Who:** players with a scaled or small screen. Enter and Escape still answered a confirmation. **Severity:** medium.
 - **Fix (OT3-2999):** the boxes scroll from their top. In a confirmation only the text scrolls (wheel, arrows, Page Up and
   Down), so its buttons are always in view.
-- **Proof:** `pagewindows1940.test.ts`; measured in Chromium, every button can be reached: the confirmation at 911x422 in
-  English, German and French, a 500-letter reason at 911x422, 1024x468 and 853x390 in German and French, the handle picker at
-  911x422 and 853x390.
+- **Proof:** `pagewindows1940.test.ts`; measured in Chromium, every button can be reached: the confirmation at 911x422,
+  a 500-letter reason at 911x422, 1024x468 and 853x390, the handle picker at 911x422 and 853x390. In English: there are no
+  German or French texts yet (`server/src/l10n/de.json` and `fr.json` are empty).
 - **Ships with:** the page (engine image). The live build 8093645c has it.
