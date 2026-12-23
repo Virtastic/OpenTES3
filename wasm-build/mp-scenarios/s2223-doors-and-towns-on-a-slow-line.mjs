@@ -11,8 +11,8 @@
 //   gindrala  set down in Gindrala Hleran's house in Ald-ruhn (49 pieces, 2.4 MB), which nobody named (PositionCell);
 //   aldruhn   at once out of its only door into the town.
 // JUDGED, a step at a time: the reads that waited for files, from the step's first moment until SETTLE_S after the new place is there. FAIL when the
-// shipped pass used no exact bytes, a read was given up, a file is said missing that the other pass had, a step waited longer than with whole
-// pieces, or all four together waited more than MOST of it.
+// shipped pass used no exact bytes, a read was given up, a file is said missing that the other pass had, a step waited over SLOWER_S longer than
+// with whole pieces (0.5 s and more is printed), or all four together waited more than MOST of it.
 // NOT JUDGED when ?exact=0 used exact bytes all the same, or when the whole pass waited less than LEAST_S: then the files were here already.
 // PRINTED: for each step the wait, the longest read, the engine's own line ([cell] load: ms in all, sfsStallMs of it for files), and how long the door
 // had been in reach before it was used.
@@ -36,12 +36,14 @@ export const LINE = { latencyMs: 40, kbps: 25_000, line: true };
 export const SETTLE_S = 6;
 /** The shipped pass may wait this share of the other's time; under LEAST_S there was nothing to win. */
 export const MOST = 0.5, LEAST_S = 6;
+/** One step may be this much slower: a neighbour's file can come one step later than with its whole piece. */
+export const SLOWER_S = 1.5;
 export const CLAGIUS = 'Balmora, Clagius Clanler: Outfitter', GINDRALA = "Ald-ruhn, Gindrala Hleran's House";
 /** Where the doors lead out (the retail doors' own landings), and a spot before Gindrala's door. server/test/s2223plan.test.ts holds them to the files. */
 export const AT = { balmora: { x: -24136, y: -14911, z: 643 }, gindrala: { x: 0, y: -240, z: -32 } };
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'harness-out', 's2223');
 
-/** ours, whole: { steps: { <name>: { s, n, most } }, exact, readErrors, lost }. { skip } or { bad: [...], said }. */
+/** ours, whole: { steps: { <name>: { s, n, most } }, exact, readErrors, lost }. { skip } or { bad: [...], slower: [...], said }. */
 export function judge(ours, whole) {
   const sum = (x) => Math.round(Object.values(x.steps).reduce((a, w) => a + w.s, 0) * 10) / 10, a = sum(ours), b = sum(whole);
   if (whole.exact) return { skip: `?exact=0 used exact bytes all the same (${whole.exact} reads)` };
@@ -51,9 +53,13 @@ export function judge(ours, whole) {
   const lost = ours.lost.filter((l) => !whole.lost.includes(l));
   say(lost.length, `${lost.length} files missing: ${lost.slice(0, 5).join('; ')}`);
   if (!bad.length && b < LEAST_S) return { skip: `with whole pieces the four steps waited only ${b} s for files: they were here already` };
-  for (const [k, w] of Object.entries(ours.steps)) say(whole.steps[k] && w.s > whole.steps[k].s + 0.5, `${k}: ${w.s} s of waiting for files, with whole pieces ${whole.steps[k]?.s} s`);
+  const slower = [];
+  for (const [k, w] of Object.entries(ours.steps)) {
+    const more = whole.steps[k] ? w.s - whole.steps[k].s : 0, m = `${k}: ${w.s} s of waiting for files, with whole pieces ${whole.steps[k]?.s} s`;
+    if (more > SLOWER_S) bad.push(m); else if (more > 0.5) slower.push(m);
+  }
   say(b >= LEAST_S && a > b * MOST, `${a} s of waiting in all four steps, with whole pieces ${b} s`);
-  return { bad, said: `${a} s of waiting for files in four steps against ${b} s` };
+  return { bad, slower, said: `${a} s of waiting for files in four steps against ${b} s` };
 }
 
 async function pass(ctx, name, query) {
@@ -106,6 +112,7 @@ export default async function run(ctx) {
     all.whole = await v.need('the pass with whole pieces', () => pass(ctx, 'whole', '&exact=0'));
     writeFileSync(join(OUT, 'index.json'), JSON.stringify(all, null, 1));
     const r = judge(all.exact, all.whole);
+    for (const m of r.slower ?? []) ctx.log(`slower, not judged: ${m}`);
     if (r.skip) v.skip(2074, r.skip);
     else if (r.bad.length) for (const b of r.bad) v.fail(2074, b);
     else v.ok(2074, r.said);

@@ -11,7 +11,7 @@ const NAME = 's2223-doors-and-towns-on-a-slow-line.mjs', FILE = join(SCEN_DIR, N
 interface P { x: number; y: number; z: number }
 interface Wait { s: number; n: number; most: number }
 interface Got { steps: Record<string, Wait>; exact: number; readErrors: number; lost: string[] }
-interface Scen { judge(a: Got, b: Got): { skip?: string; bad?: string[] }; AT: { balmora: P; gindrala: P }; CLAGIUS: string; GINDRALA: string }
+interface Scen { judge(a: Got, b: Got): { skip?: string; bad?: string[]; slower?: string[] }; AT: { balmora: P; gindrala: P }; CLAGIUS: string; GINDRALA: string }
 const w = (s: number): Wait => ({ s, n: Math.ceil(s), most: s / 2 });
 const steps = (a: number, b: number, c: number, d: number) => ({ balmora: w(a), clagius: w(b), gindrala: w(c), aldruhn: w(d) });
 const whole: Got = { steps: steps(20, 6, 12, 15), exact: 0, readErrors: 0, lost: ["Failed to load 'meshes/always.nif'"] };
@@ -24,6 +24,9 @@ test('s2223 passes the figures of the finding and names each thing that is wrong
   assert.match(bad({ readErrors: 2 })[0]!, /2 reads were given up/);
   assert.match(bad({ lost: [...whole.lost, "Failed to load 'meshes/b.nif'"] })[0]!, /^1 files missing: .*b\.nif/);
   assert.match(bad({ steps: steps(6, 8, 1, 2) })[0]!, /^clagius: 8 s/);
+  const bit = s.judge({ ...ours, steps: steps(6, 7.2, 1, 2) }, whole);
+  assert.deepEqual(bit.bad, [], 'a file that came one step later');
+  assert.match(bit.slower![0]!, /^clagius: 7\.2 s/);
   assert.match(bad({ steps: steps(18, 5, 10, 12) })[0]!, /^45 s of waiting in all/);
   assert.match(s.judge(ours, { ...whole, exact: 4 }).skip!, /all the same/);
   const idle = { ...whole, steps: steps(1, 0, 1, 1) };
