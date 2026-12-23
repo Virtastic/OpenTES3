@@ -62,6 +62,15 @@ namespace
             + Misc::Rng::rollDice(static_cast<int>(effect.mMaxMagnitude - effect.mMinMagnitude + 1), prng);
     }
 
+    // The effects whose sum over their frames stays on a character when they are over (health, magicka and fatigue have
+    // the bar channel between a player's two engines).
+    bool staysOnTheSheet(const ESM::ActiveEffect& effect)
+    {
+        return effect.mEffectId == ESM::MagicEffect::DamageAttribute || effect.mEffectId == ESM::MagicEffect::DamageSkill
+            || effect.mEffectId == ESM::MagicEffect::RestoreAttribute
+            || effect.mEffectId == ESM::MagicEffect::RestoreSkill;
+    }
+
     // Finding 1131: a disease of a player is on two engines, the owner's and the sim peer's. Each rolled its own drain,
     // and again at every login; the character and the disease make the roll now. Nobody else's roll changes: outside a
     // multiplayer session the player has no key, and an NPC never has one.
@@ -79,6 +88,13 @@ namespace
         }
         if (const auto told = MWMechanics::toldWornRoll(target, spellParams, effect)) // finding 916
             return *told;
+        if (effect.mMinMagnitude != effect.mMaxMagnitude && staysOnTheSheet(effect)) // finding 1520
+        {
+            const bool player
+                = !MWMP::characterOf(target.getCellRef().getRefNum(), target == MWMechanics::getPlayer()).empty();
+            if (MWMP::keepsRoll(player, (effect.mFlags & ESM::ActiveEffect::Flag_Applied) != 0, effect.mMagnitude))
+                return effect.mMagnitude;
+        }
         return roll(effect);
     }
 

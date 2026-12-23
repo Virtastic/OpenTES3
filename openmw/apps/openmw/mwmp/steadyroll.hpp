@@ -42,6 +42,14 @@ namespace MWMP
         hash ^= hash >> 33;
         return min + static_cast<float>(hash % static_cast<std::uint64_t>(span));
     }
+
+    /// Finding 1520: Damage Attribute and its like add up over the frames, each with a new roll. A player's other engine
+    /// is told one of those rolls (the effect relay) and adds that up, so the two sums differed. On a player the first
+    /// roll stands for the whole effect. `last` is the effect's size in the frame before; 0 is a frame of no length.
+    inline bool keepsRoll(bool player, bool applied, float last)
+    {
+        return player && applied && last > 0.f;
+    }
 }
 
 #endif
