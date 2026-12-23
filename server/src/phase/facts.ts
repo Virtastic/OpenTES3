@@ -44,6 +44,7 @@ import { withInvDelta, type Item } from './inventory';
 import { DEATH_POSES } from './deathposes';
 import { arrivalViewerFacts, bodyHere, crossCell, farCell, foreignOf, type ArrivalRow, placedHere } from './relocate';
 import { LEVEL, layer, layersOf } from './layers';
+import { log } from '../log';
 
 /** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`.
  *  Finding 760: `under` = what earlier effects left on the same ref (layers.ts): always of a lower
@@ -84,7 +85,9 @@ export type CellFacts = Record<string, Fact>;
  *  (the refs a quest can change, a bounded number from the tables) through setFact's `perCellCap`,
  *  so a quest-heavy cell (Raven Rock's -24,19: 180 phase refs) never refuses a quest's own fact. */
 export const MAX_FACTS_PER_CELL = 256;
-export const MAX_FACT_CELLS = 512;
+// Finding 1456: more than the retail game can fill. Its quests change something in 531 cells and people who die per
+// character stand in 913, 1,050 together; at 512 a long game stopped there: no later quest changed a new cell again.
+export const MAX_FACT_CELLS = 2048;
 export const MAX_INV_DELTA_ITEMS = 64;
 const MAX_KEY_LEN = 128;
 
@@ -211,8 +214,9 @@ export function setFact(store: FactStore, charId: string, cellKey: string, refKe
   const cap = Math.max(MAX_FACTS_PER_CELL, perCellCap);
   const cur = store.getCached(charId)?.facts;
   const cell = cur?.[cellKey];
-  if (!cell && Object.keys(cur ?? {}).length >= MAX_FACT_CELLS) return false;
-  if (!(cell && refKey in cell) && Object.keys(cell ?? {}).length >= cap) return false;
+  const full = !cell && Object.keys(cur ?? {}).length >= MAX_FACT_CELLS ? 'cells'
+    : !(cell && refKey in cell) && Object.keys(cell ?? {}).length >= cap ? 'refs' : undefined;
+  if (full) { log('warn', 'phase.facts_full', { charId, cellKey, refKey, fact: fact.t, full }); return false; } // finding 1456: a lost quest step
   let ok = true;
   store.touchFacts?.(charId, cellKey); // before the write: the mark is what tells it which row
   store.update(charId, (doc) => {

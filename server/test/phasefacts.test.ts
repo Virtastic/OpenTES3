@@ -4,6 +4,8 @@
 // overlays. No facts anywhere: every hook answers undefined and the peer body is today's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { srcMatch } from './srcassert';
 import {
   PhaseIndex, phaseKeyOf, overlayOf, setFact, clearFact, canonical,
@@ -14,6 +16,7 @@ import { ContentTable } from '../src/core/content-table';
 import { startServer } from '../src/server';
 import { cellsVisible } from '../src/core/movement';
 import { TestClient, tmpDataDir } from './helpers';
+import { MW, ROOT } from './esmfacts';
 
 const PEER_PASS = 'peer-secret-1';
 const moved: Fact = { t: 'moved', cell: '1,2', pos: [1, 2, 3], rot: [0, 0, 1.5] };
@@ -69,6 +72,21 @@ test('fact writes flush soon (like other progress), validate, and enforce caps',
   assert.equal(clearFact(t, 'c2', 'X', 'c:1:0'), true);
   assert.equal(clearFact(t, 'c2', 'X', 'c:1:0'), false);
   assert.deepEqual(t.docs.get('c2'), {});
+});
+
+// OT3-1063 finding 1456: past 512 cells every further quest change in a new cell was refused, for good and without a word.
+// Any townsperson dies per character (OT3-270), so each cell one of them stands in can hold a fact.
+test('finding 1456: one character may keep facts in every cell of the retail game that can hold one', { skip: !MW && 'no retail data' }, async () => {
+  const { loadDialogue } = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'dialogue-filter.mjs')).href) as
+    { loadDialogue: (f: string[]) => { npcs: Map<string, { fight: number }>; placed: Map<string, { id: string; cell: string }> } };
+  const db = loadDialogue(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((x) => join(MW!, x)));
+  const cells = new Set<string>();
+  for (const [, r] of db.placed) if ((db.npcs.get(r.id)?.fight ?? 100) < 80) cells.add(r.cell);
+  assert.ok(cells.size > 800, `read ${cells.size} cells with people in them`);
+  const s = memStore();
+  let refused = 0;
+  for (const c of cells) if (!setFact(s, 'c1', c, 'c:1:0', { t: 'dead' })) refused++;
+  assert.equal(refused, 0, `${refused} of ${cells.size} cells refused`);
 });
 
 test('OT3-445: a cell with many phase refs gets a larger fact cap, never a smaller one', () => {

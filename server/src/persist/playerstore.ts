@@ -73,7 +73,7 @@ const PLAYER_MIGRATIONS = [
   {
     // OT3-278: a character's FACTS get their own rows, one per (character, cell), so a flush
     // rewrites the cells that changed instead of the whole doc. Facts are the biggest and
-    // fastest-growing field (capped at 512 cells x 256 refs: ~15 MB of JSON), and the whole-doc
+    // fastest-growing field (then capped at 512 cells x 256 refs: ~15 MB of JSON), and the whole-doc
     // rewrite measured 22 ms for a 1 MB doc and 390 ms for 15 MB, all on the event loop.
     // player_rev stamps every write, so a boot-time intent replay (persist/atomic.ts) never
     // writes an older image over a doc another world has written since.

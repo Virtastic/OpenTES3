@@ -14,7 +14,7 @@ import { startServer } from '../src/server';
 import { AdminAudit } from '../src/core/admin-audit';
 import { FactAdmin, type FactAdminDeps } from '../src/phase/factadmin';
 import { buildEffectTables } from '../src/phase/effectcheck';
-import { peerKeyOf, type CellFacts } from '../src/phase/facts';
+import { MAX_FACTS_PER_CELL, MAX_FACT_CELLS, peerKeyOf, type CellFacts } from '../src/phase/facts';
 import type { Player } from '../src/core/players';
 import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 
@@ -157,7 +157,7 @@ test('list: authorised, grouped by cell with ids, stages, names, totals, caps an
   assert.equal(l.total, 2);
   assert.equal(l.cellCount, 1);
   assert.equal(l.maxInCell, 2);
-  assert.deepEqual(l.limits, { perCell: 256, cells: 512 });
+  assert.deepEqual(l.limits, { perCell: MAX_FACTS_PER_CELL, cells: MAX_FACT_CELLS });
   assert.equal(l.cells[0]!.cellName, 'Test Field');
   assert.deepEqual(l.cells[0]!.facts, [
     { refKey: NPC_A, id: 'npc_a', name: 'npc_a', fact: { t: 'dead' }, stages: ['q_a:20'] },
