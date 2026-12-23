@@ -64,7 +64,8 @@ only, Balmora on one integrated one. Nobody with a small integrated GPU played t
 | Apple | 53, 23 s | 74% | 11% | 1% | 13% |
 | UHD 605 | 10, 5 s | 10% | 0 | **59%** | 31% |
 
-Of 99 waits on these machines that the log names (over 0.3 s), 59 were voices and music, 20 meshes, 16 textures. "Neither" holds the
+Of 99 waits on these machines that the log names (over 0.3 s), 59 were voices and music, 20 meshes, 16 textures. In the release build no voice and no track
+can stop the picture ([1667](../sp-with-friends/1667-battle-music-and-cries-began-late.md) has the way from the open to the read). "Neither" holds the
 collector and Lua: at most 15 s in all, not told apart.
 
 **The causes by time lost.** Lost = what is missing to 30 fps, over all machines. A stop inside an otherwise fast window hardly counts there,

@@ -83,3 +83,21 @@ test('finding 1768: what a blow is heard by comes with them, the voices of the c
   for (const id of ['rat moan', 'mudcrab roar', 'cliff racer scream', 'skeleton moan']) assert.ok(idle.test(records.get(id) ?? ''), `${id}: ${records.get(id)}`);
   assert.ok(voices.length > 150 && voices.reduce((n, [, z]) => n + z, 0) < 14e6, `${voices.length} files`);
 });
+
+// Finding 1667: nothing stops for a voice or a track any more (920, 921), but it began late where no list had named it.
+test('finding 1667: the cries of pain and the battle music come ahead, behind everything the game would stop for', { skip: noPage }, () => {
+  const html = readFileSync(join(PLAY, 'index.html'), 'utf8');
+  const creatures = html.search(/__omwPrefetch\(StreamFS\.mounted\(\/\^\\\/mwdata\\\/sound\\\/cr/);
+  const hits = /__omwPrefetch\(StreamFS\.mounted\((\/[^\n]*?hit_[^\n]*?\/i)\)\.map\(.{0,60}\)\.join\(String\.fromCharCode\(10\)\), 9\)/.exec(html);
+  assert.ok(hits, 'the cries, in idle time'); assert.ok(creatures > 0 && hits.index > creatures, 'behind the voices of the creatures, which do stop the game');
+  const cry = vm.runInNewContext(hits[1]!) as RegExp;
+  for (const f of ['d/m/Hit_DM001.mp3', 'k/f/hit_KF012.mp3']) assert.ok(cry.test('/mwdata/Sound/Vo/' + f), f);
+  for (const f of ['d/m/Hlo_DM001.mp3', 'Misc/hit_x.mp3', 'd/m/Atk_DM001.mp3']) assert.ok(!cry.test('/mwdata/Sound/Vo/' + f), f);
+  const battle = /StreamFS\.fetchAhead\(StreamFS\.mounted\((\/[^\n]*?battle[^\n]*?\/i)\)\.map\(function\(p\)\{ return \{ path: p \}; \}\), false\)/.exec(html);
+  assert.ok(battle && battle.index > hits.index, 'the battle music, a piece at a time, last');
+  const re = vm.runInNewContext(battle[1]!) as RegExp;
+  assert.ok(re.test('/mwdata/Music/Battle/MW battle 1.mp3') && !re.test('/mwdata/Music/Explore/mx_explore_1.mp3'));
+  if (noData) return;
+  const all = [...sounds()].filter(([p]) => cry.test(p)), mb = all.reduce((n, [, z]) => n + z, 0) / 1e6;
+  assert.ok(all.length > 250 && mb < 3, `${all.length} files, ${mb.toFixed(1)} MB`);
+});
