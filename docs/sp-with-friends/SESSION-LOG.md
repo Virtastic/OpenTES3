@@ -2245,3 +2245,23 @@ By reading, over all 1207 scripts of the three masters; what looked wrong was th
 
 Reloads in the middle of a trade, a training, a made spell, a level-up, a trip, a death or a message box all have findings already (040, 092,
 135, 243, 556, 738, 913, 1270) and were not played again. Not looked at: the same table with script classes off beyond what 818, 1390 and 1391 say.
+
+## Pass 210 (2026-12-23): script classes off, the background tab, and limits that lose progress without a word; findings 1455 to 1457
+
+Read and counted in the files of the three masters; what looked wrong was then shown with a test. None of it has been played.
+
+| Looked at | Result |
+|---|---|
+| Classes off: 173 page scripts on placed objects that start again from zero at a login and are not filed | about 45 read in full: nearly all find their place again from the journal or a death, or only greet once more |
+| Of these, the 22 that hide their object while a memory is empty | 1457 (Taren Andoren); the other 21 are kept or put themselves right |
+| Classes on: who gets one of the 32 places a page files | 1455 |
+| Background tab: a quest scene, an escort, a fight, a speech that holds the controls | no new fault. A worker keeps the page going, poses are held and sent on return, "arrived" and the end of a speech hold (703, 920, OT3-682, 1090) |
+| Limits: cells with a character's own changes (512) | 1456 |
+| Limits: what people and scripts remember | enough: at most about 3,040 values against 4,000; 59 global scripts with variables against 64 |
+| Limits: script orders a minute, for a stage that sets a crowd fighting | enough: 14 fighters in the fullest cell against 60 |
+| Limits: a trade of more than 32 kinds of item | the report is cut, but it only explains where items came from (observe); the items and the gold go their own way |
+| Things that assume one player | compared with the index only: sleep, jail, disease, vampires, training, trips, companions, soul gems all have findings. Nothing new was read there |
+
+Low, not fixed: beyond 500 people whose opinion of a character changed, the oldest opinion is forgotten; beyond 256 kinds of stolen goods, some
+marks of theft (in the thief's favour). With classes off the centurion of Baladas follows again after each login. A page files only its own cell, so a
+script that acts just across an outdoor border is not filed until the player crosses it.

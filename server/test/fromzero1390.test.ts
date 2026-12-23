@@ -87,13 +87,17 @@ test('findings 1390 and 1391 on the retail masters', { skip }, async () => {
   table.setClientLocalRefs(scanned.clientLocals);
   table.setScriptClasses(c as never);
   const named = ownLocalScriptIds(table.scriptClasses, table.scriptsToKeep());
-  // 131: Hircine's opening speech; 787 and 1270: the bear's pack; 887: the statues of the maze; 1390: Maryn's chest; 1410: Azura, twice, and the riekling; 1411: Uryn's door.
+  // 131: Hircine's opening speech; 787 and 1270: the bear's pack; 887: the statues of the maze; 1390: Maryn's chest; 1410: Azura, twice, and the riekling; 1411: Uryn's door; 1457: Taren Andoren.
   const days = new Set(table.dayKeeperScripts); // finding 1280
   assert.ok(named.includes('expelledmg'), 'the day keepers stay');
   assert.deepEqual(named.filter((id) => !days.has(id)).sort(), ['azuraend', 'beastbearscript', 'colony_door_uryn', 'colonychestmaryn', 'daedraboethiah2', 'forcefieldscript', 'glenmorilravencave', 'hircine1script',
-    'karrodguardscript', 'lorkhanheart', 'powerboxscript', 'prisonerscript', 'puzzlecanal', 'redorancouncilor', 'rockslide', 'sotha_sothasil', 'spuriousscript', 'therdonscript',
+    'karrodguardscript', 'lorkhanheart', 'powerboxscript', 'prisonerscript', 'puzzlecanal', 'redorancouncilor', 'rockslide', 'sotha_sothasil', 'spuriousscript', 'tarenscript', 'therdonscript',
     'treesriekscript', 'tribend', 'ulfgarghostscript', 'weatherpowerscript', 'werestatue1script', 'werestatue2script'], 'filed with script classes off');
   assert.ok(!named.includes('lookoutscript'), 'not every script');
   const canal = Object.entries(scanned.clientLocals['vivec, puzzle canal, center'] ?? {}).find(([, id]) => id === 'puzzlecanal')![0];
   assert.deepEqual([...(table.memberRestoreOf(canal) ?? [])].sort(), ['state', 'timer']);
+  // Finding 1457: Taren Andoren hides with an empty memory and shows himself at MS_Adulterer 10 only; his walk is at 20.
+  const taren = Object.values(scanned.clientLocals).flatMap((o) => Object.entries(o)).filter(([, id]) => id === 'tarenscript');
+  assert.equal(taren.length, 1);
+  for (const l of ['doonce', 'enabled', 'walkstate']) assert.ok(table.memberRestoreOf(taren[0]![0])?.has(l), l);
 });

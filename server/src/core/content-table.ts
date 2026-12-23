@@ -323,6 +323,10 @@ export function ownLocalScriptIds(table: ScriptClassLists | undefined, patterns:
   return table.client.filter((id) => hit(id.toLowerCase()));
 }
 
+/** Finding 1457: scripts no rule of the scanner names that must not forget either. Taren Andoren (MS_Adulterer) hides while his
+ *  memory is empty and shows himself at stage 10 only: a login during his walk, at stage 20, hid him for good. */
+const FORGETFUL: ReadonlySet<string> = new Set(['tarenscript']);
+
 const MOVE_OPS = new Set(['positioncell', 'position', 'setpos', 'setatstart', 'moveworld']);
 
 /** OT3-716: a guild member stash: the owning faction (lower-case id) and the rank a member needs,
@@ -533,7 +537,7 @@ export class ContentTable {
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
         if (row.run === 'client' && Array.isArray(row.analysis?.globalsRead) && row.analysis.globalsRead.includes('day')) dayKeepers.add(id.toLowerCase());
-        if (row.run === 'client' && (row.analysis?.hidesOnce || wakes || (row.analysis as { locksAgain?: unknown } | undefined)?.locksAgain === true || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain))) onces.add(id.toLowerCase());
+        if (row.run === 'client' && (row.analysis?.hidesOnce || wakes || (row.analysis as { locksAgain?: unknown } | undefined)?.locksAgain === true || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain) || FORGETFUL.has(id.toLowerCase()))) onces.add(id.toLowerCase());
         carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
       }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
