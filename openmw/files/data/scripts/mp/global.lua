@@ -856,7 +856,12 @@ local function spawnPuppet(id, pose)
     -- player, and each batch (~15 a second) orphaned one more body. Guarded; on a refusal the
     -- new body is removed and the refusal said once per player and cell.
     local okP, errP = pcall(function()
-        obj:teleport(cellArg, util.vector3(pose.x, pose.y, pose.z))
+        local yaw = not mp.isSystem() and (pose.yaw or lastPose[id] and lastPose[id].yaw)
+        if yaw then -- finding 1910: not facing north for the first pictures
+            obj:teleport(cellArg, util.vector3(pose.x, pose.y, pose.z), { rotation = util.transform.rotateZ(yaw) })
+        else
+            obj:teleport(cellArg, util.vector3(pose.x, pose.y, pose.z))
+        end
         -- Phase 3: on the SIM PEER the body is an AVATAR — driven by the owner's raw input
         -- (avatar.lua), producing the authoritative pose. Everywhere else it stays a puppet
         -- steered toward reported poses. Attaching both would have them fight over controls.
@@ -2154,9 +2159,29 @@ end
 -- batch, so it makes no closure of its own). kit.route: what the batch's poses share.
 kit.route = { now = 0, cutoff = 0, midR2 = 0, nearLeft = 0 }
 kit.sendPose = actors.sendPose -- finding 1406: in this frame, unless the body is new
+-- OT3-1063 finding 1910: THE WHOLE OF A PLAYER'S LAST POSE. The server says a pose once, when it changes, and only the
+-- place of it was kept: a body made or shown later than that (its files were on their way, a door, a new look) had
+-- nobody to tell it where its player faces, that they sneak or have a weapon out, until they moved.
+function kit.notePose(id, e)
+    local l = lastPose[id]
+    if not l then l = {}; lastPose[id] = l end
+    l.x, l.y, l.z = e.x, e.y, e.z
+    if e.yaw then l.yaw, l.pitch, l.flags = e.yaw, e.pitch, e.flags end
+end
+-- A player's body has come into the scene (puppet.lua onActive). Bits 0 to 2 and 3 are what they DO (run, jump, strike) and
+-- belong to the moment the pose was made; sneaking and what is in the hands stay.
+function kit.answerPose(data)
+    local p, l = puppets[data.id], lastPose[data.id]
+    if not (p and l and l.yaw) or (data.obj ~= nil and p.obj ~= data.obj) then return end
+    local f = l.flags or 0
+    f = (math.floor(f / 2) % 2) * 2 + (math.floor(f / 16) % 4) * 16
+    lastFlags[data.id] = f
+    pcall(kit.sendPose, p.obj, { id = data.id, x = l.x, y = l.y, z = l.z, yaw = l.yaw, pitch = l.pitch, flags = f, animVel = 0,
+        t = core.getRealTime(), tier = p.tier }, true)
+end
 function kit.routePose(e, d2)
     if e.id ~= net.playerId then
-        lastPose[e.id] = { x = e.x, y = e.y, z = e.z }
+        kit.notePose(e.id, e)
         local f = e.flags or 0
         if math.floor(f / 4) % 2 == 1 and math.floor((lastFlags[e.id] or 0) / 4) % 2 == 0 then
             jumpEdges[e.id] = (jumpEdges[e.id] or 0) + 1
@@ -2190,6 +2215,7 @@ function kit.routePose(e, d2)
             end
             e.t = r.now
             e.tier = tier
+            p.tier = tier
             local tn = TIER_NAME[tier] or 'near'
             tierSeen[tn] = (tierSeen[tn] or 0) + 1
             -- A STALE HANDLE IS NOT AN INVALID ONE. When a puppet is removed the
@@ -3221,7 +3247,7 @@ local eventHandlers = {
         if type(data.x) ~= 'number' or type(data.y) ~= 'number' or type(data.z) ~= 'number' then
             return
         end
-        lastPose[data.id] = { x = data.x, y = data.y, z = data.z }
+        kit.notePose(data.id, data)
         -- THE CHARGEN SANCTUARY KEEPS THE AVATAR OUT TOO. The server never anchors the
         -- character-creation cells, so an avatar spawned there sat in a cell the peer does
         -- not simulate -- frozen, yet streaming a pose the server took as canonical -- and
@@ -4237,6 +4263,7 @@ local eventHandlers = {
             if T.objectIsInstance(obj) then obj:activateBy(playerScript()); return end
         end
     end,
+    mpPoseAsk = function(data) kit.answerPose(data) end, -- finding 1910
     mpSnapRequest = function(data)
         if data.actorKey then
             actors.snapActor(data.actorKey, data)

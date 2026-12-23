@@ -26783,7 +26783,7 @@ do
     poseInView = function() return true end, rosterName = function(id) return 'p' .. id end,
     puppetRecordId = function() return 'rec' end, remoteIdentity = { [5] = { appearance = {} }, [6] = { appearance = {} } },
     world = { createObject = function() created = created + 1; return body(created) end },
-    util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
+    util = { transform = { rotateZ = function(r) return r end }, vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
     retry = { remove = function() end },
     av = setmetatable({ downedForget = function() end, pushAvatarPolicy = function() end, applyAvatarDoc = function() end },
       { __index = function(t, k) local v = {}; rawset(t, k, v); return v end }),
@@ -31906,6 +31906,7 @@ dofile('./wasm-build/lua-tests/quietbrowser.lua')(check, stubs, fresh)
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
 dofile('./wasm-build/lua-tests/slowview.lua').checks(check)
+dofile('./wasm-build/lua-tests/otherplayers.lua').checks(check)
 dofile('./wasm-build/lua-tests/framecost.lua').musicChecks(check)
 do
   local cellpoll = dofile('./wasm-build/lua-tests/cellpoll.lua')

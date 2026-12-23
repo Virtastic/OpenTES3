@@ -178,6 +178,37 @@ function friend.settled(now, nw, gap)
     end
     return now - r.since > friend.SETTLE_S and r.tries < 3 and gap > friend.SETTLE_GAP
 end
+-- OT3-1063 finding 1910: HOW THEY STAND: heading, look, sneaking and what is in the hands, for a friend's copy that is not
+-- walked in this frame. The heading and the weapon were only given on the way to a place, so a copy that had arrived
+-- before it was told (a place still loading: frames of a second and more) kept the ones it was made with.
+function friend.stand(target, curYaw, curPitch, stance)
+    local turn = shared.shortestArc((target.yaw or curYaw) - curYaw)
+    if math.abs(turn) < 0.02 then turn = 0 end -- YAW_DEADBAND
+    mp.puppetControls(self, 0, 0, turn, false, (target.pitch or 0) - curPitch, false, shared.bit(target.flags, 1))
+    friend.arms(target.flags, stance)
+end
+-- Posture: a friend with a sword out looks like it. Purely visual here -- the puppet never
+-- swings (its controls.use stays 0); the peer's avatar does the hitting.
+function friend.arms(flags, stance)
+    local want = shared.bit(flags, 4) and types.Actor.STANCE.Weapon
+        or (shared.bit(flags, 5) and types.Actor.STANCE.Spell or types.Actor.STANCE.Nothing)
+    if stance == want then return end
+    -- The engine refuses the spell stance on a body with nothing selected to cast, and a
+    -- puppet knows no spells: a friend readying magic stood at ease on every other screen
+    -- (s145). Any spell will do -- the puppet never casts; the pose is the point.
+    if want == types.Actor.STANCE.Spell and not types.Actor.getSelectedSpell(self) then
+        pcall(function()
+            for _, rec in ipairs(core.magic.spells.records) do
+                if rec.type == core.magic.SPELL_TYPE.Spell then
+                    types.Actor.spells(self):add(rec.id)
+                    types.Actor.setSelectedSpell(self, rec.id)
+                    break
+                end
+            end
+        end)
+    end
+    pcall(types.Actor.setStance, self, want)
+end
 local IDLE_TIMEOUT = 1.0 -- no snapshots this long -> stand still
 local SNAP_COOLDOWN = 1.0 -- let a requested teleport land before asking again
 
@@ -1017,7 +1048,12 @@ local function onUpdate(dt)
     if idle and dist2d <= STEER_STOP and gap2d <= STEER_STOP and not farOff then
         -- Its posture with it. The engine hands run and sneak back a frame late, so zeros alone, written
         -- every frame, flipped the two for as long as it stood when a hitch had left one behind the pose.
-        mp.puppetControls(self, 0, 0, 0, false, nil, false, bit(target.flags, 1))
+        if actorKey == nil then
+            friend.stand(target, curYaw, curPitch, stance) -- finding 1910
+        else
+            mp.puppetControls(self, 0, 0, 0, false, nil, false, bit(target.flags, 1))
+            friend.arms(target.flags, stance)
+        end
         stuckSince = nil
         farSince = nil
         -- (A friend's copy off its floor is still being timed: friend.offFloor.)
@@ -1188,27 +1224,7 @@ local function onUpdate(dt)
     -- Look up and down too (avatar.lua applies the input's pitch the same way); a flying copy
     -- that is moving holds the pitch that carries its vertical motion.
     mp.puppetControls(self, fwd, side, yawErr, jumped, (flyPitch or target.pitch or 0) - curPitch, run, bit(target.flags, 1))
-    -- Posture: a friend with a sword out looks like it. Purely visual here -- the puppet never
-    -- swings (its controls.use stays 0); the peer's avatar does the hitting.
-    local want = bit(target.flags, 4) and types.Actor.STANCE.Weapon
-        or (bit(target.flags, 5) and types.Actor.STANCE.Spell or types.Actor.STANCE.Nothing)
-    if stance ~= want then
-        -- The engine refuses the spell stance on a body with nothing selected to cast, and a
-        -- puppet knows no spells: a friend readying magic stood at ease on every other screen
-        -- (s145). Any spell will do -- the puppet never casts; the pose is the point.
-        if want == types.Actor.STANCE.Spell and not types.Actor.getSelectedSpell(self) then
-            pcall(function()
-                for _, rec in ipairs(core.magic.spells.records) do
-                    if rec.type == core.magic.SPELL_TYPE.Spell then
-                        types.Actor.spells(self):add(rec.id)
-                        types.Actor.setSelectedSpell(self, rec.id)
-                        break
-                    end
-                end
-            end)
-        end
-        pcall(function() types.Actor.setStance(self, want) end)
-    end
+    friend.arms(target.flags, stance)
 end
 
 -- Whatever this script is told ends the rest (rest.park).
@@ -1261,6 +1277,9 @@ return guard.script(waking({
             glowShown, glowCheckAt = {}, 0 -- OT3-1063: a body coming back into view shows its glows again
             interp:clear()
             placed = false
+            -- Finding 1910: a player who stands still sends no pose (an NPC's holder streams on), and the last one came
+            -- before this body did: without it they faced north, upright and with empty hands until they moved.
+            if playerId and actorKey == nil then core.sendGlobalEvent('mpPoseAsk', { id = playerId, obj = self.object }) end
         end,
         onInactive = function()
             interp:clear()

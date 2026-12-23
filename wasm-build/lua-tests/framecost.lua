@@ -18,7 +18,7 @@ local MODULES = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfac
   'scripts.mp.effectfx' }
 
 -- opts: puppet (path), init (onInit data), creature, noRest, frames, dt(frame) -> s,
--- script(frame, now, api) before each frame. Returns { log, count(from, to) }.
+-- script(frame, now, api) before each frame; placeOnly: a snap gives the place alone, as a player's does (global.lua). Returns { log, count(from, to) }.
 function M.run(opts)
   local saved, savedPrint, savedRandom = {}, print, math.random
   for _, m in ipairs(MODULES) do saved[m] = package.loaded[m]; package.loaded[m] = nil end
@@ -82,7 +82,7 @@ function M.run(opts)
         say('drift', table.concat(v, ','))
       end
       -- the global script's answer: the body is put there
-      if name == 'mpSnapRequest' then B.snap = { d.x, d.y, d.z, d.yaw } end
+      if name == 'mpSnapRequest' then B.snap = { d.x, d.y, d.z, not opts.placeOnly and d.yaw or nil } end
     end,
     getGMST = function() return nil end,
     sound = { playSound3d = function(id) say('sound', id) end },
@@ -235,7 +235,7 @@ function M.life(seed, tiers)
     if p[1] == 11 or p[1] == 12 then api.tell('MP_Revive', {}) end
     if p[1] == 13 then api.tell('MP_Stats', { hp = { b = 50, c = 20 + p[2] % 30 } }) end
     if p[1] == 14 then x, y = x + 5000, y; api.pose(x, y, 0, yaw, flags) end -- a teleport
-    if p[1] == 15 then B.stance = 1 end -- something else drew its weapon
+    if p[1] == 15 and f < walkUntil then B.stance = 1 end -- something else drew its weapon
     if p[1] == 16 then api.engine.onInactive(); api.engine.onActive() end
     if p[1] == 17 then api.tell('MP_Detach', { degraded = true }) end
     if p[1] == 18 or p[1] == 19 then api.pose(x, y, 0, yaw, flags, { actorKey = 'o:one' }) end
