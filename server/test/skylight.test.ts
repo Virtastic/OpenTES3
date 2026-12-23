@@ -54,7 +54,8 @@ test('OT3-1175: the uniform and the define are fed from the weather and the sett
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
   srcMatch(rm, /globalDefines\["weatherLight"\] = Settings::shaders\(\)\.mWeatherLight \? "1" : "0";/);
   srcMatch(rm, /const float beam = Settings::shaders\(\)\.mWeatherLight \? directness : 1\.f;\s*mSharedUniformStateUpdater->setSunDirectness\(beam\);/);
-  srcMatch(rm, /setSunColour\(diffuse, diffuse, 1\.f\);[^]*?mSharedUniformStateUpdater->setSunDirectness\(1\.f\);/, 'an interior resets it');
+  // OT3-2791: highlights keep the cell's own colour (`specular`, the diffuse as recorded) when the room's shape takes from it.
+  srcMatch(rm, /setSunColour\(diffuse, specular, 1\.f\);[^]*?mSharedUniformStateUpdater->setSunDirectness\(1\.f\);/, 'an interior resets it');
   // the value is the interpolated Glare_View, never the night glareFade (Clear nights keep moon shadows)
   srcMatch(read('openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp'), /float directness = mResult\.mGlareView;[^]*?setSunDirectness\(directness\)/);
   const su = read('openmw', 'components', 'sceneutil', 'stateupdater.cpp');
