@@ -3699,13 +3699,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return rec !== undefined && !cameTo(than.charId, ck, r.refKey) && world.stillToKill?.(who.charId, rec) === true;
     }) === true;
   });
+  const ownWay = new Map<string, { cell: string; at: number }>(); // finding 2206: by character: who has their own world with the leader indoors, and keeps it there, over a reload too, until they follow again
   const partyPhase = new PartyPhase({
     ...(config.rules.partyTarget === 'needed' ? { needsHere, searching: (p: Player) => world.awaitsSearch(p, (r) => contentTable.victimId(r) !== undefined), settled: (p: Player) => !busy.inCombat(p.id) && !quests.holdsDialogue(p.id) } : {}),
     talking: (p) => quests.holdsDialogue(p.id), // finding 2098
     beyondDoor: (p, a) => { // finding 2380
       const at = a.cellKey, doors = contentTable.doorLinks;
-      if (!at || !p.cellKey || parseExterior(at) || strongholdAt(p.cellKey)) return false; // inside a stronghold the stronghold view decides
+      // Outdoors only (finding 2206): there stand the houses, the colony and the tombs. In a room it is a notice on the wall, a light, a chair.
+      if (!at || !p.cellKey || !parseExterior(p.cellKey) || parseExterior(at) || strongholdAt(p.cellKey)) return false; // inside a stronghold the stronghold view decides
       if (!cellsVisible(p.cellKey, a.lastDoor?.cellKey ?? doors?.exteriorOf(at)) && doors?.verdict(p.cellKey, at) !== 'linked') return false;
+      const was = ownWay.get(p.charId), t = Date.now(); // asked every 2 s while the leader is in there
+      let own = was !== undefined && t - was.at < 120_000 && cellsVisible(was.cell, p.cellKey); // they have killed him now: his body is theirs to search
       const mine = factsOf(p.charId), theirs = factsOf(a.charId);
       let built = false, gone = false;
       const on = (f: Fact | undefined): boolean | undefined => (layer(f, 'disabled') ? false : layer(f, 'enabled') ? true : undefined);
@@ -3716,8 +3720,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           const fight = layer(x?.[ref], 'forked');
           if (fight && forks.fightIs(fight.id)) return 'home';
           if (layer(x?.[ref], 'dead') && !layer(y?.[ref], 'dead')) gone = true;
+          // Finding 2206: the other way round, the leader has killed whom a quest of theirs still needs: he would lie dead before them.
+          if (layer(y?.[ref], 'dead') && !layer(x?.[ref], 'dead')) {
+            const rec = contentTable.victimId(ref) ?? contentTable.phaseRefId(cell, ref);
+            if (rec !== undefined && (world.stillToKill?.(p.charId, rec) === true || world.stillToHear?.(p.charId, rec) === true)) own = true;
+          }
           built ||= on(x?.[ref]) !== on(y?.[ref]) && contentTable.actorHome(ref) === undefined; // a wall, a door; not a person
         }
+      }
+      if (own || (built && needsHere(p, a))) { // finding 2206: or their quest has brought or left somebody here for them to kill
+        ownWay.delete(p.charId); ownWay.set(p.charId, { cell: p.cellKey, at: t });
+        if (ownWay.size > 1024) ownWay.delete(ownWay.keys().next().value!);
+        return false;
       }
       return built && !gone;
     },
@@ -3943,7 +3957,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     forks.gather(); // finding 682: the running fights go with them into the world they see now
     escorts.gather(); // finding 683: and the quest NPCs they walk
     syncPhases(); // followers demand the anchor's key now, not their own (budget)
-    for (const s of shifts) { deliverShift(s); quests.worldChanged(s.player); } // finding 775
+    for (const s of shifts) { if (s.to !== undefined) ownWay.delete(s.player.charId); deliverShift(s); quests.worldChanged(s.player); } // findings 775, 2206
     world.reconcileOwnTags(); // finding 744: the pets of whoever they walk with now
   };
   const phaseFacts: PhaseFacts = {

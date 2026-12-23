@@ -103,6 +103,7 @@ export interface PartyPhaseDeps {
   settled?: (p: Player) => boolean;
   /** Finding 2380: `a` is indoors, beyond a door of the place where `p` stands, and that place is built otherwise in their two worlds.
    *  Not when somebody there is dead for `p` alone: in `a`'s world he would stand up again before them, kill after kill.
+   *  Outdoors only, and not (finding 2206) when a quest of `p` still needs somebody there who is dead, or not there, in `a`'s world: then `p` stays in their own.
    *  'home' = and `p` is in a fight there: it is theirs alone, so it goes on in their own world, now. */
   beyondDoor?: (p: Player, a: Player) => boolean | 'home';
   /** Finding 2098: holds a talk with somebody now. Whoever does begins to follow when it is over. */

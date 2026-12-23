@@ -112,3 +112,58 @@ for (const inside of [true, false]) {
     assert.equal(up.length, 0, 'nobody stands him up again');
   });
 }
+
+// Finding 2206: ...but not into a world where the leader has killed somebody a quest of the friend still needs.
+for (const [what, tables, own] of [
+  ['whose death a quest of the friend still asks for', { 'story-kills.json': { foreman: [{ quest: 'co_x', index: 50, source: 't' }] }, 'story-talk.json': {} }, true],
+  ['who still has a word to say in a quest of the friend', { 'story-kills.json': {}, 'story-talk.json': { foreman: [['co_x', 10, 40]] } }, true],
+  ['nobody asks for', { 'story-kills.json': {}, 'story-talk.json': {} }, false],
+] as const) {
+  test(`finding 2206: the owner has gone in, and in the yard lies somebody only they have killed, ${what}: the friend sees ${own ? 'their own world' : 'the owner\'s, with the house'}`, async (t) => {
+    const yard = '-5,-5';
+    const w = await groupWorld(t, {}, { [yard]: { ...refs(yard)[yard], 'c:50:0': { id: 'foreman', ops: ['disable'], stages: [] } } } as never, { ...tables, 'actor-homes.json': { [yard]: { 'c:50:0': 1 } } });
+    const a = await w.join('Avis'), b = await w.join('Brannoc');
+    b.c.sendEvent('JournalEntry', { questId: 'co_x', index: 10 });
+    await w.walk(b, yard);
+    b.c.sendEvent('ObjectEnabled', { ref: contentRef(DOOR), cellKey: yard, enabled: false, script: 'Strong1_Complete' });
+    await settle(250);
+    await w.walk(b, '60,60');
+    w.party(a, b);
+    await w.walk(a, yard);
+    w.server.phaseFacts.set(a.charId, yard, 'c:50:1', { t: 'dead' });
+    await w.walk(a, 'Rethan Manor'); await w.walk(b, yard);
+    await settle(3000);
+    assert.equal(w.server.partyPhase.worldOf(b.me, yard), own ? b.charId : a.charId);
+  });
+}
+
+test('finding 2206: ...nor when he was brought there by the friend\'s own quest, and the owner has killed him long ago', async (t) => {
+  const yard = '-5,-5', home = '40,40', HIM = 'c:60:1';
+  const w = await groupWorld(t, {}, { ...refs(yard), [home]: { 'c:60:0': { id: 'foreman', ops: ['position'], stages: [] } } } as never, { 'story-kills.json': { foreman: [{ quest: 'co_x', index: 50, source: 't' }] },
+    'actor-homes.json': { [home]: { 'c:60:0': 1 } }, 'victim-refs.json': { [home]: { 'c:60:0': 'foreman' } } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  b.c.sendEvent('JournalEntry', { questId: 'co_x', index: 10 });
+  w.server.phaseFacts.set(b.charId, home, HIM, { t: 'moved', cell: yard, pos: [-36864, -36864, 0], rot: [0, 0, 0] } as never);
+  w.server.phaseFacts.set(a.charId, home, HIM, { t: 'dead' });
+  await w.walk(b, yard);
+  b.c.sendEvent('ObjectEnabled', { ref: contentRef(DOOR), cellKey: yard, enabled: false, script: 'Strong1_Complete' });
+  await settle(250);
+  await w.walk(b, '60,60');
+  w.party(a, b);
+  await w.walk(a, yard); await w.walk(a, 'Rethan Manor'); await w.walk(b, yard);
+  await settle(3000);
+  assert.equal(w.server.partyPhase.worldOf(b.me, yard), b.charId);
+});
+
+test('finding 2206: indoors a notice on the wall is no way in: with the leader one room on, the friend is in their own world', async (t) => {
+  const inn = 'balmora, eight plates', room = 'balmora, cellar';
+  const w = await groupWorld(t, {}, { [inn]: { 'c:20:0': { id: 'bk_nerevarinenotice', ops: ['enable', 'disable'], stages: [] } } }, { 'door-links.json': { links: { [inn]: [room], [room]: [inn] }, travel: [] } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(a, b);
+  await w.walk(b, '60,60'); await w.walk(a, inn);
+  w.server.phaseFacts.set(a.charId, inn, KEY, { t: 'disabled' });
+  await w.walk(b, inn); await until(() => w.server.partyPhase.worldOf(b.me, inn) === a.charId, 'together in the inn');
+  await w.walk(a, room);
+  await settle(6000);
+  assert.equal(w.server.partyPhase.worldOf(b.me, inn), b.charId);
+});

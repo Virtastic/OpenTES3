@@ -11,13 +11,16 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 import { gatedEnableRefs } from '../src/phase/stageenable';
 // @ts-expect-error a plain script without types
 import { scan } from '../tools/scan-quests.mjs';
+// @ts-expect-error a plain script without types
+import { buildDoorLinks } from '../tools/door-links.mjs';
 import { contentRef, eventsOf, groupWorld, settle, until, GROUP_CELL as CELL, type Body, type Friend } from './partygroup';
 
 const X = 'c:50:1', FAR = '9,9', HER = 'almalexia_warrior', Q = 'tr_sothasil', BAND = 'mazed band', OUT = 'mournhold, high chapel';
 async function hall(t: TestContext) {
-  const w = await groupWorld(t, { sharing: { scriptClasses: true } }, { [CELL]: { 'c:50:0': { id: HER, ops: ['disable', 'enable'], stages: [] } } }, {
+  const w = await groupWorld(t, { sharing: { scriptClasses: true } }, { [CELL]: { 'c:50:0': { id: HER, ops: ['disable', 'enable'], stages: [] }, 'c:51:0': { id: 'sotha alma appear effect', ops: ['disable', 'enable'], stages: [] } } }, {
     'story-kills.json': { [HER]: [{ quest: Q, index: 100, source: 'script:sotha_alma' }] },
     'phase-ref-effects.json': { stages: {}, unattributed: [], writers: {} },
+    'actor-homes.json': { [CELL]: { 'c:50:0': 1 } }, 'victim-refs.json': { [CELL]: { 'c:50:0': HER } }, // a person whose death a quest asks for, as in the real tables
     'phase-quests.json': { [Q]: { name: 'X', stages: [50, 70, 100, 110] } },
     'script-classes.json': { sotha_alma: { run: 'client', why: ['reads-player'], attachedTo: [HER], analysis: { onDeath: true, readsPlayer: ['journal'], journalRead: [Q], globalsRead: [], globalsWritten: [], deadCounts: [] } } },
   });
@@ -131,6 +134,24 @@ test('2205: the friend\'s page says "hidden" once more just after 70 (it drew he
   assert.deepEqual([fact(b), await takes(b)], ['dead', 'ok']);
 });
 
+test('2206: the leader has killed her and waits one room further, the light she came with switched in their world only: the friend who comes now has her alive', async (t) => {
+  const { w, a, b, at, fact, shows, says, falls, takes } = await hall(t);
+  b.c.sendEvent('UiBusy', { busy: false }); await settle();
+  a.c.sendEvent('ObjectEnabled', { ref: contentRef(51), cellKey: CELL, enabled: false, script: 'sotha_alma' }); await settle();
+  await says(a, 70); await falls(a); await says(a, 100);
+  await w.walk(a, OUT); await w.walk(b, CELL); await settle(2_500);
+  assert.equal(w.server.partyPhase.worldOf(b.me, CELL), b.charId, 'their own world: in the leader\'s she is dead');
+  await shows(b); await says(b, 70); await falls(b); await says(b, 100);
+  await settle(6_000); // a look round: nothing asks for her any more, and the body is still theirs
+  assert.equal(w.server.partyPhase.worldOf(b.me, CELL), b.charId);
+  b.c.close(); await until(() => !w.server.roster.inWorld().some((p) => p.id === b.id), 'gone'); // ...over a reload of the page too
+  const back = await w.join('Brannoc', true); await settle(5_000);
+  assert.equal(w.server.partyPhase.worldOf(back.me, CELL), b.charId);
+  assert.deepEqual([at(back), fact(back), await takes(back)], [100, 'dead', 'ok']);
+  assert.notEqual(await takes(back), 'ok', 'one band');
+  await w.walk(a, CELL); await until(() => w.server.partyPhase.worldOf(back.me, CELL) === a.charId, 'the leader comes out: together again');
+});
+
 const D = process.env.OMW_MWDATA ?? join(import.meta.dirname, '..', '..', 'play', 'mwdata'), FILES = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(D, f));
 test('2205: in the retail files she is one placed person with her own script, and 70 finds her', { skip: !FILES.every((f) => existsSync(f)) && 'retail masters absent' }, () => {
   const s = scan(FILES) as { refs: Record<string, Record<string, { id: string; stages?: string[]; home?: string }>>; refEffects: object; quests: object; scriptClasses: Record<string, { run: string; attachedTo?: string[] }> };
@@ -139,4 +160,25 @@ test('2205: in the retail files she is one placed person with her own script, an
   const at = (i: number) => gatedEnableRefs(buildEffectTables(s.refEffects as never, s.quests as never), refs, (x) => x === 'sotha_alma', Q, { [Q]: i }).filter((r) => r.target === HER);
   assert.deepEqual([50, 70, 100].map((i) => at(i).length), [0, 1, 0]);
   assert.match(at(70)[0]!.cellKey, /^sotha sil, /);
+});
+
+test('2206: the same in her real hall, with the tables and doors of the retail files', { skip: !FILES.every((f) => existsSync(f)) && 'retail masters absent' }, async (t) => {
+  type Row = Record<string, { id: string; ops?: string[]; stages?: string[] }>;
+  const s = scan(FILES) as { refs: Record<string, Row>; actors: Record<string, Record<string, number>>; victims: Record<string, Record<string, string>>; storyKills: object; refEffects: object; quests: object };
+  const links = buildDoorLinks(FILES) as { links: Record<string, string[]> };
+  const hall = Object.keys(s.refs).find((c) => Object.values(s.refs[c]!).some((x) => x.id === HER))!, next = links.links[hall]!.find((c) => !/^-?\d+,-?\d+$/.test(c))!;
+  const here = <V>(row: Record<string, V>): Record<string, V> => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.replace(/:1$/, ':0'), v])); // the test's list has one content file
+  const w = await groupWorld(t, { sharing: { scriptClasses: true } }, { [hall]: here(s.refs[hall]!) } as never, { 'story-kills.json': s.storyKills, 'phase-ref-effects.json': s.refEffects, 'phase-quests.json': s.quests,
+    'actor-homes.json': { [hall]: here(s.actors[hall]!) }, 'victim-refs.json': { [hall]: here(s.victims[hall]!) }, 'door-links.json': links });
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), key = (id: string): string => Object.keys(s.refs[hall]!).find((k) => s.refs[hall]![k]!.id === id)!;
+  const light = Object.keys(s.refs[hall]!).filter((k) => s.actors[hall]![k] === undefined);
+  assert.ok(light.length > 0 && s.actors[hall]![key(HER)] === 1, 'she is known as a person, the light she comes with is not one');
+  for (const [f, i] of [[a, 100], [b, 50]] as const) w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})[Q] = i; });
+  w.party(a, b);
+  await w.walk(b, FAR); await w.walk(a, hall);
+  w.server.phaseFacts.set(a.charId, hall, key(HER), { t: 'dead' });
+  for (const k of light) w.server.phaseFacts.set(a.charId, hall, k, { t: 'disabled' });
+  await w.walk(a, next); await w.walk(b, hall); await settle(3_000);
+  assert.equal(w.server.partyPhase.worldOf(b.me, hall), b.charId);
+  assert.equal(w.server.world.refPresentFor(b.me, hall, key(HER)), true, 'she lives there for them');
 });
