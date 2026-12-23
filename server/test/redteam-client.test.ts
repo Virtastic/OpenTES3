@@ -532,6 +532,7 @@ test('economy fix 8: fineGuardCheck = enforce refuses a drop from talking to a n
   a.sendEvent('CrimeUpdate', { bounty: 0 });
   assert.equal(((await a.waitEvent('CrimeUpdate')).value as { bounty: number }).bounty, 40, 'a shopkeeper cannot clear a bounty');
   // NPC_REF arrests someone else: it is a guard now, and a fine paid to it in dialogue stands.
+  server.roster.get(g.playerId!)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
   peer.sendEvent('PlayerArrest', { id: g.playerId, guard: NPC_REF });
   await g.waitEvent('PlayerArrest');
   a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
@@ -605,6 +606,7 @@ test('#44 an arrest forced by the peer lets the arrested player claim that guard
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
   t.after(() => peer.close());
   await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId, 8000);
+  server.roster.get(a.playerId!)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
   peer.sendEvent('PlayerArrest', { id: a.playerId, guard: NPC_REF });
   await a.waitEvent('PlayerArrest');
   b.inbox.events.length = 0;

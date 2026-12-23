@@ -1705,6 +1705,12 @@ export class Connection implements Peer {
         log('info', 'conn.arrest_dropped_downed', { id: target.id });
         return;
       }
+      // Finding 1864: nor is anybody who owes nothing. Two guards saw the crime; the fine was paid to the first, and the second
+      // reached the player before the simulator had heard of it. The page takes an arrest for one: "you do not have the 0 gold", jail or a fight.
+      if (!((target.bounty ?? 0) > 0)) {
+        log('info', 'conn.arrest_dropped_paid', { id: target.id });
+        return;
+      }
       // #396: the arrest window sends no DialogueLock, and #366 admits a bounty drop only out
       // of a conversation -- so the fine paid there is one, or guards re-arrest forever.
       target.lastDialogueAt = Date.now();

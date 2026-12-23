@@ -131,10 +131,12 @@ test('a guard reaching an avatar on the peer reaches the owner as PlayerArrest; 
   await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId, 8000);
   const GUARD = { __refnum: { index: 77, contentFile: 0 } };
 
+  server.roster.get(a.playerId!)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
   a.inbox.events.length = 0;
   peer.sendEvent('PlayerArrest', { id: a.playerId, guard: GUARD });
   const got = await a.waitEvent('PlayerArrest');
   assert.ok((got.value as { guard?: unknown }).guard !== undefined, 'the guard reaches the owner');
+  server.roster.get(a.playerId!)!.bounty = 0;
 
   // ...and a crime the avatar committed on the peer reaches the owner as an increment.
   peer.sendEvent('PlayerCrime', { id: a.playerId, bounty: 40, kind: 'assault' });

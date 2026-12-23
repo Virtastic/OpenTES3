@@ -1567,6 +1567,7 @@ test('finding 1305: a second guard who arrives does not make the first one\'s ar
   server.world.onCombatOrderFork = () => { forks++; return 'forked'; };
   peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 30, flee: 0, alarm: 100 } });
   await bob.waitEvent('ActorDisposition');
+  server.roster.get(alicePid)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
   for (const guard of [NPC, guard2]) peer.sendEvent('PlayerArrest', { id: alicePid, guard });
   await alice.waitEvent('PlayerArrest', (v) => (v as { guard: { __refnum: { index: number } } }).guard.__refnum.index === 778);
   peer.inbox.events.length = 0;

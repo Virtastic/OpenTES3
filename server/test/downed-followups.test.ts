@@ -243,6 +243,7 @@ test('PlayerArrest for a downed player is dropped; for anyone else it still reac
   await peer.waitEvent('PlayerDowned', (v) => (v as { id?: number }).id === a.playerId, 8000);
   const GUARD = { __refnum: { index: 77, contentFile: 0 } };
   a.inbox.events.length = 0;
+  for (const p of [a, b]) server.roster.get(p.playerId!)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
   peer.sendEvent('PlayerArrest', { id: a.playerId!, guard: GUARD });
   peer.sendEvent('PlayerArrest', { id: b.playerId!, guard: GUARD });
   await b.waitEvent('PlayerArrest', () => true, 3000); // control: the same peer, the same guard

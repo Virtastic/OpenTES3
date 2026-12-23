@@ -207,6 +207,7 @@ test('1306: over the wire: no arrest reaches them, the friend beside them is nob
   a.c.sendJson({ t: 'MovieStart', video: 'mw_end.bik' });
   await told(a.c.playerId, false);
   assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarProtect' && (e.value as { id: number }).id === b.c.playerId));
+  for (const p of [a, b]) server.roster.get(p.c.playerId!)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
   peer.sendEvent('PlayerArrest', { id: a.c.playerId, guard: GUARD });
   peer.sendEvent('PlayerArrest', { id: b.c.playerId, guard: GUARD });
   await b.c.waitEvent('PlayerArrest');
