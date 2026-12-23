@@ -18,5 +18,6 @@
 - **Not covered:** who has that stage already by a friend's credit has the ten seconds of finding 915, no more: after them an open question counts as taken,
   and within them nobody can tell a page closed on the question from one closed after drinking. A cup lost on the old build cannot be told from
   one that was sold, and is not given back.
+  What waits is not on disk: a server killed in the seconds after somebody drank puts the cup back at the next login, one too many, never one too few.
 - **Proof:** `server/test/keptclicks2411.test.ts` on the real server with a model page: the mask and the cup, each part red without its line. No game ran.
 - **Needs:** server image with its tables rebuilt (the normal build does both).
