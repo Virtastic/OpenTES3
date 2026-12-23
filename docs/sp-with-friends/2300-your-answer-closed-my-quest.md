@@ -32,4 +32,6 @@
   who only came along must answer it too before the quest goes on for them. That changes how a party plays, two days before a release.
 - **Proof:** `server/test/ownanswer2300.test.ts` on the retail files through the server's credit code (failed before): the word stays with the
   writer, the friend goes their own road to its end, and the right steps and every yes are still shared. Not played in a browser.
-- **Ships with:** a peer image build (the tables are made in it; no server code changed). No engine rebake. The live build has it too.
+- **Ships with:** a peer image build (the tables are made in it; no server code changed). No engine rebake.
+- **Since when:** not live. The live build refuses these as a gap (each skips a listed stage). Finding
+  [471](471-gap-measured-off-the-stage-list.md), new with the Christmas build, credits a friend who stands where the writer stood.

@@ -12,4 +12,6 @@
   50 that is how it was before (50 and 55 are two endings, finding 094).
 - **Proof:** `server/test/wraithguard2301.test.ts` on the retail files through the server's credit code: from all five stages the friend
   stays, takes Wraithguard and then the 55. Seen before the fix in the model on the real server: the friend ended at 55 without it. Not played in a browser.
-- **Ships with:** a peer image build (the tables are made in it; no server code changed). No engine rebake. The live build has it too.
+- **Ships with:** a peer image build (the tables are made in it; no server code changed). No engine rebake.
+- **Since when:** not live. The live build refuses these as a gap (each skips a listed stage). Finding
+  [471](471-gap-measured-off-the-stage-list.md), new with the Christmas build, credits a friend who stands where the writer stood.
