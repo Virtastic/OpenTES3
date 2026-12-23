@@ -5,7 +5,7 @@ FOR THE COORDINATOR, NOT FOR PLAYERS. Plane OT3-2127. The published text must no
 Range: 8093645c (live) to the integration branch at d854f069d, 23 December 15:04 UTC.
 
 The mark at the end of a line says what stands behind it; bare numbers are findings:
-- TONIGHT sNNNN: waits for that run, 23 to 24 December. Red: delete the line, or the half it is about.
+- TONIGHT sNNNN: waits for that run, 23 to 24 December. Red: delete the line or that half.
 - run sNNNN: not on tonight's list. UNPROVEN without either, and UNIT: unit tests only. UNIT lines say no more than those show.
 - GOES UNLESS sNNNN PASSES: delete the line on 25 December if it has not.
 - OLD sNNNN: passed, but the code changed since (RELEASE-2026-12-25.md section 3): no proof.
@@ -16,9 +16,9 @@ The mark at the end of a line says what stands behind it; bare numbers are findi
   s2156, s2187, s2188, s2189, s2200, s2201, s2205.
 
 "Looks" follows graphics-overhaul/claims-sheet.md. Out until a picture or run shows it: light on the bottom and foam;
-sun rays; smooth edges; bigger moons and more stars; soft shade in corners; walls sharp up close; clear ghosts and
+sun rays; smooth edges; bigger moons; clear ghosts and
 archers aiming (s2187); no shining smoke at night; people who stretch and dance (s2571); torches only where it is dark
-(s2170).
+(s2170). Judged and out: soft shade in corners, sharp walls, more stars.
 Repaired meshes stay out until the maintainer has decided about OT3-2480.
 
 Left out as off: release-look.md section 3, several simulators, the memory saver, the newcomers' line in a slow world.
@@ -45,7 +45,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 5. **Far fewer stops.** Doors, new places, new armour, first spells and sounds held the picture while files were
    read; most now come ahead of you. Some short stops remain. <!-- UNPROVEN: 826, 827, 922, 924-929, 1662-1664, 1668, 1766-1768; run s2027, s2028, s2093 -->
 6. **The game starts sooner:** a first visit waits for far less before it begins, the download starts as soon as you have
-   signed in, and if you come back, no place is loaded first that you never see. <!-- UNPROVEN: 1930, 1931, 924; TONIGHT s2221; run s2026 -->
+   signed in, and if you come back, no place is loaded first that you never see. <!-- 1930, 1931, 924; s2221: engine after 44 s, not 94, but RED for long stops; mended, TONIGHT again; run s2026 -->
 7. **People walk like people.** Townsfolk, companions and other players slide about, get stuck behind a crate or fall
    out of the world far less often. <!-- PROVEN in part by s2166; 519-523, 1231, 1405-1407, 1754, 1917; run s2115, s2118 -->
 8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- UNPROVEN: 429, 1918 -->
@@ -170,18 +170,18 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 
 The game chooses low, medium or high quality for your computer.
 
-- **Shade is no longer black.** Trees have green leaves again, and you can see faces and clothes in the shade. <!-- seen on 60271e3a, low and high; OT3-1542; TONIGHT s2205 -->
+- **Shade is no longer black.** Trees have green leaves again, and you can see faces and clothes in the shade. <!-- seen on 65b8c54f, low and high; OT3-1542 -->
 - **The sea follows the wind.** On high it gets rough in an ash storm. <!-- seen on high only; OT3-2066; TONIGHT s2009 -->
-- **Medium and high:** the land fades into haze, bit by bit, and by night shadows fall away from the moon. <!-- seen; OT3-1186, OT3-1142; TONIGHT s2145, s2005 -->
+- **Medium and high:** the land fades into haze, bit by bit, and by night shadows fall away from the moon. <!-- seen on 65b8c54f, high only; OT3-1186, OT3-1142 -->
 - **Medium and high with a separate graphics card:** metal cups and jugs catch the candlelight, candles have a soft glow, and
-  in dark halls your eyes get used to the dark. <!-- seen, measured; glow and halls only on WebGPU, and out if [fx] hdr goes off; TONIGHT s2145 -->
-- **High with a separate graphics card:** you see half as far again, to the hills behind Balmora and the trees
-  across the bay of Seyda Neen. <!-- seen; OT3-1768; TONIGHT s2145 -->
+  in dark halls your eyes get used to the dark. <!-- cups, glow: seen on 65b8c54f, high; halls: measured, TONIGHT s2145; both WebGPU only, need [fx] hdr -->
+- **High with a separate graphics card:** you see up to half as far again, to the hills behind Balmora and
+  the trees across the bay of Seyda Neen. <!-- seen on 65b8c54f, view pinned; OT3-1768 -->
 - **Built-in graphics** see less far than before: up to a quarter less, small laptops up to half. A precaution: on a
   few of these chips the game stopped. <!-- UNPROVEN: OT3-1499, OT3-1837; open question OT3-3170 -->
 - **Magic is shown on others too:** glowing hands, the flash of a summons, fire, poison and shields, and enchanted armour.
   <!-- UNIT: 906, 1374, OT3-2680, OT3-2681, OT3-2684 -->
-- **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PROVEN in part by s1911; 669, OT3-2056, OT3-3074; TONIGHT s1011 -->
+- **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PROVEN in part by s1911; 669, OT3-2056, OT3-3074; s1011: figure right, red for something else, mended -->
 - **The world map** remembers where you were. <!-- PROVEN in part by s2003; 558, 723, OT3-2081, OT3-2084 -->
 - **Bad weather on the older graphics system** no longer hides the whole land. <!-- UNPROVEN: 1678; TONIGHT s2205 -->
 
