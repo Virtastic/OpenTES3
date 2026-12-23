@@ -76,23 +76,19 @@ const at = (shrine: string): Step => ({ act: 'shrine', stage: 0, shrine, cell: S
 const HAND: Record<string, (steps: Step[]) => Step[]> = {
   tt_sevengraces: ([ask, done]) => [ask!, at('kummu'), at('ghostgate'), at('gnisis'), at('ruddyman'), at('palace'), at('stopmoon'), KEEPER, at('puzzlecanal'), done!],
   tt_puzzlecanal: () => [KEEPER, at('puzzlecanal')],
-  // The ring is on Foryn Gilnith.
-  mv_deadtaxman: (all) => all.map((s) => (s.stage === 90 ? { ...s, seams: [], loot: ['foryn gilnith', 'exquisite_ring_processus'] } : s.stage === 100 ? { ...s, seams: [] } : s)),
   ms_summoner: (all) => all.map((s) => (s.stage === 30 ? { ...s, loot: ['gavis velas', 'flamemirror robe'] } : s)), // a robe another quest asks for
   a1_7huleeyainformant: (all) => all.map((s) => (s.stage === 20 ? { ...s, raises: 1 } : s)),
-  // Trebonius has nothing for who is not in the guild.
-  mg_dwarves: ([first, ...rest]) => [{ ...first!, seams: [...first!.seams ?? [], { k: 'faction', id: 'mages guild', rank: 1 }] }, ...rest],
-  mv_strayedpilgrim: (all) => {
-    const s = (stage: number): Step => all.find((x) => x.stage === stage)!;
-    return [{ ...s(10), stage: 20, choices: [{ n: 1, expectInfo: '289536152443426838' }] }, { ...s(24), stage: 25, choices: [{ n: 3, expectInfo: '535518496471122057' }] },
-      { ...s(48), topic: null, expectInfo: '18541253042796410003', follow: true }, { ...s(90), npc: 'edras oril', cell: '3,-4', leave: 'thoronor' }, s(100)];
+  // The friendly way: rid him of the kagouti and bring him back.
+  mv_strayedpilgrim: () => {
+    const thoronor = { act: 'talk', npc: 'thoronor', cell: '2,-4', topic: 'my friend' }, edras = { act: 'talk', npc: 'edras oril', cell: '3,-4' };
+    return [{ ...thoronor, stage: 20, expectInfo: '16937111981711427434', choices: [{ n: 1, expectInfo: '289536152443426838' }] },
+      { ...edras, stage: 25, topic: 'my friend', expectInfo: '288441615265463765', choices: [{ n: 3, expectInfo: '535518496471122057' }] },
+      { ...edras, stage: 48, topic: null, expectInfo: '18541253042796410003', seams: [{ k: 'dead', npc: 'kagouti_mating', n: 2 }], follow: true },
+      { act: 'script', stage: 90, script: 'edras_oril', npc: 'edras oril', cell: '3,-4', leave: 'thoronor' }, { ...thoronor, stage: 100, expectInfo: '1209127929138019572' }];
   },
-  // A trainer and a writer who are killed have the last word: the line about it, not the one for who let them live.
+  // Both trainers killed: the line about both.
   tr_killgoblins: (all) => [...all.filter((s) => s.stage < 50), { ...all.find((s) => s.stage === 50)!, seams: [{ k: 'dead', npc: 'goblin_warchief1', n: 1 }, { k: 'dead', npc: 'goblin_warchief2', n: 1 }] },
     ...all.filter((s) => s.stage === 57 || s.stage === 58), { ...all.find((s) => s.stage === 100)!, expectInfo: '487528561775030244' }],
-  tr09_journalist: (all) => [...all.filter((s) => s.stage <= 40 || s.stage === 80), { ...all.find((s) => s.stage === 100)!, stage: 130, expectInfo: '16163305779004195', choices: [], mayAnswerFirst: [] }],
-  mv_thieftrader: (all) => [all.find((x) => x.stage === 20)!,
-    { act: 'talk', stage: 100, npc: 'yak gro-skandar', cell: 'ald-ruhn, the rat in the pot', topic: 'lucan\'s shipment', expectInfo: '2814559022850731348', choices: [], seams: [] }],
 };
 
 const forked = new Set<string>(); // the peaceful ones with the Respawn flag a quest speaks to
@@ -161,9 +157,17 @@ before(async () => {
     return { index: Number(index), file: Number(file) + 1, key: `c:${index}:${Number(file) + 1}`, cell: r.cell };
   }));
   const raw = JSON.parse(readFileSync(join(out, 'plans.json'), 'utf8')) as HPlan[] | { plans: HPlan[] };
-  plans = (Array.isArray(raw) ? raw : raw.plans).filter((p) => p.steps?.length).map((p) => (HAND[p.id] ? { ...p, steps: HAND[p.id]!(p.steps) } : p))
+  plans = (Array.isArray(raw) ? raw : raw.plans).filter((p) => p.steps?.length)
+    // One talk the plan names twice, without its answers and with them.
+    .map((p) => ({ ...p, steps: p.steps.reduce<PlanStep[]>((out, s) => {
+      const was = out[out.length - 1];
+      if (was?.act === 'talk' && s.act === 'talk' && was.npc === s.npc && was.topic === s.topic && was.expectInfo === s.expectInfo && !was.choices?.length) out.pop(); else return [...out, s];
+      return [...out, { ...s, seams: [...was.seams ?? [], ...s.seams ?? []] }];
+    }, []) }))
+    .map((p) => (HAND[p.id] ? { ...p, steps: HAND[p.id]!(p.steps) } : p))
     // A step that is a kill is one here too.
-    .map((p) => ({ ...p, steps: p.steps.map((s) => (s.act === 'kill' && s.npc && !(s as Step).loot && !s.seams?.some((m) => m.k === 'dead') ? { ...s, seams: [...s.seams ?? [], { k: 'dead', npc: s.npc, n: 1 }] } : s)) }));
+    .map((p) => ({ ...p, steps: p.steps.map((s, i) => (s.act === 'kill' && s.npc && !(s as Step).loot && !s.seams?.some((m) => m.k === 'dead')
+      && !p.steps.slice(0, i).some((q) => q.act === 'kill' && q.npc === s.npc) ? { ...s, seams: [...s.seams ?? [], { k: 'dead', npc: s.npc, n: 1 }] } : s)) }));
   for (const id of (JSON.parse(readFileSync(join(tables, 'content-table.json'), 'utf8')) as { respawnQuestActors?: string[] }).respawnQuestActors ?? []) forked.add(lc(id));
   world = new HostileWorld(tools, tables, { sharing: { scriptClasses: true } });
   await world.start();
@@ -254,7 +258,14 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
     return { u: new Soul(world, `Guest${letter}${String.fromCharCode(65 + i)}`), ...x, k, v: x.at[k]!.clone() };
   });
   await butcher.create(HOME);
-  for (const x of us) { await x.u.create(HOME); x.u.become(x.at[x.k]!, HOME); }
+  for (const x of us) {
+    await x.u.create(HOME); x.u.become(x.at[x.k]!, HOME);
+    // Their journal names every stage they have been through, not only the last one: the server reads it (what somebody gave them already).
+    world.server.playerStore.update(x.u.charId, (doc) => {
+      const d = doc as unknown as { journalLog: J[] }, been = x.p.steps.slice(0, x.k).filter((s) => !(s as Step).shrine).map((s) => ({ q: (s as Step).quest ?? x.p.id, i: s.stage, d: 1, m: 7, dm: 16 }));
+      d.journalLog = [...been, ...d.journalLog.filter((e) => !been.some((b) => b.q === e['q'] && b.i === e['i']))];
+    });
+  }
   // The eleventh, first: everybody a step here speaks to or asks to have killed, who stands in one place.
   const there = (id: string, cell?: string): Ref | undefined => { const r = placed.get(id) ?? []; return r.find((q) => q.cell === lc(cell)) ?? (r.length === 1 ? r[0] : undefined); };
   const victims = new Map<string, Ref>();
@@ -292,7 +303,9 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
           if (got()?.['ok'] !== true) say(`${id} in ${r.cell} was not there to take: ${JSON.stringify(got() ?? 'no answer')}`);
         }
       }
-      if (s.cell && lc(s.cell) !== x.u.cell) { x.u.go(lc(s.cell)); await fence(x.u.c); }
+      // (Where a script would have moved the speaker is not played: they are spoken to at their own place.)
+      const where = (s.act === 'talk' ? there(lc(s.npc), s.cell)?.cell : undefined) ?? lc(s.cell);
+      if (where && where !== x.u.cell) { x.u.go(where); await fence(x.u.c); }
       if (s.loot) await x.u.settle(); // what lay on the body
       // The other quests this one waits for were done long ago.
       const done = ahead(x.u.body, s.seams).filter((m) => m.k === 'journal');
