@@ -67,7 +67,7 @@ const SHOTS = {
 
 /** One client each, in this order; the hour only goes on. `lines`: what the page must have written into settings.cfg. */
 export const BOOTS = [
-  { name: 'now', query: '&tier=high&wind=0', lines: ['anisotropy = 16'], rec: 'fargoth', regions: [BC, WG], groups: [
+  { name: 'now', query: '&tier=high&wind=0&peoplecap=0', lines: ['anisotropy = 16'], rec: 'fargoth', regions: [BC, WG], groups: [
     { hour: 0, weather: 'clear', shots: ['figure-midnight'] },
     { hour: 12, weather: 'clear', shots: ['figure-noon', 'figure-torch', 'bank-clear', 'dive-clear', 'wall-bare', 'wall-weapon'] },
     { hour: 12, weather: 'cloudy', shots: ['clouds'] },

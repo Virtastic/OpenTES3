@@ -118,7 +118,7 @@ export const VIEWS = {
 
 /** The looks that became defaults on 2026-12-23. Every side of a pair names them, all off but the pair's own (`own`), so a pair
  *  still differs in one switch. The boots that show a computer as a player has it (laptop, mid..., ...all) leave them alone. */
-const SINCE = ['daycolour'];
+const SINCE = ['daycolour', 'peoplecap'];
 const since = (own) => SINCE.map((n) => `&${n}=${n === own ? 1 : 0}`).join('');
 const ROOM = `&lampamb=1&lampshadow=1&skin=1${since()}`;
 /** Every look of the release that costs time, off: what the live build 8093645c draws, on the new engine, and the colours and
@@ -134,11 +134,11 @@ export const BOOTS = {
   before: { query: `&tier=high&wet=0&wind=0&moonlight=0&contact=0&lampamb=0&lampshadow=0${since()}`,
     cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': null, 'Post Processing/web contact shadows': null, 'Shaders/web lamp ambient': null, 'Shaders/web lamp shadow': null } },
   after: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0${since()}`,
-    cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': 'true', 'Post Processing/web contact shadows': 'true', 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': null, 'Post Processing/web day colour': null } },
+    cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': 'true', 'Post Processing/web contact shadows': 'true', 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': null, 'Post Processing/web day colour': null, 'Shaders/web people cap': null } },
   colour: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0${since('daycolour')}`, cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
   shape: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&roomshape=1${since()}`, cfg: { 'Shaders/web wind sway': null, 'Shaders/web room shape': 'true' } },
   lava: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&lavalight=1${since()}`, cfg: { 'Shaders/web wind sway': null, 'Shaders/web lava light': 'true' } },
-  people: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&peoplecap=1${since()}`, cfg: { 'Shaders/web wind sway': null, 'Shaders/web people cap': 'true' } },
+  people: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0${since('peoplecap')}`, cfg: { 'Shaders/web wind sway': null, 'Shaders/web people cap': 'true' } },
   room: { query: `&tier=high&wet=0${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
   quada: { query: `&tier=high&wet=0${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   quadb: { query: `&tier=high&wet=0${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
@@ -196,7 +196,7 @@ export const LOOKS = [
     what: 'low tier: tombs and ruins keep their shape (?tier=low&roomshape=1)', look: 'Is the side turned from the light still light enough to play in? Low has nothing that lifts a dark room, so this picture decides for low and for integrated cards.' },
   { name: 'lowlavalight', ticket: 'OT3-2792', on: false, a: 'lownight', b: 'lowlava', views: ['lava-wall', 'lava-column'],
     what: 'low tier: lava lights the rock around it (?tier=low&lavalight=1)', look: 'Is the crust of the lava too bright? Low has no filmic curve that would hold it back.' },
-  { name: 'peoplecap', ticket: 'OT3-2871', on: false, a: 'after', b: 'people', views: ['mages-torch', 'arrille'],
+  { name: 'peoplecap', ticket: 'OT3-2871', on: true, a: 'after', b: 'people', views: ['mages-torch', 'arrille'],
     what: 'indoors a held torch does not burn out its holder (?peoplecap=1)', look: 'The hand keeps the colour of skin and the torch its iron, and it still looks lit by fire. The control is Arrille, who holds none: he must look the same.' },
   { name: 'lampshadow', ticket: 'OT3-1178', on: false, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',
     what: 'indoor shadows fall away from the lamps (?lampshadow=0|1)', look: 'The shadow lies on the far side of the lamp. Look for a hard line across a face turned from the lamp.' },

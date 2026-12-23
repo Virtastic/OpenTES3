@@ -3581,7 +3581,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      lampshadow: { q: /[?&]lampshadow=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web lamp shadow = true$/m },
      roomshape:  { q: /[?&]roomshape=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web room shape = true$/m },
      lavalight:  { q: /[?&]lavalight=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web lava light = true$/m },
-     peoplecap:  { q: /[?&]peoplecap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web people cap = true$/m },
+     peoplecap:  { q: /[?&]peoplecap=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web people cap = true$/m },
      moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web moon light = true$/m },
      suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sun cap = true$/m },
      lampcolour: { q: /[?&]lampcolour=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp colour = true$/m },
@@ -6634,7 +6634,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            (__outdoor('lampshadow') ? 'web lamp shadow = true\n' : '') +
            (__outdoor('roomshape') ? 'web room shape = true\n' : '') + // OT3-2791: dark rooms keep their shape (off until the maintainer's yes)
            (__outdoor('lavalight') ? 'web lava light = true\n' : '') + // OT3-2792: lava lights the rock around it (off until the maintainer's yes)
-           (__outdoor('peoplecap') ? 'web people cap = true\n' : '') + // OT3-2871: a held torch does not burn out faces indoors (off until the maintainer's yes)
+           (__outdoor('peoplecap') ? 'web people cap = true\n' : '') + // OT3-2871: a held torch does not burn out faces indoors (the maintainer, 2026-12-23)
            // OT3-1142: by night the light comes from Masser. No pass more; with no moon up, the shadow pass less.
            // On for mid and high, an integrated GPU too (the maintainer, 2026-12-22). ?moonlight=0 = the old night.
            (__outdoor('moonlight') ? 'web moon light = true\n' : '') +
