@@ -631,7 +631,7 @@ export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc,
 
 /** OT3-805: the phase keys a sim peer's summon inherited from its summoner (ObjectSpawnRequest
  *  `phases`), bounded; undefined = none (it is in every phase, as before). */
-const MAX_SPAWN_PHASES = 32;
+const MAX_SPAWN_PHASES = 256; // as many as the engine tells apart (phasemask.hpp); at 32 the 33rd phase in the cell showed the summon to all (finding 1876)
 export function spawnPhasesOf(body: LTable): string[] | undefined {
   const v = body.get('phases');
   if (!(v instanceof Map)) return undefined;
@@ -975,10 +975,10 @@ function parseItems(v: LValue | undefined): ContainerItems | undefined {
   return out;
 }
 
-/** Finding 1435: the players of an ActorAI's `also`, or undefined: none, or not a short list of player ids. */
+/** Finding 1435: the players of an ActorAI's `also`, or undefined: none, or not a list of player ids. */
 function alsoOf(body: LTable): number[] | undefined {
   const ids = lToJs(body.get('also'));
-  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 32) return undefined;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_HITTERS) return undefined;
   return ids.every((id) => Number.isInteger(id) && (id as number) >= 0) ? ids as number[] : undefined;
 }
 
@@ -2793,7 +2793,7 @@ export class WorldState {
     const mine = views?.get(p.id);
     if (value < shared && this.combatOf.get(refKey) === undefined) {
       const m = this.privateAi.get(refKey) ?? new Map<number, Record<string, number>>();
-      if (m.size >= 64 && !m.has(p.id)) return false;
+      if (m.size >= MAX_HITTERS && !m.has(p.id)) return false; // finding 1876: at 64 the 65th calmed it for everybody
       m.set(p.id, { ...m.get(p.id), [setting]: value });
       this.privateAi.set(refKey, m);
       this.sendPrivateAi(p, cellKey, ref, { [setting]: value });
@@ -2826,7 +2826,7 @@ export class WorldState {
       return false;
     }
     const m = views ?? new Map<number, Record<string, number>>();
-    if (m.size >= 64 && !m.has(p.id)) return false;
+    if (m.size >= MAX_HITTERS && !m.has(p.id)) return false;
     m.set(p.id, { ...m.get(p.id), fight: value });
     this.privateAi.set(ref.key, m);
     this.sendPrivateAi(p, cellKey, ref, { fight: value });
@@ -5434,10 +5434,10 @@ export class WorldState {
         const m = cm as Record<string, JsLike>;
         const fh = typeof m['fh'] === 'number' && Number.isFinite(m['fh']) ? Math.max(0, Math.min(4, Math.floor(m['fh']))) : 0;
         // OT3-1063 (finding 015): `alp`, the players the witness is alarmed ABOUT (each client
-        // reads Alarmed as "about me"): up to 32 player ids. Absent = an older holder (the shared flag).
+        // reads Alarmed as "about me"). Absent = an older holder (the shared flag).
         const rawAlp = m['alp'];
         const alpIn = Array.isArray(rawAlp) ? rawAlp : rawAlp !== null && typeof rawAlp === 'object' ? Object.values(rawAlp) : undefined;
-        const alp = alpIn?.filter((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0).slice(0, 32);
+        const alp = alpIn?.filter((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0).slice(0, MAX_HITTERS);
         out['cm'] = { fh, att: m['att'] === true, al: m['al'] === true, ...(alp !== undefined ? { alp } : {}) };
       } else delete out['cm'];
     }

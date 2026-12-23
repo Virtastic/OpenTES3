@@ -92,5 +92,6 @@ test('OT3-805: spawnPhasesOf reads a bounded, sorted, de-duplicated list of keys
   assert.equal(spawnPhasesOf(body(list([]))), undefined);
   assert.equal(spawnPhasesOf(body('kA')), undefined, 'not a list');
   assert.deepEqual(spawnPhasesOf(body(list(['kB', 'kA', 'kB', 7]))), ['kA', 'kB']);
-  assert.equal(spawnPhasesOf(body(list(Array.from({ length: 40 }, (_, i) => `k${i}`)))), undefined, 'too many: every phase');
+  assert.equal(spawnPhasesOf(body(list(Array.from({ length: 300 }, (_, i) => `k${i}`)))), undefined, 'too many: every phase');
+  assert.equal(spawnPhasesOf(body(list(Array.from({ length: 200 }, (_, i) => `k${i}`))))?.length, 200, 'finding 1876: a crowd of 200 worlds');
 });

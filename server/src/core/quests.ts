@@ -1057,7 +1057,7 @@ export class Quests {
     const hv = body.get('hitters');
     if (hv instanceof Map) {
       for (const x of hv.values()) {
-        if (hitters.length >= 32) break;
+        if (hitters.length >= 1024) break; // a whole world, as at a death (findings 513, 1876)
         if (typeof x === 'number' && Number.isInteger(x) && x > 0 && !hitters.includes(x)) hitters.push(x);
       }
     }
