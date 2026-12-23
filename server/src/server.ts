@@ -2100,6 +2100,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-715 (s718)
     viewerPhaseKey: (p, cellKey) => world.avatarPhaseKey(p, cellKey), // OT3-803
     refInBase: (cellKey, refKey) => world.refInBase(cellKey, refKey), // OT3-803
+    sentGreeting: (charId, refKey) => world.sentGreeting(charId, refKey), // finding 2120
     ownLocalScripts: () => ownLocalScripts(), // OT3-153
     menuWait: (ck, rk, name, value) => contentTable.isMenuWait(ck, rk, name, value), // finding 171
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
@@ -2298,6 +2299,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.holderSeesNpc = (holder, ref, cellKey) => quests.tellHolderOfNpc(holder, ref, cellKey);
   world.moveCharMemberVars = (fromCell, toCell, refKey) => { quests.rehomeCharMemberVars(fromCell, toCell, refKey); }; // OT3-1063 (finding 046)
   world.conversationStart = (refKey, playerId) => quests.conversationStart(refKey, playerId); // OT3-446
+  world.onSentGreeting = (p, at, mine) => quests.tellGreeting(p, at, mine); // finding 2120
   world.cellStateSent = (p, cellKey) => { quests.replayForcedGreetings(p, cellKey); handOvers.onArrive(p, cellKey); deathScenes.onArrive(p, cellKey); }; // OT3-715, findings 1430, 1431
   quests.sharedDispositionOf = (refKey) => world.sharedDispositionOf(refKey); // OT3-278
   world.talkerAiRaise = config.sharing.talkerAiRaise; // OT3-278 (dialogue F7)

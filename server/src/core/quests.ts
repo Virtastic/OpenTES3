@@ -391,6 +391,8 @@ export interface QuestCtx {
   viewerPhaseKey?(p: Player, cellKey: string): string | undefined;
   /** OT3-803: is the ref in the base phase of the cell (worldstate.refInBase)? */
   refInBase?(cellKey: string, refKey: string): boolean;
+  /** Finding 2120: is the greeting of this actor, sent to a player by a script, this character's (worldstate.ts sentGreeting)? */
+  sentGreeting?(charId: string, refKey: string): boolean | undefined;
   /** OT3-350: with the class table off, the table only the sim peer gets (peerOnlyScriptClasses). */
   peerScriptClasses?(): ScriptClassLists | undefined;
   /** OT3-153: with the class table off, the client-class ids a human's client keeps filed outside
@@ -1004,7 +1006,8 @@ export class Quests {
   }
   /** playerId -> the actors whose greeting they were told is not theirs, and not since that it is. */
   private readonly greetHeld = new Map<number, Map<string, { cellKey: string; ref: ObjRef }>>();
-  private tellGreeting(p: Player, at: { cellKey: string; ref: ObjRef }, mine: boolean): void {
+  tellGreeting(p: Player, at: { cellKey: string; ref: ObjRef }, mine: boolean): void {
+    mine = this.ctx.sentGreeting?.(p.charId, at.ref.key) ?? mine; // finding 2120: sent to somebody, and no blow makes his word another's
     const held = this.greetHeld.get(p.id);
     if (!mine) { if (held) held.set(at.ref.key, { cellKey: at.cellKey, ref: at.ref }); else this.greetHeld.set(p.id, new Map([[at.ref.key, { cellKey: at.cellKey, ref: at.ref }]])); }
     else if (held?.delete(at.ref.key) && held.size === 0) this.greetHeld.delete(p.id);

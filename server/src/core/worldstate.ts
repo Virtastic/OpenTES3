@@ -4398,6 +4398,18 @@ export class WorldState {
     if (!s || (s.by ?? s.charId) === charId) return s !== undefined;
     return Date.now() - (this.sharedAsks.get(`${charId}|${s.recordId?.toLowerCase()}`) ?? 0) < WorldState.PRIVATE_SPAWN_TTL_MS;
   }
+  /** Finding 2120: somebody a script sent to a player, whose own greeting sets them on whoever hears it (Lucan Ostorius's second
+   *  self): is that greeting this character's? Undefined for everybody else. */
+  sentGreeting(charId: string, refKey: string): boolean | undefined {
+    const rec = this.privateSpawns.size > 0 ? this.privateSpawns.get(refKey)?.recordId : undefined;
+    return rec === undefined || !this.questAttackQuests?.(rec, rec).length ? undefined : this.askedForSpawn(charId, refKey);
+  }
+  /** ... and their page is told right after it was shown him, before his script runs there. */
+  private tellSentGreeting(p: Player, cellKey: string, refKey: string): void {
+    const mine = p.system === true ? undefined : this.sentGreeting(p.charId, refKey), ref = parseRefKey(refKey);
+    if (mine !== undefined && ref) this.onSentGreeting?.(p, { cellKey, ref }, mine);
+  }
+  onSentGreeting?: (p: Player, at: { cellKey: string; ref: ObjRef }, mine: boolean) => void;
   /** OT3-1063 finding 744: A PET IS IN THE WORLD ITS OWNER STANDS IN. A private spawn is in the worlds it
    *  was asked in (spawnInWorld). One that follows the character it was made for (Rerlas Mon's pack rat)
    *  goes with them: once its owner joined a party and stood in the leader's world, their own rat was
@@ -4452,6 +4464,7 @@ export class WorldState {
       now.add(key);
       const doc = had?.has(key) ? undefined : this.cells.getCached(at), row = doc?.placed[key], dead = doc?.actorDeaths?.[key];
       if (row) p.peer.sendEvent('ObjectPlace', { netId: row.netId, recordId: row.recordId, cellKey: at, x: row.x, y: row.y, z: row.z, rotZ: row.rotZ, count: row.count, byId: 0, actor: true });
+      if (row) this.tellSentGreeting(p, at, key); // finding 2120
       if (row && dead) p.peer.sendEvent('ActorDeath', { ...objRefToJs(parseRefKey(key)!), cellKey: at, epoch: this.authority.currentEpoch(at) ?? 0, deathNo: dead.deathNo, mute: true });
     }
     for (const key of had ?? []) {
@@ -6670,6 +6683,7 @@ export class WorldState {
           this.noteOwedSpawn(player.charId, recordId.toLowerCase(), { cellKey, x, y, z });
           for (const [k, at] of this.sharedAsks) if (now - at > WorldState.PRIVATE_SPAWN_TTL_MS) this.sharedAsks.delete(k);
           this.sharedAsks.set(`${player.charId}|${recordId.toLowerCase()}`, now); // finding 2119
+          for (const [k, s] of this.privateSpawns) if (s.recordId === recordId.toLowerCase() && this.spawnShown(player, s.cellKey, k)) this.tellSentGreeting(player, s.cellKey, k); // finding 2120
         }
         log('debug', 'world.actor_spawn_deduped', { recordId, cellKey, by: player.name });
         return;
@@ -6871,6 +6885,7 @@ export class WorldState {
     // OT3-805: a phase spawn to the viewers of its phases only.
     this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && (this.spawnShown(p, cellKey, netRefKey(netId)) !== true || this.petsShown.get(p.id)?.has(netRefKey(netId)) === true) // finding 774: told above
       : phases ? (p) => p.system !== true && (!phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) || this.petsShown.get(p.id)?.has(netRefKey(netId)) === true) : undefined);
+    if (owner) for (const p of this.roster.inWorld()) if (cellsVisible(p.cellKey, cellKey) && this.spawnShown(p, cellKey, netRefKey(netId)) === true) this.tellSentGreeting(p, cellKey, netRefKey(netId)); // finding 2120
     log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name, ...(phases ? { phases } : {}) });
   }
 
@@ -10099,6 +10114,7 @@ export class WorldState {
         this.payCalm(player, cellKey); // OT3-679
         this.payForkRestore(player, cellKey); // OT3-1453
         this.sayArrived(player, cellKey); // finding 703
+        for (const [k, s] of this.privateSpawns) if (s.cellKey === cellKey && this.spawnShown(player, cellKey, k) === true) this.tellSentGreeting(player, cellKey, k); // finding 2120
         this.cellStateSent?.(player, cellKey); // OT3-715: the fought actors' forced greetings
       }
     }
