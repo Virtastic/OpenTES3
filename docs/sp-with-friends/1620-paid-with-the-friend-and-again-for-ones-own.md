@@ -18,7 +18,9 @@
   something and write a stage none pays a friend twice; the shrine at Koal Cave pays for every wax in the original too.
 - **Left open:** a friend who lays the book or deed down before the credit is paid with it, and can pick it up and hand it in afterwards.
 - **Proof:** `server/test/handin1620.test.ts` (all failed before but one: Rovone first and Crassius after was right, because the journal does not go back), and
-  `friendreward.test.ts`: the friend talks to Trebonius after the credit and is paid once. Not played.
+  `server/test/friendhandsin1620.test.ts`: on the server, by the lines of the game's own files, the friend hands their own in after the
+  credit (all three stages; at once, on a new page, and with the party over, for the book after the credit of 100 as well) and is paid once,
+  the one who was first no more. The walk of `vivecerrands.test.ts` hands both friends' books in the same way. Not played.
 - **Needs:** the peer image (server and tables). **Ticket:** OT3-3086.
 
 ## Every hand-in and every gift, so that nobody has to ask again

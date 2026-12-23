@@ -19,6 +19,7 @@ const VIVEC: Route = [
 ];
 
 for (const classes of [false, true]) test(`the errands of Vivec, a friend one step behind, a reload at every step (script classes ${classes ? 'on' : 'off'})`, { skip: MW === undefined }, async (t) => {
-  const { step, own } = await playRoute(t, VIVEC, classes);
+  const { step, own, handed } = await playRoute(t, VIVEC, classes);
   assert.ok(own < step / 2, `${own} of ${step} steps had to be done by the friend as well`);
+  assert.equal(handed, 2, 'both friends hand their own book to Trebonius');
 });

@@ -14,12 +14,13 @@ import { MW } from './esmfacts';
 import { MANIFEST, TestClient, tmpDataDir } from './helpers';
 import { contentRef, groupWorld, until, eventsOf, GROUP_CELL, type Friend } from './partygroup';
 import { Quests } from '../src/core/quests';
+import { onLog } from '../src/log';
 
 const MISSED_MS = 300;
 
 export type Route = [string, number[]][];
 type Pack = Record<string, number>;
-interface Quest { stages: number[]; items?: Record<string, Pack>; topics?: Record<string, string[]>; raises?: Record<string, Pack>;
+interface Quest { stages: number[]; items?: Record<string, Pack>; handIn?: Record<string, Pack>; topics?: Record<string, string[]>; raises?: Record<string, Pack>;
   standing?: Record<string, { rep?: Pack; raise?: string[]; join?: string[] }> }
 
 /** A THIRD FRIEND ON A BAD LINE (pass 206): one page from the first step to the last, whose line dies at every step. The friend's
@@ -34,13 +35,15 @@ interface Life { fac: Record<string, Standing>; gifts: Record<string, string[]>;
 interface BadLine { f: Friend; token: string; pack: Pack; nums: Pack; had: Set<string>; seq: number; unacked: { seq: number; name: string; body: Record<string, unknown> }[]; read: number; gold: number }
 
 /** `scriptClasses`: as the game ships since 2026-12-25 (each script on the page or on the simulator, not on both). */
-export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses = false): Promise<{ step: number; own: number }> {
+export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses = false): Promise<{ step: number; own: number; handed: number }> {
   const dir = tmpDataDir();
   execFileSync(process.execPath, [join(import.meta.dirname, '..', 'tools', 'scan-quests.mjs'), '--out-dir', dir, join(MW!, 'Morrowind.esm')], { stdio: 'ignore' });
   const tables = Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => [f, JSON.parse(readFileSync(join(dir, f), 'utf8'))]));
   const table = tables['phase-quests.json'] as Record<string, Quest>;
   const w = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 1000 }, ...(scriptClasses ? { sharing: { scriptClasses } } : {}) }, undefined, tables) /* a reload a second */;
   const was = Quests.MISSED_AFTER_MS; Quests.MISSED_AFTER_MS = MISSED_MS; t.after(() => { Quests.MISSED_AFTER_MS = was; }); // 8 s, at every step
+  const logged: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (e['event'] === 'quest.party_credit_own_hand_in') logged.push(e as Record<string, unknown>); }));
   const a = await w.join('Avis'), b = await w.join('Brannoc');
   w.party(a, b);
   const doc = (f: Friend) => w.server.playerStore.getCached(f.charId)!;
@@ -72,6 +75,8 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
   const wantNums: Pack = { ...START };
   const want = { journal: {} as Record<string, number>, items: {} as Pack, topics: new Set<string>() };
   const add = (p: Pack, more: Pack) => { for (const [id, n] of Object.entries(more)) p[id.toLowerCase()] = (p[id.toLowerCase()] ?? 0) + n; };
+  /** What the line hands over, and what it takes for that. */
+  const trade = (p: Pack, gives: Pack, takes: Pack) => { add(p, gives); for (const [id, n] of Object.entries(takes)) if (((p[id] ?? 0) - n) > 0) p[id]! -= n; else delete p[id]; };
   const questItems = (p: Pack): Pack => Object.fromEntries(Object.entries(p).filter(([id]) => id !== 'gold_001').sort());
   const declare = (f: Friend) => f.c.sendEvent('PlayerInventory', { items: Object.entries(engine.get(f)!).map(([id, n]) => ({ id, n })) });
   const reload = async (f: Friend): Promise<void> => {
@@ -207,14 +212,23 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
   w.party(a, c.f);
   await declareC('the start');
   say('PlayerSpellbook', { add: ['fireball'], remove: [] }, true);
-  let step = 0, own = 0;
+  let step = 0, own = 0, handed = 0;
   for (const [quest, route] of ROUTE) for (const stage of route) {
     const what = `${quest} ${stage}`, row = table[quest]!;
     assert.ok(row.stages.includes(stage), `${what} is a stage of the game`);
     const gives = row.items?.[String(stage)] ?? {}, ups = row.raises?.[String(stage)] ?? {};
+    // Finding 1620: this line takes a thing for its reward and stays open to whoever still has theirs. Such a friend is credited with the stage
+    // and not with the reward: they hand their own in and are paid by the line, once (friendhandsin1620.test.ts plays that talk).
+    const takes = row.handIn?.[String(stage)] ?? {}, open = Object.keys(takes).length > 0;
+    if (open) assert.deepEqual([ups, row.standing?.[String(stage)]], [{}, undefined], `${what}: a hand-in that pays in things only`);
+    const theirsStill = async (f: Friend): Promise<void> => {
+      await until(() => logged.some((e) => e['event'] === 'quest.party_credit_own_hand_in' && e['questId'] === quest && e['index'] === stage && e['to'] === f.name), `${what}: ${f.name} keeps theirs`);
+      for (const id of Object.keys(gives)) assert.equal(packOf(f)[id.toLowerCase()] ?? 0, want.items[id.toLowerCase()]! - gives[id]!, `${what}: ${f.name} is not paid ${id} with the credit`);
+    };
+    if (open) handed += 2; // each friend below does so once, credited before or not
     add(wantNums, ups);
     w.awake(a); w.awake(b);
-    add(engine.get(a)!, gives); add(nums.get(a)!, ups); // the line's own result, on the page that talks
+    trade(engine.get(a)!, gives, takes); add(nums.get(a)!, ups); // the line's own result, on the page that talks
     // Cael, the line still good: ill at every other step, and stopped by a guard at every fourth, wanted since the ones before.
     const way = step % 4, ill = step % 2 === 0, fine = step % 5 === 3 && law > 0;
     if (ill) { life.book.add('ataxia'); say('PlayerSpellbook', { add: ['ataxia'], remove: [] }, true); await until(() => doc(c.f).spells?.includes('ataxia') === true, `${what}: Cael is ill`); }
@@ -222,19 +236,24 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
     a.c.sendEvent('JournalEntry', { questId: quest, index: stage });
     declare(a); tell(a);
     want.journal[quest] = stage;
-    add(want.items, gives);
+    trade(want.items, gives, takes);
     await until(() => doc(a).journal?.[quest] === stage, `${what}: Avis`);
     // Finding 1560: a step taken in a friend's first seconds back waits until their page is up.
     await until(() => doc(b).journal?.[quest] === stage, `${what}: Brannoc's credit`, MISSED_MS + 250).catch(() => {});
     if (doc(b).journal?.[quest] !== stage) { // not given with the friend's step: it is there to be done
       own++;
-      add(engine.get(b)!, gives); add(nums.get(b)!, ups);
+      trade(engine.get(b)!, gives, takes); add(nums.get(b)!, ups);
       b.c.sendEvent('JournalEntry', { questId: quest, index: stage });
       declare(b); tell(b);
       await until(() => doc(b).journal?.[quest] === stage, `${what}: Brannoc, by themselves`);
     } else {
       await until(() => eventsOf(b.c, 'JournalEntry').some((e) => e['questId'] === quest && e['index'] === stage), `${what}: Brannoc is told`);
-      if (step % 2 === 1) { // the gift lands and is declared; else the page goes with it still on its way
+      if (open) {
+        await theirsStill(b);
+        trade(engine.get(b)!, gives, takes);
+        declare(b);
+        await until(() => JSON.stringify(questItems(packOf(b))) === JSON.stringify(questItems(want.items)), `${what}: Brannoc hands theirs in`);
+      } else if (step % 2 === 1) { // the gift lands and is declared; else the page goes with it still on its way
         for (const [id, n] of Object.entries(gives)) await until(() => eventsOf(b.c, 'AdminGive').some((e) => e['recordId'] === id && e['count'] === n), `${what}: ${id}`);
         add(engine.get(b)!, gives); add(nums.get(b)!, ups);
         declare(b); tell(b);
@@ -244,10 +263,15 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
     // Cael: credited beside them, or does it later; the line dies in one of four ways, and the gold moves meanwhile.
     if (doc(c.f).journal?.[quest] === stage) {
       await until(() => eventsOf(c.f.c, 'JournalEntry').some((e) => e['questId'] === quest && e['index'] === stage), `${what}: Cael is told`);
-      for (const [id, n] of Object.entries(gives)) await until(() => eventsOf(c.f.c, 'AdminGive').some((e) => e['recordId'] === id && e['count'] === n), `${what}: Cael's ${id}`);
+      if (open) {
+        await theirsStill(c.f);
+        trade(c.pack, {}, takes);
+        for (const [id, n] of Object.entries(gives)) gain(id.toLowerCase(), n, way > 1);
+      } else for (const [id, n] of Object.entries(gives)) await until(() => eventsOf(c.f.c, 'AdminGive').some((e) => e['recordId'] === id && e['count'] === n), `${what}: Cael's ${id}`);
     } else {
       add(c.nums, ups);
       say('JournalEntry', { questId: quest, index: stage }, way > 1);
+      trade(c.pack, {}, takes);
       for (const [id, n] of Object.entries(gives)) gain(id.toLowerCase(), n, way > 1);
       for (const f of standingOf(row, stage, life.fac)) sayGuild(f, way > 1);
     }
@@ -288,6 +312,6 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
     }
     step++;
   }
-  t.diagnostic(`${step} steps, ${own} done by the friend themselves`);
-  return { step, own };
+  t.diagnostic(`${step} steps, ${own} done by the friend themselves, ${handed} times a friend handed their own in`);
+  return { step, own, handed };
 }
