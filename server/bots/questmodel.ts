@@ -385,8 +385,8 @@ export class ModelClient {
       }
       case 'stance': { // drawn: the speaker's script sees it
         const s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'worn' && x['drawn']);
-        this.state['stance'] = head;
-        return s && head === 'weapon' && this.me.worn.includes(lc(s['id'])) ? this.setLocal(lc(s['npc']), lc(s['name']), 1) : undefined;
+        this.state['stance'] = arg;
+        return s && arg === 'weapon' && this.me.worn.includes(lc(s['id'])) ? this.setLocal(lc(s['npc']), lc(s['name']), 1) : undefined;
       }
       case 'equip': this.me.worn.push(lc(head)); return this.addItem(head, 1);
       case 'faction': return this.setFaction(head, { rank: Math.max(Number(tail), this.me.factions.get(lc(head))?.rank ?? 0) });
@@ -482,6 +482,9 @@ export class ModelClient {
       if ((this.me.dead[rec] ?? 0) > had) { this.deadRefs.add(b.refKey); this.version++; }
     }
     const s = this.playing?.step;
+    // What the victims' own script adds up (trollsdead), once the last of them lies.
+    const sum = ((s?.seams ?? []) as Row[]).find((x) => x['k'] === 'dead' && x['counts'] && lc(x['npc']) === rec)?.['counts'] as { npc?: string; name: string; value: number } | undefined;
+    if (sum && ((s!.seams ?? []) as Row[]).every((x) => x['k'] !== 'dead' || (this.me.dead[lc(x['npc'])] ?? 0) >= Number(x['n'] ?? 1))) { if (sum.npc) this.setLocal(sum.npc, sum.name, sum.value); else this.setGlobal(sum.name, sum.value); }
     const falls = s?.falls, one = falls?.find((v) => v.npc === rec);
     if (falls && one) { // its script raises it until the last death, and the last one's writes the stage
       if ((this.me.dead[rec] ?? 0) < one.n) { this.deadRefs.delete(b.refKey!); this.version++; } else if (falls.every((v) => (this.me.dead[v.npc] ?? 0) >= v.n)) this.asScript();
