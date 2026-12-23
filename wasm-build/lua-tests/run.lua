@@ -36791,7 +36791,7 @@ do
   env.calls.events = {}
   env.skills.longblade.base = 34
   env.setInventory({ { recordId = 'gold_001', count = 10 } })
-  identity.tick(23.8) -- the numbers are due, the pack is not
+  identity.tick(23.93) -- the numbers are due (their moment is .92, finding 2025), the pack is not (23.95)
   local _, told = sent('PlayerSkills')
   check('finding 1899: the test tells the skill at the beat of the numbers', told and told.longblade == 34, tostring(told and told.longblade))
   check('finding 1899: a skill never goes out before the gold that paid for it', sent('mpInventoryOut') == 1, tostring(sent('mpInventoryOut')))
