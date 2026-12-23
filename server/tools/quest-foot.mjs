@@ -190,7 +190,7 @@ export function footprints(plans, src) {
         else if (s.k === 'worn') { if (s.name) add(dom, s.npc ? `l:${s.npc}:${s.name}` : `g:${s.name}`, 1); add(dom, `i:${s.id}`, 1); last ??= 'it changes what the character wears'; }
         else if (s.k === 'clothes') last ??= 'it changes what the character wears';
         else if (s.k === 'hour') last ??= 'it moves the character\'s clock';
-        else if (s.k === 'dead') { kill(s.npc, Math.max(1, Number(s.n ?? 1))); for (const o of [s, ...(s.spots ?? [])]) if (o.cell) cells.add(o.cell); }
+        else if (s.k === 'dead') { if (s.counts) add(dom, s.counts.npc ? `l:${s.counts.npc}:${s.counts.name}` : `g:${s.counts.name}`, s.counts.value); kill(s.npc, Math.max(1, Number(s.n ?? 1))); for (const o of [s, ...(s.spots ?? [])]) if (o.cell) cells.add(o.cell); }
         else if (s.k === 'spell') { add(dom, `l:${s.npc}:${s.name}`, 1); last ??= `it has the spell ${s.id}`; }
         else if (s.k === 'soul') { add(dom, `l:${s.npc}:${s.name}`, s.value); add(dom, 'i:misc_soulgem_grand', s.n); }
         else if (s.k === 'talk') { // the line that brings a victim out

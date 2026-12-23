@@ -1231,6 +1231,43 @@ test('a spell the speaker\'s script asks for every frame is given, not the local
   assert.deepEqual(p.q_ill.steps[0].seams, [{ k: 'spell', id: 'wolf blood', npc: 'korst', name: 'ill' }]);
 });
 
+test('a stage that waits for the death of creatures is a fight, all of them, not a hook (tr_shrinedead 50: five Profane; tr_mhattack 30: four and four; tr_killgoblins 50: the other chief first)', () => {
+  const p = run([...quest('q_shrine', [50], 50), ...quest('q_plaza', [30], 30), ...quest('q_chiefs', [50], 50), glob('fabattack'),
+    scpt('profane', 'begin profane\nif ( OnDeath == 1 )\nif ( GetDeadCount lich_p >= 5 )\nJournal q_shrine 50\nendif\nendif\nend'),
+    scpt('check', 'begin check\nif ( fabattack == 1 )\nif ( GetDeadCount "hulkin" >= 2 )\nif ( GetDeadCount "verm" >= 2 )\nJournal q_plaza 30\nendif\nendif\nendif\nend'),
+    scpt('chief', 'begin chief\nif ( OnDeath == 1 )\nif ( GetDeadCount chief2 > 0 )\nJournal q_chiefs 50\nendif\nendif\nend'),
+    creature('lich_p', 'profane'), creature('hulkin'), creature('verm'), creature('chief1', 'chief'), creature('chief2'), npc('x'), ...hall('x', 'lich_p', 'lich_p', 'lich_p', 'lich_p', 'lich_p', 'hulkin', 'hulkin', 'verm', 'verm', 'chief1', 'chief2')]).byId;
+  const seen = (id: string) => p[id].steps.map((s: { act: string; stage: number; npc: string; seams: Record<string, unknown>[] }) => [s.act, s.stage, s.npc, s.seams.filter((x) => x['k'] === 'dead').map((x) => `${x['npc']} ${x['n'] ?? 1}`)]);
+  assert.deepEqual(seen('q_shrine'), [['kill', 50, 'lich_p', ['lich_p 4']]]);
+  assert.deepEqual(seen('q_plaza'), [['kill', 30, 'hulkin', ['hulkin 1', 'verm 2']]]);
+  assert.deepEqual(seen('q_chiefs'), [['kill', 50, 'chief1', ['chief2 1']]]);
+});
+
+test('a count of deaths a line asks for is fought, by all whose script adds to it, and only its reading is looked at (bm_frostgiant1 80, co_13 20, ms_battlebots2 20)', () => {
+  const p = run([...quest('q_trolls', [80], 80), ...quest('q_nords', [20], 20), ...quest('q_bots', [20], 20), ...quest('q_few', [30], 30), glob('trollsdead'), glob('nord'), glob('state'), glob('few'),
+    scpt('trollscript', 'begin trollscript\nif ( OnDeath == 1 )\nset trollsdead to ( trollsdead + 1 )\nendif\nend'),
+    scpt('nordscript', 'begin nordscript\nif ( GetDisabled == 1 )\nif ( state >= 22 )\nEnable\nendif\nendif\nif ( OnDeath == 1 )\nset nord to ( nord + 1 )\nendif\nend'),
+    scpt('fewscript', 'begin fewscript\nif ( OnDeath == 1 )\nset few to ( few + 1 )\nendif\nend'),
+    scpt('botscript', 'begin botscript\nshort off\nif ( GetDeadCount bot1 == 1 )\nif ( GetDeadCount bot2 == 1 )\nset off to 1\nendif\nendif\nend'),
+    dial('trolls', 0), info({ id: 't', actor: 'krish', conds: [['02fX0trollsdead', 3]], result: 'Journal q_trolls 80' }), dial('nords', 0), info({ id: 'n', actor: 'falco', conds: [['02fX0nord', 2]], result: 'Journal q_nords 20' }),
+    dial('bots', 0), info({ id: 'b', actor: 'ignatius', conds: [['03sX0off', 1]], result: 'Journal q_bots 20' }), dial('few', 0), info({ id: 'f', actor: 'falco', conds: [['02fX0few', 5]], result: 'Journal q_few 30' }),
+    creature('troll', 'trollscript'), creature('bot1'), creature('bot2'), creature('one', 'fewscript'), npc('krish'), npc('falco'), npc('ignatius', { script: 'botscript' }), npc('nord_a', { script: 'nordscript' }), npc('nord_b', { script: 'nordscript' }),
+    ...hall('krish', 'falco', 'ignatius', 'troll', 'troll', 'troll', 'bot1', 'bot2', 'one', 'nord_a', 'nord_b')]).byId;
+  const seen = (id: string) => p[id].steps[0].seams.map((x: Record<string, unknown>) => [x['k'], x['npc'] ?? x['name'], x['n'] ?? x['value'] ?? 1, ...(x['counts'] ? [x['counts']] : [])]);
+  assert.deepEqual(seen('q_trolls'), [['dead', 'troll', 3, { name: 'trollsdead', value: 3 }]]);
+  assert.deepEqual(seen('q_nords'), [['global', 'state', 22], ['dead', 'nord_a', 1], ['dead', 'nord_b', 1, { name: 'nord', value: 2 }]]);
+  assert.deepEqual(seen('q_bots'), [['dead', 'bot1', 1], ['dead', 'bot2', 1, { npc: 'ignatius', name: 'off', value: 1 }]]);
+  assert.deepEqual(seen('q_few'), [['global', 'few', 5]], 'not that many stand anywhere');
+});
+
+test('what somebody felled earlier had on them is asked for in all, not on top of what the body paid (BM_MeadHall 50: one heart, not two)', () => {
+  const beast = record('CREA', [['NAME', z('beast')], ['NPDT', alive], ['SCRI', z('beastdead')], ['NPCO', Buffer.concat([i32(1), Buffer.from('heart'.padEnd(32, '\0'))])]]);
+  const p = run([...quest('q_hall', [40, 50, 60], 60), scpt('beastdead', 'begin beastdead\nif ( OnDeath == 1 )\nJournal q_hall 40\nendif\nend'), beast, npc('svenja'),
+    dial('the beast', 0), info({ id: 'h', actor: 'svenja', conds: [['04JX0q_hall', 40], ['05IX0heart', 1]], result: 'Journal q_hall 50' }),
+    dial('one pick', 0), info({ id: 'k', actor: 'svenja', conds: [['04JX0q_hall', 50], ['05IX0pick', 1]], result: 'Journal q_hall 60' }), ...hall('svenja', 'beast')]).byId;
+  assert.deepEqual(p['q_hall'].steps.map((s: { act: string; seams: unknown[] }) => [s.act, s.seams]), [['kill', []], ['talk', [{ k: 'item', id: 'heart', n: 1, total: 1 }]], ['talk', [{ k: 'item', id: 'pick', n: 1 }]]]);
+});
+
 test('creatures that rise again are felled as often as the script waits for (co_10 30: four spriggans, three deaths each)', () => {
   const rises = (wait: string) => `short deathvar\nif ( deathvar == 3 )\n${wait}\nendif\nif ( deathvar == 1 )\nResurrect\nendif`;
   const p = run([...quest('q_sprig', [30], 30), scpt('sprig1', `begin sprig1\n${rises('')}\nend`), scpt('sprig4', `begin sprig4\n${rises('if ( "s1".deathvar >= 3 )\nJournal q_sprig 30\nendif')}\nend`),

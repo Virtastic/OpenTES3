@@ -351,7 +351,8 @@ export function choicesOffered(result) {
  *  requirements), the INFO fields a speaker filter needs (race, class, sex, PC rank, disposition)
  *  and the file that first defined each journal. */
 export function loadExtras(files) {
-  const npcs = new Map(), factions = new Map(), infos = new Map(), journalFile = new Map(), creatures = new Set(), beasts = new Map(), speaks = new Set(), entered = new Set();
+  const packOf = (rec) => new Set(rec.subs.filter(([k, v]) => k === 'NPCO' && v.length >= 5).map(([, v]) => zstr(v.subarray(4, 36)).toLowerCase()));
+  const npcs = new Map(), factions = new Map(), infos = new Map(), journalFile = new Map(), creatures = new Set(), carries = new Map(), beasts = new Map(), speaks = new Set(), entered = new Set();
   const reactions = new Map(), gmst = {}, scriptText = new Map(), startScripts = new Set(['startup']);
   // OT3-882: each dialogue's INFOs in the ENGINE's order (ESM::InfoOrder): a record goes right
   // after its PNAM (an empty PNAM: first; a PNAM not loaded: last), and a later file's copy of a
@@ -400,6 +401,7 @@ export function loadExtras(files) {
         const d = sub(rec, 'NPDT');
         const rank = d ? (d.length >= 52 ? d.readUInt8(46) : d.length >= 12 ? d.readUInt8(4) : 0) : 0;
         const flag = sub(rec, 'FLAG');
+        carries.set(id, packOf(rec));
         npcs.set(id, {
           id, level: d && d.length >= 2 ? d.readInt16LE(0) : 1, race: zstr(sub(rec, 'RNAM')).toLowerCase(), cls: zstr(sub(rec, 'CNAM')).toLowerCase(),
           faction: zstr(sub(rec, 'ANAM')).toLowerCase() || undefined, rank,
@@ -421,6 +423,7 @@ export function loadExtras(files) {
       } else if (t === 'CREA') {
         const id = zstr(sub(rec, 'NAME')).toLowerCase(), d = sub(rec, 'NPDT'), ai = sub(rec, 'AIDT');
         creatures.add(id);
+        carries.set(id, packOf(rec));
         beasts.set(id, { id, creature: true, level: d && d.length >= 8 ? d.readInt32LE(4) : 1, rank: -1, female: false, disposition: 100, corpse: !!d && d.length >= 44 && d.readInt32LE(40) === 0,
           script: zstr(sub(rec, 'SCRI')).toLowerCase() || undefined, fight: ai?.length >= 3 ? ai.readUInt8(2) : 90 });
       } else if (t === 'FACT') {
@@ -445,7 +448,7 @@ export function loadExtras(files) {
   }
   for (const [id, b] of beasts) if (speaks.has(id) && !npcs.has(id)) npcs.set(id, b); // Vivec, Almalexia, Yagrum Bagarn, the Glenmoril raven
   for (const n of npcs.values()) n.scriptText = scriptText.get(n.script);
-  return { npcs, factions, infos, journalFile, creatures, entered, reactions, gmst, order, startScripts };
+  return { npcs, factions, infos, journalFile, creatures, carries, entered, reactions, gmst, order, startScripts };
 }
 
 // ---------------------------------------------------------------- the simulated character
@@ -780,6 +783,42 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     const at = statements(db.scripts.get(script), db.globals).filter((x) => x.op === 'journal' && x.args[0] === quest && Number(x.args[1]) === stage);
     return at.length > 0 && at.every((x) => x.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t)));
   };
+  /** The fight a count stands for, instead of the count itself: the deaths a script adds up (trollsdead 8 of
+   *  karstaagTrollScript, ColonyNord 10, PlagueStage 7) or lists (IgnatiusScript2: eight centurions). The last one
+   *  carries `counts`, what must read so afterwards. [x] when it is no such value, or not all of them are placed. */
+  function fought(x, state) {
+    if ((x.k !== 'global' && x.k !== 'local') || !(x.value >= 1)) return [x];
+    const victims = [], before = [], body = (id) => victimSpots.get(id) ?? [];
+    if (x.k === 'local') {
+      if (state.locals.get(`${x.npc}:${x.name}`)) return [x];
+      const set = statements(db.scripts.get(scriptOf.get(x.npc)), db.globals).find((s) => s.op === 'set' && !s.ref && s.args[0] === x.name && Number(s.args[1]) === x.value && s.args.length === 2);
+      if (!set || set.unsure?.length || !set.asked.length || !set.asked.every(([k, c, v]) => k.startsWith('d:') && c === 'eq' && v === 1 && body(k.slice(2)).length === 1)) return [x];
+      for (const [k] of set.asked) victims.push([k.slice(2), 1]);
+    } else {
+      if (state.globals.get(x.name)) return [x];
+      let left = x.value;
+      for (const [sid, text] of db.scripts) {
+        if (!left || !new RegExp(`\\bset\\s+${x.name}\\s+to\\b`, 'i').test(text)) continue;
+        const all = statements(text, db.globals);
+        if (!all.some((s) => s.op === 'set' && s.args.join(' ') === `${x.name} ( ${x.name} + 1 )` && s.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t)))) continue;
+        const who = (db.attached.get(sid) ?? []).filter((o) => body(o).length);
+        if (!who.length) continue;
+        // They are out only at a value (ColonyNordAttack: ColonyState 22 on Factor Magius' side).
+        for (const [k, c, v] of all.find((s) => s.op === 'enable' && !s.ref)?.asked ?? []) {
+          if (compare(standing(state, k), c, v) || before.some((b) => b.name === k.slice(2))) continue;
+          const want = satisfying(c, v);
+          if (!k.startsWith('g:') || want === null) return [x];
+          before.push({ k: 'global', name: k.slice(2), value: want });
+        }
+        for (const o of who) { const n = Math.min(left, body(o).length); if (n) victims.push([o, n]); left -= n; }
+      }
+      if (left || !victims.length) return [x];
+    }
+    if (victims.some(([o]) => state.dead.has(o))) return [x];
+    const out = victims.map(([o, n]) => ({ k: 'dead', npc: o, ...(n > 1 ? { n } : {}), ...victimAt.get(o), ...(n > 1 && body(o).length > 1 ? { spots: body(o) } : {}) }));
+    out.at(-1).counts = { ...(x.npc ? { npc: x.npc } : {}), name: x.name, value: x.value };
+    return [...before, ...out];
+  }
   /** The victims of `seams` the game hides from the start (Startup: "Arsyn Salas"->Disable) come out by the
    *  line that enables them, when this character can hear it now: a `talk` seam before the first of them.
    *  Else the runner enables them (`hidden`). */
@@ -890,7 +929,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
   const killSet = new Map(); // "q:i" -> { actor, script }
   for (const [id, text] of db.scripts) {
     for (const s of parseScript(text).stagesSet) addSetter(s.quest, s.index, { src: 'script', script: id });
-    const own = (db.attached.get(id) ?? []).find((o) => ex.npcs.has(o) || ex.creatures.has(o));
+    const actors = (db.attached.get(id) ?? []).filter((o) => ex.npcs.has(o) || ex.creatures.has(o)), own = actors.find((o) => victimAt.has(o)) ?? actors[0];
     for (const k of killStages(text, own)) if (!killSet.has(`${k.quest}:${k.index}`)) killSet.set(`${k.quest}:${k.index}`, { actor: k.actor, script: id });
   }
   // A death an item's script watches while it is worn (da_forkScript: the giant bull netch killed with the Fork in hand).
@@ -957,7 +996,13 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
         if (compare(cur, c.cmp, c.value)) continue;
         const v = satisfying(c.cmp, c.value);
         if (v === null || v < cur) seams.push({ k: 'unsupported', what: `item ${c.name} ${c.cmp} ${c.value} (have ${cur})` });
-        else seams.push({ k: 'item', id: c.name, n: v - cur });
+        else {
+          // Somebody this character felled earlier had it on them, and the server pays a quest item of a body itself
+          // (core/questloot.ts): `total` is what the pack must hold in all, or a line that wants exactly one finds
+          // two (BM_MeadHall 50: the Udyrfrykte's heart).
+          const body = cur === 0 && [...state.dead].some((a) => ex.carries?.get(a)?.has(c.name));
+          seams.push({ k: 'item', id: c.name, n: v - cur, ...(body ? { total: v } : {}) });
+        }
       } else if (c.kind === 'dead') {
         const cur = state.dead.has(c.name) ? state.kills.get(c.name) ?? 1 : 0; // the rats of EB_Pest: ten of them
         if (compare(cur, c.cmp, c.value)) continue;
@@ -1644,7 +1689,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       : x.k === 'local' && x.value === 1 && wornSets(`${x.npc}.${x.name}`) ? { k: 'worn', id: wornItem(`${x.npc}.${x.name}`, state), npc: x.npc, name: x.name }
       : x.k === 'local' && x.value === 1 && drawnFor(x.npc, x.name) ? { k: 'worn', id: drawnFor(x.npc, x.name), npc: x.npc, name: x.name, drawn: true }
       : x.k === 'local' && x.value === 1 && spellOf(x.npc, x.name) ? { k: 'spell', id: spellOf(x.npc, x.name), npc: x.npc, name: x.name }
-      : x.k === 'local' && x.value === 1 && plantedIn(x.npc, x.name) ? { k: 'put', ...plantedIn(x.npc, x.name), npc: x.npc, name: x.name } : x)), state);
+      : x.k === 'local' && x.value === 1 && plantedIn(x.npc, x.name) ? { k: 'put', ...plantedIn(x.npc, x.name), npc: x.npc, name: x.name } : x)).flatMap((x) => fought(x, state)), state);
+    for (const x of seams) if (x.k === 'dead' || x.k === 'global') applySeam(sim, x);
     // A victim another death brings comes after it.
     seams.sort((x, y) => (x.by && x.by === y.npc ? 1 : y.by && y.by === x.npc ? -1 : 0));
     for (const x of seams) delete x.by;
@@ -1740,7 +1786,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     else if (x.k === 'global') s.globals.set(x.name, x.value);
     else if (x.k === 'vampire') { s.globals.set('pcvampire', 1); s.globals.set('vampclan', CLANS.indexOf(x.clan) + 1); }
     else if (x.k === 'item') s.items.set(x.id, (s.items.get(x.id) ?? 0) + x.n);
-    else if (x.k === 'dead') { s.dead.add(x.npc); s.kills.set(x.npc, Math.max(x.n ?? 1, s.kills.get(x.npc) ?? 0)); deathSets(s, x.npc); }
+    else if (x.k === 'dead') { if (x.counts) { if (x.counts.npc) s.locals.set(`${x.counts.npc}:${x.counts.name}`, x.counts.value); else s.globals.set(x.counts.name, x.counts.value); } s.dead.add(x.npc); s.kills.set(x.npc, Math.max(x.n ?? 1, s.kills.get(x.npc) ?? 0)); deathSets(s, x.npc); }
     else if (x.k === 'soul') s.locals.set(`${x.npc}:${x.name}`, x.value);
     else if (x.k === 'faction') s.faction.set(x.id, Math.max(s.faction.get(x.id) ?? 0, x.rank));
     else if (x.k === 'expel') s.expelled.add(x.faction);
@@ -2038,8 +2084,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       const kill = killSet.get(`${q.id}:${st.index}`);
       let refused = false; // a death that writes this stage, but not for a quest that stands where this one does
       if (kill && !best?.step && deafToDeath(kill, q.id, st.index)) return { cost: 1000, why: `${NOT_IN_OPENMW}: ${kill.script} returns while ${kill.actor} follows nobody (GetCurrentAiPackage != 3) before it asks OnDeath, and there the dead follow nobody` };
-      if ((!best || !best.step || best.cost > 5) && kill && (placedAt.has(kill.actor) || ((kill.worn ?? kill.held) && victimAt.has(kill.actor)))) {
-        const at = kill.worn ?? kill.held ? victimAt.get(kill.actor) : whereIs(kill.actor, state), g = killGuards(kill, q.id, st.index, state);
+      if ((!best || !best.step || best.cost > 5) && kill && victimAt.has(kill.actor) && !fallsOf(kill.script, q.id, st.index).length) {
+        const at = placedAt.has(kill.actor) && !(kill.worn ?? kill.held) ? whereIs(kill.actor, state) : victimAt.get(kill.actor), g = killGuards(kill, q.id, st.index, state);
         if (g) {
           best = { cost: 5, step: { act: 'kill', stage: st.index, npc: kill.actor, cell: at.cell, pos: at.pos, script: kill.script, seams: g.seams, ...(g.activate ? { activate: true } : {}), ...(g.led && scriptOf.get(kill.actor) === kill.script ? { led: g.led } : {}), ...killNeeds(kill) }, sim: g.sim };
           if (kill.worn) best.step.seams = [...best.step.seams, { k: 'worn', id: kill.worn }];
