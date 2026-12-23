@@ -336,25 +336,31 @@ The stops, one by one:
 
 **This was not played either.** The same model on the real server, retail tables, script classes on, `server/test/latejoin2757.test.ts`; the limits
 above hold. Nobody was given a stage of a quest of the line, so a quest that is shut for somebody shows. "Alone" = played afterwards without the
-party. Main quest, Bloodmoon and Tribunal ran on be9a49a1b, the Mages Guild on 470b760da with the newer plans.
+party. Main quest, Bloodmoon and Tribunal ran on be9a49a1b, the Mages Guild on 470b760da with the newer plans. The three Houses and the
+Thieves Guild ran with `careerlines.test.ts` (OT3-1063) and their side quests: the leader gone in the middle of a quest on 9fc409d54, everything else on c6bf5f14c.
+There "comes half-way" means after a third of the line.
 
 | Line | In the party from its first line, or the leader leaves for good | Comes half-way | Third of a party, away for a stage or two again and again | Stays shut |
 |---|---|---|---|---|
 | Main quest (Caius to Dagoth Ur) | alone: Ules's vote, the Hlaalu Hortator title, B8_All_Hortator | alone: every quest, those done together too | alone: nearly all (away 36 times) | the votes of Morvayn and Venim, once the leader became Redoran's Hortator before the friend had them: finding 1604. They cost the short way to Archmaster, not the main quest |
 | Tribunal (first test to Almalexia's end) | nothing | alone: every quest | alone: nine quests (away 20 times) | nothing |
-| Bloodmoon, the Skaal's side | nothing | alone: every quest but one | alone: nearly all (away 28 times) | BM_CariusGone stays at 30 for who comes half-way: Tharsten only takes his leave after BM_Draugr. The original does the same to somebody alone; finding 1604 |
+| Bloodmoon, the Skaal's side | nothing | alone: every quest | alone: nearly all (away 28 times) | nothing in this walk, played again on d60f77f87 (the first run gave whoever began BM_Trial the end of BM_Stones for nothing, and BM_CariusGone stood at 30 because of that). Somebody who has Korst Wind-Eye end BM_Draugr before they end BM_CariusGone can still lose it: finding 1604 |
 | Mages Guild | nothing | alone: every quest | alone: nearly all (away 13 times) | nothing |
+| House Redoran (37 quests) | nothing; the leader gone in the middle of a quest: at one place of eight four quests, at another two | alone: every quest | alone: 35 (away 26 times) | nothing |
+| House Hlaalu (31) | nothing | alone: every quest | alone: 30 (away 23 times) | nothing |
+| House Telvanni (31) | alone: HT_FireAndFaith; its first line is its last | alone: every quest | alone: every quest (away 20 times) | nothing |
+| Thieves Guild (30) | nothing | alone: every quest | alone: every quest (away 17 times) | nothing |
 
-- **All four lines come to their end** in every one of these cases, for everybody who is still there.
+- **All eight lines come to their end** in every one of these cases, for everybody who is still there.
 - **The leader leaves for good:** half-way between two quests, and in the middle of a quest at twelve places of the main quest and eight of each other line.
   The second one leads on, and first plays alone what they are behind in.
 - **Why a friend has to do things again:** the first line of a quest is each player's own, and only what somebody stands beside is credited. Who is away
   while a quest begins and ends plays it themselves later; nothing hands it to them.
 - **What the runs found:** finding 1605 (strangers had killed Krish, whom Bloodmoon has you talk to). Eight parties of three at the same quest at the
   same time wait for each other at the two goblin chiefs of Mournhold; one party gave up after 37 seconds in the first run and got them in the next.
-- **Command:** `LATE_LINE=main LATE_LEAVES=12 npx tsx --test test/latejoin2757.test.ts` (`tribunal`, `bloodmoon`, `guild` with 8). The test knows the three
-  shut lines by name and fails on any other, and also when one of them opens.
-- **Not covered:** the Great Houses and the Thieves Guild in this form (`unevenfriends.test.ts` plays their lines with friends at different points).
+- **Command:** `LATE_LINE=main LATE_LEAVES=12 npx tsx --test test/latejoin2757.test.ts` (`tribunal`, `bloodmoon`, `guild` with 8). The test knows the two
+  votes that stay shut by name and fails on any other, and also when one of them opens. The Houses and the Thieves Guild: `careerlines.test.ts`.
+- **The other guilds** (Fighters, Legion, Temple, Morag Tong, Imperial Cult; the Mages again): the table in `docs/quest-audit/guilds.md`.
 
 ### All 750 playable plans with four strangers at the same quests: the same model, no browser (2026-12-23, OT3-3050)
 
