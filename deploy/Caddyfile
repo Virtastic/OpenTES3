@@ -207,6 +207,18 @@
 			header Retry-After "10"
 			respond `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="10"><title>OpenTES3</title><link rel="stylesheet" href="/ui/omw-theme.css"><body class="mw" style="text-align:center;padding:20vh 1em"><h1>Morrowind Online is restarting</h1><p>This page tries again by itself every few seconds.</p><p><a href="/">Back to the front page</a></p></body></html>` 503
 		}
+		# Finding 1632: the way to Google or Discord and back, met by a restart. The sign-in under way is lost with the
+		# old gateway, so asking for the same address again cannot help: back to /play, to press the button once more.
+		@signindown {
+			path /auth/google/* /auth/discord/*
+			expression `{err.status_code} in [502, 503, 504]`
+		}
+		handle @signindown {
+			header Content-Type "text/html; charset=utf-8"
+			header Cache-Control "no-store"
+			header Retry-After "10"
+			respond `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="10;url=/play"><title>OpenTES3</title><link rel="stylesheet" href="/ui/omw-theme.css"><body class="mw" style="text-align:center;padding:20vh 1em"><h1>Morrowind Online is restarting</h1><p>Your sign-in was interrupted. In a few seconds this page goes back to the sign-in, please choose it once more there.</p><p><a href="/">Back to the front page</a></p></body></html>` 503
+		}
 	}
 
 	# file_server handles Range natively (on the raw file) and, with `precompressed br`, serves
