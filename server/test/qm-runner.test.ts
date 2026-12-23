@@ -136,6 +136,7 @@ test('OT3-2599: what can decide who stands where is set before anybody is looked
   assert.equal(seamWhen({ k: 'journal', quest: 'bm_morale', value: 100 }), 'before');
   for (const k of ['faction', 'vampire']) assert.equal(seamWhen({ k }), 'before', k);
   assert.equal(seamWhen({ k: 'global', name: 'x', value: 1 }), 'here');
+  assert.equal(seamWhen({ k: 'hour', value: 21, shows: 'toralf' }), 'here', 'the hour that brings the speaker out comes before we look for them (co_13a 20)');
   for (const k of ['dead', 'talk']) assert.equal(seamWhen({ k, npc: 'x', cell: 'c', pos: [0, 0, 0] }), 'trip', k);
   for (const k of ['dead', 'disposition', 'local', 'item', 'hour', 'soul']) assert.equal(seamWhen({ k, npc: 'x' }), 'speaker', k);
 });
@@ -169,7 +170,7 @@ function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string;
     } };
   return { c, sent, logs, ctx: { log: () => {}, sleep: () => new Promise((r) => setTimeout(r, 1)), serverLogTail: () => server.join('\n'), serverLogSince: () => ({ text: server.join('\n'), mark: 0 }) }, w };
 }
-const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50 }); return m; };
+const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 10 }); return m; };
 
 test('OT3-2599: a script line whose door is switched off for this character goes to the next ref at once (co_9 20 stood 90 s at the Raven Rock mine)', { skip }, async () => {
   const { goTo } = await s710();
@@ -289,10 +290,57 @@ test('OT3-2599: the planted thing is moved into the chest by hand, and the local
   assert.ok(!p.sent.some((x) => /^mwscript:.*set /i.test(x)));
 });
 
+test('OT3-2599: the line a choice leads to may answer without the choice (co_2 40: Falco to a character good with bare hands)', { skip }, async () => {
+  const on = (x: string, w: World) => { if (x === 'bot:talk:falco') w.say(x, { info: 'hi', topics: ['rid'] }); if (x === 'bot:topic:rid') { w.say(x, { info: 'straight' }); w.set('q', 40); } };
+  const p = page({ cell: 'here', probe: { falco: body() }, on });
+  const said = await play(p, { act: 'talk', stage: 40, npc: 'falco', ...HERE, topic: 'rid', expectInfo: 'menu', choices: [{ n: 1, expectInfo: 'yes', sameInfo: ['straight'] }], seams: [] });
+  assert.match(said.join(' | '), /OTHER LINE, same result: INFO straight answered for choice 1/);
+  assert.ok(!p.sent.some((x) => x.startsWith('bot:choice')));
+});
+
+test('OT3-2599: a death the page counted and the server takes back is said so before the talk (fg_corprusstalker 90)', { skip }, async () => {
+  const talk = { act: 'talk', stage: 90, npc: 'berwen', ...HERE, topic: null, expectInfo: 'b', choices: [], seams: [{ k: 'dead', npc: 'stalker', ...HERE }] };
+  const on = (again: boolean) => (x: string, w: World) => {
+    if (x.startsWith('hitn:') && !w.probe['stalker']!['dead']) { w.state['killCountOf'] = 'stalker=1'; w.probe['stalker']!['dead'] = true; setTimeout(() => { w.state['killCountOf'] = 'stalker=0'; if (again) setTimeout(() => { w.state['killCountOf'] = 'stalker=1'; }, 15); }, 6); }
+    if (x === 'bot:talk:berwen') { w.say(x, { info: 'b' }); w.set('q', 90); }
+  };
+  const p = page({ cell: 'here', probe: { berwen: body(), stalker: body() }, on: on(true) });
+  assert.match((await play(p, talk)).join(' | '), /the count of stalker FELL BACK from 1 to 0/);
+  const q = page({ cell: 'here', probe: { berwen: body(), stalker: body() }, on: on(false) });
+  await assert.rejects(play(q, talk), /fell back from 1 to 0 and stayed there/);
+});
+
 test('OT3-2599: goods that did not reach the pack stop the step before the talk, by name (co_3a 20: six picks, no ref took the AddItem)', { skip }, async () => {
   const p = page({ cell: 'here', probe: { falco: body() }, on: (x, w) => { if (x.startsWith('count:')) w.state['count'] = '0'; } });
   await assert.rejects(play(p, { act: 'talk', stage: 20, npc: 'falco', ...HERE, topic: 'pick axes', expectInfo: 'six', choices: [], seams: [{ k: 'item', id: "miner's pick", n: 2 }] }), /the pack holds 0 of 2 miner's pick/);
   assert.ok(!p.sent.some((x) => x.startsWith('bot:talk')));
+});
+
+test('OT3-2599: creatures that rise are killed as often as the script waits for, and no hook stands in; one that stays down is said so and the hook does (co_10 30)', { skip }, async () => {
+  const step = { act: 'script', stage: 30, script: 'sprig4', seams: [], falls: ['s1', 's4'].map((npc) => ({ npc, ...HERE, n: 3 })) };
+  const run = async (rises: boolean) => {
+    const n: Record<string, number> = {};
+    const p = page({ cell: 'here', probe: { s1: body(), s4: body() }, on: (x, w) => {
+      const m = /^hitn:([^:]+)/.exec(x)?.[1];
+      if (!m || w.probe[m]!['dead']) return;
+      n[m] = (n[m] ?? 0) + 1; w.state['killCountOf'] = `${m}=${n[m]}`; w.probe[m]!['dead'] = true;
+      if (rises && n[m]! < 3) setTimeout(() => { w.probe[m]!['dead'] = false; }, 5);
+      if (n['s1'] === 3 && n['s4'] === 3) w.set('q', 30);
+    } });
+    return { said: (await play(p, step)).join(' | '), n, sent: p.sent };
+  };
+  const on = await run(true);
+  assert.equal(on.said, 'KILLED s1 3 times | KILLED s4 3 times');
+  const off = await run(false);
+  assert.match(off.said, /^KILLED s1 1 of 3 times: it did not stand up again \| .*SCRIPT sprig4 did not set 30/);
+});
+
+test('OT3-2599: a spell the speaker\'s script asks for is given, never its local (bm_skaalattack 50)', { skip }, async () => {
+  const on = (x: string, w: World) => { if (x === 'bot:talk:korst') w.say(x, { info: 'hi', topics: ['ill'] }); if (x === 'bot:topic:ill') { w.say(x, { info: 'k' }); w.set('q', 50); } if (x === 'bot:talk:drathas') w.say(x, { info: 'r' }); };
+  const p = page({ cell: 'here', probe: { korst: body(), drathas: body() }, on, off: [] });
+  await p.c.eval('window.omw.state.via = 1');
+  await play(p, { act: 'talk', stage: 50, npc: 'korst', ...HERE, topic: 'ill', expectInfo: 'k', choices: [], seams: [{ k: 'spell', id: 'wolf blood', npc: 'korst', name: 'ill' }] });
+  assert.ok(p.sent.some((x) => /->AddSpell "wolf blood"/.test(x)) && !p.sent.some((x) => x.startsWith('mvar:')), p.sent.join(' | '));
 });
 
 test('OT3-2599: another line with the same result goes on and is named; one with another result stops (mg_paydues 100)', { skip }, async () => {
@@ -532,7 +580,7 @@ test('OT3-881: a kill is blows through the holder (hitn:), never a client-side k
   // never move a quest).
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   srcNoMatch(src, /c\.cmd\(`killnpc:/);
-  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 4); // and whom the first victim's script calls in
+  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 5); // and whom the first victim's script calls in
   srcMatch(src, /await c\.cmd\(killHit\(rec\)\)/);
   srcMatch(src, /afterHit\(\{ tally: await deadCount\(c, rec\), want/);
 });

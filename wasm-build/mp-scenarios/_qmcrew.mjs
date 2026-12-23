@@ -21,6 +21,8 @@ const GONE = /could not be moved from "|Target closed|Session closed|WebSocket|p
 // A page that lives and does not follow: a seam or a trip that timed out. Three plans went to one such character
 // (qm-s132 on fa9f1157): the next plan gets a new one.
 const STUCK = /timeout.*(?:\bseam\b|\bmoved from ")/is;
+/** The longest time, over 2 s, the server says its event loop was blocked in this piece of its log; 0 for none. */
+export const stalledMs = (text) => Math.max(0, ...[...String(text).matchAll(/"server\.loop_stalled"[^\n]*?"lateMs":(\d+)/g)].map((m) => Number(m[1])).filter((n) => n > 2_000));
 
 /** What a launch says when the picture is not drawn by what the run asked for. A software adapter is the
  *  machine's fault, not a plan's: the run stops at once. A fallback stops it too when no browser has come up
@@ -164,9 +166,12 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         book.set(plan.id, st);
       }
       const r = leader ? st.a : st.b;
+      // What the plan before left on this character: a bounty of 1,000 and more has a greeting of its own at nearly
+      // everybody (tt_compassion 10 after b8_meetvivec's ordinator, ic1_marshmerrow 1). A new plan starts clean.
+      if (r.name !== c.name && seat.rows.some((x) => x.lead !== null && x !== row)) await c.cmd('bounty:0').catch(() => {});
       r.name = c.name;
       if (!st.names.includes(c.name)) st.names.push(c.name);
-      const k = row.at[who], from = Date.now();
+      const k = row.at[who], from = Date.now(), logAt = logMark();
       const theirs = pair ? await stageOf(o, questOf(plan)).catch(() => null) : null;
       const purse = pair ? await countOf(c, 'gold_001').catch(() => null) : null;
       let blocked = false, clean = true;
@@ -182,7 +187,10 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         const said = c.logMatches(/^/).filter((l) => !/\[gpu\]/.test(l)).slice(-40).map((l) => String(l).slice(0, 300)), stuck = !(e instanceof Blocked) && STUCK.test(e.message);
         if (said.length || w.tail) st.tail = said.length ? said.join('\n') : w.tail;
         if (!(e instanceof Blocked) && !/\bwindow \w+, conversation/.test(w.why)) w.why += `; the page: ${await pageSays(c)}`;
-        Object.assign(r, { blocked: true, blockedAt: step.stage ?? step.act, why: e instanceof Blocked ? w.why : `runner: ${w.why}` });
+        // The world stood still for seconds while this step waited for an answer (tt_rilmsshoes 100: 13 s): the plan is played again.
+        const still = stalledMs(logFrom(logAt));
+        if (still) w.why = `the server's event loop stood still for ${Math.round(still / 100) / 10} s during this step (server.loop_stalled): ${w.why}`;
+        Object.assign(r, { blocked: true, blockedAt: step.stage ?? step.act, why: e instanceof Blocked && !still ? w.why : `runner: ${w.why}` });
         blocked = true;
         if (GONE.test(e.message) || stuck) broken = true; else await closeAll(c).catch(() => {});
       }

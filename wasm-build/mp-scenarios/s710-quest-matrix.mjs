@@ -111,7 +111,7 @@ const OUTDOOR = /^-?\d+,-?\d+$/;
 /** The waits no state answers. s2073 (the fast matrix, which plays these same steps) turns `states`
  *  on: `settle` then ends as soon as the cell's actors stand still in the probe, and a poll looks
  *  more often. This scenario keeps the times its recorded runs were measured with. */
-export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000 };
+export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000, holds: 2_500 };
 async function settle(ctx, c, ms) {
   if (!PACE.states) return ctx.sleep(ms);
   const t0 = Date.now();
@@ -278,6 +278,10 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       if (!ok) extra += `; WORN, but ${s.npc ? `${s.npc}'s ` : ''}${s.name} does not read 1 on this page: the script of ${s.id} did not run`;
       break;
     }
+    case 'spell': // the speaker's script asks the character for it every frame (korstScript: "werewolf blood"), and sets a local written from outside back
+      await runLine(`Player->AddSpell ${JSON.stringify(s.id)}`);
+      await ctx.sleep(PACE.global);
+      break;
     case 'put': { // planted there by hand: the container opened, the things moved in, closed; its own script sees them
       for (const id of s.items) extra += await haveOne(ctx, c, id);
       await goTo(ctx, c, cells, s.cell, s.pos);
@@ -353,6 +357,12 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       if (s.topic) r = await pickTopic(c, s.topic, { allowFail: true });
       if (!answered(r, s.expectInfo)) throw new Blocked(`seam ${label}: answered by INFO ${r.info}`);
       await closeAll(c);
+      if (s.leave) { // the script it starts waits for a new cell; the step's own trip leads back
+        await c.cmd('door:enter');
+        await c.waitFor(`String(window.omw.state.cell||"") !== ${JSON.stringify(s.cell)}`, 30_000, `${c.name}: seam ${label}: out of ${s.cell} through a door`);
+        await ctx.sleep(PACE.global);
+        extra += `; went out to ${await cellNow(c)} (the script it starts waits for a new cell)`;
+      }
       break;
     }
     case 'hour': {
@@ -426,6 +436,17 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
         k = await deadCount(c, s.npc);
       }
       if (k < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount ${s.npc} reached ${k} of ${n} after ${spots.length} spot(s)`);
+      // The page counts a death it saw before the server has said so, and takes the server's count when it comes:
+      // the count must still stand a moment later (fg_corprusstalker 90: Berwen greeted with it and then had no line).
+      for (const until = Date.now() + PACE.holds; Date.now() < until;) {
+        await ctx.sleep(PACE.poll / 4);
+        const now = await deadCount(c, s.npc);
+        if (now >= n) continue;
+        extra += `; the count of ${s.npc} FELL BACK from ${n} to ${now} after the kill`;
+        for (const back = Date.now() + PACE.wait; Date.now() < back && (await deadCount(c, s.npc)) < n;) await ctx.sleep(PACE.poll);
+        if ((await deadCount(c, s.npc)) < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount ${s.npc} fell back from ${n} to ${now} and stayed there`);
+        break;
+      }
       break;
     }
     default: break; // unsupported: logged, the step decides
@@ -595,6 +616,23 @@ function keepAlive(ctx, c) {
   })();
   return async () => { st.on = false; wake(); await run; return keptAliveNote(st); };
 }
+/** The victims of a step that rise again (the spriggans of Raven Rock: deathvar 3 each). A body whose script does
+ *  not raise it (the script classes are off) is said so, and the step goes on to its hook. */
+async function fellAll(ctx, c, cells, step) {
+  const said = [];
+  for (const v of step.falls) {
+    await goTo(ctx, c, cells, v.cell, v.pos);
+    let k = 0;
+    for (; k < v.n; k++) {
+      const up = await c.waitFor(standing(v.npc), k ? PACE.wait : 60_000, `${c.name}: ${v.npc} standing for death ${k + 1}`).then(() => true, () => false);
+      if (!up) break;
+      await killThroughHolder(ctx, c, v.npc, (await deadCount(c, v.npc)) + 1, `${step.script}: ${v.npc}, death ${k + 1}`);
+      await ctx.sleep(PACE.global);
+    }
+    said.push(k === v.n ? `KILLED ${v.npc} ${k} times` : `KILLED ${v.npc} ${k} of ${v.n} times: it did not stand up again`);
+  }
+  return said;
+}
 async function playStepHere(ctx, c, cells, plan, step, side) {
   const seams = [];
   const fail = (why) => { throw new Blocked(why); };
@@ -620,6 +658,8 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
       if (step.use && !(await done())) await c.cmd(`use:${step.item}`);
       seams.push(`${step.use ? 'USED' : 'CARRIED'} ${step.item}${how}: ${step.script} runs on it`);
     }
+    // Everybody whose third death it waits for: each is killed, and killed again when their script has raised them.
+    if (step.falls) seams.push(...await fellAll(ctx, c, cells, step));
     // It counts the days itself (the stronghold is built in six): they pass by rest, and the script is seen to run.
     const dayNow = async () => { const t = JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"')) || '{}'); return `${t.month}/${t.day}`; };
     let rested = 0;
@@ -1089,6 +1129,10 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
     seams.push(`FORCED greeting: ${plan.id} read ${step.stage} before our Activate (INFO ${r.info} answered it)`);
     return null;
   }
+  // The line that ends this step answered at once, with no choice before it (co_2 40: Falco Galenus to a character
+  // good with bare hands).
+  const end = step.choices?.at(-1);
+  if (!isPast(mine) && !heard(r, step) && end && heard(r, end)) { seams.push(`OTHER LINE, same result: INFO ${r.info} answered for choice ${end.n} (${end.expectInfo}) at once`); return r; }
   if (!isPast(mine) && !heard(r, step)) throw Object.assign(new Blocked(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}${disp(r)}`), { otherLine: true });
   if (!isPast(mine)) seams.push(...otherLine(r, step));
   for (const [k, ch] of (step.choices ?? []).entries()) {

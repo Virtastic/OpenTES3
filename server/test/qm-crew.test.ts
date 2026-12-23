@@ -330,3 +330,17 @@ test('a stage nobody reaches in OpenMW either has words of its own: neither pass
   assert.deepEqual([rep.totals.openmw, rep.totals.original], [1, 0]);
   assert.equal(rep.text.match(/^- \*\*slave 90\*\*: not reachable in OpenMW either/gm)?.length, 1);
 });
+
+test('OT3-2599: a step in which the server\'s event loop stood still is the runner\'s fault, not the plan\'s (tt_rilmsshoes 100: 13 s)', { skip }, async () => {
+  const { stalledMs } = await load('_qmcrew.mjs');
+  const line = (ms: number) => `{"ts":"x","level":"warn","event":"server.loop_stalled","lateMs":${ms},"note":"blocked"}`;
+  assert.equal(stalledMs([line(700), line(13271), line(2100)].join('\n')), 13271);
+  assert.deepEqual([stalledMs(line(1900)), stalledMs('')], [0, 0]);
+});
+
+test('OT3-2599: a character that has played another plan starts the next without a bounty (tt_compassion 10 after b8_meetvivec)', { skip }, async () => {
+  const sent: string[] = [];
+  const r = await crew([plan('a'), plan('b')], tmpDir('qmcrew-'), { seats: 1, launch: async (n: string) => { const c = new Toy(n), cmd = c.cmd.bind(c); c.cmd = async (x: string) => { sent.push(`${c.played.length} ${x}`); await cmd(x); }; return c; } });
+  assert.equal(r.file('b').attempts.length, 1);
+  assert.deepEqual(sent.filter((x) => x.endsWith('bounty:0')).length, 1, 'once, before the second plan\'s first step');
+});

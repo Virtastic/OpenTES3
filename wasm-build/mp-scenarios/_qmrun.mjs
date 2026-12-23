@@ -468,7 +468,7 @@ export const viaFor = (here, cells, probe) => viasFor(here, cells, probe)[0] ?? 
  *  the speaker is looked for) or 'speaker' (on the speaker, or once they are there). */
 export function seamWhen(s) {
   if (s && (s.k === 'dead' || s.k === 'talk' || s.k === 'put') && !!s.cell && Array.isArray(s.pos)) return 'trip';
-  return ['journal', 'faction', 'vampire'].includes(s?.k) ? 'before' : s?.k === 'global' ? 'here' : 'speaker';
+  return ['journal', 'faction', 'vampire'].includes(s?.k) ? 'before' : s?.k === 'global' || (s?.k === 'hour' && s.shows) ? 'here' : 'speaker'; // an hour that brings the speaker out comes before we look for them
 }
 
 /** The INFO a conversation opened with: the first response of the report that is not a voice bark.
