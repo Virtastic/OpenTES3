@@ -25,6 +25,7 @@
 // dead (doc hp 0) with no down to take up respawns on its first death report: one plain
 // respawn, one penalty, never a second down from scratch.
 
+import { msSince } from './clock';
 import { msg, type Msg } from '../l10n';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { Player } from './players';
@@ -499,7 +500,7 @@ export class Downed {
     if (!s) return;
     const now = this.d.now();
     const b = this.help.get(p.id) ?? { tokens: HELP_BURST, at: now };
-    b.tokens = Math.min(HELP_BURST, b.tokens + (now - b.at) / HELP_EVERY_MS);
+    b.tokens = Math.min(HELP_BURST, b.tokens + msSince(b.at, now) / HELP_EVERY_MS);
     b.at = now;
     this.help.set(p.id, b);
     if (b.tokens < 1) return;

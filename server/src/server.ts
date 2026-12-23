@@ -1610,7 +1610,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const cureTick = guardedInterval('cures', () => cureCheck.sweep(), 500);
   (cureTick as { unref?: () => void }).unref?.();
   // OT3-953: a blocked event loop names itself (server.loop_stalled).
-  const loopWatch = new LoopWatch(() => performance.now());
+  const loopWatch = new LoopWatch(() => performance.now(), undefined, undefined, () => Date.now());
   const loopTick = guardedInterval('loop_watch', () => loopWatch.tick(), LOOP_TICK_MS);
   (loopTick as { unref?: () => void }).unref?.();
   const loopHold = new LoopHold(config.server.holdJoinsLoopMs), stopLoopHold = loopHold.watch(() => roster.humanCount); // finding 1026

@@ -18,6 +18,7 @@
 // loop belongs to the peer's run (its script locals reset with it), so a remembered one is
 // dropped when the cell's holder epoch moves on. Bounded per cell and rate-limited per cell.
 
+import { msSince } from './clock';
 import { finite, str, type LTable, type JsLike } from '../proto/lser';
 import { parseObjRef, objRefToJs, type ObjRef } from '../proto/ref';
 import { MAX_ABS_COORD } from './movement';
@@ -78,7 +79,7 @@ export class ScriptFx {
       b = { tokens: ScriptFx.BURST, at: now };
       this.buckets.set(cellKey, b);
     }
-    b.tokens = Math.min(ScriptFx.BURST, b.tokens + ((now - b.at) / 1000) * ScriptFx.RATE);
+    b.tokens = Math.min(ScriptFx.BURST, b.tokens + (msSince(b.at, now) / 1000) * ScriptFx.RATE);
     b.at = now;
     if (b.tokens < 1) return false;
     b.tokens -= 1;

@@ -7,6 +7,7 @@
 // are transactional: first-opener contents become canonical, take/put conserve items,
 // the losing racer gets ok=false.
 
+import { msSince } from './clock';
 import type { StageActRef } from '../phase/stageenable';
 import { randomUUID } from 'node:crypto';
 import { serverLine } from './chat';
@@ -4028,7 +4029,7 @@ export class WorldState {
     const key = `${player.id}|${cellKey}`;
     const now = Date.now();
     const b = this.resyncBuckets.get(key) ?? { tokens: WorldState.RESYNC_BURST, at: now };
-    b.tokens = Math.min(WorldState.RESYNC_BURST, b.tokens + (now - b.at) / WorldState.RESYNC_EVERY_MS);
+    b.tokens = Math.min(WorldState.RESYNC_BURST, b.tokens + msSince(b.at, now) / WorldState.RESYNC_EVERY_MS);
     b.at = now;
     this.resyncBuckets.set(key, b);
     if (b.tokens >= 1) { b.tokens -= 1; this.sendCellState(player, cellKey); return; }
@@ -4036,7 +4037,7 @@ export class WorldState {
     if (b.pending) return; // already coalesced
     b.pending = guardedTimeout('resync', () => {
       b.pending = undefined;
-      b.tokens = Math.max(0, Math.min(WorldState.RESYNC_BURST, b.tokens + (Date.now() - b.at) / WorldState.RESYNC_EVERY_MS) - 1);
+      b.tokens = Math.max(0, Math.min(WorldState.RESYNC_BURST, b.tokens + msSince(b.at, Date.now()) / WorldState.RESYNC_EVERY_MS) - 1);
       b.at = Date.now();
       const p = this.roster.get(player.id);
       if (p && p === player && cellsVisible(p.cellKey, cellKey)) this.sendCellState(p, cellKey);

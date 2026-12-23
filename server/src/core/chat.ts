@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ChatSend -> ChatMessage broadcast. The channel is explicit on the wire; a "/" line is plain chat.
 
+import { msSince } from './clock';
 import type { LValue } from '../proto/lser';
 import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
@@ -152,7 +153,7 @@ const WIDE_PROBATION_EVERY_MS = 5_000;
 function wideRefusal(budget: Map<string, { tokens: number; at: number }>, player: Player, now: number): Msg | null {
   const every = (player.probationUntil ?? 0) > now ? WIDE_PROBATION_EVERY_MS : WIDE_EVERY_MS;
   const b = budget.get(player.accountKey) ?? { tokens: WIDE_BURST, at: now };
-  b.tokens = Math.min(WIDE_BURST, b.tokens + (now - b.at) / every);
+  b.tokens = Math.min(WIDE_BURST, b.tokens + msSince(b.at, now) / every);
   b.at = now;
   if (b.tokens < 1) {
     budget.set(player.accountKey, b);
@@ -179,7 +180,7 @@ const ANSWERED_MS = 10 * 60_000;
 
 function spend(budget: Map<string, Budget>, key: string, burst: number, every: number, now: number): boolean {
   const b = budget.get(key) ?? { tokens: burst, at: now };
-  b.tokens = Math.min(burst, b.tokens + (now - b.at) / every);
+  b.tokens = Math.min(burst, b.tokens + msSince(b.at, now) / every);
   b.at = now;
   budget.set(key, b);
   if (b.tokens < 1) return false;

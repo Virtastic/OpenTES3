@@ -27,6 +27,7 @@
 // result (opentes3_own_water_total). Nothing is stored: the level lives as long as the client's
 // cell state does (a relog starts from the content's level, as the lever's own locals do).
 
+import { msSince } from './clock';
 import { finite, str, type LValue } from '../proto/lser';
 import { parseExterior } from './movement';
 import { log } from '../log';
@@ -73,7 +74,7 @@ export class OwnWater {
     const now = this.deps.now();
     let b = this.buckets.get(id);
     if (!b) { b = { tokens: OwnWater.BURST, at: now }; this.buckets.set(id, b); }
-    b.tokens = Math.min(OwnWater.BURST, b.tokens + ((now - b.at) / 1000) * OwnWater.RATE);
+    b.tokens = Math.min(OwnWater.BURST, b.tokens + (msSince(b.at, now) / 1000) * OwnWater.RATE);
     b.at = now;
     if (b.tokens < 1) return false;
     b.tokens -= 1;

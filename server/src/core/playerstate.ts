@@ -5,6 +5,7 @@
 // id, sender included, mirroring PlayerCellChange; dynamic stats -> VISIBLE only;
 // attributes/skills/level/spellbook/inventory -> store only; death -> plugin hooks).
 
+import { msSince } from './clock';
 import { msg, type Msg, type MsgCode } from '../l10n';
 import { CombatLinger } from './combatlinger';
 import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lser';
@@ -1178,7 +1179,7 @@ function bucketTokens(player: Player, key: string, nowMs: number): number {
   const b = (player.statBucket ??= {});
   const cur = b[key];
   if (!cur) return STAT_BUCKET_CAP;
-  return Math.min(STAT_BUCKET_CAP, cur.tokens + ((nowMs - cur.at) / 1000) * STAT_BUCKET_REFILL_PER_S);
+  return Math.min(STAT_BUCKET_CAP, cur.tokens + (msSince(cur.at, nowMs) / 1000) * STAT_BUCKET_REFILL_PER_S);
 }
 
 // Grants up to `want` whole points from the key's bucket; returns what was granted.
@@ -2087,7 +2088,7 @@ function invSpend(player: Player, key: string, want: number, nowMs: number): num
     const r = invRule(k);
     return e.tokens + ((nowMs - e.at) / 1000) * r.perS >= r.cap;
   })) return 0;
-  const have = cur ? Math.min(cap, cur.tokens + ((nowMs - cur.at) / 1000) * perS) : cap;
+  const have = cur ? Math.min(cap, cur.tokens + (msSince(cur.at, nowMs) / 1000) * perS) : cap;
   const grant = Math.min(want, Math.floor(have));
   if (have - grant >= cap) bucketDrop(b, key);
   else bucketPut(b, key, { tokens: have - grant, at: nowMs });

@@ -7,6 +7,7 @@
 // The query/cookie/redirect helpers live here because this file owns the raw request:
 // routes get a parsed URL and these three primitives, and nothing else.
 
+import { msSince } from '../core/clock';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { clientLogLevel } from '../core/clientquirks';
 import { timingSafeEqual } from 'node:crypto';
@@ -482,7 +483,7 @@ export function clientLogRepeats(ip: string, session: string, text: string, now 
 function clientLogAllowed(ip: string): boolean {
   const now = Date.now();
   const b = clientLogBuckets.get(ip) ?? { tokens: CLIENT_LOG_BURST, at: now };
-  b.tokens = Math.min(CLIENT_LOG_BURST, b.tokens + (now - b.at) / 1000 * CLIENT_LOG_POSTS_PER_S);
+  b.tokens = Math.min(CLIENT_LOG_BURST, b.tokens + msSince(b.at, now) / 1000 * CLIENT_LOG_POSTS_PER_S);
   b.at = now;
   if (b.tokens < 1) { clientLogBuckets.set(ip, b); return false; }
   b.tokens -= 1;
