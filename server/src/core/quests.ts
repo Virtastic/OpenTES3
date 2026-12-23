@@ -2798,7 +2798,7 @@ export class Quests {
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     if (!ref || ref.kind !== 'ref' || !name || value === undefined || !cellKey) { this.drop(player, 'MemberVarUpdate', 'invalid stored local'); return; }
     if (player.inChargen === true || player.bot === true) return;
-    if (player.journalSyncAt === undefined || Date.now() - player.journalSyncAt > Quests.STORED_MEMBER_MS) {
+    if (player.journalSyncAt === undefined || Date.now() - Math.max(player.journalSyncAt, player.replayFrom ?? 0) > Quests.STORED_MEMBER_MS) {
       this.drop(player, 'MemberVarUpdate', 'a stored local long after the join');
       return;
     }
@@ -3136,7 +3136,7 @@ export class Quests {
       || (player.lastDialogueAt !== undefined && now - player.lastDialogueAt <= Quests.GUEST_WRITE_GRACE_MS);
     // Finding 1440: ...or was when the line died: the session before this one knew.
     const cutShort = player.system !== true && !arrested && !talked && bounty < (player.bounty ?? 0)
-      ? lawTalkBefore(this.ctx.players.getCached(player.charId), player.joinedWorldAt, now) : undefined;
+      ? lawTalkBefore(this.ctx.players.getCached(player.charId), player.replayFrom ?? player.joinedWorldAt, now) : undefined;
     const spokenTo = cutShort?.key ?? player.lastTalkKey;
     let nonGuard = false;
     if (player.system !== true && !arrested && (talked || cutShort) && bounty < (player.bounty ?? 0)

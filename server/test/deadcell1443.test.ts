@@ -13,8 +13,8 @@ import { contentRef, eventsOf, groupWorld, GROUP_CELL as CELL, settle, until, ty
 
 const HOUSE = 'balmora, council club';
 const CHEST = 60;
-async function start(t: TestContext): Promise<{ w: GroupWorld; f: Friend; token: string }> {
-  const w = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 600 } });
+async function start(t: TestContext, rules: Json = {}): Promise<{ w: GroupWorld; f: Friend; token: string }> {
+  const w = await groupWorld(t, { rules, limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 600 } });
   const f = await w.join('Cael');
   f.c.sendEvent('ChargenComplete', {});
   await until(() => f.me.inChargen !== true, 'made');
@@ -27,7 +27,7 @@ async function start(t: TestContext): Promise<{ w: GroupWorld; f: Friend; token:
   return { w, f, token: hi['sessionToken'] as string };
 }
 /** The line dies; the page is back (`token`: resumed, none: signed in anew) and says `said` right behind Ready, then where it is. */
-async function back(w: GroupWorld, f: Friend, token: string | undefined, said: [string, Json][], cellKey: string): Promise<void> {
+async function back(w: GroupWorld, f: Friend, token: string | undefined, said: [string, Json][], cellKey: string, unstamped: [string, Json][] = []): Promise<void> {
   f.c.ws.terminate();
   await until(() => w.server.roster.inWorld().every((p) => p.name !== 'Cael'), 'the line is dead');
   const c = await TestClient.connect(w.server.port);
@@ -38,6 +38,7 @@ async function back(w: GroupWorld, f: Friend, token: string | undefined, said: [
   c.sendJson({ t: 'SessionReady' });
   f.c = c; f.id = hi['playerId'] as number;
   said.forEach(([name, body], i) => c.sendEvent(name, { ...body, oseq: i + 1 }));
+  for (const [name, body] of unstamped) c.sendEvent(name, body as { n: number });
   await settle(150);
   c.sendCellChange(cellKey, 4000, 4000, 0);
   await until(() => w.server.roster.get(f.id)?.cellKey === cellKey, `in ${cellKey}`);
@@ -86,4 +87,39 @@ test('1443: the line dies again before the page said where it stands: nothing is
   await back(w, f, hi['sessionToken'] as string, put(HOUSE), HOUSE);
   await settle(400);
   assert.equal(await inChest(w, f, HOUSE), 1);
+});
+
+test('1443: a page that needs a while to stand in its place: a chat line goes through meanwhile, the chest is judged by the place, the pack behind it', async (t) => {
+  const { w, f } = await start(t);
+  const other = await w.join('Listener');
+  (await cellDoc(w, HOUSE)).containers[`c:${CHEST}:1`] = { items: [{ id: 'iron dagger', n: 1 }], stateSeq: 1, origin: [{ id: 'iron dagger', n: 1 }] };
+  f.c.ws.terminate();
+  await until(() => w.server.roster.inWorld().every((p) => p.name !== 'Cael'), 'the line is dead');
+  const c = await TestClient.connect(w.server.port);
+  c.sendJson({ t: 'SessionHello', proto: 3, engineHash: 'abcdef123456', lserVersion: 0, manifest: MANIFEST, simulatesActors: true, outbox: 1 });
+  await c.waitJson('SessionHelloOk');
+  c.login(f.name, 'hunter22');
+  await c.waitJson('SessionWelcome');
+  c.sendJson({ t: 'SessionReady' });
+  f.c = c;
+  put(HOUSE).forEach(([name, body], i) => c.sendEvent(name, { ...body, oseq: i + 1 }));
+  c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 500 }] });
+  c.sendEvent('ChatSend', { channel: 'say', text: 'still loading' });
+  await until(() => other.c.inbox.events.some((e) => e.name === 'ChatMessage' && JSON.stringify(e.value).includes('still loading')), 'the chat line is heard');
+  await settle(9_000); // longer than the eight seconds it was at first
+  assert.equal(rec(w, f).oseq ?? 0, 0, 'still waiting');
+  c.sendCellChange(HOUSE, 4000, 4000, 0);
+  await until(() => rec(w, f).oseq === 2, 'said');
+  await settle(300);
+  assert.equal(await inChest(w, f, HOUSE), 1);
+  assert.equal(held(w, f, 'ebony_shield'), 0, 'and the pack without it, behind that');
+});
+
+test('1443: put into the chest, then dead: the page repeats the death before it says its cell; the chest has it, and A is down there, not sent to a shrine', async (t) => {
+  const { w, f, token } = await start(t, { downed: true, downedWhenAlone: true });
+  (await cellDoc(w, HOUSE)).containers[`c:${CHEST}:1`] = { items: [{ id: 'iron dagger', n: 1 }], stateSeq: 1, origin: [{ id: 'iron dagger', n: 1 }] };
+  await back(w, f, token, [...put(HOUSE), ['PlayerDeath', { n: 1 }]], HOUSE, [['PlayerDeath', { n: 1 }]]);
+  await settle(400);
+  assert.equal(await inChest(w, f, HOUSE), 1);
+  assert.deepEqual([eventsOf(f.c, 'PlayerDowned').length, eventsOf(f.c, 'PlayerRespawn').length], [1, 0]);
 });

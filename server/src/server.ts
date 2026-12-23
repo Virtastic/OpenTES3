@@ -2125,7 +2125,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
   quests.contentGuard = (refKey) => contentTable.isGuardRef(refKey); // OT3-780
   quests.setThiefShout(config.rules.thiefShout !== false); // OT3-510
-  world.talkedBeforeDrop = (refKey, player, what) => quests.takeDroppedTalk(refKey, player.charId, Date.now(), what, player.joinedWorldAt); // OT3-278 outbox
+  world.talkedBeforeDrop = (refKey, player, what) => quests.takeDroppedTalk(refKey, player.charId, Date.now(), what, player.replayFrom ?? player.joinedWorldAt); // OT3-278 outbox
   // Finding 1430: a quest kill whose own script has not read the death yet is played again when its killer is back.
   const deathScenes = new DeathScenes<Player>({
     doc: (c) => playerStore.getCached(c),

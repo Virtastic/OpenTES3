@@ -10,10 +10,14 @@
   between the server has the cell of the last session, or none, and everything about another cell is "out of reach". A refused
   event counts as said, so it does not come again. Before finding 1441 the player was put back into the old cell, so
   this only became possible to notice with it.
-- **Fix (OT3-2671):** the first such event waits for the page's cell, and everything the page says after it waits behind it, in order; 8 s at most.
-  If the line dies again meanwhile nothing was taken as said, and the page says it once more.
+- **Fix (OT3-2671):** the first such event waits for the page's cell. Behind it, in order, wait the other things said again and what tells or
+  changes the pack and the things around, and a death (the dead handle no items, so it must not overtake a thing put away before it). Everything
+  else (chat, blows, answers) goes through at once. The page says its cell in the first
+  frame after a short loss, and after a new login when it stands in its saved place (30 s by its own clock at most, longer on a machine that is frozen by
+  loading), so the server waits up to two minutes. If the line dies again meanwhile nothing was taken as said, and the page says it
+  once more. (The first version, cb8666d7f, held everything, for 8 s: too short for a slow start, and a chat line waited too.)
 - **Proof:** `deadcell1443.test.ts` on the wire: a thing put into a chest where the line died and behind a door, on the old session and on a new login;
-  the line dying again. Three of the first four fail on the old server. The page's order (cell after Ready) was read. Not played;
+  the line dying again; a page that needs nine seconds to its place, whose chat line is heard meanwhile; a death after the chest, repeated before the cell is known. Three of the first four fail on the old server. The page's order (cell after Ready) was read. Not played;
   s2175 (unrun) goes there.
 - **Left:** after a new login, something done in the room before the last door is still judged by the room they stand in now.
 - **Needs:** a server rebuild.

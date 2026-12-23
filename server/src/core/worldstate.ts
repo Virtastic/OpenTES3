@@ -4511,7 +4511,8 @@ export class WorldState {
     const ref = parseRefKey(str(body.get('key'), 64) ?? '');
     body.delete('key');
     if (ref?.kind !== 'ref' || body.get('mine') !== true || player.system === true) return false;
-    if (player.joinedWorldAt === undefined || Date.now() - player.joinedWorldAt > STORED_FOLLOW_MS) return false;
+    const from = player.replayFrom ?? player.joinedWorldAt;
+    if (from === undefined || Date.now() - from > STORED_FOLLOW_MS) return false;
     for (const [k, v] of jsToL(objRefToJs(ref)) as LTable) body.set(k, v);
     body.set('stored', true); // the page that says it has no package on its copy: it is told like the others
     return true;

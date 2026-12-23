@@ -230,8 +230,12 @@ import { closeTakes } from '../core/opentakes'; // OT3-1063 finding 915
 /** Finding 1445: how long after a join a refusal may be about something said again (400 events at 20 a second, and the join). */
 const REPLAY_NOTE_MS = 60_000;
 /** Finding 1443: how long, and how many, events wait for the page's cell. */
-const HELD_REPLAY_MS = 8_000;
+const HELD_REPLAY_MS = 120_000;
 const MAX_HELD_REPLAY = 1_000;
+/** Unstamped, and about the pack or a thing in the world: never told ahead of what was said before it. Nor is a death (the
+ *  page repeats it every 5 s without a stamp): the dead handle no items (DOWNED_ITEM_EVENTS), and these were handled before. */
+const HELD_BEHIND = new Set(['PlayerInventory', 'PlayerEquipment', 'ItemScriptVars', 'PlayerStolen', 'ContainerOpen', 'ObjectTakeRequest',
+  'ObjectDelete', 'ObjectMove', 'ObjectLock', 'BarterDone', 'PlayerDeath']);
 const ACK_DELAY_MS = 200;
 /** ...and wait at most this long for the doc's own flush before writing it for the Ack. */
 const ACK_FORCE_MS = 3_000;
@@ -1436,23 +1440,29 @@ export class Connection implements Peer {
     }
     if (this.holdForCell(name, value)) return; // finding 1443
     this.onEvent(name, value);
-    if (name === 'PlayerCellChange' && this.player?.cellKey !== undefined) this.releaseHeld();
+    if (name === 'PlayerCellChange') this.cellHeard(value instanceof Map ? value.get('cellKey') : undefined);
   }
 
   // Finding 1443: WHAT WAS DONE ON THE DEAD LINE IS SAID AGAIN BEFORE THE PAGE SAYS WHERE IT STANDS. The outbox replays right
   // behind Ready, the cell comes a frame or more later, and the server still has the cell of the session before (or none, after a
   // new login): a thing put into a chest behind a door was "out of reach", in no chest and gone from the pack. So the first
-  // stamped event about a cell this session is not known to see waits for the cell, and everything said after it waits behind
-  // it, in order. Stamps are looked at on release: if the line dies again, the page still has them.
+  // stamped event about a cell this session is not known to see waits for the cell, and with it, in order, every stamped one
+  // after it and what says or changes the pack and the things around (HELD_BEHIND). All else goes through at once: chat,
+  // blows, the answers somebody waits for. A page on its way to its saved place says no cell and no position until it
+  // is there (bootquiet.lua, 30 s at most), and a slow one is frozen on top of that: so the wait is long, and only its
+  // end judges by the old cell. Stamps are looked at on release: if the line dies again, the page still has them.
   private cellTold = false;
   private heldReplay: { name: string; value: LValue | undefined }[] | undefined;
   private replayTimer?: NodeJS.Timeout;
   private holdForCell(name: string, value: LValue | undefined): boolean {
     if (this.cellTold || this.isSystem || name === 'PlayerCellChange' || name === 'ClientVisibility') return false;
+    const stamped = value instanceof Map && value.has(OSEQ_KEY);
+    if (this.heldReplay && !stamped && !HELD_BEHIND.has(name)) return false;
     if (!this.heldReplay) {
-      if (!this.outbox || !(value instanceof Map) || !value.has(OSEQ_KEY)) return false;
+      if (!this.outbox || !stamped) return false;
       const cellKey = value.get('cellKey');
       if (typeof cellKey !== 'string' || cellsVisible(this.player!.cellKey, cellKey)) return false;
+      if (name === 'MemberVarUpdate' && value.has('key')) return false; // finding 1162: judged without a cell, and wanted early
       this.heldReplay = [];
       this.replayTimer = guardedTimeout('held_replay', () => this.releaseHeld(), HELD_REPLAY_MS);
       this.replayTimer.unref();
@@ -1461,13 +1471,22 @@ export class Connection implements Peer {
     if (this.heldReplay.length >= MAX_HELD_REPLAY) this.releaseHeld();
     return true;
   }
+  /** The page said where it stands; a cell the server has not taken (yet: retryRefusedCell) is no answer. */
+  private cellHeard(said: LValue | undefined): void {
+    if (this.player?.cellKey !== undefined && this.player.cellKey === said) this.releaseHeld();
+  }
   private releaseHeld(): void {
+    if (this.cellTold) return;
     this.cellTold = true;
     clearTimeout(this.replayTimer);
     const held = this.heldReplay;
     this.heldReplay = undefined;
     if (!held) return;
-    if (this.player) log('info', 'outbox.held_for_cell', { player: this.player.name, cellKey: this.player.cellKey ?? null, events: held.length });
+    if (this.player) {
+      this.player.replayFrom = Date.now(); // what counts "the first minute back" counts it from here
+      if (this.player.replaysUntil !== undefined) this.player.replaysUntil = Date.now() + REPLAY_NOTE_MS;
+      log('info', 'outbox.held_for_cell', { player: this.player.name, cellKey: this.player.cellKey ?? null, events: held.length, ms: Date.now() - (this.player.joinedWorldAt ?? Date.now()) });
+    }
     for (const h of held) {
       if (this.state !== 'IN_WORLD' || !this.player) return;
       this.onEvent(h.name, h.value);
@@ -2192,7 +2211,7 @@ export class Connection implements Peer {
     this.refusedCellTimer = guardedTimeout('refused_cell', () => {
       const again = this.refusedCellBody;
       this.refusedCellBody = undefined;
-      if (again && this.state === 'IN_WORLD' && player.cellRefusedTo === cellKey) this.handleCellChange(again);
+      if (again && this.state === 'IN_WORLD' && player.cellRefusedTo === cellKey) { this.handleCellChange(again); this.cellHeard(again.get('cellKey')); }
     }, Math.max(0, (full[0] ?? 0) + 10_000 - Date.now()) + 20);
     this.refusedCellTimer.unref?.();
   }
