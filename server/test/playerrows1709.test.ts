@@ -10,7 +10,7 @@ const html = existsSync(PAGE) ? readFileSync(PAGE, 'utf8') : '';
 const skip = html ? false : 'play/ not present (server-only image build)';
 type P = { id: number; name: string };
 type E = { key: string; p: P; here: boolean };
-type Hand = { down(n: number): void; up(): void; held(n: number): boolean; slid(b: string, a: string, x: number, y: number, n: number): void; refuses(x: number, y: number, n: number): boolean };
+type Hand = { down(n: number): void; up(): void; held(n: number): boolean; changing(b: [string, number, number, number, number][], n: number): void; fresh(): void; refuses(x: number, y: number, key: string, n: number): boolean };
 interface Fns { rows(held: E[], l: P[]): E[]; sync(box: Box, rows: { sig: string; build(): Node1 }[]): number; hand(): Hand }
 function fns(): Fns {
   const m = /\/\*PLAYERROWS\*\/([\s\S]*?)\/\*END PLAYERROWS\*\//.exec(html);
@@ -74,17 +74,22 @@ test('1710: nothing is drawn while a button is held, and a click just after a sh
   assert.ok(!h.held(1301));
   h.down(2000);
   assert.ok(!h.held(8000), 'a release that never came does not stop the panel for good');
-  h.slid('Ann|Block', 'Ann|Block', 50, 50, 9000);
-  assert.ok(!h.refuses(50, 50, 9010), 'the same button is still there');
-  h.slid('Ann|Block', 'Bob|Block', 50, 50, 9000);
-  assert.ok(h.refuses(52, 50, 9200));
-  assert.ok(!h.refuses(50, 50, 9600), 'half a second on it is a choice');
-  assert.ok(!h.refuses(50, 90, 9200), 'somewhere else: the pointer was moved there');
+  // Ann's button was at 40..60; a card came in above and Bob's is there now.
+  h.changing([['Ann|Block', 0, 40, 100, 60], ['Bob|Block', 0, 60, 100, 80]], 9000);
+  assert.ok(h.refuses(50, 50, 'Bob|Block', 9200), 'aimed at Ann, by mouse or by finger');
+  assert.ok(!h.refuses(50, 50, 'Ann|Block', 9200), 'the same button is still there');
+  assert.ok(h.refuses(50, 10, 'Eve|Join', 9200), 'a card that came in where there was no button');
+  assert.ok(!h.refuses(50, 50, 'Bob|Block', 9500), 'half a second on it is a choice');
+  h.changing([['Ann|Block', 0, 40, 100, 60]], 10_000);
+  h.changing([['Bob|Block', 0, 40, 100, 60]], 10_100);
+  assert.ok(h.refuses(50, 50, 'Bob|Block', 10_200), 'two changes in a row: the older one still counts');
+  h.fresh();
+  assert.ok(!h.refuses(50, 50, 'Eve|Block', 10_200), 'another tab was opened: nothing slid');
 });
 
 test('1710: the panel uses them', { skip }, () => {
   const at = html.indexOf('function renderSocial(force){'), body = html.slice(at, html.indexOf('FEATURE TOUR', at));
-  assert.ok(/!force && hand\.held\(/.test(body) && /omwRowsSync\(rosterBox/.test(body) && /hand\.slid\(under, underPointer\(\)/.test(body));
+  assert.ok(/!force && hand\.held\(/.test(body) && /omwRowsSync\(rosterBox/.test(body) && /if \(!force\) hand\.changing\(buttonsNow\(\)/.test(body));
   assert.ok(/hand\.refuses\(/.test(html));
-  assert.ok(/socialOpen = true; rosterHeld = \[\];/.test(html) && /if \(t\[0\] === 'players'\) rosterHeld = \[\];/.test(html), 'in order again when opened');
+  assert.ok(/socialOpen = true; rosterHeld = \[\]; hand\.fresh\(\);/.test(html) && /if \(t\[0\] === 'players'\) rosterHeld = \[\]; hand\.fresh\(\);/.test(html), 'in order again when opened');
 });

@@ -10165,7 +10165,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (b && document.contains(b)) try { b.focus(); } catch(e){}
   }
   /*END A11YDIALOG*/
-  function openSocial(){ if (socialOpen) return; socialOpen = true; rosterHeld = []; escPush('social'); sEl.classList.add('show'); uiHold(true); renderSocial(true); premintTicket(); focusDialog(sEl); }
+  function openSocial(){ if (socialOpen) return; socialOpen = true; rosterHeld = []; hand.fresh(); escPush('social'); sEl.classList.add('show'); uiHold(true); renderSocial(true); premintTicket(); focusDialog(sEl); }
   // Every world switch starts here, so the ticket it will need is fetched now, off the click's
   // critical path. One spare at a time; a failure costs nothing (rebootIntoWorld mints as before).
   function premintTicket(){
@@ -10188,17 +10188,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   document.getElementById('omw-social-close').addEventListener('click', closeSocial);
   sEl.addEventListener('mousedown', function(e){ if (e.target === sEl) closeSocial(); });
   // Finding 1710: see omwPanelHand. The click follows the release, on a touch screen a moment later.
-  var hand = omwPanelHand(), pointer = null;
+  var hand = omwPanelHand();
   sBody.addEventListener('pointerdown', function(){ hand.down(Date.now()); }, true);
   ['pointerup', 'pointercancel'].forEach(function(t){ window.addEventListener(t, function(e){
     setTimeout(hand.up, e.pointerType === 'touch' ? 350 : 0); }, true); });
-  sBody.addEventListener('pointermove', function(e){ pointer = e.pointerType === 'touch' ? null : [e.clientX, e.clientY]; }, { passive: true });
-  sBody.addEventListener('pointerleave', function(){ pointer = null; });
   sBody.addEventListener('click', function(e){
-    if (e.detail > 0 && hand.refuses(e.clientX, e.clientY, Date.now())){ e.stopPropagation(); e.preventDefault(); } }, true);
-  function underPointer(){
-    var t = pointer && document.elementFromPoint(pointer[0], pointer[1]), b = t && t.closest && t.closest('button');
-    return b && sBody.contains(b) ? omwBtnKey(b) : '';
+    var b = e.target.closest && e.target.closest('button');
+    if (e.detail > 0 && b && hand.refuses(e.clientX, e.clientY + sBody.scrollTop, omwBtnKey(b), Date.now())){ e.stopPropagation(); e.preventDefault(); } }, true);
+  // The buttons in view, each with its place in the panel's own content (scrolling does not move it).
+  function buttonsNow(){
+    var out = [], box = sBody.getBoundingClientRect(), y = sBody.scrollTop;
+    sBody.querySelectorAll('button').forEach(function(b){ var q = b.getBoundingClientRect();
+      if (q.bottom > box.top && q.top < box.bottom) out.push([omwBtnKey(b), q.left, q.top + y, q.right, q.bottom + y]); });
+    return out;
   }
   function seg(opts, cur, fn){ var s = el('span','seg'); opts.forEach(function(o){
     var b = el('button', o[0]===cur?'on':null, o[1]); b.onclick = function(){ fn(o[0]); }; s.appendChild(b); }); return s; }
@@ -10314,7 +10316,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // Which button is this: whose row or card, and what it says. The same one in a panel built anew has the same key.
   function omwBtnKey(b){
     var c = b.closest('.row,.card'), n = c && c.querySelector('.nm');
-    return (n ? n.textContent : '') + '|' + b.textContent;
+    return (n ? n.textContent : '') + '|' + b.textContent + '|' + (c && c.getAttribute('data-mail') || '');
   }
   function omwRefocus(root, was){
     if (!was || was.isConnected || was.tagName !== 'BUTTON') return;
@@ -10322,15 +10324,23 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     for (var i = 0; i < all.length; i++) if (all[i].textContent === was.textContent && omwBtnKey(all[i]) === key){ all[i].focus({ preventScroll: true }); return; }
   }
   // The player's hand on the panel. Nothing is built anew while a button is held down (the click would be lost),
-  // and a click made within half a second of another button sliding under a resting pointer is not taken.
+  // and for half a second after the panel changed by itself a click is taken only by the button that was in that
+  // place before: a mouse at rest and a finger on its way down both aimed at that one.
   function omwPanelHand(){
-    var downAt = 0, until = 0, at = null;
+    var downAt = 0, shots = [];
     return {
       down: function(now){ downAt = now; },
       up: function(){ downAt = 0; },
       held: function(now){ return downAt > 0 && now - downAt < 5000; }, // 5 s: a release that never came
-      slid: function(before, after, x, y, now){ if (after && before !== after){ until = now + 500; at = [x, y]; } },
-      refuses: function(x, y, now){ return now < until && !!at && Math.abs(x - at[0]) < 8 && Math.abs(y - at[1]) < 8; }
+      changing: function(buttons, now){ shots = shots.filter(function(s){ return now - s.at < 500; }); shots.push({ at: now, buttons: buttons }); },
+      fresh: function(){ shots = []; }, // another tab: the player's own doing
+      refuses: function(x, y, key, now){
+        return shots.some(function(s){
+          if (now - s.at >= 500) return false;
+          var was = s.buttons.filter(function(b){ return x >= b[1] && y >= b[2] && x < b[3] && y < b[4]; })[0];
+          return (was ? was[0] : '') !== key;
+        });
+      }
     };
   }
   /*END PLAYERROWS*/
@@ -10376,6 +10386,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq, m.inspectMode, m.summonFriend, m.mail, m.mailResult, m.fellowship].join(' ')
     if (!force && sig === lastSocialSig) return;
     lastSocialSig = sig;
+    if (!force) hand.changing(buttonsNow(), Date.now()); // finding 1710
     var friends = pj(m.friends)||[], players = pj(m.players)||[];
     var reqs = pj(m.friendRequests)||[], invites = pj(m.invites)||[];
     // OT3-106: the server's PartyState verbatim, and pending party invites.
@@ -10471,7 +10482,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         var d = el('button','nv'+(sTab===t[0]?' on':''), esc(t[1]) + (t[2]!=null ? ' <span class="n">'+t[2]+'</span>' : ''));
         d.type = 'button'; d.setAttribute('role','tab'); d.setAttribute('aria-selected', sTab===t[0] ? 'true' : 'false');
         d.setAttribute('data-t', t[0]); // stable hook for the click regression test
-        d.onclick = function(){ if (t[0] === 'mail' && sTab !== 'mail') cmd('social:MailList:'); if (t[0] === 'players') rosterHeld = []; sTab = t[0]; renderSocial(true); var nb = sNav.querySelector('[data-t="'+t[0]+'"]'); if (nb) nb.focus(); };
+        d.onclick = function(){ if (t[0] === 'mail' && sTab !== 'mail') cmd('social:MailList:'); if (t[0] === 'players') rosterHeld = []; hand.fresh(); sTab = t[0]; renderSocial(true); var nb = sNav.querySelector('[data-t="'+t[0]+'"]'); if (nb) nb.focus(); };
         sNav.appendChild(d);
         if (navOn === t[0]) d.focus({ preventScroll: true });
       });
@@ -10485,7 +10496,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       roster(); omwRefocus(rosterBox, wasOn); return;
     }
     lastRosterTop = sTab === 'players' ? rosterTop : null;
-    var under = underPointer();
     // content
     var keptFields = omwFieldsTake(sBody, document.activeElement); // finding 1106
     sBody.innerHTML = '';
@@ -10835,7 +10845,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     sBody.appendChild(sec);
     omwFieldsPut(sBody, keptFields);
     omwRefocus(sBody, wasOn);
-    if (!force && pointer) hand.slid(under, underPointer(), pointer[0], pointer[1], Date.now());
   }
 
   // ================================ FEATURE TOUR ================================
