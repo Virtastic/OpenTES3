@@ -66,6 +66,19 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 | 1931 fetching ahead while the name is typed | medium | page test | none found |
 | 1473, 1774, 1799, 1905, 1925 | medium or low | server or Lua tests | none found |
 
+### Lines written on 12-23 after 09:00 for four that had none (not played)
+
+| Finding | Severity | Line | What it does not show |
+|---|---|---|---|
+| 1563 the lead after a restart | low to medium | s2123 VERDICT 1563, in the part of 1562: B leads, the server restarts, B stays away for 128 s after A's return. About 100 s longer | a crash (1564), more than two friends |
+| 1972 who swims after you | medium | s2210 VERDICT 1972: Flaenia in the river, how long ago she was where the page draws her | the change of stroke (Athletics below 25 only; it is logged). The line between good and bad is from the model of slowview.lua |
+| 1929 a party back in the middle of a walk | medium | s1630 VERDICT 1929: both leave, the leader is back first, then the friend; about 4 min | the friend back first: that order passes without the fix where they set out |
+| 2060 crouched on a line that stands still | high | s2132 VERDICT 2060: 3.5 s of silence in front of a hostile, who must come only when B stands up; about 90 s | a guard, a page that stands still by itself |
+
+**1928 (an escort begun on the live build): only with a real character after the release.** No run can play it: a character of a run is new, and the fault is in a record
+that the live build wrote. What there is: `escortold1928.test.ts`. After the opening, look for `phase.escort_unkept` in the server's log and for
+`phase.escort_resumed` of the same NPC after it: somebody like that has their companion back.
+
 A player sees nothing of 2021, 1328, 1330, 1540, 1815, 1816, 1817, 1921 and the guard on the timers of 1557 and 1634: their tests are the evidence.
 
 ## 3. Mended after that (0d1346451 to c2b9b9696), by number only
@@ -89,5 +102,5 @@ Placed by the coordinator (12-23), not read by me against the finding:
 
 The search found **no** line for these:
 
-- **high:** 1928, 2060
-- **medium or low:** 1563, 1787, 1788, 1846, 1847, 1855, 1895, 1926, 1949, 1971, 1972, 1980, 2022 to 2025, 2037, 2045 to 2049, 2058, 2059, 2061
+- **high:** none any more; 1928 has no run by its nature (section 2)
+- **medium or low:** 1787, 1788, 1846, 1847, 1855, 1895, 1926, 1949, 1971, 1980, 2022 to 2025, 2037, 2045 to 2049, 2058, 2059, 2061

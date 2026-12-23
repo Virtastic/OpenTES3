@@ -41,3 +41,41 @@ test('a scenario that takes a thing off a shelf does not lay it down with drop:'
   });
   assert.deepEqual(wrong, []);
 });
+
+// Finding 2060. mechanicsmanagerimp.cpp awarenessCheck: noticed when a roll of 0..99 is at least `x - y`.
+test('s2132: she never notices somebody crouched there and always somebody who stands, and the hiding places are where people walk', { skip: !MW || !existsSync(FILE) }, async () => {
+  const s = await import(FILE) as { CAVE: string; WATCH: string; LANDING: P & { z: number }; HIDE: (P & { z: number })[]; SNEAK_SAFE: number };
+  const { readRecords, sub, zstr } = await import('../tools/esm-reader.mjs' as string) as { readRecords: (f: string) => Iterable<{ type: string }>; sub: (r: unknown, k: string) => Buffer | undefined; zstr: (b?: Buffer) => string };
+  const g = new Map<string, number>(), floor: number[][] = [];
+  let fight = 0;
+  for (const r of readRecords(join(MW!, 'Morrowind.esm'))) {
+    const id = zstr(sub(r, 'NAME') ?? Buffer.alloc(0));
+    if (r.type === 'GMST' && sub(r, 'FLTV')) g.set(id, sub(r, 'FLTV')!.readFloatLE(0));
+    if (r.type === 'NPC_' && id.toLowerCase() === s.WATCH) fight = sub(r, 'AIDT')!.readUInt8(2);
+    if (r.type === 'PGRD' && id === s.CAVE) { const p = sub(r, 'PGRP')!; for (let o = 0; o + 16 <= p.length; o += 16) floor.push([0, 4, 8].map((k) => p.readInt32LE(o + k))); }
+  }
+  const G = (k: string) => { const v = g.get(k); assert.ok(v !== undefined, k); return v; };
+  assert.ok(fight >= 90, 'she attacks on sight');
+  const [her, ...more] = (await morrowind()).refs.filter((r) => r.cell === s.CAVE && r.id === s.WATCH);
+  assert.equal(more.length, 0);
+  for (const at of [...s.HIDE, s.LANDING]) assert.ok(floor.some((p) => p[0] === at.x && p[1] === at.y && p[2] === at.z), `${at.x},${at.y} is a path point`);
+  for (const at of s.HIDE) {
+    const far = Math.hypot(at.x - her!.pos[0]!, at.y - her!.pos[1]!);
+    assert.ok(far >= s.SNEAK_SAFE, `${at.x},${at.y}: ${far}`);
+    // B: Sneak 100, Agility and Luck 30, tired by a fifth. She, in front of whom B is: a Sneak of 36 (a thief of level 1), 50 and 50, rested.
+    const tired = (part: number) => G('fFatigueBase') - G('fFatigueMult') * (1 - part);
+    const x = (100 * G('fSneakSkillMult') + 0.2 * 30 + 0.1 * 30) * (G('fSneakDistanceBase') + G('fSneakDistanceMultiplier') * far) * tired(0.8);
+    const y = (36 + 0.2 * 50 + 0.1 * 50) * tired(1) * G('fSneakViewMult');
+    assert.ok(x - y >= 100, `crouched: never noticed (${Math.round(x - y)})`);
+    assert.ok(0 - y < 0, 'standing: always');
+  }
+});
+
+test('s2132: 2060 is judged only when the line stood still and she comes for somebody who stands', { skip: !existsSync(FILE) }, async () => {
+  const { judgeHidden, HOLE_MS } = await import(FILE) as { HOLE_MS: number; judgeHidden: (r: { before: boolean; held: number; same: boolean; came: boolean; stood: boolean }) => [string, string] };
+  const good = { before: false, held: 60, same: true, came: false, stood: true };
+  assert.equal(judgeHidden(good)[0], 'ok');
+  assert.equal(judgeHidden({ ...good, came: true, stood: false })[0], 'bad');
+  for (const no of [{ before: true }, { held: 0 }, { same: false }, { stood: false }]) assert.equal(judgeHidden({ ...good, ...no })[0], 'skip', JSON.stringify(no));
+  assert.ok(HOLE_MS >= 3_000, 'a second until the old body stood up, and one for her to look twice');
+});

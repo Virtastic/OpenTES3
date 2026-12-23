@@ -12,24 +12,33 @@
 //      the walker's, logs in again, is in the walk again, leaves the party and goes indoors. B comes back to the walker's home
 //      spot: he stands there for B, while A's screen has him where A's walk is, and A's walk goes on. Before the fix B found
 //      nobody at home for as long as A walked. NOT JUDGED when the walk was over, or he was still near his home, before B left.
+//   5. VERDICT 1929 (OT3-3140): A PARTY THAT STOPS IN THE MIDDLE OF A WALK HAS ONE WALK WHEN IT IS BACK. A party again, both on the
+//      quest of the other townsman (QUEST_OF, by the quest: hook), and he walks for both. Both log out, A last; A is back first and he
+//      walks on for A; B is back and must be in that very walk (phase.escort_rejoined). Then A logs out once more: he must go to B and lead B on.
+//      Without the fix B's own copy of him is kept out of sight and nobody walks him on for B. The leader is back first on purpose:
+//      the other order, stopped in his own cell, passed without the fix as well (escortback1929.test.ts with sameWalk taken out).
+//      NOT JUDGED when he did not walk for both before, or not for A again. About 4 minutes.
 // Before 502cad277 the copy kept following A's dead session id and stood frozen in every beat.
 // The guide walks up to 480 u ahead of its charge and waits there, so each beat costs about 400 u of
 // the 1500 u road: the walkers start behind it, or it arrives before the last beat.
 import assert from 'node:assert/strict';
 import { pickUntil } from './_probe.mjs';
-import { FARGOTH, VODUNIUS, srvEvents } from './_phase.mjs';
+import { FARGOTH, VODUNIUS, partyUp, srvEvents, waitSrv } from './_phase.mjs';
 import { STEP, joinFresh } from './_journey.mjs';
+import { stageByHook } from './_trib.mjs';
 import { scriptMove } from './_contract.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 20 * 60_000;
+export const timeoutMs = 25 * 60_000;
 const acct = (ctx, label) => `${label}-${ctx.runId}`;
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const dist2 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 const DEST = { x: -12288, y: -69632, z: 87 }; // s123/s340's dry spawn point
 const PICK = [VODUNIUS.id, FARGOTH.id]; // the phase-relevant walkers of Seyda Neen (phase-refs.json): any other NPC gets no private copy
+/** A quest that names each of them, and a first stage of it: who holds it is on the walk, not a guest (server.ts onQuest). */
+export const QUEST_OF = { [VODUNIUS.id]: ['ms_nuccius', 1], [FARGOTH.id]: ['ms_fargothring', 10] };
 export const HOUSE = { cell: "Seyda Neen, Arrille's Tradehouse", at: '-257 -100 135', keeper: 'arrille' }; // s2133's landing
 /** The walk is this far from his home when B comes back, or the two places could be taken for one. */
 const APART = 500;
@@ -137,7 +146,10 @@ export default async function run(ctx) {
   ctx.log('ok: the three beats of finding 210');
 
   // Beat 4: B is back, leaves the party and the walk, and finds him at home.
-  const v = verdicts(ctx, { 1186: 'who leaves the party in the middle of a walk finds the NPC at home, and the walk goes on' });
+  const v = verdicts(ctx, {
+    1186: 'who leaves the party in the middle of a walk finds the NPC at home, and the walk goes on',
+    1929: 'a party that stopped in the middle of a walk is in one walk again when it is back',
+  });
   await v.play(async () => {
     const t4 = Date.now();
     b = await joinFresh(ctx, 'sc-b', BOOT);
@@ -170,6 +182,51 @@ export default async function run(ctx) {
       assert.ok(seen, `"${rec}" is nowhere for B, who left the party`);
       assert.ok(dist2(seen, his) >= 400, `B, who left the party, still has "${rec}" where A's walk is`);
       notEnded(t, 'when B left the party');
+    });
+
+    // Beat 5: a walk of the other one, for both; everybody leaves; A is back, then B.
+    const him = PICK.find((r) => r !== rec), [quest, stage] = QUEST_OF[him];
+    let walk = null, again = null;
+    try {
+      const home = (await probeOf(b))[him];
+      assert.ok(home && !home.dead && dist2(home, DEST) > 1_100, `"${him}" is not on B's screen, or too near the end of the road`);
+      const d = dist2(home, DEST), wx = (home.x - DEST.x) / d, wy = (home.y - DEST.y) / d;
+      await a.cmd(`snapto:${Math.round(home.x + 90 * wx)},${Math.round(home.y + 90 * wy)},${Math.round(home.z + 8)}`);
+      await b.cmd(`snapto:${Math.round(home.x + 90 * wx - 80 * wy)},${Math.round(home.y + 90 * wy + 80 * wx)},${Math.round(home.z + 8)}`);
+      for (const c of [a, b]) await stageByHook(ctx, c, quest, stage, `both are on the quest of "${him}"`);
+      await partyUp(ctx, a, [[b, 'sc-b']]);
+      await ctx.sleep(4_000);
+      const t = Date.now(), idNow = String(await a.eval('window.omw.state.playerId||""'));
+      await a.cmd(`dlg:${him}`);
+      await a.waitFor('/"granted":true/.test(window.omw.state.dialogueLock||"")', 15_000, `A: the talk with "${him}"`);
+      await ctx.sleep(500);
+      await a.cmd(`escort:${him}:${DEST.x},${DEST.y},${DEST.z}`);
+      walk = await waitSrv(ctx, 'phase.escort', (es) => es.find((e) => Date.parse(e.ts) >= t && String(e.player) === idNow), STEP, `"${him}" walks with A`);
+      await a.cmd('dlg:release');
+      assert.equal(walk.members, 2, 'B is not in the walk');
+      await ctx.sleep(4_000);
+      const t0 = Date.now(), left = (c) => waitSrv(ctx, 'player.leave_world', (es) => es.some((e) => Date.parse(e.ts) >= t0 && e.name === c.name), 60_000, `${c.name} left`);
+      b.close();
+      await left(b);
+      a.close();
+      await left(a);
+      await ctx.sleep(5_000); // two sweeps: nobody has him
+      const t5 = Date.now();
+      a = await joinFresh(ctx, 'sc-a', BOOT);
+      const idBack = String(await a.eval('window.omw.state.playerId||""'));
+      again = await waitSrv(ctx, 'phase.escort', (es) => es.find((e) => Date.parse(e.ts) >= t5 && e.refKey === walk.refKey && String(e.player) === idBack), STEP, `"${him}" walks with A again`);
+    } catch (e) { again = null; v.skip(1929, String(e?.message ?? e).split('\n')[0].slice(0, 300)); }
+    if (again) await v.beat([1929], `the walk of "${him}" after everybody had left`, async () => {
+      const t6 = Date.now();
+      b = await joinFresh(ctx, 'sc-b', BOOT);
+      const idB = String(await b.eval('window.omw.state.playerId||""'));
+      await waitSrv(ctx, 'phase.escort_rejoined', (es) => es.find((e) => Date.parse(e.ts) >= t6 && e.id === again.id), STEP, `B is back and not in the walk A has begun again: ${lines(t6)}`);
+      const [onA, onB] = [(await probeOf(a))[him], (await probeOf(b))[him]];
+      assert.ok(onA && onB && dist2(onA, onB) < 200, `"${him}" is not in one place on the two screens: ${JSON.stringify([onA, onB].map((p) => p && [Math.round(p.x), Math.round(p.y)]))}`);
+      const t7 = Date.now();
+      a.close();
+      await waitSrv(ctx, 'phase.escort_rebound', (es) => es.find((e) => Date.parse(e.ts) >= t7 && e.id === again.id && String(e.player) === idB), STEP, `A left and he did not go to B: ${lines(t7)}`);
+      await leads(ctx, b, him, 60_000, 'back after everybody had left, A gone again, B walks on');
     });
   });
   ctx.log(`PASS: escort ${escId} of "${rec}" went to B while A was away, back to A's new session when A returned, and stayed A's when B left`);

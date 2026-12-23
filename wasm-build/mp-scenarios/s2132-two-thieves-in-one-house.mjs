@@ -7,6 +7,11 @@
 //   1302: A steals three things one after another and drops each one for B; B picks a drop up while A is taking the
 //         next. After every round each stored mark is where the goods are: the drop's with B, the new one with A.
 //         B took nothing off a shelf and is not wanted; A is wanted for more than after the pocket.
+//   2060 (OT3-3150), last, B alone in Addamasartus: B crouches with Sneak 100 before Tanisie Verethi, who attacks on sight, 600 u off: at
+//         that distance she never notices somebody crouched and always somebody who stands (server/test/s2132plan.test.ts). B's page sends
+//         nothing for 3.5 s (_heldline.mjs). She must not come; before the fix the body on the simulator stood up after one second. Then
+//         B stands up, and she must come, or nothing was proved: NOT JUDGED, as when she came before the line stood still. A friend's
+//         screen is no witness: it shows the crouch as its owner's input says it, whatever the body does. About a minute and a half.
 // SEAMS (logged): A stands where snapto: puts them; the sneak is held by walk:0,0,<ms>:sneak; things leave the shelf by
 // takeref: (the hand's own activation), the floor by takenet:. They are laid down by the script command Player->Drop, which
 // makes a new object as the inventory window does; drop: moves the thing itself, which keeps the number of the shelf it came
@@ -20,15 +25,16 @@
 // NEEDS: retail data, the managed peer, TEST_HOOKS=1, engine and peer with OT3-2432 and OT3-2444. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { countOf, toughen } from './_journey.mjs';
-import { BOOT, RETAIL, SEYDA, STEP, srvEvents } from './_phase.mjs';
+import { BOOT, RETAIL, SEYDA, STEP, peerLines, rowOf, srvEvents } from './_phase.mjs';
+import { CATCH, holdSends } from './_heldline.mjs';
 import { keepAliveHp } from './_qmrun.mjs';
 import { markAs, nameOf, noiseFor, recordUntil } from './_systems.mjs';
-import { seam } from './_trib.mjs';
+import { runLine, seam } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 10 * 60_000;
+export const timeoutMs = 13 * 60_000;
 
 export const SHOP = "Seyda Neen, Arrille's Tradehouse";
 export const VICTIM = 'arrille';
@@ -38,6 +44,19 @@ export const SIDE = Math.PI / 3; // a thief this far off his line of sight is no
 const TURNED = Math.PI / 9;
 /** Four different things with an owner: three on the counter beside him, one on his shelf. One is taken before the rounds. */
 export const GOODS = ['misc_com_metal_goblet_01', 'misc_com_pitcher_metal_01', 'misc_com_bottle_14', 'potion_local_liquor_01'];
+/** 2060: the cave, who looks out there, where B comes in (behind the closed door, out of her sight), and where B crouches: in front of her, as
+ *  far off as SNEAK_SAFE at least. */
+export const CAVE = 'Addamasartus', WATCH = 'tanisie verethi', LANDING = { x: 339, y: 1746, z: 124 };
+export const HIDE = [{ x: 1521, y: 1777, z: 251 }, { x: 1440, y: 1446, z: 322 }], SNEAK_SAFE = 600;
+export const HOLE_MS = 3_500;
+/** ['ok' | 'bad' | 'skip', why]. came: she went for B before | during | after the line stood still; stood: once B stood up. */
+export function judgeHidden({ before, held, same, came, stood }) {
+  if (before) return ['skip', 'she noticed B crouched on a good line'];
+  if (!same || held < 10) return ['skip', `the line did not stand still (${held} messages held${same ? '' : ', another socket'})`];
+  if (came) return ['bad', `she went for B, who was crouched, once the line had stood still for ${HOLE_MS} ms`];
+  if (!stood) return ['skip', 'she did not notice B standing either'];
+  return ['ok', `${held} messages held for ${HOLE_MS} ms and she noticed nothing; she came as soon as B stood up`];
+}
 const DELAYS = [0, 300, 700]; // ms between B's pick and A's next theft, one a round
 const MA = 2132, MB = 2133;
 const lc = (s) => String(s).toLowerCase();
@@ -76,11 +95,12 @@ export default async function run(ctx) {
   const v = verdicts(ctx, {
     1303: 'the victim of a pickpocket keeps looking where they looked',
     1302: 'every stolen mark is where the goods are, also when two things change hands at once',
+    2060: 'who is crouched stays hidden while their line stands still',
   });
   await v.play(async () => {
     const boot = { ...BOOT, startCell: SHOP };
     const [a, b] = await v.need('both in the shop', async () => {
-      const two = await Promise.all([ctx.launchClient('tt-a', '', boot), ctx.launchClient('tt-b', '', boot)]);
+      const two = await Promise.all([ctx.launchClient('tt-a', '', boot), ctx.launchClient('tt-b', '', { ...boot, newDocScript: CATCH })]);
       for (const c of two) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppets the shop`);
       for (const [i, m] of [MA, MB].entries()) await markAs(two[i], m);
       return two;
@@ -172,6 +192,47 @@ export default async function run(ctx) {
       const died = deaths().slice(diedBefore);
       if (failed && died.length > 0) v.skip(1302, `${died.join(', ')} died (${String(failed.message).split('\n')[0].slice(0, 200)})`);
       else await v.beat([1302], 'the goods', async () => { if (failed) throw failed; });
+
+      let hidden = null;
+      try {
+        await b.cmd('setskill:sneak:100');
+        seam(ctx, b, `into ${CAVE} by the console, setskill:sneak:100, snapto: to the hiding place`);
+        await runLine(ctx, b, VICTIM, `Player->PositionCell ${LANDING.x} ${LANDING.y} ${LANDING.z} 0 "${CAVE}"`);
+        await b.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(lc(CAVE))}`, 2 * STEP, `B is in ${CAVE}`);
+        await b.waitFor(`(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(WATCH)}]||{}).puppet === true`, 4 * STEP, `${WATCH} is there, moved by the simulator`);
+        await ctx.sleep(3_000);
+        const home = await rowOf(b, WATCH), said = () => peerLines(ctx).filter((l) => lc(l).includes(`[mp] aggro target: ${WATCH}`)).length, n0 = said();
+        assert.ok(!home.dead, `${WATCH} is dead`);
+        /** She has gone for somebody: the simulator says so, or she has left her place. */
+        const comes = async (ms) => {
+          for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(700)) {
+            const p = await rowOf(b, WATCH);
+            if (said() > n0 || (p && Math.hypot(p.x - home.x, p.y - home.y) > 150)) return true;
+          }
+          return false;
+        };
+        for (const at of HIDE) {
+          await b.cmd('walk:0,0,60000:sneak');
+          await ctx.sleep(1_500); // crouched on the simulator too, before she could see them
+          await b.cmd(`snapto:${at.x},${at.y},${at.z}`);
+          const r = { before: await comes(6_000), held: 0, same: true, came: false, stood: false };
+          if (!r.before) {
+            const made = String(await b.eval(`(${holdSends})(window, ${HOLE_MS}, 60000, 300)`));
+            assert.equal(made, 'ok', `the line could not be held: ${made}`);
+            r.came = await comes(HOLE_MS + 5_000);
+            Object.assign(r, JSON.parse(await b.eval('(function(){var L=window.__heldSends,o={held:L.held,same:L.same()};L.end();return JSON.stringify(o);})()')));
+            if (!r.came) {
+              await b.cmd('walk:0,0,1');
+              r.stood = await comes(12_000);
+            }
+          }
+          hidden = judgeHidden(r);
+          ctx.log(`crouched at ${at.x},${at.y}: ${hidden.join(': ')}`);
+          if (hidden[0] !== 'skip' || r.before) break; // once she is after B there is no hiding
+        }
+      } catch (e) { hidden = ['skip', String(e?.message ?? e).split('\n')[0]]; }
+      if (hidden[0] === 'skip') v.skip(2060, hidden[1]);
+      else await v.beat([2060], hidden[1], async () => { assert.equal(hidden[0], 'ok', hidden[1]); });
     } finally { on = false; await alive; }
 
     const noise = noiseFor(ctx, [nameOf(ctx, 'tt-a'), nameOf(ctx, 'tt-b')]);

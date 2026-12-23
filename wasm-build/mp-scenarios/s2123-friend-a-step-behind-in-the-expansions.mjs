@@ -21,6 +21,9 @@
 //   1561. A's line is dead as A takes a step (MS_Lookout 20) and the page is loaded again: A has it, and B beside A as well.
 //   1562. last, for nothing after it can be trusted: the server stops and starts, A is back first and takes a step (DA_Azura 20);
 //         B's page is opened later and has it.
+//   1563. in the same part: B was handed the lead before the stop and stays away for more than the two minutes a leader may be away,
+//         counted from A's return. Whoever was playing as the server stopped has ten to load their page: B still leads, for A at the end
+//         of the wait and for B when they are back. NOT JUDGED when the lead was not B's, or B was not written down as playing. About 100 s.
 // SEAMS (logged): every stage and global before the checks (quest:, gvar:), toughen, hitn: blows, the bounty cleared, the trips
 // (PositionCell, Position).
 // ASSUMPTION ONLY A REAL RUN CAN CONFIRM: the garrison may turn on A for the murder; A is toughened and the bounty is cleared.
@@ -31,7 +34,7 @@ import { countOf, countUntil, give, globalOf, joinFresh, toughen } from './_jour
 import { converse } from './_contract.mjs';
 import { cellOf } from './_dayone.mjs';
 import { clearWindows } from './_dialogue.mjs';
-import { STEP, deadOrGoneExpr, killUntil, partyUp, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
+import { STEP, deadOrGoneExpr, killUntil, memberAcct, partyUp, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
 import { goInto, goOut } from './_solstheim.mjs';
 import { MARKS, globalByHook, pair, reaches, skipped, stageByHook, stageNow, stageWithin, stored, storedHas } from './_trib.mjs';
 import { deadLineAt } from './_deadline.mjs';
@@ -39,7 +42,7 @@ import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 25 * 60_000; // expected: 9 to 11 min (the first three took 2.7 on 60271e3a); it counts from the first boot
+export const timeoutMs = 25 * 60_000; // expected: 11 to 13 min (the first three took 2.7 on 60271e3a); it counts from the first boot
 export const HROLDAR = 'hroldar the strange_b', GREETS = '114270181938618692';
 export const SHRINE = 'Fort Frostmoth, Imperial Cult Shrine', FORT = '-22,17';
 /** What the trips are run on: Carnius in the shrine, the frame of the fort's gate outside. */
@@ -55,6 +58,8 @@ export const HELD = [
 ];
 /** What A takes while a page is away and B gets: quest, where both are, A's steps. */
 export const TAKEN = { 1560: ['fg_rathunt', 10, [50, 100]], 1561: ['ms_lookout', 10, [20]], 1562: ['da_azura', 10, [20]] };
+/** [limits] partyLeadGraceSec as the server has it by itself, and what the wait of 1563 adds: its pass runs every 2 s. */
+export const LEAD_GRACE_MS = 120_000, LEAD_WAIT_MS = LEAD_GRACE_MS + 8_000;
 export const RATKEY = 'key_drarayne_thelas';
 export const APOLOGIES = { quest: 'ms_apologies', from: 5, to: 10, book: 'bk_aedra_tarer_unique', pay: ['p_cure_common_unique', 'p_levitation_e'] };
 export const CLAIMS = {
@@ -69,6 +74,7 @@ export const CLAIMS = {
   1620: 'the friend who still has a book to hand in is not paid with the credit as well',
   1560: 'the friend whose page was away has the two steps taken meanwhile',
   1561: 'a step the leader took on a dead line counts for the friend beside them once the page is back',
+  1563: 'the leader whose page loads for longer than two minutes after a restart of the server still leads',
   1562: 'the friend who is back later than the leader after a restart of the server has the step taken meanwhile',
 };
 const low = (s) => String(s ?? '').toLowerCase();
@@ -209,10 +215,11 @@ export default async function run(ctx) {
     });
 
     /** A takes the steps while B is away, B's page is opened, and B has them. */
-    const whileAway = async (n, t0) => {
+    const whileAway = async (n, t0, meanwhile = async () => {}) => {
       const [q, , steps] = TAKEN[n];
       for (const s of steps) await takes(q, s, `taken while B is away (${n})`);
       await waitSrv(ctx, 'quest.party_step_waits', (es) => (about('quest.party_step_waits', q, t0)(es) ?? []).length >= steps.length, 10_000, `${q} ${steps.join(', ')} waits for nobody: B is not expected back`);
+      await meanwhile();
       b = await setup("B's page opened again", () => joinFresh(ctx, 'xp-b', boot));
       await reaches(b, q, steps.at(-1), 'the step taken while B was away', 60_000);
     };
@@ -255,7 +262,17 @@ export default async function run(ctx) {
     await part(1562, 'a step before the friend is back after a restart of the server', async () => {
       const [q, from] = TAKEN[1562];
       await bothAt(q, from);
+      let lead = null, backAt = 0; // 1563: B's account as the party has it
+      const leader = async (c) => JSON.parse(await c.eval("window.omw.state.party||'{}'")).leader;
       const t0 = Date.now();
+      try {
+        const acct = await memberAcct(a, b.name);
+        assert.ok(acct, "A's party does not list B");
+        await a.cmd(`social:PartyLead:${acct}`);
+        for (const c of [a, b]) await c.waitFor(`JSON.parse(window.omw.state.party||'{}').leader === ${JSON.stringify(acct)}`, STEP, `${c.name}: B leads`);
+        await ctx.sleep(2_000);
+        lead = acct;
+      } catch (e) { v.skip(1563, `B was not given the lead: ${String(e?.message ?? e).split('\n')[0]}`); }
       await setup('the server stopped and started, A back first', async () => {
         const was = Number(await a.eval('window.omw.state.reconnectTotal||0'));
         const up = ctx.serverRestart({ downMs: 25_000 });
@@ -265,11 +282,24 @@ export default async function run(ctx) {
         await up;
         await a.waitFor(`Number(window.omw.state.reconnectTotal||0) > ${was}`, 120_000, 'A redialled');
         await a.waitFor('window.omw.state.state === "Joined"', 180_000, 'A is back by itself');
+        backAt = Date.now();
         await a.waitFor(partySizeExpr(2), 30_000, 'the party is still there for A');
         await ctx.sleep(5_000);
         await a.walk(0, 1, 400, 10, 2).catch(() => {});
       });
-      await whileAway(1562, t0);
+      const passed = () => srvEvents(ctx, 'party.lead_away').filter((e) => Date.parse(e.ts) >= t0);
+      let held = false;
+      await whileAway(1562, t0, async () => {
+        if (!lead) return;
+        await ctx.sleep(Math.max(0, backAt + LEAD_WAIT_MS - Date.now()));
+        held = await v.beat([1563], `${LEAD_WAIT_MS / 1000} s after A's return, B still loading`, async () => {
+          assert.deepEqual(passed().map((e) => `${e.from} -> ${e.to}`), [], 'the server passed the lead on');
+          assert.equal(await leader(a), lead, 'who leads on A\'s page');
+        });
+      });
+      if (held) await v.beat([1563], 'both back', async () => {
+        for (const c of [a, b]) await c.waitFor(`JSON.parse(window.omw.state.party||'{}').leader === ${JSON.stringify(lead)}`, STEP, `${c.name}: B leads`);
+      });
     });
     assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   });

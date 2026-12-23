@@ -5,11 +5,12 @@
 // 1853, 1620, 1560, 1561, 1562): the server's own credit code gives and refuses each stage as the run expects.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { creditServer } from './creditserver';
 import { srcMatch } from './srcassert';
+import { Quests } from '../src/core/quests';
 import { buildEffectTables } from '../src/phase/effectcheck';
 import { MW, code, dist, journeyRow, journeyText, placesOf, retail, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -20,7 +21,7 @@ test('s2123: on the managed peer, 25 minutes at most, with a JOURNEY.md row', { 
   const m = await scenarioExports(file!);
   assert.equal(m['managedPeer'], true);
   assert.ok(Number(m['timeoutMs']) <= 1_500_000);
-  assert.deepEqual(Object.keys(m['CLAIMS'] as object), ['1271', '1272', '1273', '1560', '1561', '1562', '1620', '1851', '1853', '1854', '1856', '1857']);
+  assert.deepEqual(Object.keys(m['CLAIMS'] as object), ['1271', '1272', '1273', '1560', '1561', '1562', '1563', '1620', '1851', '1853', '1854', '1856', '1857']);
   srcMatch(journeyText(), journeyRow('s2123'), 'JOURNEY.md has the s2123 row');
 });
 
@@ -39,6 +40,16 @@ test('s2123: Hroldar, his greeting, his death and the places', { skip }, async (
   assert.equal(home!.cell, m.FORT);
   for (const k of ['a', 'b'] as const) assert.ok(dist(home!.pos!, m.AT[k]) < 600, `${k} beside him`);
   assert.ok(placesOf(db, m.VIA.in).some((p) => p.cell === m.SHRINE.toLowerCase() && dist(p.pos!, m.AT.shrine) < 300));
+});
+
+test('s2123: the leader is away for longer than the two minutes the server gives, and not for the ten of a restart (1563)', { skip: gone }, async () => {
+  const m = await scenarioExports(file!) as { LEAD_GRACE_MS: number; LEAD_WAIT_MS: number };
+  const src = (f: string) => readFileSync(join(process.cwd(), 'src', f), 'utf8');
+  assert.equal(Number(/'partyLeadGraceSec', (\d+)\)/.exec(src('config.ts'))![1]) * 1000, m.LEAD_GRACE_MS);
+  assert.ok(m.LEAD_WAIT_MS >= m.LEAD_GRACE_MS + 4_000, 'two of its passes more'); // sweepAwayLeads: every 2 s
+  assert.ok(m.LEAD_WAIT_MS < Quests.RESTART_LOAD_MS);
+  const s = readFileSync(file!, 'utf8'), order = ['social:PartyLead:', 'ctx.serverRestart(', 'await b.close()', 'backAt = Date.now()', 'whileAway(1562', 'backAt + LEAD_WAIT_MS', "'both back'"].map((k) => s.indexOf(k));
+  assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!)), order.join(', '));
 });
 
 type Beats = { HELD: [number, string, number, number, string, string, number?][]; TAKEN: Record<string, [string, number, number[]]>; RATKEY: string;
