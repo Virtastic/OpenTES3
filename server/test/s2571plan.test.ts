@@ -13,6 +13,7 @@ const file = scenarioFile('s2571'), gone = skipWithout(file);
 type Row = { t: number; x: number; y: number };
 type Made = { who: string; group: string; t: number };
 interface Plan {
+  dancesOf(made: Made[], from: number): Record<string, number>; judgeDances(n: Record<string, number>): void;
   farOf: (places: Record<string, Row[]>) => Record<string, number>; judgeStill: (on: Record<string, number>, off: Record<string, number>) => void;
   gestureOf(line: string): { who: string; group: string } | null; walked(rows: Row[]): boolean; judge4(made: Made[], places: Record<string, Row[]>): Made[];
   CELL: string; AT: number[]; DANCERS: string[]; STILL: string[]; WALKERS: string[]; PEOPLE: number; GROUPS: number; TALKS: string; FIGHTS: string;
@@ -44,14 +45,24 @@ test('s2571: a gesture in the middle of a walk is found, one after 0.3 s of stan
   assert.equal(judge4(g(3100), {}).length, 0, 'nobody known by that name');
 });
 
-test('s2571: who moves only while gestures are on was carried off by one', { skip: gone }, async () => {
+test('s2571: who moves is named, and whether the gesture or the simulator did it', { skip: gone }, async () => {
   const { farOf, judgeStill, STILL } = await plan();
   const none = farOf({}), row = (x: number, t: number): Row => ({ t, x, y: 0 });
   assert.deepEqual(Object.keys(none), STILL);
   const moved = farOf({ 'nord dancer girl': [row(0, 0), row(61, 500), row(3, 1000)] });
   assert.equal(moved['nord dancer girl'], 61);
-  judgeStill(none, none); judgeStill(moved, moved); judgeStill(none, moved);
-  assert.throws(() => judgeStill(moved, none), /nord dancer girl moved 61 units .* switch off 0/);
+  judgeStill(none, none);
+  assert.throws(() => judgeStill(moved, none), /nord dancer girl moved 61 units .* switch off 0: only while gestures are on/);
+  assert.throws(() => judgeStill(moved, moved), /switch off 61: the simulator moves the body/);
+});
+
+test('s2571: the starts of the first run are dances cut off, nine in two minutes are not', { skip: gone }, async () => {
+  const { dancesOf, judgeDances, DANCERS } = await plan();
+  const starts = (who: string, k: number, over = 120_000): Made[] => Array.from({ length: k }, (_, i) => ({ who, group: 'idle9', t: 5_000 + (i * over) / k }));
+  const n = dancesOf([...starts(DANCERS[0]!, 41), ...starts(DANCERS[1]!, 9), { who: DANCERS[1]!, group: 'idle2', t: 6_000 }, { who: DANCERS[1]!, group: 'idle9', t: 200_000 }], 5_000);
+  assert.deepEqual(n, { [DANCERS[0]!]: 41, [DANCERS[1]!]: 9, [DANCERS[2]!]: 0 });
+  assert.throws(() => judgeDances(n), /breton dancer girl 41 starts in 120 s/);
+  judgeDances(dancesOf(DANCERS.flatMap((d) => starts(d, 9)), 5_000));
 });
 
 test('s2571 on the retail master: who stands in the house, who walks, and what their records allow', { skip: retailSkip(file) }, async () => {

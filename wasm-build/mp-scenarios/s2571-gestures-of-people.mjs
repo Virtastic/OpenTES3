@@ -5,19 +5,21 @@
 // gestures ship switched on. One verdict line each; the engine says each gesture it begins ("[mp] gesture <who> <group>",
 // a build with test hooks only):
 //   VERDICT 1  THEY DO: every dancer dances, at least PEOPLE different people make at least GROUPS different gestures.
-//   VERDICT 2  NOBODY IS CARRIED OFF: who stands still by their record is where they were, unless the simulator moves them with the
-//              switch off as well, and no copy was put back.
+//   VERDICT 2  NOBODY IS CARRIED OFF: who stands still by their record is where they were, and no copy was put back. The line says whether
+//              they move with the switch off as well: then it is the simulator that moves them.
 //   VERDICT 3  NOT WHILE TALKING: Desele begins none in the 20 s A talks with her, while others go on.
 //   VERDICT 4  NOT WHILE WALKING: nobody begins one in the middle of a walk (judge4). Watched until somebody walked.
 //   VERDICT 5  NOT WHILE FIGHTING: Daric Bielle, struck once, fights A (the peer's "aggro target" line) and begins none.
 //   VERDICT 6  THE SWITCH: with ?idlegestures=0 (what "idlegestures" on the server's [fx] off list does) nobody begins any,
 //              and the same people stand there. Judged only when 1 saw gestures: else the engine may just not say them.
+//   VERDICT 7  WHOLE DANCES: no dancer begins idle9 more than 10 times in 120 s. The first run had 28, 41 and 36: the dance itself carries
+//              its root up to 63 units away and back, and the copy that followed the simulator's body broke it off.
 // NOT JUDGED means the thing to look at did not happen (nobody walked, no fight): play it again. It is red all the same.
 // WHAT THE LINES CANNOT SAY: how it looks, and when a gesture ENDS (the engine says only the beginning; that a talk, a walk or
 // a blow ends one at once is held by server/test/puppetgesture.test.ts). Three pictures of the stage are written for the eye:
 // wasm-build/harness-out/s2571/on-1.png to on-3.png, two seconds apart.
 // SEAMS (logged): PositionCell into the house, toughen, one blow by hitn:.
-// IMAGES: engine with 0d85cd789 and TEST_HOOKS=1. Retail data, managed peer. Two clients, one after the other; 7 to 11 minutes.
+// IMAGES: engine with 0d85cd789 and TEST_HOOKS=1. Retail data, managed peer. Two clients, one after the other; 8 to 12 minutes.
 // Pinned to the retail master by server/test/s2571plan.test.ts. First run 60271e3a: 1 3 5 6 PASS.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -39,7 +41,7 @@ export const TALKS = 'helviane desele', FIGHTS = 'daric bielle';
 /** Who has no way to walk in their record (wander distance 0), and who has. */
 export const STILL = [...DANCERS, TALKS, FIGHTS, 'khinjarsi'], WALKERS = ['snorri', 'muvis moran', 'tirnur thirano'];
 export const PEOPLE = 5, GROUPS = 3;
-const WATCH_MS = 60_000, WALK_WAIT_MS = 300_000, OFF_MS = 90_000, TALK_MS = 20_000, FIGHT_MS = 12_000, DRIFT = 40;
+const WATCH_MS = 120_000, WALK_WAIT_MS = 300_000, OFF_MS = 90_000, TALK_MS = 20_000, FIGHT_MS = 12_000, DRIFT = 40;
 const OUT = join(dirname(dirname(fileURLToPath(import.meta.url))), 'harness-out', 's2571');
 
 /** One line of the engine's: { who, group }, or null. */
@@ -103,10 +105,18 @@ async function watch(ctx, c, until) {
 /** How far each of `STILL` got from where the watch found them, by name; and the way of whoever moved, for the log. */
 export const farOf = (places) => Object.fromEntries(STILL.map((who) => { const rows = places[who] ?? [];
   return [who, Math.round(Math.max(0, ...rows.map((r) => Math.hypot(r.x - rows[0].x, r.y - rows[0].y))))]; }));
-/** Finding of the first run (60271e3a: a dancer moved 61 units): the gesture is to blame only when nobody of the dance moves with the switch
- *  off, where the page starts none. Then it is the simulator's own body that moves, and the copy follows it as it should. */
+/** The body stands, with the switch on and off. Who moves with the switch off as well is moved by the simulator (on 60271e3a its own dance
+ *  carried the dancer, up to 63 units and back), and the line says so: that is no fault of the page's gestures. */
 export function judgeStill(on, off) {
-  for (const who of STILL) assert.ok(on[who] <= DRIFT || off[who] > DRIFT, `${who} moved ${on[who]} units and has no way to walk; with the switch off ${off[who]}`);
+  for (const who of STILL) assert.ok(Math.max(on[who], off[who]) <= DRIFT, `${who} moved ${on[who]} units and has no way to walk; with the switch off ${off[who]}: ${
+    off[who] > DRIFT ? 'the simulator moves the body, not the gesture on the page' : 'only while gestures are on'}`);
+}
+/** Whole dances only: idle9 of the three lasts 14.33 s (xanim_dancinggirl.kf), so 120 s hold nine at most. More starts are dances cut off. */
+export const DANCES = 10, DANCE_MS = 120_000;
+export const dancesOf = (made, from) => Object.fromEntries(DANCERS.map((d) => [d, made.filter((g) => g.who === d && g.group === 'idle9' && g.t - from < DANCE_MS).length]));
+export function judgeDances(n) {
+  const bad = Object.entries(n).filter(([, k]) => k > DANCES);
+  assert.equal(bad.length, 0, `cut off and begun again: ${bad.map(([who, k]) => `${who} ${k} starts`).join(', ')} in ${DANCE_MS / 1000} s, where at most nine whole dances fit`);
 }
 const wayOf = (rows = []) => rows.filter((r, i) => i === 0 || Math.hypot(r.x - rows[i - 1].x, r.y - rows[i - 1].y) > 5).slice(0, 12)
   .map((r) => `${((r.t - rows[0].t) / 1000).toFixed(1)}s ${Math.round(r.x)},${Math.round(r.y)}`).join(' | ');
@@ -122,6 +132,7 @@ export default async function run(ctx) {
     4: 'nobody makes one in the middle of a walk',
     5: 'nobody makes one in a fight',
     6: 'the switch stops them all',
+    7: 'a dance once begun is danced to its end',
   });
   await v.play(async () => {
     // The plain house first: the fight at the end leaves nobody standing about.
@@ -148,12 +159,13 @@ export default async function run(ctx) {
     if (on.made.length === 0) v.skip(6, 'no gesture was said with the switch on either: does this engine have test hooks?');
     else await v.beat([6], 'switched off', () => assert.equal(off.made.length, 0, `begun with the switch off: ${tally(off.made)}`));
 
-    if (on.made.length === 0) for (const n of [2, 3, 4, 5]) v.skip(n, 'nobody made a gesture at all');
+    if (on.made.length === 0) for (const n of [2, 3, 4, 5, 7]) v.skip(n, 'nobody made a gesture at all');
     else {
+      await v.beat([7], 'the dances', () => { const n = dancesOf(on.made, on.from); ctx.log(`  dances begun in ${DANCE_MS / 1000} s: ${JSON.stringify(n)}`); judgeDances(n); });
       await v.beat([2], 'where they stand', () => {
         const far = farOf(on.places), plain = farOf(off.places);
         ctx.log(`  units from the first place: on ${JSON.stringify(far)}, off ${JSON.stringify(plain)}`);
-        for (const [what, s] of [['on', on], ['off', off]]) for (const who of STILL) if (farOf(s.places)[who] > DRIFT) ctx.log(`  the way of ${who}, ${what}: ${wayOf(s.places[who])}`);
+        for (const [what, s] of [['on', on], ['off', off]]) for (const who of STILL) if (DANCERS.includes(who) || farOf(s.places)[who] > DRIFT) ctx.log(`  the way of ${who}, ${what}: ${wayOf(s.places[who])}`);
         judgeStill(far, plain);
         assert.deepEqual(on.snaps.filter((l) => STILL.some((w) => l.toLowerCase().includes(w))).slice(0, 3), [], 'somebody who stands still was put back into place');
         if (on.snaps.length) ctx.log(`  walkers put back into place: ${on.snaps.length}`);
