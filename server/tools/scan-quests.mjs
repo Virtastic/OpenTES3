@@ -2620,7 +2620,7 @@ export function askedAlive(dials) {
   const isOf = (c, quest) => c.type === '4' && c.name?.toLowerCase() === quest;
   const deadOf = (info, alive) => info.conds.filter((c) => c.type === '6' && c.name && typeof c.value === 'number'
     && (c.cmp === '4' || c.cmp === '5' || (c.cmp === '0' && c.value === 0)) === alive).map((c) => c.name.toLowerCase());
-  const begins = new Map(), goesOn = new Set();
+  const begins = new Map(), later = new Map(), goesOn = new Set();
   for (const dial of dials.values()) {
     if (dial.type === 4) continue;
     const above = new Map(); // speaker -> the lines above this one
@@ -2635,11 +2635,16 @@ export function askedAlive(dials) {
         // A line above that only their death lets through, whatever else is so, takes this one's place.
         for (const x of told) if (x.conds.every((c) => c.type === '6' || (isOf(c, quest) && holdsAt(c, from)))) for (const who of deadOf(x, false)) need.add(who);
         for (const who of need) if (who !== by) begins.set(`${who}|${quest}`, [who, quest]);
+        // Finding 1007: or one said later in the quest: whoever is on the way there needs them as well.
+        if (from > 0) for (const who of deadOf(info, true)) if (who !== by) {
+          const to = info.conds.reduce((n, c) => (isOf(c, quest) && typeof c.value === 'number' && ['0', '4', '5'].includes(c.cmp) ? Math.min(n, c.value - (c.cmp === '4' ? 1 : 0)) : n), sets.reduce((n, x) => (x.quest === quest ? Math.max(n, x.index - 1) : n), 0));
+          if (to >= from) later.set(`${who}|${quest}|${from}|${to}`, [who, quest, from, to]);
+        }
       }
       if (by) told.push(info);
     }
   }
-  return [...begins].filter(([k]) => !goesOn.has(k)).map(([, v]) => v);
+  return [...begins, ...later].filter(([, [who, quest]]) => !goesOn.has(`${who}|${quest}`)).map(([, v]) => v);
 }
 
 /** OT3-1063 (finding 1180): story-talk.json -- actor -> [[quest, from, to]]: the stages of `quest` at which that actor
@@ -2672,7 +2677,7 @@ export function storyTalk(dials, quests) {
       }
     }
   }
-  for (const [who, quest] of askedAlive(dials)) (out[who] ??= []).push([quest, 0, 0]);
+  for (const [who, quest, from = 0, to = 0] of askedAlive(dials)) (out[who] ??= []).push([quest, from, to]);
   for (const [actor, rows] of Object.entries(out)) {
     const uniq = [...new Map(rows.map((r) => [r.join('|'), r])).values()]
       .filter((r, _i, all) => !all.some((o) => o !== r && o[0] === r[0] && o[1] <= r[1] && o[2] >= r[2]))

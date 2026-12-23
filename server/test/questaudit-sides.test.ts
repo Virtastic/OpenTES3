@@ -228,6 +228,37 @@ test('finding 1286: a friend who has not begun the quest keeps its quarry when t
   assert.equal(left.length, 0, `${left.length}: ${left.slice(0, 10).join('; ')}`);
 });
 
+// Finding 1007: nor from a friend in the middle of a quest, when a later line of somebody else in it asks that they live.
+test('finding 1007: a friend on the way keeps whom a later step of their quest needs alive', { skip }, async () => {
+  const { table } = await data();
+  const spared = (who: string, friend: Record<string, number>, leader: Record<string, number>): boolean => table.storyGoesOnWith(who, friend, [leader]);
+  // Graring takes the stalhrim of Falco's man (CO_8 40 to 50) only while Aenar and Hidar live; Carnius's man has all three killed (CO_8a 20).
+  for (const who of ['aenar', 'hidar']) {
+    for (const at of [10, 20, 30, 40]) assert.equal(spared(who, { co_choice: 40, co_8: at }, { co_choice: 50, co_8a: 10 }), true, `${who} at CO_8 ${at}`);
+    assert.equal(spared(who, { co_choice: 40, co_8: 50 }, { co_choice: 50, co_8a: 10 }), false, `${who}: nothing asks for them after it`);
+    assert.equal(spared(who, { co_choice: 50, co_8a: 10 }, { co_choice: 50, co_8a: 10 }), false, 'two of Carnius\'s people share the job');
+  }
+  // Trebonius hears the spy's name (MG_SpyCatch 80) only while Itermerel and Tashpi live: two guild jobs a friend may botch, or be paid for.
+  for (const at of [10, 60, 80]) {
+    assert.equal(spared('itermerel', { mg_spycatch: at }, { mg_escortscholar2: 10 }), true, `Itermerel at MG_SpyCatch ${at}`);
+    assert.equal(spared('tashpi ashibael', { mg_spycatch: at }, { mg_killnecro2: 10 }), true, `Tashpi at MG_SpyCatch ${at}`);
+  }
+  // Over the retail files: whoever a friend's other quest has killed is left to everybody whose own quest under way still needs them.
+  const { t } = await data(), lost: string[] = [];
+  let n = 0;
+  for (const [actor, rows] of Object.entries<any>(t.talk)) for (const k of t.storyKills[actor] ?? []) for (const [q, lo, hi] of rows) {
+    if (!k.quest || q === k.quest) continue;
+    const first = Math.max(k.from ?? 0, k.asks ?? 0, 1), his = { [k.quest]: first < k.index ? first : k.index - 1 };
+    for (const at of t.quests[q]?.stages ?? []) {
+      if (at < Math.max(1, lo) || at > hi || table.effectTables!.questFinishing?.get(q)?.has(at)) continue;
+      n++;
+      if (!spared(actor, { [q]: at }, his)) lost.push(`${actor}, killed for ${k.quest} ${k.index}: ${q} ${at}`);
+    }
+  }
+  assert.ok(n > 1200, `only ${n} cases`);
+  assert.deepEqual(lost.slice(0, 10), []);
+});
+
 test('finding 1288: a death that is somebody\'s failure stays with who caused it', { skip }, async () => {
   const { t, table } = await data();
   const spared = (who: string, mine: Record<string, number>, his: Record<string, number>): boolean => table.storyGoesOnWith(who, mine, [his]);
