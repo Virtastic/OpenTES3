@@ -31,6 +31,8 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 Somebody cannot get in: [What a player sees before the world](BEFORE-THE-WORLD.md) lists every
 message up to the first picture of the game, and what the person can do.
 
+Too dark, too loud, too slow, or an option that does nothing: [The Options menu in the browser](OPTIONS-MENU.md).
+
 ## Incidents
 
 | # | Incident | Command / route (rank) | What it does | Check after | |
