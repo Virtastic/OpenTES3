@@ -74,6 +74,7 @@
 
 #include "../mwmechanics/character.hpp" // FIXME: for MWMechanics::Priority
 #include "../mwmechanics/weapontype.hpp"
+#include "../mwmp/puppetgesture.hpp"
 
 #include "actorutil.hpp"
 #include "rotatecontroller.hpp"
@@ -682,7 +683,8 @@ namespace MWRender
         {
             osg::Matrix mat = transform->getMatrix();
             osg::Vec3f position = mat.getTrans();
-            position = osg::componentMultiply(mResetAxes, position);
+            for (int i = 0; i < 3; ++i)
+                position[i] = MWMP::rootInPicture(position[i], mFirst[i], mResetAxes[i] == 0.f, mShowsWay);
             mat.setTrans(position);
             transform->setMatrix(mat);
 
@@ -697,8 +699,19 @@ namespace MWRender
             mResetAxes.z() = accumulate.z() != 0.f ? 0.f : 1.f;
         }
 
+        // OT3-1063 finding 1970: the way from its first place, instead of none
+        void showWay(const osg::Vec3f& first)
+        {
+            mFirst = first;
+            mShowsWay = true;
+        }
+
+        void hideWay() { mShowsWay = false; }
+
     private:
         osg::Vec3f mResetAxes;
+        osg::Vec3f mFirst;
+        bool mShowsWay = false;
     };
 
     Animation::Animation(
@@ -745,9 +758,26 @@ namespace MWRender
     void Animation::setAccumulation(const osg::Vec3f& accum)
     {
         mAccumulate = accum;
+        updateRootInPicture();
+    }
 
-        if (mResetAccumRootCallback)
-            mResetAccumRootCallback->setAccumulate(mAccumulate);
+    void Animation::showRootTravel(std::string_view groupname)
+    {
+        if (groupname == mShownRootGroup)
+            return;
+        mShownRootGroup = groupname;
+        updateRootInPicture();
+    }
+
+    void Animation::updateRootInPicture()
+    {
+        if (!mResetAccumRootCallback)
+            return;
+        mResetAccumRootCallback->setAccumulate(mAccumulate);
+        if (mShownRootGroup.empty())
+            mResetAccumRootCallback->hideWay();
+        else
+            mResetAccumRootCallback->showWay(getRootWay(mShownRootGroup).mFirst);
     }
 
     // controllerName is used for Collada animated deforming models
@@ -954,6 +984,7 @@ namespace MWRender
         mAnimSources.clear();
 
         mAnimVelocities.clear();
+        mRootWays.clear();
     }
 
     bool Animation::hasAnimation(std::string_view anim) const
@@ -1404,7 +1435,7 @@ namespace MWRender
                         if (!mResetAccumRootCallback)
                         {
                             mResetAccumRootCallback = new ResetAccumRootCallback;
-                            mResetAccumRootCallback->setAccumulate(mAccumulate);
+                            updateRootInPicture();
                         }
                         mAccumRoot->addUpdateCallback(mResetAccumRootCallback);
                         mActiveControllers.emplace_back(mAccumRoot, mResetAccumRootCallback);
@@ -1545,6 +1576,50 @@ namespace MWRender
         mAnimVelocities.emplace(groupname, velocity);
 
         return velocity;
+    }
+
+    float Animation::getRootTravel(std::string_view groupname) const
+    {
+        const RootWay& way = getRootWay(groupname);
+        return osg::Vec2f(way.mLast.x() - way.mFirst.x(), way.mLast.y() - way.mFirst.y()).length();
+    }
+
+    const Animation::RootWay& Animation::getRootWay(std::string_view groupname) const
+    {
+        const auto found = mRootWays.find(groupname);
+        if (found != mRootWays.end())
+            return found->second;
+
+        RootWay way;
+        // In reverse, as play() does: the last-inserted source that has the group plays it.
+        for (auto source = mAnimSources.rbegin(); mAccumRoot && source != mAnimSources.rend(); ++source)
+        {
+            const SceneUtil::TextKeyMap& keys = (*source)->getTextKeys();
+            if (!keys.hasGroupStart(groupname))
+                continue;
+            float start = -1.f;
+            float stop = -1.f;
+            for (auto key = keys.begin(); key != keys.end(); ++key)
+            {
+                if (start < 0.f && equalsParts(key->second, groupname, ": start"))
+                    start = key->first;
+                else if (start >= 0.f && equalsParts(key->second, groupname, ": stop"))
+                {
+                    stop = key->first;
+                    break;
+                }
+            }
+            for (const auto& [bone, controller] : (*source)->mControllerMap[0])
+            {
+                if (stop > start && Misc::StringUtils::ciEqual(bone, mAccumRoot->getName()))
+                {
+                    way = { controller->getTranslation(start), controller->getTranslation(stop) };
+                    break;
+                }
+            }
+            break;
+        }
+        return mRootWays.emplace(groupname, way).first->second;
     }
 
     void Animation::updatePosition(float oldtime, float newtime, osg::Vec3f& position)

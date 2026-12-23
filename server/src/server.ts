@@ -3342,7 +3342,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }, 60_000);
   (combatTick as { unref?: () => void }).unref?.();
   const simPeers = new SimPeerSupervisor({
-    settings: config.simPeer,
+    // Finding 1970. The same object, not a copy: the supervisor reads later changes from it.
+    settings: Object.assign(config.simPeer, { idleStands: !config.fx.off.includes('idlegestures') }),
     onLine: (text) => {
       if (combatStats.note(text)) return;
       // OT3-1611: a walker standing at a cliff the guard cut its leg at (core/cliffstands.ts).

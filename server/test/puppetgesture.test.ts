@@ -97,3 +97,111 @@ test('what Lua plays (a cast, a blow) and what a script orders end a gesture', s
   assert.ok(at > 0);
   for (const s of ['mMovementState', 'mHitState', 'mJumpState', 'mUpperBodyState', 'mScripted', 'BoneGroup_LowerBody', 'BoneGroup_Torso']) assert.ok(body.includes(s), s);
 });
+
+// OT3-1063 finding 1970: s2571 saw a dancer of Suran 61 units off her place, and 28 to 41 dances begun in 120 s where 9 fit.
+// Her dance goes 63 units to and fro (its root in the retail file, one place a second below). The simulator's body went
+// along, the copy walked after it (puppet.lua steers from 24 units off until 4 are left), and each step ended the dance.
+const DANCE = `
+#include "puppetgesture.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+struct V { float x = 0.f, y = 0.f; };
+static const V sWay[] = { {0,0}, {28,20}, {46,31}, {49,40}, {40,42}, {28,38}, {7,36}, {5,27}, {14,16}, {25,22}, {27,34}, {31,21},
+    {37,10}, {37,-5}, {11,-3}, {0,0} };
+static constexpr float sLong = 14.33f;
+static V at(float t)
+{
+    if (t >= sLong) return {};
+    const int i = int(t);
+    const float k = t - i;
+    return { sWay[i].x + (sWay[i + 1].x - sWay[i].x) * k, sWay[i].y + (sWay[i + 1].y - sWay[i].y) * k };
+}
+// Two minutes of the simulator's body and the copy that follows its stream 0.2 s later.
+static void play(bool online, int& begun, float& far)
+{
+    MWMP::IdleBody b;
+    b.mOnline = online;
+    b.mIdles = true;
+    const bool stands = MWMP::bodyStandsInIdle(b);
+    const float dt = 1.f / 60.f;
+    std::deque<V> stream(12);
+    V copy;
+    float simulator = 0.f, dance = -1.f, stood = 0.f;
+    bool walks = false;
+    begun = 0;
+    far = 0.f;
+    for (int f = 0; f < 7200; ++f)
+    {
+        simulator = simulator >= sLong ? 0.f : simulator + dt;
+        stream.push_back(stands ? V{} : at(simulator));
+        const V to = stream.front();
+        stream.pop_front();
+        const float dx = to.x - copy.x, dy = to.y - copy.y, gap = std::hypot(dx, dy);
+        walks = gap > (walks ? 4.f : 24.f);
+        if (walks)
+        {
+            dance = -1.f;
+            stood = 0.f;
+            const float step = std::min(100.f * dt, gap);
+            copy.x += dx / gap * step;
+            copy.y += dy / gap * step;
+        }
+        else if (dance >= 0.f)
+        {
+            const V was = at(dance), is = at(dance += dt);
+            if (!stands) { copy.x += is.x - was.x; copy.y += is.y - was.y; }
+            if (dance >= sLong) dance = -1.f;
+        }
+        else if (MWMP::gestureDue(stood, true, dt)) { dance = 0.f; ++begun; }
+        far = std::max(far, std::hypot(copy.x, copy.y));
+    }
+}
+int main()
+{
+    int begun; float far;
+    play(false, begun, far); // the bodies go along, as in the original
+    std::printf("along begun=%d far=%.0f\\n", begun, far);
+    play(true, begun, far);
+    std::printf("stand begun=%d far=%.0f\\n", begun, far);
+    using B = MWMP::IdleBody;
+    const B dances{ true, true, false, false, 0.f };
+    auto with = [&](auto m, auto v) { B b = dances; b.*m = v; return MWMP::bodyStandsInIdle(b); };
+    // A player's own body, an avatar, single player; a walk; a blow; a wolf's idle, which ends 36 units on.
+    const bool ok = MWMP::bodyStandsInIdle(dances) && !with(&B::mOnline, false) && !with(&B::mIdles, false)
+        && !with(&B::mMoves, true) && !with(&B::mReacts, true) && !with(&B::mTravel, 35.7f);
+    // The picture: a bear's idle stands 63 units off 0 and must not show it; the dancer's way shows; a walk's never.
+    const bool picture = MWMP::rootInPicture(63.f, 63.f, true, true) == 0.f && MWMP::rootInPicture(65.f, 2.f, true, true) == 63.f
+        && MWMP::rootInPicture(65.f, 2.f, true, false) == 0.f && MWMP::rootInPicture(80.f, 0.f, false, true) == 80.f;
+    std::printf("rule=%d\\n", ok && picture);
+}
+`;
+
+test('1970: a dance that goes to and fro is danced to its end, and nobody leaves their place', opts, () => {
+  const dir = tmpDir('puppetdance-');
+  try {
+    writeFileSync(join(dir, 'd.cpp'), DANCE);
+    const cc = spawnSync(CXX, ['-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', `-I${MWMP}`, join(dir, 'd.cpp'), '-o', join(dir, 'd')], { encoding: 'utf8' });
+    assert.equal(cc.status, 0, cc.stderr.slice(0, 2000));
+    const out = spawnSync(join(dir, 'd'), { encoding: 'utf8' }).stdout;
+    const along = /along begun=(\d+) far=(\d+)/.exec(out)!, stand = /stand begun=(\d+) far=(\d+)/.exec(out)!;
+    assert.ok(Number(along[1]) > 15 && Number(along[2]) > 40, `the model does not show the fault: ${out}`);
+    assert.ok(Number(stand[1]) <= 9 && Number(stand[2]) === 0, out);
+    assert.match(out, /rule=1/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('1970: the engine asks it for the simulator\'s own people and for copies, and shows the way in a copy\'s picture', srcOpts, () => {
+  const src = readFileSync(CHAR, 'utf8'), from = (s: string) => { const at = src.indexOf(s); assert.ok(at > 0, s); return src.slice(at, src.indexOf('\n    }\n', at)); };
+  const body = from('bool CharacterController::idleKeepsBody(');
+  srcMatch(body, /mPtr != getPlayer\(\) && !MWMP::isAvatar\(ref\)\s*&& !MWMP::isPlayerPuppet\(ref\)\s*&& \(MWMP::isPuppet\(ref\) \? Settings::game\(\)\.mWebIdleGestures\.get\(\) : MWMP::idleStandsOnPeer\(\)\)/);
+  srcMatch(body, /isScriptedAnimPlaying\(\)\)\s*return false;/); // PlayGroup and what Lua plays: as before
+  srcMatch(body, /getRootTravel\(legs\)/);
+  srcMatch(src, /if \(cls\.isNpc\(\)\)\s*mAnimation->showRootTravel\(standsInIdle && MWMP::isPuppet\(/);
+  srcMatch(src, /movement = movementFromAnimation;[\s\S]{0,400}?if \(standsInIdle\)\s*\{\s*movement\.x\(\) = 0\.f;\s*movement\.y\(\) = 0\.f;/);
+  // The speeds of walks and runs are measured with the accumulation: showing the way must not change that.
+  const anim = readFileSync(join(OMW, 'mwrender', 'animation.cpp'), 'utf8'), at = anim.indexOf('void Animation::showRootTravel(');
+  assert.ok(at > 0);
+  assert.doesNotMatch(anim.slice(at, anim.indexOf('\n    }\n', at)), /mAccumulate\s*=|setAccumulation/);
+});

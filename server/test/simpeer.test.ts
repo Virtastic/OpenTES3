@@ -12,6 +12,8 @@ import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { SimPeerSupervisor, peerAccountName, type SimPeerSettings } from '../src/core/simpeer';
 import { onLog } from '../src/log';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 class FakeChild extends EventEmitter {
   killed: string[] = [];
@@ -697,6 +699,15 @@ test('OT3-1086: onLine is handed every peer line, repeats and debug-level lines 
 });
 
 // OT3-478: the threat-lite target rule is switchable without a rebuild, always set like the gate.
+test('sim peer: finding 1970: with "idlegestures" on the [fx] off list the peer hears it as OPENMW_MP_IDLE_STANDS=0', () => {
+  for (const [over, want] of [[{}, '1'], [{ idleStands: true }, '1'], [{ idleStands: false }, '0']] as const) {
+    const { sup, spawned } = harness(over);
+    sup.ensure('world');
+    assert.equal(spawned[0]!.env.OPENMW_MP_IDLE_STANDS, want, JSON.stringify(over));
+  }
+  srcMatch(readFileSync(join(import.meta.dirname, '..', 'src', 'server.ts'), 'utf8'), /Object\.assign\(config\.simPeer, \{ idleStands: !config\.fx\.off\.includes\('idlegestures'\) \}\)/);
+});
+
 test('sim peer: [simPeer].threatRule reaches the spawner as OPENMW_MP_THREAT', () => {
   for (const [over, want] of [[{}, '1'], [{ threatRule: true }, '1'], [{ threatRule: false }, '0']] as const) {
     const { sup, spawned } = harness(over);

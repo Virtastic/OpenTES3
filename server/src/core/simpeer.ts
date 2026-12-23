@@ -40,6 +40,8 @@ export interface SimPeerSettings {
   scriptRangeGate?: boolean;
   /** OT3-478: OPENMW_MP_THREAT for the peer; absent = on. */
   threatRule?: boolean;
+  /** Finding 1970: false = [fx] off names "idlegestures"; OPENMW_MP_IDLE_STANDS=0 for the peer; absent = on. */
+  idleStands?: boolean;
   /** OT3-656: OPENMW_MP_FAR_ACTOR_TICK for the peer ([simPeer] farActorTick); absent = 4, 0 = off. */
   farActorTick?: number;
   /** OT3-500: [simPeer] ringMargin (server side); the peer is told margin + RING_MARGIN_PEER_SLACK.
@@ -434,6 +436,9 @@ export class SimPeerSupervisor {
       OPENMW_MP_SCRIPT_RANGE_GATE: s.scriptRangeGate === false ? '0' : '1',
       // OT3-478: '0' = an NPC fights the nearest player body, as vanilla; else the threat-lite rule.
       OPENMW_MP_THREAT: s.threatRule === false ? '0' : '1',
+      // Finding 1970: '0' = an idle that goes to and fro takes the peer's NPC along, as before the gestures. The pages do
+      // the same with their copies: one switch for both, half of it is worse than none.
+      OPENMW_MP_IDLE_STANDS: s.idleStands === false ? '0' : '1',
       // OT3-1077: the MMO threat table's tunables ([aggro]), every key, always set: enabled=0 falls
       // back to the threat-lite rule above.
       OPENMW_MP_AGGRO: aggroSpec(this.deps.aggro),

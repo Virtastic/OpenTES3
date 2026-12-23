@@ -584,6 +584,10 @@ namespace MWMP
     /** The headless sim peer: a session URL and OPENMW_MP_SYSTEM. Read once. */
     bool isSimPeer();
 
+    /** Finding 1970 (puppetgesture.hpp bodyStandsInIdle): the simulator, unless the server started it with
+     *  OPENMW_MP_IDLE_STANDS=0 ("idlegestures" on its [fx] off list, which turns the pages' half off too). */
+    bool idleStandsOnPeer();
+
     /** Finding 812 (viewhold.hpp): refs that stand as the server says, whatever this character's own
      *  scripts make of them (a party follower sees the leader's world). `own`: how the ref stands in
      *  their own world. Clients only; the Lua side holds and releases (mp.holdView, mp.releaseView). */

@@ -480,6 +480,15 @@ namespace MWMP
         }
     }
 
+    bool idleStandsOnPeer()
+    {
+        static const bool on = [] {
+            const char* v = std::getenv("OPENMW_MP_IDLE_STANDS");
+            return v == nullptr || std::string_view(v) != "0";
+        }();
+        return on && isSimPeer();
+    }
+
     bool threatRuleOn()
     {
         static const bool on = [] {

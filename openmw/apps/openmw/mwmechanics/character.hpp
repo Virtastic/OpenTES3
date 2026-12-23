@@ -298,6 +298,8 @@ namespace MWMechanics
         /// OT3-1065 pass 333 (mwmp/puppetgesture.hpp): the plain idle, or with \a gesturing one gesture out of the
         /// queue, has the whole body: no movement, turn, swim, jump or flinch, nothing in hand, nothing from a script.
         bool standsFree(bool gesturing) const;
+        /// OT3-1063 finding 1970 (mwmp/puppetgesture.hpp): an idle that ends where it began does not move this body.
+        bool idleKeepsBody() const;
         void clearAnimQueue(bool clearScriptedAnims = false);
 
         enum KillResult

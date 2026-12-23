@@ -40,6 +40,7 @@
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/puppetgait.hpp" // OT3-1082
+#include "../mwmp/puppetgesture.hpp"
 #include "../mwrender/animation.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -2608,6 +2609,12 @@ namespace MWMechanics
                     || isRecovery(),
                 mInJump, mAnimation->getVelocity(mCurrentMovement), mMovementAnimSpeed, animScaleComp)
             : 0.f;
+        // OT3-1063 finding 1970: online a body stands while its idle goes to and fro, and the picture shows the way.
+        const bool standsInIdle = idleKeepsBody();
+        if (cls.isNpc())
+            mAnimation->showRootTravel(standsInIdle && MWMP::isPuppet(mPtr.getCellRef().getRefNum())
+                    ? mAnimation->getActiveGroup(MWRender::BoneGroup_LowerBody)
+                    : std::string_view());
         if (gaitScale > 0.f && !isScriptedAnimPlaying())
         {
             movement.x() *= gaitScale;
@@ -2647,6 +2654,12 @@ namespace MWMechanics
             else if (mSkipAnim)
             {
                 movement = osg::Vec3f();
+            }
+
+            if (standsInIdle)
+            {
+                movement.x() = 0.f;
+                movement.y() = 0.f;
             }
 
             // OT3-859: A PLAYER'S BODY DIES IN PLACE IN MP. Death is animation-controlled
@@ -2915,6 +2928,24 @@ namespace MWMechanics
         if (mMovementState != CharState_None)
             movementAnimationControlled = mMovementAnimationHasMovement;
         return movementAnimationControlled;
+    }
+
+    bool CharacterController::idleKeepsBody() const
+    {
+        const ESM::RefNum ref = mPtr.getCellRef().getRefNum();
+        MWMP::IdleBody body;
+        body.mOnline = mPtr.getClass().isActor() && mPtr != getPlayer() && !MWMP::isAvatar(ref)
+            && !MWMP::isPlayerPuppet(ref)
+            && (MWMP::isPuppet(ref) ? Settings::game().mWebIdleGestures.get() : MWMP::idleStandsOnPeer());
+        if (!body.mOnline || isScriptedAnimPlaying())
+            return false;
+        body.mMoves = mMovementState != CharState_None || mJumpState != JumpState_None || mInJump;
+        body.mReacts = mHitState != CharState_None || mDeathState != CharState_None;
+        const std::string_view legs = mAnimation->getActiveGroup(MWRender::BoneGroup_LowerBody);
+        body.mIdles = mIdleState != CharState_None && legs.starts_with("idle");
+        if (body.mIdles)
+            body.mTravel = mAnimation->getRootTravel(legs);
+        return MWMP::bodyStandsInIdle(body);
     }
 
     bool CharacterController::standsFree(bool gesturing) const
