@@ -15,4 +15,4 @@
   together (measured under LuaJIT): with 100 players, by estimate, 0.1 ms in such a frame and under 0.01 ms a frame on average. So the second line is of 46
   frames out of 598: good for what happens in every frame, rough for what happens once in a few seconds. In the browser the engine reads no more clocks than before.
 - **Proof:** `server/test/phasesplit.test.ts` (the real header, compiled), the Lua runner; syntax checked with g++ and clang. Peer image rebuild (C++ and its Lua).
-  Not run in a simulator yet: any harness run after the next bake shows the lines.
+  Run in a simulator on 23 December (build 65b8c54f, s1011): both lines every 30 s; the numbers are in `docs/CAPACITY-2026-11-16.md` section 10.
