@@ -3067,11 +3067,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // Arc (Dawn architecture gen-12hp / xe-hpg / xe-2hpg; the harness's A750 reports gen-12hp).
  // AMD APU names: 'Radeon(TM) Graphics' (Renoir/Cezanne/Raphael), 'Radeon 780M/760M/680M/890M
  // Graphics' (a 3-digit number + M; cards are 'RX 7900 XTX', 'RX 7600M XT' with RX), Vega N.
- var OMW_AMD_IGPU_NAME = /AMD Radeon(\(TM\))? (\d{3}M )?Graphics|Radeon(\(TM\))? Vega \d+/i;
+ // Finding 1665: older drivers write 'Radeon (TM) Graphics', with a space; 'Radeon 8060S' and 'Radeon R3' (R2 to R7
+ // without a series) are chips too, 'Radeon (TM) RX 480 Graphics' is a card.
+ var OMW_AMD_IGPU_NAME = /AMD Radeon ?(\(TM\))? (\d{3,4}[MS] |R[2-7] )?Graphics|Radeon ?(\(TM\))? Vega \d+/i;
  // AMD APU PCI device ids (Raven, Picasso, Renoir, Lucienne, Cezanne, Van Gogh, Rembrandt, Raphael,
- // Mendocino, Phoenix 1/2, Hawk Point, Strix Point, Strix Halo, Krackan).
+ // Mendocino, Phoenix 1/2, Hawk Point, Strix Point, Strix Halo, Krackan, Barcelo, Hawk Point again).
  var OMW_AMD_IGPU_IDS = [0x15dd, 0x15d8, 0x1636, 0x164c, 0x1638, 0x163f, 0x1681, 0x164e, 0x1506,
-   0x15bf, 0x15c8, 0x150e, 0x1586, 0x1114];
+   0x15bf, 0x15c8, 0x150e, 0x1586, 0x1114, 0x15e7, 0x1900, 0x1901];
  function omwGpuClass(info, gl){
    info = info || {}; gl = String(gl || '');
    var v = String(info.vendor || '').toLowerCase(), a = String(info.architecture || '').toLowerCase();
@@ -3080,6 +3082,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (v === 'intel') return /^(gen-12hp|xe-hpg|xe-2hpg)$/.test(a) ? 'dgpu' : 'igpu';
    if (/Intel/i.test(gl)) return /\bArc/i.test(gl) ? 'dgpu' : (/Intel(\(R\))? (U?HD|Iris|Graphics)/i.test(gl) ? 'igpu' : '');
    if (OMW_AMD_IGPU_NAME.test(gl)) return 'igpu';
+   // Finding 1665: 'AMD Radeon(TM) 660M (0x00001681)': no 'Graphics' in the name, and WebGPU gives no device id to a
+   // page, but Windows puts the id into the WebGL name.
+   var glId = /AMD|Radeon/i.test(gl) && /\(0x([0-9a-f]+)\)/i.exec(gl);
+   if (glId && OMW_AMD_IGPU_IDS.indexOf(parseInt(glId[1], 16)) >= 0) return 'igpu';
    // OT3-1499 pass 175: WebGPU names every AMD adapter vendor 'amd', and an APU's architecture is the
    // same as a card's (780M/760M are rdna-3 like an RX 7900). An APU is told by the adapter's
    // description ('AMD Radeon 780M Graphics', 'AMD Radeon(TM) Graphics') or its PCI device id.

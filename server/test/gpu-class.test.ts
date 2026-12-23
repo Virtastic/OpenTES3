@@ -64,6 +64,34 @@ test('omwGpuClass: WebGPU adapter info and WebGL renderer strings', opts, () => 
   for (const [info, gl, want] of cases) assert.equal(omwGpuClass(info, gl), want, JSON.stringify([info, gl]));
 });
 
+// Finding 1665: names Chrome sent from live machines, 13 to 22 December 2026. WebGPU gives neither a description nor a
+// device id there, only the maker and a family that cards share, so the WebGL name has to tell.
+test('finding 1665: the AMD chips seen live are told from the cards', opts, () => {
+  const { omwGpuClass, omwTierGpuCap } = lib();
+  const d3d = (n: string) => `ANGLE (AMD, ${n} Direct3D11 vs_5_0 ps_5_0, D3D11)`;
+  const chips: [string, string][] = [
+    ['rdna-2', 'AMD Radeon (TM) Graphics (0x000015E7)'], ['gcn-5', 'AMD Radeon(TM) Graphics (0x00001638)'],
+    ['rdna-2', 'AMD Radeon(TM) Graphics (0x0000164C)'], ['gcn-5', 'AMD Radeon(TM) Vega 3 Graphics (0x000015D8)'],
+    ['rdna-2', 'AMD Radeon(TM) 660M (0x00001681)'], ['rdna-3', 'AMD Radeon(TM) 740M (0x000015BF)'],
+    ['rdna-3', 'AMD Radeon(TM) 610M (0x00001506)'], ['rdna-3', 'AMD Radeon 740M Graphics (0x00001901)'],
+    ['rdna-3', 'AMD Radeon(TM) 8060S Graphics (0x00001586)'], ['rdna-3', 'AMD Radeon(TM) Graphics (0x00001900)'],
+  ];
+  const cards: [string, string][] = [
+    ['gcn-4', 'Radeon RX 580 Series (0x000067DF)'], ['gcn-4', 'Radeon (TM) RX 480 Graphics (0x000067DF)'],
+    ['gcn-4', 'Radeon(TM) RX 460 Graphics (0x000067EF)'], ['gcn-4', 'Radeon(TM) RX 550 (0x0000699F)'],
+    ['gcn-4', 'AMD Radeon RX 640 (0x00006987)'], ['gcn-2', 'AMD Radeon (TM) R9 390 Series (0x000067B0)'],
+    ['gcn-1', 'AMD RADEON R9 M290 (0x00006819)'], ['rdna-3', 'AMD Radeon RX 7600 XT (0x00007480)'],
+    ['rdna-3', 'AMD Radeon RX 7900 XT (0x0000744C)'], ['rdna-4', 'AMD Radeon RX 9070 XT (0x00007550)'],
+  ];
+  for (const [want, list] of [['igpu', chips], ['dgpu', cards]] as const)
+    for (const [architecture, name] of list) {
+      assert.equal(omwGpuClass({ vendor: 'amd', architecture, description: '', device: '' }, d3d(name)), want, 'WebGPU: ' + name);
+      assert.equal(omwGpuClass(null, d3d(name)), want, 'WebGL 2: ' + name);
+    }
+  assert.equal(omwGpuClass(null, 'ANGLE (AMD, AMD Radeon R3 Graphics (stoney LLVM 15.0.7), OpenGL ES 3.2)'), 'igpu');
+  assert.equal(omwTierGpuCap({ ...HIGH, vd: '24576' }, omwGpuClass({ vendor: 'amd', architecture: 'rdna-2' }, d3d(chips[0][1])), '').tier.vd, '12288');
+});
+
 test('omwTierGpuCap: igpu capped to shadow 2048 / vd 12288; dgpu, unknown and overrides untouched', opts, () => {
   const { omwTierGpuCap } = lib();
   const c = omwTierGpuCap(HIGH, 'igpu', '');
