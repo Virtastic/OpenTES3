@@ -7,6 +7,7 @@
 //   1. A, a werewolf at BM_FrostGiant2 10, comes near Dulk in the throne room: he speaks by himself, 50.
 //   2. A leads the party; B, a human at BM_FrostGiant1 75 (Krish follows B's orders), is with A in the caverns. A kills the eight
 //      trolls: TrollsDead 8 for A and for B, KrishCount 8 for A.
+//      Before the first falls it strikes them for up to a minute: VERDICT 1784, the page's own loss beside the simulator's.
 //   3. A kills Krish, B strikes nothing: KrishCount 9, a troll's script writes A 70. B's BM_FrostGiant1 is not 85.
 //   4. B leaves the party and the castle and comes back: Krish stands and speaks by himself (80: he opens the castle). He is an
 //      enemy by nature (Fight 90), so his body is everybody's for two game hours: B sits those out before going back.
@@ -17,7 +18,7 @@
 // Pinned to the retail masters by server/test/s1883plan.test.ts. RETAIL DATA (with Bloodmoon) + managed peer + TEST_HOOKS.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { keepFull, maxHp } from './_bm2.mjs';
+import { keepFull, maxHp, verdict1784 } from './_bm2.mjs';
 import { settledTallyOf, tallyAtLeastExpr } from './_dayone.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { go, slay } from './_daedric.mjs';
@@ -69,6 +70,10 @@ export default async function run(ctx) {
     await partyUp(ctx, a, [[b, 'siege-b']]);
     for (const [i, at] of TROLLS.entries()) {
       for (const [c, dx] of [[a, 100], [b, 220]]) await go(ctx, c, ANCHORS, CAVERNS, spot(at, dx), `to troll ${i + 1}`);
+      if (i === 0) { // the first one may strike first: a copy's blow is not real on the page (findings 1784, 1785)
+        const said = await verdict1784(ctx, [a, b]);
+        if (said.startsWith('FAIL')) f.add(`1784 ${said}`);
+      }
       const n = await hitUntil(ctx, a, TROLL, tallyAtLeastExpr(TROLL, i + 1), { dmg: 900, every: 1_500, budgetMs: 120_000 });
       if (n < 0) f.add(`A never killed troll ${i + 1} (tally ${await settledTallyOf(a, TROLL)})`);
     }

@@ -2128,6 +2128,9 @@ namespace MWMP
             controls.mSideMovement = sideMovement;
             controls.mYawChange = yawChange;
             controls.mJump = jump;
+            // Finding 1785: an actor that was attacking by this page's own AI when it became a copy kept the attack: the
+            // engine hands the flag back to the controls every frame (actors.cpp updateLuaControls).
+            controls.mUse = MWMechanics::AttackType::NoAttack;
             if (pitchChange)
                 controls.mPitchChange = *pitchChange;
             if (run)

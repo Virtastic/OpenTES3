@@ -20,6 +20,26 @@ export const noDeath = (ctx, name, when) => {
   const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
   assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
 };
+/** The page's mirror `blows` (identity.lua noteBlows): blows the simulator dealt this player, and health the page took off by itself. */
+export async function blowsOf(c) {
+  const m = /^(\d+)\/([\d.]+)\|(\d+)\/([\d.]+)$/.exec(String(await c.eval('window.omw.state.blows||""')));
+  return m ? { sim: +m[1], simHp: +m[2], own: +m[3], ownHp: +m[4] } : null;
+}
+/** Findings 1784, 1785: `clients` stand by a troll (or a draugr) until it struck one of them `want` times; one line with both numbers.
+ *  The page must take nothing off by itself: before the fix every blow came twice, once by the copy. */
+export async function verdict1784(ctx, clients, { want = 4, budgetMs = 60_000 } = {}) {
+  const from = await Promise.all(clients.map(blowsOf));
+  const since = async () => (await Promise.all(clients.map(blowsOf))).map((n, i) => n && from[i]
+    && { name: clients[i].name, sim: n.sim - from[i].sim, simHp: n.simHp - from[i].simHp, own: n.own - from[i].own, ownHp: n.ownHp - from[i].ownHp });
+  let now = await since();
+  for (const until = Date.now() + budgetMs; Date.now() < until && !now.some((r) => r && r.sim >= want);) { await ctx.sleep(1_000); now = await since(); }
+  const struck = now.filter((r) => r && r.sim > 0);
+  const said = struck.map((r) => `${r.name}: the simulator ${r.sim} blow(s), ${r.simHp.toFixed(1)} health; the page by itself ${r.own}, ${r.ownHp.toFixed(1)}`).join('; ');
+  const line = !struck.some((r) => r.sim >= want) ? `NOT JUDGED: fewer than ${want} blows in ${Math.round(budgetMs / 1000)} s (${said || 'none, or no mirror'})`
+    : struck.some((r) => r.own > 0) ? `FAIL: ${said}` : `PASS: ${said}`;
+  ctx.log(`VERDICT 1784 ${line}`);
+  return line;
+}
 export const distTo = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
 /** The pinned INFO of a LINES entry: `who` (a or b) clicked `key` (a topic or a choice number), the

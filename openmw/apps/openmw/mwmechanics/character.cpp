@@ -1080,6 +1080,9 @@ namespace MWMechanics
         }
 
         std::string_view action = evt.substr(groupname.size() + 2);
+        // OT3-1063 finding 1785: a copy shows what its body on the simulator does. No blow, shot or spell of it is real here,
+        // also not the one it had begun before it became a copy.
+        const bool copy = MWMP::isPuppet(mPtr.getCellRef().getRefNum());
         if (action == "equip attach")
         {
             if (groupname == "shield")
@@ -1116,7 +1119,8 @@ namespace MWMechanics
             // and processing multiple hit keys for a single attack
             if (mReadyToHit)
             {
-                charClass.hit(mPtr, mAttackStrength, attackType, mAttackVictim, mAttackHitPos, mAttackSuccess);
+                if (!copy)
+                    charClass.hit(mPtr, mAttackStrength, attackType, mAttackVictim, mAttackHitPos, mAttackSuccess);
                 mReadyToHit = false;
             }
         }
@@ -1143,7 +1147,7 @@ namespace MWMechanics
             }
             // OT3-1063 finding 1784: a copy only shows the swing (puppet.lua showSwing). With a hit key mReadyToHit stops it
             // above; draugr and ice trolls have none, and their copies struck this page's player a second time.
-            if (!hasHitKey && !MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+            if (!hasHitKey && !copy)
             {
                 // State update doesn't expect the start key to be the hit key,
                 // so we have to do this early.
@@ -1165,13 +1169,14 @@ namespace MWMechanics
         else if (action == "shoot release")
         {
             // See notes for melee release above
-            if (mReadyToHit)
+            if (mReadyToHit && !copy)
             {
                 mAnimation->releaseArrow(mAttackStrength);
                 mReadyToHit = false;
             }
-            else if (MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+            else if (copy)
             {
+                mReadyToHit = false;
                 mAnimation->detachArrow(); // MP #137: a puppet whose hit was cancelled drops the glued arrow
                 if (mWeaponType == ESM::Weapon::MarksmanThrown)
                 {
@@ -1198,7 +1203,7 @@ namespace MWMechanics
         // type.
         else if (groupname == "spellcast" && action == mAttackType + " release")
         {
-            if (mCanCast)
+            if (mCanCast && !copy)
                 MWBase::Environment::get().getWorld()->castSpell(mPtr, mCastingScriptedSpell);
             mCastingScriptedSpell = false;
             mCanCast = false;

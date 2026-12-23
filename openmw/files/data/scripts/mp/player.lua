@@ -2710,6 +2710,7 @@ local script = {
             mp.set('selfStats', string.format('%.0f/%.0f', hpB.c, tonumber(hpB.b) or 0))
             if ftB then mp.set('selfFt', string.format('%.0f/%.0f', ftB.c, tonumber(ftB.b) or 0)) end
             if mpB then mp.set('selfMagicka', string.format('%.0f/%.0f', mpB.c, tonumber(mpB.b) or 0)) end
+            pcall(function() mp.set('blows', identity.noteBlows(hpB.c, types.Actor.stats.dynamic.health(self).current)) end)
             identity.notePeerBars(hpB.c, mpB and mpB.c, ftB and ftB.c,
                 { hp = tonumber(hpB.b), mp = mpB and tonumber(mpB.b), ft = ftB and tonumber(ftB.b) })
             -- #314: kills the avatar made as a werewolf happened on the peer; the owner's own
@@ -2764,6 +2765,7 @@ local script = {
                 local hpNow = d.health(self).current
                 d.health(self).current = (okd and isDead == true) and (waitingDeath and 0 or data.hp.c)
                     or identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())
+                identity.wroteBar(d.health(self).current)
                 if mpB then d.magicka(self).current = mpB.c end
                 if ftB then d.fatigue(self).current = ftB.c end
             end)

@@ -1006,6 +1006,14 @@ env.dyn.health.current = 40
 identity.tick(0.60)
 got = dynEvents(env.calls)
 check('a peer-authored drop is neither re-claimed nor echoed', #got == n0 + 1, 'events=' .. #got)
+do -- the mirror `blows` (s1885, findings 1784 and 1785)
+  identity.noteBlows(100, 100); identity.wroteBar(100)
+  check('one blow of the simulator, nothing by the page', identity.noteBlows(90, 100) == '1/10.0|0/0.0')
+  identity.wroteBar(90)
+  check('a blow struck twice shows as the page\'s own loss', identity.noteBlows(80, 82) == '2/20.0|1/8.0')
+  identity.wroteBar(80)
+  check('a heal is neither', identity.noteBlows(95, 95) == '2/20.0|1/8.0')
+end
 identity.notePeerBars(nil, 50, nil) -- the peer says magicka 50/50
 env.dyn.magicka.current = 50
 identity.tick(0.90)
@@ -6922,12 +6930,32 @@ do
     local b = a and cc:find('prepareHit();', a, true)
     local gate = b and cc:sub(a, b) or ''
     check('finding 1784: a copy\'s attack without a hit key strikes nobody (character.cpp handleTextKey)',
-      gate:find('if (!hasHitKey && !MWMP::isPuppet(mPtr.getCellRef().getRefNum()))', 1, true) ~= nil)
+      gate:find('if (!hasHitKey && !copy)', 1, true) ~= nil
+        and cc:find('const bool copy = MWMP::isPuppet(mPtr.getCellRef().getRefNum());', 1, true) ~= nil)
     check('finding 1784: and with one, only a swing the engine itself made ready',
-      cc:find('if (mReadyToHit)\n            {\n                charClass.hit(', 1, true) ~= nil)
+      cc:find('if (mReadyToHit)\n            {\n                if (!copy)\n                    charClass.hit(', 1, true) ~= nil)
     check('finding 1784: showSwing never makes a hit ready (no controls.use on a creature\'s copy)',
       pp:find("playFresh(anim, group, { priority = anim.PRIORITY.Weapon, startKey = 'start', stopKey = 'stop' })", 1, true) ~= nil
         and not pp:find('controls%.use%s*=%s*[1-9]'))
+    check('finding 1785: nor is a shot or a spell of a copy real here',
+      cc:find('if (mReadyToHit && !copy)\n            {\n                mAnimation->releaseArrow(', 1, true) ~= nil
+        and cc:find('if (mCanCast && !copy)', 1, true) ~= nil)
+    -- The engine's own two lines (actors.cpp updateLuaControls), played: what a flag left standing at the change does.
+    local act = io.open('./openmw/apps/openmw/mwmechanics/actors.cpp'):read('*a')
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    check('finding 1785: updateLuaControls hands the flag back as the model below has it',
+      act:find('stats.setAttackingOrSpell(controls.mUse != AttackType::NoAttack);', 1, true) ~= nil
+        and act:find('else if (controls.mUse == AttackType::NoAttack)\n                    controls.mUse = AttackType::Any;', 1, true) ~= nil)
+    local pc = lb:match('api%["puppetControls"%] = (.-)\n        };') or ''
+    local clears = pc:find('controls.mUse = MWMechanics::AttackType::NoAttack;', 1, true) ~= nil
+    local flag, use = true, 1 -- struck out by its own AI in the frame before it became a copy
+    for _ = 1, 60 do
+      if clears then use = 0 end -- puppet.lua onUpdate
+      local was = flag
+      flag = use ~= 0
+      if not was then use = 0 elseif use == 0 then use = 1 end
+    end
+    check('finding 1785: a swing begun before the actor became a copy ends there (it went on for good)', flag == false)
   end
   check('the engine honours it for puppets only',
     cc:find('MWMP::isPuppet(mPtr.getCellRef().getRefNum()) ? 1.25f : 1.f', 1, true) ~= nil)
@@ -29668,6 +29696,10 @@ do
     local m = questbot.parse('spellmake:FireDamage:5:My Fire: hot')
     check('spellmake:<effect>:<magnitude>:<name> keeps the name whole (spaces and colons) for the engine step',
       m.kind == 'make' and m.op == 'spellmake' and m.mode == 'SpellCreation' and m.n == 5 and m.arg == 'FireDamage|My Fire: hot', tostring(m.arg))
+    local g = questbot.parse('spellmake:Light:5-20x60:Lamp: hot')
+    check('spellmake with a range: <least>-<most>x<seconds> (findings 1690, 1691)',
+      g.kind == 'make' and g.op == 'spellmake' and g.n == 20 and g.arg == 'Light|Lamp: hot|5|60'
+      and kind('spellmake:Light:5-20x60:a|b') == 'bad-name', tostring(g.arg))
     local e = questbot.parse('enchant:Expensive_Ring_01:Misc_SoulGem_Petty:FireShield:3:Ring of Heat')
     check('enchant:<item>:<gem>:<effect>:<magnitude>:<name> lowercases the record ids',
       e.kind == 'make' and e.op == 'enchant' and e.mode == 'Enchanting' and e.n == 3
@@ -29696,10 +29728,6 @@ do
     w.pendingEvents = {}
     -- What mwmp/luabindings.cpp testDialogueRun does, for the cases the tests walk through.
     local function run(op, arg, n)
-    local g = questbot.parse('spellmake:Light:5-20x60:Lamp: hot')
-    check('spellmake with a range: <least>-<most>x<seconds> (findings 1690, 1691)',
-      g.kind == 'make' and g.op == 'spellmake' and g.n == 20 and g.arg == 'Light|Lamp: hot|5|60'
-      and kind('spellmake:Light:5-20x60:a|b') == 'bad-name', tostring(g.arg))
       local result = 'ok'
       local talking = w.mode == 'Dialogue'
       if op == 'select' then

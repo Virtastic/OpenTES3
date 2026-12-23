@@ -427,6 +427,18 @@ function identity.scriptLossWatch()
         if okS and type(sv) == 'number' and sv > 0 and sv < math.huge then scriptShown[k] = math.min(scriptLoss[k], scriptShown[k] + sv) end
     end
 end
+-- Findings 1784, 1785 (mirror `blows`, "<n>/<health>|<n>/<health>"): the blows the simulator dealt us (its bar fell between two
+-- reports) and what this page took off by itself since it last wrote the bar (a fall, a script's loss, or a copy that struck).
+local blows = { sim = 0, simHp = 0, own = 0, ownHp = 0 }
+function identity.noteBlows(report, localNow)
+    if blows.report and report < blows.report - 0.5 then blows.sim, blows.simHp = blows.sim + 1, blows.simHp + blows.report - report end
+    if blows.wrote and type(localNow) == 'number' and localNow < blows.wrote - 0.5 then
+        blows.own, blows.ownHp = blows.own + 1, blows.ownHp + blows.wrote - localNow
+    end
+    blows.report = report
+    return string.format('%.0f/%.1f|%.0f/%.1f', blows.sim, blows.simHp, blows.own, blows.ownHp)
+end
+function identity.wroteBar(v) blows.wrote = v end
 -- What to write for bar `k` from a peer report: the report, less what of the shown losses it may
 -- not carry yet (shown and not claimed yet, or claimed within HOLD_S). A report that already
 -- carries them is taken as is; one that does not (taken before the avatar got the claim) cannot
