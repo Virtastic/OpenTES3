@@ -298,7 +298,8 @@ function actors.applyAiPackage(obj, ap, ownId)
     elseif type(ap.tr) == 'string' then
         target = ap.tr
     end
-    return (pcall(mp.setPuppetAiState, obj, t, target, ap.w == true, ap.ch ~= nil))
+    -- Finding 1905: whoever fights is as busy as who goes to arrest somebody; another player's fight leaves no target here.
+    return (pcall(mp.setPuppetAiState, obj, t, target, ap.w == true, ap.ch ~= nil or ap.tp ~= nil or ap.tr ~= nil))
 end
 
 local function withAddr(body, obj)

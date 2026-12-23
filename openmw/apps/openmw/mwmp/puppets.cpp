@@ -211,6 +211,11 @@ namespace MWMP
         return it != puppetAi().end() && (it->second.mCompanion || it->second.mChasing);
     }
 
+    bool doingsUnheard(const MWWorld::Ptr& actor)
+    {
+        return isHurtElsewhere(actor) && puppetAi().find(actor.getCellRef().getRefNum()) == puppetAi().end();
+    }
+
     namespace
     {
         using HeldUpClock = std::chrono::steady_clock;

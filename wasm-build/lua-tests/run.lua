@@ -26860,6 +26860,10 @@ do
     check('an unknown package is none; an NPC target is its record id', ap and ap.t == -1 and ap.tr == 'mudcrab')
     check('our own avatar as the target is "player" on our puppet',
       actors.applyAiPackage(npc, { t = 4, tp = 7 }, 7) == true and applied.t == 4 and applied.tg == 'player')
+    check('finding 1905: who fights is busy on every copy, whoever it fights', applied.ch == true
+      and actors.applyAiPackage(npc, { t = 0, tp = 8 }, 7) == true and applied.ch == true
+      and actors.applyAiPackage(npc, { t = 0, tr = 'mudcrab' }, 7) == true and applied.ch == true)
+    check('finding 1905: and no longer when the fight is over', actors.applyAiPackage(npc, { t = 0 }, 7) == true and applied.ch == false)
     check("another player's avatar as the target is no target here",
       actors.applyAiPackage(npc, { t = 4, tp = 8 }, 7) == true and applied.tg == '')
     check('an NPC target passes as its record id', actors.applyAiPackage(npc, { t = 3, tr = 'mudcrab' }, 7) == true and applied.tg == 'mudcrab')

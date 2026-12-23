@@ -720,7 +720,8 @@ namespace MWMechanics
                 && MWBase::Environment::get().getMechanicsManager()->awarenessCheck(player, actor))
                 greetingTimer++;
 
-            constexpr int initialDelay = 2;
+            // Finding 1905: a copy greets when the simulator said what it is doing; 2 s at most, then as ever.
+            const int initialDelay = MWMP::doingsUnheard(actor) ? 8 : 2;
             if (greetingTimer >= initialDelay)
             {
                 greetingState = GreetingState::InProgress;
