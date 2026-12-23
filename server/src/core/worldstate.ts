@@ -4114,6 +4114,15 @@ export class WorldState {
   private readonly engineRun = randomUUID().slice(0, 8);
   private engineOf(player: Player): string { return `${this.engineRun}:${player.id}`; }
 
+  /** Finding 2053: a runtime actor's name is never used again: what was noted under it goes with its row. A death clears its
+   *  fight only, and one that goes without dying (its engine gone, a spell over, a list rolled again) cleared nothing.
+   *  Its script's variables stayed in the cell's own record, on disk too, and count against the cell's limit. */
+  private forgetNet(doc: CellDoc, key: string): void {
+    if (!key.startsWith('n:')) return;
+    delete doc.memberVars?.[key];
+    for (const m of [this.sharedDisp, this.sharedAi, this.combatOf, this.alsoFights, this.chaseOf, this.fightToldBy, this.peerEnabledAt, this.followWaiters, this.privateAi]) m.delete(key);
+  }
+
   /** Drops the cell's named runtime actors, except those whose body `keep` (an engineOf) has. */
   private async purgeNamedActors(cellKey: string, keep?: string): Promise<void> {
     const doc = await this.cells.get(cellKey);
@@ -4128,6 +4137,7 @@ export class WorldState {
       delete doc.placed[key];
       delete doc.moved[key];
       this.privateSpawns.delete(key); // finding 481: a purged body is not a live one
+      this.forgetNet(doc, key);
       // Its death and loot are of a body nobody has (net ids are never used again).
       if (doc.actorDeaths) delete doc.actorDeaths[key];
       delete doc.containers[key];
@@ -4715,6 +4725,7 @@ export class WorldState {
   private takePrivateSpawn(doc: CellDoc, cellKey: string, key: string, why: string): void {
     this.privateSpawns.delete(key);
     const p = doc.placed[key];
+    this.forgetNet(doc, key);
     if (!p) return;
     delete doc.placed[key];
     delete doc.moved[key];
@@ -7127,6 +7138,7 @@ export class WorldState {
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
     delete doc.stuckArrows?.[ref.key];
+    this.forgetNet(doc, ref.key);
     if (!doc.deleted.includes(ref.key)) this.tombstone(doc, ref.key, cellKey, player.name);
     this.cells.markDirty(cellKey);
     this.relayCell(cellKey, 'ObjectDelete', { ...objRefToJs(ref), cellKey, byId: player.id });
@@ -10226,6 +10238,7 @@ export class WorldState {
       // Without it the peer's onCorpse seeds the next death afresh.
       delete doc.containers[key];
       delete doc.stuckArrows?.[key];
+      this.forgetNet(doc, key);
       this.cells.markDirty(cellKey);
     }
     this.flushRevives(cellKey);
