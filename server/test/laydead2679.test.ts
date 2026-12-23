@@ -26,11 +26,11 @@ const cut = (file: string, from: string, to: string): string => {
   return src.slice(at, end);
 };
 
-test('OT3-2679: the real kill() and killDeadActors(): who died before we came lies there, who dies now falls', host, () => {
+test('OT3-2679: the real kill() and killDeadActors(): who died before we came lies there, who dies now falls, and both get up again (OT3-2718)', host, () => {
   const dir = mkdtempSync(join(tmpdir(), 'laydead-'));
   try {
-    writeFileSync(join(dir, 'kill.inc'), cut('mwmechanics/character.cpp', '    CharacterController::KillResult CharacterController::kill()', '    void CharacterController::resurrect()'));
-    writeFileSync(join(dir, 'actors.inc'), cut('mwmechanics/actors.cpp', '    void Actors::killDeadActors()', '    void Actors::cleanupSummonedCreature('));
+    writeFileSync(join(dir, 'kill.inc'), cut('mwmechanics/character.cpp', '    CharacterController::KillResult CharacterController::kill()', '    void CharacterController::updateContinuousVfx()'));
+    writeFileSync(join(dir, 'actors.inc'), cut('mwmechanics/actors.cpp', '    void Actors::resurrect(', '    void Actors::cleanupSummonedCreature('));
     const exe = join(dir, 't');
     const cc = spawnSync('g++', ['-std=c++20', '-O1', '-Wall', '-I', dir, hostTest, '-o', exe], { encoding: 'utf8', maxBuffer: 1 << 20 });
     assert.equal(cc.status, 0, `does not compile: ${String(cc.stderr).split('\n').filter((l) => l.includes('error')).slice(0, 5).join('\n')}`);

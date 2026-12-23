@@ -231,13 +231,14 @@ ghosts.handlers.MP_GhostActor = function(data)
     local wasDead = g.dead
     g.dead = data.dead == true
     setViewerTag(true)
-    -- A corpse gets no pose: stand it up beside the player looting it, then kill it.
+    -- A corpse gets no pose: lay it down beside the player looting it (OT3-2718: it does not fall there once more).
+    local fell = g.obj ~= nil
     if g.dead and not g.obj then
         local body = deps.playerObjOf and deps.playerObjOf(g.of)
         if valid(body) then local at = body.position
             ghosts.spawn(g, body.cell, util.vector3(at.x + 48, at.y, at.z), body.rotation) end
     end
-    if g.dead and not wasDead and valid(g.obj) then pcall(function() g.obj:sendEvent('MP_Kill', {}) end) end
+    if g.dead and not wasDead and valid(g.obj) then pcall(function() g.obj:sendEvent('MP_Kill', { lies = not fell or nil }) end) end
 end
 
 ghosts.handlers.MP_GhostActorEnd = function(data)

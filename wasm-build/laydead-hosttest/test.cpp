@@ -3,6 +3,7 @@
 // OT3-2679: host test of the REAL CharacterController::kill (mwmechanics/character.cpp) and
 // Actors::killDeadActors (mwmechanics/actors.cpp), cut by server/test/laydead2679.test.ts.
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@ namespace ESM
     struct RefId { std::string s; static RefId stringRefId(const char* v) { return { v }; } };
     struct Creature { static constexpr int sRecordId = 1; };
     struct MagicEffect { static constexpr int Vampirism = 0; };
+    struct Weapon { static constexpr int None = 0; };
 }
 struct Magnitude { float getMagnitude() const { return 0.f; } };
 struct EffectKey { EffectKey(int) {} };
@@ -30,6 +32,7 @@ namespace MWWorld
     struct Ptr
     {
         Body* b = nullptr;
+        Body* mRef = nullptr;
         bool operator==(const Ptr& o) const { return b == o.b; }
         struct Class
         {
@@ -88,6 +91,15 @@ struct CharacterController
     CharacterState mDeathState = CharState_None;
     std::string mCurrentDeath;
     bool falling = false;
+    int mWeaponType = 1;
+    bool isDead() const { return mDeathState != CharState_None; }
+    void resetCurrentDeathState()
+    {
+        mDeathState = CharState_None;
+        falling = false;
+        happened.push_back("gets up");
+    }
+    void resurrect();
     void playRandomDeath(float startpoint = 0.f)
     {
         mDeathState = CharState_Death1;
@@ -111,6 +123,8 @@ struct Actor
 struct Actors
 {
     std::vector<Actor> mActors;
+    std::map<Body*, std::vector<Actor>::iterator> mIndex;
+    void resurrect(const MWWorld::Ptr&) const;
     int died = 0;
     MWWorld::Ptr getPlayer() const { return {}; }
     void soulTrap(const MWWorld::Ptr&) {}
@@ -146,6 +160,34 @@ int main()
         old == "lies, not solid | died 1");
     check("control: a death now falls, cries out and is told as ever: " + now,
         now == "falls, says hit, #{sKilledEssential}, not solid | died 1");
+    // OT3-2718: a friend laid down dead is stood up again as one who fell, and the next death is an ordinary one.
+    const auto raised = [](bool before) {
+        happened.clear();
+        Body body;
+        body.stats.dead = true;
+        body.stats.finished = before;
+        Actors all;
+        Actor a;
+        a.ptr.b = a.ptr.mRef = a.ctrl.mPtr.b = &body;
+        all.mActors.push_back(a);
+        all.mIndex[&body] = all.mActors.begin();
+        all.killDeadActors();
+        all.mActors[0].ctrl.falling = false;
+        all.killDeadActors();
+        body.stats.dead = body.stats.finished = false; // CreatureStats::resurrect
+        happened.clear();
+        all.resurrect(a.ptr);
+        body.stats.dead = true;
+        all.killDeadActors();
+        std::string s;
+        for (const std::string& h : happened)
+            s += (s.empty() ? "" : ", ") + h;
+        return s;
+    };
+    const std::string laid = raised(true), fell = raised(false);
+    check("laid down, stood up, killed: solid again, on their feet, and this time they fall: " + laid,
+        laid == "solid, gets up, falls, says hit, #{sKilledEssential}");
+    check("the same as after a death we saw: " + fell, laid == fell);
     std::cout << failures << " failure(s)\n";
     return failures ? 1 : 0;
 }

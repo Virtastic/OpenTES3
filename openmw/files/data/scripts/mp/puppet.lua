@@ -1382,9 +1382,13 @@ return guard.script(waking({
             -- Finding 639: the first health this body hears of (a reload, or a friend who comes later) is a fall too.
             local by = type(data.hit) == 'table' and data.hit.by or (not statsSeen and data.was) or nil
             if type(by) == 'string' then pcall(mp.notePcHit, self.object, by, true, true) end
+            -- OT3-2718: a friend whose first bars here say 0 fell before we came: laid down (as OT3-2679 does the
+            -- dead of the cell's record), before the bar below would have them cry out and fall.
+            if playerId and not statsSeen and data.hp and (data.hp.c or 1) <= 0 and mp.layDead then pcall(mp.layDead, self.object) end
             local hpDrop = apply(d.health(self), data.hp)
             local resync = not statsSeen
             statsSeen = true
+            if resync and playerId then hpDrop = false end -- OT3-2718: a friend's old wound is no blow: no thud, no flinch
             apply(d.magicka(self), data.mp)
             local ftDrop = apply(d.fatigue(self), data.ft)
             -- THE FEEL OF THE BLOW (backlog 310): the bar drop is what actually landed on the
@@ -1447,9 +1451,11 @@ return guard.script(waking({
         end,
         -- M4: authoritative death from the holder. Zero health so the engine plays the
         -- death animation locally; puppet steering stops.
-        MP_Kill = function()
+        MP_Kill = function(data)
             dead = true
             zeroControls()
+            -- OT3-2718: a body made dead (ghosts.lua: what a friend loots) lies there; it does not fall now.
+            if type(data) == 'table' and data.lies == true and mp.layDead then pcall(mp.layDead, self.object) end
             -- A corpse does not glow (vanilla's updateContinuousVfx drops a dead body's loops).
             glowBook = EffectFx.newBook()
             pcall(refreshGlow, core.getRealTime())
@@ -1457,6 +1463,9 @@ return guard.script(waking({
         end,
         MP_Revive = function()
             dead = false
+            -- OT3-2718: global.lua stood this friend up in the frame before. When their death reached us in that same
+            -- frame, there was no dead body to stand up yet. Nothing on one that lives.
+            if playerId then pcall(mp.resurrect, self.object) end
         end,
         -- M5 cosmetic: mirror a remote caster's spell animation (best effort — a missing
         -- animation group must never break the puppet).

@@ -8099,6 +8099,43 @@ do
   check('a landed hit (hp drop) plays a hit reaction on the puppet', #played == 3 and played[3] == 'hit1:nil>nil', table.concat(played, ' '))
   pup.eventHandlers.MP_Stats({ hp = { c = 0, b = 20 } })
   check('...but not the killing blow', #played == 3, table.concat(played, ' '))
+  -- OT3-2718: A FRIEND WHO FELL BEFORE WE CAME LIES THERE, and an old wound is no blow. `order`: what the engine is
+  -- asked for, in order; a bar set to 0 without mp.layDead before it is a body that cries out and falls.
+  do
+    local order = {}
+    local mpWas, soundWas = package.loaded['openmw.mp'], package.loaded['openmw.core'].sound
+    local say = function(what) return function() order[#order + 1] = what end end
+    package.loaded['openmw.mp'] = mpStub({ set = function() end, layDead = say('laid'), resurrect = say('stood up') })
+    package.loaded['openmw.core'].sound = { playSound3d = function(n) order[#order + 1] = n end }
+    local function body(init, ...)
+      order, played, hpStat = {}, {}, setmetatable({ base = 35 }, { hp = 35, __index = function(t) return getmetatable(t).hp end,
+        __newindex = function(t, _, v) getmetatable(t).hp = v; order[#order + 1] = 'hp ' .. v end })
+      package.loaded['scripts.mp.interp'] = nil
+      local b = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+      b.engineHandlers.onInit(init)
+      for _, e in ipairs({ ... }) do b.eventHandlers[e[1]](e[2]) end
+      return table.concat(order, ', ') .. (#played > 0 and ' | ' .. table.concat(played, ' ') or '')
+    end
+    local dead, hurt, well = { 'MP_Stats', { hp = { c = 0, b = 60 } } }, { 'MP_Stats', { hp = { c = 20, b = 60 } } }, { 'MP_Stats', { hp = { c = 60, b = 60 } } }
+    local friend, npc = { playerId = 7 }, { actorKey = 'o:rat' }
+    local got = body(friend, dead)
+    check('OT3-2718: a friend who lies dead when we come is laid down, without a thud', got == 'laid, hp 0', got)
+    got = body(friend, well, dead)
+    check('OT3-2718: control: one who dies before our eyes falls', got == 'hp 60, hp 0, Health Damage', got)
+    got = body(friend, dead, { 'MP_Revive', {} }, well)
+    check('OT3-2718: dead and stood up again in one frame: up they get', got == 'laid, hp 0, stood up, hp 60', got)
+    got = body(friend, hurt)
+    check('OT3-2718: a wounded friend comes into view without a thud and a flinch', got == 'hp 20', got)
+    got = body(friend, well, hurt)
+    check('OT3-2718: control: a blow they take before our eyes has both', got == 'hp 60, hp 20, Health Damage | hit1:nil>nil', got)
+    got = body(npc, dead)
+    check('OT3-2718: control: an NPC struck dead by the first blow we hear of falls', got == 'hp 0, Health Damage', got)
+    got = body(npc, { 'MP_Kill', { lies = true } })
+    check('OT3-2718: a body made to be looted is laid down', got == 'laid, hp 0', got)
+    got = body(npc, { 'MP_Kill', {} })
+    check('OT3-2718: control: any other death falls', got == 'hp 0', got)
+    package.loaded['openmw.mp'], package.loaded['openmw.core'].sound = mpWas, soundWas
+  end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
@@ -21308,6 +21345,7 @@ do
     env.calls.testSet.ghostDump == 'g3=obj/75', tostring(env.calls.testSet.ghostDump))
   ghosts.handlers.MP_GhostActor({ gid = gid, of = 7, cellKey = '3,4', ref = orig, dead = true })
   check('dead: the copy is killed locally', sent[#sent].name == 'MP_Kill' and sent[#sent].id == g.id)
+  check('OT3-2718: control: one we saw standing falls before our eyes', sent[#sent].data and sent[#sent].data.lies == nil)
   ghosts.handlers.MP_GhostActorEnd({ gid = gid })
   check('end: still there while it fades', not removed[g.id])
   run(1)
@@ -21319,6 +21357,7 @@ do
   ghosts.handlers.MP_GhostActor({ gid = gid + 1, of = 7, cellKey = '3,4', ref = orig, dead = true })
   local c = created[2]
   check('a corpse ghost appears beside the looter and is killed', c ~= nil and sent[#sent].name == 'MP_Kill' and sent[#sent].id == c.id)
+  check('OT3-2718: ...and lies there, it does not fall once more', sent[#sent].data and sent[#sent].data.lies == true)
   ghosts.handlers.MP_GhostActorEnd({ gid = gid + 1 })
   ghosts.handlers.MP_GhostActorEnd({ gid = gid + 50 }) -- unknown
   ghosts.reset()
