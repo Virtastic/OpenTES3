@@ -863,7 +863,10 @@ function variants.tick(now)
         end
     end
     for _, o in ipairs(over or {}) do
-        if o.v.leftTo ~= o.here or o.v.cellKey ~= o.here then crossOver(o.v, o.here, o.d.epoch) end
+        if o.v.leftTo ~= o.here or o.v.cellKey ~= o.here then
+            crossOver(o.v, o.here, o.d.epoch)
+            o.v.unnamed = true -- until VariantRehome: a crossing the server does not take is answered by nothing
+        end
         o.v.landT = o.d.untilT
     end
 end

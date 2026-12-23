@@ -21,7 +21,7 @@ With somebody else in the first place it did not happen, because the simulator k
 For the five seconds in which the server still takes word of a place that was let go (finding 068), the simulator waits for a copy that follows somebody or
 is in the air. When it lands somewhere else, its crossing is told once, for the place it left, and it keeps its row. If the next place is not the
 simulator's yet, the copy waits there for the rest of the five seconds. A list of the next place that was asked for before he arrived does not remove him for
-three seconds: the server's word on him is on its way. When the time is up the copy goes, also one still in the air.
+three seconds: the server's word on him is on its way. If that word does not come, he goes after those three seconds. When the time is up the copy goes, also one still in the air.
 
 A copy that follows nobody goes with its place at once, as before.
 

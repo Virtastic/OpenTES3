@@ -37437,6 +37437,11 @@ do
   s.tick()
   check('2104: told to wait in the middle of the door: still nobody\'s public body', #s.sent('ActorCellChange') == 1 and s.variants.isVariant(calvus) and #s.sent('ObjectSpawnRequest') == 0)
 
+  -- The next room was given and told before he landed, and nobody takes his crossing: no word on him ever comes.
+  s = stage({ 'calvus horatius' }); calvus = s.made[1]
+  leave(s); given(s); s.variants.applyCellState(HALL, {}); s.tick()
+  calvus.cell = hall; s.tick(); s.tick(6); s.tick(60)
+  check('2104: a crossing nobody took', not s.variants.isVariant(calvus))
   -- Left behind (a Recall): gone after the grace. In the air when the time is up: gone too, not loose.
   s = stage({ 'calvus horatius' })
   leave(s); s.tick(); s.tick(2)
