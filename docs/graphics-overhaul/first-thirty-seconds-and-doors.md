@@ -1,4 +1,4 @@
-# The first 30 seconds, and the first seconds after a door (pass 340)
+# The first 30 seconds, and the first seconds after a door (passes 340 and 341)
 
 OT3-1065, notes only, 2026-12-23. Read at `e1980d5cb`. What comes in late, flashes or is drawn wrong first. **Nobody has filmed it**: everything below is read in the code, except where it says measured.
 Before this: [`first-five-minutes.md`](first-five-minutes.md). How long a door takes: [`loading-cell-travel-transitions.md`](loading-cell-travel-transitions.md).
@@ -16,13 +16,14 @@ Before this: [`first-five-minutes.md`](first-five-minutes.md). How long a door t
 | 2 | Things are missing for a moment, then there | first visit, WebGPU | a draw whose pipeline is not ready is left out. The loading screen waits at most 3 s, for the first 64 of the shipped list. Ground is made on the spot | record the full list: s2096 | finding 830; list not recorded yet |
 | 3 | The dead stood up and fell, doors swung open, running spells were cast again, torches burned by day | boot and doors | copies played what was old news | none left | merged: OT3-2679, 2718, 2695, 2714, 2669. Not seen |
 | 4 | People stand at their starting places and then jump to where they are | doors | the 0.6 s above | see section 3: probably not worth it | measured in part |
-| 5 | A storm or snowfall starts empty, about 3 to 4 s for ash | every door to the outside | the effect is built anew when the sky comes back | let the particles run some seconds ahead when they are built | no ticket; only if a picture shows it |
+| 5 | Where it already rains the ground was dry and darkened over 30 s; from rain into a dry place it stayed wet for up to 3 minutes | doors, travel, login; mid and high | the wetness followed the rain slowly, whatever had happened | take the rain's value at once when it jumps or when the player comes outside | OT3-2850, merged `a0b47bed2` (engine). Read, not seen |
 | 6 | Too bright for 1 to 1.5 s going out, a little too dark for some seconds going in | doors, only with a discrete graphics card (HDR) | eye adaptation carries over from the old room: falls at 2/s, rises at 0.5/s | take the goal at once after a change of place | **a choice**: it is what the effect is for. At most half a stop up, one down |
 | 7 | A friend appears with a stand-in body | a friend comes into view | their look has not come after 2.5 s | none: later it is put right | rare |
-| 8 | A friend appears without clothes | a friend comes into view | their things are put on by an event after the body is placed: one frame, 16 ms to 100 ms. If the files are missing, up to 6 s (finding 927) | keep the body hidden until its things are on | from the order in the code; nobody reported it |
+| 8 | A friend appears without clothes | a friend comes into view | their things are put on by an event after the body is placed: one frame, 16 ms to 100 ms. If the files are missing, up to 6 s (finding 927) | keep the body hidden until its things are on | from the order in the code; nobody reported it. Left alone on purpose: one frame, and the mend touches how every body is built |
 
 **In order:** sky, fog and weather are the right ones in the first picture, because the told weather is set at arrival. Distant ground is loaded behind the loading screen. Grass is off by default.
-**Not checked this time:** the first frame of the water's pictures and of the shadows, and lamps beyond OT3-2669.
+**Corrected in pass 341: storms do not start empty.** Pass 340 said ash needs 3 to 4 s to fill up. The meshes carry saved particles, spread over their whole life, and the loader creates them at once (`handleParticleInitialState`). Counted in the retail files: ash 56 puffs and 98 small ones, blight 54 and 96, snow 1,172 of 2,000, blizzard 697 and 108. Nothing to mend.
+**Not checked:** the first frame of the water's pictures and of the shadows, and lamps beyond OT3-2669.
 
 ## 3. Do people jump after a door? (measured in part)
 
@@ -46,5 +47,5 @@ Left out: the changes to the map's cell 0,0, which a player only passes for 0.1 
 
 ## 5. Next
 
-1. A film instead of stills: one picture every 200 ms for 5 s after a door (a shop, a storm outside, a dungeon) and for 30 s after entering. It settles rows 2, 5, 6 and 8.
+1. **s2198** (OT3-2852, written, not run): films the first 30 s and four doors on low and high, a picture every 200 ms. It settles rows 2, 5, 6 and 8.
 2. The pictures of s2197 and s2187, when they have run.

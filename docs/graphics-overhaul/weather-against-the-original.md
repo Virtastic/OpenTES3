@@ -15,7 +15,7 @@ Low tier: [`low-against-the-original.md`](low-against-the-original.md), section 
 | Lightning strikes at a different moment on each player's screen | the original has one player; draft `sw1-lightning.diff`, OT3-1693 | multiplayer | read |
 | **Ash and blight: the veil of dust** | **about half as thick**, section 2, OT3-2838 | a side effect of two softenings | seen thin; the share is computed |
 | Snow and blizzard | magenta clouds (OT3-2652) and silent blizzards (OT3-2656) are mended; the rest reads as OpenMW | was wrong | read, no picture |
-| Snow, ash, blight and blizzard after a door | the particles start from none; ash fills up in 3 to 4 s | read as a side effect; what the original does was not checked | read, lifetimes from the mesh |
+| Snow, ash, blight and blizzard after a door | they are there at once: the mesh carries saved particles over their whole life (corrected in pass 341; pass 340 said they start from none) | what the original does was not checked | counted in the retail meshes, loader read |
 | Fog by weather and hour | sky and fog meet at the horizon without a band. Sky over fog value: storm (115,122,132) over (97,104,115), ash (136,86,70) over (124,73,58), fog (168,202,222) over (150,187,209) | none | seen, measured |
 | Weather by region, and the change from one to the next | the told weather is set at arrival, before the first picture; the change takes about 67 s at the usual rate | none | read |
 | Easing of that change (OT3-1515) | ours is a curve | choice | read |
