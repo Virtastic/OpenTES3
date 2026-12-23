@@ -26,6 +26,7 @@
 | 1457 | MS_Adulterer 20, Taren Andoren alive, and his script does not know that it ever showed him (only then does he walk) | he is shown, and his walk begins when they come near |
 | 1458 | BM_WildHunt 85 or 87 to 89, Hircine's script has not got to his question, and no aspect stands or is dead | he asks, or the chosen aspect comes |
 | 1459 | BM_BearHunt2 10 to 29 with a tracker count of 0 or more (only that script writes the first), and the script does not know it | that it has counted |
+| 1550 | a stage whose script runs for certain, and does not: 22 more scripts | the script |
 | 987 | see finding 1260 | the vampire's spells with their points, or Corprus |
 
 - **Setting:** `"apply"` by default, `"report"` logs only, `"off"`. For the maintainer to confirm: it writes to stored characters.

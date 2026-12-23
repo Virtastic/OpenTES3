@@ -14,6 +14,6 @@
 - **Fix:** a stage this engine wrote makes the next tick report globals, factions, topics and scripts at once. The
   script report is a one-shot of the outbox, stored like the stage. A new script's locals follow its start; other
   locals stay plain events, because some change all the time and a one-shot costs a disk write.
-- **Not covered:** characters already stuck this way.
+- **Characters already stuck this way** are repaired at their login where the record proves it: finding [1550](1550-the-stage-without-its-script.md).
 - **Proof:** Lua runner, "finding 1156": 3 checks failed before, pass after. Engine rebake. No run in a browser yet.
   OT3-2181.

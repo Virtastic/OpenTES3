@@ -54,14 +54,37 @@ export const RITUALS = ['bm_water', 'bm_earth', 'bm_trees', 'bm_beasts', 'bm_sun
 /** Finding 481: where Navil Ienith stands (Morrowind.esm). His script places Ranes beside whoever hits him. */
 export const NAVIL = { cellKey: "dren plantation, dren's villa", index: 269206, x: 3807, y: 3409, z: 15448 } as const;
 
-/** Findings 466, 467: scripts that are certainly running while a quest stands where `at` says: the only lines that write
- *  those stages start them, and they stop (if ever) only by moving the quest on. */
-const RUNS_WHILE: readonly { finding: number; script: string; quest: string; at(idx: number, global: (name: string) => number): boolean }[] = [
+/** Findings 466, 467 and 1550: scripts that are certainly running while a quest stands where `at` says: the only lines that write
+ *  those stages start them, and they stop (if ever) only by moving the quest on. A page closed within seconds of the line kept
+ *  the stage and lost the script (1156); a friend credited with the stage was not given it (466). */
+export interface Asked { global(name: string): number; stage(quest: string): number; heard(idx: number): boolean; takenTo(npc: string): string | undefined }
+export const RUNS_WHILE: readonly { finding: number; script: string; quest: string; at(idx: number, ask: Asked): boolean }[] = [
   { finding: 466, script: 'colonytimer', quest: 'co_1', at: (i) => i === 50 || i === 310 },            // never stops
   { finding: 466, script: 'matchmakertimer', quest: 'ms_matchmaker', at: (i) => i === 90 || i === 100 || i === 110 }, // stops at 118
   { finding: 466, script: 'warlord_ascript', quest: 'ms_warlords_a', at: (i) => i === 30 },            // writes 35
   // KarrodFightStart leaves 0 on the script's first pass outside the throne room, and 70 needs it past 0.
-  { finding: 467, script: 'karrodmovement', quest: 'tr_champion', at: (i, g) => i >= 20 && i < 70 && g('karrodfightstart') === 0 },
+  { finding: 467, script: 'karrodmovement', quest: 'tr_champion', at: (i, a) => i >= 20 && i < 70 && a.global('karrodfightstart') === 0 },
+  // The strongholds: each builder writes the next stage and the next `stronghold` in one go, and stops by the latter.
+  ...['h', 'r', 't'].flatMap((h) => ([['_start', 50, 0], ['1', 90, 1], ['2', 170, 3], ['3', 270, 5]] as const).map(([n, stage, built]) => (
+    { finding: 1550, script: `strong_build${n}_${h}`, quest: `h${h}_stronghold`, at: (i: number, a: Asked) => i === stage && a.global('stronghold') <= built }))),
+  { finding: 1550, script: 'colonyestatetimer', quest: 'co_estate', at: (i) => i === 40 },              // writes 50
+  { finding: 1550, script: 'colonyservtimer', quest: 'co_4', at: (i) => i === 50 || i === 60 || i === 70 }, // writes 80 or 90
+  { finding: 1550, script: 'colonyreporttimer', quest: 'co_9', at: (i) => i === 10 },                   // brings Carnius out, stops at 60 or 110
+  { finding: 1550, script: 'colonyguards', quest: 'co_11', at: (i, a) => (i === 60 || i === 70) && a.global('colonystate') < 20 }, // waits for 20
+  { finding: 1550, script: 'colonyassassin', quest: 'co_12', at: (i, a) => i === 10 && a.stage('co_12a') < 10 }, // writes 20; one script for the two sides
+  { finding: 1550, script: 'colonyassassin', quest: 'co_12a', at: (i, a) => i === 10 && a.stage('co_12') < 10 }, // writes 20
+  { finding: 1550, script: 'colonynordequip', quest: 'co_13a', at: (i) => i === 20 },                   // writes 25, never stops
+  { finding: 1550, script: 'colonynordaxe', quest: 'co_8a', at: (i) => i === 10 },                      // writes 20
+  { finding: 1550, script: 'fasteddieamulet', quest: 'ht_eddieamulet', at: (i) => i === 50 },           // writes 70
+  { finding: 1550, script: 'fasteddiering', quest: 'ht_eddiering', at: (i) => i === 50 },               // writes 70
+  { finding: 1550, script: 'gaenortimer', quest: 'ms_natural', at: (i) => i === 10 },                   // writes 25
+  { finding: 1550, script: 'drothpost', quest: 'ms_estatesale', at: (i) => i === 70 },                  // writes 80
+  { finding: 1550, script: 'glathelscript', quest: 'eb_unrequited', at: (i) => i === 80 },              // never stops
+  { finding: 1550, script: 'eraldilscript', quest: 'eb_unrequited', at: (i) => i === 95 },              // never stops
+  { finding: 1550, script: 'bonescript', quest: 'eb_bone', at: (i, a) => i < 90 && i !== 50 && a.heard(20) }, // never stops
+  { finding: 1550, script: 'sleepers', quest: 'a1_2_antabolisinformant', at: (_i, a) => a.heard(1) },   // never stops
+  // It stops once it has moved her: she is still where stage 1 took her, so it has not.
+  { finding: 1550, script: 'movemehra', quest: 'a2_4_milogone', at: (i, a) => i === 20 && a.takenTo('mehra milo') === 'ministry of truth, holding cells' },
 ];
 
 /** Finding 987: what Vampire_<Clan>_PC gives (each beside `set PCVampire to 1`) and Vampire_Cure_PC takes (beside -1). */
@@ -133,8 +156,18 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
   const stage = (q: string): number => ci(doc.journal, q) ?? -1;
   const killed = (id: string): number => ci(doc.kills, id) ?? 0;
 
+  const ask = (quest: string): Asked => ({
+    global: (g) => ci(doc.globals, g) ?? 0,
+    heard: (idx) => stage(quest) === idx || doc.journalLog?.some((e) => e.i === idx && e.q.toLowerCase() === quest) === true,
+    stage,
+    takenTo: (npc) => { // the cell a quest took them to, for this character
+      const refs = new Set(t.phaseRefsOf(npc).map((r) => r.refKey));
+      const facts = Object.values(doc.facts ?? {}).flatMap((f) => Object.entries(f).filter(([r]) => refs.has(r)).map(([, x]) => x));
+      return facts.length === 1 && facts[0]!.t === 'moved' ? facts[0]!.cell.toLowerCase() : undefined;
+    },
+  });
   for (const r of RUNS_WHILE) {
-    if (doc.scripts?.some((s) => s.toLowerCase() === r.script) || !r.at(stage(r.quest), (g) => ci(doc.globals, g) ?? 0)) continue;
+    if (doc.scripts?.some((s) => s.toLowerCase() === r.script) || !r.at(stage(r.quest), ask(r.quest))) continue;
     (doc.scripts ??= []).push(r.script);
     const npc = SCRIPT_SPEAKER[r.script];
     if (npc) (doc.scriptTargets ??= {})[r.script] = npc;

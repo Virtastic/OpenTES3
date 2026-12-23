@@ -73,7 +73,7 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 ## Characters stuck since before the Christmas release (finding 942)
 
 The server repairs what a record proves, at the player's next login (`players.stuck_repair` in the log names the findings:
-465, 466, 467, 469, 470, 481, 497, 640, 642, 987, 1432, 1457, 1458, 1459), and shows hidden freed slaves again (941). Ask the player to log in once
+465, 466, 467, 469, 470, 481, 497, 640, 642, 987, 1432, 1457, 1458, 1459, 1550), and shows hidden freed slaves again (941). Ask the player to log in once
 first. The cases below look the same as healthy play in the record, so they need the player's own account of what happened.
 Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest set` without `live` disconnects the player. A
 `/restore` reaches back 7 days, and takes back everything since. All rows are **R**: stages and commands checked, not played.

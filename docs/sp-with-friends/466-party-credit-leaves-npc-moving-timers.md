@@ -15,5 +15,4 @@
   against the player, PlaceAtPC, a script that starts one of those. Those are finding 467.
 - **Proof:** `questcredit.test.ts` "finding 466"; `questaudit-mq.test.ts` "never leaves behind the quest engine" over the retail
   files. Both fail on the old scanner. Peer rebuild (tables). No engine rebake: `MP_ClientScriptStart` exists (OT3-292).
-- **Not repaired:** a character already past CO_1 50 without the timer. ColonyTimer never stops, so a character with CO_1 >= 50
-  and no `colonytimer` in its scripts is exactly such a one: an operator can start it, an automatic repair is not written.
+- **Characters already stuck** are repaired at their login: findings 942 and [1550](1550-the-stage-without-its-script.md).
