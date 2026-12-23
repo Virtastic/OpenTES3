@@ -50,6 +50,21 @@ The lines "uniform not found" are harmless: the ground takes its colours from it
 **Not covered by that search:** `keycheck.json` lists gaps on purpose (OT3-1844), mostly enchanted glows on seldom materials. They draw with the nearest shader and write a `wgsl fallback` line when they are met.
 Its test was red on the branch because of the new `farPlayers` field: OT3-2743, mended in `ad9997e3d`.
 
+### At the shore, on WebGPU (pass 339)
+
+Looked at: the four sea pictures of `e737b718` (high: clear, fog, storm, ash) and the pier of `fa9f1157` on all tiers. Read: `water.frag`, `waterlook.hpp`.
+
+- **The bright blue sea in fog is the double fog of row 1.** In the picture the deep water is (50, 80, 130), bluer than under a clear sky, in weather whose own
+  colour is a pale grey-blue. Computed: the sea floor's picture arrives already white with fog, the water takes the red out of that white, and strong blue is left.
+  With 23 m of water and a floor 60% white (both assumed) that gives (4, 47, 83); with the floor fogged once (4, 27, 31). Mirror and the surface's own fog come on top. **Mended in `1b9185b32`** (OT3-1541), not seen.
+  No step of today's pictures shows the sea in fog on high. The pair to take: s2009, `OUTDOOR_LOOKS=seastate OUTDOOR_SCENES=sea-fog,sea-ashwind,sea-clear`; read the "after" side against the old pictures.
+- **Green shallows in an ash storm are right.** They look odd in a red world, but the water lets green through and takes red. Tinting the water's own colour with
+  the storm's light would change it by one or two hundredths (computed): not worth a shader.
+- **Rings, waves and the horizon** are in order in the four pictures. The dark bars among the raindrops and the stripes on the rock in them are mended (OT3-2473, 2466).
+- **The hull and the banks are missing in the water** on every tier: the mirror holds only the sky. `?mirror=1` is in the code, off, for after Christmas.
+- **A lamp's orange light on the ship's stern at noon**, on high and mid only, is no fault. Outdoors a lamp gets only the room the sun leaves (`clamp.glsl`,
+  OT3-1269), so it shows where a shadow falls. Low casts no shadow that far, and the imitated original none (read; fits the pictures).
+
 ## 3. The drafts
 
 Both in `~/opentes3-work/gfx-diffs-combined/`, tested on `ot3-fan-hf15scen` `84a1ac4e0`, engine rebake, **no shader bake, neither seen in the game**.

@@ -1,4 +1,4 @@
-# Crowds: what 100 to 200 people cost and what is cut first (pass 338, OT3-1065)
+# Crowds: what 100 to 200 people cost and what is cut first (passes 338 and 339, OT3-1065)
 
 > **Rebuild (pass 328): easier, step 3.** People become a few draws each there. Section 3 is the server's and stands by itself.
 
@@ -18,8 +18,8 @@ against people) and s742 (memory) skip unless `MEASURE_ON=1`. No crowd has been 
 | name | text, 20 at most, the nearest, within 3,500 units | the same | read |
 
 The live lines never had more than 13 people in view; **above that the draws are computed.** Low draws 493 things in a typical
-frame (median), and 50 people at 17 draws are 850 more: nearly three times as many. In time, the figure of July gives 4 ms for 50
-people on a workstation, so about 17 ms on a laptop four times slower (computed): half of the 33 ms that 30 frames allow.
+frame (median), and 50 people at 17 draws are 850 more: nearly three times as many. **In time: section 5.** The 4 ms for 50 people that stood here
+came from July's figure and were about five times too low.
 
 There are no blob shadows; the names cost at most two sight tests a frame and were timed at 1.5 ms before they were mended (OT3-1040).
 
@@ -54,13 +54,62 @@ There are no blob shadows; the names cost at most two sight tests a frame and we
 
 ## 4. The one change that would help low most
 
-**Send low fewer than 50 people**, about 25, own party first. It is the only lever that cuts all three costs together (draws, skinning,
-scripts), and it needs no new look. The server would need to know the viewer's tier, which I did not find it is told today. It hides
-people who are really there, so it is a decision for the maintainer, **and it needs the number first**:
-
-`MEASURE_ON=1 MEASURE_THROTTLE=4 SCENARIOS="s470" SRC=$PWD HOST_SRC=$PWD bash ci/jenkins/run-harness.sh`, with the client on low.
-It fills a square step by step and says how many people keep 30 frames. The same run answers whether 50 is right for mid and high.
+**Send low fewer than 50 people**, own party first. It is the only lever that cuts all three costs together (draws, skinning, scripts), and it
+needs no new look. The server is not told the viewer's tier today, except in the text of the log lines. It hides people who are really there,
+so it is the maintainer's decision; section 5 has what is known and the run that settles it.
 
 Not worth doing on the old path: joining the parts of a body into one draw. They have different textures; it is step 3 of the rebuild.
 
 Tool: `people.py` in `~/opentes3-work/gfx-diffs-combined/tools-pass338/`.
+
+## 5. How many people can a low computer draw at 30 frames? (pass 339)
+
+**Not known. The best estimate is 10 to 35 on a small laptop, for the processor alone.** It rests on one low session, so it is no ground for a decision yet.
+
+**What one more person costs the main thread, from live players** (hotfix 13, WebGPU, 13 to 22 December; the frame time against the number of people
+drawn, compared only within one session and one cell, other draws taken out). NPCs count as people.
+
+| | sessions | ms for each person drawn | most people ever in view |
+|---|---|---|---|
+| low | **1** | 0.45 (0.33 to 0.60) | 10 |
+| high | 17 | median 0.59, the middle half 0.47 to 1.02 | 15 |
+
+- That is five to seven times July's 0.086 ms. July counted people *around*, also behind the camera, and its bots send no face and no clothes, so
+  the page drew the bare template body. The two are not the same thing.
+- **It is a figure for the live build.** Since then several costs of a person have fallen, none measured in a crowd: the draw tree rebuilt in every
+  frame (finding 1320), shadow casters (715), the script of a friend who stands (OT3-2536, 680 to 40 instructions), the page's list of people (OT3-2763).
+- The one low computer needs about 7 ms with nobody in view. It is a fast one; most laptops are not.
+
+**What follows for 33 ms a frame** (computed: 7 ms and 0.45 ms, both times the slowness; nobody else in the frame, graphics card not counted):
+
+| computer, against that one | people that fit | with 0.60 to 0.33 ms |
+|---|---|---|
+| the same | 58 | 44 to 80 |
+| 1.5 times slower | 34 | 25 to 46 |
+| 2 times | 21 | 16 to 29 |
+| 2.5 times | 14 | 11 to 19 |
+| 3 times | 9 | 7 to 12 |
+
+Town NPCs are in these numbers. In the live lines 4 to 5 people were in view in Seyda Neen and Balmora (median, players and NPCs), 8 to 9 in one line of ten:
+that many places are taken before the first stranger comes. Sending 25 instead of 50 saves 11 ms a frame on that computer
+and 22 ms on one half as fast.
+
+**What is missing**
+
+1. Any frame with more than 15 people in it, on any tier.
+2. A low session on a slow computer: two low sessions in nine days, both quick. How slow the players' laptops are is unknown.
+3. The graphics card's share: low, 1080p, integrated. The live lines had no GPU time.
+4. The new build.
+
+**The run that settles it: s470, after the draft `ot3-2813-s470-low-dressed-crowd.diff` (OT3-2813).** Without the draft the run answers another question: it let the page
+choose the tier (high on the Arc), sent undressed bodies, and counted people behind the camera. (Pass 338 recommended it as it was; that was wrong.)
+With it: low, 1080p, clothes and armour, a quarter turn after every sample, and the cost split into *in the picture* and *around*.
+
+`MEASURE_ON=1 MEASURE_THROTTLE=2 HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS="s470" SRC=$PWD HOST_SRC=$PWD bash ci/jenkins/run-harness.sh`
+
+- About 20 minutes a run (six steps of two minutes, and the start; an estimate), on an idle machine. Once with 2, once with 4: together they cover the middle and the bad laptop.
+- It answers the processor's half: a line `S470 around=.. drawn=.. p50=.. bound=cpu|gpu` for each number of people, and `recommended`.
+- **The graphics card's half needs a real small laptop** with `MEASURE_THROTTLE=1`: the same computer that s2097 waits for.
+- **What it tells the maintainer:** at 50 or more nobody has to be hidden on such a computer; below that, `recommended` is the number to weigh against hiding real players.
+
+Tool: `people-in-frame.py` in `~/opentes3-work/gfx-diffs-combined/tools-pass339/`.
