@@ -24,7 +24,7 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   assert.deepEqual(m.LOOKS.slice(0, 4).map((l: Any) => l.name), ['moonlight', 'indoorshadow', 'suncap', 'daycolour']);
   const params = (b: string) => new URLSearchParams(m.BOOTS[b].query.slice(1));
   const own: Record<string, string> = { 'lightquad-a': 'lightquad', 'lightquad-b': 'lightquad', lowmoonlight: 'moonlight', lowroomshape: 'roomshape', lowlavalight: 'lavalight' };
-  for (const l of m.LOOKS) {
+  for (const l of m.LOOKS.filter((x: Any) => !x.cost)) { // a `cost` pair differs in every look: its own test below
     const a = params(l.a), b = params(l.b), name = own[l.name] ?? l.name;
     assert.equal(a.get('tier'), b.get('tier'), l.name);
     for (const p of [a, b]) assert.equal(p.get('wet'), p.get('tier') === 'high' ? '0' : null, `${l.name}: no rain left on one side's ground`);
@@ -52,6 +52,36 @@ test('the plan: nineteen boots for all, only the needed ones for one look, the c
   assert.deepEqual(m.lightPlan(['indoorshadow']).boots.map((b: Any) => b.name), ['low', 'lowflat']);
   assert.throws(() => m.lightPlan(['moon']), /unknown look moon/);
   assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 430, `${m.lightMinutes(p)} min`);
+});
+
+test('what all looks cost together: only when asked for, high first; the release as it is against the live build\'s looks', page, async () => {
+  const m = await lib(), html = readFileSync(join(ROOT, 'play', 'index.html'), 'utf8');
+  const p = m.lightPlan(['all-high', 'all-mid', 'all-low']);
+  assert.deepEqual(p.boots.map((b: Any) => b.name), ['highlive', 'highall', 'midlive', 'midall', 'lowlive', 'lowall']);
+  for (const b of p.boots) assert.deepEqual(b.views, ['balmora-noon', 'hill-noon', 'mages'], b.name);
+  const at = html.indexOf('var rW = (typeof window!=='), end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
+  const effects = (query: string): string[] => {
+    const ctx: Any = { window: { __omwFxOff: [] }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search: `?stream${query}` },
+      ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (s: string) => s }, OMW_FX_EFFECTS: [], OMW_HDR_TIER_DEFAULTS: true, omwGl: { renderer: 'ANGLE (Intel, Intel(R) Arc(tm) A750 Graphics)' } };
+    vm.runInNewContext(withPageFns(html, `${html.slice(at, end)}\nthis.__out = omwFxFromSettings(settingsCfg);`), ctx);
+    return Object.keys(ctx.__out).filter((k) => ctx.__out[k]);
+  };
+  const free = ['ghosts', 'idlegestures', 'lampcolour', 'ownstage']; // no pixels, or nothing without the filmic curve
+  for (const t of ['high', 'mid', 'low']) {
+    assert.deepEqual(effects(m.BOOTS[`${t}live`].query).filter((k) => !free.includes(k)), [], `${t}: a look is still on beside the live build's`);
+    assert.deepEqual(effects(m.BOOTS[`${t}all`].query), effects(`&tier=${t}`), `${t}: the release as it is`);
+  }
+  assert.ok(effects('&tier=high').length > 18);
+});
+
+test('a reading of several windows: the median, without the one long frame of each; none without a timed window', opts, async () => {
+  const m = await lib();
+  const w = (gpuMs: number, gpuMaxMs: number, gpuPost: number): Any => ({ gpuMs, gpuMaxMs, gpuTimed: 10, gpuShadow: 0, gpuBefore: 0, gpuScene: 2, gpuPost, gpuCanvas: 0.1, draws: 100, frameMs: 9 });
+  const r = m.medianPerf([w(5.3, 8, 1), w(5, 5, 1.2), w(7, 7, 3)]);
+  assert.equal(r.windows, 3); assert.equal(Math.round(r.gpuMs * 100), 500); assert.equal(r.gpuPost, 1.2);
+  assert.equal(m.medianPerf([{ gpuMs: null, gpuTimed: 0 }]), null);
+  assert.match(m.partsNote(r, m.medianPerf([w(7, 7, 3)])), /^GPU 5\.00 -> 7\.00 ms \(\+2\.00\): .*effects 1\.20 -> 3\.00/);
+  assert.match(m.partsNote(null, r), /not measured/);
 });
 
 test('a torch lit for a picture is put away before the next view, or the boot ends there (OT3-2871)', opts, () => {
@@ -123,7 +153,7 @@ test('each boot writes the settings the plan expects of it', page, async () => {
   const at = html.indexOf('var rW = (typeof window!=='), end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
   for (const [name, b] of Object.entries<Any>(m.BOOTS)) {
     const ctx: Any = { window: { __omwFxOff: [] }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search: `?stream${b.query}` },
-      ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (s: string) => s }, OMW_FX_EFFECTS: [] };
+      ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (s: string) => s }, OMW_FX_EFFECTS: [], OMW_HDR_TIER_DEFAULTS: true, omwGl: { renderer: 'ANGLE (Intel, Intel(R) Arc(tm) A750 Graphics)' } };
     vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
     const got = settingsSections(ctx.__out);
     assert.deepEqual(m.cfgProblems(b, got), [], name);

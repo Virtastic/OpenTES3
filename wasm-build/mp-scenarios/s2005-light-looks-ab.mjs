@@ -32,6 +32,9 @@
 // THE SLOW FRAMES after a jump or a rest (p95 164 to 281 ms on fa9f1157 and e737b718, finding 1321's fix 939579782 in neither): each
 // view logs its frames over twice p50, when they came, and the parts of the engine's longest. S2005_QUERY=wgkeepnames=0 is the old way.
 //
+// WHAT ALL LOOKS COST TOGETHER: S2005_LOOKS=all-high,all-mid[,all-low] on an idle machine, the "COST" lines: the release's defaults against the
+// live build's looks on the same engine, at three places. About 3 min a boot, two boots a tier (a guess).
+//
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine baked with this branch (contact shadows need its WGSL bake too).
 // Run on e737b718 and fa9f1157 (2026-12-22), WebGPU only, on a loaded machine.
 import assert from 'node:assert/strict';
@@ -49,7 +52,7 @@ import { SERVER_RULES, snapCommand } from '../look-ab.mjs';
 import { CLEAR, placeNamed, settingsSections } from '../drawup.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
 import { castAt, prepareCast } from './_spell.mjs';
-import { SPELLS, VIEWS, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, longestNote, lookSheet, meshListProblem, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
+import { SPELLS, VIEWS, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, longestNote, lookSheet, medianPerf, meshListProblem, partsNote, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
 
 let PLAN = null, PLAN_ERROR = null;
 try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
@@ -121,6 +124,18 @@ export default async function run(ctx) {
     if (!VIEWS[name].interior) await ctx.sleep(Math.max(0, until - Date.now()) + 1000); // the shield is off the next picture
   }
 
+  /** Three windows of the engine's clocks: each is a new object, five seconds after the last. */
+  async function perfWindows(c) {
+    const out = [];
+    let last = null;
+    for (const end = Date.now() + 40_000; Date.now() < end && out.length < 4;) {
+      const p = JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').catch(() => 'null')) || 'null');
+      if (p && p.frame !== last) { last = p.frame; out.push(p); }
+      await ctx.sleep(500);
+    }
+    return out.slice(1); // the first one began before the camera stood still
+  }
+
   async function bootOnce(boot) {
     const fail = (m) => { failures.push(`${boot.name}: ${m}`); ctx.log(`  ${boot.name}: FAIL ${m}`); };
     const c = await ctx.launchClient(`look${boot.name}`, boot.query + EXTRA_QUERY, { ...BOOT, chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
@@ -174,6 +189,7 @@ export default async function run(ctx) {
           (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50, p95: shot.frame.p95,
             perf: JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').catch(() => 'null')) || 'null') };
           ctx.log(`  ${boot.name} ${name}: shadow light ${castsNow(first, second) ? `from ${second.elev} degrees up, into (${second.dx}, ${second.dy}, ${second.dz})` : 'none'}`);
+          if (PLAN.looks.some((l) => l.cost && (l.a === boot.name || l.b === boot.name))) got[boot.name][name].cost = medianPerf(await perfWindows(c));
           const slow = slowFrames(shot.frame.times);
           ctx.log(`  ${boot.name} ${name}: ${slow.length} of ${shot.frame.frames} frames over twice p50${slow.length ? ` (${slow.map((f) => `${f.ms} ms at ${f.at} s`).join(', ')})` : ''}; `
             + longestNote(shot.frame.longest));
@@ -217,6 +233,8 @@ export default async function run(ctx) {
     const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms, p95 ${a.p95} -> ${b.p95}; ${costNote(a.perf, b.perf)}`;
     rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : [])] });
     ctx.log(`LOOK ${l.name} ${view} [${R}]: ${note}${problem ? `; ${problem}` : ''}`);
+    if (l.cost) ctx.log(`COST ${l.name} ${view} [${R}]: frame p50 ${a?.frame} -> ${b?.frame} ms, p95 ${a?.p95} -> ${b?.p95}; ${partsNote(a?.cost, b?.cost)}`);
+    if (l.cost && !(a?.cost && b?.cost)) failures.push(`${l.name} at ${view}: no GPU time on one of the two sides`);
   }
   for (const [boot, view] of PLAN.stops) {
     const file = got[boot]?.[view]?.file ?? null;

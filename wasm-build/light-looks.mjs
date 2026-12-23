@@ -6,6 +6,7 @@
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
 // night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and seventeen cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
+import { SPOTS, VIEWS as LOOK_VIEWS } from './look-ab.mjs';
 import { meshListErrors } from './harness-loglines.mjs';
 
 const outdoors = (place, hour, pitch) => {
@@ -29,6 +30,9 @@ export const VIEWS = {
   'skaal-noon': { ...outdoors('solstheim-skaal', HOURS.noon, 3), what: 'Solstheim, the Skaal village, 12:00: snow in full sun' },
   'docks-noon': { ...outdoors('seyda-docks', HOURS.noon, 4), what: 'Seyda Neen, along the pier, 12:00: the sky, the far shore, the ship and the planks' },
   'balmora-noon': { ...outdoors('balmora-street', HOURS.noon, 4), what: 'Balmora, down the street, 12:00: the sky, the moss and the walls' },
+  // The land, the sea and the haze as far as the tier draws them.
+  'hill-noon': { place: 'hill', region: 'Ascadian Isles Region', hour: HOURS.noon, night: false, pose: { ...SPOTS.hill, yaw: LOOK_VIEWS['hill-coast'].yaw, pitch: LOOK_VIEWS['hill-coast'].pitch },
+    what: 'from the hill, south-west over Seyda Neen and the Bitter Coast, 12:00: open country, the sea and the haze' },
   arrille: {
     interior: { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } }, yaw: -176.6, pitch: 8,
     what: "Arrille behind his counter, 250 units ahead, a candle beside him and a chandelier above: the wall behind him, his face, his shadow",
@@ -93,6 +97,13 @@ export const VIEWS = {
 };
 
 const ROOM = '&lampamb=1&lampshadow=1&skin=1';
+/** Every look of the release that costs time, off: what the live build 8093645c draws, on the new engine. Not off: what costs nothing (trees and
+ *  faces lit in the shade, moons, repaired meshes) and the savings, so a pair shows the looks alone. */
+export const LIVE_LOOKS = {
+  low: '&seastate=0&lampamb=0&plume=0&skin=0&relief=0',
+  mid: '&seastate=0&lampamb=0&plume=0&skin=0&relief=0&ssao=0&bloom=0&hdr=0&contact=0&pbr=0&gennormals=0&grain=0&volfog=0&caustics=0&foam=0&uwcolor=0&moonlight=0&stars=0&shadowpcf=0',
+};
+LIVE_LOOKS.high = `${LIVE_LOOKS.mid}&godrays=0&smaa=0&distland=0&vd24k=0`;
 /** One client each. The trees stand still (?wind=0), or every branch would show as a change. On high the ground stays
  *  dry (?wet=0): rain before a boot's first picture left it shining, and only on that side of a pair. `cfg`: the settings lines it must have written ("Section/key" -> value, null = no such line). */
 export const BOOTS = {
@@ -118,6 +129,13 @@ export const BOOTS = {
   // What players on low, and on an integrated card of any tier, see: no filmic curve and no eye adaptation, which on high lift a dark room.
   lowshape: { query: '&tier=low&moonlight=0&roomshape=1', cfg: { 'Shaders/web moon light': null, 'Shaders/web room shape': 'true' } },
   lowlava: { query: '&tier=low&moonlight=0&lavalight=1', cfg: { 'Shaders/web moon light': null, 'Shaders/web lava light': 'true' } },
+  // What all looks cost together: the live build's looks against the release's defaults, a tier at a time.
+  highlive: { query: `&tier=high&wet=0${LIVE_LOOKS.high}`, cfg: { 'Post Processing/chain': 'adjustments', 'Post Processing/web float scene': 'false', 'Post Processing/web contact shadows': null, 'Post Processing/web smaa': null, 'Camera/viewing distance': '16384.0' } },
+  highall: { query: '&tier=high&wet=0', cfg: { 'Post Processing/chain': 'ssao,godrays,bloomlinear,adjustments', 'Post Processing/web float scene': 'true', 'Post Processing/web contact shadows': 'true', 'Post Processing/web smaa': 'true', 'Camera/viewing distance': '24576.0' } },
+  midlive: { query: `&tier=mid&wet=0${LIVE_LOOKS.mid}`, cfg: { 'Post Processing/chain': 'adjustments', 'Post Processing/web float scene': 'false', 'Post Processing/web contact shadows': null } },
+  midall: { query: '&tier=mid&wet=0', cfg: { 'Post Processing/chain': 'ssao,bloomlinear,adjustments', 'Post Processing/web float scene': 'true', 'Post Processing/web contact shadows': 'true' } },
+  lowlive: { query: `&tier=low${LIVE_LOOKS.low}`, cfg: { 'Shaders/actor skin': null } },
+  lowall: { query: '&tier=low', cfg: { 'Shaders/actor skin': 'true' } },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
@@ -158,6 +176,9 @@ export const LOOKS = [
     what: 'lamp falloff 1/(1 + 3 (d/r)^2) (?lightquad=A)', look: 'Less glare close to a lamp, a slightly darker room.' },
   { name: 'lightquad-b', ticket: 'OT3-1169', on: false, a: 'room', b: 'quadb', views: ['arrille', 'mages', 'waistworks'],
     what: 'lamp falloff 1/(1 + 8 (d/r)^2) (?lightquad=B)', look: 'The same, further: small pools of light.' },
+  // `cost`: every look at once, only when asked for by name; three windows of the GPU's clock a view (medianPerf).
+  ...['high', 'mid', 'low'].map((t) => ({ name: `all-${t}`, ticket: 'OT3-1065', on: true, cost: true, a: `${t}live`, b: `${t}all`, views: ['hill-noon', 'balmora-noon', 'mages'],
+    what: `${t}: every look of the release against the looks of the live build`, look: 'Read the times: the limit for all looks together is 2 ms a frame on high, 1 on mid, none on low.' })),
 ];
 
 /** OT3-2480: the repaired meshes, one picture each, taken by a boot that goes that way for its pairs (S2005_LOOKS=...,meshes). */
@@ -186,7 +207,7 @@ export function meshListProblem(lines, yaml) {
  *  first and by the hour from 10:00 on, so the clock is only ever rested forward. Throws on an unknown look. */
 export function lightPlan(only = []) {
   for (const n of only) if (n !== 'meshes' && n !== 'spells' && !LOOKS.some((l) => l.name === n)) throw new Error(`unknown look ${n} (${[...LOOKS.map((l) => l.name), 'meshes', 'spells'].join(', ')})`);
-  const looks = LOOKS.filter((l) => !only.length || only.includes(l.name));
+  const looks = LOOKS.filter((l) => (only.length ? only.includes(l.name) : !l.cost));
   const stops = !only.length || only.includes('meshes') ? MESH_STOPS : [], spells = !only.length || only.includes('spells') ? SPELL_STOPS : [];
   const when = (v) => (VIEWS[v].interior ? 100 : (VIEWS[v].hour + 24 - 10) % 24);
   const boots = Object.keys(BOOTS).map((name) => ({ name, ...BOOTS[name],
@@ -242,6 +263,22 @@ export function shadowProblem(kind, view, a, b) {
   if (!b.casts) return 'no shadow map on the after side';
   const turned = apartDeg(a.stats, b.stats);
   return turned >= 5 ? null : `the light turned ${turned === null ? '?' : turned.toFixed(1)} degrees: the lamps do not aim it`;
+}
+
+/** One reading of several windows (5 s each) of the engine's clocks: the median of every number. The GPU's longest frame is taken out of its
+ *  window's mean first: about one timed frame in ten held 3 ms of something else (2026-12-22). null without a timed window. */
+export function medianPerf(windows) {
+  const good = (windows ?? []).filter((w) => Number.isFinite(w?.gpuMs) && w.gpuTimed > 2).map((w) => ({ ...w, gpuMs: (w.gpuMs * w.gpuTimed - w.gpuMaxMs) / (w.gpuTimed - 1) }));
+  if (!good.length) return null;
+  const mid = (v) => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
+  return { windows: good.length, ...Object.fromEntries(['gpuMs', 'gpuShadow', 'gpuBefore', 'gpuScene', 'gpuPost', 'gpuCanvas', 'draws', 'frameMs'].map((k) => [k, mid(good.map((w) => w[k]))])) };
+}
+/** Every part of a `cost` pair, in ms of the graphics card. */
+export function partsNote(a, b) {
+  if (!a || !b) return 'GPU time not measured';
+  const d = (k) => `${a[k]?.toFixed(2) ?? '-'} -> ${b[k]?.toFixed(2) ?? '-'}`;
+  return `GPU ${d('gpuMs')} ms (${(b.gpuMs - a.gpuMs >= 0 ? '+' : '')}${(b.gpuMs - a.gpuMs).toFixed(2)}): shadows ${d('gpuShadow')}, before the scene ${d('gpuBefore')}, scene ${d('gpuScene')}, effects ${d('gpuPost')}, screen ${d('gpuCanvas')}; `
+    + `processor ${d('frameMs')} ms, draws ${Math.round(a.draws)} -> ${Math.round(b.draws)}; ${a.windows} and ${b.windows} windows`;
 }
 
 /** What the pair costs, from the engine's GPU clock (window.__omwWgpuPerf, WebGPU only, OT3-1893): the whole frame and the shadow pass. */
