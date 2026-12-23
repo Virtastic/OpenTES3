@@ -18585,6 +18585,51 @@ do
   check('for the record\'s duration', #timers == 1 and timers[1].d == 30)
   if timers[1] then timers[1].fn(); timers[1].fn() end
   check('and loses it, once, when that runs out', #mods == 2 and mods[2].v == -20)
+  -- Findings 2420 and 2421.
+  do
+    stubs.install({ system = false })
+    package.loaded['scripts.mp.world'] = nil
+    local T = package.loaded['openmw.types']
+    local sum, timers, talking = 0, {}, false
+    T.NPC.objectIsInstance = function(o) return o.npc == true end
+    T.Actor.activeEffects = function() return { modify = function(_, v) sum = sum + v end } end
+    package.loaded['openmw.async'] = { newUnsavableSimulationTimer = function(_, d, fn) timers[#timers + 1] = { d = d, fn = fn } end }
+    local savedActors = package.loaded['scripts.mp.actors']
+    package.loaded['scripts.mp.actors'] = { inTalkWith = function(o) return talking and o.recordId == 'arrille' end }
+    local records = package.loaded['openmw.core'].magic.spells.records
+    records['charm mortal'] = { effects = { { id = 'charm', duration = 30 } } }
+    records['charming touch'] = { effects = { { id = 'charm', duration = 30 } } }
+    local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+    combat.init({ puppetObjOf = function() return nil end, ownIdFn = function() return 3 end,
+      cellKeyOfObj = function() return '-2,-9' end, netIdOf = function() return nil end, epochOf = function() return 1 end,
+      isPvpEnabled = function() return false end })
+    local npc = { npc = true, id = 'n1', recordId = 'arrille', isValid = function() return true end }
+    local other = { npc = true, id = 'n2', recordId = 'hrisskar', isValid = function() return true end }
+    local function cast(on, spell, mag)
+      combat.onPuppetSpellHit({ victim = on, spellId = spell, beneficial = false,
+        effects = { { id = 'charm', magnitude = mag, duration = 0, index = 0 } } })
+    end
+    cast(npc, 'charm mortal', 30) cast(npc, 'charm mortal', 12) cast(npc, 'charm mortal', 25)
+    check('2420: the same Charm cast again takes the place of the last one', sum == 25, tostring(sum))
+    cast(npc, 'charming touch', 30)
+    check('2420: another spell adds to it, as in the original', sum == 55, tostring(sum))
+    cast(other, 'charm mortal', 10)
+    check('2420: and so does the same one on somebody else', sum == 65, tostring(sum))
+    timers[1].fn() timers[2].fn()
+    check('2420: the time of the replaced ones takes nothing away', sum == 65, tostring(sum))
+    talking = true
+    local n = #timers
+    timers[3].fn()
+    check('2421: it does not run out in the middle of the talk', sum == 65 and #timers == n + 1, tostring(sum) .. '/' .. #timers)
+    timers[5].fn()
+    check('2421: somebody one is not talking to: it runs out on time', sum == 55, tostring(sum))
+    talking = false
+    if timers[n + 1] then timers[n + 1].fn() end
+    check('2421: the talk is over: it ends', sum == 30, tostring(sum))
+    timers[4].fn()
+    check('2421: nothing is left at the end', sum == 0, tostring(sum))
+    package.loaded['openmw.async'], package.loaded['scripts.mp.actors'] = nil, savedActors
+  end
   local pm = run(true)
   check('the peer adds nothing to its own NPC this way (it applies the effect natively)', #pm == 0)
 end

@@ -307,20 +307,37 @@ end
 -- the effect's duration (activeEffects:modify from this global script), and nobody else's does:
 -- per caster by construction. The peer still applies it (its own NPC), harmlessly.
 -- Returns the timer handle's undo (tests); nil when nothing was applied.
-function combat.localCharm(victim, magnitude, duration)
+-- Finding 2420: `key` names the spell and its effect. The same spell cast again takes the place of the one that
+-- runs, as in the engine (ActiveSpells::addToSpells); each cast was added to the last, and four Charms of 30 were 120.
+-- Finding 2421: and it does not run out in the middle of the talk it was cast for. The original stands still while two
+-- people talk, so a Charm of 5 seconds (Zenithar's Whisper) holds for the whole conversation; no menu stops time here.
+local CHARM_TALK_S = 0.5
+local charms = {} -- victim id .. '|' .. key -> undo of the Charm that runs
+function combat.localCharm(victim, magnitude, duration, key)
     if mp.isSystem() then return nil end
     local mag = math.floor((tonumber(magnitude) or 0) + 0.5)
     local dur = tonumber(duration) or 0
     if mag <= 0 or dur <= 0 or not (victim and types.NPC.objectIsInstance(victim)) then return nil end
+    local slot = key ~= nil and tostring(victim.id) .. '|' .. tostring(key) or nil
+    if slot and charms[slot] then charms[slot]() end
     local ok = pcall(function() types.Actor.activeEffects(victim):modify(mag, 'charm') end)
     if not ok then return nil end
     local undone = false
     local function undo()
         if undone then return end
         undone = true
+        if slot and charms[slot] == undo then charms[slot] = nil end
         pcall(function() if victim:isValid() then types.Actor.activeEffects(victim):modify(-mag, 'charm') end end)
     end
-    pcall(function() require('openmw.async'):newUnsavableSimulationTimer(dur, undo) end)
+    if slot then charms[slot] = undo end
+    local function runOut()
+        if undone then return end
+        local okT, talking = pcall(function() return require('scripts.mp.actors').inTalkWith(victim) end)
+        if okT and talking == true
+            and pcall(function() require('openmw.async'):newUnsavableSimulationTimer(CHARM_TALK_S, runOut) end) then return end
+        undo()
+    end
+    pcall(function() require('openmw.async'):newUnsavableSimulationTimer(dur, runOut) end)
     return undo
 end
 
@@ -420,7 +437,7 @@ function combat.onPuppetSpellHit(data)
                     if not re then for _, x in ipairs(fx or {}) do if string.lower(tostring(x.id)) == 'charm' then re = x break end end end
                     dur = re and tonumber(re.duration) or 0
                 end) end
-                combat.localCharm(data.victim, e.magnitude, dur)
+                combat.localCharm(data.victim, e.magnitude, dur, tostring(data.spellId) .. '|' .. tostring(e.index))
             end
         end
         local netId = deps.netIdOf and deps.netIdOf(data.victim)
