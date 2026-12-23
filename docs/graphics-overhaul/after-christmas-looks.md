@@ -1,5 +1,7 @@
 # After Christmas: ten looks for a yes or no
 
+> The order of work since pass 357: [`plan-january.md`](plan-january.md).
+
 OT3-1065, notes only, 2026-12-23 (pass 352). Two minutes. Sorted by what the eye gets for the time it costs. Original textures only, and **low never pays**.
 Costs are computed or estimated unless it says measured. **"Off"** means finished and in the release build, one line of the page after your yes. Nothing here has been judged on a release picture yet.
 

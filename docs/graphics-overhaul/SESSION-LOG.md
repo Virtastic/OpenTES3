@@ -3576,3 +3576,10 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - New: [`a-party-seen-by-its-members.md`](a-party-seen-by-its-members.md). Code read; slow turning run in a model with the real scripts; poses compared from `xbase_anim.kf`. Filed OT3-3330 and OT3-3331, both Backlog, after 25 December.
 - Looked at the five dive pictures of `65b8c54f` (s2215): the brown creek and the dark dives of OT3-3301 are real. `under-water.md` says so now.
 - To do: judge the same five pictures on the final build.
+
+## 2026-12-23, 18:00 UTC: pass 357, the plan for January (branch ot3-fan-gfx1065-p348)
+
+- **`plan-january.md` (new)** replaces the top 10 of pass 343, which moved to the archive part of `INDEX.md`. Top 10 on one page, ten rows for low, eleven faults for the first January bake, one line for each other open idea, and what is struck. Read for it: the notes named in `INDEX.md`, the 203 tickets under OT3-1065 that say Backlog (titles), the page's table of looks on `a874bcad0`, and the rebuild's plan at `3140684c5`.
+- **Not done:** the state of the 203 tickets was not checked in the code one by one. Most costs are computed or estimated, as each line says; the days are my own guess.
+- **Pictures `lowrooms`** (`65b8c54f`, low, WebGPU): `roomshape` in two tombs, `lavalight` in two caves. Result in section 6 of `claims-sheet.md`. The step is marked FAIL only because its check of the repaired meshes met a fern file that was not the original. In the second picture of Assemanu the bot was being attacked, as `interiors-room-by-room.md` had warned; Subdun's pair counts.
+- **Still open:** the pictures `light2`, `rainlite`, `roughsea`, `shadowedge/s2226`, and the five dives on the final build against 33, 48, 24.

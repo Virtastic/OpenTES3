@@ -60,6 +60,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 ## What the last passes found, newest notes first
 
+- **New in pass 357: the plan for January** ([`plan-january.md`](plan-january.md)), which replaces the old top 10. And the pictures of tombs and lava on low (step `lowrooms`): `roomshape` gives a tomb a lit and a dark side at no cost; `lavalight` changes little.
 - **New in pass 356: a party as its members see it** ([`a-party-seen-by-its-members.md`](a-party-seen-by-its-members.md)). Read and modelled, not seen: walking, jumping, sneaking, swimming, flying, clothes, torches and footsteps are in order. New: a friend who turns slowly trembles (OT3-3330), an archer who rises in the air is bent straight up (OT3-3331), both after 25 December. On low a friend has no shadow beyond 7 m
 - **New in pass 355: a fight as one picture** ([`a-fight-as-one-picture.md`](a-fight-as-one-picture.md)). Read, not seen. One small clear fault: a friend's or an NPC's weapon stops part of the way back and then jumps into the blow (OT3-3323, one word of client Lua). After it a copy can show weak and strong blows without anything being sent. Open: the wait after your own blow (not measured), the direction of the blood
 - **New in pass 354: your own figure in third person** ([`own-figure-third-person.md`](own-figure-third-person.md)). Read and computed, and seen from behind in four pictures on high; no cheap clear fault. The worst is known and has a switch: a torch in the hand burns out the face indoors (`?peoplecap=1`). New: on low the own shadow is cut off for a third of the day and gone when one zooms out to 500; without a sun nothing ties the figure to the ground there. The friend's view of the same figure, part by part.
@@ -101,78 +102,11 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 - **From pass 331:** merged pieces of town shared one table of kept draws and were drawn in full every frame, about 1.5 ms on high (computed); landed for the next bake (`5d7a666c6`, OT3-2645, [`perf-kept-draws-what-moves.md`](perf-kept-draws-what-moves.md)). The main thread, ranked for low and mid: [`perf-main-thread-what-is-left.md`](perf-main-thread-what-is-left.md). One page on what a new player sees first: [`first-five-minutes.md`](first-five-minutes.md). **The "Balmora street" of 1 December with 1,762 draws is Seyda Neen.**
 - **From pass 330:** step 1 of the rebuild against its own gate ([`webgpu-step1-low-mid.md`](webgpu-step1-low-mid.md)): low probably passes, **mid is a coin toss**; the water's second picture is the cheapest thing to add. On high that picture draws the world again as far as one can see ([`water-refraction-distance.md`](water-refraction-distance.md)).
 
-## 1. The top 10 for a team that starts on 26 December
+## 1. The plan for January
 
-**How far each line is proven (pass 343): the few that have been seen say so in their row; none has been timed on a laptop.** *Counted* = from the game's files or a saved run; *computed* = from a model; the rest is a guess. **In the release build, switched off:** see "Merged and off" above (checked on `46ba4f8fb`; `stars` is on for mid and high). **Built, but only on side branches, so not in the release:** play order, things at the cell edge, ground drawn once, simpler far objects (`farshape`), cliffs, rounder pots, smoke and puddles, light through windows. **Merged and taken off the lists:** merged pieces kept (OT3-2645, `5d7a666c6`; about 1.5 ms on high, computed; s2009's counters will show it).
+**[`plan-january.md`](plan-january.md)** (pass 357, 23 December): the new top 10 on one page, low's own list, the faults to mend first, one line for every other open idea, and what is struck. For each: what a player sees, tier, cost, memory, effort, risk, page or bake, and what the rebuild makes of it.
 
-**Every row's note can be read here since pass 347.** Seven were on side branches only and are copied, with a line on top that says where their code is: [`windows-at-night.md`](windows-at-night.md), [`light-through-windows.md`](light-through-windows.md), [`wet-ground-and-puddles.md`](wet-ground-and-puddles.md), [`geometry-smoothness.md`](geometry-smoothness.md) (rounder things), [`light-in-rooms-bounce.md`](light-in-rooms-bounce.md), [`grass-made-on-the-gpu.md`](grass-made-on-the-gpu.md), [`ground-in-one-pass.md`](ground-in-one-pass.md). Still only on `ot3-fan-wgen`, because they change with the work there: the plan of the rebuild and its parts (`docs/webgpu-engine/`). **States checked on `e0c9b8be1`** against the code, the branches and Plane.
-
-Ranked by what a player sees for each millisecond it costs, **for each tier by itself**. "Main" is the page's main thread, "GPU" the graphics card. **Nearly every cost is computed or a guess**: no look has been timed on an integrated GPU. "Rebuild n" = comes with that step; do not build it on the old path.
-
-**Before anything else, on every tier:** look at the Christmas build (s2145, s2005, s2009, and s2097 on a small laptop), and let s2581 on an idle machine say what a draw costs. **It is the first build with findings 1320 to 1322**: measure 20 s or more after a load, and take no baseline from an older one. The lists below may change with it.
-
-### All tiers: costs next to nothing per frame
-
-| # | item | what players get | cost a frame | state |
-|---|---|---|---|---|
-| A | **Files in play order** (OT3-2208) | the first loads in about a quarter of the time (bench, **before** OT3-3036; that one is on the tip and cut what a first start waits for from 251 to 74 MB, so count this gain again) | 0 | built, `ot3-fan-b6-playorder-pick`, note [`loading-archive-order.md`](loading-archive-order.md); the hosted Morrowind files wait for the maintainer's legal answer (row 66) |
-| B | **People ease from one movement into the next** (OT3-2570) | no more snapping | main under 0.1 ms (computed) | in code, off (`?animblend=1`). **First two engine faults (OT3-2571: still not written; the commit under that number mends the dancers of Suran, another thing)**, then the film s2570, then row 72 |
-| C | **Stronger colours by day** (OT3-2529) | sky and ground closer to the original | 0 or less (one power instead of three; read) | merged, off (`?daycolour=1`); pair on high today, on low worked out from a finished picture; then the maintainer |
-| D | **Wind in the plants** (OT3-1253) | the world moves; trees bend in a storm | GPU 0.1 to 0.15 ms (estimate) | merged, off (`?wind=1`); seen in stills, films today at 16:50; then the maintainer |
-| E | **Tombs and ruins keep their shape** (OT3-2791) | walls, steps and ledges stand out in the dark | 0 (two colours when a room loads; read) | merged, off (`?roomshape=1`); pairs today, on high about 15:15 and on low about 15:55; then the maintainer |
-
-### Low (must not get slower)
-
-Live, integrated graphics are held back by the main thread, not by the graphics card (159 of 176 slow windows on high, 6 of 12 on low; at most six machines). What helps most is in the Christmas build already: draws that are really kept, and weak machines that start on low.
-
-| # | item | what players get | cost a frame | state |
-|---|---|---|---|---|
-| 1 | **A to E** | as above | - | - |
-| 2 | **Lighter rain on water** (`?rainlite=1`, OT3-2503) | steady frames by the sea in rain, and room for the looks below | GPU **-7 ms** with half a screen of sea in rain (computed, UHD 620) | in code, off; pictures |
-| 3 | **Rebuild 1 and 2** (solid things, ground). **First the profile of Balmora on low** ([the run](perf-profile-balmora-vivec-run.md)): Lua costs about 3.3 ms here (computed), and the rebuild does not touch it ([parts](perf-lua-frame-by-part.md)) | more frames on machines held back by the main thread | main: about 34% less cull and draw from step 1 (28 to 41, computed; the gate asks for 25); GPU at most +5% | designed |
-| 4 | **Lower resolution while the graphics card is the limit** (OT3-1127) | steady frames on the machines whose card is too slow | GPU: about 0.56 of the pixel cost at 0.75 (computed); main 0 | designed, page only, not in the release; first a week of the live `gpuMs=` |
-| 5 | **Low's fog starts earlier** (`?lowfog=1`, OT3-2742) | distance instead of a white wall, in every view outdoors in fair weather | 0 (a few additions, read) | merged (`a56f2cf7d`), off. The fault is seen, the mend is not: pictures 23 December, 19:20 (clear and cloudy), then the maintainer. **Moonlight** (`?moonlight=1`, 0 or less, read): in code, off on low; pictures the same evening |
-| 6 | **Shoreline, then foam** (`?shore=1`, `?foam=1`) | a sea that meets the land softly | GPU 0.4 + 0.2 ms (computed), paid by `?aniso=8` (0.3 to 0.6) | in code, off; its shaders are baked (read). **No picture on low is booked**: s2009 `shore`, low, about 15 minutes ([note](low-what-is-nearly-free.md)) |
-| 7 | **Windows that glow at night** (OT3-1245) | towns that look lived in | GPU: ten operations on panes; at most 52 small draws | rules and list built ([note](windows-at-night.md)); **rebuild 2** |
-| 8 | **People seen as far as on mid** | nobody appears at 3,072 units; in Balmora 9 to 11 more people in reach (counted). Other players already are seen, eight at most (OT3-2725, seen) | today about 21 draws and 0.6 ms of main thread a person (measured on a busy desktop, s2189); a few draws in the new path | **rebuild 3** |
-| 9 | **Haze** (`?volfog=1`) | depth in the landscape | GPU 0.7 to 1.1 ms (computed), paid only in rain | in code, off; after s2097 |
-| 10 | **Shade that has a shape** (OT3-2884; also for mid and high) | eaves, walls and undersides stand out in the shade | GPU about 0.1 ms (computed) | idea, not built; a look decision; **rebuild 2** |
-
-### Mid
-
-Nobody has played on mid since 10 December (live log), so no number here comes from a player. The order did not change in pass 330.
-
-| # | item | what players get | cost a frame | state |
-|---|---|---|---|---|
-| 1 | **A to E** | as above | - | - |
-| 2 | **Things no longer appear at the cell edge** (OT3-2607) | plants, signposts and barrels are there before one arrives: 5% of the ways into a cell instead of 22%; with 0.003 only 0.4% | main 0.1 to 0.3 ms (computed) | 0.005 built, `0d2b8453e` on `ot3-fan-b6-farshape`; then 0.003, one digit on the page (OT3-2632), after one picture pair |
-| 3 | **Ground drawn once** (OT3-1073) | the same picture, faster | saves 60 to 80 draws in view (counted on high) | built, `cd960fb6b` on a side branch, off (`?groundpass=1`), replaced by rebuild 2 later ([design](ground-in-one-pass.md)) |
-| 4 | **Rebuild 1 and 2** | more frames in towns, room for the rest | main: about 24% less cull and draw from step 1 (19 to 30, computed); **the gate asks for 25: a coin toss**. With the water's second picture about 34% | designed; count first |
-| 5 | **Lamp posts from afar** (OT3-1406) | a town's lamps no longer appear one cell at a time | a few draws a town (guess) | in code, off (`?farlamps=1`); four pictures, then the maintainer |
-| 6 | **Windows that glow at night** (OT3-1245) | towns that look lived in | as on low | **rebuild 2** |
-| 7 | **Cliffs without drawn-out stone** (OT3-1152) | steep slopes near the player look right | GPU, not measured | built, `789775f4b` on a side branch, off (`?steepground=1`) |
-| 8 | **Smoke in the wind, wet ground and puddles** (OT3-1337, OT3-1250) | weather one can feel | GPU, not measured | built on `ot3-fan-b6-weather`, off ([note](wet-ground-and-puddles.md)) |
-| 9 | **Light through windows by day** (OT3-2476) | soft patches and beams in 19 houses so far | GPU, not measured | first version on `ot3-fan-b6-windows`, off ([note](light-through-windows.md)) |
-| 10 | **Grass** (OT3-2585) | meadows | 258 to 393 clumps, 12,000 to 18,000 triangles (computed) | design ([note](grass-made-on-the-gpu.md)); **rebuild 3**; today's grass stays off |
-
-### High
-
-| # | item | what players get | cost a frame | state |
-|---|---|---|---|---|
-| 1 | **A to E** | as above | - | - |
-| 2 | **Ground drawn once** (OT3-1073) | the same picture, faster | 123 to 132 ground passes in view become 50 to 56 (counted) | as on mid |
-| 3 | **Simpler far objects** (OT3-1128) | the same picture, faster; then true hills far away | GPU: 19 to 30% fewer far triangles (counted), draws unchanged | true hills: merged, off (`?farhills=1`), pictures on 25 December. Simpler objects: side branch only (`?farshape=1`) |
-| 4 | **Rebuild 1 and 2** | the room for 7 to 10 | step 1 alone: about 21% of cull and draw in Balmora (17 to 26, computed, pass 330; pass 329 said 27 to 29 with too few draws a frame). High is not judged by the gate | designed |
-| 5 | **Cliffs without drawn-out stone** (OT3-1152) | as on mid | GPU, not measured | side branch, off |
-| 6 | **Rounder pots, barrels, posts, trunks** (OT3-2501) | no corners on round things | no more draws; triangles up, not measured | built, `4d18e5eab` on a side branch, off (`?meshround=1`, [note](geometry-smoothness.md)); shadows need the rule in the plan |
-| 7 | **Windows that glow at night; lamp posts from afar** | towns at night, near and from a hill | small | rebuild 2; in code, off |
-| 8 | **Grass** (OT3-2585) | meadows | 834 to 1,270 clumps, 38,000 to 57,000 triangles (computed) | **rebuild 3** |
-| 9 | **Light that bounces** (`ot3-fan-b7-bounce`) | rooms and streets that are lit, not only lamps | not known | solver written, nothing uses it ([note](light-in-rooms-bounce.md)); **rebuild 5**; the largest change of all, and the dearest |
-| 10 | **Steady lamp shadows** (part shadow) | shadows by lamplight that do not swing | not known | **rebuild 5** |
-
-**What drops out:** the new build looked at and the first places in pictures (now the condition above), sharp letters on 4K (OT3-1521: look again once smooth edges are seen), fog once on the water's bottom (OT3-1541: merged, `1b9185b32`), merged pieces kept (OT3-2645: merged), small plants at the cell edge on low (low has no far objects, so only rebuild 2 helps). **Just below:** a distance limit for the picture under the water (high: 1.2 to 1.6 ms of main thread in Vivec, computed; an engine line, but rebuild 2 makes it pointless: [`water-refraction-distance.md`](water-refraction-distance.md)), stars on low (`?stars=1`, up to 1.5 ms, computed), clouds without a repeating pattern (OT3-1303), light through leaves (OT3-1219, step 2).
-
-**The order across the tiers:** A to E first, since everyone gets them and they cost nothing. Then what is built and only waits for pictures. The rebuild is the largest single gain in frame time, but nobody sees it by itself; what it makes possible starts with step 2.
+In one breath: first everything that is finished and costs nothing (stronger day colours, `lowfog`, wind, the land ahead that stays still, the shore), then people who ease from one movement into the next, then with the rebuild's step 2 the new ground, lit windows and soft leaves. The lists of pass 343, for each tier, are in the archive at the end of this page.
 
 ## 1a. Live / shipping (no decision left)
 
@@ -840,4 +774,75 @@ hotfix-15 OFF/ON pairs with rank1 held fixed (both legs on), plus rank1's own `?
 
 **Pass 283:** [`hotfix15-shader-portability.md`](hotfix15-shader-portability.md): godrays and SSAO also sample with implicit derivatives in loops (same class as eyeadapt; omwfx-fxc.test.ts fails on head for all three); everything else the hotfix-15 defaults reach is clean.
 
+### Former section 1 (pass 343, superseded by `plan-january.md` in pass 357)
 
+**How far each line is proven (pass 343): the few that have been seen say so in their row; none has been timed on a laptop.** *Counted* = from the game's files or a saved run; *computed* = from a model; the rest is a guess. **In the release build, switched off:** see "Merged and off" above (checked on `46ba4f8fb`; `stars` is on for mid and high). **Built, but only on side branches, so not in the release:** play order, things at the cell edge, ground drawn once, simpler far objects (`farshape`), cliffs, rounder pots, smoke and puddles, light through windows. **Merged and taken off the lists:** merged pieces kept (OT3-2645, `5d7a666c6`; about 1.5 ms on high, computed; s2009's counters will show it).
+
+**Every row's note can be read here since pass 347.** Seven were on side branches only and are copied, with a line on top that says where their code is: [`windows-at-night.md`](windows-at-night.md), [`light-through-windows.md`](light-through-windows.md), [`wet-ground-and-puddles.md`](wet-ground-and-puddles.md), [`geometry-smoothness.md`](geometry-smoothness.md) (rounder things), [`light-in-rooms-bounce.md`](light-in-rooms-bounce.md), [`grass-made-on-the-gpu.md`](grass-made-on-the-gpu.md), [`ground-in-one-pass.md`](ground-in-one-pass.md). Still only on `ot3-fan-wgen`, because they change with the work there: the plan of the rebuild and its parts (`docs/webgpu-engine/`). **States checked on `e0c9b8be1`** against the code, the branches and Plane.
+
+Ranked by what a player sees for each millisecond it costs, **for each tier by itself**. "Main" is the page's main thread, "GPU" the graphics card. **Nearly every cost is computed or a guess**: no look has been timed on an integrated GPU. "Rebuild n" = comes with that step; do not build it on the old path.
+
+**Before anything else, on every tier:** look at the Christmas build (s2145, s2005, s2009, and s2097 on a small laptop), and let s2581 on an idle machine say what a draw costs. **It is the first build with findings 1320 to 1322**: measure 20 s or more after a load, and take no baseline from an older one. The lists below may change with it.
+
+#### All tiers: costs next to nothing per frame
+
+| # | item | what players get | cost a frame | state |
+|---|---|---|---|---|
+| A | **Files in play order** (OT3-2208) | the first loads in about a quarter of the time (bench, **before** OT3-3036; that one is on the tip and cut what a first start waits for from 251 to 74 MB, so count this gain again) | 0 | built, `ot3-fan-b6-playorder-pick`, note [`loading-archive-order.md`](loading-archive-order.md); the hosted Morrowind files wait for the maintainer's legal answer (row 66) |
+| B | **People ease from one movement into the next** (OT3-2570) | no more snapping | main under 0.1 ms (computed) | in code, off (`?animblend=1`). **First two engine faults (OT3-2571: still not written; the commit under that number mends the dancers of Suran, another thing)**, then the film s2570, then row 72 |
+| C | **Stronger colours by day** (OT3-2529) | sky and ground closer to the original | 0 or less (one power instead of three; read) | merged, off (`?daycolour=1`); pair on high today, on low worked out from a finished picture; then the maintainer |
+| D | **Wind in the plants** (OT3-1253) | the world moves; trees bend in a storm | GPU 0.1 to 0.15 ms (estimate) | merged, off (`?wind=1`); seen in stills, films today at 16:50; then the maintainer |
+| E | **Tombs and ruins keep their shape** (OT3-2791) | walls, steps and ledges stand out in the dark | 0 (two colours when a room loads; read) | merged, off (`?roomshape=1`); pairs today, on high about 15:15 and on low about 15:55; then the maintainer |
+
+#### Low (must not get slower)
+
+Live, integrated graphics are held back by the main thread, not by the graphics card (159 of 176 slow windows on high, 6 of 12 on low; at most six machines). What helps most is in the Christmas build already: draws that are really kept, and weak machines that start on low.
+
+| # | item | what players get | cost a frame | state |
+|---|---|---|---|---|
+| 1 | **A to E** | as above | - | - |
+| 2 | **Lighter rain on water** (`?rainlite=1`, OT3-2503) | steady frames by the sea in rain, and room for the looks below | GPU **-7 ms** with half a screen of sea in rain (computed, UHD 620) | in code, off; pictures |
+| 3 | **Rebuild 1 and 2** (solid things, ground). **First the profile of Balmora on low** ([the run](perf-profile-balmora-vivec-run.md)): Lua costs about 3.3 ms here (computed), and the rebuild does not touch it ([parts](perf-lua-frame-by-part.md)) | more frames on machines held back by the main thread | main: about 34% less cull and draw from step 1 (28 to 41, computed; the gate asks for 25); GPU at most +5% | designed |
+| 4 | **Lower resolution while the graphics card is the limit** (OT3-1127) | steady frames on the machines whose card is too slow | GPU: about 0.56 of the pixel cost at 0.75 (computed); main 0 | designed, page only, not in the release; first a week of the live `gpuMs=` |
+| 5 | **Low's fog starts earlier** (`?lowfog=1`, OT3-2742) | distance instead of a white wall, in every view outdoors in fair weather | 0 (a few additions, read) | merged (`a56f2cf7d`), off. The fault is seen, the mend is not: pictures 23 December, 19:20 (clear and cloudy), then the maintainer. **Moonlight** (`?moonlight=1`, 0 or less, read): in code, off on low; pictures the same evening |
+| 6 | **Shoreline, then foam** (`?shore=1`, `?foam=1`) | a sea that meets the land softly | GPU 0.4 + 0.2 ms (computed), paid by `?aniso=8` (0.3 to 0.6) | in code, off; its shaders are baked (read). **No picture on low is booked**: s2009 `shore`, low, about 15 minutes ([note](low-what-is-nearly-free.md)) |
+| 7 | **Windows that glow at night** (OT3-1245) | towns that look lived in | GPU: ten operations on panes; at most 52 small draws | rules and list built ([note](windows-at-night.md)); **rebuild 2** |
+| 8 | **People seen as far as on mid** | nobody appears at 3,072 units; in Balmora 9 to 11 more people in reach (counted). Other players already are seen, eight at most (OT3-2725, seen) | today about 21 draws and 0.6 ms of main thread a person (measured on a busy desktop, s2189); a few draws in the new path | **rebuild 3** |
+| 9 | **Haze** (`?volfog=1`) | depth in the landscape | GPU 0.7 to 1.1 ms (computed), paid only in rain | in code, off; after s2097 |
+| 10 | **Shade that has a shape** (OT3-2884; also for mid and high) | eaves, walls and undersides stand out in the shade | GPU about 0.1 ms (computed) | idea, not built; a look decision; **rebuild 2** |
+
+#### Mid
+
+Nobody has played on mid since 10 December (live log), so no number here comes from a player. The order did not change in pass 330.
+
+| # | item | what players get | cost a frame | state |
+|---|---|---|---|---|
+| 1 | **A to E** | as above | - | - |
+| 2 | **Things no longer appear at the cell edge** (OT3-2607) | plants, signposts and barrels are there before one arrives: 5% of the ways into a cell instead of 22%; with 0.003 only 0.4% | main 0.1 to 0.3 ms (computed) | 0.005 built, `0d2b8453e` on `ot3-fan-b6-farshape`; then 0.003, one digit on the page (OT3-2632), after one picture pair |
+| 3 | **Ground drawn once** (OT3-1073) | the same picture, faster | saves 60 to 80 draws in view (counted on high) | built, `cd960fb6b` on a side branch, off (`?groundpass=1`), replaced by rebuild 2 later ([design](ground-in-one-pass.md)) |
+| 4 | **Rebuild 1 and 2** | more frames in towns, room for the rest | main: about 24% less cull and draw from step 1 (19 to 30, computed); **the gate asks for 25: a coin toss**. With the water's second picture about 34% | designed; count first |
+| 5 | **Lamp posts from afar** (OT3-1406) | a town's lamps no longer appear one cell at a time | a few draws a town (guess) | in code, off (`?farlamps=1`); four pictures, then the maintainer |
+| 6 | **Windows that glow at night** (OT3-1245) | towns that look lived in | as on low | **rebuild 2** |
+| 7 | **Cliffs without drawn-out stone** (OT3-1152) | steep slopes near the player look right | GPU, not measured | built, `789775f4b` on a side branch, off (`?steepground=1`) |
+| 8 | **Smoke in the wind, wet ground and puddles** (OT3-1337, OT3-1250) | weather one can feel | GPU, not measured | built on `ot3-fan-b6-weather`, off ([note](wet-ground-and-puddles.md)) |
+| 9 | **Light through windows by day** (OT3-2476) | soft patches and beams in 19 houses so far | GPU, not measured | first version on `ot3-fan-b6-windows`, off ([note](light-through-windows.md)) |
+| 10 | **Grass** (OT3-2585) | meadows | 258 to 393 clumps, 12,000 to 18,000 triangles (computed) | design ([note](grass-made-on-the-gpu.md)); **rebuild 3**; today's grass stays off |
+
+#### High
+
+| # | item | what players get | cost a frame | state |
+|---|---|---|---|---|
+| 1 | **A to E** | as above | - | - |
+| 2 | **Ground drawn once** (OT3-1073) | the same picture, faster | 123 to 132 ground passes in view become 50 to 56 (counted) | as on mid |
+| 3 | **Simpler far objects** (OT3-1128) | the same picture, faster; then true hills far away | GPU: 19 to 30% fewer far triangles (counted), draws unchanged | true hills: merged, off (`?farhills=1`), pictures on 25 December. Simpler objects: side branch only (`?farshape=1`) |
+| 4 | **Rebuild 1 and 2** | the room for 7 to 10 | step 1 alone: about 21% of cull and draw in Balmora (17 to 26, computed, pass 330; pass 329 said 27 to 29 with too few draws a frame). High is not judged by the gate | designed |
+| 5 | **Cliffs without drawn-out stone** (OT3-1152) | as on mid | GPU, not measured | side branch, off |
+| 6 | **Rounder pots, barrels, posts, trunks** (OT3-2501) | no corners on round things | no more draws; triangles up, not measured | built, `4d18e5eab` on a side branch, off (`?meshround=1`, [note](geometry-smoothness.md)); shadows need the rule in the plan |
+| 7 | **Windows that glow at night; lamp posts from afar** | towns at night, near and from a hill | small | rebuild 2; in code, off |
+| 8 | **Grass** (OT3-2585) | meadows | 834 to 1,270 clumps, 38,000 to 57,000 triangles (computed) | **rebuild 3** |
+| 9 | **Light that bounces** (`ot3-fan-b7-bounce`) | rooms and streets that are lit, not only lamps | not known | solver written, nothing uses it ([note](light-in-rooms-bounce.md)); **rebuild 5**; the largest change of all, and the dearest |
+| 10 | **Steady lamp shadows** (part shadow) | shadows by lamplight that do not swing | not known | **rebuild 5** |
+
+**What drops out:** the new build looked at and the first places in pictures (now the condition above), sharp letters on 4K (OT3-1521: look again once smooth edges are seen), fog once on the water's bottom (OT3-1541: merged, `1b9185b32`), merged pieces kept (OT3-2645: merged), small plants at the cell edge on low (low has no far objects, so only rebuild 2 helps). **Just below:** a distance limit for the picture under the water (high: 1.2 to 1.6 ms of main thread in Vivec, computed; an engine line, but rebuild 2 makes it pointless: [`water-refraction-distance.md`](water-refraction-distance.md)), stars on low (`?stars=1`, up to 1.5 ms, computed), clouds without a repeating pattern (OT3-1303), light through leaves (OT3-1219, step 2).
+
+**The order across the tiers:** A to E first, since everyone gets them and they cost nothing. Then what is built and only waits for pictures. The rebuild is the largest single gain in frame time, but nobody sees it by itself; what it makes possible starts with step 2.

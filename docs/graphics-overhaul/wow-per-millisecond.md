@@ -1,5 +1,7 @@
 # What would make a new player say "wow", for each millisecond (pass 343)
 
+> The order of work since pass 357: [`plan-january.md`](plan-january.md).
+
 OT3-1065, notes only, 2026-12-23. The first ten minutes on a mid-range machine, original textures only. It ranks what the notes already hold and adds what they missed. Faults on the way from the ship to Balmora: [`first-ten-minutes.md`](first-ten-minutes.md). The lists for each tier: [`INDEX.md`](INDEX.md), section 1.
 
 **In short:** the best thing we have is built, was approved as an idea, and is on no list: **trees and plants that move in the wind** (`?wind=1`, OT3-1253). It is off on every tier, waiting for a look at its pictures. They exist, and the morning checklist does not ask about them.

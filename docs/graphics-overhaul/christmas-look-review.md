@@ -1,5 +1,7 @@
 # One hour with the Christmas pictures
 
+> The order of work since pass 357: [`plan-january.md`](plan-january.md).
+
 OT3-1065, pass 330, written 2026-12-22 before the build exists. **Nothing here has been seen yet.** Pictures: WebGPU, high tier unless a row says otherwise.
 They lie in `~/opentes3-work/logs/rc-<sha>/pictures/<step>/`; `<sha>` is the new build. **Answers are due on 23 December, 18:00 UTC.** Times are estimates.
 
