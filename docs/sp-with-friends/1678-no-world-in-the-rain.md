@@ -1,0 +1,19 @@
+# 1678: without WebGPU there was no world in the rain: no ground, no houses, no people, only sky and rain
+
+- **Where:** `openmw/components/sceneutil/mwshadowtechnique.cpp` (`createShaders`, `cull`), through the sun gate of OT3-1187
+  (`shadow.cpp` `setSunDirectness`, 02728dfef).
+- **What:** on WebGL2, outdoors, everything that takes shadows is missing while the sky has no sun: overcast, rain, thunder, ash,
+  blight, snow, blizzard, and a night without a moon. Sky, rain, the map and the HUD are drawn. Indoors is right, WebGPU is right.
+- **How to reproduce:** `?renderer=webgl2`, stand outdoors, wait for rain. Seen on 1152f3dc in s1481, pictures 20 to 25 (thunder).
+- **Who:** every player whose browser gets WebGL2, with shadows on, about a third of the weather. **Severity:** high.
+- **Live:** yes, by reading: 8093645c (9 December) is the first release with the gate, and has the same texture. 16cdd7c51 has not.
+  Live it is worse: a room entered from such weather keeps the shadow pass off (OT3-2469, mended since), so it is empty too.
+- **Root cause:** while the shadow pass is off, the shadow samplers get a stand-in. That was a 1x1 RGBA8 picture. WebGL refuses a draw
+  whose `sampler2DShadow` meets a colour texture (`INVALID_OPERATION`, "Mismatch between texture format and sampler type"), and
+  drops it. Before the gate, only an interior with indoor shadows switched off met it, and no player had that by default.
+- **Fix (OT3-2909, engine):** the stand-in is `createLitShadowMap()`, the 1x1 depth map that water, sky and the local map use.
+- **Proof:** the refusal measured in Chromium 159: RGBA8 `0x502` and nothing drawn, with and without the comparison; DEPTH_COMPONENT32F
+  no error, reads as lit. `server/test/shadowsamplerdepth1678.test.ts` fails on the old source. The file passes the syntax check.
+  **Not run in the game:** s2205 plays it and needs the next engine build.
+- **Left:** a frame in which no shadow map could be made while shadows are on (a view that is not a number, finding 1398) binds no
+  stand-in; WebGL draws it, in shade.

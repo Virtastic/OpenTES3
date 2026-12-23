@@ -1932,13 +1932,9 @@ void MWShadowTechnique::createShaders()
         _fallbackBaseTexture->setFilter(osg::Texture2D::MIN_FILTER,osg::Texture2D::NEAREST);
         _fallbackBaseTexture->setFilter(osg::Texture2D::MAG_FILTER,osg::Texture2D::NEAREST);
 
-        _fallbackShadowMapTexture = new osg::Texture2D(image.get());
-        _fallbackShadowMapTexture->setWrap(osg::Texture2D::WRAP_S,osg::Texture2D::REPEAT);
-        _fallbackShadowMapTexture->setWrap(osg::Texture2D::WRAP_T,osg::Texture2D::REPEAT);
-        _fallbackShadowMapTexture->setFilter(osg::Texture2D::MIN_FILTER,osg::Texture2D::NEAREST);
-        _fallbackShadowMapTexture->setFilter(osg::Texture2D::MAG_FILTER,osg::Texture2D::NEAREST);
-        _fallbackShadowMapTexture->setShadowComparison(true);
-        _fallbackShadowMapTexture->setShadowCompareFunc(osg::Texture::ShadowCompareFunc::ALWAYS);
+        // OT3-2909, finding 1678: a depth texture. WebGL refuses every draw whose sampler2DShadow meets a colour one, and this
+        // is bound for everything that takes shadows while there are none (rain, any sky without a sun, a moonless night).
+        _fallbackShadowMapTexture = createLitShadowMap();
 
     }
 
