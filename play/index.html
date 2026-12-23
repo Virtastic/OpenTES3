@@ -9213,6 +9213,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 /* Handle picker: above the BOOT LOADING SCREEN (9000), not just the tour: the session holds at
    ProfileNeeded and never reaches Joined, so the loading screen is still up when this appears and
    would swallow every click. */
+/* Finding 1941: a box taller than the screen scrolls, from its top (margin:auto, not the centring, which cuts both
+   ends). A confirmation keeps its buttons in view: its text scrolls. */
+#omw-uname, #omw-tour, #omw-ask, .omw-modal{ overflow-y:auto; }
+#omw-uname .panel, #omw-tour .panel, #omw-ask .panel, .omw-modal .omw-box{ margin:auto; }
+#omw-ask p{ max-height:max(3.9em, calc(100vh - 280px)); overflow-y:auto; overflow-wrap:break-word; }
+.omw-modal p{ overflow-wrap:break-word; }
 #omw-uname{ position:fixed; inset:0; z-index:9500; display:flex; align-items:center; justify-content:center;
   background:rgba(8,7,5,.82); backdrop-filter:blur(3px); }
 #omw-uname .panel, #omw-tour .panel, #omw-ask .panel{ position:relative; box-sizing:border-box; text-align:center; }
@@ -11538,7 +11544,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // open, Esc closed Social under the dialog and Enter opened chat instead of answering.
       function key(e){
         var a = omwAskKey(e);
-        if (a){ e.preventDefault(); done(a === 'yes'); }
+        if (a){ e.preventDefault(); done(a === 'yes'); return; }
+        var by = { ArrowDown: 40, ArrowUp: -40, PageDown: 120, PageUp: -120 }[e.key]; // a long list (finding 1941)
+        if (by && e.target !== field) bodyEl.scrollTop += by;
       }
       yes.onclick = function(){ done(true); };
       no.onclick = function(){ done(false); };

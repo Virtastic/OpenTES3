@@ -26,3 +26,12 @@ test('1940: the open chat stays on the screen, and its channel tabs take a secon
   assert.equal(css('#omw-chat .bar')['flex'], 'none', 'the tabs, the field and the x do not');
   assert.equal(css('#omw-chat .chans')['flex-wrap'], 'wrap');
 });
+
+test('1941: a message box taller than the screen can be scrolled to its buttons', opts, () => {
+  for (const [sheet, box] of [['#omw-ask', '#omw-ask .panel'], ['#omw-uname', '#omw-uname .panel'], ['#omw-tour', '#omw-tour .panel'], ['.omw-modal', '.omw-modal .omw-box']] as const) {
+    assert.equal(css(sheet)['overflow-y'], 'auto', sheet);
+    assert.equal(css(box)['margin'], 'auto', `${box}: centring alone cuts the top off, where no scrolling reaches`);
+  }
+  const p = css('#omw-ask p');
+  assert.ok(p['overflow-y'] === 'auto' && /100vh/.test(p['max-height'] ?? ''), 'a long list scrolls above Cancel and Accept');
+});
