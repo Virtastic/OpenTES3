@@ -390,6 +390,12 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     } finally { for (const { c } of pair) if (!c.closed) c.close(); }
   };
 
+  /** Before anybody's things are counted: what was credited to them in a talk comes 1.5 s later (finding 2220). */
+  const onTheWay = (c: ModelClient): string[] => ((world.server.roster.get(c.playerId)?.owedGives ?? []) as { id: string; held?: unknown }[]).filter((g) => g.held !== undefined).map((g) => lc(g.id));
+  const allCame = async (c: ModelClient): Promise<void> => {
+    for (const until = Date.now() + 5_000; onTheWay(c).length > 0 && Date.now() < until;) await nap(20);
+    await nap(50);
+  };
   /** The leader's quest with a friend: gone over step `drop`, or (late) not there before it. `got`: what was handed to each. */
   const run = async (plan: Plan, drop: number | null, late = false, got?: (lead: Record<string, number>, mate: Record<string, number>) => void): Promise<string[]> => {
     const id = ++n, bad: string[] = [], beside: string[] = [];
@@ -411,6 +417,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
           continue;
         }
         if (late && i === drop) together();
+        const coming = gone ? new Set(onTheWay(mate)) : [];
         if (gone) { mate.close(); await mate.tc.closed; }
         else {
           if (s.cell && s.pos) await mate.go(s.cell, s.pos);
@@ -429,6 +436,8 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
           mate = await joined(was.name, true);
           await mate.cameBack(was);
           for (const [i, k] of Object.entries(was.me.gained)) mate.me.gained[i] = (mate.me.gained[i] ?? 0) + k;
+          // What was still on its way when they left is in their pack now, and was never told to a page.
+          for (const i of coming) mate.me.gained[i] = (mate.me.gained[i] ?? 0) + Math.max(0, (mate.me.items[i] ?? 0) - (was.me.items[i] ?? 0));
           continue;
         }
         // The first line of a quest is each one's own, and so is whatever credit leaves to them. Beside the leader they see
@@ -454,6 +463,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       for (const [npc, n] of Object.entries(lead.me.liked)) mate.me.liked[npc] = Math.max(n, mate.me.liked[npc] ?? 0);
       const left = await finish(mate, plan);
       if (left) bad.push([left, ...beside].join(' '));
+      if (got) await allCame(mate);
       got?.(lead.me.gained, mate.me.gained);
       return bad;
     } finally { if (!lead.closed) lead.close(); if (!mate.closed) mate.close(); }
@@ -797,6 +807,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
         if (how === 'relay' && since >= 0 && turn === since + 3) {
           say(`the first goes home at ${todo(crew[0]!)[0]?.plan.id ?? 'the end'}`);
           social.partyLeave(who(crew[0]!.c).accountKey);
+          await allCame(crew[0]!.c);
           crew[0]!.here = false; crew[0]!.got = got(crew[0]!);
           crew[0]!.c.close(); await crew[0]!.c.tc.closed;
         }
@@ -831,6 +842,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       for (const m of crew) {
         if (m.c.closed) { const was = m.c; m.c = await joined(was.name, true); inTheLine(line, m.c); await m.c.cameBack(was); }
         bad.push(...await goesBack(m.c, line, m.name));
+        await allCame(m.c);
         const have = got(m), dead = gone(m.c);
         for (const q of quests) {
           const theirs = m.c.me.journal[q] ?? -1, whole = lone.me.journal[q] ?? -1;
