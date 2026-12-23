@@ -6954,8 +6954,12 @@ export class WorldState {
     // session names no more than MAX_FAR_ENABLE_CELLS distinct far cells. An interior needs
     // no prior visit (backlog 384): a quest enable into a never-visited interior is the
     // ordinary case, and refusing it left the enable on one client only.
+    // Finding 2002: a take the game made before the ask (a window was open, the book's own window, a shelf) is in the pack already, and is
+    // said again after a dead line, from wherever they have walked to meanwhile.
+    const inPack = name === 'ObjectTakeRequest' && body.get('native') === true;
+    const again = inPack && (player.replaysUntil ?? 0) > Date.now();
     const farOk = name === 'ObjectEnabled' && (player.system === true || this.farEnableAllowed(player, cellKey, body.get('enabled') === false));
-    if (!player.system && !fare && !farOk && !cellsVisible(player.cellKey, cellKey) && !((name === 'ContainerOpRequest' || name === 'BarterDone') && this.sawCell(player, cellKey))) {
+    if (!player.system && !fare && !farOk && !cellsVisible(player.cellKey, cellKey) && !((name === 'ContainerOpRequest' || name === 'BarterDone' || inPack) && this.sawCell(player, cellKey))) {
       log('warn', 'object.out_of_reach', { from: player.name, name, at: player.cellKey ?? null, cellKey });
       return undefined;
     }
@@ -6991,7 +6995,7 @@ export class WorldState {
         // reach: a dropped or spawned item lifted with it was refused and the player flagged.
         const telekinetic = (name === 'ObjectTakeRequest' || name === 'ObjectLock')
           && d2 > OBJECT_REACH * OBJECT_REACH && d2 <= LOOSE_TELEKINESIS_REACH * LOOSE_TELEKINESIS_REACH;
-        if (telekinetic) {
+        if (telekinetic || (again && d2 > OBJECT_REACH * OBJECT_REACH)) {
           metrics.wireChecks.inc({ check: 'reach', result: 'observed' });
           log('info', 'object.telekinetic_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(Math.sqrt(d2)) });
         } else if (d2 > OBJECT_REACH * OBJECT_REACH) {
@@ -7013,7 +7017,7 @@ export class WorldState {
       if (at && pose && !this.tradingIn(player, name, cellKey) && !this.scriptsHand(name, cellKey, ref.key, body) && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
         const d = Math.sqrt((at.x - pose.x) ** 2 + (at.y - pose.y) ** 2 + (at.z - pose.z) ** 2);
         if (d > REACH_NEAR) {
-          const refuse = this.reachCheck === 'enforce' && d > REACH_FAR;
+          const refuse = this.reachCheck === 'enforce' && d > REACH_FAR && !again;
           metrics.wireChecks.inc({ check: 'reach', result: refuse ? 'refused' : 'observed' });
           log(refuse ? 'warn' : 'info', 'object.content_out_of_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(d), refused: refuse });
           if (refuse) { this.moderationNote?.(player.accountKey, 'object_reach'); return undefined; }

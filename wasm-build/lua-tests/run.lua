@@ -26287,6 +26287,47 @@ do
   picks = { { ref = { id = 'x1' }, content = false, recordId = 'misc_com_bucket_01', count = 1, cellKey = '-2,-10' } }
   objects.pollWindowPickups(4.5)
   check('an unaddressable object is not asked for', #takes() == 2)
+  do -- Finding 2002: the line was dead. The ask is kept and said again; its answer is still ours after the reconnect.
+    local ob, now = require('scripts.mp.outbox'), env.now
+    local realPending, realSend, held, sent = ob.pendingBy, ob.send, {}, {}
+    ob.pendingBy = function(name) return name == 'ObjectTakeRequest' and held or {} end
+    ob.send = function(name, body) sent[#sent + 1] = name; if name == 'ObjectTakeRequest' then held[body.opId] = body end end
+    local cup = { id = 'c9', recordId = 'misc_com_metal_goblet_01', count = 0, isValid = function() return true end }
+    local function pick(rec, n)
+      cup.recordId = rec
+      picks = { { ref = cup, content = true, recordId = rec, count = n, cellKey = '-2,-10' } }
+      objects.pollWindowPickups(now())
+      local last
+      for id in pairs(held) do last = math.max(last or 0, id) end
+      return last
+    end
+    pack, removed = { { recordId = 'cup', count = 1 } }, {}
+    local op = pick('cup', 1)
+    check('finding 2002: a thing picked up with a window open is said until it is heard', #sent == 1 and op ~= nil and #takes() == 2, tostring(#sent))
+    env.advance(11)
+    objects.tick(now())
+    objects.reset() objects.reset() -- every state short of Joined
+    objects.handlers.MP_ObjectTakeResult({ opId = op, ok = false, reason = 'gone' })
+    check('finding 2002: ...and refused after the reconnect it leaves the pack', removed[1] == 'cupx1' and #removed == 1, tostring(removed[1]))
+    check('finding 2002: ...with nothing owed for it', objects.undoPaid('cup', 1) == 0)
+    -- Taken, then dropped or put away on the same dead line: both refused, it is still where it lay.
+    pack = {}
+    op = pick('cup', 1)
+    objects.reset()
+    objects.handlers.MP_ObjectTakeResult({ opId = op, ok = false, reason = 'gone' })
+    check('finding 2002: ...what had left the pack again is not given back with the next refusal', objects.undoPaid('cup', 1) == 1)
+    pack, removed = { { recordId = 'gold_001', count = 80 } }, {}
+    op = pick('gold_025', 30)
+    objects.handlers.MP_ObjectTakeResult({ opId = op, ok = false, reason = 'gone' })
+    check('finding 2002: a refused pile leaves the purse', removed[1] == 'gold_001x30', tostring(removed[1]))
+    pack, removed = { { recordId = 'cup', count = 1 } }, {}
+    op = pick('cup', 1)
+    held = {} -- heard, and its answer lost with the line: the server does not answer it twice
+    objects.reset()
+    objects.handlers.MP_ObjectTakeResult({ opId = op, ok = false, reason = 'gone' })
+    check('finding 2002: one the server has heard is settled and stays in the pack', #removed == 0)
+    ob.pendingBy, ob.send = realPending, realSend
+  end
 
   -- the census office and the prison ship are each character's own: nothing to ask
   picks = { { ref = { id = 'c1' }, content = true, recordId = 'misc_imp_silverware_bowl', count = 1, cellKey = 'seyda neen, census and excise office' } }
@@ -26422,7 +26463,7 @@ do
     local src, n, marked = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a'), 0, 0
     for at in src:gmatch('taken = { rec = ()') do
       n = n + 1
-      local to = src:find("}", src:find("mp.sendEvent('ObjectTakeRequest'", at, true), true)
+      local to = src:find("}", src:find("outbox.send('ObjectTakeRequest'", at, true) or at, true) -- finding 2002: and by the outbox
       if src:sub(at, to):find('native = true', 1, true) then marked = marked + 1 end
     end
     check('finding 915: every take of something already in the pack says so', n == 4 and marked == 4, marked .. ' of ' .. n)
@@ -26707,6 +26748,35 @@ do
     check('finding 1501: a trade said again is settled at its last answer: the refused thing\'s price goes back', purse.count == 80 and w.settled == true,
       tostring(purse.count))
     ob.pendingBy, ty.Actor.inventory, wmod.createObject, ty.Miscellaneous.record = wasPending, realInv, realCreate, realRecord
+  end
+  -- Finding 2002: a cup off the shelf, bought as the line died: the price waits for the answer, however late it comes.
+  do
+    local ob, wmod, now = require('scripts.mp.outbox'), package.loaded['openmw.world'], env.now
+    local wasPending, wasSend, realInv, realCreate, held, last, made = ob.pendingBy, ob.send, ty.Actor.inventory, wmod.createObject, {}, nil, 0
+    ob.pendingBy = function(name) return name == 'ObjectTakeRequest' and held or {} end
+    ob.send = function(name, body) if name == 'ObjectTakeRequest' then held[body.opId] = body; last = body.opId end end
+    local cup = { recordId = 'cup', count = 1, remove = function(it, n) it.count = it.count - n end }
+    ty.Actor.inventory = function() return { getAll = function() return { cup } end, find = function(_, id) return id == 'cup' and cup or nil end } end
+    wmod.createObject = function(id, n) if id == 'gold_001' then made = made + n end return { moveInto = function() end } end
+    ty.Miscellaneous = ty.Miscellaneous or {}
+    local realRecord = ty.Miscellaneous.record
+    ty.Miscellaneous.record = function() return { value = 60 } end
+    local shelf = { id = 's2002', recordId = 'cup', count = 0, contentFile = 'morrowind.esm', isValid = function() return false end }
+    local w = { live = true, gold = 500, obj = merchant }
+    objects.reportOwnedSources({ obj = merchant, pack = { gold_001 = 100 }, stock = {}, owned = { crates = {}, shelf = { { obj = shelf, rec = 'cup', n = 1,
+      ck = "Seyda Neen, Arrille's Tradehouse", addr = { ref = shelf } } } } }, { gold_001 = 40, cup = 1 }, w)
+    w.closed, w.goldDelta, w.deadline = true, 60, now() + 10
+    objects.barterSettleCheck(w)
+    env.advance(11)
+    objects.tick(now())
+    check('finding 2002: a purchase off the shelf nobody has heard yet is not settled', last ~= nil and w.settled ~= true)
+    objects.reset() objects.reset()
+    env.advance(9)
+    objects.tick(now())
+    objects.handlers.MP_ObjectTakeResult({ opId = last, ok = false, reason = 'gone' })
+    check('finding 2002: ...and refused after the reconnect the cup goes back and the price comes back', w.settled == true and made == 60 and cup.count == 0,
+      tostring(w.settled) .. '/' .. made .. '/' .. cup.count)
+    ob.pendingBy, ob.send, ty.Actor.inventory, wmod.createObject, ty.Miscellaneous.record = wasPending, wasSend, realInv, realCreate, realRecord
   end
   check('the crates and shelves are said before the merchant\'s watch is let go',
     (bc:find("'barterClose.ownedSources'", 1, true) or 1e9) < (bc:find('for id, watch in pairs(containerWatch)', 1, true) or 0))
@@ -29998,6 +30068,9 @@ do
         check('finding 1502: a page that dropped keeps its unheard puts, drops, takes and trades', pack.Ring_Keley == 3 and pack.gold_001 == 405,
             tostring(pack.Ring_Keley) .. '/' .. tostring(pack.gold_001))
         check('finding 1502: ...of the ids the server moved only', pack.shield == nil)
+        s.ob.send('ObjectTakeRequest', { opId = 10, itemId = 'Ring_Keley', n = 1, native = true })
+        pack = has(rc.withStoredPack(rec(), s.ob, 5, nil, only))
+        check('finding 2002: ...and what it picked up with a window open', pack.Ring_Keley == 4, tostring(pack.Ring_Keley))
         s.ob.send('ObjectSpawnRequest', { tempId = 8, recordId = 'Gold_025', count = 50, fromInventory = true })
         s.ob.send('ObjectSpawnRequest', { tempId = 9, recordId = 'gold_100', count = 100, fromInventory = true })
         pack = has(rc.withStoredPack(rec(), s.ob, 5, nil, only))

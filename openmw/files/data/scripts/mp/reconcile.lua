@@ -935,6 +935,9 @@ function R.withStoredPack(list, outbox, since, gives, only)
         for _, b in ipairs(read('ObjectSpawnRequest', since)) do
             if b.fromInventory == true and type(b.count) == 'number' then add(R.packId(b.recordId), -b.count) end
         end
+        for _, b in ipairs(read('ObjectTakeRequest', since)) do -- finding 2002: it is in the pack already
+            if b.native == true and type(b.n) == 'number' then add(R.packId(b.itemId), b.n) end
+        end
         for _, b in ipairs(read('BarterDone', since)) do add('gold_001', b.gold) end
     end
     if not only then outbox.storedTaken('PlayerItemAcquired', 'ItemGain') end

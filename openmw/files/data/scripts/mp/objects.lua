@@ -1084,6 +1084,8 @@ end
 -- opened: that was our take, already made natively, so the server is asked now. A refusal
 -- removes the copy again (MP_ObjectTakeResult). Gone with no gain in the pack: someone else
 -- took it, or a script removed it, and there is nothing of ours to report.
+-- Finding 2002: what the game has moved into the pack before the server is asked (`native`) is said until it is heard, like a chest's take:
+-- said once into a dead line, it was in the pack and still in the world. A click asks first and moves nothing: that one is asked once.
 function objects.pollBookReads(now)
     for id, r in pairs(bookReads) do
         -- Finding 140: a Take that does not stack (no copy of the book in the pack yet) is not a
@@ -1106,7 +1108,7 @@ function objects.pollBookReads(now)
                 for k, v in pairs(r.addr) do body[k] = v end
                 body.itemId = worldmp.toNet(r.rec)
                 body.n = math.floor(gained)
-                mp.sendEvent('ObjectTakeRequest', body)
+                outbox.send('ObjectTakeRequest', body) -- finding 2002
             end
         elseif now - r.at > BOOK_READ_WATCH_S then
             bookReads[id] = nil -- read and put down, long ago
@@ -1147,7 +1149,7 @@ function objects.pollWindowPickups(now)
                 for k, v in pairs(addr) do body[k] = v end
                 body.itemId = worldmp.toNet(pk.recordId)
                 body.n = n
-                mp.sendEvent('ObjectTakeRequest', body)
+                outbox.send('ObjectTakeRequest', body) -- finding 2002
             end
         end
     end
@@ -1168,7 +1170,7 @@ end
 local function askUnackedTake(u, netId)
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = u.obj, at = core.getRealTime(), taken = { rec = u.rec, n = u.n } }
-    mp.sendEvent('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId, native = true, -- finding 915
+    outbox.send('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId, native = true, -- findings 915, 2002
         itemId = worldmp.toNet(u.rec), n = u.n })
 end
 
@@ -1615,7 +1617,7 @@ function objects.reportOwnedSources(session, packNow, linkWatch)
             end
             local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n, native = true } -- finding 915
             for k, v in pairs(s.addr) do body[k] = v end
-            mp.sendEvent('ObjectTakeRequest', body)
+            outbox.send('ObjectTakeRequest', body) -- finding 2002
         end
     end
     if #t.crates + #t.shelf > 0 then
@@ -1967,7 +1969,11 @@ function objects.barterSettleCheck(w)
     end
     -- OT3-1063 finding 114: a shelf purchase's take (ObjectTakeRequest) is waited for too.
     for _, id in ipairs(w.takes or {}) do
-        if pendingTakes[id] then barterOpen[w] = true return end
+        if pendingTakes[id] then
+            if pendingTakes[id].kept then w.deadline = core.getRealTime() + BARTER_SETTLE_S end -- finding 2002
+            barterOpen[w] = true
+            return
+        end
     end
     settleBarter(w)
 end
@@ -2504,15 +2510,16 @@ handlers.MP_ObjectTakeResult = function(data)
         -- the pack (the world copy returns with the cell's next load; a net one was someone else's).
         if op.taken then
             local player = deps.playerFn()
-            local back = 0
+            local back, packed = 0, reconcile.packId(op.taken.rec) -- a pile is coins in the pack (finding 1496)
             local okR, err = pcall(function()
-                local item = types.Actor.inventory(player):find(op.taken.rec)
+                local item = types.Actor.inventory(player):find(packed)
                 if item then
                     back = math.min(op.taken.n, item.count)
                     item:remove(back)
                 end
             end)
             objects.unmarkStolen(player, op.taken.rec, back, op.taken.owner)
+            if op.kept then objects.undoOwes(packed, op.taken.n - back) end -- finding 2002: put away or dropped since
             print(string.format('[mp] native take refused (%s): %s x %s %s', tostring(data.reason), tostring(op.taken.rec),
                 guard.int(op.taken.n), okR and 'removed from the pack' or ('NOT removed: ' .. tostring(err))))
         end
@@ -4078,6 +4085,8 @@ function objects.tick(now)
             if now >= (w.deadline or 0) then
                 local unheard, waits = outbox.pendingBy('ContainerOpRequest', 'opId'), false
                 for _, id in ipairs(w.ops or {}) do waits = waits or (pendingOps[id] ~= nil and not pendingOps[id].resolved and unheard[id] ~= nil) end
+                local takes = outbox.pendingBy('ObjectTakeRequest', 'opId') -- finding 2002
+                for _, id in ipairs(w.takes or {}) do waits = waits or (pendingTakes[id] ~= nil and takes[id] ~= nil) end
                 if waits then w.deadline = now + BARTER_SETTLE_S -- finding 1501: nobody heard it yet
                 else settleBarter(w) end -- an op never answered: settle what we know
             end
@@ -4207,7 +4216,10 @@ function objects.tick(now)
         end
     end
     for opId, op in pairs(pendingTakes) do
-        if now - op.at > 10 then pendingTakes[opId] = nil end -- an unanswered take is a native no-op
+        if now - op.at > 10 then
+            if op.taken and outbox.pendingBy('ObjectTakeRequest', 'opId')[opId] then op.at = now -- finding 2002: not heard yet
+            else pendingTakes[opId] = nil end -- an unanswered take is a native no-op
+        end
     end
     guard.step('objects.windowPickups', function() objects.pollWindowPickups(now) end) -- finding 060, before the book reads
     guard.step('objects.bookReads', function() objects.pollBookReads(now) end) -- OT3-600
@@ -4390,7 +4402,11 @@ function objects.reset()
     end
     pendingOps = keptOps
     recentPickups = {}
-    pendingTakes = {}
+    local heldTakes, keptTakes = outbox.pendingBy('ObjectTakeRequest', 'opId'), {} -- finding 2002: and what was taken before the ask
+    for opId, op in pairs(pendingTakes) do
+        if heldTakes[opId] then keptTakes[opId] = op op.kept = true op.at = core.getRealTime() end
+    end
+    pendingTakes = keptTakes
     bookReads = {} -- OT3-600
     unackedTakes = {} -- finding 074
     doorPending = {}

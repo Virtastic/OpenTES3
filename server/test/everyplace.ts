@@ -36,7 +36,8 @@ type Entry = { seq: number; name: string; body: Json; stored?: true };
 type Item = { id: string; n: number };
 /** How far a message gets: the server hears it and the page its answer; the page is deaf; nobody hears it. */
 export type Line = 'live' | 'deaf' | 'dead';
-export type Rules = { warmMoves: boolean; opFirst: boolean };
+/** `grabOnce`: today's page before finding 2002, which says a take made with a window open once and then forgets it. */
+export type Rules = { warmMoves: boolean; opFirst: boolean; grabOnce?: boolean };
 
 export class Mover {
   pack = new Map<string, number>();
@@ -49,12 +50,15 @@ export class Mover {
   /** Messages that still get through before the line dies; undefined: it holds. */
   left: number | undefined;
   op = 0;
+  /** Where they stand, along x; things are laid down there. */
+  x = 4096;
   read = 0;
   had = new Set<string>();
   /** What lies on the floor by our own hand and has a name: tempId -> [id, n, cell], net -> the same. */
   temp = new Map<number, [string, number, string]>();
   floor = new Map<number, [string, number, string]>();
   asks = new Map<number, [string, number, number | undefined]>();
+  grabs = new Map<number, [string, number]>();
   pendingOps = new Map<number, { op: string; id: string; n: number }>();
   chests = new Map<number, Map<string, number>>();
   loose = new Set(LOOSE.map(([i]) => i));
@@ -101,7 +105,7 @@ export class Mover {
   async drop(id: string, n: number): Promise<void> {
     const tempId = ++this.op;
     this.add(id, -n); this.temp.set(tempId, [id, n, this.cell]);
-    this.one('ObjectSpawnRequest', { tempId, recordId: id, cellKey: this.cell, x: 4096, y: 4096, z: 0, rotZ: 0, count: n, fromInventory: true });
+    this.one('ObjectSpawnRequest', { tempId, recordId: id, cellKey: this.cell, x: this.x, y: 4096, z: 0, rotZ: 0, count: n, fromInventory: true });
     this.declare();
     await this.answers();
   }
@@ -110,6 +114,17 @@ export class Mover {
     const [id, n] = net !== undefined ? this.floor.get(net)! : [RING, 1];
     this.asks.set(opId, [id, n, 'loose' in what ? what.loose : -net!]);
     this.wire('ObjectTakeRequest', { opId, cellKey: this.cell, itemId: id, n, ...(net !== undefined ? { net } : { ref: contentRef((what as { loose: number }).loose) }) });
+    await this.answers();
+  }
+  /** Finding 2002: taken by the game first (a window was open, or it was the book in its own window), told afterwards. */
+  async grab(what: { net: number } | { loose: number }): Promise<void> {
+    const opId = ++this.op, net = 'net' in what ? what.net : undefined;
+    const [id, n] = net !== undefined ? this.floor.get(net)! : [RING, 1];
+    this.add(id, n);
+    if (net !== undefined) this.floor.delete(net); else this.loose.delete((what as { loose: number }).loose);
+    this.grabs.set(opId, [id, n]);
+    const body = { opId, cellKey: this.cell, itemId: id, n, native: true, ...(net !== undefined ? { net } : { ref: contentRef((what as { loose: number }).loose) }) };
+    this.gained(id, n, () => { if (this.rules.grabOnce) this.wire('ObjectTakeRequest', body); else this.one('ObjectTakeRequest', body); }, 0);
     await this.answers();
   }
   async quest(): Promise<void> { // a line: the stage, the ring, the gold
@@ -123,7 +138,7 @@ export class Mover {
   async go(cell: string): Promise<void> {
     this.cell = cell;
     if (this.line === 'dead' || (this.left ?? 1) <= 0) { this.line = 'dead'; return; }
-    this.c.sendCellChange(cell, 4096, 4096, 0);
+    this.c.sendCellChange(cell, this.x, 4096, 0);
     await this.answers();
   }
   /** What the server said reaches the page (not a deaf one). */
@@ -149,6 +164,9 @@ export class Mover {
         if (t && name === 'ObjectSpawnAck') this.floor.set(v['netId'] as number, t);
         else if (t) { this.log.push(`refused drop ${t[0]}: ${String(v['reason'])}`); this.add(t[0], t[1] - this.paid(t[0], t[1])); changed = true; }
       } else if (name === 'ObjectTakeResult') {
+        const g = this.grabs.get(v['opId'] as number);
+        this.grabs.delete(v['opId'] as number);
+        if (g && v['ok'] !== true) { this.log.push(`refused grab ${g[0]}: ${String(v['reason'])}`); const out = Math.min(g[1], this.have(g[0])); this.add(g[0], -out); this.owes.set(g[0], g[1] - out); changed = true; }
         const a = this.asks.get(v['opId'] as number);
         this.asks.delete(v['opId'] as number);
         if (!a) continue;
@@ -199,15 +217,16 @@ export class Mover {
     const oseq = ((hi['flags'] as Json)['oseq'] as number | undefined) ?? 0;
     if (fresh) { // outbox.storedBody: only what outlives a page
       this.queue = this.queue.filter((e) => DURABLE.has(e.name) || (e.name === 'PlayerItemAcquired' && e.body['script'] === true)).map((e) => ({ ...e, stored: true as const }));
-      this.had = new Set(); this.pendingOps.clear(); this.temp.clear(); this.asks.clear();
+      this.had = new Set(); this.pendingOps.clear(); this.temp.clear(); this.asks.clear(); this.grabs.clear();
     }
     this.queue = this.queue.filter((e) => e.seq > oseq);
     if (fresh) this.seq = Math.max(oseq, ...this.queue.map((e) => e.seq)); else this.seq = Math.max(this.seq, oseq);
     this.restore(hi['playerRecord'] as Json, fresh);
+    if (this.rules.grabOnce) this.grabs.clear();
     for (const o of [...this.asks.keys()]) this.asks.delete(o); // an ask that was not answered is not asked again
     c.sendJson({ t: 'SessionReady' });
     for (const e of this.queue) { delete e.stored; this.c.sendEvent(e.name, e.body as never); }
-    c.sendCellChange(this.cell, 4096, 4096, 0);
+    c.sendCellChange(this.cell, this.x, 4096, 0);
     await until(() => this.w.server.roster.inWorld().some((p) => p.name === this.name && p.cellKey === this.cell), `${this.name} is back`);
     const me = this.w.server.roster.inWorld().find((p) => p.name === this.name)!;
     me.lastInputAt = me.lastActivityAt = Date.now();
@@ -228,6 +247,7 @@ export class Mover {
       if (e.name === 'PlayerItemAcquired' && b.script) { const use = Math.min(b.n, counted.get(b.id) ?? 0); counted.set(b.id, (counted.get(b.id) ?? 0) - use); delta(b.id, b.n - use); }
       if (this.rules.warmMoves && only) {
         if (e.name === 'ContainerOpRequest' && b.op !== 'gold') delta(b.itemId!, b.op === 'take' ? b.n : -b.n);
+        if (e.name === 'ObjectTakeRequest') delta(b.itemId!, b.n);
         if (e.name === 'BarterDone') delta(GOLD, (e.body as { gold: number }).gold);
         if (e.name === 'ObjectSpawnRequest') delta(b.recordId!, -b.count!);
       }
@@ -288,7 +308,9 @@ export async function play(t: TestContext, m: Mover, acts: string): Promise<void
     else if (op === 'drop') await m.drop(a!, Number(b));
     else if (op === 'quest') await m.quest();
     else if (op === 'loose') await m.pick({ loose: Number(a) });
+    else if (op === 'grab') { if (a) await m.grab({ loose: Number(a) }); else for (const [net] of [...m.floor]) await m.grab({ net }); }
     else if (op === 'pickup') { for (const [net] of m.floor) await m.pick({ net }); }
+    else if (op === 'walk') m.x = Number(a);
     else if (op === 'go') await m.go(a === 'house' ? HOUSE : GROUP_CELL);
     else if (op === 'left') m.left = Number(a);
     else if (op === 'lose') await m.lose();
