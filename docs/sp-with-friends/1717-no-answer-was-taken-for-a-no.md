@@ -32,8 +32,8 @@
   Firefox against a stand-in server without the game: silent once, in after 9.8 s with the hosted files; silent twice,
   the message after 29.7 s, OK, Play, in. The ownership check and the game page: only in the tests.
 - **In a game run:** s2147 has a beat for 1 (the server fails once at that question, on the browser's own character screen, against a
-  stand-in server). The beat alone, in Chromium: passes on today's page, fails on the page before the fix. Not run in the
-  harness yet.
+  stand-in server). The beat alone, in Chromium: passes on today's page, fails on the page before the fix. It
+  passed in the harness on 2026-12-23 (build 65b8c54f, WebGPU, first attempt).
 - **Needs** finding 1638 (that first answer): without it everybody who comes right after a restart reads the message.
 - **Ships with:** the page (engine image). The live build 8093645c has all six (1 without the time limit; the
   cookie of 5 is not renewed there at all, finding 586).
