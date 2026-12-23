@@ -11,7 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -72,6 +72,29 @@ test('the ash storm and the blight carry retail Morrowind.ini values (OT3-1009)'
       Weather_Blight_Ambient_Loop_Sound_ID: 'Blight', Weather_Blight_Cloud_Texture: 'Tx_Sky_Blight.dds',
     };
     for (const [k, v] of Object.entries(want)) assert.equal(fb.get(k), v, `${cfg}: ${k}`);
+  }
+});
+
+// OT3-1065 pass 332: Bloodmoon's cloud pictures are Tx_BM_Sky_*. The cfgs named Tx_Sky_Snow and Tx_Sky_Blizzard, which are in no
+// retail archive: the engine then draws its magenta warning picture as the clouds of every snowfall.
+test("snow and blizzard name Bloodmoon's cloud pictures, and every weather's picture is in a retail archive", opts, () => {
+  const archives = ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((a) => join(ROOT, 'play', 'mwdata', a)).filter((p) => existsSync(p));
+  const names = archives.map((p) => { // a TES3 archive starts with its directory: 12 bytes, 12 a file, then the names
+    const fd = openSync(p, 'r'), head = Buffer.alloc(12);
+    readSync(fd, head, 0, 12, 0);
+    const dir = Buffer.alloc(head.readUInt32LE(4));
+    readSync(fd, dir, 0, dir.length, 12);
+    closeSync(fd);
+    return dir.toString('latin1').toLowerCase();
+  }).join('\0');
+  for (const cfg of CFGS) {
+    const fb = fallbacks(readFileSync(join(ROOT, cfg), 'utf8'));
+    assert.equal(fb.get('Weather_Snow_Cloud_Texture'), 'Tx_BM_Sky_Snow.dds', cfg);
+    assert.equal(fb.get('Weather_Blizzard_Cloud_Texture'), 'Tx_BM_Sky_Blizzard.dds', cfg);
+    if (archives.length === 3) for (const w of engineWeathers()) {
+      const file = `textures\\${String(fb.get(`Weather_${w}_Cloud_Texture`)).toLowerCase()}`;
+      assert.ok(names.includes(`${file}\0`), `${cfg}: ${w}'s cloud picture ${file} is in no retail archive`);
+    }
   }
 });
 
