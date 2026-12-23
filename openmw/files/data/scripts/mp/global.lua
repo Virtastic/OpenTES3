@@ -3594,6 +3594,11 @@ local eventHandlers = {
         if not player then return end
         for _, item in ipairs(types.Actor.inventory(player):getAll()) do
             if item.recordId == data.id then
+                -- Taken off a shelf it keeps the shelf's number, and moved it would be told to nobody (s2132): the
+                -- inventory window and Player->Drop make a new object (finding 1530). A Lua error, so the scenario says so.
+                if item.contentFile ~= nil then
+                    error('drop: ' .. tostring(data.id) .. ' was taken off a shelf; use mwscript:<ref>:Player->Drop')
+                end
                 local pos = player.position + util.vector3(0, 100, 0)
                 local cellArg = player.cell.isExterior and '' or player.cell.name
                 item:teleport(cellArg, pos)

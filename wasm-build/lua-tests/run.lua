@@ -9679,6 +9679,24 @@ do
       mpm.isSystem, mpm.setLocalPlayer, mpm.setPlayerParties, netm.playerId = saved[1], saved[2], saved[3], saved[4]
     end
 
+    -- s2132: the drop: hook refuses, loudly, a thing that still has its shelf's number.
+    do
+      local moved = 0
+      local function thing(id, file) return { recordId = id, contentFile = file, teleport = function() moved = moved + 1 end } end
+      local savedInv, savedP = rawget(env.types.Actor, 'inventory'), env.world.players[1]
+      env.world.players[1] = { position = setmetatable({}, { __add = function(p) return p end }), cell = { isExterior = false, name = 'shop' } }
+      env.types.Actor.inventory = function() return { getAll = function() return { thing('cup', 'morrowind.esm'), thing('given_cup') } end } end
+      local said, savedPrint = '', print
+      print = function(...) said = said .. tostring((...)) .. '\n' end
+      pcall(script.eventHandlers.mpDropItem, { id = 'cup' })
+      print = savedPrint
+      local refused = moved == 0
+      local okG = pcall(script.eventHandlers.mpDropItem, { id = 'given_cup' })
+      env.types.Actor.inventory, env.world.players[1] = savedInv, savedP
+      check('s2132: drop: refuses a thing taken off a shelf, in a line the harness counts as a Lua error', refused and said:find('[mp] handler mpDropItem failed: ', 1, true) ~= nil, said)
+      check('s2132: control: drop: lays down what was given', okG and moved == 1, tostring(moved))
+    end
+
     -- s153 (#154): a pickup is said by its net id; a just-made record not registered yet is not
     -- reported at all (its declaration carries it once it has a net id).
     local from = #env.calls.events
