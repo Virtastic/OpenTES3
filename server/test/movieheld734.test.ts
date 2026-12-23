@@ -42,3 +42,9 @@ test('1306: a script\'s movie is said at once, ahead of the frames held for it; 
     assert.ok(!readFileSync(at(f), 'utf8').includes('movieStarted'), f);
   }
 });
+
+test('2106: the movie has the keys on every tick, before the input is read: Escape ends a movie a quest started', { skip }, () => {
+  const wm = readFileSync(at('mwgui/windowmanagerimp.cpp'), 'utf8');
+  const tick = wm.slice(wm.indexOf('void WindowManager::updateVideoPlayback('), wm.indexOf('void WindowManager::sizeVideo('));
+  srcMatch(tick, /if \(MyGUI::InputManager::getInstance\(\)\.getKeyFocusWidget\(\) != mVideoWidget\)\s*setKeyFocusWidget\(mVideoWidget\);\s*MWBase::Environment::get\(\)\.getInputManager\(\)->update\(dt, true, false\);/);
+});

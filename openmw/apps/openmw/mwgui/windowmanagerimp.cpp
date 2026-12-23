@@ -2383,6 +2383,12 @@ namespace MWGui
         if (!mVideoPlaying)
             return;
 
+        // Finding 2106: a script starts its movie in the middle of a frame, and the rest of that frame still runs here:
+        // KeyboardNavigation::onFrame took the keys away again (or gave them back to a button of the window behind), so
+        // Escape ended no movie of a quest. The movie holds them for as long as it plays.
+        if (MyGUI::InputManager::getInstance().getKeyFocusWidget() != mVideoWidget)
+            setKeyFocusWidget(mVideoWidget);
+
         MWBase::Environment::get().getInputManager()->update(dt, true, false);
 
         // The first video frame can arrive a few ticks after playVideo (the decode threads
