@@ -4563,6 +4563,8 @@ do
       and cp:find('local function leaderIsPlayer(target)', 1, true) < cp:find('local function reissueStalledFollow()', 1, true)
       and cp:find("globalSection('mpStory'):get('avatars')", 1, true) ~= nil
       and cp:find('types.Player.objectIsInstance(target)', 1, true) ~= nil)
+  check('finding 1882: a leader in another room is not back in range, whatever the numbers say',
+    re:find("if not require('scripts.mp.shared').oneSpace(self.object, target) then return end", 1, true) ~= nil)
   -- Escort is NOT re-issued: aiescort.cpp re-tests isInEscortRange every frame, so it resumes
   -- by itself -- and re-issuing it from here would need the destination, which only the
   -- holder's original claim carries.

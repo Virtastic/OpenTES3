@@ -8,6 +8,8 @@
 
 #include "../mwworld/class.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "actorutil.hpp"
 #include "creaturestats.hpp"
 #include "movement.hpp"
@@ -65,6 +67,8 @@ bool MWMechanics::AiAvoidDoor::execute(
     for (auto& neighbor : actors)
     {
         if (MWMechanics::isPlayerOrAvatar(neighbor)) // an avatar is input-driven, not AI
+            continue;
+        if (!MWMP::roomsMeet(actor, neighbor)) // finding 1882: the door is not in their room (sim peer)
             continue;
 
         MWMechanics::AiSequence& seq = neighbor.getClass().getCreatureStats(neighbor).getAiSequence();

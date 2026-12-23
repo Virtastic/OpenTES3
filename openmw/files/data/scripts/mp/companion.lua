@@ -252,6 +252,8 @@ local function reissueStalledFollow()
     if moved then return end -- it is following fine; nothing to fix
     local okd, dist = pcall(function() return (target.position - pos):length() end)
     if not okd or dist >= REISSUE_RANGE then return end -- still too far for the engine to start
+    -- Finding 1882: near by the numbers of two different rooms is not near (the engine would not start it either).
+    if not require('scripts.mp.shared').oneSpace(self.object, target) then return end
     if lastReissue and now - lastReissue < REISSUE_EVERY then return end
     lastReissue = now
     -- Finding 1460: not said of one who stands beside a leader who stands (a Follow stops at about 200 u): it works.

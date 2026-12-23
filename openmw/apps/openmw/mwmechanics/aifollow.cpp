@@ -12,8 +12,11 @@
 #include "../mwworld/class.hpp"
 #include "../mwworld/datetimemanager.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "character.hpp"
 #include "creaturestats.hpp"
+#include "movement.hpp"
 #include "steering.hpp"
 
 namespace
@@ -120,6 +123,9 @@ namespace MWMechanics
         const osg::Vec3f actorPos(actor.getRefData().getPosition().asVec3());
         const osg::Vec3f targetPos(target.getRefData().getPosition().asVec3());
         const osg::Vec3f targetDir = targetPos - actorPos;
+        // Finding 1882: on the sim peer the leader may stand in another held room, whose coordinates mean
+        // nothing here. In the original this room would be unloaded: they stay where they were left.
+        const bool sameRoom = MWMP::roomsMeet(actor, target);
 
         // In the original engine the first follower stays closer to the player than any subsequent followers.
         // Followers beyond the first usually attempt to stand inside each other.
@@ -147,7 +153,7 @@ namespace MWMechanics
             if (storage.mTimer < 0)
             {
                 float activeRange = followDistance + 384.f;
-                if (targetDir.length2() < activeRange * activeRange
+                if (sameRoom && targetDir.length2() < activeRange * activeRange
                     && MWBase::Environment::get().getWorld()->getLOS(actor, target))
                     mActive = true;
                 storage.mTimer = 0.5f;
@@ -188,6 +194,13 @@ namespace MWMechanics
                     return true;
                 }
             }
+        }
+
+        if (!sameRoom)
+        {
+            storage.mMoving = false;
+            actor.getClass().getMovementSettings(actor).mPosition[1] = 0;
+            return false;
         }
 
         short baseFollowDistance = followDistance;
