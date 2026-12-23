@@ -30,9 +30,15 @@ int main()
 {
     using MWMP::judgesOwnFights;
     CHECK(!judgesOwnFights(true, true)); // the page's copy of the simulator's actor
-    CHECK(judgesOwnFights(true, false)); // an actor the page runs itself (character creation, the simulator away)
+    // client, puppet, simulated, creating, openingRoom
+    CHECK(judgesOwnFights(true, false, false, false, false)); // nobody simulates (the simulator away): the page runs them
     CHECK(judgesOwnFights(false, false)); // single player; the simulator's own actors
     CHECK(judgesOwnFights(false, true));
+    // Finding 1901: the first moment in a cell, before the mark: the simulator decides there as well.
+    CHECK(!judgesOwnFights(true, false, true, false, false));
+    CHECK(judgesOwnFights(true, false, true, true, false)); // a character in the making: its page runs the opening
+    CHECK(judgesOwnFights(true, false, true, false, true)); // the two rooms nobody simulates
+    CHECK(judgesOwnFights(false, false, true, false, false));
 
     MWMP::OwnFights<int> own;
     own.note(7);
@@ -53,7 +59,7 @@ int main()
         return judgesOwnFights(client, copy) && !MWMP::vampireSpares("mararaScript", body); // Actors::update, then isAggressive
     };
     CHECK(!picksAFight(true, true, aundae)); // her copy
-    CHECK(!picksAFight(true, false, aundae)); // the moments before she is one (finding 1434: the page's player counts)
+    CHECK(!picksAFight(true, false, aundae)); // a page that runs her itself (finding 1434: its player counts)
     CHECK(!picksAFight(true, true, mortal)); // a copy never does: the simulator says it when she attacks a mortal
     CHECK(picksAFight(false, false, mortal)); // as in the original
     return failed == 0 ? 0 : 1;
@@ -73,7 +79,8 @@ test('finding 1433: a copy picks no fight, and one picked before it was a copy g
 test('finding 1433: the engine asks the rule before every aggression check, and marks and drops the page\'s own fights', src, () => {
   const read = (p: string) => readFileSync(join(ENG, p), 'utf8');
   const actors = read('mwmechanics/actors.cpp');
-  srcMatch(actors, /const bool judges = MWMP::judgesItsFights\(actor\.getPtr\(\)\.getCellRef\(\)\.getRefNum\(\)\);\s*for \(const Actor& otherActor : mActors\)\s*\{\s*if \(!judges\)\s*break;/);
+  srcMatch(actors, /const bool judges = MWMP::judgesItsFights\(actor\.getPtr\(\)\);\s*for \(const Actor& otherActor : mActors\)\s*\{\s*if \(!judges\)\s*break;/);
+  srcMatch(read('mwmp/puppets.cpp'), /bool judgesItsFights\(const MWWorld::Ptr& actor\)\s*\{\s*return !isClient\(\) \|\| !isHurtElsewhere\(actor\);/); // finding 1901
   const mech = read('mwmechanics/mechanicsmanagerimp.cpp');
   srcMatch(mech, /MWMP::noteOwnFight\(ptr\.getCellRef\(\)\.getRefNum\(\)\);\s*stats\.getAiSequence\(\)\.stack\(MWMechanics::AiCombat\(target\), ptr\);/);
   srcMatch(read('mwlua/localscripts.cpp'), /MWMP::forgetOwnFight\(ptr\.getCellRef\(\)\.getRefNum\(\)\);\s*ai\.stack\(MWMechanics::AiCombat\(target\.ptr\(\)\), ptr, cancelOther\);/);

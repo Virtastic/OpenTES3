@@ -24,7 +24,7 @@ test('finding 1753: a copy of a guard starts no chase and no fight over the boun
   const s = read('mwmechanics/actors.cpp');
   const at = s.indexOf('void Actors::updateCrimePursuit(');
   const body = s.slice(at, s.indexOf('\n    }\n', at));
-  srcMatch(body, /if \(MWMP::judgesItsFights\(ptr\.getCellRef\(\)\.getRefNum\(\)\) && actorClass\.isClass\(ptr, "Guard"\)/);
+  srcMatch(body, /if \(MWMP::judgesItsFights\(ptr\) && actorClass\.isClass\(ptr, "Guard"\)/);
   // What ends a chase stays for everybody: a paid fine calms the copy too.
   assert.ok(body.indexOf('npcStats.getCrimeId() != -1') > body.indexOf('judgesItsFights'));
 });

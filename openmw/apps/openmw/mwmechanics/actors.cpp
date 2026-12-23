@@ -1386,7 +1386,7 @@ namespace MWMechanics
 
         // Finding 1753: a page's copy of a guard hunts nobody of itself (as its fights, finding 1433). It never carries the
         // chase out, so it never ends one, and Npc::activate answered "in combat" long after the guard had given up.
-        if (MWMP::judgesItsFights(ptr.getCellRef().getRefNum()) && actorClass.isClass(ptr, "Guard")
+        if (MWMP::judgesItsFights(ptr) && actorClass.isClass(ptr, "Guard")
             && !creatureStats.getAiSequence().isInPursuit() && !creatureStats.getAiSequence().isInCombat()
             && creatureStats.getMagicEffects().getOrDefault(ESM::MagicEffect::CalmHumanoid).getMagnitude() == 0)
         {
@@ -2292,7 +2292,7 @@ namespace MWMechanics
                             // OT3-1063 (finding 525): after the Command check above.
                             const bool actorOnSide = playerSide(actor.getPtr()) > 0;
                             // Finding 1433: a page's copy fights whom the simulator says (mwmp/pagefight.hpp).
-                            const bool judges = MWMP::judgesItsFights(actor.getPtr().getCellRef().getRefNum());
+                            const bool judges = MWMP::judgesItsFights(actor.getPtr());
 
                             for (const Actor& otherActor : mActors)
                             {

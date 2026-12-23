@@ -248,9 +248,9 @@ namespace MWMP
         }
     }
 
-    bool judgesItsFights(ESM::RefNum ref)
+    bool judgesItsFights(const MWWorld::Ptr& actor)
     {
-        return judgesOwnFights(isClient(), isPuppet(ref));
+        return !isClient() || !isHurtElsewhere(actor); // judgesOwnFights: the same question for anybody but our player
     }
 
     void noteOwnFight(ESM::RefNum ref)

@@ -51,9 +51,9 @@ namespace MWMP
     /** Finding 1467 (pagefight.hpp): a blow or a spell of this engine does nothing to this body, marked or not yet. */
     bool isHurtElsewhere(const MWWorld::Ptr& target);
 
-    /** Finding 1433 (pagefight.hpp): false for a page's copy of the simulator's actor, whose fights the
-     *  simulator decides. */
-    bool judgesItsFights(ESM::RefNum ref);
+    /** Findings 1433, 1901 (pagefight.hpp judgesOwnFights): false for a page's copy of the simulator's actor, marked or not
+     *  yet: the simulator decides whom it fights. */
+    bool judgesItsFights(const MWWorld::Ptr& actor);
     /** A fight this engine began by itself (MechanicsManager::startCombat): kept for a page's actor that
      *  is no copy yet. */
     void noteOwnFight(ESM::RefNum ref);

@@ -17,12 +17,6 @@
 
 namespace MWMP
 {
-    /** Does this engine's aggression check speak for the actor? Not for a page's copy. */
-    inline bool judgesOwnFights(bool client, bool puppet)
-    {
-        return !(client && puppet);
-    }
-
     /** Finding 1467: WHO HURTS THIS BODY. A page's blow, arrow or spell does nothing to a body the simulator rules: it lands
      *  there. That a body is one, its mark (`puppet`) says, and the mark comes with the simulator's first word on the cell: a
      *  round trip after the door, up to a second for one that loads late. What landed before it killed on this screen alone.
@@ -32,6 +26,15 @@ namespace MWMP
     inline bool hurtElsewhere(bool client, bool puppet, bool self, bool simulated, bool creating, bool openingRoom)
     {
         return puppet || (client && !self && simulated && !creating && !openingRoom);
+    }
+
+    /** Does this engine's aggression check speak for the actor? Not for a page's copy (finding 1433), and finding 1901: not
+     *  before the mark either. The check runs in an actor's first frames, the mark comes a round trip to a second later: at
+     *  every login, door and teleport whoever is hostile shouted and the battle music began, and it all stopped with the mark. */
+    inline bool judgesOwnFights(
+        bool client, bool puppet, bool simulated = false, bool creating = false, bool openingRoom = false)
+    {
+        return !client || !hurtElsewhere(client, puppet, false, simulated, creating, openingRoom);
     }
 
     /** Finding 1327: what our spells do to a body the simulator rules waits here for the body's puppet.lua, which since finding
