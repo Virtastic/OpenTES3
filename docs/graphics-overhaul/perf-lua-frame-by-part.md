@@ -4,6 +4,8 @@
 
 OT3-1065, notes only, 2026-12-23. Code read: `cf28a4e47`. Answers row 1 of [`perf-main-thread-what-is-left.md`](perf-main-thread-what-is-left.md).
 
+> **Measured since (23 December): 6.6 to 7.8 ms in Seyda Neen, not 3.3** ([`perf-main-thread-measured-shares.md`](perf-main-thread-measured-shares.md)). The computed figures below are too low by about half; why is open. Row 7: `silence` has readers, scenario s740 among them.
+
 ## In short
 
 1. **Lua costs about 3.3 ms of main thread a frame today (computed, range 2.5 to 4), the same on every tier.** Two to three times that on a small laptop (guess).

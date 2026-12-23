@@ -1,0 +1,72 @@
+# The main thread, measured on this build, and what can stop a frame (OT3-2700)
+
+> **Rebuild: rows 1 and 2 are its subject. Lua, the spikes from loading and the figures here are not touched by it.**
+
+23 December 2026. Read at `498e3c7a4` and `9067afc56`. It adds measurements to
+[`perf-main-thread-what-is-left.md`](perf-main-thread-what-is-left.md) and corrects
+[`perf-lua-frame-by-part.md`](perf-lua-frame-by-part.md).
+
+## In short
+
+1. **Drawing is about 70 % of an ordinary frame outdoors, Lua 17 to 20 %, everything else about 10 %.** Measured, high
+   tier, Seyda Neen. Nobody has measured low, Balmora or Vivec yet.
+2. **Lua takes 6.6 to 7.8 ms there, not the 3.3 ms pass 332 computed.** That note says itself: above 4 ms, take a capture
+   before changing anything. The machine was not idle, but the share is not lower than on 1 December either (16 %).
+3. **The longest stops are the loading of a place, and reading files.** No collector stop of 100 ms or more is in the log.
+
+## The frame, by part
+
+`phases=` of the page's telemetry, 18 lines of one session of the release candidate's worktree
+(`harness-out/fresh-local/logs/server.log`): one player, no friends, high tier, separate GPU. ms a frame.
+
+| part | Seyda Neen, 13 people near, 1488 to 1806 draws | the prison ship, 3 people |
+|---|---|---|
+| **drawing** (`rend`: cull, draw, submit) | 24.3 to 29.6 | 11 to 13.5 |
+| **Lua** (`lua`) | 6.6 to 7.8 | 2.3 to 2.8 |
+| people and creatures (`mech`) | 1.3 to 1.5 | 0.6 |
+| the frame's own update (`upd`) | 0.9 to 1.0 | 0.7 |
+| retail scripts (`scr`) | 0.4 to 0.5 | - |
+| sound, world, focus, physics, windows, input | 0.1 to 0.4 each | world 1.1 to 1.5 |
+
+The GPU's hand-over is small: `submitMs` 0.22 to 0.85 in 33 lines of the quest matrix, 1.2 to 1.4 in the 7-browser
+pictures. **These are shares, not frame rates**: other work ran on the machine.
+
+## What can stop a frame for more than 50 ms after loading
+
+| what | seen | already split? | left |
+|---|---|---|---|
+| A teleport or door to another place | 7.3 and 7.5 s, behind the loading picture (models 1.2 s, shader links 1.9 s). `long=` says `lua:` because a teleport is carried out in the Lua step | no, it loads in one go | OT3-1124, the rebuild |
+| Walking over a cell's edge | live, 1 to 21 December: 48 stops of 250 to 1000 ms, 19 longer | the files ahead are fetched early, 3 ms a call | [`cell-crossing-hitches.md`](cell-crossing-hitches.md) |
+| Reading a file that was not there yet | live: the most frequent, 147 stops of 250 to 1000 ms | reads ahead in two lanes | same note |
+| A shader seen for the first time | 498 to 556 ms on the ship, 313 to 346 of it linking | WebGPU: two a frame at once, the rest beside the frame, and a list from last time (OT3-1789, -1792, -1836) | the first visit only |
+| Lua's collector | 10 ms on 1 December. In one live session (not Chromium) a stop about every 100 s grew from 113 to 188 ms with no file read: **it fits a full collection, not shown** | young passes only | OT3-2651, after the release |
+| The state of a cell from the server (`WorldCellState`) | not measured | **no**: every list is applied in the frame it comes in. Containers probably cost most (each is filled anew) | below |
+| Saving the un-acknowledged events (`outbox.lua`) | computed: 30 at once 10 ms, 100 at once 105 ms, and as much again for the answers | **mended (OT3-2711)**: 1.3 and 5.4 ms | - |
+| Everybody looks round for somebody to look at, all in the same frame, every 0.3 s | not measured; a sight test only for whoever is nearer than the best so far, so a few ms with 60 people | no | below |
+
+**Do not switch the collector to incremental.** Simulated, 20 minutes, a heap of 40 MB: single stops of 46 to 70 ms,
+197 to 263 frames over 20 ms. As it is now: none over 4.
+
+## Landed with this note (counted in the Lua runner, not yet timed in a browser)
+
+| ticket | before | after |
+|---|---|---|
+| OT3-2700 the touch controls on a desktop | 5 questions to the game each frame (21 crossings, about 400 instructions, 636 bytes) | none |
+| OT3-2701 a friend's plate behind a wall | placed on the screen each frame: 2000 times for 20 friends in 100 frames | none |
+| OT3-2702 the compass without a party | hidden again ten times a second | once |
+| OT3-2704 a pose of an NPC | 100 batches of 20 leave 457 KB | under 1 KB |
+| OT3-2711 saving the un-acknowledged events | 100 at once: 3.9 million instructions | 0.2 million |
+
+By pass 332's prices the first is about 0.06 ms a frame on this laptop. **All together they are far below what the low
+tier is missing.** They take away garbage and one stop, not the frame's weight.
+
+## After the release
+
+1. **A capture that explains Lua's 7 ms** ([the run](perf-profile-balmora-vivec-run.md)), before any further Lua work.
+2. **The cell state over several frames.** What must stay in the first: bodies, the dead, what is hidden, what was taken.
+   Containers and locks could follow, a few a frame, the one the player opens first. Risk: a chest opened before its turn
+   shows the original's contents, so that order has to be tested.
+3. **Looking round in turns.** Each person at their own moment of the 0.3 s. It changes the order in which the game's dice
+   are thrown (`awarenessCheck`), which is why it is not in this release.
+4. `processTimers` for containers with nothing waiting (0.04 to 0.08 ms, pass 332).
+5. The probe of all people near by, twice a second for the page's log (`actors.lua`), over several frames.
