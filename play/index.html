@@ -10217,6 +10217,20 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (window.__omwLeaveWhy === 'exit') return;
     try { sessionStorage.setItem('opentes3:chatlog', JSON.stringify({ who: who, lines: lines })); } catch(e){}
   }
+  // Finding 1834: a letter half written, for the same character: a reload (F5, a release, a long break in the
+  // connection) or Exit took it. Its words only: gold and things are put in again, the pack may be another by then.
+  function omwLetterPrior(who){
+    var d = { to: '', subject: '', body: '', gold: '', qty: {} };
+    try { var c = JSON.parse(sessionStorage.getItem('opentes3:letter') || 'null');
+      if (c && c.who === who) ['to', 'subject', 'body'].forEach(function(k){ d[k] = String(c[k] || ''); }); } catch(e){}
+    return d;
+  }
+  function omwLetterKeep(who, d){
+    try {
+      if (d.to || d.subject || d.body) sessionStorage.setItem('opentes3:letter', JSON.stringify({ who: who, to: d.to, subject: d.subject, body: d.body }));
+      else if ((JSON.parse(sessionStorage.getItem('opentes3:letter') || 'null') || {}).who === who) sessionStorage.removeItem('opentes3:letter');
+    } catch(e){}
+  }
   /*END CHATOWN*/
   var chatWho = omwChatWho(), chatPrior = omwChatPrior(chatWho);
   var lastChatAt = Date.now();
@@ -10330,6 +10344,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   // Persisted once on the way out (a world switch is a navigation), not re-encoded per line.
   window.addEventListener('pagehide', persistChat);
+  window.addEventListener('pagehide', function(){ omwLetterKeep(chatWho, mailDraft); });
   function renderChans(){
     if (chans().indexOf(chChan) < 0) chChan = 'world';
     chansEl.innerHTML = chans().map(function(c){
@@ -10477,7 +10492,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // ================================ SOCIAL ================================
   var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0, tradeOpenedSocial = false, closedInspectSeq = 0;
   // OT3-650: the letter being written, kept across re-renders (the panel rebuilds its DOM).
-  var mailDraft = { to: '', subject: '', body: '', gold: '', qty: {} }, mailSentSeq = 0;
+  var mailDraft = omwLetterPrior(chatWho), mailSentSeq = 0;
   // CHAT VISIBILITY, remembered per browser. Some players want the world without a chat box
   // in the corner, and the only way to get that was not to look at it. localStorage rather
   // than a server setting: it is a per-PERSON display preference, not a property of the

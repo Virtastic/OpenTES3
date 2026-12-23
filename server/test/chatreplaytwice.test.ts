@@ -66,3 +66,18 @@ test('1831: the chat kept in the tab belongs to one character, and Exit leaves n
   assert.equal(store.size, 0, 'the page going away after Exit writes nothing');
   ss.setItem('opentes3:chatlog', JSON.stringify(said)); assert.deepEqual(at('a', 'c1').prior(), [], 'lines of a page from before say not whose they are');
 });
+
+test('1834: a letter half written is there again after a reload, for the character who wrote it', html ? {} : { skip: 'play/ is not part of the server image' }, () => {
+  const src = html.slice(html.indexOf('/*CHATOWN*/'), html.indexOf('/*END CHATOWN*/'));
+  const store = new Map<string, string>(), ss = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+  type Letter = { to: string; subject: string; body: string; gold: string; qty: Record<string, number> };
+  const f = new Function('window', 'sessionStorage', `${src}; return { prior: omwLetterPrior, keep: omwLetterKeep };`)({}, ss) as { prior(w: string): Letter; keep(w: string, l: Letter): void };
+  const none = { to: '', subject: '', body: '', gold: '', qty: {} };
+  assert.deepEqual(f.prior('a/c1'), none);
+  f.keep('a/c1', { to: 'Bob', subject: 'Hello', body: 'Meet me', gold: '50', qty: { sword: 1 } });
+  assert.deepEqual(f.prior('a/c1'), { ...none, to: 'Bob', subject: 'Hello', body: 'Meet me' }, 'the words; not the gold and the things');
+  for (const other of ['a/c2', 'b/c1']) { assert.deepEqual(f.prior(other), none, other); f.keep(other, none); }
+  assert.equal(f.prior('a/c1').to, 'Bob', 'a character who writes nothing takes nothing away');
+  f.keep('a/c1', none); assert.equal(store.size, 0, 'a letter that was sent does not come back');
+  assert.match(html, /var mailDraft = omwLetterPrior\(chatWho\)/); assert.match(html, /addEventListener\('pagehide', function\(\)\{ omwLetterKeep\(chatWho, mailDraft\)/);
+});
