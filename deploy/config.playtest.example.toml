@@ -88,6 +88,7 @@ webgpuFor = []
 # Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, moonlight, suncap, daycolour, contact.
 # Smooth edges on high (OT3-2069; off = the pass the other tiers have): smaa.
 # The outdoor looks (OT3-1065): distland, seastate, shore, stars, grasstint, wind, grain, relief, ownstage, todease, blizzard, mirror, farlamps, plume, animblend.
+# idlegestures: people who stand about stretch, look round and dance (off = the plain idle, as before 2026-12-25).
 # WebGPU's off switches, not looks (docs/WEBGPU.md): wgappear (new things wait off the main thread),
 # wgfadehold (the black after a door waits for a whole picture),
 # wgkeep (an unchanged object's draw is taken from the frame before; off = every one worked out anew, slower),

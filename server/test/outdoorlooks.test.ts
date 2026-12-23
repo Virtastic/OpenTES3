@@ -38,6 +38,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   watercut: { key: 'Water/web refraction sky', on: 'false', tiers: [], igpu: true }, // a saving; off until its pictures are alike
   rainlite: { key: 'Water/rain ripple detail', on: '1', tiers: [], igpu: true, only: 'low' }, // a saving on low; off until its picture is judged
   animblend: { key: 'Game/smooth animation transitions', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (seen in motion first)
+  idlegestures: { key: 'Game/web idle gestures', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true }, // the original's, lost in the shared world
 };
 
 test('the page and this file name the same looks, and the server can switch each off', opts, () => {

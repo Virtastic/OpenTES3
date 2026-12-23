@@ -725,7 +725,7 @@ namespace MWMechanics
         mHasDestination = false;
     }
 
-    bool AiWander::playIdle(const MWWorld::Ptr& actor, unsigned short idleSelect)
+    bool AiWander::playIdle(const MWWorld::Ptr& actor, unsigned short idleSelect) const
     {
         if ((GroupIndex_MinIdle <= idleSelect) && (idleSelect <= GroupIndex_MaxIdle))
         {
@@ -738,6 +738,14 @@ namespace MWMechanics
                                 << actor.getCellRef().getRefId();
             return false;
         }
+    }
+
+    std::string_view AiWander::gesture(const MWWorld::Ptr& actor) const
+    {
+        const unsigned short idle = getRandomIdle();
+        if (idle == 0 || !playIdle(actor, idle)) // the second: this skeleton has no such gesture
+            return {};
+        return getIdleGroupName(idle - GroupIndex_MinIdle);
     }
 
     bool AiWander::checkIdle(const MWWorld::Ptr& actor, unsigned short idleSelect)

@@ -55,6 +55,9 @@ namespace MWBase
 
         virtual bool startDialogue(const MWWorld::Ptr& actor, ResponseCallback* callback) = 0;
 
+        /// Whether the last conversation was with \a actor (it may be over: ask the window manager for its window).
+        virtual bool isPartner(const MWWorld::Ptr& actor) const = 0;
+
         virtual bool inJournal(const ESM::RefId& topicId, const ESM::RefId& infoId) const = 0;
 
         virtual void addTopic(const ESM::RefId& topic) = 0;

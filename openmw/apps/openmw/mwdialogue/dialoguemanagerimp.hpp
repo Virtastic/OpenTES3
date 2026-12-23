@@ -107,6 +107,7 @@ namespace MWDialogue
         bool isInChoice() const override;
 
         bool startDialogue(const MWWorld::Ptr& actor, ResponseCallback* callback) override;
+        bool isPartner(const MWWorld::Ptr& actor) const override { return !mActor.isEmpty() && mActor == actor; }
 
         std::list<std::string> getAvailableTopics() override;
         int getTopicFlag(const ESM::RefId& topicId) const override;

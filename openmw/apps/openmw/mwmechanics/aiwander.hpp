@@ -127,6 +127,10 @@ namespace MWMechanics
 
         void resetInitialPosition() override;
 
+        /// OT3-1065 pass 333: one roll of the gestures, for a copy whose AI is off (mwmp/puppetgesture.hpp).
+        /// @return the group it started, empty for none
+        std::string_view gesture(const MWWorld::Ptr& actor) const;
+
         /// Finding 521: the spot it wanders around, once taken (a save game stores it, and so does the
         /// sim peer's record of the cell).
         std::optional<osg::Vec3f> getHome() const
@@ -147,7 +151,7 @@ namespace MWMechanics
 
         /// Have the given actor play an idle animation
         /// @return Success or error
-        bool playIdle(const MWWorld::Ptr& actor, unsigned short idleSelect);
+        bool playIdle(const MWWorld::Ptr& actor, unsigned short idleSelect) const;
         bool checkIdle(const MWWorld::Ptr& actor, unsigned short idleSelect);
         unsigned short getRandomIdle() const;
         void setPathToAnAllowedPosition(

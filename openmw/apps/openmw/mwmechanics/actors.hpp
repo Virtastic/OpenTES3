@@ -88,6 +88,9 @@ namespace MWMechanics
         void stopCombat(const MWWorld::Ptr& ptr) const;
 
         void playIdleDialogue(const MWWorld::Ptr& actor) const;
+
+        /// OT3-1065 pass 333, clients: the copies' own gestures (mwmp/puppetgesture.hpp).
+        void updatePuppetGesture(Actor& actorState, float duration) const;
         void updateMovementSpeed(const MWWorld::Ptr& actor) const;
         void updateGreetingState(const MWWorld::Ptr& actor, Actor& actorState, bool turnOnly);
         void turnActorToFacePlayer(const MWWorld::Ptr& actor, Actor& actorState, const osg::Vec3f& dir) const;

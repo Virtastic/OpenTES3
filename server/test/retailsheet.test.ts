@@ -47,8 +47,9 @@ test('each boot writes the settings the sheet stands for; the hook puts in every
 test('nothing we added is on the left, whatever look the page learns next', page, async () => {
   const m = await lib();
   const { fx } = boot(m.BOOTS[0], m.retailHook());
-  // ownstage is a rule of the game (whose far houses one sees), and the left side draws no far houses
-  const on = Object.entries(fx).filter(([k, v]) => v && k !== 'ownstage').map(([k]) => k);
+  // ownstage is a rule of the game (whose far houses one sees), and the left side draws no far houses;
+  // idlegestures are the original's own (OT3-2663)
+  const on = Object.entries(fx).filter(([k, v]) => v && k !== 'ownstage' && k !== 'idlegestures').map(([k]) => k);
   assert.deepEqual(on, [], 'switch it off in retail-sheet.mjs RETAIL');
   assert.ok(Object.values(boot(m.BOOTS[1], null).fx).filter(Boolean).length > 8, 'high has them');
 });

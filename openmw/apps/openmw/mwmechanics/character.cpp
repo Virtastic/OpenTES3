@@ -2828,6 +2828,23 @@ namespace MWMechanics
         return movementAnimationControlled;
     }
 
+    bool CharacterController::standsFree(bool gesturing) const
+    {
+        if (!mAnimation || mMovementState != CharState_None || mHitState != CharState_None
+            || mJumpState != JumpState_None || mUpperBodyState != UpperBodyState::None)
+            return false;
+        if (gesturing ? mAnimQueue.size() != 1 || mAnimQueue.front().mScripted : !mAnimQueue.empty())
+            return false;
+        // The idle of a swimmer or a sneaker is another state, and a special one is a gesture.
+        if (mIdleState != (gesturing ? CharState_SpecialIdle : CharState_Idle))
+            return false;
+        // What Lua plays (a cast, a blow) is in no state here: it shows in who has the legs and the trunk. Not the
+        // arms: a torch has the left one, and people with a torch make gestures too.
+        const std::string_view group = gesturing ? std::string_view(mAnimQueue.front().mGroup) : mCurrentIdle;
+        return mAnimation->getActiveGroup(MWRender::BoneGroup_LowerBody) == group
+            && mAnimation->getActiveGroup(MWRender::BoneGroup_Torso) == group;
+    }
+
     void CharacterController::clearAnimQueue(bool clearScriptedAnims)
     {
         // Do not interrupt scripted animations, if we want to keep them

@@ -5,6 +5,7 @@
 
 #include "../mwmp/phases.hpp"
 #include "../mwmp/playersides.hpp"
+#include "../mwmp/puppetgesture.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include <algorithm>
@@ -533,6 +534,60 @@ namespace MWMechanics
 
         // fatigue restoration
         calculateRestoration(ptr, duration);
+    }
+
+    void Actors::updatePuppetGesture(Actor& actorState, float duration) const
+    {
+        static const bool enabled = Settings::game().mWebIdleGestures;
+        const MWWorld::Ptr& actor = actorState.getPtr();
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        if (!enabled || !MWMP::isPuppet(ref) || MWMP::isPlayerPuppet(ref))
+            return;
+
+        CharacterController& ctrl = actorState.getCharacterController();
+        Actor::Gesture& gesture = actorState.getGesture();
+        MWMP::GestureState state;
+        state.mOwnsBody = ctrl.standsFree(gesture.mPlaying);
+        // Somebody who walks is asked nothing more, somebody who stands only when the dice are due.
+        if (!gesture.mPlaying && !MWMP::gestureDue(gesture.mStood, state.mOwnsBody, duration))
+            return;
+
+        const CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+        const AiSequence& seq = stats.getAiSequence();
+        state.mConscious = isConscious(actor);
+        state.mParalyzed = stats.isParalyzed();
+        state.mFighting = seq.isInCombat() || stats.getDrawState() != DrawState::Nothing;
+        state.mWanders = seq.getTypeId() == AiPackageTypeId::Wander && !MWMP::isPuppetCompanion(ref);
+        int package = -1;
+        std::string target;
+        if (MWMP::puppetAiState(ref, package, target)) // what the peer says it is doing
+        {
+            state.mFighting = state.mFighting || !target.empty();
+            state.mWanders = state.mWanders && package == static_cast<int>(AiPackageTypeId::Wander);
+        }
+        state.mTalking = MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Dialogue)
+            && MWBase::Environment::get().getDialogueManager()->isPartner(actor);
+        state.mGreeting = actorState.getGreetingState() == GreetingState::InProgress;
+        state.mSneaking = stats.getMovementFlag(CreatureStats::Flag_Sneak);
+        state.mHidden = stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Invisibility).getMagnitude() > 0.f;
+
+        const bool may = MWMP::mayGesture(state);
+        if (gesture.mPlaying)
+        {
+            if (may)
+                return;
+            ctrl.clearAnimQueue(); // nothing to clear when it has just ended by itself; a script's animation stays
+            gesture.mPlaying = false;
+        }
+        else if (may)
+        {
+            const std::string_view group = static_cast<const AiWander&>(seq.getActivePackage()).gesture(actor);
+            gesture.mPlaying = !group.empty();
+#ifdef OMW_TEST_HOOKS
+            if (gesture.mPlaying)
+                Log(Debug::Info) << "[mp] gesture " << actor.getCellRef().getRefId() << " " << group;
+#endif
+        }
     }
 
     void Actors::playIdleDialogue(const MWWorld::Ptr& actor) const
@@ -2256,6 +2311,8 @@ namespace MWMechanics
 
                         if (!isPlayer)
                         {
+                            // Before the greeting, which plays its own idle2: a gesture makes room for it.
+                            updatePuppetGesture(actor, actorDuration);
                             CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
                             if (isConscious(actor.getPtr()) && !(luaControls && luaControls->mDisableAI))
                             {

@@ -77,6 +77,7 @@ namespace Settings
         SettingValue<bool> mTerrainObstructsFocus{ mIndex, "Game", "terrain obstructs focus" };
         SettingValue<bool> mWebEaseTimeOfDay{ mIndex, "Game", "web ease time of day" }; // OT3-1515
         SettingValue<bool> mWebBlizzardAnchor{ mIndex, "Game", "web blizzard anchor" }; // OT3-1651
+        SettingValue<bool> mWebIdleGestures{ mIndex, "Game", "web idle gestures" }; // OT3-1065 pass 333
     };
 }
 

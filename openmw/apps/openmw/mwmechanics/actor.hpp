@@ -86,6 +86,14 @@ namespace MWMechanics
             return skipped;
         }
 
+        /// OT3-1065 pass 333: a copy's gestures (Actors::updatePuppetGesture).
+        struct Gesture
+        {
+            float mStood{ 0.f };
+            bool mPlaying{ false };
+        };
+        Gesture& getGesture() { return mGesture; }
+
     private:
         CharacterController mCharacterController;
         int mGreetingTimer{ 0 };
@@ -99,6 +107,7 @@ namespace MWMechanics
         bool mPositionAdjusted;
         bool mSimAsleep{ false };
         float mSimSleepDt{ 0.f };
+        Gesture mGesture;
     };
 
 }
