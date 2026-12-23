@@ -206,6 +206,7 @@ about 5 s and the worst frame, not p95: someone has to say what is accepted in i
 4. Edge; Firefox beyond joining on this head; five of the eight scenarios of the WebGPU picture set.
 5. A machine with integrated graphics.
 6. The waiting tickets that no planned run closes: `docs/TICKETS-TO-RUNS.md`.
+7. The faults mended on 12-23 that no run would notice: [FIXES-TO-RUNS.md](FIXES-TO-RUNS.md), which also has a place for the result of each one that a run does watch.
 
 ## Module gates (status of 2026-11-30)
 

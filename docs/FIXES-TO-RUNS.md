@@ -1,0 +1,78 @@
+# The fixes of 23 December and what proves each (written 2026-12-23, 08:50 UTC)
+
+For each fault mended in the morning of 12-23 that a player can notice: the line of a running game that would show it if the mend did not work. It stands beside
+[TICKETS-TO-RUNS.md](TICKETS-TO-RUNS.md), which does the same for the older tickets, by number and not by reading. The rules for a result are those of
+[GATE-EVIDENCE-V2.md](GATE-EVIDENCE-V2.md): **no log line, no result.**
+
+- **Part 1 and 2** were read one by one (commits up to 0d1346451). **Part 3** was made by a script and not read.
+- **Nothing here has been played yet.** `____` is a place for a result: build, file, line.
+- The runs of 12-23 play the noon build. They find faults; for the release head the PASS has to come from its own list.
+- A line in a scenario is written as `VERDICT <finding>` in the log.
+
+## 1. A line in a run watches it
+
+| Finding | Severity | Line | When | Result |
+|---|---|---|---|---|
+| 1923 life and magicka at a login | high | s2085 VERDICT 1121, 1126 | night of 12-23 | ____ |
+| 1955 the place of Hroldar beside a friend | medium | s2123 VERDICT 1273 (failed on 60271e3a) | night | ____ |
+| 1970 the dancers of Suran | medium | s2571 VERDICT 7 and 2 | night | ____ |
+| 1474 an order before the copy is there | high | s2065, the walk for A; s184; s2156 | night | ____ |
+| 1475 a walk over before it was walked | high | s2065 VERDICT 1475 (new; the scenario passed the fault on 60271e3a) | night | ____ |
+| 1900, 1901, 1902 sounds and weapons at a loading screen | 1901 high | s2209 | night | ____ |
+| 1904 a line lost beside a fight | high | s2209; the half where the simulator goes before the line does is not played | night | ____ |
+| 1915 a held line is no teleport | medium | s2217 VERDICT 1915 | night | ____ |
+| 1924 spent magicka came back | medium | s2217, its last part (7b696413f) | night | ____ |
+| 1918 the word on your blow at the wrong body | high | s1313 VERDICT 1918, good line and bad line (ecd23b96a) | night | ____ |
+| 1927 a full blow without strength | high | s1313, its last part (ecd23b96a) | night | ____ |
+| 2001 what a script said died with the simulator | medium | s2218 VERDICT 2001 | night | ____ |
+| 1560 the friend whose page reloads | high | s2123 VERDICT 1560 (new) | night | ____ |
+| 1561 the step the closed page had taken | medium | s2123 VERDICT 1561 (new) | night | ____ |
+| 1562 the first one back after a restart went on alone | high | s2123 VERDICT 1562 (new, last) | night | ____ |
+| 1851 a friend's mistake was mine too | high | s2123 VERDICT 1851 (new), one of 13 stages | night | ____ |
+| 1853 either of two people dead | medium | s2123 VERDICT 1853 (new), one of 4 endings | night | ____ |
+| 1854 the other boss's guards | medium | s2123 VERDICT 1854 (new), one of 2 stages | night | ____ |
+| 1620 paid with the friend and again for one's own | low | s2123 VERDICT 1620 (new); the friend's own hand-in is not played | night | ____ |
+| 1890 told as gained before it was taken | high | s2022 VERDICT 1890 (new) | night | ____ |
+| 1773, 1775 a lost graphics card in Firefox | 1773 high | s2216, in Firefox | 12-23, about 15:10 | ____ |
+| OT3-3074 the figure in the inventory window, WebGPU | not set | s1011 VERDICT 3074 (a SKIP the last time) | 12-23, about 13:30 | ____ |
+| 1329 the page's notice while the game stands still | low | s866; shows only that the notice still comes | night, last | ____ |
+| 1832 "Back to sign-in" did not sign out | high | s448 VERDICT 1832 (new) | on no list yet | ____ |
+| 1837 the key outlived the sign-out | medium | s448 VERDICT 1837 (new) | on no list yet | ____ |
+
+## 2. No run would notice
+
+| Finding | Severity | What there is instead | The cheapest line |
+|---|---|---|---|
+| 1472 an enemy drawn off by a stranger | high | server test | s2177, 4 min |
+| 1875, 1877 (1876 medium) a crowd's packs, the simulator behind | high from 100 players | server tests; the server log of the 200-player step on 12-23 at 18:15 is searched | none in a browser |
+| 1471 a body over the border | medium | server test | s2177, 30 s |
+| 1785 a blow told at a handover | medium | Lua runner; s1885 judges the double blow only | s2032, a few seconds |
+| 1903, 1916 sounds and arms at a restart of the simulator | low, medium | Lua runner | s2209, 2 min |
+| 1884, 1885, 2000 a trip with a friend whose line drops | medium | server tests | s1565, 2 min; on no list |
+| 1758, 1759 marks against honest players | medium | server tests; the matrix's server logs are searched | none needed |
+| 1852 a duel's death seen by the friend | medium | table test | s475, 1 min; on no list |
+| 1619 the netch of Sheogorath | medium | server test | s1264, 1 min; on no list |
+| 1618 Malacath's word as the page closes | low to medium | server test | s1263, 1.5 min; on no list |
+| 1860, 1861 invisibility at a door; a companion's shared pack | medium, low | Lua runner, server test | s2157, s1337 |
+| 1898 a ring's creature after a login | medium | Lua runner | s1335, 2 min |
+| 1798 two invitations that cross | low | server test | s437, no extra time |
+| 1917 people who step back | medium | s2166 prints a number and judges nothing | the number of an older build first |
+| 1947, 1948 layout of narrow pages | low | measured by hand in Chromium | s2208, 20 s |
+| 1931 fetching ahead while the name is typed | medium | page test | none found |
+| 1473, 1774, 1799, 1905, 1925 | medium or low | server or Lua tests | none found |
+
+A player sees nothing of 2021, 1328, 1330, 1540, 1815, 1816, 1817, 1921 and the guard on the timers of 1557 and 1634: their tests are the evidence.
+
+## 3. Mended after that (0d1346451 to c2b9b9696), by number only
+
+A search found these scenarios for them; nobody has read whether they judge the very fault.
+
+| Finding | Scenario |
+|---|---|
+| 1844 a body full again after two weeks | s1989 VERDICT 1844, on a list for the night |
+| 1930 the first visit waited for what it did not need | s2221 VERDICT 1930, 12-23 in the afternoon |
+
+The search found **no** line for these:
+
+- **high:** 1648, 1786, 1856, 1928, 1932, 1990, 2057, 2060, 2070; and 1879 (with many players), 1818, 1819, 2035, 2036 (all four about the deploy)
+- **medium or low:** 1563, 1787, 1788, 1846, 1847, 1855, 1857, 1895, 1926, 1949, 1971, 1972, 1980, 2022 to 2025, 2037, 2045 to 2049, 2058, 2059, 2061
