@@ -19,7 +19,7 @@ s1220, s1341; none of them saves a picture), so nothing here is measured on scre
 | Camera travel | snow gets the `WrapAroundOperator` (`sky.cpp:731`); **blizzard does not**, so its flakes ride with the eye | same as upstream; look improvement filed as **OT3-1651** |
 | Snow under roofs | `weather particle occlusion = false` (default, not overridden on the web), so snow falls through Skaal porches and Raven Rock awnings, as rain does | same as vanilla; covered by **OT3-1148** (and OT3-1014 fixed the web depth-texture bug that made occlusion a no-op) |
 | Snow ripples on water | `Weather_Snow_Ripples,0` (retail value) | same |
-| Sky | Snow uses `Tx_Sky_Snow`, Blizzard `tx_bm_sky_blizzard` (1 MB uncompressed, mips built at run time); the cloud layers lack anisotropy | see `clouds-filtering-repetition-detail.md` C1 (OT3-1292) |
+| Sky | **Corrected in pass 332: both names in our cfg were in no archive, so the clouds were magenta (OT3-2652), and the blizzard had no sound (OT3-2656); both are fixed for the bake of 23 December, not seen yet.** Now `Tx_BM_Sky_Snow` and `Tx_BM_Sky_Blizzard` (1 MB uncompressed, mips built at run time); the cloud layers lack anisotropy | see `clouds-filtering-repetition-detail.md` C1 (OT3-1292) |
 | Aurora | none: Morrowind/Bloodmoon have no aurora; the night sky is the shared stars/nebulae (`night-sky-moons-stars.md`). Adding one would be new art, a maintainer look call; not proposed | same |
 | Snow terrain tiling and clipping | SN1-SN3 (OT3-1317, OT3-1323, OT3-1330) | open |
 | Sea ice at the coast | 948 `terrain_bm_icelayer_01` sheets sit at sea level; matte like rock (SN3). Possible z-fight with the water plane at grazing angles **unchecked** (no frame): first thing to look at in a Felsaad Coast pose | unknown |

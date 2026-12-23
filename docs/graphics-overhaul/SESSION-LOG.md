@@ -3406,3 +3406,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Next: `lua` in `phases=` on low; `moved=` outdoors on high, with or without the fix; then the pictures of 23 December, and s2165.
 - Notes only; no bake, sweep, push or deploy. The syntax gate and the small host model ran through `ci/capped.sh`.
 - **Added on 23 December:** OT3-2645 is built (finding 1422, `66acd1393`, by the WebGPU agent), so the draft is done with. The wrong shape lasts as long as the view stays the same. The line that the review of OT3-2628 found nothing to add was out of date and is corrected.
+
+
+## 2026-12-23: research pass 332 (Lua by part; the run for Balmora and Vivec; names and numbers of the retail files)
+
+- `names-that-must-exist.md` (new): every name and number in our cfg against the retail archives, the ESMs and four public copies of Morrowind.ini. Four faults, all from OpenMW's template, which a desktop launcher overwrites: snow and blizzard clouds (OT3-2652), the blizzard's
+  sound (OT3-2656), both moons too small (OT3-2660), class questions and level-up texts (OT3-2657, the maintainer's call). And two pieces of cloud pictures that no list fetched ahead (OT3-2654, page only).
+- `perf-lua-frame-by-part.md` (new): measured on 1 December, counted again on the host, computed for today: about 3.3 ms on every tier. No saving is both safe and worth 0.5 ms. The collector's stop of about 10 ms once a second is ticket OT3-2651.
+- `perf-profile-balmora-vivec-run.md` (new): the commands, log lines and traps. Balmora does not have clearly more people near than Seyda Neen.
+- `?perfstats=1` shows Lua too low (OT3-2653).
+- Tools and drafts: `~/opentes3-work/gfx-diffs-combined/`, README under pass 332.
+- Next: the pictures of 23 December, with a night (moons) and Solstheim in snow among them; then the profile run; then the title music and the other pieces of the boot lists.
+- Notes only; no bake, sweep, push or deploy. Single test files and host simulations ran through `ci/capped.sh`; nothing ran in the game.
