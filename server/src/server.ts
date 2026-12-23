@@ -194,6 +194,7 @@ import { PartyPhase, SHIFT_DIFF_CAP, partyAround, type Shift } from './phase/par
 import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
 import { CalledOutFights } from './core/calledout';
+import { LeftDead } from './core/leftdead';
 import { HandOvers } from './core/handovers';
 import { DeathWeakens, WEAKEN_SCRIPT, weakenCarriers } from './core/deathweakens';
 /** OT3-902: a blow this recent makes a character a fighter of the shared actor (the peer reports
@@ -4051,6 +4052,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     order: (p, o) => world.orderAgain(p, o),
   });
   world.onQuestFight = calledOut;
+  const leftDead = new LeftDead({ // finding 1464
+    online: () => roster.inWorld(), doc: (c) => playerStore.getCached(c), refs: (cellKey, rec) => contentTable.riseRefs(cellKey, rec),
+    dead: (c, cellKey, refKey) => layer(factsOf(c)?.[cellKey]?.[refKey], 'dead') !== undefined,
+    order: (p, cellKey, refKey, kind, args, script) => world.scriptOrderFor(p, cellKey, refKey, kind, args, script),
+  });
   world.escortSentOn = (p, refKey, to) => escorts.sentOn(p.charId, refKey, to); // finding 1463
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
@@ -4772,7 +4778,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
     awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
-    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); world.walkQueue.sweep(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
+    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); world.walkQueue.sweep(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); if (config.sharing.scriptClasses) leftDead.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
   }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.

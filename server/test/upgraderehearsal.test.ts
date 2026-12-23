@@ -717,6 +717,35 @@ test('live build -> this one: everybody is told exactly what the live build tell
   assert.equal(cleo.record!['bounty'], 40);
 });
 
+test('live build -> this one: script classes switched on, and off again: everybody is told the same, and nothing stored differs', { timeout: 300_000 }, () => {
+  const tables = writeTables(join(tmpDir('omw-classes-'), 'phase-tables'), true);
+  fs.writeFileSync(join(tables, 'script-classes.json'), JSON.stringify({ sleepers: { run: 'client' }, rh_timer: { run: 'client' }, rh_script: { run: 'client' }, rh_world: { run: 'world' } }));
+  /** Without the moment of a visit (positions.at, a corpse's own clock). */
+  const timeless = <T>(v: T): T => JSON.parse(JSON.stringify(v).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'then').replace(/\b1[789]\d{11}\b/g, '0')) as T;
+  const visit = (root: string, scriptClasses: boolean) => {
+    const seen = runLive<Look>('current', 'look', { ...liveSpecOn(root), tables, sharing: { scriptClasses } }).seen;
+    return { seen, rows: timeless([...players(root), ...cells(root)]) };
+  };
+  const [kept, turned] = [copyDir(live.root), copyDir(live.root)];
+  const news = new Set<string>();
+  for (const [i, on] of [true, false].entries()) {
+    const off = visit(kept, false), now = visit(turned, on);
+    for (const a of LIVE_ACCOUNTS) {
+      const [was, is] = [timeless(settledView(off.seen[a]!)), timeless(settledView(now.seen[a]!))];
+      for (const k of new Set([...Object.keys(was.told), ...Object.keys(is.told)])) {
+        if (JSON.stringify(was.told[k]) === JSON.stringify(is.told[k])) continue;
+        if (on) { news.add(k); continue; }
+        sameBig(is.told[k], was.told[k], `${a}: switched off again, told another ${k}`);
+      }
+      sameBig(is.record, was.record, `${a}: visit ${i + 1}, the record`);
+      sameBig(is.cell, was.cell, `${a}: visit ${i + 1}, the cell`);
+    }
+    sameBig(now.rows, off.rows, `visit ${i + 1}: what is stored`);
+  }
+  note('classes.news', { told: [...news].sort() });
+  assert.deepEqual([...news].filter((k) => !/^(ScriptClasses|OwnLocalScripts|OwnScripts|ContentTables?)$/.test(k)), [], 'on, only the table of the classes is news');
+});
+
 test('live build -> this one: the sessions parked by the stop come back as the same characters', { timeout: 120_000 }, () => {
   const r = runLive<{ resumed: Record<string, unknown> }>('current', 'resume', { ...liveSpecOn(copyDir(live.root)), tokens: live.tokens });
   assert.deepEqual(r.resumed, live.chars);

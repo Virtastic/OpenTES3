@@ -7203,6 +7203,12 @@ export class WorldState {
   // what happened in a cell it can see, one the world already knows (a dialogue result moves
   // an NPC into a quest cell the server has a doc for) or on a ref the game files place there
   // (OT3-1458: a dialogue result's AddItem on a chest in another cell); the peer reports anywhere.
+  /** Finding 1464 (core/leftdead.ts): an order their script gave once and that was lost, on the road it takes from their page. */
+  scriptOrderFor(player: Player, cellKey: string, refKey: string, kind: string, args: Record<string, JsLike>, script: string): void {
+    const ref = parseRefKey(refKey);
+    if (ref) this.scriptEffect(player, jsToL({ ...objRefToJs(ref), cellKey, kind, args, script }) as LTable);
+  }
+
   private scriptEffect(player: Player, body: LTable): void {
     const kind = str(body.get('kind'), 16);
     const ref = parseObjRef(body);

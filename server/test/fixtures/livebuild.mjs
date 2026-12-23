@@ -36,7 +36,7 @@ async function boot() {
   const server = await startServer({
     requireGameData: false, dataDir: worldDir, sharedDir: spec.root, worldId: spec.worldId, port: 0, host: '127.0.0.1',
     configOverride: { server: { password: spec.peerPassword }, simPeer: { enabled: false }, limits: { loginPerMinPerIp: 100000, maxConnsPerIp: 1000 },
-      login: { resumeWindowSec: 600 }, mail: { enabled: true } },
+      login: { resumeWindowSec: 600 }, mail: { enabled: true }, ...(spec.sharing ? { sharing: spec.sharing } : {}) },
   });
   const push = server.social.pushPartyUpdates;
   server.social.pushPartyUpdates = function () { push.call(this); beats++; };

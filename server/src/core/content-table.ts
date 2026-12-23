@@ -693,6 +693,11 @@ export class ContentTable {
   /** Finding 630: does some script Resurrect this phase ref (phase-refs.json ops)? Retail: nine
    *  (two of Raven Rock's spriggans, the seed grove's five, the Rite's innocent, Karrod). */
   risesByScript(cellKey: string, refKey: string): boolean { return this.phaseRiseRefs.has(`${cellKey.toLowerCase()}|${refKey}`); }
+  /** Finding 1464: those of them that are `recordId` in that cell. */
+  riseRefs(cellKey: string, recordId: string): string[] {
+    const at = `${cellKey.toLowerCase()}|`;
+    return [...this.phaseRiseRefs].filter((k) => k.startsWith(at)).map((k) => k.slice(at.length)).filter((k) => this.phaseRefId(cellKey, k)?.toLowerCase() === recordId);
+  }
   /** OT3-723: the phase refs some script Enables, per cell (phase/viewmirror.ts). */
   enableTargets(): ReadonlyMap<string, ReadonlySet<string>> { return this.phaseEnableRefs; }
   private phaseRefStages = new Map<string, string[]>();
