@@ -106,6 +106,19 @@ test('the parts: an effect as key and value, a script test as key, comparison an
   assert.deepEqual(canHold(['j:q', 'ge', 10], [new Map([['j:q', new Set([5, 20])]])], new Map()), { yes: true, no: true });
 });
 
+test('OT3-2187: a speaker left with a question open asks it again before any topic (finding 436): two plans that need that speaker are not under way at once, and the one that leaves it for good comes last', () => {
+  const alpha = [info('12', { actor: 'ann', conds: [{ type: '1', fn: '50', cmp: '0', name: '', value: 1 }], result: 'Journal qa 20' }), info('11', { actor: 'ann', result: 'Journal qa 10\nChoice "Yes" 1 "No" 2' })];
+  const w = () => { const x = world({ alpha }); x.db.dials.set('gamma', { id: 'gamma', type: 0, infos: new Map([['31', info('31', { actor: 'ann', result: 'Journal qc 10' })]]) } as never); return x; };
+  const yes = { choices: [{ n: 1, expectInfo: '12' }] };
+  const other = plan('qc', [talk('ann', 'gamma', '31', 10)]);
+  const clashes = (asks: ReturnType<typeof plan>) => { const f = footprints([asks, other, QB], w()) as Foot; assert.deepEqual([f.qb!.clash, asks.id in f.qb!.clash], [{}, false], 'who talks to somebody else is free'); return [f.qa!.clash.qc, f.qc!.clash.qa]; };
+  const [mid, after] = clashes(plan('qa', [talk('ann', 'alpha', '11', 10), talk('ann', 'alpha', '11', 20, yes)]));
+  assert.match(mid ?? '', /ann .*question/, 'never at once');
+  assert.equal(after, undefined, 'answered in the end: the other may follow');
+  assert.match(clashes(plan('qa', [talk('ann', 'alpha', '11', 10)]))[1] ?? '', /ann .*question/, 'left open: nobody who needs this speaker may follow');
+  assert.deepEqual(clashes(plan('qa', [talk('ann', 'alpha', '11', 20, yes)])), [undefined, undefined], 'answered in the same step');
+});
+
 const MW = [process.env.OMW_MWDATA, join(import.meta.dirname, '..', '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Bloodmoon.esm')));
 test('the retail game: the known spoilers clash, and most pairs do not', { skip: MW ? false : 'no retail masters under play/mwdata' }, () => {
   const files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(MW!, f));

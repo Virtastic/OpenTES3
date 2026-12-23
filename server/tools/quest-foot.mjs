@@ -27,7 +27,10 @@
 //     (a greeting only when it ends the talk, opens a choice or writes a journal, faction or
 //     disposition: any other greeting is passed on the way to the topic), or
 //   - a filter of a line P expects can now fail, or
-//   - an actor P stands beside may be gone: killed, moved, disabled, or by a script that touches it.
+//   - an actor P stands beside may be gone: killed, moved, disabled, or by a script that touches it, or
+//   - Q left a speaker of P with a question open, which that speaker asks again before any topic (finding 436).
+// A question open only between two steps of P bars every Q with that speaker from coming before P: the two are then
+// never under way at once (_qmfast.mjs mayMix), and Q may still follow.
 // A test the records cannot answer (a script's own local, a random number) is taken as it was.
 // THE RUN IS THE JUDGE: a plan that blocks in company is played again alone (s2073), so a clash
 // missed here costs a minute and is reported as "blocked in company", never as a pass or a defect.
@@ -131,6 +134,9 @@ export function footprints(plans, src) {
   const resultKeys = (info, npc) => statements(info?.result, globals).map((e) => effectKey(e, { self: npc.id, faction: npc.faction, globals })).filter(Boolean);
   const endsTalk = (res) => choicesOffered(res).length > 0 || /^\s*goodbye\b/im.test(String(res ?? '').replace(/;.*$/gm, ''));
 
+  /** Does this line write a stage and ask (cutmenu.lua: its menu is kept until that speaker's next line, or the next stage)? */
+  const leavesOpen = (info) => choicesOffered(info?.result).length > 0 && !/^\s*goodbye\b/im.test(String(info.result).replace(/;.*$/gm, '')) && statements(info.result, globals).some((e) => e.op === 'journal');
+
   /** A line as { id, conds: [[key, cmp, value]], disp, heavy } for this speaker, or null when it can never be its line. */
   const lineCache = new Map();
   const lineFor = (npc, i, cell) => {
@@ -166,10 +172,11 @@ export function footprints(plans, src) {
   // ---- what each plan leaves behind, and what it stands on
   const rows = new Map();
   for (const plan of plans) {
-    const dom = new Map(), needs = new Set(), kills = new Map(), cells = new Set(), talks = [], watch = new Set(), sets = new Set();
-    let last = null;
+    const dom = new Map(), needs = new Set(), kills = new Map(), cells = new Set(), talks = [], watch = new Set(), sets = new Set(), asks = new Set();
+    let last = null, open = null; // `asks`: the speakers left with a question between two steps; `open`: at the end
     const kill = (id, n = 1) => { for (let k = 1; k <= n; k++) add(dom, `d:${id}`, k); add(dom, `n:${id}`, 1); kills.set(id, (fights.get(id) ?? 30) >= SHARED_FIGHT); needs.add(id); };
     for (const step of plan.steps ?? []) {
+      open = null; // every step answers it or moves the quest on
       if (step.cell) cells.add(step.cell);
       if (step.stage !== undefined && plan.kind === 'quest') { add(dom, `j:${plan.quest ?? plan.id}`, step.stage); for (const x of step.before ?? []) add(dom, `j:${plan.quest ?? plan.id}`, x.stage); }
       if (step.follower || step.escort) last ??= `${step.follower ?? step.npc} follows the character`;
@@ -214,6 +221,7 @@ export function footprints(plans, src) {
       const npc = ex.npcs.get(step.npc);
       if (!npc) { last ??= `no NPC record ${step.npc}`; continue; }
       needs.add(npc.id);
+      if (leavesOpen(infoById.get(step.choices?.at(-1)?.expectInfo ?? step.expectInfo))) { open = npc.id; asks.add(npc.id); }
       const expect = [step, ...(step.before ?? [])].flatMap((x) => [x.expectInfo, ...(x.sameInfo ?? []), ...(x.choices ?? []).map((c) => c.expectInfo)]).map((id) => infoById.get(id)).filter(Boolean);
       // What lifts the speaker's opinion before the line: not what the line itself gives (IC10's "alms for the
       // poor" at 30 gives 10, and a Redoran councillor's 24 is not enough for it).
@@ -257,7 +265,7 @@ export function footprints(plans, src) {
     }
     for (const [k, vs] of dom) for (const v of vs) if (!bySteps.get(k)?.has(v)) for (const t of talks) add(t.own, k, v);
     for (const k of dom.keys()) if (k.startsWith('j:')) sets.add(k.slice(2));
-    rows.set(plan.id, { plan, dom, needs, kills, talks, watch, last, sets });
+    rows.set(plan.id, { plan, dom, needs, kills, talks, watch, last, sets, asks, open });
   }
 
   /** An NPC's disposition for a character holding the ranks and additions of `doms`: its lowest and highest. */
@@ -285,6 +293,10 @@ export function footprints(plans, src) {
   const feels = (p, q) => {
     if (p.plan.kind === 'quest' && q.dom.has(`j:${p.plan.quest ?? p.plan.id}`)) return `journal ${p.plan.quest ?? p.plan.id}`;
     if (p.plan.faction && (q.dom.has(`f:${p.plan.faction}`) || q.dom.has(`x:${p.plan.faction}`))) return `faction ${p.plan.faction}`;
+    for (const { npc: { id } } of p.talks) {
+      if (q.open === id) return `${id} still asks the question it left open`;
+      if (p.asks.has(id) && q.talks.some((t) => t.npc.id === id) && !(q.asks.has(id) && p.plan.id < q.plan.id)) return `${id} would ask this one's open question in the middle of it`;
+    }
     for (const a of p.needs) {
       if (q.dom.has(`n:${a}`)) return `${a} is not where the data puts it`;
       for (const e of touching.get(a) ?? []) if (e.asked.some((c) => q.dom.has(c[0])) && e.asked.every((c) => canHold(c, [p.dom, q.dom], globals).yes) && !e.asked.every((c) => canHold(c, [p.dom], globals).yes)) return `a script moves ${a}`;

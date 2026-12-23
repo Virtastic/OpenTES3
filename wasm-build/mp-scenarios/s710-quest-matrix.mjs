@@ -1249,7 +1249,7 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
       if (!(r.topics ?? []).includes(step.topic)) {
         // Which greeting answered says why (an empty list: a greeting that ends the talk, a
         // refusal; 80f43aa0: Berwen, "offered []").
-        fail(`${step.npc} does not offer "${step.topic}" even once taught (offered ${JSON.stringify(r.topics)}; greeting INFO ${r.info || '?'}${r.goodbye ? ', Goodbye only' : ''}${r.adopted ? ', a conversation it opened itself' : ''}; disposition ${r.disposition ?? '?'})`);
+        fail(`${step.npc} does not offer "${step.topic}" even once taught (offered ${JSON.stringify(r.topics)}${r.inChoice ? ', it waits for an answer first' : ''}; greeting INFO ${r.info || '?'}${r.goodbye ? ', Goodbye only' : ''}${r.adopted ? ', a conversation it opened itself' : ''}; disposition ${r.disposition ?? '?'})`);
       }
     }
     r = await pickTopic(c, step.topic, { allowFail: true });
