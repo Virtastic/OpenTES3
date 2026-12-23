@@ -31,9 +31,10 @@ export async function questWorld(t: test.TestContext, actors: Record<number, str
   for (const [name, body] of Object.entries(opts.tables ?? {})) writeFileSync(pathJoin(dataDir, name), JSON.stringify(body));
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dataDir;
+  const sharing = { scriptClasses: process.env.OMW_SCRIPT_CLASSES !== 'off', ...(opts.config?.['sharing'] as object | undefined) }; // on, as the game ships (OT3-2755)
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, ...(opts.config ?? {}) },
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, ...(opts.config ?? {}), sharing },
   });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
   let open = true;

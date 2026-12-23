@@ -87,7 +87,8 @@ export function carniusRoad(all: Plan[]): Plan[] {
 
 export type Table = { world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean): Promise<string[]>; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
 
-export async function openTable(pick: RegExp): Promise<Table> {
+/** `scriptClasses`: as the game ships (on), unless a test asks for the other setting. */
+export async function openTable(pick: RegExp, scriptClasses?: boolean): Promise<Table> {
   let tables = process.env.OMW_TEST_TABLES;
   const files = CONTENT.map((f) => join(MW!, f));
   if (!tables) {
@@ -99,7 +100,7 @@ export async function openTable(pick: RegExp): Promise<Table> {
   Object.assign(libs.s710.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 5, poll: 5 });
   const plans = (built.plans as Plan[]).filter((p) => pick.test(p.id) && p.steps.length > 0).map((p) => ({ ...p,
     steps: p.steps.filter((s) => !NOT_ONE_ROAD[lc(p.id)]?.includes(s.stage ?? -1)).map((s) => ({ ...s, ...REWORD[lc(p.id)]?.[s.stage ?? -1] })) }));
-  const world = await openWorld(built.plans, MW!, tables, { libs });
+  const world = await openWorld(built.plans, MW!, tables, { libs, ...(scriptClasses === undefined ? {} : { scriptClasses }) });
   const table = JSON.parse(readFileSync(join(tables, 'phase-quests.json'), 'utf8')) as Record<string, { globals?: Record<string, { set?: Record<string, number>; add?: Record<string, number> }> }>;
   const kills = JSON.parse(readFileSync(join(tables, 'story-kills.json'), 'utf8')) as Record<string, { quest: string; index: number; from?: number; source?: string }[]>;
   // Whom a script of their own switches on at a stage (Constans Atrius, Eno Romari).

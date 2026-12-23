@@ -357,6 +357,8 @@ export class ModelClient {
   logMatches(re: RegExp): string[] { return this.lines.filter((l) => re.test(l)); }
   close(): void { this.closed = true; this.tc.close(); }
 
+  /** The runner teaches a topic its plan needs. Somebody who only stands beside another knows what they have been told, no more. */
+  untaught = false;
   async cmd(text: string): Promise<void> {
     if (this.closed) throw new Error('Target closed');
     const at = text.indexOf(':'), op = at < 0 ? text : text.slice(0, at), arg = at < 0 ? '' : text.slice(at + 1);
@@ -395,7 +397,7 @@ export class ModelClient {
       case 'setlevel': this.me.level = Number(arg); return;
       case 'mvar': { const c2 = head.lastIndexOf(':'); this.setLocal(lc(head.slice(0, c2)), lc(head.slice(c2 + 1)), Number(tail)); return; }
       case 'rest': this.hourOffset += Number(arg); return;
-      case 'topic': this.learn([lc(arg)]); return;
+      case 'topic': if (this.untaught) throw new Error(`nobody has told them about "${arg}"`); this.learn([lc(arg)]); return;
       case 'countof': this.state['countOf'] = `${arg}=${this.me.items[lc(arg)] ?? 0}`; return;
       case 'count': this.state['count'] = String(this.me.items[lc(arg)] ?? 0); return;
       case 'lscript': { const near = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'led' && lc(x['npc']) === lc(head)); if (near) this.setLocal(lc(head), lc(near['name']), Number(near['value'])); }
@@ -884,7 +886,10 @@ export async function relogDiff(w: World, was: ModelClient): Promise<string[]> {
 
 // ---------------------------------------------------------------- the run
 
-export async function openWorld(plans: Plan[], dataDir: string, tables: string, { realChecks = false, scale = 1800, libs }: { realChecks?: boolean; scale?: number; libs: Any }): Promise<World & { close(): Promise<void> }> {
+/** `[sharing] scriptClasses` of the worlds the walks play in: on, as the game ships from Christmas 2026 (OT3-2755); OMW_SCRIPT_CLASSES=off for the other. */
+export const CLASSES_ON = process.env.OMW_SCRIPT_CLASSES !== 'off';
+
+export async function openWorld(plans: Plan[], dataDir: string, tables: string, { realChecks = false, scale = 1800, scriptClasses = CLASSES_ON, libs }: { realChecks?: boolean; scale?: number; scriptClasses?: boolean; libs: Any }): Promise<World & { close(): Promise<void> }> {
   const { startServer } = await import('../src/server');
   const files = CONTENT.map((f) => join(dataDir, f)).filter((f) => existsSync(f));
   const db = libs.filter.loadDialogue(files);
@@ -892,7 +897,7 @@ export async function openWorld(plans: Plan[], dataDir: string, tables: string, 
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = tables;
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1', configOverride: {
-    server: { password: 'model-peer', maxPlayers: 4000 }, time: { scale }, rules: { restSky: 'personal' },
+    server: { password: 'model-peer', maxPlayers: 4000 }, time: { scale }, rules: { restSky: 'personal' }, sharing: { scriptClasses },
     limits: { harness: !realChecks, maxConnsPerIp: 1000, loginPerMinPerIp: 1_000_000, probationHours: 0, cellLoadsPer10s: 0 },
     ...(realChecks ? { login: { allowHarnessAuth: true } } : {}),
   } as never });
