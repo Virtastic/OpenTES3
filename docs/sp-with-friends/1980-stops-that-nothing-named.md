@@ -49,7 +49,8 @@ Measured on 23 December outside the game, on a laptop busy with other work. "No"
 Live, one session had 4.8, 2.2, 1.8, 4.7 and 1.3 s within four minutes and then nothing for twelve. Four sessions of 44 to 66 minutes had no frame over 0.25 s in 278 to 467 windows without files.
 Of 6,567 such windows 21 had 1 s or more and only 22 lay between 0.3 and 1 s: rare and long, not the tail of something regular.
 
-**Lua's heap** has not been read in a client. The young collections took 9.6 to 10.1 ms in the game (pass 332) and 10.9 ms on the host with 40 MB, which points to about 40 MB.
+**Lua's heap.** The young collections took 9.6 to 10.1 ms in the game (pass 332) and 10.9 ms on the host with 40 MB, which points to about 40 MB.
+First readings in a game (build 60271e3a, two clients about five minutes in Seyda Neen): 29.0 and 38.9 MB. Over an hour: not known yet.
 
 ### Lua's modes compared
 
@@ -69,6 +70,35 @@ Lua 5.4.7, native, processor time, five minutes at 60 frames a second with made-
   eleven times as big. That is not a setting for a device with 4 GB.
 - So nothing is changed in the engine. What decides is `luaMb` from the game (OT3-2889 prints it) and `long=.../gc:` on the live page.
 
+## Is it a computer short of memory?
+
+**The live log cannot say.** Sessions of five minutes and more, 10 to 23 December: 8 with such a stop, 17 without.
+
+| | with | without |
+|---|---|---|
+| minutes in play, median | 47 | 14 |
+| JavaScript's memory, median | 420 MB | 426 MB |
+| pictures a second, median | 60 | 55 |
+| tier | 8 high | 15 high, 2 low |
+
+- Who played longer had more chances of one; nothing else sets them apart. Each graphics card group has one to four sessions.
+- `usedMb` is wrong in the live build (finding 424), so its `[mem] critical` lines say nothing: 23 of these 25 sessions have one. `tabMb` (9.4 to 14 GB) looks like the engine's 1.5 GB counted once for each thread.
+- The computer's memory is in no line of a player in play. It is from now on: ` memGb=`, beside ` cores=`. Chromium only, a rounded figure.
+- The page's own memory measurement, once a minute, makes the browser collect. The stops do not follow it: two of one session lie 13.9 s from a whole number of minutes on average; 15 would be chance.
+
+**What the page holds that it need not**, after loading:
+
+| what | bytes | from | state |
+|---|---|---|---|
+| a second copy of each picture, in the engine, after the graphics card has it | 12 and 14 MB | read in a game: two clients in Seyda Neen, build 60271e3a (OT3-2819) | small there. The notes had estimated 80 to 200 MB; a large town and an hour are not read yet. `?wgunref=1` would free them on WebGPU (OT3-1653), off |
+| the engine's file package | 84 MB, now 19 (WebGPU) or 6 (WebGL2) | counted under node | mended, finding 1661; not in the live build |
+| the table of characters (ICU) in the engine | 28.6 MB, about 2 used | file size | a cut file crashed the start; taken back |
+| pieces of the game's files | up to 96, 192 or 384 MB by tier | the limit; full in most live sessions | needed: a smaller store means more reads, and reads are the larger group of stops |
+| buffers of the file worker | about 22 MB at most, without reads under way | the code | small |
+| the files twice on the disk, in the browser's cache and in our store | not measured | the code: no fetch sets a cache mode, the server allows a year | disk, not memory |
+
+Nothing in this list is large, safe and still open, so nothing is changed for memory. The tours of 24 December read the pictures and Lua's heap over a longer time.
+
 ## Fix (OT3-3073, page only)
 
 The telemetry line of such a window has `still=`: the length, the engine's share, whether the page's timers stood too, the game's window and the focus, the
@@ -83,4 +113,5 @@ Until it has been read from real players the limit stays at 20 s: no silent hang
 
 ## Proof
 
-`server/test/still1980.test.ts`: the recorder on a simulated clock, and that the page feeds it. Not run in a browser.
+`server/test/still1980.test.ts`: the recorder on a simulated clock, and that the page feeds it. `memGb=`: the same file.
+Not run in a browser.

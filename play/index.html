@@ -2047,7 +2047,7 @@ function omwStateDump(s){
      var jsMb = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : '-';
      var mouse = window.__omwMouse; // the pointer-lock filter's counters (see mouseFilter)
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
-       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' mpix=' + omwMegapixels(window.__renderW, window.__renderH) + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
+       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' cores=' + ((window.__omwTier && window.__omwTier.cores) || '-') + ' memGb=' + ((window.__omwTier && window.__omwTier.deviceMemory) || '-') + ' mpix=' + omwMegapixels(window.__renderW, window.__renderH) + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + omwUsedHeapTelemetry(window.Module) // OT3-1547: MB below the allocator's break ('' on an older engine)
        + omwGpuMemTelemetry(window.__omwRenderer && window.__omwRenderer.chosen) // OT3-1137: '' on WebGL2
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into

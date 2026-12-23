@@ -89,3 +89,12 @@ test('1980: the page feeds the recorder and sends it', { skip }, () => {
   for (const re of [/worstGap = g; held\.picture\(g\)/, /setInterval\(held\.beat, 100\)/, /\+ held\.take\(\)/, /__omwHeld\.engine\(b - a\)/,
     /__omwHeld\.gpu\(stuckFor\)/, /lastFrame = 0; held\.drop\(\)/, /observe\(\{ type: 'long-animation-frame' \}\)/]) srcMatch(html, re);
 });
+
+test('1980: the line says how much memory the browser gives the computer', { skip: !existsSync(PAGE) }, () => {
+  const line = readFileSync(PAGE, 'utf8').split('\n').find((l) => l.includes("' cores=' + ((window.__omwTier")) ?? '';
+  const expr = /' memGb=' \+ \(.*?\|\| '-'\)/.exec(line)?.[0] ?? '';
+  const say = (tier: unknown) => new Function('window', `return ${expr || "'nothing'"};`)({ __omwTier: tier });
+  assert.equal(say({ deviceMemory: 8 }), ' memGb=8');
+  assert.equal(say({ deviceMemory: null }), ' memGb=-'); // Firefox and Safari do not say
+  assert.equal(say(undefined), ' memGb=-');
+});
