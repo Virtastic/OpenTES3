@@ -4852,6 +4852,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          window.__omwBootRoom = !/[?&]bootroom=0\b/.test(location.search);
          return ['--skip-menu'];
        }
+       window.__omwTitleMenu = true; // finding 1347: what this start reads is in the boot's list
      } catch (e) {}
      return [];
    })()),
@@ -8011,6 +8012,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    ['/mwdata/Tribunal.bsa', [0,26,30]],
                    ['/mwdata/Bloodmoon.bsa', [0,41,46,49,53,56]],
                    ['/mods/openmw-web-assets.bsa', [0,5,7,12,13,34,38,48]]
+                 ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
+                 // Finding 1347: AND A SINGLE-PLAYER START TO THE TITLE MENU. It had neither list and read these one after the
+                 // other with the page frozen (71 s in Firefox, live 2026-12). Recorded with StreamFS.bootSet() from such a
+                 // start (Firefox 162, 2026-12-23, with the asset pack); titlemenustart.test.ts checks it against the archives.
+                 if (window.__omwTitleMenu) [
+                   ['/mwdata/Morrowind.bsa', [0,2,3,4,5,7,11,12,13,96,98,101,105,106,107,109,112,115,118,119,122,123,128,130,132,141,144,146,147,148]],
+                   ['/mwdata/Tribunal.bsa', [0]],
+                   ['/mwdata/Bloodmoon.bsa', [0,41,46,49,53,56]],
+                   ['/mods/openmw-web-assets.bsa', [0,7,8,9,12,48]]
                  ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
                  // ...and every line the chargen guide speaks on the boat, the dock and in the census
                  // office: 35 files, 1.9 MB, each a 0.4-0.6 s stall when it played cold (prod
