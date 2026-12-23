@@ -13479,7 +13479,28 @@ do
   check('social.lua mirrors MP_PartyUpdate as partyFrame', so:find("MP_PartyUpdate = function(data)", 1, true) ~= nil
     and so:find("mp.set('partyFrame', json.encode(data.members or {}))", 1, true) ~= nil)
   check('leaving the party clears the frame', so:find("mp.set('partyFrame', '[]')", 1, true) ~= nil)
-  check('global.lua forwards MP_PartyUpdate to the player script', gl:find("MP_PartyUpdate = function(data) toPlayer('MP_PartyUpdate', data) end", 1, true) ~= nil)
+  check('global.lua forwards MP_PartyUpdate to the player script', gl:find("MP_PartyUpdate = function(data) toPlayer('MP_PartyUpdate', kit.namePlaces(data)) end", 1, true) ~= nil)
+  do -- OT3-3023: the real functions, on a stubbed world
+    local src = gl:match('\nkit%.places = {}\n.-\n(function kit%.placeName.-\nend\nfunction kit%.namePlaces.-\nend)\n') or gl:match('\nkit%.places = {}\n(function kit%.placeName.-\nend\nfunction kit%.namePlaces.-\nend)\n')
+    local asked = 0
+    local cells = { ['-2,-9'] = { displayName = 'Seyda Neen', region = 'bitter coast region' }, ['-3,-8'] = { displayName = '', region = 'bitter coast region' },
+      ['40,40'] = { displayName = '' }, ['balmora, lucky lockup'] = { displayName = 'Balmora, Lucky Lockup' } }
+    local kit = { places = {} }
+    local env = { kit = kit, type = type, pcall = pcall, ipairs = ipairs,
+      parseExteriorKey = function(k) local x, y = k:match('^(-?%d+),(-?%d+)$') return x and tonumber(x), y and tonumber(y) end,
+      world = { getExteriorCell = function(x, y) asked = asked + 1; return cells[x .. ',' .. y] end, getCellByName = function(n) asked = asked + 1; return cells[n] or error('no such cell') end },
+      core = { regions = { records = { ['bitter coast region'] = { name = 'Bitter Coast Region' } } }, getGMST = function() return 'Wilderness' end } }
+    local f = assert(loadstring(src)); setfenv(f, env); f()
+    local rows = kit.namePlaces({ members = { { cell = '-2,-9' }, { cell = '-3,-8' }, { cell = 'balmora, lucky lockup' }, { cell = '40,40' }, { cell = 'a mod room' }, { name = 'offline' } } }).members
+    check('OT3-3023: a town, a nameless piece of land, a room and the open sea have the names the map gives them',
+      rows[1].place == 'Seyda Neen' and rows[2].place == 'Bitter Coast Region' and rows[3].place == 'Balmora, Lucky Lockup' and rows[4].place == 'Wilderness')
+    check('...the key stays beside it, an unknown room and an offline friend have none, and a place is looked up once',
+      rows[1].cell == '-2,-9' and rows[5].place == nil and rows[6].place == nil and (function() local n = asked; kit.namePlaces({ members = rows }); return asked == n end)())
+    package.loaded['scripts.mp.partyui'] = nil
+    local pu = require('scripts.mp.partyui')
+    local drawn = pu.rows({ { name = 'Bob', cell = '-2,-9', place = 'Seyda Neen' }, { name = 'Cat', cell = '3,4' } }, {}, nil, nil, 0)
+    check('...and the frame draws the name', drawn[1].cell == 'Seyda Neen' and drawn[2].cell == '3,4', tostring(drawn[1].cell))
+  end
   check('the pose mirror carries yaw for the compass', pl:find('yaw = okY and yaw or nil', 1, true) ~= nil)
 end
 -- ============================== OT3-105: busy flag (client side)

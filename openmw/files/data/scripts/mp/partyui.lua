@@ -145,7 +145,7 @@ function M.bleedLeft(o, now)
 end
 
 -- One view row per member, in the server's order. members: PartyUpdate rows ({acct, name,
--- playerId?, hp?, mp?, ft?, busy?, cell?}); downed: id -> snapshot entry (+ at); w: partyWorld;
+-- playerId?, hp?, mp?, ft?, busy?, cell?, place?}); downed: id -> snapshot entry (+ at); w: partyWorld;
 -- myCell: our cell key; T: the translator (M.headline). -> { {name, tags = {..}, cell, hp, mp, ft (0..1 or nil), down = bool} }
 function M.rows(members, downed, w, myCell, now, T)
     T = T or defaultT
@@ -177,7 +177,7 @@ function M.rows(members, downed, w, myCell, now, T)
                 elseif anchorCell and r.cell ~= nil and not M.near(r.cell, anchorCell) then tags[#tags + 1] = T('cl.hud.party.apart') end
             end
             out[#out + 1] = { name = name, tags = tags, down = o ~= nil,
-                cell = r.cell == nil and T('cl.hud.party.offline') or tostring(r.cell),
+                cell = r.cell == nil and T('cl.hud.party.offline') or tostring(r.place or r.cell), -- place: its name (OT3-3023)
                 hp = M.fraction(r.hp), mp = M.fraction(r.mp), ft = M.fraction(r.ft) }
         end
     end

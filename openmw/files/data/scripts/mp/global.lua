@@ -2183,6 +2183,31 @@ function kit.isNear(id, d2, midR2)
     return true
 end
 
+-- OT3-3023: A PLACE BY THE NAME THE MAP GIVES IT, for the party frame: the server says a cell key ("-2,-9", "balmora, lucky
+-- lockup"), and the frame showed that. A nameless piece of land has its region's name, as in the original. Looked up once a
+-- key; neither getter loads the cell.
+kit.places = {}
+function kit.placeName(key)
+    if type(key) ~= 'string' or key == '' then return nil end
+    if kit.places[key] == nil then
+        local ok, name = pcall(function()
+            local gx, gy = parseExteriorKey(key)
+            local cell = gx and world.getExteriorCell(gx, gy) or not gx and world.getCellByName(key) or nil
+            if cell.displayName ~= '' then return cell.displayName end
+            local region = cell.region and core.regions.records[cell.region]
+            return region and region.name ~= '' and region.name or core.getGMST('sDefaultCellname')
+        end)
+        kit.places[key] = ok and type(name) == 'string' and name ~= '' and name or false
+    end
+    return kit.places[key] or nil
+end
+function kit.namePlaces(data)
+    for _, r in ipairs(type(data) == 'table' and type(data.members) == 'table' and data.members or {}) do
+        if type(r) == 'table' then r.place = kit.placeName(r.cell) end
+    end
+    return data
+end
+
 -- One pose of a batch, to its puppet (MP_MoveBatch below; it runs for every player in view at every
 -- batch, so it makes no closure of its own). kit.route: what the batch's poses share.
 kit.route = { now = 0, nearR2 = 0, midR2 = 0, capped = false }
@@ -2316,7 +2341,7 @@ local eventHandlers = {
     -- OT3-273: the world this player sees moved (party anchor). player.lua folds it into the
     -- page's partyWorld (toast, fade, Stories panel); the server already sent the deltas.
     MP_PhaseShift = function(data) toPlayer('MP_PhaseShift', data) end,
-    MP_PartyUpdate = function(data) toPlayer('MP_PartyUpdate', data) end, -- OT3-114
+    MP_PartyUpdate = function(data) toPlayer('MP_PartyUpdate', kit.namePlaces(data)) end, -- OT3-114, OT3-3023
     mpVoiceNote = function(data) pcall(actors.noteVoice, data) end, -- OT3-278 (peer only)
     -- OT3-278: each player puppet's 10 s drift summary; merged into one key for the page's
     -- telemetry line (drift.lua). Kept per id until the next merge, at most once a window.
