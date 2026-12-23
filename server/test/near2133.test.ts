@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Finding 2133, from the review: what is entered takes the room of what is only near. No question of the game's may be left without an
 // answer by that (the page would stand still for good), and no more is on the line at once than before.
+// A place that is entered must not wait for those that gave way (nearParked): they wait for it, and both would stand still for good.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CHUNK, line, skip } from './streamfsline';
