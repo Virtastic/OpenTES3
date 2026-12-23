@@ -109,3 +109,10 @@ test('2159: Morrowind.esm sent by an earlier try is not said to be in the folder
   }
   assert.doesNotMatch((await give('chromium', { 'Tribunal.esm': 'good' }, ['morrowind.esm'])).note, /Morrowind is in that folder/);
 });
+
+test('2161: the help names places that exist, and the discs, the Xbox app, a Mac and a Chromebook', opts, () => {
+  const help = html.slice(html.indexOf('<div id="lkhelp"'), html.indexOf('<div id="lkwiz"')).replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ');
+  // Neither shop has a Mac version, and GOG none for Linux (store pages of both, read 2026-12-23).
+  for (const wrong of [/Morrowind\.app/, /Contents\/Resources/, /~\/Library\/Application Support\/Steam/, /~\/GOG Games/]) assert.doesNotMatch(help, wrong);
+  for (const right of [/C:\\Program Files \(x86\)\\Bethesda Softworks\\Morrowind\\Data Files/, /C:\\XboxGames/, /Mac/, /Chromebook/]) assert.match(help, right);
+});

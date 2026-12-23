@@ -328,7 +328,6 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        <b>Data Files</b> is inside it. If you would rather navigate by hand, the usual location is:</p>
     <ul class="lkhelp-ul">
       <li><b>Windows</b><br><code>C:\Program Files (x86)\Steam\steamapps\common\Morrowind\Data Files</code></li>
-      <li><b>macOS</b><br><code>~/Library/Application Support/Steam/steamapps/common/Morrowind/Data Files</code></li>
       <li><b>Linux</b><br><code>~/.steam/steam/steamapps/common/Morrowind/Data Files</code></li>
     </ul>
     <p class="wz-p lkhelp-tip">Installed to a second drive or a custom Steam library? Use
@@ -344,13 +343,23 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        choose <b>Manage installation &rsaquo; Show folder</b>. Without Galaxy, it is wherever the
        offline installer put it. The usual location is:</p>
     <ul class="lkhelp-ul">
-      <li><b>Windows</b><br><code>C:\GOG Games\Morrowind\Data Files</code><br>
+      <li><code>C:\GOG Games\Morrowind\Data Files</code><br>
         <span class="lkhelp-mut">older installs: <code>C:\Program Files (x86)\GOG.com\Morrowind\Data Files</code></span></li>
-      <li><b>macOS</b><br>The GOG release ships as an app bundle. Right-click
-        <b>Morrowind.app</b> in Applications, choose <b>Show Package Contents</b>, then look in
-        <code>Contents/Resources/game/Data Files</code>.</li>
-      <li><b>Linux</b><br><code>~/GOG Games/Morrowind/game/Data Files</code></li>
     </ul>
+
+    <!-- Finding 2161: Steam and GOG sell it for Windows only (both store pages, 2026-12-23); the paths of the discs and the
+         Xbox app are those of OpenMW's own manual. -->
+    <h3 class="lkhelp-h3">From the discs</h3>
+    <p class="wz-p">Install the game first: the files on the disc itself are packed. The usual location is
+       <code>C:\Program Files (x86)\Bethesda Softworks\Morrowind\Data Files</code>.</p>
+
+    <h3 class="lkhelp-h3">Xbox app</h3>
+    <p class="wz-p">In the Xbox app, open <b>Manage</b> for the game, then <b>Files &rsaquo; Browse</b>. The usual location is
+       <code>C:\XboxGames</code>; look for <b>Data Files</b> inside the Morrowind folder there.</p>
+
+    <h3 class="lkhelp-h3">On a Mac or a Chromebook</h3>
+    <p class="wz-p">For computers Morrowind is sold for Windows only. Install it on a Windows computer, copy its <b>Data&nbsp;Files</b> folder to
+       this one, with a USB stick for example, and choose the copy.</p>
 
     <h3 class="lkhelp-h3">How to tell you have the right folder</h3>
     <p class="wz-p">It contains <code>Morrowind.esm</code>. If you own the expansions it also has
