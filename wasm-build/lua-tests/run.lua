@@ -25668,6 +25668,27 @@ do
         m1 and m2 and nBlocked == 0 and liftDead == 1 and muted[1].o == giant and muted[1].on == true)
       check('...once only; never on an actor this client never blocked, nor on a living one',
         m3 and m4 and m5 and nNever == 1 and #muted == 1)
+      -- Finding 2003: the fight ended while the line was dead, or the server was started again: nobody says "yours again".
+      local joined, on = 7, {}
+      envF.mp.blockForcedGreeting = function(o, yes) on[o.id] = yes or nil end
+      actorsF.init({ ownIdFn = function() return joined end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+        ownCellKeyFn = function() return '0,0' end })
+      actorsF.handlers.MP_ForcedGreeting({ ref = dandras, cellKey = 'mournhold, hideout', mine = false })
+      actorsF.handlers.MP_ForcedGreeting({ ref = other, cellKey = hall, mine = false })
+      local at = envF.now()
+      local function pass(s) for _ = 1, s do at = at + 1; envF.advance(1); actorsF.tick(at) end end
+      pass(40)
+      check('finding 2003: a block holds as long as the session does', on[dandras.id] == true and on[other.id] == true)
+      joined = nil
+      actorsF.reset() actorsF.reset() -- every state short of Joined
+      pass(40)
+      check('finding 2003: ...and while the line is dead', on[dandras.id] == true and on[other.id] == true)
+      joined = 9
+      pass(3)
+      actorsF.handlers.MP_ForcedGreeting({ ref = other, cellKey = hall, mine = false }) -- that fight goes on
+      pass(20)
+      check('finding 2003: a fight the server does not name after the reconnect is over: the NPC greets this player again', on[dandras.id] == nil)
+      check('finding 2003: ...and one it names again is not', on[other.id] == true)
     end
   end
   -- OT3-1063 finding 066 (s1344, release 8 proof): B landed every blow on A's Hircine aspect, so A

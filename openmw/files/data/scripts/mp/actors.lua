@@ -3695,7 +3695,7 @@ end
 -- Karstaag, wrote BM_WildHunt 82 at his 2 h reset, Hircine's scene started (DisablePlayerControls)
 -- and the revived giant beat B to death. A block lifted on a dead actor now mutes OnDeath on it
 -- (the muted read drops the flag); a live death after this is a new one (MP_ActorDeath).
-local greetHeld = {} -- refKey -> true: blocked here ({mine:false}) and not lifted since
+local greetHeld = {} -- refKey -> { obj }: blocked here ({mine:false}) and not lifted since; `old`: told by a session that is over
 -- OT3-1063 finding 066 (s1344 on the release 8 images): THE CREDITED DEATH'S SCRIPT IS NOT A
 -- BYSTANDER'S. B, in A's party, landed every blow on A's Hircine aspect, so the server told A
 -- {mine:false} (only blow landers own the fight) and A's engine held the aspect's local script
@@ -3721,13 +3721,29 @@ actors.handlers.MP_ForcedGreeting = function(data)
     if data.mine ~= true and key and actors.deathOwned[key] then return end -- finding 066
     if data.mine == true and key then actors.deathOwned[key] = nil end
     if data.mine ~= true then
-        if key then greetHeld[key] = true end
+        if key then greetHeld[key] = { obj = obj } end
     elseif key and greetHeld[key] then
         greetHeld[key] = nil
         local okD, dead = pcall(types.Actor.isDead, obj)
         if okD and dead and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
     end
     pcall(mp.blockForcedGreeting, obj, data.mine ~= true)
+end
+-- Finding 2003: "it is yours again" is said once. Into a dead line, or by a server that was started again and knows of no fight, it was
+-- never heard: the block has no end of its own, and that NPC never greeted this player again. The server says at each
+-- cell whose fights go on; what it has not said again some seconds after the reconnect is over.
+actors.GREET_OLD_S = 15
+function actors.greetingsOld()
+    for _, h in pairs(greetHeld) do h.old = true actors.greetOldAt = false end
+end
+function actors.greetingsTick(now)
+    if not deps.ownIdFn() then actors.greetOldAt = false return end -- not joined yet
+    actors.greetOldAt = actors.greetOldAt or now + actors.GREET_OLD_S
+    if now < actors.greetOldAt then return end
+    actors.greetOldAt = nil
+    local over = {}
+    for _, h in pairs(greetHeld) do if h.old then over[#over + 1] = h.obj end end
+    for _, obj in ipairs(over) do actors.handlers.MP_ForcedGreeting({ ref = obj, mine = true }) end
 end
 
 -- OT3-451: this character murdered that actor (server: quests.ts peerMurder). The murder
@@ -4575,6 +4591,7 @@ function actors.tick(now)
     if actors.heldOrdersTick then guard.step('scriptorders.heldTick', actors.heldOrdersTick, now) end -- finding 630 (scriptorders.lua)
     guard.step('actors.ghosts.tick', ghosts.tick, now) -- OT3-274: ghost fades
     if pendingRevives[1] then guard.step('actors.reviveRetryTick', actors.reviveRetryTick) end -- OT3-781
+    if actors.greetOldAt ~= nil then guard.step('actors.greetingsTick', actors.greetingsTick, now) end -- finding 2003
     if next(fightsHeld) ~= nil then guard.step('actors.fightsAgain', actors.fightsAgain, now) end -- finding 536
     guard.step('actors.drainDisposed', actors.drainDisposed) -- finding 158: stamped when disposed
     if next(doneWaiting) then guard.step('actors.drainDoneWaiting', actors.drainDoneWaiting) end -- finding 703
@@ -4866,6 +4883,7 @@ function actors.reset()
 actors.risen = {} -- finding 529: refKey -> true: the server brings it back, its place is still to be given
     pendingRevives, killedAt, recordedDead = {}, {}, {} -- OT3-781
     netDeadAt, lastRecord = {}, {} -- OT3-839
+    actors.greetingsOld() -- finding 2003
 end
 
 function actors.init(d)
