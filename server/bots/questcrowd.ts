@@ -11,6 +11,7 @@
 //   --per      plans of each faction (the longest that has a kill in it, then the longest), besides the first ten of the main quest
 //   --all      every plan that can be played, as far as --minutes goes
 //   --part     3/8 = the third of eight pieces of the plans chosen, each with its own run alone, for a small memory budget
+//   --steal    the rivals rob chests, pick pockets, buy out and kill for loot too (questthieves.ts): one act each, so at least 7 rivals
 //   --rivals   (4; several numbers: a world for each, 0 = the crowd alone) strangers who go wherever a plan is being played and work against it: each writes the same quest to its last stage
 //              for itself, and one holds the same speaker in talk, one has them gone from its own world, one kills them
 //   --modes    solo: one player a plan; pair: two strangers take the same quest and play it side by side, step for step
@@ -37,7 +38,7 @@ import { FOE_PREFIX } from './swarm-ledger';
 import { loadLibs, ModelClient, openWorld, playMode, relogDiff, type Plan, type Step, type World } from './questmodel';
 
 type Row = Record<string, unknown>;
-type FullPlan = Plan & { line: string; class: string };
+type FullPlan = Plan & { line: string; class: string; exp?: string };
 const lc = (s: unknown): string => String(s ?? '').toLowerCase();
 const nap = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const OUTDOOR = /^(-?\d+),(-?\d+)$/;
@@ -45,11 +46,11 @@ const OUTDOOR = /^(-?\d+),(-?\d+)$/;
 /** The main quest from Caius Cosades to the Sixth House base, in the order the game gives it. */
 export const MAIN = ['a1_1_findspymaster', 'a1_2_antabolisinformant', 'a1_4_muzgobinformant', 'a1_v_vivecinformants', 'a1_6_addhiranirrinformant', 'a1_7huleeyainformant', 'a1_10_mehramilo', 'a1_11_zainsubaniinformant', 'a2_1_meetsulmatuul', 'a2_2_6thhouse'];
 
-/** The first ten of the main quest and `per` plans of every faction: the longest with a kill, then the longest. */
+/** The first ten of the main quest and `per` plans of every faction, of Tribunal and of Bloodmoon: the longest with a kill, then the longest. */
 export function choose(plans: FullPlan[], per: number): FullPlan[] {
   const can = plans.filter((p) => p.class !== 'unplayable' && p.steps.length > 0), out = MAIN.flatMap((id) => can.filter((p) => lc(p.id) === id));
-  for (const line of [...new Set(can.map((p) => p.line))].filter((l) => l !== 'main' && l !== 'side').sort()) {
-    const mine = can.filter((p) => p.line === line).sort((a, b) => b.steps.length - a.steps.length || (a.id < b.id ? -1 : 1));
+  for (const line of [...[...new Set(can.map((p) => p.line))].filter((l) => l !== 'main' && l !== 'side').sort(), 'tribunal', 'bloodmoon']) {
+    const mine = can.filter((p) => (p.line === line || p.exp === line) && !out.includes(p)).sort((a, b) => b.steps.length - a.steps.length || (a.id < b.id ? -1 : 1));
     const fight = mine.find((p) => p.steps.some((s) => s.act === 'kill'));
     out.push(...[...new Set([...(fight ? [fight] : []), ...mine])].slice(0, per));
   }
@@ -145,13 +146,17 @@ class Rivals {
   private on = true;
   private busy: Promise<void>[] = [];
   readonly all: ModelClient[] = [];
-  constructor(private readonly w: World, private readonly acts: Record<string, Act>) {}
-  see(by: ModelClient, plan: Plan, step: Step): void { if (step.npc && step.cell && step.pos) for (const at of this.at) { at.push({ cell: step.cell, pos: step.pos, npc: lc(step.npc), plan, step, by }); if (at.length > 6) at.shift(); } }
+  constructor(private readonly w: World, private readonly acts: Record<string, Act>) { this.names = Object.keys(acts); }
+  private readonly names: string[];
+  see(by: ModelClient, plan: Plan, step: Step): void { if (step.npc && step.cell && step.pos) for (const [i, at] of this.at.entries()) {
+    // Whoever is there for the things (questthieves.ts) comes to a step that wants one.
+    if (!(this.names[i % this.names.length]! in ACTS) && !step.seams?.some((x) => x['k'] === 'item')) continue;
+    at.push({ cell: step.cell, pos: step.pos, npc: lc(step.npc), plan, step, by }); if (at.length > 6) at.shift(); } }
   async start(n: number): Promise<void> {
     for (let i = 0; i < n; i++) { const c = await ModelClient.join(this.w, `Rival${i}`); this.all.push(c); this.at.push([]); this.busy.push(this.live(c, i)); }
   }
   private async live(c: ModelClient, i: number): Promise<void> {
-    const names = Object.keys(this.acts), what = names[i % names.length]!; // each has one way: whoever had the speaker gone could not strike them next
+    const what = this.names[i % this.names.length]!; // each has one way: whoever had the speaker gone could not strike them next
     while (this.on) {
       const x = this.at[i]!.pop();
       if (!x) { await nap(50); continue; }
@@ -180,11 +185,13 @@ export interface Result { bots: number; rivals: number; mode: string; done: Map<
   pings: number[]; seconds: number; thought: number;
   /** The stand-in simulator's connection, asked four times a second (ms), and the longest the server's own loop was held up. When the first is long and
    *  the second is not, the machine held the bytes back (a full test budget shrinks the receive buffers): the seconds of that run compare nothing. */
-  link: number[]; stall: number }
+  link: number[]; stall: number;
+  /** The most memory this run has held so far, all its processes together (MB): the scope's own count. */
+  memory: number }
 /** One world: the plans in every mode, with `bots` around them and `rivals` against them (0 and 0: alone). */
-export async function play(o: { libs: Any; dataDir: string; tables: string; all: Plan[]; plans: Plan[]; cells: Row; foot: Row; bots: number; rivals: number; modes: string[]; seats: number; minutes: number; out: string; acts?: Record<string, Act> }): Promise<Result[]> {
+export async function play(o: { libs: Any; dataDir: string; tables: string; all: Plan[]; plans: Plan[]; cells: Row; foot: Row; bots: number; rivals: number; modes: string[]; seats: number; minutes: number; out: string; acts?: Record<string, Act>; prepare?: (w: World) => Promise<Record<string, Act>> }): Promise<Result[]> {
   const { libs, plans, bots } = o, w = await openWorld(o.all, o.dataDir, o.tables, { libs, scriptClasses: true }), kids: ChildProcess[] = [], results: Result[] = [];
-  const throttled = socketsThrottled(), c = census(o.tables), stage = new Stage(w, c.actors), rivals = new Rivals(w, o.acts ?? ACTS);
+  const throttled = socketsThrottled(), c = census(o.tables), stage = new Stage(w, c.actors), rivals = new Rivals(w, (await o.prepare?.(w)) ?? o.acts ?? ACTS);
   try {
     const links = (fs.existsSync(join(o.tables, 'door-links.json')) ? JSON.parse(fs.readFileSync(join(o.tables, 'door-links.json'), 'utf8')) as { links?: Record<string, string[]> } : {}).links ?? {};
     const seats = homes(plans, bots, links).map((home, i) => ({ i, group: Math.floor(i / 4), keys: [home], nth: i % 4, total: 4 })), crowd: Child[] = [];
@@ -225,7 +232,7 @@ export async function play(o: { libs: Any; dataDir: string; tables: string; all:
         if (bad) stopped.set(p.id, `at ${String(bad['blockedAt'])}: ${String(bad['why'] ?? '').replace(/\s+/g, ' ').slice(0, 260)}`); else done.set(p.id, last.seconds);
       }
       results.push({ bots, rivals: o.rivals, mode, done, stopped, faults: [...r.crew.leaks.map((l: string) => `LEAK ${l}`), ...r.relogs.map((l) => `RELOG ${l}`), ...r.crew.failed.map((l: string) => `RUNNER ${l}`)],
-        loop: { p50: Math.round(loop.percentile(50) / 1e6), p99: Math.round(loop.percentile(99) / 1e6) }, did: '', throttled: 0, waits, kinds, pings: told.flatMap((x) => (x['answers'] as { ms: number }[]).map((a) => a.ms)), seconds, thought: (w.data.thoughtMs - thought) / 1000, link, stall: Math.round(loop.max / 1e6) });
+        loop: { p50: Math.round(loop.percentile(50) / 1e6), p99: Math.round(loop.percentile(99) / 1e6) }, did: '', throttled: 0, waits, kinds, pings: told.flatMap((x) => (x['answers'] as { ms: number }[]).map((a) => a.ms)), seconds, thought: (w.data.thoughtMs - thought) / 1000, link, stall: Math.round(loop.max / 1e6), memory: memoryPeak() });
     }
     const last = results.at(-1)!;
     last.faults.push(...(await rivals.stop()).map((l) => `RIVAL ${l}`));
@@ -248,15 +255,20 @@ export async function play(o: { libs: Any; dataDir: string; tables: string; all:
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
+/** The peak of the scope ci/capped.sh put this run into; without one, what this process alone holds. */
+function memoryPeak(): number {
+  try { return Math.round(Number(fs.readFileSync(`/sys/fs/cgroup${/^0::(.*)$/m.exec(fs.readFileSync('/proc/self/cgroup', 'utf8'))![1]!}/memory.peak`, 'utf8')) / 2 ** 20); } catch { return Math.round(process.memoryUsage().rss / 2 ** 20); }
+}
 /** The simulator's connection lost for the size of a message or for what waits to be read. */
 const QUEUE = /"code":1009[,}]|"code":"BACKLOG"|"NODES"|simpeer\.(?:message_near_limit|reading_behind)/;
 const at = (a: number[], q: number): number => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(q * a.length))] ?? NaN;
 /** Where the time went, alone and in the crowd. */
 export function where(alone: Result, r: Result): string[] {
   const of = (x: Result, k: string): string => { const a = x.waits[k]; return a?.length ? `${a.length} times, half within ${at(a, 0.5)} ms, 95 of 100 within ${at(a, 0.95)}, the longest ${at(a, 1)}` : 'never'; };
-  const p = r.pings.length ? `the server answered the crowd's ${r.pings.length} pings within ${at(r.pings, 0.5)} ms (half), ${at(r.pings, 0.95)} ms (95 of 100), ${at(r.pings, 1)} ms (all)` : 'no crowd to ping it';
+  const p = r.pings.length ? `the server answered the crowd's ${r.pings.length} pings within ${at(r.pings, 0.5)} ms (half), ${at(r.pings, 0.95)} ms (95 of 100), ${at(r.pings, 0.99)} ms (99 of 100), ${at(r.pings, 1)} ms (all)` : 'no crowd to ping it';
   return [`  SERVER ${p}; it shared its process with the model, whose own thinking took ${Math.round(r.thought)} of ${Math.round(r.seconds)} s (alone ${Math.round(alone.thought)} of ${Math.round(alone.seconds)})`,
     `  LINK the simulator's connection answered within ${at(r.link, 0.5)} ms (half), ${at(r.link, 0.99)} ms (99 of 100), ${at(r.link, 1)} ms (all); the server's loop was never held up for more than ${r.stall} ms${at(r.link, 1) > 1000 + r.stall ? ': THE MACHINE HELD IT BACK, the seconds of this run compare nothing' : ''}`,
+    `  MEMORY ${r.memory} MB at most so far, all processes of the run (the run alone before it ${alone.memory})`,
     `  SECONDS by step: ${[...new Set([...Object.keys(alone.kinds), ...Object.keys(r.kinds)])].map((k) => `${k} ${Math.round(r.kinds[k] ?? 0)} (alone ${Math.round(alone.kinds[k] ?? 0)})`).join(', ')}`,
     ...[...new Set([...Object.keys(alone.waits), ...Object.keys(r.waits)])].sort().map((k) => `  WAITED ${k}: ${of(r, k)}; alone ${of(alone, k)}`)];
 }
@@ -269,11 +281,12 @@ export function verdict(alone: Result, r: Result, plans: FullPlan[]): { ok: bool
     `QUESTCROWD ${r.throttled ? 'NOT A RESULT' : ok ? 'PASS' : 'FAIL'} bots=${r.bots} rivals=${r.rivals} mode=${r.mode}: ${both.length} of the ${alone.done.size} plans that end alone end in the crowd, from ${whole.length} of ${lines.length} lines; ${r.faults.length} faults; `
       + `${sum(r)} s against ${sum(alone)} s alone; loop p50 ${r.loop.p50} p99 ${r.loop.p99} ms (alone ${alone.loop.p50} and ${alone.loop.p99})`,
     ...only.map((p) => `  ONLY ALONE ${p}: ${r.stopped.get(p)}`), ...lines.filter((l) => !whole.includes(l)).map((l) => `  NO PLAN of ${l} ended in both`), ...r.faults.slice(0, 60).map((f) => `  ${f}`),
+    `  LINES ended in the crowd of those that end alone: ${lines.map((l) => { const of = [...alone.done.keys()].filter((id) => plans.find((p) => p.id === id)!.line === l); return `${l} ${of.filter((id) => r.done.has(id)).length}/${of.length}`; }).join(', ')}`,
     ...where(alone, r), ...(r.did ? [`  ${r.did.replace(/^; /, '')}`] : [])] };
 }
 
 async function main(): Promise<void> {
-  const { values: v } = parseArgs({ options: { 'data-dir': { type: 'string' }, tables: { type: 'string' }, out: { type: 'string' }, bots: { type: 'string', default: '100,200' }, per: { type: 'string', default: '2' }, plans: { type: 'string' }, part: { type: 'string' }, all: { type: 'boolean' },
+  const { values: v } = parseArgs({ options: { 'data-dir': { type: 'string' }, tables: { type: 'string' }, out: { type: 'string' }, bots: { type: 'string', default: '100,200' }, per: { type: 'string', default: '2' }, plans: { type: 'string' }, part: { type: 'string' }, steal: { type: 'boolean' }, all: { type: 'boolean' },
     rivals: { type: 'string', default: '4' }, modes: { type: 'string', default: 'solo pair' }, seats: { type: 'string', default: '6' }, minutes: { type: 'string', default: '30' }, built: { type: 'string' }, foot: { type: 'string' } } });
   if (!v['data-dir'] || !v.tables || !v.out) throw new Error('questcrowd: --data-dir <Data Files> --tables <build-tables.sh output> --out <dir>');
   const write = process.stdout.write.bind(process.stdout), say = (s: string): void => { write(s + '\n'); };
@@ -288,7 +301,13 @@ async function main(): Promise<void> {
   const [piece, of] = (v.part ?? '1/1').split('/').map(Number) as [number, number];
   const plans = (re ? every.filter((p) => re.test(p.id)) : v.all ? every.filter((p) => p.class !== 'unplayable') : choose(every, Number(v.per))).filter((_p, i) => i % of === piece - 1);
   say(`PLANS ${plans.length}: ${[...new Set(plans.map((p) => p.line))].map((l) => `${l}: ${plans.filter((p) => p.line === l).map((p) => p.id).join(' ')}`).join('; ')}`);
-  const common = { libs, dataDir: v['data-dir'], tables: v.tables, all: every, plans, cells: built.cells as Row, foot: foot as Row, modes: v.modes!.split(/\s+/), seats: Number(v.seats), minutes: Number(v.minutes), out: v.out };
+  const prepare = v.steal ? async (w: World): Promise<Record<string, Act>> => {
+    const t = await import(new URL('./questthieves.ts', import.meta.url).href), esm = await import(new URL('../tools/esm-reader.mjs', import.meta.url).href);
+    const things = new t.Things(esm, files, w.data.db.placed, v.tables, (rec: string) => w.data.db.npcs.has(rec) || w.data.db.creatures.has(rec));
+    t.keepShop(w, things);
+    return { ...ACTS, ...t.stealing(things) };
+  } : undefined;
+  const common = { prepare, libs, dataDir: v['data-dir'], tables: v.tables, all: every, plans, cells: built.cells as Row, foot: foot as Row, modes: v.modes!.split(/\s+/), seats: Number(v.seats), minutes: Number(v.minutes), out: v.out };
   const alone = await play({ ...common, bots: 0, rivals: 0 });
   for (const r of alone) { say(`ALONE mode=${r.mode}: ${r.done.size} of ${plans.length} end`); for (const [p, why] of r.stopped) say(`  STOPS ALONE ${p}: ${why}`); for (const f of r.faults) say(`  ${f}`); }
   for (const bots of v.bots!.split(',').map(Number)) for (const rivals of v.rivals!.split(',').map(Number)) if (bots || rivals) for (const [i, r] of (await play({ ...common, bots, rivals })).entries()) {
