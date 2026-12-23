@@ -693,6 +693,17 @@ test('live build -> this one: everybody is told exactly what the live build tell
       assert.ok(Math.abs(mine[k].c / mine[k].b - Math.min(1, saved[k].c / saved[k].b)) < 1e-6, `${a}: ${k} ${saved[k].c}/${saved[k].b} -> ${mine[k].c}/${mine[k].b}`);
       mine[k].c = theirs[k].c;
     }
+    // Finding 1460: the release adds where somebody hidden here has gone, by this character's own facts, and only for those hidden on both builds.
+    const cell = now.seen[a]!.cell as { cellKey?: string; disabled?: string[]; elsewhere?: Record<string, string> };
+    if (cell.elsewhere) {
+      assert.ok(!('elsewhere' in old.seen[a]!.cell), 'the live build has no such field');
+      const facts = ((now.seen[a]!.record?.['facts'] ?? {}) as Facts)[SN] ?? {};
+      for (const [r, at] of Object.entries(cell.elsewhere)) {
+        const f = facts[r];
+        assert.ok(cell.disabled?.includes(r) && f?.t === 'moved' && f.cell === at, `${a}: ${r} is said to be in ${at}`);
+      }
+      delete cell.elsewhere;
+    }
     sameBig(settledView(now.seen[a]!), settledView(old.seen[a]!), `${a}: the release tells this character something else`);
   }
   // Not an empty comparison: the parts that would hurt.
