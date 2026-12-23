@@ -20,8 +20,8 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 | 1475 a walk over before it was walked | high | s2065 VERDICT 1475 (new; the scenario passed the fault on 60271e3a) | night | ____ |
 | 1900, 1901, 1902 sounds and weapons at a loading screen | 1901 high | s2209 | night | ____ |
 | 1904 a line lost beside a fight | high | s2209; the half where the simulator goes before the line does is not played | night | ____ |
-| 1915 a held line is no teleport | medium | s2217 VERDICT 1915 | night | ____ |
-| 1924 spent magicka came back | medium | s2217, its last part (7b696413f) | night | ____ |
+| 1915 a held line is no teleport | medium | s2217 VERDICT 1915 | night | PASS on 65b8c54f (12-23, WebGPU, classes on, `rc-65b8c54f/n0line-on.out` line 68); the release head ____ |
+| 1924 spent magicka came back | medium | s2217, its last part (7b696413f) | night | PASS on 65b8c54f (12-23, WebGPU, classes on, `rc-65b8c54f/n0line-on.out` line 69); the release head ____ |
 | 1918 the word on your blow at the wrong body | high | s1313 VERDICT 1918, good line and bad line (ecd23b96a) | night | ____ |
 | 1927 a full blow without strength | high | s1313, its last part (ecd23b96a) | night | ____ |
 | 2001 what a script said died with the simulator | medium | s2218 VERDICT 2001 | night | ____ |
