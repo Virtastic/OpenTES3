@@ -14,7 +14,8 @@
   - His sword and shield are found once. A later body of his has on it only what the player had laid there.
   - Each character has their own: a friend's or a stranger's death of him does not change it.
 - **Proof:** `server/test/krishback2212.test.ts` on the real server: killed by nobody, by the player, a friend and a stranger; in the caverns and in the castle; a
-  friend at an earlier and at a later stage; a new page and a restart inside the two hours; three bodies searched. Not played in a browser.
+  friend at an earlier and at a later stage; a new page and a restart inside the two hours; three bodies searched.
+  `krishboth2212.test.ts` with the one everybody shares: alone, a friend and a stranger killing him in turn, script classes on and off. Not played in a browser.
 - **If somebody is stuck all the same, staff can help:** `/quest set <player> BM_FrostGiant1 90 live`. Stage 90 is the talk with Dulk behind the door; what
   is left is the report to the Skaal. A row in [PLAYTEST-OPS](../PLAYTEST-OPS.md) says so.
 - **Ships with:** a server rebuild only. **Ticket:** OT3-3375.
