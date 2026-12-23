@@ -15,5 +15,6 @@
 - **Proof:** `server/test/phasecopyloot.test.ts` and `server/test/bossbody1720.test.ts`, one case each, both fail on the code before.
   `server/test/dungeontwice1844.test.ts` plays a dungeon that is cleared twice on the real server with the retail tables:
   99 enemies, 39 chests, 160 kinds of thing,
-  three friends and a stranger, days 1, 2 and 16. The code before: 24 things missing for somebody, 18 there twice. Now: 0 and 0. Not played in a browser. Server rebuild.
+  three friends and a stranger, days 1, 2 and 16. The code before: 24 things missing for somebody, 18 there twice. Now: 0 and 0. Server rebuild. In a running game: s1989's VERDICT 1844 (a searched body
+  is still searched after a page reload; it cannot show the two weeks), not run yet.
 - **Ticket:** OT3-3098.

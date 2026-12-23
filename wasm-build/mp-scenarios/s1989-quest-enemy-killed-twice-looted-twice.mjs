@@ -9,15 +9,18 @@
 //   3. A kills it and takes the iron shield it carries.
 //   4. B takes their own copy of the blade: the champion stands for B, who kills it and takes their own shield.
 //   5. A opens the body once more: no second shield. No open or take was refused, and the shared world recorded no death.
+//   6. VERDICT 1844, of its own: A reloads the page. The body lies there for A as they left it, and opened again it gives no second shield (findings
+//      1842 and 1844: without A's own record of it, it is full again). That the record outlives two weeks is proven by dungeontwice1844.test.ts only.
 // SEAMS: PositionCell into the barrow, the activate: hook on the blade, hitn: blows, the loot: hook on the body, toughen.
 // NEEDS: retail data with Bloodmoon, the phase tables, the managed peer, TEST_HOOKS, a server and a peer with finding 780.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { goneExpr, killUntil, privateKillProof, srvEvents, standingExpr } from './_phase.mjs';
-import { LONG, STEP, countOf, countUntil, toughen } from './_journey.mjs';
+import { deadExpr, goneExpr, killUntil, privateKillProof, srvEvents, standingExpr } from './_phase.mjs';
+import { LONG, STEP, countOf, countUntil, reloadPage, toughen } from './_journey.mjs';
 import { goInto, noLuaErrors, pairIn, stageIs, tablesEnv } from './_solstheim.mjs';
 import { solSkip } from './_solsplay.mjs';
 import { activateAnswer } from './_hookanswer.mjs';
+import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const serverEnv = tablesEnv;
@@ -85,5 +88,20 @@ export default async function run(ctx) {
   assert.equal(refused.length, 0, `opens or takes were refused: ${JSON.stringify(refused.slice(0, 5))}`);
   assert.equal(kills(), kills0, `the shared world recorded a death of ${FOE}, which only a quest brings in`);
   noLuaErrors(a, b);
+
+  // --- 6. A comes back to a body that is searched. Its own verdict: the steps before are judged already.
+  const v = verdicts(ctx, { 1844: 'a searched body lies there searched when its killer comes back' });
+  await v.beat([1844], 'A comes back to the body', async () => {
+    await reloadPage(a);
+    await a.waitFor(deadExpr(FOE), 90_000, `A sees ${FOE} lying there`);
+    await toughen(ctx, a, 8);
+    const again = await lootBody(ctx, a, 0);
+    ctx.log(`6: A at the body: ${again.said}, ${again.n} ${LOOT}`);
+    assert.equal(again.n, 1, `A came back and has ${again.n} ${LOOT}, not the one from before (loot: ${again.said})`);
+  }, { ms: 6 * 60_000 });
+  for (const l of v.lines()) ctx.log(l);
+  noLuaErrors(a);
+  const bad = v.lines().filter((l) => /^VERDICT \d+ FAIL/.test(l));
+  assert.equal(bad.length, 0, `steps 1 to 5 passed; ${bad.join(' | ')}`);
   ctx.log(`PASS: two characters one after the other woke ${FOE}, killed it and each took its shield`);
 }
