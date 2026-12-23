@@ -26,3 +26,18 @@ for (const how of ['turns', 'relay'] as const) {
     } finally { await table.world.close(); }
   });
 }
+
+// The mace belongs to the last line of the stones (BM_Stones 80 to 100), and Tharsten has none for whoever stands at 100 already: a friend who
+// is credited with that line has it from the credit; one who was not there comes back and asks for it.
+test('the last line of the six stones: the friend beside has the mace with the credit, the friend who was away gets it from Tharsten', { skip, timeout: 600_000 }, async () => {
+  const table = await openTable(/^bm_stones$/i, undefined, true);
+  try {
+    const plan = table.plans[0]!, things = ['bk_bm_aevar', 'bk_bm_stonemap', 'bm_mace_aevar_uni'], last = plan.steps.length - 1;
+    assert.equal(plan.steps[last]!.stage, 100);
+    for (const drop of [null, last]) {
+      const had: Record<string, number>[] = [];
+      assert.deepEqual(await table.run(plan, drop, false, (lead, mate) => had.push(lead, mate)), []);
+      assert.deepEqual(had.map((g) => things.map((i) => g[i] ?? 0)), [[1, 1, 1], [1, 1, 1]], drop === null ? 'credited' : 'away');
+    }
+  } finally { await table.world.close(); }
+});

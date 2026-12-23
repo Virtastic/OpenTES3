@@ -45,8 +45,6 @@ const opened = async () => {
 /** KNOWN CASES: what a friend cannot finish alone after such a party, looked at one by one. They are printed by name, everything else fails; and so does
  *  a known case that no longer shows where it always did (`seen`): then take it off this list. */
 const KNOWN: { line: string; seen: string; stands: RegExp; why: string }[] = [
-  { line: 'bloodmoon', seen: 'bloodmoon, half-way', stands: /: bm_cariusgone stands at (-1|10|20|25|30) /,
-    why: 'finding 1604: from BM_Draugr 100 on Tharsten only says goodbye, and then he is gone; alone in the original it is the same for who has not asked him by then' },
   { line: 'main quest', seen: 'main quest, from the first line', stands: /: b5_morvaynhort stands at 20 .*brara morvayn/,
     why: 'a diary entry: they are Hortator of House Redoran with the party (B5_RedoranHort), and Brara only says so from then on; the way on asks for the title alone' },
   { line: 'main quest', seen: 'main quest, from the first line', stands: /: b5_venimhort stands at 20 .*bolvyn venim/,

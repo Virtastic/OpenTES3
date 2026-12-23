@@ -123,6 +123,10 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   // Whom a script of their own switches on at a stage (Constans Atrius, Eno Romari).
   const comes = new Map(Object.values(JSON.parse(readFileSync(join(tables, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id?: string; ops?: string[]; stages?: string[] }>>)
     .flatMap((refs) => Object.values(refs)).filter((v) => v?.ops?.includes('enable') && (v.stages?.length ?? 0) > 0).map((v) => [lc(v.id), v.stages!.map(lc)]));
+  // Whom a stage sends away.
+  const goes = new Map<string, string[]>();
+  for (const refs of Object.values(JSON.parse(readFileSync(join(tables, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id?: string; ops?: string[]; stages?: string[] }>>))
+    for (const v of Object.values(refs)) if (v?.ops?.includes('disable')) goes.set(lc(v.id), [...(goes.get(lc(v.id)) ?? []), ...(v.stages ?? []).map(lc)]);
   const text: string[] = [];
   onLog((e) => { if (/player\.death|quest\.party/.test(String(e['event']))) text.push(JSON.stringify(e)); });
   const ctx = { log: () => {}, sleep: (ms: number) => nap(Math.min(ms, 10)), serverLogSince: (mark: number) => ({ text: text.slice(mark).join('\n'), mark: text.length }), deathsOf: () => 0 };
@@ -179,7 +183,11 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
         if (sum && !sum.npc && (c.me.globals[lc(sum.name)] ?? 0) < sum.value) await c.cmd(`gvar:${lc(sum.name)}:${sum.value}`);
       }
       for (const cmd of BEFORE[lc(plan.id)]?.[s.stage ?? 0] ?? []) {
-        const own = /^own:(.+)$/.exec(cmd)?.[1];
+        const own = /^own:(.+)$/.exec(cmd)?.[1], [, quest, at] = /^quest:(.+):(\d+)$/.exec(cmd) ?? [];
+        if (quest && plays.get(c)?.has(lc(quest))) { // no more than a seam does: BM_Stones 100 from here hid the mace that belongs to it
+          if ((c.me.journal[lc(quest)] ?? -1) < Number(at)) withheld.add(`${c.name}: ${quest} ${at}, they stand at ${c.me.journal[lc(quest)] ?? '-'}, for ${s.act} ${s.stage ?? ''} (${s.npc ?? s.script ?? ''})`);
+          continue;
+        }
         if (!own) await c.cmd(cmd); else if (!((c.me.items[own] ?? 0) > 0)) await c.cmd(`give:${own}`);
       }
       if (s.act === 'talk' && s.npc && s.cell && s.pos) await appear(c, lc(s.npc), s.cell, s.pos as [number, number, number]);
@@ -828,8 +836,11 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
           const theirs = m.c.me.journal[q] ?? -1, whole = lone.me.journal[q] ?? -1;
           if (theirs < whole) { if (ends(q).includes(theirs)) say(`${m.name}: ${q} ended at ${theirs}, alone ${whole}`); else lost.push(`${m.name}: ${q} stands at ${theirs}, alone ${whole}`); }
         }
-        for (const [i, k] of Object.entries(lone.me.gained)) if (i !== 'gold_001' && (have[i] ?? 0) < k) lost.push(`${m.name}: ${have[i] ?? 0} of ${k} ${i}`);
-        for (const g of dead) if (!alone.has(g)) lost.push(`${m.name}: ${g}, not so alone`);
+        // Not a writ: whose victim is dead before the order gets the money for it with the order, as in the original.
+        for (const [i, k] of Object.entries(lone.me.gained)) if (i !== 'gold_001' && !i.startsWith('writ_') && (have[i] ?? 0) < k) lost.push(`${m.name}: ${have[i] ?? 0} of ${k} ${i}`);
+        // Whom a stage they have reached themselves sends away is no loss: the lone player was not at that place again.
+        const sent = (g: string): boolean => g.endsWith(' disabled') && (goes.get(lc(g.slice(0, -9))) ?? []).some((at) => { const [q, i] = at.split(':'); return (m.c.me.journal[q!] ?? -1) >= Number(i); });
+        for (const g of dead) if (!alone.has(g) && !sent(g)) lost.push(`${m.name}: ${g}, not so alone`);
       }
       return { bad, lost, turns: turn };
     } finally { lone.close(); for (const m of crew) if (!m.c.closed) m.c.close(); }
