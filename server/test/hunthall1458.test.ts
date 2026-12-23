@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063 findings 1458 and 1459: A NEW PAGE IN THE MIDDLE OF A SCENE THAT CANNOT BEGIN TWICE, script classes off. The game's own
+// OT3-1063 findings 1457 to 1459: A NEW PAGE IN THE MIDDLE OF A SCENE THAT CANNOT BEGIN TWICE, script classes off. The game's own
 // scripts are played here: with an empty memory (as it was), with the memory kept (as it is), and with what the repair at the
 // login writes for a character who was stuck before.
 import test from 'node:test';
@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { repairStuck, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { MW, ROOT } from './esmfacts';
+import { groupWorld, settle } from './partygroup';
+import { TestClient } from './helpers';
 import { frame, newWorld, parse, type Script, type World } from './scriptplay';
 // @ts-ignore -- a plain .mjs tool, no types
 import * as sq from '../tools/scan-quests.mjs';
@@ -74,4 +76,39 @@ test('finding 1459: a reload in the hunt for the trackers does not count three o
   healthy('never been there: the script has to count its first three', { journal: { bm_bearhunt2: 10 } });
   healthy('helped a friend before (637): the same', { journal: { bm_bearhunt2: 10 }, globals: { trackercount: -2 } });
   healthy('over', { journal: { bm_bearhunt2: 30 }, globals: { trackercount: 0 } });
+});
+
+test('finding 1457: Taren Andoren is there again for a character who lost him', { skip }, async () => {
+  const s = await script('tarenscript');
+  const walk = (own: Map<string, number>, shown: boolean): World => { const w = newWorld(); w.journal.set('ms_adulterer', 20); w.shown.set('self', shown); w.inputs.set('gethealth', 100); w.inputs.set('getdistance player', 800); play(s, own, w, 60); return w; };
+  const lost = walk(new Map(), true);
+  assert.deepEqual([lost.shown.get('self'), lost.journal.get('ms_adulterer')], [false, 20], 'an empty memory: gone, and the quest stays');
+  const [f, d] = repaired({ journal: { MS_Adulterer: 20 }, facts: { 'mournhold, godsreach': { 'c:7702:1': { t: 'disabled' } } } });
+  assert.deepEqual([f, d.facts], [[1457], { 'mournhold, godsreach': { 'c:7702:1': { t: 'enabled' } } }]);
+  const w = walk(memory(d, 'tarenscript'), true);
+  assert.deepEqual([w.shown.get('self') ?? true, w.journal.get('ms_adulterer')], [true, 30]);
+  healthy('the walk is under way or over', { journal: { ms_adulterer: 20 }, memberVars: { 'mournhold, godsreach': { 'c:7702:1': { doOnce: 1, enabled: 2, walkstate: 4 } } } });
+  healthy('he shows himself at 10', { journal: { ms_adulterer: 10 } });
+  healthy('dead', { journal: { ms_adulterer: 20 }, kills: { 'taren andoren': 1 } });
+});
+
+test('wired: a character who lost him logs in, and the page is told that he stands there and what he remembers', async (t) => {
+  const PLACE = '30,30', KEY = 'c:30:1'; // the tables name Morrowind.esm 0, the session's list 1
+  const analysis = { readsPlayer: ['journal'], globalsRead: [], globalsWritten: [], refWrites: ['disable', 'enable'], onActivate: false, onDeath: true };
+  const w = await groupWorld(t, { sharing: { scriptClasses: false } }, { [PLACE]: { 'c:30:0': { id: 'taren andoren', ops: ['disable', 'enable'], stages: ['ms_adulterer:10'] } } }, {
+    'script-classes.json': { tarenscript: { run: 'client', why: ['reads-player'], attachedTo: ['taren andoren'], analysis: { ...analysis, actsFromZero: ['doonce', 'enabled', 'walkstate'] } } },
+    'client-local-refs.json': { [PLACE]: { 'c:30:0': 'tarenscript' } } });
+  const a = await w.join('Avis');
+  const look = { race: 'dark elf', isMale: true, head: 'h', hair: 'h', class: 'warrior', name: 'Avis' } as unknown as NonNullable<PlayerDoc['appearance']>;
+  w.server.playerStore.update(a.charId, (d) => { d.appearance ??= look; d.journal = { ms_adulterer: 20 }; d.facts = { [PLACE]: { [KEY]: { t: 'disabled' } } }; });
+  a.c.close();
+  await settle();
+  const again = await TestClient.connect(w.server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Avis');
+  const view = (await again.waitEvent('PhaseView', (v) => (v as { full?: boolean }).full === true, 5000)).value as { members?: object };
+  assert.deepEqual(view.members, { [PLACE]: { [KEY]: { doonce: 1, enabled: 1, walkstate: 0 } } });
+  again.sendCellChange(PLACE, 30 * 8192 + 4096, 30 * 8192 + 4096, 0);
+  const cell = (await again.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === PLACE)).value as { enabled: string[]; disabled: string[] };
+  assert.deepEqual([Object.values(cell.enabled).includes(KEY), Object.values(cell.disabled).includes(KEY)], [true, false]);
 });

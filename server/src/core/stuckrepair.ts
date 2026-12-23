@@ -14,7 +14,7 @@ import { bookSettled, bookTaken } from './bookgone';
 import { repairBases, type PlayerDoc } from '../persist/playerstore';
 import { RESPAWN_DEAD_HOURS } from '../phase/respawndead';
 import { putDocGlobal } from './quests';
-import { layer } from '../phase/layers';
+import { layer, put, without } from '../phase/layers';
 
 export type StuckRepairMode = 'off' | 'report' | 'apply';
 export interface StuckRepair { finding: number; what: string }
@@ -200,7 +200,7 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     out.push({ finding: 1432, what: 'the death of ranes ienith was never read' });
   }
 
-  // Findings 1458 and 1459: with script classes off nobody kept what these two scripts remember, and none finds its way back
+  // Findings 1457 to 1459: with script classes off nobody kept what these three scripts remember, and none finds its way back
   // from an empty memory at these stages.
   const memory = (script: string): { get(name: string): number; set(vals: Record<string, number>): void; cell: string; ref: string } | undefined => {
     const at = t.scriptPlace?.(script);
@@ -209,6 +209,14 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
       for (const [n, v] of Object.entries(vals)) own[Object.keys(own).find((k) => k.toLowerCase() === n) ?? n] = v;
     } };
   };
+  // He hides himself, and only his `enabled` can begin the walk. It begins again when they come near, as at stage 10.
+  const taren = stage('ms_adulterer') === 20 && killed('taren andoren') === 0 ? memory('tarenscript') : undefined;
+  if (taren && taren.get('enabled') === 0 && doc.facts?.[taren.cell]?.[taren.ref]?.t !== 'dead') {
+    taren.set({ doonce: 1, enabled: 1, walkstate: 0 });
+    const facts = (doc.facts ??= {})[taren.cell] ??= {};
+    facts[taren.ref] = put(without(facts[taren.ref], 'disabled'), { t: 'enabled' });
+    out.push({ finding: 1457, what: 'taren andoren walks again' });
+  }
   // 85 is written as he begins his question, 87 to 89 with the answer. 10 asks it, 15 brings the aspect.
   const hunt = stage('bm_wildhunt'), answer = HIRCINE_ANSWER[hunt];
   const hircine = hunt === 85 || answer ? memory('hircine2script') : undefined;

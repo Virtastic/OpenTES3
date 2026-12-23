@@ -11,6 +11,8 @@
   again with the state of the cell (703, 1461).
 - **Looked for others:** of all scripts on placed objects that run on the page, 22 hide their object while a memory is empty. The other 21 are kept
   already, or put it right themselves from the journal.
-- **Not covered:** a character this has happened to already does not get him back.
+- **Characters already stuck** get him back at their next login (`stuckrepair.ts`, 942): the journal stands at 20 and his script does not know that he was
+  ever shown, which cannot be while he walks. He stands where he started and sets off when they come near, as at stage 10. Also for a friend who
+  was given stage 20 without seeing him. Proof: `server/test/hunthall1458.test.ts`, his own script and one login on a real server.
 - **Proof:** `server/test/fromzero1390.test.ts` on the retail files, failed before. Read and tested, not played.
 - **Needs:** server rebuild.
