@@ -11,6 +11,8 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 **Faces and hands in a talk: [`faces-in-a-talk.md`](faces-in-a-talk.md).** Nowhere worse than the original, except a torch in the hand indoors: `?peoplecap=1` (OT3-2871), recommended for Christmas after one look.
 
+**What the original still does better, and the cost of each mend: [`original-still-better.md`](original-still-better.md).** Cheapest: stronger colours by day (`?daycolour=1`, OT3-2529), one line of the page, waits for a yes.
+
 **Live is hotfix 13** (`541aa95e601e`, WebGPU by default); none of what follows is live. "Seen" means: somebody looked at a picture of a build of 22 or 23 December. It does not mean the maintainer has approved it.
 
 ### Merged and seen in a picture

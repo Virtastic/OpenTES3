@@ -6,7 +6,7 @@ OT3-1065, notes only, 2026-12-23, 15:10 UTC. For the maintainer's comparison wit
 
 - **Eight things may be claimed** (table 1): each has a picture I looked at, or a measured number. Three of them can be seen on the low setting.
 - **Costs of single looks are all estimates.** Measured are only whole frames, the effects after the scene, and friends far away.
-- **The original still looks better in four points** (section 3). Better to know them before somebody else finds them.
+- **The original still looks better in four points** (section 3). Better to know them before somebody else finds them. What each would cost: [`original-still-better.md`](original-still-better.md).
 - **About fifteen more changes are in the build without a picture** (section 4). Say nothing about them until there is one.
 
 "The original" in our pictures is **our engine imitating it**, not the original program: 7,168 units of view, plain water, no shadows. Only the comparison on the maintainer's own screen settles anything.
@@ -41,7 +41,7 @@ Already live, so no Christmas news, though it is what one sees first beside the 
 | **Paler colours.** The ground's colour is 0.44 strong in the original, 0.37 in ours; the sky 0.40 against 0.35 | everybody | measured, 22 December; `?daycolour=1` is built and off, the maintainer decides |
 | **Leaves like punched sheet metal**, with hard edges. The original has soft, fine twigs | everybody, near trees | seen; a soft rim comes after Christmas |
 | **Candle flames pinkish white instead of yellow** *: 254, 222, 206 against 255, 255, 99. On low they are right (255, 252, 114) | mid and high, card | **new, measured today** on the picture of 22 December. The mend for pink lamplight (OT3-2898) is on the same curve and came later. By my calculation with its formula they become yellow again, about 254, 221, 110 to 160, if the flame has as much blue as on low; the new pictures must show it. Way back without a build: `[fx] off = ["hdr"]`, which also takes the glow and the eyes that adapt |
-| **The shadow under the bridge of Seyda Neen is nearly black** with a sharp edge | mid, high | seen |
+| **The shadow under the bridge of Seyda Neen looks very dark** beside the sunny bank | mid, high | seen. Corrected in pass 349: 24, 24, 21 on `60271e3a`, about as bright as that ground in the original (23, 21, 10); it was darker only in the build of 22 December |
 
 Two traps in the comparison itself. **Water:** the creek changed twice since these pictures, so do not judge its colour from them. **Rain on WebGL2:** a build up to `60271e3a` shows no land at all (OT3-2909, mended since).
 
@@ -51,7 +51,7 @@ Two traps in the comparison itself. **Water:** the creek changed twice since the
 |---|---|
 | Colour of the creek and harbour | the new pictures, step `snow` |
 | Larger moons; more and smaller stars | a clear night with a moon in view; the stars are in the pictures, but nobody has set them beside the old sky |
-| Light on the bottom, foam in a storm, the view under water | pictures of a shore in sun, in storm, and from below |
+| Light on the bottom, foam in a storm, the view under water | light on the bottom was seen once (s2003 `webgpu-world`, `60271e3a`), in the turquoise creek that has since become murky again: a new picture of a shore in sun; then one in a storm and one from below |
 | Soft shade in corners, shadows at feet and posts | a pair with and without, dry ground |
 | Smoother edges, fine grain up close, calmer relief | step `light` |
 | Sun rays, wet ground in rain | a pose against the low sun; a street in rain |

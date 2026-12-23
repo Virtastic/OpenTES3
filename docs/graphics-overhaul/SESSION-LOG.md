@@ -3512,3 +3512,12 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - My drawing program for these faces read a room file wrongly and took 40 GB; very probably that ended the session at 09:31. Cause: the room's first line had 6 numbers where the program reads 10, so a count was garbage. It checks its counts now and runs only through `room.sh`.
 - Next: the first pictures of the release build (about 18:00 UTC) into section 1 of `first-hour-look.md`, the column "seen" of `release-look.md` and `claims-sheet.md`; then the `COST` lines into section 4.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 349 (where the original still looks better)
+
+- `original-still-better.md` (new): paler colours, candle flames, leaf edges, the shadow under the bridge; path, cause, mend, cost and risk of each. Cheapest: `?daycolour=1`.
+- Corrected in `claims-sheet.md`: the shadow under the bridge was judged on a build that counted shade twice; on `60271e3a` it is as bright as that ground in the original. Light on the bottom was seen once, in the turquoise creek.
+- Computed: candle flames with OT3-2898 are about 254, 221, 125, yellow again. To be checked in the first new picture.
+- Sentences for "Looks" and a list of what may come back were sent to the author of the release notes (OT3-2127), who waits for a yes or no per line before 24 December, 09:00 UTC.
+- Next: the pictures of the release build, Arrille's candles first, then the sea on mid.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
