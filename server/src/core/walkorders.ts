@@ -88,6 +88,12 @@ export class WalkOrders {
     return o?.cell === cellKey && !this.known.has(`${charId}|${refKey}`) ? o.at : undefined;
   }
 
+  /** Finding 2461: the copy went over the edge of its cell with its place: the order is for the cell it is in now. */
+  crossed(charId: string, refKey: string, from: string, to: string): void {
+    if (this.deps.doc(charId)?.walkOrders?.[refKey]?.cell !== from) return;
+    this.deps.update(charId, (doc) => { const mine = doc.walkOrders?.[refKey]; if (mine?.cell === from) mine.cell = to; }, 'soon');
+  }
+
   /** Before the character is told what arrived in a cell: what was over before this process began. */
   restored(charId: string): void {
     for (const [refKey, o] of Object.entries(this.deps.doc(charId)?.walkOrders ?? {})) {

@@ -289,7 +289,7 @@ export interface ScriptOrderDeps {
 }
 
 /** The exterior cell a world position falls in. */
-function exteriorCellOf(x: number, y: number): string {
+export function exteriorCellOf(x: number, y: number): string {
   return `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
 }
 const EXTERIOR = /^-?\d+,-?\d+$/;

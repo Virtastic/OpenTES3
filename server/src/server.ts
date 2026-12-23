@@ -4467,7 +4467,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   world.escortSentOn = (p, refKey, to) => escorts.sentOn(p.charId, refKey, to); // finding 1463
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
-  world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
+  world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose)
+    || world.restCrossed(from.id, cellKey, refKey, phase, toCellKey, pose); // finding 2461
+  world.fileQuietly = (charId, cellKey, refKey, fact) => changeFact(charId, cellKey, refKey, () => setFact(playerStore, charId, cellKey, refKey, fact, factCapOf(cellKey)), undefined, true);
   world.onForkRequest = (req) => forks.request(req); // OT3-808: the outcome answers the peer
   world.onCombatOrderFork = (p, home, refKey) => forks.request({ cellKey: home, refKey, playerId: p.id }); // OT3-358
   // OT3-678: A RELOCATED NPC DIED WHERE A QUEST PUT IT. A copy at rest in another cell (a `moved`

@@ -55,14 +55,14 @@ import { WalkQueue, type WalkCopy } from './walkqueue';
 import { Unheard } from './unheard';
 import type { WalkOrders, WalkPlace } from './walkorders';
 import { AiWaits } from './aiwaits';
-import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk, type OrderInput, type OrderResult } from './scriptorders';
+import { ScriptOrders, ORDER_ONLY_KINDS, exteriorCellOf, orderArgsOk, type OrderInput, type OrderResult } from './scriptorders';
 import type { MadeOrder } from './scriptmade';
 import { PickpocketRolls } from './pickpocket';
 import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { isWorldSetupScript } from './worldsetup';
 import { takeSent, takeDone } from './takesinflight';
 import { moveStolen, type StolenEntry } from './stolen';
-import { itemsOf, layer, withLock, laid } from '../phase/layers';
+import { itemsOf, layer, put, withLock, laid } from '../phase/layers';
 import { guardedTimeout } from './beat';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
@@ -2019,6 +2019,8 @@ export class WorldState {
   /** OT3-271: a variant walked into another cell (escort.ts). True = it keeps going there. */
   onVariantCellChange?: (from: Player, cellKey: string, refKey: string, phase: string, toCellKey: string,
     pose: { x: number; y: number; z: number; rotZ: number }) => boolean;
+  /** Finding 2461: a fact written without a word to the screens: they have followed the body (server.ts changeFact, `quiet`). */
+  fileQuietly?: (charId: string, cellKey: string, refKey: string, fact: Fact) => boolean;
   /** OT3-265: quest effects on phase-relevant refs become the causer's facts (phase/capture.ts).
    *  Unset (tests, no phase table) = every object event takes the shared path, as before. */
   phaseCapture?: PhaseCapture;
@@ -3788,6 +3790,39 @@ export class WorldState {
     log('info', 'phase.variant_rehome', { from: fromCell, to: toCell, key: refKey, phase, toPhase });
     this.resendPeerCell(toCell);
     if (toCell !== fromCell) this.resendPeerCell(fromCell);
+    return true;
+  }
+
+  /** Finding 2461: A COPY A QUEST PUT SOMEWHERE WENT OVER THE EDGE OF THE CELL (Rolf Long-Tooth's second walk in the Ristaag leads
+   *  back into his home cell). Its row stayed where the quest had put it: from the new cell nobody heard that it arrived and no order
+   *  found it, and the next stage stood it up at the old place. Its place goes with it for everybody whose quest had put it there: to
+   *  where the walk leads when that is in the new cell (as OT3-357 files a walk out of a cell), else to where it went over. False =
+   *  nobody has it there any more (a quest has moved it since). */
+  restCrossed(peerId: number, cellKey: string, refKey: string, phase: string, toCell: string, pose: { x: number; y: number; z: number; rotZ: number }): boolean {
+    const v = this.variants.get(cellKey, refKey, phase);
+    if (v?.kind !== 'rest' || v.state !== 'live') return false;
+    if (toCell === cellKey) return true;
+    const home = v.from ?? cellKey, to = this.aiWaits.leadsTo(refKey, phase);
+    const pos: [number, number, number] = to && exteriorCellOf(to[0], to[1]) === toCell ? [...to] : [pose.x, pose.y, pose.z];
+    const seers = this.roster.inWorld().filter((p) => p.system !== true && (cellsVisible(p.cellKey, cellKey) || cellsVisible(p.cellKey, toCell))
+      && this.viewerPhaseKey(p, cellKey) === phase);
+    const chars = new Set(seers.flatMap((p) => [this.viewerOf(p, cellKey) ?? p.charId, p.charId]));
+    let filed = 0;
+    for (const c of chars) {
+      const f = this.viewerFacts?.(c, home)?.[refKey];
+      if (f?.t !== 'moved' || f.id !== undefined || f.cell !== cellKey || f.pos.join() !== v.place) continue;
+      if (this.fileQuietly?.(c, home, refKey, put(f, { t: 'moved', cell: toCell, pos, rot: [0, 0, pose.rotZ], ...(toCell === home ? { here: true as const } : {}) }))) { filed++; this.walkOrders?.crossed(c, refKey, cellKey, toCell); }
+    }
+    if (filed === 0) return false;
+    this.aiWaits.crossed(refKey, phase, toCell);
+    const votes = new Map<string, number>();
+    for (const p of seers) { const k = this.viewerPhaseKey(p, toCell); if (k !== undefined) votes.set(k, (votes.get(k) ?? 0) + 1); }
+    const toPhase = [...votes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
+    log('info', 'phase.rest_crossed', { from: cellKey, to: toCell, key: refKey, phase, toPhase: toPhase ?? null, filed });
+    if (toPhase === undefined) return true; // no place for their world there now: the cell state stands it up when there is
+    if (!this.rehomeVariant(peerId, cellKey, refKey, phase, toCell, toPhase, pose)) return true;
+    v.place = pos.join();
+    v.viewers = this.phaseChars(toCell, toPhase);
     return true;
   }
 

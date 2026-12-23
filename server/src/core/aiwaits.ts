@@ -55,6 +55,18 @@ export class AiWaits {
     return out;
   }
 
+  /** Finding 2461: where the walk leads that this body is on (none: it has arrived, or was told nothing). */
+  leadsTo(refKey: string, vphase: string): readonly [number, number, number] | undefined {
+    const w = this.walks.get(`${refKey}|${vphase}`), a = w && w.doneIn === undefined && w.walk ? w.walk.o.args : undefined;
+    return a && [a.x, a.y, a.z].every((n) => typeof n === 'number') ? [a.x as number, a.y as number, a.z as number] : undefined;
+  }
+
+  /** ... and the cell its order names from now on, should a new simulator have to be told of it. */
+  crossed(refKey: string, vphase: string, cellKey: string): void {
+    const k = `${refKey}|${vphase}`;
+    for (const w of [this.walks.get(k), ...[...this.byChar.values()].map((m) => m.get(k))]) if (w?.walk) w.walk = { ...w.walk, o: { ...w.walk.o, cellKey } };
+  }
+
   private wait(charId: string, w: Wait): void {
     const { ref, vphase } = w;
     let m = this.byChar.get(charId);
