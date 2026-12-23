@@ -9561,13 +9561,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // single locked mousemove far out of line with the motion of the last 100 ms (>= 200 px and
   // more than 8x the largest of them) is not a hand moving: it is withheld from SDL, which
   // listens on the canvas, by stopping it at window capture. Never two in a row -- a second big
-  // one is real motion (a fast flick from rest at low fps), so it passes. Telemetry carries
+  // one is real motion (a fast flick from rest at low fps), so it passes, and the withheld one is
+  // sent after all, just before it (finding 1739: each quick turn lost its first piece). Telemetry carries
   // mBig/mMax/mDrop (locked events >= 200 px, the largest, the withheld) and mFree: mousemoves
   // that turned the camera with NO lock held (SDL then turns by cursor-position deltas, which
   // jump whenever the cursor leaves the canvas and comes back elsewhere).
   // -- mouse filter begin
-  var mouseHist = [], mouseDropped = false;
+  var mouseHist = [], mouseDropped = null, mouseReplay = false;
   function mouseFilter(e){
+    if (mouseReplay) return true;
     if (document.pointerLockElement !== canvasEl) {
       if (e.target === canvasEl && !window.__omwUiHold && ((window.omw && window.omw.state) || {}).uiMode === 'none') mouseStats.free++;
       return true;
@@ -9578,11 +9580,20 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (d > mouseStats.max) mouseStats.max = d;
     if (d >= 200) mouseStats.big++;
     if (d >= 200 && d > 8 * recent && !mouseDropped) {
-      mouseDropped = true; mouseStats.drop++;
+      mouseDropped = { t: now, d: d, x: e.movementX || 0, y: e.movementY || 0 }; mouseStats.drop++;
       e.stopImmediatePropagation();
       return false; // and kept out of the history: a spike must not vouch for the next one
     }
-    mouseDropped = false;
+    var was = mouseDropped; mouseDropped = null;
+    // The hand is still going that way, at an eighth of the speed or more: it was a turn, not a spike.
+    if (was && now - was.t < 250 && d * 8 >= was.d && was.x * (e.movementX || 0) + was.y * (e.movementY || 0) > 0) {
+      mouseStats.drop--; mouseHist.push({ t: was.t, d: was.d });
+      mouseReplay = true;
+      try {
+        e.target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, view: window, movementX: was.x, movementY: was.y,
+          buttons: e.buttons, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY }));
+      } finally { mouseReplay = false; }
+    }
     mouseHist.push({ t: now, d: d });
     return true;
   }
