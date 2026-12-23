@@ -48,5 +48,5 @@ Left out: the changes to the map's cell 0,0, which a player only passes for 0.1 
 
 ## 5. Next
 
-1. **s2198** (OT3-2852, written, not run): films the first 30 s and four doors on low and high, a picture every 200 ms. It settles rows 2, 5, 6 and 8.
+1. **s2198** (OT3-2852, written, not run): films the first 30 s and four doors on low and high, a picture every 200 ms. It can settle rows 2, 4, 6, 7 and 8. **Not row 5** (corrected in pass 342): its storm is ash, which wets nothing, and low has no wet ground at all. Draft `ot3-2852-s2198-rain-on-high.diff`: ash on low, rain on high. It stands in the last block of the night list, so not before the night of 23 to 24 December.
 2. The pictures of s2197 and s2187, when they have run.

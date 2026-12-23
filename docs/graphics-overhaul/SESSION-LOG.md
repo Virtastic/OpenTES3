@@ -3441,3 +3441,14 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass341/`.
 - Next: the pictures of s2009 `farhills`; s1280 at the three night places (draft `ot3-1065-night-town-places.diff`); the ash storm with `?fogend=40960`; s2198.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+
+## 2026-12-23: research pass 342 (low, almost for free; the early build's pictures; the top 10 made honest)
+
+- `low-what-is-nearly-free.md` (new): what low lacks against mid with its price; fog that starts earlier, moonlight, shoreline with foam for under 1 ms together (computed). The shoreline on low has no pictures booked. New idea OT3-2884: shade with a shape, not built.
+- `low-against-the-original.md` corrected: low has smooth edges; only cut-out leaves are hard, on every tier.
+- `pictures-2026-12-23-early-build.md` (new): s1481 on `1152f3dc`. No fault; pale rock tops against a low sun are a look question (OT3-2885).
+- `INDEX.md`: the top 10 says for each line what is in the release build (off) and what is only on a side branch; merged pieces of town taken off the lists.
+- Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass342/` (the highlight model, the contact sheet). One draft: `ot3-2852-s2198-rain-on-high.diff` (scenario only): the film of the storm had no rain, so it could not show the wet ground.
+- Next: s2198 against the table in `first-thirty-seconds-and-doors.md` (rows 2, 4, 6, 7, 8; row 5 only with the draft). It stands in the last block of the night list, so not before the night of 23 to 24 December. Then `lowfog` and `lowmoon` (from 19:10), `shore` on low, and whatever nobody asked about in the noon build's pictures.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
