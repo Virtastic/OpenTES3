@@ -83,7 +83,9 @@ function F.new()
                 return
             end
         end
-        self.items[#self.items + 1] = newObj(recordId, n, data)
+        local o = newObj(recordId, n, data)
+        o.within = self
+        self.items[#self.items + 1] = o
     end
     -- ContainerStore::add with an existing object (moveInto's delayed action).
     function Inv:_land(obj, n)
@@ -97,6 +99,10 @@ function F.new()
         end
         obj.count = n
         obj.parentContainer = self.owner
+        if obj.within then -- it left the store it came from: one object is in one place
+            for i, it in ipairs(obj.within.items) do if it == obj then table.remove(obj.within.items, i) break end end
+        end
+        obj.within = self
         self.items[#self.items + 1] = obj
     end
     -- test helpers: what the pack holds, and how many of a record carry a given field value

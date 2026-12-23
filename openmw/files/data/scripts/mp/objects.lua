@@ -541,6 +541,13 @@ function objects.chargenMayLeave(eventName, obj, extra)
     return eventName == 'ObjectLock' and type(extra) == 'table' and extra.hand == true and extra.lockLevel == nil
 end
 
+-- OT3-1063 finding 2240: AFTER CREATION NOTHING STAYS IN A CHARGEN ROOM. The room is this page's own, so what a finished
+-- character puts into a chest there would be in no record: gone from the pack, and from the chest at the next login. True
+-- for such a container (the evidence chest is the server's): what is put in comes straight back (objects.giveBack).
+function objects.keepsNothing(obj)
+    return deps.creationOverFn ~= nil and deps.creationOverFn() == true and isChargenCell(cellKeyOfObj(obj)) and not isEvidenceChest(obj)
+end
+
 local function sendAddressed(eventName, obj, extra)
     local addr = addrOf(obj)
     if not addr then
@@ -982,6 +989,34 @@ local function diffContainer(obj, watch, final)
     end
     watch.last, watch.lastSt = current, currentSt
     watch.pack = pack
+    if watch.give then objects.giveBack(obj, watch) end -- finding 2240
+end
+
+-- Finding 2240: the puts of this diff go back into the pack, the very stacks that went in, as a refused put does.
+function objects.giveBack(obj, watch)
+    local gives, player, store = watch.give, deps.playerFn(), lootStore(obj, true)
+    watch.give = nil
+    if not (player and store) then return end
+    local expect, back = {}, 0
+    for id, n in pairs(watch.last or {}) do expect[id] = n end
+    for _, g in ipairs(gives) do
+        pcall(function()
+            local mine = {}
+            for _, item in ipairs(store:getAll()) do if item.recordId == g.id then mine[#mine + 1] = item end end
+            for _, pick in ipairs(reconcile.pickNamed(mine, g.stacks or { { n = g.n } }, types.Item.itemData)) do
+                local piece = pick.n < pick.item.count and pick.item:split(pick.n) or pick.item
+                piece:moveInto(types.Actor.inventory(player))
+                expect[g.id] = (expect[g.id] or 0) - pick.n
+                if expect[g.id] <= 0 then expect[g.id] = nil end
+                watch.pack[g.id] = (watch.pack[g.id] or 0) + pick.n -- its baseline too, or the return reads as a take
+                back = back + pick.n
+            end
+        end)
+    end
+    if back == 0 then return end
+    watch.last, watch.lastSt, watch.rebase, watch.nextPoll = nil, nil, true, core.getRealTime() + CONTAINER_POLL
+    watch.expect, watch.expectFrame = expect, frameNo + EXPECT_FRAMES
+    if deps.noticeFn then deps.noticeFn(l10n.msg('cl.container.put_failed')) end
 end
 
 local function trackContainerData(key, items, seq)
@@ -1381,6 +1416,8 @@ local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtO
     -- Finding 908: `script`: a script changed it, wherever the player stands, so the open is no reach.
     local armed = snapshot and sendAddressed('ContainerOpen', object, { script = byScript,
         contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
+    local keepsNothing = snapshot and not armed and not pick and not (live and objects.tradingWith(object)) and objects.keepsNothing(object) or nil -- finding 2240: watched, never told
+    armed = armed or keepsNothing
     if not armed then
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then
@@ -1419,6 +1456,7 @@ local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtO
             pack = (not harvested and packAtOpen) or packSnapshot(),
             live = live, -- a merchant stays alive while we watch it; a corpse does not
             pick = pick or nil, -- OT3-386: a pickpocket's Container window, not a Barter
+            keepsNothing = keepsNothing, -- finding 2240
             gold = gold, -- baseline to diff the purse against when the window closes
             -- Poll on the NEXT tick, not a quarter second from now. A harvest can resolve and the
             -- object can go away inside that gap, and the take is then unreportable.
@@ -1469,6 +1507,8 @@ end
 -- player's gold delta, against the merchant ref. One session per conversation: a Training or
 -- Travel window opened from the same dialogue keeps the pack the BARTER started from.
 local barterSession = nil -- { obj=, barter=bool, pack={recordId->n} }
+-- Finding 2240: a thing SOLD in the Census office stays sold: the purse has its price.
+function objects.tradingWith(obj) return barterSession ~= nil and barterSession.obj == obj and barterSession.barter == true end
 local BARTER_REPORT_MAX = 32 -- entries per side; a bigger trade is reported truncated
 function objects.onBarterOpen(merchant, mode)
     if not (merchant and merchant:isValid()) then return end
@@ -1488,6 +1528,7 @@ function objects.onBarterOpen(merchant, mode)
     else
         barterSession = { obj = merchant, barter = mode == 'Barter', pack = pack }
     end
+    if mode == 'Barter' and containerWatch[merchant.id] then containerWatch[merchant.id].keepsNothing = nil end -- finding 2240
     -- OT3-1063 finding 113: what the Barter window also sells, as it stands before any trade.
     if mode == 'Barter' and not barterSession.owned then
         barterSession.owned = objects.ownedSources(merchant)
@@ -2299,6 +2340,7 @@ handlers.MP_ObjectSpawnRefused = function(data)
             hub_copy = 'cl.drop.hub_copy', -- OT3-503
             reach = 'cl.drop.reach', -- a cell out of sight
             rate = 'cl.drop.rate', -- WorldState.MAX_HUMAN_PLACES_PER_MIN
+            refused = 'cl.drop.refused', -- finding 2240: the two rooms of the opening
         }
         local code = why[tostring(data and data.reason or '')] or 'cl.drop.refused' -- OT3-721: message codes
         deps.noticeFn(l10n.msg(code))
@@ -4278,6 +4320,11 @@ function objects.sendContainerOp(obj, op, itemId, n, watch, script, stacks)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
     print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', guard.rid(obj)))
     if isChargenCell(cellKeyOfObj(obj)) and not objects.chargenMayLeave('ContainerOpRequest', obj) then
+        if op == 'put' and watch and watch.keepsNothing and not script then -- finding 2240
+            watch.give = watch.give or {}
+            watch.give[#watch.give + 1] = { id = itemId, n = n, stacks = stacks }
+            return nil
+        end
         dropOut('ContainerOpRequest', 'chargen-cell', guard.rid(obj))
         return nil -- tutorial cells are local-only, by design (the evidence chest aside: finding 019)
     end

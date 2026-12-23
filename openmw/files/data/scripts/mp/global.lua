@@ -1863,6 +1863,7 @@ local function start()
         end,
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
+        creationOverFn = function() return chargenDone and net.playerId ~= nil and not mp.isSystem() end, -- finding 2240
         placeholderItemFn = placeholderItemId,
         -- A refused container op UNDOES the optimistic local take, so without this the item
         -- simply disappears out of the player's inventory a moment after they picked it up.

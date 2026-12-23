@@ -9415,8 +9415,8 @@ end
 print('s175 a put racing a network apply reaches the server (the rebase expects the applied store)')
 do
   local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
-  check('setContainerContents, applyContainerDelta and a refused put\'s return (OT3-278) record what the store will hold',
-    select(2, o:gsub('watch%.expect, watch%.expectFrame = expect', '')) == 3)
+  check('setContainerContents, applyContainerDelta, a refused put\'s return (OT3-278) and giveBack (finding 2240) record what the store will hold',
+    select(2, o:gsub('watch%.expect, watch%.expectFrame = expect', '')) == 4)
   check('the rebase poll diffs against the expected store once the apply has had its frames',
     o:find('elseif frameNo < watch.expectFrame and not final then', 1, true) ~= nil and o:find('watch.last = watch.expect', 1, true) ~= nil)
   check('objects.tick counts frames', o:find('function objects.tick(now)' .. string.char(10) .. '    frameNo = frameNo + 1', 1, true) ~= nil
@@ -33665,6 +33665,133 @@ do
     check('OT3-752: a quest script\'s move (not a start script) still releases the hold and is put back',
       held() == nil and #teleports == 2 and teleports[2].cellKey == 'maelkashishi, shrine')
   end
+end
+
+-- OT3-1063 finding 2240: THE CENSUS OFFICE KEEPS NOTHING. It is each page's own room: a put into a chest there was told to nobody,
+-- so after the next login it was in neither the chest nor the pack. Once creation is over it comes straight back. By the
+-- real way in: the chest is activated, the thing moved, and the frames go by.
+print('objects.lua -- what a finished character puts away in the Census office comes back into the pack (finding 2240)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  package.loaded['scripts.mp.reconcile'] = nil
+  local env = stubs.install({})
+  local W = require('frameworld').new()
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local function never() return false end
+  local pack
+  ty.Container = { objectIsInstance = function(o) return o.isBox == true end, record = function() return {} end, content = function(o) return o.store end }
+  ty.Actor.objectIsInstance = function(o) return o.isActor == true end
+  ty.Actor.isDead = function(o) return o.dead == true end
+  ty.Actor.getBarterGold = function() return 0 end
+  ty.Actor.inventory = function(o) return o.isActor and o.store or pack end
+  ty.Item = { objectIsInstance = never, isCarriable = never, itemData = W.itemData }
+  ty.Door = { objectIsInstance = never, isTeleport = never }
+  ty.Lockable = { objectIsInstance = never }
+  local objects = require('scripts.mp.objects')
+  local reconcile = require('scripts.mp.reconcile')
+  local me = { id = 'me', isValid = function() return true end }
+  local over, said = false, {}
+  objects.init({ playerFn = function() return me end, ownIdFn = function() return 1 end, creationOverFn = function() return over end,
+    ownCellKeyFn = function() return 'seyda neen, census and excise office' end, noticeFn = function(t) said[#said + 1] = type(t) == 'table' and (t.code or t[1]) or t end })
+  local OFFICE = { isExterior = false, name = 'Seyda Neen, Census and Excise Office' }
+  local function box(id, cell, extra)
+    local o = { id = id, recordId = id, isBox = true, contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell or OFFICE, store = W.inventory(id) }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    return o
+  end
+  local function frames(s)
+    for _ = 1, math.ceil(s / 0.05) do env.advance(0.05); reconcile.nextFrame(); objects.tick(env.now()); W.endFrame() end
+  end
+  local function move(from, to, id, n, cond) -- what the Container window does with the player's hand
+    for _, it in ipairs(from:getAll()) do
+      if it.recordId == id and (cond == nil or it.data.condition == cond) then
+        local piece = n < it.count and it:split(n) or it
+        piece:moveInto(to)
+        return true
+      end
+    end
+  end
+  local function told(name) local n = 0; for _, e in ipairs(env.calls.events) do if e.name == name then n = n + 1 end end return n end
+  local function fresh()
+    pack = W.inventory('me')
+    pack:put('gold_001', 50); pack:put('iron dagger', 1, { condition = 40 }); pack:put('ingred_bread_01', 5)
+    pack:put('misc_soulgem_grand', 1, { soul = 'golden saint' })
+    said = {}
+  end
+  local function open(o) objects.onActivate(o, me); frames(1) end
+
+  fresh()
+  local desk = box('chest_small_02_lockprac'); desk.store:put('gold_001', 31)
+  open(desk)
+  move(pack, desk.store, 'ingred_bread_01', 5); move(desk.store, pack, 'gold_001', 31); frames(20)
+  check('during creation the room is as it was: what is put away stays, what is taken is theirs, nothing is said',
+    desk.store:countOf('ingred_bread_01') == 5 and pack:countOf('ingred_bread_01') == 0 and pack:countOf('gold_001') == 81 and #said == 0)
+
+  over = true
+  fresh()
+  local chest = box('com_chest_02_census'); chest.store:put('gold_001', 31); chest.store:put('iron dagger', 1, { condition = 100 })
+  open(chest)
+  move(pack, chest.store, 'gold_001', 20); frames(3)
+  check('part of the purse comes back once, the chest keeps its own', pack:countOf('gold_001') == 50 and chest.store:countOf('gold_001') == 31, pack:countOf('gold_001') .. ' / ' .. chest.store:countOf('gold_001'))
+  check('...and it is said once, as for any put that is refused', #said == 1 and said[1] == 'cl.container.put_failed', tostring(said[1]) .. ' x' .. #said)
+  move(pack, chest.store, 'iron dagger', 1); move(pack, chest.store, 'misc_soulgem_grand', 1); move(pack, chest.store, 'ingred_bread_01', 5); frames(3)
+  check('three things in one go: the worn dagger, not the good one that lay there, the filled gem, the whole stack',
+    pack:countWhere('iron dagger', 'condition', 40) == 1 and pack:countOf('iron dagger') == 1 and chest.store:countWhere('iron dagger', 'condition', 100) == 1
+      and pack:countWhere('misc_soulgem_grand', 'soul', 'golden saint') == 1 and pack:countOf('ingred_bread_01') == 5 and chest.store:countOf('ingred_bread_01') == 0)
+  move(pack, chest.store, 'ingred_bread_01', 2); frames(0.1); move(pack, chest.store, 'ingred_bread_01', 3); open(chest); frames(20)
+  check('two puts of one stack, and the chest opened again between: all five back, once', pack:countOf('ingred_bread_01') == 5 and chest.store:countOf('ingred_bread_01') == 0,
+    pack:countOf('ingred_bread_01') .. ' / ' .. chest.store:countOf('ingred_bread_01'))
+  open(chest)
+  for i = 1, 40 do -- at every distance from the poll
+    move(pack, chest.store, 'ingred_bread_01', 1 + i % 3); frames(0.05 * (i % 9))
+  end
+  frames(4)
+  check('forty puts, one after the other: nothing lost, nothing doubled', pack:countOf('ingred_bread_01') == 5 and chest.store:countOf('ingred_bread_01') == 0,
+    pack:countOf('ingred_bread_01') .. ' / ' .. chest.store:countOf('ingred_bread_01'))
+  said = {}
+  move(chest.store, pack, 'gold_001', 31); frames(20)
+  check("what is taken there is theirs, as it was, and nothing is said", pack:countOf('gold_001') == 81 and chest.store:countOf('gold_001') == 0 and #said == 0)
+  open(chest); objects.onItemTransferred(chest, 'gold_001', 300, true, true); chest.store:put('gold_001', 300); frames(20)
+  check("a script's gift to the chest stays in it", chest.store:countOf('gold_001') == 300 and pack:countOf('gold_001') == 81)
+  check('and none of it was told to the server', told('ContainerOpen') == 0 and told('ContainerOpRequest') == 0)
+
+  fresh()
+  local body = box('clerk', OFFICE, { isBox = false, isActor = true, dead = true })
+  open(body); move(pack, body.store, 'ingred_bread_01', 2); frames(3)
+  check('nor does a body there keep anything', pack:countOf('ingred_bread_01') == 5 and body.store:countOf('ingred_bread_01') == 0)
+  local friend = box('friend', OFFICE, { isBox = false, isActor = true })
+  objects.onBarterOpen(friend, 'Companion'); frames(1)
+  move(pack, friend.store, 'ingred_bread_01', 2); W.endFrame(); objects.onBarterClose(); frames(3)
+  check("nor a companion's pack, also when the window is closed at once", pack:countOf('ingred_bread_01') == 5 and friend.store:countOf('ingred_bread_01') == 0,
+    pack:countOf('ingred_bread_01') .. ' / ' .. friend.store:countOf('ingred_bread_01'))
+
+  fresh()
+  for _, first in ipairs({ 'Barter', 'Companion' }) do -- the second: their pack was looked at in the same talk
+    local trader = box('trader_' .. first, OFFICE, { isBox = false, isActor = true })
+    objects.onBarterOpen(trader, first); frames(1); objects.onBarterOpen(trader, 'Barter'); frames(0.1)
+    move(pack, trader.store, 'ingred_bread_01', 1); pack:put('gold_001', 7); frames(2); move(pack, trader.store, 'ingred_bread_01', 1); W.endFrame()
+    objects.onBarterClose(); frames(3)
+    check('what is SOLD there stays sold, the price is in the purse (' .. first .. ')', trader.store:countOf('ingred_bread_01') == 2,
+      pack:countOf('ingred_bread_01') .. ' / ' .. trader.store:countOf('ingred_bread_01'))
+  end
+
+  fresh()
+  for i, c in ipairs({ box('stolen_goods'), box('com_chest_01', { isExterior = false, name = "Balmora, Caius Cosades' House" }) }) do
+    open(c); move(pack, c.store, 'ingred_bread_01', 1); frames(3)
+    check(i == 1 and "the evidence chest is the server's, as before" or 'a chest in any other place is as before',
+      told('ContainerOpen') == i and told('ContainerOpRequest') == i and c.store:countOf('ingred_bread_01') == 1 and #said == 0,
+      told('ContainerOpen') .. ' / ' .. told('ContainerOpRequest'))
+  end
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check("creation is over when the page itself says so (chargenTick: chargenstate -1 and no restore pending), online, never on the simulator",
+    g:find('creationOverFn = function() return chargenDone and net.playerId ~= nil and not mp.isSystem() end', 1, true) ~= nil
+      and g:find('if pendingRestore then return end\n    if not chargenDone then', 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.reconcile'] = nil
+  package.loaded['scripts.mp.world'] = nil
 end
 
 print('OT3-724: a finished character on the prison ship does not replay the opening (chargenseal.lua)')
