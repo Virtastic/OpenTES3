@@ -1043,6 +1043,15 @@ export function isSwing(a, onActor) {
     && a.globalsRead.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
+/** Finding 1573: a script that does nothing but give the creature it is on spells of its own when the cell is entered
+ *  (diseaseAshWoe). Whoever opens the body rolls for its disease on the page (actionopen.cpp), so the page's copy has to
+ *  carry it as well as the one that fights. `both` gives no order: each engine gives its own copy the same. */
+const OWN_SPELL_LINE = /^(?:begin\b.*|end\b.*|(?:short|long|float)\s+\w+|dontsaveobject|return|endif|if\s*\(\s*(?:cellchanged|getblightdisease|getcommondisease)\s*==\s*[01]\s*\)|addspell[\s,]+(?:"[^"]+"|[\w-]+))$/;
+export function givesOwnSpells(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  return lines.some((l) => /^addspell\b/.test(l)) && lines.every((l) => OWN_SPELL_LINE.test(l));
+}
+
 /** OT3-1063 finding 129 (OT3-1593): a script carried by a CONTAINER that counts its own contents
  *  (`GetItemCount x` with no `ref->`). Every chest is looted from the character's own copy
  *  (OT3-82 containerView): a put or a take lands on that copy, and the peer keeps only the shared
@@ -2856,6 +2865,7 @@ export function phaseLocks(placed, refs) {
  *           animation groups on its own object (isAmbient): the 30-odd sound_* loops, a waving
  *           banner. Run on the peer only, nobody would hear or see them; every engine runs its
  *           own copy instead, and nothing travels.
+ *   both    (finding 1573, why: own-spells) an actor that only gives itself its diseases: its body infects on the page.
  *   both    (finding 701, why: hazard) the same, plus HurtStandingActor / HurtCollidingActor: each
  *           client hurts its own player where its screen shows them in the lava or under the crusher,
  *           the peer hurts every other body (openmw/mwmp/hazard.hpp).
@@ -3022,6 +3032,7 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (why.length) run = 'client';
       else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = [a.hazard ? 'hazard' : 'ambient']; }
       else if (isSwing(a, db.actorAttached.has(id))) { run = 'both'; why = ['swing']; } // finding 702
+      else if (db.actorAttached.has(id) && givesOwnSpells(db.scripts.get(id) ?? '')) { run = 'both'; why = ['own-spells']; } // finding 1573
       else {
         run = 'world'; why = ['world-only'];
         if (a.onActivate) why.push('on-activate');
