@@ -3431,9 +3431,13 @@ export class Quests {
   private readonly droppedTalks = new Map<string, number>();
   private readonly droppedTold = new Map<string, Set<string>>(); // finding 1442: what each has admitted already
   private static readonly DROPPED_TALK_MS = 120_000;
+  /** Finding 1445: a line can be dead for longer than that. An older talk still admits what the page says first thing: in the
+   *  first minute of the next session. */
+  private static readonly DROPPED_TALK_KEEP_MS = 6 * 3_600_000;
+  private static readonly DROPPED_TALK_REPLAY_MS = 60_000;
   noteDroppedTalks(player: Player, now = Date.now()): void {
     if (player.system) return;
-    for (const [k, at] of this.droppedTalks) if (now - at > Quests.DROPPED_TALK_MS) { this.droppedTalks.delete(k); this.droppedTold.delete(k); }
+    for (const [k, at] of this.droppedTalks) if (now - at > Quests.DROPPED_TALK_KEEP_MS) { this.droppedTalks.delete(k); this.droppedTold.delete(k); }
     const note = (key: string): void => { this.droppedTalks.set(`${player.charId}|${key}`, now); this.droppedTold.delete(`${player.charId}|${key}`); };
     for (const [key, talkers] of this.dialogueLocks) if (talkers.has(player.id)) note(key);
     for (const [k, r] of this.recentlyHeld) { // ...or had just stopped talking to (the lock's own 5 s grace)
@@ -3443,10 +3447,11 @@ export class Quests {
   }
   /** Single use: true once for a (character, NPC) pair noted above, inside the window. Finding 1442: once for each kind of
    *  result (`what`): one talk can change what the NPC thinks of them and have it come along. */
-  takeDroppedTalk(refKey: string, charId: string, now = Date.now(), what = 'disposition'): boolean {
+  takeDroppedTalk(refKey: string, charId: string, now = Date.now(), what = 'disposition', joinedAt?: number): boolean {
     const k = `${charId}|${refKey}`;
     const at = this.droppedTalks.get(k);
-    if (at === undefined || now - at > Quests.DROPPED_TALK_MS) return false;
+    if (at === undefined || now - at > Quests.DROPPED_TALK_KEEP_MS) return false;
+    if (now - at > Quests.DROPPED_TALK_MS && !(joinedAt !== undefined && at <= joinedAt && now - joinedAt <= Quests.DROPPED_TALK_REPLAY_MS)) return false;
     const told = this.droppedTold.get(k) ?? new Set<string>();
     if (told.has(what)) return false;
     this.droppedTold.set(k, told.add(what));
@@ -3460,7 +3465,7 @@ export class Quests {
   // crash writes nothing (the replay is then refused, as before).
   saveDroppedTalks(path: string, now = Date.now()): number {
     const rows: [string, number][] = [];
-    for (const [k, at] of this.droppedTalks) if (now - at <= Quests.DROPPED_TALK_MS) rows.push([k, at]);
+    for (const [k, at] of this.droppedTalks) if (now - at <= Quests.DROPPED_TALK_KEEP_MS) rows.push([k, at]);
     if (rows.length === 0) { try { unlinkSync(path); } catch { /* none */ } return 0; }
     writeFileSync(path, JSON.stringify({ v: 1, talks: rows }), { mode: 0o600 });
     return rows.length;
@@ -3477,7 +3482,7 @@ export class Quests {
     for (const row of r.talks.slice(-Quests.MAX_DROPPED_TALKS)) {
       if (!Array.isArray(row) || typeof row[0] !== 'string' || !row[0].includes('|') || row[0].length > 512) continue;
       const at = row[1];
-      if (typeof at !== 'number' || !Number.isFinite(at) || at > now + 60_000 || now - at > Quests.DROPPED_TALK_MS) continue;
+      if (typeof at !== 'number' || !Number.isFinite(at) || at > now + 60_000 || now - at > Quests.DROPPED_TALK_KEEP_MS) continue;
       this.droppedTalks.set(row[0], at);
       n++;
     }

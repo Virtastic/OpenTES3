@@ -227,6 +227,11 @@ import { creditListed, foldOwedGives, listMore } from '../core/owedgives';
 import { forgetRaises, pendingRaises } from '../core/stageraises';
 import { closeTakes } from '../core/opentakes'; // OT3-1063 finding 915
 /** OT3-278: acks are batched this long (a replay of 100 events costs one Ack, not 100). */
+/** Finding 1445: how long after a join a refusal may be about something said again (400 events at 20 a second, and the join). */
+const REPLAY_NOTE_MS = 60_000;
+/** Finding 1443: how long, and how many, events wait for the page's cell. */
+const HELD_REPLAY_MS = 8_000;
+const MAX_HELD_REPLAY = 1_000;
 const ACK_DELAY_MS = 200;
 /** ...and wait at most this long for the doc's own flush before writing it for the Ack. */
 const ACK_FORCE_MS = 3_000;
@@ -947,6 +952,8 @@ export class Connection implements Peer {
     clearTimeout(this.systemAuthTimer);
     clearTimeout(this.refusedCellTimer);
     clearTimeout(this.ackTimer);
+    clearTimeout(this.replayTimer);
+    this.heldReplay = undefined; // finding 1443: not applied, so the page says them again
     this.ctx.sessions.remove(this.sessionToken); // Phase B: no linking after the socket dies
     if (this.contentHeld) this.ctx.content.release();
     if (this.engineHeld) this.ctx.engine.release();
@@ -1427,6 +1434,48 @@ export class Connection implements Peer {
       metrics.protocolErrors.inc({ kind: 'bad_lser' });
       return;
     }
+    if (this.holdForCell(name, value)) return; // finding 1443
+    this.onEvent(name, value);
+    if (name === 'PlayerCellChange' && this.player?.cellKey !== undefined) this.releaseHeld();
+  }
+
+  // Finding 1443: WHAT WAS DONE ON THE DEAD LINE IS SAID AGAIN BEFORE THE PAGE SAYS WHERE IT STANDS. The outbox replays right
+  // behind Ready, the cell comes a frame or more later, and the server still has the cell of the session before (or none, after a
+  // new login): a thing put into a chest behind a door was "out of reach", in no chest and gone from the pack. So the first
+  // stamped event about a cell this session is not known to see waits for the cell, and everything said after it waits behind
+  // it, in order. Stamps are looked at on release: if the line dies again, the page still has them.
+  private cellTold = false;
+  private heldReplay: { name: string; value: LValue | undefined }[] | undefined;
+  private replayTimer?: NodeJS.Timeout;
+  private holdForCell(name: string, value: LValue | undefined): boolean {
+    if (this.cellTold || this.isSystem || name === 'PlayerCellChange' || name === 'ClientVisibility') return false;
+    if (!this.heldReplay) {
+      if (!this.outbox || !(value instanceof Map) || !value.has(OSEQ_KEY)) return false;
+      const cellKey = value.get('cellKey');
+      if (typeof cellKey !== 'string' || cellsVisible(this.player!.cellKey, cellKey)) return false;
+      this.heldReplay = [];
+      this.replayTimer = guardedTimeout('held_replay', () => this.releaseHeld(), HELD_REPLAY_MS);
+      this.replayTimer.unref();
+    }
+    this.heldReplay.push({ name, value });
+    if (this.heldReplay.length >= MAX_HELD_REPLAY) this.releaseHeld();
+    return true;
+  }
+  private releaseHeld(): void {
+    this.cellTold = true;
+    clearTimeout(this.replayTimer);
+    const held = this.heldReplay;
+    this.heldReplay = undefined;
+    if (!held) return;
+    if (this.player) log('info', 'outbox.held_for_cell', { player: this.player.name, cellKey: this.player.cellKey ?? null, events: held.length });
+    for (const h of held) {
+      if (this.state !== 'IN_WORLD' || !this.player) return;
+      this.onEvent(h.name, h.value);
+    }
+  }
+
+  private onEvent(name: string, value: LValue | undefined): void {
+    if (!this.player) return;
     // OT3-278 outbox: a stamped one-shot is applied once, in order. A replay of one already
     // applied (its ack was lost with the connection) is acknowledged again and dropped.
     if (this.outbox && value instanceof Map && value.has(OSEQ_KEY)) {
@@ -3272,6 +3321,7 @@ export class Connection implements Peer {
     // OT3-278 outbox: the applied seq from the doc this session plays (what a restart kept).
     if (this.outbox) {
       this.player.oseqApplied = this.ctx.players.getCached(this.player.charId)?.oseq ?? doc?.oseq ?? 0;
+      if (this.player.oseqApplied > 0) this.player.replaysUntil = Date.now() + REPLAY_NOTE_MS; // finding 1445
       // The client drops what it holds at or below the Welcome's number: it has to be on disk.
       if (this.ctx.players.unsaved(this.player.charId)) this.ctx.players.commitKeys([this.player.charId]);
     }

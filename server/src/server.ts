@@ -315,6 +315,9 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
+/** Finding 1445: what an honest page is refused for when it says again, from where it stands by now, what it did on a dead line. */
+const REPLAY_NOTES = new Set(['follow_claim', 'object_reach', 'ref_cell', 'unowned_drop', 'unowned_put', 'actor_ref']);
+
 export async function startServer(opts: StartOptions): Promise<RunningServer> {
   mkdirSync(opts.dataDir, { recursive: true });
   const sharedDir = opts.sharedDir ?? opts.dataDir;
@@ -1350,7 +1353,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
     return r.state;
   };
-  world.setModerationNote((accountKey, kind) => moderation.noteAnomaly(accountKey, kind));
+  world.setModerationNote((accountKey, kind) => {
+    if (REPLAY_NOTES.has(kind) && (roster.activeForAccount(accountKey)?.replaysUntil ?? 0) > Date.now()) { // finding 1445
+      log('info', 'moderation.replay_not_noted', { kind });
+      return;
+    }
+    moderation.noteAnomaly(accountKey, kind);
+  });
   world.setPutEnforcement(config.economy.refuseUnownedPuts);
   world.pickpocket.mode = config.limits.pickpocketCheck; // OT3-386
   world.creditBack = (player, recordId, count, states) => {
@@ -2115,7 +2124,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
   quests.contentGuard = (refKey) => contentTable.isGuardRef(refKey); // OT3-780
   quests.setThiefShout(config.rules.thiefShout !== false); // OT3-510
-  world.talkedBeforeDrop = (refKey, player, what) => quests.takeDroppedTalk(refKey, player.charId, Date.now(), what); // OT3-278 outbox
+  world.talkedBeforeDrop = (refKey, player, what) => quests.takeDroppedTalk(refKey, player.charId, Date.now(), what, player.joinedWorldAt); // OT3-278 outbox
   // Finding 1430: a quest kill whose own script has not read the death yet is played again when its killer is back.
   const deathScenes = new DeathScenes<Player>({
     doc: (c) => playerStore.getCached(c),

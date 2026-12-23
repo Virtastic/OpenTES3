@@ -447,6 +447,9 @@ export interface Player {
   /** OT3-278 outbox: the highest one-shot seq applied (mirror of the doc's `oseq`); set only for
    *  a client that speaks the outbox, so a sync names it only to clients that can read it. */
   oseqApplied?: number;
+  /** Finding 1445: until then this page may be saying again what a dead line swallowed: judged as ever, but a refusal is no
+   *  mark against the player. Unset on a character's first session. */
+  replaysUntil?: number;
   // P4: gold accepted from inventory declarations in the current minute (playerstate.ts).
   goldWindow?: { at: number; gained: number };
   // OT3-278 (false-positives F3): per-key refilling budgets for inventory gains the server saw no
