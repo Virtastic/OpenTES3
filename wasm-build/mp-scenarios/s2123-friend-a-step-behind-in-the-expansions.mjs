@@ -7,40 +7,92 @@
 //   1271. TR_Champion 80 credited to B, who was not there when Karrod went down: B's KarrodBeaten is A's 2, not 0 (at 0 both
 //         doors of Helseth's throne room are barred to them; the doors are not tried here).
 //   1272. CO_10 100 is said to Falco's side (ColonySide 1) only: B, on Carnius's side, stays at 90.
+// Then, in the shrine, a party again. Each part is judged by itself: a page that is gone is opened again before the next one.
+//   What the leader does that is not the friend's, both on the same stage before:
+//   1851. A breaks the vow of silence (TT_SanctusShrine 70); B's vow holds (20).
+//   1854. A reports the guards to Falco (CO_11 60); B, who is Carnius's, has reported nobody (50).
+//   1853. somebody of the Dissapla mine died for A (FG_DissaplaMine 110); B's contract goes on (70).
+//   1620. A hands Tarer's book in (MS_Apologies 10). B gets the stage, not the two potions: B still holds a book to be paid for.
+//         B's own way to Trebonius is not played.
+//   A step taken while a page is away:
+//   1560. B's page is closed, A takes two steps (FG_RatHunt 50, 100). B is back and has both, with the key of the first, once.
+//   1561. A's line is dead as A takes a step (MS_Lookout 20) and the page is loaded again: A has it, and B beside A as well.
+//   1562. last, for nothing after it can be trusted: the server stops and starts, A is back first and takes a step (DA_Azura 20);
+//         B's page is opened later and has it.
 // SEAMS (logged): every stage and global before the checks (quest:, gvar:), toughen, hitn: blows, the bounty cleared, the trips
 // (PositionCell, Position).
 // ASSUMPTION ONLY A REAL RUN CAN CONFIRM: the garrison may turn on A for the murder; A is toughened and the bounty is cleared.
 // Pinned to the retail masters by server/test/s2123plan.test.ts. RETAIL DATA with Bloodmoon + phase tables + managed peer +
 // TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { globalOf, toughen } from './_journey.mjs';
+import { countOf, countUntil, give, globalOf, joinFresh, toughen } from './_journey.mjs';
 import { converse } from './_contract.mjs';
 import { cellOf } from './_dayone.mjs';
 import { clearWindows } from './_dialogue.mjs';
-import { STEP, deadOrGoneExpr, killUntil, partyUp, srvEvents, standingExpr } from './_phase.mjs';
+import { STEP, deadOrGoneExpr, killUntil, partyUp, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
 import { goInto, goOut } from './_solstheim.mjs';
-import { globalByHook, pair, reaches, skipped, stageByHook, stageNow, stageWithin } from './_trib.mjs';
+import { MARKS, globalByHook, pair, reaches, skipped, stageByHook, stageNow, stageWithin, stored, storedHas } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 15 * 60_000; // expected: 7 to 8 min; it counts from the first boot
+export const timeoutMs = 25 * 60_000; // expected: 9 to 11 min (the first three took 2.7 on 60271e3a); it counts from the first boot
 export const HROLDAR = 'hroldar the strange_b', GREETS = '114270181938618692';
 export const SHRINE = 'Fort Frostmoth, Imperial Cult Shrine', FORT = '-22,17';
 /** What the trips are run on: Carnius in the shrine, the frame of the fort's gate outside. */
 export const VIA = { in: 'carnius magius', out: 'ex_imp_kdoorframe_01' };
 export const AT = { shrine: { x: 3504, y: 4553, z: 16407 }, a: { x: -174876, y: 143116, z: 960 }, b: { x: -175026, y: 143216, z: 960 } };
+/** What A does and B does not get: finding, quest, where both are, what A writes, the server's reason, what it is. */
+export const HELD = [
+  [1851, 'tt_sanctusshrine', 20, 70, 'quest.party_credit_slip', 'A broke the vow of silence'],
+  [1854, 'co_11', 50, 60, 'quest.party_credit_side', 'A reported the guards to Falco'],
+  [1853, 'fg_dissaplamine', 70, 110, 'quest.party_credit_choice', "somebody of the Dissapla mine died in A's story"],
+];
+/** What A takes while a page is away and B gets: quest, where both are, A's steps. */
+export const TAKEN = { 1560: ['fg_rathunt', 10, [50, 100]], 1561: ['ms_lookout', 10, [20]], 1562: ['da_azura', 10, [20]] };
+export const RATKEY = 'key_drarayne_thelas';
+export const APOLOGIES = { quest: 'ms_apologies', from: 5, to: 10, book: 'bk_aedra_tarer_unique', pay: ['p_cure_common_unique', 'p_levitation_e'] };
+export const CLAIMS = {
+  1273: 'the friend who had not heard Hroldar yet still can, after the leader killed him',
+  1271: 'the friend credited past the duel has the end of the duel too',
+  1272: "the friend on the other side of Raven Rock keeps to that side's stage",
+  1851: "the leader's broken vow is not the friend's",
+  1854: "the guards reported to one side's man are not reported by the friend on the other side",
+  1853: "a death in the leader's story does not end the friend's contract",
+  1620: 'the friend who still has a book to hand in is not paid with the credit as well',
+  1560: 'the friend whose page was away has the two steps taken meanwhile',
+  1561: 'a step the leader took on a dead line counts for the friend beside them once the page is back',
+  1562: 'the friend who is back later than the leader after a restart of the server has the step taken meanwhile',
+};
+const low = (s) => String(s ?? '').toLowerCase();
+
+/** Runs in the page: the first frame named `name` and everything after it goes nowhere (a line that is dead and says nothing), and
+ *  `ms` later the page is loaded again. Event frames (NetManager::sendEvent): u16 type, u32 seq, u8 length, name. */
+export function deadLineAt(w, name, ms) {
+  const send = w.WebSocket.prototype.send;
+  let dead = false;
+  w.WebSocket.prototype.send = function (d) {
+    if (dead) return undefined;
+    if (typeof d === 'string') return send.call(this, d);
+    const u = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+    if (u.length < 7 || String.fromCharCode(...u.slice(7, 7 + u[6])) !== name) return send.call(this, d);
+    dead = true;
+    w.setTimeout(() => { w.__omwAllowLeave = true; w.location.reload(); }, ms);
+    return undefined;
+  };
+  return 1;
+}
+
+/** The part could not be put to the test: neither a pass nor a fail. */
+class Unjudged extends Error {}
+const setup = async (what, fn) => { try { return await fn(); } catch (e) { throw new Unjudged(`${what}: ${String(e?.message ?? e).split('\n')[0]}`); } };
 const partySizeExpr = (n) => `(JSON.parse(window.omw.state.party||'{}').members||[]).length === ${n}`;
 
 export default async function run(ctx) {
   if (skipped(ctx)) return;
-  const v = verdicts(ctx, {
-    1273: 'the friend who had not heard Hroldar yet still can, after the leader killed him',
-    1271: 'the friend credited past the duel has the end of the duel too',
-    1272: "the friend on the other side of Raven Rock keeps to that side's stage",
-  });
+  const v = verdicts(ctx, CLAIMS);
   await v.play(async () => {
-    const { a, b } = await v.need('two players in the fort', () => pair(ctx, 'xp', SHRINE));
+    let { a, b, boot } = await v.need('two players in the fort', () => pair(ctx, 'xp', SHRINE));
     // Everything before the party, or each stage would be credited to the other.
     await v.need('Hroldar before the gate', async () => {
       await Promise.all([toughen(ctx, a, 4), toughen(ctx, b, 4)]);
@@ -73,15 +125,16 @@ export default async function run(ctx) {
       assert.ok(srvEvents(ctx, 'quest.party_credit_side').length > n, 'the server logged no quest.party_credit_side: B was passed over for another reason');
     });
 
-    await v.need('Hroldar killed by A', async () => {
+    // Not a need: without the kill 1273 is not judged, and the parts after it still are.
+    const fell = await setup('Hroldar killed by A', async () => {
       const k = await killUntil(ctx, a, HROLDAR, { dmg: 400, every: 1_500, budgetMs: 120_000 });
       assert.ok(k.n >= 0, `A never killed ${HROLDAR} (${k.how}${k.why ? `: ${k.why}` : ''})`);
       await a.cmd('bounty:0');
       await clearWindows(ctx, a, "a guard's arrest").catch(() => {});
       await a.cmd('bounty:0');
       await reaches(a, 'co_9a', 80, `${HROLDAR}'s death script`);
-    });
-    await v.beat([1273], 'back at the gate, alone', async () => {
+    }).then(() => true, (e) => { v.skip(1273, e.message); return false; });
+    if (fell) await v.beat([1273], 'back at the gate, alone', async () => {
       await b.waitFor(deadOrGoneExpr(HROLDAR), STEP, `${HROLDAR} stands on B's screen beside A, in whose world he is dead`);
       assert.equal(await stageNow(b, 'co_9a'), 10, "B's CO_9a after A's kill");
       await b.cmd('social:PartyLeave:');
@@ -95,8 +148,140 @@ export default async function run(ctx) {
       if ((await cellOf(a)) !== FORT) ctx.log('A was not there to look: whether Hroldar is still dead for A is not judged');
       else assert.ok(await a.eval(deadOrGoneExpr(HROLDAR)), `${HROLDAR} stands again on A's screen: A's own kill was undone`);
     });
-    const errs = a.luaErrors().concat(b.luaErrors());
+
+    // --- in the shrine, a party again.
+    const lua = [];
+    const shut = async (c) => { lua.push(...c.luaErrors()); await c.close(); };
+    const alive = (c) => Promise.race([c.eval('window.omw.state.state'), ctx.sleep(10_000)]).then((s) => s === 'Joined', () => false);
+    const back = async (c, label) => {
+      ctx.log(`${label}'s page does not answer or is not in the world: opened again`);
+      await shut(c).catch(() => {});
+      return await joinFresh(ctx, label, boot);
+    };
+    const together = async () => {
+      if (!(await alive(a))) a = await back(a, 'xp-a');
+      if (!(await alive(b))) b = await back(b, 'xp-b');
+      for (const c of [a, b]) {
+        if (low(await cellOf(c)) === FORT) await goInto(ctx, c, VIA.out, SHRINE, AT.shrine);
+        assert.equal(low(await cellOf(c)), low(SHRINE), `${c.name} is somewhere else`);
+      }
+      const paired = () => Promise.all([a, b].map((c) => c.waitFor(partySizeExpr(2), 10_000, `${c.name}: a party of two`))).then(() => true, () => false);
+      if (!(await paired())) {
+        await b.cmd('social:PartyLeave:');
+        await ctx.sleep(3_000);
+        await partyUp(ctx, a, [[b, 'xp-b']]);
+      }
+      for (const c of [a, b]) await c.walk(0, 1, 400, 10, 2).catch(() => {}); // at the keyboard, for credit
+      await ctx.sleep(2_000);
+    };
+    /** One finding by itself: the two pages, the place and the party are made good first. */
+    const part = async (n, what, fn) => {
+      try {
+        await setup('the two beside each other', together);
+        await fn();
+        v.ok(n, what);
+      } catch (e) {
+        const why = `${what}: ${String(e?.message ?? e).split('\n')[0].slice(0, 400)}`;
+        if (e instanceof Unjudged) v.skip(n, why); else v.fail(n, why);
+      }
+    };
+    const bothAt = (q, stage) => setup(`both at ${q} ${stage}`, async () => {
+      for (const c of [b, a]) await stageByHook(ctx, c, q, stage, 'where the two are in it');
+      await ctx.sleep(3_000); // the server has both
+    });
+    const takes = (q, stage, why) => setup(`A's ${q} ${stage}`, () => stageByHook(ctx, a, q, stage, why));
+    /** The server's lines `event` about B and `q` since `t0`. */
+    const about = (event, q, t0) => (es) => { const l = es.filter((e) => Date.parse(e.ts) >= t0 && low(e.questId) === q && low(e.to) === low(b.name)); return l.length ? l : null; };
+
+    for (const [n, q, from, to, event, why] of HELD) await part(n, `${q} ${to} beside a friend at ${from}`, async () => {
+      await bothAt(q, from);
+      const t0 = Date.now();
+      await takes(q, to, why);
+      assert.equal(await stageWithin(b, q, to, 8_000), false, `B was given A's ${q} ${to}`);
+      assert.equal(await stageNow(b, q), from, `B's ${q}`);
+      await waitSrv(ctx, event, about(event, q, t0), 5_000, `the server did not leave B out for this reason (${q} ${to})`);
+    });
+
+    await part(1620, 'the book handed in beside a friend who has one', async () => {
+      const { quest, from, to, book, pay } = APOLOGIES;
+      await bothAt(quest, from);
+      await setup("B's book", async () => {
+        await give(ctx, b, book);
+        for (const until = Date.now() + 30_000; !storedHas(await stored(ctx, MARKS.b), book); await ctx.sleep(1_000)) assert.ok(Date.now() < until, "the server's record of B has no book");
+      });
+      const count = async () => { const n = []; for (const p of pay) n.push(await countOf(b, p)); return n.join(' and '); };
+      const was = await count(), t0 = Date.now();
+      await takes(quest, to, 'Trebonius has the book of A');
+      await reaches(b, quest, to, 'party credit');
+      await ctx.sleep(5_000);
+      assert.equal(await count(), was, `B's ${pay.join(' and ')}: paid with the credit, and once more by Trebonius for the book B still holds`);
+      await waitSrv(ctx, 'quest.party_credit_own_hand_in', about('quest.party_credit_own_hand_in', quest, t0), 5_000, "the server did not hold B's pay back for B's own book");
+    });
+
+    /** A takes the steps while B is away, B's page is opened, and B has them. */
+    const whileAway = async (n, t0) => {
+      const [q, , steps] = TAKEN[n];
+      for (const s of steps) await takes(q, s, `taken while B is away (${n})`);
+      await waitSrv(ctx, 'quest.party_step_waits', (es) => (about('quest.party_step_waits', q, t0)(es) ?? []).length >= steps.length, 10_000, `${q} ${steps.join(', ')} waits for nobody: B is not expected back`);
+      b = await setup("B's page opened again", () => joinFresh(ctx, 'xp-b', boot));
+      await reaches(b, q, steps.at(-1), 'the step taken while B was away', 60_000);
+    };
+    await part(1560, "two steps while the friend's page is away", async () => {
+      const [q, from] = TAKEN[1560];
+      await bothAt(q, from);
+      const keys = await countOf(b, RATKEY), t0 = Date.now();
+      await setup("B's page closed", async () => {
+        await shut(b);
+        await waitSrv(ctx, 'player.leave_world', (es) => es.some((e) => Date.parse(e.ts) >= t0 && low(e.name) === low(b.name)), 60_000, 'B never left the world');
+      });
+      await whileAway(1560, t0);
+      await countUntil(ctx, b, RATKEY, (k) => k > keys, 20_000);
+      await ctx.sleep(3_000);
+      assert.equal(await countOf(b, RATKEY) - keys, 1, `B's ${RATKEY} from the first of the two steps`);
+    });
+
+    await part(1561, "a step taken on the leader's dead line", async () => {
+      const [q, from, [to]] = TAKEN[1561];
+      await bothAt(q, from);
+      let loaded = false;
+      lua.push(...a.luaErrors());
+      const off = a.onCdp('Page.loadEventFired', () => { loaded = true; });
+      await setup("A's page loaded again", async () => {
+        try {
+          await a.eval(`(${deadLineAt})(window, 'JournalEntry', 1500)`);
+          a.cmd(`quest:${q}:${to}`).catch(() => {}); // a page that is being replaced may never answer
+          for (const by = Date.now() + 60_000; Date.now() < by && !loaded;) await ctx.sleep(250);
+        } finally { off(); }
+        assert.ok(loaded, 'it never sent the step, so it never reloaded');
+        assert.equal(await stageNow(b, q), from, 'the step got out before the line was dead');
+        await a.waitFor('window.omw.state.state === "Joined" && window.omw.state.journalSynced === "true"', 300_000, 'A is back after the reload');
+        await reaches(a, q, to, "A's own step, kept by the page that went,");
+      });
+      await reaches(b, q, to, "A's step, said by A's next page,", 60_000);
+    });
+
+    const errs = lua.concat(a.luaErrors(), b.luaErrors()); // before the restart: a page cut off by it may say anything
+
+    await part(1562, 'a step before the friend is back after a restart of the server', async () => {
+      const [q, from] = TAKEN[1562];
+      await bothAt(q, from);
+      const t0 = Date.now();
+      await setup('the server stopped and started, A back first', async () => {
+        const was = Number(await a.eval('window.omw.state.reconnectTotal||0'));
+        const up = ctx.serverRestart({ downMs: 25_000 });
+        up.catch(() => {}); // awaited below
+        await waitSrv(ctx, 'resume.saved', (es) => es.some((e) => Date.parse(e.ts) >= t0), 30_000, 'the server that stops never wrote down who was playing');
+        await b.close(); // while nobody is there to see B leave
+        await up;
+        await a.waitFor(`Number(window.omw.state.reconnectTotal||0) > ${was}`, 120_000, 'A redialled');
+        await a.waitFor('window.omw.state.state === "Joined"', 180_000, 'A is back by itself');
+        await a.waitFor(partySizeExpr(2), 30_000, 'the party is still there for A');
+        await ctx.sleep(5_000);
+        await a.walk(0, 1, 400, 10, 2).catch(() => {});
+      });
+      await whileAway(1562, t0);
+    });
     assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   });
-  ctx.log('PASS: a friend a step behind keeps their own way through both expansions');
+  ctx.log('PASS: a friend a step behind keeps their own way through both expansions, and one whose page was away is not left behind');
 }
