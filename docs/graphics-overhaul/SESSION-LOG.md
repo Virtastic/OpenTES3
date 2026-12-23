@@ -3535,3 +3535,10 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - No scenario films a border on mid with today's values against the new ones; described in section 7.
 - Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 352 (ten looks for after Christmas)
+
+- `after-christmas-looks.md` (new): one page for a yes or no per line, put together from the older notes. Nothing new was measured. Seven rows are page values, one needs an engine bake, two wait for step 2 of the rebuild.
+- Missing: a scenario that walks over a border on mid (rows 4 and 5), and one for lit windows.
+- Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
