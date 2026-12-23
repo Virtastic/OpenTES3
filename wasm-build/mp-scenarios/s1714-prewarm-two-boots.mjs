@@ -4,8 +4,9 @@
 // THE LOADING-SCREEN PIPELINE PREWARM, TWO BOOTS OF ONE PROFILE. Every WebGPU pipeline made is
 // recorded in localStorage ('omw.wgpu.prewarm/2-<WGSL content hash>', saved at most every 2 s); the next
 // boot decodes the list and creates those pipelines with createRenderPipelineAsync from the first
-// scene frame while the loading screen holds (at most 3 s), so the first visible frames find their
-// pipelines instead of deferring draws (OT3-1789 pop-in).
+// scene frame, so the first visible frames find their pipelines instead of deferring draws (OT3-1789 pop-in).
+// Finding 1669: the engine's loading screen does not hold for them at the start (the device arrives after the first
+// load); the page's screen waits for a whole picture instead, at most 3 s.
 //
 // One retail client on WebGPU, Seyda Neen; the same tab throughout (one profile: localStorage kept).
 //   Boot 1 (cold, empty storage): omw_wgpu_prewarm(0) phase 0 (idle, nothing recorded) once Joined.

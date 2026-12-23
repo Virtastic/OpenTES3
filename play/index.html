@@ -2114,6 +2114,27 @@ function omwStateDump(s){
    function hush(){
      try { window.__omwHush(!done && quiet && !!E() && el.style.display !== 'none' && !(boot && window.__omwSkipMenu === false)); } catch (e) {}
    }
+   // Finding 1669: ON WEBGPU THE FIRST PICTURE IS SHOWN WHOLE. What is new to this browser is left out of the picture until
+   // its shader is made (docs/WEBGPU.md, "When a pipeline is made"). The engine's own loading screen cannot wait for that at
+   // the start: the first area loads in one call with the request for the graphics device, which is there only afterwards.
+   // So this screen waits, until two frames were drawn since it was asked and the last one left nothing out, PICTURE_MS at
+   // most. Not for a new character: its game begins when the movie ends (finding 582). ?wgfadehold=0 turns it off.
+   var PICTURE_MS = 3000, wholeAt = 0, wholeFrom = 0, turn = 0;
+   function pictureWaits(){
+     try {
+       var M = window.Module, r = window.__omwRenderer;
+       if (window.__omwNewGame || window.__omwFadeHold === false || !r || r.chosen !== 'webgpu') return false;
+       if (!M || !M.__omwRuntimeUp || typeof M._omw_wgpu_picture_waiting !== 'function') return false;
+       var m = (window.omw && window.omw.state) || {}; // these two lift the screen for the box under it
+       if (m.state === 'Failed' || String(m.profileRequired || '') === 'true') return false;
+       var now = Date.now(), frames = Number(M._omw_webgpu_frames()), B = window.__omwBoot;
+       if (!wholeAt) { wholeAt = now; wholeFrom = frames; }
+       var wait = now - wholeAt < PICTURE_MS && (frames < wholeFrom + 2 || M._omw_wgpu_picture_waiting() === 1);
+       // For the [boot] line: how long this took, and how many of the prepared shaders were ready by then.
+       if (!wait && B) { B.pictureMs = now - wholeAt; B.listDone = Number(M._omw_wgpu_prewarm(3)); B.listAll = Number(M._omw_wgpu_prewarm(1)); }
+       return wait;
+     } catch (e) { return false; }
+   }
    function finish(){
      if (done || !E()) return;
      // In multiplayer the engine spawns you at the DEFAULT start point and the server's saved
@@ -2123,6 +2144,11 @@ function omwStateDump(s){
      // the place they left. ponytail: reuses the mirrors global.lua already publishes.
      if (window.__omwAwaitRestore && window.__omwAwaitRestore()) {
        setTimeout(finish, 200);
+       return;
+     }
+     if (boot && pictureWaits()) {
+       var mine = turn;
+       setTimeout(function(){ if (mine === turn && !locked) finish(); }, 100); // somebody else's screen by then: theirs to end
        return;
      }
      done=true;
@@ -2180,6 +2206,7 @@ function omwStateDump(s){
    function door(label, detail){ put(label, detail, !done && quiet); }
    function put(label, detail, silent){
      if (!E()) return;
+     turn++;
      done = false; quiet = silent;
      el.style.display = '';
      el.classList.remove('hide', 'pending'); // any other owner's screen is visible at once

@@ -214,7 +214,9 @@ into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE
 - **Where it is made** (`PipelineNeed`, `scene_logic.hpp`): the interface and the world map overlay on the spot; a mesh
   this kind of pass has drawn before, and the ground, on the spot within two a frame (`kSyncPerFrame`); everything new off
   the main thread (`createRenderPipelineAsync`), left out until it lands.
-- **What hides the wait:** the loading screen holds for the prepared list (OT3-1792, at most 3 s); after a door, a journey
+- **What hides the wait:** a loading screen holds for the prepared list (OT3-1792, at most 3 s), but not the first one: the first area loads before
+  the graphics device is there. At the start the page's own screen waits until the last frame left nothing out (finding 1669, at most 3 s; not
+  for a new character). After a door, a journey
   or a new game the black does not lift while the last frame left something out (`mwgui/fadehold.hpp`, at most 1 s).
   Pictures that are drawn once are drawn again until they are whole (OT3-2084).
 - **What is prepared:** this browser's own list (`localStorage omw.wgpu.prewarm/...`, what earlier visits drew with), and behind

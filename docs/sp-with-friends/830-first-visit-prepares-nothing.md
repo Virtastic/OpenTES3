@@ -12,7 +12,7 @@
 - **What must not happen, and what stands against it:**
   - a mesh missing for good: an entry that is refused, skipped or fails leaves the draw to make its own; one that is never
     answered is made by the draw after 600 frames;
-  - a black screen: the loading screen waits 3 s at most in all, for the first 64, and never for the file;
+  - a black screen: a loading screen waits 3 s at most in all, for the first 64, and never for the file (the first one of a start does not wait at all: 1669);
   - a card lost by preparing too much: 8 in the making at most, 4 on the low tier, 2 while playing; a card lost, out of memory
     or a tab killed meanwhile does not get the list again on that engine version;
   - WebGL2 because of an old entry: a shader this build lacks is skipped, one that needs clip distances is replaced by its
