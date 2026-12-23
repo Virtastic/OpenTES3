@@ -182,7 +182,7 @@ The game chooses the quality. Low is for about 4 GB of memory, and for small lap
   <!-- UNIT: 906, 1374, OT3-2680, OT3-2681, OT3-2684 -->
 - **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PROVEN in part by s1911; 669, OT3-2056, OT3-3074; s1011: figure right, red for something else, mended -->
 - **The world map** remembers where you were. <!-- PROVEN in part by s2003; 558, 723, OT3-2081, OT3-2084 -->
-- **Bad weather on the older graphics system** no longer hides the whole land. <!-- UNPROVEN: 1678; TONIGHT s2205 -->
+- **Bad weather on the older graphics system** no longer hides the whole land. <!-- seen on 65b8c54f; 1678 -->
 
 ## Controls
 
