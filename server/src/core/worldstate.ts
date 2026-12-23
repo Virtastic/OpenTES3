@@ -953,6 +953,13 @@ function parseItems(v: LValue | undefined): ContainerItems | undefined {
   return out;
 }
 
+/** Finding 1435: the players of an ActorAI's `also`, or undefined: none, or not a short list of player ids. */
+function alsoOf(body: LTable): number[] | undefined {
+  const ids = lToJs(body.get('also'));
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 32) return undefined;
+  return ids.every((id) => Number.isInteger(id) && (id as number) >= 0) ? ids as number[] : undefined;
+}
+
 export class WorldState {
   // OT3-98: one lane per cell plus a global lane. A keyed op rolls its cell back if it throws.
   private readonly queue = new CellQueue({
@@ -1517,9 +1524,11 @@ export class WorldState {
     if (copy) { // finding 904: a private fight's or an escort's copy has its own foe and its own leader
       const v = this.variants.get(copy.cellKey, refKey, copy.vphase);
       if (v?.state !== 'live') return undefined;
+      if (v.also?.includes(player.id)) return 'combat'; // finding 1435
       if (v.foe !== undefined && this.roster.get(v.foe)?.inWorld) return v.foe === player.id ? 'combat' : 'fighting';
       return v.follow !== undefined && v.follow !== player.id && this.roster.get(v.follow)?.inWorld ? 'follow' : undefined;
     }
+    if (this.alsoFights.get(refKey)?.includes(player.id)) return 'combat'; // finding 1435
     const foe = this.combatOf.get(refKey);
     if (foe !== undefined && this.roster.get(foe)?.inWorld) return foe === player.id ? 'combat' : 'fighting';
     const f = this.followedBy.get(refKey);
@@ -3215,6 +3224,7 @@ export class WorldState {
       }
       case 'ActorAI': // never the original's combatOf / handoff bookkeeping
         if (out['done'] === true) this.aiWaits.finished(ref.key, vphase, cellKey); // finding 703
+        if (out['also'] !== undefined && alsoOf(body) === undefined) delete out['also'];
         this.relayActor(cellKey, player.id, name, out, ref.key);
         if (body.has('combat')) this.noteVariantFight(cellKey, ref.key, vphase, body);
         return true;
@@ -3360,6 +3370,8 @@ export class WorldState {
     v.fighting = fighting;
     const foe = finite(body.get('combat'));
     if (foe !== undefined) v.foe = foe; else delete v.foe; // OT3-1614: whom (a player id), for variantFollowClaim
+    const also = alsoOf(body);
+    if (also) v.also = also; else delete v.also;
     if (!fighting) { delete v.fightSeenBy; return; }
     const seen = new Set(v.fightSeenBy ?? []);
     for (const p of this.roster.inWorld()) {
@@ -3833,6 +3845,8 @@ export class WorldState {
   // crossing hands the actor to another peer, whose copy was an AI-off puppet that may never
   // have heard the fight start; the new holder is told again so the chase goes on.
   private readonly combatOf = new Map<string, number>();
+  /** Finding 1435: the other players it fights (ActorAI `also`): they are next on its list, or it strikes at a companion. */
+  private readonly alsoFights = new Map<string, number[]>();
   // Finding 863: whom a guard is on its way to arrest (the holder's `ap`: Pursue, a player), and which
   // holder last said whom an actor fights or chases.
   private readonly chaseOf = new Map<string, number>();
@@ -5180,7 +5194,10 @@ export class WorldState {
       const foe = finite(body.get('combat'));
       if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.fightToldBy.set(ref.key, player.id); this.onFight?.(ref.key, foe); }
       else this.combatOf.delete(ref.key);
+      const also = alsoOf(body);
+      if (also) this.alsoFights.set(ref.key, also); else this.alsoFights.delete(ref.key);
     }
+    if (name === 'ActorAI' && out['also'] !== undefined && alsoOf(body) === undefined) delete out['also'];
     // #401: the holder's ActorDisposition.ai is bounded like the dialogue path's (0..100 per key).
     // OT3-278: the holder's disposition is the SHARED base; remembered to turn an older
     // client's absolute value into a modifier. A holder never states anyone's modifier.
@@ -5736,6 +5753,7 @@ export class WorldState {
     if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
     if (!phased) this.noteDeathSpot(cellKey, ref.key, body); // finding 1145
     this.combatOf.delete(ref.key);
+    this.alsoFights.delete(ref.key);
     this.chaseOf.delete(ref.key);
     this.fightToldBy.delete(ref.key);
     delete doc.follows?.[ref.key];

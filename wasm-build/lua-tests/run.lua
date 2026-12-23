@@ -5549,6 +5549,23 @@ do
   actors.noteCombat(shared, avatar)
   b = lastAI()
   check('a shared content actor is unchanged: its own ref, no vphase', b and b.ref == shared and b.vphase == nil and b.combat == 3)
+  do -- finding 1435: the copy strikes at its ally and fights the player too; said again for a newcomer with it
+    env.calls.events = {}
+    actors.noteCombat(copy, ally, nil, { avatar })
+    b = lastAI()
+    check('finding 1435: who else it fights goes out beside the foe', b and b.combat == false and b.foeRef == origAlly and b.also and #b.also == 1 and b.also[1] == 3)
+    env.calls.events = {}
+    actors.fightsAgainFor(3)
+    actors.fightsAgain(require('openmw.core').getRealTime() + 5)
+    b = nil
+    for _, c in ipairs(env.calls.events) do if c.name == 'ActorAI' and c.body.ref == orig then b = c.body end end
+    check('finding 1435: ...and again when that player gets up', b and b.again == true and b.also and b.also[1] == 3)
+    env.calls.events = {}
+    actors.noteCombat(copy, avatar, nil, nil)
+    b = lastAI()
+    check('finding 1435: ...nobody else, no list', b and b.combat == 3 and b.also == nil)
+    actors.noteCombat(copy, nil)
+  end
   -- OT3-1063 (finding 536): a fight is said once, when it starts; who enters later never heard it.
   do
     local function fightsSaid()
@@ -12528,6 +12545,42 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
+print('finding 1435: the simulator says every player an actor fights, not only the one it strikes at')
+do
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.storage' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local function body(id) return { id = id, recordId = id, isValid = function() return true end } end
+  local A, B, hireling = body('bodyA'), body('bodyB'), body('hireling')
+  local clk, said, targets = 10, {}, {}
+  package.loaded['openmw.self'] = { object = body('bandit'), position = { x = 0, y = 0, z = 0 } }
+  package.loaded['openmw.core'] = { getRealTime = function() return clk end,
+    sendGlobalEvent = function(name, data) if name == 'mpActorCombat' then said[#said + 1] = data end end }
+  package.loaded['openmw.types'] = { Actor = { isDead = function() return false end, stats = { ai = { fight = function() return { modified = 90 } end } } },
+    Player = { objectIsInstance = function() return false end }, NPC = { objectIsInstance = function() return true end } }
+  package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function() end }, AI = {
+    getTargets = function(k) return k == 'Combat' and targets or {} end,
+    getActivePackage = function() return targets[1] and { type = 'Combat', target = targets[1] } or nil end } }
+  package.loaded['openmw.mp'] = { isSystem = function() return true end, refPhases = function() return {} end }
+  package.loaded['openmw.storage'] = { globalSection = function() return { get = function(_, k) return k == 'avatars' and { bodyA = 1, bodyB = 2 } or nil end,
+    getCopy = function() return nil end } end }
+  local comp = dofile('./openmw/files/data/scripts/mp/companion.lua')
+  local function look(t) targets, said = t, {}; clk = clk + 5; comp.engineHandlers.onUpdate(0.1); return said[1], #said end
+  local s = look({ hireling, A })
+  check('finding 1435: a bandit on the companion, the player next: both are said', s ~= nil and s.target == hireling and s.others and #s.others == 1 and s.others[1] == A)
+  s = look({ hireling, A })
+  check('finding 1435: ...once', s == nil)
+  s = look({ hireling, A, B })
+  check('finding 1435: ...a friend joins', s ~= nil and #s.others == 2)
+  s = look({ hireling, B, A })
+  check('finding 1435: ...the order of the list is no news', s == nil)
+  s = look({ A, hireling })
+  check('finding 1435: ...it turns on the player: a companion is not among the players', s ~= nil and s.target == A and s.others == nil)
+  s = look({})
+  check('finding 1435: ...and it is over', s ~= nil and s.target == nil and s.others == nil)
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
 print('finding 963: a player\'s blow lands on another player\'s companion only if the two may fight')
 do
   local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.storage' }
@@ -16416,6 +16469,17 @@ do
     sent = {}
     actors.handlers.MP_ActorAI({ ref = guard, cellKey = '-2,-7', combat = false })
     check('finding 1433: ...and its end takes it off, whoever it was with', #sent == 1 and sent[1].name == 'RemoveAIPackages', #sent .. ' events')
+    for _, said in ipairs({ { combat = false, foeRef = rat, also = { 7 } }, { combat = 8, also = { 9, 7 } }, { combat = 8, also = { 7 }, again = true } }) do
+      sent = {}
+      said.ref, said.cellKey = guard, '-2,-7'
+      actors.handlers.MP_ActorAI(said)
+      local onUs = 0
+      for _, e in ipairs(sent) do if e.name == 'MP_ScriptOrderSelf' and e.target == us then onUs = onUs + 1 end end
+      check('finding 1435: it strikes at somebody else and fights us too: that is on the copy', onUs == 1 and #sent == 2, #sent .. ' events')
+    end
+    sent = {}
+    actors.handlers.MP_ActorAI({ ref = guard, cellKey = '-2,-7', combat = 8, also = { 9 } })
+    check('finding 1435: ...not when the other is a stranger', #sent == 1, #sent .. ' events')
     -- Umbra (ms_umbra 40): the line's own StartCombat puts the fight on our copy, he kills us within a second, and the
     -- simulator, which looks once a second, has said neither the fight nor its end. We get up, and he talks to us.
     local mpA, fights = package.loaded['openmw.mp'], { umbra = true, stranger = true }

@@ -2308,8 +2308,13 @@ local fightsHeld = {} -- refKey -> { obj, target, at = when to say it again }
 -- (fightsWithUsOver). Who still fights them here has no change to report. By then companion.lua has looked again.
 function actors.fightsAgainFor(playerId)
     for _, f in pairs(fightsHeld) do
-        local ok, id = pcall(function() return deps.playerIdOf and deps.playerIdOf(f.target) end)
-        if ok and id ~= nil and id == playerId then f.at = core.getRealTime() + FIGHT_AGAIN_S end
+        local ok, theirs = pcall(function()
+            if not deps.playerIdOf then return false end
+            if deps.playerIdOf(f.target) == playerId then return true end
+            for _, o in ipairs(f.others or {}) do if deps.playerIdOf(o) == playerId then return true end end
+            return false
+        end)
+        if ok and theirs then f.at = core.getRealTime() + FIGHT_AGAIN_S end
     end
 end
 function actors.fightsAgain(now)
@@ -2320,14 +2325,17 @@ function actors.fightsAgain(now)
         elseif f.at and now >= f.at then
             f.at = nil
             local cellKey = actors.cellKeyOfObj(f.obj)
-            if cellKey and actors.isHolderOf(cellKey) then actors.noteCombat(f.obj, f.target, true) end
+            if cellKey and actors.isHolderOf(cellKey) then actors.noteCombat(f.obj, f.target, true, f.others) end
         end
     end
 end
 
-function actors.noteCombat(obj, target, again)
+-- `others` (finding 1435): the other players it fights. It strikes at one foe at a time, and somebody who went for our
+-- companion first fought us as well without our page or the server knowing: a talk with it was granted, potions were
+-- brewed and scrolls read in the middle of the fight.
+function actors.noteCombat(obj, target, again, others)
     if not (obj and obj:isValid()) then return end
-    if again ~= true then fightsHeld[refKeyOf(obj)] = target ~= nil and { obj = obj, target = target } or nil end
+    if again ~= true then fightsHeld[refKeyOf(obj)] = target ~= nil and { obj = obj, target = target, others = others } or nil end
     inCombat[refKeyOf(obj)] = (target ~= nil) or nil
     local foeId = target ~= nil and deps.playerIdOf and deps.playerIdOf(target) or nil
     combatFoe[refKeyOf(obj)] = foeId
@@ -2347,6 +2355,15 @@ function actors.noteCombat(obj, target, again)
         if not talkingTo(obj) then return end
     end
     local body = { cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = foeId or false, again = again == true or nil }
+    if target ~= nil and mp.isSystem() then
+        for _, o in ipairs(others or {}) do
+            local okO, id = pcall(function() return o:isValid() and deps.playerIdOf and deps.playerIdOf(o) or nil end)
+            if okO and id ~= nil and id ~= foeId and #(body.also or {}) < 32 then
+                body.also = body.also or {}
+                body.also[#body.also + 1] = id
+            end
+        end
+    end
     -- OT3-679: A FORK'S COPY has no content ref and no net id, so withAddr named nothing and its
     -- fight never left the peer: on its player's screen the copy (their copy of the original)
     -- swung with no Combat package, so rest stayed open mid-fight and no battle music played.
@@ -3283,7 +3300,11 @@ actors.handlers.MP_ActorAI = function(data)
         end
         if not mp.isSystem() then
             local own = deps.ownIdFn and deps.ownIdFn() or nil
-            fightsSaidOfUs[refKeyOf(obj)] = own ~= nil and data.combat == own and data.pursue ~= true or nil
+            local also = false -- finding 1435: it strikes at somebody else now, and fights us too
+            for _, id in ipairs(type(data.also) == 'table' and data.also or {}) do also = also or (own ~= nil and id == own) end
+            fightsSaidOfUs[refKeyOf(obj)] = own ~= nil and (also or data.combat == own and data.pursue ~= true) or nil
+            local us = also and data.combat ~= own and deps.playerObjOf and deps.playerObjOf(own) or nil
+            if us then pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightagain', target = us }) end) end
         end
         if not foe and (data.foeRef ~= nil or data.foeNet ~= nil) then
             -- #351: the holder's actor is fighting another actor; mirror it so the state is readable.

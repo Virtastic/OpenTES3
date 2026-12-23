@@ -546,9 +546,23 @@ return guard.script({
             -- Combat first: independent of following, and its own change key.
             local foe = fightingPlayer()
             local foeId = foe and foe.id or nil
-            if foeId ~= reportedCombat then
-                reportedCombat = foeId
-                core.sendGlobalEvent('mpActorCombat', { actor = self.object, target = foe })
+            -- Finding 1435: and the other players on its list, whom it goes for next.
+            local others, ids = nil, {}
+            if foe then
+                local okT, all = pcall(function() return I.AI.getTargets('Combat') end)
+                for _, t in ipairs(okT and all or {}) do
+                    local okI, id = pcall(function() return t:isValid() and t.id or nil end)
+                    if okI and id and id ~= foeId and not ids[id] and leaderIsPlayer(t) then
+                        others = others or {}
+                        others[#others + 1], ids[id], ids[#ids + 1] = t, true, tostring(id)
+                    end
+                end
+                table.sort(ids)
+            end
+            local key = foeId and foeId .. '|' .. table.concat(ids, ',') or nil
+            if key ~= reportedCombat then
+                reportedCombat = key
+                core.sendGlobalEvent('mpActorCombat', { actor = self.object, target = foe, others = others })
             end
 
             local dest = travelDest()

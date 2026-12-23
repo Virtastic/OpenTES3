@@ -98,6 +98,8 @@ export interface Variant {
   fighting?: boolean;
   /** OT3-1614: the player id the copy fights, when its foe is a player (ActorAI `combat`). */
   foe?: number;
+  /** Finding 1435: the other players it fights (ActorAI `also`). */
+  also?: number[];
   fightSeenBy?: number[];
   /** Finding 864: how the copy was in the holder's last snapshot (its place is `pose`): its own mood where it
    *  differs from the original's, and the timed effects on it. */

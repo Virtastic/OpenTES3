@@ -4387,7 +4387,7 @@ local eventHandlers = {
         combat.onForkSider(data)
     end,
     mpActorCombat = function(data)
-        actors.noteCombat(data and data.actor, data and data.target)
+        actors.noteCombat(data and data.actor, data and data.target, nil, data and data.others)
         combat.forgetFriendly(data and data.actor) -- finding 968
     end,
     mpActorHitBy = function(data) -- kill credit: who hurt this actor (companion.lua, peer only)
