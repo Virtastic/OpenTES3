@@ -22718,7 +22718,91 @@ do
   -- again before the alive view comes back (s1300 on fb7ea79e: level, the body below the frame).
   check('the death camera: tilted onto the body once on entry, levelled on the stand-up',
     pls:find("pcall(camera.setPitch, require('scripts.mp.deathwait').CAM_PITCH)", 1, true) ~= nil
-    and pls:find('if downedUi.camPitched then downedUi.camPitched = false; pcall(camera.setPitch, 0) end\n        pcall(I.Camera.enableModeControl', 1, true) ~= nil)
+    and pls:find('if downedUi.camPitched then downedUi.camPitched = false; pcall(camera.setPitch, 0) end\n', 1, true) ~= nil)
+  -- Finding 2262: the two functions themselves, with camera.cpp's setMode (1st person waits for the upper body) and the part
+  -- of Camera.lua that turns the view around somebody idle for 30 s.
+  do
+    local FP, TP, PV, VAN, STILL = 1, 2, 3, 4, 5
+    local NAME = { 'first', 'third', 'preview', 'vanity', 'static' }
+    local cam = pls:match('(local function downedCamera%(dead%).-\nend\n)')
+    local tick = pls:match('(local function downedTick%(%).-\nend\n)')
+    local function world(start, revive)
+      local w = { idle = 0, t = 0, dead = false, waiting = false, ready = true, held = {}, key = false, ui = nil, moves = false }
+      local mode, queued, primary = start, nil, start
+      local function set(m)
+        if m == mode then queued = nil; return end
+        if (m == FP or mode == FP) and not w.ready then queued = m; return end
+        mode, queued = m, nil
+      end
+      w.set, w.view = set, function() return NAME[mode] .. (next(w.held) and ' held' or '') end
+      local camera = { MODE = { FirstPerson = FP, ThirdPerson = TP, Preview = PV, Vanity = VAN, Static = STILL }, getMode = function() return mode end,
+        getQueuedMode = function() return queued end, setMode = set, setPitch = function() end }
+      local env = setmetatable({ downedUi = { status = {}, others = {}, death = { isWaiting = function() return w.waiting end } },
+        downedState = { isOn = function() return false end, isDowned = function() return false end, reset = function() end, flush = function() end },
+        mp = { isSystem = function() return false end, status = function() return { state = 'Joined' } end }, downedJoined = true, self = {},
+        types = { Actor = { isDead = function() return w.dead end } }, core = { getRealTime = function() return w.t end },
+        input = { getBooleanActionValue = function(k) return k == 'TogglePOV' and w.key end },
+        I = { UI = { getMode = function() return w.ui end },
+          Camera = { disableModeControl = function(k) w.held[k] = true end, enableModeControl = function(k) w.held[k] = nil end } },
+        require = function(n) return n == 'openmw.camera' and camera or { CAM_PITCH = 0.55 } end }, { __index = _G })
+      local f = assert(loadstring(cam .. tick .. 'return downedTick, downedCamera'))
+      setfenv(f, env)
+      local downedTick, downedCamera = f()
+      function w.frames(n, engine)
+        for _ = 1, n do
+          w.t = w.t + 0.05
+          if engine then engine(); engine = nil end -- the mechanics
+          if queued and w.ready then set(queued) end -- Camera::update
+          if revive then downedCamera(w.dead) else downedTick() end -- `downed` on: the end of downedTick
+          if w.waiting then downedCamera(true) end
+          w.idle = w.moves and 0 or w.idle + 0.05 -- Camera.lua onFrame
+          if not w.ui then
+            if (mode == FP or mode == TP) and not queued then primary = mode end
+            if mode ~= STILL and not next(w.held) then
+              if w.idle > 30 and mode ~= VAN then set(VAN) end
+              if mode == VAN and w.idle == 0 then set(primary) end
+            end
+          end
+        end
+      end
+      function w.dies() w.frames(1, function() w.dead = true; set(TP); w.ready = false end) end -- playRandomDeath
+      function w.up(rising) w.waiting = false; w.frames(1); w.frames(1, function() w.dead = false end); w.frames(rising or 10) end
+      function w.stands() w.ready = true; w.frames(5); w.moves = true; w.frames(5); return w.view() end -- up, and a key
+      return w
+    end
+    local function life(start, o)
+      o = o or {}
+      local w = world(start, o.revive)
+      w.moves, w.ui = o.moves, o.ui
+      if not o.seenDead then w.frames(20) end
+      w.dies(); w.frames(4) -- the server's word is on its way
+      w.waiting = true
+      w.frames(600)
+      for _ = 1, o.keys or 0 do w.key = true; w.frames(2); w.key = false; w.frames(2) end
+      w.frames(600)
+      if o.menu then w.ui = 'MainMenu' end
+      w.up()
+      if o.again then w.dies(); w.frames(3); w.waiting = true; w.frames(1200); w.up() end
+      if o.takes then w.set(TP); w.set(o.takes); w.frames(3) end
+      w.ready = true; w.frames(3); w.ui = nil
+      return w.stands()
+    end
+    local function same(what, got, want) check('finding 2262: ' .. what, got == want, got) end
+    same('who died in first person, and touched nothing for a minute, is back in first person', life(FP), 'first')
+    same('...who kept moving the mouse', life(FP, { moves = true }), 'first')
+    same('who had third person keeps it', life(TP) .. '/' .. life(TP, { moves = true }), 'third/third')
+    same('who came back to the game lying dead is in first person, as after any login', life(FP, { seenDead = true }), 'first')
+    same('the view key between the death and the stand-up is what they get', life(FP, { keys = 1 }) .. '/' .. life(TP, { keys = 1 }) .. '/' .. life(FP, { keys = 2 }), 'third/first/first')
+    same('dead again before the view was back', life(FP, { again = true }) .. '/' .. life(TP, { again = true }), 'first/third')
+    same('the Escape menu open at the stand-up; a talk or a window open at the death', life(FP, { menu = true }) .. '/' .. life(FP, { ui = 'Dialogue' }), 'first/first')
+    same('with [rules] downed on the same', life(FP, { revive = true }) .. '/' .. life(TP, { revive = true }), 'first/third')
+    same('a scene that takes the view at the stand-up keeps it, and the mode control is back', life(FP, { takes = STILL }), 'static')
+    local w = world(FP)
+    w.frames(700)
+    local turning = w.view()
+    w.moves = true; w.frames(2)
+    same('the slow turn around the living is left alone, and ends where it began', turning .. '/' .. w.view(), 'vanity/first')
+  end
   check('Settings > Revive reaches the engine', pls:find("local reviveMode = cmd:match('^revive:(%a+)$')", 1, true) ~= nil)
   -- OT3-294 polish: no death music while merely downed; the engine never pushes the main menu in MP.
   check('Died is swallowed while we are downed (no death music), passed on otherwise',

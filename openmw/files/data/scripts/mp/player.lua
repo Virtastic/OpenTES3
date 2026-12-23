@@ -1117,12 +1117,20 @@ local function downedCamera(dead)
     local down = downedState.isDowned() or (downedUi.death ~= nil and downedUi.death.isWaiting())
     local okM, mode = pcall(camera.getMode)
     if not okM then return end
-    if not down and not dead and not downedUi.camOn and (mode == camera.MODE.FirstPerson or mode == camera.MODE.ThirdPerson) then
+    -- Finding 2262: the view key between the death and the stand-up is a wish for the view after it.
+    local okK, key = pcall(function() return input.getBooleanActionValue('TogglePOV') and not I.UI.getMode() end)
+    if okK and key and not downedUi.camKey and (down or dead or downedUi.camOn or downedUi.camBack) then
+        downedUi.camAlive = (downedUi.camAlive or camera.MODE.FirstPerson) == camera.MODE.FirstPerson and camera.MODE.ThirdPerson or camera.MODE.FirstPerson
+        if downedUi.camBack then downedUi.camBack = downedUi.camAlive end
+    end
+    downedUi.camKey = okK and key
+    if not down and not dead and not downedUi.camOn and not downedUi.camBack and (mode == camera.MODE.FirstPerson or mode == camera.MODE.ThirdPerson) then
         downedUi.camAlive = mode -- what to give back on the stand-up (the death camera is always 3rd)
     end
     if down then
         if not downedUi.camOn then
             downedUi.camOn = true
+            downedUi.camBack = nil -- down again before the view was back
             downedUi.camPitched = false
             pcall(I.Camera.disableModeControl, 'mpdowned')
         end
@@ -1141,8 +1149,20 @@ local function downedCamera(dead)
         -- OT3-1076: level again before the mode goes back (the 3rd-person camera hands its pitch
         -- to the body: the respawned player would look at their feet).
         if downedUi.camPitched then downedUi.camPitched = false; pcall(camera.setPitch, 0) end
-        pcall(I.Camera.enableModeControl, 'mpdowned')
-        pcall(camera.setMode, downedUi.camAlive or camera.MODE.ThirdPerson) -- 1st person queues past the stand-up
+        -- Finding 2262: 1st person queues past the stand-up, and any other mode set meanwhile ends the queue. Camera.lua's slow turn
+        -- around somebody who touched nothing for 30 s of the wait did, and then went on from the death camera's 3rd person. So its
+        -- mode control stays off until the view is back. Nobody seen alive yet: the engine begins in 1st person.
+        downedUi.camBack, downedUi.camBackTill = downedUi.camAlive or camera.MODE.FirstPerson, core.getRealTime() + 10
+        pcall(camera.setMode, downedUi.camBack)
+    elseif downedUi.camBack and not dead then
+        -- Static or Vanity: something else has taken the view since, and keeps it.
+        if mode == downedUi.camBack or mode == camera.MODE.Static or mode == camera.MODE.Vanity or core.getRealTime() > downedUi.camBackTill then
+            if mode == camera.MODE.Preview then pcall(camera.setMode, camera.MODE.ThirdPerson) end
+            downedUi.camBack = nil
+            pcall(I.Camera.enableModeControl, 'mpdowned')
+        else
+            pcall(camera.setMode, downedUi.camBack)
+        end
     end
 end
 -- OT3-1076: "You have died." The wait before the respawn (scripts/mp/deathwait.lua): the server's
@@ -1236,7 +1256,11 @@ local function downedTick()
     if joined ~= downedJoined then downedJoined = joined; if not joined then downedState.reset() end end
     if not downedState.isOn() then
         if downedUi.overridden then downedUi.overridden = false; pcall(I.Controls.overrideCombatControls, false) end
-        if downedUi.camOn then downedCamera(false) end -- a session reset while down gives the view back
+        -- Finding 2262: every frame, or the view of the living is never noted and everybody stands up in 3rd person.
+        if not mp.isSystem() then
+            local okD, dead = pcall(types.Actor.isDead, self)
+            downedCamera(okD and dead == true)
+        end
         downedState.flush()
         return
     end
