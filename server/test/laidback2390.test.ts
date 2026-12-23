@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
+import type { CellStore } from '../src/persist/cellstore';
 import { TestClient, tmpDataDir } from './helpers';
 
 const PASS = 'peer-secret-1', CELL = 'addamasartus', RING = 'quest_ring';
@@ -87,4 +88,25 @@ test('finding 2390: one from somewhere else laid beside his own stays; his own, 
   assert.equal(await w.doOp(a, 'put'), true);
   await later(w, a, true);
   assert.deepEqual([await w.doOp(a, 'take'), await w.doOp(a, 'take')], [true, false]);
+});
+
+// ...and it waits there as long as anything a killer laid on him (finding 2362): not for six hours only.
+test('findings 2390 and 2362: laid back, and he stood again for others: it is still there after a day, and after fifteen', async (t) => {
+  const w = await cave(t), a = await w.enter('Avis');
+  a.c.sendEvent('PlayerInventory', { items: [{ id: 'steel_cuirass', n: 1 }], isrc: 1 } as never);
+  await w.kill(1, a);
+  assert.equal(await w.doOp(a, 'take'), true);
+  for (const id of [RING, 'steel_cuirass']) assert.equal(await w.doOp(a, 'put', id), true);
+  await later(w, a, true);
+  const doc = await (w.server.world as unknown as { cells: CellStore }).cells.get(CELL);
+  for (const hours of [20, 15 * 24]) {
+    const row = doc.forkCorpses!['c:61:1']!;
+    row.at -= hours * 3_600_000;
+    for (const c of Object.keys(row.since ?? {})) row.since![c]! -= hours * 3_600_000;
+    a.c.sendCellChange('elsewhere', 0, 0, 0);
+    await settle();
+    a.c.sendCellChange(CELL, 9000, 0, 0);
+    await settle(400);
+  }
+  for (const id of [RING, 'steel_cuirass']) assert.deepEqual([await w.doOp(a, 'take', id), await w.doOp(a, 'take', id)], [true, false], id);
 });
