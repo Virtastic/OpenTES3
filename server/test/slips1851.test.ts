@@ -35,6 +35,10 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
     ['co_6', 40, 40, 100], ['co_12a', 30, 30, 150],
   ] as const) assert.equal(friend(q, have, from, to), have, `${q}: the writer goes ${from} -> ${to}, the friend stays at ${have}`);
 
+  // Finding 1853: either of two people died, in the writer's world. Finding 505's list knew only endings with one name in every line.
+  for (const [q, have, to] of [['fg_dissaplamine', 40, 110], ['fg_dissaplamine', 70, 110], ['il_smuggler', 10, 200]] as const)
+    assert.equal(friend(q, have, have, to), have, `${q}: the writer's ${to} is not the friend's at ${have}`);
+
   // What is done right is shared as before, over the mistake too.
   for (const [q, have, from, to] of [
     ['tt_sanctusshrine', 20, 20, 50], ['tt_sanctusshrine', 50, 50, 100], ['da_azura', 10, 10, 20], ['da_azura', 20, 20, 30],

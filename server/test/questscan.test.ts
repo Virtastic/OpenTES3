@@ -433,12 +433,18 @@ test('quest table: `byDeath` lists the endings that hinge on a death a lower end
     dial('Q_KILL', 4), info({ id: 'k10', index: 10 }), info({ id: 'k100', index: 100, finished: true }), info({ id: 'k110', index: 110, finished: true }),
     dial('talk', 0), info({ id: 's1', result: 'Journal Q_CURE 10' }), info({ id: 's2', result: 'Journal Q_CURE 100' }),
     info({ id: 's3', conds: [dead('lette')], result: 'Journal Q_CURE 200' }),
-    info({ id: 's4', result: 'Journal Q_KILL 10' }), info({ id: 's5', conds: [dead('orc')], result: 'Journal Q_KILL 100' }),
+    // finding 1853: either of two people dead, a line for each (Hrundi, of Novor Drethan or Teres Arothan)
+    dial('Q_MINE', 4), info({ id: 'm10', index: 10 }), info({ id: 'm100', index: 100, finished: true }), info({ id: 'm110', index: 110, finished: true }), info({ id: 'm120', index: 120, finished: true }),
+    dial('mine', 0), info({ id: 's7', result: 'Journal Q_MINE 10' }), info({ id: 's8', result: 'Journal Q_MINE 100' }),
+    info({ id: 's9', conds: [dead('novor')], result: 'Journal Q_MINE 110' }), info({ id: 's10', conds: [dead('teres')], result: 'Journal Q_MINE 110' }),
+    info({ id: 's11', conds: [dead('novor')], result: 'Journal Q_MINE 120' }), info({ id: 's12', result: 'Journal Q_MINE 120' }), // one line of it needs nobody dead
+    dial('talk', 0), info({ id: 's4', result: 'Journal Q_KILL 10' }), info({ id: 's5', conds: [dead('orc')], result: 'Journal Q_KILL 100' }),
     info({ id: 's6', conds: [dead('orc'), ['26003witness', 0]], result: 'Journal Q_KILL 110' }), // >= 0: not a death
   ]]);
   const q = Object.fromEntries(Object.entries(t.quests as Record<string, { byDeath?: number[] }>).map(([k, v]) => [k.toLowerCase(), v.byDeath]));
   assert.deepEqual(q.q_cure, [200]);
   assert.equal(q.q_kill, undefined, 'both endings want the same death: it is the quest');
+  assert.deepEqual(q.q_mine, [110], 'finding 1853');
 });
 
 // Finding 1180: who still has a line that moves whose quest on, read when a friend's quest kills them.

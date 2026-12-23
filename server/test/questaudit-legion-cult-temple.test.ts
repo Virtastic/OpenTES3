@@ -39,7 +39,7 @@ test('party credit on the retail Legion, Cult and Temple stages that need care (
   assert.deepEqual(rows('journey'), { tt_sanctusshrine: [20] }, '501: the vow of silence is taken by the one who takes it');
   assert.deepEqual(rows('pick'), { ic0_imperialcult: [1], ic29_crusher: [50], ic2_muck: [15], il_widowland: [120], tt_falseincarnate: [100] },
     '504: the reward differs, so it is each member\'s own hand-in');
-  assert.deepEqual(rows('byDeath'), { ic28_urjorad: [55], il_damsel: [200], il_gnisisblight: [200], il_maidentoken: [120], il_protectentius: [200], il_rescuehermit: [200], il_rescueknight: [200], il_rescuepilgrim: [200], il_rescueragash: [200], il_widowland: [120], tt_compassion: [200], tt_curingtouch: [200], tt_diseasecarrier: [110], tt_ministryheathen: [200], tt_supplymonk: [200] },
+  assert.deepEqual(rows('byDeath'), { ic28_urjorad: [55], il_damsel: [200], il_gnisisblight: [200], il_maidentoken: [120], il_protectentius: [200], il_rescuehermit: [200], il_rescueknight: [200], il_rescuepilgrim: [200], il_rescueragash: [200], il_smuggler: [200], il_widowland: [120], tt_compassion: [200], tt_curingtouch: [200], tt_diseasecarrier: [110], tt_ministryheathen: [200], tt_supplymonk: [200] },
     '505: somebody died in the writer\'s world, so the ending is the writer\'s');
   const q = Object.fromEntries(mine);
   assert.deepEqual(q.tt_balur!.spells, { 100: { add: ['shrine_balur_sp'] } }, '502: the shrine\'s blessing goes with its stage');

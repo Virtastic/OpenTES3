@@ -3598,7 +3598,7 @@ export function scan(files, opts = {}) {
     if (none.length > 0 && none.length < q.stages.length) q.unwritten = none;
   }
   // OT3-1063 (finding 505): the endings every line of which needs somebody dead, past an ending that does not need
-  // them (TT_CuringTouch 200, Lette died; 100, she is cured): phase-quests.json `byDeath`, 69 in retail, most of them
+  // them (TT_CuringTouch 200, Lette died; 100, she is cured): phase-quests.json `byDeath`, 73 in retail, most of them
   // the quest failed. The dead is the writer's own copy, so the ending is the writer's own (effectcheck.ts choiceStages).
   const deathsAt = new Map(); // "quest:index" -> per writer, the ids it needs dead
   for (const s of liveSources) {
@@ -3610,7 +3610,9 @@ export function scan(files, opts = {}) {
     const at = (i) => deathsAt.get(`${id.toLowerCase()}:${i}`);
     const ends = q.branches.filter((i) => at(i));
     const own = ends.filter((i) => {
-      const need = [...at(i)[0]].filter((d) => at(i).every((w) => w.has(d)));
+      // Finding 1853: a line for each of two people who may have died (Hrundi, of Novor Drethan or Teres Arothan) is a death as well.
+      const both = [...at(i)[0]].filter((d) => at(i).every((w) => w.has(d)));
+      const need = both.length > 0 ? both : at(i).every((w) => w.size > 0) ? [...new Set(at(i).flatMap((w) => [...w]))] : [];
       return need.length > 0 && ends.some((o) => o < i && at(o).some((w) => !need.some((d) => w.has(d))));
     });
     if (own.length > 0) q.byDeath = own;
