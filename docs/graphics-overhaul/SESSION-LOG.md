@@ -3542,3 +3542,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Missing: a scenario that walks over a border on mid (rows 4 and 5), and one for lit windows.
 - Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 353 (under water)
+
+- `under-water.md` (new): the largest gap for the first hour. Read and computed: brown water at Seyda Neen, dives too dark (OT3-3301; the formulas are in the live build too). Two engine drafts went to agent a25c730b22ff648a3; none of it is seen.
+- Counted on the game's land: all 767 water points near the dock are affected, the open bay hardly. The dive pictures of s2215 are taken in the bay, so they show the light and not the colour; a better spot is in section 5.
+- Next gaps: the own figure in third person, then a fight as one picture.
+- Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Three small test files and the syntax gate were run on the drafts; nothing was baked, pushed, deployed or run in the game by this pass.

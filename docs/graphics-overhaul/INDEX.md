@@ -60,6 +60,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 ## What the last passes found, newest notes first
 
+- **New in pass 353: under water** ([`under-water.md`](under-water.md)). Computed, never seen: at the dock and in the creek of Seyda Neen a swimmer sees rust-brown haze where the original has teal, on every tier; and a dive is darker than the original at every hour but 13:00, in rain as dark as at night. OT3-3301, two drafts for the Christmas build, no cost. Also the three largest gaps in these notes: under water, the own figure in third person, a fight as one picture.
 - **New in pass 352, for the maintainer, two minutes: ten looks for after Christmas** ([`after-christmas-looks.md`](after-christmas-looks.md)), a yes or no per line: what one sees, tiers, cost, finished or not, what to look at first, and what to drop because the rebuild does it.
 - **New in pass 351: what appears late** ([`what-appears-late.md`](what-appears-late.md)). Everything that comes in, changes shape or sharpness while one walks or arrives, ranked. First: new kinds of things on a first visit, whose prepared list (`play/gpu-pipelines.txt`) is still empty. New: lamps that light up at once (OT3-3298), friends without a fade (OT3-3299).
 - **New in pass 350: what moves that should not** ([`what-moves.md`](what-moves.md)). Every sun shadow shivered while one stood still (finding 2162, merged `64f30c14c`); on mid small things and hills jump into place. The rest is as in the original, mended, or waits for the new engine.
