@@ -37,6 +37,7 @@
 //   --spacing U (260)       how thick the crowd stands: 260 = 80 players in a circle of 33 m, 700 = of 88 m
 //   --slow K (1)            run the clock of the whole world K times slower than the wall (slowclock.ts):
 //                           the way to measure on a machine that others are using
+//   --freeze S              stop the server process for S seconds in the window: does it catch up, and how fast (see "answers")
 //   --json FILE             append one line per run
 // Reports CPU TIME (process and main thread), not wall time: a loaded machine stretches the wall.
 import { fork, type ChildProcess } from 'node:child_process';
@@ -450,6 +451,8 @@ async function runBots(): Promise<void> {
   const players = plans.map((p) => new Player(p, world, prefix));
   const quiet = num('quiet-world', 0) === 1;
   let on = false, resting = false;
+  const answers: { at: number; ms: number }[] = [];
+  let asking: NodeJS.Timeout | undefined;
   const tally: Record<string, number> = {};
   const count = (k: string): void => { tally[k] = (tally[k] ?? 0) + 1; };
   const talkRef = (p: Player): JsLike => ({ __refnum: world.actors(p.cellKey)[p.plan.i % world.actors(p.cellKey).length]! }) as unknown as JsLike;
@@ -642,8 +645,13 @@ async function runBots(): Promise<void> {
       process.send!({ t: 'partied', made });
     }
     if (m['t'] === 'go') { on = true; process.send!({ t: 'going' }); }
-    if (m['t'] === 'count') { Object.assign(totals, newTotals()); for (const k of Object.keys(tally)) delete tally[k]; }
-    if (m['t'] === 'totals') process.send!({ t: 'totals', totals, tally, alive: players.filter((p) => !p.link.closed).length,
+    if (m['t'] === 'count' && !asking) { // how long the server takes to answer, four times a second, as one player per process feels it
+      const ws = players[0]!.link.ws;
+      ws.on('pong', (d: Buffer) => { const a = answers[Number(d.toString())]; if (a) a.ms = Date.now() - a.at; });
+      asking = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(String(answers.push({ at: Date.now(), ms: -1 }) - 1)); }, 250);
+    }
+    if (m['t'] === 'count') { answers.length = 0; Object.assign(totals, newTotals()); for (const k of Object.keys(tally)) delete tally[k]; }
+    if (m['t'] === 'totals') process.send!({ t: 'totals', totals, tally, answers: answers.map((a) => ({ at: a.at - answers[0]!.at, ms: a.ms < 0 ? Date.now() - a.at : a.ms })), alive: players.filter((p) => !p.link.closed).length,
       closed: players.filter((p) => p.link.closed).slice(0, 5).map((p) => `${p.name}: ${p.link.closeInfo}`) });
     if (m['t'] === 'exit') { on = false; for (const p of players) p.link.ws.terminate(); setTimeout(() => process.exit(0), 50); }
   })().catch((e) => { console.error('[swarm bots]', e); process.exit(1); }); });
@@ -829,7 +837,10 @@ async function main(): Promise<void> {
 
     for (const k of [...kids, ...(peer ? [peer] : [])]) k.p.send({ t: 'count' });
     const a = await host.ask({ t: 'mark', ...(has('prof') ? { file: resolve(str('prof')) } : {}) }, 'mark');
-    await sleep(seconds * 1000);
+    const freeze = num('freeze', 0);
+    if (freeze > 0) { // the server does nothing for so long, a third into the window
+      await sleep(seconds * 333); process.kill(pid, 'SIGSTOP'); await sleep(freeze * 1000); process.kill(pid, 'SIGCONT'); await sleep(Math.max(0, seconds * 667 - freeze * 1000));
+    } else await sleep(seconds * 1000);
     const z = await host.ask({ t: 'unmark', ...(has('prof') ? { file: resolve(str('prof')) } : {}) }, 'unmark');
     const got = await Promise.all(kids.map((k) => k.ask({ t: 'totals' }, 'totals')));
     const pt = peer ? await peer.ask({ t: 'totals' }, 'totals') : undefined;
@@ -849,13 +860,18 @@ async function main(): Promise<void> {
     const msgs = (all.inFrames + all.outFrames) / wall;
     const top = (o: Record<string, number>, n: number): string => Object.entries(o).sort((x, y) => y[1] - x[1]).slice(0, n).map(([k, v]) => `${k}=${(v / wall).toFixed(v / wall < 10 ? 1 : 0)}`).join(' ');
     const classes = /^scriptClasses = true$/m.test(readFileSync(join(dataDir, 'config.toml'), 'utf8')) && existsSync(join(resolve(tables || '.'), 'script-classes.json'));
+    const ans = got.flatMap((r) => r['answers'] as { at: number; ms: number }[]), byMs = ans.map((a) => a.ms).sort((x, y) => x - y);
+    const slowOnes = ans.filter((a) => a.ms > 500), pct = (q: number): number => byMs[Math.min(byMs.length - 1, Math.floor(q * byMs.length))] ?? NaN;
+    const early = ans.filter((a) => a.at < seconds * 333).map((a) => a.ms), late = ans.filter((a) => a.at > seconds * 667).map((a) => a.ms), mean = (l: number[]): string => (l.reduce((x, y) => x + y, 0) / Math.max(1, l.length)).toFixed(0);
     const row = { bots, pages: PAGES, scriptClasses: classes, place: str('place', 'towns'), alive, wall: +wall.toFixed(1), cpuMsPerS: +cpu.toFixed(1), threadMsPerS: +thread.toFixed(1), msPerBotS: +(thread / bots).toFixed(3), probeUs: Math.round(probeUs), threadPerProbe: +(thread / probeUs).toFixed(4),
       usPerMsg: +((thread * 1000) / msgs).toFixed(2), inPerS: Math.round(all.inFrames / wall), outPerS: Math.round(all.outFrames / wall), kibOutPerS: Math.round(all.outBytes / wall / 1024),
       loopP50: +(z['p50'] as number).toFixed(1), loopP99: +(z['p99'] as number).toFixed(1), rssMb: Math.round((z['mem'] as NodeJS.MemoryUsage).rss / 1e6), heapMb: Math.round((z['mem'] as NodeJS.MemoryUsage).heapUsed / 1e6),
-      cells: pt?.['cells'], actors: pt?.['actors'], sets: pt?.['sets'], tally };
+      answerP95: pct(0.95), answerMax: byMs.at(-1), cells: pt?.['cells'], actors: pt?.['actors'], sets: pt?.['sets'], tally };
     console.log(`SWARM bots=${bots} alive=${alive} place=${spec} pid=${pid} window=${wall.toFixed(1)}s parties=${parties.reduce((s, r) => s + (r['made'] as number), 0)} joins, cells=${String(pt?.['cells'])} actors=${String(pt?.['actors'])} tag sets=${String(pt?.['sets'])}`);
     console.log(`  server cpu     ${cpu.toFixed(0)} ms/s, main thread ${thread.toFixed(0)} ms/s = ${(thread / 10).toFixed(1)} % of a core; ${(thread / bots).toFixed(2)} ms per bot-second, ${((thread * 1000) / msgs).toFixed(1)} us per message; the fixed probe took ${probeUs.toFixed(0)} us, so ${(thread * 1000 / probeUs).toFixed(0)} probes a second`);
-    console.log(`  loop           p50 ${row.loopP50} ms p99 ${row.loopP99} ms max ${(z['max'] as number).toFixed(0)} ms; rss ${row.rssMb} MB heap ${row.heapMb} MB`);
+    console.log(`  loop           p50 ${row.loopP50} ms p95 ${(z['p95'] as number).toFixed(1)} ms p99 ${row.loopP99} ms max ${(z['max'] as number).toFixed(0)} ms; rss ${row.rssMb} MB heap ${row.heapMb} MB`);
+    console.log(`  answers        p50 ${pct(0.5)} ms p95 ${pct(0.95)} ms max ${byMs.at(-1)} ms of game time, ${ans.length} asked; first third ${mean(early)} ms, last third ${mean(late)} ms on average; `
+      + (slowOnes.length ? `over 0.5 s: ${slowOnes.length}, asked from second ${(Math.min(...slowOnes.map((a) => a.at)) / 1000).toFixed(1)} to ${(Math.max(...slowOnes.map((a) => a.at)) / 1000).toFixed(1)}` : 'none over 0.5 s'));
     const wr = z['writes'] as { calls: number; bufs: number };
     console.log(`  write calls    ${Math.round(wr.calls / wall)}/s, ${(all.outFrames / wr.calls).toFixed(2)} frames each`);
     console.log(`  in  /s         ${row.inPerS}: ${top(all.sent, 12)}`);
