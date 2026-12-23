@@ -72,6 +72,11 @@ namespace MWMP
      *  puppet's MagicEffects, so Invisibility/Chameleon fade the body) instead of forwarding it as
      *  a hit. Pure, so the predicate is testable on its own. */
     bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded);
+    /** OT3-2670: a copy's own lasting fade is no hit either. The game's ghosts have an ability for it
+     *  (Chameleon 50 or 60). A copy marked before its first update (every creature the peer spawns) had it swallowed by
+     *  the seam: a Dwemer ghost of a levelled list stood there almost solid (its mesh alone is 0.9; an ancestor ghost's
+     *  0.45 hid the fault). Only the two effects that fade a body: the other abilities stay the holder's. */
+    bool isOwnLastingFade(bool puppet, bool casterIsTarget, bool fromSpellBook, bool fades);
     /** OT3-1063 (finding 480), CLIENT: our own Cure Common / Cure Blight Disease on an NPC's or a creature's
      *  puppet also takes the disease off OUR copy. The holder's copy gets the forwarded cast, but its spell
      *  book is never sent back, and a client-class script polls GetBlightDisease / GetCommonDisease on ours

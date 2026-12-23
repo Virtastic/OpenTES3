@@ -1423,8 +1423,12 @@ namespace MWMechanics
         // add went to the server as a hit. So the test is any puppet, not only a player's.
         const bool ownerMirror = MWMP::isOwnerEffectMirror(MWMP::isPuppet(target.getCellRef().getRefNum()),
             !caster.isEmpty() && caster == target, spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua));
+        // OT3-2670: and a ghost's own paleness, an ability of its record, is its look (puppets.hpp).
+        const bool ownFade = MWMP::isOwnLastingFade(MWMP::isPuppet(target.getCellRef().getRefNum()),
+            !caster.isEmpty() && caster == target, spellParams.hasFlag(ESM::ActiveSpells::Flag_SpellStore),
+            effect.mEffectId == ESM::MagicEffect::Chameleon || effect.mEffectId == ESM::MagicEffect::Invisibility);
         if (!(effect.mFlags & ESM::ActiveEffect::Flag_Remove) && target.getClass().isActor()
-            && MWMP::isPuppet(target.getCellRef().getRefNum()) && !ownerMirror)
+            && MWMP::isPuppet(target.getCellRef().getRefNum()) && !ownFade && !ownerMirror)
         {
             // A WEAPON'S ON-STRIKE ENCHANTMENT IS THE AVATAR'S SWING. The avatar lands the blow
             // on the peer and casts the enchantment there natively; the owner's dead local

@@ -276,6 +276,11 @@ namespace MWMP
         return puppet && casterIsTarget && luaAdded;
     }
 
+    bool isOwnLastingFade(bool puppet, bool casterIsTarget, bool fromSpellBook, bool fades)
+    {
+        return puppet && casterIsTarget && fromSpellBook && fades;
+    }
+
     bool curesOwnCopy(bool byLocalPlayer, bool playerPuppet)
     {
         return byLocalPlayer && !playerPuppet;
