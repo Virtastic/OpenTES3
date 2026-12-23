@@ -13,4 +13,5 @@
   dropped once; the server sends its last public lines again anyway.
 - **Proof:** `chatreplaytwice.test.ts`; in Chromium and Firefox with a stand-in server, the page without its engine: a
   whisper, Exit, the second character: there before, gone now.
+- **In a game run:** s2147 has a beat: a line stands in the chat, Exit, and the tab holds nothing of it. Not run yet.
 - **Ships with:** the page (engine image). The live build 8093645c has it.

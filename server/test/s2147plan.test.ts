@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// s2147 judges findings 407, 582, 584, 883, 1084, 1210 and 1393 from what it saw. Good facts pass; each fault put back, and each
+// s2147 judges findings 407, 582, 584, 883, 1084, 1210, 1393, 1717, 1831 and 1832 from what it saw. Good facts pass; each fault put back, and each
 // "it never happened", fails under its own finding. And the link that dies (407) dies the way the scenario says.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,6 +23,9 @@ test('s2147: each finding passes on a good run and fails on its own fault', opts
     584: { refused: true, reloads: 1, joined: true, box: '' },
     1210: { left: true, history: ['about:blank', 'http://127.0.0.1/join#characters'], held: 40, kept: 0 },
     582: { skipped: true, watchedMs: 15_000, covered: [{ ms: 200, said: 'Loading Morrowind' }] },
+    1831: { left: true, had: true, kept: null },
+    1717: { failed: 1, path: '/index.html', frag: 'mwdata=1&mphome=x' },
+    1832: { first: ['Anna'], out: '/play', press: '/play', second: ['Berta'], left: [] },
     1393: { failed: true, joined: true, starts: 1, ms: 40_000 },
   };
   assert.deepEqual(Object.keys(good).sort(), Object.keys(p.CLAIMS).sort(), 'every claim is judged');
@@ -43,9 +46,18 @@ test('s2147: each finding passes on a good run and fails on its own fault', opts
   bad(1210, { history: ['http://127.0.0.1/index.html?stream', 'http://127.0.0.1/join#characters'] }, /still in the tab's history/);
   bad(1210, { kept: 40 }, /went with 40 of its 40/);
   bad(582, { covered: [{ ms: 1_400, said: 'Placing you where you left off' }] }, /came back for 1400 ms/);
+  bad(1831, { kept: '{"who":"/c1","lines":[]}' }, /still holds the chat/);
+  bad(1717, { frag: 'mphome=x' }, /ownership check/);
+  bad(1717, { path: '/join' }, /Play led to \/join/);
+  bad(1832, { press: '/join' }, /signed out, "Morrowind Online" led to \/join/);
+  bad(1832, { second: ['Anna'] }, /the second account saw Anna/);
+  bad(1832, { left: ['opentes3:bootfrag'] }, /still in the tab: opentes3:bootfrag/);
   bad(1393, { joined: false, ms: 240_000 }, /not in after 240 s/);
   bad(1393, { starts: 2 }, /start the game 2 times/);
   // nothing was tested
+  bad(1831, { had: false }, /nothing was tested/);
+  bad(1717, { failed: 0 }, /nothing was tested/);
+  bad(1832, { first: [] }, /nothing was tested/);
   bad(1393, { failed: false }, /nothing was tested/);
   bad(883, { silent: '' }, /nothing was tested/);
   bad(407, { swallowed: 0 }, /nothing was tested/);
@@ -110,4 +122,17 @@ test('s2147, finding 1393: the first engine worker of the first start is dead, e
   assert.equal(two.__s2147w.starts, 2);
   const page = readFileSync(join(PLAY, 'index.html'), 'utf8');
   assert.ok(page.includes("a[1].name === 'em-pthread'") && page.includes('Reflect.construct(T, a)'), 'the page still tells its engine workers by this name');
+});
+
+test('s2147, finding 1717: the question whether the player gets the game files fails once, then it is answered yes; nothing else is touched', opts, async () => {
+  const p = await plan() as Plan & { NO_FILES_ONCE: string }, kept: Record<string, string> = {}, asked: string[] = [];
+  const box: Record<string, any> = { location: { pathname: '/join' }, Response, Promise, String, sessionStorage: { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; } }, fetch: async (u: string) => { asked.push(u); return new Response('[]'); } };
+  box.window = box;
+  vm.runInNewContext(p.NO_FILES_ONCE, box);
+  const head = async () => (await box.fetch('/mwdata-manifest.json', { method: 'HEAD' })).status;
+  await box.fetch('/mwdata-manifest.json', { cache: 'no-cache' }); // the list itself, asked for ahead of Play (finding 1931)
+  assert.equal(kept['s2147.failed'], undefined);
+  assert.deepEqual([await head(), await head()], [502, 200]);
+  assert.deepEqual(asked, ['/mwdata-manifest.json']);
+  assert.match(readFileSync(join(PLAY, 'launcher.html'), 'utf8'), /decide\('\/mwdata-manifest\.json', \{ method: 'HEAD'/, 'the page still asks that way');
 });

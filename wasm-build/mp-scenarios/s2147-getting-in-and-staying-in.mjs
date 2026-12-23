@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2147 (OT3-2375): THE WAYS A PLAYER WAS KEPT OUT, or thrown out, one after the other. Findings 407, 582, 584, 883, 1084,
-// 1210 and 1393, one VERDICT line each (_verdicts.mjs). What the build before each fix shows:
+// 1210, 1393, 1717, 1831 and 1832, one VERDICT line each (_verdicts.mjs). What the build before each fix shows:
 //   1084  The server is away: "Morrowind Online" on the front page says so and the page stays; with the server back the
 //         next press opens the sign-in page. Before: the proxy's bare 502 page.
 //   883   The browser never answers for one stored file of the boot: the player is in within a minute or so all the
@@ -14,16 +14,24 @@
 //         the browser kept the whole game, a gigabyte, beside the next one.
 //   582   A new player skips the opening movie: the loading screen stays away. Before: it came back for 1.4 to 5.8 s, over
 //         Jiub's first words.
+//   1831  After Exit nothing of the chat is left in the tab. Before: the page wrote it again as it went, and the next
+//         character read it, whispers and all.
+//   1717  The server fails at the question whether this player gets its game files, and answers the second time: the player
+//         goes on into the game with these files. Before: to the ownership check, "add your Morrowind files".
+//   1832  "Back to sign-in" signs out: "Morrowind Online" leads to the sign-in again, and another account that signs in
+//         finds its own characters and nothing of the first one's game in the tab. Before: the first one's characters.
 //   1393  One of the engine's workers never comes up: its script fails as it is made. The page makes it again and the player is in, in
 //         the same start. Before: the loading screen stood at 100% for ever.
 // THE FAULTS: the first worker of a start gets a script that is gone (1393); a file the store's worker asks for is never answered (883); the "logged in elsewhere" frame, and all after
 // it, never reaches the first page (407). Each says that it struck; one that did not is a FAIL ("nothing was tested").
+// (1717, 1832: the browser's own pages, the character screen and the sign-in, against a stand-in server with two accounts;
+// the game page is opened and not waited for.)
 // SEAMS (logged): the harness's page server has no gateway behind it, which is the server away of 1084; "back" is a small
 // answerer in this process. The update of 584 is the server's setting turned on, and off again once the page has reloaded
 // itself: a harness page has no version, so the reload cannot bring a new one. No sim peer: nobody is met here.
 // NOT HERE: 668 (the harness shapes each request by itself, so nothing competes for the line), 821, and 660 and 661: no
 // scenario judges those two; s905 measures the way off the ship where they were seen.
-// NEEDS retail data, TEST_HOOKS not used; engine, page and server with OT3-1805. Window 640x360. About 7 minutes, 6 starts.
+// NEEDS retail data, TEST_HOOKS not used; engine, page and server with OT3-1805. Window 640x360. About 8 minutes, 6 starts.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -33,7 +41,7 @@ import { RETAIL } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 23 * 60_000;
+export const timeoutMs = 26 * 60_000;
 export const CLAIMS = {
   407: 'a page replaced on a dead link stays out and leaves the newer one alone',
   582: 'the loading screen does not come back over the first words of a new game',
@@ -41,6 +49,9 @@ export const CLAIMS = {
   883: 'one stored file the browser never answers for does not hold the start',
   1084: 'the front page says that the server is away, and lets the player in when it is back',
   1210: 'the game a player left is not kept beside the next one',
+  1717: 'a server that fails at one question does not send an invited player to the ownership check',
+  1831: 'after Exit the tab keeps nothing of the chat',
+  1832: '"Back to sign-in" signs out, and the next account finds nothing of the last one',
   1393: 'an engine worker that never comes up is made again, and the player is in with the same start',
 };
 const STEP = 60_000, BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Warehouse' };
@@ -82,6 +93,22 @@ export const JUDGE = {
     assert.ok(watchedMs > 8_000, `nothing was tested: only ${watchedMs} ms were watched after the movie`);
     const ms = covered.reduce((n, x) => n + x.ms, 0);
     assert.ok(ms <= COVER_MS, `the loading screen came back for ${ms} ms after the movie: ${[...new Set(covered.map((x) => x.said))].join(', ')}`);
+  },
+  1831({ left, had, kept }) {
+    assert.ok(left && had, `nothing was tested: ${left ? 'the line never stood in the chat' : 'Exit never left the game'}`);
+    assert.equal(kept, null, `the tab still holds the chat after Exit: ${String(kept).slice(0, 160)}`);
+  },
+  1717({ failed, path, frag }) {
+    assert.equal(failed, 1, `nothing was tested: the question failed ${failed} times`);
+    assert.match(path, /\/index\.html$/, `Play led to ${path}`);
+    assert.match(frag, /(^|[#&])mwdata=1(&|$)/, 'the game page was opened for the ownership check, not with the files of the server');
+  },
+  1832({ first, out, press, second, left }) {
+    assert.deepEqual(first, ['Anna'], `nothing was tested: the first account saw ${first.join(', ') || 'no characters'}`);
+    assert.equal(out, '/play', `"Back to sign-in" led to ${out}`);
+    assert.equal(press, '/play', `signed out, "Morrowind Online" led to ${press}`);
+    assert.deepEqual(second, ['Berta'], `the second account saw ${second.join(', ') || 'no characters'}`);
+    assert.deepEqual(left, [], `the first one's things are still in the tab: ${left.join(', ')}`);
   },
 };
 
@@ -141,6 +168,68 @@ export const WATCH = ({ silent = false, dies = false } = {}) => `(() => {
   // Registered after the page's own: what is still held as the page goes.
   addEventListener('load', () => setTimeout(() => addEventListener('pagehide', () => { try { localStorage.setItem('s2147.kept', String(window.__streamfsStats.cached)); } catch (e) {} }), 0));
 })();`;
+
+/** Before the pages of 1717 and 1832: the question whether this player gets the game files (a HEAD) fails once on the character
+ *  screen, as behind a proxy whose server is away, and is answered yes the next time. The harness's page server has no answer to it. */
+export const NO_FILES_ONCE = `(() => { const get = window.fetch; window.fetch = function (u, o) {
+  if (location.pathname === '/join' && String(u).startsWith('/mwdata-manifest.json') && o && o.method === 'HEAD') {
+    const again = sessionStorage.getItem('s2147.failed'); sessionStorage.setItem('s2147.failed', '1');
+    return Promise.resolve(new Response(null, { status: again ? 200 : 502 }));
+  }
+  return get.apply(this, arguments); }; })();`;
+/** A gateway of two accounts, one character each: what the character screen asks. */
+export const TWO_ACCOUNTS = (method, path, bearer) => {
+  const who = { k1: 'Anna', k2: 'Berta' }[bearer];
+  if (path === '/play') return [200, 'text/html', '<title>sign in</title>'];
+  if (method === 'GET' && path === '/worlds') return [200, 'application/json', '{"worlds":[]}'];
+  if (path === '/auth/providers' || path === '/auth/signout') return [200, 'application/json', '{}'];
+  if (!who) return [401, 'application/json', '{"error":"no session"}'];
+  return [200, 'application/json', JSON.stringify({ '/worlds': { wsPath: '/w/vvardenfell' }, '/auth/ticket': { ticket: 'once' }, '/auth/profile': { username: who, hasEmail: true, needsProfile: false },
+    '/auth/characters': { max: 8, characters: [{ id: `c-${bearer}`, name: who, level: 2, lastPlayedAt: 1 }] } }[path] ?? {})];
+};
+
+/** 1717 and 1832: two accounts in one tab. No game server is asked, and the game page is not waited for. */
+export async function twoAccounts(ctx, v) {
+  ctx.log('SEAM: a stand-in answers for the server: two accounts, one character each');
+  const [host, port] = String(process.env.OPENMW_MP_UPSTREAM || '127.0.0.1:8080').split(':');
+  const gate = createServer((q, r) => { const [code, type, body] = TWO_ACCOUNTS(q.method, q.url.split('?')[0], String(q.headers.authorization || '').replace(/^Bearer /, '')); q.resume(); r.writeHead(code, { 'content-type': type }); r.end(q.method === 'HEAD' ? '' : body); });
+  gate.on('upgrade', (q, sock) => sock.destroy());
+  let c = null;
+  try {
+    await new Promise((res, rej) => { gate.once('error', rej); gate.listen(Number(port), host, res); });
+    c = await ctx.launchClient('two', '', { rawPath: '/play', anyRenderer: true, noAuto: true, noJoin: true, newDocScript: NO_FILES_ONCE });
+    const path = () => c.eval('location.pathname'), go = (to) => c.eval(`location.href = ${JSON.stringify(to)}; 1`);
+    const names = async () => { await c.waitFor("location.pathname === '/join' && document.querySelectorAll('#cs-grid .cs-tile .nm').length > 0", 20_000, 'the characters').catch(() => {}); return JSON.parse(await c.eval("JSON.stringify([...document.querySelectorAll('#cs-grid .cs-tile .nm')].map((x) => x.textContent))")).filter((x) => x === 'Anna' || x === 'Berta'); };
+    const signIn = (n, key) => go(`/join#mpticket=t${n}&mpaccount=account${n}&mplocker=${key}`);
+    let first = [];
+    await v.beat([1717], 'the server fails once', async () => {
+      await signIn(1, 'k1');
+      first = await names();
+      await c.click('#cs-play');
+      // The page takes the fragment out of the address once the engine starts: either place says how it was opened.
+      await c.waitFor("/index\\.html/.test(location.pathname) && !!(window.__omwBootFrag || location.hash)", 45_000, 'the game page').catch(() => {});
+      JUDGE[1717]({ failed: Number(await c.eval("sessionStorage.getItem('s2147.failed') || 0")), path: await path(), frag: String(await c.eval("window.__omwBootFrag || location.hash")) });
+    }, { ms: 90_000 });
+    await v.beat([1832], 'the next account', async () => {
+      await c.eval('window.__omwAllowLeave = true; 1');
+      await go('/join#characters');
+      first = await names();
+      await c.click('#cs-back');
+      await c.waitFor("location.pathname === '/play'", 15_000, 'the sign-in page').catch(() => {});
+      const out = await path();
+      await go('/');
+      await c.waitFor("location.pathname === '/' && !!document.getElementById('chooser') && !document.getElementById('chooser').hidden", STEP, 'the front page');
+      await c.click('#card-online');
+      await c.waitFor("location.pathname !== '/'", 15_000, 'the press leads on').catch(() => {});
+      const press = await path();
+      await signIn(2, 'k2');
+      await c.waitFor("[...document.querySelectorAll('#cs-grid .nm')].some((x) => x.textContent === 'Berta')", 20_000, "the second account's characters").catch(() => {});
+      const second = await names();
+      const left = JSON.parse(await c.eval("JSON.stringify(Object.entries({ ...sessionStorage }).filter(([k, x]) => k.startsWith('opentes3') && /k1|account1|Anna/.test(x)).map(([k]) => k))"));
+      JUDGE[1832]({ first, out, press, second, left });
+    }, { ms: 150_000 });
+  } finally { await c?.close(); gate.closeAllConnections?.(); gate.close(); }
+}
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -231,7 +320,9 @@ export default async function run(ctx) {
     if (await state(b, 'state').catch(() => '') !== 'Joined') await v.need('B again, after the update', async () => { await b.reload(); await settled(b); });
     clock('the update is done');
 
-    // ---- 1210: Exit
+    // ---- 1210: Exit (and 1831: a line stands in the chat before it)
+    const LINE = `for one pair of eyes ${randomBytes(3).toString('hex')}`;
+    const had = await (async () => { await b.cmd(`chat:${LINE}`); await b.waitFor(`(document.getElementById('omw-feed') || {}).textContent.includes(${JSON.stringify(LINE)})`, 15_000, 'the line in the chat'); return true; })().catch(() => false);
     await v.beat([1210], 'Exit from the menu', async () => {
       await b.dismissTour(4_000).catch(() => {});
       await b.eval("localStorage.removeItem('s2147.kept'); document.getElementById('canvas').focus(); 1");
@@ -246,6 +337,7 @@ export default async function run(ctx) {
       const h = await b.cdp('Page.getNavigationHistory'), kept = await b.eval("localStorage.getItem('s2147.kept')");
       JUDGE[1210]({ left: await gone(), history: h.entries.map((e) => e.url), held, kept: kept === null ? held : Number(kept) });
     }, { ms: 120_000 });
+    await v.beat([1831], 'the tab after Exit', async () => JUDGE[1831]({ left: await b.eval("!/index\\.html/.test(location.pathname)"), had, kept: await b.eval("sessionStorage.getItem('opentes3:chatlog')") }), { ms: 20_000 });
     await b.close();
     clock('Exit is done');
 
@@ -262,6 +354,7 @@ export default async function run(ctx) {
         JUDGE[582]({ skipped: await n.eval('window.__omwBoot.videoEnd !== undefined'), watchedMs: s.watchedMs, covered: s.covered });
       } finally { await n.close(); }
     });
+    clock('the movie is done');
 
     // ---- 1393: a worker of the engine that never comes up
     await v.beat([1393], 'the dead worker', async () => {
@@ -277,5 +370,7 @@ export default async function run(ctx) {
       } finally { await c.close(); }
     });
     clock('the dead worker is done');
+
+    await twoAccounts(ctx, v); // 1717 and 1832
   });
 }

@@ -20,6 +20,8 @@
   left in the browser, and since 1837 the server ends it too.
 - **Proof:** `wayin1711.test.ts`; all four ways in Chromium and Firefox with a stand-in server that lists each account's own
   characters, before and after. The game page ran without its engine; what the game leaves for F5 was put there by hand.
+- **In a game run:** s2147 has a beat: two accounts in one tab, against a stand-in server (1 and the sign-in with another account; not 2
+  and 3). The beat alone, in Chromium: passes on today's page, fails on the page before the fix. Not run in the harness yet.
 - **Ships with:** the page (engine image). The live build 8093645c has it.
 
 ## What the browser keeps, and whose it is (23 December 2026)
