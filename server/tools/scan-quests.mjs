@@ -1761,6 +1761,7 @@ export function load(files) {
         }
         dial.infos.set(iid, {
           id: iid,
+          file: dial.infos.get(iid)?.file ?? fi, // whose order it stands in: a later file's own lines are put at the end here
           index: d && d.length >= 8 ? d.readInt32LE(4) : 0,
           text: zstr(sub(rec, 'NAME')),
           result: zstr(sub(rec, 'BNAM')),
@@ -1770,6 +1771,8 @@ export function load(files) {
           cls: zstr(sub(rec, 'CNAM') ?? Buffer.alloc(0)).toLowerCase() || undefined, // finding 052: the speaker's class filter
           cell: zstr(sub(rec, 'ANAM')).toLowerCase() || undefined,
           pcFaction: zstr(sub(rec, 'DNAM')).toLowerCase() || undefined,
+          sex: d && d.length >= 11 ? d.readInt8(9) : -1,
+          pcRank: d && d.length >= 11 ? d.readInt8(10) : -1,
           isName: rec.subs.some(([k, v]) => k === 'QSTN' && v.length && v[0]),
           finished: rec.subs.some(([k, v]) => k === 'QSTF' && v.length && v[0]),
           restart: rec.subs.some(([k, v]) => k === 'QSTR' && v.length && v[0]),
@@ -3529,9 +3532,19 @@ export function choicesAndChains(db, quests, stages) {
   // stage a (a promotion line said only at the earlier ending; retail A1_V_VivecInformants 55 has no writer at all, a dead
   // stage: finding 095's audit): a character at a goes on to
   // b in their own game, so it is a chain too. A writer with no journal filter is no evidence.
+  // Finding 2330: nor one that nobody at a is ever told. Crassius's thanks (HH_EbonyDelivery 110) asks for 50 or more, and above it
+  // stands the line for whoever has been thanked already, 100 or more: in the original the quest is over at 100.
   const holds = (cmp, have, v) => ({ 0: have === v, 1: have !== v, 2: have > v, 3: have >= v, 4: have < v, 5: have <= v })[cmp] === true;
+  // `e` stands above `i` and answers everybody whom `i` would answer at stage a: it asks nothing of its own but this journal.
+  const answersFirst = (e, i, quest, a) => e.file === i.file && e.conds.length > 0
+    && e.conds.every((c) => c.type === '4' && c.name === quest && typeof c.value === 'number' && holds(Number(c.cmp), a, c.value))
+    && ['actor', 'faction', 'cls', 'cell'].every((k) => !e[k] || e[k] === i[k])
+    && ['rank', 'sex', 'pcRank'].every((k) => (e[k] ?? -1) < 0 || e[k] === i[k]) && (e.index ?? 0) <= (i.index ?? 0) // index: the liking it asks
+    && (!e.pcFaction || e.pcFaction === i.pcFaction || e.pcFaction === factionOfQuest(quest));
   for (const dial of db.dials.values()) {
+    const above = [];
     for (const info of dial.infos.values()) {
+      above.push(info);
       if (!info.result) continue;
       for (const st of parseScript(info.result).stagesSet) {
         const q = quests[st.quest];
@@ -3540,6 +3553,7 @@ export function choicesAndChains(db, quests, stages) {
         if (!jx.length) continue;
         for (const a of q.branches) {
           if (a >= st.index || !jx.every((c) => holds(Number(c.cmp), a, c.value))) continue; // credit only goes forward
+          if (above.some((e) => e !== info && answersFirst(e, info, st.quest, a))) continue;
           const list = ((q.chains ??= {})[a] ??= []);
           if (!list.includes(st.index)) { list.push(st.index); list.sort((x, y) => x - y); }
         }
