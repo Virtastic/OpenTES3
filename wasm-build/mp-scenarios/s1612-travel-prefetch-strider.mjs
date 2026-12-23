@@ -26,9 +26,9 @@ import assert from 'node:assert/strict';
 import { num, writeResult } from './_measure.mjs';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { draftMissing } from './_draft.mjs';
-import { cellOf, dist, poseOf } from './_journey.mjs';
+import { cellOf, dist, give, poseOf } from './_journey.mjs';
 
-export const CARAVANER = 'darvame hleran'; // Seyda Neen's silt strider
+export const CARAVANER = 'darvame hleran', PURSE = 200; // Seyda Neen's silt strider
 export const PASSES = ['pf', 'nopf'];
 export const SLOW_MS = 50; // streamfs.js: a read over 50 ms is "slow"
 export const DWELL_S = num('S1612_DWELL_S', 20);
@@ -70,6 +70,8 @@ async function onePass(ctx, pass) {
     const cell0 = await cellOf(c), pose0 = await poseOf(c);
     const store0 = await c.eval('JSON.stringify((window.StreamFS && StreamFS.stats) ? (StreamFS.stats().store || null) : null)');
     ctx.log(`${pass}: in ${cell0}, store at start ${store0}`);
+    await give(ctx, c, 'gold_001', PURSE); // the fare: without it every click is refused (60271e3a, 12-23)
+    await c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', 30_000, `${pass}: the server has the purse`);
     await c.cmd(`svc:open:Travel:${CARAVANER}`);
     await c.waitFor(`window.omw.state.uiMode === 'Travel' || window.omw.state.barterGold === 'no-npc'`, 15_000, `${pass}: the Travel window never opened`);
     assert.notEqual(await c.eval('window.omw.state.barterGold'), 'no-npc', `${pass}: no living ${CARAVANER} near the player`);
