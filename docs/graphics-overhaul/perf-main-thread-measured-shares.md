@@ -31,6 +31,63 @@
 The GPU's hand-over is small: `submitMs` 0.22 to 0.85 in 33 lines of the quest matrix, 1.2 to 1.4 in the 7-browser
 pictures. **These are shares, not frame rates**: other work ran on the machine.
 
+## Live before the release: which machines are slow, where, and why
+
+Hotfix 13 (`8093645c`), 13 to 22 December 2026, read on 23 December with [`tools/live-slow-machines.py`](tools/live-slow-machines.py). 55 page
+loads sent telemetry, 10.9 visible hours count here. **Run it again after the release: these are the "before".** Few machines, so read it as
+cases, not as a population: most rows are one machine. The log of that build has no resolution and no split into `lua`, `wrld` or `gc`
+(both come with the release: `mpix=`, `phases=`, `long=`), so "everything else" is what the renderer did not use.
+
+**Frame time in ms, median / 95th percentile of windows of 5 s.** In brackets the main thread's median. All on WebGPU.
+
+| machine (tier) | Seyda Neen | Balmora | Vivec | elsewhere outdoors | indoors |
+|---|---|---|---|---|---|
+| **AMD chip 0x15E7** (high) | 32 / 43 (31) | - | **37 / 54** (36) | 30 / 42 (32) | 24 / 34 (21) |
+| **Intel UHD 605** (high; low at Christmas) | **149 / 189** (85), 1 minute | - | - | - | - |
+| Intel Iris Xe (high) | 19 / 26 (18) | - | - | 14 / 22 (14) | 10 / 17 (9) |
+| Intel 0x7D67 (high) | - | 17 / 20 (12) | - | - | 17 / 17 (5) |
+| Apple M1 Pro (high) | 17 / 20 (15) | - | - | - | 17 / 26 (9) |
+| the only long low-tier machine, name hidden | 17 / 19 (9) | 17 / 22 (10) | - | - | 17 / 19 (6) |
+| to compare: RTX 4080 Laptop (high) | 18 / 26 (18) | - | - | 14 / 23 (15) | 8 / 13 (7) |
+| to compare: RX 580 (high) | 25 / 41 (24) | 22 / 53 (21) | - | 38 / 43 (38) | 17 / 59 (15) |
+
+The goal is 33 / 50. **Only the 0x15E7 in Vivec and the UHD 605 miss it**; the first is on the line in Seyda Neen. Vivec was played on one machine
+only, Balmora on one integrated one. Nobody with a small integrated GPU played the real game for longer than a minute.
+
+**What the worst frames consist of** (0.2 s or more, integrated and low, 325 frames, 162 s; the engine's own part names are not in this build):
+
+| machine | frames | waiting for a file | the cell change itself | new shader | neither |
+|---|---|---|---|---|---|
+| AMD 0x15E7 | 131, 49 s | 61% | **32%** | 0 | 6% |
+| both Intel laptops | 95, 59 s | 78% | 10% | 0 | 12% |
+| low tier | 36, 26 s | 79% | 20% | 0 | 1% |
+| Apple | 53, 23 s | 74% | 11% | 1% | 13% |
+| UHD 605 | 10, 5 s | 10% | 0 | **59%** | 31% |
+
+Of 99 waits on these machines that the log names (over 0.3 s), 59 were voices and music, 20 meshes, 16 textures. "Neither" holds the
+collector and Lua: at most 15 s in all, not told apart.
+
+**The causes by time lost.** Lost = what is missing to 30 fps, over all machines. A stop inside an otherwise fast window hardly counts there,
+so its full length is given too.
+
+| | cause | lost | who | at Christmas |
+|---|---|---|---|---|
+| 1 | **everything but the renderer grows within a session**: 8 to 47 ms, and 14 to 23 | **484 s** | one RX 580 machine, two page loads; its other two stayed flat | mended, `8526232b6` (finding 671). That this is the cause is inferred. **None of tonight's four can show it for sure**: s2069 and s2070 judge "no slower at a like number of draws", but do not open such a chest |
+| 2 | **the wait for a file** | 94 s, **447 s stood still** | everybody | voices and music mended (`50cbf9048`, `99acc249a`), models and textures fewer or shorter (`31a0a184f`, `9aab7c628`, `a06d44748`, `ac55d3613`). s2069 and s2070 print the longest frame and the waits of each walk |
+| 3 | **a slow processor** (AMD 0x15E7): 27 ms, 11 of them the renderer | 82 s | one machine, 55 minutes | partly: kept draws (`0988f038a`, `5d7a666c6`, `e4e357431`, `7aa0d6650`, `e31e19780`) and Lua (`0eec26b50`); no saving was ever measured. It was taken for a card: **finding 1665**. s470 (processor slowed 4 times) shows the size; s2097 does not slow it |
+| 4 | **too many pixels**, main thread 9 of 47 ms | 73 s | one WebGL 2 machine with a hidden name | not mended, but Christmas would have made it worse: **finding 1666**. **Open:** nothing lowers looks or resolution in play (OT3-1127). None of the four shows it: the Arc is no weak GPU |
+| 5 | **the cell change itself**, without files | 20 s, **81 s stood still** | everybody, most on slow processors | partly: `c5a72a523` (finding 1660), `9aab7c628`. s2069 and s2070 show it; `cross...=` says which part |
+
+The UHD 605 lost 42 s in its one minute (85 ms on the main thread), more than row 5 by that count. It is low at Christmas (`1a56f283d`), with the
+shader list and two new shaders a frame (OT3-1789, -1792, -1836). Only a real laptop can show whether that is enough.
+
+**Two that look slow and are not.** 684 s "lost" at 24 fps belong to one Firefox machine whose every window stands at 24.0, indoors and out,
+with 12 ms of work: a 24 Hz clock (as [`low-tier-looks.md`](low-tier-looks.md) found); other Firefox pages ran at 60 and more. And a page
+with a UHD 770 drew for 4.4 hours at 21 a second: the rate of a hidden tab (finding 828, mended by `5d840fa1e`).
+
+**So:** the integrated GPUs seen live are short of processor, not of pixels. What would make them faster is the drawing (rows 1 and 2 of the
+rebuild) and Lua, not fewer looks. What stops them is files.
+
 ## What can stop a frame for more than 50 ms after loading
 
 | what | seen | already split? | left |
