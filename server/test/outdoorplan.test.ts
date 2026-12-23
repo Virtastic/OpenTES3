@@ -108,6 +108,18 @@ test('OUTDOOR_SCENES: only the pictures asked for are taken again, and the page 
     [row('wind', 'wind-fog', 1), row('seastate', 'sea-storm', 1), row('seastate', 'sea-fog', 2)]);
 });
 
+test('OT3-1253: on low the wind is filmed in the clients of the lighter rain: no boot of its own, one place in two weathers', opts, async () => {
+  const m = await plan(), scenes = ['rain-shore', 'rain-sea', 'wind-isles-storm', 'wind-isles-clear'];
+  const clients = m.outdoorPlan({ looks: ['rainlite', 'wind'], tiers: ['low'], scenes });
+  assert.deepEqual(clients.map((c: Any) => [c.side, [...c.on].sort()]), [['before', []], ['after', ['rainlite', 'wind']]]);
+  for (const c of clients) assert.deepEqual(c.groups.flatMap((g: Any) => g.scenes.map((s: Any) => s.name)).sort(), [...scenes].sort());
+  const [storm, clear] = ['wind-isles-storm', 'wind-isles-clear'].map((n) => m.LOOKS.wind.scenes.find((s: Any) => s.name === n));
+  assert.deepEqual([storm.x, storm.y, storm.yaw, storm.pitch, storm.hour], [clear.x, clear.y, clear.yaw, clear.pitch, clear.hour]);
+  for (const s of [storm, clear]) assert.ok(s.clip >= 10 && s.clip <= 15, `${s.name}: a film of 10 to 15 seconds`);
+  // three looks: only those that all go with each other share a client (sea state and lighter rain do not)
+  for (const c of m.outdoorPlan({ looks: ['seastate', 'wind', 'rainlite'], tiers: ['low'] })) assert.ok(!(c.on.includes('seastate') && c.on.includes('rainlite')));
+});
+
 test('OT3-2509: a scene with a clip is on the page as a film beside its pictures, and the hidden page notes stay out of them', opts, async () => {
   const m = await plan(), b = { look: 'wind', tier: 'high', side: 'after' }, clip = m.clipName(b, { name: 'wind-trees-storm' });
   assert.equal(clip, 'wind-high-wind-trees-storm-after.webm');

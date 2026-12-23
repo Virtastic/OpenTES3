@@ -34,9 +34,9 @@ export const LOOKS = {
   wind: {
     ticket: 'OT3-1253', decides: true, line: 'web wind sway = true', what: 'trees, shrubs, reeds and flowers bend in the wind of the weather (it moves: three frames 0.7 s apart, before they are alike, and a clip to judge how it looks)',
     scenes: [
-      { name: 'wind-isles-storm', ...from('isles-paddy'), hour: 12, weather: 'thunder', region: AI, frames: 3, what: 'the Ascadian Isles saltrice paddy in a thunderstorm' },
+      { name: 'wind-isles-storm', ...from('isles-paddy'), hour: 12, weather: 'thunder', region: AI, frames: 3, clip: 12, what: 'the Ascadian Isles saltrice paddy in a thunderstorm' },
       { name: 'wind-trees-storm', ...from('isles-trees'), hour: 12, weather: 'thunder', region: AI, frames: 3, clip: 6, what: 'up the hillside there: the tree crowns' },
-      { name: 'wind-isles-clear', ...from('isles-paddy'), hour: 12, weather: 'clear', region: AI, frames: 3, clip: 6, what: 'the paddy under a clear sky: a light breeze' },
+      { name: 'wind-isles-clear', ...from('isles-paddy'), hour: 12, weather: 'clear', region: AI, frames: 3, clip: 12, what: 'the paddy under a clear sky: a light breeze' },
       { name: 'wind-coast-clear', ...from('bc-ferns'), hour: 12, weather: 'clear', region: BC, frames: 3, what: 'the Bitter Coast ferns and trees under a clear sky' },
       { name: 'wind-fog', ...from('bc-ferns'), hour: 12, weather: 'foggy', region: BC, frames: 2, what: 'the same place in fog: no wind, nothing moves' },
     ],
@@ -210,12 +210,13 @@ export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
  *     ends 5,400 units away, in clear weather and fog: there the sea is the old one up to 6,000.
  *   todease + blizzard: at noon the one changes nothing, under a clear sky the other.
  *   shore + ownstage: no water in the stronghold scenes, no stronghold in the shore scenes.
+ *   rainlite + wind (low): the rain scenes stand where the sea scenes do; no water in the isles wind scenes, no rain on that of the Bitter Coast ones.
  * grasstint has a client pair of its own: its pictures need ?grass=1, the others are taken as the page ships.
  * relief too: `made` scenes are visited, left and entered again, for a wall gets its generated map when it loads the
  * second time; ?genframems=200 has the maps made on slow frames as well, so both sides have all of them.
  * `differs`: the least share of pixels that must differ, or the pair shows nothing (0.01 is a guess until the first run prints the shares).
  */
-export const SHARE = [['seastate', 'wind'], ['todease', 'blizzard'], ['shore', 'ownstage']];
+export const SHARE = [['seastate', 'wind'], ['todease', 'blizzard'], ['shore', 'ownstage'], ['rainlite', 'wind']];
 /** Where a weather is entered from: a teleport into another region sets that region's weather at once. */
 export const HOP = { ...SPOTS.hill, yaw: 0, pitch: 0, region: AI };
 export const SPAWN_REGION = BC;
@@ -255,8 +256,8 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
     client('before', []);
     const left = [...mine];
     while (left.length) {
-      const set = SHARE.find((x) => x.includes(left[0].look)) ?? [left[0].look];
-      const on = left.filter((l) => set.includes(l.look));
+      const on = [];
+      for (const l of left) if (on.every((o) => SHARE.some((x) => x.includes(o.look) && x.includes(l.look)))) on.push(l);
       for (const l of on) left.splice(left.indexOf(l), 1);
       client('after', on);
     }
