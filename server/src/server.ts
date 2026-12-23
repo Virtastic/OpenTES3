@@ -194,7 +194,6 @@ export interface PhaseFacts {
   clear(charId: string, cellKey: string, refKey: string): boolean;
 }
 import { avatarPhaseEvent } from './phase/peertags';
-import { RetagBurst } from './phase/retagburst';
 import { PartyPhase, SHIFT_DIFF_CAP, partyAround, type Shift } from './phase/partyphase';
 import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
@@ -3714,7 +3713,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     { anyIn: (cellKey: string) => phaseBudget.anyIn(cellKey) }); // finding 1022
   // A cell whose admitted phases changed: its avatars are retagged (their key may have gone to
   // or come back from base) and, when the peer holds it, it gets the cell state again.
-  // Always through `retags` (finding 2031): a row of switches in one cell is one cell state, not one each.
   const retagCell = (cellKey: string): void => {
     const peer = peerOfRegion(regionMap.regionOf(cellKey));
     if (!peer) return;
@@ -3723,13 +3721,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
     if (world.peerHolds?.(cellKey) === true) void world.sendCellState(peer, cellKey);
   };
-  const retags = new RetagBurst({
-    now: () => performance.now(),
-    after: (ms, fn) => { const t = guardedTimeout('retag', fn, ms); t.unref(); return () => clearTimeout(t); },
-    send: retagCell,
-  });
-  /** A plain switch, or none: the only facts a script writes by the dozen, and no body hangs on them. */
-  const plainSwitch = (f: Fact | undefined): boolean => f === undefined || ((f.t === 'disabled' || f.t === 'enabled') && f.under === undefined);
   /** OT3-275: recount demand, apply the budget, push what changed. On fact changes, cell changes
    *  (ctx.onPeerJoined) and the 2 s peer tick; also forgets offline characters' entries. */
   const syncPhases = (mover?: Player): void => {
@@ -3738,7 +3729,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const changed = mover !== undefined ? phases.reconcileFor(mover) : phases.reconcile();
     for (const ck of changed) world.rekeyRest(ck); // finding 765: first, any cell state retires a copy at rest nobody's key names
     for (const ck of changed) { forks.rekeyCell(ck); escorts.rekeyCell(ck); } // findings 682, 683: before the peer drops the old key's copies
-    for (const ck of changed) retags.flush(ck);
+    for (const ck of changed) retagCell(ck);
     if (mover !== undefined) return;
     movedIndex.retain(new Set(roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId))); // OT3-271
   };
@@ -3783,12 +3774,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const walk = quiet ? layer(now, 'forked')?.id ?? layer(now, 'moved')?.id ?? layer(was, 'forked')?.id ?? layer(was, 'moved')?.id : undefined;
     for (const ck of new Set([...changed, cellKey, ...dests])) { world.rekeyRest(ck); forks.rekeyCell(ck); escorts.rekeyCell(ck, walk); }
     for (const d of dests) changed.add(d); // its arrival variants follow the fact (withPeerView)
-    const oneOfARow = plainSwitch(was) && plainSwitch(now); // finding 2031
-    for (const ck of changed) if (oneOfARow) retags.gather(ck); else retags.flush(ck);
+    for (const ck of changed) retagCell(ck);
     // Moved between phases the peer already holds (the set is unchanged): only the avatar's tag.
     // OT3-273: every avatar standing in the cell in that character's world (them, their followers).
     const tag = phases.keyOf(charId, cellKey);
-    if (!changed.has(cellKey) && tag !== tagBefore && !retags.waits(cellKey)) { // waiting: the tag goes with the cell
+    if (!changed.has(cellKey) && tag !== tagBefore) {
       for (const p of roster.inWorld()) {
         if (p.system === true || p.cellKey !== cellKey || worldCharOf(p, cellKey) !== charId) continue;
         peerOfRegion(regionMap.regionOf(cellKey))?.peer.sendEvent(...avatarPhaseEvent(p.id, tag));
@@ -5649,7 +5639,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     close: async () => {
       if (closed) return;
       closed = true;
-      retags.close();
       phaseCapture.close();
       devBots?.stop();
       clearInterval(presenceTick);
