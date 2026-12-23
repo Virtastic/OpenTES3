@@ -29,6 +29,13 @@ Texel figures are estimates: the base ortho's half-width is the power-of-two cei
 (`webshadowfit.hpp`), and cascade 0's crop is a latched power of two (`mwshadowtechnique.cpp` ~2875). The real values
 are in `window.__omwShadowStats` (`texel`, `texel0`, OT3-1105); read them from the next s993/s1280 run before quoting.
 
+**Correction (2026-12-23, worked out from the fit code, not measured):** near the player it is about **1 unit on every tier** in a
+16:9 window at 60 degrees, not 0.5. The near slice needs a half-width of 599 (low), 898 (mid) and 1197 (high) units, and
+rounding up to a power of two takes 1024, 1024 and 2048. In a 21:9 window mid gets 2 units; upright on a phone it is 0.5.
+On **low** a square of 512 units round the eye would hold all that is ever shadowed: 0.5 unit instead of 1, with fewer casters
+and no larger map. On mid and high it is a trade, because the crisp map now reaches well past the split. On a face the
+difference cannot be seen ([`people-up-close.md`](people-up-close.md), section 5); on the ground nobody has looked. After Christmas, with the engine rebuild.
+
 Pipeline facts that matter for the proposals:
 
 - **Stabilisation is already done.** OT3-1415 snaps the base ortho on the world coordinate along a fixed light basis,

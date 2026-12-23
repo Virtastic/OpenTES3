@@ -46,4 +46,26 @@ A shine on skin and hair: hair flashes in flat patches like plastic, skin hardly
 2. A glint in the eye, found by the eyelid's motion (K3 there), is the cheapest thing left that makes a face look alive.
 3. Walls beside a sconce still burn out (`?lightquad`, row 51 of [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md)): another question than this one.
 
-Not looked at: vampires, werewolves, eyes closer than talking distance, a shadow's edge across a face at the shadow map's real sharpness.
+## 5. Vampires, werewolves and creatures (second look, computed)
+
+Drawn the same way, in their idle pose, by daylight and at places where the game puts them. **Nothing to mend, and no new switch.**
+
+- **Creatures by day** (guar, netch, Dremora, ash ghoul, Dagoth Tanis, corprus stalker, golden saint, frost atronach, nix-hound): mean light within .05 of the original on most, .11 brighter on a guar at noon and .19 on a nix-hound in the morning; 0 to 6% burnt out.
+- **In their own rooms** (Falasmaryon, Maran-Adon, the Ravel tomb): .27 to .42 where the original has .04 to .10, because of our brighter floor for dark rooms. Nothing burns out.
+- **Soft light on hide and armour.** Every creature with red blood gets six tenths of the light meant for skin, also on fur, a Dremora's armour and a golden saint. It adds .02 to .10 and cannot be told apart in the picture. Left alone.
+- **Vampires** (Ashmelech, Druscashti): each race's vampire head is one mesh with the eyes painted on, lit like any other head. In order.
+- **Werewolf,** as the game shows one (its own head and body on a person): by day .80 against .73, at night .26 against .25, in a dark room .34 against .09. By torchlight it does not burn out. The fur gets the full skin light, which adds .03 to .15 and looks like fur still. The separate creature record `bm_werewolf_default` has two blue bars on its brow, an untextured piece of the model; no indoor cell and no script names it, so nothing was done.
+- **A shadow's edge across a face,** with the shadow map's texels, bias and taps modelled instead of an exact shadow: a soft edge, no steps, on every tier. Halving the texel changes nothing one can see.
+
+**A torch held near a creature** (share of the creature burnt out; distance from its head):
+
+| | original | now, high | with `?peoplecap=1`, high |
+|---|---|---|---|
+| Guar, 70 units | 0% | 20% | 5% |
+| Guar, 120 units | 0% | 2% | 0% |
+| Frost atronach, bonewalker, 70 units | 0% | 2% | 0% |
+| Ash ghoul, Dremora, ascended sleeper, 70 units | 0% | under 1% | 0% |
+
+So the fault of section 1 belongs to the one who holds the torch; on creatures it hardly shows, and the switch covers them as well.
+
+Not looked at: flame and storm atronachs with their particles, ghosts, the netch's see-through parts from below, creatures in motion.
