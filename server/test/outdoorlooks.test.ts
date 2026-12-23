@@ -20,6 +20,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   peoplecap: { key: 'Shaders/web people cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: ['mid', 'high'], igpu: true }, // the maintainer's yes, 2026-12-22
   suncap: { key: 'Shaders/web sun cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  lampcolour: { key: 'Post Processing/web lamp colour', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true }, // does nothing where the filmic curve is off
   daycolour: { key: 'Post Processing/web day colour', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   contact: { key: 'Post Processing/web contact shadows', on: 'true', tiers: ['mid', 'high'], igpu: false },
   smaa: { key: 'Post Processing/web smaa', on: 'true', tiers: ['high'], igpu: false },

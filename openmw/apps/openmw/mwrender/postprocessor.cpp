@@ -544,9 +544,9 @@ namespace MWRender
                             Settings::postProcessing().mWebWhitePoint.get(), WebScene::floatSceneActive()));
                     // OT3-1110 step 2: the filmic curve in place of the shoulder (float scene only).
                     setUniform(technique, "uFilmic",
-                        WebScene::filmic(Settings::postProcessing().mWebFilmic.get(), WebScene::floatSceneActive())
-                            ? 1.0f
-                            : 0.0f);
+                        WebScene::filmicMode(
+                            WebScene::filmic(Settings::postProcessing().mWebFilmic.get(), WebScene::floatSceneActive()),
+                            Settings::postProcessing().mWebLampColour.get()));
                     // OT3-2529: the gamma lift keeps the strength of colours, and noon is dimmed less.
                     const bool dayColour = Settings::postProcessing().mWebDayColour.get();
                     setUniform(technique, "uKeepColour", dayColour ? 1.0f : 0.0f);

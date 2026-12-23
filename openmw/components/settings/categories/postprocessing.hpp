@@ -36,6 +36,7 @@ namespace Settings
         // OT3-1110 steps 2 and 3 (web build): the filmic curve with the light's exposure, and eye
         // adaptation (shaders/eyeadapt.omwfx) with its clamps in stops; both only on the float scene.
         SettingValue<bool> mWebFilmic{ mIndex, "Post Processing", "web filmic" };
+        SettingValue<bool> mWebLampColour{ mIndex, "Post Processing", "web lamp colour" }; // OT3-2898, default true
         SettingValue<bool> mWebDayColour{ mIndex, "Post Processing", "web day colour" }; // OT3-2529, default false
         SettingValue<bool> mWebEyeAdaptation{ mIndex, "Post Processing", "web eye adaptation" };
         SettingValue<float> mWebAdaptationBrighten{ mIndex, "Post Processing", "web adaptation brighten",

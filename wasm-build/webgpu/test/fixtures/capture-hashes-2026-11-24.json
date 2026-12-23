@@ -124,8 +124,8 @@
   },
   {
    "omwfx": "omwfx/adjustments.omwfx:main.frag",
-   "hash": "d1883ef76cffa2c3",
-   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was eb2099ab2281c033); hash from permutations.mjs; OT3-1110: adjustments gains the highlight shoulder (uWhite, uShoulder) (was 2d4064ed1a02b6c2); hash from permutations.mjs; OT3-1110 step 2: adjustments gains the filmic curve (uFilmic, uKeyStrength, uKeyMin) (was 9def990ace44cd8a); hash from permutations.mjs; OT3-2529: adjustments gains uKeepColour (was 13976448352d5019); hash from permutations.mjs"
+   "hash": "eead54c649dacddb",
+   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was eb2099ab2281c033); hash from permutations.mjs; OT3-1110: adjustments gains the highlight shoulder (uWhite, uShoulder) (was 2d4064ed1a02b6c2); hash from permutations.mjs; OT3-1110 step 2: adjustments gains the filmic curve (uFilmic, uKeyStrength, uKeyMin) (was 9def990ace44cd8a); hash from permutations.mjs; OT3-2529: adjustments gains uKeepColour (was 13976448352d5019); hash from permutations.mjs; OT3-2898: the filmic curve keeps lamplight gold at uFilmic 2 (was d1883ef76cffa2c3); hash from permutations.mjs"
   },
   {
    "omwfx": "omwfx/internal_distortion.omwfx:main.vert",

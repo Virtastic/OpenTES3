@@ -54,9 +54,9 @@ uniform_float uFilmic {
     static = false;
     step = 1.0;
     min = 0.0;
-    max = 1.0;
+    max = 2.0;
     display_name = "Filmic curve";
-    description = "Tone-map the float scene with PBR Neutral (toe off) and the light's exposure.";
+    description = "Tone-map the float scene with PBR Neutral (toe off) and the light's exposure. 2: lamplight stays gold.";
 }
 
 // OT3-1110: how strongly a scene lit above 1 (sun + ambient luminance, a clear noon about 1.4) is
@@ -144,6 +144,8 @@ fragment main {
     // the peak channel rolls off as 1 - d^2 / (peak + d - 0.76), d = 0.24, never reaching 1, and the
     // colour desaturates towards white by 1 - 1 / (0.15 (peak - newPeak) + 1). Storm palettes, fog
     // and lit land below 0.88 are untouched; only highlights the 8-bit scene used to clip change.
+    // OT3-2898: fading straight to white turned wood beside a torch pink. At uFilmic 2 the colour fades to what the
+    // original's clipping leaves of it (each channel cut at the new peak): gold.
     vec3 adjFilmic(vec3 rgb)
     {
         vec3 x = pow(max(rgb * adjLightExposure(), vec3(0.0)), vec3(2.2));
@@ -151,9 +153,10 @@ fragment main {
         if (peak > 0.76)
         {
             float newPeak = 1.0 - 0.0576 / (peak - 0.52);
+            vec3 bright = uFilmic > 1.5 ? min(x, vec3(newPeak)) : vec3(newPeak);
             x *= newPeak / peak;
             float g = 1.0 - 1.0 / (0.15 * (peak - newPeak) + 1.0);
-            x = mix(x, vec3(newPeak), g);
+            x = mix(x, bright, g);
         }
         return pow(x, vec3(1.0 / 2.2));
     }

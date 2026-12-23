@@ -85,7 +85,7 @@ webgpuFor = []
 # browser without it at its next page load, as ?x=0 would: ssao, godrays, volfog, hdr, adapt,
 # filmic, caustics, foam, uwcolor, pbr, gennormals, bloom, vd24k, grass. Edit, then restart opentes3-mp; no rebake. Empty = all on per tier.
 # ghosts (OT3-2475): off draws friends at another stage of a quest the old way, every layer over the next.
-# Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, roomshape, lavalight, peoplecap, moonlight, suncap, daycolour, contact.
+# Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, roomshape, lavalight, peoplecap, moonlight, suncap, lampcolour, daycolour, contact.
 # Smooth edges on high (OT3-2069; off = the pass the other tiers have): smaa.
 # The outdoor looks (OT3-1065): distland, seastate, shore, stars, grasstint, wind, grain, relief, ownstage, todease, blizzard, mirror, farlamps, farhills, plume, animblend.
 # idlegestures: people who stand about stretch, look round and dance (off = the plain idle, as before 2026-12-25).

@@ -35,7 +35,8 @@ test('webscene.hpp: the float target only where asked, renderable and on WebGL2;
     + `for(int s=0;s<2;++s)for(int e=0;e<2;++e)for(int g=0;g<2;++g)std::printf("f %d%d%d %d\\n",s,e,g,(int)floatScene(s,e,g));\n`
     + `for(int d=0;d<2;++d)for(int f=0;f<2;++f)std::printf("d %d%d %d\\n",d,f,(int)sceneDither(d,f));\n`
     + `const float ws[]={0.5f,1.0f,2.0f,4.0f,40.0f};for(float w:ws)for(int f=0;f<2;++f)std::printf("w %g %d %g\\n",w,f,whitePoint(w,f));\n`
-    + `for(int a=0;a<2;++a)for(int f=0;f<2;++f)std::printf("c %d%d %d %d\\n",a,f,(int)filmic(a,f),(int)eyeAdaptation(a,f));}\n`);
+    + `for(int a=0;a<2;++a)for(int f=0;f<2;++f)std::printf("c %d%d %d %d\\n",a,f,(int)filmic(a,f),(int)eyeAdaptation(a,f));\n`
+    + `for(int c=0;c<2;++c)for(int l=0;l<2;++l)std::printf("m %d%d %g\\n",c,l,filmicMode(c,l));}\n`);
   const exe = join(dir, 'webscene');
   const cc = spawnSync(process.env['CXX'] || 'c++', ['-std=c++17', '-O1', '-o', exe, src], { encoding: 'utf8' });
   if (cc.error) { t.skip('no host compiler'); return; }
@@ -45,6 +46,7 @@ test('webscene.hpp: the float target only where asked, renderable and on WebGL2;
   // OT3-1110 step 1 refused WebGPU ('111 0', '101 0'); WebGPU's rgba16float needs no extension.
   assert.deepEqual(f, ['000 0', '001 0', '010 0', '011 0', '100 0', '101 1', '110 1', '111 1'], 'setting AND (extension OR WebGPU)');
   assert.deepEqual(out.filter((l) => l.startsWith('c ')).map((l) => l.slice(2)), ['00 0 0', '01 0 0', '10 0 0', '11 1 1'], 'filmic and adaptation only on the float scene');
+  assert.deepEqual(out.filter((l) => l.startsWith('m ')).map((l) => l.slice(2)), ['00 0', '01 0', '10 1', '11 2'], 'OT3-2898: no curve is 0 with the lamp colour too');
   assert.deepEqual(out.filter((l) => l.startsWith('d ')).map((l) => l.slice(2)), ['00 0', '01 0', '10 1', '11 0'], 'the dither only on an 8-bit scene');
   assert.deepEqual(out.filter((l) => l.startsWith('w ')).map((l) => l.slice(2)),
     ['0.5 0 1', '0.5 1 1', '1 0 1', '1 1 1', '2 0 1', '2 1 2', '4 0 1', '4 1 4', '40 0 1', '40 1 16'], 'identity on 8 bits; >= 1, <= 16 on a float scene');
@@ -118,7 +120,7 @@ test('the engine: Tex_Scene RGBA16F + HALF_FLOAT under the float scene, uWhite f
   srcMatch(cat, /mWebAdaptationBrighten\{ mIndex, "Post Processing", "web adaptation brighten",\s*makeClampSanitizerFloat\(0, 2\) \};/);
   srcMatch(cat, /mWebAdaptationDarken\{ mIndex, "Post Processing", "web adaptation darken",\s*makeClampSanitizerFloat\(0, 3\) \};/);
   // uFilmic from the setting through webscene.hpp; eyeadapt's clamps; eyeadapt first in loadChain.
-  srcMatch(pp, /setUniform\(technique, "uFilmic",\s*WebScene::filmic\(Settings::postProcessing\(\)\.mWebFilmic\.get\(\), WebScene::floatSceneActive\(\)\)\s*\? 1\.0f\s*: 0\.0f\);/);
+  srcMatch(pp, /setUniform\(technique, "uFilmic",\s*WebScene::filmicMode\(\s*WebScene::filmic\(Settings::postProcessing\(\)\.mWebFilmic\.get\(\), WebScene::floatSceneActive\(\)\),\s*Settings::postProcessing\(\)\.mWebLampColour\.get\(\)\)\);/);
   srcMatch(pp, /technique->getName\(\) == sEyeAdaptationTechnique\)\s*\{[^}]*setUniform\(technique, "uBrighten", Settings::postProcessing\(\)\.mWebAdaptationBrighten\.get\(\)\);\s*setUniform\(technique, "uDarken", Settings::postProcessing\(\)\.mWebAdaptationDarken\.get\(\)\);/);
   const lc = pp.slice(pp.indexOf('void PostProcessor::loadChain()'));
   const adaptAt = lc.indexOf('loadTechnique(sEyeAdaptationTechnique)'), chainAt = lc.indexOf('Settings::postProcessing().mChain.get()');
@@ -248,7 +250,7 @@ test('adjustments.omwfx (both copies): uFilmic (default 0), the PBR Neutral body
     srcMatch(s, /uniform_float uKeyMin \{\s*default = 0\.75;/);
     srcMatch(s, /float key = dot\(omw\.sunColor\.rgb \+ omw\.ambientColor\.rgb, vec3\(0\.2126, 0\.7152, 0\.0722\)\);\s*return clamp\(pow\(max\(key, 0\.001\), -uKeyStrength\), uKeyMin, 1\.0\);/);
     srcMatch(s, /vec3 x = pow\(max\(rgb \* adjLightExposure\(\), vec3\(0\.0\)\), vec3\(2\.2\)\);\s*float peak = max\(x\.r, max\(x\.g, x\.b\)\);\s*if \(peak > 0\.76\)/);
-    srcMatch(s, /float newPeak = 1\.0 - 0\.0576 \/ \(peak - 0\.52\);\s*x \*= newPeak \/ peak;\s*float g = 1\.0 - 1\.0 \/ \(0\.15 \* \(peak - newPeak\) \+ 1\.0\);\s*x = mix\(x, vec3\(newPeak\), g\);\s*\}\s*return pow\(x, vec3\(1\.0 \/ 2\.2\)\);/);
+    srcMatch(s, /float newPeak = 1\.0 - 0\.0576 \/ \(peak - 0\.52\);\s*vec3 bright = uFilmic > 1\.5 \? min\(x, vec3\(newPeak\)\) : vec3\(newPeak\);\s*x \*= newPeak \/ peak;\s*float g = 1\.0 - 1\.0 \/ \(0\.15 \* \(peak - newPeak\) \+ 1\.0\);\s*x = mix\(x, bright, g\);\s*\}\s*return pow\(x, vec3\(1\.0 \/ 2\.2\)\);/);
   }
 });
 

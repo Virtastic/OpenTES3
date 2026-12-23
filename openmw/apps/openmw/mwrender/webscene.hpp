@@ -35,6 +35,13 @@ namespace MWRender::WebScene
         return dayColour ? 0.1f : 0.3f;
     }
 
+    /// OT3-2898: adjustments' uFilmic: 0 = no curve, 1 = the curve, 2 = the curve with lamplight gold and not pink
+    /// ([Post Processing] web lamp colour).
+    inline float filmicMode(bool curve, bool lampColour)
+    {
+        return !curve ? 0.0f : lampColour ? 2.0f : 1.0f;
+    }
+
     inline bool filmic(bool setting, bool floatSceneActive)
     {
         return setting && floatSceneActive;
