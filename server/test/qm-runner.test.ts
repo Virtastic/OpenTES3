@@ -1305,14 +1305,14 @@ test('OT3-645: ci/jenkins/run-quest-matrix.sh plays every slice solo then pair, 
 });
 
 const MW645 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
-test('OT3-645: on the retail masters the slices hold every plan exactly once: 772 of the game and 372 for its other endings (OT3-2308)', { skip: skip || (MW645 ? false : 'no play/mwdata') }, async () => {
+test('OT3-645: on the retail masters the slices hold every plan exactly once: 772 of the game and 381 for its other endings (OT3-2308)', { skip: skip || (MW645 ? false : 'no play/mwdata') }, async () => {
   const { PRESET_NAMES, presetsOf, soloSeconds } = await load();
   // @ts-expect-error plain ESM tool, no types
   const { buildPlans } = await import('../tools/quest-plans.mjs');
   // @ts-expect-error plain ESM tool, no types
   const { defaultContentList } = await import('../tools/content-args.mjs');
   const plans: Plan[] = buildPlans(defaultContentList(MW645!), { endings: true }).plans;
-  assert.deepEqual([plans.filter((p) => !p.quest).length, plans.filter((p) => p.quest).length], [772, 372]);
+  assert.deepEqual([plans.filter((p) => !p.quest).length, plans.filter((p) => p.quest).length], [772, 381]);
   assert.equal(new Set(plans.map((p) => p.id)).size, plans.length);
   const by: Record<string, Plan[]> = Object.fromEntries(PRESET_NAMES!.map((n) => [n, []]));
   const wrong: string[] = [];
@@ -1323,7 +1323,7 @@ test('OT3-645: on the retail masters the slices hold every plan exactly once: 77
   }
   assert.deepEqual(wrong.slice(0, 10), [], `every plan in exactly one slice (${wrong.length} not)`);
   const counts = Object.fromEntries(PRESET_NAMES!.map((n) => [n, by[n]!.length]));
-  assert.deepEqual(counts, { main: 117, guilds: 198, houses: 180, imperial: 182, tribunal: 112, bloodmoon: 121, misc: 234 });
+  assert.deepEqual(counts, { main: 118, guilds: 203, houses: 180, imperial: 182, tribunal: 113, bloodmoon: 125, misc: 232 });
   for (const n of PRESET_NAMES!) {
     const h = by[n]!.reduce((a, p) => a + soloSeconds!(p), 0) / 3600;
     assert.ok(h < 4.5, `${n}: ${h.toFixed(2)} h solo by the f8a771dc fit`);
