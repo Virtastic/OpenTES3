@@ -15,8 +15,10 @@
 | round 2 | 2.6 s | 0.4 s | 17 s | 16 s |
 | round 3 | 4.1 s | **6.6 s** | 34 s | 45 s |
 
-  Round 3 does not fit. A further run with a profile had stops of up to 1.4 s; the longest one it could look into (0.9 s) was the machine and
-  not the server, which got 0.2 s of processor time in it. That this explains round 3 too is likely, not shown.
+  Round 3 was the machine. On 2026-12-23 the runs were repeated with the kernel's own count of how long the server's thread worked
+  and how long it waited for a processor core (`schedstat`). In three rounds with 200 the longest stop was 1.1 s, and the server never
+  worked longer than 0.49 s in one piece. In three rounds with 256 one stop of 4.9 s came up again: 0.12 s of work and 4.8 s of waiting for a
+  core. The longest work in one piece was 0.97 s, once. How long the release server's thread waits for a core has not been measured.
 - **Not changed:** how long the whole crowd takes. It is processor time, about 0.12 to 0.15 s a head here, most of it the repairs, which a
   character needs once.
 - **Proof:** `server/test/loginturns1634.test.ts` (the turns, and that every way in takes one); the login, resume, line and

@@ -86,3 +86,14 @@ test('1258: a world with a player inside, one in line and one who never logs in 
   await s.close(); await Promise.all([a.c.closed, mute.closed]);
   assert.ok(Date.now() - t0 < 5_000, `closed after ${Date.now() - t0} ms`);
 });
+
+test('1637: the simulator takes no place: after it dropped out a full world still has all of them', async (t) => {
+  const s = await boot(t, 1);
+  s.config.server.password = 'peer-secret-1';
+  const peer = await TestClient.simPeer(s.port, 'peer-secret-1');
+  await peer.waitUntil(() => s.roster.inWorld().length === 1, 'the simulator is in', 5_000);
+  peer.close(); await peer.closed;
+  await peer.waitUntil(() => s.roster.inWorld().length === 0, 'the simulator is gone', 5_000);
+  const a = await dial(s, ticket(s, await account(s, 'Ann')));
+  assert.ok(a.in, a.detail);
+});

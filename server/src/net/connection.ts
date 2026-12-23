@@ -1069,6 +1069,7 @@ export class Connection implements Peer {
           ...(this.player.cellKey ? { cellKey: this.player.cellKey } : {}),
           ...(this.player.pose ? { pose: this.player.pose } : {}),
           ...(this.serverCloseCode === 'SERVER_FULL' ? { seatUntil: this.seatHad() } : {}), // the valve, at the first placement
+          ...(this.player.system || this.player.bot ? { seatUntil: 0 } : {}), // finding 1637: they never had a place
         });
       }
       // Phase C: BEFORE roster.remove, so the grace-window timer is armed while the
