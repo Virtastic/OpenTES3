@@ -2,7 +2,7 @@
 FOR THE COORDINATOR, NOT FOR PLAYERS. Plane OT3-2127. The published text must not hold this block or the marks:
     sed -E '/^<!--$/,/^-->$/d; s/ *<!--.*-->//' docs/RELEASE-NOTES-2026-12-25.md
 
-Range: 8093645c (live since 2026-12-09) to the integration branch at eaf239560. Fixes merged later are not in it.
+Range: 8093645c (live since 2026-12-09) to the integration branch at 26a83a1e5. Fixes merged later are not in it.
 
 The mark at the end of a line says what stands behind it; bare numbers are findings:
 - PROVEN by sNNNN: that scenario passed in a browser on a build of this range (up to 60271e3a). It must pass again on the
@@ -25,27 +25,27 @@ This is the biggest update since the playtest began. It is mostly about one thin
 finish, alone or with friends, without the online part getting in your way.
 
 **If you have the game open when the update arrives,** the page reloads itself once and you are back in. If a box says
-that you cannot join, press **F5**. Your character and everything you carry are safe. <!-- NOT PROVEN YET: 584, 1497; unit tests -->
+that you cannot join, press **F5**. Your character and what you carry are kept. <!-- NOT PROVEN YET: 584, 1497; unit tests -->
 
 ## The ten things you will notice first
 
 1. **A friend's quest no longer breaks yours.** Whom they kill, send away or fail stays their story; what you do together
    counts for both. <!-- NOT PROVEN YET: 1180-1187, 1273, 1284-1290, 1851; run s1604, s1749, s1886 -->
-2. **A lost connection or a closed page costs you nothing:** quest steps, rewards, loot, gold and spells are there when you
-   come back. <!-- PROVEN in part by s1706, s1801; 312, 404, 554-557, 915, 987, 1156, 1159, 1381, 1440, 1443, 1446, 1501, 1502, 1505, 1535, 1556, 1890; run s2033 -->
+2. **A lost connection or a closed page** no longer costs you quest steps, rewards or loot. <!-- PROVEN in part by s1706, s1801; 312, 404, 554-557, 915, 987, 1156, 1159, 1381, 1440, 1443, 1446, 1501, 1502, 1505, 1535, 1556, 1890; run s2033; stays only if s1801 and s2033 pass; s2085 lost the last blow and the magicka before a logout on 23 December -->
 3. **Stuck quests move again.** If an old fault left your character stuck, the game mends it at your next login wherever
    your journal shows what is missing. <!-- NOT PROVEN YET: 942, 1260, 1464, 1494, 1550, 1551, 1553; unit tests -->
 4. Things you lay on the ground now stay there, and your friends can pick them up: arrows, gold, things you found, and
    things dropped from a height. <!-- 1527 to 1529 PROVEN by s2193 on 60271e3a in part; 1530 fixed later, NOT PROVEN YET: run s2193 -->
-5. **Far fewer stops.** Doors, new places, new armour, first spells and first sounds no longer hold the picture while files
-   are read. <!-- NOT PROVEN YET: 826, 827, 922, 924-929, 1662-1664, 1668, 1766-1768; run s2027, s2028, s2093 -->
-6. **The game starts sooner.** In single player "New Game" took 36 seconds at 20 Mbit/s in our test and now takes 11; online
-   the download begins as soon as you have signed in. <!-- NOT PROVEN YET: 923, 924, 1347, 1348, 1931; timed without a scenario; run s2026 -->
-7. **People walk like people.** Townsfolk, companions and other players no longer slide past their place and back, get
-   stuck behind a crate or fall out of the world. <!-- PROVEN in part by s2166; 519-523, 1231, 1405-1407, 1754, 1917; run s2115, s2118 -->
-8. **Your blows count.** Weapons do their full damage, and what you hit on your screen is hit in the world. <!-- NOT PROVEN YET: 429, 1466, 1467, 1499, 1523; unit tests -->
+5. **Far fewer stops.** Many doors, new places, new armour, first spells and first sounds held the picture while files were
+   read; most of those files now come ahead of you. Some short stops remain. <!-- NOT PROVEN YET: 826, 827, 922, 924-929, 1662-1664, 1668, 1766-1768; run s2027, s2028, s2093 -->
+6. **"New Game" in single player starts sooner:** in our test, one measurement at 20 Mbit/s, it took 36 seconds and now takes
+   11. <!-- NOT PROVEN YET: 1347, 1348; one measurement, no scenario; stays only if s2026 passes, though s2026 plays a returning online player (924), not "New Game" -->
+7. **People walk like people.** Townsfolk, companions and other players slide past their place and back, get stuck behind a
+   crate or fall out of the world far less often. <!-- PROVEN in part by s2166; 519-523, 1231, 1405-1407, 1754, 1917; run s2115, s2118 -->
+8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- NOT PROVEN YET: 429, 1918; unit tests -->
 9. **A better picture:** new water, softer light, sharper walls and floors, and people who stretch and look around. <!-- NOT PROVEN YET: see "Looks" -->
-10. **Room for 256 players** in one world instead of 30, with the work for each cut down so that it stays smooth. <!-- NOT PROVEN YET: OT3-535, 1020-1024, 1027, 1028, 1030-1036, 1040, 1951; run with 256 -->
+10. **Room for more:** the world can hold 256 players instead of 30, and the server does much less work for each of them.
+    <!-- NOT PROVEN YET: OT3-535, 1020-1024, 1027, 1028, 1030-1036, 1040, 1951; wording hangs on tonight's crowd run and on the opening cap the maintainer chooses (perhaps 100 at first) -->
 
 ## Quests and parties
 
@@ -79,7 +79,7 @@ that you cannot join, press **F5**. Your character and everything you carry are 
 - **Guilds:** the Mages Guild takes you back, writs are honoured, reputation earned before joining is kept, and several
   promotions in one talk all count. <!-- NOT PROVEN YET: 190, 621, 1160, 1280, 1538; run s1598, s2126 -->
 - **Slaves:** those you buy follow you and stay yours; those you free stay free, and only in your world. <!-- NOT PROVEN YET: 640, 641, 709, 726, 941, 1922; run s1891 -->
-- **Vampires and werewolves:** a change or a cure is never left half done, the dreams go on, the hunger comes every night,
+- **Vampires and werewolves:** a change or a cure is no longer left half done, the dreams go on, the hunger comes every night,
   and a cure taken in time works. <!-- NOT PROVEN YET: 590, 594, 596, 986, 987, 989, 1261, 1781, 1783; run s1841, s1844, s1845 -->
 - **Arena duels** can be fought again after a loss. <!-- NOT PROVEN YET: 697; run s1942 -->
 - **Your stronghold** is yours also while you follow a friend who has none. <!-- NOT PROVEN YET: 812, 1285; unit tests -->
@@ -91,6 +91,7 @@ that you cannot join, press **F5**. Your character and everything you carry are 
 - **You see what is coming:** enemy arrows and spells fly and glow, hits flash, shields block. <!-- PROVEN in part by s1782; 430, 536-538, 575, 1893 -->
 - **Enemies stay in the fight.** They no longer run off or stand helpless when players are in many places, and strike whoever
   is in reach. <!-- NOT PROVEN YET: 1144, 1325, 1472, 1750; run s1933 -->
+- **The first blow** at somebody who has just come into view reaches them. <!-- NOT PROVEN YET: 1466, 1467, 1499; unit tests -->
 - **Quiet arrivals:** no shouts and battle music at a door when nobody attacks. <!-- NOT PROVEN YET: 1901; unit tests -->
 - **Friends are not in the way** of your blow, arrow or fireball, and area magic spares them, their companions and
   peaceful people. <!-- NOT PROVEN YET: 961, 962, 966, 971, 972, 977; unit tests -->
@@ -138,8 +139,8 @@ that you cannot join, press **F5**. Your character and everything you carry are 
   no longer taken for a "no". <!-- NOT PROVEN YET: 1250, 1251, 1253, 1254, 1711-1715, 1717-1719, 1832; unit tests -->
 - **A full world** gives you a place in line that you keep, and lets you back in first after a lost connection. <!-- NOT PROVEN YET: 551, 658, 659, 1025, 1257, 1258; run s2120 -->
 - **The first visit no longer freezes** on the loading screen, and the loading screen is quiet. <!-- PROVEN by s1719, s1831; 400, 455, 580 -->
-- **The download** keeps what it has, does not hang at "100%", and copes with a slow line. <!-- NOT PROVEN YET: 660, 661, 666-668, 883, 1343, 1393, 1539, 1543; unit tests -->
-- **Smoother towns:** the small stops when somebody spoke, a fight began or a crowd came into view are gone. <!-- NOT PROVEN YET: 710-712, 920, 921, 1518, 1519, 1660; run s2025 -->
+- **The download** begins when you have signed in, keeps what it has, does not hang at "100%", and copes with a slow line. <!-- NOT PROVEN YET: 660, 661, 666-668, 883, 1343, 1393, 1539, 1543, 1931; unit tests -->
+- **Fewer small stops in towns,** when somebody speaks, a fight begins or a crowd comes into view. <!-- NOT PROVEN YET: 710-712, 920, 921, 1518, 1519, 1660; run s2025 -->
 - **Small and older computers:** the game picks a quality that fits, lowers it by itself, and needs less memory. <!-- NOT PROVEN YET: OT3-1820, OT3-1837, 1210, 1349, 1661, 1665, 1666; run s1999, s2148 -->
 - Firefox: if your graphics card or its driver restarts while you play, the game now comes back by itself within seconds
   instead of showing a frozen picture until you close the tab. <!-- NOT PROVEN YET: 1773 -->
@@ -164,7 +165,8 @@ The game chooses low, medium or high quality for your computer. What is only for
 - **Materials:** grass, leather, fur and plaster no longer shine like steel or look like rough stone. <!-- NOT PROVEN YET: OT3-2510; pictures -->
 - **Magic is seen:** glowing hands, summoning flashes, shields and enchanted armour, on you and on others. <!-- NOT PROVEN YET: 906, 1374, OT3-2680, OT3-2681, OT3-2684; run s2021, s2197 -->
 - **Archers** aim up and down, and friends at another point of the story are clean, see-through figures. <!-- NOT PROVEN YET: OT3-2475, OT3-2705, OT3-2733; run s2187 -->
-- **The map and your figure** in the inventory are complete, and the map remembers where you were. <!-- PROVEN in part by s1911, s2003; 558, 669, 723, OT3-2056, OT3-2081, OT3-2084 -->
+- **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PROVEN in part by s1911; 669, OT3-2056, OT3-3074; run s1011 -->
+- **The world map** shows and remembers where you were. <!-- PROVEN in part by s2003; 558, 723, OT3-2081, OT3-2084 -->
 - **Bad weather on the older graphics system** no longer hides the whole land. <!-- NOT PROVEN YET: 1678; run s2205 -->
 
 ## Controls
