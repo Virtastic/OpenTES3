@@ -3521,8 +3521,14 @@ export function choicesAndChains(db, quests, stages) {
         // Stages only one and the same answer writes are one answer, not a pick.
         if (new Set([...m.values()].flatMap((v) => [...v])).size < 2) continue;
         const idx = [...m.keys()].sort((a, b) => a - b);
-        const list = (quests[quest].choices ??= []);
-        if (!list.some((g) => g.length === idx.length && g.every((x, k) => x === idx[k]))) list.push(idx);
+        // Finding 1649: two stages one answer writes one after the other (Malexa's 45 and 50) are one answer: whoever has the first
+        // goes on to the second. Such a group is given as its pairs, without these; another answer's stage between the two (46, the
+        // no) is written instead of the second, never on the way to it.
+        const oneAnswer = (x, y) => answers.some((a) => vals.has(a.value) && [x, y].every((i) => a.stages.some((st) => st.quest === quest && st.index === i)));
+        const pairs = idx.flatMap((x, k) => idx.slice(k + 1).map((y) => [x, y])), picks = pairs.filter(([x, y]) => !oneAnswer(x, y));
+        const add = (key, g) => { const list = (quests[quest][key] ??= []); if (!list.some((o) => o.length === g.length && g.every((x, k) => x === o[k]))) list.push(g); };
+        for (const g of picks.length === pairs.length ? [idx] : picks) add('choices', g);
+        for (const [x, y] of pairs) if (oneAnswer(x, y)) for (const z of idx) if (z > x && z < y && !oneAnswer(z, y) && !oneAnswer(x, z)) add('alternatives', [z, y]);
       }
     }
   }
