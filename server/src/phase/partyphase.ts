@@ -51,6 +51,8 @@
 // there is in that member's world, the leader too, exactly as if the leader had synced to them (Sync Up), for as long as
 // that member stays. The fight, the body and the credit are then what they are after a Sync Up: one actor, the leader can
 // strike it, and whoever had killed it before is not credited again (642).
+// partyTarget = "story" (finding 2270) lends it as well while somebody stands there who has the next word of a quest of that
+// member's, or would begin one in the very room they are in, and who is dead or gone in the leader's world.
 import { cellsVisible } from '../core/movement';
 import type { Player } from '../core/players';
 import type { CaptureEvent } from './capture';
@@ -96,7 +98,7 @@ export interface PartyPhaseDeps {
   now?: () => number;
   /** Finding 1802: does a quest of `who` still ask for the death of somebody who stands where `who` is in their own world,
    *  and not in the world of `than`? Unset = rooms are never lent. */
-  needsHere?: (who: Player, than: Player) => boolean;
+  needsHere?: (who: Player, than: Player) => number; // finding 2270: 2 = for a quest under way, 1 = to begin one, 0 = nobody
   /** Finding 1802: have they just killed the one they came for, and not searched the body yet? */
   searching?: (p: Player) => boolean;
   /** Finding 1802: neither fighting nor talking: their world may change now. */
@@ -214,15 +216,24 @@ export class PartyPhase {
       if (!partyNear(h, a)) keep = now - (cur.lostAt ??= now) < GRACE_MS;
       else {
         delete cur.lostAt;
-        if (needs(h, a)) { cur.cell = h.cellKey!; return; }
-        if (this.deps.searching?.(h)) return; // the next friend's turn comes when they have looked, or gone, or after two minutes
-        keep = h.cellKey === cur.cell; // it is done: they may search the body before the room is the leader's again
+        const want = needs(h, a);
+        if (want > 0) {
+          cur.cell = h.cellKey!;
+          // Finding 2270: whoever could only begin a quest here gives way to a friend who is in the middle of one.
+          if (want === 2 || !party.members.some((m) => { const p = here(m); return p !== undefined && p !== a && p !== h && partyNear(p, a) && needs(p, a) > want; })) return;
+          keep = true;
+        } else {
+          if (this.deps.searching?.(h)) return; // the next friend's turn comes when they have looked, or gone, or after two minutes
+          keep = h.cellKey === cur.cell; // it is done: they may search the body before the room is the leader's again
+        }
       }
       // Whoever is in the middle of a talk ends it first: the one they speak to may be dead in the leader's own world.
       if (!keep) keep = party.members.some((m) => { const p = here(m); return p !== undefined && partyNear(p, a) && this.deps.talking?.(p) === true; });
     }
     const near = party.members.map(here).filter((m): m is Player => m !== undefined && partyNear(m, a));
-    const next = near.find((m) => m !== a && needs(m, a) && !needs(a, m)); // never at the cost of the leader's own quarry
+    // Never at the cost of the leader's own quarry.
+    const may = (m: Player, want: number): boolean => m !== a && needs(m, a) === want && needs(a, m) < want;
+    const next = near.find((m) => may(m, 2)) ?? near.find((m) => may(m, 1));
     if (next && near.every((m) => this.deps.settled?.(m) ?? true)) {
       this.lent.set(party.id, { anchor, acct: next.accountKey, charId: next.charId, cell: next.cellKey! });
     } else if (!keep) this.lent.delete(party.id);

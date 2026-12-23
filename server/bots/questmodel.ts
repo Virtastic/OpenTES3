@@ -234,7 +234,10 @@ export class Peer {
       const r = await said;
       if (r['land'] !== true) {
         // A party member strikes in the leader's world: the copy is filed under that world's key, not their own.
-        vphase = this.server.forks.all().find((f) => f.cellKey === b.cell && f.actors.has(b.refKey!) && f.members.includes(who.charId))?.phase ?? this.server.phases.keyOf(who.charId, b.cell);
+        // Finding 680: who killed them long ago and helps a friend now is no member of that fight; it is their friend's.
+        const seen = [who.charId, this.server.partyPhase.worldOf(this.server.roster.get(who.playerId!)!, b.cell)];
+        vphase = seen.map((c) => this.server.forks.all().find((f) => f.cellKey === b.cell && f.actors.has(b.refKey!) && c !== undefined && f.members.includes(c))?.phase).find((x) => x !== undefined)
+          ?? this.server.phases.keyOf(who.charId, b.cell);
         if (r['why'] !== 'forked' && r['why'] !== 'already') { this.did.refused++; if (r['why'] === 'no answer') process.stdout.write(`${JSON.stringify({ ts: new Date().toISOString(), level: 'warn', event: 'model.no_answer', cell: b.cell, ref: b.refKey, rec: b.rec, by: who.name, epoch })}\n`); return `no private fight: ${String(r['why'])}`; }
       }
     }

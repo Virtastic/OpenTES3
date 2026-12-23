@@ -469,7 +469,8 @@ export interface Config {
     partyCredit?: 'adjacent' | 'any';
     // Finding 1802 (phase/partyphase.ts): whose world a room shows a party when the leader has already killed the one a
     // friend's quest still wants dead: 'leader' = the leader's, a corpse; 'needed' = that friend's, while they are there.
-    partyTarget?: 'leader' | 'needed';
+    // 'story' (finding 2270) = also while that friend still has to speak with somebody here who is dead or gone in the leader's world.
+    partyTarget?: 'leader' | 'needed' | 'story';
     // Finding 2097 (core/content-table.ts storyGoesOnWith): two friends have the same order to kill, one strikes. 'shared' = dead for both;
     // 'needed' = the friend who struck no blow keeps the person while another quest they have begun still needs them to speak.
     partyKill?: 'shared' | 'needed';
@@ -1420,7 +1421,7 @@ function validate(t: Tree): Config {
       hitPrediction: optBool(t, 'rules', 'hitPrediction', false), // OT3-1093: off by default
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
-      partyTarget: optEnum(t, 'rules', 'partyTarget', ['leader', 'needed'] as const, 'leader'), // finding 1802
+      partyTarget: optEnum(t, 'rules', 'partyTarget', ['leader', 'needed', 'story'] as const, 'leader'), // findings 1802, 2270
       partyKill: optEnum(t, 'rules', 'partyKill', ['shared', 'needed'] as const, 'shared'), // finding 2097
       ...parseDowned(t),
       ...parseStuck(t),

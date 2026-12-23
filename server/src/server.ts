@@ -3693,18 +3693,42 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (!e) return [cellKey];
     return [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => `${e.x + dx},${e.y + dy}`));
   };
-  const needsHere = (who: Player, than: Player): boolean => who.cellKey !== undefined && cellsAround(who.cellKey).some((ck) => {
-    for (const [r, rec] of contentTable.victimsIn(ck) ?? []) {
-      if (standsFor(who.charId, ck, r, rec, true) && !standsFor(than.charId, ck, r, rec) && world.stillToKill?.(who.charId, rec)) return true;
+  const lendsRooms = config.rules.partyTarget === 'needed' || config.rules.partyTarget === 'story';
+  /** Whom does `who` need where they stand, who is there in their own world and not in that of `than`? 2: a quest of theirs is under way and wants
+   *  them dead (finding 1802) or, with partyTarget = "story" (finding 2270), has them speak next. 1: they could begin a quest with them, in the very
+   *  room they stand in (a town has many of those). 0: nobody. */
+  const needsHere = (who: Player, than: Player): number => {
+    if (who.cellKey === undefined) return 0;
+    const journal = config.rules.partyTarget === 'story' ? lowerJournal(playerStore.getCached(who.charId)?.journal) : undefined;
+    // Whom a quest has shown to somebody: whoever has no such fact may well not see them (J'Saddha's own script, by the journal), and does not where
+    // the shared world has them switched off (Tarvyn Faren).
+    const shown = (p: Player, ck: string, r: string): boolean => layer(factsOf(p.charId)?.[ck]?.[r], 'enabled') !== undefined;
+    const mine = (ck: string, r: string, rec: string, maybe = false): boolean => standsFor(who.charId, ck, r, rec, maybe) && (journal === undefined || maybe || shown(who, ck, r) || !world.hiddenInBase(ck, r));
+    const theirs = (ck: string, r: string, rec: string): boolean => standsFor(than.charId, ck, r, rec) && (journal === undefined || shown(than, ck, r) || (!shown(who, ck, r) && !world.hiddenInBase(ck, r)));
+    const word = (rec: string, begins: boolean): number => (journal === undefined ? 0 : contentTable.talkAhead(rec, journal) ? 2 : begins && contentTable.talkAhead(rec, journal, true) ? 1 : 0);
+    const quarry = (rec: string): boolean => world.stillToKill?.(who.charId, rec) === true && (journal === undefined || !contentTable.nobodysQuarry(rec, journal));
+    let most = 0;
+    for (const ck of cellsAround(who.cellKey)) {
+      for (const [r, rec] of contentTable.victimsIn(ck) ?? []) {
+        if (mine(ck, r, rec, true) && !theirs(ck, r, rec) && quarry(rec)) return 2;
+      }
+      if (journal) for (const [r, rec] of contentTable.speakersIn(ck) ?? []) {
+        const n = word(rec, ck === who.cellKey);
+        if (n > most && mine(ck, r, rec) && !theirs(ck, r, rec)) most = n;
+      }
+      for (const r of movedIndex.into(who.charId, ck) ?? []) { // brought here by their quest
+        const victim = contentTable.victimId(r.refKey), rec = contentTable.phaseRefId(r.from, r.refKey) ?? victim;
+        if (rec === undefined || cameTo(than.charId, ck, r.refKey)) continue;
+        if (victim !== undefined && quarry(victim)) return 2;
+        most = Math.max(most, word(rec, ck === who.cellKey));
+      }
+      if (most === 2) return 2;
     }
-    return movedIndex.into(who.charId, ck)?.some((r) => { // brought here by their quest
-      const rec = contentTable.victimId(r.refKey);
-      return rec !== undefined && !cameTo(than.charId, ck, r.refKey) && world.stillToKill?.(who.charId, rec) === true;
-    }) === true;
-  });
+    return most;
+  };
   const ownWay = new Map<string, { cell: string; at: number }>(); // finding 2206: by character: who has their own world with the leader indoors, and keeps it there, over a reload too, until they follow again
   const partyPhase = new PartyPhase({
-    ...(config.rules.partyTarget === 'needed' ? { needsHere, searching: (p: Player) => world.awaitsSearch(p, (r) => contentTable.victimId(r) !== undefined), settled: (p: Player) => !busy.inCombat(p.id) && !quests.holdsDialogue(p.id) } : {}),
+    ...(lendsRooms ? { needsHere, searching: (p: Player) => world.awaitsSearch(p, (r) => contentTable.victimId(r) !== undefined), settled: (p: Player) => !busy.inCombat(p.id) && !quests.holdsDialogue(p.id) } : {}),
     talking: (p) => quests.holdsDialogue(p.id), // finding 2098
     beyondDoor: (p, a) => { // finding 2380
       const at = a.cellKey, doors = contentTable.doorLinks;
@@ -4520,7 +4544,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     else respawnDead.own(chars, cellKey, refKey); // finding 2230
     return chars;
   };
-  if (config.rules.partyTarget === 'needed') world.lentRoom = (p) => { const to = partyPhaseRef?.lentTo(p); return to !== undefined && to !== p.accountKey; }; // finding 1802
+  if (lendsRooms) world.lentRoom = (p) => { const to = partyPhaseRef?.lentTo(p); return to !== undefined && to !== p.accountKey; }; // finding 1802
   const journalNow = (charId: string): Record<string, number> => { // finding 2451
     const had = world.passJournals?.get(charId);
     if (had) return had;

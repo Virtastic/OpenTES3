@@ -14,11 +14,11 @@ const REFS = { [CELL]: { 'c:50:0': { id: 'outlaw', stages: ['bounty:50'] } } };
 const TABLES = { 'story-kills.json': { outlaw: [{ quest: 'bounty', index: 50, source: 'info:x:1', asks: 10 }], pack_rat: [{ quest: 'rats', index: 50, source: 'info:y:1', asks: 10, n: 2 }] } };
 type T = Parameters<typeof groupWorld>[0];
 
-async function scene(t: T, tables: Record<string, unknown> = TABLES) {
+async function scene(t: T, tables: Record<string, unknown> = TABLES, rules?: Record<string, unknown>) {
   const was = WorldState.WANTED_RISE_MS;
   WorldState.WANTED_RISE_MS = 500;
   t.after(() => { WorldState.WANTED_RISE_MS = was; });
-  const w = await groupWorld(t, {}, REFS, tables);
+  const w = await groupWorld(t, rules ? { rules } : {}, REFS, tables);
   w.server.world.peerHolds = (ck) => ck === CELL; // a live simulator does (its anchors are not modelled here)
   let no = 0, asked = 0, stood = 0;
   const standing = setInterval(() => { // it stands up whom it is asked to, and says so
@@ -347,6 +347,31 @@ test('finding 2450: a stranger waits as well: he stands up for the stranger at o
   await until(() => stands(w, p), 'he is there for the leader, who stood there all the time', 8000);
   assert.equal(w.server.playerStore.getCached(p.charId)?.respawnDue, undefined);
   assert.deepEqual([fact(w, k), stands(w, other)], ['dead', true]);
+});
+
+test('findings 2270 and 2450: partyTarget = "story": the leader has him dead for good, the friend must talk to him, and he attacks: down for two hours each time, nothing more for the leader', async (t) => {
+  const s = await scene(t, TALKS, { partyTarget: 'story' }), { w } = s, lead = await w.join('Hero'), friend = await w.join('Talker');
+  assert.equal(w.server.phaseFacts.set(lead.charId, CELL, KEY, { t: 'dead' }), true);
+  w.server.playerStore.update(lead.charId, (d) => { (d.kills ??= {})['outlaw'] = 1; }, 'now');
+  await s.quest(friend, 40, 'parley');
+  w.party(lead, friend);
+  const seen = (f: Friend) => w.server.partyPhase.worldOf(f.me, CELL);
+  await until(() => seen(lead) === friend.charId && stands(w, friend), 'he stands there for both');
+  for (let i = 0; i < 2; i++) {
+    const had = s.revives();
+    w.awake(lead); w.awake(friend);
+    await s.kill([lead]); // he attacks on sight: a death in the world everybody shares
+    full(w);
+    assert.equal(await take(lead, 'iron dagger'), false, 'the leader had his body long ago');
+    await settle(6000);
+    assert.equal(s.revives(), had, 'he does not stand up again every few seconds');
+    w.server.api.world.advanceTime(2.1);
+    await until(() => s.revives() > had && stands(w, friend), 'there again for the talk', 8000);
+    assert.deepEqual([kills(w, lead), kills(w, friend), fact(w, lead), fact(w, friend)], [1, 0, 'dead', undefined]);
+  }
+  w.server.social.partyLeave(friend.me.accountKey);
+  await until(() => seen(lead) === lead.charId, 'the leader\'s own world');
+  assert.equal(stands(w, lead), false, 'where he is dead');
 });
 
 test('finding 2450: strangers at the same stage, no party: each is served at once, as before', async (t) => {

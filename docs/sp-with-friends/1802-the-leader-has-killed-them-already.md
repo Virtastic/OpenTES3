@@ -41,7 +41,8 @@ walks out in the middle of one, the enemy who was alive only in the friend's wor
   copy of that body was emptied like the leader's. Now it is emptied only for somebody who has searched him, has the earlier body as their own
   (finding 1470), or killed him more than two minutes ago. What is not searched yet is kept in memory only: after a restart it counts as long ago.
 
-- **What it does not solve:** somebody the friend must still *talk* to and who is dead, gone or not yet shown in the leader's world (Hannat, Wulf: finding 2090); and a kill that no journal
+- **What it does not solve:** somebody the friend must still *talk* to and who is dead, gone or not yet shown in the leader's world (that is the third value, `"story"`: finding
+  [2270](2270-the-hero-leads-and-they-are-all-gone.md)); and a kill that no journal
   entry of the friend's asks for yet, because the kill itself begins the quest (the bounties on Ovis Velas and on Variner's ghost, seen).
   Sync Up remains the way for both.
 - **Needs new tables:** `victim-refs.json` (`tools/scan-quests.mjs`): 462 places, where the people stand whom a quest wants dead. Without it nothing is

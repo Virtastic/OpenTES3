@@ -687,6 +687,7 @@ export class ContentTable {
     this.phaseRefTable = table;
     this.phaseRefs = new Map();
     this.phaseRefIds = new Map();
+    this.speakers = undefined;
     this.phaseRefStages = new Map();
     this.phaseRefCells = new Map();
     this.phaseRefsById = new Map();
@@ -936,7 +937,7 @@ export class ContentTable {
   private victimIds = new Map<string, string>();
   setVictimRefs(table: Record<string, Record<string, unknown>>): void {
     this.rawVictimRefs = table;
-    this.victims = new Map(); this.victimIds = new Map();
+    this.victims = new Map(); this.victimIds = new Map(); this.speakers = undefined;
     for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
       if (!refs || typeof refs !== 'object') continue;
       const row = new Map(Object.entries(refs).filter((e): e is [string, string] => typeof e[1] === 'string').map(([r, id]) => [r, id.toLowerCase()]));
@@ -1224,13 +1225,27 @@ export class ContentTable {
       if (good.length > 0) out.set(actor.toLowerCase(), good);
     }
     this.storyTalkRows = out;
+    this.speakers = undefined;
   }
   get storyTalkCount(): number { return this.storyTalkRows.size; }
   hasStoryTalk(actor: string): boolean { return this.storyTalkRows.has(actor.toLowerCase()); }
-  /** Finding 1605: has `actor` a line that moves on a quest this character is in, at the stage it stands at now? Journal keyed lower case. */
-  talkAhead(actor: string, journal: Readonly<Record<string, number>>): boolean {
-    return (this.storyTalkRows.get(actor.toLowerCase()) ?? []).some(([q, lo, hi]) => journal[q] !== undefined && journal[q]! >= lo && journal[q]! <= hi
-      && this.effectTables?.questFinishing?.get(q)?.has(journal[q]!) !== true);
+  /** Finding 1605: has `actor` a line that moves on a quest this character is in, at the stage it stands at now? `begins` (finding 2270):
+   *  or one that begins a quest they do not have yet? Journal keyed lower case. */
+  talkAhead(actor: string, journal: Readonly<Record<string, number>>, begins = false): boolean {
+    return (this.storyTalkRows.get(actor.toLowerCase()) ?? []).some(([q, lo, hi]) => journal[q] === undefined ? begins && lo <= 0
+      : journal[q]! >= lo && journal[q]! <= hi && this.effectTables?.questFinishing?.get(q)?.has(journal[q]!) !== true);
+  }
+  /** Finding 2270: the placed people with such a line whom a quest can send away or wants dead, by cell (phase-refs.json, victim-refs.json):
+   *  nobody else can be gone from one character's world and stand in another's. */
+  private speakers: Map<string, Map<string, string>> | undefined;
+  speakersIn(cellKey: string): ReadonlyMap<string, string> | undefined {
+    if (!this.speakers) {
+      const out = this.speakers = new Map<string, Map<string, string>>();
+      const add = (cell: string, refKey: string, id: string): void => { if (this.storyTalkRows.has(id)) (out.get(cell) ?? out.set(cell, new Map()).get(cell)!).set(refKey, id); };
+      for (const [at, id] of this.phaseRefIds) add(at.slice(0, at.lastIndexOf('|')), at.slice(at.lastIndexOf('|') + 1), id);
+      for (const [cell, refs] of this.victims) for (const [r, id] of refs) add(cell, r, id);
+    }
+    return this.speakers.get(cellKey.toLowerCase());
   }
 
   /** Finding 1180: a party member stood by while a friend killed `actor`: does their own story with the dead go on? True when
@@ -1567,6 +1582,14 @@ export class ContentTable {
   /** The same for the script on a placed ref (client-local-refs.json); not one that has to show its object itself (1410). */
   deathStagesAt(refKey: string): DeathStages | undefined {
     return this.wakesByItself(refKey) ? undefined : this.deathScripts.get(this.clientLocalScripts.get(refKey) ?? '');
+  }
+
+  /** Finding 2270: is no death of `actor` still ahead in this journal anybody's wish: each only ends its quest badly (BM_Beasts 105), or its quest
+   *  is over (Ragash gra-Shuzgub, brought home at IL_RescueRagash 100; killed after that: 200)? talkAhead asks the same of a line. */
+  nobodysQuarry(actor: string, journal: Readonly<Record<string, number>>): boolean {
+    const ahead = (this.storyKills.get(actor.toLowerCase()) ?? []).filter((k) => (journal[k.quest] ?? Infinity) < k.index && journal[k.quest]! >= Math.max(k.from ?? 0, k.asks ?? 0));
+    return ahead.length > 0 && this.questItemsCarriedBy(actor).length === 0
+      && ahead.every((k) => k.fails === true || this.effectTables?.questFinishing?.get(k.quest)?.has(journal[k.quest]!) === true);
   }
 
   /** OT3-511: does the game data reach any quest stage through `actor`'s death (a Dead filter, a

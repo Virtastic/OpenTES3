@@ -129,7 +129,7 @@ test('1802: not begun while anybody there fights or talks; it outlasts a doorway
     const mk = (acct: string, id: number): Player => ({ id, name: acct, accountKey: acct, charId: `char-${acct}`, inWorld: true, cellKey: 'hut' }) as unknown as Player;
     const ps = [mk('a', 1), mk('b', 2), mk('c', 3)], party = { id: 1, leader: 'a', members: ['a', 'b', 'c'] };
     const pp = new PartyPhase({ players: () => ps, partyOf: () => party, anchorOf: () => 'a', online: (x) => ps.find((p) => p.accountKey === x), viewAs: () => undefined, now: () => now,
-      ...(on ? { needsHere: (p: Player) => wants.has(p.accountKey) && p.cellKey === hut, settled: (p: Player) => p.accountKey !== busy, searching: (p: Player) => p.accountKey === looks, talking: (p: Player) => p.accountKey === talks } : {}) });
+      ...(on ? { needsHere: (p: Player) => (wants.has(p.accountKey) && p.cellKey === hut ? 2 : 0), settled: (p: Player) => p.accountKey !== busy, searching: (p: Player) => p.accountKey === looks, talking: (p: Player) => p.accountKey === talks } : {}) });
     const look = (ms = 0): string => { now += ms; pp.refresh(); return ps.map((p) => pp.worldOf(p, p.cellKey!)!.slice(5)).join(''); };
     return { ps, wants, look, busy: (x: string) => { busy = x; }, looks: (x: string) => { looks = x; }, talks: (x: string) => { talks = x; }, here: (x: string) => { hut = x; } };
   };

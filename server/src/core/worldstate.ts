@@ -1946,6 +1946,9 @@ export class WorldState {
     const rec = this.contentRefId?.(cellKey, refKey);
     return rec !== undefined && this.baseSelfDisabledRecord(rec.toLowerCase()) ? false : undefined;
   }
+  /** Finding 2270: switched off in the world everybody shares (Tarvyn Faren before HH_EscortMerchant 10): whoever has no fact of their own about
+   *  them does not see them. */
+  hiddenInBase(cellKey: string, refKey: string): boolean { return this.baseOnOf(this.cells.getCached(cellKey) ?? {}, cellKey, refKey) === false; }
   /** OT3-278 (wire F3): where the content files put a ref (ContentTable.refPosition). */
   contentRefPos?: (cellKey: string, refKey: string) => { x: number; y: number; z: number } | undefined;
   /** OT3-574: is this ref a `stolen_goods` evidence chest (evidence-chests.json)? undefined = no

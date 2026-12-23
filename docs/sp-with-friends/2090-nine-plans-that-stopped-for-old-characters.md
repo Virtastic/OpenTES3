@@ -27,7 +27,8 @@ who did not. So in the leader's world there was nobody. As soon as the leader ha
   `partyphase.test.ts`, "A leading sees X alive, B leading sees X gone".
 - **Ways out today:** the leader presses Sync Up on that friend, or leaves the place, or the friend leaves the party.
 - **For the maintainer, after Christmas:** finding 1802's switch (`[rules] partyTarget = "needed"`, off) lends the room to a friend whose quest wants
-  somebody dead. It could do the same for somebody the friend's quest must talk to. In all plans of the game only these two stopped for it.
+  somebody dead. It could do the same for somebody the friend's quest must talk to. In all plans of the game only these two stopped for it. (Two friends in step, that is. Behind a leader
+  who has finished the game it is many more, and the switch has a value for it now: [2270](2270-the-hero-leads-and-they-are-all-gone.md).)
 
 ## For the replay
 

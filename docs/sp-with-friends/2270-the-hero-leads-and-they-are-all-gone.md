@@ -1,0 +1,38 @@
+# 2270: a hero who has finished the game leads a beginner, and the people the beginner must talk to are gone
+
+- **Where:** `needsHere` in `server/src/server.ts`, `lend` in `server/src/phase/partyphase.ts`, `talkAhead` / `speakersIn` in `server/src/core/content-table.ts`.
+- **What the players notice.** "I have finished it, come along, I will help you." They walk into Ilunibi, and Dagoth Gares, to whom the beginner has to speak, is not there. Caius Cosades's house is empty.
+  The same with Neloth, Dratha and Aryon, and with Habasi, Aengoth, Big Helende and Stacey if the hero has killed the thieves' bosses for the Fighters Guild. Nothing says why.
+- **Why.** A party that stands together sees its leader's world. In a finished one, whoever left or died in the story is gone. [1802](1802-the-leader-has-killed-them-already.md) mended that (behind a switch) for
+  people a quest wants **dead**; [2090](2090-nine-plans-that-stopped-for-old-characters.md) had seen two who are wanted for a **word**.
+- **Who:** every party whose leader is further on than a friend. **Severity:** high: it is what friends do first. Nothing is lost for good: in nearly all of these quests the step is there again as soon as the party parts.
+- **The way out today:** the party parts, or the beginner leads, or the leader chooses them with Sync Up.
+
+## How often
+
+It is being counted on this very code, 750 quests with the switch off and on; the table follows here. How: on the real server with the retail tables, model pages and a stand-in simulator, not in a browser. One hero played the game first.
+Then for each quest a beginner plays it alone, led by the hero, leading the hero, and leading while the hero strikes every blow.
+
+## The mend, OFF by default: `[rules] partyTarget = "story"`
+
+It is a third value of 1802's switch. `"leader"` (the default) and `"needed"` are unchanged. With `"story"` the room is lent to a friend, as after a Sync Up, also while somebody stands there in their world, and not in the leader's,
+who has the next word of a quest of theirs, or could begin one with them in the very room they stand in. Turning it on is the maintainer's decision.
+
+| Case | What happens with `"story"` |
+|---|---|
+| hero leads, the person has left or died for the hero | they stand there for both; the beginner talks and gets the step; when the beginner goes, the room is the hero's own again |
+| somebody whom only a quest's stage shows, and the hero never had that quest (Tarvyn Faren, J'Saddha) | the same: the room is the beginner's while they have a word to hear there |
+| the hero's own story | unchanged: gone or dead as before, no second kill counted, no step written |
+| two beginners at different stages | whoever is in the middle of a quest comes before who could only begin one; then the other. Two who are both in the middle of one: the first in the party's order until they have had their word or leave |
+| the hero strikes down the person only the beginner needs | the beginner keeps them; the hero gets no second kill. The dead stays down for two game hours, or until the party has left (this also needs [2271](2271-a-finished-friend-kills-the-one-you-must-talk-to.md)) |
+| the beginner leaves the party in the middle of the talk | the talk goes on in the beginner's own world; the hero is back in theirs |
+| a stranger in the room | sees their own world, and is told nothing |
+| the leader has somebody of their own to see or to kill there whom the beginner no longer has | the room stays the leader's. A death that would only end a quest badly does not count, nor one in a quest that is over (Ragash gra-Shuzgub, whom the hero has brought home) |
+
+- **Whoever falls in a lent room** ([2450](2450-a-friend-killed-the-one-you-must-talk-to.md)): somebody who was dead before the room was lent stands up for the beginner at once, and once. Somebody struck down while the room is the beginner's stays down for two game hours. With `"leader"`
+  no room is lent.
+- **Murders no quest asks for** are not served: whom the beginner only wants to kill for their own reasons stays gone in the hero's world until they part.
+- **A hero who has refused a killing** (Irarak, Merta, Ano Vando) and changes their mind is not lent the room for it; they do it in their own world, without the party.
+- **What it does not solve:** while a room is lent, everything in it is the beginner's: doors, chests, other people. The hero can speak with the person too, and what they are offered goes by the hero's own journal, as after a Sync Up.
+- **Proof:** `lentroom2270.test.ts` (real server, made-up tables). Fifteen cases, green, with the neighbouring files (1802, 1180, 1470, 1605, 1956, 2097, 2201, 2271, 2450). The neighbours were also run once with `"story"` switched on, 65 cases green. Not played in a browser or against the real simulator.
+- **Ships with:** a server (peer image) rebuild; no new table, no engine rebake. OT3-3369.
