@@ -258,7 +258,8 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     const rows = t.phaseRefsOf(slave), below = rows.find((r) => r.cellKey === UNDERGROUND);
     // Nothing sets the status back to 0: 2 is bought, 3 is freed. Gone or dead in this character's world: too late.
     if (!below || rows.some((r) => ['dead', 'disabled'].includes(doc.facts?.[r.cellKey]?.[r.refKey]?.t ?? ''))) continue;
-    if (rows.some((r) => (ci(doc.memberVars?.[r.cellKey]?.[r.refKey], 'slavestatus') ?? 0) !== 0)) continue;
+    // Finding 1922: in any cell: the locals of an actor go with it, and most are freed far from the pit.
+    if (rows.some((r) => Object.values(doc.memberVars ?? {}).some((c) => (ci(c[r.refKey], 'slavestatus') ?? 0) !== 0))) continue;
     const vars = ((doc.memberVars![UNDERGROUND] ??= {})[below.refKey] ??= {});
     vars[Object.keys(vars).find((k) => k.toLowerCase() === 'slavestatus') ?? 'slavestatus'] = 2;
     out.push({ finding: 640, what: `${slave} is bought` });

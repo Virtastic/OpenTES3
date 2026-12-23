@@ -89,6 +89,12 @@ test('finding 640: a slave who was paid for is the buyer\'s again', () => {
   healthy('dead since', { memberVars: sold, facts: { [UNDERGROUND]: { [CIRALINDE]: { t: 'dead' } } } });
 });
 
+test('finding 1922: a slave who has walked away with the buyer, or was freed on the way, is not made a slave again', () => {
+  const sold = { '15,5': { [SAVILE]: { ciralindebought: 1 } } };
+  for (const v of [2, 3]) healthy(`status ${v}, kept where the slave stands`, { memberVars: { ...sold, '17,4': { [CIRALINDE]: { slaveStatus: v } } } });
+  assert.deepEqual(run({ memberVars: { ...sold, '17,4': { [CIRALINDE]: { slaveStatus: 0 } } } })[0], [640], 'and one whose sale was lost still is');
+});
+
 test('finding 642: somebody who exists once died once', () => {
   const [f, d] = run({ kills: { Fjol: 2, mudcrab: 9 } });
   assert.deepEqual([f, d.kills], [[642], { Fjol: 1, mudcrab: 9 }]);
