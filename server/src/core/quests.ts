@@ -538,6 +538,9 @@ const MAX_MEMBER_WRITE_ROWS = 1024;
 // Finding 131 (OT3-1595): how long after a global script stopped its cross-cell writes are accepted.
 const SCRIPT_STOP_GRACE_MS = 10_000;
 
+/** Finding 2272: refused first talks kept per character; the game has two people who can matter. */
+const MAX_UNHEARD = 64;
+
 export class Quests {
   // refKey -> everyone talking to that NPC right now (OT3-155: a conversation is not a lock;
   // twenty new players all talk to Fargoth at once), each with the cell it started in.
@@ -808,6 +811,18 @@ export class Quests {
     }
     this.borrowedUse.set(player, { cellKey, refKey: ref.key, at: Date.now() });
     log('info', 'quest.use_not_own_world', { from: player.name, via: name, cellKey, refKey: ref.key });
+  }
+
+  /** Finding 2272: a line of the refused quest was taken from somebody whose earlier one was refused: that was their first talk. */
+  private heardAtLast(player: Player, questId: string): void {
+    const waiting = this.ctx.players.getCached(player.charId)?.unheard;
+    const now = waiting && this.speakersOf(player.id).filter((k) => waiting[k] === questId.toLowerCase());
+    if (!now?.length) return;
+    this.ctx.players.update(player.charId, (doc) => {
+      const left = Object.entries(doc.unheard ?? {}).filter(([k]) => !now.includes(k));
+      if (left.length > 0) doc.unheard = Object.fromEntries(left); else delete doc.unheard;
+      doc.talkedTo = [...new Set([...(doc.talkedTo ?? []), ...now])]; // the page may have reported them before the line
+    });
   }
 
   /** Finding 1602: whom `player` talks to, if that is somebody only the anchor's world has, whom this very quest switches on at a stage
@@ -1515,6 +1530,13 @@ export class Quests {
       const mine = this.storedStage(player.charId, questId!);
       player.peer.sendEvent('JournalEntry', { questId, index: mine ?? 0, regress: true });
       log('info', 'quest.talk_journal_corrected', { questId, refused: idx, to: mine ?? 0, from: player.name, refKey: early });
+      // Finding 2272: nor were they greeted by this person yet. The witch of the Gloomy Cave writes BM_WolfGiver 40 the first time you talk to her
+      // and never again (the one at the altar her 90): kept as known to her, a friend she met too early could not go on. From their next login on she greets them as new.
+      // Saved: after a dropped line the page, whose game still remembers the talk, reports them as met once more.
+      this.ctx.players.update(player.charId, (doc) => {
+        doc.unheard = Object.fromEntries([...Object.entries(doc.unheard ?? {}).filter(([k]) => k !== early), [early, questId!.toLowerCase()]].slice(-MAX_UNHEARD));
+        if (doc.talkedTo?.includes(early)) doc.talkedTo = doc.talkedTo.filter((k) => k !== early);
+      });
       return;
     }
     hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration
@@ -1526,7 +1548,7 @@ export class Quests {
       this.drop(player, 'JournalEntry', 'invalid shape');
       return;
     }
-    if (player.system !== true) this.ctx.stageReported?.(player, questId, idx);
+    if (player.system !== true) { this.heardAtLast(player, questId); this.ctx.stageReported?.(player, questId, idx); }
     if (this.newKeyOverCap(player, 'journal', questId, MAX_DOC_QUESTS, 'JournalEntry')) return;
     // ONE WORLD, ONE LOG PER CHARACTER (OT3-31/51): there is no world owner, host or guest, so
     // a journal entry is the character's own and writes to their charId.

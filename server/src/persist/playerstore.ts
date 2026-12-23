@@ -403,6 +403,8 @@ export interface PlayerDoc {
   openMenus?: Record<string, OpenMenu>;
   // Backlog 230: content-ref keys of the NPCs this character has talked to (TalkedToPc).
   talkedTo?: string[];
+  // Finding 2272: the ones whose stage line was refused, by the quest of that line: no talk with them counts as the first one before such a line is taken.
+  unheard?: Record<string, string>;
   // OT3-16: skill books read (NpcStats used ids), flagged again at join so none teaches twice.
   usedBooks?: string[];
   // OT3-1596 (finding 132): the greater powers this character has used, record id -> when (absolute
@@ -544,6 +546,7 @@ export function remapPlayerDocKeys(doc: PlayerDoc, idxMap: Map<number, number>):
   if (doc.facts && Object.keys(doc.facts).length === 0) delete doc.facts;
   perCell(doc.memberVars);
   if (doc.dispositions) doc.dispositions = rekey(doc.dispositions);
+  if (doc.unheard) doc.unheard = rekey(doc.unheard);
   if (doc.escortWaits) doc.escortWaits = rekey(doc.escortWaits);
   if (doc.walkOrders) doc.walkOrders = rekey(doc.walkOrders);
   if (doc.escortGuests) doc.escortGuests = rekey(doc.escortGuests);

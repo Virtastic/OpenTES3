@@ -278,6 +278,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
     openTakes: [{ c: SN, r: K(9410, 1), id: 'rh_pearl', n: 1, b: 0 }], // finding 915: only a killed server leaves one
     calledOut: { [K(100, 1)]: { cell: EMPTY_CELL, script: 'rh_fight', stages: { rh_qa: 0 } } }, // finding 1378: a rollback only leaves the opponent calm
     given: ['rh_mule'], // finding 1431
+    unheard: { [K(9405, 1)]: 'rh_qa' }, // finding 2272: a rollback only takes a refused talk for the first one, as the live build always did
     madeOf: { [K(100, 1)]: [{ kind: 'stat', args: { stat: 'strength', op: 'mod', value: -40 }, script: 'rh_fight' }] }, // finding 2260: a rollback only leaves the opponent as strong as his record
     deathScenes: [{ cell: SN, ref: K(9403, 1), rec: 'rh_writ', at: { x: 1, y: 2 }, had: { rh_qa: 10 } }, { cell: SN, ref: K(9404, 1), rec: 'rh_writ2', done: true }], // finding 1430
     movies: { 'mw_end.bik': { at: 0, n: 3 } }, // finding 1306

@@ -1520,7 +1520,7 @@ function handleTalkedTo(ctx: StateCtx, player: Player, body: LTable): boolean {
   }
   ctx.store.update(player.charId, (doc) => {
     const set = new Set(doc.talkedTo ?? []);
-    for (const k of keys) set.add(k);
+    for (const k of keys) if (doc.unheard?.[k] === undefined) set.add(k); // finding 2272
     doc.talkedTo = [...set].slice(-MAX_TALKED_TO);
   });
   return true;
