@@ -296,6 +296,13 @@ test('OT3-586: a non-empty [content] dataOrigin is an ERROR for production and a
   assert.deepEqual(sev(run({}, 'production').findings, 'locker.quota'), []);
 });
 
+test('finding 1795: player fights without a duel are a WARN, and off is said', () => {
+  for (const p of ['production', 'playtest'] as const) {
+    assert.deepEqual(sev(run({}, p).findings, 'rules.pvp'), ['OK'], p);
+    assert.deepEqual(sev(run({ rules: { pvp: 'true' } }, p).findings, 'rules.pvp'), ['WARN'], p);
+  }
+});
+
 test('OT3-327: the checker\'s shipping modes and product values are the loader\'s defaults', () => {
   const cfg = loadConfig(tmpDir('omw-cc-defaults-'));
   for (const c of checkModes(cfg)) assert.equal(c.value, c.ships, c.key);

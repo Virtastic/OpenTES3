@@ -480,6 +480,11 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   if (rs && rs.busyHours < 4) add('respawn.busy_hours', '[respawn] busyHours', 'WARN',
     `${rs.busyHours} game hours${(cfg.time?.scale ?? 0) > 0 ? ` (${Math.round(rs.busyHours * 600 / cfg.time.scale) / 10} real minutes at this [time] scale)` : ''}: hostiles in a busy cell return almost as fast as they are killed; loot is per character, so each return is a fresh payout for everyone there`,
     'busyHours = 12 (the default), 4 at least');
+  // Finding 1795: the one switch that lets players hurt each other without a duel. Said either way; the running
+  // server says it of config.toml and config.dashboard.toml together (config.profile_check).
+  if (cfg.rules.pvp) add('rules.pvp', '[rules] pvp', 'WARN',
+    'true: players can hurt each other without a duel (both flagged, or both in the Vivec Arena pit, where quests send people to fight)', 'pvp = false (the default); [rules] duels stays');
+  else add('rules.pvp', '[rules] pvp', 'OK', 'false: only a duel both accepted lets players hurt each other');
   // Product keys whose shipping value is a maintainer decision: report any that moved.
   for (const d of productKeys(cfg)) if (d.value !== d.ships) add('product.changed', d.key, 'INFO', `${JSON.stringify(d.value)} (ships ${JSON.stringify(d.ships)}): ${d.why}`);
 
