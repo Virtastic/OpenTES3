@@ -25772,7 +25772,8 @@ do
   local savedDoor = ty.Door
   ty.Door = { objectIsInstance = function(o) return o.type == 'Door' end, isOpen = function() return false end,
     STATE = { Idle = 0, Opening = 1, Closing = 2 }, getDoorState = function() return 0 end,
-    activateDoor = function(o, open) opened[#opened + 1] = o.id .. '=' .. tostring(open) end }
+    activateDoor = function() error('a door of the record swings') end }
+  env.mp.standDoor = function(o, open) opened[#opened + 1] = o.id .. '=' .. tostring(open) end -- OT3-2695
   rawset(unloaded, 'isValid', function() return true end)
   env.core.getFormId = function(_, index) return index end
   package.loaded['openmw.world'].getObjectByFormId = function(index)
@@ -36945,6 +36946,26 @@ do
     run(6)
     local want = open and 'shut shut shut shut' or 'open open open open'
     check('finding 452: a cell state older than our touch does not undo it (' .. (open and 'shutting' or 'opening') .. ')', all() == want, all())
+  end
+  -- OT3-2695: left open before we came: it stands open at once, and does not swing before whoever arrives.
+  for _, e in ipairs({ a, peer }) do
+    local M, swung, stood = e.env.mp, 0, 0
+    e.door.angle, e.door.state = 0, STATE.Idle
+    local was = Door.activateDoor
+    Door.activateDoor = function(o, open) swung = swung + 1; was(o, open) end
+    M.standDoor = function(o, open) stood = stood + 1; o.angle, o.state = open and 90 or 0, STATE.Idle end
+    package.loaded['openmw.mp'].standDoor = M.standDoor
+    package.loaded['openmw.mp'].isSystem = function() return e == peer end
+    M.isSystem = package.loaded['openmw.mp'].isSystem
+    now = now + 10
+    for _ = 1, 2 do e.objects.handlers.MP_WorldCellState({ cellKey = 'an inn', doors = { ['c:1:0'] = true } }) end
+    local got = swung .. ' swung, ' .. stood .. ' stood, at ' .. e.door.angle
+    check('OT3-2695: a door left open stands open for who arrives (' .. (e == peer and 'control: the sim peer swings it' or 'client') .. ')',
+      got == (e == peer and '1 swung, 0 stood, at 0' or '0 swung, 1 stood, at 90'), got)
+    e.door.angle, e.door.state = 0, STATE.Idle
+    e.objects.handlers.MP_DoorState({ ref = e.door, cellKey = 'an inn', open = true, byId = 77 })
+    check('OT3-2695: control: one a friend opens now still swings', e.door.state == STATE.Opening, tostring(e.door.state))
+    Door.activateDoor = was
   end
   package.loaded['scripts.mp.objects'] = nil
 end

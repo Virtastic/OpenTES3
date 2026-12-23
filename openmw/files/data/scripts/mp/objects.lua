@@ -3240,7 +3240,9 @@ handlers.MP_WorldCellState = function(data)
             if mine and mine.sent ~= nil and not mine.heard then return end -- finding 452: older than our touch
             if obj and obj:isValid() and types.Door.objectIsInstance(obj)
                 and type(open) == 'boolean' and objects.doorOpens(obj) ~= open then
-                pcall(function() types.Door.activateDoor(obj, open) end)
+                -- OT3-2695: it was left so before we came: it stands there, it does not swing before us.
+                if mp.standDoor and not mp.isSystem() then pcall(mp.standDoor, obj, open)
+                else pcall(function() types.Door.activateDoor(obj, open) end) end
             end
         end)
     end

@@ -93,6 +93,7 @@
 #include "../mwworld/datetimemanager.hpp" // OT3-1096
 #include "../mwworld/timestamp.hpp"
 #include "../mwrender/animation.hpp" // OT3-1082: mp.gaitSpeedScale
+#include "../mwrender/renderingmanager.hpp" // OT3-2695: mp.standDoor
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwlua/luaevents.hpp" // finding 1406: sendPose
@@ -2727,6 +2728,49 @@ namespace MWMP
                     stats.setDeathAnimationFinished(true);
                 },
                 "mp.layDead");
+        };
+        // OT3-2695: the server's record says `door` was left open (or shut) before this player came: it stands so,
+        // as in the original. activateDoor played the swing anew, unheard, before everybody who arrived. A player in
+        // reach of the leaf has it swing as before, for a swing stops at a body. Nobody else is asked: the simulator
+        // holds the others where its own door, at the same angle, lets them be.
+        api["standDoor"] = [luaManager = context.mLuaManager](const sol::object& door, bool open) {
+            if (!door.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr target = door.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isDoor() || target.getCellRef().getTeleport())
+                return;
+            luaManager->addAction(
+                [target, open] {
+                    MWBase::World* world = MWBase::Environment::get().getWorld();
+                    const osg::Vec3f hinge = target.getRefData().getPosition().asVec3();
+                    const osg::Vec3f away = world->getPlayerPtr().getRefData().getPosition().asVec3() - hinge;
+                    float reach = 128.f, foot = hinge.z(), top = hinge.z() + 256.f;
+                    if (target.getRefData().getBaseNode() != nullptr)
+                    {
+                        const osg::BoundingBox box = world->getRenderingManager()->getCullSafeBoundingBox(target);
+                        if (box.valid())
+                        {
+                            reach = std::hypot(std::max(hinge.x() - box.xMin(), box.xMax() - hinge.x()),
+                                std::max(hinge.y() - box.yMin(), box.yMax() - hinge.y()));
+                            foot = box.zMin();
+                            top = box.zMax();
+                        }
+                    }
+                    const float z = hinge.z() + away.z();
+                    if (std::hypot(away.x(), away.y()) < reach + 48.f && z < top && z + 144.f > foot) // a body's size
+                    {
+                        world->activateDoor(target, open ? MWWorld::DoorState::Opening : MWWorld::DoorState::Closing);
+                        return;
+                    }
+                    if (target.getClass().getDoorState(target) != MWWorld::DoorState::Idle)
+                        world->activateDoor(target, MWWorld::DoorState::Idle); // ends a swing under way
+                    osg::Vec3f rotation = target.getRefData().getPosition().asRotationVec3();
+                    rotation.z() = target.getCellRef().getPosition().rot[2]; // the two ends of World::rotateDoor
+                    if (open)
+                        rotation.z() += osg::DegreesToRadians(90.f);
+                    world->rotateObject(target, rotation, MWBase::RotationFlag_none);
+                },
+                "mp.standDoor");
         };
         // OT3-451: the server granted this character OnMurder on `obj` (ActorOnMurder): the
         // murderer's client reads OnMurder once on its copy (statsextensions.cpp OpOnMurder).
