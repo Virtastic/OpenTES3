@@ -3585,7 +3585,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web moon light = true$/m },
      suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sun cap = true$/m },
      lampcolour: { q: /[?&]lampcolour=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp colour = true$/m },
-     daycolour:  { q: /[?&]daycolour=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web day colour = true$/m },
+     daycolour:  { q: /[?&]daycolour=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web day colour = true$/m },
      contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
      smaa:       { q: /[?&]smaa=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^web smaa = true$/m },
      distland: { q: /[?&]distland=([01])(?:&|#|$)/, tiers: 'high', igpu: false, cfg: /^composite map resolution = 1024$/m },
@@ -6721,8 +6721,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                 (__outdoor('contact') ? 'web contact shadows = true\n' : '') +
                 // OT3-2898: lamplight gold and not pink, wherever the filmic curve is on (it does nothing elsewhere).
                 'web lamp colour = ' + __outdoor('lampcolour') + '\n' +
-                // OT3-2529: the last pass keeps colours as strong as drawn, and dims noon less. No pass more. Off until the
-                // maintainer has seen the pair (s2005).
+                // OT3-2529: the last pass keeps colours as strong as drawn, and dims noon less. No pass more. On for
+                // every tier and built-in graphics (the maintainer, 2026-12-23).
                 (__outdoor('daycolour') ? 'web day colour = true\n' : '') +
                 // OT3-2069: smooth edges on high (shaders/smaa.omwfx in edgeaa's place; the chain stays as it is).
                 (__outdoor('smaa') ? 'web smaa = true\n' : '') +

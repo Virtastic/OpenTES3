@@ -7,7 +7,7 @@
 // off visits all the scenes, an `after` has one look on, or the looks of a SHARE set, which cannot be seen in
 // each other's scenes. The rest is as the page ships it. The poses come from the retail LAND, CELL and LTEX
 // records. server/test/outdoorplan.test.ts pins the plan and that every switch really writes its line.
-// The ones with `decides` wait for the maintainer's yes and are off by default: they stand first.
+// The ones with `decides` wait for the maintainer's yes and are off by default: they stand first (`together` and `cloudyday` hold `daycolour`, which is on).
 import { SPOTS, VIEWS, WEATHER } from './look-ab.mjs';
 
 const BC = 'Bitter Coast Region', AI = 'Ascadian Isles Region', GL = 'Grazelands Region', WG = 'West Gash Region', ASH = 'Ashlands Region', MM = 'Molag Mar Region', IP = 'Isinfier Plains Region';
@@ -123,7 +123,7 @@ export const LOOKS = {
     ],
   },
   together: { // the looks the maintainer answers one by one, all at once: `switches` in place of the look's own
-    ticket: 'OT3-2742, OT3-1253, OT3-2529', decides: true, only: 'low', switches: { lowfog: 'web early fog start = 0.4', wind: 'web wind sway = true', daycolour: 'web day colour = true' },
+    ticket: 'OT3-2742, OT3-1253, OT3-2529', only: 'low', switches: { lowfog: 'web early fog start = 0.4', wind: 'web wind sway = true', daycolour: 'web day colour = true' },
     what: 'low only: the earlier haze, the wind in the plants and the stronger colours, all three on against all three off. Each has a pair of its own; here: do they still look like one picture',
     // Open ground in the hills north of Seyda Neen (cell -3,-8): grass, a fern and four trees at 700 to 1,700 units, ridge behind ridge to 8,100.
     scenes: [
@@ -132,8 +132,8 @@ export const LOOKS = {
     ],
   },
   cloudyday: { // the weather a newcomer meets most, as mid and high draw it: `daycolour` was only ever paired under a clear sky (s2005)
-    ticket: 'OT3-2529', decides: true, switches: { daycolour: 'web day colour = true' },
-    what: 'open country at noon, clear and cloudy. Before is the release as it is: is its haze too white under clouds? After has the stronger colours: does that haze glare?',
+    ticket: 'OT3-2529', switches: { daycolour: 'web day colour = true' },
+    what: 'open country at noon, clear and cloudy, without and with the stronger colours (on since 2026-12-23): is the haze too white under clouds, does it glare?',
     scenes: [
       { name: 'cloudyday-clear', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'clear', region: BC, what: 'the hills north of Seyda Neen, north-west under a clear sky' },
       { name: 'cloudyday-cloudy', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'cloudy', region: BC, what: 'the same in cloudy weather, six of ten rolls there' },

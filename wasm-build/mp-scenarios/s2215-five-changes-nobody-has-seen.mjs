@@ -81,7 +81,7 @@ export const BOOTS = [
     { hour: 12, weather: 'cloudy', shots: ['clouds'] },
   ] },
   // OT3-3301: is the water of Seyda Neen rust-brown from below, and too dark at 9:00 and in rain? Only when asked for by name.
-  { name: 'dive', asked: true, query: '&tier=high&wind=0', lines: [], rec: 'fargoth', regions: [BC], groups: [
+  { name: 'dive', asked: true, query: '&tier=high&wind=0&daycolour=0', /* the limits its pictures are held to were worked out without it */ lines: [], rec: 'fargoth', regions: [BC], groups: [
     { hour: 9, weather: 'clear', shots: ['dive-nine'] },
     { hour: 12, weather: 'clear', shots: ['creek-clear', 'dive-clear'] },
     { hour: 12, weather: 'rain', shots: ['creek-rain', 'dive-rain'] },
