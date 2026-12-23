@@ -3455,6 +3455,7 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 
 ## 2026-12-23: research pass 343 (wow for each millisecond, leaves)
 
+- `pictures-2026-12-23-morning-build.md` (new): every picture of `60271e3a` looked at so far; tickets OT3-2984 (turquoise creek) and OT3-3023 (a friend's place written as a key).
 - `wow-per-millisecond.md` (new): the ranking for the first ten minutes, and where we are behind a fresh desktop OpenMW. First is wind in the plants (OT3-1253), built, off and on no list; motion counted in its stills.
 - `leaves-black-cards-and-soft-rim.md` (new): black leaf cards by day explained (OT3-1542, mended in `02a30a9cb`, the live build has the fault); light through leaves drops in rank; a second, blended pass for the rim (modelled, OT3-1126).
 - Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass343/` (offline view of a place from the game's files; holds retail data, never commit).
