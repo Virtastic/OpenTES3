@@ -1624,6 +1624,31 @@ function identity.progressionTick(now)
     identity.spellbookTick()
 end
 
+-- Finding 2023: THE PACK THAT WAS DECLARED IS NOT WRITTEN OUT TO SEE THAT IT IS THE SAME. Every 2 s the whole pack became
+-- tables and one long sorted text (300 stacks: 6 ms on a fast machine, natively), nearly always the text of 2 s before. So the
+-- things it is made of are compared first, stack by stack, without making anything. True: every stack reads as at the last
+-- look. `whole`: this look got through; `fp`: the text those readings gave (last.inventory at that time).
+identity.packSeen = { n = 0 }
+function identity.packLook(seen)
+    local at, same = 0, true
+    seen.whole = pcall(function()
+        local read = types.Item.itemData
+        for _, item in ipairs(Actor.inventory(self):getAll()) do
+            local d = read(item)
+            local id, n = item.recordId, item.count
+            local c, e, soul = d and d.condition or false, d and d.enchantmentCharge or false, d and d.soul or false
+            if seen[at + 1] ~= id or seen[at + 2] ~= n or seen[at + 3] ~= c or seen[at + 4] ~= e or seen[at + 5] ~= soul then
+                same = false
+                seen[at + 1], seen[at + 2], seen[at + 3], seen[at + 4], seen[at + 5] = id, n, c, e, soul
+            end
+            at = at + 5
+        end
+    end)
+    if seen.n ~= at then same = false; for i = at + 1, seen.n do seen[i] = nil end end
+    seen.n = at
+    return same and seen.whole
+end
+
 -- The rest of identity.tick, in its order. Three functions, since a function may use 60 of this file's locals
 -- (LuaJIT, the sim peer) and the one used 59: a step added to it with one local more and the file does not load.
 function identity.packTick(now)
@@ -1751,6 +1776,14 @@ function identity.packTick(now)
                 if last.skills and last.spells and not restoring then identity.progressionTick(now) end
             end
             if next(creditedUndeclared) ~= nil and now >= nextAt.inventory then last.inventory = nil end
+            if now < nextAt.inventory then return end
+            local seen = identity.packSeen
+            if identity.packLook(seen) and last.inventory ~= nil and last.inventory == seen.fp then -- finding 2023
+                nextAt.inventory = now + INTERVALS.inventory
+                return
+            end
+            local whole = seen.whole
+            seen.fp = nil
             diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)
                 -- OT3-278: the newest peer item-state update applied before this snapshot (player.lua
                 -- MP_SelfItemStatesApplied). Outside the fingerprint: it is not a change to send.
@@ -1759,6 +1792,7 @@ function identity.packTick(now)
                 creditedUndeclared, declareNow = {}, false -- OT3-666: sent; the credits are answered
                 usedNow = false -- OT3-669: this declaration carries the use
             end)
+            if whole then seen.fp = last.inventory end
         end
     end)
 
