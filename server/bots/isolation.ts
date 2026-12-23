@@ -287,10 +287,18 @@ export interface IsoViolation {
   ms: number; // since the session started
 }
 
+/** How one quest came through: what its own bots did, and what of it anybody else saw. A bot writes the stages up to its own, of the
+ *  quest's first four at most: this is whose journal keeps what, not a quest played to its end. */
+export interface IsoQuestCount { quest: string; bots: number; notStarted: number; played: number; atLast: number; readBack: number; crossovers: number }
+
+export const questLine = (q: IsoQuestCount): string => `quest ${q.quest}: bots ${q.bots} (${q.notStarted} not started), wrote their stages ${q.played}, `
+  + `up to the last stage tried ${q.atLast}, their stage read back after the new login ${q.readBack} of ${q.played}, crossovers ${q.crossovers}`;
+
 export interface IsoReport {
   table: { source: IsoTable['source']; quests: { id: string; stages: number[] }[]; refs: number; cells: number };
   bots: number;
   cohorts: Record<string, number>; // "quest@stage" -> bots
+  quests: IsoQuestCount[];
   /** `kinds`: how many effects of each kind the bots made. One at 0 was not looked at: its leak would not show. */
   actions: { turns: number; journal: number; globals: number; effects: number; kinds: Record<IsoOp, number> };
   checks: { liveEvents: number; snapshots: number; adminListings: number; readbacks: number; ownLag: number };
@@ -311,10 +319,14 @@ interface IsoBot {
   cellKey: () => string;
   actedIn: Set<string>;
   addedItem: Set<string>; // refs it sent its one additem to
+  /** The stage its journal had after the new login; undefined = not read back, or not there. */
+  journalAfter?: number;
   busy: boolean;
 }
 
 export interface IsoSessionOpts {
+  /** Every quest of the table must have been played by a bot and read back, or the run fails. */
+  everyQuest?: boolean;
   port: number;
   table: IsoTable;
   manifest?: ManifestEntry[];
@@ -616,6 +628,14 @@ export class IsoSession {
     const cohorts: Record<string, number> = {};
     for (const b of this.bots) if (b) cohorts[this.planText(b.plan)] = (cohorts[this.planText(b.plan)] ?? 0) + 1;
     const crossovers = this.violations.filter((v) => v.kind === 'crossover').length;
+    const quests = this.o.table.quests.map((q): IsoQuestCount => {
+      const own = bots.filter((b) => b.plan.quest === q.id), played = own.filter((b) => b.plan.cohort > 0 && b.actedIn.size > 0);
+      const keys = new Set([`journal ${q.id}`, `global ${q.id}_iso`, ...this.o.table.refs.filter((r) => r.quest === q.id).map((r) => `${r.cellKey}|${r.refKey}`)].map((k) => k.toLowerCase()));
+      return { quest: q.id, bots: own.length, notStarted: own.filter((b) => b.plan.cohort === 0).length, played: played.length,
+        atLast: played.filter((b) => b.plan.stage === q.stages[q.stages.length - 1]).length, readBack: played.filter((b) => b.journalAfter === b.plan.stage).length,
+        crossovers: this.violations.filter((v) => v.kind === 'crossover' && keys.has(v.key.toLowerCase())).length };
+    });
+    if (this.o.everyQuest) for (const q of quests) if (q.readBack === 0) this.failures.push(`--isolation: quest ${q.quest} was not looked at: ${q.played ? 'no bot had its stage after the new login' : 'no bot played it'}`);
     const persistence = this.violations.length - crossovers;
     const idle = ISO_OPS.filter((op) => this.kinds[op] === 0);
     const limits = [
@@ -628,7 +648,7 @@ export class IsoSession {
     const t = this.o.table;
     return {
       table: { source: t.source, quests: t.quests, refs: t.refs.length, cells: this.cells.length },
-      bots: this.bots.filter(Boolean).length, cohorts,
+      bots: this.bots.filter(Boolean).length, cohorts, quests,
       actions: { turns: this.stats.turns, journal: this.stats.journal, globals: this.stats.globals, effects: this.stats.effects, kinds: { ...this.kinds } },
       checks: { liveEvents: this.stats.liveEvents, snapshots: this.stats.snapshots, adminListings: this.stats.adminListings, readbacks: this.stats.readbacks, ownLag: this.stats.ownLag },
       crossovers, persistence, violations: this.violations, metrics, failures: this.failures, limits,
@@ -678,6 +698,7 @@ export class IsoSession {
       this.stats.readbacks++;
       const p = b.plan;
       const journal = Object.fromEntries(Object.entries((js.value as { quests?: Record<string, number> }).quests ?? {}).map(([q, v]) => [q.toLowerCase(), v]));
+      b.journalAfter = journal[p.quest];
       for (const q of this.isoQuests) {
         const v = journal[q];
         const want = q === p.quest && p.cohort > 0 && b.actedIn.size > 0 ? p.stage : undefined;

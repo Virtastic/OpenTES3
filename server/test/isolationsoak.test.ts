@@ -110,6 +110,16 @@ test('clean: bots at different stages share a cell, act, and nothing crosses (S7
   assert.ok(ISO_OPS.every((op) => r.actions.kinds[op] > 0), `every kind of effect was made: ${brief(r)}`);
   assert.ok(!r.limits.some((l) => l.includes('of the kind')), brief(r));
   assert.equal(r.metrics.effectUnexpected, 0);
+  // Counted quest by quest: 8 bots over two quests, one in four not started, all the others read back at their own stage.
+  assert.deepEqual(r.quests.map((q) => [q.bots, q.notStarted, q.played, q.atLast, q.readBack, q.crossovers]), [[4, 1, 3, 1, 3, 0], [4, 1, 3, 1, 3, 0]], brief(r));
+});
+
+test('a quest nobody played fails the run when every quest is asked for', async (t) => {
+  const { server, table } = await world(t);
+  const more = { ...table, quests: [...table.quests, { id: 'zz_nobody', stages: [10, 20] }] };
+  const r = await runIsoSoak({ ...opts(server.port, more, 'isoq'), bots: 4, everyQuest: true });
+  assert.ok(r.failures.some((f) => /zz_nobody was not looked at: no bot played it/.test(f)), brief(r));
+  assert.equal(r.quests.find((q) => q.quest === 'zz_nobody')!.bots, 0);
 });
 
 // What is planted is what the server wrote for the one who really did it, not a shape typed in here: when a fact changes its

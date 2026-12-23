@@ -95,7 +95,7 @@ import { containerCycle, dropOp, pickOp } from './soak-ops';
 import { assignGroups, detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, parseGroups, peerRegions, questPlan, SOAK_MEMBER_VAR,
   outfit, type PlacementGroup, type QuestPlan, type RegionSample } from './soak-plan';
 import { MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
-import { formatViolation, IsoSession, withJournalQuests, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
+import { formatViolation, questLine, IsoSession, withJournalQuests, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
 import { unpackActorMoveBatch, unpackMoveBatch, type ActorEntry } from '../src/proto/movement';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -757,6 +757,7 @@ async function main(): Promise<void> {
 
     if (isoTable) {
       iso = new IsoSession({
+        everyQuest: ISO_JOURNAL.length > 0,
         port, table: isoTable, manifest: CONTENT_MANIFEST,
         metricsToken: ATTACH ? (SCRAPE_TOKEN_ARG || undefined) : METRICS_TOKEN,
         adminToken: ATTACH ? (ADMIN_TOKEN || undefined) : 'auto',
@@ -1614,6 +1615,7 @@ async function main(): Promise<void> {
       console.log(`[iso] ${r.bots} bots ${JSON.stringify(r.cohorts)}; turns=${r.actions.turns} journal=${r.actions.journal} globals=${r.actions.globals} `
         + `effects=${r.actions.effects} ${JSON.stringify(r.actions.kinds)}; checked live=${r.checks.liveEvents} snapshots=${r.checks.snapshots} admin=${r.checks.adminListings} `
         + `readbacks=${r.checks.readbacks} (own-lag ${r.checks.ownLag}); crossovers=${r.crossovers} persistence=${r.persistence}; metrics ${JSON.stringify(r.metrics)}`);
+      for (const q of r.quests) console.log(`[iso] ${questLine(q)}`);
       for (const l of r.limits) console.log(`[iso] limit: ${l}`);
       for (const v of r.violations.slice(0, 50)) failures.push(`ISOLATION ${formatViolation(v)}`);
       if (r.violations.length > 50) failures.push(`ISOLATION ... and ${r.violations.length - 50} more violations (--json has them all)`);
