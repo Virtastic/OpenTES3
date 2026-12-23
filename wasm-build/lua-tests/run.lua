@@ -7414,21 +7414,10 @@ do
   end
   local mid = sim({ tier = 1, every = 0.2, secs = 30, path = function(t) return 150 * t end })
   check('457: a friend who keeps walking there costs no more repositions than before', #mid.at <= 6, said(mid))
-  do
+  do -- (who is chosen: otherplayers.lua, finding 1911)
     local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
-    local s, e = g:find('local function nearCutoff(nearR2, maxNear, count)', 1, true), nil
-    local d2, near = {}, {}
-    if s then e = select(2, g:find('\nend\n', s, true)) end
-    local cut = s and (loadstring or load)('local d2Buf, nearBuf = ...; ' .. g:sub(s, e) .. ' return nearCutoff')(d2, near)
-    check('457: the tier test found nearCutoff', type(cut) == 'function')
     check('457: with the crowd cap on, the nearest friends are walked out to the mid radius',
-      g:find('nearCutoff(maxNear > 0 and midR2 or nearR2, maxNear, count)', 1, true) ~= nil)
-    if type(cut) == 'function' then
-      d2[1] = 6000 ^ 2
-      check('457: ...one friend 6000 u away is walked', cut(8192 ^ 2, 12, 1) >= d2[1])
-      for i = 1, 20 do d2[i] = (1000 + i * 300) ^ 2 end
-      check('457: ...and a crowd of 20 still only gets the 12 nearest', cut(8192 ^ 2, 12, 20) == d2[12])
-    end
+      g:find('if maxNear > 0 then kit.chooseNear(now, origin, maxNear, midR2) end', 1, true) ~= nil)
   end
 
   -- 458. A friend's copy was only ever judged on the FLAT gap (an NPC's is judged in 3D, OT3-903). One
@@ -10668,7 +10657,7 @@ do
   check('MP_MoveBatch places avatars only on the peer under clientAuthority',
     g:find("mp%.isSystem%(%) and net%.flags and net%.flags%.clientAuthority == true then%s+kit%.placeAvatar%(p%.obj, e%.id, e%)") ~= nil)
   -- OT3-2537: one pose of a batch, run for every player in view at every batch (kit.routePose).
-  local r0 = g:find('kit.route = { now', 1, true)
+  local r0 = g:find('function kit.isNear(', 1, true)
   local r1 = r0 and select(2, g:find('\nend\n', g:find('function kit.routePose(', r0, true), true))
   local puppetsR, sent, spawned, tiersR = {}, {}, {}, {}
   local dirty = {}
@@ -10676,7 +10665,7 @@ do
   local s0 = aR:find('function actors.sendPose(', 1, true)
   local quick, inFrame = {}, false -- finding 1406: poses the engine took for this frame (mp.sendPose)
   local mkR = r0 and r1 and s0 and loadstring('local puppets, puppetBodies, lastPose, lastFlags, jumpEdges, tierSeen, plateState, spawnPuppet, mpR = ...\n'
-    .. "local kit, net, mp, actors = {}, { playerId = 1, flags = {} }, mpR, {}\n"
+    .. "local kit, net, mp, actors = { near = {} }, { playerId = 1, flags = {} }, mpR, {}\n"
     .. aR:sub(s0, select(2, aR:find('\nend\n', s0, true)))
     .. "local isChargenCell, ownCellKeyCache = function() return false end, '0,0'\n"
     .. "local TIER_NEAR, TIER_MID, TIER_FAR = 0, 1, 2\nlocal TIER_NAME = { [0] = 'near', [1] = 'mid', [2] = 'far' }\n"
@@ -10687,7 +10676,8 @@ do
   local kitR = mkR(puppetsR, {}, {}, {}, {}, tiersR, dirty, function(id) spawned[#spawned + 1] = id; puppetsR[id] = bodyR(id) end,
     { isSystem = function() return false end, sendPose = function(o, e) if inFrame then quick[#quick + 1] = o.id; return true end end })
   local function batchR(n, cap, d2)
-    kitR.route.now, kitR.route.cutoff, kitR.route.midR2, kitR.route.nearLeft = 12.5, 100, 400, cap
+    kitR.route.now, kitR.route.midR2, kitR.route.capped = 12.5, 400, true
+    kitR.near.set, kitR.near.key, kitR.near.n, kitR.near.cap = {}, {}, 0, cap -- nobody chosen yet: free places go as they come
     for id = 1, n do kitR.routePose({ id = id, x = id, y = 0, z = 0, flags = 0 }, d2(id)) end
   end
   batchR(9, 3, function(id) return id == 9 and 500 or id == 8 and -1 or 100 end) -- six tied at the cutoff

@@ -162,30 +162,15 @@ local TIER_NEAR, TIER_MID, TIER_FAR = 0, 1, 2
 -- "nobody was degraded" then passed against no data at all.
 local TIER_NAME = { [0] = 'near', [1] = 'mid', [2] = 'far' }
 local tierSeen = {} -- tier name -> count, reset each batch (mirrored for the capacity tests)
-local d2Buf, nearBuf, entryBuf = {}, {}, {} -- scratch, reused across batches (runs 15x/second)
+local d2Buf, entryBuf = {}, {} -- scratch, reused across batches (runs 15x/second)
 
 -- The near RADIUS alone does not bound cost, and the case where it fails is the one that
 -- matters: in a tight crowd — a market square, a guild hall, everyone piling onto one
 -- quest giver — every avatar is inside the near radius, so every avatar stays fully
 -- simulated and frame time scales with the crowd exactly as it did before any of this.
--- The cap fixes the worst case regardless of how players cluster: at most `maxNear`
--- avatars are ever fully simulated, and the nearest ones win. Returns the effective
--- squared near cutoff for this batch.
-local function nearCutoff(nearR2, maxNear, count)
-    if maxNear <= 0 then return nearR2 end -- cap disabled
-    local n = 0
-    for i = 1, count do
-        local d2 = d2Buf[i]
-        if d2 >= 0 and d2 <= nearR2 then
-            n = n + 1
-            nearBuf[n] = d2
-        end
-    end
-    if n <= maxNear then return nearR2 end -- under the cap: radius governs
-    for i = n + 1, #nearBuf do nearBuf[i] = nil end -- drop last batch's tail before sorting
-    table.sort(nearBuf)
-    return nearBuf[maxNear] -- the K-th nearest becomes the cutoff
-end
+-- The cap fixes the worst case regardless of how players cluster: at most `lodNearMaxAvatars`
+-- avatars are ever fully simulated.
+-- Who they are: kit.chooseNear.
 
 -- teleport() throws when the object is mid-teleport or was removed between the isValid()
 -- check and the call, and an engine handler that throws aborts — taking the rest of the
@@ -2155,9 +2140,48 @@ net.onProfileResult = function(msg)
     toPlayer('MP_ProfileResult', { ok = msg.ok == true, error = msg.error or '' })
 end
 
+-- OT3-1063 finding 1911: WHO IS WALKED (lodNearMaxAvatars) is chosen from everybody in view, four times a second, not from whoever happened to be
+-- in the batch: a batch holds only those who moved, so the choice changed with it. The party comes first, then friends,
+-- then the nearest (as with the names, finding 1705). Whoever has a place counts a fifth nearer (as at the display cap,
+-- OT3-2773), or two at the same distance took it from each other in turns, and stopped and ran in turns with it.
+kit.near = { at = -1, set = {}, list = {}, key = {}, n = 0, cap = 0 }
+function kit.chooseNear(now, origin, cap, midR2)
+    local c = kit.near
+    if now - c.at < 0.25 and c.cap == cap then return end
+    c.at, c.cap = now, cap
+    local ghosts = require('scripts.mp.ghosts')
+    local list, key, n = c.list, c.key, 0
+    for id in pairs(key) do key[id] = nil end
+    for id in pairs(puppets) do
+        local l = lastPose[id]
+        local d2 = l and (l.x - origin.x) ^ 2 + (l.y - origin.y) ^ 2 + (l.z - origin.z) ^ 2
+        if d2 and d2 <= midR2 then
+            n = n + 1
+            list[n] = id
+            if c.set[id] then d2 = d2 * 0.64 end
+            local t = plateState.titles[id]
+            -- (past any distance squared in here: the mid radius squared is 7e7)
+            key[id] = d2 - (ghosts.inParty(id) and 2e12 or t and t.friend and 1e12 or 0)
+        end
+    end
+    for i = n + 1, #list do list[i] = nil end
+    table.sort(list, function(a, b) if key[a] ~= key[b] then return key[a] < key[b] end return a < b end)
+    for id in pairs(c.set) do c.set[id] = nil end
+    c.n = math.min(n, cap)
+    for i = 1, c.n do c.set[list[i]] = true end
+end
+-- May this one be walked? One who came since the last choice takes a place that is free.
+function kit.isNear(id, d2, midR2)
+    local c = kit.near
+    if c.set[id] then return true end
+    if c.key[id] or c.n >= c.cap or d2 > midR2 then return false end
+    c.n, c.set[id] = c.n + 1, true
+    return true
+end
+
 -- One pose of a batch, to its puppet (MP_MoveBatch below; it runs for every player in view at every
 -- batch, so it makes no closure of its own). kit.route: what the batch's poses share.
-kit.route = { now = 0, cutoff = 0, midR2 = 0, nearLeft = 0 }
+kit.route = { now = 0, nearR2 = 0, midR2 = 0, capped = false }
 kit.sendPose = actors.sendPose -- finding 1406: in this frame, unless the body is new
 -- OT3-1063 finding 1910: THE WHOLE OF A PLAYER'S LAST POSE. The server says a pose once, when it changes, and only the
 -- place of it was kept: a body made or shown later than that (its files were on their way, a door, a new look) had
@@ -2205,9 +2229,8 @@ function kit.routePose(e, d2)
             local tier
             if d2 < 0 then
                 tier = TIER_NEAR -- not comparable: never degraded
-            elseif d2 <= r.cutoff and r.nearLeft > 0 then
+            elseif r.capped and kit.isNear(e.id, d2, r.midR2) or not r.capped and d2 <= r.nearR2 then
                 tier = TIER_NEAR
-                r.nearLeft = r.nearLeft - 1
             elseif d2 <= r.midR2 then
                 tier = TIER_MID
             else
@@ -3161,12 +3184,11 @@ local eventHandlers = {
         local me = playerScript()
         local origin = me and me.position or nil
         local f = net.flags
-        local tiered = origin ~= nil and f ~= nil and f.renderLod == 'tiered'
+        local tiered = origin ~= nil and f ~= nil and f.renderLod == 'tiered' and not mp.isSystem() -- (its avatars have no tiers)
         local nearR2 = tiered and (f.lodNearRadius or 0) ^ 2 or 0
         local midR2 = tiered and (f.lodMidRadius or 0) ^ 2 or 0
 
-        -- Pass 1: distances. The nearest-K cap needs to rank the whole batch before it can
-        -- tier any single entry, which is why this is two passes and not one.
+        -- Pass 1: distances.
         --
         -- Entries are collected with ipairs and counted, NOT indexed via `#batch`. The `#`
         -- operator is only defined on a proper sequence, and using it here silently
@@ -3190,28 +3212,17 @@ local eventHandlers = {
             end
             end
         end
-        local maxNear = tiered and (f.lodNearMaxAvatars or 0) or 0
-        -- OT3-1063 finding 457: WITH THE CROWD CAP ON, THE CAP IS THE BOUND, so the nearest K are
+        -- OT3-1063 finding 457: WITH THE CROWD CAP ON, THE CAP IS THE BOUND, so those chosen are
         -- walked out to the MID radius: two friends 5000 u apart saw each other hop 1024 u at a
         -- time. The cost is at most the K bodies a crowd in the near radius already costs; the mid
         -- stream (5 Hz) is walked over its own interval (interp.lua). Without a cap the near radius
         -- governs, as before.
-        local cutoff = nearCutoff(maxNear > 0 and midR2 or nearR2, maxNear, count)
+        local maxNear = tiered and (f.lodNearMaxAvatars or 0) or 0
+        if maxNear > 0 then kit.chooseNear(now, origin, maxNear, midR2) end
 
-        -- Pass 2: tier and route. `nearLeft` enforces the cap EXACTLY. The cutoff alone
-        -- does not: it is the K-th smallest distance and the test is `d2 <= cutoff`, so
-        -- every avatar tied at exactly that distance stays near and the cap is exceeded.
-        -- Ties are not exotic here — players stacked in a doorway, a formation, or bots on
-        -- a ring layout sit at identical distances — and the symptom would be an
-        -- intermittently-breached cap that reads as a flaky test rather than an off-by-ties
-        -- bug. The cutoff stays as a cheap pre-filter; this counter is the actual bound.
-        --
-        -- `maxNear` is a LOCAL computed above. It was previously written here as a bare name
-        -- that existed only as a parameter of nearCutoff, so at this scope it was a nil
-        -- global and `nil > 0` threw on EVERY batch — the handler died before routing a
-        -- single pose, and puppets could then only appear via PlayerCellChange.
+        -- Pass 2: tier and route.
         local r = kit.route
-        r.now, r.cutoff, r.midR2, r.nearLeft = now, cutoff, midR2, maxNear > 0 and maxNear or math.huge
+        r.now, r.nearR2, r.midR2, r.capped = now, nearR2, midR2, maxNear > 0
         for i = 1, count do
             -- OT3-278: each entry isolated: one that throws does not stop the players after it.
             guard.entry('MoveBatch', kit.routePose, entryBuf[i], d2Buf[i])

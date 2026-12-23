@@ -83,6 +83,50 @@ function M.checks(check)
     kit.answerPose({ id = 7, obj = body })
     check('1910: ...nothing while only their place is known', #sent == 1)
   end
+
+  print('OT3-1063 1911: in a crowd, who is not walked still turns, sneaks and draws, and your own people are walked first')
+  for _, c in ipairs({ { 1, 'past the twelfth in a square' }, { 2, 'far off' } }) do
+    local b
+    local r = FC.run({ init = { playerId = 7 }, placeOnly = true, frames = 150, script = function(f, _, api)
+      b = api.body
+      if f == 2 or f == 4 then api.pose(0, 0, 0, 0, 0, { tier = c[1] }) end
+      if f == 60 then api.pose(0, 0, 0, 2.0, 16 + 2, { tier = c[1], pitch = 0.3 }) end
+    end })
+    check('1911: somebody ' .. c[2] .. ' who turns round is seen to', r.ok and near(b.yaw, 2.0), tostring(r.err or b.yaw))
+    check('1911: ...draws their sword and sneaks', b.stance == 1 and b.sneak == true, tostring(b.stance) .. ' ' .. tostring(b.sneak))
+  end
+  local choose = src:find('function kit.chooseNear(', 1, true) and piece(src, 'function kit.chooseNear(')
+  check('1911: global.lua chooses who is walked from everybody there', choose ~= nil)
+  if choose then
+    local puppets, last, party, friends = {}, {}, {}, {}
+    local kit = run('local puppets, lastPose, plateState, partyOf = ...\nlocal kit = { near = { at = -1, set = {}, list = {}, key = {}, n = 0, cap = 0 } }\n'
+      .. "local require = function() return { inParty = function(id) return partyOf[id] == true end } end\n"
+      .. choose .. '\nreturn kit')(puppets, last, { titles = friends }, party)
+    local me = { x = 0, y = 0, z = 0 }
+    for id = 1, 20 do puppets[id] = {}; last[id] = { x = id * 50, y = 0, z = 0 } end
+    local function who() local o = {}; for id = 1, 30 do if kit.near.set[id] then o[#o + 1] = id end end return table.concat(o, ' ') end
+    kit.chooseNear(0, me, 12, 8192 ^ 2)
+    check('1911: with strangers only, the twelve nearest', who() == '1 2 3 4 5 6 7 8 9 10 11 12', who())
+    party[19], friends[20] = true, { friend = true }
+    kit.chooseNear(1, me, 12, 8192 ^ 2)
+    check('1911: a party member and a friend behind them are among the twelve', who() == '1 2 3 4 5 6 7 8 9 10 19 20', who())
+    kit.chooseNear(2, me, 1, 8192 ^ 2)
+    check('1911: ...the party before the friend', who() == '19', who())
+    party[19], friends[20] = nil, nil
+    kit.chooseNear(3, me, 12, 8192 ^ 2)
+    last[13].x = 595 -- a step nearer than the twelfth
+    kit.chooseNear(4, me, 12, 8192 ^ 2)
+    check('1911: two at the same distance do not take the place from each other in turns', who() == '1 2 3 4 5 6 7 8 9 10 11 12', who())
+    last[13].x = 400
+    kit.chooseNear(5, me, 12, 8192 ^ 2)
+    check('1911: ...one who comes clearly nearer does', kit.near.set[13] == true and not kit.near.set[12], who())
+    last[1].x = 9000
+    kit.chooseNear(6, me, 30, 8192 ^ 2)
+    check('1911: nobody past the mid radius', not kit.near.set[1] and kit.near.set[20] == true, who())
+    last[1].x = 50
+    kit.chooseNear(6.1, me, 30, 8192 ^ 2)
+    check('1911: chosen four times a second at most', not kit.near.set[1])
+  end
 end
 
 return M

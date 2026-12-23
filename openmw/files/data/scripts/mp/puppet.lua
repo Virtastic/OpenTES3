@@ -1008,7 +1008,9 @@ local function onUpdate(dt)
     -- of the tier — the reposition above is the only movement a distant avatar gets, and
     -- skipping the steering below is what stops the engine simulating it every frame.
     if tier ~= TIER_NEAR then
-        zeroControls()
+        -- Finding 1911: they turn, sneak and draw where they stand (a turn costs nothing while there is none to make).
+        -- They kept the heading, the posture and the empty hands they came with.
+        friend.stand(target, curYaw, curPitch, stance)
         -- Finding 457: one reposition once the friend has come to rest (NPC poses carry no tier).
         if actorKey == nil and friend.settled(now, interp.buf[#interp.buf], dist3d) and requestSnap(target, 'settle') then
             friend.rest.tries = friend.rest.tries + 1

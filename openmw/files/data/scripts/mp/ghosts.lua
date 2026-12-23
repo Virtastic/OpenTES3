@@ -135,6 +135,7 @@ function ghosts.setParty(data)
         if type(m) == 'table' and type(m.playerId) == 'number' then partyIds[m.playerId] = true end
     end
 end
+function ghosts.inParty(id) return partyIds[id] == true end -- finding 1911
 -- The key player `id`'s body should carry on this engine (nil = solid). Never on the sim peer:
 -- its avatars are phase-tagged by the server's phases (global.lua applyAvatarPhase).
 function ghosts.bodyKey(id)
