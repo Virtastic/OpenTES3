@@ -18,6 +18,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentTable } from '../src/core/content-table';
 import { GreetOwners } from '../src/core/greetowners';
+import { scriptEffectArgsOk } from '../src/core/worldstate';
 
 // ------------------------------------------------------------------ unit: the rules
 
@@ -369,6 +370,17 @@ test('ScriptOrders: two players near one ambush -> two orders, each naming its o
   assert.equal(await r.orders.handle(a, combat), 'forwarded');
   assert.equal(await r.orders.handle(b, combat), 'forwarded', 'player-relative: not the same order');
   assert.deepEqual(r.toPeer().map((s) => s.body.by), [7, 8]);
+});
+
+test('finding 2062: a sneaking walk is another order than an upright one to the same spot, and says so', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const leg = { package: 'travel', x: 100, y: 200, z: 0 };
+  assert.equal(await r.orders.handle(a, o('ai', leg)), 'forwarded');
+  assert.equal(await r.orders.handle(a, o('ai', { ...leg, sneak: true })), 'forwarded');
+  assert.equal(scriptEffectArgsOk('ai', { ...leg, sneak: true }), true);
+  assert.equal(scriptEffectArgsOk('ai', { ...leg, sneak: 'yes' }), false);
+  assert.deepEqual(r.toPeer().map((s) => (s.body.args as { sneak?: boolean }).sneak), [undefined, true]);
 });
 
 test('ScriptOrders: two copies sending one NPC to the same spot -> one walk', async () => {

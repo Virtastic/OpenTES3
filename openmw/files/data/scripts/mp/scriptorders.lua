@@ -162,10 +162,12 @@ applyOrder = function(data)
         mirror(tostring(kind) .. ':not-the-line'); return
     end
 
+    -- Finding 2062: a scripted walk says whether it is a sneaking one; whatever is ordered next ends it.
+    if actors.setCreeping and (kind == 'ai' or kind == 'combat' and a.on == true) then actors.setCreeping(obj, kind == 'ai' and a.sneak == true) end
     if kind == 'ai' then
         local pkg = a.package
         if pkg == 'travel' and type(a.x) == 'number' then
-            actors.handlers.MP_ActorAI(with({ travel = { x = a.x, y = a.y or 0, z = a.z or 0 } }))
+            actors.handlers.MP_ActorAI(with({ travel = { x = a.x, y = a.y or 0, z = a.z or 0, sneak = a.sneak == true or nil } }))
         elseif pkg == 'wander' then
             toSelf(obj, { kind = 'wander', range = tonumber(a.range) or 0, duration = tonumber(a.duration) or 0 })
         elseif pkg == 'follow' or pkg == 'escort' then

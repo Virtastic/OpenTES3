@@ -6354,6 +6354,42 @@ do
   check('finding 1474: ...and one that is thrown away in the end is said in the log', ok and told)
 end
 
+print('finding 2062: somebody whom a script tells to sneak sneaks on the simulator too')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'], package.loaded['scripts.mp.scriptorders'] = nil, nil
+  local env = stubs.install({ system = true })
+  local flag = {}
+  env.types.Actor.STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }
+  env.mp.setForceSneak = function(o, on) flag[#flag + 1] = tostring(on) end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 0 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+    playerObjOf = function() return nil end })
+  local fargoth = { id = 'f2062', recordId = 'fargoth', isValid = function() return true end, sendEvent = function() end }
+  actors.actorOf = function() return fargoth end
+  actors.handlers.MP_ActorAI = function() end -- the walk itself is not the question
+  local so = require('scripts.mp.scriptorders')
+  local function order(kind, args) so.handlers.MP_ScriptOrder({ ref = fargoth, cellKey = '-2,-9', kind = kind, args = args, by = 7, script = 'lookoutscript' }) end
+  local row = { id = 'f2062', npc = true, x = 0, y = 0, z = 0, yaw = 0, pitch = 0, walk = 100, speed = 100 }
+  local function crouched() return math.floor(actors._actorPose(fargoth, row).flags / 2) % 2 == 1 end
+  order('ai', { package = 'travel', x = 1, y = 2, z = 3 })
+  check('control: an ordinary walk is upright', not crouched() and #flag == 0, table.concat(flag, ','))
+  order('ai', { package = 'travel', x = 4, y = 5, z = 6, sneak = true })
+  check('finding 2062: a sneaking walk: the simulator\'s body is told, and the others hear it in its pose', crouched() and flag[1] == 'true', table.concat(flag, ','))
+  order('ai', { package = 'travel', x = 7, y = 8, z = 9, sneak = true })
+  check('finding 2062: ...once', #flag == 1, table.concat(flag, ','))
+  order('ai', { package = 'wander', range = 0, duration = 0 })
+  check('finding 2062: he stands at the tree upright', not crouched() and flag[2] == 'false', table.concat(flag, ','))
+  order('ai', { package = 'travel', x = 1, y = 1, z = 1, sneak = true })
+  order('combat', { on = true, target = 'player' })
+  check('finding 2062: ...and nobody sneaks into the fight they are ordered to', not crouched() and flag[4] == 'false', table.concat(flag, ','))
+  package.loaded['scripts.mp.objects'] = nil
+  local objects = require('scripts.mp.objects')
+  check('finding 2062: the page says it with the walk', objects.effectArgs({ kind = 'ai', recordId = 'travel', x = 1, y = 2, z = 3, on = true }).sneak == true
+    and objects.effectArgs({ kind = 'ai', recordId = 'travel', x = 1, y = 2, z = 3, on = false }).sneak == nil)
+  package.loaded['scripts.mp.actors'], package.loaded['scripts.mp.scriptorders'], package.loaded['scripts.mp.objects'] = nil, nil, nil
+end
+
 print('s171 a puppet never echoes the holder\'s fight or travel back as the player\'s own claim')
 do
   -- The peer's creature engages us -> MP_ActorAI stacks Combat on our puppet -> companion.lua
@@ -39023,7 +39059,7 @@ do
   local chunk = a and b and loadstring(src:sub(a, b + 4) .. '\nreturn actorPose')
   check('finding 570: actorPose is where this test expects it', chunk ~= nil)
   local function flagsOf(attacking, kind)
-    setfenv(chunk, setmetatable({ speedsOf = function() return 100, 0 end, actualSpeed = function() return 0 end, movedFrom = {},
+    setfenv(chunk, setmetatable({ actors = { creeping = {} }, speedsOf = function() return 100, 0 end, actualSpeed = function() return 0 end, movedFrom = {},
       stanceOf = function() return 1 end, attackingOf = function() return attacking end, mp = { attackKind = kind },
       types = { NPC = { objectIsInstance = function() return true end }, Actor = { STANCE = { Weapon = 1, Spell = 2 } } } }, { __index = _G }))
     local p = chunk()({ id = 'x', position = { x = 0, y = 0, z = 0 }, rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } })

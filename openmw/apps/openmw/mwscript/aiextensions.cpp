@@ -54,6 +54,9 @@ namespace MWScript
             const bool order = MWMP::ordersPuppet(ptr);
             MWMP::ScriptNote note = MWMP::effectNote("ai", ptr);
             note.mOrder = order;
+            // Finding 2062: ForceSneak is said with the walk it is for; on the puppet alone nobody else saw it.
+            note.mOn = ptr.getClass().isActor()
+                && ptr.getClass().getCreatureStats(ptr).getMovementFlag(MWMechanics::CreatureStats::Flag_ForceSneak);
             note.mValue = duration;
             note.mLevel = range;
             note.mRecordId = package;

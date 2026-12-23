@@ -1669,6 +1669,22 @@ namespace MWMP
                 return;
             ptr.getClass().getCreatureStats(ptr).setKnockedDown(true);
         };
+        // Finding 2062: a script told this actor to sneak, or no longer (ForceSneak, ClearForceSneak).
+        api["setForceSneak"] = [](const sol::object& obj, bool on) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return;
+            ptr.getClass().getCreatureStats(ptr).setMovementFlag(MWMechanics::CreatureStats::Flag_ForceSneak, on);
+        };
+        api["isForceSneaking"] = [](const sol::object& obj) -> bool {
+            if (!obj.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            return !ptr.isEmpty() && ptr.getClass().isActor()
+                && ptr.getClass().getCreatureStats(ptr).getMovementFlag(MWMechanics::CreatureStats::Flag_ForceSneak);
+        };
         // Backlog 73: knockdown is not in the Lua stats API; the peer reports it with the avatar
         // bars so the owner stops driving a body that is lying on the floor.
         api["isKnockedDown"] = [](const sol::object& obj) -> bool {

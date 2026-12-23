@@ -451,7 +451,7 @@ const GOLD = 'gold_001';
 // excluded: its [] can be the unique no-drop strip (actorDeath), which must stand.
 // OT3-286: the args each ScriptEffect kind carries (objects.lua effectArgs). Loose on optional
 // fields, strict on types, so a malformed sender is told apart from an old one.
-function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
+export function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
   const num = (v: JsLike | undefined, opt = true) => (v === undefined ? opt : typeof v === 'number' && Number.isFinite(v));
   const s = (v: JsLike | undefined, max: number, opt = true) => (v === undefined ? opt : typeof v === 'string' && v.length <= max);
   switch (kind) {
@@ -467,7 +467,8 @@ function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
         && s(a.destCellKey, MAX_CELL_KEY) && s(a.cellName, MAX_CELL_KEY);
     case 'ai':
       return typeof a.package === 'string' && AI_PACKAGES.has(a.package) && s(a.target, MAX_RECORD_ID)
-        && s(a.destCellKey, MAX_CELL_KEY) && num(a.x) && num(a.y) && num(a.z);
+        && s(a.destCellKey, MAX_CELL_KEY) && num(a.x) && num(a.y) && num(a.z)
+        && (a.sneak === undefined || typeof a.sneak === 'boolean'); // finding 2062: the walk of somebody told to sneak
     case 'combat': return (a.on === undefined || typeof a.on === 'boolean') && s(a.target, MAX_RECORD_ID);
   }
   return orderArgsOk(kind, a); // OT3-291

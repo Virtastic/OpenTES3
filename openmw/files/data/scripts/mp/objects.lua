@@ -3765,7 +3765,8 @@ local function effectArgs(n)
         return { package = n.recordId, target = n.target, destCellKey = n.destCellKey, x = n.x, y = n.y, z = n.z,
             -- OT3-291: what the holder needs to rebuild the package (wander range, follow time)
             range = (tonumber(n.level) or 0) ~= 0 and math.floor(n.level) or nil,
-            duration = (tonumber(n.value) or 0) ~= 0 and n.value or nil }
+            duration = (tonumber(n.value) or 0) ~= 0 and n.value or nil,
+            sneak = n.on == true or nil } -- finding 2062
     elseif k == 'combat' then
         return { on = n.on == true, target = n.target }
     elseif k == 'aisetting' then -- OT3-291: recordId "set:fight" | "mod:hello" ...

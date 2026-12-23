@@ -621,6 +621,15 @@ local function actualSpeed(key, pos)
 end
 
 -- `r`: the actor's row of this frame (actors.readBody), `into`: a pose of its own to fill again.
+-- Finding 2062: WHO SNEAKS BECAUSE A SCRIPT SAID SO (Fargoth on his way to the stump). The simulator's body walked upright and
+-- a third faster than it should, and upright on every friend's screen: only the page whose script it was saw him crouch.
+actors.creeping = {} -- object id -> true
+function actors.setCreeping(obj, on)
+    local ok, id = pcall(function() return obj.id end)
+    if not ok or not mp.setForceSneak or on == (actors.creeping[id] == true) then return end
+    actors.creeping[id] = on or nil
+    pcall(mp.setForceSneak, obj, on)
+end
 local function actorPose(obj, r, into)
     local pos = r or obj.position
     local id = r and r.id or obj.id
@@ -649,6 +658,7 @@ local function actorPose(obj, r, into)
     if isNpc then running = animVel > 1.05 end -- the formula is clean: a run is 2-3x a walk
     if m then m.run = running end
     if running then flags = flags + 1 end
+    if actors.creeping[id] then flags = flags + 2 end -- finding 2062
     -- Posture (bits 4/5, the player pose's bits): an NPC fighting someone on the holder must
     -- look like it everywhere else -- weapon out, spell readied -- or a player takes damage
     -- from a body standing at ease. puppet.lua mirrors the stance; it still never swings.
@@ -1257,6 +1267,7 @@ local function effectsDelta(obj)
     return #out > 0 and out or nil
 end
 actors._aiDelta, actors._travelDelta, actors._effectsDelta = aiDelta, travelDelta, effectsDelta -- test handles
+actors._actorPose = actorPose
 
 -- ...and back onto the actor on a grant, before the engine's AI has run on it for long.
 local function applyScriptState(obj, a)
@@ -2553,7 +2564,7 @@ function actors.noteTravel(obj, dest, initial)
     end
     local body = withAddrOrFork({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
-        travel ={ x = dest.x, y = dest.y or 0, z = dest.z or 0 },
+        travel ={ x = dest.x, y = dest.y or 0, z = dest.z or 0, sneak = mp.isForceSneaking and mp.isForceSneaking(obj) or nil },
     }, obj)
     if not body then return end
     if actors.isHolderOf(cellKey) then mp.sendEvent('ActorAI', body) else outbox.send('ActorAI', body) end -- finding 1442
@@ -3444,6 +3455,7 @@ actors.handlers.MP_ActorAI = function(data)
         -- A scripted destination. On a puppet (AI off) it is state only; on the holder the
         -- actor walks there, which is the point.
         appliedTravel[refKeyOf(obj)] = travelKeyOf(data.travel.x, data.travel.y, data.travel.z)
+        if mp.isSystem() then actors.setCreeping(obj, data.travel.sneak == true) end
         pcall(function()
             obj:sendEvent('StartAIPackage', { type = 'Travel',
                 destPosition = util.vector3(data.travel.x, data.travel.y or 0, data.travel.z or 0) })
