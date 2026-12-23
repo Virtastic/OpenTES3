@@ -241,6 +241,10 @@ export function missedStageEnables(tables: EffectTables | undefined, refsById: R
 //   missedStageActs()  at the join, for whoever has the stage and no fact at all on the ref: the page went between the two reports.
 // Only what every listed writer of the stage does in the same words, to somebody with one place in the world, with no condition
 // and not through a started script (those are kept: finding 1156).
+// The join judges characters of any age, so it leaves out more: a move only while its stage is the quest's last (a script puts
+// Korst Wind-Eye back in the village later), and nobody who sells or trains: they stood there all along, and may be in the middle of something with
+// the player (Odral Helvi and Ranis Athrys give errands too).
+export const SERVES: ReadonlySet<string> = new Set(['adusamsi assurnarairan', 'odral helvi', 'ranis athrys', 'sovor trandel', 'tarvyn faren']);
 export interface StageActRef { cellKey: string; refKey: string; target: string; stage: string; op: StageAct['op'];
   /** `rotZ` in radians. */
   to?: { x: number; y: number; z: number; rotZ: number; destCellKey: string } }
@@ -271,7 +275,8 @@ export function missedStageActs(tables: EffectTables | undefined, refsById: Refs
   const reached = new Set([...Object.entries(journal).map(([q, i]) => `${q}:${i}`), ...(doc.journalLog ?? []).map((e) => `${String(e.q).toLowerCase()}:${e.i}`)]);
   return [...reached].filter((s) => tables.stageActs.has(s)).flatMap((stage) => {
     const at = stage.lastIndexOf(':'), quest = stage.slice(0, at), index = Number(stage.slice(at + 1));
-    return stageActRefs(tables, refsById, quest, index).filter((r) => doc.facts?.[r.cellKey]?.[r.refKey] === undefined
+    return stageActRefs(tables, refsById, quest, index).filter((r) => (r.op === 'move' ? journal[quest] === index : !SERVES.has(r.target))
+      && doc.facts?.[r.cellKey]?.[r.refKey] === undefined
       && !takenAwaySince(tables, r.target, quest, index, journal, CHANGES));
   });
 }

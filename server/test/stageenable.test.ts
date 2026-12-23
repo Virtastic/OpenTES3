@@ -12,7 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { buildEffectTables } from '../src/phase/effectcheck';
-import { gatedEnableRefs, journalHolds, missedGatedEnables, missedStageActs, missedStageEnables, stageActRefs, stageEnableRefs, startedGatedEnables, takenAwaySince } from '../src/phase/stageenable';
+import { gatedEnableRefs, journalHolds, missedGatedEnables, missedStageActs, missedStageEnables, SERVES, stageActRefs, stageEnableRefs, startedGatedEnables, takenAwaySince } from '../src/phase/stageenable';
 import { TestClient, tmpDataDir } from './helpers';
 
 const CAVE = "ilunibi, soul's rattle";
@@ -433,6 +433,11 @@ test('finding 1556: what the line itself does, the same in every line that write
   assert.deepEqual(missedStageActs(t, refsM, { journal: { A2_4_MiloGone: 1 } }).map((r) => r.target), ['mehra milo']);
   assert.deepEqual(missedStageActs(t, refsM, { journal: { a2_4_milogone: 1 }, facts: { [LIBRARY]: { [MEHRA_SCAN]: { t: 'dead' } } } }), [], 'their world has a say already');
   assert.deepEqual(missedStageActs(t, refsM, { journal: { a2_4_milogone: 20 }, journalLog: [{ q: 'a2_4_milogone', i: 1 }] }), [], 'she has gone on from there');
+  assert.deepEqual(missedStageActs(t, refsM, { journal: { a2_4_milogone: 5 }, journalLog: [{ q: 'a2_4_milogone', i: 1 }] }), [], 'the quest went on: wherever she is now is right');
+  const trainer = [...SERVES][0]!, t2 = buildEffectTables(JSON.parse(JSON.stringify(EFFECTS_M).replaceAll('tanar', trainer)));
+  const refs2 = (id: string) => refsM(id === trainer ? 'tanar' : id);
+  assert.deepEqual(stageActRefs(t2, refs2, 'q', 5).map((r) => r.target), [trainer], 'with the closed page\'s step');
+  assert.deepEqual(missedStageActs(t2, refs2, { journal: { q: 5 } }), [], 'at a login nobody who sells or trains goes');
 });
 
 for (const stored of [true, false]) test(`finding 1556: ${stored ? 'the stage comes from the closed page' : 'the page closed between the two reports'}: Mehra Milo is in the prison all the same, for this character`, async (t) => {

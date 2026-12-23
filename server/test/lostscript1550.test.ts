@@ -9,7 +9,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentTable } from '../src/core/content-table';
 import { buildEffectTables } from '../src/phase/effectcheck';
-import { stageActRefs } from '../src/phase/stageenable';
+import { missedStageActs, SERVES, stageActRefs } from '../src/phase/stageenable';
+import { factsOf } from './esmfacts';
 import { tmpDataDir } from './helpers';
 import { DREAMS, LAST_DREAM, RUNS_WHILE, SHARED_OUT, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
@@ -165,6 +166,15 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
   const placed = ['a2_4_milogone:1', 'bm_draugr:20', 'bm_draugr:100'].flatMap((x) => stageActRefs(effects, (id) => table.phaseRefsOf(id), x.split(':')[0]!, Number(x.split(':')[1])));
   assert.deepEqual(placed.map((r) => [r.target, r.op, r.to?.destCellKey]),
     [['mehra milo', 'move', 'ministry of truth, holding cells'], ['korst wind-eye', 'move', '-20,23'], ['tharsten heart-fang', 'move', 'skaal village, the greathall']]);
+  // At a login: nobody who sells or trains, by the records of the three games themselves (service flags).
+  const facts = await Promise.all(files.map(factsOf)), of = (id: string) => table.phaseRefsOf(id);
+  const serves = (id: string) => facts.some((f) => (f.npcs.get(id)?.services ?? 0) !== 0 || (f.npcs.get(id)?.travel.length ?? 0) > 0);
+  const stages = [...effects.stageActs.keys()].map((x) => { const at = x.lastIndexOf(':'); return { q: x.slice(0, at), i: Number(x.slice(at + 1)) }; });
+  const taken = stages.flatMap(({ q, i }) => stageActRefs(effects, of, q, i)).filter((r) => r.op === 'disable').map((r) => r.target);
+  assert.deepEqual([...new Set(taken.filter(serves))].sort(), [...SERVES].sort());
+  const login = stages.flatMap(({ q, i }) => missedStageActs(effects, of, { journal: { [q]: i } }));
+  assert.deepEqual(login.map((r) => r.target).filter((id) => SERVES.has(id)), []);
+  assert.deepEqual([login.filter((r) => r.op === 'move').length, login.length], [5, 33], 'as listed in the finding');
   for (const c of SHARED_OUT) {
     let there = 0;
     for (const id of c.dead) {
