@@ -191,10 +191,10 @@ async function uploadEsms(ctx, c) {
   await c.waitFor("!document.getElementById('lkwiz-pick').disabled", 10_000, `${c.name}: the three ownership boxes unlock the folder pick`);
   await c.click('#lkwiz-pick');
   const note = "String((document.getElementById('lkwiz-note')||{}).textContent||'')";
-  await c.waitFor(`/mwdata=1/.test(location.hash) || ${note}.length > 0 && /err/.test(document.getElementById('lkwiz-note').className)`, 120_000, `${c.name}: the upload finished or failed`);
+  await c.waitFor(`/mwdata=1/.test(location.hash + ' ' + (window.__omwBootFrag || '')) || ${note}.length > 0 && /err/.test(document.getElementById('lkwiz-note').className)`, 120_000, `${c.name}: the upload finished or failed`);
   const err = await c.eval(`(/err/.test((document.getElementById('lkwiz-note')||{}).className||'') ? ${note} : '')`).catch(() => '');
   assert.equal(err, '', `${c.name}: the locker refused the test-sized ESMs: ${err}`);
-  await c.waitFor('/mwdata=1/.test(location.hash)', 120_000, `${c.name}: ownership verified, the game reboots onto the server's copy`);
+  await c.waitFor(`/mwdata=1/.test(location.hash + ' ' + (window.__omwBootFrag || ''))`, 120_000, `${c.name}: ownership verified, the game reboots onto the server's copy`);
   ctx.log(`${c.name}: three ESMs uploaded and verified`);
 }
 

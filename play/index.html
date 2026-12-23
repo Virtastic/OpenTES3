@@ -5709,7 +5709,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                if (mcn) { ENV.OPENMW_MP_NAME = decodeURIComponent(mcn[1]); window.__omwSelfName = decodeURIComponent(mcn[1]); }
                if (lk) append('[mp] linked ' + decodeURIComponent(lk[1]) + ' to your account');
                if (er) append('[mp] sign-in failed: ' + decodeURIComponent(er[1]), 'err');
-               if (tk || lk || er) {
+               // Finding 2116: at every online start, a reload and the restart after the file check included, not only with a ticket.
+               if (tk || lk || er || lok) {
                  // KEEP THE FRAGMENT BEFORE ERASING IT FROM THE URL. The scrub exists so a
                  // single-use ticket cannot be replayed from history — but a world switch
                  // rebuilds the destination fragment from this one, and launcher.html ALWAYS

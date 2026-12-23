@@ -165,7 +165,7 @@ export default async function run(ctx) {
     assert.equal(nc.text, before.text, 'cancelling the folder dialog changed the message (a cancel is not an error)');
     await stillWizard('c');
     assert.equal(await page.eval(`document.getElementById('lkwiz-pick').disabled`), false, 'cancelling the folder dialog left the button disabled');
-    assert.equal(await page.eval(`String(location.hash).indexOf('mwdata=1')`), -1, 'the page rebooted onto the hosted data without ownership');
+    assert.equal(await page.eval(`(location.hash + ' ' + (window.__omwBootFrag || '')).indexOf('mwdata=1')`), -1, 'the page rebooted onto the hosted data without ownership');
 
     // ---------------------------------------------------------------- PART 2: what the server kept.
     // d. not an owner.

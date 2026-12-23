@@ -137,10 +137,10 @@ export default async function run(ctx) {
     const NEWBIE = `open${tag}`;
     const newbie = await signUp(ctx, idp, 'newbie', { id: `s243${tag}1`, username: `open_${tag}` }, NEWBIE);
     await newbie.waitFor(onGamePage, 120_000, 'the launcher handed off to the game page');
-    await newbie.waitFor(`/mwdata=1/.test(location.hash) || ${shown('lkwiz')}`, 120_000,
+    await newbie.waitFor(`/mwdata=1/.test(location.hash + ' ' + (window.__omwBootFrag || '')) || ${shown('lkwiz')}`, 120_000,
       'the locker gate answered (the hosted copy, or the upload wizard)');
     assert.equal(await newbie.eval(shown('lkwiz')), false, 'a never-invited account on an open beta must not be asked to upload');
-    await newbie.waitFor('/mwdata=1/.test(location.hash)', 120_000, 'the game reboots onto the server\'s copy');
+    await newbie.waitFor(`/mwdata=1/.test(location.hash + ' ' + (window.__omwBootFrag || ''))`, 120_000, 'the game reboots onto the server\'s copy');
     ctx.log('ok: no upload wizard; the game rebooted onto the hosted copy (mwdata=1)');
     await newbie.waitFor('window.omw.state.state === "Joined"', 420_000, 'newbie: Joined the world on the hosted files');
     await newbie.waitFor("(function(){var el=document.getElementById('loading');return !el || el.classList.contains('hide') || el.style.display === 'none';})()",
