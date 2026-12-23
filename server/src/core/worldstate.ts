@@ -595,6 +595,9 @@ export function privateSpawnSweep(s: { charId: string; at: number; by?: string; 
 
 type PrivateAsk = { id: number; charId: string; by: string; left: number; at: number; x: number; y: number; z: number; to?: number };
 
+/** Finding 1756: "Stay" this fresh belongs to the talk the last session was cut in. */
+const STAY_TALK_MS = 2 * 60_000;
+
 /** Finding 636: how long a counted spawn waits for a character who does not come back. */
 const COUNTED_SPAWN_TTL_MS = 60 * 24 * 3600_000;
 
@@ -4141,11 +4144,12 @@ export class WorldState {
   /** OT3-278: net refKey -> the private spawn's owner. */
   private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string; by?: string; pet?: true; owed?: true; uncounted?: true }>();
   /** Finding 746: this private spawn follows, or has followed, the character it was made for. Kept with
-   *  its row, so that it is known after a restart too. */
-  private async notePet(cellKey: string, refKey: string): Promise<void> {
+   *  its row, so that it is known after a restart too. `stays` (finding 1756): it was told to. */
+  private async notePet(cellKey: string, refKey: string, stays: boolean): Promise<void> {
     const s = this.privateSpawns.get(refKey), owner = (await this.cells.get(cellKey)).placed[refKey]?.owner;
     if (!s || !owner) return;
     s.pet = owner.pet = true;
+    if (stays) owner.stays = Date.now(); else delete owner.stays;
     s.at = owner.at = Date.now();
     this.cells.markDirty(cellKey);
   }
@@ -4745,6 +4749,17 @@ export class WorldState {
     // reporting its puppet's record follow was refused here (and noted for moderation), no claim
     // ever named the buyer, and finding 270's exemption never fired.
     const ownPet = ownPrivateSpawnClaim(this.privateSpawns.get(ref.key), player.charId);
+    // Finding 1756: BUT NOT AFTER "STAY". A page that builds its copy anew (a reload, another computer, a walk away and back) reads
+    // the follow off its record again, and the pet walked after its owner. Once told to stay, only a talk with it takes it along. The
+    // page takes the follow off its copy (scriptorders.lua), so that a later "Come" is a change it reports. A talk the last session was
+    // cut in vouches for a "Come" (finding 1442), but not when "Stay" was said in it: a page reloaded right after the word.
+    const stays = follow !== undefined && ownPet && !this.talkingTo?.(ref.key, player.id) && !this.followedBy.has(ref.key)
+      ? (await this.cells.get(cellKey)).placed[ref.key]?.owner?.stays : undefined;
+    if (stays !== undefined && (Date.now() - stays < STAY_TALK_MS || !this.agreedAsLineDied(player, cellKey, ref))) {
+      log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'the pet was told to stay', key: ref.key });
+      player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: 'follower_owned' });
+      return;
+    }
     // Finding 1431: or somebody else's line gave it to them (Relam Arinith hands over Rabinna: core/handovers.ts).
     if (follow !== undefined && !ownPet && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id
       && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
@@ -4772,7 +4787,8 @@ export class WorldState {
     }
     if (follow === undefined) {
       if (this.followedBy.get(ref.key)?.charId !== player.charId) return; // not yours to dismiss (by character: finding 1442)
-      if (ownPet) await this.notePet(cellKey, ref.key); // before the sweep can find it without a claim
+      // Before the sweep can find it without a claim. An end that no talk with it explains is not "Stay" (finding 1756).
+      if (ownPet) await this.notePet(cellKey, ref.key, this.talkingTo?.(ref.key, player.id) === true || this.talkedBeforeDrop?.(ref.key, player, 'follow') === true);
       this.followedBy.delete(ref.key);
       await this.storeFollow(cellKey, ref.key);
       this.ghosts.release(player.id, 'follow', ref.key); // OT3-274
@@ -4838,7 +4854,7 @@ export class WorldState {
       }
       this.followedBy.set(ref.key, { ref, cellKey, follow, charId: player.charId, at: Date.now(), ...(escort ? { escort } : {}) });
       await this.storeFollow(cellKey, ref.key, { charId: player.charId, ...(escort ? { escort } : {}) });
-      if (ownPet) { await this.notePet(cellKey, ref.key); this.reconcileOwnTags(); } // finding 744: it goes with them from now
+      if (ownPet) { await this.notePet(cellKey, ref.key, false); this.reconcileOwnTags(); } // finding 744: it goes with them from now
       this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
