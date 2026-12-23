@@ -8553,7 +8553,8 @@ do
   check('finding 563: the MP_OpenDialogue handler is where this test expects it', chunk ~= nil)
   if chunk then
     local env = setmetatable({ I = { UI = omwui.interface }, shared = require('scripts.mp.shared'),
-      core = { getRealTime = function() return 50 end }, arrestDialoguePending = false, dialogueWith = nil }, { __index = _G })
+      core = { getRealTime = function() return 50 end }, arrestDialoguePending = false, dialogueWith = nil,
+      downedUi = { controlHold = { onMoved = function() end } } }, { __index = _G })
     setfenv(chunk, env)
     local arrest = chunk()
     local guard = { id = 'g1', isValid = function() return true end }
@@ -36204,7 +36205,21 @@ do
       .onStage('tr_sothasil', 70)
     check('controls that are on are left alone', sets == 0)
   end
+  if okCH then
+    -- Finding 2143: a Follow, an invite, a staff move or /stuck in mid-speech; the script stays behind.
+    local on, waiting, creating = false, false, false
+    local h = CH.new({ getControls = function() return on end, setControls = function(v) on = v end,
+      isWaiting = function() return waiting end, isCreating = function() return creating end })
+    check('finding 2143: moved by the server in the middle of a speech, the player can walk', type(h.onMoved) == 'function' and h.onMoved() == true and on == true)
+    check('...controls that are on are left alone', type(h.onMoved) == 'function' and h.onMoved() == false and on == true)
+    on, waiting = false, true
+    check('...a body in the death wait gets them at its respawn', type(h.onMoved) == 'function' and h.onMoved() == false and on == false)
+    waiting, creating = false, true
+    check('...and a character still in creation keeps them off', type(h.onMoved) == 'function' and h.onMoved() == false and on == false)
+  end
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local mv = pl:match('MP_OrderedMove = function%(%)(.-)\n        end,')
+  check('finding 2143: player.lua asks it at every move the server orders', mv ~= nil and mv:find('downedUi.controlHold.onMoved', 1, true) ~= nil)
   check('player.lua: every journal change of this engine asks it', pl:find('pcall(downedUi.controlHold.onStage, questId, stage)', 1, true) ~= nil)
   check('controlhold.lua is packed into openmw.data',
     io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/controlhold.lua', 1, true) ~= nil)

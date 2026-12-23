@@ -1189,6 +1189,7 @@ downedUi.controlHold = require('scripts.mp.controlhold').new({
     getControls = function() return types.Player.getControlSwitch(self, types.Player.CONTROL_SWITCH.Controls) end,
     setControls = function(on) types.Player.setControlSwitch(self, types.Player.CONTROL_SWITCH.Controls, on) end,
     isWaiting = function() return downedUi.death.isWaiting() end,
+    isCreating = function() return not types.Player.isCharGenFinished(self) end, -- finding 2143
 })
 -- OT3-296: on-screen touch controls (scripts/mp/touch.lua). The page sends touch:<op>; the
 -- tick runs after playercontrols (mp.omwscripts is attached after the builtins) and before
@@ -2665,6 +2666,7 @@ local script = {
         -- Finding 804: the server moves us (a Follow, an invite, a staff move, a respawn).
         MP_OrderedMove = function()
             pcall(shared.closeOwnedWindows, I.UI, true)
+            pcall(downedUi.controlHold.onMoved) -- finding 2143: the script that held them stays behind
         end,
         MP_OpenDialogue = function(data)
             local target = data and data.target
