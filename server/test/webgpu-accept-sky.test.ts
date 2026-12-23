@@ -312,7 +312,7 @@ test('OT3-249: the chargen leg waits for the prison ship by the mirror\'s lower-
   assert.equal(CHARGEN.shipKey, CHARGEN.ship.toLowerCase());
   const shared = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'shared.lua'));
   srcMatch(shared, /return string\.lower\(cell\.name\)/, 'shared.cellKeyOf lower-cases an interior');
-  srcMatch(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,600}mp\.set\('cell', tostring\(key\)\)/,
+  srcMatch(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,700}mp\.set\('cell', tostring\(key\)\)/,
     'the page cell mirror is cellKeyOf');
   const { text } = scenario('s1000');
   srcMatch(text, /toLowerCase\(\) === \$\{JSON\.stringify\(CHARGEN\.shipKey\)\}/);
@@ -408,7 +408,7 @@ test('OT3-250: s1001 stands at the Seyda Neen docks knee-deep and in a flooded i
   const d = Math.hypot(WATER_CABIN_LOOK.x - WATER_INTERIOR.at.x, WATER_CABIN_LOOK.y - WATER_INTERIOR.at.y);
   assert.ok(d > 120 && d < 300, `the furniture across the cabin (${Math.round(d)} u)`);
   assert.ok(Math.hypot(WATER_SHIP.x - WATER_SPOTS.wade.x, WATER_SHIP.y - WATER_SPOTS.wade.y) < 2000);
-  const esm = join(ROOT, 'play', 'mwdata', 'Morrowind.esm');
+  const esm = join(process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata'), 'Morrowind.esm');
   if (!existsSync(esm)) return; // the records below are read from the retail data when it is here
   const { cells, heightAt } = esmLookup(esm);
   const cabin = cells.get(WATER_INTERIOR.cell);

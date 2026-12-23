@@ -26,7 +26,7 @@ import { tmpDataDir } from './helpers';
 const ROOT = join(import.meta.dirname, '..', '..');
 const SCENARIO = join(ROOT, 'wasm-build', 'mp-scenarios', 's198-party-kill-credit.mjs');
 const opts = existsSync(SCENARIO) ? {} : { skip: 'wasm-build/ is not part of the server image' };
-const MWDATA = process.env.MWDATA_DIR ?? join(ROOT, 'play', 'mwdata');
+const MWDATA = process.env.MWDATA_DIR ?? process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata');
 
 // The journal records of the two quests the scenario writes, as phase-quests.json lists them
 // (Morrowind.esm). The last test checks this against the retail data when it is on the box.

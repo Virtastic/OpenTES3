@@ -50,7 +50,7 @@ test('row 45: only small vanilla flora meshes, each present in the retail Morrow
   const meshes = [...(list[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(meshes, ['meshes/f/flora_grass_02.nif', 'meshes/f/flora_grass_03.nif', 'meshes/f/flora_grass_04.nif',
     'meshes/f/flora_bc_fern_03.nif', 'meshes/f/flora_bc_fern_04.nif']);
-  const bsa = join(root, 'play/mwdata/Morrowind.bsa');
+  const bsa = join(process.env.OMW_MWDATA ?? join(root, 'play/mwdata'), 'Morrowind.bsa');
   if (!existsSync(bsa)) return;
   const d = readFileSync(bsa);
   const n = d.readUInt32LE(8), names = 12 + 8 * n, base = names + 4 * n, have = new Set<string>();

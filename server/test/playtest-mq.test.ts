@@ -32,7 +32,7 @@ const LIB = join(WB, 'playtest-mq.mjs');
 const PT = join(WB, 'playtest.mjs');
 const SCENARIO = join(WB, 'mp-scenarios', 's996-playtest-main-quest-parties.mjs');
 const opts = existsSync(LIB) ? {} : { skip: 'wasm-build/ is not part of the server image' };
-const MWDATA = process.env.MWDATA_DIR ?? join(ROOT, 'play', 'mwdata');
+const MWDATA = process.env.MWDATA_DIR ?? process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;

@@ -78,7 +78,7 @@ test('the ash storm and the blight carry retail Morrowind.ini values (OT3-1009)'
 // OT3-1065 pass 332: Bloodmoon's cloud pictures are Tx_BM_Sky_*. The cfgs named Tx_Sky_Snow and Tx_Sky_Blizzard, which are in no
 // retail archive: the engine then draws its magenta warning picture as the clouds of every snowfall.
 test("snow and blizzard name Bloodmoon's cloud pictures, and every weather's picture is in a retail archive", opts, () => {
-  const archives = ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((a) => join(ROOT, 'play', 'mwdata', a)).filter((p) => existsSync(p));
+  const archives = ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((a) => join(process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata'), a)).filter((p) => existsSync(p));
   const names = archives.map((p) => { // a TES3 archive starts with its directory: 12 bytes, 12 a file, then the names
     const fd = openSync(p, 'r'), head = Buffer.alloc(12);
     readSync(fd, head, 0, 12, 0);
@@ -100,7 +100,7 @@ test("snow and blizzard name Bloodmoon's cloud pictures, and every weather's pic
 
 // OT3-1065 pass 332: the cfgs said "Blizzard", which is no Sound record: every blizzard was silent. Bloodmoon's is "BM Blizzard".
 test('every ambient loop and rain sound of a weather is a Sound record of the retail files', opts, (t) => {
-  const esms = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((e) => join(ROOT, 'play', 'mwdata', e));
+  const esms = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((e) => join(process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata'), e));
   for (const cfg of CFGS) assert.equal(fallbacks(readFileSync(join(ROOT, cfg), 'utf8')).get('Weather_Blizzard_Ambient_Loop_Sound_ID'), 'BM Blizzard', cfg);
   if (!esms.every((p) => existsSync(p))) return t.diagnostic('no retail files here: only the name was checked');
   const sounds = new Set<string>();

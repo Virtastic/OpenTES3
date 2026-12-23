@@ -121,7 +121,7 @@ test('OT3-1414: the CLI reports a players.db copy and never writes it', async ()
 });
 
 test('OT3-1414: the retail masters give the vampire abilities (skipped without play/mwdata)', async (t) => {
-  const dir = join(HERE, '..', '..', 'play', 'mwdata');
+  const dir = process.env.OMW_MWDATA ?? join(HERE, '..', '..', 'play', 'mwdata');
   if (!existsSync(join(dir, 'Morrowind.esm'))) return t.skip('no retail data');
   // @ts-ignore -- a plain .mjs tool, no declaration file
   const { abilitiesFromEsms } = await import('../tools/scan-ability-inflation.mjs') as { abilitiesFromEsms: (f: string[]) => AbilityMap };

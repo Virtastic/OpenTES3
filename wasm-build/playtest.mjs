@@ -186,7 +186,9 @@ function payHelper(ledger, writer, helper, questId, idx) {
  * "adjacent"`, restated from the quest's row of phase-quests.json:
  *   own     never handed on: the other answer of a Choice (094), an ending from an ending (093), a dream
  *           (108), a body stage (110), a journey (111), an ending past another answer's (473), a reward
- *           that differs by answer or character (504), an ending that needs a death a lower one does not (505)
+ *           that differs by answer or character (504), an ending that needs a death a lower one does not (505),
+ *           a stage of one side of the story for a member on neither or the other (1272: Raven Rock's ColonySide,
+ *           `globals` = the member's own, 0 for one not named), a deadline each engine keeps by itself (1290, '*')
  *   gap     behind the writer with stages between that they have not played. A member who stood where the
  *           writer stood, or past it, skips nothing the writer did not (471); a stage nothing in the game
  *           writes (503) or the other arm of the same if/else (OT3-1463) is never between
@@ -195,7 +197,7 @@ function payHelper(ledger, writer, helper, questId, idx) {
  * scripts the member runs; a script's stage with no journal text (`unlisted`) counts as a stage between
  * only when it changes the world, which the row does not say.
  */
-export function creditRule(row, have, idx, writerWas) {
+export function creditRule(row, have, idx, writerWas, globals = {}) {
   const has = (field, s) => (row[field] ?? []).includes(s);
   const together = (field, a, b) => (row[field] ?? []).some((g) => g.includes(a) && g.includes(b));
   const goesOn = (a, b) => {
@@ -211,7 +213,8 @@ export function creditRule(row, have, idx, writerWas) {
     return Object.entries(row.globals?.[s]?.set ?? {}).some(([g, v]) => row.branches.some((o) => (row.globals?.[o]?.set?.[g] ?? v) !== v));
   };
   const own = (s) => has('dreams', s) || has('body', s) || has('journey', s) || has('pick', s) || picked(s);
-  if (together('choices', have, idx) || own(idx) || (has('branches', have) && has('branches', idx) && !goesOn(have, idx))) return { kind: 'own', skipped: [] };
+  const offSide = Object.entries(row.globals?.[idx]?.side ?? {}).some(([g, may]) => !may.includes(globals[g] ?? 0));
+  if (together('choices', have, idx) || offSide || row.clock?.[idx] === '*' || own(idx) || (has('branches', have) && has('branches', idx) && !goesOn(have, idx))) return { kind: 'own', skipped: [] };
   const between = (row.stages ?? []).filter((s) => s > have && s < idx && !has('unwritten', s) && !together('alternatives', s, idx));
   const inStep = writerWas !== undefined && writerWas !== null && have >= writerWas;
   if (inStep && between.some((s) => together('endings', s, idx))) return { kind: 'own', skipped: [] };

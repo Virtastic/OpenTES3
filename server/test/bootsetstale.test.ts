@@ -22,7 +22,7 @@ const INDEX = join(ROOT, 'play', 'index.html');
 const LIB = join(ROOT, 'wasm-build', 'mp-scenarios', '_bootset.mjs');
 const S1683 = join(ROOT, 'wasm-build', 'mp-scenarios', 's1683-record-bootset.mjs');
 const skip = existsSync(INDEX) && existsSync(LIB) ? false : 'play/ or wasm-build/ is not part of the server image';
-const ESM = join(ROOT, 'play', 'mwdata', 'Morrowind.esm');
+const ESM = join(process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata'), 'Morrowind.esm');
 const SHIP = 'imperial prison ship';
 
 const lib = async () => import(pathToFileURL(LIB).href);

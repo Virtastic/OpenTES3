@@ -45,7 +45,7 @@ test('content table: refSoul by the world\'s ref key, re-keyed into the content 
 });
 
 // The retail data really holds them (skipped without play/mwdata, as the peer image build has none).
-const MW = join(import.meta.dirname, '..', '..', 'play', 'mwdata', 'Morrowind.esm');
+const MW = join(process.env.OMW_MWDATA ?? join(import.meta.dirname, '..', '..', 'play', 'mwdata'), 'Morrowind.esm');
 test('scan: the retail Morrowind.esm places filled gems on the Balmora Mages Guild\'s shelves (OT3-974)', { skip: !existsSync(MW) && 'no play/mwdata' }, async () => {
   const { readRecords, sub, zstr } = await import('../tools/esm-reader.mjs' as string) as {
     readRecords: (f: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; sub: (r: unknown, k: string) => Buffer | undefined; zstr: (b?: Buffer) => string;

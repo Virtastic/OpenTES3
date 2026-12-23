@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 // @ts-expect-error plain ESM tool, no types
 import { readRecords, zstr, sub, decode } from '../tools/esm-reader.mjs';
 // @ts-expect-error plain ESM tool, no types
@@ -18,7 +19,7 @@ import type { Player } from '../src/core/players';
 import type { LValue } from '../src/proto/lser';
 
 const OVERRIDES = fileURLToPath(new URL('../tools/script-class-overrides.json', import.meta.url));
-const TRIB = fileURLToPath(new URL('../../play/mwdata/Tribunal.esm', import.meta.url));
+const TRIB = join(process.env.OMW_MWDATA ?? fileURLToPath(new URL('../../play/mwdata', import.meta.url)), 'Tribunal.esm');
 const SEWER = 'old mournhold: forgotten sewer';
 const TABLE: Record<string, number> = { [SEWER]: 0, 'old mournhold: temple sewers west': -1500 };
 
