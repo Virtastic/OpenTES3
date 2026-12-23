@@ -302,11 +302,10 @@ export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknow
   { cellKey: SN, doc: {
     placed: { 'n:5003': { netId: 5003, recordId: 'iron boots', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 2, byAccount: 'cleo', stolen: { from: '@cleo', marks: [{ item: 'iron boots', owner: 'arrille', count: 1 }] } } },
     stuckArrows: { [K(9407, 1)]: { '@bram': { 'iron arrow': 2 } } },
-    leftOn: { [K(9407, 1)]: { '@ava': [{ id: 'rh_heavy', n: 2 }] } }, // finding 1721: a rollback only leaves it waiting
+    leftOn: { [K(9407, 1)]: { '@ava': [{ id: 'rh_heavy', n: 2 }] }, [K(9409, 1)]: { '@ava': [{ id: 'rh_glove', n: 1 }] } }, // finding 1721: a rollback only does not show what they had put on the body
     forkCorpses: { [K(100, 1)]: { gifts: { '@ava': ['rh_gift'] } }, [K(9425, 1)]: oldBody(), [K(9426, 1)]: oldBody() }, // finding 1840
     actorDeaths: { [K(9407, 1)]: { paid: { '@ava': ['rh_quest_item'] } } }, // finding 1841
     farBodies: { [K(9408, 1)]: { '@ava': { from: EMPTY_CELL, x: 1, y: 2, z: 3, rotZ: 0, at: 1 } } }, // finding 1143: a rollback only stops showing the body
-    leftOn: { [K(9409, 1)]: { '@ava': [{ id: 'rh_glove', n: 1 }] } }, // finding 1721: a rollback only does not show what they had put on the body
     drawnOff: { [K(9425, 1)]: 1 }, // finding 1472: a rollback only leaves them where a fight drew them
   } },
 ];
