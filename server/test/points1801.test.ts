@@ -27,7 +27,7 @@ function credit(tables: never, quest: string, from: number, to: number) {
   return { s, told, write: () => s.write('lead', quest, to) };
 }
 
-test('1801: a friend who is no member gets the points and no rank; a member both; one thrown out nothing', () => {
+test('1801: a friend who is no member gets the points and no rank; a member both; so does one thrown out (finding 2370), who stays out', () => {
   const { s, told, write } = credit({ stages: {}, unattributed: [], quests: Q({ redoran: 5 }, ['redoran']) } as never, 'q', 10, 100);
   s.docOf('stranger').factions = {};
   s.docOf('member').factions = { redoran: { rank: 2, reputation: 7 } };
@@ -35,12 +35,12 @@ test('1801: a friend who is no member gets the points and no rank; a member both
   write();
   assert.deepEqual(s.docOf('stranger').factions, { redoran: { rank: 0, reputation: 5 } });
   assert.deepEqual(s.docOf('member').factions, { redoran: { rank: 3, reputation: 12 } });
-  assert.deepEqual(s.docOf('thrownout').factions, { redoran: { rank: 2, reputation: 7, expelled: true } });
+  assert.deepEqual(s.docOf('thrownout').factions, { redoran: { rank: 3, reputation: 12, expelled: true } });
   assert.equal(told['stranger']!.length, 1);
   const [t] = told['stranger']!;
   assert.deepEqual([t!.rank, t!.reputation, t!.add.rank, t!.add.reputation, t!.add.join], [0, 5, 0, 5, undefined], 'nobody is made a member');
   assert.deepEqual(told['member']!.map((x) => [x.rank, x.reputation, x.add.rank, x.add.reputation]), [[3, 12, 1, 5]]);
-  assert.deepEqual(told['thrownout'], []);
+  assert.deepEqual(told['thrownout'], [{ factionId: 'redoran', rank: 3, reputation: 12 }], 'nothing in it says they are back, or out');
   // The next one on top, and a rank a line raises never makes a member.
   const again = credit({ stages: {}, unattributed: [], quests: Q({ redoran: 5 }) } as never, 'q', 10, 100);
   again.s.docOf('stranger').factions = { redoran: { rank: 0, reputation: 5 } };

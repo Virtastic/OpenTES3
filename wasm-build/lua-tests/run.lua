@@ -6959,6 +6959,19 @@ do
   st.q.tick(120)
   check('finding 1282: thrown out before it came: the guild gives nothing and is told so', st.rank.temple == 3 and st.rep.temple == 20
     and st.out.temple == true and #st.sent() == 1 and st.sent()[1].expelled == true)
+  -- Finding 2370: ...and one the server knew of: the figures come as they are, nothing said about being out.
+  st = member(3, 20)
+  st.out.temple = true
+  st.q.tick(120)
+  st.q.handlers.MP_FactionUpdate({ factionId = 'temple', rank = 4, reputation = 30 })
+  st.q.tick(140)
+  local last = st.sent()[#st.sent()]
+  check('finding 2370: thrown out, and the friend\'s step waits for the day we are back', st.rank.temple == 4 and st.rep.temple == 30
+    and st.out.temple == true and last.rank == 4 and last.reputation == 30 and last.expelled == true, st.rank.temple .. '/' .. st.rep.temple)
+  st.out.temple = nil
+  st.q.handlers.MP_FactionUpdate({ factionId = 'temple', rank = 4, reputation = 35 })
+  st.q.tick(160)
+  check('finding 2370: ...and one that crosses our amends throws nobody out again', st.out.temple == nil and st.rep.temple == 35)
   -- Finding 1801: a friend's step gives points with a guild we are not in.
   st = page()
   st.q.tick(100)

@@ -1682,14 +1682,17 @@ export class Quests {
   /** OT3-1063 (finding 086): the faction standing a credited stage gives (FG_SilenceMagistrate
    *  100's "ModPCFacRep 10", the Blades' PCRaiseRank). The member's journal now says the quest is
    *  done, so the giver will never give it them again: without this the guild's reward for the
-   *  quest was lost for good. A rank is raised only for a member in good standing (the dialogue that
-   *  raises it is filtered to members) and never goes past the faction's last. The points go to whoever is
-   *  not thrown out (finding 1801: Aengoth's helm gives +5 with Redoran, im_kilaya's slave +10 with the
+   *  quest was lost for good. A rank is raised only for a member (the dialogue that
+   *  raises it is filtered to members) and never goes past the faction's last. The points go to anybody
+   *  (finding 1801: Aengoth's helm gives +5 with Redoran, im_kilaya's slave +10 with the
    *  Twin Lamps, and no line asks for membership; the page tells such points since finding 1160). The server
    *  writes the doc and sends the member's client the new state (its applier caches it, so the
    *  client's next diff echoes nothing).
    *  Finding 1282: and the credit alone (`add`), which the client lays on what it has: both hand something in to
-   *  the same guild master, and our numbers do not hold what they earned within the last second. */
+   *  the same guild master, and our numbers do not hold what they earned within the last second.
+   *  Finding 2370: ONE THROWN OUT GETS BOTH TOO, for the day they are taken back, as PCRaiseRank and ModPCFacRep have it. Alone
+   *  they could not have finished the errand, and had it left to do; credited, its points were lost for good, and the Imperial
+   *  Legion and the Temple have hardly more points than their last ranks ask for. They stay out: only their own amends end that. */
   private creditStanding(m: Player, questId: string, idx: number): void {
     const st = this.ctx.stageStanding?.(questId.toLowerCase(), idx);
     if (!st) return;
@@ -1712,7 +1715,6 @@ export class Quests {
       }
       for (const f of new Set([...Object.keys(st.rep), ...st.raise])) {
         const had = doc.factions?.[f];
-        if (had?.expelled === true) continue;
         if (!had || had.rank < 1) {
           const add = st.rep[f] ?? 0;
           if (add <= 0) continue;
@@ -1741,10 +1743,12 @@ export class Quests {
         gifts.push({ k, at: Date.now(), factionId: c.factionId, rank: c.rank, add: { k, q: questId.toLowerCase(), i: idx, rank: c.rank - (joined ? 1 : had?.rank ?? 0), reputation: (c.reputation ?? 0) - (had?.reputation ?? 0),
           ...(joined ? { join: true } : {}), ...(typeof max === 'number' ? { max } : {}) } });
       }
-      listStanding(doc, gifts); // finding 1385
+      listStanding(doc, gifts.filter((g) => !before.get(g.factionId)?.expelled)); // finding 1385
     }, 'now');
     for (const [n, c] of changed.entries()) {
-      m.peer.sendEvent('FactionUpdate', { ...c, add: gifts[n]!.add });
+      // Finding 2370: a page lays nothing on what a faction that threw it out holds (`add`): it takes the figures as they are. Without
+      // `expelled`, which it then leaves alone: the amends may be on their way to us.
+      m.peer.sendEvent('FactionUpdate', c.expelled === true ? { factionId: c.factionId, rank: c.rank, reputation: c.reputation ?? 0 } : { ...c, add: gifts[n]!.add });
       const given = this.rankGiven.get(m) ?? new Map<string, { rank: number; at: number }>();
       this.rankGiven.set(m, given.set(c.factionId, { rank: c.rank, at: Date.now() }));
       log('info', 'quest.party_credit_standing', { questId, index: idx, to: m.name, faction: c.factionId, rank: c.rank, reputation: c.reputation });

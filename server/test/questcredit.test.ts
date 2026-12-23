@@ -459,14 +459,14 @@ test('party credit hands on the faction standing the stage gives (finding 086)',
   assert.equal(w.journalOf('mate').FG_SilenceMagistrate, 100);
   assert.deepEqual(w.players.getCached('mate')?.factions?.['fighters guild'], { rank: 3, reputation: 30 });
   assert.deepEqual(unnamed(w.events('mate', 'FactionUpdate')), [{ factionId: 'fighters guild', rank: 3, reputation: 30, add: { q: 'fg_silencemagistrate', i: 100, rank: 0, reputation: 10, max: 10 } }]);
-  assert.equal(w.events('out', 'FactionUpdate').length, 0, 'an expelled member gets no standing');
-  assert.equal(w.players.getCached('out')?.factions?.['fighters guild']?.reputation, 5);
+  assert.deepEqual(w.players.getCached('out')?.factions?.['fighters guild'], { rank: 2, reputation: 15, expelled: true }, 'finding 2370: kept for the day they are taken back');
+  assert.deepEqual(w.events('out', 'FactionUpdate').map((e) => e.body), [{ factionId: 'fighters guild', rank: 2, reputation: 15 }], 'and a page keeps its own word on being thrown out');
   assert.equal(w.events('lead', 'FactionUpdate').length, 0, 'the writer had it from their own dialogue');
   w.quests.handleEvent(lead, 'JournalEntry', entry('A1_4_MuzgobInformant', 25));
   assert.deepEqual(w.players.getCached('mate')?.factions?.blades, { rank: 5 });
   assert.equal(w.events('mate', 'FactionUpdate').length, 2);
   assert.equal(w.journalOf('out').A1_4_MuzgobInformant, 25);
-  assert.equal(w.events('out', 'FactionUpdate').length, 0, 'a rank already at the faction\'s last is not raised');
+  assert.equal(w.events('out', 'FactionUpdate').length, 1, 'a rank already at the faction\'s last is not raised');
   await w.close();
 });
 

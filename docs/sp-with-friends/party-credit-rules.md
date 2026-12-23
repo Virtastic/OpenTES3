@@ -55,7 +55,7 @@ Never "between": the other arm of the same if/else (OT3-1463, 63 pairs), and a s
 | Open menu | 436 | the choice menu the stage's line opened, for the member to answer (`creditMenu`) | not counted |
 | Topics | 085, 470 | the topics the stage's line adds, the topic it stands under and the topics its text links (as the engine teaches whoever reads it) | 2637 |
 | Story globals | 087, 465, 1271 | set/add of story globals (never time, client, body or world globals); a count once per writer (ledger `creditedItems`); a global the line only asks for is raised to the writer's (`need`) | 122, 12 with `need` |
-| Faction standing | 086, 1855 | reputation and PCRaiseRank by the lines a member can hear, members in good standing only, capped at the last rank | 387 |
+| Faction standing | 086, 1801, 1855, 2370 | reputation and PCRaiseRank by the lines a member can hear, also to a member who is thrown out (who stays out); a rank to members only, capped at the last | 387 |
 | Faction join | 088 | PCJoinFaction (never a faction that expelled them; a rank is kept) | 6 |
 | Items | 095, 096, 098, 504 | what every line a member can hear gives (never gold), once per line and item (ledger `creditedItems`), never lost on a drop | 438 |
 | Own hand-in | 1620 | where the line stays open to whoever still holds what it takes (`handIn`), a member who holds it is credited with the stage and not with its items or speaker locals: their own hand-in pays | 3 |
