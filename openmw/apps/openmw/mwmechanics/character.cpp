@@ -20,6 +20,7 @@
 #include "character.hpp"
 
 #include <array>
+#include <chrono>
 #include <unordered_set>
 
 #include <components/debug/debuglog.hpp>
@@ -1913,8 +1914,18 @@ namespace MWMechanics
         {
             // OT3-2705: a copy's shot never enters the states above.
             const auto at = [&](const char* key) { return mAnimation->getTextKeyTime(mCurrentWeapon + ": shoot " + key); };
-            mAnimation->setPitchFactor(MWMP::copyAimFactor(mAnimation->getCurrentTime(mCurrentWeapon), at("start"),
-                at("min attack"), at("follow start"), at("follow stop"), mWeaponType == ESM::Weapon::MarksmanCrossbow));
+            const float factor = MWMP::copyAimFactor(mAnimation->getCurrentTime(mCurrentWeapon), at("start"),
+                at("min attack"), at("follow start"), at("follow stop"), mWeaponType == ESM::Weapon::MarksmanCrossbow);
+            mAnimation->setPitchFactor(factor);
+#ifdef OMW_TEST_HOOKS
+            static std::chrono::steady_clock::time_point said; // s2187: one line a second at most, for all copies
+            if (const auto now = std::chrono::steady_clock::now(); factor > 0.99f && now - said >= std::chrono::seconds(1))
+            {
+                said = now;
+                Log(Debug::Info) << "[mp] copy aims " << mCurrentWeapon << " "
+                                 << osg::RadiansToDegrees(mPtr.getRefData().getPosition().rot[0]);
+            }
+#endif
         }
 
         mAnimation->setAccurateAiming(mUpperBodyState > UpperBodyState::WeaponEquipped);
@@ -2906,7 +2917,11 @@ namespace MWMechanics
         {
             // OT3-2679: it died before anybody here looked (mp.layDead): the body lies there. It does not fall
             // now, and Actors::killDeadActors has it say nothing.
-            if (mPtr.getClass().getCreatureStats(mPtr).isDeathAnimationFinished())
+            const bool lies = mPtr.getClass().getCreatureStats(mPtr).isDeathAnimationFinished();
+#ifdef OMW_TEST_HOOKS
+            Log(Debug::Info) << "[mp] death " << (lies ? "lies " : "falls ") << mPtr.getCellRef().getRefId(); // s2187
+#endif
+            if (lies)
             {
                 playRandomDeath(1.f);
                 resetCurrentIdleState();

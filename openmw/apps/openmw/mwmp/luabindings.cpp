@@ -2757,7 +2757,12 @@ namespace MWMP
                         }
                     }
                     const float z = hinge.z() + away.z();
-                    if (std::hypot(away.x(), away.y()) < reach + 48.f && z < top && z + 144.f > foot) // a body's size
+                    const bool inReach = std::hypot(away.x(), away.y()) < reach + 48.f && z < top && z + 144.f > foot; // a body
+#ifdef OMW_TEST_HOOKS
+                    Log(Debug::Info) << "[mp] door " << (inReach ? "swings " : "stands ") << target.getCellRef().getRefId()
+                                     << (open ? " open" : " shut"); // s2187
+#endif
+                    if (inReach)
                     {
                         world->activateDoor(target, open ? MWWorld::DoorState::Opening : MWWorld::DoorState::Closing);
                         return;
