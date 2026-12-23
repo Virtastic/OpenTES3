@@ -396,7 +396,8 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          `canSkip`), so it can never wave through the base game or the media. Its label is
          built from the rows actually missing: "Continue without Tribunal & Bloodmoon". -->
     <button class="wz-btn wz-alt" id="lkwiz-skip" type="button" style="display:none">Continue without the expansions</button>
-    <p class="wz-note" id="lkwiz-note"></p>
+    <button class="wz-btn wz-alt" id="lkwiz-back" type="button">Back</button>
+    <p class="wz-note" id="lkwiz-note" role="status"></p>
     <p class="wz-fine">Your browser asks you to confirm the folder. Only Morrowind's own game files are
        read from it — plugins, archives, music, videos and voices. Nothing else is touched or uploaded,
        and what we store stays private to you, used only to stream your own game back to you.</p>
@@ -7657,7 +7658,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              // base game or the media — and it is a plain text link rather than a second gold
              // button, because "add my expansions" is still the action being recommended.
              //
-             // This is also the wizard's only way OUT — it is a modal with no close control. The
+             // For such a player this is the way ON; the way out is Back, below. The
              // checklist is re-offered on EVERY launch until the files are actually uploaded
              // (see the boot gate below), which is what keeps "I will do it later" possible;
              // this link is what stops that offer from being a wall.
@@ -7689,9 +7690,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                pick.disabled=false; eula.style.display='none';
                if (alt) alt.style.display='';
              }
-             wiz.show();
+             // Finding 2058: a player without the files had only the browser's own Back, and the keyboard was nowhere.
+             document.getElementById('lkwiz-back').onclick=function(){
+               try { sessionStorage.removeItem('opentes3:bootfrag'); } catch(e){}
+               window.__omwAllowLeave=true; location.replace(window.__omwMPEnabled ? '/join#characters' : '/'); };
+             wiz.show(); (have.length ? pick : boxes[0]).focus({ preventScroll:true });
 
-             function stop(msg){ wiz.note(msg,'err'); busy=false; eula.style.display=''; pick.disabled=false; pick.textContent='Try again'; if (alt) alt.style.display='';
+             function stop(msg){ wiz.note(msg,'err'); busy=false; eula.style.display=''; pick.disabled=false; pick.textContent='Try again'; pick.focus(); if (alt) alt.style.display='';
                if (canSkip) skip.style.display=''; }
              function done(){
                wiz.note('All set. Starting Morrowind.','ok');
@@ -7813,7 +7818,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                if (missing.length){
                  wiz.note('That folder is missing: '+missing.map(function(m){return m.name;}).join(', ')
                    +'. Pick the folder that holds Morrowind.esm (usually "Data Files").','err');
-                 busy=false; pick.disabled=false; if (alt) alt.style.display='';
+                 busy=false; pick.disabled=false; pick.focus(); if (alt) alt.style.display='';
                  return;
                }
                busy=true; pick.disabled=true; eula.style.display='none'; if (alt) alt.style.display='none';

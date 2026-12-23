@@ -17,11 +17,12 @@ class El {
   onclick: (() => unknown) | null = null; onchange: (() => unknown) | null = null; shown = false; private kids = new Map<string, El>();
   classList = { add: () => { this.shown = true; }, remove: () => { this.shown = false; } };
   querySelector(s: string): El { if (!this.kids.has(s)) this.kids.set(s, new El()); return this.kids.get(s)!; }
-  appendChild() {} click() {}
+  static at: El | null = null;
+  appendChild() {} click() {} focus() { El.at = this; }
 }
 type Reply = { status?: number; body?: unknown } | 'broken';
 
-function wizard(reply: (what: string, name: string) => Reply) {
+function wizard(reply: (what: string, name: string) => Reply, online = true) {
   const from = html.indexOf('         function needs(f){'), to = html.indexOf('         (async function(){\n           var files;', from);
   assert.ok(from > 0 && to > from, 'the wizard is found');
   const els = new Map<string, El>(), $ = (id: string) => { if (!els.has(id)) els.set(id, new El()); return els.get(id)!; };
@@ -33,13 +34,14 @@ function wizard(reply: (what: string, name: string) => Reply) {
   };
   const api = async (path: string, o: { body?: string } = {}) => answer(path.replace('/locker/', ''), (JSON.parse(o.body ?? '{}') as { name?: string }).name ?? '');
   const fetch = async (u: string) => answer('PUT', u.replace('https://up/', ''));
-  const run = new Function('document', 'api', 'fetch', 'window', 'hashFile', 'append', 'signedOut', 'MEDIA_EXT_RE', 'setTimeout',
-    `${html.slice(from, to)}; return runWizard;`)({ getElementById: $, createElement: () => new El() }, api, fetch, {}, async () => 'ab', () => {},
+  const left: string[] = [], win: Record<string, unknown> = { __omwMPEnabled: online };
+  const run = new Function('location', 'document', 'api', 'fetch', 'window', 'hashFile', 'append', 'signedOut', 'MEDIA_EXT_RE', 'setTimeout',
+    `${html.slice(from, to)}; return runWizard;`)({ replace: (u: string) => left.push(u) }, { getElementById: $, createElement: () => new El() }, api, fetch, win, async () => 'ab', () => {},
     (w: string) => ended.push(w), /\.mp3$/, (f: () => void) => setImmediate(f)) as (n: unknown, h: string[]) => Promise<unknown>;
   const out: { v?: unknown } = {};
   void run(NEED, []).then((v) => { out.v = v; });
   const settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r)); };
-  return { sent, ended, out, note: () => $('lkwiz-note').textContent, button: () => $('lkwiz-pick'), open: () => $('lkwiz').shown,
+  return { sent, ended, out, left, win, $, note: () => $('lkwiz-note').textContent, button: () => $('lkwiz-pick'), open: () => $('lkwiz').shown,
     pick: async () => { sent.length = 0; $('lkwiz-dir').files = NEED.map((f) => ({ name: f.name, size: f.size, webkitRelativePath: `Data Files/${f.name}` })); $('lkwiz-dir').onchange!(); await settle(); } };
 }
 const DETAIL = 'Tribunal.esm: yours is the edition nobody knows; this server accepts the one it knows';
@@ -104,4 +106,16 @@ test('1717: the check that finds no answer does not open the upload; one that fi
   assert.deepEqual(await run(old, { status: 401, body: {} }), ['signed out']);
   assert.deepEqual(await run(list, need({ owned: true, grant: 'invited' })), ['hosted']);
   assert.equal((await run(list, need({ owned: false })))[0], 'UPLOAD', 'an answer decides');
+});
+
+test('2058: a player without the files has a way back, before and after a try, and the keyboard is in the box', opts, async () => {
+  assert.match(html, /<button class="wz-btn wz-alt" id="lkwiz-back" type="button">/);
+  for (const [online, to] of [[true, '/join#characters'], [false, '/']] as const) {
+    El.at = null;
+    const w = wizard((what) => (what === 'PUT' ? 'broken' : {}), online);
+    assert.equal(El.at, w.$('eula-own'), 'the first thing to answer has the keyboard');
+    if (online) { await w.pick(); assert.match(w.note(), /broken off/); }
+    w.$('lkwiz-back').onclick!();
+    assert.deepEqual(w.left, [to]); assert.equal(w.win.__omwAllowLeave, true, 'and the page does not ask whether to leave');
+  }
 });
