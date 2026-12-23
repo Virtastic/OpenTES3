@@ -4,12 +4,14 @@
 // shadow scenario (s993, s1002, s2005, s2009) freezes the clock, so none could show it. A measurement, not a gate: it SKIPS unless
 // MEASURE_ON=1, and it fails only when it could not measure.
 //   One player in Seyda Neen, clear sky, first person, s993's `ground` pose: shadow edges of the houses on the ground a few metres off.
-//   run      SHOTS pictures of the ground, one after the other, with the clock running (scale 30, as live);
-//   frozen   the same with the clock stopped by a script line (set timescale to 0). When the clock runs on all the same there is no
-//            control, and the line says so.
+//   noon     SHOTS pictures of the ground, one after the other, at about 13:00 with the clock running (scale 30, as live). A number only:
+//            so near noon the light's axes turn so fast that an edge still steps once or twice a second with finding 2162 mended;
+//   run      the same at about 16:00: this is the one that is read. Before 2162 about 1 % is expected, after it nothing (drawn, not seen);
+//   frozen   the same with the clock stopped by a script line (set timescale to 0). The page takes the server's clock again after
+//            some 2 s, so there may be no control, and the line says so: then the run before the mend and the one after it are compared.
 // READ: a pixel SHIVERS when it goes lighter and darker again at least TURNS times in one series: a shadow that wanders over it, or a
 // person who walks past, turns it at most once or twice. RESULT names the share of the ground that shivers, running and frozen.
-// Out: harness-out/s2226/<run|frozen>-NN.png, <run|frozen>-map.png (white: the pixels that shiver), index.json.
+// Out: harness-out/s2226/<series>-NN.png, <series>-map.png (white: the pixels that shiver), index.json.
 // RETAIL DATA + managed peer + TEST_HOOKS. S2226_TIER (default high). About 5 minutes, a guess. Unrun at commit time.
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s2226 ... bash ci/jenkins/run-harness.sh
 import assert from 'node:assert/strict';
@@ -31,7 +33,7 @@ export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 15 * 60_000;
 export const serverRules = '\n[rules]\nrestSky = "personal"\n[time]\nscale = 30\n';
-export const SHOTS = 16, HOUR = 14, VIEW = 'ground';
+export const SHOTS = 16, NOON = 13, HOUR = 16, VIEW = 'ground';
 /** Brightness steps under STEP_MIN of 255 are noise; TURNS changes of direction in one series are a shiver. */
 export const STEP_MIN = 10, TURNS = 3;
 /** Shivering is seen when this share of the ground does it, and MORE times what the frozen clock shows. */
@@ -58,7 +60,7 @@ export function shiver(images, { step = STEP_MIN, turns = TURNS } = {}) {
 /** The reading. `frozen` null: the clock could not be stopped. Pure. */
 export function reading(run, frozen) {
   const pc = (x) => `${(x * 100).toFixed(2)} %`;
-  if (frozen === null) return `${pc(run)} of the ground shivers with the sun moving; NO CONTROL, the clock could not be stopped`;
+  if (frozen === null) return `${run >= SEEN ? 'SHIVERS' : 'does not shiver'}: ${pc(run)} of the ground with the sun moving; NO CONTROL, the clock could not be stopped`;
   return `${run >= SEEN && run > frozen * MORE ? 'SHIVERS' : 'does not shiver more than with the clock stopped'}: ${pc(run)} of the ground with the sun moving, ${pc(frozen)} with the clock stopped`;
 }
 
@@ -74,8 +76,6 @@ export default async function run(ctx) {
   await c.dismissTour();
   await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled');
   await c.waitFor('String(window.omw.state.restoreHold||"") !== "1"', 20_000, 'the restore hold lapsed').catch(() => {});
-  const rest = restHoursTo(await hour(), HOUR);
-  if (rest > 0) { await c.cmd(`rest:${rest}`); await ctx.sleep(12_000); }
   const clear = () => forceWeather(ctx, c, REGIONS.slice(0, 1), WEATHER.clear);
   await clear();
   const sky = await awaitSky(ctx, c, WEATHER.clear, { reforce: clear });
@@ -97,15 +97,24 @@ export default async function run(ctx) {
     ctx.log(`${name}: ${SHOTS} pictures in ${ms} ms, hour ${h0} to ${h1}, ${(share * 100).toFixed(3)} % of the ground shivers`);
     return { share, ms, h0, h1 };
   };
-  const at = await hour();
-  assert.ok(at >= 9 && at < 16, `it is ${at} o'clock, the sun is too low for this`);
+  /** Rests until about `to`; half an hour goes by in every minute, so this comes last before a series. */
+  const until = async (to) => {
+    const n = restHoursTo(await hour(), to);
+    if (n > 0) { await c.cmd(`rest:${n}`); await ctx.sleep(12_000); }
+    await reachPose(ctx, c, want, {});
+    await settleScene(ctx, c, { minS: 6, capS: 30 });
+    const at = await hour();
+    assert.ok(Math.abs(at - to) < 1.5, `it is ${at} o'clock and not about ${to}`);
+  };
   assert.ok(await gains(5_000) > 0.01, 'the clock does not run: nothing to measure');
+  const noon = await until(NOON).then(() => series('noon')).catch((e) => { ctx.log(`noon: not measured: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}`); return null; });
+  await until(HOUR);
   const running = await series('run');
   await runLine(ctx, c, 'fargoth', 'set timescale to 0');
   await ctx.sleep(3_000);
   const stopped = await gains(6_000) < 0.002;
   const frozen = stopped ? await series('frozen') : null;
   const said = reading(running.share, frozen?.share ?? null);
-  writeFileSync(join(OUT, 'index.json'), `${JSON.stringify({ measure: 's2226', tier: TIER, running, frozen, said }, null, 2)}\n`);
-  ctx.log(`RESULT ${TIER}: ${said}`);
+  writeFileSync(join(OUT, 'index.json'), `${JSON.stringify({ measure: 's2226', tier: TIER, noon, running, frozen, said }, null, 2)}\n`);
+  ctx.log(`RESULT ${TIER}: ${said}; near noon ${noon ? `${(noon.share * 100).toFixed(2)} %` : 'not measured'}`);
 }

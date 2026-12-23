@@ -22,7 +22,8 @@ test('s2226: what shivers and what does not', { skip }, async () => {
   assert.match(s.reading(0.01, 0.0001), /^SHIVERS/);
   assert.match(s.reading(0.01, 0.009), /^does not/);
   assert.match(s.reading(0.0002, 0), /^does not/);
-  assert.match(s.reading(0.01, null), /NO CONTROL/);
+  assert.match(s.reading(0.01, null), /^SHIVERS.*NO CONTROL/);
+  assert.match(s.reading(0.00004, null), /^does not.*NO CONTROL/);
   assert.match(s.serverRules, /scale = 30/);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2226 | ${NAME} |`));
 });
