@@ -448,9 +448,12 @@ local function showSwing(release, full)
             return
         end
         local group = 'handtohand'
+        -- Finding 1973: at the weapon's own speed, as the engine plays it (weapSpeed): a dagger's 2 to 2.5, a staff's 1.75.
+        local speed = 1
         local weapon = types.Actor.getEquipment(self, types.Actor.EQUIPMENT_SLOT.CarriedRight)
         if weapon and types.Weapon.objectIsInstance(weapon) then
             local rec = types.Weapon.record(weapon)
+            if rec and (tonumber(rec.speed) or 0) > 0 then speed = rec.speed end
             for name, t in pairs(types.Weapon.TYPE) do
                 if rec and rec.type == t and SWING_GROUP_OF_TYPE[name] then group = SWING_GROUP_OF_TYPE[name] end
             end
@@ -464,12 +467,12 @@ local function showSwing(release, full)
             -- OT3-2705: a shot has a follow section too: the crossbow's reload with the next bolt, the arm that
             -- threw. Held at the release until then, or the body stood level for a frame between the two.
             local strike = ranged and 'shoot release' or kind .. ' hit'
-            playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = strike, autoDisable = not ranged })
+            playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = strike, autoDisable = not ranged, speed = speed })
             -- The follow section once the strike has run, timed off the group's own keys.
             local a = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. startKey)
             local b = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. strike)
-            followAt = core.getRealTime() + ((a and b and b > a) and (b - a) or (full and 0.8 or 0.4))
-            followGroup = { name = group, section = ranged and 'shoot follow' or kind .. ' small follow', from = a, to = b }
+            followAt = core.getRealTime() + ((a and b and b > a) and (b - a) or (full and 0.8 or 0.4)) / speed
+            followGroup = { name = group, section = ranged and 'shoot follow' or kind .. ' small follow', from = a, to = b, speed = speed }
             core.sound.playSound3d('Weapon Swish', self)
         else
             followAt = nil -- a new wind-up: the last blow's recovery is not played over it
@@ -478,6 +481,7 @@ local function showSwing(release, full)
                 priority = pri,
                 startKey = kind .. ' start',
                 stopKey = kind .. ' min attack',
+                speed = speed,
                 autoDisable = false, -- hold the wind-up until the release plays the blow
             })
         end
@@ -909,7 +913,7 @@ local function swingTick(now)
             -- by attack strength); a size-less key is in no retail melee group (s172). A shot has just the one.
             playFresh(anim, followGroup.name, {
                 priority = swingPriority(anim),
-                startKey = followGroup.section .. ' start', stopKey = followGroup.section .. ' stop' })
+                startKey = followGroup.section .. ' start', stopKey = followGroup.section .. ' stop', speed = followGroup.speed })
         end)
     end
     while swingProbes[1] and now >= swingProbes[1].at do guard.step('puppet.probeSwing', probeSwing, table.remove(swingProbes, 1).label) end

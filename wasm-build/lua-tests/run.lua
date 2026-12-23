@@ -9021,6 +9021,37 @@ do
       and played[3] == w[2] .. ':shoot follow start>shoot follow stop' and #played == 3, table.concat(played, ' '))
     check('...held at the release until then, and let go after it (' .. w[2] .. ')', heldAtRelease and not held[w[2]])
   end
+  -- Finding 1973: a blow at the weapon's own speed, as character.cpp plays it (weapSpeed): a dagger's is 2.5. Before: 1,
+  -- so it took 2.5 times as long as the striker's, and the recovery came after their next blow had begun.
+  do
+    local playWas, seen = an.playBlended, {}
+    an.playBlended = function(o, g, op) seen[#seen + 1] = { key = tostring(op.startKey), speed = op.speed or 1, at = now }; playWas(o, g, op) end
+    an.getTextKeyTime = function(_, k) return ({ ['weapononehand: chop max attack'] = 10, ['weapononehand: chop hit'] = 10.5 })[k] end
+    local typesWas = ty.Weapon.TYPE
+    ty.Weapon.TYPE = { ShortBladeOneHand = 0 }
+    local handWas, recWas = ty.Actor.getEquipment, ty.Weapon.record
+    ty.Actor.getEquipment = function() return { kind = 0 } end
+    local function blow(speed)
+      ty.Weapon.record = function(o) return { type = o.kind, speed = speed } end
+      now = now + 3; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
+      seen = {}
+      now = now + 0.05; pup.eventHandlers.MP_Pose(pose(24)); pup.engineHandlers.onUpdate(0.05)
+      now = now + 0.5; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
+      for _ = 1, 100 do now = now + 0.01; pup.engineHandlers.onUpdate(0.01) end
+      local a, b, c = seen[1] or {}, seen[2] or {}, seen[3] or {}
+      local after = (c.at or 0) - (b.at or 0)
+      return a.speed == speed and b.speed == speed and c.speed == speed, after,
+        string.format('%s %s %s, the recovery %.2f s after the strike', tostring(a.speed), tostring(b.speed), tostring(c.speed), after)
+    end
+    local same, after, got = blow(2.5)
+    check('finding 1973: a dagger\'s blow is seen at the dagger\'s speed, all three parts', same and math.abs(after - 0.2) < 0.02, got)
+    same, after, got = blow(1)
+    check('finding 1973: ...a slow weapon\'s as before', same and math.abs(after - 0.5) < 0.02, got)
+    same, after, got = blow(0)
+    check('finding 1973: ...and a weapon that says 0 does not hold the arm for ever', got:find('1 1 1', 1, true) ~= nil and math.abs(after - 0.5) < 0.02, got)
+    an.playBlended, an.getTextKeyTime, ty.Actor.getEquipment, ty.Weapon.record = playWas, nil, handWas, recWas
+    ty.Weapon.TYPE = typesWas
+  end
   -- What lets go of the held shot when something comes between the release and the follow.
   do
     local keys = { ['crossbow: shoot max attack'] = 306.4, ['crossbow: shoot release'] = 306.533 }
