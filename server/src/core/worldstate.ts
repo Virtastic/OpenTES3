@@ -2167,7 +2167,10 @@ export class WorldState {
       const corpseGained = refs.some((r) => after?.[r]?.t === 'dead' && before?.[r]?.t !== 'dead' && (corpse(r) !== false || bodyHere(cellKey, after[r]) !== false));
       if (refs.length > cap || corpseGained) {
         const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
-        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, corpse,
+        // Finding 1484: a picture of the whole cell needs all that the world they see says of it; `after` may name one ref only
+        // (server.ts settle), and everybody else the leader's quests had hidden, moved or killed stood there again.
+        const whole = this.viewerFacts ? this.factsFor(p, cellKey) : after;
+        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, whole, undefined, corpse,
           rows !== this.viewerOf(p, cellKey));
         this.holdView(p, cellKey, doc, body); // finding 812
         p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, body))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
