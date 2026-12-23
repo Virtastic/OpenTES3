@@ -22,6 +22,12 @@ measuredCapacityPerRegion = 0
 # 30 s, then one more player every 3 s. Players inside stay, a dropped player keeps their place, staff and party
 # members of somebody inside come in, and a world under 100 players is never held. 0 = off.
 holdJoinsLoopMs = 0
+# Finding 1038: the same line while the WORLD runs slow: game time under this share of real time (0.95 proposed; 0.5 to
+# 0.97) in three 10 s windows in a row. The valve of [simPeer] judges where a character logs in, and a new one is never
+# judged. It lets go over 0.97 (with 0.95) for 30 s, then one more player every 3 s. A world under 20 players is never
+# held, nor one whose simulator is down, has just started or says nothing. The log says sim.joins_held with speed,
+# players and people waiting, once a minute while it holds. 0 = off.
+holdJoinsSimReal = 0
 # THE SIM PEER'S CREDENTIAL, and nothing else — it is never checked against a player. `system`
 # is a flag the CLIENT sets in SessionHello, so this is the only thing separating "I am the
 # server's own simulator" from any registered account claiming to be. An EMPTY value refuses

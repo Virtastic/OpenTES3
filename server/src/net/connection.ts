@@ -12,6 +12,7 @@ import type { PeerGuard } from '../core/peerguard';
 import type { CombatLinger } from '../core/combatlinger';
 import type { WorldLine } from '../core/worldline';
 import type { LoopHold } from '../core/loophold';
+import type { SimHold } from '../core/simhold';
 import { checkDocSize } from '../core/docsize';
 import { Arrivals } from '../core/arrivals';
 import { randomBytes } from 'node:crypto';
@@ -364,6 +365,7 @@ export interface ServerCtx {
   resume: ResumeStore;
   worldLine: WorldLine; // findings 1257, 1258: who gets the next place in a full world
   loopHold: LoopHold; // finding 1026: newcomers wait while the loop is behind
+  simHold: SimHold; // finding 1038: and while the world runs slow
   moderation: Moderation; // A4: durable chat log + report inbox
   // Phase B SSO. Both are always present; SSO being disabled just means no ticket is ever
   // minted, so redeeming one always fails.
@@ -3272,9 +3274,9 @@ export class Connection implements Peer {
     const own = roster.activeForChar(charKey) !== undefined;
     const back = held.get(charKey) === accountKey || (this.resumed?.seatUntil ?? 0) > Date.now();
     held.delete(charKey);
-    // Finding 1026: while the loop is behind the world is full at the heads it has. Real places are still counted,
+    // Findings 1026, 1038: while the loop is behind or the world runs slow it is full at the heads it has. Real places are still counted,
     // for staff and for whoever joins their party inside.
-    const free = max - roster.humanCount - held.size, hold = Math.min(max, this.ctx.loopHold.cap(roster.humanCount) ?? max);
+    const free = max - roster.humanCount - held.size, hold = Math.min(max, this.ctx.loopHold.cap(roster.humanCount) ?? max, this.ctx.simHold.door.cap(roster.humanCount) ?? max);
     const passes = hold < max && free > 0 // the others in line wait for the loop, not for this place
       && (rank >= 1 || this.ctx.social.partyMembers(accountKey).some((m) => m !== accountKey && roster.activeForAccount(m) !== undefined));
     const busy = hold < max && free > 0 && !passes;

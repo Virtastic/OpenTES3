@@ -27,7 +27,9 @@ export interface Config {
    *  (OT3-139), else the configured [server] maxPlayers (256 by default, an unmeasured guess). */
   server: { name: string; motd: string; maxPlayers: number; password: string; measuredCapacityPerRegion?: number; peerAddresses: string[];
     /** Finding 1026 (core/loophold.ts): newcomers wait while this server's loop p99 is over this many ms. 0 = off. */
-    holdJoinsLoopMs: number };
+    holdJoinsLoopMs: number;
+    /** Finding 1038 (core/simhold.ts): newcomers wait while the world runs under this share of real time. 0 = off. */
+    holdJoinsSimReal: number };
   // A headless OpenMW the server runs itself. It holds cell authority for every world, and
   // it is the ONLY thing permitted to simulate NPCs — a player's browser never does it for
   // anyone else. Mandatory: a server that cannot start one refuses to boot (see server.ts),
@@ -1212,6 +1214,8 @@ function validate(t: Tree): Config {
       peerAddresses: optStrArray(t, 'server', 'peerAddresses', []), // OT3-278 (wire F8)
       // An idle loop reads 20 ms and it lets go at 60 % of the mark, so a mark under 50 might never let go.
       holdJoinsLoopMs: ((v: number) => (v === 0 || v >= 50 ? v : fail('[server].holdJoinsLoopMs', '0 (off) or at least 50')))(optNonNeg(t, 'server', 'holdJoinsLoopMs', 0)),
+      // It lets go above the mark, and a healthy world reads 0.99 to 1: a mark over 0.97 might never let go.
+      holdJoinsSimReal: ((v: number) => (v === 0 || (v >= 0.5 && v <= 0.97) ? v : fail('[server].holdJoinsSimReal', '0 (off) or 0.5 to 0.97')))(optNonNeg(t, 'server', 'holdJoinsSimReal', 0)),
     },
     gateway: {
       url: reqStr(t, 'gateway', 'url'), serverToken: optStr(t, 'gateway', 'serverToken', ''),

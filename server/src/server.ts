@@ -67,7 +67,8 @@ import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
 import { DeathScenes } from './core/deathscene';
 import { WorldLine } from './core/worldline';
-import { LoopHold } from './core/loophold';
+import { LoopHold, WINDOW_MS as HOLD_WINDOW_MS } from './core/loophold';
+import { SimHold, type RegionSpeed } from './core/simhold';
 import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
 import { SocialStore, fellowshipScope } from './core/socialstore';
@@ -292,6 +293,8 @@ export interface RunningServer {
   resume: ResumeStore;
   /** Finding 1026: newcomers wait while the loop is behind (tests feed it). */
   loopHold: LoopHold;
+  simHold: SimHold;
+  simSpeeds: (now?: number) => RegionSpeed[];
   /** The world's cell state; its phase hooks (OT3-206/207) are wired from `phases` (OT3-263); tests may override them. */
   world: WorldState;
   /** What the content scan decided at boot, including the operator's saved load order. */
@@ -1586,6 +1589,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const loopTick = guardedInterval('loop_watch', () => loopWatch.tick(), LOOP_TICK_MS);
   (loopTick as { unref?: () => void }).unref?.();
   const loopHold = new LoopHold(config.server.holdJoinsLoopMs), stopLoopHold = loopHold.watch(() => roster.humanCount); // finding 1026
+  const simHold = new SimHold(config.server.holdJoinsSimReal, HOLD_WINDOW_MS); // finding 1038
   castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
@@ -2688,6 +2692,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     resume,
     worldLine: new WorldLine(),
     loopHold,
+    simHold,
     moderation,
     tickets,
     track,
@@ -5037,6 +5042,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // ours to kill), and never during an outage or a disabled supervisor: then the peer is the
   // recovery, not the problem. The stop is the silent-peer restart's clean stop: a spare is
   // promoted at once if one is ready, otherwise the region cold-starts after the usual backoff.
+  // Finding 1038: how fast each simulator ran in the last window; one that holds nothing slows nobody down.
+  const simSpeeds = (now = Date.now()): RegionSpeed[] => simHealth.inOutage ? [] : regionMap.ids.map((region) => {
+    const peer = peerOfRegion(region), recent = peerLoad.recent(region, now, HOLD_WINDOW_MS);
+    return { region, ...(peer ? { peerId: peer.id } : {}), ...(recent && rtOf(region).claimed.size > 0 ? { recent } : {}) };
+  });
+  const simHoldTick = config.server.holdJoinsSimReal > 0
+    ? guardedInterval('sim.hold', () => simHold.look(simSpeeds(), roster.humanCount, ctx.worldLine.waiting()), HOLD_WINDOW_MS) : undefined;
+  (simHoldTick as { unref?: () => void } | undefined)?.unref?.();
   const slowPeers = new SlowPeerPolicy({
     enabled: config.simPeer.slowRestart === true,
     simRealBelow: config.simPeer.slowRestartSimRealBelow ?? 0.1,
@@ -5482,6 +5495,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     roster,
     resume,
     loopHold,
+    simHold,
+    simSpeeds,
     world,
     gameData,
     phases,
@@ -5526,6 +5541,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       clearInterval(cureTick);
       clearInterval(loopTick);
       stopLoopHold();
+      clearInterval(simHoldTick);
       unhookGauge();
       for (const u of unhooks) u();
       unhookBackupAge();

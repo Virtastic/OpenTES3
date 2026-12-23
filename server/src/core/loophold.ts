@@ -25,7 +25,10 @@ export class LoopHold {
   private holding = false;
   private freed: { at: number; heads: number } | undefined;
 
-  constructor(private readonly markMs: number) {}
+  constructor(private readonly markMs: number, private readonly say: (held: boolean, p99Ms: number, heads: number) => void = (held, p99, heads) =>
+    log(held ? 'warn' : 'info', held ? 'loop.joins_held' : 'loop.joins_free', { p99Ms: Math.round(p99), heads })) {}
+
+  get held(): boolean { return this.holding; }
 
   /** The loop's p99 over one window, and the players in the world. */
   feed(p99Ms: number, heads: number, now = Date.now()): void {
@@ -34,10 +37,10 @@ export class LoopHold {
     this.quiet = p99Ms < this.markMs * CLEAR ? this.quiet + 1 : 0;
     if (!this.holding && this.slow >= WINDOWS) {
       this.holding = true; this.freed = undefined;
-      log('warn', 'loop.joins_held', { p99Ms: Math.round(p99Ms), heads });
+      this.say(true, p99Ms, heads);
     } else if (this.holding && this.quiet >= WINDOWS) {
       this.holding = false; this.freed = { at: now, heads };
-      log('info', 'loop.joins_free', { p99Ms: Math.round(p99Ms), heads });
+      this.say(false, p99Ms, heads);
     }
   }
 

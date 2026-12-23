@@ -135,6 +135,9 @@ dashboardToken = ""
 # in the queue, entries into areas already held and reconnects always get in. Measured so far
 # (docs/CAPACITY-2026-11-16.md): 100 players in shared towns ran at full speed on one peer; 256 is not measured yet.
 maxPlayers = 256
+# Finding 1038: newcomers wait in line, before they make a character, while the world runs under 95 % of real time for
+# 30 s; nobody inside is touched. The valve below never judges a new character. Off until the maintainer switches it on.
+# holdJoinsSimReal = 0.95
 
 [simPeer]
 # OT3-308 admission valve (decision 9): a peer at 72 held cells or under 0.9 sim/real takes no NEW

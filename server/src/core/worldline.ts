@@ -28,6 +28,13 @@ export class WorldLine {
     return ahead - Math.max(0, free) + 1;
   }
 
+  /** How many are waiting now. */
+  waiting(now = Date.now()): number {
+    let n = 0;
+    for (const at of this.line.values()) if (now - at <= HERE_MS) n++;
+    return n;
+  }
+
   /** In (or gone for good): out of the line. */
   leave(accountKey: string): void { this.line.delete(accountKey); }
 }

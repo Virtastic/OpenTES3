@@ -71,6 +71,9 @@ dashboardToken = ""              # sign in to the dashboard with an account
 # admission valve below keeps the world at real speed, so it must stay on. Measured so far: 100 in shared towns at
 # full speed on one peer (docs/CAPACITY-2026-11-16.md). The checker WARNs below 256.
 maxPlayers = 256
+# Finding 1038: newcomers wait in line, before they make a character, while the world runs under 95 % of real time for
+# 30 s; nobody inside is touched. The valve below never judges a new character. Off until the maintainer switches it on.
+# holdJoinsSimReal = 0.95
 
 [simPeer]
 # OT3-308 admission valve: a peer at 72 held cells (8 separate 3x3 grids) or under 0.9 sim/real
