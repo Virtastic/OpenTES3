@@ -1,49 +1,195 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s2571: PEOPLE WHO STAND ABOUT MAKE THEIR GESTURES (OT3-1065 pass 333, mwmp/puppetgesture.hpp). Desele's house in
-// Suran: three dancers with a chance of 80 in 100 for idle9 (their dance) at every roll, and the guests. On an engine
-// without it nobody there ever leaves the plain idle.
-//
-// One client stands there for a minute and counts the engine's "[mp] gesture <who> <group>" lines (a test build
-// only), then a second with ?idlegestures=0, which is what "idlegestures" on the server's [fx] off list does.
-// THE CHECK: with it every dancer dances (idle9), without it no line at all; and no copy was put back into place
-// ("puppet far-gap snap") meanwhile, since a gesture moves nobody. A picture of each is kept by hand if wanted.
-// Written 2026-12-23, NOT RUN YET. Retail data, managed peer, about 6 minutes.
+// s2571: PEOPLE WHO STAND ABOUT MAKE THEIR GESTURES (OT3-2663, mwmp/puppetgesture.hpp). Desele's house in Suran: three
+// dancers with a chance of 80 in 100 for idle9 (their dance), Desele, and five guests. This run decides whether the
+// gestures ship switched on. One verdict line each; the engine says each gesture it begins ("[mp] gesture <who> <group>",
+// a build with test hooks only):
+//   VERDICT 1  THEY DO: every dancer dances, at least PEOPLE different people make at least GROUPS different gestures.
+//   VERDICT 2  NOBODY IS CARRIED OFF: who stands still by their record is where they were, and no copy was put back.
+//   VERDICT 3  NOT WHILE TALKING: Desele begins none in the 20 s A talks with her, while others go on.
+//   VERDICT 4  NOT WHILE WALKING: nobody begins one in the middle of a walk (judge4). Watched until somebody walked.
+//   VERDICT 5  NOT WHILE FIGHTING: Daric Bielle, struck once, fights A (the peer's "aggro target" line) and begins none.
+//   VERDICT 6  THE SWITCH: with ?idlegestures=0 (what "idlegestures" on the server's [fx] off list does) nobody begins any,
+//              and the same people stand there. Judged only when 1 saw gestures: else the engine may just not say them.
+// NOT JUDGED means the thing to look at did not happen (nobody walked, no fight): play it again. It is red all the same.
+// WHAT THE LINES CANNOT SAY: how it looks, and when a gesture ENDS (the engine says only the beginning; that a talk, a walk or
+// a blow ends one at once is held by server/test/puppetgesture.test.ts). Three pictures of the stage are written for the eye:
+// wasm-build/harness-out/s2571/on-1.png to on-3.png, two seconds apart.
+// SEAMS (logged): PositionCell into the house, toughen, one blow by hitn:.
+// IMAGES: engine with 0d85cd789 and TEST_HOOKS=1. Retail data, managed peer. Two clients, one after the other; about 7 minutes.
+// Pinned to the retail master by server/test/s2571plan.test.ts. Unrun at commit.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL } from './_phase.mjs';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BOOT, RETAIL, STEP, peerLines } from './_phase.mjs';
+import { goodbye, moveNear, talkTo } from './_dialogue.mjs';
+import { toughen } from './_journey.mjs';
+import { inDialogue } from './_trib.mjs';
+import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 20 * 60_000;
+export const timeoutMs = 15 * 60_000;
 export const CELL = "Suran, Desele's House of Earthly Delights";
-const AT = [120, -273, 30]; // on the floor before the stage, about 400 units from the three of them
-const DANCERS = ['breton dancer girl', 'nord dancer girl', 'redguard dancer girl'];
-const WATCH_MS = 60_000;
+export const AT = [120, -273, 30]; // on the floor before the stage, about 400 units from the three of them
+export const DANCERS = ['breton dancer girl', 'nord dancer girl', 'redguard dancer girl'];
+export const TALKS = 'helviane desele', FIGHTS = 'daric bielle';
+/** Who has no way to walk in their record (wander distance 0), and who has. */
+export const STILL = [...DANCERS, TALKS, FIGHTS, 'khinjarsi'], WALKERS = ['snorri', 'muvis moran', 'tirnur thirano'];
+export const PEOPLE = 5, GROUPS = 3;
+const WATCH_MS = 60_000, WALK_WAIT_MS = 120_000, OFF_MS = 45_000, TALK_MS = 20_000, FIGHT_MS = 12_000, DRIFT = 40;
+const OUT = join(dirname(dirname(fileURLToPath(import.meta.url))), 'harness-out', 's2571');
 
-async function watch(ctx, name, query) {
+/** One line of the engine's: { who, group }, or null. */
+export function gestureOf(line) {
+  const m = /\[mp\] gesture "?(.+?)"? (idle[2-9])\b/.exec(line);
+  return m ? { who: m[1].toLowerCase(), group: m[2] } : null;
+}
+
+/** What somebody's places say: speeds between them, and the stretches at full walk. `rows`: [{ t, x, y }], about two a second. */
+function legs(rows) {
+  const v = rows.slice(1).map((r, i) => ({ from: rows[i].t, to: r.t, v: Math.hypot(r.x - rows[i].x, r.y - rows[i].y) / Math.max(0.001, (r.t - rows[i].t) / 1000) }));
+  const top = Math.max(0, ...v.map((l) => l.v));
+  return v.map((l) => ({ ...l, full: top >= 40 && l.v >= 0.75 * top }));
+}
+export const walked = (rows) => legs(rows).some((l, i, all) => l.full && all[i + 1]?.full && all[i + 2]?.full);
+
+/** The gestures begun in the middle of a walk: the places before, during and after the line all lie a full step apart. The rule
+ *  asks for 0.3 s of standing first, which would show as a short step in one of the three. */
+export function judge4(made, places) {
+  return made.filter((g) => {
+    const all = legs(places[g.who] ?? []), i = all.findIndex((l) => l.from <= g.t && g.t < l.to);
+    return i > 0 && all[i - 1].full && all[i].full && all[i + 1]?.full === true;
+  });
+}
+
+const probe = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
+
+async function enter(ctx, name, query) {
   const c = await ctx.launchClient(name, query, BOOT);
   await c.waitFor('window.omw.state.state === "Joined"', 300_000, 'joined');
   await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'settled');
+  ctx.log(`SEAM (${name}): into Desele's house by PositionCell`);
   await c.cmd(`mwscript:fargoth:Player->PositionCell ${AT.join(' ')} 90 ${JSON.stringify(CELL)}`);
   await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(CELL.toLowerCase())}`, 60_000, "in Desele's house");
-  await ctx.sleep(10_000 + WATCH_MS); // ten seconds for the copies to come alive
-  const lines = c.logTail(6000).split('\n');
-  const made = {};
-  for (const l of lines) {
-    const m = /\[mp\] gesture "?(.+?)"? (idle[2-9])\b/.exec(l);
-    if (m) { const k = `${m[1].toLowerCase()} ${m[2]}`; made[k] = (made[k] || 0) + 1; }
-  }
-  const snaps = lines.filter((l) => /puppet far-gap snap/.test(l)).length;
-  ctx.log(`${name}: ${JSON.stringify(made)}, put back ${snaps} times`);
-  return { made, snaps };
+  // Everybody is the peer's copy before the watch begins: only a copy is asked for a gesture.
+  await c.waitFor(`(function(){var p=JSON.parse(window.omw.state.actorProbe||"{}");return ${JSON.stringify(STILL)}.every(function(n){return p[n]&&p[n].puppet===true&&!p[n].dead;});})()`,
+    90_000, `${name} sees the people of the house, moved by the peer`);
+  await ctx.sleep(5_000);
+  return c;
 }
+
+/** Watches the house until `until(seen)`: the gestures begun, with the time, and where everybody stood. */
+async function watch(ctx, c, until) {
+  const lines = () => c.logMatches(/\[mp\] gesture /), snapsOf = () => c.logMatches(/puppet far-gap snap/);
+  const seen = { from: Date.now(), made: [], places: {}, snaps: [] };
+  const n0 = snapsOf().length;
+  let n = lines().length, last = 0;
+  for (;;) {
+    const all = lines(), t = Date.now();
+    for (; n < all.length; n++) { const g = gestureOf(all[n]); if (g) seen.made.push({ ...g, t }); }
+    if (t - last >= 500) { // the page writes the places twice a second
+      last = t;
+      for (const [who, r] of Object.entries(await probe(c))) (seen.places[who] ??= []).push({ t, x: r.x, y: r.y });
+    }
+    if (await until(seen)) break;
+    await ctx.sleep(100);
+  }
+  seen.snaps = snapsOf().slice(n0);
+  return seen;
+}
+const lasts = (ms) => (seen) => Date.now() - seen.from >= ms;
+const tally = (made) => { const m = {}; for (const g of made) { const k = `${g.who} ${g.group}`; m[k] = (m[k] ?? 0) + 1; } return JSON.stringify(m); };
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
-  const on = await watch(ctx, 'gestures', '');
-  for (const d of DANCERS) assert.ok(on.made[`${d} idle9`] > 0, `${d} did not dance in a minute: ${JSON.stringify(on.made)}`);
-  assert.equal(on.snaps, 0, 'a copy was put back into place while it made gestures');
-  const off = await watch(ctx, 'plain', '&idlegestures=0');
-  assert.deepEqual(off.made, {}, 'the switch does not switch it off');
-  ctx.log('PASS: the dancers dance, and the switch stops them');
+  const v = verdicts(ctx, {
+    1: 'people who stand about make the gestures of their record, and the dancers dance',
+    2: 'a gesture carries nobody off',
+    3: 'nobody makes one while they talk with the player',
+    4: 'nobody makes one in the middle of a walk',
+    5: 'nobody makes one in a fight',
+    6: 'the switch stops them all',
+  });
+  await v.play(async () => {
+    // The plain house first: the fight at the end leaves nobody standing about.
+    const off = await v.need('the house with the switch off', async () => {
+      const c = await enter(ctx, 'plain', '&idlegestures=0');
+      const s = await watch(ctx, c, lasts(OFF_MS));
+      ctx.log(`  switch off, ${OFF_MS / 1000} s: ${tally(s.made)}`);
+      await c.close();
+      return s;
+    });
+    const a = await v.need('the house with the gestures', () => enter(ctx, 'gestures', ''));
+    const on = await v.need('the watch', async () => {
+      const s = await watch(ctx, a, (w) => lasts(WATCH_MS)(w) && (WALKERS.some((p) => walked(w.places[p] ?? [])) || lasts(WALK_WAIT_MS)(w)));
+      ctx.log(`  switch on, ${Math.round((Date.now() - s.from) / 1000)} s: ${tally(s.made)}`);
+      return s;
+    });
+
+    await v.beat([1], 'who did what', () => {
+      const people = new Set(on.made.map((g) => g.who)), groups = new Set(on.made.map((g) => g.group));
+      for (const d of DANCERS) assert.ok(on.made.some((g) => g.who === d && g.group === 'idle9'), `${d} did not dance: ${tally(on.made)}`);
+      assert.ok(people.size >= PEOPLE, `only ${people.size} different people: ${[...people].join(', ')}`);
+      assert.ok(groups.size >= GROUPS, `only ${groups.size} different gestures: ${[...groups].join(', ')}`);
+    });
+    if (on.made.length === 0) v.skip(6, 'no gesture was said with the switch on either: does this engine have test hooks?');
+    else await v.beat([6], 'switched off', () => assert.equal(off.made.length, 0, `begun with the switch off: ${tally(off.made)}`));
+
+    if (on.made.length === 0) for (const n of [2, 3, 4, 5]) v.skip(n, 'nobody made a gesture at all');
+    else {
+      await v.beat([2], 'where they stand', () => {
+        for (const who of STILL) {
+          const rows = on.places[who] ?? [], far = Math.max(0, ...rows.map((r) => Math.hypot(r.x - rows[0].x, r.y - rows[0].y)));
+          assert.ok(far <= DRIFT, `${who} moved ${Math.round(far)} units and has no way to walk`);
+        }
+        assert.deepEqual(on.snaps.filter((l) => STILL.some((w) => l.toLowerCase().includes(w))).slice(0, 3), [], 'somebody who stands still was put back into place');
+        if (on.snaps.length) ctx.log(`  walkers put back into place: ${on.snaps.length}`);
+      });
+      if (!WALKERS.some((p) => walked(on.places[p] ?? []))) v.skip(4, `nobody walked in ${WALK_WAIT_MS / 1000} s`);
+      else await v.beat([4], 'the walkers', () => {
+        const bad = judge4(on.made, on.places);
+        assert.equal(bad.length, 0, `begun in the middle of a walk: ${tally(bad)}`);
+      });
+
+      mkdirSync(OUT, { recursive: true });
+      for (const i of [1, 2, 3]) { await a.screenshot(join(OUT, `on-${i}.png`)).catch((e) => ctx.log(`  no picture ${i}: ${e.message}`)); await ctx.sleep(2_000); }
+
+      // --- a talk.
+      if (!on.made.some((g) => g.who === TALKS)) v.skip(3, `${TALKS} made no gesture before the talk either`);
+      else {
+        const open = await talkTo(ctx, a, TALKS).then(() => true, (e) => { v.skip(3, `no talk with ${TALKS}: ${String(e.message).split('\n')[0]}`); return false; });
+        if (open) {
+          await ctx.sleep(1_000);
+          const s = await watch(ctx, a, lasts(TALK_MS));
+          ctx.log(`  during the talk: ${tally(s.made)}`);
+          if (!(await inDialogue(a))) v.skip(3, 'the talk was over before the watch was');
+          else if (!s.made.some((g) => g.who !== TALKS)) v.skip(3, 'nobody else made a gesture during the talk either');
+          else await v.beat([3], 'the talk', () => assert.ok(!s.made.some((g) => g.who === TALKS), `${TALKS} made one while talking: ${tally(s.made)}`));
+          await goodbye(a).catch(() => {});
+        }
+      }
+
+      // --- a fight, last: it brings the house up.
+      if (!on.made.some((g) => g.who === FIGHTS)) v.skip(5, `${FIGHTS} made no gesture before the fight either`);
+      else {
+        const fights = () => peerLines(ctx).filter((l) => /\[mp\] aggro target: /.test(l) && l.toLowerCase().includes(FIGHTS)).length;
+        const s = await v.need('a blow at a guest', async () => {
+          await toughen(ctx, a, 3);
+          await moveNear(ctx, a, FIGHTS);
+          const n = fights();
+          for (const end = Date.now() + STEP; fights() === n && Date.now() < end;) { await a.cmd(`hitn:${FIGHTS}:1`); await ctx.sleep(2_000); }
+          if (fights() === n) return null;
+          await ctx.sleep(1_500); // the page hears of it
+          return watch(ctx, a, lasts(FIGHT_MS));
+        });
+        const row = (await probe(a))[FIGHTS];
+        if (!s) v.skip(5, `the peer never had ${FIGHTS} fight A`);
+        else if (!row || row.dead) v.skip(5, `${FIGHTS} was dead or gone before the watch was over`);
+        else await v.beat([5], 'the fight', () => assert.ok(!s.made.some((g) => g.who === FIGHTS), `${FIGHTS} made one in the fight: ${tally(s.made)}`));
+      }
+    }
+    assert.equal(a.luaErrors().length, 0, 'Lua errors:\n' + a.luaErrors().slice(0, 5).join('\n'));
+  });
 }
