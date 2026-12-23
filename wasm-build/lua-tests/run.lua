@@ -2528,6 +2528,30 @@ do
   local _, made = sent('ActorEquip', 'n5')
   check('finding 905: a player-made piece an NPC wears is named by the server\'s id', made ~= nil and made.slots[16] == 'net:5',
     tostring(made and made.slots[16]))
+  -- Finding 1146: whose a summon is. Said once as it appears, once more to a newcomer (a friend walks in, a page
+  -- reloads: both reach catchUpCell), once when it serves nobody any more, and never for anybody else's actor.
+  do
+    local serves = { n7 = 4.0 }
+    env.mp.servedPlayer = function(o) return serves[o.id] or 0 end
+    env.calls.events = {}
+    run(11)
+    local n, e = sent('ActorEquip', 'n7')
+    check('finding 1146: the page hears whose the summon is, once', n == 1 and e.serves == 4, n .. '/' .. tostring(e and e.serves))
+    env.calls.events = {}
+    run(60)
+    check('finding 1146: and not again while nothing changes', sent('ActorEquip', 'n7') == 0, sent('ActorEquip', 'n7'))
+    actors.catchUpCell('3,4')
+    run(1)
+    local n2, e2 = sent('ActorEquip', 'n7')
+    local _, enemy = sent('ActorEquip', 'n8')
+    check('finding 1146: a newcomer hears it too', n2 == 1 and e2.serves == 4, n2 .. '/' .. tostring(e2 and e2.serves))
+    check('finding 1146: a creature that serves no player is said to serve nobody', enemy ~= nil and enemy.serves == nil)
+    env.calls.events, serves.n7 = {}, nil
+    run(11)
+    local n3, e3 = sent('ActorEquip', 'n7')
+    check('finding 1146: its master is gone: said once', n3 == 1 and e3.serves == nil, n3 .. '/' .. tostring(e3 and e3.serves))
+    env.mp.servedPlayer = nil
+  end
   table.unpack = hadUnpack
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
@@ -36313,6 +36337,17 @@ do
   check('OT3-1652: ww=false (UndoWerewolf on the holder) turns it back', wolf[npc] == false and calls == 2)
   actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {}, ww = 'yes' })
   check('OT3-1652: a non-boolean ww is ignored', calls == 2)
+  do -- finding 1146: whose a summon is reaches the engine, also before the copy's own script is up
+    local told, early = {}, { id = 'early', recordId = 'scamp_summon', isValid = npc.isValid, addScript = npc.addScript, sendEvent = npc.sendEvent }
+    env.mp.setServedPlayer = function(o, p) told[#told + 1] = o.id .. '=' .. p end
+    actors.handlers.MP_ActorEquip({ ref = early, cellKey = 'skaal', slots = {}, serves = 4 })
+    actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {}, serves = 4 })
+    actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {} })
+    actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {}, serves = 'you' })
+    check('finding 1146: the page tells its engine whose the summon is, and when it is nobody\'s any more',
+      table.concat(told, ' ') == 'early=4 hw=4 hw=0 hw=0', table.concat(told, ' '))
+    env.mp.setServedPlayer = nil
+  end
   do -- finding 905: the server's id of a player-made piece is this engine's own record here
     local got
     local n2 = { id = 'hw2', recordId = 'calvus horatius', isValid = npc.isValid, addScript = npc.addScript,
@@ -36330,7 +36365,7 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('OT3-1652: the holder puts the form in its equip fingerprint and sends ww (catchUpCell re-sends it)',
     ac:find("local fp = table.concat(parts, ',') .. (wolf and '|ww' or '')", 1, true) ~= nil
-    and ac:find('slots = slots, ww = ww }', 1, true) ~= nil
+    and ac:find('slots = slots, ww = ww, serves = serves }', 1, true) ~= nil
     and ac:find('tracked.dispVal, tracked.equipFp = nil, nil', 1, true) ~= nil)
   package.loaded['scripts.mp.actors'] = nil
 end

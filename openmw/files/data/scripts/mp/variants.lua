@@ -685,10 +685,11 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                             if okr and rid then rid = variants.toNet and variants.toNet(rid) or rid; slots[slot] = rid; parts[#parts + 1] = tostring(slot) .. '=' .. rid end
                         end
                         table.sort(parts)
-                        local fp = table.concat(parts, ',')
+                        local serves = variants.servesOf and variants.servesOf(v.obj) or nil -- finding 1146
+                        local fp = table.concat(parts, ',') .. (serves and '|serves' .. serves or '')
                         if fp ~= t.equipFp then
                             t.equipFp = fp
-                            mp.sendEvent('ActorEquip', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase, slots = slots })
+                            mp.sendEvent('ActorEquip', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase, slots = slots, serves = serves })
                         end
                     end
                 end

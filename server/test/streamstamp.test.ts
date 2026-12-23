@@ -45,7 +45,7 @@ test('finding 610: mp.actorStamp covers every field the change-only events read'
   const at = cpp.indexOf('streamStamps(const MWWorld::Ptr& ptr)');
   assert.ok(at > 0, 'streamStamps is missing');
   const body = cpp.slice(at, cpp.indexOf('\n        }\n', at));
-  for (const field of [/addBar\(stats\.getDynamic\(i\)\.getCurrent\(\)\)/, /getSlot\(slot\)/, /getRefId\(\)/, /isWerewolf\(\)/,
+  for (const field of [/addBar\(stats\.getDynamic\(i\)\.getCurrent\(\)\)/, /getSlot\(slot\)/, /gear\.add\(static_cast<std::uint64_t>\(servedPlayer\(/, /getRefId\(\)/, /isWerewolf\(\)/,
     /getBaseDisposition\(\)/, /AiSetting::Fight, MWMechanics::AiSetting::Flee, MWMechanics::AiSetting::Alarm/,
     /getFriendlyHits\(\)/, /getAttacked\(\)/, /isAlarmed\(\)/, /alarmedAboutPlayers\(ptr\)/, /running\.mType/,
     /running\.mTargetPlayer/, /running\.mTarget\)/, /running\.mWithPlayer/, /running\.mChasesPlayer/])

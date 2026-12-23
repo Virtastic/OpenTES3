@@ -318,6 +318,15 @@ local function withAddrOrFork(body, obj)
 end
 actors._withAddrOrFork = withAddrOrFork
 
+-- Finding 1146: WHOSE A SUMMON IS. A page walks past another player's summon, pack animal, hireling and commanded
+-- creature (mwmp/bodypass.hpp), and its copy of a summon knows no summoner. The peer's engine knows
+-- (mp.servedPlayer): a player id, said with what the actor wears, on a change and to every newcomer.
+function actors.servesOf(obj)
+    if not (mp.isSystem() and mp.servedPlayer) then return nil end
+    local ok, player = pcall(mp.servedPlayer, obj)
+    return ok and type(player) == 'number' and player > 0 and math.floor(player) or nil
+end
+
 -- The magic an actor of ours is under, for everybody who sees it (broadcastCell). Finding 1374: also the
 -- copy that stands for it in a private fight (variants.broadcast), which said nothing of its own.
 function actors.effectsBeat(tracked, obj, now, cellKey, epoch)
@@ -362,6 +371,7 @@ function actors.effectsBeat(tracked, obj, now, cellKey, epoch)
     end
 end
 variants.effectsBeat = actors.effectsBeat
+variants.servesOf = actors.servesOf -- finding 1146
 
 -- The actor a relayed body names, here: a content ref, or our copy of a net actor.
 local pendingDeaths = {} -- refKey -> { obj, at, cellKey }: dead by the world's word, not yet a puppet here (actors.keepDeath)
@@ -1045,12 +1055,13 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 wolf = okW and wolf == true
                 local ww = nil
                 if wolf then ww = true; tracked.everWolf = true elseif tracked.everWolf then ww = false end
-                local fp = table.concat(parts, ',') .. (wolf and '|ww' or '')
+                local serves = actors.servesOf(obj) -- finding 1146
+                local fp = table.concat(parts, ',') .. (wolf and '|ww' or '') .. (serves and '|serves' .. serves or '')
                 if fp ~= tracked.equipFp then
                     tracked.equipFp = fp
                     if gearStamp ~= nil then tracked.nextEquip = now + EQUIP_MIN_INTERVAL end
                     mp.sendEvent('ActorEquip',
-                        withAddr({ cellKey = cellKey, epoch = epoch, slots = slots, ww = ww }, obj))
+                        withAddr({ cellKey = cellKey, epoch = epoch, slots = slots, ww = ww, serves = serves }, obj))
                 end
             end
         end
@@ -3459,6 +3470,10 @@ end
 
 actors.handlers.MP_ActorEquip = function(data)
     local obj = actorOf(data)
+    -- Finding 1146: before the puppet's own script is up as well. Absent: it serves nobody (any more).
+    if obj and not mp.isSystem() and mp.setServedPlayer then
+        pcall(mp.setServedPlayer, obj, type(data.serves) == 'number' and data.serves or 0)
+    end
     if obj and puppetActors[refKeyOf(obj)] then
         -- OT3-1652: the holder's NPC is (or is no longer) a werewolf. Applied only on a change (the
         -- puppet's own copy of the script may have turned it already; setWerewolf re-equips on

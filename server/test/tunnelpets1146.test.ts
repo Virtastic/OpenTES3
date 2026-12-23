@@ -5,6 +5,7 @@
 // master and everybody after them, and nobody but its master can make it move. The real mwphysics/phasefilter.hpp is compiled
 // here with the host c++ against a small stand-in for the bodies.
 import { tmpDir } from './tmpdirs';
+import { CELL, evs, questWorld, type Body } from './questmpworld';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
@@ -98,4 +99,41 @@ test('finding 1146: every body says whose it is: a player\'s at once, a creature
   const util = read('mwmechanics', 'actorutil.cpp');
   srcMatch(util, /int bodyMaster\(const MWWorld::Ptr& actor\)/);
   srcMatch(util, /MWMP::playerOfPuppet/);
+});
+
+// The first game (s1935 on 60271e3a, 12-23): B stood 51 u from A's scamp in six walks. A page's copy of a summon holds no package and
+// its engine knows no summoner; only follows a player claimed reached it. The simulator says it now, with what the creature wears.
+test('finding 1146: a page is told whose a summon is, and asks that first', srcOpts, () => {
+  const util = read('mwmechanics', 'actorutil.cpp');
+  srcMatch(util, /if \(const int player = MWMP::servedPlayer\(ref\); player > 0\)\s*return player == MWMP::localPlayer\(\) \? MWMP::kOwnMaster : player;/);
+  srcMatch(read('mwmechanics', 'summoning.cpp'), /stack\(package, placed\);\s*if \(MWMP::isSimPeer\(\)\)[^\n]*\n\s*MWMP::setServedPlayer\(creature, playerSide\(placed\)\);/);
+  // Every other actor (a pack animal, a hireling, a commanded creature) once a second, by the same question.
+  srcMatch(read('mwphysics', 'physicssystem.cpp'), /const int master = MWMechanics::bodyMaster\(ptr\);[\s\S]{0,200}?if \(MWMP::isSimPeer\(\) && !isPlayersBody\(ptr\)\)[^\n]*\n\s*MWMP::setServedPlayer\(ptr\.getCellRef\(\)\.getRefNum\(\), master\);/);
+  // Before the early return for a body that is no NPC: most summons are creatures.
+  srcMatch(read('mwmp', 'luabindings.cpp'), /gear\.add\(static_cast<std::uint64_t>\(servedPlayer\([^\n]*\n\s*if \(!cls\.isNpc\(\)\)/);
+});
+
+test('finding 1146: neither our own summon nor a party friend\'s puts the sneak sign out', srcOpts, () => {
+  srcMatch(read('mwmechanics', 'mechanicsmanagerimp.cpp'),
+    /MWMP::isClient\(\) && criminalPlayer > 0\)[\s\S]{0,260}?served == criminalPlayer \|\| \(party > 0 && MWMP::partyOfPlayer\(served\) == party\)[\s\S]{0,60}?out\.insert\(actor\);\s*if \(party <= 0\)\s*return;/);
+});
+
+test('finding 1146: the server passes on whose a summon is, from the simulator alone', async (t) => {
+  const w = await questWorld(t, {});
+  const a = await w.join('Ada'), b = await w.join('Bo');
+  w.peer.sendEvent('ObjectSpawnRequest', { tempId: 5, actor: true, recordId: 'scamp_summon', cellKey: CELL, x: 4100, y: 4100, z: 0, rotZ: 0, count: 1 });
+  const net = ((await w.peer.waitEvent('ObjectSpawnAck', (v) => (v as Body)['tempId'] === 5)).value as { netId: number }).netId;
+  const say = async (serves?: unknown): Promise<unknown> => {
+    const n = evs(b.c, 'ActorEquip').length;
+    w.peer.sendEvent('ActorEquip', { cellKey: CELL, epoch: w.epoch, net, slots: {}, ...(serves !== undefined ? { serves } : {}) });
+    await b.c.waitUntil(() => evs(b.c, 'ActorEquip').length > n, 'the word about the summon');
+    return evs(b.c, 'ActorEquip').at(-1)!['serves'];
+  };
+  assert.equal(await say(a.id), a.id, 'the friend beside it');
+  assert.equal(await say(), undefined, 'it serves nobody any more');
+  for (const bad of [0, -1, 1.5, 'me', true]) assert.equal(await say(bad), undefined, String(bad));
+  // Who comes later (a friend walks in, a page reloads) is announced to the simulator, whose script says it all again (catchUpCell).
+  const before = evs(w.peer, 'PlayerCellChange').length;
+  const c = await w.join('Cy');
+  await w.peer.waitUntil(() => evs(w.peer, 'PlayerCellChange').slice(before).some((v) => v['id'] === c.id && v['cellKey'] === CELL), 'the newcomer is announced');
 });

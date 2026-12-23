@@ -567,8 +567,13 @@ namespace MWPhysics
 
     void PhysicsSystem::refreshBodyMaster(const MWWorld::Ptr& ptr)
     {
-        if (const auto found = mActors.find(ptr.mRef); found != mActors.end())
-            found->second->setMaster(MWMechanics::bodyMaster(ptr));
+        const auto found = mActors.find(ptr.mRef);
+        if (found == mActors.end())
+            return;
+        const int master = MWMechanics::bodyMaster(ptr);
+        found->second->setMaster(master);
+        if (MWMP::isSimPeer() && !isPlayersBody(ptr)) // the pages are told when it changes (streamStamps)
+            MWMP::setServedPlayer(ptr.getCellRef().getRefNum(), master);
     }
 
     Actor* PhysicsSystem::getActor(const MWWorld::Ptr& ptr)

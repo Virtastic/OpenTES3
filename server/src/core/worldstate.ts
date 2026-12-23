@@ -5403,6 +5403,8 @@ export class WorldState {
     // OT3-1652 (finding 176 follow-up): the holder's NPC in a werewolf's form (actors.lua equip
     // beat); a puppet calls setWerewolf on it, so only a boolean travels.
     if (name === 'ActorEquip' && out['ww'] !== undefined && typeof out['ww'] !== 'boolean') delete out['ww'];
+    // Finding 1146: the player this creature serves (a summon's caster): only the peer knows, and only a player's id travels.
+    if (name === 'ActorEquip' && !(player.system === true && Number.isInteger(out['serves']) && (out['serves'] as number) > 0)) delete out['serves'];
     if (name === 'ActorAI' && out['done'] === true) this.aiWaits.finished(ref.key, undefined, cellKey); // finding 703
     if (name === 'ActorAI' && body.get('combat') !== undefined) {
       const foe = finite(body.get('combat'));

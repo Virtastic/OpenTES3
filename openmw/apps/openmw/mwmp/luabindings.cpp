@@ -733,6 +733,7 @@ namespace MWMP
                     gear.add(std::hash<ESM::RefId>{}(it->getCellRef().getRefId()));
                 }
             }
+            gear.add(static_cast<std::uint64_t>(servedPlayer(ptr.getCellRef().getRefNum()))); // finding 1146
             if (!cls.isNpc())
                 return { bars.value(), gear.value(), -1 };
             const MWMechanics::NpcStats& npc = cls.getNpcStats(ptr);
@@ -2320,6 +2321,15 @@ namespace MWMP
             if (!master.isSet())
                 return sol::nil;
             return sol::make_object(state, MWLua::GObject(master));
+        };
+        // Finding 1146: the player this creature serves, 0 = nobody (mwmp/puppets.hpp setServedPlayer): read on the
+        // sim peer, written on a client.
+        api["servedPlayer"] = [](const sol::object& obj) {
+            return obj.is<MWLua::Object>() ? servedPlayer(obj.as<MWLua::Object>().id()) : 0;
+        };
+        api["setServedPlayer"] = [](const sol::object& obj, int player) {
+            if (obj.is<MWLua::Object>() && !isSimPeer())
+                setServedPlayer(obj.as<MWLua::Object>().id(), player);
         };
         // What player-gated scripts did on this engine since the last call (puppets.hpp
         // ScriptNote): an array of {kind='enable'|'spawn'|'position', ref=<GObject>, on=bool,

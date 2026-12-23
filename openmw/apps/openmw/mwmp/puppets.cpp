@@ -398,6 +398,14 @@ namespace MWMP
         return byLocalPlayer && !playerPuppet;
     }
 
+    namespace
+    {
+        std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>& servedPlayers()
+        {
+            static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> m;
+            return m;
+        }
+    }
 
     void clearPuppets()
     {
@@ -405,6 +413,7 @@ namespace MWMP
         playerPuppets().clear();
         puppetJumps().clear();
         puppetAi().clear();
+        servedPlayers().clear(); // finding 1146
         ownFights().clear();
         pending().clear();
     }
@@ -1447,6 +1456,28 @@ namespace MWMP
     {
         const auto it = summoners().find(creature);
         return it == summoners().end() ? ESM::RefNum{} : it->second;
+    }
+
+    void setServedPlayer(ESM::RefNum creature, int player)
+    {
+        auto& m = servedPlayers();
+        if (player <= 0)
+        {
+            m.erase(creature);
+            return;
+        }
+        if (m.size() > 4096)
+            m.clear(); // expired summons, as in noteSummon; the living are noted again within a second
+        m[creature] = player;
+    }
+
+    int servedPlayer(ESM::RefNum creature)
+    {
+        const auto& m = servedPlayers();
+        if (m.empty())
+            return 0;
+        const auto it = m.find(creature);
+        return it == m.end() ? 0 : it->second;
     }
 
     void recordCrime(ESM::RefNum avatar, int bounty, std::string kind, std::string faction)

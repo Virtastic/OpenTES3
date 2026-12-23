@@ -173,7 +173,10 @@ namespace MWMechanics
         const ESM::RefNum ref = actor.getCellRef().getRefNum();
         if (MWMP::isPlayerPuppet(ref))
             return MWMP::playerOfPuppet(ref);
-        // The follow the holder told us of stands on the copy (scripts/mp/actors.lua MP_ActorAI), a summon's too.
+        // What the simulator said (actors.lua ActorEquip `serves`). Its copy here knows no summoner and holds no package.
+        if (const int player = MWMP::servedPlayer(ref); player > 0)
+            return player == MWMP::localPlayer() ? MWMP::kOwnMaster : player;
+        // Else the follow a player claimed stands on the copy (scripts/mp/actors.lua MP_ActorAI).
         return MWMP::playerSideOf(
             actor, [](const MWWorld::Ptr& body) { return MWMP::playerOfPuppet(body.getCellRef().getRefNum()); },
             [](const MWWorld::Ptr& body) { return mastersOf(body); });

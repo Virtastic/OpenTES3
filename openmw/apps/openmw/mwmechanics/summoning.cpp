@@ -18,6 +18,7 @@
 
 #include "../mwrender/animation.hpp"
 
+#include "actorutil.hpp"
 #include "aifollow.hpp"
 #include "creaturestats.hpp"
 
@@ -124,6 +125,8 @@ namespace MWMechanics
                 // Make the summoned creature follow its master and help in fights
                 AiFollow package(summoner);
                 placed.getClass().getCreatureStats(placed).getAiSequence().stack(package, placed);
+                if (MWMP::isSimPeer()) // finding 1146: known before the first word about it goes out
+                    MWMP::setServedPlayer(creature, playerSide(placed));
 
                 MWRender::Animation* anim = world->getAnimation(placed);
                 if (anim)

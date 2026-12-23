@@ -422,6 +422,12 @@ namespace MWMP
     void noteSummon(ESM::RefNum creature, ESM::RefNum summoner);
     ESM::RefNum summonerOf(ESM::RefNum creature); // empty RefNum when unknown
 
+    /** Finding 1146: THE PLAYER A CREATURE SERVES (MWMechanics::bodyMaster), 0 = nobody. The sim peer notes it when
+     *  a summon appears and about once a second for every other actor; a client keeps what the peer said
+     *  (`serves`, on ActorEquip: actors.lua), because its copy of a summon runs no AI and knows no summoner. */
+    void setServedPlayer(ESM::RefNum creature, int player);
+    int servedPlayer(ESM::RefNum creature);
+
     /** A crime an avatar committed HERE and somebody reported (reportCrime). The bounty is the
      *  owner's, on their client; the peer cannot write it, so the increment is recorded for
      *  the scripts to forward. The registry bounty is bumped at once so the pursuit that

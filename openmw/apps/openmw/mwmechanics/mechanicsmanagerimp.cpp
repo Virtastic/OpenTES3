@@ -138,6 +138,13 @@ namespace
     {
         const int criminalPlayer = playerOfBody(criminal);
         const int party = criminalPlayer > 0 ? MWMP::partyOfPlayer(criminalPlayer) : 0;
+        // Finding 1146: a client's copy of a summon holds no package, so neither the loop below nor
+        // getActorsSidingWith knew it, our own one included: it put the sneak sign out (finding 1526). The simulator says whose it is.
+        if (MWMP::isClient() && criminalPlayer > 0)
+            for (const MWWorld::Ptr& actor : neighbors)
+                if (const int served = MWMP::servedPlayer(actor.getCellRef().getRefNum()); served > 0
+                    && (served == criminalPlayer || (party > 0 && MWMP::partyOfPlayer(served) == party)))
+                    out.insert(actor);
         if (party <= 0)
             return;
         for (const MWWorld::Ptr& actor : neighbors)
