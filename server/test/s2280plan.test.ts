@@ -21,3 +21,39 @@ test('s2280: the chapel\'s door and the yearbook, as the masters place them', { 
     assert.ok((db.attached.get(o.script) ?? []).some((id) => id.toLowerCase() === o.rec), `${o.rec} carries ${o.script}`);
   }
 });
+
+/** A client that is only what the scenario asks of one: moves, clicks and the book's window. `dead`: a click after the relog does nothing. */
+function game(o: { dead: boolean; early?: boolean; lost?: boolean }) {
+  const said: string[] = [], lines: string[] = [];
+  let cell = '', stage = 0, logins = 0;
+  const client = () => {
+    const state: Record<string, string> = { journalSynced: 'true', restored: '1', cell, uiMode: 'none', journalEngine: JSON.stringify({ tr_mazedband: stage }), pose: '{}' };
+    const answers = logins++ === 0 ? !o.early : !o.dead, again = logins > 1, ask = (e: string): unknown => new Function('window', `return (${e});`)({ omw: { state } });
+    return {
+      name: 'cd-a', close() {}, luaErrors: () => [], logMatches: (re: RegExp) => lines.filter((l) => re.test(l)), eval: async (e: string) => ask(e),
+      waitFor: async (e: string, _ms: number, what: string) => { if (!ask(e)) throw new Error(`timeout: ${what}`); },
+      cmd: async (c: string) => {
+        const to = /PositionCell (\S+) (\S+) (\S+) 0 "([^"]+)"/.exec(c), rec = /^activate:(.+)$/.exec(c)?.[1], quest = /^quest:(\w+):(\d+)$/.exec(c);
+        if (to) { state.cell = cell = to[4]!; state.pose = JSON.stringify({ x: +to[1]!, y: +to[2]!, z: +to[3]! }); lines.push('[mp] mpTestRunScript: x id=1'); }
+        if (quest) { stage = +quest[2]!; state.journalEngine = JSON.stringify({ [quest[1]!]: stage }); }
+        if (/^svc:close/.test(c)) state.uiMode = 'none';
+        if (rec === undefined) return;
+        if (o.lost && again) { lines.push(`[mp] mpTestActivate: no ref of ${rec}`); return; }
+        lines.push(`[mp] mpTestActivate: ${rec} id=1`);
+        if (!answers) return;
+        if (rec.startsWith('bk_')) state.uiMode = 'Book'; else if (stage >= 90) state.cell = cell = 'Mournhold Temple: High Chapel';
+      },
+    };
+  };
+  const ctx = { runId: 'x', log: (l: string) => said.push(l), sleep: async () => {}, launchClient: async (_l: string, _q: string, boot: { startCell: string }) => { cell ||= boot.startCell; return client(); } };
+  return { ctx, verdict: () => said.filter((l) => l.startsWith('VERDICT 2280')) };
+}
+
+test('s2280: a dead click after the relog is a FAIL of its own thing, everything else is NOT JUDGED', { skip: retailSkip(file) }, async () => {
+  const run = (await import(file!) as { journey: (ctx: unknown) => Promise<void> }).journey;
+  const play = async (o: Parameters<typeof game>[0]): Promise<string> => { const g = game(o), e = await run(g.ctx).then(() => 'passed', () => 'threw'); return [e, ...g.verdict()].join('\n'); };
+  srcMatch(await play({ dead: false }), /^passed\nVERDICT 2280 PASS: the door.*\nVERDICT 2280 PASS: the book/);
+  srcMatch(await play({ dead: true }), /^threw\nVERDICT 2280 FAIL: the door does not answer.*\nVERDICT 2280 FAIL: the book does not answer/);
+  srcMatch(await play({ dead: true, early: true }), /^threw\nVERDICT 2280 NOT JUDGED:.*the door: before the relog.*\nVERDICT 2280 NOT JUDGED:.*the book: before the relog/);
+  srcMatch(await play({ dead: true, lost: true }), /^threw\nVERDICT 2280 NOT JUDGED: the door: no ex_mh.*\nVERDICT 2280 NOT JUDGED: the book: no bk_/);
+});
