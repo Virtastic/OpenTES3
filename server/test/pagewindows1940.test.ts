@@ -143,3 +143,11 @@ test('1947: a narrow window: the sides of a trade and a row of Settings break, n
   assert.match(html, /#omw-social \.setrow\{ display:flex; flex-wrap:wrap;/);
   assert.match(html, /#omw-social \.seg\{ display:inline-flex; flex-wrap:wrap;/);
 });
+
+test('1948: on a touch screen the close buttons and the fields are a finger wide, the tabs where there is room', opts, () => {
+  const at = html.indexOf('/* Finding 1948'), rules = html.slice(at, html.indexOf('/* CONFIRMATION', at));
+  assert.match(rules, /@media \(any-pointer:coarse\)\{\s*#omw-social \.x, #omw-tour \.x\{ width:44px; height:44px; min-height:44px; \}/);
+  assert.match(rules, /@media \(any-pointer:coarse\) and \(min-height:500px\)\{ #omw-chat \.chan\{ min-height:36px; \} \}/);
+  for (const rule of ['#omw-social .x{ width:30px', '#omw-tour .x{ position:absolute', '#omw-chat .chan{ padding'])
+    assert.ok(html.indexOf(rule) > 0 && html.indexOf(rule) < at, `${rule} comes before it, or it would win`);
+});

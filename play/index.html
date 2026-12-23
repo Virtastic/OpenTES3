@@ -9367,6 +9367,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
   text-shadow:0 1px 2px #000; transition:opacity .6s ease, visibility 0s linear .6s; }
 #omw-cgnote.on{ opacity:1; visibility:visible; transition:opacity .3s ease, visibility 0s; }
 @media (prefers-reduced-motion: reduce){ #omw-cgnote{ transition:none !important; } }
+/* Finding 1948: what a finger has to hit, on a screen that takes one (the chat's x has its own rule above). */
+@media (any-pointer:coarse){
+  #omw-social .x, #omw-tour .x{ width:44px; height:44px; min-height:44px; }
+  #omw-social input:not([type="checkbox"]){ min-height:36px; box-sizing:border-box; }
+}
+/* On a low screen three lines of taller tabs would leave the chat two lines of text. */
+@media (any-pointer:coarse) and (min-height:500px){ #omw-chat .chan{ min-height:36px; } }
 /* CONFIRMATION, in the game's own voice. These warnings are about OTHER PEOPLE — closing a
    world closes it on your guests — so a raw browser confirm() was the
    wrong place to say it: it is the one moment the interface stops looking like the game.
