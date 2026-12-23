@@ -3032,6 +3032,14 @@ function omwPinnedUserSettings(txt, webgpu){
   });
   return { txt: out.join('\n'), removed: removed };
 }
+function omwSavedSsaa(txt, search){
+  // Finding 2082: [Video] antialiasing is kept per game, the page's factor (opentes3_ss) once for the site: chosen online it was
+  // used in single player too, where Options said Off and picking Off changed nothing. This game's own setting decides
+  // (renderingmanager.cpp: 2 is 1.5x, 4 is 2x). null: the address says it for this start.
+  if (/[?&](?:ss|aa)=\d/.test(String(search || ''))) return null;
+  var m = /^\s*antialiasing\s*=\s*(\d+)/m.exec(String(txt || '')), n = m ? +m[1] : 0;
+  return n >= 4 ? 2 : n >= 2 ? 1.5 : 1;
+}
 function omwSavedChain(txt, off){
   // Finding 2083: the F2 window saves the whole list of effects, and it won over the server's [fx] off list and over the
   // lighter start after the graphics memory ran out. A saved list with an effect that is off goes: the page's own holds.
@@ -4679,9 +4687,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // multisample-resolve blit renders black on the web's GLES path; SSAA uses the ordinary
    // single-sample render path that already works. Opt-in via ?ss=2 or window.__superSample; capped
    // at 2x (4x fragment cost). Off (ss=1) by default so the default perf is unchanged.
-   // ?ss=N sets the supersample factor AND remembers it (localStorage), so you set it once and it
-   // sticks across reloads without keeping the URL. ?ss=1 turns it back off. Precedence:
-   // window.__superSample > ?ss= (persisted) > last-saved value > 1.
+   // ?ss=N sets the supersample factor for this start. Without it the last one used stands here until the
+   // player's store is read, whose own setting then decides (finding 2082, omwSavedSsaa).
+   // Precedence: window.__superSample > ?ss= > last-saved value > 1.
    var _ssm = /[?&]ss=(\d+(?:\.\d+)?)/.exec(location.search);
    var ss = 1;
    try {
@@ -4811,10 +4819,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var eff = scl / base;   // effective factor after the clamp
      if (Math.abs(eff - (window.__ssaaCurrent || 1)) < 0.02) { window.__ssaaCurrent = eff; return; }
      window.__ssaaCurrent = eff;
-     if (!(window.Module && Module.__omwRuntimeUp && Module._omw_set_resolution)) return; // engine not up yet; boot reads omw_ss
      var snap = omwCanvasSnap(Math.max(320, Math.round(dw * scl)), Math.max(240, Math.round(dh * scl)), window.__canvasSnap), rw = snap.w, rh = snap.h;
      window.__renderW = rw; window.__renderH = rh;
      window.__guiScale = rw / cssW;
+     // Engine not up yet (finding 2082, the store's mount): it makes its window with these.
+     if (!(window.Module && Module.__omwRuntimeUp && Module._omw_set_resolution)) { canvas.width = rw; canvas.height = rh; return; }
      append('[ssaa] ' + factor + 'x (eff ' + eff.toFixed(2) + ') -> ' + rw + 'x' + rh);
      try { Module._omw_set_resolution(rw, rh); } catch(e){ append('[ssaa err] '+e,'err'); }
    };
@@ -7129,6 +7138,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    if (nS !== tS) { FS.writeFile(ucfgS, nS); append('[cfg] saved autosave dropped (online)'); }
                  }
                } catch(e){ append('[cfg autosave err] '+e,'err'); }
+               // Finding 2082: this game's antialiasing, not the other's. A store that could not be read says nothing.
+               try {
+                 if (!stored.failed && !stored.unread.length) {
+                   var ucfgA = __userRoot + '/config/openmw/settings.cfg';
+                   var aaF = window.__superSample ? null : omwSavedSsaa(FS.analyzePath(ucfgA).exists ? FS.readFile(ucfgA, {encoding:'utf8'}) : '', location.search);
+                   if (aaF !== null && aaF !== window.__ssaaWanted) window.__omwSetSSAA(aaF);
+                 }
+               } catch(e){ append('[cfg ssaa err] '+e,'err'); }
                // Finding 2083: a saved list of effects with one in it that is switched off for this start.
                try {
                  var ucfgC = __userRoot + '/config/openmw/settings.cfg';
