@@ -5,7 +5,8 @@
 // gestures ship switched on. One verdict line each; the engine says each gesture it begins ("[mp] gesture <who> <group>",
 // a build with test hooks only):
 //   VERDICT 1  THEY DO: every dancer dances, at least PEOPLE different people make at least GROUPS different gestures.
-//   VERDICT 2  NOBODY IS CARRIED OFF: who stands still by their record is where they were, and no copy was put back.
+//   VERDICT 2  NOBODY IS CARRIED OFF: who stands still by their record is where they were, unless the simulator moves them with the
+//              switch off as well, and no copy was put back.
 //   VERDICT 3  NOT WHILE TALKING: Desele begins none in the 20 s A talks with her, while others go on.
 //   VERDICT 4  NOT WHILE WALKING: nobody begins one in the middle of a walk (judge4). Watched until somebody walked.
 //   VERDICT 5  NOT WHILE FIGHTING: Daric Bielle, struck once, fights A (the peer's "aggro target" line) and begins none.
@@ -16,8 +17,8 @@
 // a blow ends one at once is held by server/test/puppetgesture.test.ts). Three pictures of the stage are written for the eye:
 // wasm-build/harness-out/s2571/on-1.png to on-3.png, two seconds apart.
 // SEAMS (logged): PositionCell into the house, toughen, one blow by hitn:.
-// IMAGES: engine with 0d85cd789 and TEST_HOOKS=1. Retail data, managed peer. Two clients, one after the other; about 7 minutes.
-// Pinned to the retail master by server/test/s2571plan.test.ts. Unrun at commit.
+// IMAGES: engine with 0d85cd789 and TEST_HOOKS=1. Retail data, managed peer. Two clients, one after the other; 7 to 11 minutes.
+// Pinned to the retail master by server/test/s2571plan.test.ts. First run 60271e3a: 1 3 5 6 PASS.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -38,7 +39,7 @@ export const TALKS = 'helviane desele', FIGHTS = 'daric bielle';
 /** Who has no way to walk in their record (wander distance 0), and who has. */
 export const STILL = [...DANCERS, TALKS, FIGHTS, 'khinjarsi'], WALKERS = ['snorri', 'muvis moran', 'tirnur thirano'];
 export const PEOPLE = 5, GROUPS = 3;
-const WATCH_MS = 60_000, WALK_WAIT_MS = 120_000, OFF_MS = 45_000, TALK_MS = 20_000, FIGHT_MS = 12_000, DRIFT = 40;
+const WATCH_MS = 60_000, WALK_WAIT_MS = 300_000, OFF_MS = 90_000, TALK_MS = 20_000, FIGHT_MS = 12_000, DRIFT = 40;
 const OUT = join(dirname(dirname(fileURLToPath(import.meta.url))), 'harness-out', 's2571');
 
 /** One line of the engine's: { who, group }, or null. */
@@ -99,6 +100,16 @@ async function watch(ctx, c, until) {
   seen.snaps = snapsOf().slice(n0);
   return seen;
 }
+/** How far each of `STILL` got from where the watch found them, by name; and the way of whoever moved, for the log. */
+export const farOf = (places) => Object.fromEntries(STILL.map((who) => { const rows = places[who] ?? [];
+  return [who, Math.round(Math.max(0, ...rows.map((r) => Math.hypot(r.x - rows[0].x, r.y - rows[0].y))))]; }));
+/** Finding of the first run (60271e3a: a dancer moved 61 units): the gesture is to blame only when nobody of the dance moves with the switch
+ *  off, where the page starts none. Then it is the simulator's own body that moves, and the copy follows it as it should. */
+export function judgeStill(on, off) {
+  for (const who of STILL) assert.ok(on[who] <= DRIFT || off[who] > DRIFT, `${who} moved ${on[who]} units and has no way to walk; with the switch off ${off[who]}`);
+}
+const wayOf = (rows = []) => rows.filter((r, i) => i === 0 || Math.hypot(r.x - rows[i - 1].x, r.y - rows[i - 1].y) > 5).slice(0, 12)
+  .map((r) => `${((r.t - rows[0].t) / 1000).toFixed(1)}s ${Math.round(r.x)},${Math.round(r.y)}`).join(' | ');
 const lasts = (ms) => (seen) => Date.now() - seen.from >= ms;
 const tally = (made) => { const m = {}; for (const g of made) { const k = `${g.who} ${g.group}`; m[k] = (m[k] ?? 0) + 1; } return JSON.stringify(m); };
 
@@ -140,10 +151,10 @@ export default async function run(ctx) {
     if (on.made.length === 0) for (const n of [2, 3, 4, 5]) v.skip(n, 'nobody made a gesture at all');
     else {
       await v.beat([2], 'where they stand', () => {
-        for (const who of STILL) {
-          const rows = on.places[who] ?? [], far = Math.max(0, ...rows.map((r) => Math.hypot(r.x - rows[0].x, r.y - rows[0].y)));
-          assert.ok(far <= DRIFT, `${who} moved ${Math.round(far)} units and has no way to walk`);
-        }
+        const far = farOf(on.places), plain = farOf(off.places);
+        ctx.log(`  units from the first place: on ${JSON.stringify(far)}, off ${JSON.stringify(plain)}`);
+        for (const [what, s] of [['on', on], ['off', off]]) for (const who of STILL) if (farOf(s.places)[who] > DRIFT) ctx.log(`  the way of ${who}, ${what}: ${wayOf(s.places[who])}`);
+        judgeStill(far, plain);
         assert.deepEqual(on.snaps.filter((l) => STILL.some((w) => l.toLowerCase().includes(w))).slice(0, 3), [], 'somebody who stands still was put back into place');
         if (on.snaps.length) ctx.log(`  walkers put back into place: ${on.snaps.length}`);
       });

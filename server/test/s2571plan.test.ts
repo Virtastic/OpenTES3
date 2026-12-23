@@ -13,6 +13,7 @@ const file = scenarioFile('s2571'), gone = skipWithout(file);
 type Row = { t: number; x: number; y: number };
 type Made = { who: string; group: string; t: number };
 interface Plan {
+  farOf: (places: Record<string, Row[]>) => Record<string, number>; judgeStill: (on: Record<string, number>, off: Record<string, number>) => void;
   gestureOf(line: string): { who: string; group: string } | null; walked(rows: Row[]): boolean; judge4(made: Made[], places: Record<string, Row[]>): Made[];
   CELL: string; AT: number[]; DANCERS: string[]; STILL: string[]; WALKERS: string[]; PEOPLE: number; GROUPS: number; TALKS: string; FIGHTS: string;
 }
@@ -41,6 +42,16 @@ test('s2571: a gesture in the middle of a walk is found, one after 0.3 s of stan
   // Stands for 0.35 s in the middle of a walk, wherever the half seconds fall.
   for (let s = 2000; s < 2500; s += 50) assert.equal(judge4(g(s + 320), { snorri: at(s, 6000, s + 350) }).length, 0, `stood from ${s}`);
   assert.equal(judge4(g(3100), {}).length, 0, 'nobody known by that name');
+});
+
+test('s2571: who moves only while gestures are on was carried off by one', { skip: gone }, async () => {
+  const { farOf, judgeStill, STILL } = await plan();
+  const none = farOf({}), row = (x: number, t: number): Row => ({ t, x, y: 0 });
+  assert.deepEqual(Object.keys(none), STILL);
+  const moved = farOf({ 'nord dancer girl': [row(0, 0), row(61, 500), row(3, 1000)] });
+  assert.equal(moved['nord dancer girl'], 61);
+  judgeStill(none, none); judgeStill(moved, moved); judgeStill(none, moved);
+  assert.throws(() => judgeStill(moved, none), /nord dancer girl moved 61 units .* switch off 0/);
 });
 
 test('s2571 on the retail master: who stands in the house, who walks, and what their records allow', { skip: retailSkip(file) }, async () => {
