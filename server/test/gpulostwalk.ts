@@ -82,6 +82,8 @@ export function walk(o: { webgl?: boolean; webgpu?: boolean; chromium?: boolean;
     panel: (): Shown => { const g = page.g, b = g.document.getElementById('omw-fatal')?.children[0]?.children.find((n: Any) => n.tag === 'button');
       return { title: g.document.getElementById('omw-fatal-t')?.textContent ?? '', detail: g.document.getElementById('omw-fatal-d')?.textContent ?? '', button: b?.textContent ?? '' }; },
     press: () => page.g.document.getElementById('omw-fatal').children[0].children.find((n: Any) => n.tag === 'button').on.click({}),
+    /** The server ended the session for good: the page's own modal stands there (mpErrorModal). */
+    ended: () => { const m = page.g.document.createElement('div'); m.id = 'mp-error-modal'; page.g.document.body.appendChild(m); },
     network: (up: boolean) => { network = up; },
     /** The GPU process dies: the device and the hidden context are gone, and it is back after `back` s. */
     lose: (message = 'A valid external Instance reference no longer exists.', back = 1) => {

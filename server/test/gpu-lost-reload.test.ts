@@ -21,7 +21,7 @@ function run(syncIdle: ((ms: number) => Promise<boolean>) | undefined, net?: (u:
   const loc = { pathname: '/index.html', reload: () => calls.push('reload:' + String(win.__omwAllowLeave)) };
   // The page's timers run at once, in order.
   const later = (f: () => void, ms: number) => { waits.push(ms); return setImmediate(f); };
-  new Function('window', 'location', 'fetch', 'setTimeout', 'clearTimeout', m[1]!)(win, loc, net ?? (async () => ({ status: 200 })), later, clearImmediate);
+  new Function('window', 'location', 'fetch', 'setTimeout', 'clearTimeout', 'document', m[1]!)(win, loc, net ?? (async () => ({ status: 200 })), later, clearImmediate, { getElementById: () => null });
   return { win, calls };
 }
 

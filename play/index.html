@@ -2509,7 +2509,9 @@ function omwBootResourceMarks(entries){
  // process loses the WebGPU device and the hidden WebGL context).
  var OMW_GPU_RELOADS = 4, OMW_GPU_RELOADS_MS = 10 * 60 * 1000, omwGpuLeaving = false;
  window.__omwGpuReload = function(){
-   if (omwGpuLeaving) return;
+   // Finding 1541: not over the panel of a session that has ended (played in another tab, kicked): this reload signs in again
+   // and would take the character from the tab it is played in. That panel has its own buttons.
+   if (omwGpuLeaving || document.getElementById('mp-error-modal')) return;
    omwGpuLeaving = true;
    var now = Date.now(), times = [];
    try { times = JSON.parse(sessionStorage.getItem('opentes3.gpuReloads') || '[]').filter(function(t){ return now - t >= 0 && now - t < OMW_GPU_RELOADS_MS; }); } catch (e) { times = []; }

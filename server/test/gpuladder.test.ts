@@ -117,7 +117,7 @@ test('1313: a graphics card lost after every load: four reloads, then the panel 
     const win: Any = {}, d = { textContent: 'The browser lost the graphics card for a moment. Your game is safe. Reloading…' };
     new Function('window', 'location', 'fetch', 'setTimeout', 'clearTimeout', 'sessionStorage', 'document', 'append', 'Date', m[1]!)(win,
       { pathname: '/', reload: () => { reloads++; } }, async () => ({ status: 200 }), () => 0, () => {},
-      { getItem: (k: string) => ss.get(k) ?? null, setItem: (k: string, v: string) => ss.set(k, v) }, { getElementById: () => d },
+      { getItem: (k: string) => ss.get(k) ?? null, setItem: (k: string, v: string) => ss.set(k, v) }, { getElementById: (id: string) => (id === 'omw-fatal-d' ? d : null) },
       (t: string) => logs.push(t), { now: () => now });
     for (let i = 0; i < times; i++) win.__omwGpuReload();
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
