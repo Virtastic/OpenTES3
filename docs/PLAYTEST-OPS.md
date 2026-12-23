@@ -28,6 +28,9 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 | Who is online, where, with whom | `/list`: id, name, (account charKey), rank, cell, `party: …`, `DOWNED`, `fork <id>`, `SIM PEER` | Use the **name** or **charKey** in every command below. **T** |
 | Map, region, mute state per player | Dashboard Overview (`GET /admin/api/overview`): players with cell, region, pos, muted, anomalies; `sim` | **R** |
 
+Somebody cannot get in: [What a player sees before the world](BEFORE-THE-WORLD.md) lists every
+message up to the first picture of the game, and what the person can do.
+
 ## Incidents
 
 | # | Incident | Command / route (rank) | What it does | Check after | |
