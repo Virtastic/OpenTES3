@@ -106,7 +106,7 @@ export class Data {
   answer(q: Row): { info: string | null; text?: string; result?: string; dial?: string; choice?: boolean; unsure: { id: string; why: string }[] } { return this.lib.answer(this.db, q); }
 
   baseDisposition(npc: Any, c: Character): number {
-    const ranks = new Map([...c.factions].map(([f, v]) => [f, v.rank]));
+    const ranks = new Map([...c.factions].filter(([, v]) => v.rank > 0).map(([f, v]) => [f, v.rank]));
     return this.lib.estimatedDisposition(npc, { race: 'dark elf', female: false, personality: c.stat('personality') },
       { ranks, expelled: new Set([...c.factions].filter(([, v]) => v.expelled).map(([f]) => f)), reactions: this.db.reactions, gmst: this.db.gmst });
   }
@@ -381,7 +381,12 @@ export class ModelClient {
         const id = lc(arg), s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'worn' && x['id'] === id);
         if (!this.me.items[id]) return;
         this.me.worn.push(id);
-        return !s?.['name'] ? undefined : s['npc'] ? this.setLocal(lc(s['npc']), lc(s['name']), 1) : this.setGlobal(String(s['name']), 1);
+        return !s?.['name'] || s['drawn'] ? undefined : s['npc'] ? this.setLocal(lc(s['npc']), lc(s['name']), 1) : this.setGlobal(String(s['name']), 1);
+      }
+      case 'stance': { // drawn: the speaker's script sees it
+        const s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'worn' && x['drawn']);
+        this.state['stance'] = head;
+        return s && head === 'weapon' && this.me.worn.includes(lc(s['id'])) ? this.setLocal(lc(s['npc']), lc(s['name']), 1) : undefined;
       }
       case 'equip': this.me.worn.push(lc(head)); return this.addItem(head, 1);
       case 'faction': return this.setFaction(head, { rank: Math.max(Number(tail), this.me.factions.get(lc(head))?.rank ?? 0) });

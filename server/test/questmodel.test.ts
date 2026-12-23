@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpDataDir } from './helpers';
-import { loadLibs, ModelClient, openWorld, playMode, relogDiff, type Plan } from '../bots/questmodel';
+import { Character, loadLibs, ModelClient, openWorld, playMode, relogDiff, type Plan } from '../bots/questmodel';
 
 const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => d && existsSync(join(d, 'Morrowind.esm')) && existsSync(join(d, 'Bloodmoon.esm')));
 const RUNNER = existsSync(fileURLToPath(new URL('../../wasm-build/mp-scenarios/_qmcrew.mjs', import.meta.url)));
@@ -39,6 +39,12 @@ test('questmodel plays retail plans against the real server, and its checks can 
         assert.equal(row.blocked ?? null, null, `${mode} ${p.id}@${row.blockedAt}: ${String(row.why ?? '').slice(0, 300)}`);
       }
     }
+    // Reputation with a House is not membership (fg_debtstoine 50 after three Hlaalu orders: 39, the line wants 40).
+    const pc = new Character(), n = w.data.speaker('lirielle stoine'), was = w.data.baseDisposition(n, pc);
+    pc.factions.set('hlaalu', { rank: 0, reputation: 25, expelled: false });
+    assert.equal(w.data.baseDisposition(n, pc), was);
+    pc.factions.set('hlaalu', { rank: 1, reputation: 25, expelled: false });
+    assert.notEqual(w.data.baseDisposition(n, pc), was);
     // A plan that asks for a line the retail rules do not give must block, with the line that answered.
     const good = plans.find((p) => p.id === 'mg_flowers')!, dir = tmpDataDir();
     const bad = { ...good, steps: [{ ...good.steps[0]!, expectInfo: '1' }, ...good.steps.slice(1)] } as Plan;
