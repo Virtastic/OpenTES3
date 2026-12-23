@@ -22,13 +22,17 @@ const models = files.map((f) => f[0]), textures = [...new Set(files.flatMap((f) 
 const pieces = [...new Set(models.concat(textures).map(pieceOf))];
 
 /** The house entered `lead` ms after a door named it (-1: never named). Seconds stood still, the longest wait, and the line. */
-async function enter(mbit: number, lead: number, refused?: number) {
+async function enter(mbit: number, lead: number, refused?: number, street = 0) {
   const l = line(mbit, [], undefined, undefined, files.map(([m, t]) => [m + 4, '\0' + t.map((x) => `textures/t${x}.dds\0`).join('')]));
   await l.read(399 * CHUNK); // the line's speed is known
   l.post({ texDir: { srcs: [l.file], names: textures.map((t) => `textures/t${t}.dds`).join('|'), where: new Float64Array(textures.flatMap((t) => [0, t, SIZE])) } });
   if (refused) for (let i = 0; i < 5000; i++) l.faults.push(refused); // whatever does not begin with a piece
   const near = (urgent: number) => { l.post({ near: 50 + urgent, urgent, files: [l.file], meshes: models.map((m) => [0, m, SIZE]), others: [], chunk: CHUNK, cap: 24 << 20 }); };
-  if (lead >= 0) { near(0); l.prefetch(pieces, false); await l.wait(lead); }
+  // The other doors of the street, 3 MB each.
+  for (let h = 0; h < street; h++) l.post({ near: 100 + h, urgent: 0, files: [l.file], meshes: [], chunk: CHUNK, cap: 24 << 20,
+    others: Array.from({ length: 30 }, (_, i) => h * 30 + i).map((i) => [0, (i % 398) * CHUNK + 1_000_000 + Math.floor(i / 398) * 150_000, 100_000]) });
+  if (lead >= 0) { near(0); l.prefetch(pieces, false); }
+  if (lead >= 0 || street) await l.wait(lead >= 0 ? lead : 3000);
   const t = l.now();
   near(1);
   l.post({ prefetch: 1, id: 9, urgent: 1, exact: 1, chunk: CHUNK, files: [{ ...l.file, offs: pieces }], meshes: [] });
@@ -51,6 +55,13 @@ for (const [mbit, most] of [[5, 8], [25, 2.5], [100, 1.2]] as const) test(`2074:
   const g = await enter(mbit, -1);
   assert.equal(g.missed, 0, 'no read went the old way');
   assert.ok(g.s < most, `${g.s.toFixed(1)} s`);
+});
+
+for (const [mbit, most] of [[5, 9], [25, 3]] as const) test(`2133: a house beside twelve that share nothing with it, ${mbit} Mbit/s: entered as fast as one that stands alone`, { skip, timeout: 100_000 }, async () => {
+  const g = await enter(mbit, -1, undefined, 12);
+  assert.equal(g.missed, 0, 'no read went the old way');
+  assert.ok(g.s < most, `${g.s.toFixed(1)} s`);
+  assert.ok(g.l.said.every((m) => !m.nearIn || m.held <= 24 << 20));
 });
 
 test('2074: named by the door 2.5 s before, 25 Mbit/s: nothing left to wait for; the pieces follow into the store, for tomorrow', { skip, timeout: 60_000 }, async () => {

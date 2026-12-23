@@ -1041,16 +1041,23 @@
         for (let i = nearOld.length - 1; i >= 0; i--) { const r = nearOld[i]; if (r.list.urgent && r.list.over && r.f.pkey === pkey && r.at >= start && r.end <= end) { nearOld.splice(i, 1); nearDrop(r); } }
       }
       // Is there room for n more bytes? The oldest that arrived make it, never those of a list under way.
-      function nearRoom(n, cap, soft) {
-        for (let i = 0; !soft && nearHeld + n > cap && i < nearOld.length;) { if (nearOld[i].list.over) nearDrop(nearOld.splice(i, 1)[0]); else i++; }
-        return nearHeld + n <= cap;
+      // Finding 2133: a place that is ENTERED takes the room of those that are only near. The towns of a strider's list held all of it with
+      // runs that had not begun, and the one that was chosen came in pieces after all. First what has not begun, then what is here.
+      function nearRoom(n, cap, soft, urgent) {
+        const full = () => nearHeld + n > cap;
+        if (urgent && full()) for (const o of [...nearLists].reverse()) if (!o.urgent) for (let i = o.q.length - 1; full() && i >= 0; i--) {
+          const x = o.q[i];
+          if (!x.begun && !x.list.urgent) { x.begun = true; nearDrop(x); x.ok(); }
+        }
+        for (let i = 0; !soft && nearHeld + n > cap && i < nearOld.length;) { if (nearOld[i].list.over || (urgent && !nearOld[i].list.urgent)) nearDrop(nearOld.splice(i, 1)[0]); else i++; }
+        return !full();
       }
       // On this device, in the file store or, where there is none, in the Cache API.
       const isStored = async (f, s, chunk) => await opfsHas(f.pkey, s, chunk)
         || !(await opfsFile(f.pkey)) && !cacheDead && !!(await cacheMatch('https://sfs.chunk/' + encodeURIComponent(f.pkey) + '/' + s, false));
       async function nearFiles(m) {
         const urgent = !!m.urgent, chunk = m.chunk, q = [], stored = new Map(), scanned = new Set();
-        const list = { urgent, over: false, flush: null, all: !m.loose };
+        const list = { urgent, over: false, flush: null, all: !m.loose, q };
         let open = 0, found = [], putting = Promise.resolve();
         nearOn = true; nearOut++; nearLists.add(list);
         if (urgent) nearUrgent++;
@@ -1087,7 +1094,7 @@
           }
           for (const r of runs) {
             const n = r.end - r.at;
-            if (!nearRoom(n, m.cap, m.soft)) { list.all = false; continue; }
+            if (!nearRoom(n, m.cap, m.soft, urgent)) { list.all = false; continue; }
             let l = nearAt.get(r.f.pkey);
             if (!l) nearAt.set(r.f.pkey, l = []);
             r.list = list; r.fl = { near: 1, wanted: urgent }; r.done = new Promise((ok) => { r.ok = ok; });
@@ -1104,7 +1111,9 @@
             try { r.buf = await rangeFetch(r.f.url, r.at, r.end, 2, 20000, r.fl); break; }
             catch (err) {
               if (!err || !err.yielded) break;
+              nearAir -= n; nearGoing--; // it is not on the line while it waits: what is entered needs the room there too
               while (!r.fl.wanted && (fg > 0 || nearUrgent)) await nap(10);
+              nearAir += n; nearGoing++;
             }
           }
           nearAir -= n; nearGoing--;

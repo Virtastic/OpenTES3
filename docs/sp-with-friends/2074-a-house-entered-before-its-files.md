@@ -55,7 +55,7 @@ Counted with the worker's own code and the real places of the files, 25 Mbit/s, 
 | Seyda Neen, nine cells | 324 | 15.8 |
 
 Nothing of ours limits them: the game file route has no limit by address or account, and neither Caddy has one. With the real route on a laptop, 60 people asking at once for a middle house (6,540
-requests) had it after 2.3 s in the middle and 3.9 s at the latest without a ceiling, 3.2 and 5.6 s under 300 Mbit/s of finding 1933's ceiling; every answer was whole. Whether the CDN has a rule of its own is not known here.
+requests) had it after 2.3 s in the middle and 3.9 s at the latest without a ceiling, 3.2 and 5.6 s under 300 Mbit/s of finding 1933's ceiling; every answer was whole. The CDN has no rule of its own that counts requests (read on 23 December).
 
 ## Before and after, in the model
 
