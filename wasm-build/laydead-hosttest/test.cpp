@@ -4,6 +4,7 @@
 // Actors::killDeadActors (mwmechanics/actors.cpp), cut by server/test/laydead2679.test.ts.
 #include <iostream>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -124,7 +125,8 @@ struct Actors
 {
     std::vector<Actor> mActors;
     std::map<Body*, std::vector<Actor>::iterator> mIndex;
-    void resurrect(const MWWorld::Ptr&) const;
+    void resurrect(const MWWorld::Ptr&);
+    std::set<int> mCountedBodies; // finding 1465
     int died = 0;
     MWWorld::Ptr getPlayer() const { return {}; }
     void soulTrap(const MWWorld::Ptr&) {}
@@ -176,7 +178,10 @@ int main()
         all.killDeadActors();
         body.stats.dead = body.stats.finished = false; // CreatureStats::resurrect
         happened.clear();
+        all.mCountedBodies.insert(1);
         all.resurrect(a.ptr);
+        if (!all.mCountedBodies.empty())
+            happened.push_back("its next death is not counted"); // finding 1465
         body.stats.dead = true;
         all.killDeadActors();
         std::string s;
