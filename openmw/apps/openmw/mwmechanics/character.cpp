@@ -1215,7 +1215,9 @@ namespace MWMechanics
         // type.
         else if (groupname == "spellcast" && action == mAttackType + " release")
         {
-            if (mCanCast && !copy)
+            // A cast that a script or a line of talk asked for (Mehra Helas's blessing) is no blow in a fight: with the simulator
+            // away nobody else makes it, and it stays real.
+            if (mCanCast && (mCastingScriptedSpell ? !MWMP::isPuppet(mPtr.getCellRef().getRefNum()) : !copy))
                 MWBase::Environment::get().getWorld()->castSpell(mPtr, mCastingScriptedSpell);
             mCastingScriptedSpell = false;
             mCanCast = false;
@@ -1714,7 +1716,9 @@ namespace MWMechanics
                             {
                                 startKey = "start";
                                 stopKey = "stop";
-                                if (mCanCast && !MWMP::isOnlyShown(mPtr))
+                                if (mCanCast
+                                    && (mCastingScriptedSpell ? !MWMP::isPuppet(mPtr.getCellRef().getRefNum())
+                                                              : !MWMP::isOnlyShown(mPtr)))
                                     world->castSpell(mPtr,
                                         mCastingScriptedSpell); // No "release" text key to use, so cast immediately
                                 mCastingScriptedSpell = false;

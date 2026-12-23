@@ -113,7 +113,9 @@ test('finding 1789: every blow, shot and spell of an actor asks the rule, also w
   const cc = read('mwmechanics/character.cpp');
   srcMatch(cc, /const bool copy = MWMP::isOnlyShown\(mPtr\);/);
   srcMatch(cc, /if \(!MWMP::isOnlyShown\(mPtr\)\)[^\n]*\s*world->castSpell\(mPtr\);/);
-  srcMatch(cc, /if \(mCanCast && !MWMP::isOnlyShown\(mPtr\)\)\s*world->castSpell\(mPtr,/);
+  // a cast a script or a line of talk asked for stays real, unless the caster is a copy (then the simulator makes it)
+  srcMatch(cc, /if \(mCanCast && \(mCastingScriptedSpell \? !MWMP::isPuppet\(mPtr\.getCellRef\(\)\.getRefNum\(\)\) : !copy\)\)\s*MWBase::Environment::get\(\)\.getWorld\(\)->castSpell\(mPtr, mCastingScriptedSpell\);/);
+  srcMatch(cc, /if \(mCanCast\s*&& \(mCastingScriptedSpell \? !MWMP::isPuppet\(mPtr\.getCellRef\(\)\.getRefNum\(\)\)\s*: !MWMP::isOnlyShown\(mPtr\)\)\)\s*world->castSpell\(mPtr,/);
   // four hits, one shot, three casts: whoever adds a ninth must ask as well
   assert.equal(cc.match(/world->castSpell\(|getWorld\(\)->castSpell\(|charClass\.hit\(|mAnimation->releaseArrow\(/g)?.length, 8);
   srcMatch(read('mwmp/puppets.cpp'), /bool isOnlyShown\(const MWWorld::Ptr& actor\)[\s\S]{0,300}?if \(puppet \|\| !isClient\(\)\)\s*return puppet;/);
