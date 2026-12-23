@@ -3315,34 +3315,66 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var none = function(){}, yes = function(){ return true; };
    var box = function(){ return [0, 0, canvas.width, canvas.height]; };
    P[0x0BA2] = box(); P[0x0C10] = box();
-   // The text without comments and without functions nobody calls: what only stands in those a compiler drops, and a
-   // sampler nobody reads would count as a missing texture.
-   function live(src){
-     src = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '').replace(/\b(?!return\b|else\b)\w+\s+\w+\s*\([^(){};]*\)\s*;/g, ''); // and without prototypes
+   // What a shader's text declares and reads, as a compiler would say it: without comments, and without functions nobody
+   // calls (a sampler nobody reads would count as a missing texture). One walk over the characters counts every word by
+   // its hash (two words with one hash only keep something that could go) and finds the functions. A text comes back in
+   // many programs, so its answer is kept, under a fingerprint: the texts together are tens of MB.
+   var read = new Map();
+   function parse(src, vertex){
+     var a = 0x9E3779B9, b = src.length, i = 0, c = 0;
+     for (; i < src.length; i++) { c = src.charCodeAt(i); a = Math.imul(a ^ c, 0x85EBCA77); b = Math.imul(b ^ c, 0xC2B2AE3D); }
+     var key = (vertex ? 'v' : 'f') + src.length + ':' + (a >>> 0) + ':' + (b >>> 0), got = read.get(key);
+     if (got) return got;
+     src = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+     var words = new Map(), calls = new Map(), funs = [], add = function(map, h, by){ map.set(h, (map.get(h) || 0) + by); };
+     // `by` is 1 for the whole text and -1 for a part that goes. head: 1 inside the brackets of `type name(...)` outside
+     // every function, 2 behind them: a '{' makes it a function, a ';' a prototype.
+     function walk(from, to, by){
+       var h = 0, word = false, last = 0, before = 0, deep = 0, round = 0, head = 0, start = 0, name = 0, from1 = 0, from2 = 0;
+       for (var i = from; i <= to; i++) {
+         var c = i < to ? src.charCodeAt(i) : 59;
+         if (c > 47 && c < 58 || c > 64 && c < 91 || c === 95 || c > 96 && c < 123) {
+           if (!word) { word = true; h = 0x811C9DC5; from2 = from1; from1 = i; }
+           h = Math.imul(h ^ c, 0x01000193);
+           continue;
+         }
+         if (word) { if (head === 2 && !deep) head = 0; add(words, h, by); before = last; last = h; word = false; }
+         if (c === 32 || c === 9 || c === 10 || c === 13) continue;
+         if (c === 40) {
+           if (last) add(calls, last, by);
+           if (!deep && !round++ && last && before) { head = 1; name = last; start = from2; }
+         } else if (c === 41) { if (!deep && round && !--round && head) head = 2; }
+         else if (c === 123) { if (!deep++ && head !== 2) head = 0; }
+         else if (c === 125) { if (deep && !--deep) { if (head && by > 0) funs.push({ name: name, from: start, to: i + 1 }); head = 0; } }
+         else if (c === 59 && !deep) { if (head === 2 && by > 0) funs.push({ name: 0, from: start, to: i }); head = 0; }
+         else if (head === 2 && !deep) head = 0;
+         last = before = 0;
+       }
+       if (deep && head === 2 && by > 0) funs.push({ name: name, from: start, to: to }); // two '{' in the halves of an #if, one '}'
+     }
+     walk(0, src.length, 1);
+     var main = hash('main');
      for (var again = true; again;) {
        again = false;
-       var re = /\b\w+\s+(\w+)\s*\([^(){};]*\)\s*\{/g, m;
+       funs.forEach(function(f){ if (!f.gone && (!f.name || f.name !== main && calls.get(f.name) === 1)) { f.gone = again = true; walk(f.from, f.to, -1); } });
+     }
+     function hash(w){ for (var h = 0x811C9DC5, i = 0; i < w.length; i++) h = Math.imul(h ^ w.charCodeAt(i), 0x01000193); return h; }
+     function declared(word){
+       var re = new RegExp('(?:^|[;{}\\n)])[^\\S\\n]*(?:' + word + ')\\s+(?:(?:highp|mediump|lowp|flat)\\s+)*(\\w+)\\s+([^;(){]+);', 'g'), m, into = [];
        while ((m = re.exec(src))) {
-         if (m[1] === 'main' || src.match(new RegExp('\\b' + m[1] + '\\s*\\(', 'g')).length > 1) continue;
-         for (var end = re.lastIndex, deep = 1; deep && end < src.length; end++) deep += src[end] === '{' ? 1 : src[end] === '}' ? -1 : 0;
-         src = src.slice(0, m.index) + src.slice(end);
-         again = true; break;
+         re.lastIndex--; // the ';' also starts the next one
+         if (T[m[1]]) m[2].split(',').forEach(function(d){
+           var n = /^\s*(\w+)\s*(?:\[\s*(\w+)\s*\])?/.exec(d);
+           if (!n || into.some(function(u){ return u.key === n[1]; }) || !(words.get(hash(n[1])) > 1)) return; // twice, or never read
+           var size = !n[2] ? 1 : +n[2] || +(new RegExp('#define\\s+' + n[2] + '\\s+(\\d+)').exec(src) || [])[1] || 1;
+           into.push({ key: n[1], name: n[2] ? n[1] + '[0]' : n[1], type: T[m[1]], size: size });
+         });
        }
+       return into;
      }
-     return src;
-   }
-   function declared(src, word, into){
-     var re = new RegExp('(?:^|[;{}\\n)])\\s*(?:' + word + ')\\s+(?:(?:highp|mediump|lowp|flat)\\s+)*(\\w+)\\s+([^;(){]+);', 'g'), m;
-     while ((m = re.exec(src))) {
-       re.lastIndex--; // the ';' also starts the next one
-       if (T[m[1]]) m[2].split(',').forEach(function(d){
-         var n = /^\s*(\w+)\s*(?:\[\s*(\w+)\s*\])?/.exec(d);
-         if (!n || into.some(function(u){ return u.key === n[1]; })) return;
-         if (src.match(new RegExp('\\b' + n[1] + '\\b', 'g')).length < 2) return; // never read
-         var size = !n[2] ? 1 : +n[2] || +(new RegExp('#define\\s+' + n[2] + '\\s+(\\d+)').exec(src) || [])[1] || 1;
-         into.push({ key: n[1], name: n[2] ? n[1] + '[0]' : n[1], type: T[m[1]], size: size });
-       });
-     }
+     got = { uniforms: declared('uniform'), attribs: vertex ? declared('in|attribute') : [] };
+     read.set(key, got);
+     return got;
    }
    var g = {
      canvas: canvas,
@@ -3365,7 +3397,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      linkProgram: function(p){
        var used = {}, next = 0;
        p.uniforms = []; p.attribs = []; p.places = {};
-       p.shaders.forEach(function(s){ var src = live(s.src); declared(src, 'uniform', p.uniforms); if (s.type === 0x8B31) declared(src, 'in|attribute', p.attribs); });
+       p.shaders.forEach(function(s){
+         var r = parse(s.src, s.type === 0x8B31);
+         r.uniforms.forEach(function(u){ if (!p.uniforms.some(function(x){ return x.key === u.key; })) p.uniforms.push(u); });
+         r.attribs.forEach(function(a){ p.attribs.push({ key: a.key, name: a.name, type: a.type, size: a.size }); }); // its place is this program's own
+       });
        p.uniforms.forEach(function(u){
          p.places[u.key] = p.places[u.key + '[0]'] = { of: u.key };
          for (var i = 1; i < u.size; i++) p.places[u.key + '[' + i + ']'] = { of: u.key };

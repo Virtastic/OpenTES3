@@ -19,4 +19,6 @@
 - **Proof:** `nogl1346.test.ts` (seven of its tests failed first). One of them goes through every call the built engine makes and
   needs `play/openmw.js`; it was run once against the build `1152f3dc7`. In a real Firefox 162 with `webgl.disabled`, that build with
   this page, single player, WebGPU on a software driver: Seyda Neen looks the same as with WebGL on. Not run on a real graphics card.
+- **Follow-up (page):** the stand-in read a shader text again for every program, about 14 ms each in play. One walk over the text now, and
+  its answer is kept: over the 1,344 programs of the shader corpus every answer is the same, 3.1 ms a program instead of 19.7 (same busy machine).
 - **Left:** a browser where WebGL is only held back for a moment now starts at once on WebGPU too (finding 822 made it wait).

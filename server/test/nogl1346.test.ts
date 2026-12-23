@@ -95,6 +95,23 @@ test('the stand-in answers what OSG and emscripten ask', opts, () => {
   assert.deepEqual([g.getAttribLocation(p, 'osg_Vertex'), g.getAttribLocation(p, 'osg_Normal'), g.getAttribLocation(p, 'x')], [0, 2, -1]);
 });
 
+test('a shader text is read once, and what one program is told is not handed to another', opts, () => {
+  const g = standIn(), vert = 'uniform mat4 m;\nuniform float x;\nuniform float y;\nin vec4 pos;\nin vec2 uv;\nfloat inner(float a){ return a * y; }\nfloat outer(float a){\n  if (a > 1.0) { return inner(a); }\n  return 0.0;\n}\nvoid main(){ gl_Position = m * pos * uv.x * x; }\n';
+  const link = (binds: Record<string, number>, frag: string) => {
+    const p = g.createProgram();
+    for (const [type, src] of [[0x8B31, vert], [0x8B30, frag]] as const) { const s = g.createShader(type); g.shaderSource(s, src); g.attachShader(p, s); }
+    for (const [k, v] of Object.entries(binds)) g.bindAttribLocation(p, v, k);
+    g.linkProgram(p);
+    return p;
+  };
+  const a = link({ pos: 3 }, 'uniform sampler2D one;\nvoid main(){ c = texture(one, p); }'), b = link({ uv: 0 }, 'uniform sampler2D two;\nuniform float x;\nvoid main(){ c = texture(two, p) * x; }');
+  const names = (p: Any) => Array.from({ length: g.getProgramParameter(p, 0x8B86) }, (_, i) => g.getActiveUniform(p, i).name);
+  assert.deepEqual([names(a), names(b)], [['m', 'x', 'one'], ['m', 'x', 'two']], 'y is read only by a function that only an uncalled one calls');
+  assert.deepEqual([a, b].map((p) => [g.getAttribLocation(p, 'pos'), g.getAttribLocation(p, 'uv')]), [[3, 0], [1, 0]], 'the places are each program\'s own');
+  assert.notEqual(g.getUniformLocation(a, 'm'), g.getUniformLocation(b, 'm'));
+  assert.equal(g.getActiveUniform(a, 0), g.getActiveUniform(b, 0), 'the same text was read once');
+});
+
 test('the engine calls nothing the stand-in does not have', { skip: opts.skip ?? (existsSync(new URL('../../play/openmw.js', import.meta.url)) ? false : 'no built engine here') }, async () => {
   const { readFileSync } = await import('node:fs');
   const js = readFileSync(new URL('../../play/openmw.js', import.meta.url), 'latin1'), g = standIn();
