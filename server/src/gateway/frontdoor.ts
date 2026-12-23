@@ -148,7 +148,7 @@ export function characterRoutes(
       // nothing, which is the harmless direction to fail in.
       const id = url.searchParams.get('id') ?? '';
       if (isPlayed?.(id) && refreshWorlds) await refreshWorlds().catch(() => undefined);
-      if (isPlayed?.(id)) { sendJson(res, 200, { ok: false, error: 'That character is being played right now. Sign out there first.' }); return true; }
+      if (isPlayed?.(id)) { sendJson(res, 200, { ok: false, error: 'That character is being played right now. Leave the game there first, then try again.' }); return true; }
       if (!accounts.deleteCharacter(account, id)) { sendJson(res, 200, { ok: false, error: 'No such character.' }); return true; }
       await accounts.flush();
       await players.erase(id);
@@ -303,7 +303,7 @@ export function accountRoutes(d: AccountRouteDeps): HttpRoute {
     const ids = (account.characters ?? []).map((c) => c.id);
     if (d.refreshWorlds && ids.some((i) => d.isPlayed?.(i))) await d.refreshWorlds().catch(() => undefined);
     if (ids.some((i) => d.isPlayed?.(i))) {
-      sendJson(res, 200, { ok: false, error: 'A character is being played right now. Sign out there first.' });
+      sendJson(res, 200, { ok: false, error: 'A character is being played right now. Leave the game there first, then try again.' });
       return true;
     }
     for (const id of ids) await d.players.erase(id);

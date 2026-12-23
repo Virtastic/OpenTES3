@@ -18,6 +18,8 @@
   way to the same screen.
 - **Fix (OT3-2859):** every request of these screens takes a 401 to the sign-in page, which says "Your session has ended.
   Sign in again." One function asks for the username, on both ways in.
+  Deleting a character that is in play said "Sign out there first", which the game has no button for: now "Leave the
+  game there first, then try again" (this line is the server's).
 - **Proof:** `wayin1711.test.ts` runs the page's own script (both tests failed before); both seen in Chromium with a
   stand-in server before the fix, and after it.
 - **Ships with:** the page (engine image, no rebake of the engine). The live build 8093645c has both faults.

@@ -5,8 +5,8 @@
   it has no touch controls yet. Open this page on a desktop or laptop." instead of the sign-ins. That is where the
   player was. A window made larger and a reload helped, which the text does not say.
 - **How to reproduce:** a touch laptop, the window not maximised (1000 x 700, or half the screen), open `/play`.
-- **Who:** players with a touch laptop, mostly Windows. In the live logs kept here (32 lines "door refused: phone") all but one name
-  Android; one names desktop Linux, which may be such a laptop or a phone asking for the desktop page.
+- **Who:** players with a touch laptop, mostly Windows. In one live log, 31 lines say "door refused: phone": 30 name
+  Android, one desktop Linux, which may be such a laptop or a phone asking for the desktop page.
 - **Severity:** medium (few, but not let in, with a wrong reason).
 - **Root cause:** any touch point counted as "touch device". The game page itself asks better: no mouse or trackpad at all.
 - **Fix (OT3-2862):** the sign-in page uses the game page's rule, and still only for small screens.
