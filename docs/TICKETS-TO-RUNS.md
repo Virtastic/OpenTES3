@@ -20,8 +20,8 @@ scenario names only in its verdict lines (s2033 to s2037, s2146, s2147 and other
 | 3. A scenario is written, on neither list | 70 | 1 | the sweep from 12-26 |
 | 4. No scenario; a quest of the matrix is named | 35 | 2 | the row of that quest, if the fault would stop it there |
 | 5. No scenario of its own; one is mentioned in passing | 10 | 0 | somebody has to say whether that one judges it |
-| 6. No scenario at all | 114 | 0 | nothing yet: a line in an existing scenario, the first twenty are asked for |
-| 7. Proven on the server | 5 | 5 | the named test, green in the suite on the release commit |
+| 6. No scenario at all | 113 | 0 | nothing yet: a line in an existing scenario, the first twenty are asked for |
+| 7. Proven on the server | 6 | 5 | the named test, green in the suite on the release commit |
 
 OT3-2756 has no commit on the branch at all.
 
@@ -44,7 +44,7 @@ one who writes it may choose a closer one.
 |---|---|---|
 | OT3-2816 1720: four minutes after the kill a quest's enemy stood up for the others and what was left on his body was lost ... | s1934: written, 653de440a, unrun | ab68586fe524b168b |
 | OT3-2482 735: a quest item from a killed NPC's body (and a helper's gold, a plugin's reward, a staff gift) was lost for ... | s2022: written, unrun (a staff gift; the quest item off a body goes through the same function) | ad0558f420e3eebcf |
-| OT3-2111 900: goods stored on a bought pack animal are thrown away after two in-game days, and what was taken out of its ... | none: two days of the world clock are 96 min of play, and no hook moves that clock | ad0558f420e3eebcf |
+| OT3-2111 900: goods stored on a bought pack animal are thrown away after two in-game days, and what was taken out of its ... | none, stays unproven: it takes two days of the world clock, 96 min of play, and no hook moves that clock | ad0558f420e3eebcf |
 | OT3-2864 1534: a fine paid after more than two minutes in the arrest window was refused: gold and stolen goods gone, still ... | s1811: written, 67bffb791, unrun | a1d0646c2371c4d4e |
 | OT3-2649 1440: a fine paid on a line that died: gold and stolen goods gone, and still wanted | s1811: written, 67bffb791, unrun | a1d0646c2371c4d4e |
 | OT3-2882 1536: a thief arrested with more than 64 different stolen things found 64 of them in the evidence chest, the ... | s654: written, b9ad44e96, unrun | a1d0646c2371c4d4e |
@@ -53,7 +53,7 @@ one who writes it may choose a closer one.
 | OT3-2817 1690: a made Light or Night Eye spell with a range was refused and lost, its gold paid | s1335: written, 3b93f4ea5, unrun; needs a test engine with that commit | ae660afb79c994de7 |
 | OT3-2158 1120: a strong brewed potion (Night Eye, Light or Fortify Fatigue from Alchemy 21 up, any potion of an alchemy ... | s2022: written, unrun | ad0558f420e3eebcf |
 | OT3-2533 771: whoever you had killed stood there again when you left, or the server restarted, before the other opponent of ... | s1604: written, af097ff0f, unrun (look for VERDICT 771: the scenario can pass without it) | a547c3fed60da5031 |
-| OT3-2720 1453: after one player's failed fight, Almalexia of the Clockwork City struck the next one during her speech; the ... | none yet: s718 and s1941 play the fight, not the next player after one who gave up | ad0558f420e3eebcf |
+| OT3-2720 1453: after one player's failed fight, Almalexia of the Clockwork City struck the next one during her speech; the ... | none, unproven: s718 and s1941 play the fight, not the next player after one who gave up; asked of the walk to the end of Tribunal, else the sweep | ad0558f420e3eebcf |
 | OT3-2771 1468: a quest target killed away from its home cell stands at home again for its killer | s2177: written, 966f40e05, unrun | adf0a3cd3eb5412a3 |
 | OT3-2541 1187: the leader logs out and their world stays on the friend's screen (people missing, doors locked) | s437: written, unrun | ad0558f420e3eebcf |
 | OT3-2540 1186: who leaves the party in the middle of an escort loses the quest NPC to the others | s1630: written, unrun | ad0558f420e3eebcf |
@@ -61,7 +61,7 @@ one who writes it may choose a closer one.
 | OT3-2950 1831: after Exit the next character, or the next account in the same tab, found the last one's chat, whispers included | s448 | a3ea0b511ba90ca35 |
 | OT3-2901 1717: a server that did not answer in time sent an invited player to the ownership check, and a new one past the ... | s2147 | a3ea0b511ba90ca35 |
 | OT3-2550 1393: a start that stands still at "100%" for ever because one engine worker never started | s2147: written, af097ff0f, unrun | a547c3fed60da5031 |
-| OT3-1772 361: a level-up after a refused quick one (level_rate) read as level_jump and quarantined an honest player | none: only an old page or a broken message brings it about; levelrefusedjump.test.ts sends it to the real server | ad0558f420e3eebcf |
+| OT3-1772 361: a level-up after a refused quick one (level_rate) read as level_jump and quarantined an honest player | none needed: proven on the server, section 7 | ad0558f420e3eebcf |
 
 ## 1. On a list for the release head
 
@@ -130,7 +130,7 @@ The goal list is cut from its end, and `b3quests` (s1708 s1748 s1761 s1762 s1764
 | s2158 | never run | night of 12-23 | OT3-2588 1378: a quest's fight was over for good once its player was gone (Recall, death, reload): the opponent stood calm, ... |
 | s2167 s2168 | never run; never run | night of 12-23 | OT3-2647 1430: leave the cell (or lose the page) within seconds of a quest kill and its journal stage is lost for good |
 | s2168 | never run | night of 12-23 | **OT3-2648** (urgent) 1431: somebody given to you by another speaker never follows (Rabinna, Corky the guar, Sosia Caristiana, Baladas' ... |
-| s2169 | never run | night of 12-23 | **OT3-2661** (urgent) 1460: a quest companion vanishes when his player comes back to where he was hired before he does |
+| s2169 | PASS `60271e3a` | night of 12-23 | **OT3-2661** (urgent) 1460: a quest companion vanishes when his player comes back to where he was hired before he does |
 | s2171 s2176 | never run; never run | night of 12-23 | OT3-2676 1433: somebody who stands calm answers "in combat" for good: the page's copy holds a fight nobody ends |
 | s2175 | never run | night of 12-23 | OT3-2671 1443: what was done behind a door on a dead line was judged by the old cell: a thing put into a chest was in no ...<br>OT3-2662 1442: an NPC who agreed to come along as the connection stalled stood there for good, while the journal said they ... |
 | s2177 | never run | night of 12-23 | OT3-2693 1482: alone, an actor your quest had brought in (Feruren Oran, Almalexia) was told to stand up again on your ... |
@@ -390,6 +390,7 @@ The result is the test's line in the suite of the release commit.
 
 | Ticket | The test that sends the message to the real server | Result |
 |---|---|---|
+| OT3-1772 361: a level-up after a refused quick one (level_rate) read as level_jump and quarantined an honest player | levelrefusedjump.test.ts, "finding 361: a level-up after a refused quick one ...". Here because only an old page or a broken message brings it about; the test sends that to the real server (allowed by the coordinator, 12-23) | `____` |
 | **OT3-1913** (urgent) 650: a player's object message could act on somebody else's dropped item or a spawned object | wrongcellref.test.ts, "finding 650: naming a neighbouring cell ..." | `____` |
 | **OT3-1914** (urgent) 651: one player's show/hide of a world object no quest touches could apply to everyone | fartoggleown.test.ts, "finding 651: a far disable ..." | `____` |
 | **OT3-1915** (urgent) 652: a trade's shortfall report could cost the honest side its goods | handinedges.test.ts, "the trade goes through in the moment of the hand-in" (a "short" report over the wire); s2033 judges it in the game too | `____` |

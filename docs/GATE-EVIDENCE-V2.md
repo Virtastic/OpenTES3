@@ -16,8 +16,8 @@
   `scriptClasses = true` (harness), `script classes: ON` (crowd).
 - **A unit test alone does not close what a player can see:** that stays "unproven" until a run on this head shows it (the coordinator, 12-23).
 - One class is different, **"proven on the server"**: a fault that only a forged or an untimely message can cause. A test that sends that very message to the
-  real server, green on the release commit, proves it. In it: findings 650, 651, 652, 655, 656 (OT3-1913, 1914, 1915, 2001, 2002); the tests are named in
-  [TICKETS-TO-RUNS.md](TICKETS-TO-RUNS.md), section 7.
+  real server, green on the release commit, proves it. In it: findings 650, 651, 652, 655, 656 (OT3-1913, 1914, 1915, 2001, 2002) and 361 (OT3-1772: only an
+  old page or a broken message brings it about); the tests are named in [TICKETS-TO-RUNS.md](TICKETS-TO-RUNS.md), section 7.
 - The goal is not shortened: a point that is not met by the 25th stays open here, and the maintainer is told so.
 - The numbers in C and E were proposed by the coordinating agent; the maintainer has not confirmed them.
 
@@ -56,12 +56,24 @@ are such gates unless they say otherwise. The rehearsal on `fa9f1157` took 94.7 
 8 min for s170 and s241.
 
 **Point A is open, sweep from 26 December.** The waiting tickets on 12-23 at 07:10 UTC ([TICKETS-TO-RUNS.md](TICKETS-TO-RUNS.md)): 358 urgent and high.
-114 of them have no scenario; for 96 of these nobody has been asked for a beat. 70 more have a scenario that is on no list. Nobody has said that these will close.
+114 of them have no scenario (113 since 361 counts as proven on the server); for 96 of these nobody has been asked for a beat. 70 more have a scenario that is on no list. Nobody has said that these will close.
 Finding 1360 (scripted walks) is not proven before s184, s2156 and s2065 pass: s2065 failed on `60271e3a`, and its cause is being mended (1474, 1475).
 
-**s2033 on `60271e3a`** (`rc-60271e3a/m2restart-on.out`, lines 53 to 87; WebGPU, classes on, 440 s): `VERDICTS: 5 of 6 pass`. 550, 552, 652, 743 and 903 PASS; 746 NOT
-JUDGED, for the server never heard that the pack rat was told to stay. For 550 the character had 2 quests, 3 topics, one kill and a bounty of 40 to lose, and
-had them all on the second computer. That build proves nothing for the release head.
+Two defects stay **unproven**, and no run is planned that would show them: 900 (OT3-2111, goods on a bought pack animal; it takes two days of the world clock,
+96 minutes of play, and nothing can move that clock) and 1453 (OT3-2720: after one player's lost fight Almalexia strikes the next one during her speech).
+
+**Seen on `60271e3a`, 12-23** (logs in `rc-60271e3a/`; WebGPU, classes on, 0 WebGPU errors). They show that the fixes work there and prove nothing for the
+release head. The scenario files of s2132 and s2193 were newer than the images.
+
+| Scenario | Findings | Result | Lines | Before, on the same build |
+|---|---|---|---|---|
+| s2169 | 1460 (OT3-2661, urgent) | PASS, 1 of 1, 168.0 s | `e3-on.out` 90 to 92 | |
+| s2193 | 1527 to 1530 (OT3-2744, 2747, 2748, 2758) | PASS, 4 of 4, 184.2 s | `n0laid2-on.out` 86 to 91 | 3 of 4: 1530 not judged, the test's window was too small for the inventory (`n0laid.out` 82 to 87) |
+| s2132 | 1302, 1303 (OT3-2432, 2444) | PASS, 2 of 2, 138.6 s | `n6world4-on.out` 69 to 72 | 1302 failed twice (`m4small-on.out` 232, `n6world3.out` 64). According to the commits that mended the scenario: first its own way of dropping a thing, then a thief who was killed before the third drop (`38c4e8237`) |
+| s2033 | 550, 552, 652, 743, 903 pass; 746 not judged | FAIL, 5 of 6, 440.1 s | `m2restart-on.out` 53 to 87 | |
+
+s2033: the server never heard that the pack rat was told to stay, so there is no verdict on 746. For 550 the character had 2 quests, 3 topics, one kill and a
+bounty of 40 to lose, and had them all on the second computer.
 
 The three decisions: OT3-2331 (urgent, 20 invite codes an hour for the whole server), OT3-2804 (sneaking forward is Ctrl+W),
 OT3-2032 (party members away from the leader do not share a world).
