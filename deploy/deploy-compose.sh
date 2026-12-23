@@ -12,7 +12,7 @@
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR] [--no-cdn-purge]
 #                            [--allow-test-env] [--skip-smoke] [--no-sudo] [--compose-file NAME]
 #                            [--config-path PATH [--config-profile playtest|production]
-#                             [--allow-config-errors] [--set-pin]] [--mixed-commits]
+#                             [--allow-config-errors] [--set-pin [--script-classes on|off]]] [--mixed-commits]
 #                            [--displaced-npcs report|apply [--displaced-refs all|REFKEYS]]
 #   deploy/deploy-compose.sh <the same arguments> --rollback BUILD
 #
@@ -69,6 +69,8 @@
 #               puts the copy back before the old build starts. Without it the operator edits the
 #               pin by hand first, and then (1) a crash restart before the swap and (2) a rollback
 #               both run the OLD engine under the NEW pin: enforce = "refuse" lets nobody in.
+#   SCRIPT_CLASSES on or off (--script-classes, needs --set-pin): [sharing] scriptClasses, written in step 5c too. By hand
+#               before the deploy the old build ran with it after a crash or a rollback, and it has faults with it on (2037).
 #   MIXED_COMMITS 1 (--mixed-commits): ship two images of different commits (a repair of one half, on purpose). Without it a
 #               pair whose labels opentes3.commit (build-prod.sh) differ is refused: page, simulator and server speak one
 #               protocol, and the engine pin only knows the page (finding 2036).
@@ -153,6 +155,7 @@ while [ $# -gt 0 ]; do
     --config-profile) CONFIG_PROFILE="$2"; shift ;;
     --allow-config-errors) ALLOW_CONFIG_ERRORS=1 ;;
     --set-pin) SET_PIN=1 ;;
+    --script-classes) SCRIPT_CLASSES="$2"; shift ;;
     --mixed-commits) MIXED_COMMITS=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
     --compose-file) COMPOSE_FILE_NAME="$2"; shift ;;
@@ -198,6 +201,8 @@ CONFIG_PATH="${CONFIG_PATH-}"
 CONFIG_PROFILE="${CONFIG_PROFILE:-production}"
 ALLOW_CONFIG_ERRORS="${ALLOW_CONFIG_ERRORS:-0}"
 SET_PIN="${SET_PIN:-0}"
+SCRIPT_CLASSES="${SCRIPT_CLASSES-}"
+case "$SCRIPT_CLASSES" in '') ;; on|off) [ "$SET_PIN" = 1 ] || { echo "--script-classes needs --set-pin (one step writes both)" >&2; exit 2; } ;; *) echo "--script-classes must be on or off" >&2; exit 2 ;; esac
 SKIP_SMOKE="${SKIP_SMOKE:-0}"
 SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-300}"
 SMOKE_PEER_MEM="${SMOKE_PEER_MEM:-3g}"
@@ -548,7 +553,8 @@ if [ -n "$CONFIG_PATH" ]; then
     if [ "$SET_PIN" = 1 ]; then
       [ -n "$FILE_PIN" ] || { echo "FAILED: --set-pin: no pin line in [engine] of $CONFIG_PATH; add pin = \"<the live build>\" first, or leave --set-pin out. Nothing was changed." >&2; exit 1; }
       echo "    --set-pin: [engine] pin $FILE_PIN -> $SERVED_ENGINE at step 5c; checked as it will be"
-      cc_text="$(printf '%s\n' "$cc_text" | sed -E '/^[[:space:]]*\[engine\]/,/^[[:space:]]*\[/ s/^([[:space:]]*pin[[:space:]]*=[[:space:]]*)"[^"]*"/\1"'"$SERVED_ENGINE"'"/')"
+      [ -z "$SCRIPT_CLASSES" ] || echo "    --script-classes: [sharing] scriptClasses $SCRIPT_CLASSES at step 5c"
+      cc_text="$(printf '%s\n' "$cc_text" | bash "$REPO/deploy/lib/engine-pin-host.sh" edit "$SERVED_ENGINE" $SCRIPT_CLASSES)"
     fi
     cc_rc=0
     printf '%s\n' "$cc_text" | docker run --rm -i --network none "${cc_env[@]}" -w "$cc_workdir" --entrypoint node "$PEER_TAG" \
@@ -725,8 +731,8 @@ fi
 
 # ---------------------------------------------------------------- 5c. the engine pin (OT3-2126)
 if [ "$SET_PIN" = 1 ]; then
-  say "5c/8 [engine] pin = ${SERVED_ENGINE:-<engine build>} in $CONFIG_PATH (the old file is kept as $PIN_COPY)"
-  if ! remote_script set "$HOST_SUDO" "$CONFIG_PATH" "$PIN_COPY" "$SERVED_ENGINE" < "$REPO/deploy/lib/engine-pin-host.sh"; then
+  say "5c/8 [engine] pin = ${SERVED_ENGINE:-<engine build>}${SCRIPT_CLASSES:+, scriptClasses $SCRIPT_CLASSES} in $CONFIG_PATH (the old file is kept as $PIN_COPY)"
+  if ! remote_script set "$HOST_SUDO" "$CONFIG_PATH" "$PIN_COPY" "$SERVED_ENGINE" $SCRIPT_CLASSES < "$REPO/deploy/lib/engine-pin-host.sh"; then
     not_swapped "could not write the engine pin"
   fi
 fi
