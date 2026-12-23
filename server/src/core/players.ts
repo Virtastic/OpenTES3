@@ -392,6 +392,8 @@ export interface Player {
   avatarPoseLogged?: boolean;
   /** Finding 1878: a simulator in the very turn of its login, which sends it every sheet (syncStateOnJoin). */
   sheetsWithLogin?: boolean;
+  /** Finding 1879: when the simulator was last sent this character mid-session. */
+  sheetSentAt?: number;
   statsDropLogged?: boolean; // one simpeer.avatar_stats_gated log per streak // simpeer.avatar_first_pose emitted for this session
   peerPoseAt?: number;
   poseVersion: number;

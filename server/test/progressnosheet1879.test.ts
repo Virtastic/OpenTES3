@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
+import { SHEET_AGAIN_MS } from '../src/core/playerstate';
 import { TestClient, tmpDataDir } from './helpers';
 
 const PASS = 'peer-secret-1879';
@@ -43,4 +44,11 @@ test('ten steps toward the next skill point send the simulator nothing and are k
   a.sendEvent('PlayerLevel', { level: 7, reputation: 3, progress: 0, skillProgress: {} });
   await pause(200);
   assert.equal(sheets().at(-1)?.stats?.level, 7);
+  const realNow = Date.now;
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => realNow() + SHEET_AGAIN_MS + 1_000; // a minute on: one sheet, in case the simulator has given one up
+  const then = sheets().length;
+  for (let i = 0; i < 5; i++) { a.sendEvent('PlayerLevel', { level: 7, reputation: 3, progress: 0, skillProgress: { athletics: 0.1 + i / 1000 } }); await pause(30); }
+  await pause(200);
+  assert.equal(sheets().length - then, 1, 'once a minute');
 });

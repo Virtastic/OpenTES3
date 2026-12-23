@@ -2614,6 +2614,7 @@ const RESTORE_BUDGET_MULT = 4; // x the player's max health per window: a level-
 // that peer's actors are rolled THERE, with that body's weapon and skills: the join-time ones (a
 // sword picked up since was not in its hands). It is also the body that becomes canonical when
 // the player steps across. Bases and counts only (MID_SESSION), so no body's own bars move.
+export const SHEET_AGAIN_MS = 60_000; // finding 1879
 export function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
   if (!doc) return;
   const owner = ctx.peerFor(player.cellKey);
@@ -4107,7 +4108,9 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
     const doc = ctx.store.getCached(player.charId);
     // Finding 1879: how far a skill is on its way to the next point moves every second of a run or a fight, and no body fights
     // with it: the whole sheet, pack and spells went to the simulator for it, which went through all of it again.
-    if (name === 'PlayerLevel' && doc?.stats?.level === levelWas && doc?.stats?.reputation === repWas) return true;
+    // Once a minute all the same: a sheet the simulator gave up on (its third error in a row) has no other second try.
+    if (name === 'PlayerLevel' && doc?.stats?.level === levelWas && doc?.stats?.reputation === repWas
+      && Date.now() - (player.sheetSentAt ?? player.joinedWorldAt ?? 0) < SHEET_AGAIN_MS) return true;
     sendAvatarRefresh(ctx, player);
     // OT3-278 (s118/s128): the peer rolled hits at Long Blade 5 after a setskill:longblade:100.
     // Diff-bounded (a skill map changes rarely), so one line per change.
@@ -4244,6 +4247,8 @@ function deathWaitPending(doc: PlayerDoc): boolean {
 }
 
 export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number, opts: { bars: boolean } = { bars: true }, player?: Player): JsLike {
+  // Finding 1879: every sheet that goes out is built here, a login's as well as a refresh.
+  if (player) player.sheetSentAt = Date.now();
   const bounty = liveBounty ?? doc.bounty;
   // NEVER BUILD A CORPSE. Death is a flush point, so a character who died and left has hp 0
   // on record; an avatar built from that is dead on arrival and its first bar report kills
