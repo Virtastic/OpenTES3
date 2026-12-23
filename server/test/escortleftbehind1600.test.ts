@@ -108,6 +108,41 @@ for (const orderFirst of [false, true]) test(`a friend on the quest who fell beh
   assert.equal(sees(w, b, END)?.follow, b.id, `and does so where he stands, seen in ${where}`);
 });
 
+// Finding 1603: the friend stands right beside the leader at the end, but has not touched a key for a while: no credit. Their quest is open
+// as ever, so the walk is not over for them. Awake, they are credited and the walk is over for both.
+for (const awake of [false, true]) for (const orderFirst of [false, true]) test(`a friend beside the leader at the end, ${awake ? 'awake' : 'away from the keyboard'} (the script ${orderFirst ? 'stops him first' : 'writes the line first'}): ${awake ? 'the walk is over' : 'the NPC goes on with them'}`, async (t) => {
+  const w = await groupWorld(t, {}, REFS, {
+    'phase-ref-effects.json': { stages: { [`${Q}:10`]: [{ op: 'aifollow', target: 'lost pilgrim', source: 'info:x:1', args: ['player'] }] }, unattributed: [], writers: {} },
+    'phase-quests.json': { [Q]: { stages: [10, 70], branches: [70] } },
+  });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  for (const f of [a, b]) w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})[Q] = 10; }, 'soon');
+  w.party(a, b);
+  await settle(300);
+  assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  for (const f of [a, b]) await w.walk(f, ROAD);
+  await crosses(w, CELL, ROAD);
+  for (const f of [a, b]) await w.walk(f, END);
+  await crosses(w, ROAD, END);
+  w.awake(b, awake);
+  if (orderFirst) assert.equal(w.server.world.onEscortOrderEnd?.(a.me, X), true);
+  a.c.sendEvent('JournalEntry', { questId: Q, index: 70 });
+  await until(() => at(w, a) === 70, 'Avis has brought him home');
+  if (!orderFirst) assert.equal(w.server.world.onEscortOrderEnd?.(a.me, X), true);
+  await settle(2600);
+  assert.equal(at(w, b), awake ? 70 : 10);
+  if (awake) { assert.equal(wait(w, b), undefined, 'home: he follows nobody'); return; }
+  await until(() => sees(w, b, END)?.follow === b.id, `he follows Brannoc: ${JSON.stringify([own(w, b), wait(w, b)])}`, 20_000);
+  // They touch a key again: he follows them and stands at the end, so their own page writes it.
+  w.awake(b);
+  b.c.sendEvent('JournalEntry', { questId: Q, index: 70 });
+  await until(() => at(w, b) === 70, 'Brannoc has brought him home too');
+  assert.equal(w.server.world.onEscortOrderEnd?.(b.me, X), true);
+  await settle(2600);
+  for (const f of [a, b]) assert.equal(wait(w, f), undefined, `${f.name}: the walk is over`);
+});
+
 // The review's two: the quest that went on has to be the walk's own, and still open for whoever fell behind.
 for (const [what, stands, ends] of [
   ['his other quest is further on for the leader (Apronia, whom six quests name)', { [Q]: 10, errand: 10 }, { errand: 40 }],

@@ -222,7 +222,7 @@ export class EscortForks {
   /** Finding 414: `charId refKey` -> no new try to resume that escort before this time. */
   private retryAt = new Map<string, number>();
 
-  /** Finding 1600: who was away when `by` ended the walk, and the wait they had. */
+  /** Finding 1600: the others of the walk when `by` ended it, and the wait they had. */
   private behind: { c: string; by: string; refKey: string; w: EscortWait; until: number }[] = [];
 
   constructor(private deps: EscortDeps) {}
@@ -627,13 +627,13 @@ export class EscortForks {
     if (!this.look(e) && !e.last && e.escortTo && e.cellKey !== e.home) e.pose = { x: e.escortTo.x, y: e.escortTo.y, z: e.escortTo.z, rotZ: e.pose?.rotZ ?? 0 };
     this.deps.retireVariant(e.cellKey, refKey, e.phase, 'escort_order_end');
     this.end(e, 'order_end', true); // the waits have where it stands now
-    // Finding 1600: a friend on the quest who fell behind was not there when it moved on (the NPC arrived): for them the walk is
-    // not over, and it waits for them where it stands. Half of the scripts stop the NPC first and write the line after that
+    // Finding 1600: a friend on the quest who fell behind was not there when it moved on (the NPC arrived), or stood beside it away from
+    // the keyboard and got no credit (finding 1603): for them the walk is not over, and it waits for them where it stands. Half of the scripts stop the NPC first and write the line after that
     // (Falura, Mirpal, Huleeya), so the next sweeps look again (leftBehind).
     for (const c of e.members) {
       const w = this.deps.waits?.(c)?.[refKey];
       this.dropWait(c, refKey);
-      if (w && c !== charId && !this.deps.near(c, e.cellKey)) this.behind.push({ c, by: charId, refKey, w, until: this.now() + BEHIND_MS });
+      if (w && c !== charId) this.behind.push({ c, by: charId, refKey, w, until: this.now() + BEHIND_MS });
     }
     return true;
   }

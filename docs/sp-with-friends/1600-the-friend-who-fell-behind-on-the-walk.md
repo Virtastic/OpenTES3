@@ -18,5 +18,5 @@
   a lower stage (Tul's has six endings from 50 to 110), and no line is left then to send the NPC off.
   Where the walk is its quest's last stage (Sinnammu Mirpal) or no stage orders it, every quest that names the NPC counts as before. Three more
   tests; the two played on the server failed first.
-- **Left as it was:** a friend who stands beside the arrival but has not touched a key for a while gets no credit, and the walk ends for them too. Read, not tested.
+- **Later:** a friend who stands beside the arrival but has not touched a key for a while: finding 1603.
 - **Ships with:** the server (peer image). No engine rebake. OT3-2834.
