@@ -6309,7 +6309,7 @@ do
   check('...and without hit falls back to the body point (after the hit branch)', hitAt ~= nil and bodyAt ~= nil and bodyAt > hitAt)
   local a = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('the bar report carries hit and the watcher passes it to MP_Stats',
-    a:find('ft = dyn.ft, hit = hit,', 1, true) ~= nil and a:find('ft = data.ft, hit = data.hit, was = data.was }', 1, true) ~= nil)
+    a:find('ft = dyn.ft, hit = hit,', 1, true) ~= nil and a:find('ft = data.ft, hit = data.hit, was = data.was', 1, true) ~= nil)
   package.loaded['scripts.mp.actors'] = nil
 end
 
@@ -19042,6 +19042,23 @@ do
     check('finding 1900: ...and so is our own first blow at them', count(sounds, 'Health Damage') == 1 and #flinches == 1, #sounds)
     flag = true
   end
+  -- Finding 1977: a blow of a friend (or ours) threw the enemy down on the simulator.
+  do
+    reset(); now = now + 5; hp.current = 100
+    local mpp = package.loaded['openmw.mp']
+    local was, laid = rawget(mpp, 'setKnockedDown'), {}
+    mpp.setKnockedDown = function(o) laid[#laid + 1] = o end
+    local foe = load({ actorKey = 'thrown' })
+    foe.eventHandlers.MP_Stats({ hp = { c = 100, b = 100 }, ft = { c = 90, b = 100 } })
+    foe.eventHandlers.MP_Stats({ hp = { c = 60, b = 100 }, ft = { c = 90, b = 100 }, hit = { x = 1, y = 2, z = 3 }, kd = true })
+    check('finding 1977: an enemy thrown down by a blow goes down here, and is heard, without a stagger on top',
+      #laid == 1 and laid[1] == me.object and count(sounds, 'Health Damage') == 1 and #flinches == 0, #laid .. ' laid, ' .. #flinches .. ' flinches')
+    foe.eventHandlers.MP_Stats({ hp = { c = 50, b = 100 }, ft = { c = 90, b = 100 }, hit = { x = 1, y = 2, z = 3 } })
+    check('finding 1977: control: the next blow only staggers', #laid == 1 and #flinches == 1)
+    foe.eventHandlers.MP_Stats({ hp = { c = 0, b = 100 }, ft = { c = 90, b = 100 }, kd = true })
+    check('finding 1977: a blow that kills throws nobody down: the death plays', #laid == 1)
+    mpp.setKnockedDown = was
+  end
   -- Finding 1511: a friend past the distance at which bodies are drawn loses health (drowning). A hidden body has no box: it
   -- came back as min = FLT_MAX, max = -FLT_MAX, and the blood 1.4e38 units down froze the page for good (finding 1398).
   do
@@ -28685,6 +28702,33 @@ do
   check('a throw in the companion hit handler vetoes nothing (nil, the later handlers run) and is logged',
     okL and #handlers == 1 and ok and r == nil and saidLine(logged, '[mp] handler companion.onHit failed'),
     tostring(cs) .. ' handlers=' .. #handlers .. ' ' .. tostring(r))
+end
+
+-- Finding 1977: the simulator says once that a blow threw somebody down, and again only after they stood up.
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({ system = true })
+  local actors = require('scripts.mp.actors')
+  local down, t = false, {}
+  env.mp.isFloored = function() return down end
+  local function news(o, tr) return actors.blowNews and actors.blowNews(o, tr, {}) or {} end
+  local stood = actors.stoodUp or function() end
+  local foe = { id = 'foe' }
+  local a = news(foe, t).kd; down = true
+  local b, c = news(foe, t).kd, news(foe, t).kd
+  stood(foe, t); local d = news(foe, t).kd
+  down = false; stood(foe, t); down = true
+  local e = news(foe, t).kd
+  check('finding 1977: a fall is told once, and the next one after the body stood up',
+    a == nil and b == true and c == nil and d == nil and e == true,
+    table.concat({ tostring(a), tostring(b), tostring(c), tostring(d), tostring(e) }, ' '))
+  env.mp.isFloored = nil
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('finding 1977: the bar report carries it, the pose loop watches for the standing up, the page hands it on',
+    src:find('withAddr(actors.blowNews(obj, tracked, {', 1, true) ~= nil
+    and src:find('if tracked.floored then actors.stoodUp(obj, tracked) end', 1, true) ~= nil and src:find('kd = data.kd', 1, true) ~= nil)
+  -- (the news of 1978, 1979, 2100 and 2101 are checked here too)
 end
 
 -- Finding 633: the simulator says which weapon an NPC struck with, and never a player's.

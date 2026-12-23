@@ -1456,6 +1456,10 @@ return guard.script(waking({
             -- @testhook end
             apply(d.magicka(self), data.mp)
             local ftDrop = apply(d.fatigue(self), data.ft)
+            -- Finding 1977: the blow threw this enemy down where it is simulated: down it goes here (the engine
+            -- stands it up again at the end of the animation, as there), and no flinch on top of the fall.
+            local thrown = data.kd == true and not (data.hp and (data.hp.c or 0) <= 0)
+            if thrown then pcall(mp.setKnockedDown, self.object) end
             -- THE FEEL OF THE BLOW (backlog 310): the bar drop is what actually landed on the
             -- holder, so this is where the sound belongs. Health down = a hit (blood at the
             -- last local swing's position if it was recent; a drop from elsewhere has no
@@ -1471,6 +1475,7 @@ return guard.script(waking({
                 -- showed no hit at all (prod 2026-10-16). Not on the killing blow (death plays) nor
                 -- the knockout (fatigue gone: the engine drops the body itself).
                 local function flinch()
+                    if thrown then return end
                     if (data.hp and (data.hp.c or 0) <= 0) or (data.ft and (data.ft.c or 0) <= 0) then return end
                     playFlinch()
                 end

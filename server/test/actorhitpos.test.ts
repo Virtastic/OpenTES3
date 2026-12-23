@@ -57,4 +57,9 @@ test('ActorStatsDynamic hit position: bounded, rounded, else stripped', async (t
   const was = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, was: v } as never); return (await next())['was']; };
   assert.equal(await was('solvistapp'), 'solvistapp');
   for (const v of ['x'.repeat(200), 7, '', { a: 1 }]) assert.equal(await was(v), undefined);
+
+  // Finding 1977: a blow that threw it down says so, and nothing else travels under that name.
+  const kd = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, kd: v } as never); return (await next())['kd']; };
+  assert.equal(await kd(true), true);
+  for (const v of [false, 1, 'x'.repeat(200), { a: 1 }]) assert.equal(await kd(v), undefined);
 });

@@ -716,6 +716,7 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                     end
                 end
                 local dead = types.Actor.isDead(v.obj)
+                if t.floored and deps.stoodUp then deps.stoodUp(v.obj, t) end -- finding 1977
                 if recorded and not dead and (not t.nextStats or now >= t.nextStats) then
                     local okB, bars = pcall(barsOf, v.obj)
                     if okB then
@@ -725,9 +726,11 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                             -- Finding 633: where and with what the copy was struck, as the original's report says.
                             local hit = deps.takeHitPos and deps.takeHitPos(v.obj, t.statsHp ~= nil and bars.hp.c < t.statsHp) or nil
                             t.statsHp = bars.hp.c
-                            mp.sendEvent('ActorStatsDynamic', { cellKey = cellKey, epoch = epoch, ref = v.orig,
+                            local news = { cellKey = cellKey, epoch = epoch, ref = v.orig,
                                 vphase = v.phase, hp = bars.hp, mp = bars.mp, ft = bars.ft, hit = hit,
-                                was = bars.hp.c < bars.hp.b and deps.lastBlowBy and deps.lastBlowBy(v.obj) or nil })
+                                was = bars.hp.c < bars.hp.b and deps.lastBlowBy and deps.lastBlowBy(v.obj) or nil }
+                            if deps.blowNews then deps.blowNews(v.obj, t, news) end -- finding 1977
+                            mp.sendEvent('ActorStatsDynamic', news)
                         end
                     end
                 end

@@ -107,6 +107,20 @@ local function takeHitPos(obj, hpDropped)
     return core.getRealTime() - h.t <= HIT_POS_S and { x = h.x, y = h.y, z = h.z, by = h.by } or nil
 end
 actors._takeHitPos = takeHitPos -- the Lua runner's handle (OT3-1220)
+-- Finding 1977: WHAT A BLOW DID BESIDES TAKING HEALTH, for the bar report that follows it. `kd`: it threw the body
+-- down (once a fall: `t.floored`, cleared by the pose loop when it stands again). Nothing in the bars says so
+-- unless the fatigue is gone, and the copy stayed on its feet on every screen.
+function actors.stoodUp(obj, t) -- asked only of a body that lay at its last report
+    local ok, down = pcall(mp.isFloored, obj)
+    if not (ok and down == true) then t.floored = nil end
+end
+function actors.blowNews(obj, t, body)
+    local ok, down = pcall(mp.isFloored, obj)
+    down = ok and down == true
+    if down and not t.floored then body.kd = true end
+    t.floored = down or nil
+    return body
+end
 -- Finding 639: what an NPC last wounded this actor with (nil: a player, or nobody). Every report of a wounded
 -- actor carries it (`was`), for whoever comes into the fight later: on their screen it stands whole and falls to
 -- the value we send, and ValbrandrDraugr took that fall for the player's own blow (BM_Ingmar 40).
@@ -972,6 +986,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
 
         local dead
         if r then dead = r.dead else dead = types.Actor.isDead(obj) end
+        if tracked.floored then actors.stoodUp(obj, tracked) end -- finding 1977
         -- OT3-672: THE DEATH EDGE GOES BEFORE THE BARS. puppet.lua MP_Stats kills a puppet on hp 0, and
         -- with killEffectCheck = "enforce" a bystander's ActorDeath carries `mute` (OnDeath reads 0
         -- there). Sent after the stats, a bystander's engine could play the death from the bars and
@@ -1040,8 +1055,8 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local hit = takeHitPos(obj, tracked.statsHp ~= nil and dyn.hp.c < tracked.statsHp) -- OT3-1220
                 tracked.statsHp = dyn.hp.c
                 mp.sendEvent('ActorStatsDynamic',
-                    withAddr({ cellKey = cellKey, epoch = epoch, hp = dyn.hp, mp = dyn.mp, ft = dyn.ft, hit = hit,
-                        was = dyn.hp.c < dyn.hp.b and actors.lastBlowBy(obj) or nil }, obj))
+                    withAddr(actors.blowNews(obj, tracked, { cellKey = cellKey, epoch = epoch, hp = dyn.hp, mp = dyn.mp, ft = dyn.ft, hit = hit,
+                        was = dyn.hp.c < dyn.hp.b and actors.lastBlowBy(obj) or nil }), obj)) -- finding 1977: blowNews
             end
         end
 
@@ -1947,7 +1962,7 @@ actors.handlers.MP_ActorStatsDynamic = function(data)
                 actors.reviveLocal(obj)
             end
         end
-        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was }) end)
+        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was, kd = data.kd }) end)
     end
 end
 
@@ -4928,6 +4943,7 @@ function actors.init(d)
         aiPackageState = actors.aiPackageState, -- ... and GetTarget, for the phase's clients
         follow = followVariant, -- OT3-271
         takeHitPos = takeHitPos, -- finding 633
+        blowNews = actors.blowNews, stoodUp = actors.stoodUp, -- finding 1977
         lastBlowBy = actors.lastBlowBy, -- finding 639
         effectsOf = effectsDelta, applyEffects = function(obj, fx) applyScriptState(obj, { fx = fx }) end, -- finding 864
         standPose = function(orig, p, cellKey) return actors.grantPose(orig, p, cellKey) end,
