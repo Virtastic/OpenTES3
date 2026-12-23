@@ -3616,8 +3616,10 @@ export function questionsOf(dial, line) {
  *  it, and it closes something `have` still leads to: a stage that gives the player something, or, for one of the answers of
  *  a Choice, an ending. What a line or a script asks beyond this quest's own journal is not judged: it counts as open.
  *  Finding 2372: and who has FINISHED has nothing left to lose but the guild: a stage at which somebody throws the player out (CO_1 300,
- *  a miner dead; CO_9 100, the report too late) is not for them either. */
-export function otherRoads(db, liveSources, quests) {
+ *  a miner dead; CO_9 100, the report too late) is not for them either.
+ *  Finding 2292: `onlyFor` is filled with the stages from which every line on asks for a player of one sex ({ quest: { "<stage>":
+ *  'female' } }): Maurrie sends a woman to Barnand Erelie (MV_VictimRomance 100), who has nothing to say to a man. */
+export function otherRoads(db, liveSources, quests, onlyFor = {}) {
   const holds = (cmp, v, want) => [v === want, v !== want, v > want, v >= want, v < want, v <= want][Number(cmp)] !== false;
   const GIVES = /\bplayer"?\s*->\s*(?:additem|addspell)\b|\bpcraiserank\b|\bmod(?:pcfacrep|reputation)\s*,?\s*\+?\s*[1-9]/i;
   const writes = new Map(); // quest -> stage -> [{ open(v), gives }]
@@ -3647,7 +3649,7 @@ export function otherRoads(db, liveSources, quests) {
       const gives = GIVES.test(String(src.result ?? '').replace(/;[^\n]*/g, ''));
       // A line that writes two stages goes from one to the other in the same breath (Malexa, MV_CultistVictim 45 and 50).
       const both = (quest, v) => src.parsed.stagesSet.some((x) => x.quest === quest && x.index === v);
-      for (const x of src.parsed.stagesSet) if (quests[x.quest]) add(x.quest, x.index, { gives, open: (v) => both(x.quest, v) || heard(src.dial, src.info, x.quest, v) });
+      for (const x of src.parsed.stagesSet) if (quests[x.quest]) add(x.quest, x.index, { gives, sex: src.info.conds?.find((c) => c.type === '1' && c.fn === '38' && c.cmp === '0')?.value, open: (v) => both(x.quest, v) || heard(src.dial, src.info, x.quest, v) });
       continue;
     }
     const nest = []; // the open ifs, each a list of [line, wanted]
@@ -3670,6 +3672,10 @@ export function otherRoads(db, liveSources, quests) {
   const out = {};
   for (const [quest, m] of writes) {
     const row = quests[quest], all = [...m.keys()].filter((i) => i > 0).sort((a, b) => a - b);
+    for (const v of all) {
+      const on = all.filter((s) => s > v).flatMap((s) => m.get(s).filter((w) => w.open(v)).map((w) => w.sex));
+      if (on.length && (on[0] === 0 || on[0] === 1) && on.every((sex) => sex === on[0])) (onlyFor[quest] ??= {})[v] = on[0] === 1 ? 'female' : 'male';
+    }
     if (all.length < 3) continue;
     const next = new Map(all.map((v) => [v, all.filter((s) => s > v && m.get(s).some((w) => w.open(v)))]));
     const reach = new Map(all.map((v) => {
@@ -4446,7 +4452,9 @@ export function scan(files, opts = {}) {
   }
   // Finding 1851: and the ones that say the writer went wrong (`slips`).
   // Finding 1856. After `choices` and `branches`, which it reads.
-  for (const [q, rows] of Object.entries(otherRoads(db, liveSources, quests))) quests[q].roads = rows;
+  const onlyFor = {}; // finding 2292
+  for (const [q, rows] of Object.entries(otherRoads(db, liveSources, quests, onlyFor))) quests[q].roads = rows;
+  for (const [q, rows] of Object.entries(onlyFor)) quests[q].onlyFor = rows;
   for (const q of new Set([...Object.keys(SLIP_STAGES), ...Object.keys(REFUSED_STAGES)])) {
     const list = [...(REFUSED_STAGES[q] ?? []), ...(SLIP_STAGES[q] ?? [])];
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];

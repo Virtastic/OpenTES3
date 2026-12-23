@@ -80,6 +80,9 @@ export const SLAVE_SALES: Readonly<Record<string, string>> = {
 };
 export const UNDERGROUND = 'tel aruhn, underground';
 
+/** Finding 2292: the quest, the stage Maurrie Aurmine writes for a woman, and the one she writes for a man. */
+export const WOMANS_ERRAND = ['mv_victimromance', 100, 105] as const;
+
 /** Finding 465: the six Skaal rituals. Only its own stone writes a ritual's 100, and it adds one to `stones` beside it. */
 export const RITUALS = ['bm_water', 'bm_earth', 'bm_trees', 'bm_beasts', 'bm_sun', 'bm_wind'] as const;
 
@@ -459,6 +462,18 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     editBook(doc, CORPRUS_IMMUNITIES.filter((s) => !book.has(s)), ['corprus']);
     // doc.corprus stays: the page gives back its harm and keeps its share (identity.lua corprusEnded, finding 1782)
     out.push({ finding: 987, what: 'cured: corprus taken' });
+  }
+
+  // Finding 2292: Maurrie's line that writes 100 is said to a woman only, and so is Barnand Erelie's answer to it. A man has the 100 from
+  // a friend's credit; Maurrie takes his note at 60 only. The 105 is what she would have written for him: Emusette Bracques thanks him.
+  const [errand, hers, his] = WOMANS_ERRAND;
+  if (doc.appearance?.isMale === true && stage(errand) === hers) {
+    for (const q of Object.keys(doc.journal!)) if (q.toLowerCase() === errand) doc.journal![q] = his;
+    const heard = doc.journalLog?.find((e) => e.i === hers && e.q.toLowerCase() === errand);
+    if (heard) doc.journalLog!.push({ ...heard, i: his });
+    const known = new Set((doc.topics ?? []).map((x) => x.toLowerCase())), add = (t.stageTopics(errand, his) ?? []).filter((x) => !known.has(x));
+    if (add.length > 0) (doc.topics ??= []).push(...add);
+    out.push({ finding: 2292, what: `${errand} ${hers} -> ${his}` });
   }
 
   if (doc.topics?.length) {

@@ -10,7 +10,7 @@ import { startServer } from '../src/server';
 import { recentLogs } from '../src/log';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { PlayerStore } from '../src/persist/playerstore';
-import { COURT, CORPRUS_IMMUNITIES, NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, VAMPIRE_CLANS, VAMPIRE_COMMON, VAMPIRE_POINTS, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
+import { COURT, CORPRUS_IMMUNITIES, NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, VAMPIRE_CLANS, VAMPIRE_COMMON, VAMPIRE_POINTS, WOMANS_ERRAND, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
 // @ts-expect-error plain JS tool, no types
 import { newState, collect, finish } from '../tools/quest-items.mjs';
 // @ts-expect-error plain JS tool, no types
@@ -269,9 +269,27 @@ const MW = process.env.OMW_MWDATA;
 const ATTRS = ['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck'];
 const SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 'longblade', 'axe', 'spear', 'athletics', 'enchant', 'destruction', 'alteration', 'illusion', 'conjuration',
   'mysticism', 'restoration', 'alchemy', 'unarmored', 'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand'];
+test('finding 2292: a man who was handed the woman\'s errand has his own; hers, and every other stage, stay', () => {
+  const tab: StuckRepairTables = { ...T, stageTopics: (q, i) => (q === 'mv_victimromance' && i === 105 ? ['maurrie aurmine', 'tel aruhn'] : undefined) };
+  const fix = (doc: PlayerDoc): [number[], PlayerDoc] => { const d = structuredClone(doc); return [repairStuck(tab, d, NOW).map((r) => r.finding), d]; };
+  const at = (i: number, isMale?: boolean): PlayerDoc => ({ journal: { MV_VictimRomance: i, other: 100 }, topics: ['note from nelos', 'tel aruhn'],
+    journalLog: [{ q: 'MV_VictimRomance', i: 60, d: 3, m: 7, dm: 19 }, { q: 'MV_VictimRomance', i, d: 4, m: 7, dm: 20, n: 'maurrie aurmine' }],
+    ...(isMale === undefined ? {} : { appearance: { race: 'dark elf', isMale } }) }) as unknown as PlayerDoc;
+  const was = at(100, true), [f, d] = fix(was);
+  assert.deepEqual(f, [2292]);
+  assert.deepEqual(d, { ...was, journal: { MV_VictimRomance: 105, other: 100 }, topics: ['note from nelos', 'tel aruhn', 'maurrie aurmine'],
+    journalLog: [...was.journalLog!, { q: 'MV_VictimRomance', i: 105, d: 4, m: 7, dm: 20, n: 'maurrie aurmine' }] });
+  const fine = (why: string, doc: PlayerDoc) => { const [g, e] = fix(doc); assert.deepEqual(g, [], why); assert.deepEqual(e, doc, why); };
+  fine('repaired already', d);
+  fine('a woman: it is hers', at(100, false));
+  fine('nobody knows', at(100));
+  for (const i of [60, 105, 110, 115]) fine(`a man at ${i}`, at(i, true));
+});
+
 test('the names and places the repairs rely on are the game\'s own', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
   const starts = new Map<string, Set<string>>(), sales = new Map<string, string>(), scripts = new Map<string, string>(), results: string[] = [];
   let navil: number[] | undefined;
+  const errand: Record<string, number | undefined>[] = [];
   const points: Record<string, Record<string, Record<string, number>>> = {};
   for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) {
     if (r.type === 'SPEL' && zstr(sub(r, 'NAME')).toLowerCase() in VAMPIRE_POINTS) {
@@ -288,6 +306,8 @@ test('the names and places the repairs rely on are the game\'s own', { skip: !MW
     if (r.type === 'INFO') {
       const who = zstr(sub(r, 'ONAM')).toLowerCase(), result = zstr(sub(r, 'BNAM')).toLowerCase();
       results.push(result);
+      const sexOf = (): number | undefined => { const i = r.subs.findIndex(([k, v]) => k === 'SCVR' && zstr(v).slice(1, 5) === '1380'); return i < 0 ? undefined : r.subs[i + 1]![1].readInt32LE(0); }; // PcSex, equal
+      for (const m of result.matchAll(/^\s*journal[\s,]+"?mv_victimromance"?[\s,]+(1\d\d)/gm)) errand.push({ [`${who} ${m[1]}`]: sexOf() });
       for (const m of result.matchAll(/^\s*startscript[\s,]+"?([^"\r\n;]+?)"?\s*$/gm)) starts.set(m[1]!, (starts.get(m[1]!) ?? new Set()).add(who));
       const sale = /set (\w+bought) to 1/.exec(result), slave = /set "?([^"\r\n]+?)"?\.slavestatus to 2/.exec(result);
       if (sale && slave) sales.set(slave[1]!, sale[1]!);
@@ -306,6 +326,9 @@ test('the names and places the repairs rely on are the game\'s own', { skip: !MW
   const court = scripts.get('karrodmovement')!;
   assert.deepEqual([...court.matchAll(/"([^"\r\n]+)"->aitravel/g)].map((m) => m[1]), [...COURT]);
   assert.match(court, /if \( moveonce == 0 \)\s+if \( karrodfightstart == 3 \)[^]*?set moveonce to 1/);
+  // Finding 2292: 1 is a woman, 0 a man; Emusette asks nobody.
+  assert.deepEqual(Object.assign({}, ...errand), { [`maurrie aurmine ${WOMANS_ERRAND[1]}`]: 1, [`maurrie aurmine ${WOMANS_ERRAND[2]}`]: 0, 'barnand erelie 110': 1, 'emusette bracques 115': undefined });
+  assert.ok(![...scripts.values()].some((text) => /journal[\s,]+"?mv_victimromance/.test(text)), 'and no script');
   assert.deepEqual(Object.fromEntries(sales), SLAVE_SALES);
   for (const q of RITUALS) {
     const by = [...scripts].filter(([, text]) => new RegExp(`journal[\\s,]+"?${q}"?[\\s,]+100`).test(text));

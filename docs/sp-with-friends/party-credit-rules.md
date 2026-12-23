@@ -34,6 +34,7 @@ order" keeps the Log column and the order true.
 | 11 | Crossing an own stage (rule 'any') | `crosses_own` | 112 (OT3-1569) | a jump over a stage rules 4 and 6 to 9 keep the member's own | the stages after those |
 | 12 | Jump to the writer's own ending | `choice` | 473 | a member in step, when the jump passes a finishing stage that another answer of the same speaker leads to (MS_BattleBots1: 90 for a friend still at 20); paid as a helper, not told to catch up | 21 quests; only MS_BattleBots1 is not already held by rule 4 |
 | 12a | Another road of the quest | `road` | 1856, 2372 | a stage nothing in the game leads to from where the member stands, and that closes something their own road still leads to (MS_Hannat 110, dead on the way, for a friend at 60 who brought Hannat home), or, for a member who has finished, at which somebody throws them out (CO_1 300, CO_9 100); not when the writer stood where they stand, nor for a member who went wrong (`SLIP_STAGES`), nor where the writer's road killed the one person the member's needs (CO_12 100, MV_FakeSlave 55) | 39 quests have such pairs (`roads`) |
+| 12b | A stage for the other sex | `sex` | 2292 | every line that goes on from the stage asks for a woman (or for a man) and the member is not one; a member whose look is not known yet is credited as before | MV_VictimRomance 100 |
 | 13 | Gap (rule 'adjacent', the default) | `gap` | OT3-278, OT3-1463, 471, 503 | see below | - |
 
 **Rule 12, the gap.** It is measured from where the WRITER stood, not off the stage list (471):

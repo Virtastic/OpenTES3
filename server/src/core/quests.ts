@@ -303,6 +303,8 @@ export interface QuestCtx {
   slipStage?(questId: string, idx: number): boolean;
   /** Finding 1856: is `idx` a stage of another road of the quest than the one a character at `have` is on (MS_Hannat 60 and 110)? */
   otherRoad?(questId: string, have: number, idx: number): boolean;
+  /** Finding 2292: the sex every line that goes on from `idx` asks for, when it is one (MV_VictimRomance 100: a woman). */
+  sexStage?(questId: string, idx: number): 'female' | 'male' | undefined;
   /** OT3-1063 (finding 503): is `idx` a journal stage nothing in the game ever writes (TT_Hassour 50)? */
   unwrittenStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 504): do the lines that write `idx` give different items or spells (IC29_Crusher 50)? */
@@ -2112,6 +2114,15 @@ export class Quests {
       // A writer who stood where the friend stands is on the friend's own road, whatever the tables say.
       if (have !== writerWas && this.ctx.otherRoad?.(ql, have, idx) === true) {
         log('info', 'quest.party_credit_road', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        return;
+      }
+      // Finding 2292: a stage only a woman's (or a man's) story goes on from. Maurrie sends a woman to Barnand Erelie (MV_VictimRomance
+      // 100) and a man to Emusette Bracques (105): the man credited with 100 found that Barnand had nothing to say to him, and
+      // could not give Maurrie the note again. He stays where he is, with his own note to give.
+      const sex = this.ctx.sexStage?.(ql, idx), look = sex && this.ctx.players.getCached(m.charId)?.appearance;
+      if (look && look.isMale !== (sex === 'male')) {
+        log('info', 'quest.party_credit_sex', { questId, index: idx, have, asks: sex, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         return;
       }
