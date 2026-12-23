@@ -8,6 +8,7 @@
 #include "puppets.hpp"
 #include "puppetgait.hpp" // OT3-1082
 #include "puppetpace.hpp" // findings 1971, 1972
+#include "samefall.hpp" // finding 1975
 #include "streamstamp.hpp"
 
 #include <algorithm>
@@ -2792,6 +2793,33 @@ namespace MWMP
                     stats.setDeathAnimationFinished(true);
                 },
                 "mp.layDead");
+        };
+        // Finding 1975 (samefall.hpp): which of its falls a dead actor plays here, nil while it has not begun one; and which
+        // one a copy is to play when it dies. To be told before the kill: a body that is dead already keeps its own.
+        api["deathFall"] = [](const sol::object& who) -> sol::optional<int> {
+            if (!who.is<MWLua::Object>())
+                return sol::nullopt;
+            const MWWorld::Ptr& ptr = who.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return sol::nullopt;
+            const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
+            if (!stats.isDead() || stats.getDeathAnimation() < 0)
+                return sol::nullopt;
+            return static_cast<int>(stats.getDeathAnimation());
+        };
+        api["setDeathFall"] = [luaManager = context.mLuaManager](const sol::object& who, int fall) {
+            if (!who.is<MWLua::Object>() || fall < 0 || fall >= sFalls)
+                return;
+            const MWWorld::Ptr target = who.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isActor() || target == MWMechanics::getPlayer())
+                return;
+            luaManager->addAction(
+                [target, fall] {
+                    MWMechanics::CreatureStats& stats = target.getClass().getCreatureStats(target);
+                    if (!stats.isDead())
+                        stats.setDeathAnimation(static_cast<signed char>(fall));
+                },
+                "mp.setDeathFall");
         };
         // OT3-2695: the server's record says `door` was left open (or shut) before this player came: it stands so,
         // as in the original. activateDoor played the swing anew, unheard, before everybody who arrived. A player in

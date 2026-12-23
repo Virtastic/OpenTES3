@@ -3602,6 +3602,7 @@ actors.handlers.MP_ActorDeath = function(data)
             if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
         end
     end
+    if obj and not mp.isSystem() and type(data.fall) == 'number' and mp.setDeathFall then pcall(mp.setDeathFall, obj, data.fall) end -- finding 1975
     if obj and puppetActors[refKeyOf(obj)] then
         pcall(function() obj:sendEvent('MP_Kill', {}) end)
     elseif obj and not mp.isSystem() then

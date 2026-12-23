@@ -19,5 +19,7 @@
   | 30 | 52 | 28 | 66, 108 changes | 23, none |
   | 12 | 73 | 42 | 78, 100 changes | 34, none |
 
+- **The price:** at 12 pictures a second somebody who runs through shallow water and stops steps back up to 62 units a minute, as on land; before, being so far behind hid it (0 to 12).
+  Found by a second agent in the same model, with water and land in turns and old and new builds mixed: nearer in every case, no teleports.
 - **Proof:** `server/test/puppetpace.test.ts` (every Athletics from 0 to 100), Lua runner, the checks "1972" (five of six fail on the old script). Not seen in a game.
 - **Needs:** engine rebuild and peer rebuild. Either half alone does no harm. **Ticket:** OT3-3134.

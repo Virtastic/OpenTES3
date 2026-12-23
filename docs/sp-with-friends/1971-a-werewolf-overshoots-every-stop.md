@@ -15,6 +15,7 @@
   | 30 | 235 | 87 | 59 |
   | 12 | 364 | 134 | 87 |
 
+- **Left:** a werewolf's copy that levitates does without the 1.3 and stays about 4 % behind.
 - **Proof:** `server/test/puppetpace.test.ts` (the rule compiled), Lua runner, the checks "1971" (they show the copy with the engine's new number; the engine itself is not in them).
   Not seen in a game.
 - **Needs:** engine rebuild. **Ticket:** OT3-3133.

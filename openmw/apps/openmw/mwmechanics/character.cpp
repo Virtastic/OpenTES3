@@ -41,6 +41,7 @@
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/puppetgait.hpp" // OT3-1082
 #include "../mwmp/puppetgesture.hpp"
+#include "../mwmp/samefall.hpp" // finding 1975
 #include "../mwrender/animation.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -900,6 +901,16 @@ namespace MWMechanics
         if (mDeathState == CharState_None
             || (mAnimation && !mAnimation->hasAnimation(deathStateToAnimGroup(mDeathState))))
             mDeathState = chooseRandomDeathState();
+
+        // MULTIPLAYER, finding 1975 (mwmp/samefall.hpp): a copy falls as its actor fell on the simulator.
+        static_assert(CharState_DeathKnockOut - CharState_Death1 + 1 == MWMP::sFalls);
+        if (const int told = mPtr.getClass().getCreatureStats(mPtr).getDeathAnimation();
+            told >= 0 && told < MWMP::sFalls && MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+        {
+            const CharacterState fall = static_cast<CharacterState>(CharState_Death1 + told);
+            if (MWMP::fallToPlay(true, told, mAnimation && mAnimation->hasAnimation(deathStateToAnimGroup(fall))) >= 0)
+                mDeathState = fall;
+        }
 
         // Do not interrupt scripted animation by death
         if (!mAnimation || isScriptedAnimPlaying())

@@ -19756,13 +19756,16 @@ do
   local hadRot = vobj.rotation
   vobj.rotation = { getYaw = function() return 1.5 end }
   env.calls.events = {}
+  env.mp.deathFall = function(o) return o.id == vobj.id and 2 or nil end -- finding 1975
   variants.broadcast('3,4', 5, 4, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  env.mp.deathFall = nil
   local death = nil
   for _, e in ipairs(env.calls.events) do if e.name == 'ActorDeath' then death = e.body end end
   check('death reported under the original + vphase, with the record', death and death.ref == orig and death.vphase == 'K'
     and death.deathNo == 1 and death.killedRecordId == 'smuggler')
   check('finding 1140: a copy\'s death says where it fell', death and vobj.position and death.x == vobj.position.x and death.z == vobj.position.z
     and death.rotZ == 1.5, death and tostring(death.x))
+  check('finding 1975: ...and which of its falls it plays', death and death.fall == 2, death and tostring(death.fall))
   vobj.rotation = hadRot
   env.calls.events = {}
   variants.broadcast('3,4', 5, 5, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
@@ -25012,6 +25015,17 @@ do
     local seen = body('0x1043122')
     local okL = pcall(actorsD.handlers.MP_ActorDeath, { ref = seen, cellKey = '0,0' })
     check('a live death lifts any mute on the body', okL and mutes(seen, false) == 1 and mutes(seen, true) == 0)
+    -- Finding 1975: the page is told which fall, before the kill; a server or a simulator that says none changes nothing.
+    do
+      local told = {}
+      envD.mp.setDeathFall = function(o, n) told[#told + 1] = { o = o, n = n, kills = #kills } end
+      local one, other = body('0x1043125'), body('0x1043126')
+      pcall(actorsD.handlers.MP_ActorDeath, { ref = one, cellKey = '0,0', fall = 3 })
+      pcall(actorsD.handlers.MP_ActorDeath, { ref = other, cellKey = '0,0' })
+      check('finding 1975: a copy is told how its actor fell, and nothing when nobody said', #told == 1 and told[1].o == one and told[1].n == 3, tostring(#told))
+      envD.mp.setDeathFall = nil
+      check('finding 1975: ...an engine without it takes the death as before', pcall(actorsD.handlers.MP_ActorDeath, { ref = body('0x1043127'), cellKey = '0,0', fall = 1 }))
+    end
     -- The key refKeyOf gives the body (the puppet table's), as noteCellDeaths passes it.
     actorsD._killRecorded1(seen, 'o:0x1043122')
     check('a death shown live is never muted by the record that repeats it (the witness keeps OnDeath)', mutes(seen, true) == 0)

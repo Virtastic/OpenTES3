@@ -268,6 +268,7 @@ namespace MWMechanics
             mDynamic[0].setCurrent(mDynamic[0].getBase());
             mDead = false;
             mDeathAnimationFinished = false;
+            mDeathAnimation = -1; // finding 1975: its next death is another one
             // OT3-1063 finding 425: nothing of the last fight. A corpse's hit state is never refreshed, so
             // the killing blow's stagger (or knockdown) outlived the death and played at the respawn.
             mHitRecovery = false;

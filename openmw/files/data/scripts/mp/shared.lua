@@ -925,6 +925,8 @@ function shared.fell(obj, body)
         if not obj.contentFile or not (home == obj.cell or (home.isExterior and obj.cell.isExterior)) then return end
         body.home = { x = to.x, y = to.y, z = to.z }
     end)
+    -- Finding 1975: and which of its falls it plays here, so that it falls the same way on every page.
+    pcall(function() body.fall = require('openmw.mp').deathFall(obj) end)
     return body
 end
 
