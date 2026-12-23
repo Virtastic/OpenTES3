@@ -504,7 +504,11 @@ function M.new(env)
             local s = sel[i]
             local px, py, pz
             local f = s.fixed
-            if f then px, py, pz = f.x, f.y, f.z
+            -- OT3-2701: behind a wall and faded out: its target is 0 until the sight test above says
+            -- otherwise, so nothing is drawn wherever it is.
+            local unseen = s.occluded and s.alpha == 0 and s.style ~= down and s.style ~= held and s.style ~= help
+            if unseen then px = nil
+            elseif f then px, py, pz = f.x, f.y, f.z
             elseif s.obj then
                 local p = env.posOf(s.obj)
                 if p then px, py, pz = p.x, p.y, p.z + s.dz end

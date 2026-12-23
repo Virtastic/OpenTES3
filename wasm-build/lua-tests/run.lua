@@ -13827,6 +13827,31 @@ do
   pl.update(0.2)
   for f = 1, 30 do walk(f); pl.update(0.0005) end
   check('a changed text is measured once, then cached', boxes == 1, boxes .. ' boxes')
+  -- OT3-2701: the crowd behind a wall: once faded, no plate is placed on the screen until it is seen again.
+  do
+    local proj, wall, clock = 0, true, 0
+    local e2 = setmetatable({ project = function(...) proj = proj + 1; return env.project(...) end,
+      now = function() return clock end, occluded = function() return wall end }, { __index = env })
+    local pw = np.new(e2)
+    pw.setPlates(list)
+    local function run(n) for f = 1, n do clock = clock + 0.02; walk(f); pw.update(0.02) end end
+    local function vis() local v = 0 for _, e in ipairs(pw.pool) do if e.vis then v = v + 1 end end return v end
+    run(100)
+    local hidden = vis()
+    proj = 0
+    run(100)
+    check('20 friends behind a wall: no plate drawn, none projected (2000 in 100 frames before)', hidden == 0 and vis() == 0 and proj == 0,
+      hidden .. ' drawn, ' .. proj .. ' projected')
+    wall = false
+    run(100)
+    check('...the wall gone: the plates come back', vis() > 10, vis() .. ' drawn')
+    wall = true
+    run(100)
+    pw.setMarkers({ { id = 3, name = 's871_3', x = 0, y = 1500, z = 0, cellKey = '0,0' } })
+    proj = 0
+    run(20)
+    check('...a downed friend is still marked through it', proj >= 15 and vis() == 1, proj .. ' projected, ' .. vis() .. ' drawn')
+  end
   local stood = {}
   for _, e in ipairs(pl.pool) do if e.vis and e.txt:find('Apprentice', 1, true) then stood[#stood + 1] = e end end
   check('...and the new text is drawn', #stood == 1)
