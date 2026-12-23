@@ -84,6 +84,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
   const join = async (n: string, again = false): Promise<Who> => {
     const p = await w.join(n, again);
     w.server.roster.get(p.id)!.inChargen = false; // a test character is never through its creation
+    w.server.roster.get(p.id)!.lastActivityAt = Date.now(); // at the keyboard, or they share no kill
     return p;
   };
   const who: Who[] = [];
@@ -205,12 +206,12 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
   };
   /** Whose NPC fell: the world's they stood in, and every friend's there for whom it stood as it stood in that world. */
   const killed = (n: number, i: number): void => {
-    const lead = worldOf(n), placed = solo[lead]!.get(i)!.x !== undefined;
+    const lead = worldOf(n), place = solo[lead]!.get(i)!.x;
     for (let q = 0; q < who.length; q++) {
       const s = solo[q]!.get(i)!;
       // Strangers for whom only their quests show the NPC have one body as long as their stories agree: a kill they both fought for is both's.
       const helped = worldOf(q) !== lead && HIDDEN.has(i) && s.fight && struck.get(i)?.has(q) === true;
-      if (q !== lead && ((worldOf(q) !== lead && !helped) || afar.has(q) || !s.on || s.dead || (s.x !== undefined) !== placed)) continue;
+      if (q !== lead && ((worldOf(q) !== lead && !helped) || afar.has(q) || !s.on || s.dead || s.x !== place)) continue;
       Object.assign(s, { dead: true, fight: false });
     }
   };
@@ -293,6 +294,9 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     await w.close();
     await boot(dir);
     for (let n = 0; n < who.length; n++) { who[n] = await join(names[n]!, true); screens[n] = blank(); back.add(n); for (const i of NPCS) solo[n]!.get(i)!.fight = false; if (afar.has(n)) await go(n, FAR); }
+    // Who walked with somebody takes a second or two to walk on (escort.ts resumeWaits); nobody talks to them before.
+    const walks = who.flatMap((_, n) => (afar.has(n) || worldOf(n) !== n ? [] : NPCS.filter((i) => solo[n]!.get(i)!.walk).map((i) => ({ n, i }))));
+    for (let left = 40; left > 0 && !walks.every(({ n, i }) => w.server.world.variants.get(CELL, K(i), phase(n) ?? 'base')?.follow !== undefined); left--) await settle(200);
   };
   const go = async (n: number, cell: string): Promise<void> => {
     const p = who[n]!;
@@ -363,6 +367,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
         const s = solo[n]!.get(i)!, v = solo[lead]!.get(i)!;
         if (op === 'hit' || op === 'kill') { if (!can(v, op) || busy.has(n)) return false; } else if (op === 'talk') { if (!can(v, op)) return false; } else if (!can(s, op)) return false;
         if (party.length && party.includes(n) && (op === 'follow' || op === 'wait') && lead !== n) return false;
+        if (busy.has(n) && (op === 'follow' || op === 'wait' || op === 'talk')) return false; // whose world they see is on its way
         if (lead !== n && v.fight && op !== 'hit' && op !== 'kill') return false; // a script of theirs at the NPC the party fights
         return op !== 'kill' || rnd(4) === 0;
       }).map((op) => ({ i, op })));
@@ -384,7 +389,10 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     // Whose fight it still is, the party settles by its own rules (fork.ts): only what the next blow may do hangs on it.
     if (friends) for (let n = 0; n < who.length; n++) for (const i of NPCS) {
       const f = factsOf(n)?.[K(i)];
-      solo[n]!.get(i)!.fight = f?.t === 'forked' && !solo[n]!.get(i)!.walk || (solo[n]!.get(i)!.fight && !party.includes(n) && !afar.has(n));
+      // One only this world has is fought as he is, without a copy: the server knows him as fighting (nobody can talk to him).
+      const on = w.server.world.variants.get(CELL, K(i), phase(n) ?? 'base')?.fighting === true || w.server.world.combatTargetOf(K(i)) !== undefined;
+      if (!afar.has(n)) solo[n]!.get(i)!.fight = !solo[n]!.get(i)!.walk && (f?.t === 'forked' || on) || (solo[n]!.get(i)!.fight && !party.includes(n));
+      else solo[n]!.get(i)!.fight = f?.t === 'forked' && !solo[n]!.get(i)!.walk;
     }
   }
 }
