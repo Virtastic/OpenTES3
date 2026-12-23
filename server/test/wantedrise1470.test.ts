@@ -1,0 +1,195 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 finding 1470: A STRANGER KILLED THE ONE YOUR QUEST SENDS YOU TO, A MOMENT BEFORE YOU CAME. The body lay there for
+// four real minutes (up to three days for a Respawn-flagged one). It stands up now for whoever's quest still needs it, and
+// everybody else there keeps the body. Every victim of the retail game: strangerkills1470.test.ts.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { WorldState } from '../src/core/worldstate';
+import { DeathScenes } from '../src/core/deathscene';
+import { groupWorld, settle, until, contentRef, eventsOf, GROUP_CELL as CELL, type Friend, type GroupWorld, type Body } from './partygroup';
+
+const FAR = '6,6', KEY = 'c:50:1';
+const REFS = { [CELL]: { 'c:50:0': { id: 'outlaw', stages: ['bounty:50'] } } };
+const TABLES = { 'story-kills.json': { outlaw: [{ quest: 'bounty', index: 50, source: 'info:x:1', asks: 10 }], pack_rat: [{ quest: 'rats', index: 50, source: 'info:y:1', asks: 10, n: 2 }] } };
+type T = Parameters<typeof groupWorld>[0];
+
+async function scene(t: T, tables: Record<string, unknown> = TABLES) {
+  const was = WorldState.WANTED_RISE_MS;
+  WorldState.WANTED_RISE_MS = 500;
+  t.after(() => { WorldState.WANTED_RISE_MS = was; });
+  const w = await groupWorld(t, {}, REFS, tables);
+  w.server.world.peerHolds = (ck) => ck === CELL; // a live simulator does (its anchors are not modelled here)
+  let no = 0, asked = 0, stood = 0;
+  const standing = setInterval(() => { // it stands up whom it is asked to, and says so
+    const asks = eventsOf(w.peer, 'ActorRevive');
+    for (; stood < asks.length; stood++) w.peer.sendEvent('ActorRevive', { ref: asks[stood]!['ref'] as { __refnum: { index: number; contentFile: number } } ?? contentRef(50), cellKey: CELL, epoch: w.epoch });
+  }, 50);
+  t.after(() => clearInterval(standing));
+  const revives = (index = 50) => eventsOf(w.peer, 'ActorRevive').filter((b) => JSON.stringify(b).includes(`"index":${index}`)).length;
+  const row = () => (w.server.world as unknown as { cells: { getCached(c: string): { actorDeaths?: Body; forkCorpses?: Record<string, { chars: string[] }> } | undefined } }).cells.getCached(CELL);
+  const answer = (): void => { // the simulator reads the body it is asked about
+    const asks = eventsOf(w.peer, 'ContainerSeedAsk').filter((b) => b['corpse'] !== undefined);
+    for (; asked < asks.length; asked++) w.peer.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: CELL, corpse: asks[asked]!['corpse'] as number, contents: [{ id: 'iron dagger', n: 1 }] });
+  };
+  return {
+    w, revives, row, answer,
+    kill: async (by: Friend[], more: Body = {}, index = 50, rec = 'outlaw') => {
+      await settle(300); // it stands before it can fall again
+      await until(() => stood === eventsOf(w.peer, 'ActorRevive').length, 'up');
+      await settle(100);
+      w.peer.sendEvent('ActorDeath', { ref: contentRef(index), cellKey: CELL, epoch: w.epoch, deathNo: ++no, killedRecordId: rec, killerPlayerId: by[0]!.id, hitters: by.map((f) => f.id), x: 4096, y: 4096, z: 0, rotZ: 0, ...more });
+      await until(() => row()?.actorDeaths?.[`c:${index}:1`] !== undefined, 'it fell');
+    },
+    quest: async (f: Friend, index = 10, q = 'bounty') => {
+      f.c.sendEvent('JournalEntry', { questId: q, index });
+      await until(() => w.server.playerStore.getCached(f.charId)?.journal?.[q] === index, `${f.name} at ${index}`);
+    },
+  };
+}
+const fact = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charId)?.facts?.[CELL]?.[KEY]?.t;
+const kills = (w: GroupWorld, f: Friend, rec = 'outlaw') => w.server.playerStore.getCached(f.charId)?.kills?.[rec] ?? 0;
+let op = 0;
+const take = async (f: Friend, itemId: string): Promise<boolean> => {
+  const opId = ++op;
+  f.c.sendEvent('ContainerOpRequest', { ref: contentRef(50), cellKey: CELL, opId, op: 'take', itemId, n: 1 });
+  return ((await f.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean }).ok;
+};
+
+test('finding 1470: it rises for the one whose quest needs it; the killer keeps body, loot and credit, a bystander the body', async (t) => {
+  const s = await scene(t), { w } = s;
+  const killer = await w.join('Killer'), idle = await w.join('Idle');
+  await s.kill([killer]);
+  w.peer.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: CELL, contents: [{ id: 'iron dagger', n: 1 }, { id: 'gold_001', n: 30 }] });
+  await settle();
+  assert.equal(await take(killer, 'iron dagger'), true);
+  await settle(5000);
+  assert.equal(s.revives(), 0, 'nobody here needs it');
+  const holder = await w.join('Holder');
+  for (const f of [killer, idle]) f.c.inbox.events.length = 0;
+  await s.quest(holder);
+  await until(() => s.revives() > 0, 'it stands up', 8000);
+  await until(() => fact(w, idle) === 'dead', 'lent');
+  await until(() => eventsOf(holder.c, 'ActorRevive').length > 0, 'the holder sees it stand');
+  await settle(1000);
+  for (const f of [killer, idle]) assert.deepEqual(f.c.inbox.events.filter((e) => (e.name === 'ObjectEnabled' || e.name === 'ActorRevive') && JSON.stringify(e.value).includes('"index":50')).map((e) => e.name), [], `${f.name}: the body lies on, neither gone nor up`);
+  assert.deepEqual([fact(w, killer), fact(w, idle), fact(w, holder)], ['dead', 'dead', undefined], 'only the holder has it before them');
+  assert.deepEqual([kills(w, killer), kills(w, idle), kills(w, holder)], [1, 0, 0], 'nobody is given a kill');
+  assert.deepEqual([await take(killer, 'iron dagger'), await take(killer, 'gold_001')], [false, true], 'the killer goes on searching: what they took is gone, the rest is there');
+  // The holder's own kill counts, and the need ends with it.
+  const had = s.revives();
+  await s.kill([holder]);
+  await until(() => kills(w, holder) === 1, 'their kill');
+  assert.equal(fact(w, holder), 'dead');
+  await settle(5000);
+  assert.equal(s.revives(), had, 'one death each: it does not rise again');
+  // What a bystander was lent goes when they leave.
+  await w.walk(idle, FAR);
+  await until(() => fact(w, idle) === undefined, 'nothing stays with the bystander', 8000);
+  assert.equal(fact(w, killer), 'dead', 'the killer\'s stays');
+});
+
+test('finding 1470: a quest that does not ask yet, or no longer, wakes nobody; nor does one that needs two when two are done', async (t) => {
+  const s = await scene(t), { w } = s;
+  const killer = await w.join('Killer'), early = await w.join('Early'), late = await w.join('Late'), rats = await w.join('Rats');
+  await s.quest(early, 5); await s.quest(late, 50); await s.quest(rats, 10, 'rats');
+  await s.kill([killer]);
+  await settle(5000);
+  assert.equal(s.revives(), 0);
+  await s.kill([rats], { respawns: true }, 61, 'pack_rat');
+  await until(() => s.revives(61) > 0, 'one of two: still needed', 8000);
+  await until(() => s.row()?.actorDeaths?.['c:61:1'] === undefined, 'gone from the list');
+  await s.kill([rats], { respawns: true }, 62, 'pack_rat');
+  await settle(5000);
+  assert.equal(kills(w, rats, 'pack_rat'), 2);
+  assert.equal(s.revives(62), 0, 'two of two');
+});
+
+test('finding 1470: two who come together get one, and each their kill; a friend of the holder fights beside them', async (t) => {
+  const s = await scene(t), { w } = s;
+  const killer = await w.join('Killer');
+  await s.kill([killer]);
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), mate = await w.join('Mate');
+  w.party(a, mate);
+  await s.quest(a); await s.quest(b);
+  await until(() => s.revives() > 0, 'it stands up', 8000);
+  await settle(3000);
+  assert.deepEqual([a, b, mate].map((f) => fact(w, f)), [undefined, undefined, undefined], 'all three have it before them');
+  assert.equal(w.server.world.variants.inCell(CELL).length, 0, 'the one shared actor, no copies');
+  await s.kill([a, mate]);
+  await until(() => fact(w, a) === 'dead', 'theirs');
+  if (fact(w, b) !== 'dead') await until(() => s.row()?.actorDeaths?.[KEY] === undefined, 'it rises once more for the second', 8000);
+  await s.kill([b]);
+  await until(() => kills(w, b) === 1, 'the second has their kill too');
+});
+
+test('finding 1470: killed by the holder\'s own party: the credit stands and nothing rises', async (t) => {
+  const s = await scene(t), { w } = s;
+  const a = await w.join('Avis'), mate = await w.join('Mate');
+  w.party(a, mate);
+  await s.quest(a);
+  w.awake(a); w.awake(mate);
+  await s.kill([mate]);
+  await until(() => kills(w, a) === 1, 'the friend\'s kill is the holder\'s');
+  await settle(5000);
+  assert.deepEqual([fact(w, a), fact(w, mate), s.revives()], ['dead', 'dead', 0]);
+});
+
+test('finding 1470: one that respawns by itself: up for the holder although its killer stands there, and once when its time has come', async (t) => {
+  const s = await scene(t), { w } = s;
+  const killer = await w.join('Killer');
+  await s.kill([killer], { respawns: true });
+  const a = await w.join('Avis');
+  await s.quest(a);
+  await until(() => s.revives() > 0, 'it stands up', 8000);
+  assert.equal(fact(w, killer), 'dead', 'the killer keeps the body before them');
+  w.server.api.world.advanceTime(80);
+  await settle(500);
+  const had = s.revives();
+  await w.walk(a, FAR); await w.walk(a, CELL);
+  await settle(5000);
+  assert.equal(s.revives(), had, 'its own time passing stands up no second one');
+  await w.walk(killer, FAR);
+  await until(() => fact(w, killer) === undefined, 'back for the killer as in the original', 8000);
+});
+
+test('finding 1470: twenty holders one after another leave one body to search and no copies', async (t) => {
+  const s = await scene(t), { w } = s;
+  const killer = await w.join('Killer');
+  await s.kill([killer]);
+  for (let i = 0; i < 20; i++) {
+    const f = await w.join(`Holder${String.fromCharCode(65 + i)}`);
+    await s.quest(f);
+    await until(() => s.row()?.actorDeaths?.[KEY] === undefined, `up for ${f.name}`, 10_000);
+    s.answer();
+    await s.kill([f]);
+    await until(() => kills(w, f) === 1, `${f.name}'s kill`);
+    if (i % 2) await w.walk(f, FAR);
+  }
+  const rows = Object.values(s.row()?.forkCorpses ?? {});
+  assert.ok(rows.length <= 1 && (rows[0]?.chars.length ?? 0) <= WorldState.MAX_FORK_CORPSE_CHARS, `${rows.length} bodies`);
+  assert.equal(w.server.world.variants.inCell(CELL).length, 0);
+});
+
+test('finding 1470 and 1430: a killer who left before the script read the death sees it once more, and the holder\'s stands on', async (t) => {
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [1500, 200, 100];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = was; });
+  const s = await scene(t, { 'story-kills.json': { outlaw: [{ quest: 'bounty', index: 50, source: 'script:outlawscript' }] }, 'client-local-refs.json': { [CELL]: { 'c:50:0': 'outlawscript' } } }), { w } = s;
+  const killer = await w.join('Killer');
+  await s.quest(killer);
+  await s.kill([killer]);
+  await until(() => fact(w, killer) === 'dead', 'theirs');
+  await w.walk(killer, FAR);
+  const a = await w.join('Avis');
+  await s.quest(a);
+  await until(() => s.revives() > 0, 'up for the holder', 8000);
+  await settle(500);
+  const had = s.revives();
+  for (const c of [killer.c, a.c]) c.inbox.events.length = 0;
+  await w.walk(killer, CELL);
+  await until(() => eventsOf(killer.c, 'ActorDeath').some((b) => JSON.stringify(b).includes('"index":50')), 'the killer sees it die again', 6000);
+  await settle(5000);
+  assert.deepEqual([eventsOf(a.c, 'ActorDeath').length, s.revives(), fact(w, killer), fact(w, a)], [0, had, 'dead', undefined]);
+  assert.equal(s.row()?.actorDeaths?.[KEY], undefined, 'alive in the shared world');
+});

@@ -3985,13 +3985,15 @@ export function scan(files, opts = {}) {
   const storyKills = {};
   // Finding 1273: `asks`: the least stage of its quest at which somebody asks after the death. Not `from`: a death counted
   // by GetDeadCount is there whenever it happened, so an early kill is not lost; the quest only does not want it yet.
+  // Finding 1470: `n`: how many must be dead (`Dead <actor>` >= 5), where it is more than one.
   // Finding 1008: `place`: the stage is written only for a player who stands there. One road that asks for no place is enough.
-  const addKill = (actor, quest, index, source, from, asks, place) => {
+  const addKill = (actor, quest, index, source, from, asks, place, n = 1) => {
     const list = (storyKills[actor] ??= []);
     const had = list.find((k) => k.quest === quest && k.index === index);
-    if (!had) { list.push({ quest, index, source, ...(from !== undefined ? { from } : {}), ...(asks > 0 ? { asks } : {}), ...(place ? { place } : {}) }); return; }
+    if (!had) { list.push({ quest, index, source, ...(from !== undefined ? { from } : {}), ...(asks > 0 ? { asks } : {}), ...(place ? { place } : {}), ...(n > 1 ? { n } : {}) }); return; }
     if (had.place !== place) delete had.place;
     if (had.from !== undefined && !(from >= had.from)) { if (from === undefined) delete had.from; else had.from = from; } // the easiest road to the stage
+    if (had.n > n) { if (n > 1) had.n = n; else delete had.n; }
     if (had.asks !== undefined && !(asks >= had.asks)) { if (asks > 0) had.asks = asks; else delete had.asks; }
   };
   const asksOf = (info, quest) => Math.max(0, ...info.conds.filter((c) => c.type === '4' && c.name === quest && c.value !== null)
@@ -4003,13 +4005,13 @@ export function scan(files, opts = {}) {
         if (c.type !== '6' || !c.name || c.value === null) return false;
         const cmp = Number(c.cmp), v = c.value;
         return (cmp === 0 && v >= 1) || (cmp === 1 && v === 0) || (cmp === 2 && v >= 0) || (cmp === 3 && v >= 1);
-      }).map((c) => c.name);
+      }).map((c) => ({ a: c.name, n: Number(c.cmp) === 2 ? c.value + 1 : Number(c.cmp) === 1 ? 1 : c.value }));
       const from = `info:${dial.id}:${info.id}`;
-      for (const st of parseScript(info.result).stagesSet) for (const a of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest));
+      for (const st of parseScript(info.result).stagesSet) for (const { a, n } of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest), undefined, n);
       // OT3-1063 finding 230: a Dead-gated question (`Choice "..." n ...`) reaches the stages its
       // answers write: the INFOs of the same topic and speaker filtered on one of its values
       // (HR_GuardGuarHerds 50: Drulene Falen's bandits). Missed, the targets were open-world mobs.
-      if (dead.length) for (const st of choiceAnswerStages(dial, info)) for (const a of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest));
+      if (dead.length) for (const st of choiceAnswerStages(dial, info)) for (const { a, n } of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest), undefined, n);
       for (const k of killStages(info.result)) addKill(k.actor, k.quest, k.index, from, undefined, asksOf(info, k.quest));
     }
   }

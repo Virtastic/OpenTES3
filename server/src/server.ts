@@ -4143,6 +4143,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId, respawns) => { // OT3-270
     const chars = forks.sharedDeath(cellKey, refKey, credited, recordId);
     if (respawns) respawnDead.due(chars, cellKey, refKey); // finding 985
+    return chars;
+  };
+  world.stillToKill = (charId, recordId) => { // finding 1470
+    if (!contentTable.hasKillStage(recordId)) return false;
+    const doc = playerStore.getCached(charId);
+    return contentTable.killAhead(recordId, lowerJournal(doc?.journal), doc?.kills?.[recordId.toLowerCase()] ?? 0);
+  };
+  world.lendDeath = (cellKey, refKey, others, wanters) => {
+    const mates = new Set(wanters.flatMap((w) => (w.accountKey ? social.partyMembers(w.accountKey) : [])));
+    const kept = others.filter((p) => !(p.accountKey && mates.has(p.accountKey)) && changeFact(p.charId, cellKey, refKey,
+      () => setFact(playerStore, p.charId, cellKey, refKey, { t: 'dead' }, factCapOf(cellKey)), p.id)).map((p) => p.charId); // p.id: their screen shows the body already
+    respawnDead.loan(kept, cellKey, refKey);
+    return kept;
   };
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
   world.questItemTakenBefore = (p, cellKey, refKey, itemId) => questLoot.hasTaken(p.charId, cellKey, refKey, itemId); // OT3-386

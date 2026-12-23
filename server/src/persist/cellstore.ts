@@ -311,7 +311,8 @@ export interface CellDoc {
   // `openWorld`: any other unique actor's, forgotten after UNIQUE_OPEN_WORLD_HOURS (worldstate.ts).
   // `paced` (OT3-641): an ordinary content actor that comes back anyway (Respawn-flagged or open
   // world): forgotten sooner in a cell many characters use (core/respawnpace.ts).
-  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true }>;
+  // `rec`, `by` (finding 1470): a content actor's record, and the characters who hold this death as their own fact.
+  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true; rec?: string; by?: string[] }>;
   // OT3-1063 (findings 294/295): arrows an avatar left in a peer actor, refKey -> charId -> item ->
   // count. The shooter's, waiting for its own copy of the corpse; saved, so a restart keeps them.
   stuckArrows?: Record<string, Record<string, Record<string, number>>>;

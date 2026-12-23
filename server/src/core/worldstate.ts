@@ -1575,7 +1575,12 @@ export class WorldState {
   killOwnerIds?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] },
     viewers: Player[]) => Set<number>;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
-  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string, respawns?: boolean) => void;
+  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string, respawns?: boolean) => string[] | void;
+  /** Finding 1470: does a quest this character is on still need `recordId` dead, by a kill they have not made (server.ts)? */
+  stillToKill?: (charId: string, recordId: string) => boolean;
+  /** ... and it rises for `wanters`: for the others who see it (but not who is in a party with one of them) it stays dead
+   *  until they have left. Returns the characters who keep it dead. */
+  lendDeath?: (cellKey: string, refKey: string, others: Player[], wanters: Player[]) => string[];
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
   onQuestItemTaken?: (p: Player, cellKey: string, refKey: string, itemId: string) => void;
   /** OT3-386: has this character already taken this quest item from this ref (questloot.ts ledger)? */
@@ -5891,7 +5896,13 @@ export class WorldState {
       // OT3-292: before onKill, which forgets the actor's recent fights (the OnDeath credit reads them).
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, copyTook.size > 0 ? { ...kill, took: copyTook } : kill);
       this.onKill?.({ ...kill, witnesses });
-      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId, respawns); // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
+      const by = storied ? this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId, respawns) : undefined;
+      if (!phased && deaths[ref.key] && ref.key.startsWith('c:')) { // finding 1470: who may have to stand up again, and whose body it is
+        deaths[ref.key]!.rec = killedRecordId.toLowerCase();
+        if (by?.length) deaths[ref.key]!.by = by.slice(0, WorldState.MAX_FORK_CORPSE_CHARS);
+        this.noteFellNow(cellKey, ref.key);
+      }
+      // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }
@@ -7908,9 +7919,17 @@ export class WorldState {
       log('info', 'phase.fork_corpse_empty', { cellKey, refKey, members: ask.chars.length, unique });
       return { hide: true };
     }
+    const row = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.fell ? { fell: { ...ask.fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    this.putForkCorpse(doc, refKey, row);
+    for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, row, g.charId, g.item, g.n); // finding 482
+    this.cells.markDirty(cellKey);
+    log('info', 'phase.fork_corpse_seeded', { cellKey, refKey, members: ask.chars.length, stacks: items.length });
+    return { hide: false };
+  }
+  private putForkCorpse(doc: CellDoc, refKey: string, row: NonNullable<CellDoc['forkCorpses']>[string]): void {
     const rows = (doc.forkCorpses ??= {});
     const old = rows[refKey];
-    const row = rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.fell ? { fell: { ...ask.fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    rows[refKey] = row;
     // Finding 782: ANOTHER CHARACTER'S KILL OF THE SAME ACTOR LEAVES THE FIRST KILLER'S BODY ALONE. The
     // row was replaced, so whoever had not looted theirs yet was refused. What is left on each
     // earlier killer's body goes along as their own copy.
@@ -7920,15 +7939,11 @@ export class WorldState {
       if (old!.gifts?.[c]) (row.gifts ??= {})[c] = old!.gifts[c]!;
       row.chars.push(c);
     }
-    for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, row, g.charId, g.item, g.n); // finding 482
     const keys = Object.keys(rows);
     if (keys.length > WorldState.MAX_FORK_CORPSES) {
       keys.sort((a, b) => rows[a]!.at - rows[b]!.at);
       for (const old of keys.slice(0, keys.length - WorldState.MAX_FORK_CORPSES)) delete rows[old];
     }
-    this.cells.markDirty(cellKey);
-    log('info', 'phase.fork_corpse_seeded', { cellKey, refKey, members: ask.chars.length, stacks: items.length });
-    return { hide: false };
   }
 
   /** The fork corpse row `p` may loot here, if any: a member, whose own world has the actor
@@ -9388,7 +9403,9 @@ export class WorldState {
       // OT3-269: a death the OT3-164 stopgap recorded as a story death (`story: true`) is cleared
       // once: the actor stands again for everyone; its killer's world keeps it dead only through
       // a fact from now on (a fork's), so nobody's story waits on a shared body any more.
-      if (resetsOnly && d.reset !== true) continue; // finding 483: nobody is being sent the cell
+      const wanters = resetsOnly && d.story !== true ? this.wantersOf(cellKey, key, d) : []; // finding 1470
+      const wanted = wanters.length > 0;
+      if (resetsOnly && d.reset !== true && !wanted) continue; // finding 483: nobody is being sent the cell
       if (doc.placed[key]?.owner?.owed) continue; // finding 890
       const legacyStory = d.story === true;
       // OT3-10: a content actor stays dead unless it respawns; OT3-270: or it is a unique actor's
@@ -9401,12 +9418,16 @@ export class WorldState {
       if (!legacyStory && d.paced === true && rules.busyHours < after && nowH - d.atH >= rules.busyHours) {
         after = respawnDelayHours(rules, (visitors ??= this.visitorsOf(cellKey, nowH)));
       }
-      if (!legacyStory && nowH - d.atH < after) continue;
+      if (!legacyStory && !wanted && nowH - d.atH < after) continue;
       // OT3-641: NOT ON TOP OF ITS KILLER. A due respawn waits while a character that fought it
       // is still in the cell, for at most killerHoldHours (nobody keeps a cell dead by standing
       // in it). A `reset` death is its witnesses' own fact already.
-      if (!legacyStory && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
-      if (!legacyStory && d.reset !== true && this.somebodyBeside(cellKey, key, nowH)) continue; // finding 1145
+      if (!legacyStory && !wanted && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
+      if (!legacyStory && !wanted && d.reset !== true && this.somebodyBeside(cellKey, key, nowH)) continue; // finding 1145
+      if (wanted) {
+        log('info', 'world.wanted_rises', { cellKey, key, refId: d.rec ?? null, afterH: Math.round((nowH - d.atH) * 100) / 100, killers: d.by?.length ?? 0, wanters: wanters.length });
+        this.keepKillersBody(doc, cellKey, key, d, wanters);
+      }
       delete deaths[key];
       this.dropKillers(`${cellKey}|${key}`);
       this.deathSpots.delete(`${cellKey}|${key}`);
@@ -9420,7 +9441,7 @@ export class WorldState {
       // (CellStore::respawn, on a cell load) waits the full fCorpseRespawnDelay. At 72 h it stays
       // the engine's, as before: a revive request left pending there read a fresh kill of the
       // actor the engine had already respawned as its old corpse (actor.test.ts).
-      if (key.startsWith('c:') && (d.respawns !== true || after < CORPSE_RESPAWN_HOURS)) this.noteReviveDue(cellKey, key);
+      if (key.startsWith('c:') && (d.respawns !== true || wanted || after < CORPSE_RESPAWN_HOURS)) this.noteReviveDue(cellKey, key);
       // OT3-664: a levelled list's spawn: the holder re-rolls the list now (paced or at 72 h: a
       // cell the peer keeps loaded never reloads, so the engine's own re-roll never comes).
       if (d.lev === true && key.startsWith('n:')) this.noteDue(this.rerollDue, cellKey, key);
@@ -9443,12 +9464,48 @@ export class WorldState {
    *  them dead by their own fact); every other corpse keeps the cell-entry rule, as vanilla's does. */
   private sweepDueResets(): void {
     const nowH = absGameHours(this.cells.worldM7().time);
-    const cells = new Set(this.roster.inWorld().filter((p) => p.system !== true && !p.bot && p.cellKey).map((p) => p.cellKey!));
+    const cells = new Set(this.roster.inWorld().filter((p) => p.system !== true && !p.bot && p.cellKey).flatMap((p) => cellsAround(p.cellKey!)));
     for (const cellKey of cells) {
       const rows = this.cells.getCached(cellKey)?.actorDeaths;
-      if (!rows || !Object.values(rows).some((d) => d.reset === true && nowH - d.atH >= UNIQUE_RESET_HOURS)) continue;
+      if (!rows || !Object.entries(rows).some(([key, d]) => (d.reset === true && nowH - d.atH >= UNIQUE_RESET_HOURS) || this.wantersOf(cellKey, key, d).length > 0)) continue;
       this.enqueue(async () => { const doc = this.cells.getCached(cellKey); if (doc) this.liveDeaths(doc, cellKey, true); }, cellKey);
     }
+  }
+
+  // OT3-1063 finding 1470: A STRANGER'S KILL OF THE ONE YOUR QUEST SENDS YOU TO. Whoever attacks on sight dies in the
+  // shared world, and lay there for two game hours (four real minutes; a Respawn-flagged one for up to three days) for the
+  // next player on the same writ, contract or main quest step. Now it stands up as soon as somebody is here whose own
+  // quest still needs that death (stillToKill). It is the shared actor that rises, so there is never a second one, however
+  // many come for it. For its killers nothing changes: their `dead` fact keeps it dead, and the body goes on as their own
+  // (forkCorpses, as findings 069 and 780). Whoever else stands there keeps seeing the body too, and is not attacked by
+  // somebody they saw die (lendDeath, as finding 1180). Judged on the 2 s pass only, never while a cell state is made.
+  static WANTED_RISE_MS = 4_000; // long enough for everybody there to have seen it fall
+  private readonly fellNow = new Map<string, number>(); // the last seconds' deaths; memory only
+  private noteFellNow(cellKey: string, refKey: string): void {
+    const now = Date.now();
+    if (this.fellNow.size > 256) for (const [k, t] of this.fellNow) if (now - t > WorldState.WANTED_RISE_MS) this.fellNow.delete(k);
+    this.fellNow.set(`${cellKey}|${refKey}`, now);
+  }
+  private wantersOf(cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string]): Player[] {
+    const rec = typeof d === 'object' && refKey.startsWith('c:') ? d.rec ?? this.contentRefId?.(cellKey, refKey) : undefined;
+    if (!rec || !this.stillToKill || Date.now() - (this.fellNow.get(`${cellKey}|${refKey}`) ?? 0) < WorldState.WANTED_RISE_MS) return [];
+    return this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && cellsVisible(p.cellKey, cellKey) && !d.by?.includes(p.charId)
+      && this.stillToKill!(p.charId, rec) && this.refPresentFor(p, cellKey, refKey));
+  }
+  /** The shared body becomes its killers' own, with what each of them has left in it. */
+  private keepKillersBody(doc: CellDoc, cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string], wanters: Player[]): void {
+    const others = this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && cellsVisible(p.cellKey, cellKey) && !wanters.includes(p)
+      && !d.by?.includes(p.charId) && this.refPresentFor(p, cellKey, refKey));
+    const lent = others.length ? this.lendDeath?.(cellKey, refKey, others, wanters) ?? [] : [];
+    const chars = [...new Set([...(d.by ?? []), ...lent])].slice(0, WorldState.MAX_FORK_CORPSE_CHARS), shared = doc.containers[refKey];
+    if (chars.length === 0) return;
+    const spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0], fell = spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 };
+    if (!shared) { this.seedCopyCorpse(cellKey, refKey, chars, d.rec, fell); return; } // nobody has looked yet: the holder is asked before it stands
+    const row = { items: shared.items.map((i) => ({ ...i })), stateSeq: shared.stateSeq, chars, at: Date.now(), ...(fell ? { fell } : {}),
+      ...(shared.origin ? { origin: shared.origin.map((i) => ({ ...i })) } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    for (const c of chars) if (shared.views?.[c]) (row.views ??= {})[c] = shared.views[c]!;
+    this.putForkCorpse(doc, refKey, row);
+    this.cells.markDirty(cellKey);
   }
 
   private noteReviveDue(cellKey: string, refKey: string): void {
