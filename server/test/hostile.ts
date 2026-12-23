@@ -11,7 +11,8 @@ export type Seam = { k: string; id?: string; npc?: string; quest?: string; name?
  *  requirements are met by the step's seams. */
 export type PlanStep = { act: string; stage: number; npc?: string; cell?: string; topic?: string | null; script?: string; expectInfo?: string;
   mayAnswerFirst?: string[]; choices?: { n: number; expectInfo: string }[]; seams?: Seam[];
-  sameInfo?: string[]; again?: boolean; expectRank?: number; before?: { topic: string | null; expectInfo: string; choices?: { n: number; expectInfo: string }[] }[] };
+  sameInfo?: string[]; again?: boolean; expectRank?: number; before?: { topic: string | null; expectInfo: string; choices?: { n: number; expectInfo: string }[] }[];
+  also?: { npc?: string; name: string; value: number }[]; item?: string; reach?: { npc: string; cell?: string; touch?: boolean; takes?: boolean; strike?: { dead?: boolean } } };
 export type HPlan = { id: string; kind: string; exp: string; line: string; stages?: number[]; finished?: number[]; steps: PlanStep[] };
 export type Npc = { id: string; faction?: string; rank?: number; disposition?: number; creature?: boolean; female?: boolean; race?: string };
 export type DDb = { npcs: Map<string, Npc>; creatures?: Map<string, unknown> | Set<string>; scripts: Map<string, string>; scriptOf: Map<string, string>; globals: Map<string, number>;
@@ -307,6 +308,16 @@ export function meet(b: Body, seams: readonly Seam[] | undefined): { items: [str
   return { items, kills, stages, unmet };
 }
 
+/** Where a script's step has the character go (`reach`, since 23 December), said as what the step asks for: the thing they pick up
+ *  there (the Dwemer cube, which Hasphat's next line asks for), the one they carry, the one they kill. */
+export const fetched = (p: HPlan): HPlan => ({ ...p, steps: p.steps.map((s) => {
+  if (s.act !== 'script') return s;
+  const thing = s.reach?.takes ? s.reach.npc : s.item, has = (k: string, id: string): boolean => (s.seams ?? []).some((m) => m.k === k && lc(k === 'dead' ? m.npc : m.id) === lc(id));
+  const more: Seam[] = [];
+  if (thing && !has('item', thing)) more.push({ k: 'item', id: thing, n: 1 });
+  if (s.reach?.strike?.dead && !has('dead', s.reach.npc)) more.push({ k: 'dead', npc: s.reach.npc, n: 1 });
+  return more.length ? { ...s, seams: [...s.seams ?? [], ...more] } : s;
+}) });
 /** Plays one step on `b` (its seams first), or says why it cannot. A kill, a script or a hook writes its stage. */
 export function play(tools: Tools, b: Body, plan: HPlan, s: PlanStep): Played {
   meet(b, s.seams);
@@ -318,6 +329,7 @@ export function play(tools: Tools, b: Body, plan: HPlan, s: PlanStep): Played {
   if (s.act === 'kill' && s.npc && !b.dead.get(lc(s.npc))) b.dead.set(lc(s.npc), 1);
   const had = b.journal.get(plan.id) ?? -1;
   if (had < s.stage) { b.journal.set(plan.id, s.stage); lineGave(b, plan.id, s.stage); }
+  for (const x of s.also ?? []) if (x.npc) b.locals.set(`${lc(x.npc)}|${lc(x.name)}`, x.value); else b.globals.set(lc(x.name), x.value); // what the same script sets beside the stage (the booze found)
   // An arena duel ends in its victim's own script (Trebonius, Varus Vatinius), which does not run here; the server ends it for whoever is not in the pit (697).
   if (s.act === 'kill' && b.globals.get('duelactive')) b.globals.set('duelactive', 0);
   return { ok: true, infos: [], did: [{ op: 'journal', quest: plan.id, stage: s.stage, raised: had < s.stage }] };

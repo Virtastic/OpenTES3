@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpDir } from './tmpdirs';
-import { finish, fresh, meet, play, talk, type Body, type HPlan, type PlanStep, type Seam, type Tools } from './hostile';
+import { fetched, finish, fresh, meet, play, talk, type Body, type HPlan, type PlanStep, type Seam, type Tools } from './hostile';
 import { HostileWorld, Soul, differ, fence, nap } from './hostileworld';
 
 const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
@@ -67,7 +67,7 @@ before(async () => {
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (dir: string) => string[] };
   tools = { db: loadDialogue(defaultContentList(MW)), answer };
   const raw = JSON.parse(readFileSync(join(out, 'plans.json'), 'utf8')) as HPlan[] | { plans: HPlan[] };
-  plans = (Array.isArray(raw) ? raw : raw.plans).filter((p) => p.steps?.length);
+  plans = (Array.isArray(raw) ? raw : raw.plans).filter((p) => p.steps?.length).map(fetched);
   world = new HostileWorld(tools, tables, { rules: { respawnDelaySeconds: 0 } });
   await world.start();
 });
@@ -75,8 +75,7 @@ after(async () => { await world?.stop(); });
 
 /** Plans the replay cannot play, and why: they are left out of every test below. The game plays them; this model of a page does not. */
 const POINTS = 'which of two lines answers hangs on a few points of disposition (faction reactions, how a talk ended), which the replay only estimates';
-const VICTIM = "a line waits for a variable the victim's own script sets at the death, and the replay runs no object scripts";
-const LEFT_OUT: Record<string, string> = { hh_retaliation: POINTS, b7_gothrenhort: POINTS, a2_6_incarnate: POINTS, b8_meetvivec: POINTS, ms_bouncer: VICTIM, bm_skaalattack: VICTIM };
+const LEFT_OUT: Record<string, string> = { hh_retaliation: POINTS, b7_gothrenhort: POINTS, a2_6_incarnate: POINTS, b8_meetvivec: POINTS };
 const stuck = (p: HPlan): string | undefined => { const b = member(fresh(), p); for (const s of p.steps) { const r = play(tools, b, p, s); if (!r.ok) return `${s.stage ?? 'rank'}: ${r.why}`; } return undefined; };
 
 test('the undisturbed character plays the plans', { skip }, (t) => {
@@ -84,7 +83,7 @@ test('the undisturbed character plays the plans', { skip }, (t) => {
   const n = plans.length - out.length;
   t.diagnostic(`${n} of ${plans.length} plans with steps are played; ${out.length} are left out of this whole file:`);
   for (const o of out) t.diagnostic(o);
-  assert.ok(n >= 740, `${n} of ${plans.length} plans play through (749 of 755 when this was written):\n${out.join('\n')}`);
+  assert.ok(n >= 750, `${n} of ${plans.length} plans play through (753 of 757 when this was written):\n${out.join('\n')}`);
 });
 
 test('many quests at once with a reload, a login, a death, a party or a restart between any two steps: nothing differs from the undisturbed character', { skip }, async () => {

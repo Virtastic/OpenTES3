@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpDir } from './tmpdirs';
 import { metrics } from '../src/metrics';
 import { isChargenCell } from '../src/core/movement';
-import { fresh, meet, play, type Body, type Did, type HPlan, type Played, type PlanStep, type Seam, type Tools } from './hostile';
+import { fetched, fresh, meet, play, type Body, type Did, type HPlan, type Played, type PlanStep, type Seam, type Tools } from './hostile';
 import { HostileWorld, Soul, differ, fence, nap } from './hostileworld';
 
 const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
@@ -160,7 +160,7 @@ before(async () => {
     return { index: Number(index), file: Number(file) + 1, key: `c:${index}:${Number(file) + 1}`, cell: r.cell };
   }));
   const raw = JSON.parse(readFileSync(join(out, 'plans.json'), 'utf8')) as HPlan[] | { plans: HPlan[] };
-  plans = (Array.isArray(raw) ? raw : raw.plans).filter((p) => p.steps?.length)
+  plans = (Array.isArray(raw) ? raw : raw.plans).filter((p) => p.steps?.length).map(fetched)
     // One talk the plan names twice, without its answers and with them.
     .map((p) => ({ ...p, steps: p.steps.reduce<PlanStep[]>((out, s) => {
       const was = out[out.length - 1];
