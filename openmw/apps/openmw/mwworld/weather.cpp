@@ -14,6 +14,7 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/torchlight.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/world.hpp"
 
@@ -1050,7 +1051,21 @@ namespace MWWorld
     {
         bool isDark = hour < mSunriseTime || hour > mTimeSettings.mNightStart;
 
-        return isDark && !mPrecipitation;
+        return MWMP::torchesOutdoors(isDark, mPrecipitation);
+    }
+
+    bool WeatherManager::useTorchesIn(const ESM::RefId& region, float hour) const
+    {
+        const bool isDark = hour < mSunriseTime || hour > mTimeSettings.mNightStart;
+        bool precipitation = false;
+        const auto it = mToldWeather.find(region);
+        if (it != mToldWeather.end() && it->second >= 0 && static_cast<size_t>(it->second) < mWeatherSettings.size())
+        {
+            const Weather& weather = mWeatherSettings[it->second]; // an ash storm is none, as for mPrecipitation
+            precipitation = !(weather.mParticleEffect.empty() && weather.mRainEffect.empty())
+                && weather.mParticleEffect != Settings::models().mWeatherashcloud.get();
+        }
+        return MWMP::torchesOutdoors(isDark, precipitation);
     }
 
     float WeatherManager::getSunPercentage(float hour) const

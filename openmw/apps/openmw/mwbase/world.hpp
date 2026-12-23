@@ -514,6 +514,8 @@ namespace MWBase
 
         // Allow NPCs to use torches?
         virtual bool useTorches() const = 0;
+        /// OT3-2669, the sim peer: the same for somebody in \a cell, not for its own player's.
+        virtual bool useTorchesIn(const MWWorld::CellStore& cell) const = 0;
 
         virtual const osg::Vec4f& getSunLightPosition() const = 0;
         virtual float getSunVisibility() const = 0;

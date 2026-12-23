@@ -357,6 +357,9 @@ namespace MWWorld
         float getTransitionFactor() const { return mTransitionFactor; }
 
         bool useTorches(float hour) const;
+        /// OT3-2669: for somebody in \a region, by the last weather that region was given; one that was given
+        /// none has no rain.
+        bool useTorchesIn(const ESM::RefId& region, float hour) const;
 
         float getSunPercentage(float hour) const;
 

@@ -100,6 +100,7 @@
 #include "../mwmp/placespot.hpp"
 #include "../mwmp/onewayroom.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/torchlight.hpp"
 #include "waterplane.hpp"
 
 #include "../mwphysics/actor.hpp"
@@ -3321,24 +3322,29 @@ namespace MWWorld
         MWBase::Environment::get().getMechanicsManager()->updateMagicEffects(actor);
     }
 
+    static bool isRoomForTorches(const MWWorld::CellStore& cell)
+    {
+        // Interiors have no precipitation and no sun, so the ambient light decides. Pseudo-exteriors count as interiors.
+        const uint32_t ambient = cell.getCell()->getMood().mAmbiantColor;
+        return MWMP::torchesIndoors(
+            !cell.getCell()->noSleep(), ambient & 0xff, (ambient >> 8) & 0xff, (ambient >> 16) & 0xff);
+    }
+
     bool World::useTorches() const
     {
-        // If we are in exterior, check the weather manager.
-        // In interiors there are no precipitations and sun, so check the ambient
-        // Looks like pseudo-exteriors considered as interiors in this case
         MWWorld::CellStore* cell = mPlayer->getPlayer().getCell();
         if (cell->isExterior())
-        {
-            float hour = mTimeManager->getSkyTimeStamp().getHour(); // OT3-1096: the world's night
-            return mWeatherManager->useTorches(hour);
-        }
-        else
-        {
-            const MWWorld::Cell& cellVariant = *cell->getCell();
-            uint32_t ambient = cellVariant.getMood().mAmbiantColor;
-            int ambientTotal = (ambient & 0xff) + ((ambient >> 8) & 0xff) + ((ambient >> 16) & 0xff);
-            return !cell->getCell()->noSleep() && ambientTotal <= 201;
-        }
+            return mWeatherManager->useTorches(
+                mTimeManager->getSkyTimeStamp().getHour()); // OT3-1096: the world's night
+        return isRoomForTorches(*cell);
+    }
+
+    bool World::useTorchesIn(const MWWorld::CellStore& cell) const
+    {
+        if (cell.isExterior())
+            return mWeatherManager->useTorchesIn(
+                cell.getCell()->getRegion(), mTimeManager->getSkyTimeStamp().getHour());
+        return isRoomForTorches(cell);
     }
 
     const osg::Vec4f& World::getSunLightPosition() const

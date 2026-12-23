@@ -2042,6 +2042,10 @@ namespace MWMechanics
             // show torches only when there are darkness and no precipitations
             MWBase::World* const world = MWBase::Environment::get().getWorld();
             const bool showTorches = world->useTorches();
+            // OT3-2669: the peer's own player stands at one spot for the whole world (mwmp/torchlight.hpp).
+            const auto showsTorch = [&, simPeer = MWMP::isSimPeer()](const MWWorld::Ptr& ptr) {
+                return simPeer && ptr.isInCell() ? world->useTorchesIn(*ptr.getCell()) : showTorches;
+            };
 
             const MWWorld::Ptr player = getPlayer();
 
@@ -2126,7 +2130,8 @@ namespace MWMechanics
                             // The one piece on its own clock: a carried light burns by the second.
                             if (mTimerUpdateEquippedLight == 0
                                 && actor.getPtr().getClass().hasInventoryStore(actor.getPtr()))
-                                updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches);
+                                updateEquippedLight(
+                                    actor.getPtr(), updateEquippedLightInterval, showsTorch(actor.getPtr()));
                             continue;
                         }
                         ++tiers.mAsleepTicked;
@@ -2360,7 +2365,7 @@ namespace MWMechanics
                         updateDrowning(actor.getPtr(), actorDuration, ctrl.isKnockedOut(), isPlayer);
                     }
                     if (mTimerUpdateEquippedLight == 0 && actor.getPtr().getClass().hasInventoryStore(actor.getPtr()))
-                        updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches);
+                        updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showsTorch(actor.getPtr()));
 
                     if (luaControls != nullptr && isConscious(actor.getPtr()))
                         updateLuaControls(actor.getPtr(), isPlayer, *luaControls);
