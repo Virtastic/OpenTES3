@@ -180,7 +180,8 @@ function hidden(cur: Fact | undefined, baseOn: boolean | undefined): Fact | unde
 
 export class PhaseCapture {
   /** cell|ref|slot -> when an attributed report of it was last captured, and for whom. */
-  private ledger = new Map<string, { at: number; charId: string }>();
+  // Who took it, and when (finding 1645: two who own one death are written one after the other, and both are asked for).
+  private ledger = new Map<string, Map<string, number>>();
   /** char|cell|ref|item|count -> { at, fromId } (invDelta double-report guard). */
   private invSeen = new Map<string, { at: number; fromId: number }>();
   private held = new Map<string, { timer: ReturnType<typeof setTimeout>; ev: CaptureEvent }>();
@@ -200,8 +201,16 @@ export class PhaseCapture {
   fresh(cellKey: string, refKey: string, kind: CaptureKind, charId?: string): boolean {
     const slot = SLOT[kind];
     if (!slot) return false;
-    const e = this.ledger.get(`${cellKey.toLowerCase()}|${refKey}|${slot}`);
-    return e !== undefined && this.now() - e.at <= this.windowMs && (charId === undefined || e.charId === charId);
+    const e = this.ledger.get(`${cellKey.toLowerCase()}|${refKey}|${slot}`), cut = this.now() - this.windowMs;
+    if (e === undefined) return false;
+    return charId === undefined ? [...e.values()].some((at) => at >= cut) : (e.get(charId) ?? -Infinity) >= cut;
+  }
+  private note(key: string, charIds: readonly string[]): void {
+    let e = this.ledger.get(key);
+    if (!e) this.ledger.set(key, (e = new Map()));
+    const now = this.now();
+    for (const [c, at] of e) if (at < now - this.windowMs) e.delete(c);
+    for (const c of charIds) e.set(c, now);
   }
 
   /** Finding 781: the holder says the actor stands again: its next death is a new one, however soon.
@@ -268,7 +277,7 @@ export class PhaseCapture {
         return 'refused';
       }
       if (ok === 'conflict') { count('conflict'); return 'captured'; }
-      this.ledger.set(key, { at: this.now(), charId: ev.causerCharId });
+      this.note(key, [ev.causerCharId]);
       this.prune();
       const h = this.held.get(key);
       if (h) { clearTimeout(h.timer); this.held.delete(key); count('deduped'); this.correct(h.ev); }
@@ -338,7 +347,7 @@ export class PhaseCapture {
   private prune(): void {
     if (this.ledger.size < LEDGER_PRUNE_AT && this.invSeen.size < LEDGER_PRUNE_AT) return;
     const cut = this.now() - this.windowMs;
-    for (const [k, e] of this.ledger) if (e.at < cut) this.ledger.delete(k);
+    for (const [k, e] of this.ledger) if ([...e.values()].every((at) => at < cut)) this.ledger.delete(k);
     for (const [k, v] of this.invSeen) if (v.at < cut) this.invSeen.delete(k);
   }
 
@@ -375,6 +384,8 @@ export class PhaseCapture {
     // A Resurrect is withheld on the reporter's client (it is an order): their screen needs the delta.
     const skip = ev.system || ev.derived || rises ? undefined : ev.fromId;
     for (const g of groups.values()) this.deps.writeFacts(g.chars, ev.cellKey, ev.refKey, g.fact, skip);
+    const slot = SLOT[ev.kind];
+    if (slot && !rises) this.note(`${ev.cellKey.toLowerCase()}|${ev.refKey}|${slot}`, [...groups.values()].flatMap((g) => g.chars).concat(with_.slice(1)));
     const ok = this.deps.writeFacts(with_, ev.cellKey, ev.refKey, next, skip);
     if (skip !== undefined) this.deps.settle?.(ev, with_, next);
     // Its next death is a new one, however soon: not the echo of the one just taken back.

@@ -1092,6 +1092,39 @@ for (const how of ['shared', 'copy'] as const) {
   });
 }
 
+// Finding 1645: the two halves of 642 and 163. The test for "this very death" kept one name per ref, the last who took it:
+// of two who take the same copies' deaths the other counted the first and none after it ("kill four of each").
+for (const how of ['a friend in the party', 'nobody human killed them'] as const) {
+  test(`finding 1645 wired: three of one kind fall, and both who own the deaths count three (${how})`, async (t) => {
+    const refs = [63, 64, 65], party = how === 'a friend in the party';
+    const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: Object.fromEntries(refs.map((i) => [`c:${i}:0`, { id: 'quest_bandit' }])) });
+    const a = await join('Avis'), b = await join('Brannoc');
+    if (party) {
+      const acct = (id: number) => server.roster.get(id)!.accountKey;
+      a.c.sendEvent('PartyInvite', { acct: acct(b.id) });
+      await a.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyInvite');
+      b.c.sendEvent('PartyAccept', { acct: acct(a.id) });
+      await b.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyAccept');
+    }
+    for (const c of [a, b]) for (const i of refs) assert.equal(server.phaseFacts.set(c.charId, CELL, `c:${i}:1`, { t: 'enabled' }), true);
+    await settle(2500); // the party's shared view
+    for (const c of [a, b]) server.roster.get(c.id)!.lastInputAt = Date.now();
+    for (const i of refs) {
+      const key = server.phases.keyOf(a.charId, CELL)!; // each death gives them another
+      assert.ok(key && key === server.phases.keyOf(b.charId, CELL), 'they share the copies');
+      server.world.phaseStream.peerState(CELL, Object.fromEntries(refs.filter((x) => x >= i).map((x) => [`c:${x}:1`, [key]])));
+      peer.sendEvent('ActorDeath', { ref: R(i), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', ...(party ? { killerPlayerId: a.id, hitters: [a.id] } : {}) });
+      await settle(400);
+    }
+    await settle(300);
+    for (const [name, c] of [['the first', a], ['the second', b]] as const) {
+      assert.deepEqual(refs.map((i) => server.playerStore.getCached(c.charId)?.facts?.[CELL]?.[`c:${i}:1`]?.t), ['dead', 'dead', 'dead'], `${name} holds the three deaths`);
+      assert.equal(server.playerStore.getCached(c.charId)?.kills?.quest_bandit, 3, `${name} counts them`);
+      assert.equal(evs(c.c, 'WorldKillCount').filter((v) => v['refId'] === 'quest_bandit').at(-1)?.['count'], 3, `${name}'s game is told so`);
+    }
+  });
+}
+
 // OT3-812: with no per-character credit rule every witness is credited, but the storied fact is the
 // kill's owners': a death no human fought (a guard, a fall) is every witness's; a player's kill is theirs.
 test('OT3-783 wired: with no per-character credit rule every witness of an unfought storied death holds it', async (t) => {
