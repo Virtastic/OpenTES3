@@ -1,0 +1,13 @@
+# 2119: "As I tried to rest" was written for a friend who was awake
+
+- **Where:** `server/src/server.ts` (`deathTakers`), `server/src/core/worldstate.ts` (`askedForSpawn`). The Dark Brotherhood's first attack (Tribunal).
+- **What:** the assassin's own script writes the first stage when he dies (`db_assassinScript`, `OnDeath`: `Journal TR_DBAttack 10`, "An attempt was made on my life as I tried to rest"). A party shares its kills, so that script also ran on the page of
+  a friend who stood awake beside the sleeper. Findings 166 and 167 had closed the way through party credit only.
+- **Reproduce:** two friends in a party; one sleeps until the assassin comes; both see him die; read the friend's journal.
+- **Who:** friends in a party. **Severity:** medium: the friend's quest starts with an attack that never happened to them, and the guards talk to them about it. Their own attack still comes.
+- **Live:** yes by reading (8093645c). There, with script classes off, every page that sees the fall reads it.
+- **Root cause:** a death was given to everybody who shares the kill. This one is about whom the assassin was sent to.
+- **Fix:** a death that writes a sleeper's own stage (`dreams` in `phase-quests.json`) goes to whoever's own script asked for the body: the one it was placed for, and a friend who slept at the same moment and was served by the same body (one body for a
+  party whose scripts ask within five seconds). It no longer matters who struck him. The kill still counts for all of them.
+- **Proof:** `server/test/sleepersassassin2119.test.ts`, with script classes on and off; it failed before. Not played: `s458` has the sleeper and a friend awake, but not in one party.
+- **Needs:** server. **Ticket:** OT3-3211.

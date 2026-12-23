@@ -4371,6 +4371,14 @@ export class WorldState {
     const s = this.privateSpawns.get(refKey);
     return s?.by ?? s?.charId;
   }
+  /** Finding 2119: `charId|recordId` -> when a friend's body served for theirs. */
+  private sharedAsks = new Map<string, number>();
+  /** Finding 2119: did this character's own script ask for this private spawn: placed for them, or one body for a party that slept together? */
+  askedForSpawn(charId: string, refKey: string): boolean {
+    const s = this.privateSpawns.get(refKey);
+    if (!s || (s.by ?? s.charId) === charId) return s !== undefined;
+    return Date.now() - (this.sharedAsks.get(`${charId}|${s.recordId?.toLowerCase()}`) ?? 0) < WorldState.PRIVATE_SPAWN_TTL_MS;
+  }
   /** OT3-1063 finding 744: A PET IS IN THE WORLD ITS OWNER STANDS IN. A private spawn is in the worlds it
    *  was asked in (spawnInWorld). One that follows the character it was made for (Rerlas Mon's pack rat)
    *  goes with them: once its owner joined a party and stood in the leader's world, their own rat was
@@ -6626,7 +6634,11 @@ export class WorldState {
       if (first && first.by !== player.id) {
         // Finding 704: the one body serves the party, but this friend's script has asked for the only
         // time it ever will: a target their own quest needs dead is owed to them as well.
-        if (isPrivate) this.noteOwedSpawn(player.charId, recordId.toLowerCase(), { cellKey, x, y, z });
+        if (isPrivate) {
+          this.noteOwedSpawn(player.charId, recordId.toLowerCase(), { cellKey, x, y, z });
+          for (const [k, at] of this.sharedAsks) if (now - at > WorldState.PRIVATE_SPAWN_TTL_MS) this.sharedAsks.delete(k);
+          this.sharedAsks.set(`${player.charId}|${recordId.toLowerCase()}`, now); // finding 2119
+        }
         log('debug', 'world.actor_spawn_deduped', { recordId, cellKey, by: player.name });
         return;
       }

@@ -2237,6 +2237,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.spawnUncounted = (refKey) => deathScenes.spawnUncounted(refKey);
   world.stoodAgain = (refKey) => deathScenes.stoodAgain(refKey);
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
+  const dreamDeath = (rec: string): boolean => [...contentTable.deathStagesOf(rec)?.quests ?? []].some(([q, at]) => [...at].some((i) => contentTable.effectTables?.dreamStages?.get(q)?.has(i) === true));
   const deathTakers = (ck: string, kill: Parameters<typeof killEffects.deathOwners>[0] & { took?: ReadonlySet<number> }, seen: Player[]) => {
     const { owners, bystanders } = killEffects.deathOwners(kill, seen);
     // Finding 066: a party member who fought an actor that stands only in the ANCHOR's world
@@ -2246,6 +2247,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // by that character alone: each friend's script added its own, so each death comes off one count.
     const asker = kill.refKey !== undefined && contentTable.countsForCharacter(kill.recordId) ? world.privateSpawnAsker(kill.refKey) : undefined;
     // Finding 890: whoever killed it, and also when they are no longer in one party. Not here: it is owed.
+    // Finding 2119: the assassin sent to a sleeper writes "as I tried to rest" when he dies: for whoever's own script asked for him,
+    // not for a friend who was awake.
+    if (kill.refKey !== undefined && asker === undefined && world.privateSpawnAsker(kill.refKey) !== undefined && dreamDeath(kill.recordId)) {
+      return { owners, bystanders, asker, own: owners.filter((p) => world.askedForSpawn(p.charId, kill.refKey!)) };
+    }
     const own = asker !== undefined ? seen.filter((p) => p.charId === asker)
       : kill.refKey === undefined ? owners : owners.filter((p) => kill.took?.has(p.id) === true || world.ownWorldAgrees(p, ck, kill.refKey!));
     return { owners, bystanders, asker, own };
