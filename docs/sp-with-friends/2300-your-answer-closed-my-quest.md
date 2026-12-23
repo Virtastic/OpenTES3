@@ -26,6 +26,9 @@
 - **Fix (OT3-3377):** the five are in the list of 1851, the refusals in a list of their own (`REFUSED_STAGES`). Each keeps their own answer. Who
   refused is not taken along when the friend says yes (before and after); who only went wrong still is, as in 1851. A
   question the talker opened is still asked of the friend at their next talk with that person (finding [436](436-unanswered-choice-menu-lost.md)).
+- **Adusamsi (IC27_Oracle_A 50):** the line that takes the ring also takes them away. While the friend at 10 follows the other's world they do not
+  see Adusamsi; in their own world they do, and can still help them. Tried on the real server in review, whether the server hears first that
+  Adusamsi is gone or that the stage is reached.
 - **Left as it is, for the maintainer:** a question with two *good* answers. The first of two friends to answer Gilnith (MV_DeadTaxman 80 or 85),
   Tinti (MV_InnocentAshlanders 80 or 85), Nuncius (BM_Morale 93 or 95) or Gadayn (EB_Unrequited 70 or 80) answers for a friend who has not yet
   answered. The friend gets that answer's ending and its things, not their own choice. To leave such a question to each means that a friend
