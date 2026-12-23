@@ -2037,6 +2037,14 @@ export class WorldState {
           if (set.size < 64) set.add(`${cellKey}\0${refKey}`);
         }
       }
+      // Finding 1492: killed by a quest's script on one page: a friend in the same world sees them fall too. The simulator tells
+      // nobody of such a death, so they went out like a light, or stood on for good if the script had first sent them off.
+      if (after?.t === 'dead' && after.lies && before?.t !== 'dead') {
+        const at = after.lies.cell ?? cellKey, there = at === cellKey ? viewers : this.roster.inWorld().filter((p) => p.system !== true
+          && p.id !== skipPlayerId && cellsVisible(p.cellKey, at) && this.viewerOf(p, at) === charId);
+        for (const p of there) p.peer.sendEvent('ActorDeath', { ...objRefToJs(ref), cellKey: at, epoch: this.authority.currentEpoch(at) ?? 0, deathNo: 1, mute: true });
+        return;
+      }
       if (viewers.length === 0) return;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       const out = this.refDeltaEvents(doc, cellKey, refKey, before, after);
