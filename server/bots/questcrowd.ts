@@ -186,6 +186,8 @@ export interface Result { bots: number; rivals: number; mode: string; done: Map<
   /** The stand-in simulator's connection, asked four times a second (ms), and the longest the server's own loop was held up. When the first is long and
    *  the second is not, the machine held the bytes back (a full test budget shrinks the receive buffers): the seconds of that run compare nothing. */
   link: number[]; stall: number;
+  /** The bots' own processes: the slowest one's loop (95 of 100) and the busiest one's share of a core. */
+  own: { lag: number; busy: number };
   /** The most memory this run has held so far, all its processes together (MB): the scope's own count. */
   memory: number }
 /** One world: the plans in every mode, with `bots` around them and `rivals` against them (0 and 0: alone). */
@@ -232,7 +234,7 @@ export async function play(o: { libs: Any; dataDir: string; tables: string; all:
         if (bad) stopped.set(p.id, `at ${String(bad['blockedAt'])}: ${String(bad['why'] ?? '').replace(/\s+/g, ' ').slice(0, 260)}`); else done.set(p.id, last.seconds);
       }
       results.push({ bots, rivals: o.rivals, mode, done, stopped, faults: [...r.crew.leaks.map((l: string) => `LEAK ${l}`), ...r.relogs.map((l) => `RELOG ${l}`), ...r.crew.failed.map((l: string) => `RUNNER ${l}`)],
-        loop: { p50: Math.round(loop.percentile(50) / 1e6), p99: Math.round(loop.percentile(99) / 1e6) }, did: '', throttled: 0, waits, kinds, pings: told.flatMap((x) => (x['answers'] as { ms: number }[]).map((a) => a.ms)), seconds, thought: (w.data.thoughtMs - thought) / 1000, link, stall: Math.round(loop.max / 1e6), memory: memoryPeak() });
+        loop: { p50: Math.round(loop.percentile(50) / 1e6), p99: Math.round(loop.percentile(99) / 1e6) }, did: '', throttled: 0, waits, kinds, pings: told.flatMap((x) => (x['answers'] as { ms: number }[]).map((a) => a.ms)), seconds, thought: (w.data.thoughtMs - thought) / 1000, link, stall: Math.round(loop.max / 1e6), own: { lag: Math.round(Math.max(0, ...told.map((x) => Number(x['lag95'])))), busy: Math.max(0, ...told.map((x) => Number(x['busy']))) }, memory: memoryPeak() });
     }
     const last = results.at(-1)!;
     last.faults.push(...(await rivals.stop()).map((l) => `RIVAL ${l}`));
@@ -266,8 +268,8 @@ const at = (a: number[], q: number): number => [...a].sort((x, y) => x - y)[Math
 export function where(alone: Result, r: Result): string[] {
   const of = (x: Result, k: string): string => { const a = x.waits[k]; return a?.length ? `${a.length} times, half within ${at(a, 0.5)} ms, 95 of 100 within ${at(a, 0.95)}, the longest ${at(a, 1)}` : 'never'; };
   const p = r.pings.length ? `the server answered the crowd's ${r.pings.length} pings within ${at(r.pings, 0.5)} ms (half), ${at(r.pings, 0.95)} ms (95 of 100), ${at(r.pings, 0.99)} ms (99 of 100), ${at(r.pings, 1)} ms (all)` : 'no crowd to ping it';
-  return [`  SERVER ${p}; it shared its process with the model, whose own thinking took ${Math.round(r.thought)} of ${Math.round(r.seconds)} s (alone ${Math.round(alone.thought)} of ${Math.round(alone.seconds)})`,
-    `  LINK the simulator's connection answered within ${at(r.link, 0.5)} ms (half), ${at(r.link, 0.99)} ms (99 of 100), ${at(r.link, 1)} ms (all); the server's loop was never held up for more than ${r.stall} ms${at(r.link, 1) > 1000 + r.stall ? ': THE MACHINE HELD IT BACK, the seconds of this run compare nothing' : ''}`,
+  return [`  SERVER ${p}; it shared its process with the model, whose own thinking took ${Math.round(r.thought)} of ${Math.round(r.seconds)} s (alone ${Math.round(alone.thought)} of ${Math.round(alone.seconds)}); the bots' own processes: the slowest ran ${r.own.lag} ms late (95 of 100), the busiest took ${Math.round(r.own.busy * 100)} % of a core`,
+    `  LINK the simulator's connection answered within ${at(r.link, 0.5)} ms (half), ${at(r.link, 0.99)} ms (99 of 100), ${at(r.link, 1)} ms (all); the server's loop was never held up for more than ${r.stall} ms${!r.link.length || at(r.link, 1) > 1000 + r.stall ? ': IT LAGGED BEHIND THE SERVER, the kills and the seconds of this run prove nothing' : ''}`,
     `  MEMORY ${r.memory} MB at most so far, all processes of the run (the run alone before it ${alone.memory})`,
     `  SECONDS by step: ${[...new Set([...Object.keys(alone.kinds), ...Object.keys(r.kinds)])].map((k) => `${k} ${Math.round(r.kinds[k] ?? 0)} (alone ${Math.round(alone.kinds[k] ?? 0)})`).join(', ')}`,
     ...[...new Set([...Object.keys(alone.waits), ...Object.keys(r.waits)])].sort().map((k) => `  WAITED ${k}: ${of(r, k)}; alone ${of(alone, k)}`)];
@@ -293,7 +295,7 @@ async function main(): Promise<void> {
   fs.rmSync(v.out, { recursive: true, force: true });
   fs.mkdirSync(v.out, { recursive: true });
   // The server's log goes to <out>/server.log: the warnings, the closes for size and backlog (findings 1875 to 1877), and what QC_LOG (a pattern) asks for.
-  const log = fs.createWriteStream(join(v.out, 'server.log')), more = new RegExp(`${QUEUE.source}|fork_not_holder${process.env.QC_LOG ? `|${process.env.QC_LOG}` : ''}`), queue: string[] = [];
+  const log = fs.createWriteStream(join(v.out, 'server.log')), more = new RegExp(`${QUEUE.source}|fork_not_holder|journal_corrected${process.env.QC_LOG ? `|${process.env.QC_LOG}` : ''}`), queue: string[] = [];
   process.stdout.write = ((s: string, ...r: never[]) => { if (typeof s !== 'string' || !s.startsWith('{"ts"')) return write(s, ...r); if (/"level":"(?:warn|error)"/.test(s) || more.test(s)) log.write(s); if (QUEUE.test(s)) queue.push(s); return true; }) as typeof process.stdout.write;
   const libs = await loadLibs(), files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(v['data-dir']!, f)).filter((f) => fs.existsSync(f));
   const built = v.built ? JSON.parse(fs.readFileSync(v.built, 'utf8')) : libs.plans.buildPlans(files, {}), foot = v.foot ? JSON.parse(fs.readFileSync(v.foot, 'utf8')) : libs.foot.footprints(built.plans, files);

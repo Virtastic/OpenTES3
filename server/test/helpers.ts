@@ -142,9 +142,11 @@ export class TestClient {
     subprotocol: string | null = 'omw-mp.2',
     path = '/ws',
     headers: Record<string, string> = {},
+    /** The native engine offers no extensions (mwmp/websocket.cpp): nothing on a simulator's connection is compressed. */
+    peer = false,
   ): Promise<TestClient> {
     return new Promise((resolve, reject) => {
-      const url = `ws://127.0.0.1:${port}${path}`, ms = TestClient.OPEN_LIMIT_MS, opts = { headers, handshakeTimeout: ms };
+      const url = `ws://127.0.0.1:${port}${path}`, ms = TestClient.OPEN_LIMIT_MS, opts = { headers, handshakeTimeout: ms, ...(peer ? { perMessageDeflate: false } : {}) };
       const ws = subprotocol ? new WebSocket(url, subprotocol, opts) : new WebSocket(url, opts);
       ws.once('open', () => resolve(new TestClient(ws)));
       ws.once('error', (e) => reject(/timed out/.test(e.message) ? new Error(`${url}: ${e.message} after ${ms} ms`) : e));

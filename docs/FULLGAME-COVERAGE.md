@@ -291,10 +291,34 @@ place, talks to the same person, or strikes the same victim.
 - **One character: ten pieces of 75. Nine are plain passes. The tool marks the tenth NOT A RESULT:** all its 75 plans ended, but the machine's test memory was
   full and held the connections back (answers after 2 s while the server's loop was never held up for more than 0.27 s). That can stop a plan and
   cannot finish one, so its plans are counted here; its seconds say nothing.
-- **Two side by side: fifteen pieces of 50, all plain passes.** In the first the machine held the connections back for up to 1.9 s, so its seconds say nothing.
+- **Two side by side: fifteen pieces of 50, all plain passes.** In the first the stand-in's connection answered up to 1.9 s late (cause not shown), so its seconds say nothing.
   Pieces 8 to 15 were played in the afternoon on the same state as the first seven.
 - **Command:** `bots/questcrowd.ts --all --part 1/10 --bots 0 --rivals 4 --modes solo` (`server/bots/README.md`), 1/10 to 10/10; `--part 1/15 --modes pair` to 15/15.
-- **Not covered:** 100 and 200 players around the plans.
+- **What the stand-in left out then:** the server did not send it a cell again when somebody's quest changed that cell, and its connection was
+  compressed, which the real simulator's never is (`mwmp/websocket.cpp`). Both are mended since; the 750 plans have not been played again with it.
+
+#### 94 of these plans among 100 players (2026-12-23, OT3-3050)
+
+The same model, the mended stand-in, state `65b8c54f5` with script classes on. The plans: the first ten of the main quest and up to six of every
+other quest line, Tribunal and Bloodmoon with them. Around them 100 players who fight, trade, talk and travel, and 14 strangers who come to the same
+steps and talk, strike the victims, rob chests, pick pockets, buy out traders and loot bodies.
+
+| | plans | ended |
+|---|---|---|
+| One character alone | 94 | 94 |
+| One character among the 100 and the 14 | 94 | 94 |
+| Two strangers side by side, nobody else | 94 | 94 (both of them) |
+| The same two among the 100 and the 14 | 94 | 94 (both of them) |
+
+- **Leaks between the characters of the plans: 0.** In both runs together the strangers killed 333 victims, robbed 38 chests, picked 44 pockets, bought 8 things and looted 20
+  bodies; most of their other tries met nobody or nothing. The things a plan needs are put into the pack by the runner, so this shows that thieves
+  around do not stop a quest, not that the thing itself can still be had.
+- **The tool said FAIL for the pair run, for a fault of its own:** one of the 100 wrote a stage of `co_10` it had no right to, the server refused it
+  (finding 1602, `quest.talk_journal_corrected`), and the tool missed it afterwards as lost. Its ledger knows refused stages now.
+- **Delay in the tool's own process, no measure of the live server:** the server's loop p50 6 ms, p99 49 ms (one character) and 60 ms (two); a
+  player's ping answered within 6 and 9 ms (half), 987 and 316 ms (99 of 100). An earlier run on the same state had 8.8 s (99 of 100) in the pair
+  half; it did not come again and its cause is not known. Memory 1.4 GB for everything together.
+- **Not covered:** 200 players around the plans; the real simulator.
 
 ### Things and moved people, line by line: does a stranger notice (2026-12-23)
 

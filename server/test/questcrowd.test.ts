@@ -32,7 +32,7 @@ test('questcrowd puts half the crowd where the plans lead, indoors through the c
 
 test('questcrowd fails on a plan that stops in the crowd only, on a line without a plan and on any fault', () => {
   const two = [PLANS[1]!, PLANS[3]!];
-  const res = (done: string[], faults: string[] = [], throttled = 0): Result => ({ bots: 1, rivals: 0, mode: 'solo', done: new Map(done.map((d) => [d, 2])), stopped: new Map([['tg_kill', 'at 2: gone']]), faults, loop: { p50: 1, p99: 2 }, did: '', throttled, waits: {}, kinds: {}, pings: [], seconds: 1, thought: 0, link: [1], stall: 1, memory: 1 });
+  const res = (done: string[], faults: string[] = [], throttled = 0): Result => ({ bots: 1, rivals: 0, mode: 'solo', done: new Map(done.map((d) => [d, 2])), stopped: new Map([['tg_kill', 'at 2: gone']]), faults, loop: { p50: 1, p99: 2 }, did: '', throttled, waits: {}, kinds: {}, pings: [], seconds: 1, thought: 0, link: [1], stall: 1, memory: 1, own: { lag: 1, busy: 0 } });
   const all = res(['tg_kill', 'tt_one']);
   assert.equal(verdict(all, all, two).ok, true);
   const less = verdict(all, res(['tt_one']), two);

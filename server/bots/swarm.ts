@@ -411,7 +411,7 @@ export class Player {
   listen(): void {
     const l = this.link, on = l.on;
     on['json:Ack'] = (m) => { this.unacked = this.unacked.filter((e) => e.seq > Number(m['seq'])); };
-    on['JournalEntry'] = (v) => this.ledger.heardStage(String(v['questId']), Number(v['index']));
+    on['JournalEntry'] = (v) => { if (v['regress'] === true) this.ledger.takenBack(String(v['questId']), Number(v['index'])); else this.ledger.heardStage(String(v['questId']), Number(v['index'])); };
     on['AdminGive'] = (v) => { // the client puts it in the pack and says so
       if (String(v['recordId']) !== 'gold_001') return;
       const n = Number(v['count']);

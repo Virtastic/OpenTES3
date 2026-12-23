@@ -16,6 +16,8 @@ export class Ledger {
   private readonly baseLog = new Map<string, number>();
   private readonly best = new Map<string, number>();
   private readonly wrote = new Map<string, number>();
+  /** What each quest stood at before its last write. */
+  private readonly before = new Map<string, number>();
   private readonly globals = new Map<string, number>();
   private readonly foes = new Set<string>();
   private readonly counted = new Map<string, number>();
@@ -31,6 +33,7 @@ export class Ledger {
     for (const e of log) { const k = key(e.q, e.i); this.baseLog.set(k, (this.baseLog.get(k) ?? 0) + 1); }
   }
   write(q: string, i: number): void {
+    this.before.set(q.toLowerCase(), this.want(q) ?? 0);
     this.wrote.set(key(q, i), (this.wrote.get(key(q, i)) ?? 0) + 1);
     this.raise(q, i);
   }
@@ -41,6 +44,12 @@ export class Ledger {
     if (this.wrote.has(key(q, i)) || this.want(q) === i) return;
     if (this.fromParty(q, i)) this.raise(q, i);
     else this.faults.push(`STRANGER ${this.name}: was sent ${q} ${i}, which nobody in the party wrote`);
+  }
+  /** The server refused what this character wrote and said where the quest stands (JournalEntry `regress`, 0: never begun): as before that write, or a stage is lost. */
+  takenBack(q: string, i: number): void {
+    const n = q.toLowerCase(), had = this.before.get(n);
+    if (had === undefined || i < had) { this.faults.push(`LOST ${this.name}: ${n} was taken back to ${i}, had ${this.want(q) ?? 'nothing'}`); return; }
+    if (i > 0) this.best.set(n, i); else this.best.delete(n);
   }
   heardGlobal(name: string, value: number): void {
     const n = name.toLowerCase();

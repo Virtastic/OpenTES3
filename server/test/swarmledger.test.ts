@@ -26,6 +26,15 @@ test('what was done and what a friend shared is no fault', () => {
   assert.deepEqual(a.check(more, deaths), [], 'the friend\'s kill, shared');
 });
 
+test('a stage the server refused and took back is no fault, one that goes below what was held is', () => {
+  const { a, held, deaths } = pair();
+  a.write('co_10', 90); a.takenBack('co_10', 0); // never begun
+  a.write('ms_new', 60); a.takenBack('ms_new', 30);
+  assert.deepEqual(a.check(held(), deaths), []);
+  a.write('ms_new', 60); a.takenBack('ms_new', 20);
+  assert.match(a.check(held(), deaths)[0]!, /^LOST A: ms_new was taken back to 20/);
+});
+
 const cases: [string, RegExp, (h: Held) => void][] = [
   ['a stage missing', /^LOST A: journal ms_new is missing/, (h) => { delete h.journal['ms_new']; }],
   ['a stage back', /^LOST A: journal ms_new is 20/, (h) => { h.journal['ms_new'] = 20; }],

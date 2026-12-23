@@ -195,6 +195,7 @@ export class Peer {
   readonly did = { shared: 0, private: 0, stoodUp: 0, refused: 0 };
   constructor(readonly tc: TestClient, private readonly server: RunningServer) {
     silent(tc);
+    server.world.peerHolds = (cell) => this.epochs.has(cell); // as simPeerPass has it: told anew of a cell whose phases changed
     tc.inbox.events.push = (...evs): number => { for (const e of evs) this.on(e.name, e.value as Row); return 0; };
   }
   private on(name: string, v: Row): void {
@@ -223,7 +224,9 @@ export class Peer {
     const epoch = await this.holds(b.cell);
     if (epoch === null) { this.did.refused++; return `the peer was never given ${b.cell}`; }
     const ref = refOf(b.refKey!);
-    let vphase: string | undefined;
+    // A copy of their own that stands there already takes the blow, however hostile (a spriggan its script raised, finding 630).
+    const me = this.server.roster.get(who.playerId);
+    let vphase = fight < 80 || !me ? undefined : this.server.world.variantRouteFor(me, b.cell, b.refKey!);
     if (fight < 80) {
       const token = ++this.token;
       const said = new Promise<Row>((r) => { this.answers.set(token, r); setTimeout(() => r({ why: 'no answer' }), 10_000).unref(); });
@@ -555,7 +558,7 @@ export class ModelClient {
     if (sum && ((s!.seams ?? []) as Row[]).every((x) => x['k'] !== 'dead' || (this.me.dead[lc(x['npc'])] ?? 0) >= Number(x['n'] ?? 1))) { if (sum.npc) this.setLocal(sum.npc, sum.name, sum.value); else this.setGlobal(sum.name, sum.value); }
     const falls = s?.falls, one = falls?.find((v) => v.npc === rec);
     if (falls && one) { // its script raises it until the last death, and the last one's writes the stage
-      if ((this.me.dead[rec] ?? 0) < one.n) { this.w.peer.raised(b.refKey!); this.deadRefs.delete(b.refKey!); this.version++; } else if (falls.every((v) => (this.me.dead[v.npc] ?? 0) >= v.n)) this.asScript();
+      if ((this.me.dead[rec] ?? 0) < one.n) { await this.rise(b, s!.script); this.w.peer.raised(b.refKey!); this.deadRefs.delete(b.refKey!); this.version++; } else if (falls.every((v) => (this.me.dead[v.npc] ?? 0) >= v.n)) this.asScript();
       return;
     }
     if (s?.act === 'kill' && s.then && lc(s.npc) === rec) { this.brought.set(lc(s.then), this.cell); this.version++; return; } // Navil calls Ranes in; the second death writes the stage
@@ -565,6 +568,14 @@ export class ModelClient {
     this.also();
     const ends = s.oneOf ?? this.playing!.plan.steps.filter((x) => x.act === 'kill' && lc(x.npc) === rec && x.script === s.script).map((x) => x.stage!);
     this.setStage(questOf(this.playing!.plan), Math.max(...ends), null);
+  }
+  /** The victim's own script orders Resurrect (CO_10's spriggans): said to the server as the client does, which takes their death back from this character. */
+  private async rise(b: Body, script?: string): Promise<void> {
+    const dead = (): boolean => this.w.server.world.viewerFacts?.(this.charId, b.cell)?.[b.refKey!]?.t === 'dead';
+    if (!dead()) return;
+    this.tc.sendEvent('ScriptEffect', { ref: refOf(b.refKey!), cellKey: b.cell, kind: 'resurrect', args: { order: true }, ...(script ? { script } : {}) });
+    for (const until = Date.now() + 3_000; dead() && Date.now() < until;) await nap(5);
+    if (dead()) this.note('a Resurrect the server did not take');
   }
   /** The stage a script of the game writes: here as the plan says, by the same event. */
   /** A script put the step's speaker at one of several places (CO_9: Carnius Magius): here the second. */
@@ -965,7 +976,7 @@ export async function openWorld(plans: Plan[], dataDir: string, tables: string, 
     ...(realChecks ? { login: { allowHarnessAuth: true } } : {}),
   } as never });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
-  const tc = await TestClient.connect(server.port);
+  const tc = await TestClient.connect(server.port, 'omw-mp.2', '/ws', {}, true);
   tc.system = true;
   tc.hello(MANIFEST);
   await tc.waitJson('SessionHelloOk');
