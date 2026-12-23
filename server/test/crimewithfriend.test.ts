@@ -21,6 +21,7 @@ test('an assault on a guild mate costs the striker the guild, not the party frie
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
     const w = isNew ? (await c.joinAsNew(name)).welcome : await c.joinExisting(name);
+    c.sendEvent('ChargenComplete', {}); // as every page past creation does (finding 1586)
     c.playerId = w['playerId'] as number;
     await c.waitEvent('PlayerList');
     c.sendCellChange('0,0', 0, 0, 0);

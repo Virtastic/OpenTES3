@@ -45,6 +45,7 @@ async function hunt(t: test.TestContext) {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
     await c.joinAsNew(name);
+    c.sendEvent('ChargenComplete', {}); // as every page past creation does (finding 1586)
     return { c, me: await enter(c, name) };
   };
   const a = await join('Avis'), b = await join('Brannoc');

@@ -23,3 +23,7 @@
   report's own handling fail. The leader's facts are written into the record by the test: that a real opening leaves them was read
   in the code (`ownToggle`, finding 651), not seen in a running game. The 95 neighbouring
   party and creation test files pass (0 failed, 15 skipped). Server rebuild.
+- **Afterwards (2026-12-23): eight server tests went red, and the tests were wrong.** Their players log in a second time without ever
+  having said that creation is over, so they counted as newcomers. A player past creation does not: the slot has the mark, or the
+  journal has the captain's entry, or the page says `ChargenComplete` at each login. The test helpers say it too now, and
+  `creationparty1586.test.ts` has the two cases without the mark.

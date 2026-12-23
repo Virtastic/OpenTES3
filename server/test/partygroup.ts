@@ -81,6 +81,9 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
       const c = await TestClient.connect(server.port);
       t.after(() => c.close());
       if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+      // As every page past creation does on each connection. Without it the next login of this character counts as one
+      // still in creation (no mark, no journal), and nobody in creation is credited or follows a party (finding 1586).
+      c.sendEvent('ChargenComplete', {});
       c.sendCellChange(GROUP_CELL, 4096, 4096, 0);
       await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === GROUP_CELL), `${name} arrived`);
       const me = server.roster.inWorld().find((p) => p.name === name)!;

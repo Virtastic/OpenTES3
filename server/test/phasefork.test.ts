@@ -428,6 +428,7 @@ async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'si
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
     if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+    c.sendEvent('ChargenComplete', {}); // as every page past creation does (finding 1586)
     return enter(c, name);
   };
   const license = async (who: { c: TestClient; charId: string }) => {

@@ -35,6 +35,7 @@ async function rig(t: test.TestContext) {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
     if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+    c.sendEvent('ChargenComplete', {}); // as every page past creation does (finding 1586)
     c.sendCellChange(CELL, 0, 0, 0);
     await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), `${name} arrived`);
     const me = server.roster.inWorld().find((p) => p.name === name)!;

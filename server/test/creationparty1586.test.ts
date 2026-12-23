@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eventsOf, GROUP_CELL as CELL, groupWorld, settle, until, type Friend } from './partygroup';
+import { TestClient } from './helpers';
 
 const GUARD = 70; // "chargen dock guard", as the leader's own script left him
 const disabledFor = (f: Friend): string[] => eventsOf(f.c, 'ObjectEnabled')
@@ -62,4 +63,35 @@ for (const slot of ['a new slot', 'a slot that was there already'] as const) {
       await until(() => disabledFor(mate).length > 0, 'the guard the leader sent away is gone for them too');
     });
   }
+}
+
+// Who is past creation and whose slot does not say so: from before the mark existed (the journal has the captain's entry),
+// or with nothing to show for it (creation skipped). Neither may be taken for a newcomer: no credit, no shared world.
+for (const [who, journal] of [['an old character without the mark', true], ['one with neither mark nor journal, whose page says it at every login', false]] as const) {
+  test(`1586: ${who} is credited after a login`, async (t) => {
+    const w = await groupWorld(t);
+    const lead = await w.join('Lead');
+    const login = async (fresh: boolean): Promise<TestClient> => {
+      const c = await TestClient.connect(w.server.port);
+      t.after(() => c.close());
+      if (fresh) await c.joinAsNew('Mate'); else await c.joinExisting('Mate');
+      if (!fresh && !journal) c.sendEvent('ChargenComplete', {});
+      c.sendCellChange(CELL, 4096, 4096, 0);
+      await until(() => w.server.roster.inWorld().some((p) => p.name === 'Mate' && p.cellKey === CELL), 'Mate is there');
+      return c;
+    };
+    const mate = () => w.server.roster.inWorld().find((p) => p.name === 'Mate')!;
+    const first = await login(true);
+    if (journal) {
+      first.sendEvent('JournalEntry', { questId: 'a1_1_findspymaster', index: 1 });
+      await until(() => w.server.playerStore.getCached(mate().charId)?.journal?.['a1_1_findspymaster'] === 1, 'the entry');
+    }
+    first.close();
+    await until(() => !w.server.roster.inWorld().some((p) => p.name === 'Mate'), 'gone');
+    const c = await login(false);
+    await until(() => mate().inChargen !== true, 'not a newcomer');
+    w.party(lead, { c, id: mate().id, name: 'Mate', charId: mate().charId, me: mate() });
+    mate().lastInputAt = mate().lastActivityAt = Date.now();
+    assert.equal(w.server.quests.creditEligible(lead.me, mate()), true);
+  });
 }

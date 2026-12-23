@@ -56,6 +56,7 @@ export async function questWorld(t: test.TestContext, actors: Record<number, str
       return w;
     };
     const hi = token !== undefined ? await back() : existing ? await c.joinExisting(name) : (await c.joinAsNew(name)).welcome;
+    c.sendEvent('ChargenComplete', {}); // as every page past creation does (finding 1586)
     c.sendCellChange(CELL, 4096, 4096, 0);
     await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), `${name} arrived`);
     const me = server.roster.inWorld().find((p) => p.name === name)!;

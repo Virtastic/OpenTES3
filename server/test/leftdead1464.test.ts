@@ -47,6 +47,7 @@ async function start(t: test.TestContext, dir: string, scriptClasses: boolean) {
     const c = await TestClient.connect(server.port);
     t.after(() => { c.close(); peer.close(); });
     if (again) await c.joinExisting(name); else await c.joinAsNew(name);
+    c.sendEvent('ChargenComplete', {}); // as every page past creation does (finding 1586)
     c.sendCellChange(cell, x, y, 0);
     await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === cell), 'arrived');
     const me = server.roster.inWorld().find((p) => p.name === name)!;

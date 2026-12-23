@@ -74,6 +74,7 @@ async function world(t: test.TestContext) {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
     await c.joinAsNew(name);
+    c.sendEvent('ChargenComplete', {}); // as every page past creation does (finding 1586)
     return enter(c, name);
   };
   const rejoin = async (name: string) => {
