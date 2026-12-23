@@ -4036,6 +4036,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const journal = lowerJournal(playerStore.getCached(charId)?.journal);
       return quests.length === 0 ? undefined : quests.some((q) => journal[q] !== undefined);
     },
+    ahead: (a, b, home, refKey) => { // finding 1600
+      const [x, y] = [a, b].map((c) => lowerJournal(playerStore.getCached(c)?.journal)) as [Record<string, number>, Record<string, number>];
+      return contentTable.phaseRefQuests(home, refKey).some((q) => y[q] !== undefined && (x[q] ?? -1) > y[q]!);
+    },
     guests: (charId) => playerStore.getCached(charId)?.escortGuests,
     setGuest: (charId, refKey, g) => playerStore.update(charId, (doc) => {
       if (g) { (doc.escortGuests ??= {})[refKey] = g; return; }

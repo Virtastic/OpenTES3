@@ -1,0 +1,109 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-2756: whose arrival counts. Two friends on one quest walk its NPC (GetDistance, GetAIPackageDone in the NPC's own script write the
+// end where they arrive). One is gone before the end; the other arrives. 18 retail escorts are ordered by a line that is said once,
+// so the one who comes back must have the NPC again, on the road, by themselves.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { groupWorld, settle, until, contentRef, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
+import { TestClient } from './helpers';
+
+const X = 'c:50:1', ROAD = '0,1', END = '0,3', Q = 'pilgrimage';
+const REFS = { [CELL]: { 'c:50:0': { id: 'lost pilgrim', stages: [`${Q}:10`, `${Q}:70`] } } };
+const live = (w: GroupWorld, cell: string) => w.server.world.variants.inCell(cell).filter((v) => v.refKey === X && v.state === 'live');
+const own = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charId)?.facts?.[CELL]?.[X];
+const wait = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charId)?.escortWaits?.[X];
+const at = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charId)?.journal?.[Q];
+const sees = (w: GroupWorld, f: Friend, cell: string) => live(w, cell).find((v) => v.phase === w.server.world.avatarPhaseKey(f.me, cell));
+const crosses = async (w: GroupWorld, from: string, to: string): Promise<void> => {
+  const [x, y] = to.split(',').map((n) => Number(n) * 8192 + 4096) as [number, number];
+  if (from !== CELL) { w.peer.sendCellChange(from, 4096, 12288, 0); await until(() => w.server.world.holderOf(from) !== undefined, 'the peer holds the road'); }
+  w.peer.sendEvent('ActorCellChange', { cellKey: from, epoch: w.server.world['authority'].currentEpoch(from), ref: contentRef(50), vphase: live(w, from)[0]!.phase, toCellKey: to, x, y, z: 0, rotZ: 0 });
+  await until(() => live(w, to).length > 0, `the pilgrim is in ${to}`);
+};
+async function back(t: { after(fn: () => unknown): void }, w: GroupWorld, f: Friend, cell: string): Promise<void> {
+  const c = await TestClient.connect(w.server.port);
+  t.after(() => c.close());
+  await c.joinExisting(f.name);
+  const [x, y] = cell.split(',').map((n) => Number(n) * 8192 + 4096) as [number, number];
+  c.sendCellChange(cell, x, y, 0);
+  await c.waitUntil(() => w.server.roster.inWorld().some((p) => p.charId === f.charId && p.cellKey === cell), `${f.name} is back`);
+  f.c = c; f.me = w.server.roster.inWorld().find((p) => p.charId === f.charId)!; f.id = f.me.id;
+  w.awake(f);
+}
+
+for (const [who, gone] of [['the friend', 'Brannoc'], ['who gave the order', 'Avis']] as const) for (const left of [CELL, ROAD]) {
+  test(`${who} drops ${left === CELL ? 'where they set out' : 'on the road'}, the other arrives: whoever was gone has the NPC again and is not at the end`, async (t) => {
+    const w = await groupWorld(t, {}, REFS);
+    const a = await w.join('Avis'), b = await w.join('Brannoc');
+    for (const f of [a, b]) w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})[Q] = 10; }, 'soon');
+    w.party(a, b);
+    await settle(300);
+    assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+    await settle(300);
+    const out = gone === 'Avis' ? a : b, stays = gone === 'Avis' ? b : a;
+    if (left === ROAD) { for (const f of [a, b]) await w.walk(f, ROAD); await crosses(w, CELL, ROAD); await settle(300); }
+    out.c.ws.terminate();
+    await until(() => !w.server.roster.inWorld().some((p) => p.charId === out.charId), `${out.name} is gone`);
+    await settle(2600);
+    if (left === CELL) { await w.walk(stays, ROAD); await crosses(w, CELL, ROAD); }
+    await w.walk(stays, END); await crosses(w, ROAD, END);
+    // The script: Journal 70, AiWander.
+    stays.c.sendEvent('JournalEntry', { questId: Q, index: 70 });
+    await until(() => at(w, stays) === 70, 'the end is written for who is there');
+    assert.equal(w.server.world.onEscortOrderEnd?.(stays.me, X), true);
+    await settle(500);
+    stays.c.close();
+    await until(() => !w.server.roster.inWorld().some((p) => p.charId === stays.charId), `${stays.name} is gone`);
+    await back(t, w, out, left);
+    assert.equal(at(w, out), 10, `${out.name} was not there: their quest stands where it stood`);
+    await settle(4600);
+    const where = [CELL, ROAD, END].filter((c) => sees(w, out, c));
+    assert.ok(wait(w, out), `the NPC still follows ${out.name}: ${JSON.stringify(own(w, out))}, seen in ${where}`);
+    assert.equal(sees(w, out, left)?.follow, out.id, `and walks with them again from ${left}, seen in ${where}`);
+  });
+}
+
+// Nobody is gone: one fell behind, still in the party. They were not there when the other arrived, so the end was not written for them.
+// Pemenie (MV_TraderAbandoned) has no second line to be told to follow, and her script writes the end only while she follows.
+test('told to wait there, no quest moved on: he waits for the friend who fell behind too', async (t) => {
+  const w = await groupWorld(t, {}, REFS);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  for (const f of [a, b]) w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})[Q] = 10; }, 'soon');
+  w.party(a, b);
+  await settle(300);
+  assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  await w.walk(a, ROAD); await crosses(w, CELL, ROAD);
+  await w.walk(a, END); await crosses(w, ROAD, END);
+  assert.equal(w.server.world.onEscortOrderEnd?.(a.me, X), true);
+  await settle(300);
+  for (const f of [a, b]) assert.equal(wait(w, f), undefined, `${f.name}: he was told to stay`);
+});
+
+for (const orderFirst of [false, true]) test(`a friend on the quest who fell behind comes after the leader has arrived (the script ${orderFirst ? 'stops him, then writes the line' : 'writes the line, then stops him'}): the NPC goes on with them`, async (t) => {
+  const w = await groupWorld(t, {}, REFS);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  for (const f of [a, b]) w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})[Q] = 10; }, 'soon');
+  w.party(a, b);
+  await settle(300);
+  assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  await w.walk(a, ROAD); await crosses(w, CELL, ROAD);
+  await w.walk(a, END); await crosses(w, ROAD, END);
+  if (orderFirst) assert.equal(w.server.world.onEscortOrderEnd?.(a.me, X), true);
+  a.c.sendEvent('JournalEntry', { questId: Q, index: 70 });
+  await until(() => at(w, a) === 70, 'Avis has brought him home');
+  if (!orderFirst) assert.equal(w.server.world.onEscortOrderEnd?.(a.me, X), true);
+  await settle(2600);
+  assert.equal(at(w, b), 10, 'Brannoc was not there');
+  a.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'Avis is gone');
+  await w.walk(b, ROAD); await w.walk(b, END);
+  w.peer.sendCellChange(END, 4096, 28672, 0);
+  await until(() => w.server.world.holderOf(END) !== undefined, 'the peer holds the end');
+  await until(() => sees(w, b, END)?.follow === b.id, `he follows Brannoc again from where he stands: ${JSON.stringify([own(w, b), wait(w, b)])}`, 40_000);
+  const where = [CELL, ROAD, END].filter((c) => sees(w, b, c));
+  assert.ok(wait(w, b), `he still follows Brannoc: ${JSON.stringify(own(w, b))}, seen in ${where}`);
+  assert.equal(sees(w, b, END)?.follow, b.id, `and does so where he stands, seen in ${where}`);
+});

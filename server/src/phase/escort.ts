@@ -106,6 +106,8 @@ export const ESCORT_REFUSED_TEXT = msg('srv.escort.refused');
 export const ESCORT_GRACE_MS = 120_000;
 /** Finding 414: how long after a copy was lost, or a restart of the escort refused, before the next try. */
 export const REATTACH_RETRY_MS = 15_000;
+/** Finding 1600: how long after a walk was ended its journal line may still come. */
+export const BEHIND_MS = 10_000;
 /** Finding 296: how long the followed leader may be away from the copy before a member beside it takes it on. */
 export const LEAD_AWAY_MS = 15_000;
 /** Finding 1186: how long somebody who left the party may be out of reach of the walk before it is no longer theirs. */
@@ -203,6 +205,8 @@ export interface EscortDeps {
   /** Finding 496: does this character's own journal hold a quest that moves this NPC? undefined = no quest
    *  names it (finding 750: whose it is, is who told it to follow). No such dep = yes. */
   onQuest?(charId: string, home: string, refKey: string): boolean | undefined;
+  /** Finding 1600: has a quest that moves this NPC, which both hold, gone further for `a` than for `b`? */
+  ahead?(a: string, b: string, home: string, refKey: string): boolean;
   /** Finding 496: the character's guest marks, and the write of one (undefined = drop it). */
   guests?(charId: string): Record<string, EscortGuest> | undefined;
   setGuest?(charId: string, refKey: string, g: EscortGuest | undefined): void;
@@ -217,6 +221,9 @@ export class EscortForks {
   private told = new Map<number, number>();
   /** Finding 414: `charId refKey` -> no new try to resume that escort before this time. */
   private retryAt = new Map<string, number>();
+
+  /** Finding 1600: who was away when `by` ended the walk, and the wait they had. */
+  private behind: { c: string; by: string; refKey: string; w: EscortWait; until: number }[] = [];
 
   constructor(private deps: EscortDeps) {}
 
@@ -269,6 +276,19 @@ export class EscortForks {
   private dropWait(charId: string, refKey: string): void {
     this.retryAt.delete(`${charId} ${refKey}`);
     if (this.deps.waits?.(charId)?.[refKey]) this.deps.setWait?.(charId, refKey, undefined);
+  }
+
+  /** Finding 1600: the quest of who ended the walk went on with it, and theirs did not: the NPC still waits for them. */
+  private leftBehind(): void {
+    const now = this.now();
+    this.behind = this.behind.filter(({ c, by, refKey, w, until }) => {
+      if (this.of(c, refKey) || this.deps.waits?.(c)?.[refKey]) return false;
+      if (!this.deps.ahead?.(by, c, w.home, refKey)) return now < until;
+      this.deps.setWait?.(c, refKey, w);
+      this.count('left_behind');
+      log('info', 'phase.escort_left_behind', { charId: c, refKey, at: w.at?.cell ?? w.home });
+      return false;
+    });
   }
 
   /** Finding 414: starts again every escort whose character is back beside the NPC. */
@@ -604,10 +624,17 @@ export class EscortForks {
       if (spoken) this.dropWait(charId, refKey);
       return false;
     }
-    for (const c of e.members) this.dropWait(c, refKey);
     if (!this.look(e) && !e.last && e.escortTo && e.cellKey !== e.home) e.pose = { x: e.escortTo.x, y: e.escortTo.y, z: e.escortTo.z, rotZ: e.pose?.rotZ ?? 0 };
     this.deps.retireVariant(e.cellKey, refKey, e.phase, 'escort_order_end');
-    this.end(e, 'order_end', true);
+    this.end(e, 'order_end', true); // the waits have where it stands now
+    // Finding 1600: a friend on the quest who fell behind was not there when it moved on (the NPC arrived): for them the walk is
+    // not over, and it waits for them where it stands. Half of the scripts stop the NPC first and write the line after that
+    // (Falura, Mirpal, Huleeya), so the next sweeps look again (leftBehind).
+    for (const c of e.members) {
+      const w = this.deps.waits?.(c)?.[refKey];
+      this.dropWait(c, refKey);
+      if (w && c !== charId && !this.deps.near(c, e.cellKey)) this.behind.push({ c, by: charId, refKey, w, until: this.now() + BEHIND_MS });
+    }
     return true;
   }
 
@@ -757,6 +784,7 @@ export class EscortForks {
         n++;
       }
     }
+    this.leftBehind();
     return n + this.releaseGuests() + this.resumeWaits();
   }
 
