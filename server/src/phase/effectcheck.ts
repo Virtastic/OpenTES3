@@ -694,6 +694,16 @@ export function atWalk(t: EffectTables, target: string, journal: Record<string, 
   return known;
 }
 
+/** Finding 1600: the quests that have `target` follow or be escorted and go on after that. undefined = the tables know none
+ *  (Sinnammu Mirpal: her walk is the last stage of one quest, her arrival a stage of another). */
+export function walkQuests(t: EffectTables, target: string): Set<string> | undefined {
+  const out = new Set<string>();
+  for (const op of ['aifollow', 'aiescort']) for (const l of t.byOpTarget.get(`${op}|${target.toLowerCase()}`) ?? []) {
+    if (l.quest !== undefined && (t.questStages.get(l.quest) ?? []).some((i) => i > l.index!)) out.add(l.quest);
+  }
+  return out.size > 0 ? out : undefined;
+}
+
 export interface EffectCheckDeps {
   mode: EffectCheckMode;
   /** Record ids always accepted (lowercased here). */
@@ -727,6 +737,18 @@ export class EffectCheck {
   atWalk(cellKey: string, refKey: string, charId: string): boolean | undefined {
     const t = this.deps.tables(), target = this.deps.refId(cellKey, refKey);
     return t && target !== undefined ? atWalk(t, target, this.deps.journal(charId)) : undefined;
+  }
+
+  /** Finding 1600: has the walk's own quest gone further for `a`, while `b` still has it open? One that also names the NPC but has
+   *  nobody follow it says nothing about the walk (`named`: used where the tables know no walk), nor does an ending of another kind. */
+  aheadOnWalk(cellKey: string, refKey: string, a: string, b: string, named: readonly string[]): boolean {
+    const t = this.deps.tables(), target = this.deps.refId(cellKey, refKey);
+    const low = (c: string): Map<string, number> => new Map(Object.entries(this.deps.journal(c) ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
+    const x = low(a), y = low(b);
+    return [...((t && target !== undefined ? walkQuests(t, target) : undefined) ?? named)].some((q) => {
+      const have = y.get(q);
+      return have !== undefined && (x.get(q) ?? -1) > have && t?.questFinishing?.get(q)?.has(have) !== true;
+    });
   }
 
   /** ok = write the fact; refuse = enforce mode and the tables do not know this effect. */

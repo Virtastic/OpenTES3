@@ -107,3 +107,41 @@ for (const orderFirst of [false, true]) test(`a friend on the quest who fell beh
   assert.ok(wait(w, b), `he still follows Brannoc: ${JSON.stringify(own(w, b))}, seen in ${where}`);
   assert.equal(sees(w, b, END)?.follow, b.id, `and does so where he stands, seen in ${where}`);
 });
+
+// The review's two: the quest that went on has to be the walk's own, and still open for whoever fell behind.
+for (const [what, stands, ends] of [
+  ['his other quest is further on for the leader (Apronia, whom six quests name)', { [Q]: 10, errand: 10 }, { errand: 40 }],
+  ['the friend\'s own quest has ended another way, at a lower stage (Tul: 50 to 110)', { [Q]: 60 }, { [Q]: 70 }],
+] as const) test(`told to wait, or brought home: ${what}: he does not follow the friend who fell behind`, async (t) => {
+  const w = await groupWorld(t, {}, { [CELL]: { 'c:50:0': { id: 'lost pilgrim', stages: [`${Q}:10`, `${Q}:70`, 'errand:40'] } } }, {
+    'phase-ref-effects.json': { stages: { [`${Q}:10`]: [{ op: 'aifollow', target: 'lost pilgrim', source: 'info:x:1', args: ['player'] }] }, unattributed: [], writers: {} },
+    'phase-quests.json': { [Q]: { stages: [10, 60, 70], branches: [60, 70] }, errand: { stages: [10, 40], branches: [] } },
+  });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  for (const f of [a, b]) w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})[Q] = 10; }, 'soon');
+  w.party(a, b);
+  await settle(300);
+  assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  assert.ok(wait(w, b), 'control: the walk is the friend\'s too');
+  await w.walk(a, ROAD); await crosses(w, CELL, ROAD);
+  await w.walk(a, END); await crosses(w, ROAD, END);
+  w.server.playerStore.update(b.charId, (d) => { Object.assign(d.journal!, stands); }, 'soon');
+  w.server.playerStore.update(a.charId, (d) => { Object.assign(d.journal!, ends); }, 'soon');
+  assert.equal(w.server.world.onEscortOrderEnd?.(a.me, X), true);
+  await settle(2600);
+  assert.equal(wait(w, b), undefined);
+});
+
+test('the review: which quest says that the walk went on', async () => {
+  const { buildEffectTables, EffectCheck } = await import('../src/phase/effectcheck');
+  const walk = (index: number) => ({ [`${Q}:${index}`]: [{ op: 'aifollow', target: 'lost pilgrim', source: 'info:x:1', args: ['player'] }] });
+  const ahead = (stages: object, a: Record<string, number>, b: Record<string, number>): boolean => {
+    const tables = buildEffectTables({ stages, unattributed: [], writers: {} } as never, { [Q]: { stages: [10], branches: [] }, safe: { stages: [30, 50], branches: [50] } } as never);
+    return new EffectCheck({ mode: 'observe', allow: [], tables: () => tables, refId: () => 'Lost Pilgrim', journal: (c) => (c === 'a' ? a : b) }).aheadOnWalk('0,0', X, 'a', 'b', [Q, 'safe']);
+  };
+  assert.equal(ahead(walk(10), { [Q]: 10, safe: 50 }, { [Q]: 10, safe: 30 }), true, 'Sinnammu Mirpal: the walk is the last stage of its quest, the arrival is another quest\'s');
+  assert.equal(ahead(walk(10), { [Q]: 10, safe: 50 }, { [Q]: 10 }), false, 'the friend has not begun that one');
+  assert.equal(ahead({ ...walk(5) }, { [Q]: 5, safe: 50 }, { [Q]: 5, safe: 30 }), false, 'the walk\'s own quest goes on, and stands where it stood');
+  assert.equal(ahead({}, { [Q]: 10, SAFE: 50 }, { [Q]: 10, Safe: 30 }), true, 'a walk no stage orders (Eleedal-Lei): any quest that names him');
+});
