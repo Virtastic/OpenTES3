@@ -258,6 +258,27 @@ int main(int argc, char** argv)
         w = P::wetnessStep(w, 0.f, 0.1f);
     check(near(w, 0.f), "3 minutes after the rain it is dry", str(w));
     check(near(P::wetnessStep(0.9f, 0.5f, 1.f), 0.9f - 1.f / 180.f), "a lighter rain dries slowly towards its level");
+    // OT3-2850: the place changes. (wetness, rain before, rain now, outdoors before, outdoors now, dt)
+    check(P::wetnessAt(0.f, 0.f, 1.f, false, true, 0.016f) == 1.f, "out of a door into the rain: wet at once");
+    check(P::wetnessAt(0.f, 0.f, 1.f, true, true, 0.016f) == 1.f, "a journey into the rain: wet at once");
+    check(P::wetnessAt(1.f, 1.f, 0.f, true, true, 0.016f) == 0.f, "a journey out of the rain: dry at once");
+    check(P::wetnessAt(1.f, 1.f, 0.f, true, false, 0.016f) > 0.99f, "in through a door: the street stays wet behind it");
+    w = 1.f;
+    for (int i = 0; i < 90; ++i)
+        w = P::wetnessAt(w, 0.f, 0.f, false, false, 1.f);
+    check(near(P::wetnessAt(w, 0.f, 0.f, false, true, 0.f), 0.5f, 0.01f), "90 s indoors after the rain: the street is half dry");
+    // A shower as the weather brings it: 60 s up, 60 s down, 30 frames a second: the plain ramp to the last digit.
+    float a = 0.f, b = 0.f, last = 0.f;
+    bool same = true;
+    for (int i = 0; i <= 3600; ++i)
+    {
+        const float r = i < 1800 ? i / 1800.f : (3600 - i) / 1800.f;
+        a = P::wetnessStep(a, r, 1.f / 30.f);
+        b = P::wetnessAt(b, last, r, true, true, 1.f / 30.f);
+        last = r;
+        same = same && a == b;
+    }
+    check(same && a > 0.5f, "a shower that begins and ends is the plain ramp", str(a));
     check(P::surfaceWet(1.f, false, 1.f, 1.f) == 0.f, "covered (no sky): dry");
     check(P::surfaceWet(1.f, true, 1.f, 0.f) == 0.f && near(P::surfaceWet(1.f, true, 1.f, 1.f), 1.f)
             && P::surfaceWet(1.f, true, 0.f, 1.f) == 0.f,

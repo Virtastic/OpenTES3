@@ -397,6 +397,8 @@ namespace MWRender
         osg::Vec4f mAmbientColor;
         osg::Vec3f mRoomFill; ///< OT3-2791: the part of a dark room's lifted ambient the directional light took over
         float mPbrWetness = 0.f; ///< OT3-1216: the world's wetness ramp (0 dry .. 1 soaked)
+        float mPbrLastRain = 0.f; ///< the rain of the frame before, 0 indoors
+        bool mPbrWasExposed = false; ///< the frame before was outdoors
         float mNightEyeFactor;
 
         float mNearClip;

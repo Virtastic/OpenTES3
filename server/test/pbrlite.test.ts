@@ -55,7 +55,7 @@ test('OT3-1181/1199: the material table and the PBR-lite maths pass on the host'
   srcMatch(out, /^0 failure\(s\)$/m);
   for (const line of ['tx_a_silver_cuirass is silver gear, painted 0.35', 'tx_dwrv_wall60: Dwemer, not painted, grit', 'grit floors the roughness at 0.55',
     'GGX D is normalised at roughness 0.5', 'energy: f0 1, roughness 0.1, NdotV 0.1 reflects at most 1', 'the default class (0.04, 0.85) adds almost nothing',
-    '30 s of rain soaks', '3 minutes after the rain it is dry', 'covered (no sky): dry', 'an unlisted stone name falls back']) {
+    '30 s of rain soaks', '3 minutes after the rain it is dry', 'out of a door into the rain: wet at once', 'a shower that begins and ends is the plain ramp', 'covered (no sky): dry', 'an unlisted stone name falls back']) {
     srcMatch(out, new RegExp(`^ok {3}${line.replace(/[()]/g, '\\$&')}`, 'm'), line);
   }
 });
@@ -146,7 +146,8 @@ test('OT3-1216/1208/1313: wetness follows the rain and only where there is sky; 
   const fn = rm.slice(rm.indexOf('void RenderingManager::updatePbrLite('));
   srcMatch(fn, /const bool exposed = mSky->isEnabled\(\);/);
   srcMatch(fn, /const float rain = exposed && mSky->hasRain\(\) \? mSky->getPrecipitationAlpha\(\) : 0\.f;/);
-  srcMatch(fn, /mPbrWetness = SceneUtil::Pbr::wetnessStep\(mPbrWetness, rain, dt\);/);
+  // OT3-2850: the place can change with a frame; the ramp runs indoors too.
+  srcMatch(fn, /mPbrWetness = SceneUtil::Pbr::wetnessAt\(mPbrWetness, mPbrLastRain, rain, mPbrWasExposed, exposed, dt\);\s+mPbrLastRain = rain;\s+mPbrWasExposed = exposed;/);
   srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed && !underwater \? mPbrWetness : 0\.f;/, 'covered interiors stay dry');
   srcMatch(rm, /updatePbrLite\(paused \? 0\.f : dt, fogColor, isUnderwater\);/, 'no drying while paused');
   srcMatch(rm, /globalDefines\["pbrLite"\] = Settings::shaders\(\)\.mPbrLite \? "1" : "0";/);

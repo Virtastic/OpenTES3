@@ -1114,12 +1114,14 @@ namespace MWRender
         if (!Settings::shaders().mPbrLite)
             return;
         // OT3-1216: the world's wetness follows the weather's rain (its transition factor included),
-        // soaking over 30 s and drying over 3 minutes (pbrmath.hpp). Indoors the sky is off: the
-        // ramp keeps the last rain it saw, and what the shader gets is 0 (covered interiors stay dry).
+        // soaking over 30 s and drying over 3 minutes (pbrmath.hpp). Indoors the sky is off: what the
+        // shader gets is 0 (covered interiors stay dry) and the ramp dries on. OT3-2850: who comes out into the
+        // rain, arrives or logs in there finds the ground wet, not dry and darkening for half a minute.
         const bool exposed = mSky->isEnabled();
         const float rain = exposed && mSky->hasRain() ? mSky->getPrecipitationAlpha() : 0.f;
-        if (exposed)
-            mPbrWetness = SceneUtil::Pbr::wetnessStep(mPbrWetness, rain, dt);
+        mPbrWetness = SceneUtil::Pbr::wetnessAt(mPbrWetness, mPbrLastRain, rain, mPbrWasExposed, exposed, dt);
+        mPbrLastRain = rain;
+        mPbrWasExposed = exposed;
         // OT3-2556: no rain falls on the bed of the sea: with the eye under water nothing is wet (nor is the land above).
         const float wet = Settings::shaders().mPbrWetness && exposed && !underwater ? mPbrWetness : 0.f;
 
