@@ -160,6 +160,9 @@ export interface InterestSettings {
   /** OT3-197: display cap. A recipient is sent at most this many other players (the nearest, with
    *  party members always included). 0 = no cap. Applied after the nearest-K floor. */
   maxVisible: number;
+  /** OT3-2773: at the display cap, whoever is in view counts this much nearer (0.8 = a fifth), and in a room, where
+   *  d2 is -1 for everybody, the nearest are kept by their real distance. 0 or absent = neither. */
+  capKeep?: number;
   nearR2: number;
   midR2: number;
   nearStride: number; // ticks between sends for the near tier (1 = every tick)
@@ -187,6 +190,7 @@ export function interestFromLimits(limits: Config['limits'], intervalMs = BATCH_
     exitR2: (enter + limits.interestHysteresis) ** 2,
     minPeers: limits.interestMinPeers,
     maxVisible: limits.maxVisiblePlayers ?? 0,
+    capKeep: 0.8,
     nearR2: limits.lodNearRadius ** 2,
     midR2: limits.lodMidRadius ** 2,
     nearStride: stride(limits.lodNearHz, intervalMs),
@@ -343,6 +347,7 @@ export class MoveBroadcaster {
   private readonly keepD2: number[] = [];
   /** Nearest first; equal distances keep their candidate order (the stable sort's tie-break). */
   private readonly byD2 = (a: number, b: number): number => this.inD2[a]! - this.inD2[b]! || a - b;
+  private readonly capD2: number[] = []; // OT3-2773: the distances the display cap goes by
   private readonly liveIds = new Set<number>();
   private sortedD2 = new Float64Array(256);
   private sortKeys = new Float64Array(256);
@@ -546,7 +551,21 @@ export class MoveBroadcaster {
       if (party === undefined || party.size === 0) for (let i = 0; i < n; i++) others.push(i);
       else for (let i = 0; i < n; i++) (party.has(this.inSet[i]!.accountKey) ? mates : others).push(i);
       if (mates.length > 1) mates.sort(this.byD2);
-      this.sortByD2(others);
+      let by = this.inD2;
+      if (s.capKeep) {
+        // OT3-2773: two players at the same distance took the last place from each other in turns, tick by tick: a body
+        // removed and one built each time.
+        const keep2 = s.capKeep * s.capKeep, me = recipient.pose;
+        by = this.capD2;
+        by.length = n;
+        for (let i = 0; i < n; i++) {
+          const p = this.inSet[i]!, q = p.pose;
+          let d2 = this.inD2[i]!;
+          if (d2 < 0 && me && q) d2 = (q.x - me.x) ** 2 + (q.y - me.y) ** 2 + (q.z - me.z) ** 2;
+          by[i] = d2 > 0 && views.has(p.id) ? d2 * keep2 : d2;
+        }
+      }
+      this.sortByD2(others, by);
       const keepOthers = Math.max(0, cap - mates.length);
       const ks = this.keepSet, kd = this.keepD2;
       ks.length = 0; kd.length = 0;
@@ -563,16 +582,15 @@ export class MoveBroadcaster {
   // the display cap's sort of ~70 candidates per recipient per tick was the largest cost of a
   // 500-player tick). Each index becomes the key rank(d2) * n + index, where rank is the number of
   // candidates strictly nearer, so the keys order exactly as (d2, index) and decode back.
-  private sortByD2(idx: number[]): void {
+  private sortByD2(idx: number[], d2: number[]): void {
     const m = idx.length;
     if (m < 2) return;
-    const d2 = this.inD2;
     const n = d2.length; // every index is < n
     if (this.sortedD2.length < m) { this.sortedD2 = new Float64Array(m * 2); this.sortKeys = new Float64Array(m * 2); }
     const sorted = this.sortedD2.subarray(0, m), keys = this.sortKeys.subarray(0, m);
     for (let j = 0; j < m; j++) {
       const v = d2[idx[j]!]!;
-      if (v !== v) { idx.sort(this.byD2); return; } // NaN: leave it to the comparator's rules
+      if (v !== v) { idx.sort((a, b) => d2[a]! - d2[b]! || a - b); return; } // NaN: leave it to the comparator's rules
       sorted[j] = v;
     }
     sorted.sort();
