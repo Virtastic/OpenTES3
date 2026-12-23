@@ -33,6 +33,8 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
     ['eb_express', 10, 10, 30], ['hh_disguisedarmor', 10, 10, 150], ['hh_ashlanderebony', 30, 30, 200],
     ['hr_honorchallenge', 70, 70, 200], ['ht_monopoly', 32, 32, 200], ['ms_adulterer', 20, 20, 110],
     ['co_6', 40, 40, 100], ['co_12a', 30, 30, 150],
+    ['eb_bone', 20, 20, 50], ['eb_bone', 40, 20, 50], ['eb_bone', 40, 50, 55], ['eb_bone', 20, 50, 70], ['eb_bone', 40, 50, 70], ['eb_bone', 60, 50, 70], // finding 2294: Jeanne saw the writer; at 40 the friend's bone is in her chest
+    ['ms_estatesale', 20, 20, 25], // finding 2294: the writer's lie to the widow
     ['mg_spycatch', 10, 10, 110], ['mg_spycatch', 80, 80, 110], // finding 1857: the writer lied to Trebonius about Ranis
   ] as const) assert.equal(friend(q, have, from, to), have, `${q}: the writer goes ${from} -> ${to}, the friend stays at ${have}`);
 
@@ -63,6 +65,7 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
     ['eb_express', 10, 30, [20, 40, 50], 50], ['ms_adulterer', 20, 110, [30, 150], 150],
     ['hh_disguisedarmor', 10, 150, [50, 100], 150], ['hh_ashlanderebony', 30, 200, [50, 100], 200], ['hr_honorchallenge', 70, 200, [100], 200],
     ['ht_monopoly', 32, 200, [100], 200], ['co_6', 40, 100, [50, 60, 65, 70, 80], 100], ['co_12a', 30, 150, [40, 50], 150], ['mg_spycatch', 80, 110, [100], 110],
+    ['eb_bone', 20, 50, [40, 60], 60],
   ] as [string, number, number, number[], number][]) {
     const s = creditServer(['bad', 'good'], tables);
     s.setJournal('bad', q, from); s.setJournal('good', q, from);

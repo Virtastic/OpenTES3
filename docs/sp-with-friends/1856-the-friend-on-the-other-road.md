@@ -32,7 +32,7 @@
   Nevrasa Dralor (MV_WanderingPilgrim 90) stands at the shrine in the friend's story; Jeleen (BM_Missionary 100) kills himself in the writer's alone; Tul dead at 60 writes 80
   for the friend, who then gets Sterdecan's ring.
 - **Not touched:** a friend at the writer's own stage is on the writer's road. A friend who went wrong (finding 1851) is still taken along by one who did not. Two roads
-  that end the same (EB_Bone 50, FG_CorprusStalker 1 and 10) are still shared.
+  that end the same (FG_CorprusStalker 1 and 10) are still shared. (EB_Bone 50 was named here too, wrongly: finding [2294](2294-seen-for-two.md).)
 - **Proof:** `server/test/roads1856.test.ts` on the retail files, through the server's credit code: every row is moved without the table and stays with it; who goes
   together still does. All of them read against their journal texts. Not played.
 - **Not repaired:** a character already moved keeps the stage.

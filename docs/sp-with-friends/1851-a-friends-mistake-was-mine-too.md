@@ -6,7 +6,8 @@
   even when theirs was already lifted at the shrine (50). They lose the four skill books and the reputation. Azura's wager is lost
   for both when one of them disturbs Rayna Drolan (DA_Azura 25), and no Star can be had after it.
 - **The stages:** TT_SanctusShrine 70, DA_Azura 25, DA_Mephala 55 and 57, DA_Mehrunes 25, EB_Express 30, HH_DisguisedArmor 150,
-  HH_AshlanderEbony 200, HR_HonorChallenge 200, HT_Monopoly 200, MS_Adulterer 110, CO_6 100, CO_12a 150.
+  HH_AshlanderEbony 200, HR_HonorChallenge 200, HT_Monopoly 200, MS_Adulterer 110, CO_6 100, CO_12a 150. Since finding [2294](2294-seen-for-two.md) also
+  EB_Bone 50 and 55 and MS_EstateSale 25.
 - **How to reproduce:** two party members side by side on the same stage; one of them does the wrong thing.
 - **Who:** friends in one party who do these quests together. **Severity:** high (the quest and its reward are lost for good).
 - **Since when:** a friend directly before such a stage was always credited (DA_Azura 20, DA_Mephala 50, TT_SanctusShrine 50), so

@@ -3371,9 +3371,11 @@ export const SAME_TALK_STAGES = { va_vampchild: [70], va_vampcurse: [20] };
  *  wager disturbed, the helm forgotten at Neminda's, Uryn Maren spoken to on his way. Nobody dies in them (`byDeath`), no ending of
  *  the quest need be written (`choices`), and whoever is credited one has failed beside a friend. Each read in the retail lines;
  *  test/slips1851.test.ts holds them to those. Not own stages for the gap rule: a friend passes them by like the writer.
- *  Finding 1857: and one lie (MG_SpyCatch 110, Ranis Athrys denounced). `choices` misses it: the truthful answer writes no stage. */
+ *  Finding 1857: and one lie (MG_SpyCatch 110, Ranis Athrys denounced). `choices` misses it: the truthful answer writes no stage.
+ *  Finding 2294: seen by Jeanne with the bone (EB_Bone 50, her warning 55), and the wrong lie to Arnsa Thendas (MS_EstateSale 25). */
 export const SLIP_STAGES = { tt_sanctusshrine: [70], da_azura: [25], da_mephala: [55, 57], da_mehrunes: [25], eb_express: [30], hh_disguisedarmor: [150],
   hh_ashlanderebony: [200], hr_honorchallenge: [200], ht_monopoly: [200], ms_adulterer: [110], co_6: [100], co_12a: [150], mg_spycatch: [110],
+  eb_bone: [50, 55], ms_estatesale: [25], // finding 2294
   // Finding 2300: the goblet called stolen, the riddles lost, and two words to the next person before the one who rewards.
   tg_ss_churchpolice: [60], il_courtesy: [70], hr_clearsarethi: [110], tt_maargan: [110],
   // A word that needs less than the writer's friend has: Adusamsi saved by who was never sent (the errand's own end is 40 or 45, and at 50

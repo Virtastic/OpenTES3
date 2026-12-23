@@ -134,7 +134,7 @@ Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest s
 | Cured by a friend's ritual on paper, still a werewolf, BM_WolfGiver 110 (467) | `/quest set <player> BM_WolfGiver 105`, then the altar again |
 | Calvus will not hire on, Merc_Calvus 11 and never hired (467) | `/quest clear <player> Merc_Calvus` |
 | "It is already done" and no reward, after a friend's hand-in (504) | `/quest set <player> <questId> <the stage before>` and do the hand-in, or `/restoreitem` for the one item |
-| Failed by a friend: the vow of silence, TT_SanctusShrine 70 (501); an escort or patient who died (505); somebody else's ending (473) | `/quest set <player> <questId> <the stage before>` (the vow: 10) |
+| Failed by a friend: the vow of silence, TT_SanctusShrine 70 (501); an escort or patient who died (505); somebody else's ending (473); seen by Jeanne with the bone, EB_Bone 50, 55 or 70, or the wrong lie to Arnsa Thendas, MS_EstateSale 25 (2294) | `/quest set <player> <questId> <the stage before>` (the vow: 10; the bone: 20, or 40 when it was in the chest; the lie: 20) |
 | A quest giver is gone from the road after a friend's escort (496); a boss or guard is dead only for them and still needed (484, 693) | `/facts <player> clear "<cellKey>" <refKey> -- <reason>` |
 | The orders, armor or miner of a House quest never reached the NPC (622) | `/quest set <player> HH_DisguisedArmor 10 effects`, `/quest set <player> HH_Stronghold 150 effects` |
 | The hunters are dead and the hunt does not end (636, 637, 1459; the first login after the release mends characters from before, 2125) | `/quest set <player> BM_Ceremony2 50` or `/quest set <player> BM_BearHunt2 30` |
