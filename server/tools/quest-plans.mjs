@@ -653,9 +653,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
   /** The other statements of the block of `script` that writes stage `stage` of `quest`: they run with it
    *  (wereskaalScript 30: SkaalAttack 4 and Korst Wind-Eye outside; Strong_Build_Start_R 55: Stronghold 1). */
   function besideStage(script, quest, stage) {
-    const all = statements(db.scripts.get(script), db.globals), at = all.find((x) => x.op === 'journal' && x.args[0] === quest && Number(x.args[1]) === stage);
+    const text = db.scripts.get(script), all = statements(text, db.globals), at = all.find((x) => x.op === 'journal' && x.args[0] === quest && Number(x.args[1]) === stage);
     const on = (x) => JSON.stringify([x.asked, x.unsure ?? []]);
-    return at ? all.filter((x) => x !== at && on(x) === on(at)) : [];
+    // A name the script declares is its own, also when a global has the same one (ColonyTimer's `short dayspassed` is not the clock's DaysPassed).
+    return at ? all.filter((x) => x !== at && on(x) === on(at) && !(x.op === 'set' && declaresLocal(text, x.args[0]))) : [];
   }
   const alsoSet = (list) => list.filter((x) => x.op === 'set' && x.args.length === 2 && db.globals.has(x.args[0]) && Number.isFinite(Number(x.args[1]))).map((x) => ({ name: x.args[0], value: Number(x.args[1]) }));
   /** How many new days the script waits for before it writes the stage: it counts them itself (`if ( myDay != Day )
