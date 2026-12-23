@@ -26,6 +26,10 @@
 //                           come back at once and play on, then log everybody in once more and compare with what each
 //                           bot knows it did (swarm-ledger.ts). A bot that stops reading stands in the crowd meanwhile.
 //   --minutes M             play on for M minutes, a line of memory and queues every minute (with --check: before it)
+//   --story MIX             every player at a place of their own in the story (storymix.ts): first-night (70 new, 25 middle, 5 far of 100),
+//                           mixed (40/40/20) or old-world (20/40/40), instead of the first stage of 120 quests, which changes nothing in
+//                           the world. Needs --tables and --plans FILE (plans.json of tools/quest-plans.mjs, best with --endings)
+//   --killers P (0) --victims V (3)  with --story: P of 100 have killed up to V of the people who live where the crowd stands
 //   --pages N (0)           what a real page sends for the scripts it runs: N script variables that change every second. The
 //                           retail census says 1 in Balmora, 0 to 2 in the other towns, 17 to 32 in the worst dungeons
 //                           (orders to NPCs are not in it: no recording says how many a page gives). They go through the page's
@@ -58,6 +62,7 @@ import { packMove, packActorMoveBatch, type ActorEntry } from '../src/proto/move
 import { GROUP_PRESETS, assignGroups, cellDistance, parseGroups, type PlacementGroup } from './soak-plan';
 import { PROFILES, soakConfig } from './soak-profiles';
 import { slowClock } from './slowclock';
+import { MIXES } from './storymix';
 import { FOE_PREFIX, GLOBAL_PREFIX, Ledger, type Held } from './swarm-ledger';
 
 export const PEER_PASS = 'swarm-bench-peer';
@@ -701,6 +706,9 @@ export async function startHost(o: { root: string; work: string; dataDir: string
   if (!existsSync(out)) await build({ bundle: true, platform: 'node', target: 'node22', format: 'esm', external: ['@node-rs/argon2', 'bufferutil', 'utf-8-validate'], outfile: out, logLevel: 'error',
     banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);"
       + ` { const __name = (f) => f; (${slowClock.toString()})(${SLOW}); }` }, nodePaths: [resolve(HERE, '../node_modules')],
+    // storymix.ts is this bench's own as well (an older tree has none); what it imports of src/ is the measured tree's.
+    plugins: [{ name: 'mine', setup: (b) => { b.onResolve({ filter: /^\.\/storymix$/ }, () => ({ path: 'storymix', namespace: 'mine' }));
+      b.onLoad({ filter: /.*/, namespace: 'mine' }, () => ({ contents: readFileSync(join(HERE, 'storymix.ts'), 'utf8'), resolveDir: join(o.root, 'bots'), loader: 'ts' })); } }],
     stdin: { contents: readFileSync(join(HERE, 'swarm-host.ts'), 'utf8'), resolveDir: join(o.root, 'bots'), sourcefile: 'swarm-host.ts', loader: 'ts' } });
   if (!existsSync(join(o.work, 'node_modules'))) symlinkSync(realpathSync(resolve(HERE, '../node_modules')), join(o.work, 'node_modules')); // the external addon
   copyFileSync(join(o.root, 'config.default.toml'), join(o.work, 'config.default.toml'));
@@ -802,6 +810,8 @@ async function main(): Promise<void> {
   const bots = num('bots', 100), seconds = num('seconds', 30), warmup = num('warmup', 20);
   const root = resolve(str('root', join(HERE, '..')));
   const tables = str('tables');
+  const mix = has('story') ? MIXES[str('story')] : undefined;
+  if (has('story') && (!mix || !tables || !has('plans'))) throw new Error(`--story needs --tables, --plans and one of ${Object.keys(MIXES).join(', ')}`);
   const place = str('place', 'towns');
   const groups = place === 'world' ? worldGroups(bots, exteriorsWithPeople(tables)) : parseGroups(placement(place, bots));
   const spec = place === 'world' ? groups.map((g) => `${g.name}:${g.count}`).join(',') : placement(place, bots);
@@ -840,7 +850,10 @@ async function main(): Promise<void> {
     await Promise.all(kids.map((k) => k.ask({ t: 'join', port }, 'joined')));
     if (peer) { const r = await peer.ask({ t: 'totals' }, 'totals'); const t = r['totals'] as Totals;
       console.log(`JOINED ${bots}: the peer got ${t.outFrames} frames, ${Math.round(t.outBytes / 1024)} KiB: ${Object.entries(t.bytes).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([k, v]) => `${k}=${Math.round(v / 1024)}`).join(' ')} ${String((r['closed'] as string[])[0] ?? '')}`); }
-    if (tables && num('age', 1) === 1) { const r = await host.ask({ t: 'age', file: resolve(tables, 'phase-quests.json'), spells: num('spells', 0) }, 'age'); for (const k of kids) k.p.send({ t: 'past', docs: r['docs'] } as never); }
+    if (tables && num('age', 1) === 1) { const r = await host.ask({ t: 'age', file: resolve(tables, 'phase-quests.json'), spells: num('spells', 0),
+      ...(has('story') ? { story: { plans: resolve(str('plans')), tables: resolve(tables), cells: [...new Set(groups.flatMap((g) => g.keys))], shares: { ...mix!, killers: num('killers', 0), victims: num('victims', 3) } } } : {}) }, 'age');
+      if (r['stories']) console.log(`STORIES ${str('story')}: ${JSON.stringify(r['stories'])}`);
+      for (const k of kids) k.p.send({ t: 'past', docs: r['docs'] } as never); }
     const parties = num('quiet-world', 0) === 1 ? [] : await Promise.all(kids.map((k) => k.ask({ t: 'parties' }, 'partied')));
     await Promise.all(kids.map((k) => k.ask({ t: 'go' }, 'going')));
     await sleep(warmup * 1000);
@@ -880,8 +893,10 @@ async function main(): Promise<void> {
     const row = { bots, pages: PAGES, scriptClasses: classes, place: str('place', 'towns'), alive, wall: +wall.toFixed(1), cpuMsPerS: +cpu.toFixed(1), threadMsPerS: +thread.toFixed(1), msPerBotS: +(thread / bots).toFixed(3), probeUs: Math.round(probeUs), threadPerProbe: +(thread / probeUs).toFixed(4),
       usPerMsg: +((thread * 1000) / msgs).toFixed(2), inPerS: Math.round(all.inFrames / wall), outPerS: Math.round(all.outFrames / wall), kibOutPerS: Math.round(all.outBytes / wall / 1024),
       loopP50: +(z['p50'] as number).toFixed(1), loopP99: +(z['p99'] as number).toFixed(1), rssMb: Math.round((z['mem'] as NodeJS.MemoryUsage).rss / 1e6), heapMb: Math.round((z['mem'] as NodeJS.MemoryUsage).heapUsed / 1e6),
-      answerP95: pct(0.95), answerMax: byMs.at(-1), cells: pt?.['cells'], actors: pt?.['actors'], sets: pt?.['sets'], tally };
+      answerP95: pct(0.95), answerMax: byMs.at(-1), cells: pt?.['cells'], actors: pt?.['actors'], sets: pt?.['sets'], story: has('story') ? str('story') : 'none', phases: z['phases'], tally };
     console.log(`SWARM bots=${bots} alive=${alive} place=${spec} pid=${pid} window=${wall.toFixed(1)}s parties=${parties.reduce((s, r) => s + (r['made'] as number), 0)} joins, cells=${String(pt?.['cells'])} actors=${String(pt?.['actors'])} tag sets=${String(pt?.['sets'])}`);
+    { const ph = z['phases'] as Record<string, number>; // the crowd says nothing about people at different points of the story when nearly nobody has a world of their own
+      console.log(`  own worlds     at most ${ph['wantedPerCell']} asked for in one cell, ${ph['heldPerCell']} held there, ${ph['heldInAll']} in all; ${ph['refused']} refused in the window (${ph['refusedSinceStart']} since the start), at most ${ph['without']} players without${ph['wantedPerCell']! < 5 ? ': HARDLY ANY, this run says nothing about a town full of different stories' : ''}`); }
     console.log(`  server cpu     ${cpu.toFixed(0)} ms/s, main thread ${thread.toFixed(0)} ms/s = ${(thread / 10).toFixed(1)} % of a core; ${(thread / bots).toFixed(2)} ms per bot-second, ${((thread * 1000) / msgs).toFixed(1)} us per message; the fixed probe took ${probeUs.toFixed(0)} us, so ${(thread * 1000 / probeUs).toFixed(0)} probes a second`);
     console.log(`  loop           p50 ${row.loopP50} ms p95 ${(z['p95'] as number).toFixed(1)} ms p99 ${row.loopP99} ms max ${(z['max'] as number).toFixed(0)} ms; rss ${row.rssMb} MB heap ${row.heapMb} MB`);
     console.log(`  answers        p50 ${pct(0.5)} ms p95 ${pct(0.95)} ms max ${byMs.at(-1)} ms of game time, ${ans.length} asked; first third ${mean(early)} ms, last third ${mean(late)} ms on average; `

@@ -14,6 +14,8 @@ import { Socket } from 'node:net';
 import { monitorEventLoopDelay, performance, PerformanceObserver } from 'node:perf_hooks';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { startServer } from '../src/server';
+import { setFact } from '../src/phase/facts';
+import { factsOf, mixTables, storyOf, type MixPlan, type Shares } from './storymix';
 
 interface HostOpts { dataDir: string; port: number; password: string; override: Record<string, unknown> }
 const o = JSON.parse(process.env['SWARM_HOST']!) as HostOpts;
@@ -109,7 +111,33 @@ const queues = (): Record<string, number> => {
 const post = <T>(s: Session, m: string, p?: object): Promise<T> => new Promise((res, rej) =>
   (s.post as unknown as (m: string, p: object | undefined, cb: (e: Error | null, r: T) => void) => void)(m, p, (e, r) => (e ? rej(e) : res(r))));
 
-process.on('message', (m: { t: string; file?: string; hz?: number; spells?: number }) => {
+// HOW FULL THE PHASE BUDGET GETS (phase/budget.ts), looked at twice a second; the most since the window opened. `wanted`: different worlds
+// asked for in one cell; `held`: those the simulator runs; `without`: players for whom there was no place at that moment, by cell they see.
+const phaseMost = { wantedPerCell: 0, heldPerCell: 0, heldInAll: 0, without: 0 };
+let phaseRefusedAt = 0;
+const refusedPhases = (): number => server.phases.budget?.cappedTotal ?? 0;
+setInterval(() => { for (const s of server.phases.budget?.stats([]) ?? []) {
+  phaseMost.wantedPerCell = Math.max(phaseMost.wantedPerCell, s.maxDemandPerCell); phaseMost.heldPerCell = Math.max(phaseMost.heldPerCell, s.maxPerCell);
+  phaseMost.heldInAll = Math.max(phaseMost.heldInAll, s.active); phaseMost.without = Math.max(phaseMost.without, s.cappedPlayers);
+} }, 500).unref();
+
+interface StoryAsk { plans: string; tables: string; shares: Shares; cells: string[] }
+/** Every player gets a past of their own (bots/storymix.ts): the journal of the quests they played and what those changed in their world. */
+function giveStories(a: StoryAsk): Record<string, unknown> {
+  const plans = (JSON.parse(readFileSync(a.plans, 'utf8')) as { plans: MixPlan[] }).plans, t = mixTables(a.tables), here = new Set(a.cells), kinds: Record<string, number> = {};
+  const people = t.people.filter((p) => here.has(p.cellKey)), humans = server.roster.inWorld().filter((p) => p.system !== true).sort((x, y) => x.name.localeCompare(y.name, 'en', { numeric: true }));
+  let quests = 0, facts = 0, kills = 0;
+  humans.forEach((p, i) => {
+    const s = storyOf(i, plans, a.shares, { people });
+    server.playerStore.update(p.charId, (doc) => { let d = 0; for (const q of s.quests) { (doc.journal ??= {})[q.quest] = q.stage; for (const n of q.stages) (doc.journalLog ??= []).push({ q: q.quest, i: n, d: d++ >> 3, m: 7, dm: 16 }); } });
+    for (const [cell, refs] of Object.entries(factsOf(s, t.tables, t.refsById))) for (const [ref, f] of Object.entries(refs)) if (setFact(server.playerStore, p.charId, cell, ref, f)) facts++;
+    server.phases.forget(p.charId); // what was worked out from the empty record; the 2 s pass counts again and tells the simulator
+    kinds[s.stage] = (kinds[s.stage] ?? 0) + 1; quests += s.quests.length; kills += s.kills.length;
+  });
+  return { kinds, questsEach: Math.round(quests / Math.max(1, humans.length)), factsEach: Math.round(facts / Math.max(1, humans.length)), killedOutsideQuests: kills };
+}
+
+process.on('message', (m: { t: string; file?: string; hz?: number; spells?: number; story?: StoryAsk }) => {
   void (async () => {
     if (m.t === 'mark') { // the window opens
       if (m.file) {
@@ -119,6 +147,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number; spells?: numb
         await post(prof, 'Profiler.start');
         await new Promise((res) => setTimeout(res, 50));
       }
+      phaseMost.wantedPerCell = phaseMost.heldPerCell = phaseMost.heldInAll = phaseMost.without = 0; phaseRefusedAt = refusedPhases();
       loop.reset(); loop.enable(); probes.length = 0; writes.calls = writes.bufs = 0;
       elu = performance.eventLoopUtilization();
     }
@@ -130,7 +159,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number; spells?: numb
         const mine = Array.from({ length: Math.min(120, quests.length) }, (_, k) => quests[(p.id * 17 + k * 5) % quests.length]!);
         server.playerStore.update(p.charId, (doc) => {
           // The first stages only: no finished quests, so no effect of theirs is owed.
-          for (const [q, v] of mine) { const i = v.stages!.find((s) => s > 0)!; (doc.journal ??= {})[q] ??= i; for (let r = 0; r < 3; r++) (doc.journalLog ??= []).push({ q, i, d: r, m: 7, dm: 16 }); }
+          if (!m.story) for (const [q, v] of mine) { const i = v.stages!.find((s) => s > 0)!; (doc.journal ??= {})[q] ??= i; for (let r = 0; r < 3; r++) (doc.journalLog ??= []).push({ q, i, d: r, m: 7, dm: 16 }); }
           doc.topics = [...new Set([...(doc.topics ?? []), ...Array.from({ length: 500 }, (_, k) => `a topic of the island ${k}`)])];
           if (book.length) doc.spells = [...new Set([...(doc.spells ?? []), ...book])];
           doc.explored = Array.from({ length: 150 }, (_, k) => `${(k % 15) - 7},${Math.floor(k / 15) - 5}`);
@@ -138,6 +167,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number; spells?: numb
         });
       }
     }
+    const stories = m.t === 'age' && m.story ? giveStories(m.story) : undefined;
     if (m.t === 'gc') (globalThis as { gc?: () => void }).gc?.();
     if (m.t === 'close') { await server.close(); process.exit(0); }
     if (m.t === 'mark' || m.t === 'unmark') console.log(JSON.stringify({ ts: new Date().toISOString(), event: `bench.${m.t}`, rssMb: Math.round(process.memoryUsage().rss / 1e6), heapMb: Math.round(process.memoryUsage().heapUsed / 1e6), externalMb: Math.round(process.memoryUsage().external / 1e6), ...carried(), ...(prof ? { profiled: true } : {}) }));
@@ -146,7 +176,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number; spells?: numb
     const answer = { t: m.t, probeUs: probes.length ? (probed * 1000) / probes.length : NaN, probedMs: probed, cpuMs: (c.user + c.system) / 1000, threadMs: t ? (t.user + t.system) / 1000 : NaN,
       wall: performance.now(), elu: performance.eventLoopUtilization(elu).utilization,
       p50: loop.percentile(50) / 1e6, p95: loop.percentile(95) / 1e6, p99: loop.percentile(99) / 1e6, max: loop.max / 1e6, mem: process.memoryUsage(),
-      writes: { ...writes }, humans: server.roster.humanCount, ...(m.t === 'age' ? { docs: journals() } : {}), ...(m.t === 'gc' ? { queues: queues() } : {}) };
+      writes: { ...writes }, humans: server.roster.humanCount, ...(m.t === 'age' ? { docs: journals(), stories } : {}), ...(m.t === 'unmark' ? { phases: { ...phaseMost, refused: refusedPhases() - phaseRefusedAt, refusedSinceStart: refusedPhases() } } : {}), ...(m.t === 'gc' ? { queues: queues() } : {}) };
     // The window is over and its numbers are taken: stopping the profiler and writing it out stops this loop for seconds, which is no stop of the server's.
     if (m.t === 'unmark' && prof) {
       const r = await post<{ profile: unknown }>(prof, 'Profiler.stop');
