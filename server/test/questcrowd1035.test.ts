@@ -43,7 +43,7 @@ test('1035: 200 conversations with people no quest has touched ask nobody; one s
 test('1035: an untagged ref is there for all without working out which world the viewer is in, a tagged one as before', () => {
   const stream = new PhaseStreamState();
   let keys = 0;
-  const self = { phaseStream: { judgeCell: (c: string) => c, phased: () => true, tagged: (_c: string, r: string) => r === 'c:7:1',
+  const self = { waitsForPlace: () => false, phaseStream: { judgeCell: (c: string) => c, phased: () => true, tagged: (_c: string, r: string) => r === 'c:7:1',
     answersFor: () => true, present: (_c: string, r: string, k: string) => r !== 'c:7:1' || k === 'mine' }, privateSpawns: new Map(), viewerPhaseKey: (p: { k: string }) => { keys++; return p.k; } };
   const seen = (k: string, ref: string): boolean => WorldState.prototype.refPresentFor.call(self as never, { k } as never, '0,0', ref);
   assert.deepEqual([seen('mine', 'c:1:1'), seen('other', 'c:1:1'), keys], [true, true, 0]);
