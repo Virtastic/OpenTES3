@@ -202,9 +202,10 @@ export function nextBundle(queue, active, dead, now) {
 // ---- ONE CHARACTER'S (OR TWO CHARACTERS') WAY THROUGH A BUNDLE ---------------------------------
 
 /** Two friends see the world of the one who leads the party (character 0), so that one goes first where it matters: when the
- *  harness gives whoever goes first another quest's stage (somebody it shows is not in the leader's world otherwise), and when a
+ *  harness gives whoever goes first another quest's stage or shows them somebody (who is not in the leader's world otherwise:
+ *  Hannat, Wulf, finding 2090), and when a
  *  plan begins with a death (the friend's private kill lies dead before the leader for some seconds). */
-export const leaderFirst = (plan) => deadly(plan.steps[0]) || plan.steps.some((s) => (s.seams ?? []).some((x) => x.k === 'journal'));
+export const leaderFirst = (plan) => deadly(plan.steps[0]) || plan.steps.some((s) => s.enableable || (s.seams ?? []).some((x) => x.k === 'journal'));
 
 /** The plans of a bundle as the seat plays them. Each plan has a leader and, in pair mode, a
  *  follower one step behind, who plays the same step after the leader (as s710 does). Two plans are

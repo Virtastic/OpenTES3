@@ -79,9 +79,9 @@ test('a pair: one blocked character does not stop the other, and the end is the 
   for (let t; (t = s.turn(1));) { seen.push(t.step.stage); s.finish(t, 1); }
   assert.deepEqual([seen, s.over], [[10, 20, 30], true]);
 });
-test('two friends: the one who leads the party begins a plan that is given another quest, or that begins with a death', { skip }, async () => {
+test('two friends: the one who leads the party begins a plan that is given another quest, that begins with a death, or whose people must be shown first', { skip }, async () => {
   const m = await lib(), base = plan('p', 1), of = (step: object) => ({ ...base, steps: [{ ...base.steps[0], ...step }] });
-  for (const p of [of({ seams: [{ k: 'journal', quest: 'x', value: 10 }] }), of({ act: 'kill', seams: [] })]) {
+  for (const p of [of({ seams: [{ k: 'journal', quest: 'x', value: 10 }] }), of({ act: 'kill', seams: [] }), of({ act: 'talk', seams: [], enableable: true })]) {
     const s = new m.SeatPlay([p], foot({}, ['p']), { pair: true, together: true });
     assert.equal(s.turn(1), null, 'the friend waits');
     const t = s.turn(0);

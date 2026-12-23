@@ -241,23 +241,26 @@ script and kill steps, so they may run slower.
 **This was not played.** The real server ran with the retail tables and script classes on. The game's own part (dialogue filters, scripts,
 deaths) was a stand-in, waits were shortened, and nobody walked, fought or drew anything. It finds faults of the server's rules and of the
 runner. It says nothing about the engine, the simulator's bodies, the picture or how long anything takes. No run of two players through the
-fast matrix has been made in a browser yet. State: the branch of about 05:45 UTC with the script class list of finding 1572 merged in.
+fast matrix has been made in a browser yet. Two full runs of 23 December: the one of the morning on the branch of about 05:45 UTC, and one after the
+runner was mended and with findings 1648 and 1856 in, on 451329f78 (09:17 and 09:29 UTC).
 
-| Model, no browser | passed | stops in the original too | passed only when replayed alone | defects |
+| Model, no browser, 451329f78 | passed | stops in the original too | passed only when replayed alone | defects |
 |---|---|---|---|---|
-| Two friends (party) | 737 | 15 | 18 | 2 (fg_rathunt 100, co_13 20) |
+| Two friends (party) | 750 | 15 | 7 (ms_hannat, ic30_imperial_veteran, ic9_argonian_not, ic10_buckmoth_not, ic_8_nord_alms_not, b6_curiohort, b8_meetvivec) | 0 |
 | Two strangers | 755 | 15 | 2 (b8_meetvivec 25, ht_monopoly 10) | 0 |
 
-- **The two defects** were the runner's. In fg_rathunt 100 the leader struck a rat in the second room 9 ms before the friend had come in, so it
+In the morning's run: friends 737, 15, 18 and 2 defects (fg_rathunt 100, co_13 20); strangers as above.
+
+- **The two defects of the morning** were the runner's. In fg_rathunt 100 the leader struck a rat in the second room 9 ms before the friend had come in, so it
   was not the friend's; the friend then waited at a place whose rat lay dead already. co_13 20 came and went: the leader spoke to Falco 36 ms before
   the friend had come out of the mine, so the friend got no credit and stood before him without the count and the note. The leader now waits for the friend
-  before a blow and before a talk (co_13 passed three times in a row since). That both friends count all ten raiders is held by `raidersoftwo.test.ts`. Replayed on the state of 23 December 07:05 UTC with finding 1648's fix
-  and the new runner: 60 plans for two friends (Fighters Guild, the Raven Rock colony, every fight stop above), 59 passed, 1 stops in the original too, 0 defects, 0 leaks,
-  none needed a second try; both counted every rat and lich.
-- **Passed only when replayed alone:** two characters who had played other plans before stopped, and two fresh ones did not. For the friends
-  most came from who began the plan. One, tr_shrinedead 50, was a fault of the server: finding 1648.
-- **Leaks between the strangers:** none found in journals, gold and the stored facts of people and objects (5064 comparisons). 56 facts changed
-  while their owner did nothing; all 56 are of a quest that character had taken a step of. In a second run of 303 plans six false facts were planted
+  before a blow and before a talk, and neither plan has stopped since. That both friends count all ten raiders is held by `raidersoftwo.test.ts`.
+- **Passed only when replayed alone:** two characters who had played other plans before stopped, two fresh ones did not. The nine stops of the later
+  run were traced one by one: finding 2090. Seven are the game's own lines for somebody with that record (gold in the pack, a faction, an open question).
+  Hannat and Wulf were hidden in the leader's world, because only the friend had been shown them: the known party rule. One of the morning, tr_shrinedead 50,
+  was a fault of the server: finding 1648.
+- **Leaks between the strangers:** none found in journals, gold and the stored facts of people and objects (5069 comparisons in the later run, 5064 in the
+  morning). 121 and 56 facts changed while their owner did nothing; all of them are of a quest that character had taken a step of. In a second run of 303 plans six false facts were planted
   (two shown, two dead, two hidden), and all six were reported. In a third run (168 plans) six more were planted (two people moved, two changed chests or bodies, two copies of a
   fight), and all six were reported; the 149 real changes were each of the character's own quest. **Not covered:** a real quest that moves a person or
   puts an item into a chest or on a body. The comparison would show such a leak, but the model never makes one of its own (its run made 190 deaths, 18 hides
