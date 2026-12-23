@@ -393,6 +393,30 @@ export class LockerSessionStore {
 
   private readonly lastSeen = new Map<string, number>();
 
+  /** Finding 1837: signed-out keys that may still read the game's files, and nothing else. In memory only: a restart
+   *  forgets them, and they are nobody. */
+  private readonly filesOnly = new Map<string, { accountKey: string; expiresAt: number }>();
+
+  /** Finding 1837: "Back to sign-in". This key ends, here and in the database; the account's other keys (another
+   *  device, another tab) stay. The key goes on reading game files until its time is over: they ride on one cookie for
+   *  the whole browser, so a game running in another tab of it would lose its meshes and voices. */
+  signOut(token: string): boolean {
+    const accountKey = this.resolve(token);
+    if (accountKey === undefined) return false;
+    const expiresAt = this.tokens.get(token)?.expiresAt ?? Date.now();
+    this.forget(token);
+    this.filesOnly.set(token, { accountKey, expiresAt });
+    return true;
+  }
+
+  /** Who may read the game's files with this key: a live one's account, or a signed-out one's. */
+  resolveFiles(token: string): string | undefined {
+    const live = this.resolve(token);
+    if (live !== undefined) return live;
+    const e = this.filesOnly.get(token);
+    return e && e.expiresAt > Date.now() && !this.isBanned?.(e.accountKey) ? e.accountKey : undefined;
+  }
+
   mint(accountKey: string): string {
     this.sweep();
     const token = randomBytes(32).toString('base64url');
@@ -462,7 +486,7 @@ export class LockerSessionStore {
   }
 
   revokeAccount(accountKey: string): void {
-    for (const [t, e] of [...this.tokens]) if (e.accountKey === accountKey) this.tokens.delete(t);
+    for (const m of [this.tokens, this.filesOnly]) for (const [t, e] of [...m]) if (e.accountKey === accountKey) m.delete(t);
     // A revoked account must stay revoked across a restart, or the row would sign them back in.
     try { this.db?.prepare('DELETE FROM locker_sessions WHERE accountKey = ?').run(accountKey); }
     catch { /* best effort */ }
@@ -476,7 +500,7 @@ export class LockerSessionStore {
 
   private sweep(): void {
     const now = Date.now();
-    for (const [t, e] of [...this.tokens]) if (e.expiresAt <= now) this.tokens.delete(t);
+    for (const m of [this.tokens, this.filesOnly]) for (const [t, e] of [...m]) if (e.expiresAt <= now) m.delete(t);
     try { this.db?.prepare('DELETE FROM locker_sessions WHERE expiresAt <= ?').run(now); }
     catch { /* another process may be sweeping the same rows */ }
     // lastSeen was swept by nothing. activeSince() filters by its cutoff when it READS, so the

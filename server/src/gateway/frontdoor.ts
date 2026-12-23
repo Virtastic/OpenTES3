@@ -344,6 +344,23 @@ export function ticketRoutes(
   };
 }
 
+// Finding 1837: POST /auth/signout ends the one key it is sent with ("Back to sign-in"). Always 204: the page is
+// leaving and does not wait, and an unknown key learns nothing.
+export function signOutRoute(lockerSessions: LockerSessionStore): HttpRoute {
+  return async (req, res, url) => {
+    if (url.pathname !== '/auth/signout') return false;
+    corsOrigin(req, res);
+    res.setHeader('access-control-allow-headers', 'authorization, content-type');
+    res.setHeader('access-control-allow-methods', 'POST, OPTIONS');
+    if (req.method !== 'POST' && req.method !== 'OPTIONS') { sendJson(res, 405, { error: 'method_not_allowed' }); return true; }
+    const auth = req.headers.authorization ?? '';
+    if (req.method === 'POST' && lockerSessions.signOut(auth.startsWith('Bearer ') ? auth.slice(7) : '')) log('info', 'frontdoor.signed_out');
+    res.writeHead(204);
+    res.end();
+    return true;
+  };
+}
+
 interface FrontDoor {
   // A single HttpRoute that handles /auth/* and /locker/*. Returns true when it claimed the
   // request; the directory handles everything else (/worlds, /healthz).
@@ -490,11 +507,12 @@ export async function buildFrontDoor(
       tickets.revokeAccount(key);
     },
   });
+  const signedOut = signOutRoute(lockerSessions);
   const social = new SocialStore(sharedDir);
   const also: HttpRoute = async (req, res, url) =>
     (await blobs(req, res, url))
     || (await locker2(req, res, url)) || (await profile(req, res, url))
-    || (await chars(req, res, url)) || (await acct(req, res, url)) || (await reticket(req, res, url));
+    || (await chars(req, res, url)) || (await acct(req, res, url)) || (await reticket(req, res, url)) || (await signedOut(req, res, url));
   const route = createAuthRoutes(
     { config, oidc, identities, tickets, sessions, lockerSessions, accounts, bans,
       ...(adminSessions ? { adminSessions } : {}),

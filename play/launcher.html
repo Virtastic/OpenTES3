@@ -449,13 +449,19 @@
  // Finding 1832: what this tab holds of the one who played in it: the sign-in, the way back into their game after a
  // reload, their chat, a letter half written. Given an account that signs in now, only somebody else's goes.
  function forgetOnline(account){
+   const keys = new Set();
    try {
-     if (account !== undefined) {
-       const s = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}') || {};
-       const m = /(^|&)mpaccount=([^&]*)/.exec(sessionStorage.getItem('opentes3:bootfrag') || '');
-       if ((s.account === undefined || s.account === account) && (!m || decodeURIComponent(m[2]) === account)) return;
-     }
+     const s = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}') || {};
+     const frag = sessionStorage.getItem('opentes3:bootfrag') || '';
+     const m = /(^|&)mpaccount=([^&]*)/.exec(frag), k = /(^|&)mplocker=([^&]+)/.exec(frag);
+     if (account !== undefined && (s.account === undefined || s.account === account) && (!m || decodeURIComponent(m[2]) === account)) return;
+     if (s.lockerToken) keys.add(s.lockerToken);
+     if (k) keys.add(decodeURIComponent(k[2]));
    } catch(e){}
+   // Finding 1837: the server ends the key too. This page is leaving, so it does not wait for that.
+   keys.forEach((k) => { try {
+     fetch(httpBaseOf(mpServerUrl()) + '/auth/signout', { method: 'POST', keepalive: true, headers: { authorization: 'Bearer ' + k } }).catch(() => {});
+   } catch(e){} });
    ['opentes3-mp-session', 'opentes3:invite', 'opentes3:prov', 'opentes3:bootfrag', 'opentes3:resume', 'opentes3:chatlog', 'opentes3:letter', 'opentes3:switchAt'].forEach((k) => {
      try { sessionStorage.removeItem(k); } catch(e){}
    });

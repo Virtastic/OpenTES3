@@ -16,8 +16,33 @@
   half-written letter, invite code. A sign-in with another account does the same first; the same account keeps its own. A
   character screen that the browser brings back after somebody else has signed in, or nobody is, starts afresh.
 - **Not changed:** Exit goes to the characters and stays signed in, as before. A tab that is only closed can be opened again
-  by the browser with everything in it: on a shared computer "Back to sign-in" is what signs out. The key itself is
-  valid at the server until its time is over (24 hours); no copy is left in the browser.
+  by the browser with everything in it: on a shared computer "Back to sign-in" is what signs out. No copy of the key is
+  left in the browser, and since 1837 the server ends it too.
 - **Proof:** `wayin1711.test.ts`; all four ways in Chromium and Firefox with a stand-in server that lists each account's own
   characters, before and after. The game page ran without its engine; what the game leaves for F5 was put there by hand.
 - **Ships with:** the page (engine image). The live build 8093645c has it.
+
+## What the browser keeps, and whose it is (23 December 2026)
+
+| What | Whose | What the next person gets |
+|---|---|---|
+| Sign-in, way back into the game, resume key | account | nothing after "Back to sign-in" or another account's sign-in (1832); the server ends the key (1837) |
+| Chat with whispers | character | nothing (1831) |
+| Half-written letter | character | nothing (1834) |
+| Invite code | account | nothing after "Back to sign-in" |
+| Half-made character's answers | account | nothing; offered to the same account for one day |
+| Progress not yet sent to the server | character | nothing shown; it holds game facts, no chat |
+| Friends, blocks, trades, invitations, the page's own log | the open page only | gone with the page |
+| Map notes | character, on the server | nothing |
+| Cookie for the game's files (`omw_mw`) | browser | the game's files for up to a day, nothing of the account |
+| Screenshots | a download | the file is on the computer |
+| Single player's saves, mods, chosen folder | computer | everything; meant so |
+| Graphics, chat, touch, revive and key settings | computer | the same settings |
+| Downloaded game files | computer | the server still asks for ownership before it serves its copy |
+| Last run's record (area, frame rate, memory) | computer, 7 days | not shown; goes to the server log with a random number, no account |
+| The engine's script store | computer | on a player's side only session numbers |
+
+For the tab (sessionStorage): `opentes3-mp-session`, `opentes3:bootfrag`, `:resume`, `:chatlog`, `:letter`, `:invite`, `:prov`,
+`:switchAt`. For the browser (localStorage): `opentes3:creation`, `opentes3:outbox:<character>`,
+`opentes3-mp-intro:<character>`, `opentes3-mp-tour:<character>`, `opentes3.run.*`, `opentes3.sp.*`, `opentes3.chatHidden`,
+`opentes3.plates`, `opentes3.reviveMode`, `opentes3.touch`. Rows with a finding number have been run; the others are read from the code.
