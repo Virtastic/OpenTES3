@@ -36,6 +36,8 @@ On **low** a square of 512 units round the eye would hold all that is ever shado
 and no larger map. On mid and high it is a trade, because the crisp map now reaches well past the split. On a face the
 difference cannot be seen ([`people-up-close.md`](people-up-close.md), section 5); on the ground nobody has looked. After Christmas, with the engine rebuild.
 
+**High with built-in graphics is worse off (pass 359):** maps of 2,048 with high's reach give 2 units near and 8 far, twice as coarse as mid and high (OT3-3353, [`what-most-laptops-get.md`](what-most-laptops-get.md)).
+
 Pipeline facts that matter for the proposals:
 
 - **Stabilisation is already done** (for a sun at rest; for the moving sun see finding 2162, `docs/sp-with-friends/2162-*.md`,

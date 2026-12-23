@@ -2,6 +2,8 @@
 
 > **Rebuild (pass 328): must be carried over, step 2.** The new shadow maps need the same limits for integrated graphics; nothing in the new design sets them by itself.
 
+> **What a limited laptop looks like as a whole, who gets it, and two leftovers of this cap (pass 359): [`what-most-laptops-get.md`](what-most-laptops-get.md).**
+
 **Priority: P1** (IG1, IG4), **P2** (IG2, IG3, IG5). Performance and robustness, next to OT3-1134 (a GPU-aware
 tier), OT3-1135 (a very-low tier), OT3-1127 (dynamic resolution), OT3-1074 (draws and GPU ms on the telemetry line)
 and the archived `perf-low-tier-laptops.md`. Notes only, from the OT3-1499 production evidence and the code; no run.

@@ -22,12 +22,12 @@ The questions themselves, with good and bad signs, are in `~/opentes3-work/pictu
 | 2 stronger colours | `daycolour`, off | all | high, about 15:10. **Low: worked out**, below | 0 or less: one power instead of three in a pass that runs anyway (read) |
 | 3 no people's shadows indoors | `indoorshadow=0`, shadows on | low | low, about 15:10 | saves 0.2 to 0.4 ms of main thread (estimate) |
 | 4 sunlight as in the original | `suncap`, off | low | low, about 15:10 | 0: another value in a uniform (read) |
-| 5 fewer rings in rain | `rainlite`, off | low | low, about 16:45 | saves 7 ms of GPU with half a screen of sea in rain (computed, UHD 620) |
-| 5b earlier haze | `lowfog`, off | low | low, about 19:25 | 0: a few additions (read) |
+| 5 fewer rings in rain | `rainlite`, off | low | **seen 18:15, advice yes** ([`claims-sheet.md`](claims-sheet.md), section 6) | saves 7 ms of GPU with half a screen of sea in rain (computed, UHD 620) |
+| 5b earlier haze | `lowfog`, off | low | **seen 18:15 together with `daycolour`, advice yes**; own pairs about 19:25 | 0: a few additions (read) |
 | 5c dark rooms keep their shape | `roomshape`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | 0: two colours when a room loads (read) |
 | 5d lava lights the rock | `lavalight`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | **cost unknown, 47 rooms**: a few more light sums in them, nothing anywhere else (read); the low pair prints a frame time |
 | 5e torch in the hand | `peoplecap`, off | all | high, about 15:15; low only computed: half of the holder's skin is burnt out there as well | 0: one shared uniform (read) |
-| 5f wind | `wind`, off | all | films on low, about 16:50 | GPU 0.1 to 0.15 ms on mid and high (estimate); low is timed in the same run |
+| 5f wind | `wind`, off | all | **stills seen 18:15 on low, advice yes**; films not played | GPU 0.1 to 0.15 ms on mid and high (estimate); low is timed in the same run |
 
 **Seen on 23 December (`65b8c54f`): in two tombs high came out exactly as bright as low** (middle 35 to 31 and 33 to 30 of 255 on both), so the lift named in the next lines did not show there.
 
