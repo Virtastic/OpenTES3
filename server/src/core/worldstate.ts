@@ -2197,6 +2197,7 @@ export class WorldState {
         this.holdView(p, cellKey, doc, body); // finding 812
         p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, body))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
         this.noteViewFrame(p, cellKey); // OT3-993
+        if (p.system !== true) this.notePetsShown(p, cellKey, doc);
         sent = 'snapshot';
         return;
       }
@@ -4137,6 +4138,15 @@ export class WorldState {
   /** playerId -> the private spawns of others on their screen (a pet; finding 774: an ambusher): shown as soon as they and the owner share a world,
    *  taken away when they part. A client that has one already ignores the place. */
   private readonly petsShown = new Map<number, Set<string>>();
+  /** Finding 1488: a picture of the whole cell shows them as well. Left to the next pass, one who parted from the owner before it kept them. */
+  private notePetsShown(p: Player, cellKey: string, doc: CellDoc): void {
+    if (this.privateSpawns.size === 0 && this.summonWorlds.size === 0) return;
+    for (const key of Object.keys(doc.placed)) {
+      if (this.spawnCell(key) === undefined || this.privateSpawnAsker(key) === p.charId || this.spawnShown(p, cellKey, key) !== true) continue;
+      const had = this.petsShown.get(p.id);
+      if (had) had.add(key); else this.petsShown.set(p.id, new Set([key]));
+    }
+  }
   private syncPets(p: Player, here: readonly string[]): void {
     const had = this.petsShown.get(p.id);
     if (!had && here.length === 0) return;
@@ -9393,6 +9403,7 @@ export class WorldState {
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
         this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed
+        this.notePetsShown(player, cellKey, doc);
         this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
         this.payCalm(player, cellKey); // OT3-679
         this.payForkRestore(player, cellKey); // OT3-1453
