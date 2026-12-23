@@ -231,7 +231,8 @@
               const into = whole ? { buf: new Uint8Array(want), got: 0 } : part;
               if (!into.buf) into.buf = new Uint8Array(want);
               const cr = r.headers.get('content-range'), tag = tagOf(r), told = !!(bg && bg.told);
-              if (bite && (whole || !cr || !tag)) { ac.abort(); throw final('no ranges, or no version'); }
+              // Finding 2088: nor the whole file for the few bytes of a near run: up to sixteen of them at once, each kept from the file's first byte on.
+              if ((bite && (whole || !cr || !tag)) || (whole && bg && bg.near)) { ac.abort(); throw final('no ranges, or no version'); }
               // An answer that says it starts elsewhere is not used, for the rest (it was spliced on) or from the start.
               if (!whole && cr && !cr.startsWith('bytes ' + (start + into.got) + '-')) { into.got = 0; ac.abort(); throw new Error('wrong range'); }
               // Another version of the file than what is here already: never put together. Told to the game: given up.

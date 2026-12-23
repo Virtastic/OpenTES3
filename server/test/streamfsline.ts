@@ -38,7 +38,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
   const clearT = (e?: Timer) => { if (e) e.off = true; };
   const setI = (f: () => void, ms: number) => { const h = setT(() => {}, 0); const tick = () => { if (h.off) return; f(); setT(tick, ms); }; setT(tick, ms); return h; };
 
-  const perMs = mbit * 1e6 / 8 / 1000, flows = new Set<Flow>(), requests: Req[] = [], faults: number[] = [], broken = new Map<number, number>(), version = { n: 1 };
+  const perMs = mbit * 1e6 / 8 / 1000, flows = new Set<Flow>(), requests: Req[] = [], faults: number[] = [], broken = new Map<number, number>(), version = { n: 1, whole: false };
   let last = now, due: Timer | undefined;
   const pump = (f: Flow, r: Req) => {
     for (let p; f.left && f.credit >= (p = Math.min(PIECE, f.left)) - 1e-6;) { f.credit -= p; f.ready.push([r.end - f.left, p]); f.left -= p; r.got += p; }
@@ -54,7 +54,9 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     if (flows.size) due = setT(share, Math.max(0.01, Math.min(...[...flows].map((f) => Math.min(PIECE, f.left) - f.credit)) * flows.size / perMs));
   };
   const fetch = (_url: string, o: { headers: Record<string, string>; signal: AbortSignal }) => new Promise((ok, no) => {
-    const [start, to] = /bytes=(\d+)-(\d+)/.exec(o.headers.Range!)!.slice(1).map(Number) as [number, number];
+    let [start, to] = /bytes=(\d+)-(\d+)/.exec(o.headers.Range!)!.slice(1).map(Number) as [number, number];
+    const whole = version.whole; // the answer is 200 and the file from its first byte
+    if (whole) { start = 0; to = 400 * CHUNK - 1; }
     const r: Req = { start, end: to + 1, at: now, got: 0, cut: false };
     const f: Flow = { left: to + 1 - start, credit: 0, ready: [], want: null, fail: null, dead: false };
     requests.push(r); reqOf.set(f, r);
@@ -66,7 +68,8 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
       if (say) return ok({ ok: false, status: say, headers: { get: () => null } });
       share(); flows.add(f); share();
       const h: Record<string, string> = { etag: `"${version.n}"`, 'content-range': `bytes ${start}-${to}/${400 * CHUNK}` };
-      ok({ ok: true, status: 206, headers: { get: (k: string) => h[k] ?? null }, body: { getReader: () => ({
+      if (whole) delete h['content-range'];
+      ok({ ok: true, status: whole ? 200 : 206, headers: { get: (k: string) => h[k] ?? null }, body: { getReader: () => ({
         cancel: async () => {},
         read: () => new Promise((k, x) => {
           if (f.dead) return x(err);
@@ -124,7 +127,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     faults,
     /** Pieces that are answered with an HTTP status, for as long as they stand here. */
     broken,
-    /** Which version of the file the server has: its etag, from the next answer on. */
+    /** Which version of the file the server has: its etag, from the next answer on. `whole`: it knows no ranges, and answers 200. */
     version,
     now: () => now,
     file: FILE, run,
