@@ -9196,7 +9196,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 #omw-social .nv:hover{ color:var(--ink); background:rgba(70,55,34,.35); }
 #omw-social .nv.on{ color:var(--mw-text-pressed, #f3eddd); background:var(--mw-select, rgba(202,165,96,.16)); border-color:rgba(110,90,58,.6); }
 #omw-social .nv .n{ margin-left:auto; font-size:14px; color:var(--faint); }
-#omw-social .content{ flex:1; overflow-y:auto; padding:10px 14px 16px; }
+#omw-social .content{ flex:1; overflow-y:auto; padding:10px 14px 16px; overflow-wrap:break-word; }
+/* Finding 1944: a letter's head is the only place its subject stands: all of it, on as many lines as it takes. */
+#omw-social .card[data-mail] .nm{ white-space:normal; }
 #omw-social .seg{ display:inline-flex; border:1px solid var(--mw-frame-lo, #2e2416); }
 #omw-social .seg button{ background:rgba(20,15,9,.8); color:var(--faint); border:none; border-right:1px solid var(--mw-frame-lo, #2e2416); padding:4px 13px;
   cursor:pointer; font:inherit; font-size:15px; letter-spacing:.03em; }

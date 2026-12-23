@@ -81,3 +81,8 @@ test('1943: Enter and Space press the button of Social that has the focus; Enter
   assert.match(ask, /a === 'yes' && document\.activeElement === no\) a = 'no'/);
   assert.match(ask, /else yes\.focus\(/, 'the ring is on what Enter does');
 });
+
+test('1944: a letter stays in its window: a long word breaks, the subject is shown whole', opts, () => {
+  assert.equal(css('#omw-social .content')['overflow-wrap'], 'break-word');
+  assert.equal(css('#omw-social .card[data-mail] .nm')['white-space'], 'normal');
+});
