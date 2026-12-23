@@ -96,6 +96,7 @@ export async function journey(ctx) {
     a = await relog(ctx, a, 'cd-a', opts, { puppets: false });
     await a.waitFor(cellIs(DOOR.to), 180_000, 'A wakes in the High Chapel');
     await a.waitFor(stageExpr('tr_mazedband', 90), STEP, 'A\'s journal is back');
+    await a.waitFor('String(window.omw.state.restoreHold||"") !== "1"', 20_000, 'the hold on the logged-out spot is over'); // a jump inside it is undone
   } catch (e) { ended = e; }
   if (!ended) {
     await again(door, DOOR, 'the door', enters);
