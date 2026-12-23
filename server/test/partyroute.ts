@@ -13,6 +13,9 @@ import { join } from 'node:path';
 import { MW } from './esmfacts';
 import { MANIFEST, TestClient, tmpDataDir } from './helpers';
 import { contentRef, groupWorld, until, eventsOf, GROUP_CELL, type Friend } from './partygroup';
+import { Quests } from '../src/core/quests';
+
+const MISSED_MS = 300;
 
 export type Route = [string, number[]][];
 type Pack = Record<string, number>;
@@ -37,6 +40,7 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
   const tables = Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => [f, JSON.parse(readFileSync(join(dir, f), 'utf8'))]));
   const table = tables['phase-quests.json'] as Record<string, Quest>;
   const w = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 1000 }, ...(scriptClasses ? { sharing: { scriptClasses } } : {}) }, undefined, tables) /* a reload a second */;
+  const was = Quests.MISSED_AFTER_MS; Quests.MISSED_AFTER_MS = MISSED_MS; t.after(() => { Quests.MISSED_AFTER_MS = was; }); // 8 s, at every step
   const a = await w.join('Avis'), b = await w.join('Brannoc');
   w.party(a, b);
   const doc = (f: Friend) => w.server.playerStore.getCached(f.charId)!;
@@ -76,6 +80,7 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
     f.c = await TestClient.connect(w.server.port);
     t.after(() => f.c.close());
     await f.c.joinExisting(f.name);
+    f.c.sendEvent('ChargenComplete', {}); // as every page does at each login (finding 1586: somebody still in creation is credited nothing)
     f.c.sendCellChange(GROUP_CELL, 4096, 4096, 0);
     await until(() => w.server.roster.inWorld().some((p) => p.name === f.name && p.cellKey === GROUP_CELL), `${f.name} is back`);
     f.me = w.server.roster.inWorld().find((p) => p.name === f.name)!;
@@ -154,6 +159,7 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
     if (c.token) conn.sendJson({ t: 'SessionResume', token: c.token }); else conn.login('Cael', 'hunter22');
     const hi = await conn.waitJson('SessionWelcome');
     conn.sendJson({ t: 'SessionReady' });
+    conn.sendEvent('ChargenComplete', {});
     conn.sendCellChange(GROUP_CELL, 4096, 4096, 0);
     await until(() => w.server.roster.inWorld().some((p) => p.id === hi['playerId'] && p.cellKey === GROUP_CELL), 'Cael is back');
     const me = w.server.roster.inWorld().find((p) => p.id === hi['playerId'])!;
@@ -218,6 +224,8 @@ export async function playRoute(t: test.TestContext, ROUTE: Route, scriptClasses
     want.journal[quest] = stage;
     add(want.items, gives);
     await until(() => doc(a).journal?.[quest] === stage, `${what}: Avis`);
+    // Finding 1560: a step taken in a friend's first seconds back waits until their page is up.
+    await until(() => doc(b).journal?.[quest] === stage, `${what}: Brannoc's credit`, MISSED_MS + 250).catch(() => {});
     if (doc(b).journal?.[quest] !== stage) { // not given with the friend's step: it is there to be done
       own++;
       add(engine.get(b)!, gives); add(nums.get(b)!, ups);
