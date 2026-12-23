@@ -47,6 +47,15 @@ test('hysteresis: busy until held cells drop under 90 % of the budget', () => {
   assert.equal(q(95), true); // not busy again until the budget itself is reached
 });
 
+test('finding 1039: a world at a crawl is not taken for one with too few readings', () => {
+  const v = new SimAdmission({ heldCellsPerPeer: 0, minSimReal: 0.9, windowMs: 30_000 });
+  const q = (sr: number, frames: number) => v.admit({ cellKey: '1,1', held: false, rank: 0, region: 'world', loads: [load('world', 60, sr, frames)] }).ok;
+  assert.equal(q(0.136, 82), false, 'measured in November: 82 frames are the whole half minute');
+  assert.equal(q(0.136, 82), false, 'and it stays shut while that lasts');
+  assert.equal(new SimAdmission({ heldCellsPerPeer: 0, minSimReal: 0.9, windowMs: 30_000 }).admit({ cellKey: '1,1', held: false, rank: 0, region: 'world',
+    loads: [load('world', 60, 0.136, 30)] }).ok, true, 'a simulator that has just started has covered 11 s of it');
+});
+
 test('sim/real floor: needs enough frames, clears at floor + 0.05', () => {
   const v = valve(0, 0.9);
   const q = (sr: number, frames = MIN_FRAMES) => v.admit({ cellKey: '1,1', held: false, rank: 0, region: 'world', loads: [load('world', 10, sr, frames)] });

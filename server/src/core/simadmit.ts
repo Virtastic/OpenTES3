@@ -40,6 +40,7 @@
 // Both thresholds 0 (the default) = off: the world behaves exactly as before.
 
 import { isChargenCell, parseExterior } from './movement';
+import { PEER_STEP_MS } from '../peers/peerload';
 
 export interface SimAdmitSettings {
   /** Busy at this many held cells on one peer. 0 = no cell budget. */
@@ -51,8 +52,10 @@ export interface SimAdmitSettings {
 }
 
 export const SIM_ADMIT_DEFAULTS: Readonly<SimAdmitSettings> = { heldCellsPerPeer: 0, minSimReal: 0, windowMs: 30_000 };
-/** Fewer frames than this in the window = no verdict from sim/real (a peer just started). */
+/** Fewer frames than this in the window = no verdict from sim/real (a peer just started), unless they fill
+ *  most of it: finding 1039, a world at 0.136 has 82 frames in 30 s, and the valve took that for "too few". */
 export const MIN_FRAMES = 100;
+const MIN_COVERED = 2 / 3;
 const CLEAR_CELLS = 0.9;
 const CLEAR_SIM_REAL = 0.05;
 
@@ -133,7 +136,8 @@ export class SimAdmission {
     const budget = this.s.heldCellsPerPeer;
     // OT3-1063 finding 551: a peer that holds nothing is not busy, whatever its last seconds of load
     // looked like (sim/real is judged for the players it would slow down, and there are none).
-    const sr = l.heldCells > 0 && l.recent !== undefined && l.recent.frames >= MIN_FRAMES ? l.recent.simReal : undefined;
+    const sr = l.heldCells > 0 && l.recent !== undefined && l.recent.simReal > 0
+      && (l.recent.frames >= MIN_FRAMES || l.recent.frames * PEER_STEP_MS / l.recent.simReal >= this.s.windowMs * MIN_COVERED) ? l.recent.simReal : undefined;
     let now: 'cells' | 'sim_real' | undefined;
     // OT3-1063 finding 659: holding nothing, it slows nobody down: its last half minute is the load of
     // the cells somebody has just left (live: the only player of an empty world was sent to the queue).
