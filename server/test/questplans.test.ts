@@ -1093,7 +1093,7 @@ test('a quest whose only written stage has no journal entry is played all the sa
 test('a speaker who wants to see a weapon drawn gets it drawn, not the local (co_5 60: Elberoth\'s saber)', () => {
   const p = run([...quest('q_sab', [60], 60), scpt('barosc', 'begin barosc\nshort saberout\nif ( GetDistance Player < 512 )\nif ( player->GetWeaponDrawn == 1 )\nif ( player->HasItemEquipped "steel saber_e" == 1 )\nset saberout to 1\nendif\nelse\nset saberout to 0\nendif\nendif\nend'),
     dial('his saber', 0), info({ id: 's', actor: 'baro', conds: [['03sX0saberout', 1]], result: 'Journal q_sab 60' }), npc('baro', { script: 'barosc' }), ...hall('baro')]).byId;
-  assert.deepEqual(p.q_sab.steps.map((s: Any) => s.seams), [[{ k: 'worn', id: 'steel saber_e', npc: 'baro', name: 'saberout', drawn: true }]], JSON.stringify(p.q_sab.steps));
+  assert.deepEqual(p.q_sab.steps.map((s: { seams?: unknown }) => s.seams), [[{ k: 'worn', id: 'steel saber_e', npc: 'baro', name: 'saberout', drawn: true }]], JSON.stringify(p.q_sab.steps));
 });
 
 test('a script that counts days says how many, and what it sets with the stage (hr_stronghold 70: Stronghold 1 brings Bugdul)', () => {
