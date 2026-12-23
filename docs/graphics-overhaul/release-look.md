@@ -92,7 +92,7 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 
 **Also visible, not looks:** archers who aim, the dead who lie still, doors that stay open, magic on friends, the figure in the inventory window on WebGPU, the land in bad weather on WebGL2 ([`differs-from-the-original.md`](differs-from-the-original.md)).
 
-**In the build but off, so not to be promised:** `wind` (measured tonight), `lowfog`, `lavalight`; `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass. **On since the maintainer's yes of 23 December, 19:40 UTC:** `daycolour`, `peoplecap`, `roomshape`, `suncap` on every setting, `rainlite` on low.
+**In the build but off, so not to be promised:** `wind` (measured tonight), `lowfog`, `lavalight`; `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass. **On since the maintainer's yes of 23 December, 19:40 UTC:** `daycolour` and `peoplecap` on every setting, `roomshape` on low and high, `suncap` on low, medium and built-in graphics, `rainlite` on low.
 
 **Never tell players that these were mended.** They were faults of looks that no player has had yet: the white small map, surf on the creek, the grey veil before the sky, stripes on walls, shade counted twice, grey boxes round raindrops, pink lamps, the turquoise creek, leather that shone like steel.
 

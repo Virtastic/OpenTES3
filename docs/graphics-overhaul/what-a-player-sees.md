@@ -35,8 +35,8 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 | Shadows of houses and trees | - | yes, coarser | yes | yes | seen |
 | Skies are bluer, moss is greener | yes | yes | yes | yes | seen on low, medium and high |
 | Indoors, a torch in the hand glares less | yes | yes | yes | yes | seen on high, round the flame; that the holder's face and hand keep their colour is computed only, **so not for the notes** |
-| Tombs and ruins show more of their shape; their dark sides are about a fifth darker | yes | yes | yes | yes | seen on low and high; medium runs the same lines of the engine (read) |
-| Snow on Solstheim no longer burns to plain white at noon | yes | yes | only without HDR | only without HDR | seen on low and on a laptop's settings |
+| Tombs and ruins show more of their shape; their dark sides are 13 to 24% darker | yes | yes | - | yes | seen on low and high; no picture from medium, so off there |
+| Snow on Solstheim no longer burns to plain white at noon | yes | yes | only without HDR | - | seen on low and on a laptop's settings |
 | Fewer drop rings on the sea in rain (it saves time, nobody misses them) | yes | - | - | - | seen |
 | No red flash when hit, if the computer asks for reduced motion | yes | yes | yes | yes | read and tested, no picture |
 | Friends drawn far away, at most | 8 | 24 | 24 | 256 | measured on low |

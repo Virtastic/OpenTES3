@@ -1,6 +1,6 @@
 # To build: rows 1 and 3 of the January plan (pass 358)
 
-OT3-1065, notes only, 2026-12-23. Read on the integration tip `7b60cefda`. **There is nothing to build: the engine and shader work is done and in the build. What is left is one word per look on the page, one word in a test, and a yes.** **Done on 23 December** for `daycolour`, `suncap`, `peoplecap` and `roomshape` (branch `ot3-fan-looks-on`); `lowfog` stays off.
+OT3-1065, notes only, 2026-12-23. Read on the integration tip `7b60cefda`. **There is nothing to build: the engine and shader work is done and in the build. What is left is one word per look on the page, one word in a test, and a yes.** **Done on 23 December** for `daycolour`, `suncap`, `peoplecap` and `roomshape` (branch `ot3-fan-looks-on`), `roomshape` on low and high only, `suncap` not on high with a separate card; `lowfog` stays off.
 Rows 4 (`wind`) and 6 (`shore`) of the plan are switched on the same way, see section 4.
 
 ## 1. The change

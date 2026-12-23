@@ -94,7 +94,7 @@ How trees and candles look also depends on the files that go live with the relea
 
 **Measured on the test card, a whole frame of graphics time:** high outdoors 4.7 to 5.7 ms, rooms 3.5 to 4.2; low 1.6 to 1.9. `contact`, `daycolour` and `suncap` change it by less than the scatter.
 
-**Looks with a switch, and what their pictures show.** On since the maintainer's yes of 23 December, 19:40 UTC: `suncap`, `daycolour`, `peoplecap`, `roomshape` (every setting), `rainlite` (low). Off: `lavalight`, `lowfog`; `wind` waits for tonight's measurement:
+**Looks with a switch, and what their pictures show.** On since the maintainer's yes of 23 December, 19:40 UTC: `daycolour`, `peoplecap` (every setting), `roomshape` (low and high), `suncap` (low, medium, built-in graphics), `rainlite` (low). Off: `lavalight`, `lowfog`; `wind` waits for tonight's measurement:
 
 | switch | what the pair shows | advice |
 |---|---|---|
