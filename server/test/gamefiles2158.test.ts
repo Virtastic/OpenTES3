@@ -90,3 +90,22 @@ test('2158: a folder without the game is still named as such', opts, async () =>
     assert.deepEqual(r.sent, {}); assert.equal(r.ready, true); assert.match(r.note, /Pick the folder that holds Morrowind\.esm/, browser);
   }
 });
+
+test('2159: Morrowind without its expansions: told what is needed, not to pick the folder they just picked', opts, async () => {
+  for (const browser of ['chromium', 'firefox'] as const) {
+    for (const [has, lacks] of [[['Morrowind.esm'], /Tribunal and Bloodmoon/], [['Morrowind.esm', 'Tribunal.esm'], /Bloodmoon/]] as const) {
+      const r = await give(browser, Object.fromEntries(has.map((n) => [n, 'good'])));
+      assert.deepEqual(r.sent, {}); assert.equal(r.ready, true);
+      assert.match(r.note, lacks, browser); assert.match(r.note, /expansion/); assert.match(r.note, /Game of the Year/);
+      assert.doesNotMatch(r.note, /Pick the folder that holds Morrowind\.esm/, `${browser}: that is the folder they picked`);
+    }
+  }
+});
+
+test('2159: Morrowind.esm sent by an earlier try is not said to be in the folder picked now', opts, async () => {
+  for (const files of [{ 'photos/a.jpg': 'x' }, { 'Tribunal.esm': 'good' }] as Files[]) {
+    const r = await give('firefox', files, ['morrowind.esm']);
+    assert.deepEqual(r.sent, {}); assert.equal(r.ready, true); assert.doesNotMatch(r.note, /Morrowind is in that folder/); assert.match(r.note, /Bloodmoon/);
+  }
+  assert.doesNotMatch((await give('chromium', { 'Tribunal.esm': 'good' }, ['morrowind.esm'])).note, /Morrowind is in that folder/);
+});

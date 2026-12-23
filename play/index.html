@@ -8029,6 +8029,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  }
                  return have.indexOf(k)===-1 && !core[k];
                });
+               // Finding 2159: the folder is right, the game is without its expansions (the first discs, or a part left out).
+               if (missing.length && core['morrowind.esm']
+                   && missing.every(function(m){ return /^(tribunal|bloodmoon)\.esm$/i.test(m.name); })){
+                 var gone=missing.map(function(m){ return m.name.replace(/\.esm$/i,''); });
+                 wiz.note('Morrowind is in that folder, but '+gone.join(' and ')+(gone.length>1 ? ' are' : ' is')
+                   +' not. This server also needs '+(gone.length>1 ? 'these two expansions' : 'this expansion')
+                   +'. The Game of the Year edition has both. If you own '+(gone.length>1 ? 'them' : 'it')
+                   +' on a separate disc, install '+(gone.length>1 ? 'them' : 'it')+' first, then choose the folder again.','err');
+                 busy=false; pick.disabled=false; pick.focus(); if (alt) alt.style.display='';
+                 return;
+               }
                if (missing.length){
                  wiz.note('That folder is missing: '+missing.map(function(m){return m.name;}).join(', ')
                    +'. Pick the folder that holds Morrowind.esm (usually "Data Files").','err');
