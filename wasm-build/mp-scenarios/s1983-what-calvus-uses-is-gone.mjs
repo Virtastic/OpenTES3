@@ -7,7 +7,7 @@
 // The play (retail Tribunal, the Royal Palace; one player, nobody else is needed):
 //   1. A hires him in the courtyard (s1981's lines), walks with him through the reception area into the basement, where
 //      nobody stands (a guard goes for any creature that fights: there is one in the courtyard), and gives him a steel longbow, 12 iron arrows and 3 potions of fire shield.
-//   2. A goes to the far end; a scamp appears beside them (it attacks on sight) and A strikes nothing. He drinks and shoots until it is dead.
+//   2. A goes to the far end; an alit appears beside them (it attacks on sight) and A strikes nothing. He drinks and shoots until it is dead.
 //   3. Every arrow and potion the sim peer said he used is off his pack: the share shows what is left, no more, no less.
 //   4. A logs in again. He is stood up anew from the pack: still what was left.
 //   5. A takes it all back: A holds what they had, less what he used.
@@ -18,11 +18,13 @@
 // reception area to A. If he uses nothing the run says "nothing was tested".
 // If he only drinks, or only shoots, it says so and the count still has to be right for what he used.
 // FOUND BY IT on 60271e3a (2026-12-23): finding 2104 (A is alone, so the courtyard is let go behind them and he lost his row at the first door)
-// and 2105 (the scamp is A's private enemy, and he stood by). Both need the peer image that has them.
-// SEAMS: the 400 gold is a script's AddItem, his things are given by hook and moved by the share: hooks, the scamp is
+// and 2105 (the enemy is A's private one, and he stood by). Both need the peer image that has them.
+// NOT A SCAMP: a scamp is immune to normal weapons, and bow, arrows and broadsword are all normal. The combat AI rates them 0 and he fights with
+// his fists, which only tire it: 46 blows, 10 hits, and it stood after 120 s (65b8c54f, 2026-12-23). The plan test asks for an enemy without that.
+// SEAMS: the 400 gold is a script's AddItem, his things are given by hook and moved by the share: hooks, the alit is
 // placed as a script's PlaceAtPC is (scriptspawn:), A's health.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Peer (server and Lua) with finding 751. About 9
-// minutes. Unrun at commit time. s1983plan.test.ts holds the things, the scamp, the doors and the empty basement to the
+// minutes. Unrun at commit time. s1983plan.test.ts holds the things, the alit, the doors and the empty basement to the
 // retail data.
 import assert from 'node:assert/strict';
 import { BOOT, realTables, rowOf, srvEvents, standingExpr } from './_phase.mjs';
@@ -40,7 +42,7 @@ export const HALL = 'Mournhold, Royal Palace: Reception Area', CELLAR = 'Mournho
 /** Beside the courtyard's door to the hall, beside the hall's door to the basement (each where the way back puts a
  *  player down), and the far end of the basement. */
 export const AT = { court: { x: 907, y: 217, z: 3780 }, hall: { x: -254, y: -220, z: -298 }, far: { x: 740, y: 330, z: -126 } };
-export const BOW = 'steel longbow', FOE = 'scamp';
+export const BOW = 'steel longbow', FOE = 'alit';
 export const GIVEN = { 'iron arrow': 12, p_fire_shield_s: 3 };
 const FIGHT_MS = 120_000, QUIET_MS = 8_000; // the peer looks every 2 s
 
@@ -104,17 +106,17 @@ export default async function run(ctx) {
 
   // --- 2. the fight.
   await snap(a, AT.far);
-  await ctx.sleep(1_500); // he is on his way: the scamp is out of his sword's reach
+  await ctx.sleep(1_500); // he is on his way: the enemy is out of his sword's reach
   const since = Date.now();
   await a.cmd(`scriptspawn:${FOE}`);
-  await a.waitFor(standingExpr(FOE), 60_000, 'the scamp stands beside A');
+  await a.waitFor(standingExpr(FOE), 60_000, `the ${FOE} stands beside A`);
   let over = false;
   for (const until = Date.now() + FIGHT_MS; !over && Date.now() < until;) { await ctx.sleep(1_000); const r = await rowOf(a, FOE); over = !r || r.dead === true; }
   const ai = over ? '' : await aiProbe(a, REC).catch((e) => e.message);
   let used = usedSince(ctx, since);
   for (let same = Date.now(); Date.now() - same < QUIET_MS;) { await ctx.sleep(1_000); const u = usedSince(ctx, since); if (words(u) !== words(used)) { used = u; same = Date.now(); } }
-  ctx.log(`the scamp ${over ? 'is dead' : 'still stands'} after ${Math.round((Date.now() - since) / 1000)} s; he used ${words(used)}`);
-  assert.ok(over, `the scamp outlived ${FIGHT_MS / 1000} s of him (${words(used)} used; followprobe: ${ai}): the counts below would move`);
+  ctx.log(`the ${FOE} ${over ? 'is dead' : 'still stands'} after ${Math.round((Date.now() - since) / 1000)} s; he used ${words(used)}`);
+  assert.ok(over, `the ${FOE} outlived ${FIGHT_MS / 1000} s of him (${words(used)} used; followprobe: ${ai}): the counts below would move`);
   const [arrow, potion] = Object.keys(GIVEN);
   assert.ok(used[arrow] + used[potion] > 0, `he used nothing: nothing was tested (either he never fought, or the peer says nothing: finding 751)`);
   if (!used[arrow] || !used[potion]) ctx.log(`WARNING: he ${used[arrow] ? 'only shot' : 'only drank'}; the other half of finding 751 was not tested`);
