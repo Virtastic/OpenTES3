@@ -29797,6 +29797,61 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- Finding 1531: a thing taken from the world keeps that place's number in the pack. Word about the place (a quest script deletes,
+-- moves or switches it off, now or in a cell state) must not reach the copy in the pack.
+print('objects.lua -- finding 1531: word about a place in the world does not reach what was taken from it')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local mpm = package.loaded['openmw.mp']
+  package.loaded['openmw.util'].transform = package.loaded['openmw.util'].transform or { rotateZ = function() return {} end }
+  package.loaded['openmw.util'].vector3 = package.loaded['openmw.util'].vector3 or function(x, y, z) return { x = x, y = y, z = z } end
+  local W, files, lookup = env.world, env.core.contentFiles.list, env.world.getObjectByFormId
+  env.core.contentFiles.list = { 'morrowind.esm' }
+  local moved, removed, held = 0, 0, 0
+  local ring = { id = 'ring1531', recordId = 'ring_1531', contentFile = 'morrowind.esm', count = 1, enabled = true, cell = nil }
+  ring.isValid = function() return true end
+  ring.teleport = function() moved = moved + 1 end
+  ring.remove = function() removed = removed + 1 end
+  W.getObjectByFormId = function() return ring end
+  env.core.getFormId = env.core.getFormId or function(_, index) return index end
+  local holdWas, releaseWas = mpm.holdView, mpm.releaseView
+  mpm.holdView = function() held = held + 1 end
+  mpm.releaseView = function() return false end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { position = { x = 0, y = 0, z = 0 } } end, ownCellKeyFn = function() return '0,0' end,
+    ownIdFn = function() return 1 end, placeholderItemFn = function() return 'mp_placeholder' end, noticeFn = function() end })
+  local H = objects.handlers
+  local function round()
+    moved, removed, held, ring.enabled = 0, 0, 0, true
+    local off = {}
+    H.MP_ObjectMove({ ref = ring, cellKey = '0,0', x = 1, y = 2, z = 3, byId = 0 })
+    H.MP_ObjectEnabled({ ref = ring, cellKey = '0,0', enabled = false, byId = 0 })
+    off.live = ring.enabled == false; ring.enabled = true
+    H.MP_WorldCellState({ cellKey = '0,0', disabled = { 'c:42:0' } })
+    off.state = ring.enabled == false; ring.enabled = true
+    H.MP_WorldCellState({ cellKey = '0,0', hold = { ['c:42:0'] = true } })
+    off.hold = ring.enabled == false; ring.enabled = true
+    H.MP_ObjectDelete({ ref = ring, cellKey = '0,0', byId = 0 })
+    return off
+  end
+  local off = round()
+  check('finding 1531: control: lying in the world it is moved, switched off, held and deleted',
+    moved == 1 and off.live and off.state and off.hold and held == 1 and removed == 1,
+    string.format('%d %s %s %s %d %d', moved, tostring(off.live), tostring(off.state), tostring(off.hold), held, removed))
+  ring.parentContainer = { id = 'player' }
+  off = round()
+  check('finding 1531: in the pack it is not deleted', removed == 0, removed)
+  check('finding 1531: ...nor carried out of the pack', moved == 0, moved)
+  check('finding 1531: ...nor switched off, live or by a cell state', not off.live and not off.state and not off.hold and held == 0,
+    string.format('%s %s %s %d', tostring(off.live), tostring(off.state), tostring(off.hold), held))
+  mpm.holdView, mpm.releaseView = holdWas, releaseWas
+  W.getObjectByFormId, env.core.contentFiles.list = lookup, files
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-611 (s426): a reconnect keeps the net objects it had. objects.reset() used to forget them while
 -- they stayed in the world, so the rejoin's cell state placed a second copy of each. An author's own
 -- chest of a dynamic record came back as a placeholder item, with the real chest orphaned beside it,

@@ -169,7 +169,11 @@ end
 -- Every network enable/disable goes through here: the mute first, then the (deferred) apply.
 -- OT3-1580: obj.id -> true once a network apply set the ref this session (undoPreRestoreToggle).
 local netApplied = {}
+-- Finding 1531: never the copy in a pack. A thing taken from the world keeps that place's number (inWorld), so word about the
+-- place found it: switched off in the pack, it was invisible once laid down.
 local function applyEnabled(obj, want)
+    local okP, parent = pcall(function() return obj.parentContainer end)
+    if okP and parent ~= nil then return end
     netApplied[obj.id] = true
     noteEcho(obj, want) -- OT3-1027: before the watch moves (it reads the last queued value)
     enableWatch[obj.id] = want
@@ -2420,6 +2424,8 @@ handlers.MP_ObjectDelete = function(data)
     -- keyed on the object id read as our stale echo and left the item lying on our screen
     -- after they had it in their pocket. Trading back within the guard window did exactly this.
     if isOwnEcho(data) or (data.net ~= nil and recentTakes[data.net]) then return end
+    -- Finding 1531: a place in the world, not what we took from it. By net id it is meant: someone else has that thing.
+    if data.net == nil and not inWorld(obj) then return end
     local netId = objIdToNet[obj.id]
     if netId then
         netToObj[netId] = nil
@@ -2538,7 +2544,7 @@ handlers.MP_VariantRehome = function(data) variants.rehome(data) end
 handlers.MP_ObjectMove = function(data)
     if isOwnEcho(data) then return end
     local obj = resolveBody(data)
-    if not obj then return end
+    if not obj or not inWorld(obj) then return end -- finding 1531: not out of a pack
     retry.teleport(obj, cellArgFor(data.cellKey), util.vector3(data.x, data.y, data.z), nil,
         { rotation = util.transform.rotateZ(data.rotZ or 0) })
 end
@@ -2604,7 +2610,7 @@ end
 handlers.MP_ObjectEnabled = function(data)
     if isOwnEcho(data) then return end
     local obj = resolveBody(data)
-    if not (obj and obj:isValid()) then return end
+    if not (obj and obj:isValid() and inWorld(obj)) then return end -- finding 1531
     local want = data.enabled ~= false
     sayActorEnabled(obj, want, 'ObjectEnabled')
     -- A PROPERTY, NOT A METHOD. A global script turns a ref on and off by assigning
@@ -3340,7 +3346,7 @@ handlers.MP_WorldCellState = function(data)
     for refKey, own in pairs(hold) do -- finding 812: the other way round in the world we see
         guard.entry('WorldCellState.hold', function()
             local obj = resolveRefKey(refKey)
-            if obj and obj:isValid() then
+            if obj and obj:isValid() and inWorld(obj) then -- finding 1531
                 holdView(obj, own, data.cellKey)
                 applyEnabled(obj, own ~= true)
             end
