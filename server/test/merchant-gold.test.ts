@@ -39,9 +39,9 @@ async function open(c: TestClient): Promise<number | undefined> {
 }
 
 let opSeq = 0;
-async function goldOp(c: TestClient, goldDelta: number): Promise<{ ok: boolean; reason?: string }> {
+async function goldOp(c: TestClient, goldDelta: number, fee?: true): Promise<{ ok: boolean; reason?: string }> {
   const opId = ++opSeq;
-  c.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId, op: 'gold', goldDelta });
+  c.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId, op: 'gold', goldDelta, ...(fee ? { fee } : {}) });
   return (await c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean; reason?: string };
 }
 
@@ -326,4 +326,24 @@ test('finding 040: a dropped purchase raises the purse; a trade with a refused i
   const c = await joined(server.port, 'Carol');
   t.after(() => c.close());
   assert.equal(await open(c), 530, 'no settle for a trade whose item op failed');
+});
+
+// OT3-1063 finding 1692: a swap that comes out even moves no purse, so its BarterDone stood unused for 20 s and the
+// training bought after it was judged by it: refused as exceeds_paid and noted. On a slow line the fee came before the
+// purse op of the sale just made, and used up the BarterDone that sale needed.
+test('finding 1692: a service fee is not judged by the trade before it, and does not use it up', async (t) => {
+  const server = await boot(t, { merchantPurse: 'shared' });
+  const a = await joined(server.port, 'Alice');
+  t.after(() => a.close());
+  await open(a);
+  a.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 200 }] });
+  await talk(a);
+  barter(a, 0);
+  assert.equal((await goldOp(a, 60, true)).ok, true, 'the fee after an even swap');
+  assert.equal(await open(a), 560);
+  barter(a, 100);
+  assert.equal((await goldOp(a, 60, true)).ok, true, 'the fee that overtook the sale');
+  assert.equal((await goldOp(a, -100)).ok, true, 'the sale is paid all the same');
+  assert.equal(await open(a), 520);
+  assert.equal((await goldOp(a, -100, true)).ok, false, 'a fee never takes gold out');
 });

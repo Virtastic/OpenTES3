@@ -24849,10 +24849,34 @@ do
     and done[1].got[1].n == 2 and done[1].cellKey == '0,0')
   objects.onBarterClose()
   check('...and only once', #sent('BarterDone') == 1)
+  do -- finding 1692: a training fee says it is no trade's purse op; a barter's does not
+    local function gold() local g = sent('ContainerOpRequest') return g[#g] end
+    objects.sendGoldOp(merchant, 60, true)
+    check('finding 1692: a service fee is marked', gold().goldDelta == 60 and gold().fee == true)
+    local purse, realGold, realIs, realBox = 500, ty.Actor.getBarterGold, ty.Actor.objectIsInstance, ty.Container
+    ty.Actor.getBarterGold = function() return purse end
+    ty.Actor.objectIsInstance = function(o) return o == merchant end
+    ty.Container = { objectIsInstance = function() return false end }
+    local settled = {}
+    local realCheck = objects.barterSettleCheck
+    objects.barterSettleCheck = function(w) settled[#settled + 1] = w end
+    for _, mode in ipairs({ 'Training', 'Barter' }) do
+      objects.onBarterOpen(merchant, mode)
+      env.advance(2)
+      objects.tick(env.now())
+      purse = purse + 40
+      objects.onBarterClose()
+    end
+    ty.Actor.getBarterGold, objects.barterSettleCheck = realGold, realCheck
+    ty.Actor.objectIsInstance, ty.Container = realIs, realBox
+    check('finding 1692: ...by the window it was paid in', #settled == 2 and settled[1].fee == true and settled[2].fee == false
+      and settled[1].goldDelta == 40, #settled)
+  end
+  local barters = #sent('BarterDone')
   objects.onBarterOpen(merchant, 'Container') -- pickpocketing: the container path reports it
   env.setInventory({ { recordId = 'gold_001', count = 40 }, { recordId = 'ring', count = 1 } })
   objects.onBarterClose()
-  check('a non-Barter window sends no BarterDone', #sent('BarterDone') == 1)
+  check('a non-Barter window sends no BarterDone', #sent('BarterDone') == barters)
   local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('player.lua tells the global which window opened; global passes it on',

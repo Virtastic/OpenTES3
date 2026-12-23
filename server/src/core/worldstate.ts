@@ -8579,12 +8579,12 @@ export class WorldState {
    *  by at least as much), and never below 0; at most GOLD_OPS_PER_MIN. Refused ops change
    *  nothing (the client's local figure is corrected by the next ContainerState). */
   private merchantGold(player: Player, cont: CellDoc['containers'][string], ref: ObjRef, cellKey: string,
-    goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void, dropped = false): void {
+    goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void, dropped = false, feeOnly = false): void {
     // OT3-1063 finding 040: the purse op of a barter the server already settled when the session
     // dropped (settleDroppedBarter), sent late by the same client once its session resumed: it is
     // that same trade, so it is answered as landed and changes nothing (a sale's fall would be
     // refused as no_barter and noted; a purchase's rise would be paid twice).
-    if (!player.system && !dropped && player.charId) {
+    if (!player.system && !dropped && !feeOnly && player.charId) {
       const d = this.droppedBarters.get(player.charId);
       const bd = player.lastBarter;
       const ownPair = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS;
@@ -8602,14 +8602,18 @@ export class WorldState {
     // OT3-539: the claim is the client's own, so it counts only up to gold the server saw in the
     // pack: what it holds now, or held before a recent snapshot showed it fall (the payment
     // itself). No pack doc to judge by (never treated as guilt): the claim as stated.
-    const bd = player.lastBarter;
+    // Finding 1692: `feeOnly`: the client says no Barter window made this rise (training, a spell, a repair, a trip).
+    // The trade before it is another matter: an even swap sends no purse op of its own, and a sale's waits for its
+    // items' answers. Judged by that trade, the fee was refused, or it used up the sale's half. A fee is held to the
+    // pack like any other (feepair.ts), so the word buys nothing.
+    const bd = feeOnly ? undefined : player.lastBarter;
     const claimed = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS ? Math.max(0, -bd.gold) : 0;
     const heldGold = claimed > 0 ? this.heldCount?.(player, GOLD) : undefined;
     const peak = player.goldPeak && Date.now() - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
     const paidIn = heldGold === undefined ? claimed : Math.min(claimed, Math.max(heldGold, peak));
     // OT3-585: what the server saw this player sell here since the last purse op (closed by this one).
-    const sale = player.system || this.goldCheck === 'off' ? undefined : this.closeSaleTally(player, ref.key, Date.now());
-    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta, sale, dropped);
+    const sale = player.system || feeOnly || this.goldCheck === 'off' ? undefined : this.closeSaleTally(player, ref.key, Date.now());
+    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta, sale, dropped, feeOnly);
     if (why) {
       metrics.merchantGoldRefused.inc({ why, mode: this.goldCheck });
       log('warn', 'world.merchant_gold_refused', { by: player.name, account: player.accountKey, goldDelta, why, mode: this.goldCheck, cellKey });
@@ -8756,7 +8760,7 @@ export class WorldState {
   }
 
   /** Why this purse op is not one a barter/service makes, or undefined. Off: never. */
-  private goldOpRefusal(player: Player, key: string, goldDelta: number, sale?: { sold: number }, dropped = false): string | undefined {
+  private goldOpRefusal(player: Player, key: string, goldDelta: number, sale?: { sold: number }, dropped = false, feeOnly = false): string | undefined {
     if (this.goldCheck === 'off') return undefined;
     const now = Date.now();
     const w = player.goldOpWindow && now - player.goldOpWindow.at < 60_000 ? player.goldOpWindow : { at: now, n: 0 };
@@ -8764,7 +8768,7 @@ export class WorldState {
     player.goldOpWindow = w;
     if (w.n > GOLD_OPS_PER_MIN) return 'rate';
     const bd = player.lastBarter;
-    const paired = bd && bd.key === key && now - bd.at <= BARTER_PAIR_MS ? bd : undefined;
+    const paired = !feeOnly && bd && bd.key === key && now - bd.at <= BARTER_PAIR_MS ? bd : undefined;
     // Finding 1501: nor does a trade said again after a dead line have its talk any more (bounded below by what it says).
     const again = paired !== undefined && (player.replaysUntil ?? 0) > now;
     if (!dropped && !again && !this.talkingTo?.(key, player.id)) return 'not_talking'; // a dropped session's talk is released
@@ -9007,7 +9011,7 @@ export class WorldState {
       return;
     }
     if (isGold) {
-      this.merchantGold(player, cont, ref, cellKey, goldDelta ?? 0, reply);
+      this.merchantGold(player, cont, ref, cellKey, goldDelta ?? 0, reply, false, body.get('fee') === true && (goldDelta ?? 0) > 0);
       if (packOf) this.followerPacks!.touch(packOf.owner);
       return;
     }

@@ -1937,7 +1937,7 @@ local function settleBarter(w)
         print(string.format('[mp] barter settled: purse %+d, %+d gold back to the player for refused items', send, toPlayer))
         if deps.noticeFn and toPlayer > 0 then deps.noticeFn(l10n.msg('cl.barter.gold_returned', { gold = guard.int(toPlayer) })) end
     end
-    if send ~= 0 and w.obj and w.obj:isValid() then objects.sendGoldOp(w.obj, send) end
+    if send ~= 0 and w.obj and w.obj:isValid() then objects.sendGoldOp(w.obj, send, w.fee) end
 end
 function objects.barterSettleCheck(w)
     if not w or not w.closed or w.settled then return end
@@ -1994,6 +1994,7 @@ function objects.onBarterClose()
                 local okg, nowGold = pcall(function() return types.Actor.getBarterGold(watch.obj) end)
                 if okg and type(nowGold) == 'number' then
                     watch.closed, watch.goldDelta = true, math.floor(nowGold - watch.gold)
+                    watch.fee = not (session and session.barter)
                     watch.deadline = now + BARTER_SETTLE_S
                     objects.barterSettleCheck(watch)
                 end
@@ -4244,7 +4245,8 @@ end
 -- Direct-address variant for test commands driving a container we only know by netId.
 -- Merchant purse delta. Same addressing and refusal protocol as a take/put, so it inherits the
 -- chargen-cell and unaddressable guards rather than needing its own.
-function objects.sendGoldOp(obj, delta)
+-- `fee` (finding 1692): the window was no Barter, so the server must not judge it by the trade before it.
+function objects.sendGoldOp(obj, delta, fee)
     if delta == 0 then return nil end
     if isChargenCell(cellKeyOfObj(obj)) then return nil end
     local addr = addrOf(obj)
@@ -4253,7 +4255,7 @@ function objects.sendGoldOp(obj, delta)
         return nil
     end
     opCounter = opCounter + 1
-    local body = { opId = opCounter, op = 'gold', goldDelta = delta, cellKey = cellKeyOfObj(obj) }
+    local body = { opId = opCounter, op = 'gold', goldDelta = delta, cellKey = cellKeyOfObj(obj), fee = fee or nil }
     for k, v in pairs(addr) do body[k] = v end
     outbox.send('ContainerOpRequest', body) -- OT3-278: the item already moved here
     return opCounter
