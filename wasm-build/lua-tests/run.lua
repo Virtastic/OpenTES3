@@ -7145,6 +7145,40 @@ do
     check('OT3-2774: control: one that waits is tried until it is done', waited > 1 and tries == waited + 1, waited .. '/' .. tries)
     sh.equipWhenReady = real
   end
+  -- Finding 1902: who has a weapon out when we come has it in the hand; who takes it out later draws it.
+  do
+    local mpT, act, stance, said = package.loaded['openmw.mp'], package.loaded['openmw.types'].Actor, 0, {}
+    local realGet, realSet = act.getStance, act.setStance
+    act.getStance = function() return stance end
+    act.setStance = function(_, s) stance = s; said[#said + 1] = 'stance ' .. s end
+    mpT.standReady = function(o) said[#said + 1] = o == me.object and 'ready' or 'ready for whom?' end
+    local function meet(flags)
+      package.loaded['scripts.mp.interp'] = nil
+      local p = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+      p.engineHandlers.onInit({ actorKey = 'o:drawn' })
+      me.position, stance, said = v3(0, 0, 0), 0, {}
+      local function pose(f, seconds)
+        local t0 = now
+        while now < t0 + seconds do
+          while nextPose <= now - 0.05 do
+            p.eventHandlers.MP_Pose({ x = 0, y = 0, z = 0, yaw = 0, pitch = 0, flags = f, t = now })
+            nextPose = nextPose + 0.05
+          end
+          p.engineHandlers.onUpdate(dt)
+          now = now + dt
+        end
+      end
+      pose(flags, 0.5)
+      return pose
+    end
+    meet(16)
+    check('finding 1902: a weapon that was out when we came is in the hand at once', table.concat(said, ',') == 'ready,stance 1', table.concat(said, ','))
+    local pose = meet(0)
+    check('finding 1902: nothing is said of one who stands at ease', #said == 0, table.concat(said, ','))
+    pose(16, 0.5)
+    check('finding 1902: ...and the weapon they take out later is drawn, as ever', table.concat(said, ',') == 'stance 1', table.concat(said, ','))
+    act.getStance, act.setStance, mpT.standReady = realGet, realSet, nil
+  end
   -- a FRIEND's puppet (playerId, no actorKey) is never far-snapped: on a slow link it trails farther
   -- than 128 u for seconds, and the pop is worse than the lag (s172 #180: five snaps in one walk)
   do

@@ -51,6 +51,11 @@ namespace MWMP
     /** Finding 1467 (pagefight.hpp): a blow or a spell of this engine does nothing to this body, marked or not yet. */
     bool isHurtElsewhere(const MWWorld::Ptr& target);
 
+    /** Finding 1902: this copy had its weapon (or its hands, or a spell) ready before this player came. Its next drawing is
+     *  not played (CharacterController::updateWeaponState): the weapon is in the hand, as for a body loaded that way. Once. */
+    void noteStandsReady(ESM::RefNum ref);
+    bool takeStandsReady(ESM::RefNum ref);
+
     /** Findings 1433, 1901 (pagefight.hpp judgesOwnFights): false for a page's copy of the simulator's actor, marked or not
      *  yet: the simulator decides whom it fights. */
     bool judgesItsFights(const MWWorld::Ptr& actor);

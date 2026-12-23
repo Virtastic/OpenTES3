@@ -1007,6 +1007,11 @@ namespace MWMP
             if (obj.is<MWLua::Object>())
                 forgetOwnFight(obj.as<MWLua::Object>().id());
         };
+        // Finding 1902: said once, by a copy's first pose, right before its stance is set.
+        api["standReady"] = [](const sol::object& obj) {
+            if (obj.is<MWLua::Object>())
+                noteStandsReady(obj.as<MWLua::Object>().id());
+        };
         // Finding 1433: the server has granted a talk, so the simulator's actor does not fight us; our copy
         // stops too, or Npc::activate refuses ("in combat"). True when it held such a fight. A page's only.
         api["endFightWithUs"] = [](const sol::object& obj) -> bool {

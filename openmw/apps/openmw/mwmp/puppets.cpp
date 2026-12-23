@@ -128,6 +128,26 @@ namespace MWMP
         }
     }
 
+    namespace
+    {
+        std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& standsReady()
+        {
+            static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void noteStandsReady(ESM::RefNum ref)
+    {
+        if (isPuppet(ref))
+            standsReady().insert(ref);
+    }
+
+    bool takeStandsReady(ESM::RefNum ref)
+    {
+        return !standsReady().empty() && standsReady().erase(ref) != 0;
+    }
+
     void setPuppet(ESM::RefNum ref, bool on)
     {
         if (on)
@@ -141,6 +161,7 @@ namespace MWMP
             playerPuppets().erase(ref);
             puppetJumps().erase(ref);
             puppetAi().erase(ref);
+            standsReady().erase(ref);
         }
     }
 

@@ -192,7 +192,11 @@ end
 function friend.arms(flags, stance)
     local want = shared.bit(flags, 4) and types.Actor.STANCE.Weapon
         or (shared.bit(flags, 5) and types.Actor.STANCE.Spell or types.Actor.STANCE.Nothing)
+    -- Finding 1902: what the first pose has out was out before we came: in the hand at once, without the drawing and its sound.
+    local first = friend.armsSeen ~= true
+    friend.armsSeen = true
     if stance == want then return end
+    if first and want ~= types.Actor.STANCE.Nothing and mp.standReady then pcall(mp.standReady, self.object) end
     -- The engine refuses the spell stance on a body with nothing selected to cast, and a
     -- puppet knows no spells: a friend readying magic stood at ease on every other screen
     -- (s145). Any spell will do -- the puppet never casts; the pose is the point.

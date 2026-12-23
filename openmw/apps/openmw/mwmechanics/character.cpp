@@ -1389,6 +1389,23 @@ namespace MWMechanics
 
         bool forcestateupdate = false;
 
+        // Finding 1902: a copy that had its weapon out before this player came stands with it in the hand, as the constructor
+        // has a body that is loaded so. Arriving beside a fight, everybody in it drew their weapon anew, with the sound.
+        if (weaptype != ESM::Weapon::None && mWeaponType == ESM::Weapon::None && mUpperBodyState == UpperBodyState::None
+            && cls.hasInventoryStore(mPtr) && !isKnockedOut() && !isKnockedDown() && !isRecovery()
+            && MWMP::takeStandsReady(mPtr.getCellRef().getRefNum()))
+        {
+            mWeaponType = weaptype;
+            mCurrentWeapon = getWeaponAnimation(weaptype);
+            mUpperBodyState = UpperBodyState::WeaponEquipped;
+            mAnimation->showCarriedLeft(updateCarriedLeftVisible(weaptype));
+            mAnimation->setWeaponGroup(
+                mCurrentWeapon, getWeaponType(weaptype)->mWeaponClass == ESM::WeaponType::Ranged);
+            if (isRealWeapon(weaptype))
+                mAnimation->showWeapons(true);
+            forcestateupdate = true;
+        }
+
         // We should not play equipping animation and sound during weapon->weapon transition
         const bool isStillWeapon = isRealWeapon(mWeaponType) && isRealWeapon(weaptype);
 
