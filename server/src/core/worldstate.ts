@@ -484,6 +484,16 @@ function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): b
   return c.stateSeq === 1 && c.items.length === 0 && c.gold === undefined && !dead;
 }
 
+/** A killer's own part of a body's record goes (not `chars`). */
+function forgetBody(fc: NonNullable<CellDoc['forkCorpses']>[string], charId: string): void {
+  for (const k of ['views', 'gifts', 'since'] as const) {
+    const m = fc[k];
+    if (m?.[charId] === undefined) continue;
+    delete m[charId];
+    if (Object.keys(m).length === 0) delete fc[k];
+  }
+}
+
 /** OT3-82: PER-CHARACTER LOOT. Every corpse and chest is looted from the character's own copy,
  *  so three players who killed one mudcrab each find its loot, and a take never empties anyone
  *  else's view. Merchants (a purse) stay shared -- their stock is one shop -- and so does the
@@ -1733,7 +1743,9 @@ export class WorldState {
   private noteFarBody(cellKey: string, refKey: string, from: string, chars: string[], fell: VariantPose): void {
     this.enqueue(async () => {
       const doc = await this.cells.get(cellKey), all = (doc.farBodies ??= {}), at = Date.now();
-      for (const by of Object.values(all)) for (const [c, b] of Object.entries(by)) if (at - b.at > WorldState.KEPT_CORPSE_TTL_MS) delete by[c]; // farBodiesOf judges the shorter time
+      for (const [k, by] of Object.entries(all)) for (const [c, b] of Object.entries(by)) { // farBodiesOf judges the shorter time; finding 1845
+        if (at - b.at > WorldState.KEPT_CORPSE_TTL_MS && !(doc.containers[k] && this.holdsOnly(doc.containers[k]!, c))) delete by[c];
+      }
       for (const c of chars) (all[refKey] ??= {})[c] = { from, x: fell.x, y: fell.y, z: fell.z, rotZ: fell.rotZ, at };
       for (const [k, by] of Object.entries(all)) if (Object.keys(by).length === 0) delete all[k];
       this.cells.markDirty(cellKey);
@@ -8148,9 +8160,9 @@ export class WorldState {
   // screens (OT3-758's hide), so it never invites a take the server must refuse.
   static FORK_CORPSE_WAIT_MS = 8000;
   static FORK_CORPSE_TTL_MS = 6 * 3600_000; // finding 1140: the body lies there as long (7 game days; vanilla: 3)
-  static KEPT_CORPSE_TTL_MS = 14 * 86400_000; // finding 780: a body some script enables lies there at every load (finding 071)
+  static KEPT_CORPSE_TTL_MS = 14 * 86400_000; // after this only what there is one of is still on it (finding 1844)
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
-  static MAX_FORK_CORPSE_CHARS = 64; // earlier killers whose body a new kill of the actor keeps (finding 782)
+  static MAX_FORK_CORPSE_CHARS = 64; // earlier killers whose body a new kill of the actor keeps (finding 782), beside those of `bodyWaits`
   private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; fell?: VariantPose; script?: Record<string, number>; walk?: Parameters<FollowerPacks['bury']>[0]; timer: ReturnType<typeof setTimeout>;
     waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[] }>();
 
@@ -8286,7 +8298,7 @@ export class WorldState {
       log('info', 'phase.fork_corpse_empty', { cellKey, refKey, members: ask.chars.length, unique });
       return { hide: true };
     }
-    const row = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.fell ? { fell: { ...ask.fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    const row = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.script ? { script: true } : {}), ...(ask.fell ? { fell: { ...ask.fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
     this.putForkCorpse(doc, cellKey, refKey, row);
     for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, row, g.charId, g.item, g.n); // finding 482
     this.cells.markDirty(cellKey);
@@ -8300,8 +8312,14 @@ export class WorldState {
     // Finding 782: ANOTHER CHARACTER'S KILL OF THE SAME ACTOR LEAVES THE FIRST KILLER'S BODY ALONE. The
     // row was replaced, so whoever had not looted theirs yet was refused. What is left on each
     // earlier killer's body goes along as their own copy.
-    for (const c of old ? old.chars.slice(-WorldState.MAX_FORK_CORPSE_CHARS) : []) {
-      if (row.chars.includes(c)) continue;
+    if (old?.script) row.script = true;
+    // Each keeps their own time (`since`), or a busy boss's bodies would never grow old. Finding 1846: whoever still has something
+    // to fetch there does not lose it to the 65th killer after them.
+    const before = old ? old.chars.filter((c) => !row.chars.includes(c) && !this.bodyAged(old, c, cellKey, refKey)) : [];
+    const rest = before.filter((c) => !this.bodyWaits(old!, c, cellKey, refKey)), drop = new Set(rest.slice(0, Math.max(0, rest.length - WorldState.MAX_FORK_CORPSE_CHARS)));
+    for (const c of before) {
+      if (drop.has(c)) continue;
+      (row.since ??= {})[c] = old!.since?.[c] ?? old!.at;
       (row.views ??= {})[c] = containerView(old!, c, false, true);
       if (old!.gifts?.[c]) (row.gifts ??= {})[c] = old!.gifts[c]!;
       row.chars.push(c);
@@ -8309,8 +8327,8 @@ export class WorldState {
     this.applyLaid(doc, cellKey, refKey, row, row.chars); // finding 1721
     const keys = Object.keys(rows);
     if (keys.length > WorldState.MAX_FORK_CORPSES) {
-      keys.sort((a, b) => rows[a]!.at - rows[b]!.at);
-      for (const k of keys.slice(0, keys.length - WorldState.MAX_FORK_CORPSES)) delete rows[k];
+      const spare = keys.filter((k) => !rows[k]!.chars.some((c) => this.bodyWaits(rows[k]!, c, cellKey, k))).sort((a, b) => rows[a]!.at - rows[b]!.at);
+      for (const k of spare.slice(0, keys.length - WorldState.MAX_FORK_CORPSES)) delete rows[k];
     }
   }
 
@@ -8327,24 +8345,49 @@ export class WorldState {
   /** Finding 1840: WHAT THERE IS ONE OF WAITS FOR ITS KILLER. Six hours are seven days of the world's clock, and an evening
    *  away from it: whoever fell to the next enemy, or had to go, came back to an empty floor and the Daedric Crescent, the
    *  only key of a chest or a named ring was gone for that character for ever (in the original the clock stands while they are
-   *  away). A copy that still holds such a thing lies there as long as a body a script keeps. */
+   *  away). A copy that still holds such a thing lies there until they have taken it (finding 1845). */
   onlyOne?: (itemId: string) => boolean;
+  private readonly isOnly = (i: { id: string }): boolean => this.keptItems.has(i.id.toLowerCase()) || this.onlyOne?.(i.id) === true;
+  private holdsOnly(row: CellDoc['containers'][string], charId: string): boolean { return containerView(row, charId, false, false).items.some(this.isOnly); }
   private bodyLies(row: CellDoc['containers'][string], charId: string): number {
-    return containerView(row, charId, false, false).items.some((i) => this.keptItems.has(i.id.toLowerCase()) || this.onlyOne?.(i.id) === true)
-      ? WorldState.KEPT_CORPSE_TTL_MS : WorldState.FORK_CORPSE_TTL_MS;
+    return this.holdsOnly(row, charId) ? Infinity : WorldState.FORK_CORPSE_TTL_MS;
+  }
+  /** Findings 1844, 1845: A BODY THAT MUST NOT BE FORGOTTEN, however long its killer is away. A body some script keeps lies there at every
+   *  load: without its row it was full again after 14 days (Danar's ring, the amulets of Hircine's aspects). And one with something
+   *  on it that there is one of: its killer has him dead for good, so there is no second try. */
+  private bodyWaits(row: NonNullable<CellDoc['forkCorpses']>[string], charId: string, cellKey: string, refKey: string): boolean {
+    return row.script === true || this.corpseIn(cellKey)?.(refKey) === true || this.holdsOnly(row, charId); // `script`: the facts of somebody who is away are not in memory
+  }
+  private bodyAge(fc: NonNullable<CellDoc['forkCorpses']>[string], charId: string): number { return Date.now() - (fc.since?.[charId] ?? fc.at); }
+  /** Is this killer's body gone? One that waits keeps only what there is one of once it is old: the rows stay small. */
+  private bodyAged(fc: NonNullable<CellDoc['forkCorpses']>[string], charId: string, cellKey: string, refKey: string): boolean {
+    const age = this.bodyAge(fc, charId);
+    if (age <= WorldState.FORK_CORPSE_TTL_MS) return false;
+    if (!this.bodyWaits(fc, charId, cellKey, refKey)) return true;
+    if (age > WorldState.KEPT_CORPSE_TTL_MS && containerView(fc, charId, false, false).items.some((i) => !this.isOnly(i))) {
+      const view = containerView(fc, charId, false, true);
+      view.items = view.items.filter(this.isOnly);
+      view.stateSeq += 1;
+      this.cells.markDirty(cellKey);
+    }
+    return false;
   }
   /** The row of a body `p` earned, while it is fresh. It goes when they load the cell (`visit`), never under their hands: with the
    *  one thing taken out of it, the rest is still in the window they have open (finding 1840). */
   private bodyRow(p: Player, doc: CellDoc, cellKey: string, refKey: string, visit = true): NonNullable<CellDoc['forkCorpses']>[string] | undefined {
     const fc = doc.forkCorpses?.[refKey];
     if (!fc || p.system === true || !p.charId || !fc.chars.includes(p.charId)) return undefined;
-    const age = Date.now() - fc.at;
-    if (visit && age > (this.corpseIn(cellKey)?.(refKey) === true || this.lyingBody(p, cellKey, refKey) ? WorldState.KEPT_CORPSE_TTL_MS : this.bodyLies(fc, p.charId))) {
-      fc.chars = fc.chars.filter((c) => c !== p.charId && age <= this.bodyLies(fc, c)); // finding 1840: each their own time
-      if (fc.chars.length === 0) delete doc.forkCorpses![refKey];
-      if (Object.keys(doc.forkCorpses!).length === 0) delete doc.forkCorpses;
-      this.cells.markDirty(cellKey);
-      return undefined;
+    if (visit && this.bodyAge(fc, p.charId) > WorldState.FORK_CORPSE_TTL_MS) {
+      if (!fc.script && this.lyingBody(p, cellKey, refKey)) { fc.script = true; this.cells.markDirty(cellKey); } // a row from an earlier fight, before a script laid them there
+      const keep = fc.chars.filter((c) => !this.bodyAged(fc, c, cellKey, refKey)); // finding 1840: each their own time
+      if (keep.length < fc.chars.length) {
+        for (const c of fc.chars) if (!keep.includes(c)) forgetBody(fc, c);
+        fc.chars = keep;
+        if (fc.chars.length === 0) delete doc.forkCorpses![refKey];
+        if (Object.keys(doc.forkCorpses!).length === 0) delete doc.forkCorpses;
+        this.cells.markDirty(cellKey);
+      }
+      return keep.includes(p.charId) ? fc : undefined;
     }
     return fc;
   }

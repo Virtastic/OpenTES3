@@ -19,7 +19,7 @@
   looked at is read by the simulator first; when it does not hold the place yet, he waits up to ten seconds for it. It is the same step as
   finding 1470's, where he stands up at once for somebody whose quest needs him: one body each, once.
 - **Lured out of his home cell and killed elsewhere:** findings 1468 and 1723.
-- **Not covered:** The body goes after six hours, with what its killer had put on it (14 days while something is on it that there is one of: finding 1840). When the simulator is
+- **Not covered:** The body goes after six hours, with what its killer had put on it (not while something is on it that there is one of: findings 1840 and 1845). When the simulator is
   away for longer than those ten seconds, a body nobody had looked at is lost as before. A death from before this build has no list of
   killers: at the first visit after the change he stands up as ever, stays dead for his killer, and the body with what was left on it is gone, as
   it would have been on the old one. Only what a player had put on it is kept (finding 1721). The deaths of ordinary enemies keep their rule (12 to 72 hours of the game's time): they come back for their killer too.

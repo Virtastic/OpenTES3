@@ -199,14 +199,50 @@ test('finding 1840: the killer who comes back the next evening finds what there 
   assert.equal(doc.forkCorpses, undefined);
 });
 
-test('finding 1840: ... but not for ever', async (t) => {
+test('finding 1845: ... and also the one who comes back after fifteen days: only what there is one of is left by then', async (t) => {
   const w = await hall(t);
   const a = await w.join('Avis');
   await w.kill(1, [a]);
   await w.standsAgain();
   const doc = await aged(w, 15 * 24);
+  assert.deepEqual((await w.again(a)).deaths, ['c:61:1']);
+  assert.deepEqual(await w.open(a), [CRESCENT]);
+  assert.equal(await w.take(a, CRESCENT), true);
   assert.deepEqual((await w.again(a)).deaths, []);
   assert.equal(doc.forkCorpses, undefined);
+});
+
+test('finding 1844: a body some script keeps lying there is not full again after fifteen days', async (t) => {
+  const w = await hall(t);
+  w.server.world.scriptEnableTarget = (_cell, ref) => ref === 'c:61:1';
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(1, [a, b]);
+  await w.standsAgain();
+  assert.equal(await w.take(a, CRESCENT), true);
+  await aged(w, 15 * 24);
+  assert.deepEqual((await w.again(a)).deaths, ['c:61:1'], 'it lies there, as its script has it');
+  assert.deepEqual(await w.open(a), []);
+  assert.equal(await w.take(a, CRESCENT), 'gone');
+  await w.again(b);
+  assert.deepEqual(await w.open(b), [CRESCENT], 'B had not come yet');
+});
+
+test('finding 1846: two hundred others kill him before his first killer comes back: the Crescent waits, and who has fetched theirs is forgotten', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis');
+  await w.kill(1, [a]);
+  await w.standsAgain();
+  const doc = await (w.server.world as unknown as { cells: { get(k: string): Promise<{ forkCorpses?: Record<string, { chars: string[]; views?: Record<string, unknown> }> }> } }).cells.get(CELL);
+  const fc = doc.forkCorpses!['c:61:1']!;
+  for (let i = 0; i < 200; i++) { fc.chars.push(`@other${i}`); (fc.views ??= {})[`@other${i}`] = { items: [], stateSeq: 3 }; }
+  const b = await w.join('Brannoc');
+  await w.kill(2, [b]);
+  await w.standsAgain();
+  const now = doc.forkCorpses!['c:61:1']!;
+  assert.equal(now.chars.length, 2 + 64);
+  assert.deepEqual((await w.again(a)).deaths, ['c:61:1']);
+  assert.equal(await w.take(a, CRESCENT), true);
+  assert.equal(await w.take(b, CRESCENT), true);
 });
 
 test('finding 1841: what a killer was handed is not on their copy of the body any more, and is on a quicker friend\'s only until they take it', async (t) => {

@@ -179,3 +179,28 @@ test('finding 1842: a quest-enabled body with nothing on it but what its killers
     assert.equal((await w.take(who, BAND))['ok'], false);
   }
 });
+
+test('finding 1844: fifteen days later the body of somebody a quest brought in lies there as they left it: not full again, and not without what they had no time to fetch', async (t) => {
+  const w = await world(t, { table: { loneItems: [SWORD] } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.enable(a, b);
+  await w.kill(a, 1, [a, b]);
+  await w.answer([{ id: SWORD, n: 1 }]);
+  w.revived();
+  await settle();
+  assert.equal((await w.take(a, SWORD))['ok'], true);
+  const doc = await (w.server.world as unknown as { cells: { get(k: string): Promise<{ forkCorpses?: Record<string, { at: number }> }> } }).cells.get(CELL);
+  for (const f of Object.values(doc.forkCorpses ?? {})) f.at -= 15 * 24 * 3600_000;
+  w.peer.sendEvent('ContainerOpen', { ref: R(63), cellKey: CELL, contents: [{ id: SWORD, n: 1 }] }); // the one who stands there for the next
+  await settle();
+  for (const who of [a, b]) { // both come back
+    who.c.sendCellChange('elsewhere', 0, 0, 0);
+    await settle();
+    who.c.sendCellChange(CELL, 4096, 4096, 0);
+    await settle(400);
+  }
+  assert.deepEqual(await w.open(a), []);
+  assert.equal((await w.take(a, SWORD))['ok'], false, 'a second sword');
+  assert.deepEqual((await w.open(b))?.map((i) => i.id), [SWORD]);
+  assert.equal((await w.take(b, SWORD))['ok'], true);
+});
