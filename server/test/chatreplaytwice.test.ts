@@ -48,3 +48,21 @@ test('1105: the page shows what it kept and only what is new of the replay', htm
   assert.deepEqual(news([L('kept by the last release')], [L('x', 5, true)]).map((l) => l.text), ['x']);
   assert.deepEqual(news(prior, [L('two', 20)]).map((l) => l.text), ['two'], 'only a replayed line is ever dropped');
 });
+
+test('1831: the chat kept in the tab belongs to one character, and Exit leaves none behind', html ? {} : { skip: 'play/ is not part of the server image' }, () => {
+  const from = html.indexOf('/*CHATOWN*/'), src = html.slice(from, html.indexOf('/*END CHATOWN*/', from));
+  assert.ok(from > 0);
+  const store = new Map<string, string>(), ss = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+  const at = (mpaccount: string, mpchar: string) => {
+    const window: Record<string, unknown> = { __omwBootParam: (k: string) => ({ mpaccount, mpchar } as Record<string, string>)[k] ?? '' };
+    const f = new Function('window', 'sessionStorage', `${src}; return { who: omwChatWho(), prior: omwChatPrior, keep: omwChatKeep };`)(window, ss) as { who: string; prior(w: string): unknown[]; keep(w: string, l: unknown[]): void };
+    return { window, prior: () => f.prior(f.who), leave: (l: unknown[]) => f.keep(f.who, l) };
+  };
+  const said = [{ channel: 'whisper', text: 'psst', at: 1 }];
+  at('a', 'c1').leave(said);
+  assert.deepEqual(at('a', 'c1').prior(), said, 'a reload keeps it');
+  assert.deepEqual(at('a', 'c2').prior(), [], 'another character'); assert.deepEqual(at('b', 'c1').prior(), [], 'another account');
+  store.clear(); const out = at('a', 'c1'); out.window['__omwLeaveWhy'] = 'exit'; out.leave(said);
+  assert.equal(store.size, 0, 'the page going away after Exit writes nothing');
+  ss.setItem('opentes3:chatlog', JSON.stringify(said)); assert.deepEqual(at('a', 'c1').prior(), [], 'lines of a page from before say not whose they are');
+});

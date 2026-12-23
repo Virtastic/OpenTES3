@@ -10206,8 +10206,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // 50 lines) starts empty in the destination — so every switch wiped the conversation that
   // led to it. The lines seen so far ride in sessionStorage like omwmp:bootfrag does (this tab
   // only, gone with it), and the feed is those plus whatever the engine has mirrored since.
-  var chatPrior = [];
-  try { chatPrior = JSON.parse(sessionStorage.getItem('opentes3:chatlog') || '[]') || []; } catch(e){ chatPrior = []; }
+  // Finding 1831: they are ONE character's (whispers and party chat among them). Exit clears them, but the page wrote
+  // them again as it went, and the next character or the next account in this tab found them in its chat.
+  /*CHATOWN*/
+  function omwChatWho(){ var P = window.__omwBootParam || function(){ return ''; }; return (P('mpaccount') || '') + '/' + (P('mpchar') || ''); }
+  function omwChatPrior(who){
+    try { var c = JSON.parse(sessionStorage.getItem('opentes3:chatlog') || 'null'); return c && c.who === who && Array.isArray(c.lines) ? c.lines : []; } catch(e){ return []; }
+  }
+  function omwChatKeep(who, lines){
+    if (window.__omwLeaveWhy === 'exit') return;
+    try { sessionStorage.setItem('opentes3:chatlog', JSON.stringify({ who: who, lines: lines })); } catch(e){}
+  }
+  /*END CHATOWN*/
+  var chatWho = omwChatWho(), chatPrior = omwChatPrior(chatWho);
   var lastChatAt = Date.now();
   /*CHATKEPT*/
   // Finding 1105: the server sends its last lines again on every join, and a reload kept them here as well:
@@ -10229,9 +10240,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (chatReady) return false;
     try { return chatLines().some(function(l){ return l && l.channel === 'whisper' && !l.to; }); } catch (e){ return false; }
   }
-  function persistChat(){
-    try { sessionStorage.setItem('opentes3:chatlog', JSON.stringify(chatLines().slice(-CHAT_KEEP))); } catch(e){}
-  }
+  function persistChat(){ omwChatKeep(chatWho, chatLines().slice(-CHAT_KEEP)); }
   setInterval(function(){
     feed.classList.toggle('idle', !chatOpen && Date.now() - lastChatAt > IDLE_FADE_MS);
     noticeSweep(); // OT3-976
