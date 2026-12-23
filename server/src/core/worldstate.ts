@@ -171,6 +171,8 @@ const REACH_FAR = 3000;
 // #364: an actor the holder has streamed is not loot. Refs seen in ActorMoveBatch are
 // remembered per cell for this long; take/delete/move on one is refused as `actor_ref`.
 const ACTOR_REF_TTL_MS = 10 * 60_000;
+/** Finding 1757: how long an honest page may still show an actor in the cell it left. */
+const ACTOR_LEFT_MS = 5_000;
 // #363: scripted "this NPC is now there" claims per player per minute (a Heart-chamber
 // script fires once; a modified client teleporting every quest NPC into the void does not).
 const MAX_POSITION_CLAIMS_PER_MIN = 5;
@@ -1033,6 +1035,8 @@ export class WorldState {
   }
   // #364: cellKey -> refKey -> last time the holder streamed it as an actor.
   private readonly actorRefs = new Map<string, Map<string, number>>();
+  /** Finding 1757: refKey -> the cell the holder last said it left, and when. */
+  private readonly actorLeft = new Map<string, { from: string; at: number }>();
   private isActorRef(cellKey: string, refKey: string): boolean {
     const at = this.actorRefs.get(cellKey)?.get(refKey);
     return at !== undefined && Date.now() - at <= ACTOR_REF_TTL_MS;
@@ -1062,6 +1066,10 @@ export class WorldState {
   // world): dropping that entry would refuse a talk with the original there until its next sample.
   private actorRefMoved(from: string, to: string, refKey: string, keepFrom = false): void {
     if (from === to) return;
+    if (!keepFrom) {
+      if (this.actorLeft.size > 4096) this.actorLeft.clear();
+      this.actorLeft.set(refKey, { from, at: Date.now() });
+    }
     const left = keepFrom ? undefined : this.actorRefs.get(from);
     if (left) { left.delete(refKey); if (left.size === 0) this.actorRefs.delete(from); }
     // Only into a cell someone stands in (a follower follows a player; onCellVacated clears it):
@@ -1118,7 +1126,17 @@ export class WorldState {
       if (near(k.toLowerCase())) return undefined;
       streamed = true;
     }
-    if (streamed) return this.refClaimMiss(player, name, cellKey, ref, 'elsewhere', 'actor streamed in another cell');
+    if (streamed) {
+      // Finding 1757: it left this very room a moment ago (a friend's follower gone through the door with them), and the page had not
+      // heard yet. Refused, as it is not there; no forged claim.
+      const left = this.actorLeft.get(ref.key);
+      if (left && now - left.at <= ACTOR_LEFT_MS && near(left.from.toLowerCase())) {
+        metrics.wireChecks.inc({ check: 'ref_cell', result: 'refused' });
+        log('debug', 'quest.ref_just_left', { from: player.name, name, cellKey, key: ref.key });
+        return 'elsewhere';
+      }
+      return this.refClaimMiss(player, name, cellKey, ref, 'elsewhere', 'actor streamed in another cell');
+    }
     const pose = player.pose;
     const dist = (at: { x: number; y: number; z: number }): number | undefined => (pose
       ? Math.sqrt((at.x - pose.x) ** 2 + (at.y - pose.y) ** 2 + (at.z - pose.z) ** 2) : undefined);
@@ -3871,7 +3889,7 @@ export class WorldState {
     for (const [k, m] of this.privateAi) if (m.delete(playerId) && m.size === 0) this.privateAi.delete(k);
     // Finding 350: the session's rate buckets go with it (they leaked until the 16-bit id wrapped,
     // and a recycled id inherited a stranger's window).
-    for (const m of [this.actorSpawnsBy, this.placesBy, this.positionClaimsBy, this.travelClaimsBy, this.confiscations]) m.delete(playerId);
+    for (const m of [this.actorSpawnsBy, this.placesBy, this.positionClaimsBy, this.travelClaimsBy, this.crimeClaimsBy, this.confiscations]) m.delete(playerId);
     // Finding 445: and the ones it had let go: its engine kept their creatures, and is gone now.
     const cells = new Set<string>([...this.authority.cellsHeldBy(playerId), ...this.authority.cellsLetGoBy(playerId)]);
     if (cellKey) for (const c of loadedCells(cellKey)) cells.add(c);
@@ -4490,6 +4508,7 @@ export class WorldState {
   }
   private positionClaimsBy = new Map<number, number[]>(); // #363: playerId -> recent lock-less claims
   private travelClaimsBy = new Map<number, number[]>(); // scripted travel legs, same shape
+  private crimeClaimsBy = new Map<number, number[]>(); // finding 1757: witnesses of a crime, same shape
   /** OT3-278 (wire F2): a human's position claim needs a cause the server saw. 'enforce' drops a
    *  claim without one; 'observe' counts and logs it and lets it through; 'off' = the old rule. */
   positionClaimCheck: 'enforce' | 'observe' | 'off' = 'enforce';
@@ -4504,12 +4523,12 @@ export class WorldState {
   /** #363: lock-less ActorAI claims (position, crime) share one MAX_POSITION_CLAIMS_PER_MIN
    *  bucket per player -- a script fires once, a loop does not. */
   private claimWithinRate(player: Player, name: string, cellKey: string, note: string,
-    max = MAX_POSITION_CLAIMS_PER_MIN, by = this.positionClaimsBy): boolean {
+    max = MAX_POSITION_CLAIMS_PER_MIN, by = this.positionClaimsBy, mark = true): boolean {
     const nowMs = Date.now();
     const recent = (by.get(player.id) ?? []).filter((t) => nowMs - t < 60_000);
     if (recent.length >= max) {
       log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: note.replace('_', ' ') + ' rate' });
-      this.moderationNote?.(player.accountKey, note);
+      if (mark) this.moderationNote?.(player.accountKey, note);
       return false;
     }
     recent.push(nowMs);
@@ -4782,6 +4801,13 @@ export class WorldState {
     if (follow !== undefined && !ownPet && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id
       && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
       && !this.agreedAsLineDied(player, cellKey, ref)) { // finding 1442: or agreed as the line died
+      // Finding 1757: a friend who sees somebody's pet has it from the same record: on their page it follows them. No forged claim.
+      // (Who does not see it is turned away before this: phaseRefused.)
+      if (this.privateSpawns.has(ref.key)) {
+        log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'somebody else\'s private spawn', key: ref.key });
+        player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: 'follower_owned' });
+        return;
+      }
       // Named so a red like s123 says WHICH conversation was missing: the claim's key against
       // who the server thinks is (or just was) talking to it.
       log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follow claim without the conversation',
@@ -5139,7 +5165,9 @@ export class WorldState {
         }
         // A lock-less claim is rate-bounded like a position claim (#363's bucket): one crime
         // aggroes one witness; a loop aggroing every guard in town onto itself does not.
-        if (crime && !this.claimWithinRate(player, name, cellKey, 'crime_claim')) return;
+        // Finding 1757: one theft in front of six guards (or a friend's followers) is six honest claims. Past the rate they are dropped as
+        // ever, without a mark: a claim names only its claimant. And they no longer use up the bucket of the scripts' moves.
+        if (crime && !this.claimWithinRate(player, name, cellKey, 'crime_claim', MAX_POSITION_CLAIMS_PER_MIN, this.crimeClaimsBy, false)) return;
         // OT3-795 (s728): A DIALOGUE THAT TURNS A PEACEFUL NPC HOSTILE IS THE SPEAKER'S OWN FIGHT. The
         // INFO "Begone, fiend" (Morrowind.esm, to a vampire) runs ModFight 50: Arrille went from 30
         // to 80 and the fight with A ran on the shared copy, in everyone's world, and he killed A

@@ -11,7 +11,7 @@ import { CellStore } from '../src/persist/cellstore';
 import { Roster, type Player } from '../src/core/players';
 import { tmpDataDir } from './helpers';
 
-const MAPS = ['actorSpawnsBy', 'placesBy', 'positionClaimsBy', 'travelClaimsBy', 'confiscations'] as const;
+const MAPS = ['actorSpawnsBy', 'placesBy', 'positionClaimsBy', 'travelClaimsBy', 'crimeClaimsBy', 'confiscations'] as const;
 
 test('finding 350: a leaving player takes its rate buckets with it', async () => {
   const cells = new CellStore(tmpDataDir());
@@ -23,6 +23,7 @@ test('finding 350: a leaving player takes its rate buckets with it', async () =>
     const p = { id, name: `P${id}`, accountKey: `a${id}` } as unknown as Player;
     w.claimWithinRate(p, 'npc', '0,0', 'position_claim');
     w.travelClaimsBy!.set(id, [Date.now()]);
+    w.crimeClaimsBy!.set(id, [Date.now()]);
     w.actorSpawnsBy!.set(id, [Date.now()]);
     w.placesBy!.set(id, [Date.now()]);
     w.confiscations!.set(id, { from: Date.now(), n: 1 });
