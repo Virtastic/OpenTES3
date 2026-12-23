@@ -246,6 +246,8 @@ async function evening(t: TestContext, tables: Record<string, unknown>): Promise
   want.get(avis)!.pack[POTION] = 4; want.get(avis)!.pack[GOLD]! += 100; // the talk's own result, on Avis's engine
   await step(avis, 100);
   declare(avis);
+  // Cyra's line was gone a moment ago: a step of the party waits until their page has had eight seconds (finding 1560).
+  for (let k = 0; k < 48 && !given.some((g) => g[0] === 'Cyra' && g[1] === POTION); k++) { await settle(250); gifts(); }
   for (const f of all) want.get(f)!.journal[ORDER] = 100;
   assert.deepEqual(given.filter((g) => g[1] === POTION).sort(), [['Brannoc', POTION, 4], ['Cyra', POTION, 4]], 'the reward is shared');
   await check('the order is done');
