@@ -163,6 +163,7 @@ export default async function run(ctx) {
         await a.cmd('door:toggle');
         await a.waitFor('String(window.omw.state.doorOpen||"") === "true"', 15_000, 'the door is open for A');
         await ctx.sleep(4_000); // it says so once the swing is over
+        await a.cmd(`snapto:${spot(PASSAGE)}`); // players are solid, and B is put on this very spot later
         await reloadPage(b);
         await b.waitFor(`${isCell(AWAY)}.test(String(window.omw.state.cell||""))`, 30_000, 'B is in the other house after the reload');
         await b.waitFor(`${row(IN_AWAY)}.dead === false`, 60_000, `B sees ${IN_AWAY}`);
