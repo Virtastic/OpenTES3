@@ -704,7 +704,7 @@ type SharedWaits = (cellKey: string, vars: CellDoc['memberVars']) => CellDoc['me
 
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
   charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts,
-  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean | VariantPose, ownOverFacts = false,
+  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean | VariantPose, ownOver: readonly string[] = [],
   staleShared?: (refKey: string) => boolean, waits?: SharedWaits): Record<string, JsLike> {
   const locks: Record<string, JsLike> = {};
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
@@ -755,8 +755,8 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   applyViewerFacts(cellKey, body, facts, arrivals, corpse); // OT3-271 (+ OT3-1481 corpse): + refs moved in from other cells
   // OT3-1619 (finding 150): `facts` are another character's world (a party follower sees the
   // anchor's) and `charId` is the player's own rows: a lock they opened by hand stays open for
-  // them over the anchor's quest lock, as every server check reads it (WorldState.lockView).
-  if (ownOverFacts) for (const key of unlockedBy(doc, charId)) locks[key] = {};
+  // them over the anchor's quest lock, as every server check reads it (WorldState.lockView): `ownOver`, from ownOpened.
+  for (const key of ownOver) locks[key] = {};
   let nodes = lserNodeCount(body);
   if (nodes <= CELL_STATE_NODE_BUDGET) return body;
   const dropped: Record<string, number> = {};
@@ -2174,10 +2174,20 @@ export class WorldState {
   private lockView(p: Player, doc: CellDoc, cellKey: string, refKey: string): { docLock: number | null | undefined; fact: Fact | undefined } {
     if (p.system) return { docLock: doc.locks[refKey], fact: undefined };
     const rows = this.rowsCharOf(p, cellKey);
-    const docLock = docLockFor(doc, refKey, rows);
     const fact = this.factsFor(p, cellKey)?.[refKey];
-    const ownOver = layer(fact, 'lock') !== undefined && rows !== undefined && rows !== this.viewerOf(p, cellKey) && doc.unlocked?.[refKey]?.includes(rows) === true;
-    return { docLock, fact: ownOver ? withLock(fact, undefined) : fact };
+    if (rows !== this.viewerOf(p, cellKey) && this.opened(doc, cellKey, refKey, rows)) return { docLock: null, fact: withLock(fact, undefined) };
+    return { docLock: docLockFor(doc, refKey, rows), fact };
+  }
+  /** Did `rows` open it, by hand or (finding 1567) by a script of their own story: the room they paid for? Beside a leader who
+   *  never rented it the door was locked again before them, and the gold was gone. Their day over, the script's lock ends it. */
+  private opened(doc: CellDoc, cellKey: string, refKey: string, rows: string | undefined): boolean {
+    return rows !== undefined && (doc.unlocked?.[refKey]?.includes(rows) === true || layer(this.viewerFacts?.(rows, cellKey)?.[refKey], 'lock')?.level === 0);
+  }
+  /** The locks `p` opened themself and sees open in another character's world as well; none in their own (its facts say it). */
+  private ownOpened(p: Player, doc: CellDoc, cellKey: string): string[] {
+    const rows = this.rowsCharOf(p, cellKey);
+    if (rows === undefined || rows === this.viewerOf(p, cellKey)) return [];
+    return [...new Set([...unlockedBy(doc, rows), ...Object.keys(this.viewerFacts?.(rows, cellKey) ?? {})])].filter((r) => this.opened(doc, cellKey, r, rows));
   }
   /** OT3-271: `refKey`'s home cell when, in the world `p` sees, it stands in `cellKey` although it
    *  belongs to another cell; undefined otherwise (the usual case, one lookup). */
@@ -2396,7 +2406,7 @@ export class WorldState {
       const foreign = rows !== this.viewerOf(p, cellKey);
       for (const r of refs) {
         if (this.sendMoveShift(p, cellKey, r, before?.[r], after?.[r])) continue;
-        const own = rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
+        const own = foreign ? this.opened(doc, cellKey, r, rows) : rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
         const to = own && foreign ? withLock(after?.[r], undefined) : after?.[r];
         // Finding 779: a fight or a walk of the world they leave, and dead in the one they see now. Only a copy that
         // died on this screen needs no word more (factDelta); this one stood there alive.
@@ -2415,7 +2425,7 @@ export class WorldState {
     // (server.ts settle), and everybody else the leader's quests had hidden, moved or killed stood there again.
     const whole = this.viewerFacts ? this.factsFor(p, cellKey) : after;
     const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, whole, undefined, this.corpseFor(p, doc, cellKey),
-      rows !== this.viewerOf(p, cellKey));
+      this.ownOpened(p, doc, cellKey));
     this.holdView(p, cellKey, doc, body); // finding 812
     p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, body))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
     this.noteViewFrame(p, cellKey); // OT3-993
@@ -10172,9 +10182,10 @@ export class WorldState {
       // OT3-452: a viewer with nothing of their own in this cell gets the cell's shared base, built
       // and encoded once for everyone (most cells of a nine-cell entry, for most players).
       const rows = this.rowsCharOf(player, cellKey); // OT3-1619: their own taken/unlocked/disarmed/copies
-      let body = !player.system && this.shareCellBase && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
+      const opened = this.ownOpened(player, doc, cellKey);
+      let body = !player.system && this.shareCellBase && opened.length === 0 && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
-        : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseFor(player, doc, cellKey), rows !== viewer, this.staleSharedLocal, this.sharedWaits);
+        : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseFor(player, doc, cellKey), opened, this.staleSharedLocal, this.sharedWaits);
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       else {
         const hold = this.holdsFor(player, cellKey, doc); // finding 812 (a copy: the base is everybody's)
@@ -10225,7 +10236,7 @@ export class WorldState {
     if (hit && hit.doc === doc && hit.gen === gen && hit.mv === withMv && hit.deaths === deathsKey) {
       this.cellBaseStats.reused++;
       if (this.cellBaseVerifyEvery <= 0 || this.cellBaseStats.reused % this.cellBaseVerifyEvery !== 0) return hit.body;
-      const fresh = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, false, this.staleSharedLocal, this.sharedWaits);
+      const fresh = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, undefined, this.staleSharedLocal, this.sharedWaits);
       if (eventPayload('WorldCellState', fresh).equals(eventPayload('WorldCellState', hit.body))) return hit.body;
       this.cellBaseStats.stale++;
       log('warn', 'world.cell_base_stale', { cellKey });
@@ -10233,7 +10244,7 @@ export class WorldState {
       hit.body = fresh;
       return fresh;
     }
-    const body = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, false, this.staleSharedLocal, this.sharedWaits);
+    const body = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, undefined, this.staleSharedLocal, this.sharedWaits);
     pinPayload(body);
     this.cellBaseStats.built++;
     // Bounded, oldest first: a ring cell nobody stands in is never vacated, and an entry holds its
@@ -10532,8 +10543,9 @@ export class WorldState {
       // offered a taken unique floor item back to its taker until the next cell load.
       const rows = this.rowsCharOf(p, cellKey); // OT3-1619
       const hold = this.holdsFor(p, cellKey, doc); // finding 812
-      if (hold || !viewerFree(doc, rows, undefined, undefined, undefined) || this.followerPacks?.fallen(p, cellKey).length) {
-        const mine = cellStateBody(cellKey, doc, deaths, false, rows, undefined, facts, undefined, this.corpseFor(p, doc, cellKey), rows !== this.viewerOf(p, cellKey));
+      const opened = this.ownOpened(p, doc, cellKey);
+      if (hold || opened.length > 0 || !viewerFree(doc, rows, undefined, undefined, undefined) || this.followerPacks?.fallen(p, cellKey).length) {
+        const mine = cellStateBody(cellKey, doc, deaths, false, rows, undefined, facts, undefined, this.corpseFor(p, doc, cellKey), opened);
         if (hold) mine['hold'] = hold;
         return mine;
       }

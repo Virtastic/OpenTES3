@@ -35,11 +35,12 @@ const ABSENT = new Set([52, 55, 62, 65].map(key));
 /** A rented room in each cell: locked in the content files. */
 const LOCKED = [51, 61].map(key);
 const TABLES = { 'phase-locks.json': Object.fromEntries([CELL, NEXT].map((cell, n) => [cell, { [`c:${51 + n * 10}:0`]: { level: 20 } }])) };
-/** What a character's story shows in a cell (`base`: its first ref): who is not there, and the locked doors. */
-const storyOf = (facts: Record<string, Fact> | undefined, base: number) => ({
+/** What a character's story shows in a cell (`base`: its first ref): who is not there, and the locked doors.
+ *  `own`: what the one who looks has opened in their own story is open for them beside anybody (finding 1567). */
+const storyOf = (facts: Record<string, Fact> | undefined, base: number, own?: Record<string, Fact>) => ({
   hidden: [0, 1, 2, 3, 4, 5].map((i) => key(base + i)).filter((k) => { const f = facts?.[k]; return f?.t === 'dead' || f?.t === 'disabled' || (ABSENT.has(k) && f?.t !== 'enabled'); }),
   locked: [0, 1, 2, 3, 4, 5].map((i) => key(base + i)).flatMap((k) => {
-    const f = facts?.[k], level = f?.t === 'lock' ? f.level : LOCKED.includes(k) ? 20 : 0;
+    const f = facts?.[k], mine = own?.[k], level = mine?.t === 'lock' && mine.level === 0 ? 0 : f?.t === 'lock' ? f.level : LOCKED.includes(k) ? 20 : 0;
     return level > 0 ? [`${k}=${level}`] : [];
   }),
 });
@@ -57,7 +58,7 @@ function wrong(w: GroupWorld, all: Friend[], before: Map<Friend, string>): strin
     for (const cell of [CELL, NEXT]) {
       if (f.me.cellKey !== CELL && f.me.cellKey !== NEXT) continue;
       const viewer = w.server.partyPhase.worldOf(f.me, cell)!;
-      const want = JSON.stringify(storyOf(w.server.playerStore.getCached(viewer)?.facts?.[cell], cell === CELL ? 50 : 60)), got = JSON.stringify(shown(screenOf(f, cell)));
+      const want = JSON.stringify(storyOf(w.server.playerStore.getCached(viewer)?.facts?.[cell], cell === CELL ? 50 : 60, st?.facts?.[cell] as Record<string, Fact> | undefined)), got = JSON.stringify(shown(screenOf(f, cell)));
       if (want !== got) bad.push(`${f.name} in ${f.me.cellKey}, ${cell}: sees ${got}, their world (${all.find((x) => x.charId === viewer)?.name}) has ${want}`);
     }
   }
