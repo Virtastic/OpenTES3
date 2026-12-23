@@ -443,7 +443,28 @@
  function leaveDoor(){ location.href = '/'; }
  // Finding 1712: "Back to sign-in" goes to the sign-in, and there the provider asks which account (#pick):
  // "/" knew the session and led straight back to the same characters, so nobody could change accounts.
- function backToSignIn(){ location.href = '/play#pick=1'; }
+ // Finding 1832: that is the only way to sign out, so the sign-in and what the game left in this tab go with it.
+ function backToSignIn(){ forgetOnline(); window.__omwLeftForGame = true; location.href = '/play#pick=1'; }
+
+ // Finding 1832: what this tab holds of the one who played in it: the sign-in, the way back into their game after a
+ // reload, their chat, a letter half written. Given an account that signs in now, only somebody else's goes.
+ function forgetOnline(account){
+   try {
+     if (account !== undefined) {
+       const s = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}') || {};
+       const m = /(^|&)mpaccount=([^&]*)/.exec(sessionStorage.getItem('opentes3:bootfrag') || '');
+       if ((s.account === undefined || s.account === account) && (!m || decodeURIComponent(m[2]) === account)) return;
+     }
+   } catch(e){}
+   ['opentes3-mp-session', 'opentes3:invite', 'opentes3:prov', 'opentes3:bootfrag', 'opentes3:resume', 'opentes3:chatlog', 'opentes3:letter', 'opentes3:switchAt'].forEach((k) => {
+     try { sessionStorage.removeItem(k); } catch(e){}
+   });
+ }
+
+ // What this browser keeps for one character: progress not yet told to the server, and which help was seen.
+ function forgetCharacter(id){
+   ['opentes3:outbox:', 'opentes3-mp-intro:', 'opentes3-mp-tour:'].forEach((k) => { try { localStorage.removeItem(k + id); } catch(e){} });
+ }
 
  // Finding 1713: every request of these screens ends. A server that takes one and does not answer left "Opening
  // the world…" with Play greyed out, or an empty page. Nothing is asked again by itself: the player presses.
@@ -467,7 +488,9 @@
  // "Opening the world…" with Play greyed out, and the one answer the screen gives already given. So it
  // starts again, the way Exit from the game arrives (#characters: a fresh list and a fresh ticket).
  window.addEventListener('pageshow', function(e){
-   if (!e.persisted || !window.__omwLeftForGame) return;
+   if (!e.persisted) return;
+   // Finding 1832: nor may it come back with the characters of somebody who has signed out in the meantime.
+   if (!window.__omwLeftForGame && (window.__omwShownFor === undefined || window.__omwShownFor === (mpSession() || {}).lockerToken)) return;
    history.replaceState(null, '', location.pathname + '#characters');
    location.reload();
  });
@@ -625,7 +648,7 @@
    return new Promise((resolve) => {
      const bd = $('cs-bd'), grid = $('cs-grid'), note = $('cs-note');
      const auth = { authorization: 'Bearer ' + token };
-     let max = 8;
+     let max = 8, chars = null;
      // Resolves the whole character record: the boot needs the id AND whether this slot has
      // ever been played (a fresh slot runs Morrowind's chargen; an existing one skips it).
      // The screen simply STAYS as it is until the game page takes over. It used to be replaced
@@ -686,7 +709,7 @@
            r = await res.json();
          } catch(e){ cnote.textContent = 'Could not reach the server.'; cnote.className = 'note err'; ok.disabled = false; return; }
          if (!r.ok){ cnote.textContent = r.error || 'Could not delete.'; cnote.className = 'note err'; ok.disabled = false; return; }
-         close(); await load();
+         forgetCharacter(c.id); close(); await load();
        };
        cbd.classList.add('show');
        cancel.focus();
@@ -710,7 +733,7 @@
          select(null, load, 'Try again'); return;
        }
        max = data.max || 8;
-       const chars = data.characters || [];
+       chars = data.characters || [];
        grid.innerHTML = '';
        // OT3-690: the characters are a list, as in Morrowind's load menu. A click (or Tab onto a
        // row) selects it; Play, a double click or Enter goes in with it. The character played
@@ -798,7 +821,15 @@
        }
        catch(e){ note.textContent = 'Could not reach the server.'; note.className = 'note err'; return; }
        if (!r.ok){ note.textContent = r.error || 'Could not delete.'; note.className = 'note err'; return; }
-       try { localStorage.clear(); sessionStorage.removeItem('opentes3-mp-session'); } catch(e){}
+       // Finding 1833: what belongs to this account, not everything: single player keeps its books here too, and
+       // other accounts what their characters still have to tell the server.
+       (chars || []).forEach((c) => forgetCharacter(c.id));
+       try {
+         const half = JSON.parse(localStorage.getItem('opentes3:creation') || 'null');
+         if (half && half.account === encodeURIComponent((mpSession() || {}).account || '')) localStorage.removeItem('opentes3:creation');
+         localStorage.removeItem('opentes3:returning');
+       } catch(e){}
+       forgetOnline();
        location.reload();
      };
      $('cs-back').textContent = '‹ Back to sign-in';
@@ -918,6 +949,7 @@
 
  // From a sign-in to the world: the username, the character, Play; and Play again when the world did not open.
  async function enterWorld(sess, ticket){
+   window.__omwShownFor = sess.lockerToken;
    let named = await ensureProfile(sess.gwHttp, sess.lockerToken, [8000]);
    for (let again = false; ; again = true){
      if (named === false) return backToSignIn(); // closed without finishing
@@ -970,6 +1002,7 @@
    const gwHttp = httpBaseOf(gwUrl);
    const account = decodeURIComponent(ac[1]);
    const lockerToken = lk ? decodeURIComponent(lk[1]) : '';
+   forgetOnline(account); // finding 1832
    // Persist the session for the Exit -> character-select re-entry (#characters): the locker
    // token is the SSO proof; /auth/ticket mints fresh boot tickets from it. sessionStorage =
    // this tab only, gone when the tab closes.
@@ -1102,6 +1135,7 @@
    if (/[#&]mpticket=/.test(h)) {
      const lk = /[#&]mplocker=([^&]+)/.exec(h), ac = /[#&]mpaccount=([^&]+)/.exec(h);
      try {
+       if (lk) forgetOnline(ac ? decodeURIComponent(ac[1]) : ''); // finding 1832
        if (lk) sessionStorage.setItem('opentes3-mp-session', JSON.stringify({
          account: ac ? decodeURIComponent(ac[1]) : '', lockerToken: decodeURIComponent(lk[1]) }));
        sessionStorage.removeItem('opentes3.chooser.intent');

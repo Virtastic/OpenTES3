@@ -33,19 +33,20 @@ class El {
 type Answer = { status?: number; body?: unknown } | 'hang';
 const ONE = { max: 8, characters: [{ id: 'c1', name: 'Ann', level: 3, lastPlayedAt: 1 }] };
 
-function page(hash: string, more: Record<string, Answer | Answer[]> = {}) {
+function page(hash: string, more: Record<string, Answer | Answer[]> = {}, tab: [string, string][] = []) {
   const answers: Record<string, Answer | Answer[]> = {
     'GET /auth/profile': { body: { username: 'Tester', hasEmail: true, needsProfile: false } }, 'GET /auth/characters': { body: ONE },
     'POST /worlds': { body: { wsPath: '/w/v' } }, 'HEAD /mwdata-manifest.json': {}, 'POST /auth/ticket': { body: { ticket: 't2' } }, ...more };
   const els = new Map<string, El>(), went: string[] = [], calls: string[] = [], limits: number[] = [];
   const $ = (id: string) => { if (!els.has(id)) els.set(id, new El()); return els.get(id)!; };
-  const session = new Map<string, string>([['opentes3-mp-session', JSON.stringify({ account: 'a', lockerToken: 'tok' })]]);
+  const session = new Map<string, string>([['opentes3-mp-session', JSON.stringify({ account: 'a', lockerToken: 'tok' })], ...tab]);
+  const local = new Map<string, string>();
   const store = (m: Map<string, string>) => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), clear: () => m.clear() });
   const location = { protocol: 'https:', host: 'x', pathname: '/join', search: '', hash, get href() { return 'https://x/join'; }, set href(u: string) { went.push(u); }, replace: (u: string) => void went.push(u), reload: () => void went.push('reload') };
   class TimeoutError extends Error { override name = 'TimeoutError'; }
   const g: Record<string, unknown> = {
     location, URL, URLSearchParams, JSON, setTimeout: (f: () => void) => setImmediate(f), history: { replaceState() {} }, addEventListener() {}, prompt: () => 'DELETE',
-    document: { getElementById: $, createElement: () => new El(), addEventListener() {}, body: new El() }, sessionStorage: store(session), localStorage: store(new Map()),
+    document: { getElementById: $, createElement: () => new El(), addEventListener() {}, body: new El() }, sessionStorage: store(session), localStorage: store(local),
     AbortSignal: { timeout: (ms: number) => { limits.push(ms); return { ms }; } },
     fetch: async (u: string, o: { method?: string; signal?: unknown } = {}) => {
       const k = `${o.method ?? 'GET'} ${u.replace(/^https:\/\/x/, '').split('?')[0]}`; calls.push(k);
@@ -57,7 +58,7 @@ function page(hash: string, more: Record<string, Answer | Answer[]> = {}) {
   g.window = g;
   vm.runInNewContext(src, g);
   const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
-  return { $, went, calls, limits, session, settle, answers, ok: async () => { $('modal-close').on.click!({}); await settle(); }, open: (id: string) => $(id).shown.has('show'),
+  return { $, went, calls, limits, session, local, settle, answers, ok: async () => { $('modal-close').on.click!({}); await settle(); }, open: (id: string) => $(id).shown.has('show'),
     trash: () => ($('cs-grid').children[0]!.children[0]!.onclick!({ stopPropagation() {} })) };
 }
 const SIGNED_IN = '#mpticket=t&mpaccount=a&mplocker=tok', AGAIN = '#characters';
@@ -162,4 +163,29 @@ test('1717: a world that did not open leaves a new player on the characters, and
   assert.equal(p.calls.filter((c) => c === 'POST /auth/characters').length, 1); assert.equal(p.$('cs-play').textContent, 'Create character'); assert.equal(p.$('cs-play').disabled, false);
   p.answers['POST /worlds'] = { body: { wsPath: '/w/v' } }; p.$('cs-play').click(); await p.settle();
   assert.match(p.went[0] ?? '', /mpnew=1/);
+});
+
+// What the game leaves in the tab for a reload: whose sign-in and character it is, the resume key, the chat, a letter.
+const left = (account: string): [string, string][] => [['opentes3:bootfrag', `mwdata=1&mplocker=tok&mpaccount=${account}&mpchar=c1`], ['opentes3:resume', 'r'], ['opentes3:chatlog', '{}'], ['opentes3:letter', '{}'], ['opentes3:invite', 'code']];
+test('1832: "Back to sign-in" signs out: the tab keeps nothing of the player', opts, async () => {
+  const p = page(AGAIN); for (const [k, v] of left('a')) p.session.set(k, v);
+  await p.settle(); p.$('cs-back').click(); await p.settle();
+  assert.deepEqual([...p.session.keys()], []);
+});
+
+test('1832: another account that signs in finds nothing of the last one, the same account keeps its own', opts, async () => {
+  for (const [who, stays] of [['b', false], ['a', true]] as const) {
+    const q = page(`#mpticket=t&mpaccount=${who}&mplocker=tok2`, {}, left('a')); await q.settle();
+    assert.deepEqual(left('a').map(([k]) => q.session.has(k)), left('a').map(() => stays), who);
+    assert.equal((JSON.parse(q.session.get('opentes3-mp-session')!) as { account: string }).account, who);
+  }
+});
+
+test('1833: deleting the account takes what is this account\'s in the browser, not single player\'s books or another account\'s progress', opts, async () => {
+  const p = page(AGAIN, { 'POST /auth/account/delete': { body: { ok: true } } }); await p.settle();
+  const others = ['opentes3:outbox:c7', 'opentes3.sp.saveProfiles.local', 'opentes3.sp.migrated.v1', 'opentes3.reviveMode'];
+  for (const k of ['opentes3:outbox:c1', 'opentes3-mp-tour:c1', ...others]) p.local.set(k, '1');
+  p.local.set('opentes3:creation', JSON.stringify({ account: 'a', answers: {} }));
+  await p.$('cs-delacct').click(); await p.settle();
+  assert.deepEqual([...p.local.keys()], others); assert.deepEqual([...p.session.keys()], []);
 });
