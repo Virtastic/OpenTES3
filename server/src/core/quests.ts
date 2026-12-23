@@ -1939,7 +1939,7 @@ export class Quests {
 
   /** Finding 1562: A SERVER THAT HAS JUST STARTED HAS SEEN NOBODY LEAVE, so the first friend back went on alone. Who was playing, and
    *  where, is in the file the last one wrote for the reconnects (resume.ts); a crash leaves none. */
-  expectBack(were: readonly { accountKey: string; accountName?: unknown; charId?: unknown; cellKey?: unknown; activeAt?: unknown; stoppedAt: number }[]): number {
+  expectBack(were: readonly { accountKey: string; accountName?: unknown; charId?: unknown; cellKey?: unknown; activeAt?: unknown; seatUntil?: number; stoppedAt: number }[]): number {
     const now = Date.now();
     for (const t of were) {
       if (typeof t.charId !== 'string' || typeof t.cellKey !== 'string') continue;

@@ -214,6 +214,7 @@ const TIME_SKIP_RANK = 2;
 // OT3-1063 (sp-with-friends 007): how long an item that left the pack (a scroll read, the last of
 // its kind) still sources the spell hits it cast: a bolt's flight plus a slow declaration.
 const RECENT_USE_SOURCE_MS = 10_000;
+const BACK_INSIDE_MS = 15 * 60_000; // finding 2155: so long after a start whoever was inside before it comes in past the area valve
 const CRASH_BACK_MS = 15 * 60_000; // finding 1564: started again within that time, it is still the same evening
 /** OT3-1063 finding 410: how long a graceful stop waits for the sim peers' fresh snapshots. */
 const SIM_FREEZE_AT_STOP_MS = 1_500;
@@ -2146,6 +2147,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     });
   }
   { const n = quests.expectBack(wereHere); if (n > 0) log('info', 'quests.expected_back', { characters: n }); } // finding 1562
+  // Finding 2155: whoever was inside when the server stopped does not wait at the area valve on the way back in (ctx.simAdmit).
+  // `seatUntil` 0 is the ticket of somebody the valve had turned away (connection.ts seatHad): they were never in.
+  const wereInside = new Set(wereHere.flatMap((h) => (typeof h.charId === 'string' && h.seatUntil !== 0 ? [h.charId] : []))), insideUntil = Date.now() + BACK_INSIDE_MS;
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.farContainerRefs = () => contentTable.containerReadList; // finding 498 (OT3-1882)
   setRepairTalkProbe((refKey, playerId) => quests.isDialogueHolder(refKey, playerId)); // finding 221
@@ -5192,8 +5196,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         cellKey, rank, loads, held,
         ...(!cluster && region !== undefined && live.includes(region) ? { region } : {}),
       });
-      const late = !v.ok && who !== undefined && valveWaiters.letIn(who.charId, (config.simPeer.admitMaxWaitMin ?? 0) * 60_000, now);
-      if (v.ok || late) {
+      const back = !v.ok && who !== undefined && now < insideUntil && wereInside.has(who.charId);
+      const late = !v.ok && !back && who !== undefined && valveWaiters.letIn(who.charId, (config.simPeer.admitMaxWaitMin ?? 0) * 60_000, now);
+      if (v.ok || back || late) {
+        if (back) log('info', 'sim.valve_back', { player: who!.name, cellKey: cellKey ?? null });
         const waited = who === undefined ? undefined : valveWaiters.entered(who.charId, now);
         if (waited !== undefined) log('info', 'sim.valve_in', { player: who!.name, cellKey: cellKey ?? null, waitedSec: Math.round(waited / 1000), why: late ? 'max_wait' : 'room' });
         // Counted at once, so the next entry of a burst (before any pass) sees this one.
