@@ -11,7 +11,7 @@ import { MW, SCEN_DIR, morrowind } from './esmfacts';
 const NAME = 's2169-back-home-before-your-companion.mjs', FILE = join(SCEN_DIR, NAME);
 const opts = { skip: !existsSync(FILE) };
 type At = { x: number; y: number; z: number };
-interface Plan { judge: (seen: object) => void; timeoutMs: number; WHO: string; QUEST: string; HOME: string; TOWN: string; VIA: string; HAIL: string; TOPIC: string; STORY: string;
+interface Plan { judge: (seen: object) => void; unproven: (at: { came: number; crossedAt: number | null }) => string | null; timeoutMs: number; WHO: string; QUEST: string; HOME: string; TOWN: string; VIA: string; HAIL: string; TOPIC: string; STORY: string;
   YES: string; AFTER: string; AT_HOME: At; IN_TOWN: At }
 const plan = async () => await import(FILE) as Plan;
 
@@ -23,6 +23,8 @@ test('s2169: passes on a good run, fails on each fault', opts, async () => {
   assert.throws(() => p.judge({ ...good, crossed: false }), /nothing is proved/);
   assert.throws(() => p.judge({ ...good, d: 9000 }), /9000 u from A/);
   assert.throws(() => p.judge({ ...good, row: { dead: true } }), /dead/);
+  assert.equal(p.unproven({ came: 1000, crossedAt: 4000 }), null);
+  for (const [crossedAt, why] of [[null, /never came back/], [1000, /0 ms before/], [400, /600 ms before/]] as const) assert.match(p.unproven({ came: 1000, crossedAt })!, why);
   assert.ok(p.timeoutMs <= 10 * 60_000);
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => f.startsWith('s2169-')), [NAME]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2169 | ${NAME} |`), 'a row in JOURNEY.md');

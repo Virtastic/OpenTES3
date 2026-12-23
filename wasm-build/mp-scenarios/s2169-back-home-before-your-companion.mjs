@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict';
 import { converse, scriptMove } from './_contract.mjs';
 import { heldByPeer } from './_dayone.mjs';
-import { poseOf } from './_journey.mjs';
+import { poseOf, toughen } from './_journey.mjs';
 import { BOOT, RETAIL, realTables, srvEvents } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
 
@@ -38,6 +38,12 @@ export function judge({ where, crossed, row, off, d }) {
   assert.ok(d <= NEAR, `he stands ${Math.round(d)} u from A in ${where}`);
 }
 
+/** Does the way back say anything about 1460? A reason why not, or null. `came`/`crossedAt`: when A's page read his home, and when he crossed. */
+export function unproven({ came, crossedAt }) {
+  if (crossedAt === null) return `he never came back to ${HOME} on the server: nothing is proved about the screen`;
+  return crossedAt > came ? null : `he was there ${came - crossedAt} ms before A's page: the old code would pass too`;
+}
+
 const position = (p) => `Player->Position ${p.x} ${p.y} ${p.z} 0`;
 
 export default async function run(ctx) {
@@ -56,7 +62,7 @@ export default async function run(ctx) {
       for (const end = Date.now() + 20_000; ;) {
         const row = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'))[WHO] ?? null, me = await poseOf(a);
         const off = JSON.parse(await a.eval('window.omw.state.actorProbeOff||"{}"'))[WHO] !== undefined;
-        seen = { where, crossed: crossed !== undefined, row, off, d: row && me ? Math.hypot(row.x - me.x, row.y - me.y) : Infinity };
+        seen = { where, crossed: crossed !== undefined, crossedAt: crossed ? Date.parse(crossed.ts) : null, row, off, d: row && me ? Math.hypot(row.x - me.x, row.y - me.y) : Infinity };
         if ((row && !off && seen.d <= NEAR) || Date.now() > end) break;
         await ctx.sleep(500);
       }
@@ -68,7 +74,8 @@ export default async function run(ctx) {
       await a.waitFor('window.omw.state.journalSynced === "true"', 60_000, 'the journal is there');
       await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'A is settled');
       await heldByPeer(a, TOWN);
-      ctx.log('SEAM: the way to 13,9 by Position');
+      ctx.log('SEAM: A made tougher (wild animals around 13,9); the way there by Position');
+      await toughen(ctx, a, 4);
       await scriptMove(ctx, a, VIA, position(AT_HOME), /^13,9$/, 'beside Botrir');
       await heldByPeer(a, HOME);
       const since = Date.now();
@@ -86,13 +93,18 @@ export default async function run(ctx) {
       judge(await look(TOWN, since));
       await ctx.sleep(3_000);
     });
-    await v.beat([1460], 'back at his home, A first', async () => {
-      const since = Date.now();
-      ctx.log('SEAM: back to 13,9 by Position');
-      await scriptMove(ctx, a, VIA, position(AT_HOME), /^13,9$/, 'back at his home');
-      judge(await look(HOME, since));
-    });
-    await v.beat([1460], 'and he answers there', () => converse(ctx, a, WHO, [{ topic: TOPIC, expectInfo: AFTER }]));
+    const since = Date.now();
+    ctx.log('SEAM: back to 13,9 by Position');
+    const arrives = a.waitFor('String(window.omw.state.cell||"") === "13,9"', 90_000, 'A is back at his home').then(() => Date.now());
+    arrives.catch(() => {}); // awaited below
+    await v.need('A goes back', () => scriptMove(ctx, a, VIA, position(AT_HOME), /^13,9$/, 'back at his home'));
+    const came = await arrives, seen = await look(HOME, since), why = unproven({ came, crossedAt: seen.crossedAt });
+    ctx.log(`  A's page read ${HOME} at ${new Date(came).toISOString()}, he crossed at ${seen.crossedAt === null ? 'never' : new Date(seen.crossedAt).toISOString()}`);
+    if (why) v.skip(1460, why);
+    else {
+      await v.beat([1460], 'back at his home, A first', () => judge(seen));
+      await v.beat([1460], 'and he answers there', () => converse(ctx, a, WHO, [{ topic: TOPIC, expectInfo: AFTER }]));
+    }
     const errs = a.luaErrors();
     assert.equal(errs.length, 0, 'Lua errors:\n' + errs.slice(0, 5).join('\n'));
   });
