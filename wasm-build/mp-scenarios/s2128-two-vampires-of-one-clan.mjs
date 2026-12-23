@@ -7,14 +7,15 @@
 //   1286. A is sent after Merta (VA_VampCountess 20), B is not (no such quest). A kills her, B strikes nothing. A has 40. B sees her
 //         dead, leaves the party and the tomb, is sent after her too, comes back, and she stands there: B kills her and has 40.
 // Sinyaramen asks nobody for their clan: one clan (Berne, Merta's enemies) does for both beats.
-// SEAMS (logged): the clan by StartScript Vampire_Berne_PC, every stage before the checks (quest:), the two potions (give:),
+// SEAMS (logged): the clan by StartScript Vampire_Berne_PC, every stage before the checks (quest:), the two potions (give:), his topic (topic:),
 // toughen, hitn: blows, the trips (PositionCell).
 // ASSUMPTION ONLY A REAL RUN CAN CONFIRM: B can stand 330 units from Merta without being drawn into the fight (nobody who struck no
 // blow owns the kill, but one she attacks is in the fight, and then the beat says so and judges nothing).
 // Pinned to the retail master by server/test/s2128plan.test.ts. RETAIL DATA + phase tables + managed peer + TEST_HOOKS. Needs a peer image
 // with 1286 and 1287. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { toughen } from './_journey.mjs';
+import { teachTopic } from './_dialogue.mjs';
+import { partySizeExpr, toughen } from './_journey.mjs';
 import { STEP, deadOrGoneExpr, killUntil, partyUp, scriptClassesEnv, srvEvents, standingExpr } from './_phase.mjs';
 import { converse, jump, pair, reaches, seam, skipped, stageByHook, stageNow, stageWithin } from './_trib.mjs';
 import { START, turnInto } from './_vampclan.mjs';
@@ -29,7 +30,6 @@ export const HIGH_ELF = 'sinyaramen', POTION = 'p_sinyaramen_unique', INN = 'Sad
 export const SAYS = { greets: '305311403560112764', choice: 1, gives: '6827178201292127974', topic: 'killed by your kind', goesOn: '2749711022211083083' };
 export const MERTA = 'merta', TOMB = 'Reloth Ancestral Tomb', TOMB_DOOR = 'in_velothismall_ndoor_01';
 export const AT = { inn: { x: 4018, y: 4570, z: 775 }, a: { x: -480, y: 2022, z: -300 }, b: { x: -700, y: 1950, z: -300 } };
-const partySizeExpr = (n) => `(JSON.parse(window.omw.state.party||'{}').members||[]).length === ${n}`;
 
 export default async function run(ctx) {
   if (skipped(ctx)) return;
@@ -47,6 +47,9 @@ export default async function run(ctx) {
         await stageByHook(ctx, c, 'va_vampchild', 20, 'the head of the clan sends them after the family');
         seam(ctx, c, `the potion ${POTION} by give:`);
         await c.cmd(`give:${POTION}`);
+        // Only his answer to "family crest" (with the ring) names this topic. Taught here: at 70 he opens no second conversation.
+        seam(ctx, c, `the topic "${SAYS.topic}" by topic:`);
+        await teachTopic(c, SAYS.topic);
         await jump(ctx, c, START.rec, INN, AT.inn, 'the way to Sadrith Mora is not played');
         await c.waitFor(standingExpr(HIGH_ELF), 120_000, `${c.name} sees ${HIGH_ELF}`);
       }
@@ -61,7 +64,7 @@ export default async function run(ctx) {
       assert.equal(await stageWithin(b, 'va_vampchild', 70, 10_000), false, `B was credited past the potion (VA_VampChild ${await stageNow(b, 'va_vampchild')})`);
       await converse(ctx, b, HIGH_ELF, talk, { side: Math.PI });
       await reaches(b, 'va_vampchild', 80, `${HIGH_ELF}'s story, told to B`);
-    });
+    }, { ms: 200_000 });
 
     await v.need('Merta killed by A, B beside them', async () => {
       await jump(ctx, a, HIGH_ELF, TOMB, AT.a, 'the way to the tomb is not played');

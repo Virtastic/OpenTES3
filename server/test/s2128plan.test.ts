@@ -4,6 +4,7 @@
 // after it, where he and Merta stand, and what her death writes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { srcMatch } from './srcassert';
 import { MW, code, dist, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
@@ -32,6 +33,9 @@ test('s2128: Sinyaramen\'s lines, Merta\'s death and the places', { skip: retail
   srcMatch(infoOf(db, m.SAYS.topic, m.SAYS.goesOn)!.result, /Journal "VA_VampChild" 80/i);
   assert.notEqual(said(70, 0).info, m.SAYS.greets, 'at 70 he takes no potion');
   srcMatch(infoOf(db, 'greeting 2', said(70, 0).info!)!.result, /Goodbye/i);
+  // One line of his alone names the topic, and it asks for the ring: the scenario teaches it before the talk, or the talk is reopened at 70.
+  const src = readFileSync(file!, 'utf8');
+  assert.ok(src.indexOf('await teachTopic(c, SAYS.topic)') > 0 && src.indexOf('await teachTopic(c, SAYS.topic)') < src.indexOf('await converse('), 'the topic is known before he is spoken to');
   srcMatch(code(scriptOn(db, m.MERTA).text), /OnDeath == 1 \)\s*if \( GetJournalIndex "VA_VampCountess" >= 20 \)\s*Journal "VA_VampCountess" 40/i);
   const at = (id: string, cell: string): number[] => placesOf(db, id).find((p) => p.cell === cell.toLowerCase())!.pos!;
   assert.ok(dist(at(m.HIGH_ELF, m.INN), m.AT.inn) < 200);
