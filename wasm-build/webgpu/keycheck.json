@@ -233,6 +233,6 @@
    "godrays": "godrays.omwfx",
    "bloom": "bloomlinear.omwfx"
   },
-  "neutral": ["vd", "minSize", "shadowRes", "shadowDist", "shadowFade", "rtt", "actors", "lru", "objShadow", "shadowPcf", "skin", "genBudget", "genFrameMs", "pbrAmbient", "pbrWet", "pbrGlass", "volfog"]
+  "neutral": ["vd", "minSize", "shadowRes", "shadowDist", "shadowFade", "rtt", "actors", "farPlayers", "lru", "objShadow", "shadowPcf", "skin", "genBudget", "genFrameMs", "pbrAmbient", "pbrWet", "pbrGlass", "volfog"]
  }
 }
