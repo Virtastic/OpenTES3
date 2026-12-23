@@ -5081,6 +5081,12 @@ return guard.script({
             local ok, err = pcall(stageanims.onObjectActive, object)
             if not ok then print('[mp] stageanims.onObjectActive hook error: ' .. tostring(err)) end
         end,
+        onActorActive = function(actor)
+            if net.state == 'Joined' then
+                local ok, err = pcall(actors.onActorActive, actor)
+                if not ok then print('[mp] onActorActive hook error: ' .. tostring(err)) end
+            end
+        end,
         onItemActive = function(item)
             if net.state == 'Joined' then
                 local ok, err = pcall(objects.onItemActive, item)

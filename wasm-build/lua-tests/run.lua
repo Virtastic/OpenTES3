@@ -33942,7 +33942,7 @@ do
       local o = { id = id, recordId = rid, enabled = en, count = 1, contentFile = content, cell = cell,
         position = { x = 0, y = 0, z = 0 } }
       function o:isValid() return true end
-      function o:addScript() end
+      function o:addScript(path) o.has = path end
       function o:sendEvent() end
       return o
     end
@@ -33963,6 +33963,11 @@ do
       actors.handlers.MP_ActorAuthorityInfo({ cellKey = '-25,19' })
       out.after = marks['0x3007366'] == true
     end
+    if opts.rises then
+      capiton.enabled = true
+      if actors.onActorActive then actors.onActorActive(capiton); actors.onActorActive(standing) end
+      out.has, out.other = capiton.has, standing.has
+    end
     W.getExteriorCell = hadExt
     rawset(mpPkg, 'setPuppet', nil)
     package.loaded['scripts.mp.actors'] = nil
@@ -33973,6 +33978,11 @@ do
   check('(an enabled actor is left to the attach sweep; a runtime one is not premarked)', r.standing == false and r.spawned == false,
     tostring(r.standing) .. ' / ' .. tostring(r.spawned))
   check('a lost holder unmarks him (degraded: the client runs his fight)', r.after == false, tostring(r.after))
+  -- Finding 1499: marked but without its script the engine drops a blow on him and nobody is told: up to a second, until the next sweep.
+  local up = run({ holder = 1, rises = true })
+  check('finding 1499: a blow on him counts from the moment he stands there, not from the next sweep', up.has == 'scripts/mp/puppet.lua', tostring(up.has))
+  check('(whoever was not marked is left to the sweep)', up.other == nil, tostring(up.other))
+  check('finding 1499: global.lua hands them over', io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a'):find('onActorActive = function', 1, true) ~= nil)
   local mine = run({ holder = 7 })
   check('in a cell we hold he is not premarked', mine.capiton == false, tostring(mine.capiton))
   local none = run({})

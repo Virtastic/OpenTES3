@@ -1353,6 +1353,14 @@ local function attachActorPuppets(cellKey, only)
     if not only then actors.premarkDisabled(cellKey) end
 end
 
+-- Finding 1499: a script has switched somebody on whom the registry marked beforehand (premarkDisabled). A blow on them does
+-- nothing here (finding 1466) and is told to nobody before they have their script: they get it now, not at the next sweep.
+function actors.onActorActive(obj)
+    if next(actors.premarked) == nil then return end
+    local p = actors.premarked[refKeyOf(obj)]
+    if p and obj.enabled ~= false then attachActorPuppets(p.cellKey, { obj }) end
+end
+
 -- Finding 1493: A KEPT DEATH IS NOT KEPT FOR EVER. It waited for the next pose of the body (or for us to stand in its cell):
 -- one a script had sent into the cell beside us and killed there gets none (its copy on the simulator is taken away), and
 -- stood there alive. After PENDING_DEATH_S without a pose it dies all the same. And a later record of its cell that leaves
