@@ -1,4 +1,4 @@
-# Where our picture and sound differ from the original by mistake (passes 333 to 335)
+# Where our picture and sound differ from the original by mistake (passes 333 to 336)
 
 OT3-1065, notes only, 2026-12-23. The records of all three retail games and all 7,481 meshes were read by script and held against our code,
 to find what a normal desktop OpenMW shows and we do not. Changes made on purpose are not faults and are not here. The first half of this search,
@@ -16,7 +16,7 @@ their own will is switched off. So something goes wrong without any error messag
    first player was. (Torches.)
 
 3. **What a body does to itself is taken for something done to it** by somebody else, on the way in. (Ghosts.)
-4. **What happened before you came is played as if it happened now.** (The dead, pass 334; open doors and running spells, pass 335.)
+4. **What happened before you came is played as if it happened now.** (The dead, pass 334; open doors and running spells, pass 335; friends, pass 336.)
 
 Single player has none of them.
 
@@ -35,19 +35,32 @@ said tombs too; that was before I had read the mesh.
 
 **The cost of the gestures:** 0.6 to 0.9 dice rolls a frame for 40 people at 60 fps, at most 15.6 in one frame (computed). The frame time on low has not been measured.
 
-## Found in pass 335: four drafts, not merged yet
+## Found in pass 336: two mends, merged on 23 December
 
-All *read*, none seen in the game, nothing baked. They lie in `~/opentes3-work/gfx-diffs-combined/`, apply alone or together, and need an engine build only.
+All *read*, not seen in the game. An engine build only.
 
 | what a player sees | who, where | mend | how to see it |
 |---|---|---|---|
-| **Archers aim level**, whatever they shoot at: the arrow leaves at an angle to the bow. The shot also stops at the release: the arm drops at once, a crossbow is never loaded again and has no bolt after the first shot | friends and enemies with bow, crossbow or thrown weapon; your own shot is right | OT3-2705, `ot3-2705-archers-aim-and-reload.diff` (engine C++ and client Lua) | a friend shoots at a cliff racer; an enemy with a crossbow shoots twice |
-| **Doors somebody left open swing open by themselves**, with their sound, before everybody who arrives | everybody online. 1,128 doors can swing, 1,115 of them in 410 interiors (counted). The server keeps an open door for good | OT3-2695, `ot3-2695-open-doors-stand-open.diff` (engine C++ and client Lua). Within 192 units of the player the door swings as before, so that nobody is stuck in it | open a door, leave, reload, come back |
-| **The water in Mournhold's open-air places has no sun on it**: no glint, no light in the depth, and lamps mirrored as if under a roof | everybody, single player too. Five cells: they are interiors with a sky (counted) | OT3-2699, `ot3-2699-mournhold-water-sun.diff` (engine C++). **Our own change for water under a roof did this**, it asked only "interior?" | Mournhold, Godsreach, by the water at noon |
-| **Spells already running are cast again** before whoever arrives (flash and sound), and a friend who was levitating before you came has no shimmer | everybody online; seldom | OT3-2714, `ot3-2714-spells-already-running.diff` (client Lua) | a friend levitates, you reload the page |
+| **A friend who already lies dead falls and cries once more** before whoever arrives; so does the body from a friend's private fight. A friend below 35 health who comes into view flinches with a thud | everybody online | OT3-2718, `3fdd23b4c`. Getting up again is safe: the engine goes through the same steps as after a fall | a friend dies, you reload the page beside them |
+| **Who throws a star or a knife still holds it while it flies.** In the original the hand is empty for about 0.4 s | everybody who watches a friend or an enemy throw | OT3-2733, `74963e327`; OT3-2705 fetches the next one | a friend throws stars |
 
-**What the drafts leave.** A thrown weapon stays in the copy's hand while its twin flies; in the original the hand is empty for about half a second. A run that shows the dead and the doors is proposed in
-[`harness-the-dead-lie-there.md`](harness-the-dead-lie-there.md).
+**Left over.** An NPC wounded before you came can still flinch once: its first report cannot be told from a real first blow.
+
+**The memories of scripts, sent on arrival, start nothing again.** Scripts of the world run on the server's side, and values that belong to a character come back as values. But a page runs a cell's scripts
+for about one round trip before the values are there, with everything at zero. *Counted:* 118 placed scripts can show, say or ask something from zero; nearly all of them also need the player close by, a companion or a quest stage.
+
+## Found in pass 335: four mends, merged on 23 December
+
+All *read*, none seen in the game. An engine build only.
+
+| what a player sees | who, where | mend | how to see it |
+|---|---|---|---|
+| **Archers aim level**, whatever they shoot at: the arrow leaves at an angle to the bow. The shot also stops at the release: the arm drops at once, a crossbow is never loaded again and has no bolt after the first shot | friends and enemies with bow, crossbow or thrown weapon; your own shot is right | OT3-2705, `14e3cdc88` (engine C++ and client Lua) | a friend shoots at a cliff racer; an enemy with a crossbow shoots twice |
+| **Doors somebody left open swing open by themselves**, with their sound, before everybody who arrives | everybody online. 1,128 doors can swing, 1,115 of them in 410 interiors (counted). The server keeps an open door for good | OT3-2695, `12e0cbd41` (engine C++ and client Lua). Within 192 units of the player the door swings as before, so that nobody is stuck in it | open a door, leave, reload, come back |
+| **The water in Mournhold's open-air places has no sun on it**: no glint, no light in the depth, and lamps mirrored as if under a roof | everybody, single player too. Five cells: they are interiors with a sky (counted) | OT3-2699, `0cdc0d3ff` (engine C++). **Our own change for water under a roof did this**, it asked only "interior?" | Mournhold, Godsreach, by the water at noon |
+| **Spells already running are cast again** before whoever arrives (flash and sound), and a friend who was levitating before you came has no shimmer | everybody online; seldom | OT3-2714, `05d903446` (client Lua) | a friend levitates, you reload the page |
+
+A run that shows the dead and the doors: s2187, built from [`harness-the-dead-lie-there.md`](harness-the-dead-lie-there.md), not yet run.
 
 ## Found in pass 334: four mends, merged on 23 December
 
@@ -73,7 +86,7 @@ Effects shorter than about a tenth of a second (a cure, a dispel) can still be m
 |---|---|---|
 | **A werewolf's wide view is missing** in first person: `General_Werewolf_FOV` (100) is in no `openmw.cfg`, so the wolf keeps the normal view. Adding the line is not enough: with it, `RenderingManager::getFieldOfView` answers 1 instead of 100 (a slip in OpenMW itself), and scripts that ask for the view get that | players who are werewolves | OT3-2665, low, after the release: the setting in both `openmw.cfg` files, and the one word in the function |
 | **The flash round a friend who arrives by Divine or Almsivi Intervention** (`VFX_Summon_end`). *Corrected in pass 335:* the original shows it only for the two Interventions and only where they arrive. Recall has none, and nobody has one where they leave | whoever stands at the temple or shrine | OT3-2696, low, after the release: it needs the mover's page and the server, not only a few lines on the watcher's side |
-| **A friend who already lies dead when you come falls once more**, and so does an opponent from a friend's private fight, stood up for the friend to loot. OT3-2679 covers only the dead of the cell's record (*read*, pass 335) | who arrives, or stands beside the looting | OT3-2718, low; first read how such a copy gets up again |
+| **Solstheim's six standing stones ring again**, once in a session, after their ritual is done: the one script of the 118 above without a further condition | whoever comes back there | OT3-2726, low, after the release: hold a cell's scripts until its record has come, for a second at most, as the server's side does (`awaitedrecord.hpp`) |
 | **Colour-changing meshes share one colour**: two copies of the same mesh show the state of whichever moved last | six meshes have such a colour change (counted) | OT3-1540, open |
 | **A door moved by a world script** reaches the screen after it has come to rest, as one turn; a `PlaySound` without a place is heard only by who caused it | 22 doors and gates | as designed (OT3-307); not a fault |
 
@@ -122,11 +135,13 @@ I found no new mistake that is only on low. The three above are the same on ever
 - **Weather** is shared by region, also its changes; whoever comes later gets the present state. Lightning differs from player to player (OT3-1693, known).
 - **Things a script moves** turn in the time the peer's script took (finding 731).
 
-## Not looked at yet
+**Added by pass 336** (*read*, or *counted* where it says so):
 
-Banners and fires near a cell border when the neighbour cell comes in; what a container shows while a friend empties it; animals that flee. The three faults of passes 334 and 335 that hang on arriving (the dead, doors, spells) were found by asking one question of each message
-in the cell's record: "does this say when it happened?" `visitors` and `away` move people without a sound or a picture, so nothing can be replayed there. Not asked yet of the memories of scripts (`memberVars`, sent with `replay`).
+- **Banners:** `outsidebanner` (134 placed, *counted*) throws its dice anew every frame on each page. Nothing has to be sent. **At a cell border** banners and fires stand still or are missing beyond the loaded cells and start when the cell comes in:
+  known, [`paging-lamps-banners-beyond-active-grid.md`](paging-lamps-banners-beyond-active-grid.md).
+- **A container a friend is emptying:** every take is sent and applied to the open one (`MP_ContainerUpdate`). No retail archive has an opening movement for containers (*counted*: the name `containeropen` is in none), so there is no picture to miss.
+- **Animals and people that flee:** the server's side decides and moves them; their cry is sent like every other line (`ActorSay`).
 
 ## The tools
 
-`~/opentes3-work/gfx-diffs-combined/tools-pass333/`: readers for ESM, NIF and KF files, and one script for each count above. `tools-pass334/`: `summons.py`, `summon_scripts.py` (who is a summon), `looks.py` (races, vampire heads, first-person hands, wolf parts, scripts that change the moon or the form). `tools-pass335/rooms.py`: interiors with a sky, swinging doors, and doors and people of one cell.
+`~/opentes3-work/gfx-diffs-combined/tools-pass333/`: readers for ESM, NIF and KF files, and one script for each count above. `tools-pass334/`: `summons.py`, `summon_scripts.py` (who is a summon), `looks.py` (races, vampire heads, first-person hands, wolf parts, scripts that change the moon or the form). `tools-pass335/rooms.py`: interiors with a sky, swinging doors, and doors and people of one cell. `tools-pass336/fromzero.py`: scripts that show something with all values at zero.
