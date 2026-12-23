@@ -25,6 +25,11 @@ A character who is stuck today is cured by walking to her; no command is needed.
 
 **Kept:** everything OT3-681 shows at a stage for other scripts (`test/stageenable.test.ts`).
 
+**Since finding 1647** (7f7ee0632) the server shows a person at their stage also in a room nobody has a record of. With the tables of
+before this finding the ending would then be lost in more ways (the test plays those too, as "as it was"); with the tables that ship
+every way plays. Every script of the game whose carrier hides itself at the start (95) was played at its stage, once found hidden and
+once found shown: only the three in `wakesOnShow` lose their story. `ColonySpriggan1` loses its StartCombat, but has Fight 100 anyway.
+
 **Proof:** `server/test/azurawakes1410.test.ts` plays the retail text of both scripts against a real server: five ways to reach
 her, script classes on and off, with the tables as they were (blocked where said above) and as they are (all play), and
 characters stored as live has them. The page and the sim peer are modelled. Played: s1108 passed on 1152f3dc in the browser (WebGPU)

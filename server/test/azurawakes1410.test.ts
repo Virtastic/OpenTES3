@@ -95,13 +95,13 @@ class Page {
   }
 }
 
-/** Every way a player comes to her. `on`, `off` (script classes): does the ending play with the tables of before the finding? On, three of
- *  them do since finding 1570: she is hidden in the world from the start, as she always was with the switch off. */
+/** Every way a player comes to her. `on`, `off` (script classes): does the ending play with the tables of before the finding? Since
+ *  finding 1647 the server shows, at a stage, also who stands in a room without a record: with the old tables nothing happens then. */
 const WAYS: [string, { on: boolean; off: boolean }, (h: Ways) => Promise<Page>][] = [
-  ['the stage first, then her room (s1108)', { on: true, off: true }, async (h) => { const p = await h.start(); p.stage(h.e.at); await settle(); await p.enter(h.first); return p; }],
-  ['the stage first, then her room, where others have been before', { on: true, off: false }, async (h) => { const p = await h.start(); p.stage(h.e.at); await settle(); await p.enter(h.first); return p; }],
+  ['the stage first, then her room (s1108)', { on: false, off: false }, async (h) => { const p = await h.start(); p.stage(h.e.at); await settle(); await p.enter(h.first); return p; }],
+  ['the stage first, then her room, where others have been before', { on: false, off: false }, async (h) => { const p = await h.start(); p.stage(h.e.at); await settle(); await p.enter(h.first); return p; }],
   ['through her room, then the stage, then back', { on: true, off: true }, async (h) => { const p = await h.start(); await p.enter(3); await p.leave(); p.stage(h.e.at); await settle(); await p.enter(3); return p; }],
-  ['through her room, the stage, a relogin, then back', { on: true, off: false }, async (h) => { const p = await h.start(); await p.enter(3); await p.leave(); p.stage(h.e.at); await settle(); const q = await h.relog(p); await q.enter(h.first); return q; }],
+  ['through her room, the stage, a relogin, then back', { on: false, off: false }, async (h) => { const p = await h.start(); await p.enter(3); await p.leave(); p.stage(h.e.at); await settle(); const q = await h.relog(p); await q.enter(h.first); return q; }],
   ['she has appeared, a relogin before she speaks', { on: true, off: false }, async (h) => { const p = await h.start(); await p.enter(3); await p.leave(); p.stage(h.e.at); await settle(); await p.enter(3); assert.equal(p.w.shown.get('self'), true); const q = await h.relog(p); await q.enter(h.first); return q; }],
 ];
 const namesOf = (c: TestClient): string[] => Object.values((c.inbox.events.find((x) => x.name === 'OwnScripts')?.value as { ids?: Record<string, string> } | undefined)?.ids ?? {});
