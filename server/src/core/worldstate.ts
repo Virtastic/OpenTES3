@@ -5073,7 +5073,6 @@ export class WorldState {
         // #363: NOT dialogue-gated -- these come from scripts (216: Dagoth Ur to the Heart,
         // OnActivate, CellChanged) with no conversation to hold a lock on -- but rate-bounded
         // per player, same shape as actor spawns: a script fires once, a loop does not.
-        if (!this.claimWithinRate(player, name, cellKey, 'position_claim')) return;
         // OT3-271: a phase-relevant NPC moved by a quest is the CAUSER's move (the ScriptEffect
         // `move` capture writes their fact); the shared actor stays where it is for everyone else.
         // Finding 763: one within the cell too (their own copy stands there, facts.ts overlayOf), but
@@ -5085,6 +5084,9 @@ export class WorldState {
           log('info', 'actor.dropped', { from: player.name, name, cellKey, why: 'position claim on a phase ref (a fact)', key: ref.key });
           return;
         }
+        // Finding 1758: counted only now. Raven Rock's ColonyAssassin moves seven people in one frame, each a fact of the character's own:
+        // the claims past the fifth were marks, and a script's move that does go to the holder had no allowance left for that minute.
+        if (!this.claimWithinRate(player, name, cellKey, 'position_claim')) return;
         const forward = (): void => {
           const holder = this.authority.holderOf(cellKey);
           const to = holder === undefined ? undefined : this.roster.get(holder);

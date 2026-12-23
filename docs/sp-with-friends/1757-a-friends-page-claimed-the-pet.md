@@ -26,11 +26,11 @@
 |---|---|---|---|
 | "it follows me" (`ActorAI` follow) | the page builds a friend's bought pet | `follow_claim` | none |
 | the same | a script orders a follow without a talk (ten scripts of the game files, the opening's and an example left out) | `follow_claim` with script classes off | none with script classes on (all ten are sent as orders); unchanged with them off |
-| the same | the swimming horker of Bloodmoon, born escorting "the player" | `follow_claim` when it is not the player's own copy | **open**: one creature, one quest; not tried |
+| the same | the swimming horker of Bloodmoon, born escorting "the player" | `follow_claim` when it is not the player's own copy | none: finding [1759](1759-the-horker-that-shows-the-way.md) |
 | the same | a private copy (escort, quest) | none | none |
 | "it fights me" after a talk | a taunt | none | none |
 | "it comes for me" after a crime | each witness | `crime_claim` from the sixth in a minute | none |
-| "a script moved it" (`position`) | every page whose script moves somebody | `position_claim` from the sixth in a minute | the same, but crimes no longer count in |
+| "a script moved it" (`position`) | every page whose script moves somebody | `position_claim` from the sixth in a minute | only for moves the simulator has to make: finding [1758](1758-seven-people-moved-at-once.md) |
 | "a script walks it" (`travel`) | the same | `travel_claim` from the thirteenth in a minute | the same |
 | a talk, an activation, a script's number | it has just left through a door | `ref_cell` | none for five seconds |
 | the same, too many | more than 20 numbers a second, 2 talks, 4 activations | `quest_event_rate` | the same: counts the player, not the creature |
@@ -42,7 +42,6 @@
 A summon is not in the table: its owner's page has no claim to make, and a friend's copy of it is built without a follow. The table is
 read from the code; the three mended rows are tested.
 
-- **Not changed on purpose:** `position_claim` and `travel_claim`. More than five moves or twelve walks in a minute with no talk could come from
-  a crowded quest scene; nobody has seen one. A mark of either kind alone is no proof against anybody.
+- **`position_claim` and `travel_claim`:** the scenes were counted later, in finding [1758](1758-seven-people-moved-at-once.md).
 - **Proof:** `server/test/petfriend1757.test.ts` on a real server; `followerreach.test.ts` and `playerleak.test.ts` still pass. Not run with an engine.
 - **Needs:** server. **Ticket:** OT3-2982.
