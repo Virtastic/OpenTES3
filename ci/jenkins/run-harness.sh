@@ -54,7 +54,7 @@ HARNESS_RENDERER="${HARNESS_RENDERER:-webgl2}"
 case "$HARNESS_RENDERER" in webgl2|webgpu|both) ;; *) echo "FATAL: HARNESS_RENDERER must be webgl2, webgpu or both (got $HARNESS_RENDERER)"; exit 1;; esac
 # HARNESS_BROWSER=firefox: every client runs in Mozilla's Firefox instead of Chrome, driven over WebDriver BiDi
 # (wasm-build/firefox-cdp.mjs: which prefs are set, and what a player does not have). It adds Firefox and weston to the
-# image (FIREFOX=1). webgpu: windowless, on the box's Vulkan driver. webgl2: on a weston display, as a Linux player has.
+# image (FIREFOX=1). Both on a weston display (without one Firefox has no WebGL2, which the page needs).
 # Firefox does not say which adapter it has, so the software one (lavapipe) is kept out of its sight.
 HARNESS_BROWSER="${HARNESS_BROWSER:-chrome}"
 case "$HARNESS_BROWSER" in chrome|firefox) ;; *) echo "FATAL: HARNESS_BROWSER must be chrome or firefox (got $HARNESS_BROWSER)"; exit 1;; esac

@@ -5,7 +5,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -90,4 +91,20 @@ test('firefox: only a WebGPU run turns WebGPU on, and Chrome stays the default',
   assert.equal(wantsFirefox({}, { HARNESS_BROWSER: 'firefox' }), true);
   const sh = readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
   assert.ok(sh.includes('-e HARNESS_BROWSER=firefox'), 'the container is told');
+});
+
+// A run with WebGPU had no window, and Firefox without one has no WebGL2: the page asks for WebGL2 before anything else
+// (GLCHECK), so every such run would have ended at "Graphics are turned off in this browser".
+test('firefox: a WebGPU run has a display too, because the page needs WebGL2 in both', { skip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ffstart-')), bin = (name: string, body: string) => { const f = join(dir, name); writeFileSync(f, '#!/bin/sh\n' + body); chmodSync(f, 0o755); return f; };
+  const env = { ...process.env, WESTON_BIN: bin('weston', 'touch "$XDG_RUNTIME_DIR/omw"; exec sleep 5\n'), FIREFOX_BIN: bin('firefox', 'echo "$WAYLAND_DISPLAY $MOZ_ENABLE_WAYLAND $*" >&2\n') };
+  const { spawnFirefox } = await load();
+  try {
+    for (const webgpu of [true, false]) {
+      const p = await spawnFirefox({ profile: join(dir, 'p' + webgpu), webgpu, env });
+      const said = await new Promise<string>((ok) => { let t = ''; p.stderr.on('data', (d: Buffer) => { t += d; }); p.on('close', () => ok(t)); });
+      assert.match(said, /^omw 1 /, `webgpu ${webgpu}: on the display`);
+      assert.doesNotMatch(said, /--headless/);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

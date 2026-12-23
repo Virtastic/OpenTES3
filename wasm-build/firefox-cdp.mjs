@@ -7,8 +7,9 @@
 //
 // WHAT A PLAYER DOES NOT HAVE. PREFS below is all that is changed for a run; docs/FIREFOX.md repeats the list.
 //  - WebGPU is off in Firefox on Linux (on by default on Windows and on Apple silicon), so a WebGPU run turns it on.
-//  - A WebGL2 run is what a Linux player gets, on a display: Firefox without a window has no WebGL at all (measured,
-//    162: "Exhausted GL driver options"), so a headless Wayland compositor (weston) gives it one, on the box's GPU.
+//  - Every run is on a display: Firefox without a window has no WebGL at all (measured, 162: "Exhausted GL driver
+//    options"), and the page asks for WebGL2 before it starts, with WebGPU too (GLCHECK in play/index.html). A headless
+//    Wayland compositor (weston) gives it one, on the box's GPU. A WebGL2 run is what a Linux player gets.
 //  - Firefox sets prefs of its own for every driven browser (remote.prefs.recommended): among them the "this page is
 //    slowing down Firefox" bar is off. That bar cannot be tested here.
 import { spawn } from 'node:child_process';
@@ -25,7 +26,7 @@ export const PREFS = {
   webgl2: {},
 };
 
-let display = null; // the compositor of this harness process, one for all its WebGL2 clients
+let display = null; // the compositor of this harness process, one for all its clients
 async function wayland(env) {
   if (display) return display;
   const dir = mkdtempSync(join(tmpdir(), 'omw-wl-')), socket = 'omw';
@@ -35,7 +36,7 @@ async function wayland(env) {
   p.on('error', (e) => { said += e.message; });
   process.on('exit', () => { try { p.kill('SIGKILL'); } catch { /* gone */ } });
   for (let i = 0; i < 100 && !existsSync(join(dir, socket)); i++) await new Promise((r) => setTimeout(r, 100));
-  if (!existsSync(join(dir, socket))) throw new Error('Firefox needs a display for WebGL2 and weston gave none: ' + said.slice(-600));
+  if (!existsSync(join(dir, socket))) throw new Error('Firefox needs a display and weston gave none: ' + said.slice(-600));
   const gl = /GL renderer: (.*)/.exec(said);
   console.log('[harness] firefox: weston display, GL ' + (gl ? gl[1] : '?'));
   return display = { XDG_RUNTIME_DIR: dir, WAYLAND_DISPLAY: socket };
@@ -46,12 +47,12 @@ export async function spawnFirefox({ profile, webgpu, prefs = {}, env = process.
   mkdirSync(profile, { recursive: true });
   const all = { ...PREFS.always, ...(webgpu ? PREFS.webgpu : PREFS.webgl2), ...prefs };
   writeFileSync(join(profile, 'user.js'), Object.entries(all).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});\n`).join(''));
-  const screen = webgpu ? null : await wayland(env);
-  return spawn(env.FIREFOX_BIN || 'firefox', [...(screen ? [] : ['--headless']), '--profile', profile, '--no-remote', '--remote-debugging-port=0', 'about:blank'], {
+  const screen = await wayland(env);
+  return spawn(env.FIREFOX_BIN || 'firefox', ['--profile', profile, '--no-remote', '--remote-debugging-port=0', 'about:blank'], {
     stdio: ['ignore', 'ignore', 'pipe'], detached: true,
     // Off the developer machine there are no user namespaces for its sandbox (Chrome gets --no-sandbox there).
     env: { ...env, HOME: profile, MOZ_CRASHREPORTER_DISABLE: '1', ...(env.CHROME_BIN ? { MOZ_DISABLE_CONTENT_SANDBOX: '1', MOZ_DISABLE_GPU_SANDBOX: '1', MOZ_DISABLE_RDD_SANDBOX: '1', MOZ_DISABLE_SOCKET_PROCESS_SANDBOX: '1' } : {}),
-      ...(screen ? { ...screen, MOZ_ENABLE_WAYLAND: '1', GDK_BACKEND: 'wayland' } : {}) } });
+      ...screen, MOZ_ENABLE_WAYLAND: '1', GDK_BACKEND: 'wayland' } });
 }
 /** The address in a line of Firefox's stderr, or null. */
 export const bidiUrl = (line) => { const m = /WebDriver BiDi listening on (ws:\/\/\S+)/.exec(String(line)); return m ? m[1] + '/session' : null; };
