@@ -25,7 +25,7 @@ async function hall(t: test.TestContext, dir = tmpDataDir(), peerName = 'simpeer
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;
   const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 32, loginPerMinPerIp: 600 }, time: { scale: 0 }, sharing: { questCorpseLootSeconds: 1 } } as never });
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 128, loginPerMinPerIp: 600 }, time: { scale: 0 }, sharing: { questCorpseLootSeconds: 1 } } as never });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
   let closed = false;
   const close = async () => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
@@ -227,22 +227,40 @@ test('finding 1844: a body some script keeps lying there is not full again after
   assert.deepEqual(await w.open(b), [CRESCENT], 'B had not come yet');
 });
 
-test('finding 1846: two hundred others kill him before his first killer comes back: the Crescent waits, and who has fetched theirs is forgotten', async (t) => {
+test('finding 1846: three hundred others kill him before his first killer comes back: the Crescent waits, and who has fetched theirs is forgotten', async (t) => {
   const w = await hall(t);
   const a = await w.join('Avis');
   await w.kill(1, [a]);
   await w.standsAgain();
   const doc = await (w.server.world as unknown as { cells: { get(k: string): Promise<{ forkCorpses?: Record<string, { chars: string[]; views?: Record<string, unknown> }> }> } }).cells.get(CELL);
   const fc = doc.forkCorpses!['c:61:1']!;
-  for (let i = 0; i < 200; i++) { fc.chars.push(`@other${i}`); (fc.views ??= {})[`@other${i}`] = { items: [], stateSeq: 3 }; }
+  for (let i = 0; i < 300; i++) { fc.chars.push(`@other${i}`); (fc.views ??= {})[`@other${i}`] = { items: [], stateSeq: 3 }; }
   const b = await w.join('Brannoc');
   await w.kill(2, [b]);
   await w.standsAgain();
   const now = doc.forkCorpses!['c:61:1']!;
-  assert.equal(now.chars.length, 2 + 64);
+  assert.equal(now.chars.length, 2 + 256);
   assert.deepEqual((await w.again(a)).deaths, ['c:61:1']);
   assert.equal(await w.take(a, CRESCENT), true);
   assert.equal(await w.take(b, CRESCENT), true);
+});
+
+test('finding 1847: seventy people bring him down together: each of them has a body to search, also when he falls again before they do', async (t) => {
+  const w = await hall(t);
+  const all: Awaited<ReturnType<typeof w.join>>[] = [];
+  for (let i = 0; i < 70; i++) all.push(await w.join(`Fighter ${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`));
+  await w.kill(1, all, [...LOOT, { id: NOTE, n: 1 }]);
+  await settle(1500);
+  assert.equal(all.filter((x) => w.evs(x.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length === 1).length, 70, 'the thing a quest asks for is handed to each of them once');
+  await w.standsAgain();
+  const late = await w.join('Brannoc');
+  await w.kill(2, [late]);
+  await w.standsAgain();
+  for (const who of [all[0]!, all[5]!, all[63]!, all[64]!, all[69]!]) {
+    assert.deepEqual(await w.open(who), [CRESCENT, 'gold_001'], who.name);
+    assert.equal(await w.take(who, CRESCENT), true, who.name);
+    assert.equal(await w.take(who, CRESCENT), 'gone', who.name);
+  }
 });
 
 test('finding 1841: what a killer was handed is not on their copy of the body any more, and is on a quicker friend\'s only until they take it', async (t) => {

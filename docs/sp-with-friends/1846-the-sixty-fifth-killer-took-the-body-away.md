@@ -8,6 +8,6 @@
 - **Who:** the players of a full world. **Severity:** medium. **Live:** has the limit of 64 (read).
 - **Fix:** the limit counts only copies nobody waits for any more. A copy with something on it that there is one of, or that a script keeps, is
   never pushed out, neither by the 65th killer nor by the 33rd body in one place. Each copy keeps its own time (`since`).
-- **Not covered:** a single fight with more than 64 fighters: the 65th is named on no body (`deaths[].by`). A quest's thing is still handed to them.
-- **Proof:** `server/test/bossbody1720.test.ts`, one case with 200 killers, fails on the code before. Server rebuild.
+- **A single fight with more than 64 fighters:** finding 1847, which also raises the limit to 256.
+- **Proof:** `server/test/bossbody1720.test.ts`, one case with 300 killers, fails on the code before. Server rebuild.
 - **Ticket:** OT3-3100.

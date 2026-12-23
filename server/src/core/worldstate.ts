@@ -6286,7 +6286,7 @@ export class WorldState {
       if (!phased && deaths[ref.key] && ref.key.startsWith('c:')) { // finding 1470: who may have to stand up again, and whose body it is
         deaths[ref.key]!.rec = killedRecordId.toLowerCase();
         if (by?.length) {
-          deaths[ref.key]!.by = by.slice(0, WorldState.MAX_FORK_CORPSE_CHARS);
+          deaths[ref.key]!.by = by.slice(0, MAX_HITTERS); // finding 1847: a whole world may have fought him
           const fell = fellAt(body);
           if (fell) deaths[ref.key]!.fell = fell; // finding 1720: kept, a restart may lie in between
           this.clearBody(by, cellKey, ref.key); // a body of his earlier life is not theirs any more
@@ -8196,7 +8196,7 @@ export class WorldState {
   static FORK_CORPSE_TTL_MS = 6 * 3600_000; // finding 1140: the body lies there as long (7 game days; vanilla: 3)
   static KEPT_CORPSE_TTL_MS = 14 * 86400_000; // after this only what there is one of is still on it (finding 1844)
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
-  static MAX_FORK_CORPSE_CHARS = 64; // earlier killers whose body a new kill of the actor keeps (finding 782), beside those of `bodyWaits`
+  static MAX_FORK_CORPSE_CHARS = 256; // (a full world: finding 1847) earlier killers whose body a new kill of the actor keeps (finding 782), beside those of `bodyWaits`
   private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; fell?: VariantPose; script?: Record<string, number>; walk?: Parameters<FollowerPacks['bury']>[0]; timer: ReturnType<typeof setTimeout>;
     waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[] }>();
 
@@ -10077,7 +10077,7 @@ export class WorldState {
     const others = wanters.length === 0 ? [] : this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !wanters.includes(p)
       && !d.by?.includes(p.charId) && this.refPresentFor(p, cellKey, refKey));
     const lent = others.length ? this.lendDeath?.(cellKey, refKey, others, wanters) ?? [] : [];
-    const chars = [...new Set([...(d.by ?? []), ...lent])].slice(0, WorldState.MAX_FORK_CORPSE_CHARS), shared = doc.containers[refKey];
+    const chars = [...new Set([...(d.by ?? []), ...lent])].slice(0, MAX_HITTERS), shared = doc.containers[refKey];
     if (chars.length === 0 || shared?.gold !== undefined) return [];
     const spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0], fell = d.fell ?? (spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 });
     if (!shared) { this.seedCopyCorpse(cellKey, refKey, chars, d.rec, fell); return chars; } // nobody has looked yet: the holder is asked before it stands
