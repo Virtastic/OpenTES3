@@ -26,7 +26,7 @@
 // Restore: tools/restore-sqlite.mjs.
 
 import { DatabaseSync } from 'node:sqlite';
-import { statfsSync, readdirSync, mkdirSync, rmSync, writeFileSync, statSync, existsSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
+import { statfsSync, readdirSync, mkdirSync, rmSync, writeFileSync, statSync, existsSync, copyFileSync, chmodSync, lstatSync, renameSync } from 'node:fs';
 import { join, relative, dirname, resolve, basename } from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
 import { snapshotDbs } from './snapshot-dbs.mjs';
@@ -90,6 +90,13 @@ chmodSync(out, 0o700);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const stage = join(out, `snap-${stamp}`);
 const archive = join(out, `sqlite-${stamp}.tar.gz`);
+const part = `${archive}.part`;
+// Finding 1816: a backup that was killed (the container restarted, the machine went down) left its copy of all data here
+// for ever. Nothing of ours takes two hours.
+for (const f of readdirSync(out)) {
+  if (!/^(snap-.*Z|sqlite-.*Z[.]tar[.]gz[.]part)$/.test(f) || Date.now() - lstatSync(join(out, f)).mtimeMs < 2 * 3_600_000) continue;
+  rmSync(join(out, f), { recursive: true, force: true }); console.warn(`removed ${f}, left by a backup that did not finish`);
+}
 // OT3-1710 (finding 253): the backup stages a snapshot copy of every database, then a tarball,
 // on the same disk the live worlds write to. Hourly, on a nearly full box, that took the last free
 // space and the worlds' own writes then failed (SQLITE_FULL). Refuse first: no good backup this
@@ -130,8 +137,10 @@ try {
     if (Object.values(ok)[0] !== 'ok') throw new Error(`${relative(data, src)}: integrity_check ${JSON.stringify(ok)}`);
   }
   // Relative paths: GNU tar reads "C:..." as a remote host.
-  execFileSync('tar', ['czf', basename(archive), '-C', basename(stage), '.'], { cwd: out });
-  chmodSync(archive, 0o600);
+  // Finding 1816: under its own name only when it is whole: half an archive counted as the newest good one.
+  execFileSync('tar', ['czf', basename(part), '-C', basename(stage), '.'], { cwd: out });
+  chmodSync(part, 0o600);
+  renameSync(part, archive);
   if (ship) execSync(ship.replaceAll('{}', JSON.stringify(archive)), { stdio: 'inherit' });
   // OT3-396: the erasure log travels apart from the archives (see persist/erase.ts), shipped
   // under a fixed name so the newest copy overwrites the last; a restore replays it.
@@ -142,6 +151,7 @@ try {
   console.log(`backup ok: ${dbs.length} dbs -> ${archive} (${statSync(archive).size} bytes)${ship ? ', shipped' : ''}`);
 } finally {
   rmSync(stage, { recursive: true, force: true });
+  rmSync(part, { force: true });
 }
 
 // Retention: newest `keep` archives stay locally; off-box retention is the bucket's lifecycle rule.
