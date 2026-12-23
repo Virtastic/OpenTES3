@@ -124,7 +124,12 @@ namespace MWMechanics
 
         // Added by Virtastic (OpenTES3 MP): set the shared kill tally for a record id so a
         // networked WorldKillCount can satisfy GetDeadCount quest gates on every client.
-        void setDeaths(const ESM::RefId& id, int count) { mDeathCount[id] = count; }
+        // Finding 1465: from then on this record is the server's to count (notifyDied).
+        void setDeaths(const ESM::RefId& id, int count)
+        {
+            mDeathCount[id] = count;
+            mServerCounted.insert(id);
+        }
 
         bool isAttackPreparing(const MWWorld::Ptr& ptr) const;
         std::string animStateProbe(const MWWorld::Ptr& ptr) const;
@@ -197,6 +202,7 @@ namespace MWMechanics
 
     private:
         std::map<ESM::RefId, int> mDeathCount;
+        std::set<ESM::RefId> mServerCounted; // finding 1465: records whose number the server has said
         std::list<Actor> mActors;
         mutable AvatarIndex<Actor> mAvatarIndex; // listChanged() with every node added or erased
         std::map<const MWWorld::LiveCellRefBase*, std::list<Actor>::iterator> mIndex;

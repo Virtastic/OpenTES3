@@ -2531,7 +2531,12 @@ namespace MWMechanics
     {
         actor.getClass().getCreatureStats(actor).notifyDied();
 
-        ++mDeathCount[actor.getCellRef().getRefId()];
+        // Finding 1465: the server's number came with the death, before the end of the fall, and holds it already. One more
+        // here stood until actors.lua took it back, and a script that waits for the last of several (OnDeath, then
+        // GetDeadCount >= 2) read it in this very frame: the Skaal village was saved after one of its two werewolves.
+        const ESM::RefId& id = actor.getCellRef().getRefId();
+        if (!mServerCounted.contains(id))
+            ++mDeathCount[id];
 
         MWBase::Environment::get().getLuaManager()->actorDied(actor);
     }
@@ -3210,6 +3215,7 @@ namespace MWMechanics
         mActors.clear();
         mAvatarIndex.listChanged();
         mDeathCount.clear();
+        mServerCounted.clear();
     }
 
     void Actors::updateMagicEffects(const MWWorld::Ptr& ptr) const
