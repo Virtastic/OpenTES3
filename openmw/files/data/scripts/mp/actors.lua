@@ -1850,9 +1850,25 @@ end
 -- The holder says an actor has LEFT the cell it was being simulated in. Without this the
 -- puppet stands where the pose stream stopped -- which is what left a travelling companion
 -- behind for everyone except the player who recruited them.
+-- Finding 2057: A CREATURE CAME OUT OF A ROOM THIS PAGE HAS NEVER LOADED: the rat a friend commands, whoever chased them out of
+-- a cave. A content ref names nothing until the cell the content files place it in is loaded, so the move was dropped here, every
+-- pose after it too, and it stood beside the friend unseen until we left the room and came back (then the state's `visitors` brings it).
+-- `home`: that cell, where it is not the one it left (worldstate.ts homeIfElsewhere). Loaded once: the ref resolves from then on.
+function actors.outOfUnseenRoom(data)
+    if data.ref == nil or data.net ~= nil or data.vphase ~= nil then return nil end
+    local home, t0 = type(data.home) == 'string' and data.home or data.cellKey, core.getRealTime()
+    local n = variants.loadCellStore(home)
+    local ms, obj = (core.getRealTime() - t0) * 1000, actorOf(data)
+    if obj then
+        print(string.format('[mp] actor %s came out of %s, which was not loaded here: loaded in %.1f ms (%s things)', tostring(obj.recordId), tostring(home), ms, tostring(n)))
+    end
+    return obj
+end
+
 actors.handlers.MP_ActorCellChange = function(data)
-    local obj = actorOf(data)
-    if not obj or type(data.toCellKey) ~= 'string' then return end
+    if type(data.toCellKey) ~= 'string' then return end
+    local obj = actorOf(data) or actors.outOfUnseenRoom(data)
+    if not obj then return end
     local key = refKeyOf(obj)
     -- DETACH FIRST. The puppet script suppresses this actor's own AI, and it is keyed to the
     -- cell it was puppeted in; carrying it across would leave an actor frozen in a cell whose

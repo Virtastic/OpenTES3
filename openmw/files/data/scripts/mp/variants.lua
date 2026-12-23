@@ -72,15 +72,17 @@ local function resolveContentRef(refKey)
     return nil
 end
 
--- OT3-271: load a cell's store so its content refs resolve (global scripts only).
+-- OT3-271: load a cell's store so its content refs resolve (global scripts only). -> how many things are in it, nil when it cannot be.
 local function loadCellStore(cellKey)
     if type(cellKey) ~= 'string' then return end
+    local n
     pcall(function()
         local x, y = cellKey:match('^(%-?%d+),(%-?%d+)$')
         local cell
         if x then cell = world.getExteriorCell(tonumber(x), tonumber(y)) else cell = world.getCellByName(cellKey) end
-        if cell then cell:getAll() end
+        if cell then n = #cell:getAll() end
     end)
+    return n
 end
 
 variants.loadCellStore = loadCellStore -- OT3-1063 (finding 048): an away actor's home store (actors.lua)

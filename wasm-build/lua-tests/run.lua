@@ -35918,6 +35918,57 @@ do
     and cpp:find('out["alp"] = about;', 1, true) ~= nil)
 end
 
+-- FINDING 2057: A CREATURE CAME OUT OF A ROOM THIS PAGE HAS NEVER LOADED, so its ref names nothing here yet.
+print('Finding 2057 -- a creature out of a room this page never loaded is brought in, and not lost')
+do
+  fresh()
+  for _, m in ipairs({ 'scripts.mp.actors', 'scripts.mp.retry', 'scripts.mp.variants' }) do package.loaded[m] = nil end
+  local env = stubs.install({})
+  env.types.Player.objectIsInstance = env.types.Player.objectIsInstance or function() return false end
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local W, loaded, loads = package.loaded['openmw.world'], {}, 0
+  local function store(key) return { getAll = function() loads = loads + 1; loaded[key] = true; return {} end } end
+  W.getCellByName = function(name) return store(string.lower(name)) end
+  W.getExteriorCell = function(x, y) return store(x .. ',' .. y) end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local function creature(id, home)
+    local o = { id = id, recordId = 'rat', contentFile = 'morrowind.esm', count = 1, cell = { isExterior = false, name = home }, moves = {}, scripts = 0 }
+    function o:isValid() return loaded[string.lower(home)] == true end
+    function o:teleport(c, p) self.moves[#self.moves + 1] = { cell = c, x = p.x } end
+    function o:addScript() self.scripts = self.scripts + 1 end
+    function o:sendEvent() end
+    return o
+  end
+  local HOUSE, STORE, CAVE = 'vos, varo tradehouse', 'vos, varo tradehouse storage', 'koal cave'
+  local rat = creature('rat2057', STORE)
+  local pose = { { ref = rat, x = 1, y = 2, z = 3, yaw = 0, pitch = 0, flags = 0 } }
+  actors.handlers.MP_ActorMoveBatch(pose)
+  check('its poses alone bring nothing in', loads == 0 and rat.scripts == 0)
+  env.calls.prints = {}
+  actors.handlers.MP_ActorCellChange({ ref = rat, cellKey = STORE, toCellKey = HOUSE, x = 5, y = 6, z = 7 })
+  check('the room it came out of is loaded and it is carried to where it stands',
+    loaded[STORE] and #rat.moves == 1 and rat.moves[1].cell == HOUSE and rat.moves[1].x == 5, tostring(#rat.moves))
+  check('the line says so, and how long it took',
+    table.concat(env.calls.prints, '\n'):find('rat came out of ' .. STORE .. ', which was not loaded here: loaded in %d+%.%d ms') ~= nil, table.concat(env.calls.prints, '\n'))
+  actors.handlers.MP_ActorMoveBatch(pose)
+  check('the next pose of its holder has it', rat.scripts == 1, tostring(rat.scripts))
+  -- The other way round, and out again: this page has its body by now, so nothing is loaded for it.
+  local n = loads
+  actors.handlers.MP_ActorCellChange({ ref = rat, cellKey = HOUSE, toCellKey = CAVE, x = 8, y = 6, z = 7 })
+  actors.handlers.MP_ActorCellChange({ ref = rat, cellKey = CAVE, toCellKey = HOUSE, x = 9, y = 6, z = 7 })
+  check('into a room never loaded and out again: it goes and comes', loads == n and #rat.moves == 3 and rat.moves[2].cell == CAVE and rat.moves[3].cell == HOUSE)
+  -- Two rooms from home: the server names the one the content files place it in.
+  local far = creature('far2057', CAVE)
+  actors.handlers.MP_ActorCellChange({ ref = far, cellKey = STORE, home = CAVE, toCellKey = '0,0', x = 1, y = 6, z = 7 })
+  check('two rooms from home, its home is loaded and not the room between', loads == n + 1 and loaded[CAVE] and #far.moves == 1 and far.moves[1].cell == '')
+  -- Named by the server (a spawned one): there is no room to look in.
+  actors.handlers.MP_ActorCellChange({ net = 12, cellKey = 'somewhere', toCellKey = HOUSE, x = 1, y = 6, z = 7 })
+  check('a spawned one that is not here loads nothing', loads == n + 1)
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 -- OT3-1063 (finding 048): A CONTENT ACTOR AWAY FROM ITS HOME CELL. A restarted peer (and a friend's
 -- client that was not there when it crossed) has it back on its spot at home; the grant's `home`
 -- and the cell states' `visitors` / `away` carry a copy that is still there, unmoved, to where the

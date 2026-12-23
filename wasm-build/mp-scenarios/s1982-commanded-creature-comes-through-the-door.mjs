@@ -7,7 +7,7 @@
 // The play (retail; A and B are a party): the store room of Varo Tradehouse in Vos has one rat (level 2, attacks on
 // sight) and one door, into the tradehouse, where nobody is hostile.
 //   1. B waits in the tradehouse. A goes into the store room and casts Command Beast (5 points, 60 s) at the rat.
-//   2. A walks out: the rat is in the tradehouse, on A's screen and on B's.
+//   2. A walks out: the rat is in the tradehouse, on A's screen and on B's, who has never been in the store room (finding 2057).
 //   3. B looks into the store room: no second rat there. B comes back.
 //   4. The spell is over. A goes into the store room again: the rat, nobody's now, stays in the tradehouse (B sees it),
 //      as in the original.
@@ -26,6 +26,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 15 * 60_000;
 
 export const HOUSE = 'Vos, Varo Tradehouse', STORE = 'Vos, Varo Tradehouse Storage';
+export const BIGGEST = 763; // things in the largest cave
 export const RAT = 'rat', SPELL = 'command beast', SPELL_S = 60;
 /** Where the store room's door puts you in the tradehouse, and the tradehouse's in the store room. */
 export const AT = { house: { x: -475, y: 122, z: 472 }, store: { x: 273, y: 35, z: 248 } };
@@ -90,6 +91,15 @@ export default async function run(ctx) {
   assert.ok(took < SPELL_S, `SCENARIO ASSUMPTION: all this while the spell held (${took} s of ${SPELL_S})`);
   const r = await rowOf(b, RAT);
   ctx.log(`the rat stands in the tradehouse ${took} s after the cast, on both screens; on B's at (${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.z)})`);
+
+  // Finding 2057: B had never loaded the store room, so B's page had to load it to know the rat at all. B is waiting in the room and
+  // must not see the picture stop. The store room has 68 things; the largest cave of the game has 763 (Vassamsi Grotto).
+  const line = b.logMatches(/actor rat came out of .* loaded in [\d.]+ ms/).at(-1);
+  if (line) {
+    const [, ms, n] = /loaded in ([\d.]+) ms \((\d+) things\)/.exec(line) ?? [];
+    ctx.log(`B's page loaded the store room in ${ms} ms (${n} things): ${Math.round(ms / n * BIGGEST)} ms for the largest cave at that rate`);
+    assert.ok(ms / n * BIGGEST < 500, `finding 2057: the largest cave would stop B's picture for ${Math.round(ms / n * BIGGEST)} ms`);
+  } else ctx.log("B's page knew the rat already: finding 2057 was not tested");
 
   // --- 3. one rat.
   await through(ctx, b, AT.house, STORE);

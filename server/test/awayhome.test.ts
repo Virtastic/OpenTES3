@@ -183,3 +183,59 @@ test('finding 048 scan: actor-homes.json lists every placed NPC and creature by 
     '-3,-9': { 'c:9:0': 1 },
   });
 });
+
+test('finding 2057: a friend who waits where it comes out is told, and told its home when it came by way of another room', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, login: { allowHarnessAuth: true }, time: { scale: 0 }, limits: { harness: true } } });
+  server.world.contentActorCell = (k) => HOMES[k];
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
+  t.after(() => peer.close());
+  const friend = await TestClient.connect(server.port);
+  t.after(() => friend.close());
+  await friend.joinAsNew('Waiting', 'hunter22');
+  friend.sendCellChange(HOUSE, 0, 0, 0);
+  type Move = { cellKey: string; toCellKey: string; home?: string };
+  const crosses = async (from: string) => {
+    peer.sendCellChange(from, 0, 0, 0);
+    const { epoch } = (await peer.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === from)).value as Grant;
+    friend.inbox.events.length = 0;
+    peer.sendEvent('ActorCellChange', { cellKey: from, epoch, ref: FOLLOWER, toCellKey: HOUSE, x: 10, y: 20, z: 30 });
+    return (await friend.waitEvent('ActorCellChange')).value as Move;
+  };
+  const street = await crosses('0,0');
+  assert.deepEqual([street.cellKey, street.toCellKey, street.home], ['0,0', HOUSE, undefined], 'out of its home: the room it left is the one to load');
+  const cave = await crosses('koal cave');
+  assert.deepEqual([cave.cellKey, cave.home], ['koal cave', '0,0'], 'by way of a cave: its home is named');
+});
+
+// The same for a creature of a levelled list, which most of a cave's enemies are: it has no home in the files, only the number the server gave it.
+test('finding 2057: a spawned creature that comes through a door is placed for whoever waits there, and once', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, login: { allowHarnessAuth: true }, time: { scale: 0 }, limits: { harness: true } } });
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const { epoch } = (await peer.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === '0,0')).value as Grant;
+  const human = async (name: string, at: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name, 'hunter22');
+    c.sendCellChange(at, 0, 0, 0);
+    return c;
+  };
+  const waits = await human('Waiting', HOUSE), saw = await human('BesideIt', '0,0'), far = await human('Far', '40,0');
+  await new Promise((r) => setTimeout(r, 200));
+  peer.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'mudcrab', cellKey: '0,0', x: 8000, y: 100, z: 0, rotZ: 0, count: 1, actor: true });
+  const net = ((await peer.waitEvent('ObjectSpawnAck')).value as { netId: number }).netId;
+  await saw.waitEvent('ObjectPlace', (v) => (v as { netId: number }).netId === net);
+  for (const c of [waits, saw, far]) c.inbox.events.length = 0;
+  peer.sendEvent('ActorCellChange', { cellKey: '0,0', epoch, net, toCellKey: HOUSE, x: 10, y: 20, z: 30 });
+  await waits.waitEvent('ActorCellChange');
+  await new Promise((r) => setTimeout(r, 300));
+  const placed = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'ObjectPlace').map((e) => e.value as { netId: number; cellKey: string; x: number; recordId: string; standing?: boolean });
+  assert.deepEqual(placed(waits).map((p) => [p.netId, p.recordId, p.cellKey, p.x, p.standing]), [[net, 'mudcrab', HOUSE, 10, true]], 'the friend at the door gets its body, where it stands now');
+  assert.equal(placed(saw).length, 0, 'who saw it before has it');
+  assert.equal(placed(far).length, 0, 'and who sees neither side hears nothing');
+});

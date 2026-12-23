@@ -3465,7 +3465,7 @@ export class WorldState {
         // escorting viewers still hold K; their client carries its one object across.
         // OT3-1063 (finding 049): `phased` tells that client the move is its phase's, filed as a
         // fact and never as a shared away/visitor row: no cell state's silence sends it home.
-        const moved = { ...out, phased: true };
+        const moved = { ...out, ...this.homeIfElsewhere(cellKey, ref.key), phased: true };
         this.relayActor(cellKey, player.id, name, moved, ref.key);
         if (to !== cellKey) this.relayActor(to, player.id, name, moved, ref.key, cellKey);
         // OT3-1063 (finding 020): the reach checks find the copy in the room it entered at once, as
@@ -5506,7 +5506,7 @@ export class WorldState {
         this.invalid(player, name);
         return;
       }
-      const payload = { ...lToJs(body) as Record<string, JsLike> };
+      const payload = { ...lToJs(body) as Record<string, JsLike>, ...this.homeIfElsewhere(cellKey, ref.key) };
       // OT3-267: both relays judge presence by the cell the actor LEFT (its tag lives there; the
       // destination has no tag for it until a P6 variant exists there).
       this.relayActor(cellKey, player.id, name, payload, ref.key);
@@ -5725,7 +5725,22 @@ export class WorldState {
     // A wandering creature crosses often (a fish along a corner: every few seconds): debug. A row
     // re-filed by a death is one a crossing missed: said.
     log(why === 'died' ? 'info' : 'debug', 'world.net_rehomed', { refKey, from: fromCell, to: toCell, why });
+    this.placeForNewEyes(fromCell, toCell, refKey);
     return true;
+  }
+
+  /** Finding 2057: A SPAWNED CREATURE IS TOLD TO WHO SEES THE CELL IT COMES INTO. Its ObjectPlace went to the hearers of the cell it was
+   *  spawned in, and the cell states are for who enters: a friend who waited at the mouth of the cave was never told that what chased
+   *  the runner out exists, and every pose of it named nobody. A page that has it already ignores the row. A private one: syncPets. */
+  private placeForNewEyes(fromCell: string, toCell: string, refKey: string): void {
+    const row = this.cells.getCached(toCell)?.placed[refKey];
+    if (!row || row.actor !== true || row.owner !== undefined) return;
+    const { netId, recordId, x, y, z, rotZ, count, phases } = row;
+    const seen = (p: Player) => !phases || phases.includes(this.avatarPhaseKey(p, toCell) ?? BASE_PHASE);
+    for (const p of this.roster.humansInWorld()) {
+      if (!actorStreamed(p) || !this.hears(p, toCell) || this.hears(p, fromCell) || !seen(p)) continue;
+      p.peer.sendEvent('ObjectPlace', { netId, recordId, cellKey: toCell, x, y, z, rotZ, count, byId: 0, actor: true, standing: true });
+    }
   }
 
   /**
@@ -5804,6 +5819,13 @@ export class WorldState {
       this.cells.markDirty(toCell);
     }
     log('debug', 'world.actor_away', { refKey, home, from: fromCell, to: toCell });
+  }
+
+  /** Finding 2057: a page finds a content actor only once it has loaded the cell the content files place it in. ActorCellChange names
+   *  the cell it left; for an actor two rooms from home that is another one, so the relay says its home as well. */
+  private homeIfElsewhere(cellKey: string, refKey: string): { home?: string } {
+    const home = this.contentActorCell?.(refKey);
+    return home !== undefined && home.toLowerCase() !== cellKey.toLowerCase() ? { home } : {};
   }
 
   /** Finding 1472: THE ENEMY A RUNNER LEFT BEHIND GOES HOME. A fight had drawn it over a border and the runner is out of its sight. Nobody
