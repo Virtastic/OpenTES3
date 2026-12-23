@@ -36,6 +36,25 @@ test('1031: 256 joins encode the class table and the list of far writes once', (
   assert.deepEqual(next.map((b) => b.length), fresh.map((b) => b.length));
 });
 
+test('1570 and 1031: a player and the sim peer never get each other\'s class table, whoever joins first, and each is still made once', () => {
+  for (const first of ['peer', 'player'] as const) {
+    const table: ScriptClassLists = { world: ['w'], client: ['bmstartupscript', 'c'], both: ['main'] };
+    const q = new Quests({ scriptClasses: () => table } as unknown as Ctx);
+    const join = (system: boolean): ScriptClassLists => {
+      const got: ScriptClassLists[] = [];
+      q.sendScriptClasses({ system, peer: { sendEvent: (_n: string, body: ScriptClassLists) => got.push(body) } } as unknown as Player);
+      assert.equal(got.length, 1);
+      return got[0]!;
+    };
+    const order = first === 'peer' ? [true, false, true, false] : [false, true, false, true];
+    const seen = order.map(join);
+    order.forEach((system, i) => {
+      assert.deepEqual([seen[i]!.world, seen[i]!.client], system ? [['w', 'bmstartupscript'], ['c']] : [['w'], ['bmstartupscript', 'c']], `${first} first, join ${i + 1}: ${system ? 'the sim peer' : 'a player'}`);
+    });
+    assert.ok(seen[0] === seen[2] && seen[1] === seen[3], 'made once each');
+  }
+});
+
 test('1032: a value that changes counts nothing, one that does not change writes nothing, and the cap still holds', () => {
   const doc: { memberVars: Record<string, Record<string, Record<string, number>>> } = { memberVars: {} };
   let counted = 0, writes = 0;

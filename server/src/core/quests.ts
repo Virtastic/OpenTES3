@@ -1332,13 +1332,15 @@ export class Quests {
       if (own && own.length > 0) player.peer.sendEvent('OwnScripts', { ids: own.slice(0, SCRIPT_CLASSES_PER_FRAME) });
       return;
     }
-    for (const body of this.classFrames(table)) player.peer.sendEvent('ScriptClasses', body);
+    for (const body of this.classFrames(table, player.system === true)) player.peer.sendEvent('ScriptClasses', body);
   }
 
-  /** Finding 1031: the parts of one class table, the same for everybody: made and encoded once, not at each join. */
-  private classFramesOf = new WeakMap<ScriptClassLists, JsLike[]>();
-  private classFrames(table: ScriptClassLists): JsLike[] {
-    const made = this.classFramesOf.get(table);
+  /** Finding 1031: the parts of one class table, the same for every player: made and encoded once, not at each join. The sim
+   *  peer's are its own (finding 1570), also when both are made of the same table. */
+  private classFramesOf = { player: new WeakMap<ScriptClassLists, JsLike[]>(), peer: new WeakMap<ScriptClassLists, JsLike[]>() };
+  private classFrames(table: ScriptClassLists, system: boolean): JsLike[] {
+    const cache = this.classFramesOf[system ? 'peer' : 'player'];
+    const made = cache.get(table);
     if (made) return made;
     const frames: JsLike[] = [];
     // OT3-290: worldOnActivate rides in the same parts (an engine that does not know it ignores it).
@@ -1347,7 +1349,7 @@ export class Quests {
     for (const k of ['world', 'client', 'both', 'worldOnActivate', 'selfGates', 'refGates'] as const) for (const id of table[k] ?? [])
       // Finding 1570: the world's new game runs on the peer whatever its class (BMStartUpScript reads the journal: client
       // class). Its engine starts that one itself before this table is there; a guard for when the table is first.
-      all.push([player.system === true && k === 'client' && isWorldSetupScript(id) ? 'world' : k, id]);
+      all.push([system && k === 'client' && isWorldSetupScript(id) ? 'world' : k, id]);
     if (all.length > MAX_SCRIPT_CLASS_IDS) {
       log('error', 'quest.script_classes_capped', { ids: all.length, cap: MAX_SCRIPT_CLASS_IDS });
       all.length = MAX_SCRIPT_CLASS_IDS;
@@ -1362,7 +1364,7 @@ export class Quests {
       pinPayload(body);
       frames.push(body);
     }
-    this.classFramesOf.set(table, frames);
+    cache.set(table, frames);
     return frames;
   }
 
