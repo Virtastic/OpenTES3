@@ -405,6 +405,7 @@ export class EscortForks {
         }
         this.deps.requestVariant(running.cellKey, refKey, running.phase, { follow: p.id, ...(escortTo ? { escortTo } : {}) });
       }
+      this.guestsOwn(running);
       this.count('already');
       return 'already';
     }
@@ -791,6 +792,7 @@ export class EscortForks {
         continue;
       }
       if (this.arrivedWithoutThem(e)) { n++; continue; }
+      this.guestsOwn(e);
       const st = this.deps.variantState(e.cellKey, e.refKey, e.phase);
       if (st === undefined) { this.end(e, 'variant_gone', true); n++; continue; }
       this.rekey(e);
@@ -904,6 +906,20 @@ export class EscortForks {
     const e = this.of(charId, refKey);
     return e !== undefined && e.cellKey === cellKey && e.phase === phase
       && !this.walks(e, charId);
+  }
+
+  /** Finding 2068: SOMEBODY WHO CAME ALONG HAS THE LINE THEMSELVES NOW (they spoke to him too, or party credit): the walk is theirs as well.
+   *  They got their wait only with the next cell border; when the walk ended before one, he stood at home and followed nobody. */
+  private guestsOwn(e: Escort): void {
+    if (!this.deps.guests || !this.deps.waits) return;
+    for (const c of e.members) {
+      if (!this.guest(c, e.refKey) || this.deps.waits(c)?.[e.refKey] || this.deps.onQuest?.(c, e.home, e.refKey) !== true || !this.holds(c, e.home, e.refKey, e.id)) continue;
+      this.mark(c, e.refKey, undefined);
+      this.keepWait([c], e.home, e.refKey, e.cellKey, e.pose, e.escortTo, e.walk);
+      this.keepLast(e, [c]);
+      this.count('guest_own');
+      log('info', 'phase.escort_guest_own', { id: e.id, refKey: e.refKey, charId: c });
+    }
   }
 
   /** Finding 496: the escorts that are over: a guest who has left the place gets the NPC back home. */
