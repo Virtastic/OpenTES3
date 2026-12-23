@@ -2870,7 +2870,8 @@ end
 -- reloads -- see mp.allowAllWindows) stayed that way, with the console off in MP. Re-applied
 -- every connection, so an already-stuck character is repaired on its next join. The package:
 -- Sellus hands it over once (journal 0 -> 1) and every later "duties" line adds nothing, so a
--- character at stage 1 without it can never get it again. Run a beat after chargenReported so
+-- character at stage 1 without it can never get it again. Finding 2067: nor at 2, 5, 10 or 11, which asking the
+-- way to Caius writes; from 12 on he has had it. Run a beat after chargenReported so
 -- the restore's moveInto has landed (end-of-frame) before countOf reads the pack.
 local EXIT_REPAIR_DELAY = 2
 local exitRepairAt = nil -- false = done for this connection
@@ -2878,7 +2879,7 @@ local function repairChargenExit(player)
     mp.allowAllWindows()
     local q = types.Player.quests(player)['a1_1_findspymaster']
     local inv = types.Actor.inventory(player)
-    if q and q.stage == 1 and inv:countOf('bk_a1_1_caiuspackage') == 0 then
+    if q and q.stage >= 1 and q.stage < 12 and inv:countOf('bk_a1_1_caiuspackage') == 0 then
         print('[mp] chargen repair: re-granting the package for Caius')
         world.createObject('bk_a1_1_caiuspackage'):moveInto(inv)
     end

@@ -4357,6 +4357,33 @@ do
   check('finding 498: restored once it has landed', vars.summon == 1, tostring(vars.summon))
 end
 
+print('finding 2067 quests.lua -- the package for Caius comes back at a login until he has had it')
+do
+  local function login(stage, held)
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    env = stubs.install({})
+    env.mp.allowAllWindows = function() end
+    local got, player = 0, {}
+    local types = package.loaded['openmw.types']
+    local realQuests, realInv = types.Player.quests, types.Actor.inventory
+    types.Player.quests = function() return { a1_1_findspymaster = stage and { stage = stage } or nil } end
+    types.Actor.inventory = function() return { countOf = function(_, id) return id == 'bk_a1_1_caiuspackage' and held or 0 end } end
+    env.world.createObject = function(id) return { moveInto = function() if id == 'bk_a1_1_caiuspackage' then got = got + 1 end end } end
+    local q = require('scripts.mp.quests')
+    q.init({ playerFn = function() return player end, chargenReportedFn = function() return true end })
+    for t = 0, 6 do q.tick(t) end
+    types.Player.quests, types.Actor.inventory = realQuests, realInv
+    return got
+  end
+  for _, stage in ipairs({ 1, 2, 5, 10, 11 }) do
+    check('finding 2067: given again, once, at stage ' .. stage, login(stage, 0) == 1)
+    check('finding 2067: not to somebody who has it, stage ' .. stage, login(stage, 1) == 0)
+  end
+  for _, stage in ipairs({ 0, 12, 14, 22 }) do check('finding 2067: not at stage ' .. stage, login(stage, 0) == 0) end
+  check('finding 2067: not before the captain gave it', login(nil, 0) == 0)
+end
+
 -- Finding 728: bloodmoonScript turns the moon red once (`doOnce`), and the engine starts every page with a white
 -- one. Handed back, the local said "done" and the blood moon was gone after a login.
 print('finding 728 quests.lua -- the blood moon rises again after a login')
