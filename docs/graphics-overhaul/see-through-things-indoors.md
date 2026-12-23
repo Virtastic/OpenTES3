@@ -36,5 +36,10 @@ How far this is proven: the shape flags, materials and places are counted in the
 
 ## After Christmas, if wanted
 
-One rule would settle the three matters of taste: a shape that glows by itself (emission near 1) stops at its own texture, as in the original. It touches the objects shader, so it needs a WGSL bake, and it should come with a picture of a lantern beside today's.
+One rule would settle the three matters of taste (OT3-1065, agreed for after Christmas):
+
+1. **What:** in `objects.frag`, after `clampLighting(lighting)`: `float own = max of getEmissionColor().rgb * emissiveMult; if (own > 0.55) lighting = min(lighting, vec3(max(own, 1.0)));`, on both paths (PBR and plain), and the same in `objects.vert` for vertex lighting.
+2. **Whom:** lanterns, Dwemer tubes, kwama eggs, lava, Sixth House jewels, paper lamps in the street. Not particles (they have their own stop) and nothing with emission of 0.5 or less, so mushrooms and plain walls stay as they are.
+3. **Cost and proof:** no new shader key, a WGSL bake and an engine rebake; off behind a switch until a picture of a paper lantern, a Dwemer tube and an egg beside today's has been seen.
+
 On mid and high the corner shade is also laid over flames that stand in front of a dark corner. Read, not measured.

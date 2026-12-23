@@ -105,3 +105,21 @@ test('a flat wall close to the camera has no stripes: every read is at the middl
   const left = shot.after.map((p, i) => p[0]! / shot.before[i]![0]!), low = Math.min(...left), high = Math.max(...left);
   assert.ok(high - low < 0.01, `a flat wall runs from ${low.toFixed(3)} to ${high.toFixed(3)} along one row`);
 });
+
+// The arms and the weapon of the first-person view lie in the front 1% of the depth range (OT3-1185): 1.0096 units off.
+test('OT3-2942: the player\'s own arms put no dark rim on a wall within reach', opts, async (t) => {
+  const camera: Camera = { eye: [0, 0, 1200], at: [0, 100, 1200], width: 960, height: 540, fovY: 60, near: 1, far: 7168 };
+  const wall: [Vec, Vec] = [[-900, 40, 100], [900, 60, 2900]], arms: [Vec, Vec] = [[-0.2, 1.0096, 1199.5], [0.2, 1.02, 1199.9]], half = { scale: 0.5, format: 'r16f' };
+  const uniforms = { ...effectDefaults(readFileSync(A, 'utf8')), ...noSunMap.uniforms, omw_sunVec: [0, 0, -1, 0], omw_sunVis: 1, omw_gameHour: 12,
+    omw_isInterior: 1, omw_sunColor: [0, 0, 0, 1], omw_ambientColor: [0.3, 0.3, 0.4, 1] };
+  const beside = async (boxes: [Vec, Vec][]): Promise<number[] | null> => {
+    const shot = await renderEffect('ssao.omwfx', { ao: { target: 'RT_AO', ...half }, blurh: { target: 'RT_AOBlur', ...half, reads: { RT_AO: 'RT_AO' } },
+      blurv: { target: 'RT_AO', ...half, reads: { RT_AOBlur: 'RT_AOBlur' } }, final: { reads: { RT_AO: 'RT_AO' } } }, camera, boxScene(boxes, [0, 0, 1]), uniforms,
+    [0.61, 0.615, 0.63, 0.66].map((x): [number, number] => [x, 0.3]), undefined, noSunMap.shadows);
+    return shot && shot.after.map((p) => p[0]!);
+  };
+  const without = await beside([wall]);
+  if (!without) return t.skip('no software GLES here');
+  const withArms = (await beside([wall, arms]))!;
+  withArms.forEach((x, i) => assert.ok(Math.abs(x / without[i]! - 1) < 0.01, `beside the arms the wall is ${(x / without[i]!).toFixed(2)} of itself`));
+});

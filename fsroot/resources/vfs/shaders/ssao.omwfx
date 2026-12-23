@@ -225,14 +225,18 @@ fragment ao(target=RT_AO) {
             float r = sqrt((float(i) + 0.5) / float(AO_TAPS));
             vec2 uv = clamp(at + vec2(cos(a), sin(a)) * r * rUv * aspect, vec2(0.0), vec2(1.0));
             uv = (floor(min(uv * omw.resolution, omw.resolution - 1.0)) + 0.5) * omw.rcpResolution;
-            vec3 v = aoViewPos(uv) - p;
+            vec3 there = aoViewPos(uv);
+            // OT3-2942: the player's own arms and weapon are drawn in the front 1% of the depth range (objects.vert,
+            // viewmodelDepth) and read as a plate right before the eye: they put a dark rim on every wall within uRadius.
+            float world = -there.z > 1.02 * omw.near ? 1.0 : 0.0;
+            vec3 v = there - p;
             float d2 = dot(v, v);
             float lenV = sqrt(max(d2, 1e-4));
             // Above the surface plane (a small bias against self-shadowing of flat ground),
             // faded as the tap leaves the radius so a far wall behind an edge does not count.
             float above = max(dot(n, v) / lenV - 0.08, 0.0);
             float range = 1.0 - clamp(d2 / (uRadius * uRadius), 0.0, 1.0);
-            sum += above * range;
+            sum += world * above * range;
         }
         float occ = clamp(sum / float(AO_TAPS) * 1.6, 0.0, 1.0);
 
