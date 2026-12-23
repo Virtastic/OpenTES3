@@ -22,3 +22,5 @@
   - 256 people on this page in the same minute would ask for 12.8 GB: 68 s of a line of 1.5 Gbit/s. That speed is the lower of two figures
     the provider names; the line was never measured. Such a line is full with 60 people downloading at 25 Mbit/s, with or without this finding.
   - What somebody who is playing notices while the line is full was never measured.
+  - **Private window in Firefox** (another agent, with `fetch()`, not with this link): a file of 15 MB was downloaded again after the change of page.
+    So there the 19 MB fetched ahead may come twice. It costs data, not time, and the page cannot tell such a window. Left as it is.

@@ -29,6 +29,7 @@ import { HARNESS_PASSWORD } from '../auth/harness';
 import { log, enableFileLog } from '../log';
 import { metrics } from '../metrics';
 import { mwDataRoutes } from '../net/mwdata-routes';
+import { mwdataCeiling, SharedLine } from '../net/sharedline';
 import { chooserRoute, clientRoutes, defaultClientDir } from '../net/client-routes';
 import { lockerPublicBase } from '../data/fsstorage';
 import { writeCaddyfile } from '../net/admin/caddy-config';
@@ -264,6 +265,7 @@ const directory = await startDirectory({
     dataOrigin: () => config.content.dataOrigin,
     mayServe: frontDoor.mwdataGate,
     packAtStart: true, // finding 1631
+    line: new SharedLine(mwdataCeiling(config.limits.mwdataMbit ?? 0, sharedDir)), // finding 1933
   }),
   // The player app (./play mounted at /client), served here so Caddy is optional (#203).
   ...(existsSync(defaultClientDir()) ? { client: clientRoutes({

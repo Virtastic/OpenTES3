@@ -14,6 +14,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_OWN_LOCAL_SCRIPTS, DEFAULT_PEER_CLIENT_SCRIPTS, FX_EFFECTS, type Config } from './config';
+import { LEAST_MBIT_EACH } from './net/sharedline';
 import { PHASE_TABLE_FILES } from './core/content-table';
 import { checkSchema, checkStamp, describeProblem, readStamp } from './core/tables';
 import { isPrivateAddress, validateProxyTrust } from './net/http';
@@ -264,6 +265,11 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     `${cfg.limits.probationHours} h: a new account chats one line per 5 s and has no global chat (net/connection.ts, core/chat.ts); it may drop and sell (OT3-1102)${pt ? '. For a one-day playtest every tester is on probation the whole session: no global chat' : ''}`,
     pt ? 'probationHours = 0 for the playtest if global chat between testers is part of the plan' : undefined);
   else add('limits.probation', '[limits] probationHours', pt ? 'OK' : 'WARN', 'no probation', pt ? undefined : 'probationHours = 24 on an open server');
+  // Finding 1933. Under 1 Mbit/s for each a piece of 2 MB comes near the page's own limit for it.
+  const ceiling = cfg.limits.mwdataMbit ?? 0;
+  if (ceiling > 0 && ceiling < cfg.server.maxPlayers * LEAST_MBIT_EACH) add('limits.mwdata_ceiling', '[limits] mwdataMbit', 'WARN',
+    `${ceiling} Mbit/s for all downloads together is under ${LEAST_MBIT_EACH} Mbit/s for each of ${cfg.server.maxPlayers} places: with all of them downloading, pieces run into the page's own time limit`,
+    `mwdataMbit = ${cfg.server.maxPlayers * LEAST_MBIT_EACH} or more, below the speed of the server's line, or 0`);
   if (cfg.limits.itemSourceCheck === 'off') add('limits.item_source', '[limits] itemSourceCheck', 'WARN',
     'off: no record of where inventory increases came from (core/itemsource.ts); observe costs nothing visible', 'itemSourceCheck = "observe"');
 

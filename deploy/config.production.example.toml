@@ -137,6 +137,9 @@ scriptClasses = true
 
 # [limits] coalesceWrites = true  [C1] one socket write per loop iteration (OT3-525); open, ships on.
 # [limits] crowdWriteMs = 0  16 = with 150 or more online, news of others waits up to 16 ms for more, never in a fight (OT3-2245).
+# [limits] mwdataMbit = 0  at most this many Mbit/s for all game file downloads together, fair between people; 0 = no ceiling (OT3-3071).
+#   Below the measured speed of the server's line, at least 1 for each place. Live, no restart: a number in <data dir>/mwdata-mbit counts instead.
+#   Does not count openmw.wasm and openmw.data (15 MB a visitor): the engine container sends those.
 
 # =============================================================================== LEAVE
 # Shipping defaults that are right for the release; listed so nobody changes them by accident.

@@ -608,6 +608,9 @@ export interface Config {
     /** Finding 1037: with 150 or more online, what a player hears about others waits up to this many ms for more of it
      *  (net/connection.ts MAY_WAIT); nothing waits in a fight. 0 = off; at most 50. */
     crowdWriteMs?: number;
+    /** Finding 1933: at most this many Mbit/s for all /mwdata downloads together, shared fairly between the people who download
+     *  (net/sharedline.ts). 0 = no ceiling. Live: a file `mwdata-mbit` in the shared dir counts instead while it exists. */
+    mwdataMbit?: number;
     maxMsgBytes: number;
     helloTimeoutMs: number;
     loginPerMinPerIp: number;
@@ -1513,6 +1516,7 @@ function validate(t: Tree): Config {
       harness: optBool(t, 'limits', 'harness', false),
       coalesceWrites: optBool(t, 'limits', 'coalesceWrites', true),
       crowdWriteMs: Math.min(50, optNonNeg(t, 'limits', 'crowdWriteMs', 0)),
+      mwdataMbit: optNonNeg(t, 'limits', 'mwdataMbit', 0),
       maxMsgBytes: reqNum(t, 'limits', 'maxMsgBytes'),
       helloTimeoutMs: reqNum(t, 'limits', 'helloTimeoutMs'),
       loginPerMinPerIp: reqNum(t, 'limits', 'loginPerMinPerIp'),

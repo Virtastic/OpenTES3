@@ -25,12 +25,13 @@
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { pipeline } from 'node:stream';
+import { pipeline, Readable, type Transform } from 'node:stream';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as Z, createBrotliCompress, createGzip } from 'node:zlib';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { HttpRoute } from './http';
+import { readCookie, type HttpRoute } from './http';
+import type { SharedLine } from './sharedline';
 import { log } from '../log';
 import { DATA_ORIGIN_HEADER } from './data-origin';
 import { INI_FILE, iniTextsReader } from '../data/ini-texts';
@@ -60,12 +61,16 @@ const brotli = promisify(brotliCompress);
 /** Finding 1630: every file goes out through here. `pipe` alone left the file open for good when the
  *  browser went away in the middle, and a file that could not be opened ended the whole gateway (an
  *  'error' nobody listens to). A failed read cuts the connection: the client asks for that piece again. */
-const send = (src: string, res: ServerResponse, range?: { start: number; end: number }): void => {
-  pipeline(createReadStream(src, range), res, (err) => {
+const send = (src: string, res: ServerResponse, range?: { start: number; end: number }, pace?: Transform): void => {
+  const from = createReadStream(src, range);
+  const over = (err: Error | null | undefined): void => {
     const code = (err as NodeJS.ErrnoException | null)?.code;
     if (code !== undefined && code !== 'ERR_STREAM_PREMATURE_CLOSE') log('warn', 'mwdata.send_failed', { file: basename(src), code });
-  });
+  };
+  if (pace) pipeline(from, pace, res, over); else pipeline(from, res, over);
 };
+/** A copy in memory, in pieces: `res.end(copy)` hands the whole of it over at once. */
+function* pieces(b: Buffer): Generator<Buffer> { for (let o = 0; o < b.length; o += 65536) yield b.subarray(o, o + 65536); }
 
 /** Skipped wholesale: not game data, and one of them is an operator secret. */
 const SKIP_DIR = /^(\.|__pycache__$|node_modules$)/;
@@ -119,6 +124,8 @@ interface MwDataDeps {
   mayServe?(req: IncomingMessage): boolean | Promise<boolean>;
   /** Finding 1631: compress the three retail files at start (the gateway), not at the first request. */
   packAtStart?: boolean;
+  /** Finding 1933: the ceiling for all downloads together. Absent, or 0 = none: a download is sent as if this were not here. */
+  line?: SharedLine;
 }
 
 export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
@@ -347,6 +354,9 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       res.writeHead(404); res.end(); return true;
     }
 
+    // Finding 1933: one person = one signed-in browser (what mayServe goes by); its requests share one place in the line.
+    const pace = (): Transform | undefined => (deps.line?.on() ? deps.line.pace(req.headers.authorization ?? readCookie(req, 'omw_mw')) : undefined);
+
     // RANGES ARE THE WHOLE POINT. StreamFS mounts each file and reads slices of it for the
     // length of the session; without 206 support the engine would pull entire BSAs into
     // memory, which is exactly what this path exists to avoid.
@@ -418,7 +428,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       res.writeHead(206, { ...head, 'content-range': `bytes ${start}-${end}/${size}`,
         'content-length': String(end - start + 1) });
       if (req.method === 'HEAD') { res.end(); return true; }
-      send(path, res, { start, end });
+      send(path, res, { start, end }, pace());
       return true;
     }
 
@@ -426,18 +436,23 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       // No content-length: the compressed size is not known until it is sent.
       res.writeHead(200, head);
       if (req.method === 'HEAD') { res.end(); return true; }
-      if (sibling) { send(sibling, res); return true; }
-      if (pack) { res.end(pack); return true; }
+      if (sibling) { send(sibling, res, undefined, pace()); return true; }
+      if (pack) {
+        const p = pace();
+        if (p) pipeline(Readable.from(pieces(pack), { objectMode: false }), p, res, () => {}); else res.end(pack);
+        return true;
+      }
       const z = enc === 'br'
         ? createBrotliCompress({ params: { [Z.BROTLI_PARAM_QUALITY]: 5, [Z.BROTLI_PARAM_SIZE_HINT]: size } })
         : createGzip();
       compressing++;
-      pipeline(createReadStream(path), z, res, () => { compressing--; });
+      const p = pace(), done = (): void => { compressing--; };
+      if (p) pipeline(createReadStream(path), z, p, res, done); else pipeline(createReadStream(path), z, res, done);
       return true;
     }
     res.writeHead(200, { ...head, 'content-length': String(size) });
     if (req.method === 'HEAD') { res.end(); return true; }
-    send(path, res);
+    send(path, res, undefined, pace());
     return true;
   };
 }

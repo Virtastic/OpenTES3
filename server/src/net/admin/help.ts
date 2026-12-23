@@ -170,6 +170,10 @@ export const HELP: Record<string, FieldHelp> = {
   'limits.moveMsgsPerSec': { text: 'Movement-update budget per player. Lowering it makes other players look choppy.' },
   'limits.farTravelPerMin': { text: 'How often a player may jump between non-adjacent outdoor cells before it is treated as teleport cheating.' },
   'limits.maxMsgBytes': { text: 'Largest single message accepted from a client.' },
+  'limits.mwdataMbit': {
+    text: 'At most this many Mbit/s for all game file downloads together, shared fairly between the people who download. 0 = no ceiling. For a rush of newcomers: it leaves the rest of the server\'s line to the game. The engine itself (15 MB a visitor) is sent by the web container and is not counted.',
+    danger: 'Too low and newcomers wait very long: keep at least 1 Mbit/s for every place in the world. While the server runs, a file mwdata-mbit in the data folder with a number in it counts instead.',
+  },
   'limits.helloTimeoutMs': { text: 'How long a freshly connected client has to identify itself before being dropped.' },
 
   // --- moderation -----------------------------------------------------------------------
