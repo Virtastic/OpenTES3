@@ -9,6 +9,7 @@ import { writeFileSync } from 'node:fs';
 import { join as pathJoin } from 'node:path';
 import { startServer } from '../src/server';
 import { LeftDead } from '../src/core/leftdead';
+import type { Player } from '../src/core/players';
 import { TestClient, tmpDataDir } from './helpers';
 
 const PEER_PASS = 'peer-pass', GROVE = '-24,19', ALTAR = '-23,23';
@@ -51,10 +52,10 @@ async function start(t: test.TestContext, dir: string, scriptClasses: boolean) {
     const me = server.roster.inWorld().find((p) => p.name === name)!;
     const fact = (key: string) => server.playerStore.getCached(me.charId)?.facts?.[cell]?.[key]?.t;
     let n = 100;
-    const die = async (key: string, rec: string) => {
+    const die = async (key: string, rec: string, others: number[] = []) => {
       const vphase = server.world.variantRouteFor(server.roster.get(me.id)!, cell, key), before = evs(c, 'ActorDeath').length;
       peer.sendEvent('ActorDeath', { ref: { __refnum: { index: Number(key.split(':')[1]), contentFile: 1 } }, cellKey: cell, epoch, deathNo: ++n, killedRecordId: rec,
-        killerPlayerId: me.id, hitters: [me.id], ...(vphase ? { vphase } : {}) });
+        killerPlayerId: me.id, hitters: [me.id, ...others], ...(vphase ? { vphase } : {}) });
       await c.waitUntil(() => evs(c, 'ActorDeath').length > before, 'the death is shown');
       await settle(150);
     };
@@ -111,6 +112,52 @@ test('finding 1464: a spriggan of the grove rises until her third death; nobody 
   on.server.playerStore.update(a.charId, (d) => { d.journal!['co_10'] = 20; });
   await a.c.waitUntil(() => a.fact(S1) === 'forked', 'the first one rises', 8_000);
   assert.deepEqual([S2, BANDIT].map(a.fact), ['dead', 'dead'], 'not her who died three times, nor an actor no script raises');
+});
+
+test('finding 1464: two friends in a party: what has died for the last time for both stays dead, whoever struck and whoever has the locals', async (t) => {
+  quick(t);
+  for (const [cell, key, rec, quest, stage, script, lives] of [[GROVE, S1, 'bm_spriggan_co1', 'co_10', 20, 'colonyspriggan1', 3], [ALTAR, INNOCENT, 'wolfgiver_f_nord', 'bm_wolfgiver', 110, 'ritualtransform', 2]] as const) {
+    const s = await start(t, dataDir(), true);
+    const a = await s.enter(cell, 'Avis', false);
+    const c = await TestClient.connect(s.server.port);
+    t.after(() => c.close());
+    await c.joinAsNew('Brannoc');
+    c.sendCellChange(cell, AT[cell]![0], AT[cell]![1], 0);
+    await c.waitUntil(() => s.server.roster.inWorld().some((p) => p.name === 'Brannoc' && p.cellKey === cell), 'arrived');
+    const [pa, pb] = ['Avis', 'Brannoc'].map((n) => s.server.roster.inWorld().find((p) => p.name === n)!) as [Player, Player];
+    assert.equal(s.server.social.partyInvite(pa, pb.accountKey), 'ok');
+    assert.equal(s.server.social.partyAccept(pb, pa.accountKey), 'ok');
+    for (const p of [pa, pb]) p.lastActivityAt = Date.now();
+    await settle(400);
+    const docs = () => [pa, pb].map((p) => s.server.playerStore.getCached(p.charId)!);
+    const facts = () => docs().map((d) => d.facts?.[cell]?.[key]?.t);
+    for (const p of [pa, pb]) s.server.playerStore.update(p.charId, (d) => { d.journal = { ...d.journal, [quest]: stage }; });
+    for (let life = 1; life <= lives; life++) {
+      if (life > 1) { a.c.sendEvent('ScriptEffect', { ref: { __refnum: { index: Number(key.split(':')[1]), contentFile: 1 } }, cellKey: cell, kind: 'resurrect', args: { order: true }, script }); await settle(300); }
+      assert.notDeepEqual(facts(), ['dead', 'dead'], `${rec}: life ${life}`);
+      await a.die(key, rec, [pb.id]);
+      assert.deepEqual(facts(), ['dead', 'dead'], `${rec}: death ${life} is both friends'`);
+    }
+    // Only the leader's page has filed the script's own count.
+    if (quest === 'co_10') s.server.playerStore.update(pa.charId, (d) => { d.memberVars = { ...d.memberVars, [cell]: { [key]: { deathvar: 3 } } }; });
+    assert.deepEqual(docs().map((d) => d.kills?.[rec]), [lives, lives], `${rec}: the deaths are counted for both`);
+    const from = a.c.inbox.events.length;
+    await settle(7_000);
+    assert.deepEqual(facts(), ['dead', 'dead'], `${rec}: after the last death nobody rises, for neither of them`);
+    assert.equal(a.c.inbox.events.slice(from).filter((e) => e.name === 'ObjectEnabled' && (e.value as Body)['revive'] === true).length, 0);
+    // The friend missed one: they were elsewhere, and the leader struck. Beside the leader nobody rises, or the leader's would too.
+    s.server.playerStore.update(pb.charId, (d) => { d.kills = { ...d.kills, [rec]: lives - 1 }; });
+    await settle(5_000);
+    assert.deepEqual(facts(), ['dead', 'dead'], `${rec}: not while the leader, who is done with her, stands there`);
+    a.c.sendCellChange('0,0', 4096, 4096, 0);
+    await c.waitUntil(() => facts()[1] === 'forked', `${rec}: she rises for the friend alone`, 8_000);
+    assert.equal(facts()[0], 'dead', `${rec}: and not for the leader`);
+    // Dead again, and still not counted: once for each visit.
+    s.server.playerStore.update(pb.charId, (d) => { d.facts![cell]![key] = { t: 'dead' }; d.kills = { ...d.kills, [rec]: lives - 1 }; });
+    await settle(5_000);
+    assert.equal(facts()[1], 'dead', `${rec}: one late rise for each visit`);
+    await s.stop();
+  }
 });
 
 test('switched on and off again: the character\'s record is the same', async (t) => {

@@ -4056,6 +4056,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const leftDead = new LeftDead({ // finding 1464
     online: () => roster.inWorld(), doc: (c) => playerStore.getCached(c), refs: (cellKey, rec) => contentTable.riseRefs(cellKey, rec),
     dead: (c, cellKey, refKey) => layer(factsOf(c)?.[cellKey]?.[refKey], 'dead') !== undefined,
+    sharers: (c, cellKey, refKey) => partyPhase.sharers(c, { kind: 'resurrect', origin: 'effect', cellKey, refKey, fromId: 0, system: false, args: {} }),
     order: (p, cellKey, refKey, kind, args, script) => world.scriptOrderFor(p, cellKey, refKey, kind, args, script),
   });
   world.escortSentOn = (p, refKey, to) => escorts.sentOn(p.charId, refKey, to); // finding 1463

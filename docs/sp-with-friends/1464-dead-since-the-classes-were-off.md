@@ -20,10 +20,22 @@ the next death (`CO_10` 10 to 29, `BM_WolfGiver` 110 to 119), and the actor has 
 attacks, and her next death is counted by the script as always. A spriggan whose third death is stored, and an innocent killed twice, stay dead.
 It also helps with the switch on, when a page is lost between the order and the rise.
 
+## Two friends
+
+The first version of this fix raised a spriggan again for two friends after her last death. Her script's count (`deathvar`) was stored for the leader
+only. The friend had the death without the count, so she rose for the friend after 15 seconds, and for the leader too, since a rise is shared. Now:
+
+- Without a stored count, the deaths counted for the character decide. A friend beside is counted too, also when only the leader struck (measured on the server).
+- Nobody rises while a friend who shares the death, and for whom it was the last one, stands there. The one who missed a death gets the rise when that friend has left.
+- One late rise for each actor and visit. If it does not take, it comes again after leaving the place and coming back.
+
+The innocent of the Rite was not affected: both friends had two deaths counted.
+
 ## Proof
 
 `server/test/leftdead1464.test.ts`: the server is started with the switch off, she dies, it is started with the switch on, she rises (fails without
-the fix), dies again, and the count is two. The same for a spriggan, beside one who has died three times. Not played in a browser: s2172 plays the
+the fix), dies again, and the count is two. The same for a spriggan, beside one who has died three times. Two friends in a party, at the
+grove and at the Rite: after the last death nobody rises (failed for the spriggan before). Not played in a browser: s2172 plays the
 grove with the switch on from the start. Server only.
 
 ## The switch and stored characters
