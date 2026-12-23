@@ -1017,7 +1017,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     mode: () => config.sharing.killEffectCheck,
     isKillStage: (a, q, i) => contentTable.isKillStage(a, q, i),
     isKillGlobal: (a, n) => contentTable.isKillGlobal(a, n),
-    reported: (p, kind, what) => { if (p.charId) deathScenes.onEffect(p.charId, kind, what); }, // finding 1554
+    reported: (p, kind, what, moved) => { if (p.charId) deathScenes.onEffect(p.charId, kind, what, moved); }, // finding 1554
     isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
     isKillSpell: (a, s) => contentTable.isKillSpell(a, s), // OT3-616: Dagoth Gares' corprus
     ownDeath: (r) => contentTable.effectTables?.ownDeaths?.has(r) === true, // finding 472: Ignatius's robots
@@ -2159,9 +2159,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     at: (p) => (p.pose ? { x: p.pose.x, y: p.pose.y } : undefined),
     livesThere: (p, cellKey, ref) => world.livesInTheirWorld(p, cellKey, ref), // finding 1481
     stagesOf: (rec) => contentTable.deathStagesOf(rec),
+    allSent: (p) => WorldState.allSent(p),
     doesMore: (rec) => contentTable.deathDoesMore(rec), // finding 1554
-    owe: (cellKey, ref) => world.oweCountedKill(cellKey, ref), // finding 1555
-    does: (rec, kind, what) => (kind === 'global' ? contentTable.isKillGlobal(rec, what) : contentTable.isKillEffect(rec, kind as 'item' | 'faction' | 'topic')),
+    debts: (charId) => world.uncountedOf(charId),
+    owe: (cellKey, ref, on) => { if (on) world.oweCountedKill(cellKey, ref, true); else world.forgiveCountedKill(cellKey, ref); }, // finding 1555
+    does: (rec, kind, what) => (kind === 'global' ? contentTable.countsDeathOf(rec, what) : contentTable.isKillEffect(rec, kind as 'item' | 'faction' | 'topic')),
     deadIn: (charId, cellKey) => Object.entries(playerStore.getCached(charId)?.facts?.[cellKey] ?? {}).flatMap(([ref, f]) => {
       const stages = f.t === 'dead' ? contentTable.deathStagesAt(ref) : undefined;
       return stages ? [{ ref, stages }] : [];
@@ -2177,6 +2179,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     showMs: () => WorldState.DEATH_SHOW_MS,
   });
   world.spawnUncounted = (refKey) => deathScenes.spawnUncounted(refKey);
+  world.stoodAgain = (refKey) => deathScenes.stoodAgain(refKey);
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
   const deathTakers = (ck: string, kill: Parameters<typeof killEffects.deathOwners>[0] & { took?: ReadonlySet<number> }, seen: Player[]) => {
     const { owners, bystanders } = killEffects.deathOwners(kill, seen);

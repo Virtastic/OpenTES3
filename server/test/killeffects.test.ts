@@ -48,6 +48,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
   players.set(99, peer);
   const partyOf = (acct: string) => party.find((g) => g.includes(acct)) ?? [];
   const talking = new Set<number>();
+  const reports: [number, string, string, number][] = []; // finding 1554: what closes an open death
   // OT3-616: the content's value of a global (global-defaults.json); empty = an older table set.
   const defaults: Record<string, number> = {};
   let quests: Quests;
@@ -59,6 +60,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
     isKillSpell: (a, sp) => (a === ACTOR && sp.toLowerCase() === SPELL ? 'exact' : a === OLD_TABLE_ACTOR ? 'coarse' : false),
     playerOf: (id) => players.get(id),
     talking: (p) => talking.has(p.id),
+    reported: (p, kind, what, moved) => { reports.push([p.id, kind, what, moved ?? 1]); },
     sharesKill: (killerId, m) => {
       const k = players.get(killerId);
       return !!k && partyOf(k.accountKey).includes(m.accountKey) && quests.creditEligible(k, m);
@@ -96,7 +98,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
     players.set(id, p);
     return p;
   };
-  return { quests, kills, peer, add, docs, relog, talking, defaults };
+  return { quests, kills, peer, add, docs, relog, talking, defaults, reports };
 }
 
 // Both clients' engines ran the bandit's OnDeath: each reports the stage and the global.
@@ -106,6 +108,20 @@ function bothReport(h: ReturnType<typeof harness>, ...ps: Player[]) {
     h.quests.handleEvent(p, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 1 }));
   }
 }
+
+test('finding 1554: a refused report says of no death of the reporter\'s own that it was read; an accepted one by how much it moved', () => {
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2);
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  h.kills.noteKill({ recordId: GUILDMASTER, cellKey: '0,0', killerId: a.id });
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 1 }));
+  assert.equal(h.kills.allowEffect(b, 'faction', 'fighters guild'), false);
+  assert.deepEqual(h.reports, []);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 2 }));
+  assert.equal(h.kills.allowEffect(a, 'faction', 'fighters guild'), true);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 2 })); // told again: nothing moved
+  assert.deepEqual(h.reports, [[1, 'global', GLOBAL, 2], [1, 'faction', 'fighters guild', 1]]);
+});
 
 test('enforce: A kills, B (same quest, same cell) is a bystander: B\'s journal and global do not move', () => {
   const h = harness('enforce');

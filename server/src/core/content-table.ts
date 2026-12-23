@@ -406,6 +406,8 @@ export class ContentTable {
   /** OT3-292: actor record id -> the globals an OnDeath-reading local script attached to it
    *  writes (script-classes.json analysis.onDeath / globalsWritten / attachedTo). */
   onDeathGlobals = new Map<string, Set<string>>();
+  /** Finding 1554: the globals that some script without an OnDeath writes too (`huntercount`: the one that places the hunters). */
+  private otherGlobals = new Set<string>();
   /** OT3-319: actor record id -> what else an OnDeath script attached to it does to the player:
    *  item (AddItem with a player ref), faction (PCRaiseRank / PCExpell / ModPCFacRep ...), topic
    *  (AddTopic; only from a table that records analysis.addsTopic). */
@@ -497,6 +499,7 @@ export class ContentTable {
   setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; deadCounts?: unknown; journalRead?: unknown; hidesOnce?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
+    this.otherGlobals = new Set();
     this.onDeathKinds = new Map();
     this.onDeathSpells = new Map();
     this.deathStory = new Set();
@@ -576,6 +579,9 @@ export class ContentTable {
           for (const g of mine) set.add(g);
           actorGlobals.set(a.toLowerCase(), set);
         }
+      }
+      if (row?.analysis?.onDeath !== true && Array.isArray(row?.analysis?.globalsWritten)) {
+        for (const g of row.analysis.globalsWritten) if (typeof g === 'string') this.otherGlobals.add(g.toLowerCase());
       }
       // A global a world-run script writes is the world's, whoever reads it: it stays shared.
       if ((run === 'world' || run === 'both') && Array.isArray(row?.analysis?.globalsWritten)) {
@@ -1476,6 +1482,11 @@ export class ContentTable {
   isKillStage(actor: string, quest: string, index: number): boolean {
     const q = quest.toLowerCase();
     return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => k.quest === q && k.index === index);
+  }
+  /** Finding 1554: does a write of `name` say that `actor`'s death was read? One that only deaths write, if its script has such a one. */
+  countsDeathOf(actor: string, name: string): boolean {
+    const set = this.onDeathGlobals.get(actor.toLowerCase()), n = name.toLowerCase();
+    return set?.has(n) === true && (!this.otherGlobals.has(n) || [...set].every((g) => this.otherGlobals.has(g)));
   }
   /** Finding 1554: does `actor`'s own OnDeath do something for one character, and write no stage the scan sees? */
   deathDoesMore(actor: string): boolean {

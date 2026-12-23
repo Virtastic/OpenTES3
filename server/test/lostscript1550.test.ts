@@ -7,6 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { ContentTable } from '../src/core/content-table';
+import { tmpDataDir } from './helpers';
 import { DREAMS, LAST_DREAM, RUNS_WHILE, SHARED_OUT, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { MW } from './esmfacts';
@@ -147,7 +149,14 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
   // Finding 1553: each of them carries a script that adds one at its death, and there are as many as are waited for.
   // @ts-ignore -- plain .mjs tools, no types
   const scanner = await import('../tools/scan-quests.mjs'), files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(MW!, f));
-  const db = scanner.load(files), listed = JSON.stringify(scanner.scan(files).refs).toLowerCase();
+  const db = scanner.load(files), scanned = scanner.scan(files), listed = JSON.stringify(scanned.refs).toLowerCase();
+  // Finding 1554: the counts that say a death was read. `huntercount` and `trackercount` are written by what places the next one too.
+  const table = await ContentTable.load(tmpDataDir());
+  table.setStoryKills(scanned.storyKills);
+  table.setScriptClasses(scanned.scriptClasses);
+  const says = (id: string) => [...table.onDeathGlobals.get(id) ?? []].filter((g) => table.countsDeathOf(id, g)).sort().join(' ');
+  assert.deepEqual(['skaal_hunter', 'skaal_tracker', 'bm_icetroll_fg_uni', 'bm_werewolf_skaal1a3', 'hels_assassin1', 'atronach_frost_bm'].map(says),
+    ['huntersdead', 'trackersdead', 'krishcount trollsdead', 'skaalattack werewolfdead', 'helsassdead', 'deaddaedra']);
   for (const c of SHARED_OUT) {
     let there = 0;
     for (const id of c.dead) {

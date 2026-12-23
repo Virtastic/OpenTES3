@@ -11,7 +11,12 @@
   [1430](1430-the-kill-its-script-never-read.md) and [1554](1554-a-kill-that-only-counts-left-too-soon.md) show a death again, which needs a body that belongs to the place.
 - **Fix (OT3-2853):** the server watches such a death until the page has reported the count, or has had the body on screen for 8 s. If the page is gone, or has left the place, before that,
   the hunter is owed as in 890: it stands again where it was placed, for its character alone, and can be killed and counted.
-- **Not covered:** a server that stops within those seconds. A character already stuck: the count of living hunters is not in the record in a way that proves it; staff
+- **Added in review:** the reports are matched to the deaths as in 1554 (by `huntersdead` / `trackersdead`: the script that places the next hunter writes the other count). A report that was
+  still in the page's outbox when the line dropped takes the debt back, and an owed hunter does not stand before its character has been back for 20 s. The mark is kept with the hunter's
+  row, so this also holds when the server restarts while the hunter is owed.
+- **Not covered:** a server that stops within those seconds. After a restart, a late report that comes before the server has read the hunter's cell again: the hunter stands once
+  too often. A character already stuck: the count of living hunters is not in the record in a way that proves it; staff
   `/quest set <player> BM_Ceremony2 50` or `BM_BearHunt2 30`, with the player's own account.
-- **Proof:** `server/test/hunterwithoutowner890.test.ts` (closed before the count: it stands again, failed without the fix; closed after the count: it is gone). Not played.
+- **Proof:** `server/test/hunterwithoutowner890.test.ts` (closed before the count: it stands again, failed without the fix; closed after the count: it is gone; the count comes with the next session: nothing stands
+  again). Not played.
 - **Needs:** server rebuild only. In the live build 8093645c: yes.

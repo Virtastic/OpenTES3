@@ -2283,9 +2283,12 @@ export class Quests {
    *  (global-defaults.json). Left alone, the bystander's engine kept the count (s223: B's
    *  ratskilled 0 -> 4 for A's four rats, each report refused), and the next write that WAS
    *  theirs carried it into their record: one rat of their own stored 5. */
-  private refusedKillGlobal(player: Player, name: string, lower: string): boolean {
-    if (!this.ctx.killEffects || this.ctx.killEffects.allowGlobal(player, lower)) return false;
+  private refusedKillGlobal(player: Player, name: string, lower: string, value: number): boolean {
     const mine = this.storedGlobal(player.charId, name) ?? this.ctx.globalDefault?.(lower);
+    if (!this.ctx.killEffects || this.ctx.killEffects.allowGlobal(player, lower)) {
+      this.ctx.killEffects?.noteGlobal(player, lower, value - (mine ?? 0)); // finding 1554: a refused one counted nobody's death
+      return false;
+    }
     if (mine !== undefined) player.peer.sendEvent('GlobalVarUpdate', { name, value: mine });
     else log('info', 'quest.kill_global_uncorrected', { name, from: player.name });
     return true;
@@ -2360,7 +2363,7 @@ export class Quests {
         // the clan leaders check, when one of them dies; with the class table off every client in
         // the cell runs that OnDeath, and this branch stored the bystander's write before the
         // kill-effect check below was reached: a friend's kills counted for a vampire watching.
-        if (this.refusedKillGlobal(player, name, lower)) return;
+        if (this.refusedKillGlobal(player, name, lower, value)) return;
         const before = this.ctx.players.getCached(player.charId)?.globals?.[name];
         this.ctx.players.update(player.charId, (doc) => { putDocGlobal((doc.globals ??= {}), name, value); });
         // OT3-348: found out (or forgiven): the peer's NPCs judge this body by it. Join seeds it
@@ -2417,7 +2420,7 @@ export class Quests {
         return;
       }
     }
-    if (!this.isWorldGlobal(lower) && player.system !== true && this.refusedKillGlobal(player, name, lower)) return;
+    if (!this.isWorldGlobal(lower) && player.system !== true && this.refusedKillGlobal(player, name, lower, value)) return;
     if (!this.isWorldGlobal(lower)) {
       // STORY GLOBALS ARE THE CHARACTER'S (OT3-51). Morrowind gates most quests on globals,
       // so these follow the journal: the writer's own doc, and no other human hears it --

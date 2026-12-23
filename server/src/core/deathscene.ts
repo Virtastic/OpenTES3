@@ -43,6 +43,8 @@ export interface DeathSceneDeps<P extends Who> {
   /** Finding 1481: does `p` look at a friend's world now, in which it is alive? Then it stood up again on their page. */
   livesThere?(p: P, cell: string, ref: string): boolean;
   stagesOf(rec: string): DeathStages | undefined;
+  /** Has this session had the time to send what the last one could not? Its report may say that the death was read. */
+  allSent?(p: P): boolean;
   /** Finding 1554: no stage, but something else for this one character. */
   doesMore?(rec: string): boolean;
   /** ... and is this (a global, an item, a faction, a topic) what the script on `rec` does? */
@@ -50,8 +52,10 @@ export interface DeathSceneDeps<P extends Who> {
   /** The refs of `cell` that are dead for this character alone, and what the script on each of them writes at its death. */
   deadIn(charId: string, cell: string): { ref: string; stages: DeathStages }[];
   finished(quest: string, index: number): boolean;
-  /** Finding 1555: a counted one that a script had placed: it is to stand again for its character. */
-  owe?(cell: string, ref: string): void;
+  /** Finding 1555: a counted one that a script had placed is to stand again for its character (`on`), or no longer. */
+  owe?(cell: string, ref: string, on: boolean): void;
+  /** ... and those that stand to be placed again now, also from before a restart. */
+  debts?(charId: string): { cell: string; ref: string; rec: string }[];
   /** Is it still dead for them? undefined: the fight it fell in goes on, ask again. */
   dead(charId: string, cell: string, ref: string): boolean | undefined;
   /** Stand it up and let it die on `p`'s page. false: not now. */
@@ -87,6 +91,7 @@ export class DeathScenes<P extends Who> {
     if (!stages && !fx) return;
     const s = this.scene(p.charId, cell, ref, recordId.toLowerCase(), stages ?? { quests: new Map(), recs: [] }, seenIn === cell ? this.d.at(p) : undefined);
     this.file(p.charId, fx ? { ...s, fx } : s);
+    if (fx) this.toRead(p.charId, cell, ref, s.rec);
     this.watch(p, cell, ref, seenIn);
   }
 
@@ -114,6 +119,7 @@ export class DeathScenes<P extends Who> {
       if (this.watched.get(k) !== p.id) return;
       if (!this.d.sees(p, seenIn)) {
         this.watched.delete(k);
+        this.leftUnread(p.charId, cell, ref);
         if (this.row(p.charId, cell, ref)?.done === undefined) log('info', 'quest.death_scene_left', { charId: p.charId, cellKey: cell, refKey: ref });
         return;
       }
@@ -164,31 +170,73 @@ export class DeathScenes<P extends Who> {
     this.watched.delete(this.key(charId, s.cell, s.ref));
   }
 
+  // Finding 1554: WHICH DEATH DID THE PAGE READ? No stage tells. A page sends a global once a second, with the value it has by then, so
+  // one report may stand for two deaths (`moved` 2), and one death may write two globals (a troll: trollsdead, krishcount). So each
+  // death takes one step of each global its script writes, those on the screen before those left behind, the oldest first.
+  private readonly unread = new Map<string, { cell: string; ref: string; rec: string; got: Set<string>; shown: boolean; at: number }[]>();
+  static KEEP_MS = 30_000;
+  private toRead(charId: string, cell: string, ref: string, rec: string, shown = true): void {
+    const now = Date.now(), list = (this.unread.get(charId) ?? []).filter((e) => (e.cell !== cell || e.ref !== ref)
+      && (now - e.at < DeathScenes.KEEP_MS || this.uncounted.has(e.ref) || this.rows(charId).some((s) => s.cell === e.cell && s.ref === e.ref && !s.done)));
+    list.push({ cell, ref, rec, got: new Set(), shown, at: now });
+    this.unread.set(charId, list.slice(-MAX_DEATH_SCENES));
+  }
+  private leftUnread(charId: string, cell: string, ref: string): void {
+    for (const e of this.unread.get(charId) ?? []) if (e.cell === cell && e.ref === ref) e.shown = false;
+  }
+
   // Finding 1555: A WEREWOLF'S HUNTER, which a script placed. Its body goes, and no death can be shown again; whoever left before the
   // script had counted it finds it standing once more (WorldState.standAgain, finding 890).
-  private readonly uncounted = new Map<string, { charId: string; rec: string }>();
+  private readonly uncounted = new Map<string, { charId: string; owed?: true }>();
   spawnUncounted(ref: string): boolean { return this.uncounted.has(ref); }
   onSpawnDeath(p: P, cell: string, ref: string, recordId: string): void {
-    const row = { charId: p.charId, rec: recordId.toLowerCase() };
+    const row: { charId: string; owed?: true } = { charId: p.charId };
     this.uncounted.set(ref, row);
+    this.toRead(p.charId, cell, ref, recordId.toLowerCase());
     let left = Math.ceil(this.d.showMs() / DeathScenes.TICK_MS);
     const tick = (): void => {
       if (this.uncounted.get(ref) !== row) return;
-      const here = this.d.sees(p, cell);
-      if (here && --left > 0) { this.d.schedule(tick, DeathScenes.TICK_MS); return; }
-      if (!here) this.d.owe?.(cell, ref);
-      this.uncounted.delete(ref);
+      if (this.d.sees(p, cell)) {
+        if (--left > 0) this.d.schedule(tick, DeathScenes.TICK_MS); else this.uncounted.delete(ref);
+        return;
+      }
+      row.owed = true;
+      this.leftUnread(p.charId, cell, ref);
+      this.d.owe?.(cell, ref, true);
     };
     this.d.schedule(tick, DeathScenes.TICK_MS);
   }
 
-  /** `p`'s page reports a global, an item, a rank or a topic: the oldest open death whose script does that has been read. */
-  onEffect(charId: string, kind: string, what: string): void {
-    for (const [ref, u] of this.uncounted) if (u.charId === charId && this.d.does?.(u.rec, kind, what) === true) { this.uncounted.delete(ref); return; }
-    const s = this.rows(charId).find((x) => x.fx && !x.done && this.d.does?.(x.rec, kind, what) === true);
-    if (!s) return;
-    this.file(charId, DeathScenes.over(s));
-    this.watched.delete(this.key(charId, s.cell, s.ref));
+  /** It is placed anew, and the new one's death is a new one. */
+  stoodAgain(ref: string): void {
+    const u = this.uncounted.get(ref);
+    this.uncounted.delete(ref);
+    if (u) this.unread.set(u.charId, (this.unread.get(u.charId) ?? []).filter((e) => e.ref !== ref));
+  }
+
+  /** `p`'s page reports a global that moved by `moved`, an item, a rank or a topic. */
+  onEffect(charId: string, kind: string, what: string, moved = 1): void {
+    for (const r of this.rows(charId)) if (r.fx && !r.done && !this.unread.get(charId)?.some((e) => e.cell === r.cell && e.ref === r.ref)) this.toRead(charId, r.cell, r.ref, r.rec, false); // the server restarted
+    for (const o of this.d.debts?.(charId) ?? []) if (!this.uncounted.has(o.ref)) {
+      this.uncounted.set(o.ref, { charId, owed: true });
+      this.toRead(charId, o.cell, o.ref, o.rec, false);
+    }
+    const all = this.unread.get(charId) ?? [], key = `${kind}:${what.toLowerCase()}`;
+    for (const e of [...all.filter((x) => x.shown), ...all.filter((x) => !x.shown)]) {
+      if (moved <= 0) return;
+      if (e.got.has(key) || this.d.does?.(e.rec, kind, what) !== true) continue;
+      e.got.add(key);
+      moved--;
+      const s = this.row(charId, e.cell, e.ref), u = this.uncounted.get(e.ref);
+      if (s?.fx && !s.done) {
+        this.file(charId, DeathScenes.over(s));
+        this.watched.delete(this.key(charId, s.cell, s.ref));
+      }
+      if (u?.charId === charId) {
+        this.uncounted.delete(e.ref);
+        if (u.owed) this.d.owe?.(e.cell, e.ref, false); // the last session's report, sent by this one
+      }
+    }
   }
 
   /** Did a stage of this death reach them by another way (a friend's page, party credit)? */
@@ -241,9 +289,10 @@ export class DeathScenes<P extends Who> {
     }
     // One death at a time: a second script would read journal, crime level and dead counts in the middle of the first.
     const busy = [...this.watched.values()].includes(p.id);
-    if (dead === undefined || busy || !this.d.near(p, cell, s.at) || !this.d.play(p, cell, ref)) { this.d.schedule(() => this.tryPlay(p, cell, ref), 4 * DeathScenes.TICK_MS); return; }
+    if (dead === undefined || busy || (s.fx && this.d.allSent?.(p) === false) || !this.d.near(p, cell, s.at) || !this.d.play(p, cell, ref)) { this.d.schedule(() => this.tryPlay(p, cell, ref), 4 * DeathScenes.TICK_MS); return; }
     this.waiting.delete(w);
     log('info', 'quest.death_scene_played', { charId: p.charId, cellKey: cell, refKey: ref, recordId: s.rec });
+    if (s.fx) this.toRead(p.charId, cell, ref, s.rec);
     this.watch(p, cell, ref);
   }
 }

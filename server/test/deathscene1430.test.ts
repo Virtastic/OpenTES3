@@ -21,9 +21,9 @@ const TABLES = {
 };
 type T = Parameters<typeof groupWorld>[0];
 const quick = (t: T, show = 1500): void => {
-  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
-  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [show, 200, 100];
-  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = was; });
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = [show, 200, 100, 0];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = was; });
 };
 const doc = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charId)!;
 const fact = (w: GroupWorld, f: Friend) => doc(w, f)?.facts?.[CELL]?.[X]?.t;
@@ -283,6 +283,101 @@ test('finding 1554: a death whose script writes no stage but a count: left too s
   await w.walk(a, FAR); await w.walk(a, CELL);
   await settle(1500);
   assert.equal(deaths(a), 0, 'once');
+});
+// The ledger alone: which deaths a report closes. A troll's script writes two counts; a hunter's `huntercount` is written by whoever
+// places the next one too, and the content table does not count that one as a death's word.
+function ledger(does: (rec: string, what: string) => boolean, debts: { cell: string; ref: string; rec: string }[] = []) {
+  const doc: { deathScenes?: { ref: string; done?: true }[] } = {}, owed: string[] = [], late: (() => void)[] = [];
+  let here = true;
+  const d = new DeathScenes<{ id: number; charId: string }>({ doc: () => doc as never, update: (_c, fn) => fn(doc as never), sees: () => here, near: () => true, at: () => undefined,
+    debts: () => debts, stagesOf: () => undefined, doesMore: () => true, does: (rec, _k, what) => does(rec, what.toLowerCase()), owe: (_c, ref, on) => { owed.push(`${on ? '+' : '-'}${ref}`); }, deadIn: () => [], finished: () => false,
+    dead: () => true, play: () => true, schedule: (fn) => { late.push(fn); }, showMs: () => 8000 });
+  return { d, p: { id: 1, charId: 'x' }, owed, open: () => (doc.deathScenes ?? []).filter((s) => !s.done).map((s) => s.ref), leave: () => { here = false; for (const f of late.splice(0)) f(); } };
+}
+const TROLL = (_r: string, w: string): boolean => w === 'trollsdead' || w === 'krishcount';
+test('finding 1554: two deaths in one report, and two counts for one death', () => {
+  const l = ledger(TROLL);
+  for (const r of ['t1', 't2', 't3']) l.d.onDeath(l.p, 'c', r, 'troll');
+  l.d.onEffect('x', 'global', 'TrollsDead', 2);
+  assert.deepEqual(l.open(), ['t3'], 'an area spell: one report of 2');
+  l.d.onEffect('x', 'global', 'krishcount', 2);
+  assert.deepEqual(l.open(), ['t3'], 'the same two, in their other count');
+  l.d.onEffect('x', 'global', 'trollsdead', 1);
+  assert.deepEqual(l.open(), []);
+});
+test('finding 1554: a report is first for the death on the screen, then for one that was left behind', () => {
+  const l = ledger(TROLL);
+  l.d.onDeath(l.p, 'c', 't1', 'troll');
+  l.leave();
+  l.d.onDeath(l.p, 'c', 't2', 'troll');
+  l.d.onEffect('x', 'global', 'trollsdead', 1);
+  assert.deepEqual(l.open(), ['t1']);
+  l.d.onEffect('x', 'global', 'trollsdead', 1);
+  assert.deepEqual(l.open(), [], 'the report the last session could not send');
+});
+test('finding 1555: two hunters in one report; one left uncounted is owed; the late report takes the debt back', () => {
+  const l = ledger((_r, w) => w === 'huntersdead');
+  for (const r of ['h1', 'h2', 'h3', 'h4']) l.d.onSpawnDeath(l.p, 'c', r, 'skaal_hunter');
+  l.d.onEffect('x', 'global', 'huntersdead', 2);
+  l.d.onEffect('x', 'global', 'huntercount', 2); // the same two
+  assert.deepEqual(['h1', 'h2', 'h3', 'h4'].map((r) => l.d.spawnUncounted(r)), [false, false, true, true]);
+  l.leave();
+  assert.deepEqual(l.owed, ['+h3', '+h4']);
+  l.d.onEffect('x', 'global', 'huntersdead', 1);
+  assert.deepEqual([l.owed, l.d.spawnUncounted('h4')], [['+h3', '+h4', '-h3'], true]);
+});
+
+test('finding 1555: the server restarted with a hunter owed: the late report still takes the debt back', () => {
+  const l = ledger((_r, w) => w === 'huntersdead', [{ cell: 'c', ref: 'h9', rec: 'skaal_hunter' }]);
+  l.d.onEffect('x', 'global', 'huntersdead', 1);
+  assert.deepEqual([l.owed, l.d.spawnUncounted('h9')], [['-h9'], false]);
+});
+
+test('finding 1554: two trolls fall in one report (TrollsDead 0 to 2): neither is played again', async (t) => {
+  quick(t, 60_000);
+  const refs = { [CELL]: { 'c:50:0': { id: 'townsman' }, 'c:51:0': { id: 'townsman' } } };
+  const w = await groupWorld(t, {}, refs, COUNTS), a = await w.join('Avis');
+  await kill(w, a);
+  w.server.playerStore.update(a.charId, (d) => { ((d.facts ??= {})[CELL] ??= {})['c:51:1'] = { t: 'dead' }; d.deathScenes = [...d.deathScenes!, { cell: CELL, ref: 'c:51:1', rec: 'townsman', fx: true }]; });
+  a.c.sendEvent('GlobalVarUpdate', { name: 'trollsdead', value: 2 });
+  await until(() => doc(w, a).deathScenes?.every((s) => s.done === true) === true, 'both are closed');
+  await w.walk(a, FAR); clear(a); await w.walk(a, CELL);
+  await settle(1500);
+  assert.equal(eventsOf(a.c, 'ActorDeath').filter((b) => b['mute'] !== true).length, 0, 'nine would be too many for Krish');
+});
+const count = (f: Friend, value: number): void => f.c.sendEvent('GlobalVarUpdate', { name: 'trollsdead', value });
+for (const counted of [true, false]) test(`finding 1554: the server restarts between the kill and the report, and the page ${counted ? 'had counted it: its late report is enough' : 'had not: it is played once'}`, async (t) => {
+  quick(t);
+  let w = await groupWorld(t, {}, REFS2, COUNTS), a = await w.join('Avis');
+  await kill(w, a);
+  a.c.ws.terminate();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone');
+  await w.stop();
+  WorldState.UNSENT_MS = 2500;
+  w = await groupWorld(t, {}, REFS2, COUNTS, w.dataDir);
+  a = await w.join('Avis', true);
+  assert.equal(row(w, a)?.done, undefined, 'kept over the restart');
+  if (counted) { count(a, 1); await until(() => row(w, a)?.done === true, 'the outbox said it'); }
+  await settle(1200);
+  assert.equal(deaths(a), 0, 'nothing is played while a report may still come');
+  if (!counted) { await replayed(a, 'nobody had counted it'); count(a, 1); await until(() => row(w, a)?.done === true, 'counted now'); }
+  await settle(3000);
+  assert.equal(deaths(a), counted ? 0 : 1);
+});
+test('finding 1554: a friend\'s kill that counts for you does not close the one you left behind', async (t) => {
+  quick(t, 60_000);
+  const w = await groupWorld(t, {}, REFS2, COUNTS), a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.party(a, b);
+  const left = (): boolean | undefined => doc(w, a).deathScenes!.find((s) => s.ref === 'c:51:1')!.done;
+  w.server.playerStore.update(a.charId, (d) => { ((d.facts ??= {})[CELL] ??= {})['c:51:1'] = { t: 'dead' }; d.deathScenes = [{ cell: CELL, ref: 'c:51:1', rec: 'townsman', fx: true }]; });
+  await kill(w, b);
+  await until(() => row(w, a) !== undefined && row(w, b) !== undefined, 'it is on both counts');
+  count(a, 1);
+  await until(() => row(w, a)?.done === true, 'the friend\'s kill is counted');
+  assert.deepEqual([left(), row(w, b)?.done], [undefined, undefined], 'mine is still open, and my report says nothing of theirs');
+  count(b, 1);
+  await until(() => row(w, b)?.done === true, 'theirs');
+  assert.equal(left(), undefined);
 });
 test('finding 1554: the count came before they left: nothing is played again', async (t) => {
   quick(t, 60_000);

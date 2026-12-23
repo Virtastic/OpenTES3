@@ -4086,7 +4086,7 @@ export class WorldState {
   /** How long a private spawn (alive or a corpse not looted) outlives its request. */
   static PRIVATE_SPAWN_TTL_MS = 15 * 60_000;
   /** OT3-278: net refKey -> the private spawn's owner. */
-  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string; by?: string; pet?: true; owed?: true }>();
+  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string; by?: string; pet?: true; owed?: true; uncounted?: true }>();
   /** Finding 746: this private spawn follows, or has followed, the character it was made for. Kept with
    *  its row, so that it is known after a restart too. */
   private async notePet(cellKey: string, refKey: string): Promise<void> {
@@ -4202,7 +4202,7 @@ export class WorldState {
           for (const [k, pl] of Object.entries(doc.placed)) { // still standing since before a restart
             if (pl.owner && spawnInWorld(pl.owner, world) && pl.recordId.toLowerCase() === recordId && !this.privateSpawns.has(k)) {
               this.privateSpawns.set(k, { cellKey: at.cellKey, charId: pl.owner.charId, ownerId: p.id, at: pl.owner.at, recordId,
-                ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}) });
+                ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}), ...(pl.owner.uncounted ? { uncounted: true } : {}) });
             }
           }
           const shown = [...this.privateSpawns].filter(([k, s]) => s.recordId === recordId && this.spawnShown(p, at.cellKey, k) === true);
@@ -4279,13 +4279,33 @@ export class WorldState {
   }
   /** Finding 890: a counted spawn (`huntercount`) died and the character whose script placed it was not there
    *  to have it come off their count: it is owed to them, with its row, until they are back. */
-  oweCountedKill(cellKey: string, refKey: string): void {
+  oweCountedKill(cellKey: string, refKey: string, uncounted = false): void {
     const s = this.privateSpawns.get(refKey), owner = this.cells.getCached(cellKey)?.placed[refKey]?.owner;
     if (!s || !owner) return;
     s.owed = owner.owed = true;
+    if (uncounted) s.uncounted = owner.uncounted = true;
     this.cells.markDirty(cellKey);
     log('info', 'world.counted_spawn_owed', { cellKey, refKey, recordId: s.recordId });
   }
+  /** Finding 1555: the page had counted it, and the report came with its next session: nothing is owed. */
+  forgiveCountedKill(cellKey: string, refKey: string): void {
+    const s = this.privateSpawns.get(refKey), owner = this.cells.getCached(cellKey)?.placed[refKey]?.owner;
+    if (s?.uncounted !== true) return;
+    delete s.owed;
+    delete s.uncounted;
+    delete owner?.owed;
+    delete owner?.uncounted;
+    this.cells.markDirty(cellKey);
+  }
+  /** Finding 1555: what this character is owed because their page left first. Read from the rows, so also after a restart. */
+  uncountedOf(charId: string): { cell: string; ref: string; rec: string }[] {
+    return [...this.privateSpawns].filter(([, s]) => s.uncounted === true && (s.by ?? s.charId) === charId).map(([ref, s]) => ({ cell: s.cellKey, ref, rec: s.recordId }));
+  }
+  stoodAgain?: (refKey: string) => void;
+  /** Findings 1554 and 1555: a page that is back first sends what its last session could not: at most 400 events, 30 at once, then
+   *  20 a second (outbox.lua). Until then a count may still be on its way. */
+  static UNSENT_MS = 20_000;
+  static allSent(p: Player): boolean { return Date.now() - (p.replayFrom ?? p.joinedWorldAt ?? 0) >= WorldState.UNSENT_MS; }
   /** Finding 890, every sim-peer pass: the owed one stands again where it was placed, for its character
    *  alone to count, once they are in sight of the place. */
   private standAgain(): void {
@@ -4293,10 +4313,12 @@ export class WorldState {
       if (s.owed !== true) continue;
       const p = this.roster.activeForChar(s.by ?? s.charId);
       if (p?.inWorld !== true || !cellsVisible(p.cellKey, s.cellKey)) continue;
+      if (s.uncounted && !WorldState.allSent(p)) continue;
       this.enqueue(async () => {
         const doc = await this.cells.get(s.cellKey), row = doc.placed[key];
-        if (this.privateSpawns.get(key) !== s) return;
+        if (this.privateSpawns.get(key) !== s || s.owed !== true) return;
         this.privateSpawns.delete(key);
+        this.stoodAgain?.(key);
         if (!row) return;
         delete doc.placed[key];
         delete doc.moved[key];
@@ -9340,7 +9362,7 @@ export class WorldState {
       // OT3-278: private spawns standing from before a server restart are swept like new ones.
       for (const [k, pl] of Object.entries(doc.placed)) {
         if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at, recordId: pl.recordId.toLowerCase(),
-          ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}) });
+          ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}), ...(pl.owner.uncounted ? { uncounted: true } : {}) });
       }
       const withMv = player.inChargen !== true;
       const ownMv = player.system ? undefined : this.charMemberVars?.(player.charId, cellKey);

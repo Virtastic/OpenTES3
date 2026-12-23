@@ -10,6 +10,7 @@ import { writeFileSync } from 'node:fs';
 import { join as pathJoin } from 'node:path';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { WorldState } from '../src/core/worldstate';
 
 const CELL = 'solstheim, tombs of skaalara', PEER_PASS = 'peer-pass-890';
 const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
@@ -100,10 +101,13 @@ test('finding 890: killed by somebody who has left the party, it still comes off
 });
 
 for (const counted of [false, true]) test(`finding 1555: the werewolf kills a hunter and the page closes ${counted ? 'after the count: it is gone' : 'before the script has counted it: it stands again'}`, async (t) => {
+  const was = WorldState.UNSENT_MS;
+  WorldState.UNSENT_MS = 0;
+  t.after(() => { WorldState.UNSENT_MS = was; });
   const h = await hunt(t);
   await h.killByA(); // together: it is on B's count, whose script placed it
   assert.equal(h.onDeaths(h.b.c), 1);
-  if (counted) { h.b.c.sendEvent('GlobalVarUpdate', { name: 'huntercount', value: 0 }); await settle(); }
+  if (counted) { h.b.c.sendEvent('GlobalVarUpdate', { name: 'huntercount', value: -1 }); await settle(); }
   assert.equal(h.peer.inbox.events.filter((e) => e.name === 'QuestSpawn').length, 0);
   h.b.c.close();
   await settle(1500);
@@ -115,4 +119,25 @@ for (const counted of [false, true]) test(`finding 1555: the werewolf kills a hu
   for (let i = 0; i < 3; i++) { h.server.world.sweepPrivateSpawns(); await settle(400); } // one pass takes the dead one away, the next asks
   const asks = h.peer.inbox.events.filter((e) => e.name === 'QuestSpawn').map((e) => e.value as { recordId: string; forId: number });
   assert.deepEqual(asks.map((x) => [x.recordId, x.forId]), counted ? [] : [['skaal_hunter', me.id]]);
+});
+
+test('finding 1555: the page had counted it, and only its next session could say so: nothing stands again', async (t) => {
+  const was = WorldState.UNSENT_MS;
+  t.after(() => { WorldState.UNSENT_MS = was; });
+  const h = await hunt(t);
+  await h.killByA();
+  h.b.c.close();
+  await settle(1500);
+  const again = await TestClient.connect(h.server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Brannoc');
+  await h.enter(again, 'Brannoc');
+  const asks = () => h.peer.inbox.events.filter((e) => e.name === 'QuestSpawn').length;
+  for (let i = 0; i < 3; i++) { h.server.world.sweepPrivateSpawns(); await settle(300); }
+  assert.equal(asks(), 0, 'the outbox may still have it');
+  again.sendEvent('GlobalVarUpdate', { name: 'huntercount', value: -1 }); // no table of defaults here: it moved by one from 0
+  await settle();
+  WorldState.UNSENT_MS = 0;
+  for (let i = 0; i < 3; i++) { h.server.world.sweepPrivateSpawns(); await settle(300); }
+  assert.equal(asks(), 0);
 });
