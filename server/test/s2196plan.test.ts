@@ -13,7 +13,8 @@ const opts = { skip: !existsSync(FILE) };
 type V3 = [number, number, number];
 interface Plan { WALLS: Record<string, number[]>; KEYS: string[]; WALL: string; SCRIPT: string; WET: number; CLAIMS: Record<string, string>; DOCK_GUARD: V3;
   WALKS: { name: string; from: V3; deg: number; wall: number }[];
-  ended: (s: object) => string; judged: (n: string, w: string, o: string | null) => { fail?: string; skip?: string } | null; goneRows: (d: [string, unknown][]) => string[] }
+  ended: (s: object) => string; judged: (n: string, w: string, o: string | null) => { fail?: string; skip?: string } | null; goneRows: (d: [string, unknown][]) => string[];
+  takenBy: (x: { said: { key: string; dropped: boolean }[]; gone: string[]; up: boolean }) => { fail?: string; skip?: string } | null }
 const plan = async () => await import(FILE) as Plan;
 
 test('s2196: what a walk, the control and a record say', opts, async () => {
@@ -29,6 +30,15 @@ test('s2196: what a walk, the control and a record say', opts, async () => {
   assert.equal(p.KEYS.length, 22);
   assert.deepEqual(p.goneRows([['-2,-9', { enabled: { [p.KEYS[0]!]: false, [p.KEYS[1]!]: true, 'c:1:1': false } }], ['-1,-9', null]]), [p.KEYS[0]]);
   assert.ok(p.WET < p.DOCK_GUARD[2], 'the dock is not the water');
+  // 15871: never said and said-but-dropped are both right; one wall taken is red, and a simulator that was not there proves nothing.
+  const said = (n: number, dropped: boolean) => p.KEYS.slice(0, n).map((key) => ({ key, dropped }));
+  assert.equal(p.takenBy({ said: [], gone: [], up: true }), null);
+  assert.equal(p.takenBy({ said: said(22, true), gone: [], up: true }), null);
+  assert.match(p.takenBy({ said: said(1, false), gone: [], up: true })!.fail!, /^1 of 22 walls taken/);
+  assert.match(p.takenBy({ said: said(22, true), gone: [p.KEYS[3]!], up: true })!.fail!, /^1 of 22 walls taken/, 'dropped in the log, but in the record all the same');
+  assert.match(p.takenBy({ said: [], gone: [p.KEYS[3]!], up: false })!.fail!, /taken/);
+  assert.match(p.takenBy({ said: [{ key: 'c:1:9', dropped: true }], gone: [], up: true })!.fail!, /no wall/);
+  assert.match(p.takenBy({ said: [], gone: [], up: false })!.skip!, /never joined/);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2196 | ${NAME} |`), 'a row in JOURNEY.md');
 });
 

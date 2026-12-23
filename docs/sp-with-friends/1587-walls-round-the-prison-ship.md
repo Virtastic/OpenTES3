@@ -4,8 +4,8 @@
   `dropStaleToggles`).
 - **What:** 23 invisible walls ("CharGenCollision - extra") keep a new character on the deck, on the plank and in the hold. Their
   script, `CharGenDisable`, returns while `CharGenState` is 0 or more and does `Disable` otherwise. For the sim peer creation is
-  always over, and it boots in Seyda Neen (`[simPeer] startCell`). Its class table comes with the join, and until then it runs every
-  script: it takes the 22 outdoor walls away and reports that on its first joined frame.
+  always over, and it boots in Seyda Neen (`[simPeer] startCell`). Its class table comes with the join, and until then it ran every
+  script (before 92c7878f7; since then only when the join takes over a minute, see below): it takes the 22 outdoor walls away and reports that on its first joined frame.
   With script classes **off** the server drops the 22 reports (OT3-792). With them **on** that rule was skipped, because "the peer
   does not run client scripts". The reports became everybody's row and came with the cell to each new character. Their own copy of
   the script never puts a wall back.
@@ -20,6 +20,14 @@
   without OT3-792's rule from 2026-11-16 to -28) are taken out when the cell is next sent.
 - **Worlds that already have the rows** (a test world started once with classes on; perhaps the live one): the rows are dropped from
   the record the first time each cell is sent (`world.stale_toggles_dropped`), before the newcomer gets it. Nothing to run by hand.
+- **Since finding 1412 (92c7878f7, in the build 65b8c54f) the simulator does not say it any more in the usual case:** no script of a cell runs
+  before the server's record of the cell is there (`engine.cpp` `executeLocalScripts`, `awaitsRecord`). It asks for the records once it has
+  joined (`objects.lua` `askRecords`), and the class table is the first thing the server sends after the join (`connection.ts` `handleReady`).
+  Played with s2196 on 23 December: two starts of the simulator, no report, the walls stand and hold. The rule of this finding is still needed
+  when the first join takes more than a minute (`awaitedrecord.hpp` `sUnaskedLimit`): then the scripts run without a table and the 22 reports
+  come with the join. That the server
+  drops them is proven by `shipwalls1587.test.ts`, not by s2196. The same drop catches what a simulator would say whose table never applied
+  (its log says `setScriptClasses failed`), since the server reads its own table.
 - **What else the simulator can report before it has the table:** the live boot log shows three scripts: `CharGenDisable`, and the
   start-up scripts `MarkTRStartScript` and `BMStartUpScript`, which are the world's defaults and are kept (OT3-543). The other client
   scripts in its nine boot cells were read: they wait for a journal stage, an activation or a player close by, or only turn a sign.
@@ -43,6 +51,5 @@
   `BMStartUpScript` hides for the whole world stays hidden); without the
   fix the two cases that matter fail (classes on; a stored row) and the classes-off case passes. The 20 closest test files (toggles,
   creation, script orders, private copies) on the merged branch: 200 passed, 0 failed, 4 skipped.
-- **Not proven:** nobody has walked off the plank in a running game for this. A calculation over the collision shapes of the ship, the
-  plank and the walls says that a straight walk off either side of the plank ends in the water without the walls and at a wall with
-  them. Scenario s2196 plays it (unrun).
+- **Played:** s2196 on 65b8c54f, 23 December, one run: four real walks off the plank and the deck are held with the walls, in a fresh world and in one
+  that had them stored as gone, and all four end in the water once the walls are taken away on that page.

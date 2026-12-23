@@ -3,8 +3,11 @@
 // s2196: NOBODY WALKS OFF THE PRISON SHIP WHILE THEY ARE BEING MADE (finding 1587, OT3-2789), with script classes ON.
 // 22 invisible walls (CharGenCollision - extra, script CharGenDisable) stand round the deck and the plank until creation is over. The simulator runs
 // that script before it has the class table, with creation over, takes the walls away, and the server filed that for everybody.
-//   1. A fresh world. A new character (--new-game, nothing chosen) comes up through the hatch. The server dropped the simulator's 22 reports
+//   1. A fresh world. A new character (--new-game, nothing chosen) comes up through the hatch. The server took no wall away on the simulator's word
 //      (15871), the world's record names none of the walls, and they stand on the page (15872).
+//      Two ways lead there, and the log says which: the simulator never said it (since 92c7878f7, finding 1412, it runs no script of a cell before it has
+//      joined, and with that has the class table, engine.cpp awaitsRecord; so it was on 65b8c54f, 0 reports), or it said so and the server dropped it
+//      (a first join that takes more than a minute, awaitedrecord.hpp sUnaskedLimit; server test shipwalls1587). 15871 is red when one wall was TAKEN.
 //   2. They walk, for real, off both sides of the plank and over the edge of the deck: they stay aboard (15873).
 //   3. The way the game means: down the plank to the guard on the dock, who asks for the race (15874).
 //   4. The server goes down; the 22 walls are written into the world's record as gone, as the live world may have them; it comes back. Another
@@ -24,7 +27,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { cellOf, poseOf } from './_journey.mjs';
-import { RETAIL, SCRIPT_CLASSES_RULES, STEP, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
+import { RETAIL, SCRIPT_CLASSES_RULES, STEP, peerLines, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
 import { runLine, seam } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
@@ -35,7 +38,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 18 * 60_000;
 
 export const CLAIMS = {
-  15871: "the server drops the simulator's word that the walls are gone",
+  15871: "the simulator takes no wall away: it never says they are gone, or the server drops it",
   15872: "the walls stand for a new character, and the world's record names none of them",
   15873: 'a new character cannot walk off the plank or the deck',
   15874: 'down the plank the guard asks for the race',
@@ -73,6 +76,15 @@ export function judged(name, withWalls, without) {
   if (withWalls === 'nowhere') return { skip: `${name}: the body never moved` };
   if (without !== 'off') return { skip: `${name}: ${without === null ? 'the control was not walked' : `without the walls it ended ${without} too: something else holds there`}` };
   return null;
+}
+/** 15871. `said`: the server's world.enabled_peer_client_class lines about SCRIPT; `gone`: walls the record has as gone; `up`: the simulator joined and
+ *  has the class table (without that nothing was tried). Null = no wall was taken; else { fail } or { skip }. */
+export function takenBy({ said, gone, up }) {
+  const taken = [...new Set([...said.filter((e) => e.dropped !== true).map((e) => e.key), ...gone])];
+  if (taken.length) return { fail: `${taken.length} of ${KEYS.length} walls taken away on the simulator's word (${taken.slice(0, 4).join(' ')})` };
+  const odd = said.map((e) => e.key).filter((k) => !KEYS.includes(k));
+  if (odd.length) return { fail: `a key that is no wall (${odd.slice(0, 4).join(' ')}): the plan has the wrong content file` };
+  return up ? null : { skip: 'the simulator never joined with the class table: it had no chance to say anything' };
 }
 export const goneRows = (docs) => docs.flatMap(([, doc]) => Object.entries(doc?.enabled ?? {}).filter(([k, on]) => on === false && KEYS.includes(k)).map(([k]) => k));
 
@@ -166,19 +178,22 @@ export default async function run(ctx) {
   if (!scriptClassesEnv().OMW_PHASE_TABLES) { ctx.log('SKIP: no phase tables (HARNESS_PHASE_TABLES off): no script classes'); return; }
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const v = verdicts(ctx, CLAIMS);
-  const dropped = () => new Set(srvEvents(ctx, 'world.enabled_peer_client_class', 1e9).filter((e) => String(e.script).toLowerCase() === SCRIPT && e.dropped === true).map((e) => e.key));
+  /** Asked once in each of the two worlds: the simulator is started anew for the second one. */
+  const noneTaken = async (world) => {
+    await ctx.sleep(5_000); // the store writes behind
+    const said = srvEvents(ctx, 'world.enabled_peer_client_class', 1e9).filter((e) => String(e.script).toLowerCase() === SCRIPT);
+    const up = srvEvents(ctx, 'simpeer.ready', 1e9).length > 0 && peerLines(ctx).some((l) => /\[mp\] script classes: \d+ world/.test(l));
+    ctx.log(`  ${world}: the simulator said of ${new Set(said.map((e) => e.key)).size} walls that they are gone, ${said.filter((e) => e.dropped === true).length} reports dropped`);
+    const bad = takenBy({ said, gone: goneRows(cellDocs(ctx)), up });
+    if (bad?.fail) v.fail(15871, `${world}: ${bad.fail}`); else if (bad) v.skip(15871, `${world}: ${bad.skip}`); else v.ok(15871, `${world}: ${said.length ? 'said and dropped' : 'never said'}`);
+  };
   const stands = (walks) => { const gone = walks.filter((w) => !w.wall.on); assert.equal(gone.length, 0, `gone on the page: the wall at ${gone.map((w) => w.wall.at).join(' and ')}`); };
   await v.play(async () => {
     // --- 1 and 2. a fresh world.
     const a = await v.need('a new character on deck', () => newcomer(ctx, 'ship-a'));
     const first = await v.need('the walks', () => walkAll(ctx, a, 'fresh world'));
     for (const w of first) if (w.how === 'off') v.fail(15873, judged(w.name, w.how, null).fail); // said now: the control may never be reached
-    await v.beat([15871], "the simulator's reports", () => {
-      const got = dropped(), odd = [...got].filter((k) => !KEYS.includes(k)), missing = KEYS.filter((k) => !got.has(k));
-      ctx.log(`  dropped reports of ${SCRIPT}: ${got.size}`);
-      assert.deepEqual(odd, [], 'a key that is no wall: the plan has the wrong content file');
-      assert.equal(missing.length, 0, `${missing.length} of ${KEYS.length} walls were not reported and dropped (${missing.slice(0, 4).join(' ')}): either the server filed them, or the simulator never said so and this run proves nothing`);
-    });
+    await noneTaken('fresh world');
     await v.beat([15872], 'the walls of a fresh world', async () => {
       stands(first);
       await ctx.sleep(5_000); // the store writes behind
@@ -222,6 +237,8 @@ export default async function run(ctx) {
       await ctx.sleep(5_000);
       assert.deepEqual(goneRows(cellDocs(ctx)), [], "still in the world's record as gone");
     });
+
+    if (rows) await noneTaken('after the restart'); // the rows written by hand are out of the record by then; else 15875 has said it
 
     // --- 5. the control.
     let without = [];
