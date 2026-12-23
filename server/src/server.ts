@@ -2132,7 +2132,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     sees: (p, cellKey) => p.inWorld && roster.get(p.id) === p && cellsVisible(p.cellKey, cellKey),
     // The engine moves no actor farther than 7168 from the player.
     near: (p, cellKey, at) => p.cellKey?.toLowerCase() === cellKey.toLowerCase()
-      && (at === undefined || p.pose === undefined || parseExterior(cellKey) === undefined || Math.hypot(p.pose.x - at.x, p.pose.y - at.y) < 5000),
+      && (at === undefined || p.pose === undefined || Math.hypot(p.pose.x - at.x, p.pose.y - at.y) < 5000),
     at: (p) => (p.pose ? { x: p.pose.x, y: p.pose.y } : undefined),
     stagesOf: (rec) => contentTable.deathStagesOf(rec),
     deadIn: (charId, cellKey) => Object.entries(playerStore.getCached(charId)?.facts?.[cellKey] ?? {}).flatMap(([ref, f]) => {
@@ -4049,6 +4049,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     order: (p, o) => world.orderAgain(p, o),
   });
   world.onQuestFight = calledOut;
+  world.escortSentOn = (p, refKey, to) => escorts.sentOn(p.charId, refKey, to); // finding 1463
   world.onEscortOrderEnd = (p, refKey, spoken) => escorts.orderOnEscorted(p.charId, refKey, spoken);
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
   world.onForkRequest = (req) => forks.request(req); // OT3-808: the outcome answers the peer

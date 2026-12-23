@@ -2705,6 +2705,8 @@ export class WorldState {
    *  standing in `cellKey` for the player), and a non-follow order on an escorted one. */
   onEscortOrder?: (p: Player, home: string, cellKey: string, refKey: string,
     escort?: { x: number; y: number; z: number; duration: number }) => 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
+  /** Finding 1463: does `p` lead `refKey` already, on the way to another place than `to`? */
+  escortSentOn?: (p: Player, refKey: string, to: { x: number; y: number; z: number }) => boolean;
   /** `spoken` false: the client's own report, outside a conversation (escort.ts orderOnEscorted). */
   onEscortOrderEnd?: (p: Player, refKey: string, spoken?: boolean) => boolean;
 
@@ -4480,13 +4482,6 @@ export class WorldState {
       log('info', 'actor.variant_follow_end', { from: player.name, cellKey, key: ref.key, ended });
       return;
     }
-    // Finding 1431: handed over by another speaker's line; finding 1442: or agreed as the line died (single use, so asked last).
-    if (!this.talkingTo?.(ref.key, player.id) && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
-      && !this.talkedBeforeDrop?.(ref.key, player, 'follow')) {
-      // The copy's own report again (a door crossed, a reload): its escort already stands.
-      log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'variant follow claim without the conversation', key: ref.key });
-      return;
-    }
     const rawEscort = body.get('escort');
     const t = rawEscort instanceof Map ? rawEscort as LTable : undefined;
     const ex = t ? finite(t.get('x')) : undefined, ey = t ? finite(t.get('y')) : undefined;
@@ -4494,6 +4489,14 @@ export class WorldState {
     const escort = ex !== undefined && ey !== undefined && ez !== undefined && ed !== undefined && ed >= 0
       && Math.abs(ex) <= MAX_ABS_COORD && Math.abs(ey) <= MAX_ABS_COORD && Math.abs(ez) <= MAX_ABS_COORD
       ? { x: ex, y: ey, z: ez, duration: ed } : undefined;
+    // Finding 1431: handed over by another speaker's line; finding 1442: or agreed as the line died (single use, so asked last);
+    // finding 1463: or it is theirs already and its script sends it on to the next halt, minutes after the talk.
+    if (!this.talkingTo?.(ref.key, player.id) && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
+      && !(escort && this.escortSentOn?.(player, ref.key, escort)) && !this.talkedBeforeDrop?.(ref.key, player, 'follow')) {
+      // The copy's own report again (a door crossed, a reload): its escort already stands.
+      log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'variant follow claim without the conversation', key: ref.key });
+      return;
+    }
     const forked = this.onEscortOrder?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, cellKey, ref.key, escort) ?? 'not_relevant';
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow, escort: escort !== undefined, by: 'variant', fork: forked });
     if (forked !== 'forked' && forked !== 'already') { // their client takes its puppet's package back off

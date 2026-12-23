@@ -226,6 +226,11 @@ export class EscortForks {
 
   private count(result: string): void { metrics.phaseForks.inc({ result: `escort_${result}` }); }
 
+  /** Finding 1463: `charId` leads it, and `to` is not where it is going already (their page says that again at a door). */
+  sentOn(charId: string, refKey: string, to: Pick<EscortOrder, 'x' | 'y' | 'z'>): boolean {
+    const e = this.of(charId, refKey), now = e?.escortTo;
+    return e?.members[0] === charId && now !== undefined && Math.hypot(now.x - to.x, now.y - to.y, now.z - to.z) > 1;
+  }
   /** The escort `charId` runs on `refKey`, if any. */
   of(charId: string, refKey: string): Escort | undefined {
     for (const e of this.escorts.values()) if (e.refKey === refKey && e.members.includes(charId)) return e;
