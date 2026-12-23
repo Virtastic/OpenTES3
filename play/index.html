@@ -766,7 +766,52 @@ function omwStateDump(s){
   OMW_STATE_DUMP.forEach(function(k){ if (s[k] !== undefined && String(s[k]).length <= 60) keep[k] = String(s[k]); });
   return ' state=' + JSON.stringify(keep);
 }
-// OT3-1825: ' long=1240/wrld:1100,lua:90,gc:61', the parts of the longest frame (100 ms or more) since the
+/*HELD*/
+ // Finding 1980: WHAT A STOP OF A SECOND OR MORE WAS, when no file, shader or cell explains it. ' still=4800/eng:12,timer:4700,
+ // worker:250,ui=none>Interface,focus=1>0,in=Escape:180,by=user-callback:onclick:4600,pause:4500': the longest gap between two pictures of the
+ // window; the longest engine frame inside it; how long the page's timers stood as well (about 100: the page was free and the
+ // browser drew nothing), and the file worker's clock (as long: the computer or the whole browser stood); the game's window and the
+ // focus before and after; the last input and how long before; and what Chromium holds responsible (pause: a dialog of the browser). Never which letter was typed, never an address. '' without a stop.
+ // gpuWait=<s>: the longest wait for one frame of the graphics card, 2 s and more (gpuWatch, finding 1319).
+ function omwHeld(now, ui, focused, worker){
+   var KEYS = /^(Escape|Tab|Enter|Space|F\d{1,2})$/, tok = function(v){ return String(v || 'none').replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 40) || 'none'; };
+   var eng = 0, engWas = 0, beatAt = 0, timer = 0, seen = { ui: 'none', f: 1 }, drawn = seen, input = null, best = null, frame = null, gpu = 0;
+   return {
+     engine: function(ms){ if (ms > eng) eng = ms; },
+     input: function(kind, code){ input = { k: KEYS.test(code) ? code : kind, at: now() }; },
+     beat: function(){
+       var t = now(); if (beatAt && t - beatAt > timer) timer = t - beatAt;
+       beatAt = t; seen = { ui: tok(ui()), f: focused() ? 1 : 0 };
+     },
+     // One picture; gap: ms since the last one. The engine's frame may have come before or after this in the last turn.
+     picture: function(gap){
+       if (gap >= 1000 && !(best && best.ms >= gap)) {
+         best = { ms: gap, eng: Math.max(eng, engWas), ui: drawn.ui, f: drawn.f, input: input && { k: input.k, before: now() - gap - input.at } };
+       }
+       engWas = eng; eng = 0; drawn = seen;
+     },
+     // A long-animation-frame entry of Chromium.
+     entry: function(e){ if (e.duration >= 1000 && !(frame && frame.duration >= e.duration)) frame = e; },
+     gpu: function(s){ if (s > gpu) gpu = s; },
+     take: function(){
+       var out = '', w = worker ? worker() : 0;
+       if (best) {
+         out = ' still=' + Math.round(best.ms) + '/eng:' + Math.round(best.eng) + ',timer:' + Math.round(timer) + (w ? ',worker:' + w : '') + ',ui=' + best.ui + '>' + tok(ui()) + ',focus=' + best.f + '>' + (focused() ? 1 : 0);
+         if (best.input) out += ',in=' + best.input.k + ':' + Math.max(0, Math.round(best.input.before));
+         var top = frame && [].slice.call(frame.scripts || []).sort(function(a, b){ return b.duration - a.duration; })[0];
+         if (top) out += ',by=' + tok(top.invokerType) + ':' + (/-extension:/.test(top.sourceURL || '') ? 'extension' : tok(top.sourceFunctionName)) + ':' + Math.round(top.duration)
+           + (top.pauseDuration >= 100 ? ',pause:' + Math.round(top.pauseDuration) : '');
+         else if (frame) out += ',by=browser:' + Math.round(frame.duration);
+       }
+       if (gpu >= 2) out += ' gpuWait=' + gpu;
+       best = null; frame = null; timer = 0; gpu = 0;
+       return out;
+     },
+     drop: function(){ best = null; frame = null; timer = 0; gpu = 0; beatAt = 0; eng = engWas = 0; if (worker) worker(); }
+   };
+ }
+/*HELDEND*/
+ // OT3-1825: ' long=1240/wrld:1100,lua:90,gc:61', the parts of the longest frame (100 ms or more) since the
  // last line, in ms. gc is the Lua collector's step, a part of lua. '' when no frame was long.
  function omwLongFrame(f){
    if (!f || !(f.t > 0)) return '';
@@ -1759,14 +1804,20 @@ function omwStateDump(s){
    if (/[?&]clientlog=(0|off)/.test(location.search)) return;
    var session = Math.random().toString(36).slice(2, 10);
    var frames = 0, worstGap = 0, lastFrame = 0, wasHidden = false, shownAt = 0;
-   function tick(t){ if (lastFrame) { var g = t - lastFrame; if (g > worstGap) worstGap = g; } lastFrame = t; frames++; requestAnimationFrame(tick); }
+   function tick(t){ if (lastFrame) { var g = t - lastFrame; if (g > worstGap) worstGap = g; held.picture(g); } lastFrame = t; frames++; requestAnimationFrame(tick); }
+   // Finding 1980: what a stop of a second or more was.
+   var held = window.__omwHeld = omwHeld(function(){ return performance.now(); }, function(){ return st().uiMode; }, function(){ return document.hasFocus(); },
+     function(){ try { return window.StreamFS && StreamFS.stood ? StreamFS.stood() : 0; } catch (e) { return 0; } });
+   setInterval(held.beat, 100);
+   ['keydown', 'mousedown'].forEach(function(k){ window.addEventListener(k, function(e){ held.input(k === 'keydown' ? 'key' : 'mouse', e.code); }, { capture: true, passive: true }); });
+   try { new window.PerformanceObserver(function(l){ l.getEntries().forEach(held.entry); }).observe({ type: 'long-animation-frame' }); } catch (e) {} // Chromium
    requestAnimationFrame(tick);
    // A BACKGROUND TAB IS NOT A HITCH. Frames stop while the tab is hidden, so the first one back
    // measured the whole time away as ONE frame, and a window sent after the tab returned did not
    // say hidden=1: prod 2026-10-16/18, 63 of 313 "visible hitch" windows had a worst frame longer
    // than the 5 s window itself (up to 11 minutes). Any window the tab was hidden in is flagged,
    // and the gap starts over when it shows.
-   document.addEventListener('visibilitychange', function(){ wasHidden = true; lastFrame = 0; if (!document.hidden) shownAt = Date.now(); });
+   document.addEventListener('visibilitychange', function(){ wasHidden = true; lastFrame = 0; held.drop(); if (!document.hidden) shownAt = Date.now(); });
    // Binary frames as the BROWSER receives them, by envelope type: tells "never arrived"
    // apart from "arrived and the engine dropped it" (the Lua counters only see the latter).
    var wsRx = {}, lastSeq = 0, dumped = false;
@@ -1954,7 +2005,7 @@ function omwStateDump(s){
    }, 100);
    setInterval(function(){
      var s = st();
-     if (s.netstate !== 'Joined') { frames = 0; worstGap = 0; div = []; wasHidden = false; return; }
+     if (s.netstate !== 'Joined') { frames = 0; worstGap = 0; div = []; wasHidden = false; held.drop(); return; }
      var now = Date.now(), secs = (now - lastSent) / 1000; lastSent = now;
      var cur = { a: +s.actorBatchesIn || 0, m: +s.moveRx || 0 };
      // Rates are taken against the PREVIOUS reading, so it is captured before `prev` moves on
@@ -2012,6 +2063,7 @@ function omwStateDump(s){
        + omwUnrefTelemetry(globalThis.__omwUnref) // OT3-1653
        + omwPhaseTelemetry(lastPhases, (lastPhases = globalThis.__omwPhases || null)) // OT3-1825
        + omwLongFrame(globalThis.__omwLong)
+       + held.take() // finding 1980
        + omwFxTelemetry(window.__omwFx, omwBrowserFamily(navigator.userAgent)) // OT3-1731: fx= fxOff= fam=
        + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + (sfs.parts ? ' sfsParts=' + sfs.parts : '') + (sfs.bites || sfs.biteFail ? ' sfsBites=' + (sfs.bites || 0) + '/' + (sfs.biteFail || 0) : '') + (sfs.workerStarts > 1 ? ' sfsWorkerStarts=' + sfs.workerStarts + ' sfsPageReads=' + (sfs.pageReads || 0) : '') + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.idleFetched ? ' sfsIdle=' + sfs.idleFetched : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
        + omwStops()
@@ -3912,6 +3964,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        var f = M._omw_webgpu_state() === 2 ? Number(M._omw_webgpu_stuck_frame()) : 0;
        if (!f || f !== stuck || document.visibilityState === 'hidden' || gap >= 20000) { stuck = f; stuckFor = 0; return; }
        if (gap < 3000) stuckFor++; // else the page was busy: an answer could not have come in
+       if (window.__omwHeld) window.__omwHeld.gpu(stuckFor); // finding 1980: how long an honest wait is
        var pipes = Number(M._omw_webgpu_stuck_pipelines()), limit = OMW_GPU_STUCK_S[pipes > 0 || now - watchAt < OMW_GPU_LOST_EARLY_MS ? 1 : 0];
        if (stuckFor >= limit) gpuBroken('gpu-stuck', 'frame ' + f + ' did not finish in ' + limit + ' s, new pipelines ' + pipes, true);
      };
@@ -8812,6 +8865,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var b = performance.now();
          if (glp) { var glw = glp.frameEnd(b); if (glw) window.__omwGlPerf = glw; }
          __frames++; __accum += (b - a);
+         if (window.__omwHeld) window.__omwHeld.engine(b - a); // finding 1980
          if (window.StreamFS && window.StreamFS.frame) window.StreamFS.frame(); // finding 1765
          // ?glcount: exact GL calls THIS frame (cumulative delta bracketed by the pump).
          if (window.__glCalls){ var gc = window.__glCalls; window.__glPerFrame = { total: gc.total - (window.__glLast||0), draw: gc.draw - (window.__glLastDraw||0) }; window.__glLast = gc.total; window.__glLastDraw = gc.draw; }

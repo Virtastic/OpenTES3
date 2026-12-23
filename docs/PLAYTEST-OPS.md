@@ -247,6 +247,25 @@ grep -o ' stops=[^ "]*' | sed 's/^[^:]*://' | tr ';' '\n' | awk -F, '{w=$1; sub(
   END{for(k in n) printf "%7.1f s %4d x %s\n",ms[k]/1000,n[k],k}' | sort -rn | head -40
 ```
 
+## What was a stop of a second or more? (finding 1980)
+
+A `[telemetry]` line whose 5 s window holds a gap of 1 s or more between two pictures has, for the longest one:
+
+`still=4800/eng:12,timer:4700,worker:260,ui=none>Interface,focus=1>0,in=Escape:180,by=event-listener:guard:4650,pause:4600`
+
+- `eng`: the longest frame of the engine in it, ms. Near the length of the stop: it was the engine, and `long=` and `stops=` say which part.
+- `timer`: how long the page's own 100 ms timer stood in the window. Near the length: the page was held. About 100: the page was free and the
+  browser drew nothing (a covered or dragged window, a busy graphics card).
+- `worker`: how long the clock of the file worker stood in the window. About 250: only the page was held. Near the length: the computer slept or was
+  starved, or the whole browser stood.
+- `ui`, `focus`: the game's open window and whether the page had the focus, before the stop and when the line was written.
+- `in`: the last input before it and how many ms earlier. Only Escape, Tab, Enter, Space and the F keys by name, else `key` or `mouse`.
+- `by`: Chromium's own word for it, kind, function and ms; `extension` for a browser extension, `browser` when no script ran. `pause`: ms in a
+  dialog of the browser or a blocking request. Firefox has none of this.
+
+`gpuWait=7`: the longest wait for one frame of the graphics card in the window, in whole seconds from 2 on. At 20 the page takes the card for hung (finding
+1319), at 60 while shaders are being made. The longest honest one decides whether 20 can be lowered.
+
 ## Why is anybody on WebGL2? (finding 1397)
 
 Every page start and every step down from WebGPU writes one line: log event `client.log`, metric

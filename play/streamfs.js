@@ -1158,6 +1158,9 @@
       // drawing a window that lies behind another).
       function still(m) {
         let frames = -1, beats = 0, n = 0, at = Date.now();
+        // Finding 1980: the longest time this worker's own clock stood, in ctrl[14] (the page takes it, stood()): a stop of the
+        // page during which it stood as well was the computer or the whole browser, not the game.
+        if (ctrl.length > 14) { let was = Date.now(); setInterval(() => { const now = Date.now(), gap = now - was; was = now; if (gap > Atomics.load(ctrl, 14)) Atomics.store(ctrl, 14, gap); }, 250); }
         const id = setInterval(() => {
           const now = Date.now(), slept = now - at > 5000, f = Atomics.load(ctrl, 8), on = Atomics.load(ctrl, 9);
           at = now;
@@ -1343,7 +1346,7 @@
   // [5] last read gen the worker picked up, [6] last gen the page gave up on (OT3-683),
   // [7] the worker's count: it is up, and busy (findings 1340, 1343),
   // [8] frames, [9] is somebody looking, [10] the page's seconds, [11] cells entered (finding 1765),
-  // [12] reads that asked the network (finding 1769), [13] stored pieces not confirmed yet (finding 1543)
+  // [12] reads that asked the network (finding 1769), [13] stored pieces not confirmed yet (finding 1543), [14] how long the worker's clock stood (finding 1980)
   function startWorker() {
     const ctrlBuf = new SharedArrayBuffer(64), dataBuf = new SharedArrayBuffer(CHUNK);
     S.ctrl = new Int32Array(ctrlBuf);
@@ -1942,6 +1945,7 @@
       Atomics.store(S.ctrl, 9, on); Atomics.add(S.ctrl, 10, 1); Atomics.store(S.ctrl, 11, cells);
       if (on && !S.stillTold) { S.stillTold = true; tell({ still: line() }); }
     },
+    stood() { return S.ctrl && S.ctrl.length > 14 ? Atomics.exchange(S.ctrl, 14, 0) : 0; }, // finding 1980; ms, about 250 when all is well, 0 when not known
 
     stats() { return Object.assign({ cached: Math.ceil(heldPieces()), lruMax: LRU_MAX }, ST); },
     // OT3-648: the misses that ended at or after `since` (performance.now() ms), oldest first.
