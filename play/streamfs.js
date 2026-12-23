@@ -190,7 +190,7 @@
         const fail = (err) => new Error(String(err && err.message || err) + ' [' + seen.join('; ') + ']');
         const begun = Date.now();
         const pkey = url.split('?')[0] + '|' + start + '-' + end;
-        const part = parts.get(pkey) || { buf: null, got: 0 };
+        const part = (bg && bg.part) || parts.get(pkey) || { buf: null, got: 0 };
         parts.delete(pkey);
         // OT3-2209: a bite (bg.strict, see needFirst): nothing is used whose version is not known to be the bite's.
         const bite = !!(bg && bg.strict);
@@ -200,7 +200,8 @@
         const tell = () => { if (bg && bg.on && part.got) { bg.told = true; bg.on(start, part.buf, part.got, part.tag); } };
         tell();
         const keep = () => {
-          if (!part.got || (bg && bg.near)) return; // small; those of the pieces are worth the places
+          if (bg && bg.near) { bg.part = part; return; } // finding 2166: with its run, whose room is counted (nearHeld); the places are for the pieces
+          if (!part.got) return;
           parts.set(pkey, part);
           if (parts.size > PARTS) parts.delete(parts.keys().next().value);
         };
@@ -1116,7 +1117,7 @@
               nearAir += n; nearGoing++; nearParked--;
             }
           }
-          nearAir -= n; nearGoing--;
+          nearAir -= n; nearGoing--; r.fl.part = null;
           if (r.buf) { nearBad = 0; nearOld.push(r); } else { nearBad++; nearDrop(r); } // without: the game reads it the old way
           r.ok();
           // Refused or cut off three times in a row: the rest of the place comes in pieces, as it always did.
