@@ -147,7 +147,7 @@ test('the chooser never auto-launches; /join stays the online door, unchanged', 
   srcNoMatch(wiring.slice(0, wiring.indexOf('const deep')), /bootSingle\([^)]*\);\s*\n\s*\}\s*\n/, 'no boot outside a click');
   // Chooser mode is the bare root only; the door keeps its redirect and its two entry points.
   srcMatch(html, /window\.__omwChooserMode = location\.pathname === '\/';/);
-  srcMatch(html, /\} else if \(!\/\[#&\]\(mpticket\|mperror\|characters\)\\b\/\.test\(location\.hash\)\) location\.replace\('\/'\);/);
+  srcMatch(html, /\} else if \(!\/\[#&\]\(mpticket\|mperror\|characters\)\\b\/\.test\(location\.hash\)\) \{[\s\S]{0,400}if \(signedIn\) [^\n]*'#characters'\); else location\.replace\('\/'\);/);
   srcMatch(html, /\(async function charactersReentry\(\)\{\n\s*if \(window\.__omwChooserMode\) return;/);
   srcMatch(html, /\(async function handleSsoReturn\(\)\{\n\s*if \(window\.__omwChooserMode\) return;/);
   // A sign-in that returns to "/" is handed on to /join (online), unless it was started from the

@@ -241,7 +241,12 @@
        location.replace('/join' + h);
      }
    })();
- } else if (!/[#&](mpticket|mperror|characters)\b/.test(location.hash)) location.replace('/');
+ } else if (!/[#&](mpticket|mperror|characters)\b/.test(location.hash)) {
+   // Finding 2045: a reload here, or Back from the game: the address has lost its ticket, the tab still has the sign-in.
+   var signedIn = false;
+   try { signedIn = !!JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}').lockerToken; } catch(e){}
+   if (signedIn) history.replaceState(null, '', location.pathname + '#characters'); else location.replace('/');
+ }
 </script>
 </head>
 <body class="mw">
