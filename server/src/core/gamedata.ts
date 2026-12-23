@@ -283,6 +283,9 @@ export function buildPeerSettings(opts: { meshCleanup?: boolean; meshCollisionFi
     // eight of 7,800 u. The busiest tile of a real navmesh.db (833 tiles about Seyda Neen) has 85 polygons.
     'max polygons per tile = 2048',
     'max tiles number = 2048',
+    // Finding 1811: navmesh.db grew by 65 MB in 23 hours of play, and the engine's own limit is 2 GB. When this is
+    // reached nothing new is kept, and a tile that is not in it is computed again: as before the first visit.
+    'max navmeshdb file size = 1073741824',
     // PHYSICS ON THE MAIN THREAD, deliberately (#267 had moved it off for parallelism). Async
     // physics lands a body's move one frame AFTER the frame whose scripts read its position,
     // so every avatar pose the peer streams was one frame (50 ms at the 20 fps cap) behind the

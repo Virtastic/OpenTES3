@@ -302,3 +302,7 @@ test('archives: official first in their own order, then the rest alphabetically'
   const r = detectGameData(dirWith([...RETAIL, 'Zed.bsa', 'Aardvark.bsa']));
   assert.deepEqual(r.archives, ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa', 'Aardvark.bsa', 'Zed.bsa']);
 });
+
+test('finding 1811: the simulator\'s navmesh file may grow to 1 GB, not to the engine\'s 2', () => {
+  srcMatch(buildPeerSettings(), /\[Navigator\]\n(?:[^[]*\n)?max navmeshdb file size = 1073741824\n/);
+});
