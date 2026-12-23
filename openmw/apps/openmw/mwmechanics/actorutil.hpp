@@ -1,6 +1,7 @@
 #ifndef OPENMW_MWMECHANICS_ACTORUTIL_H
 #define OPENMW_MWMECHANICS_ACTORUTIL_H
 
+#include <set>
 #include <vector>
 
 #include <osg/Vec3f>
@@ -110,6 +111,11 @@ namespace MWMechanics
      *  stands behind it (mwmp/playersides.hpp strikePassesBy)? A body on another player's side that
      *  the attacker's player may not harm, and of which there is no copy for him to fight. */
     bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target);
+    /// Findings 022 and 1526: those of \a neighbors that follow another member of \a player's party (a companion, a summoned
+    /// creature), added to \a out: no witnesses against the player, and no observers for the sneak sign.
+    /// (mechanicsmanagerimp.cpp)
+    void addPartyFollowersOf(
+        const MWWorld::Ptr& player, const std::vector<MWWorld::Ptr>& neighbors, std::set<MWWorld::Ptr>& out);
     /** Findings 962 and 974: may this effect of `caster` not land on `target`, because their two players may not
      *  fight (mwmp/playersides.hpp magicRefused)? Always false off the sim peer. */
     bool magicRefused(const MWWorld::Ptr& caster, const MWWorld::Ptr& target, bool harmful, bool takesAway);

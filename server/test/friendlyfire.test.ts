@@ -122,6 +122,17 @@ test('finding 022: followers of the criminal\'s party report none of its crimes'
   }
 });
 
+// Finding 1526: the same companions beside a sneaking friend put the sneak sign out, and Sneak never trained: the player's
+// own followers are passed over as observers, a party member's were not.
+test('finding 1526: a party member\'s companion does not put the sneak sign out', srcOpts, () => {
+  const src = readFileSync(join(APP, 'mwmechanics', 'actors.cpp'), 'utf8');
+  const at = src.indexOf('void Actors::updateSneaking(');
+  const fn = src.slice(at, src.indexOf('\n    }\n', at));
+  srcMatch(fn, /getActorsSidingWith\(player, sidingActors\);\s*addPartyFollowersOf\(player, observers, sidingActors\);/);
+  assert.ok(fn.indexOf('addPartyFollowersOf(') < fn.indexOf('sidingActors.find(observer)'), 'before the observers are asked');
+  srcMatch(readFileSync(join(APP, 'mwmechanics', 'mechanicsmanagerimp.cpp'), 'utf8'), /void addPartyFollowersOf\([^)]*\)\s*\{\s*addPartyFollowers\(player, neighbors, out\);/);
+});
+
 // OT3-1063 (finding 022, the client half): a theft or a pickpocket is judged on the thief's own client
 // (commitCrime with getPlayer()), where a party member's companion is a copy following that friend's
 // PUPPET. The same exemption needs whose body each is there: our own player (localPlayer, from the

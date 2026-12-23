@@ -2834,6 +2834,7 @@ namespace MWMechanics
 
             std::set<MWWorld::Ptr> sidingActors;
             getActorsSidingWith(player, sidingActors);
+            addPartyFollowersOf(player, observers, sidingActors); // finding 1526: a friend's companion is one of us
 
             for (const MWWorld::Ptr& observer : observers)
             {

@@ -163,6 +163,12 @@ namespace
 
 namespace MWMechanics
 {
+    void addPartyFollowersOf(
+        const MWWorld::Ptr& player, const std::vector<MWWorld::Ptr>& neighbors, std::set<MWWorld::Ptr>& out)
+    {
+        addPartyFollowers(player, neighbors, out);
+    }
+
     void MechanicsManager::buildPlayer()
     {
         MWWorld::Ptr ptr = getPlayer();
