@@ -27,7 +27,8 @@ A character who is stuck today is cured by walking to her; no command is needed.
 
 **Proof:** `server/test/azurawakes1410.test.ts` plays the retail text of both scripts against a real server: five ways to reach
 her, script classes on and off, with the tables as they were (blocked where said above) and as they are (all play), and
-characters stored as live has them. The page and the sim peer are modelled. No browser has run it: s1108 (53e6b243d) does.
+characters stored as live has them. The page and the sim peer are modelled. Played: s1108 passed on 1152f3dc in the browser (WebGPU)
+on 2026-12-23, with script classes on (204.8 s) and off (217.6 s).
 
 **Needs:** server and phase tables. No engine rebake.
 

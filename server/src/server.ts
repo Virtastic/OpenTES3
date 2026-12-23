@@ -3925,6 +3925,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // hides it itself when nothing comes, or nothing is left to take).
     hideBody: (charIds, cellKey, refKey) => { if (!world.forkCorpseAsked(cellKey, refKey)) void world.hideCorpseFor(charIds, cellKey, refKey); },
   });
+  // Finding 1468: A DEATH AWAY FROM HOME IS A DEATH AT HOME. Lured into the next cell and killed there, somebody was dead for the
+  // killer in that cell only; stood up again, they go home, and there they were alive for the killer. As finding 678 does for one a
+  // quest moved. Quiet: the body lies where it fell, and nobody is to hide it. `dead` false: a death that passes, passes there too.
+  const deadAtHome = (charId: string, cellKey: string, refKey: string, dead: boolean): void => {
+    const home = contentTable.actorHome(refKey);
+    if (home === undefined || home === cellKey || (factsOf(charId)?.[home]?.[refKey]?.t === 'dead') === dead) return;
+    changeFact(charId, home, refKey, dead ? () => setFact(playerStore, charId, home, refKey, { t: 'dead' }, factCapOf(home))
+      : () => clearFact(playerStore, charId, home, refKey), undefined, dead);
+  };
   const forks = new PhaseForks({
     player: (id) => roster.get(id),
     online: () => roster.inWorld(),
@@ -3935,8 +3944,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     namedFacts: (charId) => playerStore.namedFactsOf(charId),
     writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => {
       const next = laid(factsOf(c)?.[cellKey]?.[refKey], fact); // findings 686, 760
-      return changeFact(c, cellKey, refKey,
+      const wrote = changeFact(c, cellKey, refKey,
         next ? () => setFact(playerStore, c, cellKey, refKey, next, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey));
+      if (next?.t === 'dead') deadAtHome(c, cellKey, refKey, true);
+      return wrote;
     }).every(Boolean),
     keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
@@ -4012,6 +4023,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
     writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => {
       if (!fact) world.endBody(c, cellKey, refKey); // finding 1721
+      if (!fact) deadAtHome(c, cellKey, refKey, false); // finding 1468
       return changeFact(c, cellKey, refKey,
         fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey));
     }).every(Boolean),
