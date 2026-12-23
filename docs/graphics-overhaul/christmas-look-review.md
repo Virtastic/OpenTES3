@@ -21,9 +21,9 @@ The questions themselves, with good and bad signs, are in `~/opentes3-work/pictu
 | 1 contact shadows | `contact`, **on** for mid and high, not on integrated graphics | mid, high | high, about 15:10 (same shader on mid) | GPU 0.3 ms mid, 0.5 ms high (estimate) |
 | 2 stronger colours | `daycolour`, off | all | high, about 15:10. **Low: worked out**, below | 0 or less: one power instead of three in a pass that runs anyway (read) |
 | 3 no people's shadows indoors | `indoorshadow=0`, shadows on | low | low, about 15:10 | saves 0.2 to 0.4 ms of main thread (estimate) |
-| 4 sunlight as in the original | `suncap`, off | low | low, about 15:10 | 0: another value in a uniform (read) |
+| 4 sunlight as in the original | `suncap`, off | low, medium, built-in graphics | **seen 19:07 on low and on a laptop's settings, advice yes** | 0: another value in a uniform (read) |
 | 5 fewer rings in rain | `rainlite`, off | low | **seen 18:15, advice yes** ([`claims-sheet.md`](claims-sheet.md), section 6) | saves 7 ms of GPU with half a screen of sea in rain (computed, UHD 620) |
-| 5b earlier haze | `lowfog`, off | low | **seen 18:15 together with `daycolour`, advice yes**; own pairs about 19:25 | 0: a few additions (read) |
+| 5b earlier haze | `lowfog`, off | low | **own pairs seen, advice no for Christmas**: a cloudy village turns milky ([`claims-sheet.md`](claims-sheet.md), section 6) | 0: a few additions (read) |
 | 5c dark rooms keep their shape | `roomshape`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | 0: two colours when a room loads (read) |
 | 5d lava lights the rock | `lavalight`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | **cost unknown, 47 rooms**: a few more light sums in them, nothing anywhere else (read); the low pair prints a frame time |
 | 5e torch in the hand | `peoplecap`, off | all | high, about 15:15; low only computed: half of the holder's skin is burnt out there as well | 0: one shared uniform (read) |

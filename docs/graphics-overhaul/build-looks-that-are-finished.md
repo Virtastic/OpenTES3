@@ -10,7 +10,7 @@ In `play/index.html`, `omwOutdoorLooks()` (about line 3572), each look has `tier
 | look | from | to | what it writes | where it acts (already built) |
 |---|---|---|---|---|
 | `daycolour` | `''` | `'low mid high'` | `web day colour = true` | `mwrender/postprocessor.cpp`, uniforms `uKeepColour` and `uKeyStrength` of the last pass |
-| `suncap` | `''` | `'low'` (asked for low only) | `web sun cap = true` | `mwrender/renderingmanager.cpp:966`, a value in a uniform |
+| `suncap` | `''` | `'low mid high'` (asked for low, medium and built-in graphics; the engine leaves it alone where the scene is HDR) | `web sun cap = true` | `mwrender/renderingmanager.cpp:966`, a value in a uniform |
 | `peoplecap` | `''` | `'low mid high'` | `web people cap = true` | `sceneutil/lightmanager.cpp:181`; the inventory figure in `mwrender/characterpreview.cpp:323` |
 | `roomshape` | `''` | `'low mid high'` | `web room shape = true` | `mwrender/renderingmanager.cpp:708`, two colours when a room loads |
 | `lowfog` | `''` | `'low'` | `web early fog start = 0.4` | `mwrender/webfog.hpp`, `earlyFogStart`; called in `fogmanager.cpp:89` |
@@ -33,7 +33,7 @@ Change them first, see them fail, then change the page.
 | look | the two pictures | yes if | no if |
 |---|---|---|---|
 | `daycolour` | s2005 `S2005_LOOKS=daycolour`: `docks-noon`, `balmora-noon` | bluer sky, greener moss | pale stone glares; the night or a room gets darker |
-| `suncap` | s2005 `S2005_LOOKS=suncap`: `seyda-noon`, `skaal-noon`, low | snow and faces show their texture | the sunny side looks flat |
+| `suncap` | s2005 `S2005_LOOKS=suncap`: `seyda-noon`, `skaal-noon`, low; step `laptopcap`: the same and `balmora-noon`, laptop settings | snow and faces show their texture | the sunny side looks flat |
 | `peoplecap` | s2005 `S2005_LOOKS=peoplecap` | the holder's skin has detail beside the torch | the torch looks weak |
 | `roomshape` | taken on low, two tombs, `65b8c54f`: median 35 to 31 and 33 to 30, bright end 50 to 56 and 47 to 54 (of 255); **high (step `light2`): the same middle values, the lit wall 21 to 27% brighter, the dark side 20 to 24% darker, a yes from me** | edges and corners read | the dark side is lost. **On low one of three judges said no for that reason**, so ship mid and high first |
 | `lowfog` | s2009 `OUTDOOR_LOOKS=lowfog OUTDOOR_TIERS=low`: `lowfog-coast`, `lowfog-cloudy` | hills fade over a distance | haze lies over the village in cloudy weather, which is 60 of 100 rolls there |

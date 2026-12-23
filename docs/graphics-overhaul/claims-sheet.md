@@ -23,7 +23,7 @@ OT3-1065, notes only, 2026-12-23, 15:10 UTC. For the maintainer's comparison wit
 | 4 | **Metal shines in lamplight** | mid and high, card | seen: the cup and the jug on Arrille's counter, s2145 `room`: clear lights on them on mid and high, dull on low and in the imitation | 1 to 2 ms for all materials, estimated | "Cups and jugs catch the candlelight." |
 | 5 | **Candles have a soft glow** | mid and high, card; WebGPU only | seen, same picture. Measured beside the candles: 37 to 41 of 255, low 16 to 25, imitation 11 to 20 | about half of the effects after the scene before its mend (by count of reads), 0.4 to 0.7 ms less now; estimated | "A candle has a soft glow around it." |
 | 6 | **Moonlight that casts shadows, even dark without a moon** | all mid and high | seen: s2005, `docks-moon` and `balmora-moonless`, before and after | none or less, estimated | "By night, shadows fall away from the moon." |
-| 7 | **The sea follows the wind** | everybody; small on low | seen on high only: s2009, ash storm (clearly bigger waves) and thunderstorm (a little) | about 0, estimated | "In an ash storm the sea gets rough." |
+| 7 | **The sea follows the wind** | everybody; small on low | **seen on high and medium** (step `roughsea`, `65b8c54f`, 18:55 UTC): ash storm, clear and larger waves out to the horizon; thunderstorm, hardly a difference in a still, so do not name it | about 0, estimated | "In an ash storm the sea gets rough." |
 | 8 | **Friends far away can be seen on low** | low: 8 of them (mid 24, high 256) | measured: s2189 at 4,600 units, 80 picture points change with the friend and 5 without | **measured: 4.8 ms for eight** (34.5 to 39.3, one run each, busy machine) | "Also on a weak computer you see your friends across the bay." |
 
 **True, but only with a number, and hard to show:** in dark halls the picture gets brighter after a moment, as eyes do (mid and high, card, WebGPU). Measured in Vivec's Arena, 1.32 to 1.36 times as bright as on WebGL2, which lacks it.
@@ -98,7 +98,7 @@ How trees and candles look also depends on the files that go live with the relea
 
 | switch | what the pair shows | advice |
 |---|---|---|
-| `suncap` (low) | snow at the Skaal village: 8% of it burnt to plain white today, none with the switch, and its texture is there. Seyda Neen the same with and without | **yes** |
+| `suncap` (low, medium, built-in graphics) | snow at the Skaal village at noon: 21% of the lower half of the picture burnt to plain white today, on low and on a laptop's settings alike, none with the switch, and the snow has its texture and shadows. Balmora slightly darker, Seyda Neen the same. Medium without HDR: read, no picture. With HDR on it does nothing | **yes**, waits for the maintainer |
 | `daycolour` | sky bluer (colour strength 0.32 to 0.37), ground richer (0.41 to 0.47, original 0.44), pale stone does not glare. The room gets 8% darker | **yes** |
 | `peoplecap` | the torch in the hand shows its wood and flames instead of one pale yellow patch. The wall beside it was a fifth darker, partly flicker | **yes** |
 | `indoorshadow=0` (low) | no difference to be seen in two rooms; 0.1 ms of graphics time | yes, for what it saves |
@@ -111,6 +111,8 @@ How trees and candles look also depends on the files that go live with the relea
 | `lowfog` with `daycolour` (low, the same step, clear and cloudy) | the hills no longer stand dark in front of a white wall, they pale step by step (right hill 81, 82, 78 to 116, 124, 130; cloudy 87, 83, 73 to 135, 131, 120). The ground close by stays as strong. Trees at middle distance are paler too. No time lost | **yes** |
 | `lowfog` alone (low, step `lowfog`, six pairs, 18:39 UTC) | clear weather: the hill behind the street gets depth (41 to 148 of 255), near walls unchanged; rain: only the hill; thick fog alike. **Cloudy, the commonest weather there: the village across the water turns milky (46 to 123)** and big trees stand half in haze. With the view halved to 4,096 units it would start at 1,638 (computed) | **no for Christmas** (this replaces the yes above for `lowfog`; the judge of the pictures says the same). January: never nearer than 3,072 units, new pairs at 8,192 and 4,096 |
 | `daycolour` in cloudy weather (high and medium, step `cloudyday`, 18:47 UTC) | the same small change as in clear weather: sky 118, 123, 126 to 124, 130, 134, ground 78, 71, 47 to 83, 75, 45; the white haze does not glare; high and medium alike | **yes** |
+
+**Shadow edges while the sun moves** (step `shadowedge`, s2226, `65b8c54f`, high, 18:59 UTC): the run says 0.00%, but it was blind, because the shadow there is only 7 to 11 of 255 darker. Followed by hand near 16:00, the edge jumps back 2 to 5 picture points, as in finding 2162, whose mend this build does not have. Faint in this view. **Never say that shadow edges stand still** before the final build has been measured.
 
 The step `rainlite` is marked FAIL by its own checks only: the camera stood 15 units beside its mark, and an empty sea has too few colours for the rule "is this a scene".
 
