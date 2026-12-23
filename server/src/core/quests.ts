@@ -3754,6 +3754,11 @@ export class Quests {
     for (const p of this.ctx.roster.humansInWorld()) {
       if (!cellsVisible(p.cellKey, cellKey)) continue;
       const e = this.ctx.players.getCached(p.charId)?.dispositions?.[ref.key];
+      // Finding 1533: he has walked, or been moved, out of the cell they talked in: they are told here, and it is kept under this one.
+      if (e && e.cellKey !== cellKey) {
+        this.tellOwnDisposition(p, ref, cellKey, e);
+        this.ctx.players.update(p.charId, (doc) => { const kept = doc.dispositions?.[ref.key]; if (kept) kept.cellKey = cellKey; });
+      }
       const m = e && (e.m ?? this.modOf(ref.key, e.d));
       if (m === undefined) continue;
       holder.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, personalFor: p.id, personal: m });
@@ -3763,18 +3768,27 @@ export class Quests {
   /** On entering a cell: reapply this character's own standing with the NPCs there. OT3-278:
    *  as a modifier (`personal`) the client adds to the shared base, so the holder's broadcast
    *  of that base cannot overwrite it; `own` (absolute) when no modifier is known yet, and
-   *  `disposition` for clients older than OT3-278 (they overwrite, as they always did). */
-  sendPersonalDispositions(player: Player, cellKey: string): void {
+   *  `disposition` for clients older than OT3-278 (they overwrite, as they always did).
+   *  Finding 1533: outdoors the cells around are loaded too, and who stands there can be talked to over the line.
+   *  Told of the entered cell only, such an NPC met the character as a stranger after a login, and the next talk
+   *  was kept in place of all there had been. `from`: the cell left; what was in sight from there has been told. */
+  sendPersonalDispositions(player: Player, cellKey: string, from?: string): void {
     const all = this.ctx.players.getCached(player.charId)?.dispositions;
     if (!all) return;
     for (const [key, e] of Object.entries(all)) {
-      const ref = e.cellKey === cellKey ? parseRefKey(key) : null;
+      const near = e.cellKey === cellKey || (cellsVisible(cellKey, e.cellKey) && !cellsVisible(from, e.cellKey));
+      const ref = near ? parseRefKey(key) : null;
       if (!ref) continue;
-      const m = e.m ?? this.modOf(key, e.d);
-      player.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, disposition: e.d, own: e.d,
-        ...(m !== undefined ? { personal: m } : {}), ...(e.mc !== undefined ? { mc: e.mc } : {}) });
-      if (m !== undefined) this.tellHolderPersonal(player, ref, cellKey, m);
+      const m = this.tellOwnDisposition(player, ref, e.cellKey, e);
+      if (m !== undefined) this.tellHolderPersonal(player, ref, e.cellKey, m);
     }
+  }
+
+  private tellOwnDisposition(player: Player, ref: ObjRef, cellKey: string, e: { d: number; m?: number; mc?: number }): number | undefined {
+    const m = e.m ?? this.modOf(ref.key, e.d);
+    player.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, disposition: e.d, own: e.d,
+      ...(m !== undefined ? { personal: m } : {}), ...(e.mc !== undefined ? { mc: e.mc } : {}) });
+    return m;
   }
 }
 

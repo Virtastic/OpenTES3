@@ -2434,7 +2434,7 @@ export class Connection implements Peer {
       player.peer.sendEvent('AdminTeleport', { cellKey, x: spread.x, y: spread.y, z: spread.z });
       log('debug', 'arrival.spread', { name: player.name, cellKey, x: Math.round(spread.x), y: Math.round(spread.y) });
     }
-    if (oldCell !== cellKey && !this.isSystem) this.ctx.quests.sendPersonalDispositions(player, cellKey); // OT3-155
+    if (oldCell !== cellKey && !this.isSystem) this.ctx.quests.sendPersonalDispositions(player, cellKey, oldCell); // OT3-155
     const prev = player.pose;
     if (oldCell !== cellKey) this.noteShrine(player, oldCell, cellKey, prev, x, y, z);
     // OT3-647: the landings /stuck may put this character back on (core/stuck.ts).
