@@ -680,6 +680,10 @@ test('OT3-889: a death since the last step is a seam, a death in a step heads it
   // ... and the dead seam visits the spot again, once.
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
   srcMatch(dead, /if \(!\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\) \|\| again >= 1\) throw e;/);
+  // ms_trerayna_bounty on fa9f1157: the kill had counted and the character fell in the same fight; the second try must not
+  // wait for another living victim beside the character's own corpse.
+  const enough = dead.indexOf('if (again > 0 && (k = await deadCount(c, s.npc)) >= n) break;');
+  assert.ok(enough > 0 && enough > dead.indexOf('await goTo(') && enough < dead.indexOf('await c.waitFor(standing('), 'the count is asked again before the wait');
   srcMatch(dead, /DIED during the kill/);
   // The talk travels again after a death at it, twice at most.
   const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));

@@ -405,6 +405,10 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
           const died0 = deathCount(ctx, c);
           try {
             if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
+            // The blow that killed the character's last opponent may have landed before the character fell: the count
+            // says so after the respawn, and the body lying here is their own kill, which never stands again
+            // (ms_trerayna_bounty on fa9f1157: 456 s of waiting for "somebody else's" corpse, then blocked).
+            if (again > 0 && (k = await deadCount(c, s.npc)) >= n) break;
             // A victim only a line of the game brings (the pack rats Rerlas Mon sells): brought the same way.
             if (s.bring) for (let i = k; i < n; i++) await runLine(`PlaceAtPC ${JSON.stringify(s.npc)} 1 256 1`);
             // One the game hides from the start and no line of the plan's path brings (planner: `hidden`).
