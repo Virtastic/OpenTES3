@@ -82,5 +82,5 @@ test('a browser that refuses at every page start is not reloaded for ever', opts
 });
 
 test('the page start uses it', opts, () => {
-  srcMatch(html, /if \(!omwGl\.ok\) \{\s*omwGlRefused\(\);/);
+  srcMatch(html, /if \(!omwGl\.ok\) \{[^}]*else omwGlRefused\(\);/); // with WebGPU: finding 1346
 });

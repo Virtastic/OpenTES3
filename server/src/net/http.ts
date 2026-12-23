@@ -549,7 +549,7 @@ export function observeClientBootStuck(text: string): string | undefined {
 // RENDERER_BOOT); `failed-this-tab:<why>` and `failed-this-browser:<why>` keep the fault that put the player there.
 const RENDERER_RE = /^\[renderer\] (boot|step) to=([a-z0-9]+) why=(\S+)/;
 const RENDERER_TO = new Set(['webgpu', 'webgl2', 'lighter', 'panel']);
-const RENDERER_WHY = new Set(['url', 'setting', 'policy', 'default', 'disabled-by-server', 'engine-without-webgpu', 'wgsl-miss',
+const RENDERER_WHY = new Set(['url', 'setting', 'policy', 'default', 'no-webgl2', 'disabled-by-server', 'engine-without-webgpu', 'wgsl-miss',
   'no-navigator-gpu', 'no-probe', 'no-adapter', 'no-device', 'request-adapter-threw', 'request-adapter-failed', 'request-adapter-timeout',
   'request-device-timeout', 'missing-feature', 'missing-wgsl', 'software-adapter', 'device-lost', 'rt-oom-lost', 'rt-oom', 'gpu-oom',
   'gpu-errors', 'gpu-errors-pipeline', 'gpu-stuck', 'start-failed', 'start-refused', 'boot-killed', 'lost-again']);

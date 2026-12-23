@@ -2367,18 +2367,23 @@ function omwBootResourceMarks(entries){
  // 3D back from a page whose GPU was lost twice (Chromium: 2 minutes, or until the player loads the page).
  // So the panel asks again behind itself and reloads when WebGL 2 is there, 3 times in 10 minutes at most.
  var OMW_GL_WAIT_MS = 5 * 60 * 1000;
- function omwGlRefused(){
+ // failed: why WebGPU, the only way to draw here, stopped (finding 1346).
+ function omwGlRefused(failed){
    var t0 = Date.now(), lostAt = 0, back = [];
    try { lostAt = Number(sessionStorage.getItem('opentes3.gpuReloadAt')) || 0; } catch (e) {}
-   if (t0 - lostAt < OMW_GL_WAIT_MS)
+   if (!failed && t0 - lostAt < OMW_GL_WAIT_MS)
      omwPreflightFail('no-webgl2', 'The graphics card is not ready yet',
        'The browser lost the graphics card and has not given it back to this page. The game starts again by '
        + 'itself as soon as it does. Your game is safe.', { actionLabel: 'Try again' });
-   else
+   else if (!failed)
      omwPreflightFail('no-webgl2', 'Graphics are turned off in this browser',
        'This game needs WebGL 2, and this browser would not start it. Turn on hardware '
        + 'acceleration in the browser\'s settings, update your graphics driver, restart the browser, '
        + 'then open this page again.', { actionLabel: 'Back', actionHref: '/' });
+   else
+     omwPreflightFail('no-webgl2', 'Graphics stopped working',
+       'WebGPU stopped working in this browser, and WebGL 2, the other way to draw the game, is not available here. '
+       + 'Your game is safe. Try again, or allow WebGL in the browser\'s settings.', { actionLabel: 'Try again' });
    var ask = function(){
      if (!omwGlCheck(function(){ return document.createElement('canvas'); }).ok) {
        if (Date.now() - t0 < OMW_GL_WAIT_MS) setTimeout(ask, 2000);
@@ -2419,7 +2424,8 @@ function omwBootResourceMarks(entries){
    // OT3-1499 IG1: the WebGL renderer string, for omwGpuClass when no WebGPU probe ran.
    try { window.__omwGlRenderer = omwGl.renderer || ''; } catch (e) {}
    if (!omwGl.ok) {
-     omwGlRefused();
+     // Finding 1346: WebGPU may work all the same (omwSelectRenderer asks, and refuses when it does not).
+     if (navigator.gpu) window.__omwNoGl = true; else omwGlRefused();
    } else if (omwGl.software) {
      try { append('[preflight] warn: software renderer ' + omwGl.renderer.slice(0, 120), 'err'); } catch (e) {}
      // Not under automation: the harness renders in software on purpose, and a banner across
@@ -3285,10 +3291,135 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    ctx.__omwClipControl = true;
    return ctx;
  }
+ // Finding 1346: A BROWSER WITH WEBGPU AND WITHOUT WEBGL 2 (webgl.disabled in Firefox, as hardened profiles have
+ // it). Under WebGPU the engine needs this context to exist, to state its limits and to link programs; not one
+ // picture comes from it. So where the browser gives none, this stands in: it links what the shaders declare, says
+ // yes to every question of state and draws nothing. Limits as Firefox and Chrome give them on a desktop card;
+ // extensions: what the engine looks for (S3TC: WebGPU starts only with BC textures).
+ /*GLSTANDIN*/
+ function omwGlStandIn(canvas){
+   var T = { 'float': 0x1406, vec2: 0x8B50, vec3: 0x8B51, vec4: 0x8B52, 'int': 0x1404, ivec2: 0x8B53, ivec3: 0x8B54, ivec4: 0x8B55,
+     bool: 0x8B56, bvec2: 0x8B57, bvec3: 0x8B58, bvec4: 0x8B59, uint: 0x1405, uvec2: 0x8DC6, uvec3: 0x8DC7, uvec4: 0x8DC8,
+     mat2: 0x8B5A, mat3: 0x8B5B, mat4: 0x8B5C, sampler2D: 0x8B5E, sampler3D: 0x8B5F, samplerCube: 0x8B60, sampler2DShadow: 0x8B62,
+     sampler2DArray: 0x8DC1, sampler2DArrayShadow: 0x8DC4, isampler2D: 0x8DCA, usampler2D: 0x8DD2 };
+   var P = { 0x1F00: 'OpenTES3', 0x1F01: 'none (WebGPU draws)', 0x1F02: 'WebGL 2.0', 0x8B8C: 'WebGL GLSL ES 3.00',
+     0x0D33: 16384, 0x8073: 2048, 0x851C: 16384, 0x84E8: 16384, 0x88FF: 2048, 0x0D3A: [16384, 16384], 0x8869: 16, 0x8872: 16, 0x8B4C: 16, 0x8B4D: 32,
+     0x8B4A: 4096, 0x8B49: 4096, 0x8DFB: 1024, 0x8DFD: 1024, 0x8DFC: 15, 0x8B4B: 60, 0x9122: 64, 0x9125: 60, 0x8824: 8, 0x8CDF: 8, 0x8D57: 4,
+     0x84FF: 16, 0x84FD: 15, 0x8A2B: 14, 0x8A2D: 14, 0x8A2E: 28, 0x8A2F: 72, 0x8A30: 65536, 0x8A34: 256, 0x80E8: 1048576, 0x80E9: 1048576,
+     0x8C8A: 64, 0x8C8B: 4, 0x8C80: 4, 0x8904: -8, 0x8905: 7, 0x846E: [1, 1], 0x846D: [1, 1024], 0x0D50: 4, 0x0D52: 8, 0x0D53: 8, 0x0D54: 8,
+     0x0D55: 0, 0x0D56: 24, 0x0D57: 8, 0x8B9A: 0x1401, 0x8B9B: 0x1908, 0x84E0: 0x84C0 };
+   var EXT = ['EXT_clip_control', 'EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'EXT_float_blend', 'EXT_texture_filter_anisotropic',
+     'OES_texture_float_linear', 'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc', 'WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb'];
+   var none = function(){}, yes = function(){ return true; };
+   var box = function(){ return [0, 0, canvas.width, canvas.height]; };
+   P[0x0BA2] = box(); P[0x0C10] = box();
+   // The text without comments and without functions nobody calls: what only stands in those a compiler drops, and a
+   // sampler nobody reads would count as a missing texture.
+   function live(src){
+     src = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '').replace(/\b(?!return\b|else\b)\w+\s+\w+\s*\([^(){};]*\)\s*;/g, ''); // and without prototypes
+     for (var again = true; again;) {
+       again = false;
+       var re = /\b\w+\s+(\w+)\s*\([^(){};]*\)\s*\{/g, m;
+       while ((m = re.exec(src))) {
+         if (m[1] === 'main' || src.match(new RegExp('\\b' + m[1] + '\\s*\\(', 'g')).length > 1) continue;
+         for (var end = re.lastIndex, deep = 1; deep && end < src.length; end++) deep += src[end] === '{' ? 1 : src[end] === '}' ? -1 : 0;
+         src = src.slice(0, m.index) + src.slice(end);
+         again = true; break;
+       }
+     }
+     return src;
+   }
+   function declared(src, word, into){
+     var re = new RegExp('(?:^|[;{}\\n)])\\s*(?:' + word + ')\\s+(?:(?:highp|mediump|lowp|flat)\\s+)*(\\w+)\\s+([^;(){]+);', 'g'), m;
+     while ((m = re.exec(src))) {
+       re.lastIndex--; // the ';' also starts the next one
+       if (T[m[1]]) m[2].split(',').forEach(function(d){
+         var n = /^\s*(\w+)\s*(?:\[\s*(\w+)\s*\])?/.exec(d);
+         if (!n || into.some(function(u){ return u.key === n[1]; })) return;
+         if (src.match(new RegExp('\\b' + n[1] + '\\b', 'g')).length < 2) return; // never read
+         var size = !n[2] ? 1 : +n[2] || +(new RegExp('#define\\s+' + n[2] + '\\s+(\\d+)').exec(src) || [])[1] || 1;
+         into.push({ key: n[1], name: n[2] ? n[1] + '[0]' : n[1], type: T[m[1]], size: size });
+       });
+     }
+   }
+   var g = {
+     canvas: canvas,
+     getParameter: function(n){ return n in P ? P[n] : 0; },
+     getSupportedExtensions: function(){ return EXT.slice(); },
+     getExtension: function(n){ return EXT.indexOf(n) < 0 ? null : { clipControlEXT: none }; },
+     getContextAttributes: function(){ return { alpha: false, depth: true, stencil: true, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false }; },
+     isContextLost: function(){ return false; }, getError: function(){ return 0; }, checkFramebufferStatus: function(){ return 0x8CD5; },
+     getShaderPrecisionFormat: function(){ return { rangeMin: 127, rangeMax: 127, precision: 23 }; },
+     getShaderInfoLog: function(){ return ''; }, getProgramInfoLog: function(){ return ''; },
+     activeTexture: function(u){ P[0x84E0] = u; },
+     viewport: function(x, y, w, h){ P[0x0BA2] = [x, y, w, h]; }, scissor: function(x, y, w, h){ P[0x0C10] = [x, y, w, h]; },
+     createShader: function(type){ return { type: type, src: '' }; },
+     shaderSource: function(s, src){ s.src = String(src); }, getShaderSource: function(s){ return s.src; },
+     getShaderParameter: function(s, n){ return n === 0x8B4F ? s.type : n !== 0x8B80; },
+     createProgram: function(){ return { shaders: [], bound: {}, uniforms: [], attribs: [], places: {} }; },
+     attachShader: function(p, s){ p.shaders.push(s); }, detachShader: function(p, s){ p.shaders = p.shaders.filter(function(x){ return x !== s; }); },
+     getAttachedShaders: function(p){ return p.shaders.slice(); },
+     bindAttribLocation: function(p, i, name){ p.bound[name] = i; },
+     linkProgram: function(p){
+       var used = {}, next = 0;
+       p.uniforms = []; p.attribs = []; p.places = {};
+       p.shaders.forEach(function(s){ var src = live(s.src); declared(src, 'uniform', p.uniforms); if (s.type === 0x8B31) declared(src, 'in|attribute', p.attribs); });
+       p.uniforms.forEach(function(u){
+         p.places[u.key] = p.places[u.key + '[0]'] = { of: u.key };
+         for (var i = 1; i < u.size; i++) p.places[u.key + '[' + i + ']'] = { of: u.key };
+       });
+       p.attribs.forEach(function(a){ if (a.key in p.bound) used[a.at = p.bound[a.key]] = true; });
+       p.attribs.forEach(function(a){ if (a.at !== undefined) return; while (used[next]) next++; used[a.at = next] = true; });
+     },
+     getProgramParameter: function(p, n){
+       return n === 0x8B86 ? p.uniforms.length : n === 0x8B89 ? p.attribs.length : n === 0x8B85 ? p.shaders.length
+         : n === 0x8A36 || n === 0x8C83 ? 0 : n !== 0x8B80;
+     },
+     getActiveUniform: function(p, i){ return p.uniforms[i] || null; }, getActiveAttrib: function(p, i){ return p.attribs[i] || null; },
+     getUniformLocation: function(p, name){ return Object.prototype.hasOwnProperty.call(p.places, name) ? p.places[name] : null; },
+     getAttribLocation: function(p, name){ var a = p.attribs.filter(function(x){ return x.key === name; })[0]; return a ? a.at : -1; },
+     getUniformBlockIndex: function(){ return 0xFFFFFFFF; }, getFragDataLocation: function(){ return 0; },
+     fenceSync: function(){ return {}; }, clientWaitSync: function(){ return 0x911A; }, getSyncParameter: function(){ return 0x9119; },
+     getQueryParameter: function(q, n){ return n === 0x8867 ? true : 0; }, getAttribOffset: function(){ return 0; }
+   };
+   ['drawingBufferWidth', 'drawingBufferHeight'].forEach(function(k, i){ Object.defineProperty(g, k, { get: function(){ return i ? canvas.height : canvas.width; } }); });
+   'Buffer Texture Framebuffer Renderbuffer VertexArray Query Sampler TransformFeedback'.split(' ').forEach(function(k){
+     g['create' + k] = function(){ return {}; }; g['delete' + k] = none; g['is' + k] = yes;
+   });
+   ('deleteShader deleteProgram deleteSync isShader isProgram isEnabled compileShader validateProgram useProgram '
+     + 'bindBuffer bindBufferBase bindBufferRange bindTexture bindFramebuffer bindRenderbuffer bindVertexArray bindSampler bindTransformFeedback '
+     + 'bufferData bufferSubData copyBufferSubData getBufferSubData getBufferParameter texImage2D texImage3D texSubImage2D texSubImage3D texStorage2D '
+     + 'texStorage3D compressedTexImage2D compressedTexImage3D compressedTexSubImage2D compressedTexSubImage3D copyTexImage2D copyTexSubImage2D '
+     + 'copyTexSubImage3D generateMipmap texParameteri texParameterf getTexParameter samplerParameteri samplerParameterf getSamplerParameter pixelStorei '
+     + 'renderbufferStorage renderbufferStorageMultisample getRenderbufferParameter framebufferTexture2D framebufferTextureLayer framebufferRenderbuffer '
+     + 'getFramebufferAttachmentParameter invalidateFramebuffer invalidateSubFramebuffer blitFramebuffer readBuffer readPixels drawBuffers '
+     + 'clear clearColor clearDepth clearStencil clearBufferfv clearBufferiv clearBufferuiv clearBufferfi drawArrays drawElements drawArraysInstanced '
+     + 'drawElementsInstanced drawRangeElements enable disable hint lineWidth polygonOffset sampleCoverage flush finish blendColor blendEquation '
+     + 'blendEquationSeparate blendFunc blendFuncSeparate colorMask depthFunc depthMask depthRange cullFace frontFace stencilFunc stencilFuncSeparate '
+     + 'stencilMask stencilMaskSeparate stencilOp stencilOpSeparate vertexAttrib1f vertexAttrib2f vertexAttrib3f vertexAttrib4f vertexAttrib1fv '
+     + 'vertexAttrib2fv vertexAttrib3fv vertexAttrib4fv vertexAttribI4i vertexAttribI4ui vertexAttribI4iv vertexAttribI4uiv vertexAttribPointer '
+     + 'vertexAttribIPointer vertexAttribDivisor enableVertexAttribArray disableVertexAttribArray getVertexAttrib getVertexAttribOffset getUniform '
+     + 'getUniformIndices getActiveUniforms getActiveUniformBlockName getActiveUniformBlockParameter uniformBlockBinding getIndexedParameter '
+     + 'beginQuery endQuery getQuery waitSync isSync beginTransformFeedback endTransformFeedback pauseTransformFeedback resumeTransformFeedback '
+     + 'transformFeedbackVaryings getTransformFeedbackVarying getInternalformatParameter '
+     + 'uniform1f uniform2f uniform3f uniform4f uniform1i uniform2i uniform3i uniform4i uniform1ui uniform2ui uniform3ui uniform4ui '
+     + 'uniform1fv uniform2fv uniform3fv uniform4fv uniform1iv uniform2iv uniform3iv uniform4iv uniform1uiv uniform2uiv uniform3uiv uniform4uiv '
+     + 'uniformMatrix2fv uniformMatrix3fv uniformMatrix4fv uniformMatrix2x3fv uniformMatrix3x2fv uniformMatrix2x4fv uniformMatrix4x2fv '
+     + 'uniformMatrix3x4fv uniformMatrix4x3fv').split(' ').forEach(function(k){ if (!g[k]) g[k] = none; });
+   return g;
+ }
+ /*END GLSTANDIN*/
  function omwRouteGlContext(main, gl){
    var own = main.getContext;
    main.getContext = function(type, attrs){
-     if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') return omwGlWithClipControl(gl.getContext(type, attrs));
+     if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') {
+       var ctx = gl.getContext(type, attrs);
+       if (!ctx && type === 'webgl2') {
+         append('[gl] this browser gives no WebGL2: WebGPU draws, with a stand-in for the engine\'s own context');
+         ctx = omwGlStandIn(gl);
+       }
+       return omwGlWithClipControl(ctx);
+     }
      return own ? own.call(main, type, attrs) : null;
    };
    if (gl.addEventListener) ['webglcontextlost', 'webglcontextrestored'].forEach(function(t){
@@ -3570,7 +3701,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var selectRenderer = function(){
      var family = omwBrowserFamily(navigator.userAgent), stored = store('get', 'opentes3.renderer');
      var policy = cachedPolicy();
-     var req = omwRendererRequest(location.search, stored, policy, family);
+     // Finding 1346: without WebGL 2 there is nothing else to choose, and nothing to fall back to.
+     var ask = function(){
+       var q = omwRendererRequest(location.search, stored, policy, family);
+       return window.__omwNoGl && q.want !== 'webgpu' && policy.webgpu !== 'off' ? { want: 'webgpu', source: 'no-webgl2' } : q;
+     };
+     var req = ask();
      if ((sess('get', 'opentes3.gpuTabVer') || '') !== engineVer()) { // the tab runs another version now
        sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); sess('del', 'opentes3.gpuPlain');
        sess('set', 'opentes3.gpuTabVer', engineVer());
@@ -3583,7 +3719,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt');
      }
      var tabFailed = sess('get', 'opentes3.gpuFallback') || '';
-     if (!tabFailed && req.want === 'webgpu' && req.source === 'policy') {
+     if (!tabFailed && req.want === 'webgpu' && req.source === 'policy' && !window.__omwNoGl) {
        var remembered = omwGpuFailRemembered(store('get', 'opentes3.gpuFailed'), Date.now(), engineVer());
        if (remembered) tabFailed = 'browser:' + remembered;
      }
@@ -3613,6 +3749,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        dec.policyFamily = policy.webgpu === 'default' && policy.webgpuFor.indexOf(family) >= 0;
        window.__omwRenderer = dec;
        if (req.want === 'webgpu') append(omwRendererLine(dec, probe), dec.fellBack ? 'err' : undefined);
+       if (window.__omwNoGl && dec.chosen !== 'webgpu') {
+         tellStep('boot', 'panel', dec.reason);
+         sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); // the player's next try is WebGPU again
+         omwGlRefused(tabFailed ? dec.reason : '');
+         return new Promise(function(){}); // the engine is not loaded
+       }
        tellStep('boot', dec.chosen, dec.reason);
        window.__omwRt = dec.chosen === 'webgpu' ? rtBoot(dec) : null;
        return dec;
@@ -3645,7 +3787,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var probe = got[0];
          if (got[1]) {
            policy = got[1];
-           var now = omwRendererRequest(location.search, stored, policy, family);
+           var now = ask();
            if (now.want !== 'webgpu' || now.off) return finish(now, omwRendererDecide(now, null, ''), null);
            req = now;
          }
@@ -3692,9 +3834,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
        + ' -- reloading on webgl2', 'err');
      tellStep('step', 'webgl2', why);
-     omwGpuOverlay(title || 'Switching graphics to WebGL2',
+     omwGpuOverlay(title || (window.__omwNoGl ? 'Graphics stopped working' : 'Switching graphics to WebGL2'),
        'WebGPU stopped working in this browser (' + why + '). Your game is safe. '
-       + 'Reloading with WebGL2 for this tab…');
+       + (window.__omwNoGl ? 'Reloading…' : 'Reloading with WebGL2 for this tab…'));
      setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 2500); // OT3-1063 finding 168
      return true;
    };
