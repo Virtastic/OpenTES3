@@ -426,6 +426,16 @@ namespace MWMP
             mOpenPending = false;
             events.addGlobalEvent({ "MP_TransportOpen", {} });
         }
+#ifdef __EMSCRIPTEN__
+        // Finding 1518. An ordinary frame has a handful of messages; this many came in while the page stood still.
+        if (mInbound.size() > sBacklog)
+        {
+            PoseBacklog backlog;
+            for (auto it = mInbound.rbegin(); it != mInbound.rend(); ++it)
+                mStats.mOldPoses += backlog.trim(it->mIsText, it->mData);
+            mInboundBytes = 0; // drained below, all of it
+        }
+#endif
         while (!mInbound.empty())
         {
             Inbound msg = std::move(mInbound.front());

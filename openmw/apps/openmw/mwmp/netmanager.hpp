@@ -46,7 +46,8 @@ namespace MWMP
             uint64_t mBytesOut = 0;
             uint64_t mMsgsIn = 0;
             uint64_t mMsgsOut = 0;
-            uint64_t mDroppedInbound = 0; // dropped because the pending queue exceeded the cap
+            uint64_t mDroppedInbound = 0; // dropped because the pending queue exceeded the cap (Lua asks for a resync)
+            uint64_t mOldPoses = 0; // finding 1518: taken out after a stop; the newer ones stay, so nothing is lost
             uint64_t mMalformed = 0; // bad envelope / unknown type / bad name
         };
 
@@ -142,6 +143,8 @@ namespace MWMP
         };
 
         static constexpr size_t sInboundCap = 4 * 1024 * 1024; // bytes pending before dropping
+
+        static constexpr size_t sBacklog = 64; // messages pending before old poses are looked for
 
         WebSocket mSocket;
         State mState = State::Offline;

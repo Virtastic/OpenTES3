@@ -771,6 +771,7 @@ namespace MWMP
             res["msgsIn"] = stats.mMsgsIn;
             res["msgsOut"] = stats.mMsgsOut;
             res["droppedInbound"] = stats.mDroppedInbound;
+            res["oldPoses"] = stats.mOldPoses;
             res["malformed"] = stats.mMalformed;
             res["buffered"] = net.bufferedAmount();
             res["closeCode"] = net.lastCloseCode();

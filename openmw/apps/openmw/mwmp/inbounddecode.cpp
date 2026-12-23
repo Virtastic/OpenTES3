@@ -106,6 +106,38 @@ namespace MWMP
         return out;
     }
 
+    std::size_t PoseBacklog::trim(bool isText, std::string& frame)
+    {
+        if (isText || frame.size() < 7)
+            return 0;
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(frame.data());
+        const uint16_t type = readLE<uint16_t>(p);
+        const bool actors = type == sTypeActorMoveBatch;
+        if (!actors && type != sTypePlayerMoveBatch)
+            return 0;
+        const std::size_t head = actors ? 11 : 7, who = actors ? 8 : 2, entry = who + sMovePayload;
+        if (frame.size() < head)
+            return 0;
+        const std::size_t count = p[head - 1];
+        if (frame.size() != head + count * entry)
+            return 0;
+        const uint32_t epoch = actors ? readLE<uint32_t>(p + 6) : 0;
+        std::string kept(frame, 0, head);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const uint8_t* e = p + head + i * entry;
+            const uint64_t id = actors ? readLE<uint64_t>(e) : readLE<uint16_t>(e);
+            if (mSeen[{ type, epoch, id }]++ < sPosesKept)
+                kept.append(frame, head + i * entry, entry);
+        }
+        const std::size_t left = (kept.size() - head) / entry;
+        if (left == count)
+            return 0;
+        kept[head - 1] = static_cast<char>(left);
+        frame = std::move(kept);
+        return count - left;
+    }
+
     InboundResult decodeInbound(bool isText, std::string_view frame, uint32_t& lastMoveSeqIn, InboundEvent& out)
     {
         if (isText)

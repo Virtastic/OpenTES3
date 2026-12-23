@@ -3,9 +3,12 @@
 #ifndef MWMP_INBOUNDDECODE_H
 #define MWMP_INBOUNDDECODE_H
 
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 namespace MWMP
 {
@@ -30,6 +33,22 @@ namespace MWMP
 
     // A bare string as an LSER body (FORMAT_VERSION 0, short or long string form).
     std::string lserString(std::string_view str);
+
+    // Finding 1518: AFTER A STOP, ONLY THE POSES A COPY STILL HAS USE FOR. While the page stands still (a door on a slow
+    // computer, a file) the poses of everybody in view go on coming, and the first frame after it worked through all of
+    // them. A copy keeps its last sPosesKept (interp.lua MAX_SNAPSHOTS), so every older one was thrown away unseen.
+    // Call it from the newest frame to the oldest: takes out of a PlayerMoveBatch or an ActorMoveBatch the poses of
+    // whoever has that many newer ones, returns how many, and leaves a batch of none for one that has nothing left.
+    // Any other frame, and one whose size is not right, stays as it is.
+    class PoseBacklog
+    {
+    public:
+        static constexpr int sPosesKept = 16;
+        std::size_t trim(bool isText, std::string& frame);
+
+    private:
+        std::map<std::tuple<std::uint16_t, std::uint32_t, std::uint64_t>, int> mSeen; // type, epoch, who
+    };
 
     // Decodes one frame. `isText`: a session-tier text frame (handed on as MP_SessionJson).
     // `lastMoveSeqIn` is the movement family's stale-drop watermark; it is read and advanced
