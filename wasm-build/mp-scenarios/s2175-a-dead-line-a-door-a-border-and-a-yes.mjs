@@ -11,13 +11,13 @@
 // SEAMS (logged): the ways by Position and PositionCell; the dagger given. The talk, the topic and the answer are played.
 // NOT JUDGED instead of a verdict: the server heard the answer or the drop before the line was cut; the page did not resume.
 // RETAIL DATA + managed peer + TEST_HOOKS + phase tables; script classes ON or OFF. Images: engine AND server with "CL (OT3-2658)",
-// "CL (OT3-2662)" and "CL (OT3-2671". About 7 minutes. Unrun at commit.
+// "CL (OT3-2671" and both commits "CL (OT3-2662)": with the first alone (no "second half") Botrir is told to come and stands there, A being too far. About 7 minutes. Unrun at commit.
 import assert from 'node:assert/strict';
 import { converse, scriptMove } from './_contract.mjs';
 import { heldByPeer } from './_dayone.mjs';
 import { choose, goodbye } from './_dialogue.mjs';
 import { countOf, countUntil, give, poseOf, toughen } from './_journey.mjs';
-import { BOOT, RETAIL, realTables, srvEvents } from './_phase.mjs';
+import { BOOT, RETAIL, peerLines, realTables, srvEvents } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
 import { AFTER, AT_HOME, HAIL, HOME, NEAR, STORY, TOPIC, TOWN, VIA, WHO, YES } from './s2169-back-home-before-your-companion.mjs';
 
@@ -153,7 +153,7 @@ export default async function run(ctx) {
         seen = { claimed: said('phase.escort', since).length > 0, row, d: row && me ? Math.hypot(row.x - me.x, row.y - me.y) : Infinity };
         if ((seen.claimed && row && seen.d <= NEAR) || Date.now() > end) break;
       }
-      ctx.log(`  Botrir: ${JSON.stringify(seen)}`);
+      ctx.log(`  Botrir: ${JSON.stringify(seen)}; the simulator: ${JSON.stringify(peerLines(ctx).filter((l) => l.includes('aimAt') && l.toLowerCase().includes(WHO)).slice(-2))}`);
       came(seen);
     });
     await v.beat([1442], 'and he answers there', () => converse(ctx, a, WHO, [{ topic: TOPIC, expectInfo: AFTER }]));

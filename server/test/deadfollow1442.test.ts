@@ -35,6 +35,8 @@ async function dropped(w: GroupWorld, f: Friend, token: string): Promise<number>
   await page(w, f, token);
   return was;
 }
+/** Whom the simulator is told to let somebody walk after from wherever they are. */
+const startsAtOnce = (w: GroupWorld): unknown[] => eventsOf(w.peer, 'ActorAI').map((e) => e['late']).filter((id) => id !== undefined);
 const follows = (w: GroupWorld, f: Friend): Json[] => eventsOf(w.peer, 'ActorAI').filter((e) => e['follow'] === f.id);
 
 test('1442: who agreed to come along on the dead line comes along', async (t) => {
@@ -42,6 +44,16 @@ test('1442: who agreed to come along on the dead line comes along', async (t) =>
   const was = await dropped(w, f, token);
   f.c.sendEvent('ActorAI', { ...at, epoch: 0, follow: was, mine: true, oseq: 1 });
   await until(() => follows(w, f).length > 0, 'the simulator hears that the pilgrim follows');
+  assert.deepEqual(startsAtOnce(w), [f.id], 'however far A has run on by now');
+  const ai = eventsOf(w.peer, 'ActorAI');
+  assert.ok(ai.findIndex((e) => e['late'] === f.id) < ai.findIndex((e) => e['follow'] === f.id), 'told before the order itself');
+});
+
+test('1442: agreed on a live line: the engine\'s own rule, near and in sight', async (t) => {
+  const { w, f } = await talking(t);
+  f.c.sendEvent('ActorAI', { ...at, epoch: 0, follow: f.id, mine: true, oseq: 1 });
+  await until(() => follows(w, f).length > 0, 'the pilgrim follows');
+  assert.deepEqual(startsAtOnce(w), []);
 });
 
 test('1442: a quest NPC: their own copy, and what the talk did to the disposition counts too', async (t) => {
@@ -51,6 +63,7 @@ test('1442: a quest NPC: their own copy, and what the talk did to the dispositio
   f.c.sendEvent('ActorAI', { ...at, epoch: 0, follow: was, mine: true, oseq: 2 });
   await until(() => copies(w).some((v) => v.follow === f.id), 'their pilgrim walks with them');
   assert.equal(copies(w).length, 1);
+  assert.deepEqual(startsAtOnce(w), [f.id]);
 });
 
 test('1442: "wait here" on the dead line is heard as well', async (t) => {

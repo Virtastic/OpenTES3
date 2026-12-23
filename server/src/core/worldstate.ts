@@ -4499,7 +4499,7 @@ export class WorldState {
     // Finding 1431: handed over by another speaker's line; finding 1442: or agreed as the line died (single use, so asked last);
     // finding 1463: or it is theirs already and its script sends it on to the next halt, minutes after the talk.
     if (!this.talkingTo?.(ref.key, player.id) && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
-      && !(escort && this.escortSentOn?.(player, ref.key, escort)) && !this.talkedBeforeDrop?.(ref.key, player, 'follow')) {
+      && !(escort && this.escortSentOn?.(player, ref.key, escort)) && !this.agreedAsLineDied(player, cellKey, ref)) {
       // The copy's own report again (a door crossed, a reload): its escort already stands.
       log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'variant follow claim without the conversation', key: ref.key });
       return;
@@ -4509,6 +4509,15 @@ export class WorldState {
     if (forked !== 'forked' && forked !== 'already') { // their client takes its puppet's package back off
       player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: forked === 'capped' ? 'escort_capped' : 'follower_owned' });
     }
+  }
+
+  /** Finding 1442: is this the "I come along" of the talk the last session was cut in (single use)? The player has run on since
+   *  and the engine starts a Follow only near its leader and in sight: the holder is told, ahead of the order itself, that
+   *  this one starts from where they are (actors.lua startsNow). */
+  private agreedAsLineDied(player: Player, cellKey: string, ref: ObjRef): boolean {
+    if (this.talkedBeforeDrop?.(ref.key, player, 'follow') !== true) return false;
+    this.roster.get(this.authority.holderOf(cellKey) ?? -1)?.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch: 0, late: player.id });
+    return true;
   }
 
   /** Finding 1446: A FOLLOW CLAIM FROM A CLOSED PAGE'S STORED TAIL (outbox.lua) names the NPC by its refKey: an engine handle does
@@ -4563,7 +4572,7 @@ export class WorldState {
     // Finding 1431: or somebody else's line gave it to them (Relam Arinith hands over Rabinna: core/handovers.ts).
     if (follow !== undefined && !ownPet && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id
       && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
-      && !this.talkedBeforeDrop?.(ref.key, player, 'follow')) { // finding 1442: or agreed as the line died
+      && !this.agreedAsLineDied(player, cellKey, ref)) { // finding 1442: or agreed as the line died
       // Named so a red like s123 says WHICH conversation was missing: the claim's key against
       // who the server thinks is (or just was) talking to it.
       log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follow claim without the conversation',

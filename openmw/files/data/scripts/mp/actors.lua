@@ -2668,11 +2668,28 @@ actors.handlers.MP_ActorSay = function(data)
     pcall(core.sound.say, data.file, obj, (type(data.text) == 'string' and data.text ~= '') and data.text or nil)
 end
 
+-- Finding 1442 (peer): WHO AGREED TO COME ALONG AS THE LINE DIED STARTS FROM WHERE THEY ARE. The engine starts a Follow only
+-- with its leader near (about 600 u) and in sight, which a talk always is; said again after a dead line, its player may
+-- have run on for seconds, and the NPC stood there for good. The server names such an order ahead of it (`late`); for a
+-- minute (the player's body may come later, or be made anew) it starts already active, in the player's cell or one beside it.
+actors.lateFollows, actors.LATE_FOLLOW_S = {}, 60 -- refKey of the original -> { id = the player, till = }
+function actors.startsNow(obj, target)
+    local key = refKeyOf(variants.originalOf(obj) or obj)
+    local w = actors.lateFollows[key]
+    if not w then return nil end
+    if core.getRealTime() > w.till then actors.lateFollows[key] = nil return nil end
+    local body = deps.playerObjOf and deps.playerObjOf(w.id) or nil
+    if not body or body.id ~= target.id then return nil end
+    local ok, near = pcall(function() return shared.cellsVisible(shared.cellKeyOf(obj.cell), shared.cellKeyOf(target.cell)) end)
+    return ok and near or nil
+end
+
 local function aimAt(obj, target, escort)
+    local now = mp.isSystem() and type(escort) ~= 'table' and actors.startsNow(obj, target) or nil
     if mp.isSystem() then
         local okd, d = pcall(function() return (obj.position - target.position):length() end)
-        print(string.format('[mp] aimAt %s -> %s at %.0f u (escort=%s)', tostring(obj.recordId), tostring(target.recordId),
-            okd and d or -1, tostring(type(escort) == 'table')))
+        print(string.format('[mp] aimAt %s -> %s at %.0f u (escort=%s%s)', tostring(obj.recordId), tostring(target.recordId),
+            okd and d or -1, tostring(type(escort) == 'table'), now and ', from there' or ''))
     end
     if type(escort) == 'table' and type(escort.x) == 'number' then
         pcall(function()
@@ -2681,7 +2698,7 @@ local function aimAt(obj, target, escort)
                 duration = escort.duration or 0 })
         end)
     else
-        pcall(function() obj:sendEvent('StartAIPackage', { type = 'Follow', target = target }) end)
+        pcall(function() obj:sendEvent('StartAIPackage', { type = 'Follow', target = target, started = now }) end)
     end
 end
 
@@ -3171,6 +3188,12 @@ function actors.noteCrimeFoe(obj, data)
     actors.mindGen = actors.mindGen + 1
 end
 actors.handlers.MP_ActorAI = function(data)
+    if data.late ~= nil then -- finding 1442: the order it is about comes next
+        if mp.isSystem() and data.ref ~= nil then
+            actors.lateFollows[refKeyOf(data.ref)] = { id = data.late, till = core.getRealTime() + actors.LATE_FOLLOW_S }
+        end
+        return
+    end
     local obj = actorOf(data)
     if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true then
         -- Finding 862: not here yet; its last word of each kind is acted on when it is.

@@ -12,9 +12,15 @@
 - **Fix (OT3-2662):** the claim goes through the outbox, marked `mine`, which the server reads as whoever says it. The talk the last session was in
   when its line died admits it once, as it already did for the disposition; each of the two now has its own "once". "Wait here" and
   an NPC a line or a script on the player's page sends somewhere (AiTravel) go the same way.
+- **Second half:** the vetter of s2175 saw it: the engine starts a Follow only with the leader within about 600 u and in sight, as in any talk. A
+  player who runs on through the dead seconds is farther off when the order arrives, and the NPC stood there all the same. The server now names such an
+  order ahead of it (`late`), and the simulator starts it from where the NPC is (`actors.startsNow`, `AiFollow::start`): only this player, only for
+  a minute, only in the player's cell or one beside it outdoors. All other orders keep the engine's rule.
 - **Proof:** `deadfollow1442.test.ts` on the wire: an ordinary NPC, a quest NPC (their own copy) together with the disposition of the same talk, "wait
   here", and that nobody is recruited without a talk or under another's id. The first two fail on the old server; "wait here" was lost by
-  the page only. Lua runner, "finding 1442": both claims wait on the dead line and go out after it; fails on the old script. Not played.
-- **Left:** a page reloaded or closed in those seconds (now 1446), a way back of more than two minutes (now 1445). An NPC
-  told to attack the player on a dead line does not attack; left so on purpose.
-- **Needs:** an engine rebake and a server rebuild.
+  the page only. Lua runner, "finding 1442": both claims wait on the dead line and go out after it; fails on the old script. Second half: the same two
+  wire tests ask for the mark (they failed before it) and a third that an ordinary yes has none; Lua runner: who starts at once and who does not. The C++ is
+  syntax-checked only. s2175 plays it; not run yet.
+- **Left:** a player who went through a door in those seconds: the NPC is told to come, but does not follow through the door (read).
+  A page reloaded or closed in those seconds (now 1446), a way back of more than two minutes (now 1445). An NPC told to attack the player on a dead line does not attack; left so on purpose.
+- **Needs:** an engine rebake, a server rebuild and the peer's C++ (second half).

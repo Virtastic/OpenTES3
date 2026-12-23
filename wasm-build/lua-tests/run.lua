@@ -2609,6 +2609,27 @@ do
   check('...and goes on when it is there', f ~= nil and f.kind == 'fightagain' and f.target == body)
   local follows = got(comp, 'StartAIPackage')
   check('a companion told before the load follows its player', follows ~= nil and follows.type == 'Follow' and follows.target == body)
+  check('...by the engine\'s own rule: near and in sight', follows ~= nil and follows.started == nil)
+  -- Finding 1442: agreed to as the line died; the player has run on, and the body comes after the order.
+  local function lastFollow() local d; for _, e in ipairs(comp.events) do if e.n == 'StartAIPackage' then d = e.d end end; comp.events = {}; return d end
+  local ran = { id = 'avatar4', count = 1, cell = { isExterior = true, gridX = 0, gridY = -1 }, position = { x = 0, y = -2800, z = 0 }, isValid = function() return true end }
+  lastFollow()
+  actors.handlers.MP_ActorAI({ ref = comp, cellKey = '0,0', epoch = 0, late = 4 })
+  check('finding 1442: the word ahead of the order starts nothing by itself', lastFollow() == nil)
+  actors.handlers.MP_ActorAI({ ref = comp, cellKey = '0,0', epoch = 0, follow = 4 })
+  bodies[4] = ran; actors.refollow(4, ran)
+  local f1 = lastFollow()
+  check('finding 1442: they start from where they are, though the player is far off by now', f1 ~= nil and f1.target == ran and f1.started == true)
+  ran.id = 'avatar4b'; actors.refollow(4, ran)
+  check('...also for a body made anew in that minute', (lastFollow() or {}).started == true)
+  ran.cell = { isExterior = true, gridX = 0, gridY = -3 }; actors.refollow(4, ran)
+  check('...not across the map', lastFollow().started == nil)
+  ran.cell = { isExterior = true, gridX = 0, gridY = -1 }
+  bodies[3] = body; actors.handlers.MP_ActorAI({ ref = comp, cellKey = '0,0', epoch = 0, follow = 3 })
+  check('...not for somebody else', lastFollow().started == nil)
+  t = t + 61; env.advance(61); actors.handlers.MP_ActorAI({ ref = comp, cellKey = '0,0', epoch = 0, follow = 4 })
+  check('...and not later', lastFollow().started == nil)
+  actors.handlers.MP_ActorAI({ ref = comp, cellKey = '0,0', epoch = 0, follow = 3 })
   tick(6)
   s = lastSnap()
   check('later snapshots are of the actors themselves', s ~= nil and rowOf(s, hurt) ~= nil and rowOf(s, hurt).x == 100, s and tostring(#s) or 'none')
