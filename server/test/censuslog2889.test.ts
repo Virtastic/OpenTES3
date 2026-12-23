@@ -5,9 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const at = (p: string) => fileURLToPath(new URL(`../../${p}`, import.meta.url));
 const opts = { skip: existsSync(at('wasm-build/census-log.mjs')) ? false : 'wasm-build/ is absent (a copy of server/ alone)' };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
 type Client = { name: string; eval: (e: string) => Promise<string>; close: () => string; stuck?: string };
 type Mod = { watchCensus(c: Client, file: string, say: (l: string) => void): void; POLL_MS: number };
 const figures = (mb: number) => ({ 'Lua UsedMemory': mb * 1048576, 'Cell Count': 212, 'Ref Count': 61022, 'Image Bytes': 120 * 1048576 });
@@ -45,6 +48,16 @@ test('a page that does not answer holds nothing up, and one never seen in the ga
   assert.equal(asked, 1, 'not asked again while the first question is open');
   assert.equal(c.close(), 'gone');
   assert.match(said.join(), /b-1 at the end: no figures/);
+});
+
+test('the line says whether the page mounted the asset pack (finding 2134)', opts, async () => {
+  const m = await import(at('wasm-build/census-log.mjs')) as Any, page = at('play/index.html');
+  const line = (pack: unknown) => m.censusLine('s9.mjs', 'a-1', 'at the end', [figures(40), 60_000, pack]);
+  assert.match(line('openmw-web-assets.bsa'), /pictures 120 MB, asset pack mounted$/);
+  assert.match(line(null), /, asset pack NOT mounted$/); assert.match(line('?'), /, asset pack unknown$/);
+  const read = (g: object) => JSON.parse(vm.runInNewContext(m.CENSUS_EXPR, { performance: { now: () => 5 }, ...g }));
+  assert.deepEqual([read({}), read({ __assetPack: null }), read({ __assetPack: 'x.bsa' })], [[null, 5, '?'], [null, 5, null], [null, 5, 'x.bsa']]);
+  if (existsSync(page)) assert.match(readFileSync(page, 'utf8'), /mountAssetPack\(\)\.then\(function\(n\)\{ window\.__assetPack = n; \}\)/);
 });
 
 test('the harness watches every client it launches', opts, () => {
