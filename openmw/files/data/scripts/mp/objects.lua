@@ -2876,6 +2876,14 @@ handlers.MP_ContainerUpdate = function(data)
     end
 end
 
+-- Finding 1501: a put said again after a dead line was refused, and the chest is out of sight or shows the server's contents
+-- again: the piece itself is gone, so it comes back as a new one. Answers how many.
+function objects.returnMissing(localId, n, player)
+    if n <= 0 then return 0 end
+    local ok, err = pcall(function() world.createObject(localId, n):moveInto(types.Actor.inventory(player)) end)
+    if not ok then print('[mp] a refused put could not go back into the pack: ' .. tostring(err)) return 0 end
+    return n
+end
 handlers.MP_ContainerOpResult = function(data)
     local op = pendingOps[data.opId]
     if not op then return end
@@ -2991,11 +2999,14 @@ handlers.MP_ContainerOpResult = function(data)
                     end
                 end
             end)
+            if op.kept then moved = moved + objects.returnMissing(localId, op.n - moved, player) end
             -- ...and the pack it comes back to is the pack's baseline too: the rebase keeps the
             -- pack's (OT3-529), so this return must not read as a lone take into the pack.
             if watch and watch.pack and moved > 0 then
                 watch.pack[localId] = (watch.pack[localId] or 0) + moved
             end
+        elseif player and op.kept then
+            objects.returnMissing(worldmp.toLocal(op.itemId), op.n, player)
         end
     end
     noteBarterOp(op, true)
@@ -4087,7 +4098,10 @@ function objects.tick(now)
     end
 
     for opId, op in pairs(pendingOps) do
-        if op.at and now - op.at > 10 then pendingOps[opId] = nil end
+        if op.at and now - op.at > 10 then
+            if op.kept and not op.resolved and outbox.pendingBy('ContainerOpRequest', 'opId')[opId] then op.at = now -- finding 1501: not heard yet
+            else pendingOps[opId] = nil end
+        end
     end
     for opId, op in pairs(pendingTakes) do
         if now - op.at > 10 then pendingTakes[opId] = nil end -- an unanswered take is a native no-op
@@ -4264,7 +4278,13 @@ function objects.reset()
     local keptDrops = {}
     for tempId in pairs(keptSpawns) do keptDrops[tempId] = pendingDrops[tempId] end
     pendingDrops = keptDrops
-    pendingOps = {}
+    -- Finding 1501: so does a take or put still in the outbox. It is said again and may be refused then: without its entry
+    -- the refusal was passed over, and what was taken stayed in the pack while the chest still had it.
+    local heldOps, keptOps = outbox.pendingBy('ContainerOpRequest', 'opId'), {}
+    for opId, op in pairs(pendingOps) do
+        if heldOps[opId] then keptOps[opId] = op op.kept = true op.at = core.getRealTime() end
+    end
+    pendingOps = keptOps
     recentPickups = {}
     pendingTakes = {}
     bookReads = {} -- OT3-600

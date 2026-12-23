@@ -112,6 +112,8 @@ test('finding 908: a script that fills a container far from its player is no rea
   op(3, { op: 'take', itemId: 'gold_001', n: 300 });
   c.sendEvent('ContainerOpen', { ref: STUMP, cellKey: '0,0', contents: [] });
   await new Promise((r) => setTimeout(r, 300));
-  assert.equal(c.inbox.events.filter((e) => e.name === 'ContainerOpResult' && [2, 3].includes((e.value as { opId: number }).opId)).length, 0);
+  // Finding 1501: refused in so many words, for an unanswered take stays in the pack as well.
+  const told = c.inbox.events.flatMap((e) => e.name === 'ContainerOpResult' ? [e.value as { opId: number; ok: boolean }] : []).filter((r) => [2, 3].includes(r.opId));
+  assert.deepEqual(told.map((r) => r.ok), [false, false]);
   assert.equal(notes.filter((k) => k === 'object_reach').length, 3);
 });

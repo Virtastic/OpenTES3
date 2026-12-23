@@ -9930,6 +9930,35 @@ do
   objects.handlers.MP_ContainerUpdate({ net = 7, delta = { itemId = 'iron dagger', dn = -1 } })
   objects.handlers.MP_ContainerOpResult({ opId = ok, ok = false, reason = 'gone' }) -- would undo if still pending
   check('an answered op still consumes its own echo', #said == 1, 'notices=' .. #said)
+  -- Finding 1501: the line dies, the page forgets its session and says the take and the put again: refused then, both are undone.
+  do
+    local outbox = require('scripts.mp.outbox')
+    local wasPending, held = outbox.pendingBy, {}
+    outbox.pendingBy = function(name) return name == 'ContainerOpRequest' and held or {} end
+    local take = objects.sendContainerOpByNet(7, 'take', 'iron dagger', 1, '0,0')
+    local put = objects.sendContainerOpByNet(7, 'put', 'iron shield', 2, '0,0')
+    local heard = objects.sendContainerOpByNet(7, 'take', 'iron dagger', 1, '0,0')
+    held[take], held[put] = {}, {}
+    local pack, made = { { recordId = 'iron dagger', count = 1 } }, {}
+    pack[1].remove = function(it, n) it.count = it.count - n end
+    local inv = { getAll = function() return pack end }
+    local wasInv = ty.Actor.inventory
+    ty.Actor.inventory = function() return inv end
+    local w = package.loaded['openmw.world']
+    local wasMake = w.createObject
+    w.createObject = function(id, n) return { moveInto = function(_, to) if to == inv then made[#made + 1] = id .. ' ' .. tostring(n) end end } end
+    objects.init({ playerFn = function() return { id = 'me', sendEvent = function() end } end, ownCellKeyFn = function() return 'balmora' end,
+      noticeFn = function(t) said[#said + 1] = t end })
+    objects.reset() objects.reset() -- every state short of Joined
+    local before = #said
+    objects.handlers.MP_ContainerOpResult({ opId = heard, ok = false, reason = 'gone' })
+    check('finding 1501: an op the server had confirmed is forgotten with the session', #said == before and pack[1].count == 1)
+    objects.handlers.MP_ContainerOpResult({ opId = take, ok = false, reason = 'refused' })
+    check('finding 1501: a take said again and refused leaves the pack', pack[1].count == 0, tostring(pack[1].count))
+    objects.handlers.MP_ContainerOpResult({ opId = put, ok = false, reason = 'refused' })
+    check('finding 1501: a put said again and refused comes back, its chest out of sight', made[1] == 'iron shield 2' and #made == 1, table.concat(made, ','))
+    ty.Actor.inventory, w.createObject, outbox.pendingBy = wasInv, wasMake, wasPending
+  end
   -- Placements go into the cell the server names, not the receiver's own (the peer's dummy
   -- holds many cells; a client past a door still gets the old cell's late updates).
   local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')

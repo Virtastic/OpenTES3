@@ -3340,7 +3340,10 @@ export class Connection implements Peer {
     // OT3-278 outbox: the applied seq from the doc this session plays (what a restart kept).
     if (this.outbox) {
       this.player.oseqApplied = this.ctx.players.getCached(this.player.charId)?.oseq ?? doc?.oseq ?? 0;
-      if (this.player.oseqApplied > 0) this.player.replaysUntil = Date.now() + REPLAY_NOTE_MS; // finding 1445
+      if (this.player.oseqApplied > 0) {
+        this.player.replaysUntil = Date.now() + REPLAY_NOTE_MS; // finding 1445
+        this.player.replayCell = this.ctx.players.getCached(this.player.charId)?.position?.cellKey; // finding 1501
+      }
       // The client drops what it holds at or below the Welcome's number: it has to be on disk.
       if (this.ctx.players.unsaved(this.player.charId)) this.ctx.players.commitKeys([this.player.charId]);
     }

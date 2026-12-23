@@ -365,11 +365,11 @@ test("a travel fare lands on the caravaner's purse from the destination cell", a
   a.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId: 7, op: 'gold', goldDelta: 30 });
   const r = (await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === 7, 3000)).value as { ok: boolean };
   assert.equal(r.ok, true, 'the fare from the cell just left is accepted');
-  // Anything else from afar is still refused (silently: no result, the old rule).
+  // Anything else from afar is still refused, and says so (finding 1501: the page puts it back).
   a.inbox.events.length = 0;
   a.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId: 8, op: 'take', itemId: 'gold_001', n: 1 });
-  await new Promise((r2) => setTimeout(r2, 200));
-  assert.equal(a.inbox.events.filter((e) => e.name === 'ContainerOpResult').length, 0, 'a take from afar is still out of reach');
+  const far = (await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === 8, 3000)).value as { ok: boolean };
+  assert.equal(far.ok, false, 'a take from afar is still out of reach');
 });
 
 // A purse op the trade window cannot produce: a fall beyond what the purse holds, or a rise no

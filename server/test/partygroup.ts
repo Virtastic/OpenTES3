@@ -13,6 +13,7 @@ import { TestClient, tmpDataDir } from './helpers';
 
 export const GROUP_CELL = '0,0';
 const PEER_PASS = 'peer-secret-1';
+let restarts = 0; // a world started again more than once: each time a simulator with an account of its own
 export type Body = Record<string, unknown>;
 export interface Friend { c: TestClient; id: number; name: string; charId: string; me: Player }
 
@@ -64,7 +65,7 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
   let closed = false;
   const stop = async (): Promise<void> => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
   t.after(stop);
-  const peer = await TestClient.simPeer(server.port, PEER_PASS, again === undefined ? 'simpeer-world' : 'simpeer-again');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, again === undefined ? 'simpeer-world' : `simpeer-again${restarts++ || ''}`);
   t.after(() => peer.close());
   peer.sendCellChange(GROUP_CELL, 4096, 4096, 0);
   const grant = await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === GROUP_CELL);

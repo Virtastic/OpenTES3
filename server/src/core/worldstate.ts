@@ -62,6 +62,7 @@ import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, 
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
 
 const MAX_RECORD_ID = 64;
+const LEFT_CELL_MS = 5_000; // finding 1501 (sawCell)
 // Kill credit (killeffects.ts): the players the PEER saw land a blow on the actor in its last
 // 30 s (ActorDeath `hitters`: melee, arrows, their summons and followers -- none of which reach
 // the server). Only a sim peer's list is believed: a degraded-mode human holder could name anyone.
@@ -6189,7 +6190,7 @@ export class WorldState {
     // script's PlaceAtPC lands beside the player, so the cell must be one they can see, and a
     // per-player rate bounds the rest.
     if (!player.system) {
-      if (!cellsVisible(player.cellKey, cellKey)) {
+      if (!cellsVisible(player.cellKey, cellKey) && !(fromInventory && this.sawCell(player, cellKey))) {
         log('warn', 'object.place_out_of_reach', { from: player.name, recordId, cellKey, at: player.cellKey ?? null });
         this.refuseDrop(player, tempId, 'reach', fromInventory ? { recordId, count } : undefined);
         return;
@@ -6398,6 +6399,15 @@ export class WorldState {
   }
 
   // Loads the doc and parses the union; drops ops addressing tombstoned objects.
+  /** Finding 1501: WHAT WAS DONE JUST BEFORE THE DOOR IS HEARD BEHIND IT. A thing taken, put away or dropped, and then a door:
+   *  at once, or while the line was dead (then it is said again in the first minute back, from the room they stand in by now).
+   *  The cell just left, for a few seconds, and the one the line died in. */
+  private sawCell(player: Player, cellKey: string): boolean {
+    const now = Date.now();
+    return (now - (player.cellChangedAt ?? 0) <= LEFT_CELL_MS && player.prevCellKey !== undefined && cellsVisible(player.prevCellKey, cellKey))
+      || ((player.replaysUntil ?? 0) > now && player.replayCell !== undefined && cellsVisible(player.replayCell, cellKey));
+  }
+
   private async docAndRef(
     player: Player, body: LTable, name: string,
   ): Promise<{ doc: CellDoc; ref: ObjRef; cellKey: string } | undefined> {
@@ -6429,7 +6439,7 @@ export class WorldState {
     // no prior visit (backlog 384): a quest enable into a never-visited interior is the
     // ordinary case, and refusing it left the enable on one client only.
     const farOk = name === 'ObjectEnabled' && (player.system === true || this.farEnableAllowed(player, cellKey, body.get('enabled') === false));
-    if (!player.system && !fare && !farOk && !cellsVisible(player.cellKey, cellKey)) {
+    if (!player.system && !fare && !farOk && !cellsVisible(player.cellKey, cellKey) && !(name === 'ContainerOpRequest' && this.sawCell(player, cellKey))) {
       log('warn', 'object.out_of_reach', { from: player.name, name, at: player.cellKey ?? null, cellKey });
       return undefined;
     }
@@ -6480,7 +6490,7 @@ export class WorldState {
     // Graded: within REACH_NEAR is a hand's reach plus lag; up to REACH_FAR is what Telekinesis
     // allows (vanilla tops out near 50 ft, a custom spell at 100 ft = ~2200 units), counted as
     // observed and let through; past that the claim is refused under 'enforce'.
-    if (!player.system && this.reachCheck !== 'off' && !fare && REACH_CHECKED.has(name)
+    if (!player.system && this.reachCheck !== 'off' && !fare && cellsVisible(player.cellKey, cellKey) && REACH_CHECKED.has(name)
       && doc.placed[ref.key] === undefined && doc.moved[ref.key] === undefined && ref.kind === 'ref') {
       const at = this.contentRefPos?.(cellKey, ref.key);
       const pose = player.pose;
@@ -8723,9 +8733,11 @@ export class WorldState {
     w.n += 1;
     player.goldOpWindow = w;
     if (w.n > GOLD_OPS_PER_MIN) return 'rate';
-    if (!dropped && !this.talkingTo?.(key, player.id)) return 'not_talking'; // a dropped session's talk is released
     const bd = player.lastBarter;
     const paired = bd && bd.key === key && now - bd.at <= BARTER_PAIR_MS ? bd : undefined;
+    // Finding 1501: nor does a trade said again after a dead line have its talk any more (bounded below by what it says).
+    const again = paired !== undefined && (player.replaysUntil ?? 0) > now;
+    if (!dropped && !again && !this.talkingTo?.(key, player.id)) return 'not_talking'; // a dropped session's talk is released
     if (goldDelta < 0) {
       // The merchant paid out: only a sale does that, and a sale is a Barter window, which
       // reports the player's own gold rise first (objects.lua onBarterClose).
@@ -8851,7 +8863,18 @@ export class WorldState {
   private async containerOp(player: Player, body: LTable, held = false,
     pre?: { held?: number; n?: number; debited?: boolean; states?: ItemStateDoc[]; named?: NamedStack[] }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
-    if (!got) return;
+    if (!got) {
+      // Finding 1501: never in silence. Unanswered, what was taken stayed in the pack and in the chest, and a thing put away
+      // was in neither.
+      const id = finite(body.get('opId')), what = body.get('op');
+      if (!player.system && id !== undefined && (what === 'take' || what === 'put')) {
+        const took = what === 'take' ? str(body.get('itemId'), MAX_RECORD_ID) : undefined, n = itemCount(body.get('n'), took);
+        if (took && n !== undefined) this.undoAcquired(player, took, n);
+        player.containerOpFailed = { key: parseObjRef(body)?.key ?? '', at: Date.now() };
+        player.peer.sendEvent('ContainerOpResult', { opId: id, ok: false, reason: 'refused', stateSeq: 0 });
+      }
+      return;
+    }
     const { doc, ref, cellKey } = got;
     if (this.parkOnSeed(player, body, cellKey, ref.key)) { // its first seed is on its way
       if (!player.system) player.containerOpFailed = { key: ref.key, at: Date.now() }; // OT3-1063 finding 040: undecided
