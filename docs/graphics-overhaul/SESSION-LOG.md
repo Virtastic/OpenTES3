@@ -3604,4 +3604,6 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Filed, each with a page diff and a test in `~/opentes3-work/gfx-diffs-combined/`:** OT3-3352 (built-in Arc and Ryzen in Firefox taken for cards; merged), OT3-3353 (shadows twice as coarse; waits for its picture), OT3-3356 (Brave: tier by lot, no limits; a decision).
 - **Run:** the page's settings for four machines, the tier functions with 23 graphics names. **Counted:** pieces in view at ten distances in four places. **Computed:** the size of a shadow dot from the engine's fit, over 4,000 directions. **Read:** the view control, Chromium's and Brave's memory rule, Firefox's graphics names.
 - **Pictures `rainlite`** (s2009 on low, `65b8c54f`): `rainlite`, `wind`, `lowfog` with `daycolour`, all three advice yes. In `claims-sheet.md`, section 6.
-- **Still open:** `weather2`, `midnote` with the laptop settings, the pair for OT3-3353, `roughsea`, `s2226`, `lowfog`, and the five dives on the final build against 33, 48, 24.
+- **Pictures `weather2`** (s2205 on WebGL 2): the world is there in every weather, low and high. Wet ground seen for the first time.
+- **Asked and read:** nothing Brave leaves readable separates a card from a chip (section 1 of the note).
+- **Still open:** `midnote` with the laptop settings, the pair for OT3-3353, `roughsea`, `s2226`, `lowfog`, and the five dives on the final build against 33, 48, 24.

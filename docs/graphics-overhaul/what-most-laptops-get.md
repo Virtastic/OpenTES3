@@ -40,6 +40,8 @@ Run with real graphics names on the page's functions; Chrome's and Brave's memor
 
 Run: the settings file it writes differs from a real Iris Xe start only in the number of friends drawn far away (256 instead of 24) and in three lines that say "off" instead of being left out.
 
+**Can the page tell a card from a chip in Brave without a name? No** (read in Brave's, Chromium's and Dawn's source, 23 December; the live log for the features). `maxBufferSize` is one fixed number on Windows, all limits are rounded to a few steps, and the optional features our page asks about are the same four on nearly every chip and card. The subgroup sizes stay readable, but they hint at the maker, not at card or chip, and newer NVIDIA cards report different values on different drivers (a report in NVIDIA's forum). 17 of the 47 Brave sessions did not run WebGPU at all. What is left: time the card during play and let the next start use the result (January, to be built), or the player turns Shields off for the site, and then Brave tells the truth. `?tier=high` alone is lost at sign-in and not remembered.
+
 ## 2. What is on, what is cut
 
 | | low | medium (a card) | **limited high** | high |

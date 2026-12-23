@@ -111,3 +111,7 @@ How trees and candles look also depends on the files that go live with the relea
 | `lowfog` with `daycolour` (low, the same step, clear and cloudy) | the hills no longer stand dark in front of a white wall, they pale step by step (right hill 81, 82, 78 to 116, 124, 130; cloudy 87, 83, 73 to 135, 131, 120). The ground close by stays as strong. Trees at middle distance are paler too. No time lost | **yes** |
 
 The step `rainlite` is marked FAIL by its own checks only: the camera stood 15 units beside its mark, and an empty sea has too few colours for the rule "is this a scene".
+
+**Bad weather on WebGL 2** (step `weather2`, s2205, `65b8c54f`, 18:24 UTC): rain, thunder, ash and blizzard on low and on high. **The land, houses, trees and water are there in all eight pictures.** The line "bad weather on the older graphics system no longer hides the whole land" holds. The step is marked FAIL on high only because it asks for the shape of the clear picture, and there the clear one has hard sun shadows that no bad weather has.
+
+**Wet ground, seen for the first time** (the same pictures, high): in rain the ground turns darker and greyer, and where it is seen at a flat angle, along the edge of a slope, it goes pale grey (104, 104, 100 beside 60, 58, 53) and loses its texture. It can pass for wet; on a grassy hill it looks a little like frost. No fault of drawing, a matter of taste; for January.

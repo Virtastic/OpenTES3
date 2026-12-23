@@ -72,7 +72,7 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 | Soft shade in corners | - | yes | yes | - | `ssao` | 0.6 to 1.5 ms | as part of mid, high |
 | Short shadows where things touch | - | yes | yes | - | `contact` | 0.3 to 0.5 ms | yes: no difference to be seen on dry ground, 0 ms measured |
 | Sun rays | - | - | yes | - | `godrays` | 0.3 to 0.6 ms | no judged picture found |
-| Materials that catch the light, wet in rain | - | yes | yes | - | `pbr` | 1 to 2 ms | metal in a room yes, wet no |
+| Materials that catch the light, wet in rain | - | yes | yes | - | `pbr` | 1 to 2 ms | metal in a room yes, wet yes (WebGL 2) |
 | Relief made from the textures | - | half size | yes | - | `gennormals` | card about 0; more passes for ground (counted), 48 to 96 MB | its calmer version (OT3-2511) no |
 | Fine grain up close | - | yes | yes | - | `grain` | 0.3 to 0.5 ms (for a built-in chip) | yes, hardly visible |
 | Smooth edges, better kind | - | - | yes | - | `smaa` | 0.3 ms, 17 MB | no |
