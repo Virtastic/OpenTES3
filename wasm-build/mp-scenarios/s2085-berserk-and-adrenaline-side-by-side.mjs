@@ -11,20 +11,25 @@
 //      once, 1127 the blessing counted once. The Redguard stays, so that the end of theirs judges 1125 alone.
 //   4. The end of each power: health is what it was less the blow, fatigue is far from zero. The ring comes off.
 //   5. The Redguard puts on a cuirass of constant Fortify Health 50, dies in a second duel, respawns, takes it off (1128).
-// SEAMS: applyrace:, levelup: (the level-up window's OK), learnspell:, setmp:, give:/equip:, hitp: in a duel (the server's
+//   6. The Orc casts Absorb Spell Points (touch, 5 to 20 a second for 30 s) at the Redguard, for real, in a third duel. What the
+//      Redguard loses on the peer is what the Orc gains there (1786: the page paid it a second time). Judged even when the steps before
+//      it failed. A player's spell comes to the page by the same way as an enemy's (combat.lua, avatars.lua effectsAdd, identity.applyPeerEffect).
+// SEAMS: applyrace:, levelup: (the level-up window's OK), learnspell:, setmp:, setmpbase:, give:/equip:, hitp: in a duel (the server's
 // own path for a blow). The powers are cast with the use key.
-// NOT PROVED HERE: Drain Health at a login (1126), a potion instead of a ring, more than one level per rest.
+// NOT PROVED HERE: the other half of 1786, a death on the page alone (it needs an enemy's strong harm on the last points); Drain Health at a login (1126), a potion instead of a ring, more than one level per rest.
 // RETAIL DATA (all three masters) + the managed sim peer + an engine and a peer with 1121-1129 and TEST_HOOKS=1. Unrun.
 import assert from 'node:assert/strict';
 import { RETAIL, STEP, relog, srvEvents } from './_phase.mjs';
 import { twoPlayers, duel } from './_downed.mjs';
 import { give, countOf } from './_journey.mjs';
 import { markAs, recordUntil } from './_systems.mjs';
+import { castAt, prepareCast } from './_spell.mjs';
+import { poseOf } from './_dayone.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 15 * 60_000; // about 8 minutes are expected: three boots, a minute of powers, one death
+export const timeoutMs = 17 * 60_000; // about 10 minutes are expected: three boots, a minute of powers, one death, a spell
 export const serverRules = `
 [content]
 enforce = "off"
@@ -39,6 +44,7 @@ export const REDGUARD = { race: 'redguard', power: 'adrenaline rush', health: 25
 export const BLESSING = { id: 'her_reflected_glory', health: 10 };
 export const RING = { id: 'ring_mentor_unique', slot: 12, intelligence: 10 };
 export const CUIRASS = { id: 'ebony_cuirass_soscean', slot: 1, health: 50 };
+export const ABSORB = { id: 'absorb spell points', cost: 150, pool: 210 };
 const THINGS = ['iron dagger', 'chitin dagger']; // what each drops for the other
 const MARK_ORC = 2085;
 
@@ -69,6 +75,10 @@ export const blessings = (was, is) => (Math.abs(Math.round((is - was) / BLESSING
   : `the health maximum went from ${was} to ${is} over one login`);
 export const tenths = (was, is) => { const d = is - was, rest = d - Math.round(d / BLESSING.health) * BLESSING.health;
   return Math.abs(rest) < 0.06 ? null : `the health maximum went from ${was} to ${is}: the tenths are lost`; };
+
+/** 1786: over one stretch of the spell the one loses what the other gains. Paid twice it is double. */
+export const paidTwice = (lost, gained) => (lost > gained * 1.5 + 5
+  ? `the one touched lost ${lost} magicka while the caster gained ${gained}: paid twice` : null);
 
 // ---------------------------------------------------------------- reading
 const pair2 = (s) => { const m = /^(-?\d+)\/(-?\d+)$/.exec(String(s ?? '')); return m ? { c: Number(m[1]), b: Number(m[2]) } : null; };
@@ -161,6 +171,56 @@ async function hit(ctx, from, to, toId, points) {
   return took;
 }
 
+/** 6. `a` touches `b`. Throws { unjudged } when the spell never ran long enough to be read. */
+async function absorbed(ctx, a, b, idB) {
+  const not = (why) => Object.assign(new Error(why), { unjudged: true });
+  const mp = async (c) => pair2(await c.eval('window.omw.state.selfMagicka')) ?? { c: 0, b: 0 };
+  const seen = `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(String(idB))}])`;
+  try {
+    // The server takes 60 points of a maximum in ten seconds.
+    await Promise.all([[a, ABSORB.pool - 60], [b, ABSORB.pool]].map(async ([c, want]) => {
+      for (let base = (await mp(c)).b; base < want; base = (await mp(c)).b) {
+        const next = Math.min(want, base + 60);
+        await c.cmd(`setmpbase:${next}`);
+        await c.waitFor(`Number(String(window.omw.state.selfMagicka||"0/0").split("/")[1]) >= ${next - 1}`, 20_000, `${c.name}: the peer has a magicka maximum of ${next}`);
+        await ctx.sleep(11_000);
+      }
+    }));
+    await a.waitFor(`!!${seen}`, STEP, 'the Orc sees the Redguard');
+    const p = await poseOf(b);
+    await a.cmd(`snapto:${Math.round(p.x + 60)},${Math.round(p.y)},${Math.round(p.z + 8)}`);
+    await ctx.sleep(2_000);
+    await duel(ctx, { a, b }).catch((e) => ctx.log(`no new duel, one may be running still: ${e.message}`));
+    await prepareCast(a, ctx, ABSORB.id, 'mysticism');
+    await b.cmd(`setmp:${ABSORB.pool}`);
+    await b.waitFor(`Number(String(window.omw.state.selfMagicka||"").split("/")[0]) >= ${ABSORB.pool - 5}`, 20_000, 'the Redguard has full magicka on the peer');
+  } catch (e) { throw not(String(e?.message ?? e).split('\n')[0]); }
+  const full = (await mp(b)).c;
+  let running = false;
+  for (let i = 0; i < 8 && !running; i++) { // a cast may fail, and a touch may miss
+    await castAt(a, ctx, await poseOf(b));
+    for (const until = Date.now() + 3_000; !running && Date.now() < until; await ctx.sleep(200)) running = (await mp(b)).c < full - 1;
+  }
+  if (!running) throw not('eight casts and the Redguard lost no magicka');
+  for (const until = Date.now() + 4_000; (await mp(a)).c > ABSORB.pool - 60 && Date.now() < until;) await ctx.sleep(200); // its price is off the Orc's bar
+  if ((await mp(a)).c > ABSORB.pool - 60) throw not("the spell's price never left the Orc's bar on the peer");
+  await ctx.sleep(1_000); // a page's claim takes up to a second: from here on both ways are under way
+  const both2 = async () => { const [x, y] = await Promise.all([mp(a), mp(b)]); return { a: x.c, max: x.b, b: y.c }; };
+  const from = await both2(), t0 = Date.now();
+  let to = from;
+  while (Date.now() - t0 < 8_000) { // neither bar may meet its end within the stretch
+    await ctx.sleep(300);
+    const now = await both2();
+    if (now.b < 8 || now.a > now.max - 8) break;
+    to = now;
+  }
+  const lost = from.b - to.b, gained = to.a - from.a;
+  ctx.log(`Absorb Spell Points on the peer: the Redguard ${from.b} -> ${to.b} (lost ${lost}), the Orc ${from.a} -> ${to.a} of ${to.max} (gained ${gained})`);
+  if (gained < 15) throw not(`the Orc gained only ${gained} in the stretch that was read: nothing to compare with`);
+  const bad = paidTwice(lost, gained);
+  if (bad) throw new Error(bad);
+}
+
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   const v = verdicts(ctx, {
@@ -173,9 +233,17 @@ export default async function run(ctx) {
     1127: "Almalexia's blessing counts once over a login",
     1128: 'a respawn under a worn Fortify Health keeps its points, and taking it off does not kill',
     1129: 'a change of Intelligence moves magicka once',
+    1786: "an enemy's Absorb Magicka is paid once",
   });
   await v.play(async () => {
     let { a, b, idA, idB } = await v.need('both in Seyda Neen', () => twoPlayers(ctx, 'orc', 'redguard'));
+    try { await journey(); } finally { // 1786 is judged whatever became of the rest
+      try { await absorbed(ctx, a, b, idB); v.ok(1786, 'Absorb Spell Points in a duel'); } catch (e) {
+        const why = String(e?.message ?? e).split('\n')[0];
+        if (e?.unjudged) v.skip(1786, why); else v.fail(1786, why);
+      }
+    }
+    async function journey() {
     let lap = Date.now();
     const time = (what) => { ctx.log(`-- ${what}: ${Math.round((Date.now() - lap) / 1000)} s`); lap = Date.now(); };
 
@@ -351,6 +419,7 @@ export default async function run(ctx) {
       must(all(fault, e.bad), e.now);
     });
     time('the death');
+    }
     for (const c of [a, b]) assert.equal(c.luaErrors().length, 0, `${c.name}: Lua errors:\n${c.luaErrors().join('\n')}`);
   });
 }

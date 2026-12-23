@@ -16,7 +16,7 @@ type Now = { page: Record<'hp' | 'mp' | 'ft', Bar>; peer: Record<'hp' | 'mp' | '
 type Mod = { default: unknown; managedPeer: boolean; ORC: { power: string; health: number; fatigue: number }; REDGUARD: { power: string; health: number };
   BLESSING: { id: string; health: number }; RING: { id: string; intelligence: number }; CUIRASS: { id: string; health: number };
   health(n: Now, w: number): string | null; overFatigue(n: Now, p: number): string | null; rested(n: Now): string | null;
-  magickaShare(n: Now, s: number): string | null; refilled(n: Now, s: number): string | null; blessings(a: number, b: number): string | null; tenths(a: number, b: number): string | null };
+  magickaShare(n: Now, s: number): string | null; refilled(n: Now, s: number): string | null; blessings(a: number, b: number): string | null; tenths(a: number, b: number): string | null; paidTwice(lost: number, gained: number): string | null };
 const load = async (): Promise<Mod> => await import(join(DIR, FILE)) as Mod;
 const now = (hp: Bar, mp: Bar, ft: Bar, peer: Partial<Now['peer']> = {}): Now => ({ page: { hp, mp, ft }, peer: { hp, mp, ft, ...peer } });
 const B = (c: number, b: number): Bar => ({ c, b });
@@ -51,6 +51,11 @@ test('the judgements pass the right numbers and name the old defects', { skip },
   assert.equal(m.tenths(70.3, 80.3), null);
   assert.equal(m.blessings(70.3, 70), null);
   assert.ok(m.tenths(70.3, 70));
+  // 1786: 5 to 20 a second for up to 8 s, read a report apart; paid twice it is double.
+  for (const r of [5, 12, 20]) for (const s of [3, 5, 8]) if (r * s >= 15) {
+    assert.equal(m.paidTwice(r * s + 5, r * s), null);
+    if (r * s >= 30) assert.ok(m.paidTwice(2 * r * s - 5, r * s), `${r} a second for ${s} s`);
+  }
   // A peer that has not spoken is a fault, never a pass.
   assert.ok(m.health(now(B(80, 60), B(24, 40), B(330, 145), { hp: null }), 80));
 });
