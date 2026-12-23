@@ -989,9 +989,13 @@ local function noteBoundCounts(id, bound)
     avatarBoundLast[id] = bound
 end
 
+-- Finding 1875: after a hitch many packs are due in one frame, and 48 players with 100 stacks are more than the 256 KB
+-- the server took in one message: it closed the connection of the simulator. So no report grows past this many stacks
+-- (about 55 bytes each) unless one pack alone does.
+local ITEMSTATES_STACKS_PER_REPORT = 1500
 local function avatarItemStatesTick(now)
     if not (mp.isSystem()) then return end
-    local entries = {}
+    local entries, stacks = {}, 0
     for id, p in pairs(puppets) do
         if M.beatDue(M.itemStatesBeat, id, now, AVATAR_ITEMSTATES_EVERY) and p.obj and p.obj:isValid() then
             local ok, states, bound = pcall(snapAvatarItemStates, p.obj)
@@ -1006,6 +1010,13 @@ local function avatarItemStatesTick(now)
                     -- server knows which stacks this report is too old to speak for.
                     local sg = avatarStateGate[id]
                     local vSeen = (sg and sg.obj == p.obj.id and sg.v) or 0
+                    local n = 0
+                    for _, bucket in pairs(states) do n = n + #bucket end
+                    if #entries > 0 and stacks + n > ITEMSTATES_STACKS_PER_REPORT then
+                        mp.sendEvent('AvatarItemStatesBatch', { entries = entries })
+                        entries, stacks = {}, 0
+                    end
+                    stacks = stacks + n
                     entries[#entries + 1] = { id = id, itemStates = states, vSeen = vSeen }
                 end
             end

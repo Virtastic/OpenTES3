@@ -309,7 +309,7 @@ return function(check, stubs, fresh)
     for id = 1, PLAYERS do puppets[id] = { obj = { id = 'av' .. id, n = id, isValid = function() return true end } } end
     local names = setmetatable({
       mp = { isSystem = function() return true end, sendEvent = function(_, body)
-        for _, e in ipairs(body.entries) do sent[e.id] = sent[e.id] or {}; table.insert(sent[e.id], e.itemStates.n) end
+        for _, e in ipairs(body.entries) do sent[e.id] = sent[e.id] or {}; table.insert(sent[e.id], e.itemStates.n[1]) end
       end },
       M = { beatDue = due, itemStatesBeat = {} }, AVATAR_ITEMSTATES_EVERY = 2, AVATAR_ITEMSTATES_REFRESH_S = 10,
       avatarItemStatesAt = 0, avatarItemStatesLast = {}, avatarItemStatesSentAt = {}, avatarStateGate = {}, puppets = puppets,
@@ -317,9 +317,9 @@ return function(check, stubs, fresh)
         reads = reads + 1
         readAt[obj.n] = readAt[obj.n] or {}
         table.insert(readAt[obj.n], frame)
-        return { n = obj.n }, {}
+        return { n = { obj.n } }, {}
       end,
-      noteBoundCounts = function() end, json = { encode = function(v) return tostring(v.n) end },
+      noteBoundCounts = function() end, ITEMSTATES_STACKS_PER_REPORT = 1500, json = { encode = function(v) return tostring(v.n[1]) end },
     }, { __index = _G })
     setfenv(chunk, names)
     local tick, worst = chunk(), 0
@@ -338,6 +338,26 @@ return function(check, stubs, fresh)
     end
     check('every pack is still read every 2 s, the first within 2 s of the body, and reported', late <= 41 and early >= 39 and unsent == 0,
       'gaps ' .. early .. ' to ' .. late .. ' frames, ' .. unsent .. ' unsent')
+    -- Finding 1875: everybody due in one frame (the frame after a hitch), 300 stacks each.
+    local most, heard, messages = 0, {}, 0
+    for id = 1, PLAYERS do names.M.itemStatesBeat[id] = 0 end
+    names.avatarItemStatesLast = {}
+    names.ITEMSTATES_STACKS_PER_REPORT = tonumber(src:match('\nlocal ITEMSTATES_STACKS_PER_REPORT = (%d+)')) or 1500
+    names.json = { encode = function() return 'new' end }
+    names.snapAvatarItemStates = function()
+      local pack = {}
+      for i = 1, 300 do pack['thing_' .. i] = { { n = 1 } } end
+      return pack, {}
+    end
+    names.mp.sendEvent = function(_, body)
+      local stacks = 0
+      for _, e in ipairs(body.entries) do heard[#heard + 1] = e.id; for _ in pairs(e.itemStates) do stacks = stacks + 1 end end
+      messages, most = messages + 1, math.max(most, stacks)
+    end
+    tick(1000)
+    check('finding 1875: 100 packs of 300 stacks due in one frame go out in reports of at most 1500 stacks', most > 0 and most <= 1500,
+      messages .. ' messages, the largest ' .. most .. ' stacks')
+    check('... and every pack is in one of them', #heard == PLAYERS, #heard .. ' of ' .. PLAYERS)
     local fx0 = src:find('\nlocal function avatarEffectsTick(now)', 1, true)
     check('the once-a-second effect report follows the same beat', (src:find('M.beatDue(M.effectsBeat, id, now, AVATAR_EFFECTS_EVERY)', fx0, true) or math.huge) < fx0 + 600)
     local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
