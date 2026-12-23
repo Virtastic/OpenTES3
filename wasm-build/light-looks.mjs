@@ -118,7 +118,7 @@ export const VIEWS = {
 
 /** The looks that became defaults on 2026-12-23. Every side of a pair names them, all off but the pair's own (`own`), so a pair
  *  still differs in one switch. The boots that show a computer as a player has it (laptop, mid..., ...all) leave them alone. */
-const SINCE = ['daycolour', 'peoplecap'];
+const SINCE = ['daycolour', 'peoplecap', 'roomshape'];
 const since = (own) => SINCE.map((n) => `&${n}=${n === own ? 1 : 0}`).join('');
 const ROOM = `&lampamb=1&lampshadow=1&skin=1${since()}`;
 /** Every look of the release that costs time, off: what the live build 8093645c draws, on the new engine, and the colours and
@@ -134,9 +134,9 @@ export const BOOTS = {
   before: { query: `&tier=high&wet=0&wind=0&moonlight=0&contact=0&lampamb=0&lampshadow=0${since()}`,
     cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': null, 'Post Processing/web contact shadows': null, 'Shaders/web lamp ambient': null, 'Shaders/web lamp shadow': null } },
   after: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0${since()}`,
-    cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': 'true', 'Post Processing/web contact shadows': 'true', 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': null, 'Post Processing/web day colour': null, 'Shaders/web people cap': null } },
+    cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': 'true', 'Post Processing/web contact shadows': 'true', 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': null, 'Post Processing/web day colour': null, 'Shaders/web people cap': null, 'Shaders/web room shape': null } },
   colour: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0${since('daycolour')}`, cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
-  shape: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&roomshape=1${since()}`, cfg: { 'Shaders/web wind sway': null, 'Shaders/web room shape': 'true' } },
+  shape: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0${since('roomshape')}`, cfg: { 'Shaders/web wind sway': null, 'Shaders/web room shape': 'true' } },
   lava: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&lavalight=1${since()}`, cfg: { 'Shaders/web wind sway': null, 'Shaders/web lava light': 'true' } },
   people: { query: `&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0${since('peoplecap')}`, cfg: { 'Shaders/web wind sway': null, 'Shaders/web people cap': 'true' } },
   room: { query: `&tier=high&wet=0${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
@@ -151,7 +151,7 @@ export const BOOTS = {
   lownight: { query: `&tier=low&moonlight=0${since()}`, cfg: { 'Shaders/web moon light': null } },
   lowmoon: { query: `&tier=low&moonlight=1${since()}`, cfg: { 'Shaders/web moon light': 'true' } },
   // What players on low, and on an integrated card of any tier, see: no filmic curve and no eye adaptation, which on high lift a dark room.
-  lowshape: { query: `&tier=low&moonlight=0&roomshape=1${since()}`, cfg: { 'Shaders/web moon light': null, 'Shaders/web room shape': 'true' } },
+  lowshape: { query: `&tier=low&moonlight=0${since('roomshape')}`, cfg: { 'Shaders/web moon light': null, 'Shaders/web room shape': 'true' } },
   lowlava: { query: `&tier=low&moonlight=0&lavalight=1${since()}`, cfg: { 'Shaders/web moon light': null, 'Shaders/web lava light': 'true' } },
   // What all looks cost together: the live build's looks against the release's defaults, a tier at a time.
   highlive: { query: `&tier=high&wet=0${LIVE_LOOKS.high}`, cfg: { 'Post Processing/chain': 'adjustments', 'Post Processing/web float scene': 'false', 'Post Processing/web contact shadows': null, 'Post Processing/web smaa': null, 'Camera/viewing distance': '16384.0' } },
@@ -188,11 +188,11 @@ export const LOOKS = [
     what: 'colours as strong as the original draws them (?daycolour=1)', look: 'By day a bluer sky and greener moss, no brighter glare on pale stone. By night and in the room: is it still light enough, and are lamps too orange?' },
   { name: 'lowmoonlight', ticket: 'OT3-1142', on: false, a: 'lownight', b: 'lowmoon', views: ['balmora-moon', 'docks-moon', 'canton-moon', 'balmora-moonless'], shadow: 'moon',
     what: 'low tier: night light from Masser (?tier=low&moonlight=1)', look: 'Shadows point away from the moon one sees, and at 21:00 there are none. The night must not be darker, and a frame not longer.' },
-  { name: 'roomshape', ticket: 'OT3-2791', on: false, a: 'after', b: 'shape', views: ['tomb-hall', 'tomb-stair', 'dwemer-hall'],
+  { name: 'roomshape', ticket: 'OT3-2791', on: true, a: 'after', b: 'shape', views: ['tomb-hall', 'tomb-stair', 'dwemer-hall'],
     what: 'tombs and ruins keep their shape (?roomshape=1)', look: 'Is a side turned from the light too dark to play in? That decides first. Then: corners, ledges and steps stand out, and the picture as a whole is as bright as before.' },
   { name: 'lavalight', ticket: 'OT3-2792', on: false, a: 'after', b: 'lava', views: ['lava-column', 'lava-wall'],
     what: 'lava lights the rock around it (?lavalight=1)', look: 'The walls beside the pool are red, as in the original. Is the crust of the lava itself too bright?' },
-  { name: 'lowroomshape', ticket: 'OT3-2791', on: false, a: 'lownight', b: 'lowshape', views: ['tomb-hall', 'tomb-stair'],
+  { name: 'lowroomshape', ticket: 'OT3-2791', on: true, a: 'lownight', b: 'lowshape', views: ['tomb-hall', 'tomb-stair'],
     what: 'low tier: tombs and ruins keep their shape (?tier=low&roomshape=1)', look: 'Is the side turned from the light still light enough to play in? Low has nothing that lifts a dark room, so this picture decides for low and for integrated cards.' },
   { name: 'lowlavalight', ticket: 'OT3-2792', on: false, a: 'lownight', b: 'lowlava', views: ['lava-wall', 'lava-column'],
     what: 'low tier: lava lights the rock around it (?tier=low&lavalight=1)', look: 'Is the crust of the lava too bright? Low has no filmic curve that would hold it back.' },
