@@ -12,10 +12,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { retail } from './sideplan';
+import { menuOf, talkStep } from './plantalk';
 import { rig, storySkip } from './storyreplay';
 
 interface Seam { k: string; npc?: string; id?: string; n?: number; name?: string; value?: number; quest?: string; what?: string }
-interface Step { act: string; stage: number; npc?: string; cell?: string; topic?: string | null; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: Seam[]; script?: string; why?: string }
+interface Step { act: string; stage: number; again?: boolean; sameInfo?: string[]; npc?: string; cell?: string; topic?: string | null; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: Seam[]; script?: string; why?: string }
 interface Plan { id: string; steps: Step[]; stages: number[]; finished: number[] }
 type R = Awaited<ReturnType<typeof rig>>;
 
@@ -43,12 +44,14 @@ function bring(r: R, n: string, s: Step): void {
   }
 }
 
-/** What lay in the world at an earlier step, taken by each for themselves. */
-const lying = (r: R, n: string, s: Step): void => bring(r, n, { ...s, seams: (s.seams ?? []).filter((x) => x.k === 'item') });
+/** What an earlier step asked of whoever played it and the other has to do for themselves: take what lies in the world, and be
+ *  liked by the speaker (Ten-Tongues says TR09_Journalist 95 only from a liking of 80, as at 20). */
+const lying = (r: R, n: string, s: Step): void => bring(r, n, { ...s, seams: (s.seams ?? []).filter((x) => x.k === 'item' || x.k === 'disposition') });
 
-/** What the script that writes the stage sets on an actor besides, which no table names. Each friend's contract with their own Calvus
- *  runs out by itself (30 days): for both here. */
-const SCRIPT_LOCALS: Record<string, [string, string, number][]> = { 'merc_calvus:10': [['calvus horatius', 'companion', 0]] };
+/** What the script that writes the stage sets on an actor besides, which no table names, for both here: each friend's contract with
+ *  their own Calvus runs out by itself (30 days); Denegor's death script runs for whoever shares the death. (A friend without it
+ *  is thanked by Hession for sparing him, MS_Bouncer 110: an end too.) */
+const SCRIPT_LOCALS: Record<string, [string, string, number][]> = { 'merc_calvus:10': [['calvus horatius', 'companion', 0]], 'ms_bouncer:40': [['hession', 'hessdeath', 1]] };
 
 /** `n` plays the step; what they hear instead of the planned line is said back when that ends it. */
 function play(r: R, q: string, n: string, s: Step): string | null {
@@ -62,22 +65,23 @@ function play(r: R, q: string, n: string, s: Step): string | null {
     r.write(n, q, s.stage);
     return null;
   }
-  const topic = s.topic ?? 'greeting', heard: string[] = [];
-  const say = (choice?: number): ReturnType<R['ask']> => {
-    const a = r.ask(n, s.npc!, topic, s.cell!, choice);
-    if (a.info !== null) r.apply(n, a.result ?? '', s.npc);
-    r.st[n]!.talked.add(s.npc!);
-    return a;
+  const topic = s.topic ?? 'greeting', npc = s.npc!;
+  const say = (a: ReturnType<R['ask']>, on: string): void => {
+    r.apply(n, a.result ?? '', npc);
+    r.st[n]!.talked.add(npc);
+    const m = menuOf(on, String(a.info), a.result, r.openMenu(n, npc));
+    if (m) r.menu(n, npc, m); else if (r.openMenu(n, npc)) r.menu(n, npc);
   };
-  if (s.topic) { const hello = r.ask(n, s.npc!, 'greeting', s.cell!); if (hello.info !== null) r.apply(n, hello.result ?? '', s.npc); if (/^\s*goodbye/im.test(hello.result ?? '') && (r.stage(n, q) ?? -1) < s.stage) heard.push(`greeting ${hello.info} says goodbye`); }
-  for (let i = 0; i < 6 && (r.stage(n, q) ?? -1) < s.stage; i++) {
-    const a = say();
-    if (String(a.info) !== s.expectInfo) { heard.push(`"${topic}" ${a.info}`); if (heard.length > 1 && heard.at(-2) === heard.at(-1)) break; continue; }
-    let ok = true;
-    for (const c of s.choices ?? []) { const b = say(c.n); if (String(b.info) !== c.expectInfo) { heard.push(`choice ${c.n} ${b.info}`); ok = false; break; } }
-    if (ok) break;
+  let bye = '';
+  if (s.topic && !r.openMenu(n, npc)) { // the greeting comes first, unless a menu left open takes its place
+    const hello = r.ask(n, npc, 'greeting', s.cell!);
+    if (hello.info !== null) say(hello, 'greeting');
+    if (/^\s*goodbye/im.test(hello.result ?? '')) bye = `greeting ${hello.info} says goodbye; `;
   }
-  return (r.stage(n, q) ?? -1) >= s.stage ? null : heard.join(', ') || 'the line writes nothing';
+  // Any other line may come first: what it writes is written, and the topic is asked again.
+  const why = talkStep(s, { ask: (c) => r.ask(n, npc, topic, s.cell!, c), say: (a) => say(a, topic), left: () => r.openMenu(n, npc)?.info, drop: () => r.menu(n, npc),
+    roll: (x) => { r.apply(n, `set random100 to ${x}`, undefined, true); }, through: () => true });
+  return (r.stage(n, q) ?? -1) >= s.stage ? null : bye + (why ?? 'the line writes nothing');
 }
 
 /** Steps that are another way through the quest: with the dagger in the pack (30) nobody sells it to you any more (50); one man

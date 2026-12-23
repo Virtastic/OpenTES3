@@ -31,15 +31,16 @@ const START_SCRIPTS = new Set(['main', 'startup', 'tribunalmain', 'marktrstartsc
 export const storySkip = (): string | false => (MW && ['Tribunal.esm', 'Bloodmoon.esm'].every((f) => existsSync(join(MW!, f))) ? false : 'no retail Morrowind.esm + Tribunal.esm + Bloodmoon.esm');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-let cached: Promise<{ db: Db; tables: any; content: ContentTable; storyKills: Record<string, { quest: string; index: number }[]>; D: any; answer: (db: unknown, q: object) => Ans }> | null = null;
+let cached: Promise<{ db: Db; first: Map<string, [string, { cell: string }]>; tables: any; content: ContentTable; storyKills: Record<string, { quest: string; index: number }[]>; D: any; answer: (db: unknown, q: object) => Ans }> | null = null;
 const data = () => (cached ??= (async () => {
-  const { db, files } = await retail();
+  const { db, files } = await retail(), first = new Map<string, [string, { cell: string }]>(); // record -> where it stands first
+  for (const [k, p] of db.placed.entries()) if (!first.has(p.id)) first.set(p.id, [k, p]);
   const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => any };
   const f = await import('../tools/dialogue-filter.mjs' as string) as { loadDialogue: (f: string[]) => any; answer: (db: unknown, q: object) => Ans };
   const t = scan(files);
   const tables = inWorldOrder(buildEffectTables(t.refEffects, t.quests)), content = ContentTable.defaults();
   content.effectTables = tables as never; content.setStoryKills(t.storyKills); content.setStoryTalk(t.talk);
-  return { db, tables, content, storyKills: t.storyKills as Record<string, { quest: string; index: number }[]>, D: f.loadDialogue(files), answer: f.answer };
+  return { db, first, tables, content, storyKills: t.storyKills as Record<string, { quest: string; index: number }[]>, D: f.loadDialogue(files), answer: f.answer };
 })());
 
 /** What a dialogue result or a script's block writes, read line by line. */
@@ -58,7 +59,7 @@ export function effectsOf(result: string): { journal: [string, number][]; global
 
 /** The two friends, their records in a real PlayerStore, and the server's Quests between them. */
 export async function rig() {
-  const { db, tables: t, content, storyKills, D, answer } = await data();
+  const { db, first, tables: t, content, storyKills, D, answer } = await data();
   const dir = tmpDataDir(), players = new PlayerStore(dir, 'w1'), cells = new CellStore(dir);
   const st: Record<string, State> = {};
   const who = (n: string): Player => ({ id: n === 'a' ? 1 : 2, name: n, accountKey: n, charId: n, rank: 0, inWorld: true, cellKey: '0,0', lastInputAt: Date.now(), peer: { sendEvent: () => undefined } }) as unknown as Player;
@@ -85,7 +86,7 @@ export async function rig() {
   // An object's local is the character's own; it goes through the server, which hands a credited stage's on to the friend
   // (state@c:14127:2, a speaker's flag). `alone`: on the record only, as below.
   const where = (id: string): { cell: string; key: string; ref: ReturnType<typeof clientRef> } | undefined => {
-    const e = [...db.placed.entries()].find(([, p]) => p.id === id) as [string, { cell: string }] | undefined, ref = e && clientRef(e[0]);
+    const e = first.get(id), ref = e && clientRef(e[0]);
     return e && { cell: e[1].cell, ref: ref!, key: `c:${ref!.__refnum.index}:${ref!.__refnum.contentFile}` };
   };
   const setLocal = (n: string, id: string, name: string, v: number, alone = false): void => {
@@ -128,7 +129,13 @@ export async function rig() {
   const away = (n: string, on: boolean): void => { P[n]!.inWorld = !on; };
   /** `n` is there when the friend kills `id`: is it dead for them too, by the server's rule (finding 1180)? */
   const sharesDeath = (n: string, id: string): boolean => P[n]!.inWorld && !content.storyGoesOnWith(id, doc(n).journal ?? {}, [doc(n === 'a' ? 'b' : 'a').journal ?? {}]);
-  return { db, D, tables: t, storyKills, sharesDeath, st, doc, stage, write, apply, ask, setLocal, localsOf, away, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
+  /** The menu a line left open (finding 436), as cutmenu.lua reports it; the server keeps it and hands it to a friend it credits. */
+  const menu = (n: string, npc: string, m?: { topic: string; info: string; quest: string; stage: number }): void => {
+    quests.handleEvent(P[n]!, 'DialogueMenu', new Map<string, unknown>([['npc', npc], ...(m ? [['menu', new Map(Object.entries(m))] as [string, unknown]] : [])]) as never);
+  };
+  /** The menu the next talk with `npc` opens on: while the quest is still at its stage. */
+  const openMenu = (n: string, npc: string): { topic: string; info: string; quest?: string; stage?: number } | undefined => { const m = doc(n).openMenus?.[npc]; return m && (!m.quest || (stage(n, m.quest) ?? 0) === m.stage) ? m : undefined; };
+  return { db, D, tables: t, storyKills, sharesDeath, menu, openMenu, st, doc, stage, write, apply, ask, setLocal, localsOf, away, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
 }
 
 const tagOf = (s: Beat): string => (s.set ? `set ${s.set.map((x) => x.join(' ')).join(', ')}` : `${s.q ?? ''} ${s.stage ?? ''} ${s.name ?? s.npc ?? ''} (${s.by ?? 'a'}, ${s.friend ?? 'credit'})`);

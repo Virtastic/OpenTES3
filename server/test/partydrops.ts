@@ -46,8 +46,7 @@ const BEFORE: Record<string, Record<number, string[]>> = {
 /** Steps the plan has and one character does not play: the other road to the next stage, or the other side's. */
 const NOT_ONE_ROAD: Record<string, number[]> = {
   bm_smugglers: [50], // somebody else in the fort, not Gaea
-  bm_retribution: [50, 70], // the gem as a gift, or stolen; the road played is 60, off his body
-  bm_brodirgrove: [40], // 40 is the first answer, 50 the second of the same menu
+  bm_retribution: [70], // the gem stolen; the road played is 60, off his body (REWORD)
   co_11: [10], // Carnius's; the road played is Falco's
   va_vampmarara: [10], // the plan's speaker sends every vampire away; Marara begins it herself at 20
 };
@@ -55,8 +54,10 @@ const NOT_ONE_ROAD: Record<string, number[]> = {
 const TALKS_ON: Record<string, Record<number, string[]>> = { va_vampchild: { 70: ['killed by your kind', 'vilandon'] }, va_vampcurse: { 20: ['way to escape'] } };
 /** Steps the plan words so that this model cannot play them. */
 const REWORD: Record<string, Record<number, Partial<Step> & Record<string, unknown>>> = {
-  // With the book in the pack he asks in his greeting, before any topic, and the greeting's own lines take the answers.
-  bm_brodirgrove: { 50: { topic: null, forced: true, expectInfo: '18734306931781631090', choices: [{ n: 1, expectInfo: '1527335051386222389' }, { n: 2, expectInfo: '188192166558639640' }] } },
+  // The plan has the gem as a gift (50); here it is taken off his body: a death and its loot are what two friends share.
+  bm_retribution: { 50: { act: 'kill', stage: 60, script: 'sigvatrscript', topic: null, seams: [] } },
+  // Falco's road begins here: the plan has CO_10 and the side from Carnius's step 10, which is left out.
+  co_11: { 30: { seams: [{ k: 'global', name: 'colonyside', value: 1 }, { k: 'journal', quest: 'co_10', value: 100 }] } },
   // His feet are on the border of the cell: whoever walks up to him stands in the next one.
   bm_bearhunt1: Object.fromEntries([45, 50, 60].map((i) => [i, { pos: [-172500, 196100, 984] }])),
 };
@@ -109,7 +110,7 @@ export async function openTable(pick: RegExp): Promise<Table> {
   const ctx = { log: () => {}, sleep: (ms: number) => nap(Math.min(ms, 10)), serverLogSince: (mark: number) => ({ text: text.slice(mark).join('\n'), mark: text.length }), deathsOf: () => 0 };
   let n = 0;
 
-  const joined = async (name: string, again = false): Promise<ModelClient> => { const c = await ModelClient.join(world, name, again); c.keepsMenus = true; return c; };
+  const joined = async (name: string, again = false): Promise<ModelClient> => { const c = await ModelClient.join(world, name, again); c.keepsMenus = c.opensMenus = true; return c; };
   const awake = (c: ModelClient): void => { const p = world.server.roster.get(c.playerId); if (p) p.lastInputAt = Date.now(); };
   /** That script, on this player's own game: without its report the server, once somebody else has made it, holds the speaker for
    *  absent in this one's world, and rightly. Somebody they have a fact of their own about (dead, switched off) stays as they are. */
