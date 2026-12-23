@@ -7756,16 +7756,43 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              // folder would drag in whatever else lives there. showDirectoryPicker lets us walk
              // only what we actually want: the plugins/archives at the top level and the five
              // known media folders. Everything else in the folder is never even enumerated.
-             async function pickFolderTargeted(){
-               var root = await window.showDirectoryPicker({ id:'mwdata', mode:'read' });
+             // Finding 2158: Data Files itself, the folder around it, or one up to three above it, as in single player (1085).
+             // The folder that holds most of what is asked for wins, then the highest one, then "Data Files": an old copy in a
+             // backup folder is not taken for the game. Only names are read on the way.
+             var isAsked = function(n){ n = n.toLowerCase(); return fileNeeded.some(function(f){ return f.name.toLowerCase() === n; }); };
+             var betterFolder = function(a, b){ // { has, depth, name }: is a the better one?
+               if (!b || a.has !== b.has) return a.has > (b ? b.has : 0);
+               if (a.depth !== b.depth) return a.depth < b.depth;
+               return /^data files$/i.test(a.name) && !/^data files$/i.test(b.name);
+             };
+             async function findAsked(root){
+               var best = null;
+               for (var level = [root], d = 0; d <= 3 && level.length; d++){
+                 var next = [];
+                 for (const h of level){
+                   var has = 0, files = {};
+                   try {
+                     for await (const ent of h.entries()){
+                       if (ent[1].kind === 'directory'){ if (/^data files$/i.test(ent[0])) next.unshift(ent[1]); else if (next.length < 500) next.push(ent[1]); }
+                       else if (isAsked(ent[0])){ has++; files[ent[0].toLowerCase()] = ent[1]; }
+                     }
+                   } catch(e){ if (h === root) throw e; }
+                   var c = { h: h, files: files, has: has, depth: d, name: h.name };
+                   if (has && betterFolder(c, best)) best = c;
+                 }
+                 if (best && best.has >= fileNeeded.length) break;
+                 level = next;
+               }
+               return best || { h: root, files: {} };
+             }
+             async function pickFolderTargeted(dir){
+               var found = await findAsked(dir), root = found.h;
                var out = [], notFound = [];
-               // ASK FOR EXACTLY WHAT THE SERVER LISTED — by name, one handle at a time. The
-               // top level is never enumerated, so a stray mod, a save, or an unrelated file
-               // sitting next to Morrowind.esm is not merely filtered out, it is never seen.
+               // ASK FOR EXACTLY WHAT THE SERVER LISTED — by name, one handle at a time: a stray mod, a
+               // save, or an unrelated file sitting next to Morrowind.esm is never opened.
                for (const row of fileNeeded){
-                 var fh;
-                 try { fh = await root.getFileHandle(row.name); }
-                 catch(e){ notFound.push(row.name); continue; }
+                 var fh = found.files[row.name.toLowerCase()];
+                 if (!fh){ notFound.push(row.name); continue; }
                  var f = await fh.getFile(); f.__rel = row.name; out.push(f);
                }
                // Media: only the folders the server actually asked for ("Music/" -> Music),
@@ -7792,7 +7819,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                append('[locker] folder picker opened (' + (window.showDirectoryPicker ? 'directory' : 'input') + ')');
                if (!window.showDirectoryPicker){ dirInput.click(); return; } // older browser fallback
                var res;
-               try { res = await pickFolderTargeted(); }
+               try {
+                 var dir = await window.showDirectoryPicker({ id:'mwdata', mode:'read' });
+                 // Finding 2158: many folders take a while to look through; the same words as for Firefox's list, and no second picker.
+                 wiz.note('Reading your folder…',''); busy=true; pick.disabled=true;
+                 res = await pickFolderTargeted(dir);
+               }
                catch(e){
                  if (e && e.name === 'AbortError'){ append('[locker] folder picker cancelled'); return; }
                  // Chromium refuses folders inside system locations (Program Files, Windows, …).
@@ -7804,6 +7836,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  }
                  wiz.note('Could not read that folder: '+(e&&e.message||e),'err'); return;
                }
+               finally { busy=false; pick.disabled=false; }
                var list = res.files;
                if (!list.length){
                  wiz.note('Nothing this server needs is in that folder. Pick the folder that holds Morrowind.esm (usually "Data Files").','err');
@@ -7958,6 +7991,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    if (names.length){ packable = {}; names.forEach(function(n){ packable[String(n).toLowerCase()] = 1; }); }
                  }
                } catch(e){ append('[locker] media manifest unavailable ('+(e&&e.message||e)+') — packing unfiltered','err'); }
+               var spot=function(f){ return (f.__rel||f.webkitRelativePath||f.name||'').replace(/\\/g,'/').split('/'); };
+               var folders={}, from=null; // the same choice as findAsked, over the list the browser made
+               list.forEach(function(f){ var p=spot(f), n=p.pop(), k=p.join('/');
+                 if (isAsked(n)) (folders[k]=folders[k]||{ key:k, has:0, depth:p.length, name:p[p.length-1]||'' }).has++; });
+               Object.keys(folders).forEach(function(k){ if (betterFolder(folders[k], from)) from=folders[k]; });
                list.forEach(function(f){
                  // __rel: set by the targeted showDirectoryPicker walk. webkitRelativePath:
                  // the <input webkitdirectory> fallback. name: a plain multi-file pick.
@@ -7973,7 +8011,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    }
                    // Finding 2059: a picker without folder access (Firefox) hands over everything; read what was asked for.
                    else if (needed.some(function(r){ return r.name.slice(-1)==='/' && m[1].toLowerCase().indexOf(r.name.toLowerCase())===0; })) loose.push({ path:m[1], file:f });
-                 } else if (wanted[base.toLowerCase()] && /\.(esm|esp|bsa|omwaddon)$/i.test(base)){
+                 } else if (wanted[base.toLowerCase()] && /\.(esm|esp|bsa|omwaddon)$/i.test(base) && from && spot(f).slice(0,-1).join('/')===from.key){
                    core[base.toLowerCase()]=f; // canonical spelling comes from the manifest
                  }
                });
