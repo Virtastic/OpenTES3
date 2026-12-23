@@ -69,7 +69,7 @@ release head. The scenario files of s2132 and s2193 were newer than the images.
 |---|---|---|---|---|
 | s2169 | 1460 (OT3-2661, urgent) | PASS, 1 of 1, 168.0 s | `e3-on.out` 90 to 92 | |
 | s2193 | 1527 to 1530 (OT3-2744, 2747, 2748, 2758) | PASS, 4 of 4, 184.2 s | `n0laid2-on.out` 86 to 91 | 3 of 4: 1530 not judged, the test's window was too small for the inventory (`n0laid.out` 82 to 87) |
-| s2132 | 1302, 1303 (OT3-2432, 2444) | PASS, 2 of 2, 138.6 s | `n6world4-on.out` 69 to 72 | 1302 failed twice (`m4small-on.out` 232, `n6world3.out` 64). According to the commits that mended the scenario: first its own way of dropping a thing, then a thief who was killed before the third drop (`38c4e8237`) |
+| s2132 | 1302, 1303 (OT3-2432, 2444) | PASS, 2 of 2, 138.6 s | `n6world4-on.out` 69 to 72 | 1302 failed twice (`m4small-on.out` 232, `n6world3.out` 64). Both times the scenario: first its own way of dropping a thing (`31b90e46e`), then the thief was killed before the third drop (`n6world3.out` 114 and 115: `player.death` and `respawn.sent` at 07:06:27; mended in `38c4e8237`) |
 | s2033 | 550, 552, 652, 743, 903 pass; 746 not judged | FAIL, 5 of 6, 440.1 s | `m2restart-on.out` 53 to 87 | |
 
 s2033: the server never heard that the pack rat was told to stay, so there is no verdict on 746. For 550 the character had 2 quests, 3 topics, one kill and a
