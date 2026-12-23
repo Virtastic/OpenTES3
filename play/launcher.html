@@ -32,6 +32,7 @@
  .mw .btn:hover, .mw .btn:focus-visible{color:var(--mw-text-over); background:rgba(70,55,34,.8); text-decoration:none}
  .mw .btn:active{color:var(--mw-text-pressed); background:rgba(20,15,9,.9);
    border-top-color:var(--mw-frame-lo); border-left-color:var(--mw-frame-lo); border-right-color:var(--mw-frame-hi); border-bottom-color:var(--mw-frame-hi)}
+ #sv-file:focus-visible + .btn{outline:1px solid var(--mw-text-over); outline-offset:2px}
  .mw .btn[disabled]{color:var(--mw-text-disabled); opacity:.55; cursor:default}
  .mw .btn-primary{color:var(--mw-text-over); border-color:var(--mw-frame-hi); box-shadow:0 0 0 1px var(--mw-frame-outer)}
  .mw .btn-primary:hover, .mw .btn-primary:focus-visible{color:var(--mw-text-pressed)}
@@ -90,7 +91,10 @@
  .cs-wrap{margin:0 auto; width:min(540px,100%)}
  .cs-wrap > .mw-window, .door-col > .mw-window{animation:fade .18s ease}
  .cs-sub{margin:0 0 10px; text-align:center; color:var(--mw-text-disabled); font-size:16px}
- .mw .cs-grid{padding:0; max-height:min(50vh,430px); overflow-y:auto}
+ /* Finding 2048: as high as leaves Play on the screen (400 px: what stands above the list and below it), whatever number of
+    characters; and a low window, a laptop at 200 %, has no room for the name over the page. */
+ .mw .cs-grid{padding:0; max-height:clamp(150px, calc(100vh - 400px), 430px); overflow-y:auto}
+ @media (max-height:480px){ .cs-page .mw-masthead, #ob-bd .mw-masthead{display:none} }
  .cs-grid > .note{padding:10px; margin:0}
  .cs-tile{position:relative; display:flex; align-items:center; gap:12px; padding:8px 10px; cursor:pointer; color:var(--mw-text);
    border-bottom:1px solid rgba(46,36,22,.8); user-select:none}
@@ -361,8 +365,8 @@
     <div id="sv-groups"></div>
     <div class="sv-acts">
       <button id="sv-all" class="btn btn-ghost" type="button">Download all (.zip)</button>
+      <input id="sv-file" class="mw-sr" type="file" accept=".omwsave" multiple aria-label="Import a save">
       <label class="btn btn-ghost" for="sv-file">Import a save</label>
-      <input id="sv-file" type="file" accept=".omwsave" multiple hidden>
     </div>
     <!-- OT3-1063: players moving from the old site (its /export-save page) import here. -->
     <p class="sv-from"><a id="sv-from" href="/import-save">Coming from morrowind.virtastic.app?</a></p>
@@ -433,7 +437,7 @@
     <p><b id="cd-name"></b> and everything they have done will be
        <span class="warn">permanently deleted</span>: their journal, inventory and progress.
        This cannot be undone.</p>
-    <p class="note" id="cd-note"></p>
+    <p class="note" id="cd-note" role="status" aria-live="polite"></p>
     <div class="mw-msgbox-buttons">
       <button id="cd-confirm" class="btn cs-danger" type="button">Delete forever</button>
       <button id="cd-cancel" class="btn btn-ghost" type="button">Cancel</button>
@@ -508,6 +512,17 @@
    location.reload();
  });
  /*END BACKTODOOR*/
+ /*BOXKEYS*/
+ // Finding 2048: Tab walked out of an open box into the page behind it, and on past the last button to the browser's own bar.
+ document.addEventListener('keydown', function(e){
+   const box = e.key === 'Tab' && document.querySelector('.modal-bd.show');
+   if (!box) return;
+   const can = [...box.querySelectorAll('button,a[href],input')].filter((x) => !x.disabled && x.getClientRects().length);
+   const at = can.indexOf(document.activeElement), to = e.shiftKey ? at - 1 : at + 1;
+   if (!can.length || (at >= 0 && to >= 0 && to < can.length)) return; // the browser's own next one
+   e.preventDefault(); can[e.shiftKey ? can.length - 1 : 0].focus();
+ });
+ /*END BOXKEYS*/
 
  // bootSingle(source): SINGLE PLAYER (OT3-293), beside bootGame(). Never a world, never a
  // ticket: the URL OmwChooser.singleUrl builds carries no mp, mphome or mpticket key.
@@ -682,7 +697,12 @@
      const play = $('cs-play');
      let pick = null;
      function select(sel, act, label){
-       grid.querySelectorAll('.cs-tile').forEach((r) => r.setAttribute('aria-selected', r === sel ? 'true' : 'false'));
+       // Finding 2048: Tab stops at the selected row alone and the arrows go from row to row, as in any list. Every row had been a stop
+       // and a stop selects, so on the way to Play it always ended on "New character", and Play made one.
+       grid.querySelectorAll('.cs-tile').forEach((r) => {
+         r.setAttribute('aria-selected', r === sel ? 'true' : 'false');
+         const del = r.querySelector('.del'); r.tabIndex = r === sel ? 0 : -1; if (del) del.tabIndex = r.tabIndex;
+       });
        pick = act; play.disabled = !act; play.textContent = label || 'Play';
      }
      play.onclick = () => { if (pick) pick(); };
@@ -712,7 +732,8 @@
        cnote.textContent = ''; cnote.className = 'note';
        ok.disabled = false;
        const esc = (e) => { if (e.key === 'Escape') close(); };
-       const close = () => { cbd.classList.remove('show'); document.removeEventListener('keydown', esc); ok.onclick = null; cancel.onclick = null; };
+       const opener = document.activeElement;
+       const close = () => { cbd.classList.remove('show'); document.removeEventListener('keydown', esc); ok.onclick = null; cancel.onclick = null; if (opener && opener.focus) opener.focus(); };
        cancel.onclick = close;
        // Finding 1945: Escape and a click beside the box are "no", as in the other boxes here.
        cbd.onclick = (e) => { if (e.target === cbd) close(); };
@@ -787,6 +808,7 @@
            + '<div class="meta">' + meta + '</div></div>';
          t.querySelector('.ava').textContent = (c.name || '?').trim().charAt(0).toUpperCase();
          t.querySelector('.nm').textContent = c.name;
+         t.setAttribute('aria-label', c.name + ', ' + (c.needsChargen ? 'creation unfinished' : 'level ' + (c.level || 1) + ', played ' + last));
          t.title = c.name;
          // Delete (trash can, at the row's end). Stops the click from also selecting the character.
          const del = document.createElement('button');
@@ -810,7 +832,10 @@
          grid.appendChild(nt);
        }
        if (first) select(first, firstAct, 'Play');
-       if (chars.length === 0) { if (again) select(nt, showCreate, 'Create character'); else showCreate(); }
+       // Finding 2048: the keyboard starts on the selected row (Enter plays); it started nowhere, a page of Tabs away.
+       if (first && (!document.activeElement || document.activeElement === document.body)) first.focus({ preventScroll: true });
+       if (chars.length === 0) { if (again) { select(nt, showCreate, 'Create character'); nt.focus(); }
+         else showCreate(); }
      }
      // OT3-395: the data-rights buttons. Export fetches with the Bearer header (a plain link
      // cannot carry it) and saves the JSON; delete is typed-confirm and permanent.

@@ -52,6 +52,7 @@
 
   const note = (msg, kind = '') => {
     const el = $('#note');
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status'); // finding 2048: read out, as it was not
     el.className = `note ${kind}`;
     el.innerHTML = msg;
     el.hidden = !msg;

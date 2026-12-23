@@ -218,3 +218,13 @@ test('2046: Play says what stopped it in a sentence, and what is closed for work
   for (const error of ['bad json', 'bad request', 'internal error', 'internal', undefined])
     assert.deepEqual(await play(error ? 500 : 400, { error }), ['Could not open the world', 'Something went wrong on the server. Try again in a minute.'], String(error));
 });
+
+// Finding 2048: every row was a stop for Tab and a stop selects, so on the way to Play it ended on "New character", and Play made one.
+test('2048: Tab stops at the selected character alone; Play stays theirs', opts, async () => {
+  const p = page(AGAIN, { 'GET /auth/characters': { body: { max: 8, characters: [1, 2, 3].map((i) => ({ id: `c${i}`, name: `N${i}`, level: i, lastPlayedAt: i === 2 ? 9 : 1 })) } } }); await p.settle();
+  const rows = p.$('cs-grid').children as (El & { tabIndex: number })[];
+  assert.deepEqual(rows.map((r) => r.tabIndex), [-1, 0, -1, -1], 'played last, selected first');
+  assert.equal(p.$('cs-play').textContent, 'Play');
+  rows[3]!.onclick!(); assert.deepEqual(rows.map((r) => r.tabIndex), [-1, -1, -1, 0]);
+  assert.equal(p.$('cs-play').textContent, 'Create character', 'only when the player chose that row');
+});
