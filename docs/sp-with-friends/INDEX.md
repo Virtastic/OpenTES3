@@ -4,6 +4,7 @@ The living log of every defect found by the OT3-1063 standing agents: problems t
 or the browser cause in a game that Morrowind made for one player on a desktop.
 
 Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
+All magic effects in one table, with how far each is checked: [magic-table.md](magic-table.md).
 
 Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones up to
 cf0b4af8a on ot3-fan-sp1063d (built on it; cherry-picked into OpenTES3 by d302fd67a); from ffa9d5179 on, on
