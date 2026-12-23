@@ -101,6 +101,9 @@ test(`finding 2340: ${PEOPLE} people in one quest room at the same time: each ha
   const people: Soul[] = [];
   for (let k = 0; k < PEOPLE; k++) { const u = new Soul(world, `Guest ${String.fromCharCode(65 + Math.floor(k / 26))}${String.fromCharCode(65 + (k % 26))}`); await u.create(HOME); people.push(u); }
   for (let k = 0; k + 1 < PEOPLE; k += 8) { world.server.social.partyInvite(people[k]!.me, people[k + 1]!.me.accountKey); world.server.social.partyAccept(people[k + 1]!.me, people[k]!.me.accountKey); }
+  // All on the errand for the puzzle box: its script hands a click on only from there (finding 2412), earlier clicks get no answer.
+  for (const u of people) u.c.sendEvent('JournalEntry', { questId: 'A1_2_AntabolisInformant', index: 1 });
+  assert.ok(await until(() => people.every((u) => Object.entries(world.server.playerStore.getCached(u.me.charId)?.journal ?? {}).some(([q, i]) => q.toLowerCase() === 'a1_2_antabolisinformant' && Number(i) >= 1))), 'everybody has been sent for the box');
   const epochs = new Map<string, number>(), stop = answers(epochs), counts = new Map<string, number>();
   for (const [cell, things] of cells) {
     people[0]!.go(cell); await fence(people[0]!.c);
