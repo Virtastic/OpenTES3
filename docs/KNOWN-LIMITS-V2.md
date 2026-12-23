@@ -132,3 +132,14 @@ and rare; accepted for the beta (coordinator decision, product calls delegated b
 
 Friends who lead out the same NPC one after the other, and lose it each time, all find its gear each time. It is worth 33 gold at most (Mitanne
 Limax's clothes; the slaves 23 or less): only the 155 followers no quest names are concerned, by their retail records.
+
+## OT3-1063: where enemies and townspeople differ from the original on purpose (written down 2026-12-23)
+
+This is how it is built. The maintainer has not been asked about each; every one is a question of balance or taste, so none was changed.
+
+| behaviour | original | here |
+|---|---|---|
+| whom an enemy attacks | the nearest of its enemies | who has done it the most harm (threat table, `[aggro]`, OT3-1077): it changes over at 110 % close by and 130 % from afar. Guards, people on a chase and those who fight somebody with a bounty go by the nearest |
+| an enemy whose players have all gone (farther than 4,096 u, another room, dead, unseen for 10 s) | keeps its wounds and its anger | calms down and is whole again (`resetHeal = true`) |
+| somebody who strolls past and greets you | stops and turns to you | speaks and walks on: they are the same person for everybody. Whoever stands still turns to you, on your page only |
+| outdoors with players in about 15 places and more | every walker plans over the navmesh | beyond the players' circles they walk by the path grid or straight on (finding 1750). Twice the tiles (4,096 of 1,024 polygons) would be possible, for about 14 MB more for each body size, computed |
