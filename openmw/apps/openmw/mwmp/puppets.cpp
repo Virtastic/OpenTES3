@@ -766,6 +766,15 @@ namespace MWMP
         return it == avatars().end() ? 0 : it->second;
     }
 
+    namespace
+    {
+        ArrestForwards<ESM::RefNum>& arrestForwards()
+        {
+            static ArrestForwards<ESM::RefNum> f;
+            return f;
+        }
+    }
+
     void setAvatarBounty(ESM::RefNum ref, int bounty)
     {
         // Only for a KNOWN avatar: a bounty arriving for a body that has not been marked yet
@@ -774,6 +783,8 @@ namespace MWMP
         if (it == avatars().end() || it->second == bounty)
             return;
         it->second = bounty;
+        if (bounty <= 0)
+            arrestForwards().paid(ref); // finding 1865: the next crime is an arrest again, however soon
         // Logged because it is the far end of a long chain -- the owner's crime level, their
         // client's CrimeUpdate, the server relay, and this registry -- and when a guard fails to
         // react it is the one place that says whether the bounty ever arrived at all.
@@ -1240,12 +1251,6 @@ namespace MWMP
             static std::vector<Arrest> v;
             return v;
         }
-        std::map<ESM::RefNum, std::chrono::steady_clock::time_point>& lastArrestAt()
-        {
-            static std::map<ESM::RefNum, std::chrono::steady_clock::time_point> m;
-            return m;
-        }
-        constexpr auto sArrestCooldown = std::chrono::seconds(8);
     }
 
     namespace
@@ -1271,12 +1276,8 @@ namespace MWMP
         // OT3-1083: every arrival opens the guard's prompt window, the rate-limited forward or
         // not -- in single player the arrival IS the dialogue, so no blow lands before it.
         arrestPrompts().reached(avatar, guard, promptClock());
-        const auto now = std::chrono::steady_clock::now();
-        auto& at = lastArrestAt();
-        const auto it = at.find(avatar);
-        if (it != at.end() && now - it->second < sArrestCooldown)
+        if (!arrestForwards().due(avatar, promptClock()))
             return;
-        at[avatar] = now;
         if (arrests().size() >= sMaxPending)
             return;
         arrests().push_back({ avatar, guard });

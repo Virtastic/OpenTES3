@@ -66,6 +66,32 @@ namespace MWMP
     private:
         std::map<std::pair<Ref, Ref>, double> mAt;
     };
+
+    // One arrest window a player: several guards reach a wanted player within moments, and the arrivals of
+    // kArrestForwardSec after the first are not sent on. Finding 1865: a paid fine ends that wait. Without it the next
+    // theft beside the same guard, a few seconds after paying, was an arrival nobody heard of, and for less than
+    // iCrimeThreshold a guard does not come a second time.
+    constexpr double kArrestForwardSec = 8.0;
+
+    template <class Ref>
+    class ArrestForwards
+    {
+    public:
+        // A guard reached `avatar` at `now`: is its player told?
+        bool due(const Ref& avatar, double now)
+        {
+            const auto it = mAt.find(avatar);
+            if (it != mAt.end() && now - it->second < kArrestForwardSec)
+                return false;
+            mAt[avatar] = now;
+            return true;
+        }
+
+        void paid(const Ref& avatar) { mAt.erase(avatar); }
+
+    private:
+        std::map<Ref, double> mAt;
+    };
 }
 
 #endif
