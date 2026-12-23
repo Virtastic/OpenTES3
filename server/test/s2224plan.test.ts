@@ -5,8 +5,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { MW, SCEN_DIR } from './esmfacts';
+import { clientLogRoute } from '../src/net/http';
 
 const NAME = 's2224-what-live-players-could-not-see.mjs', FILE = join(SCEN_DIR, NAME), WG = join(SCEN_DIR, '..', 'webgpu');
 const PAGE = join(SCEN_DIR, '..', '..', 'play', 'index.html');
@@ -120,6 +123,36 @@ test('s2224: the page\'s own last line is read; none, a loss or another renderer
   assert.equal(rawMiss(''), '');
   assert.match(rawMiss(early), /^\[miss\] tex=0 .* now=0$/);
   assert.match(rawMiss(page() + early), /^\[miss\] tex=0 .* end=1$/, 'the whole line');
+});
+
+test('s2224: the page\'s log lines are passed on to the server that takes them, and nothing else is; a taken address is not judged', opts, async (t) => {
+  const { logRoad, NotJudged } = await import(FILE);
+  const asked: string[] = [], server = createServer((q, r) => {
+    asked.push(`${q.method} ${q.url}`);
+    if (!clientLogRoute(q, r, q.url!)) { r.writeHead(200); r.end(); }
+  });
+  const spare = createServer();
+  const listen = async (s: typeof server) => { await new Promise<void>((res) => s.listen(0, '127.0.0.1', res)); return (s.address() as AddressInfo).port; };
+  const port = await listen(server), at = await listen(spare);
+  t.after(() => { server.closeAllConnections(); server.close(); spare.close(); });
+  const was = process.env['OPENMW_MP_UPSTREAM'];
+  process.env['OPENMW_MP_UPSTREAM'] = `127.0.0.1:${at}`;
+  t.after(() => { if (was === undefined) delete process.env['OPENMW_MP_UPSTREAM']; else process.env['OPENMW_MP_UPSTREAM'] = was; });
+  await assert.rejects(logRoad(port), (e: Error) => e instanceof NotJudged && /no stand-in at 127\.0\.0\.1/.test(e.message));
+  await new Promise((res) => spare.close(res));
+  const said: string[] = [], write = process.stdout.write;
+  process.stdout.write = ((x: Any, ...rest: Any[]) => { said.push(String(x)); return (write as Any).call(process.stdout, x, ...rest); }) as typeof write;
+  t.after(() => { process.stdout.write = write; });
+  const road = await logRoad(port);
+  t.after(() => road.close());
+  const post = async (path: string, body: string) => (await fetch(`http://127.0.0.1:${at}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status;
+  const line = '[miss] tex=0 mesh=0 gpu=0/20 webgpu 101s land=0 run=0 wait=0 now=0 end=1';
+  assert.equal(await post('/clientlog', JSON.stringify({ session: 'x', lines: [line] })), 204);
+  assert.equal((await import(FILE)).endLine(said.join('')).windows, 20, 'the server\'s own log line is the one the scenario reads');
+  assert.equal(await post('/clientlog', 'no json'), 400, 'the server\'s own answer comes back');
+  assert.equal(await post('/auth/ticket', '{}'), 502);
+  assert.equal((await fetch(`http://127.0.0.1:${at}/worlds`)).status, 502);
+  assert.deepEqual(asked, ['POST /clientlog', 'POST /clientlog']);
 });
 
 test('s2224: parchment passes, a black page or a dropped texture fails, a journal that did not open is not judged', opts, async () => {

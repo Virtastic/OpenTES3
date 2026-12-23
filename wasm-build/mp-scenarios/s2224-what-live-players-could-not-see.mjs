@@ -7,17 +7,21 @@
 //         material a worn or held thing of the game has. Each outfit is worn in the world, then on the figure of the inventory
 //         window: no shader is missing or stood in for, no draw is left out, the figure is there, the page stays on WebGPU.
 //   1680  (OT3-2979) What a page lacked is in the server's log when the player leaves: the "[miss] ... end=1" line arrives and
-//         holds zeros for this session. That is the line the release is judged by.
+//         holds zeros for this session. That is the line the release is judged by. The page posts its lines to its own origin, and
+//         the harness's play server hands them on to an address where nobody listens: logRoad() stands there for this step and passes
+//         them to the scenario's server (first run, 65b8c54f: FAIL for want of it). A line of our own goes first to prove the road.
 //   664   (OT3-1983; 16 live sessions, 15 of them on WebGPU) The pages of books in the free demo: the journal's page is a
 //         compressed texture of 500 x 256. Once on each renderer: the page is parchment and the engine did not drop it.
 // NOT JUDGED, never a fail, when the test did not get there: a thing not on or the inventory not open in 30 s, no numbers from the engine,
-// under 6 windows counted, a demo that does not start, a journal that does not open. One place not judged leaves its finding so.
+// under 6 windows counted, no road from the page to the server's log, a demo that does not start, a journal that does not open. One place not judged leaves its finding so.
 // NOT HERE: a card without EXT_clip_control (s1999), a real enchantment's sparkle (only that it is drawn), Firefox.
-// RETAIL DATA, the sim peer, a WebGPU container, TEST_HOOKS (equip:, cam:3p, ui:). About 8 minutes, a guess. Unrun at commit time.
+// RETAIL DATA, the sim peer, a WebGPU container, TEST_HOOKS (equip:, cam:3p, ui:). About 8 minutes, a guess.
+// RUN: 65b8c54f, 23 December: 1681 and 664 PASS, 1680 as above; 1680 with logRoad() is unrun at commit time.
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s2224 ... bash ci/jenkins/run-harness.sh
 // Out: harness-out/s2224/<outfit>-worn.png, <outfit>-figure.png, book-<renderer>-<before|after>.png
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodePng } from '../image-diff.mjs';
@@ -48,6 +52,7 @@ export const OUTFITS = {
 /** The left page of the journal, which is empty in a new game. */
 export const PAGE_BOX = { x: 0.34, y: 0.3, w: 0.11, h: 0.3 };
 const STEP = 60_000;
+const ROAD = 's2224: is there a road from the page to the log';
 const SPACE = { key: ' ', code: 'Space', keyCode: 32, text: ' ' };
 const JOURNAL = { key: 'j', code: 'KeyJ', keyCode: 74, text: 'j' };
 const mode = (want) => `String(window.omw.state.uiMode||"none") === "${want}"`;
@@ -81,6 +86,32 @@ export function endLine(log) {
   if (!all.length) return null;
   const [, tex, mesh, gpu, windows, renderer, land, run, wait, now] = all.at(-1);
   return { tex: +tex, mesh: +mesh, gpu: +gpu, windows: +windows, land: +land, run: +run, wait: +wait, now: +now, renderer };
+}
+
+/**
+ * Stands where the play server hands the page's multiplayer paths to, and passes POST /clientlog on to the server at `port`; all else
+ * is answered 502, as when nobody stands there. NotJudged when the address is taken. Returns { close }.
+ */
+export async function logRoad(port) {
+  const [host, at] = String(process.env.OPENMW_MP_UPSTREAM || '127.0.0.1:8080').split(':');
+  const gate = createServer((q, r) => {
+    const parts = [];
+    q.on('data', (d) => parts.push(d));
+    q.on('end', async () => {
+      let status = 502;
+      if (q.method === 'POST' && q.url.split('?')[0] === '/clientlog') {
+        try {
+          const up = await fetch(`http://127.0.0.1:${port}/clientlog`, { method: 'POST', headers: { 'content-type': q.headers['content-type'] || 'application/json' }, body: Buffer.concat(parts), signal: AbortSignal.timeout(10_000) });
+          status = up.status;
+        } catch { /* the server is away: 502 */ }
+      }
+      r.writeHead(status, { connection: 'close' });
+      r.end();
+    });
+  });
+  gate.on('upgrade', (q, sock) => sock.destroy());
+  try { await new Promise((res, rej) => { gate.once('error', rej); gate.listen(Number(at), host, res); }); } catch (e) { throw new NotJudged(`no stand-in at ${host}:${at}: ${e.message}`); }
+  return { close() { gate.closeAllConnections?.(); gate.close(); } };
 }
 
 /** The whole "[miss]" line as the page sent it: the one with end=1, else the last of all; '' when there is none. Pure. */
@@ -166,13 +197,20 @@ async function gear(ctx, v) {
     }
   });
   await rounds(ctx, v, 1680, ['leaving the page'], async () => {
-    const { mark } = ctx.serverLogSince(0);
-    await c.eval('window.__omwAllowLeave = true; setTimeout(function(){ location.href = "about:blank"; }, 50); 1');
-    let end = null;
-    for (const by = Date.now() + 20_000; !end && Date.now() < by; await ctx.sleep(1_000)) end = endLine(ctx.serverLogSince(mark).text);
-    const raw = rawMiss(ctx.serverLogSince(mark).text) || rawMiss(ctx.serverLogSince(0).text);
-    ctx.log(`  the page's last line in the server's log: ${raw || 'none'}`);
-    JUDGE[1680](end, raw);
+    ctx.log("SEAM: a stand-in passes the page's log lines on to the server, as the gateway does for a player");
+    const road = await logRoad(ctx.serverPort);
+    try {
+      const { mark } = ctx.serverLogSince(0), since = () => ctx.serverLogSince(mark).text;
+      const posted = await c.evalAsync(`fetch('/clientlog', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: 's2224', lines: [${JSON.stringify(ROAD)}] }) }).then((r) => r.status, (e) => String(e))`);
+      for (const by = Date.now() + 10_000; !since().includes(ROAD) && Date.now() < by;) await ctx.sleep(500);
+      judgedOnly(since().includes(ROAD), `a line of our own did not reach the server's log either (answer ${posted})`);
+      await c.eval('window.__omwAllowLeave = true; setTimeout(function(){ location.href = "about:blank"; }, 50); 1');
+      let end = null;
+      for (const by = Date.now() + 20_000; !end && Date.now() < by; await ctx.sleep(1_000)) end = endLine(since());
+      const raw = rawMiss(since());
+      ctx.log(`  the page's last line in the server's log: ${raw || 'none'}`);
+      JUDGE[1680](end, raw);
+    } finally { road.close(); }
   });
   c.close();
 }

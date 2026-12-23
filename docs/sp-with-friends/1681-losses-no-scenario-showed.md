@@ -12,5 +12,7 @@
 - **Fix (OT3-3246):** scenario s2224. It puts on one enchanted thing for every kind of material that worn and held things of the three
   games have, in the world and on the inventory's figure on WebGPU; reads the page's last line in the server's log; opens the demo's
   journal on both renderers. The materials come from the game's files: a new kind that no outfit has fails the test.
-- **Proof:** `server/test/s2224plan.test.ts`. **s2224 itself has not run yet.**
+- **Proof:** `server/test/s2224plan.test.ts`. s2224 ran once, on 65b8c54f on 23 December: the gear in the world and on the figure PASS (1681), the
+  journal's pages PASS on both renderers (664). The page's last line (1680) FAILED by the scenario's own fault: in the harness the page's
+  lines went to an address where nobody listened. The scenario now passes them on to its server; that part **has not run since**.
 - **Not covered:** the wrong canvas size of Chrome with an NVIDIA card on Linux (OT3-1823, one session): no such card here.

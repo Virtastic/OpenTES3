@@ -46,12 +46,12 @@ for k, v in sorted(c.items()): print(*k, v)'
 | what the player saw | live by default | log line | sessions (players) | fix | proof |
 |---|---|---|---|---|---|
 | explored cells missing on the world map | yes | `[gpu] wgsl miss:` without a name, `e99c0390334dd4ab`, `089591c421cc5b5a` | 272 (246) | OT3-2081 | webgpu-wgsl.test.ts; s2003 passed on 60271e3a |
-| things invisible all session: enchanted gear, items on the inventory figure | yes | `[gpu] wgsl miss: compatibility/objects.*` | 15 | OT3-1800, 1834; 1801 draws with the nearest shader; 1787 goes to WebGL2 | today's list has all 5 shaders they missed; s2224 (1681) puts one thing of each kind of material on, unrun |
+| things invisible all session: enchanted gear, items on the inventory figure | yes | `[gpu] wgsl miss: compatibility/objects.*` | 15 | OT3-1800, 1834; 1801 draws with the nearest shader; 1787 goes to WebGL2 | today's list has all 5 shaders they missed; s2224 (1681) puts one thing of each kind of material on, passed on 65b8c54f |
 | almost the whole world missing | on browsers without `EXT_clip_control` | the same, 8 at once | 4 (3) | OT3-1835 | 6 of the 8 are our shaders with reversed depth off; renderer-select.test.ts; s1999 unrun |
 | the world undrawn after a change under Options | after that change | the same, 6 to 22 at once, `sky.vert` among them | 3 (1) | OT3-1794 | 10 shaders match per-pixel lighting off; `sky.vert` changes only with clustered lighting; webgpupins.test.ts; s1715 unrun |
 | every texture black | on GPUs without S3TC | only `missing-feature:texture-compression-bc` | 45 (19) | OT3-1151 (663) | nos3tc.test.ts; s2148 passed on 60271e3a (verdict 663; the run was red for its harness) |
 | no ground, houses or people outdoors in rain, storm, overcast or a moonless night | on WebGL2 | none | not countable: 98 sessions had a picture on WebGL2 | OT3-2909 (1678) | shadowsamplerdepth1678.test.ts; s2205 failed on the old build as it must, unrun with the fix |
-| book pages and some mod textures missing on WebGL2 | yes | `Compressed osg::Image not a power of two` | 16 (16) | OT3-1983 (664) | nos3tc.test.ts; s2224 (664), both renderers, unrun |
+| book pages and some mod textures missing on WebGL2 | yes | `Compressed osg::Image not a power of two` | 16 (16) | OT3-1983 (664) | nos3tc.test.ts; s2224 (664), both renderers, passed on 65b8c54f |
 | things arriving late, freezes | yes | `[sfs] slow read` | 53 (22) | OT3-1921, 1922, 1677, 2020, 2021 (660, 661, 666, 667, 668) | host tests |
 | the inventory figure on the wrong skeleton | returning players | `Can't find attachment node Tail` | 6 (3) | OT3-2042 (669) | restoredfigure.test.ts; s1911 passed on fa9f1157 |
 | no picture, then WebGL2 | very large canvas | `exceeded maximum texture size` | 2 | OT3-1799, 1892, 1822 | canvasoneowner.test.ts; s1712 passed on 60271e3a |
