@@ -1492,6 +1492,13 @@ export class Social {
   private readonly leadAway = new Map<number, number>(); // party id -> leader first seen offline
   private readonly anchorAway = new Map<number, number>(); // party id -> anchor first seen offline
 
+  /** Finding 1563: until when those who were playing as the last process stopped may still be loading their page (a release: a new engine).
+   *  Their two minutes begin then: the lead went to whoever was back first, for good, and the party's world became another one. */
+  private readonly loading = new Map<AccountKey, number>();
+  expectBack(accounts: Iterable<AccountKey>, loadMs: number): void {
+    for (const a of accounts) this.loading.set(a, this.d.now() + loadMs);
+  }
+
   /** Run on the 2 s tick. Returns the number of parties changed. */
   sweepAwayLeads(): number {
     const grace = this.tuning.partyLeadGraceMs;
@@ -1506,9 +1513,9 @@ export class Social {
       seen.add(party.id);
       const online = (a: AccountKey): boolean => this.presenceOf(a).online;
       const away = (map: Map<number, number>, who: AccountKey): boolean => {
-        if (online(who)) { map.delete(party.id); return false; }
+        if (online(who)) { map.delete(party.id); this.loading.delete(who); return false; }
         const since = map.get(party.id);
-        if (since === undefined) { map.set(party.id, now); return false; }
+        if (since === undefined) { map.set(party.id, Math.max(now, this.loading.get(who) ?? 0)); return false; }
         return now - since >= grace;
       };
       const tell = (m: Msg): void => {
