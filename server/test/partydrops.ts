@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { onLog } from '../src/log';
 import { tmpDataDir } from './helpers';
 import { loadLibs, ModelClient, openWorld, type Plan, type Step, type World } from '../bots/questmodel';
+import { SHARED_OUT } from '../src/core/stuckrepair';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -134,9 +135,21 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     for (const until = Date.now() + 2_000; !fact() && Date.now() < until;) await nap(5);
   };
   const stageOf = (c: ModelClient, plan: Plan): number => c.me.journal[lc(plan.id)] ?? -1;
-  /** Whoever writes a stage by taking a thing has it (the Dwemer cube, the Mazed Band): the stage stands here already, so the runner does not go for it. */
+  /** Whoever writes a stage by taking a thing has it (the Dwemer cube, the Mazed Band; the totem out of its chest): the stage stands here already, so
+   *  the runner does not go for it. */
   const fetched = async (c: ModelClient, s: Step): Promise<void> => {
-    if (s.reach?.takes && !((c.me.items[lc(s.reach.npc)] ?? 0) > 0)) await c.cmd(`give:${lc(s.reach.npc)}`);
+    if (s.act !== 'script' || !s.reach) return;
+    const things = [...(s.reach.takes ? [s.reach.npc] : []), ...(s.seams ?? []).filter((e) => e['k'] === 'item').map((e) => String(e['id']))];
+    for (const id of things) if (!((c.me.items[lc(id)] ?? 0) > 0)) await c.cmd(`give:${lc(id)}`);
+  };
+  /** Enemies a quest counts fell beside a friend, and are dead for them too: their own scripts counted each of them on the friend's page (finding
+   *  1552), and the script that waits for the last one writes the friend's stage, wherever between `from` and it their quest stands. */
+  const countedBeside = async (c: ModelClient, plan: Plan, s: Step): Promise<void> => {
+    const group = SHARED_OUT.find((g) => g.quest === lc(plan.id) && (s.seams ?? []).some((e) => lc((e['counts'] as { name?: string } | undefined)?.name) === g.global));
+    if (!group || !group.dead.every((id) => (c.me.dead[id] ?? 0) >= group.each)) return;
+    if ((c.me.globals[group.global] ?? 0) < group.need) await c.cmd(`gvar:${group.global}:${group.need}`);
+    const at = stageOf(c, plan);
+    if (s.act === 'script' && s.stage !== undefined && at >= group.from && at < s.stage) { await c.cmd(`quest:${plan.id}:${s.stage}`); await taken(c, plan); }
   };
   /** One step of the quest by `c`: null, or why it cannot be played. */
   const step = async (c: ModelClient, plan: Plan, s: Step): Promise<string | null> => {
@@ -206,7 +219,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     let stuck: string | null = null;
     await answer(c, plan);
     for (const s of plan.steps) {
-      // Credited with the find and with nothing after it: the thing still lies there for them (finding 784).
+      // Credited with the find and with nothing after it: the thing still lies there for them (finding 784; questcontainers.test.ts).
       if (s.stage !== undefined && stageOf(c, plan) === s.stage) await fetched(c, s);
       if (s.stage !== undefined && stageOf(c, plan) >= s.stage) continue;
       if (stuck && s.act !== 'talk') continue;
@@ -312,6 +325,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
         if (why && !(s.stage !== undefined && stageOf(lead, plan) >= s.stage)) { bad.push(`the leader cannot play ${s.act} ${s.stage ?? ''}: ${why}`); return bad; }
         await taken(lead, plan);
         if (!gone && s.act === 'kill') await diedBeside(mate, plan, fell, had);
+        if (!gone) await countedBeside(mate, plan, s);
         if (gone) {
           const was = mate;
           mate = await joined(was.name, true);
@@ -388,7 +402,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     let stuck: string | null = null;
     await answer(c, plan);
     for (const s of plan.steps) {
-      // Credited with the find and with nothing after it: the thing still lies there for them (finding 784).
+      // Credited with the find and with nothing after it: the thing still lies there for them (finding 784; questcontainers.test.ts).
       if (s.stage !== undefined && stageOf(c, plan) === s.stage) await fetched(c, s);
       if (s.stage !== undefined && stageOf(c, plan) >= s.stage) continue;
       if (stuck && s.act !== 'talk') continue;
@@ -439,6 +453,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       await taken(lead, plan);
       for (const { m: { c: mate, late }, shut, was, had } of beside) {
         if (s.act === 'kill') await diedBeside(mate, plan, fell, had);
+        if (!shut) await countedBeside(mate, plan, s);
         if (s.stage === undefined || stageOf(mate, plan) >= s.stage || s.act === 'kill' || shut) continue;
         // A script of the place writes it for them too when their quest stands where the leader's stood; a first line of a script asks for more.
         if (s.act !== 'talk' && ((was < 0 && late) || was !== theirs)) continue;
