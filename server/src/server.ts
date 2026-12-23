@@ -1423,6 +1423,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.saveOpenTakes = (player) => { // finding 915
     if (playerStore.getCached(player.charId)) playerStore.update(player.charId, (doc) => { doc.openTakes = savedTakes(player); }, 'sweep');
   };
+  world.tradeGold = (player, cellKey, n) => {
+    if (!player.charId || roster.inWorld().some((p) => p !== player && p.charId === player.charId)) return; // back: that page tells its own
+    playerStore.update(player.charId, (doc) => {
+      const inv = (doc.inventory ??= []), at = inv.find((i) => i.id === GOLD_ID);
+      const left = Math.max(0, (at?.n ?? 0) + n);
+      if (at && left === 0) inv.splice(inv.indexOf(at), 1); else if (at) at.n = left; else if (left > 0) inv.push({ id: GOLD_ID, n: left });
+      markServerInv(doc, [GOLD_ID]);
+    }, 'sweep');
+    log('info', 'world.dropped_barter_paid', { by: player.name, n, cellKey });
+    world.valueMoved?.(player, cellKey); // both halves in one write
+  };
   world.valueMoved = (player, cellKey, credit) => {
     if (player.system || !player.charId || !playerStore.getCached(player.charId)) return;
     let debited: ItemStateDoc[] | undefined;

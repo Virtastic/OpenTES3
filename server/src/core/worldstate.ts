@@ -249,6 +249,7 @@ const GOLD_RESTOCK_HOURS = 24;
 // larger than the unsettled one, so the exceeds_* bounds still hold.
 const GOLD_OPS_PER_MIN = 30;
 const BARTER_PAIR_MS = 20_000;
+const TOLD_BEFORE_MS = 1000; // a pack told this shortly before the BarterDone, its gold changed by as much: that trade's
 // OT3-1063 finding 040: an item op that failed this long before the BarterDone still counts as the
 // trade's own (the client sends the BarterDone first, but a put refused at request time is answered
 // before the BarterDone's lane runs).
@@ -3850,7 +3851,11 @@ export class WorldState {
       // OT3-278 (F1): a LOAD door was activated (a same-cell trapdoor's jump is then explained).
       case 'DoorUsed': if (!player.system) player.lastTeleportDoorAt = Date.now(); break;
       case 'ScriptEffect': this.scriptEffect(player, body); break;
-      case 'BarterDone': this.enqueue(() => this.barterDone(player, body), this.laneOf(body)); break; // OT3-314
+      case 'BarterDone': { // OT3-314
+        const then = { packs: player.packsTold ?? 0, reports: player.itemsReported ?? 0 }, told = player.goldTold;
+        this.enqueue(() => this.barterDone(player, body, then, told), this.laneOf(body));
+        break;
+      }
       case 'ContainerOpen': this.enqueue(() => this.containerOpen(player, body), this.laneOf(body)); break;
       case 'PeerArrowStuck': this.arrowStuck(player, body); break; // OT3-1063 finding 294
       case 'FollowerUsed': this.enqueue(async () => this.followerUsed(player, body), this.laneOf(body)); break; // finding 751
@@ -7243,7 +7248,7 @@ export class WorldState {
   // Checked where the server can check it: the ref is a merchant the server holds a purse for
   // (a ContainerOpen with gold, reach-checked by docAndRef), the lists are bounded, and items
   // bought with nothing sold must have cost gold. A report failing a check credits nothing.
-  private async barterDone(player: Player, body: LTable): Promise<void> {
+  private async barterDone(player: Player, body: LTable, then: { packs: number; reports: number }, told: Player['goldTold']): Promise<void> {
     if (player.system) return;
     const got = await this.docAndRef(player, body, 'BarterDone');
     if (!got) return;
@@ -7271,7 +7276,8 @@ export class WorldState {
     const merchant = doc.containers[ref.key];
     // The purse op that follows (same close, same lane) is checked against this (merchantGold).
     // OT3-1063 finding 040: where, so a session that drops before its purse op is settled here.
-    player.lastBarter = { key: ref.key, gold, at: Date.now(), cellKey, ref };
+    const shown = told !== undefined && Date.now() - told.at <= TOLD_BEFORE_MS && (gold < 0 ? told.by <= gold : told.by >= gold);
+    player.lastBarter = { key: ref.key, gold, at: Date.now(), cellKey, ref, reports: then.reports, ...(shown ? {} : { packs: then.packs }) };
     const why = merchant?.gold === undefined ? 'not_a_merchant'
       : (bought.length > 0 && sold.length === 0 && gold >= 0) ? 'free_goods' : undefined;
     if (why) {
@@ -9047,6 +9053,10 @@ export class WorldState {
    *  merchant ref key, the purse delta applied, when. Spent by the late purse op of a resumed
    *  session (merchantGold), or forgotten after BARTER_PAIR_MS. */
   private readonly droppedBarters = new Map<string, { key: string; delta: number; at: number }>();
+  /** charId -> a trade cut off before any of its goods were heard. */
+  private readonly cutBarters = new Map<string, NonNullable<Player['lastBarter']>>();
+  /** `n` coins of a trade its session never showed go to (or off) the character's record, unless they are back already. */
+  tradeGold?: (player: Player, cellKey: string, n: number) => void;
 
   /**
    * OT3-1063 finding 040: A BARTER WHOSE SESSION DROPPED BEFORE ITS PURSE OP IS SETTLED HERE. The
@@ -9062,27 +9072,46 @@ export class WorldState {
    * needs the client's refund, which the server cannot make for it.
    */
   settleDroppedBarter(player: Player): void {
+    const untold = player.goldUntold;
+    delete player.goldUntold;
+    if (!player.system && untold && untold.n !== 0 && untold.packs === (player.packsTold ?? 0)) this.tradeGold?.(player, untold.cellKey, untold.n);
     const bd = player.lastBarter;
     if (player.system || !bd || !bd.cellKey || !bd.ref || bd.gold === 0) return;
     const cellKey = bd.cellKey;
     const ref = bd.ref;
-    this.enqueue(async () => {
+    const settle = (doc: CellDoc): void => {
       if (player.lastBarter !== bd) return; // its purse op came after all
       const now = Date.now();
       if (now - bd.at > BARTER_PAIR_MS) return;
+      if (!bd.goods && (player.itemsReported ?? 0) === (bd.reports ?? 0)) { // nothing of it was heard: it never was, unless the same page comes back and says the rest
+        if (player.charId) {
+          for (const [k, b] of this.cutBarters) if (now - b.at > BARTER_PAIR_MS) this.cutBarters.delete(k);
+          this.cutBarters.set(player.charId, { key: bd.key, gold: bd.gold, at: now, cellKey, ref });
+        }
+        log('info', 'world.dropped_barter_unsettled', { by: player.name, gold: bd.gold, why: 'no_goods', cellKey });
+        return;
+      }
       const failed = player.containerOpFailed;
       if (failed && failed.key === bd.key && failed.at >= bd.at - DROPPED_BARTER_SLACK_MS) {
         log('info', 'world.dropped_barter_unsettled', { by: player.name, gold: bd.gold, why: 'item_op_failed', cellKey });
         return;
       }
-      const doc = await this.cells.get(cellKey);
       const cont = doc.containers[bd.key];
       if (!cont) return;
       let landed = false;
       this.merchantGold(player, cont, ref, cellKey, -bd.gold, (ok) => { landed = ok; }, true);
+      // The page tells its pack up to a quarter of a second after the trade: cut in between, the record had the thing bought and
+      // the gold it was paid with. (A sale's price waits for finding 1500: a thing just taken and sold came back into the pack.)
+      const due = Math.min(0, bd.gold);
+      if (landed && due !== 0 && bd.packs !== undefined && bd.packs === (player.packsTold ?? 0)) this.tradeGold?.(player, cellKey, due);
       log('info', 'world.dropped_barter_settled', { by: player.name, goldDelta: -bd.gold, landed, cellKey });
       if (landed && player.charId) this.droppedBarters.set(player.charId, { key: bd.key, delta: -bd.gold, at: now });
-    }, cellKey);
+    };
+    // At once when no op of the merchant's cell is under way: a login that takes the character over reads its record in this very
+    // turn, and began with the old gold (finding 1899).
+    const doc = this.queue.idle(cellKey) ? this.cells.getCached(cellKey) : undefined;
+    if (doc) settle(doc);
+    else this.enqueue(async () => settle(await this.cells.get(cellKey)), cellKey);
   }
 
   /** MERCHANT PURSE OP (economy finding 1). The delta is client-stated, so: only a player in
@@ -9098,6 +9127,8 @@ export class WorldState {
     // that same trade, so it is answered as landed and changes nothing (a sale's fall would be
     // refused as no_barter and noted; a purchase's rise would be paid twice).
     if (!player.system && !dropped && !feeOnly && player.charId) {
+      const cut = this.cutBarters.get(player.charId);
+      if (cut && cut.key === ref.key) { this.cutBarters.delete(player.charId); if (Date.now() - cut.at <= BARTER_PAIR_MS) player.lastBarter ??= cut; }
       const d = this.droppedBarters.get(player.charId);
       const bd = player.lastBarter;
       const ownPair = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS;
@@ -9143,6 +9174,7 @@ export class WorldState {
     // A DELTA, not an absolute: deltas from two players at one shared purse commute.
     const purse = this.purseOf(player, cont, cellKey);
     const before = purse.gold ?? 0;
+    const packs = player.packsTold ?? 0;
     // OT3-278 (false-positives F3): the purse FELL = the merchant paid the player that much (a
     // sale): a server-seen gold credit for the inventory budget. From the purse this character
     // sees (economy's per-character view), never more than it holds.
@@ -9188,6 +9220,11 @@ export class WorldState {
     if (anomaly) {
       this.moderationNote?.(player.accountKey, 'merchant_gold_delta');
       log('warn', 'world.merchant_gold_anomaly', { by: player.name, account: player.accountKey, goldDelta, goldOrigin: cont.goldOrigin, cellKey });
+    }
+    if (!player.system && !dropped && goldDelta > 0 && bd && bd.key === ref.key && bd.packs === packs) { // the pack is told after the purse
+      const n = -Math.min(goldDelta, claimed);
+      const had = player.goldUntold?.packs === packs ? player.goldUntold.n : 0;
+      player.goldUntold = { n: had + n, packs, cellKey };
     }
     if (purse !== cont) {
       // This character's own view: nobody else sees it, so nothing is relayed.
@@ -9825,6 +9862,7 @@ export class WorldState {
     // replayed after its seed carries no `pre` (its request-time debit was given back) and is.
     const preDebit = op === 'put' && pre?.debited ? Math.min(n, pre.n ?? 0) : 0;
     if (!player.system) {
+      if (player.lastBarter) player.lastBarter.goods = true;
       const late = op === 'put' && !pre?.debited ? parseNamedStacks(body.get('stacks'), n) : undefined; // OT3-972
       const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -(n - preDebit),
         ...(op === 'take' && moved.length ? { states: moved } : {}), ...(late ? { named: late } : {}) }); // OT3-278; OT3-969: the states move too

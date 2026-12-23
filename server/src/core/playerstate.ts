@@ -2405,6 +2405,8 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   for (const i of out) if (i.id === GOLD) goldAfter += i.n;
   // OT3-1063 finding 222: a fee paid at a service window, or a sale's gold, is that conversation's activity.
   if (goldAfter !== goldBefore && !player.system && player.lastTalkKey !== undefined) ctx.touchTalk?.(player.lastTalkKey, player.id);
+  player.packsTold = (player.packsTold ?? 0) + 1;
+  player.goldTold = { by: goldAfter - goldBefore, at: Date.now() };
   if (goldAfter < goldBefore) {
     const now = Date.now();
     const recent = player.goldPeak && now - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
@@ -2541,6 +2543,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-629: a conjured bound item is no acquisition. Credited, it was folded into the doc by a
   // logout before the next snapshot: a permanent Bound Dagger on relog.
   if (isConjuredBound(id)) return true;
+  if (body.get('script') !== true) player.itemsReported = (player.itemsReported ?? 0) + 1; // finding 1899
   takeArrived(player, id, n); // finding 915
   // OT3-278: what the server already credited into the doc is not credited twice.
   // (OT3-673: a trade's ids are the offer's, lowercase; a report may spell the record its own way.)

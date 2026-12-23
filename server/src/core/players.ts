@@ -265,7 +265,15 @@ export interface Player {
   // Merchant purse check (worldstate.ts merchantGold): this player's last BarterDone (merchant
   // ref key, the player's own gold delta, when), consumed by the purse op that follows it; and
   // the purse-op rate window.
-  lastBarter?: { key: string; gold: number; at: number; cellKey?: string; ref?: ObjRef };
+  // `goods`: something of it has changed hands since; or a report has come (`reports`: itemsReported then). `packs`: packsTold when it was heard; undefined: a declaration just before it had shown its gold already.
+  lastBarter?: { key: string; gold: number; at: number; cellKey?: string; ref?: ObjRef; packs?: number; goods?: true; reports?: number };
+  /** Accepted declarations of the pack in this session, and what the last one said of the gold: a trade whose session ended
+   *  before any showed its price is booked on the record by the server (worldstate.ts settleDroppedBarter). */
+  packsTold?: number;
+  itemsReported?: number;
+  goldTold?: { by: number; at: number };
+  /** Coins of trades the purse has booked and no declaration has shown since (`packs`: packsTold then). */
+  goldUntold?: { n: number; packs: number; cellKey: string };
   // OT3-1063 finding 040: the last of this human's take/put ops that did not land (refused, or
   // parked behind a seed), by container ref key: a dropped session's barter is settled by the
   // server only when none of the trade's item ops failed (worldstate.ts settleDroppedBarter).

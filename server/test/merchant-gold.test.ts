@@ -279,7 +279,9 @@ test('finding 040: a sale whose session dropped before its purse op is settled b
   const a = await joined(server.port, 'Alice');
   assert.equal(await open(a), 500);
   await talk(a);
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_cuirass', n: 1 }] });
   barter(a, 120); // the sale: the purse op never comes (the tab closed)
+  a.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId: ++opSeq, op: 'put', itemId: 'iron_cuirass', n: 1 }); // the goods were heard (finding 1899)
   await server.world.drain();
   a.close();
   await new Promise((r) => setTimeout(r, 200));
@@ -302,6 +304,7 @@ test('finding 040: a dropped purchase raises the purse; a trade with a refused i
   assert.equal(await open(a), 500);
   await talk(a);
   a.sendEvent('BarterDone', { ref: REF, cellKey: '0,0', got: [{ id: 'iron_dagger', n: 1 }], gave: [], gold: -30 });
+  a.sendEvent('PlayerItemAcquired', { id: 'iron_dagger', n: 1 }); // the goods were heard (finding 1899)
   await server.world.drain();
   a.close();
   await new Promise((r) => setTimeout(r, 200));

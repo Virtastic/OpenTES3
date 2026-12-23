@@ -75,6 +75,94 @@ for (const door of ['', 'go house; ']) for (const gold of [-30, 30]) {
     m.c.close();
   });
 }
+// The page's purse op waits for the answers, so a session cut here never sends it: finding 040 settles the purse.
+for (const buy of [true]) for (const heard of [2, 3, 4]) for (const end of ['lose; back new', 'lose; back login']) {
+  if (!buy && heard === 4) continue; // a sale is three messages, not four
+  test(`1899: ${buy ? 'bought' : 'sold'}, ${heard} of its messages heard, ${end}: the goods and the gold change hands together`, async (t) => {
+    const { m, row, deal } = await shop(t, 'Cutter');
+    await play(t, m, 'declare');
+    m.left = heard;
+    deal(buy ? -30 : 30);
+    if (buy) await m.take(301, RING, 1); else await m.put(301, RING, 1);
+    await play(t, m, `${end}; declare`);
+    const all = await everywhere(m, [RING, GOLD]);
+    m.c.close();
+    const got = [all[RING]!['pack'], all[RING]!['chest 301'], all[GOLD]!['pack'], row.gold, m.have(RING), m.have(GOLD)];
+    assert.deepEqual(got, buy ? [4, 0, 70, 130, 4, 70] : [2, 2, 130, 70, 2, 130]);
+  });
+}
+// On a quick line the purse op is there before the page's next look at its pack.
+for (const buy of [true]) for (const end of ['lose; back new', 'lose; back login', 'lose; back token']) test(`1899: ${buy ? 'bought' : 'sold'}, the purse told, the pack not yet, ${end}`, async (t) => {
+  const { m, row, purse, deal } = await shop(t, 'Quick'), n = buy ? -30 : 30, declare = m.declare;
+  (m.w.server.world as unknown as { talkingTo: () => boolean }).talkingTo = () => true; // the conversation the window belongs to
+  await play(t, m, 'declare');
+  m.declare = () => {};
+  deal(n);
+  if (buy) await m.take(301, RING, 1); else await m.put(301, RING, 1);
+  assert.equal(await purse(-n), true);
+  m.declare = declare;
+  await play(t, m, `${end}; declare`);
+  const all = await everywhere(m, [RING, GOLD]);
+  m.c.close();
+  assert.deepEqual([all[RING]!['pack'], all[GOLD]!['pack'], row.gold, m.have(RING), m.have(GOLD)], buy ? [4, 70, 130, 4, 70] : [2, 130, 70, 2, 130]);
+});
+// Opened in a second window: the sitting session is dropped by the new one, whose record is read in the same turn.
+for (const buy of [true]) for (const told of [false, true]) test(`1899: ${buy ? 'bought' : 'sold'}, and taken over by another window, the purse ${told ? 'told' : 'not told'}`, async (t) => {
+  const { m, row, purse, deal } = await shop(t, 'Taker'), n = buy ? -30 : 30, declare = m.declare;
+  (m.w.server.world as unknown as { talkingTo: () => boolean }).talkingTo = () => true;
+  await play(t, m, 'declare');
+  m.declare = () => {};
+  deal(n);
+  if (buy) await m.take(301, RING, 1); else await m.put(301, RING, 1);
+  if (told) assert.equal(await purse(-n), true);
+  m.declare = declare;
+  await play(t, m, 'back new; declare');
+  const all = await everywhere(m, [RING, GOLD]);
+  m.c.close();
+  assert.deepEqual([all[RING]!['pack'], all[GOLD]!['pack'], row.gold, m.have(RING), m.have(GOLD)], buy ? [4, 70, 130, 4, 70] : [2, 130, 70, 2, 130]);
+});
+// Of the trade only its first message came through: a page that is gone has bought nothing and paid nothing; one that comes back
+// says the rest again, and its purse op is that trade's.
+for (const buy of [true, false]) for (const end of ['lose; back new', 'lose; back login', 'lose; back token']) test(`1899: ${buy ? 'bought' : 'sold'}, the goods unheard, ${end}`, async (t) => {
+  const { m, notes, row, purse, deal } = await shop(t, 'Early'), n = buy ? -30 : 30;
+  await play(t, m, 'declare');
+  m.left = 1;
+  deal(n);
+  if (buy) await m.take(301, RING, 1); else await m.put(301, RING, 1);
+  await play(t, m, end);
+  if (!end.endsWith('new')) assert.equal(await purse(-n), true);
+  await play(t, m, 'declare');
+  const all = await everywhere(m, [RING, GOLD]);
+  m.c.close();
+  const got = [all[RING]!['pack'], all[RING]!['chest 301'], all[GOLD]!['pack'], row.gold, m.have(RING), m.have(GOLD)];
+  assert.deepEqual(got, end.endsWith('new') ? [3, 1, 100, 100, 3, 100] : buy ? [4, 0, 70, 130, 4, 70] : [2, 2, 130, 70, 2, 130]);
+  assert.deepEqual(notes, []);
+});
+// The other way round: what the page has told already is not booked a second time.
+for (const buy of [true]) test(`1899: ${buy ? 'bought' : 'sold'}, the pack told just before the trade itself: the gold moves once`, async (t) => {
+  const { m, row, deal } = await shop(t, 'Early'), n = buy ? -30 : 30;
+  await play(t, m, 'declare');
+  m.add(GOLD, n); m.declare(); m.add(GOLD, -n); // the poll of the pack ran in the frame of the offer, before the window's own word
+  m.left = 2;
+  deal(n);
+  if (buy) await m.take(301, RING, 1); else await m.put(301, RING, 1);
+  await play(t, m, 'lose; back new; declare');
+  const all = await everywhere(m, [RING, GOLD]);
+  m.c.close();
+  assert.deepEqual([all[RING]!['pack'], all[GOLD]!['pack'], row.gold, m.have(GOLD)], buy ? [4, 70, 130, 70] : [2, 130, 70, 130]);
+});
+test('1899: bought and told, then coins out of a chest: those stay', async (t) => {
+  const { m, row, deal } = await shop(t, 'Later');
+  await play(t, m, 'declare');
+  m.left = 6; // the trade's four, then the take of the coins and its report; no pack after them
+  deal(-30);
+  await m.take(301, RING, 1);
+  await m.take(301, GOLD, 20);
+  await play(t, m, 'lose; back new; declare');
+  const all = await everywhere(m, [RING, GOLD]);
+  m.c.close();
+  assert.deepEqual([all[RING]!['pack'], all[GOLD]!['pack'], row.gold, m.have(GOLD)], [4, 90, 130, 90]);
+});
 test('1501: finding 040 settles a trade whose goods were not heard, and the purse op said late pays nothing twice', async (t) => {
   const { m, notes, row, purse, deal } = await shop(t, 'Both');
   deal(-30);

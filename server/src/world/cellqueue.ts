@@ -25,6 +25,7 @@ export class CellQueue {
   private lanes = new Map<string, Promise<void>>();
   private global: Promise<void> = Promise.resolve();
   private pending = 0;
+  private globals = 0;
 
   constructor(private readonly hooks: CellQueueHooks) {}
 
@@ -61,9 +62,10 @@ export class CellQueue {
     const waits: Promise<void>[] = [this.global, ...this.lanes.values()];
     const queuedAt = Date.now();
     this.pending++;
+    this.globals++;
     const tail: Promise<void> = Promise.all(waits).then(async () => {
       this.hooks.onWait?.(Date.now() - queuedAt);
-      try { await fn(); } catch (err) { this.hooks.onError(err, undefined); } finally { this.pending--; }
+      try { await fn(); } catch (err) { this.hooks.onError(err, undefined); } finally { this.pending--; this.globals--; }
     });
     this.global = tail;
     // Every lane queued so far is awaited above; later run() calls chain on `global`.
@@ -75,6 +77,9 @@ export class CellQueue {
   drain(): Promise<void> {
     return Promise.all([this.global, ...this.lanes.values()]).then(() => undefined);
   }
+
+  /** Nothing queued or running that an op on this cell would wait for: a plain step may be done at once instead. */
+  idle(cellKey: string): boolean { return this.globals === 0 && !this.lanes.has(cellKey); }
 
   /** Ops queued or running, all lanes (metrics). */
   get depth(): number { return this.pending; }
