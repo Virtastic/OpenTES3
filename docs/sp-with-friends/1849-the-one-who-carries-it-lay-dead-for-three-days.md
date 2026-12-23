@@ -23,3 +23,19 @@
 - **Deaths from before the update** keep their 72 game hours.
 - **Proof:** `wantedrise1470.test.ts` ("finding 1849"), `questitems.test.ts` (the table), `questevening1849.test.ts` on the retail files. Not played.
 - **Needs:** server and tables (peer image).
+
+## Twenty strangers where a quest sends them (`questevening1849.test.ts`)
+
+Three minutes apart, every fourth (the 3rd, 7th, ...) on none of the quests; real server, retail files, a stand-in for the simulator. 27 rooms.
+
+| Whom or what | before, on the quest | with the mend, on the quest | on no quest |
+|---|---|---|---|
+| Dahrk Mezalf | the 1st only; 14 found him dead | everybody, after 6 s at most | the body; he stands again 4 minutes after the kill |
+| Dandras Vules | every second one found him dead | everybody, after 2 s at most | the same |
+| Sul-Senipul, Dreveni Hlaren (Staff of Magnus), Valbrandr | not run | everybody, after 2 s at most | the same |
+| Dagoth Gares, the dead of Bloodskal Barrow | everybody | everybody | stand |
+| Nerer Beneran, Faves Andas, the goblin chiefs and their trainers, Gedna Relvel | everybody, after 2 s at most | the same | the body; 4 minutes |
+| The bodies of Anes Vendu and in Berandas | not run | all things on them for each of the twenty | the same |
+| What lies about, chests, locks, traps, doors | whole for each | whole for each | whole for each |
+
+Not judged: how a fight goes, what a script does by itself, and what a page draws.
