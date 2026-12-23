@@ -4765,7 +4765,7 @@ function actors.reset()
             -- documented at the handoff site above; it just was not applied here. The puppet
             -- removes itself via mpPuppetDetached once AI is back on.
             actors.dropRelayedFx(key, p.obj) -- OT3-1453
-            pcall(function() p.obj:sendEvent('MP_Detach', {}) end)
+            pcall(function() p.obj:sendEvent('MP_Detach', { lost = true }) end) -- finding 1904
         end
     end
     variants.reset() -- OT3-268

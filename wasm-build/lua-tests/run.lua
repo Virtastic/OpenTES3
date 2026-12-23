@@ -8607,7 +8607,21 @@ do
   now = now + 0.5; pup.engineHandlers.onUpdate(0.5)
   check('a live puppet reloads driving the same actor', ai == false and snap ~= nil and snap.actorKey == 'o:guard',
     'ai=' .. tostring(ai) .. ' snap=' .. tostring(snap and snap.actorKey))
+  -- Finding 1904: our own line is lost. The body gets its AI back, but not the fight the simulator had put on it.
+  local order = {}
+  package.loaded['openmw.interfaces'].AI = { removePackages = function(kind) order[#order + 1] = 'no ' .. tostring(kind) end }
+  local wasAI = package.loaded['openmw.self'].enableAI
+  package.loaded['openmw.self'].enableAI = function(_, on) ai = on; order[#order + 1] = 'ai ' .. tostring(on) end
+  pup.eventHandlers.MP_Detach({ lost = true })
+  check('finding 1904: a lost line ends the copy\'s fight before its own AI runs', table.concat(order, ',') == 'no Combat,ai true', table.concat(order, ','))
+  order = {}
   pup.eventHandlers.MP_Detach({})
+  check('finding 1904: a copy that goes to another cell or another holder keeps it', table.concat(order, ',') == 'ai true', table.concat(order, ','))
+  order = {}
+  pup.eventHandlers.MP_Detach({ degraded = true })
+  check('finding 1904: with the simulator gone the page fights on, as before', table.concat(order, ',') == 'ai true', table.concat(order, ','))
+  pup.eventHandlers.MP_Detach({})
+  package.loaded['openmw.self'].enableAI = wasAI
   ai = nil
   reload(pup)
   check('a detached script never switches the AI off on reload', ai == nil, tostring(ai))
@@ -13108,7 +13122,8 @@ do
   function npc:isValid() return true end
   function npc:teleport() end
   function npc:addScript() end
-  function npc:sendEvent(name) events[#events + 1] = name end
+  local lastBody
+  function npc:sendEvent(name, body) events[#events + 1] = name; lastBody = body end
   actors.handlers.MP_ActorCellChange({ ref = npc, toCellKey = '-2,-9', x = 1, y = 2, z = 3 })
   actors.handlers.MP_ActorMoveBatch({ { ref = npc, x = 1, y = 2, z = 3, yaw = 0, pitch = 0, flags = 0 } })
   events = {}
@@ -13120,6 +13135,10 @@ do
   pcall(actors.tick, 1); pcall(actors.tick, 2) -- the frame count is its first line; the stubs stop the rest
   local okK, key = pcall(actors.cellKeyFor, 'o:npc1', npc)
   check('two frames later obj.cell rules again', okK and key == "seyda neen, arrille's tradehouse", tostring(key))
+  actors.handlers.MP_ActorHandoff({ ref = npc, cellKey = '-2,-9', holderId = 9 })
+  events, lastBody = {}, nil
+  pcall(actors.reset)
+  check('finding 1904: a lost session says so to every copy', events[1] == 'MP_Detach' and type(lastBody) == 'table' and lastBody.lost == true, table.concat(events, ','))
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end

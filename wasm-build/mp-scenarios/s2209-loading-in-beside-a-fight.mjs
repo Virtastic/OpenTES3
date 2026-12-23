@@ -13,13 +13,16 @@
 //            Then A strikes her once more, and B hears that.
 //   3. "door", with verdicts of its own (19011, 19001): B, still slow, goes out; A strikes her twice; B comes in again. A door's screen is not
 //      silent, so this is where the page's own fights were loudest. 1902 has no line here: the page keeps the body it left, dagger and all.
+//   4. "line", finding 1904: A goes out, she fights B. B's line is cut and stays away for AWAY_MS: B's page is attacked by nobody meanwhile
+//      (its own health does not fall), and she strikes B again when the line is back.
 // THE LINES, only in a build with test hooks: "[mp] page fight <record>" (MWMP::noteOwnFight), "[mp] weapon ready|drawn <record>"
 // (CharacterController::updateWeaponState), "[mp] first bars <record> <old> -> <new> heard|silent by hit|us|death|nothing" (puppet.lua).
-// ALSO PRINTED, no verdict: how many sounds B started in the first second after the screen, and the most of them within 100 ms.
+// ALSO PRINTED, no verdict: how many sounds B started in the first second after the screen, and the most of them within 100 ms; and for
+// each of the first ten seconds after the screen, after the door, without the line and with it again.
 // NOT JUDGED (red as well): she is dead or does not fight A, B ran too fast or never drew her, the first bars came with a blow of that moment
 // in every try, or no such line at all (an engine older than this scenario).
-// SEAMS (logged): hitn:, snapto:, door:enter, more health for both, sethp: all through.
-// IMAGES: engine with this commit, TEST_HOOKS=1. Retail data, managed peer. 8 to 10 minutes. WRITTEN, NOT RUN.
+// SEAMS (logged): netdrop with new sockets sent to a closed port, hitn:, snapto:, door:enter, more health for both, sethp: all through.
+// IMAGES: engine with this commit, TEST_HOOKS=1. Retail data, managed peer. 10 to 12 minutes. WRITTEN, NOT RUN.
 import assert from 'node:assert/strict';
 import { CAVE, enterCave, toughen } from './_journey.mjs';
 import { keepFull, maxHp } from './_bm2.mjs';
@@ -32,8 +35,8 @@ import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 18 * 60_000;
-export const ENEMY = 'tanisie verethi', TRIES = 3, FPS_WANTED = 4, FPS_MAX = 8, LOOK_MS = 20_000;
+export const timeoutMs = 20 * 60_000;
+export const ENEMY = 'tanisie verethi', TRIES = 3, FPS_WANTED = 4, FPS_MAX = 8, LOOK_MS = 20_000, AWAY_MS = 15_000;
 export const CLAIMS = {
   580: 'nothing is heard behind the loading screen, on a slow page beside a fight',
   1900: 'after a reload an old wound makes no sound, and a blow that lands is heard',
@@ -41,11 +44,18 @@ export const CLAIMS = {
   1902: 'who had a weapon out has it in the hand',
   19001: 'after a door an old wound makes no sound',
   19011: 'after a door the page begins no fight of its own',
+  1904: 'nobody attacks a player whose line is away, and the fight goes on when it is back',
 };
 /** Beside s1831's meter: when each sound was started. */
 export const STARTS = `(function(){
   var start = AudioBufferSourceNode.prototype.start; window.__starts = [];
   AudioBufferSourceNode.prototype.start = function(){ if (window.__starts.length < 50000) window.__starts.push(performance.now()); return start.apply(this, arguments); };
+})();`;
+
+/** While window.__noLine is set, a new socket goes to a port where nobody listens. */
+export const LINE = `(function(){
+  window.WebSocket = new Proxy(window.WebSocket, { construct: function(N, a){
+    return window.__noLine ? new N((location.protocol === 'https:' ? 'wss' : 'ws') + '://127.0.0.1:9/') : Reflect.construct(N, a); } });
 })();`;
 
 const ID = `"?${ENEMY}"?`;
@@ -75,6 +85,15 @@ export function judgeWound(lines) {
   assert.equal(how.toLowerCase(), 'silent', `an old wound (${was} -> ${now}) was heard as a blow`);
   return null;
 }
+/** `was` and `now`: B's own health as the line broke and after the time without it. Null: good; a text: not judged; a throw: bad. */
+export function judgeLine({ was, now, away }) {
+  if (!away) return 'the line was back too early';
+  if (!(was > 0)) return `B's own health is not known (${was})`;
+  assert.ok(now >= was - 0.5, `B lost ${(was - now).toFixed(1)} health to a fight on its own page while the line was away`);
+  return null;
+}
+/** Sounds started in each of the first ten seconds after `at`. */
+export const perSecond = (starts, at) => Array.from({ length: 10 }, (_, i) => starts.filter((t) => t >= at + i * 1_000 && t < at + (i + 1) * 1_000).length);
 /** Sounds started in the second after `at`: { all, most }, most = the most within 100 ms. */
 export function burst(starts, at) {
   const s = starts.filter((t) => t >= at && t < at + 1_000).sort((x, y) => x - y);
@@ -98,7 +117,7 @@ export default async function run(ctx) {
   const throttle = async (c, r) => { rate = r; await c.cdp('Emulation.setCPUThrottlingRate', { rate: r }); };
   await v.play(async () => {
     const [a, b] = await v.need('A and B in the cave', async () => {
-      const one = await ctx.launchClient('fighter', '', BOOT), two = await ctx.launchClient('comer', '', { ...BOOT, newDocScript: METER + STARTS });
+      const one = await ctx.launchClient('fighter', '', BOOT), two = await ctx.launchClient('comer', '', { ...BOOT, newDocScript: METER + STARTS + LINE });
       for (const c of [one, two]) {
         await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors`);
         maxHp[c.name] = await toughen(ctx, c, 2);
@@ -118,9 +137,9 @@ export default async function run(ctx) {
       };
       const beside = async () => { const t = await probeOf(a, ENEMY); assert.ok(t && !t.dead, `${ENEMY} is not there, alive`); await snapTo(ctx, a, { x: t.x + 70, y: t.y, z: t.z + 8 }, { what: `beside ${ENEMY}` }); };
       /** Does she strike A? A's bar dips below its full measure between two fillings. */
-      const fights = async (ms = 12_000) => {
+      const fights = async (ms = 12_000, c = a) => {
         for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(300)) {
-          if (Number(String(await a.eval('window.omw.state.selfStats||""')).split('/')[0]) < maxHp[a.name] - 0.5) return true;
+          if (Number(String(await c.eval('window.omw.state.selfStats||""')).split('/')[0]) < maxHp[c.name] - 0.5) return true;
         }
         return false;
       };
@@ -153,7 +172,7 @@ export default async function run(ctx) {
         await ctx.sleep(LOOK_MS);
         const rec = JSON.parse(String(await b.eval('JSON.stringify(window.__heard)'))), said = lines(b).slice(mark), j = judge(rec);
         const loud = burst(await starts(b), j.lifted ?? Infinity);
-        ctx.log(`reload ${i}: B at ${fps.toFixed(1)} fps, ${JSON.stringify(j)}; sounds started in the first second after the screen: ${loud.all}, at most ${loud.most} within 100 ms`);
+        ctx.log(`reload ${i}: B at ${fps.toFixed(1)} fps, ${JSON.stringify(j)}; sounds started in the first second after the screen: ${loud.all}, at most ${loud.most} within 100 ms; second by second ${perSecond(await starts(b), j.lifted ?? Infinity).join(' ')}`);
         for (const l of said.filter((x) => FIGHT.test(x) || WEAPON.test(x) || BARS.test(x)).slice(0, 12)) ctx.log(`    ${l.trim()}`);
         if (!(fps <= FPS_MAX)) { ctx.log('  B was not slow'); if (last) for (const n of open) v.skip(n, `B ran at ${fps.toFixed(1)} fps, not slow`); continue; }
         const quiet = () => { assert.ok(j.loudUnder <= SILENT, `heard behind the loading screen (peak ${j.loudUnder})`);
@@ -186,13 +205,51 @@ export default async function run(ctx) {
         const mark = lines(b).length;
         await b.cmd('door:enter');
         await b.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(CAVE.cell.toLowerCase())}`, 120_000, 'B came in again');
+        const inAt = Number(await b.eval('performance.now()'));
         await ctx.sleep(LOOK_MS);
         fps = Number(await fpsOf(b));
         const said = lines(b).slice(mark);
-        ctx.log(`door ${i}: B at ${fps.toFixed(1)} fps, ${ENEMY} ${fighting ? 'fights A' : 'does not fight A'}`);
+        ctx.log(`door ${i}: B at ${fps.toFixed(1)} fps, ${ENEMY} ${fighting ? 'fights A' : 'does not fight A'}; sounds second by second ${perSecond(await starts(b), inAt).join(' ')}`);
         for (const l of said.filter((x) => FIGHT.test(x) || BARS.test(x)).slice(0, 12)) ctx.log(`    ${l.trim()}`);
         const why = !fighting ? `${ENEMY} did not fight A` : !(fps <= FPS_MAX) ? `B ran at ${fps.toFixed(1)} fps, not slow` : null;
         for (const [n, fn] of [[19011, () => judgeFights(said)], [19001, () => judgeWound(said)]]) if (shut.has(n) && settle(n, () => { const text = fn(); return why ?? text; }, last)) shut.delete(n);
+      }
+
+      // --- 4. the line.
+      await throttle(b, 1);
+      const own = async () => { await b.eval("window.omw.state.bars = ''; 1"); await b.cmd('bars'); await b.waitFor('!!window.omw.state.bars', 20_000, "B's own bars");
+        return Number(JSON.parse(String(await b.eval('window.omw.state.bars'))).hp?.c); };
+      let line = null;
+      if (await v.beat([1904], 'A goes out and she fights B', async () => {
+        const t = await probeOf(b, ENEMY), home = await b.eval('window.omw.state.pose');
+        assert.ok(t && !t.dead, `B does not see ${ENEMY} alive`);
+        await snapTo(ctx, a, JSON.parse(String(home)), { what: 'beside B, near the door' });
+        await a.cmd('door:enter');
+        await a.waitFor(`String(window.omw.state.cell||"").toLowerCase() !== ${JSON.stringify(CAVE.cell.toLowerCase())}`, 90_000, 'A went out');
+        await b.cmd(`sethp:${maxHp[b.name]}`);
+        await snapTo(ctx, b, { x: t.x + 70, y: t.y, z: t.z + 8 }, { what: `beside ${ENEMY}` });
+        assert.ok(await fights(60_000, b), `${ENEMY} never struck B`);
+      })) {
+        await v.beat([1904], 'the line away and back', async () => {
+          await b.cmd(`sethp:${maxHp[b.name]}`);
+          await b.eval('window.__noLine = true; 1');
+          await b.cmd('netdrop');
+          await b.waitFor('window.omw.state.state !== "Joined"', 20_000, "B's line is away");
+          await ctx.sleep(700); // the blow in the air
+          const was = await own(), at = Number(await b.eval('performance.now()'));
+          await ctx.sleep(AWAY_MS);
+          line = { was, now: await own(), away: await b.eval('window.omw.state.state !== "Joined"') };
+          ctx.log(`line away: ${JSON.stringify(line)}; sounds second by second ${perSecond(await starts(b), at).join(' ')}`);
+          await b.eval('window.__noLine = false; 1');
+          const said = judgeLine(line);
+          assert.equal(said, null, said ?? '');
+          await b.waitFor('window.omw.state.state === "Joined"', 120_000, 'B is back by itself');
+          const back = Number(await b.eval('performance.now()'));
+          await b.cmd(`sethp:${maxHp[b.name]}`);
+          assert.ok(await fights(45_000, b), `${ENEMY} did not go on with the fight when the line was back`);
+          await ctx.sleep(Math.max(0, 10_500 - (Number(await b.eval('performance.now()')) - back)));
+          ctx.log(`line back: sounds second by second ${perSecond(await starts(b), back).join(' ')}`);
+        });
       }
     } finally {
       clearInterval(clicks);

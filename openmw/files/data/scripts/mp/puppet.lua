@@ -1643,6 +1643,9 @@ return guard.script(waking({
             friend.letGo()
             rxUse, pressLatch, releaseLatch = false, false, false
             zeroControls()
+            -- Finding 1904: our own line is lost. The fight the simulator put on this copy is not fought out on this page
+            -- alone, against a player whose keys are held; it is said again after the rejoin (actors.lua catchUpCell).
+            if data and data.lost then pcall(function() I.AI.removePackages('Combat') end) end
             self:enableAI(true)
             -- No longer somebody else's actor: the engine may apply magic damage to it again.
             markPuppet(false)
