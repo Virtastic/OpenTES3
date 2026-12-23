@@ -32,6 +32,8 @@
 //   questContainers - container record id -> the quest items it holds (container seeding);
 //   killedOnce     - actors a line or script asks ONE death of, that can die once only (finding 942): placed once,
 //                    no Respawn flag, in no levelled list, placed or raised by no script;
+//   loneItems      - what placed actors carry and there is ONE of in the whole world, on no levelled list (finding 1840): the
+//                    body that still has it waits for its killer;
 //   keyItems       - the keys of placed locks that a placed actor carries (finding 783): kept in a living
 //                    NPC's pocket for each character, and not bound as a quest item is.
 //
@@ -254,5 +256,6 @@ export function finish(state, keep = []) {
     if (state.actorTypes.has(owner) && (state.placedRefs.get(owner) ?? 0) > 0) for (const item of inv.keys()) carried.add(item);
   }
   const keyItems = [...state.keys].filter((id) => carried.has(id) && !set.has(id)).sort();
-  return { questItems, handedOut, soldKept, questCarriers, questContainers, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
+  const loneItems = [...carried].filter((id) => copies.get(id) === 1 && !state.levelled.has(id)).sort();
+  return { loneItems, questItems, handedOut, soldKept, questCarriers, questContainers, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
 }

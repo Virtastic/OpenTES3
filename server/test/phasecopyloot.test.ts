@@ -21,9 +21,9 @@ type Body = Record<string, unknown>;
 type Item = { id: string; n: number };
 const BODY: Item[] = [{ id: BAND, n: 1 }, { id: SWORD, n: 1 }];
 
-async function world(t: test.TestContext, over: { shown?: 'fact' | 'script' } = {}) {
+async function world(t: test.TestContext, over: { shown?: 'fact' | 'script'; table?: Body } = {}) {
   const dir = tmpDataDir();
-  writeFileSync(pathJoin(dir, 'content-table.json'), JSON.stringify({}));
+  writeFileSync(pathJoin(dir, 'content-table.json'), JSON.stringify(over.table ?? {}));
   // 'script': the retail case, a ref some script Enables (enableTargets); 'fact': only a character's fact shows it
   writeFileSync(pathJoin(dir, 'phase-refs.json'), JSON.stringify({ [CELL]: { 'c:63:0': { id: 'almalexia_warrior',
     ops: over.shown === 'fact' ? ['disable'] : ['disable', 'enable'] } } }));
@@ -162,4 +162,20 @@ test('finding 782 wired: another character\'s kill of the same actor leaves what
   assert.deepEqual((await w.open(w.a))?.map((i) => i.id), [SWORD], 'A\'s body still holds what A left on it, and no second band');
   assert.equal((await w.take(w.a, SWORD))['ok'], true);
   assert.deepEqual((await w.open(w.b))?.map((i) => i.id), [SWORD], 'and A takes nothing of B\'s');
+});
+
+test('finding 1842: a quest-enabled body with nothing on it but what its killers were handed is empty for them, not the pack of whoever stands there next', async (t) => {
+  const w = await world(t, { table: { questItems: [BAND], questCarriers: { almalexia_warrior: [BAND] } } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(a, 1, [a, b]);
+  await w.answer([{ id: BAND, n: 1 }]);
+  w.revived();
+  await settle();
+  assert.equal(w.evs(a.c, 'AdminGive').filter((e) => e['recordId'] === BAND).length, 1);
+  w.peer.sendEvent('ContainerOpen', { ref: R(63), cellKey: CELL, contents: [{ id: BAND, n: 1 }] }); // the one who stands there again
+  await settle();
+  for (const who of [a, b]) {
+    assert.deepEqual(await w.open(who), []);
+    assert.equal((await w.take(who, BAND))['ok'], false);
+  }
 });

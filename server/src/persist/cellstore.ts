@@ -316,7 +316,7 @@ export interface CellDoc {
   // `rec`, `by` (finding 1470): a content actor's record, and the characters who hold this death as their own fact: the body
   // becomes theirs (forkCorpses) when it is forgotten. `fell` (finding 1720): where it lies, for after a restart.
   actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true; rec?: string; by?: string[];
-    fell?: { x: number; y: number; z: number; rotZ: number } }>;
+    fell?: { x: number; y: number; z: number; rotZ: number }; paid?: Record<string, string[]> }>; // `paid` (finding 1841): handed over before anybody had looked at the body
   // OT3-1063 (findings 294/295): arrows an avatar left in a peer actor, refKey -> charId -> item ->
   // count. The shooter's, waiting for its own copy of the corpse; saved, so a restart keeps them.
   stuckArrows?: Record<string, Record<string, Record<string, number>>>;
@@ -1248,6 +1248,7 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
     if (Object.keys(by).length === 0) delete doc.farBodies![key];
   }
   for (const d of Object.values(doc.actorDeaths ?? {})) { // finding 1720
+    for (const id of Object.keys(d.paid ?? {})) if (gone(id)) { delete d.paid![id]; n++; } // finding 1841
     if (!d.by?.some(gone)) continue;
     n += d.by.length;
     d.by = d.by.filter((id) => !gone(id));

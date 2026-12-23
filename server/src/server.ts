@@ -3927,6 +3927,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       tradeLedger.write({ id: 0, ts: Date.now(), reason: 'quest corpse loot',
         a: { char: 'server:questloot', name: 'quest loot', gave: [{ id: item, n: 1 }] }, b: { char: p.charId, name: p.name, gave: [] } });
       giveItem(p, playerStore, item, 1, coded('note', msg('srv.questloot.taken'))); // finding 735
+      world.offTheBody(p, cellKey, refKey, item); // finding 1841
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
     },
     // Finding 1389: Sigvatr hands Pinetear over and is killed: his body has none. The journal says so, however the item went
@@ -4256,6 +4257,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
   world.isArtifact = (id) => contentTable.notableItems.has(id.toLowerCase()) || contentTable.rewardArtifacts.has(id.toLowerCase()); // finding 1722
+  world.onlyOne = (id) => world.isArtifact!(id) || contentTable.loneItems.has(id.toLowerCase()); // finding 1840
   world.artifactTaken = (charId, cellKey, refKey, itemId) => world.isArtifact!(itemId) && questLoot.hasTaken(charId, cellKey, refKey, itemId);
   world.onArtifactReturned = (charId, cellKey, refKey, itemId) => questLoot.forgetTaken(charId, cellKey, refKey, itemId);
   world.questItemTakenBefore = (p, cellKey, refKey, itemId) => questLoot.hasTaken(p.charId, cellKey, refKey, itemId); // OT3-386

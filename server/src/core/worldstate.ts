@@ -1687,7 +1687,7 @@ export class WorldState {
     if (!doc.farBodies) return laid;
     return [...laid, ...Object.entries(doc.farBodies).flatMap(([refKey, by]) => {
       const b = by[p.charId];
-      if (!b || doc.containers[refKey] === undefined || Date.now() - b.at > WorldState.FORK_CORPSE_TTL_MS) return [];
+      if (!b || doc.containers[refKey] === undefined || Date.now() - b.at > this.bodyLies(doc.containers[refKey]!, p.charId)) return [];
       if (viewer === undefined || this.viewerFacts?.(viewer, b.from)?.[refKey]?.t !== 'dead') return [];
       if (this.viewerFacts?.(viewer, cellKey)?.[refKey]?.t === 'disabled') return []; // a script's Disable, filed where the body lies
       return [{ refKey, home: b.from, fell: { x: b.x, y: b.y, z: b.z, rotZ: b.rotZ } }];
@@ -1696,7 +1696,7 @@ export class WorldState {
   private noteFarBody(cellKey: string, refKey: string, from: string, chars: string[], fell: VariantPose): void {
     this.enqueue(async () => {
       const doc = await this.cells.get(cellKey), all = (doc.farBodies ??= {}), at = Date.now();
-      for (const by of Object.values(all)) for (const [c, b] of Object.entries(by)) if (at - b.at > WorldState.FORK_CORPSE_TTL_MS) delete by[c];
+      for (const by of Object.values(all)) for (const [c, b] of Object.entries(by)) if (at - b.at > WorldState.KEPT_CORPSE_TTL_MS) delete by[c]; // farBodiesOf judges the shorter time
       for (const c of chars) (all[refKey] ??= {})[c] = { from, x: fell.x, y: fell.y, z: fell.z, rotZ: fell.rotZ, at };
       for (const [k, by] of Object.entries(all)) if (Object.keys(by).length === 0) delete all[k];
       this.cells.markDirty(cellKey);
@@ -8114,7 +8114,9 @@ export class WorldState {
     // disabled before DagothUrCreature1's OnDeath swung the akula doors open (s963 on 2cdbf4ea:
     // 90 -> 90 deg, both tries; 0ed264dd: 90 -> 135). It stays as an empty row the killers may
     // open (nothing refused), as vanilla's body with nothing on it.
-    if (items.length === 0 && paid.size > 0 && !ask.gifts?.length && !ask.script) {
+    // Finding 1842: nor one a script enables, which is not hidden (hideCorpseForNow): without an empty row of their own the killers
+    // opened the pack of the one who stands there for the next, and had the thing a second time.
+    if (items.length === 0 && paid.size > 0 && !ask.gifts?.length && !ask.script && this.corpseIn(cellKey)?.(refKey) !== true) {
       log('info', 'phase.fork_corpse_empty', { cellKey, refKey, members: ask.chars.length, unique });
       return { hide: true };
     }
@@ -8149,19 +8151,31 @@ export class WorldState {
   /** The fork corpse row `p` may loot here, if any: a member, whose own world has the actor
    *  dead (or still in the fight), while the row is fresh. */
   private forkCorpseOf(p: Player, doc: CellDoc, cellKey: string, refKey: string): NonNullable<CellDoc['forkCorpses']>[string] | undefined {
-    const fc = this.bodyRow(p, doc, cellKey, refKey);
+    const fc = this.bodyRow(p, doc, cellKey, refKey, false);
     const t = fc && this.factsFor(p, cellKey)?.[refKey]?.t;
     if (t === 'dead' || t === 'forked' || (fc && this.lyingBody(p, cellKey, refKey))) return fc;
     // Finding 567: their kill, lying in the world of a friend for whom it was not one.
     const v = fc && this.variants.get(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
     return v?.state === 'dead' && v.owners?.has(p.charId) ? fc : undefined;
   }
-  /** The row of a body `p` earned, while it is fresh. */
-  private bodyRow(p: Player, doc: CellDoc, cellKey: string, refKey: string): NonNullable<CellDoc['forkCorpses']>[string] | undefined {
+  /** Finding 1840: WHAT THERE IS ONE OF WAITS FOR ITS KILLER. Six hours are seven days of the world's clock, and an evening
+   *  away from it: whoever fell to the next enemy, or had to go, came back to an empty floor and the Daedric Crescent, the
+   *  only key of a chest or a named ring was gone for that character for ever (in the original the clock stands while they are
+   *  away). A copy that still holds such a thing lies there as long as a body a script keeps. */
+  onlyOne?: (itemId: string) => boolean;
+  private bodyLies(row: CellDoc['containers'][string], charId: string): number {
+    return containerView(row, charId, false, false).items.some((i) => this.keptItems.has(i.id.toLowerCase()) || this.onlyOne?.(i.id) === true)
+      ? WorldState.KEPT_CORPSE_TTL_MS : WorldState.FORK_CORPSE_TTL_MS;
+  }
+  /** The row of a body `p` earned, while it is fresh. It goes when they load the cell (`visit`), never under their hands: with the
+   *  one thing taken out of it, the rest is still in the window they have open (finding 1840). */
+  private bodyRow(p: Player, doc: CellDoc, cellKey: string, refKey: string, visit = true): NonNullable<CellDoc['forkCorpses']>[string] | undefined {
     const fc = doc.forkCorpses?.[refKey];
     if (!fc || p.system === true || !p.charId || !fc.chars.includes(p.charId)) return undefined;
-    if (Date.now() - fc.at > (this.corpseIn(cellKey)?.(refKey) === true || this.lyingBody(p, cellKey, refKey) ? WorldState.KEPT_CORPSE_TTL_MS : WorldState.FORK_CORPSE_TTL_MS)) {
-      delete doc.forkCorpses![refKey];
+    const age = Date.now() - fc.at;
+    if (visit && age > (this.corpseIn(cellKey)?.(refKey) === true || this.lyingBody(p, cellKey, refKey) ? WorldState.KEPT_CORPSE_TTL_MS : this.bodyLies(fc, p.charId))) {
+      fc.chars = fc.chars.filter((c) => c !== p.charId && age <= this.bodyLies(fc, c)); // finding 1840: each their own time
+      if (fc.chars.length === 0) delete doc.forkCorpses![refKey];
       if (Object.keys(doc.forkCorpses!).length === 0) delete doc.forkCorpses;
       this.cells.markDirty(cellKey);
       return undefined;
@@ -9136,8 +9150,36 @@ export class WorldState {
   }
   /** Finding 1722: it lies there again, so they have not had it (what they put back can look like the untouched row, and go). */
   onArtifactReturned?: (charId: string, cellKey: string, refKey: string, itemId: string) => void;
+  /** Finding 1841: WHAT THEY WERE HANDED IS OFF THEIR COPY OF THE BODY. A quest's thing nobody has picked up is given to every
+   *  killer after three minutes (questloot.ts), and it lay on the body too, for a minute or for hours: whoever searched it then
+   *  had two. Theirs only: the row and the others' copies are as they were. */
+  offTheBody(player: Player, cellKey: string, refKey: string, itemId: string): void {
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey), d = doc.actorDeaths?.[refKey], cont = doc.containers[refKey];
+      if (typeof d !== 'object' || !player.charId || cont?.gold !== undefined) return;
+      if (!cont) ((d.paid ??= {})[player.charId] ??= []).push(itemId);
+      else {
+        const seq = this.lessPaid(cont, player.charId, cellKey, refKey, itemId);
+        const ref = parseRefKey(refKey);
+        if (seq !== undefined && ref) player.peer.sendEvent('ContainerUpdate', { ...objRefToJs(ref), delta: { itemId, dn: -1 }, stateSeq: seq });
+      }
+      this.cells.markDirty(cellKey);
+    }, cellKey);
+  }
+  private lessPaid(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string, itemId: string): number | undefined {
+    const view = this.bodyCopy(cont, charId, cellKey, refKey), at = view.items.findIndex((i) => i.id.toLowerCase() === itemId.toLowerCase());
+    if (at < 0) return undefined;
+    if (--view.items[at]!.n <= 0) view.items.splice(at, 1);
+    return ++view.stateSeq;
+  }
   private openBody(player: Player, doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
-    const any = this.applyStuck(doc, cellKey, refKey, cont);
+    let any = this.applyStuck(doc, cellKey, refKey, cont);
+    const d = doc.actorDeaths?.[refKey], paid = typeof d === 'object' ? d.paid : undefined;
+    if (paid && cont.gold === undefined) {
+      for (const [c, items] of Object.entries(paid)) for (const i of items) this.lessPaid(cont, c, cellKey, refKey, i);
+      delete (d as { paid?: unknown }).paid;
+      any = true;
+    }
     return (!player.system && !!player.charId && this.withoutTaken(cont, player.charId, cellKey, refKey)) || any;
   }
 

@@ -172,3 +172,61 @@ test('finding 1720: a death from before this version (nobody named on it): he st
   const b = await w.join('Brannoc');
   assert.deepEqual([b.state.deaths, b.state.disabled], [[], []], 'alive for the next one');
 });
+
+type Rows = { forkCorpses?: Record<string, { at: number; chars: string[] }> };
+const aged = async (w: Awaited<ReturnType<typeof hall>>, hours: number): Promise<Rows> => {
+  const doc = await (w.server.world as unknown as { cells: { get(c: string): Promise<Rows> } }).cells.get(CELL);
+  for (const b of Object.values(doc.forkCorpses ?? {})) b.at -= hours * 3600_000;
+  return doc;
+};
+
+test('finding 1840: the killer who comes back the next evening finds what there is one of, and an ordinary body has gone', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(1, [a, b]);
+  assert.equal(await w.take(b, CRESCENT), true);
+  await w.standsAgain();
+  const doc = await aged(w, 20);
+  assert.deepEqual((await w.again(b)).deaths, [], 'B has the Crescent: 30 coins wait for nobody');
+  assert.deepEqual((await w.again(a)).deaths, ['c:61:1'], 'B\'s time is not A\'s');
+  assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001']);
+  assert.equal(await w.take(a, CRESCENT), true);
+  assert.equal(await w.take(a, CRESCENT), 'gone');
+  assert.equal(await w.take(a, 'gold_001', 10), true, 'the window is still open');
+  assert.deepEqual((await w.again(a)).deaths, [], 'and then it goes');
+  assert.equal(doc.forkCorpses, undefined);
+});
+
+test('finding 1840: ... but not for ever', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis');
+  await w.kill(1, [a]);
+  await w.standsAgain();
+  const doc = await aged(w, 15 * 24);
+  assert.deepEqual((await w.again(a)).deaths, []);
+  assert.equal(doc.forkCorpses, undefined);
+});
+
+test('finding 1841: what a killer was handed is not on their copy of the body any more, and is on a quicker friend\'s only until they take it', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(1, [a, b], [...LOOT, { id: NOTE, n: 1 }]);
+  assert.equal(await w.take(b, NOTE), true);
+  assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001', NOTE]);
+  await settle(1200);
+  assert.deepEqual([a, b].map((x) => w.evs(x.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length), [1, 0]);
+  assert.ok(w.evs(a.c, 'ContainerUpdate').some((e) => (e['delta'] as Body)['itemId'] === NOTE && (e['delta'] as Body)['dn'] === -1), 'A\'s open window is told');
+  assert.equal(await w.take(a, NOTE), 'gone');
+  assert.deepEqual([await w.open(a), await w.open(b)], [[CRESCENT, 'gold_001'], [CRESCENT, 'gold_001']]);
+});
+
+test('finding 1841: ... also when nobody had looked at the body before', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(1, [a], null);
+  await a.c.waitEvent('AdminGive', (v) => (v as Body)['recordId'] === NOTE);
+  w.peer.sendEvent('ContainerOpen', { ref: REF, cellKey: CELL, contents: [...LOOT, { id: NOTE, n: 1 }] });
+  await settle(300);
+  assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001']);
+  assert.deepEqual(await w.open(b), [CRESCENT, 'gold_001', NOTE], 'nobody has handed it to B');
+});

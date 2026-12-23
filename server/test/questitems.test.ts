@@ -122,3 +122,15 @@ test('finding 783: keyItems: the keys of placed locks that a placed actor carrie
   assert.ok(out.questItems.includes('key_checked'), 'a key a line asks for is a quest item already');
   assert.deepEqual(out.keyItems, ['key_vault']);
 });
+
+test('finding 1840: loneItems: what an actor carries and there is one of', () => {
+  const st = newState();
+  const npco = (id: string, n = 1) => { const b = Buffer.alloc(36); b.writeInt32LE(n, 0); b.write(id, 4, 'latin1'); return b; };
+  const holds = (type: string, id: string, ...items: [string, number?][]) => rec(type, [['NAME', z(id)], ...items.map(([i, n]): [string, Buffer] => ['NPCO', npco(i, n)])]);
+  for (const r of [
+    holds('NPC_', 'lord', ['Ring_One'], ['ring_two', 2], ['ring_chest_too'], ['ring_floor_too'], ['ring_listed']), holds('NPC_', 'nobody', ['ring_unplaced']),
+    holds('CONT', 'chest', ['ring_chest_too'], ['ring_chest_only']), rec('LEVI', [['NAME', z('rings')], ['INAM', z('ring_listed')]]),
+    cell('lord', 'chest', 'ring_floor_too'),
+  ]) collect(st, r);
+  assert.deepEqual(finish(st).loneItems, ['ring_one']);
+});
