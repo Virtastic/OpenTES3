@@ -56,6 +56,8 @@ export default async function run(ctx) {
   await clearFoes(ctx, a);
   assert.ok(await carries(a, max, spot), `A: nothing to stand on at y ${spot} after the relog`);
 
+  // A leaves the spot: B is put down exactly there, and a player's body holds another one up.
+  await snapTo(ctx, a, LEVER_AT, { cell: START, within: 250, what: 'off the bridge, before B comes' });
   const b = await ctx.launchClient('ob-b', '', opts);
   await held(b, 'B');
   const maxB = await toughen(ctx, b, 4);
