@@ -18,7 +18,8 @@
 // drowned, still has the force field and no bridges); then B drowns and gets its own.
 // Steps (every read is an MWScript GetDisabled on that character's engine, _mwread.mjs mwRead,
 // on the shrine, a static that is never disabled):
-//   1. both start in the room: bridge A and B disabled, the glow and the force field enabled.
+//   1. both start in a house and are set down by the shrine, on dry ground: whoever starts in the room is under water, and on
+//      60271e3a (2026-12-23) A really drowned there while B's page was loading, and had the way open too soon. Bridge A and B disabled, the glow and the force field enabled.
 //   2. A drowns (health set to 5 by sethp:, the "drowning" itself is a SEAM: s149 plays the real
 //      breath clock in the sea). A's engine opens the bridges and closes the glow and the force
 //      field; A's health is raised again by the script.
@@ -52,8 +53,8 @@ export const serverEnv = scriptClassesEnv;
 export const CELL = 'Vivec, Puzzle Canal, Center';
 export const READER = 'ac_shrine_puzzlecanal'; // a static of the room that is never disabled
 export const OBJECTS = { bridgeA: 'puzzle canal bridge A', bridgeB: 'puzzle canal bridge B', glow: 'puzzle canal glow', field: 'Puzzle Canal Force Field' };
-export const REFKEYS = ['c:270744:0', 'c:270743:0', 'c:477493:0', 'c:477492:0']; // bridge A, bridge B, glow, force field
-// Where step 6 waits outside, a static or person there to jump back from, and a place in the room.
+export const REFKEYS = ['c:270744:1', 'c:270743:1', 'c:477493:1', 'c:477492:1']; // file 1, as the server counts: bridge A, bridge B, glow, force field
+// Where both begin and step 6 waits outside, a static or person there to jump back from, and a place in the room.
 export const HOUSE = { cell: "Balmora, Caius Cosades' House", at: { x: 163, y: -228, z: 192 }, rec: 'caius cosades' };
 const SHRINE_AT = { x: 5470, y: 7650, z: 848 };
 
@@ -81,13 +82,16 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('3,-12')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
-  let { a, b, boot } = await pair(ctx, 'pcd', CELL);
-  for (const c of [a, b]) ctx.log(`${c.name}: ${await waitClasses(c)}`);
+  let { a, b, boot } = await pair(ctx, 'pcd', HOUSE.cell);
+  for (const c of [a, b]) {
+    ctx.log(`${c.name}: ${await waitClasses(c)}`);
+    await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${c.name}: the character is settled`);
+    await jump(ctx, c, HOUSE.rec, CELL, SHRINE_AT, 'the swim through the canal is not played');
+  }
   const token = await ownerToken(ctx);
 
   // --- 1. the room before anyone drowns.
   for (const c of [a, b]) {
-    await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${c.name}: the character is settled`);
     let r = await room(ctx, c);
     for (const until = Date.now() + 60_000; Date.now() < until && !closed(r);) { await ctx.sleep(3_000); r = await room(ctx, c); } // the stairs' state 0 runs on the first frames
     ctx.log(`${c.name}'s room at the start: ${show(r)}`);

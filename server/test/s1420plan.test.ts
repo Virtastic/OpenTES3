@@ -14,6 +14,7 @@ test('s1420: one scenario of that id, class table on, per-character reads, docum
   assert.match(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
   assert.match(s, /mwRead\(ctx, c, READER, `"\$\{rec\}"->GetDisabled`\)/);
   assert.match(s, /sethp:5/);
+  assert.match(s, /pair\(ctx, 'pcd', HOUSE\.cell\)/, 'who starts in the room starts under water and drowns while the other page loads');
   assert.match(s, /f\.add\(`A drowned and B, who did not/);
 });
 
@@ -38,7 +39,8 @@ test('s1420 on the retail masters: the stairs script, the four objects and the r
     if (rec !== m.READER) keys.push(p[0]!.refKey);
   }
   assert.ok(places(m.HOUSE.rec).some((p) => p.cell === m.HOUSE.cell.toLowerCase()), `${m.HOUSE.rec} stands in ${m.HOUSE.cell}`);
-  assert.deepEqual(keys, m.REFKEYS, 'the fact keys the scenario logs are the objects\' refKeys');
+  // The scan counts Morrowind.esm as file 0, the server as file 1 (builtin.omwscripts is its 0).
+  assert.deepEqual(keys.map((k) => k.replace(/:0$/, ':1')), m.REFKEYS, 'the fact keys the scenario logs are the objects\' refKeys');
 });
 
 // The sim peer holds the room, so the server keeps a client's Enable and Disable there only for a phase ref
