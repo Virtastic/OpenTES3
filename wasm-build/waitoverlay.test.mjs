@@ -48,7 +48,7 @@ assert.equal(s.kind, 'ok', 'and gone after its time');
 const src = readFileSync(new URL('../play/streamfs.js', import.meta.url), 'utf8');
 assert.ok(src.includes('Atomics.store(ctrl, 2, fg)') && src.includes('Atomics.store(ctrl, 3,'), 'in-flight count and start are published');
 assert.ok(src.includes('Atomics.add(ctrl, 4, 1)'), 'failed attempts are counted');
-assert.ok(src.includes('ctrlBuf = new SharedArrayBuffer(64)'), 'room for the counters (ctrl[0..6]: OT3-683 added the ack and the given-up generation)');
+assert.ok(src.includes('ctrlBuf = new SharedArrayBuffer(128)'), 'room for the counters (ctrl[0..16])');
 assert.ok(/waiting\(\) \{/.test(src), 'StreamFS.waiting() is the page-facing read');
 const html = readFileSync(new URL('../play/index.html', import.meta.url), 'utf8');
 assert.ok(html.includes('<script src="waitoverlay.js"></script>'), 'the page loads the overlay');

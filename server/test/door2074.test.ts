@@ -140,6 +140,42 @@ test('2074: no more is held than the page allows; what has no room is read the o
   assert.equal((await l.ask(20 * CHUNK)).n, 100_000, 'nothing let go for it');
 });
 
+// s2221 on 65b8c54f5: a returning player's home with the distant cells of the high tier (24576) is 28 to 39 MB, and 24 were allowed: never all here,
+// so they waited the whole 12 s for it (bootroom.lua HOME_WAIT_S), and what had found no room then came in pieces.
+test('2074: the page allows 48 MB where the high tier draws 80 cells, 24 elsewhere; a home of 28 MB comes whole', { skip: noPage, timeout: 60_000 }, async () => {
+  const a = archive(), caps: number[] = [];
+  for (const lru of [192, 96, 48]) {
+    const g = game(a.files, lru);
+    await g.SF.preload([{ path: '/mwdata/Morrowind.bsa', offs: [0] }]);
+    g.SF.prefetchPaths(['meshes/x/dock.nif'], undefined, true, 'arrival');
+    caps.push(g.told.find((m) => m.near)!.cap);
+  }
+  assert.deepEqual(caps, [48 << 20, 24 << 20, 24 << 20]);
+  // On top of nothing: what the worker holds is room the pieces do not have. 192 pieces are full, then 40 MB of exact bytes come.
+  const full = game({ 'big.bin': new Uint8Array(200 * CHUNK) }, 192);
+  let ctrl: Int32Array | null = null;
+  for (const m of full.told) if (m.init) ctrl = new Int32Array(m.ctrl);
+  await full.SF.preload([{ path: '/mwdata/big.bin' }]);
+  full.SF.started();
+  const room = full.SF.stats().cached;
+  ctrl![16] = 40 << 20;
+  full.SF.started(); // it makes room, as every piece that comes does
+  assert.ok(room > 180 && room <= 192, `${room} pieces before`);
+  assert.equal(full.SF.stats().cached, 172, '20 pieces less');
+  const home = Array.from({ length: 280 }, (_, i) => [0, i * CHUNK + 700_000, 105_000]);
+  for (const [cap, all] of [[caps[0]!, true], [caps[1]!, false]] as const) {
+    const l = line(25, []);
+    await l.read(399 * CHUNK); // the line's speed is known
+    const t = l.now();
+    l.post({ near: 65, urgent: 1, files: [l.file], meshes: [], others: home, chunk: CHUNK, cap });
+    await l.run(() => l.said.some((m) => m.nearIn === 65));
+    const end = l.said.find((m) => m.nearIn === 65)!;
+    assert.equal(end.all, all, `${cap >> 20} MB`);
+    assert.ok(end.held <= cap);
+    if (all) assert.ok(l.now() - t < 14_000, `at about the speed of the line, which needs 9.4 s: ${l.now() - t} ms`);
+  }
+});
+
 const nif = (tex: string) => { const b = new Uint8Array(4000); b.set(new TextEncoder().encode(tex), 2000); return b; };
 const archive = () => { const texture = new Uint8Array(6000).fill(7); return { texture, files: { 'Morrowind.bsa': bsa({ 'textures/pad.dds': new Uint8Array(2 * CHUNK), 'meshes/x/dock.nif': nif('Tx_dock.tga'), 'textures/pad2.dds': new Uint8Array(2 * CHUNK), 'textures/tx_dock.dds': texture, 'textures/pad3.dds': new Uint8Array(CHUNK) }) } }; };
 

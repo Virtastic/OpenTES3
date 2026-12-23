@@ -13,12 +13,13 @@ export const skip = existsSync(SFS) ? false : 'play/ is not in this build contex
 
 export type Msg = Record<string, any>;
 
-/** `fetched`: every range the worker asked the network for, `<path>@<offset>`; `store`: the browser's. */
-export function game(files: Record<string, Uint8Array>) {
+/** `fetched`: every range the worker asked the network for, `<path>@<offset>`; `store`: the browser's; `told`: what the page said to the worker.
+ *  `lru`: the pieces the page may keep, as the quality tier sets them (index.html TIERS). */
+export function game(files: Record<string, Uint8Array>, lru?: number) {
   const src = readFileSync(SFS, 'utf8');
   const tpl = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(src);
   assert.ok(tpl, 'workerSource() template not found');
-  const fetched: string[] = [];
+  const fetched: string[] = [], told: Msg[] = [];
   const store = new Map<string, Uint8Array>();
   const caches = { open: async () => ({
     match: async (k: string) => (store.has(k) ? new Response(store.get(k)! as ConstructorParameters<typeof Response>[0]) : undefined),
@@ -40,11 +41,11 @@ export function game(files: Record<string, Uint8Array>) {
   class FakeWorker {
     onmessage = null; onerror = null; onmessageerror = null;
     constructor() { page = this; }
-    postMessage(m: Msg) { toWorker({ data: m }); }
+    postMessage(m: Msg) { told.push(m); toWorker({ data: m }); }
   }
   const node = () => ({ node_ops: { getattr: () => ({}) }, stream_ops: {} });
   const location = { href: 'https://play.example/', origin: 'https://play.example', search: '' };
-  const window: Record<string, any> = { location };
+  const window: Record<string, any> = { location, __omwLruDefault: lru };
   const ctx = vm.createContext({
     window, self: { crossOriginIsolated: true }, location, navigator: {}, caches,
     Worker: FakeWorker, Blob: class { constructor(public parts: unknown[]) {} },
@@ -57,7 +58,7 @@ export function game(files: Record<string, Uint8Array>) {
   const SF = window.StreamFS;
   SF.init();
   for (const [p, b] of Object.entries(files)) SF.mount('/mwdata/' + p, 'mwdata/' + p, b.length);
-  return { SF, window, fetched, store, blocked, unblock };
+  return { SF, window, fetched, store, blocked, unblock, told };
 }
 export const until = async (what: string, ok: () => boolean, ms = 4000) => {
   for (const by = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > by) assert.fail(`timed out: ${what}`);

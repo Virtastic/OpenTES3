@@ -32,7 +32,7 @@ whole pieces that shared the line.
 It is used for the place being entered, for every door and cell the engine names ahead, and, as far as there is room, for the area behind a door out and
 for trips. The place a returning player is put in counts as here when its exact bytes are.
 
-- **What is kept.** The exact bytes lie in the worker's memory, at most 24 MB (the dearest place out of doors needs 22), and are let go once the pieces around them are on
+- **What is kept.** The exact bytes lie in the worker's memory, at most 24 MB (the dearest nine cells need 22; 48 on the high tier, see below), and are let go once the pieces around them are on
   the device. They are not written to the browser's store. The pieces are, so nothing is fetched again the next day. Who closes the page before the
   pieces have followed fetches those exact bytes once more.
 - **More traffic:** the exact bytes come twice, once alone and once within their piece: about 3 % on top.
@@ -83,8 +83,47 @@ The live stops were shorter than the "before" of the model (8.5 s at the most), 
   for somebody who arrives with nothing here.
 - The engine's own work in a load (1214) is not touched.
 
+## Mended again on 23 December: a home on the high tier never fitted
+
+- **Seen in:** s2221 on 65b8c54f5 (WebGPU, 25 Mbit/s, a character saved in Seyda Neen, a new device): the place was loaded 29.2 s after joining, with
+  whole pieces 10.2 s. The game waited 12.9 s in 374 reads, under the loading screen (VERDICT 1930 FAIL, `rc-65b8c54f/startbytes.log`).
+- **Cause:** 24 MB were sized for nine cells. The high tier draws land as far as 24576, and the load reads the models of 80 cells. The list never came
+  whole, so a returning player always waited the full 12 s for home (finding 924), and what had found no room then came in pieces of 2 MB.
+- **Who:** the high tier, on the way home, on a trip, out of a house. The middle tier (12288) needs 18 to 21 MB in these four places and fits.
+
+| MB as fetched, 24576 | nine cells | with the distant cells | the same without the asset pack |
+|---|---|---|---|
+| Seyda Neen | 16.7 | 27.9 | 27.3 |
+| Ald-ruhn | 17.1 | 31.9 | 31.9 |
+| Balmora | 16.0 | 33.4 | 34.3 |
+| Vivec | 13.9 | 38.5 | 39.1 |
+
+- **Fix (OT3-3206):** 48 MB where the page may keep 192 pieces (`nearCap`), 24 elsewhere. They are counted inside those 192 pieces (`ctrl[16]`, `lruMax`):
+  what the worker holds, the page keeps less of. Before, the 24 came on top.
+- **Room for all:** counted over the 1,882 places out of doors with more than 20 files, the dearest needs 45 MB at 24576; 383 need more than 24.
+- **When they are let go:** on the way home as the pieces around them reach the device, in the model 67 to 100 s after joining at 25 Mbit/s. What a door named
+  and one then walked into stays until another place needs the room (also with 24 MB). Most memory for files on the high tier: 384 MB of pieces and 24 on
+  top before, 384 in all now, by reading and the test of the limit; not measured in a browser.
+
+In the model (the worker's own code, the real places of the files, 25 Mbit/s, 24576; one run each; the distant cells read first, as the code does it, 4 ms of work a file). Seconds:
+
+| | 24 MB | 48 MB |
+|---|---|---|
+| home in Seyda Neen: the wait and the load | 19.4 | 13.9 |
+| the same without the asset pack | 23.0 | 14.0 |
+| home in Vivec | 39.4 | 18.1 |
+| home in Balmora, without the asset pack | 38.3 | 17.7 |
+| a trip to Balmora, named 5 s before: the load | 34.1 | 11.1 |
+| a trip to Vivec, named 5 s before | 34.7 | 12.4 |
+| out of a house in Balmora, named 60 s before | 7.7 | 5.7 |
+| out of a house in Seyda Neen, named 60 s before | 5.2 | 4.4 |
+
+- **Not explained:** the model has 3 s of waiting in Seyda Neen with 24 MB, the run had 12.9. Something is read there that the list does not name. s2221
+  prints the files now, and keeps every read that waited in `<start>-waits.json`.
+- **Not mended:** somebody on the middle or low tier who sets the viewing distance to 24576 by hand keeps the 24 MB.
+
 ## Proof
 
 `server/test/door2074.test.ts` (15): the times above on a house of the same shape, the rule, the store afterwards, the memory limit, refused requests, and the whole reader with a real worker
-thread and a server, every byte compared. With the reader of before, or with one of the parts of the rule taken out, they fail. The other tests of the reader pass.
+thread and a server, every byte compared. With the reader of before, or with one of the parts of the rule taken out, they fail. A sixteenth holds the 48 MB and their place inside the page's own limit. The other tests of the reader pass.
 **Not run in a browser and not in a running game.** Page only: no engine build needed.

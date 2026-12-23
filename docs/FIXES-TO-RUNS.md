@@ -95,7 +95,7 @@ A search found these scenarios for them; nobody has read whether they judge the 
 | Finding | Scenario |
 |---|---|
 | 1844 a body full again after two weeks | s1989 VERDICT 1844, on a list for the night |
-| 1930 the first visit waited for what it did not need | s2221 VERDICT 1930, 12-23 in the afternoon |
+| 1930 the first visit waited for what it did not need | s2221 VERDICT 1930. **FAIL on 65b8c54f5** (WebGPU, 25 Mbit/s, 12-23 16:19 UTC, `rc-65b8c54f/startbytes.log`). New character: the world after 79.4 s, 120.3 with whole pieces. Returning: 97.3 against 102.3, a fault of 2074, mended since (48 MB). The limits changed after that run: time to the world, and stops after it |
 
 Placed by the coordinator (12-23), not read by me against the finding:
 

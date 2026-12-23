@@ -72,7 +72,8 @@
   // kept would help neither pass, and the memory is not there.
   const START_SPARE = 24, START_LIMIT = 96;
   let startMax = 0;
-  const lruMax = () => Math.max(LRU_MAX, startMax);
+  // The high tier's worker may hold twice the exact bytes (nearCap): they count in these pieces, so the page takes no more memory for them.
+  const lruMax = () => Math.max(LRU_MAX - (LRU_MAX >= 192 && S.ctrl ? Math.ceil(S.ctrl[16] / CHUNK) : 0), startMax);
   // Finding 1663: ON A LOW-MEMORY DEVICE A PIECE THAT IS IN THE DEVICE'S STORE IS READ BY THE PART. The 48 pieces do not
   // hold what one place reads: a cell border read up to 28 of them back from the disk, 2 MB each, with the game stopped,
   // for files of 20 KB. A part is 512 KB: a quarter of the wait, and four times as many places in the same memory.
@@ -1036,7 +1037,7 @@
       function nearFind(pkey, pos) { const l = nearAt.get(pkey), i = l ? nearIndex(l, pos) : -1; return i >= 0 && pos < l[i].end ? l[i] : undefined; }
       function nearDrop(r) {
         const l = nearAt.get(r.f.pkey), i = l ? l.indexOf(r) : -1;
-        if (i >= 0) { l.splice(i, 1); nearHeld -= r.end - r.at; }
+        if (i >= 0) { l.splice(i, 1); nearHeld -= r.end - r.at; ctrl[16] = nearHeld; }
       }
       // A piece is on the device: what the game has entered a place with is let go (it has read it); what lies behind a door stays.
       function nearStored(pkey, start, end) {
@@ -1102,7 +1103,7 @@
             r.list = list; r.fl = { near: 1, wanted: urgent }; r.done = new Promise((ok) => { r.ok = ok; });
             r.go = () => { if (!r.begun) { r.begun = true; fetchRun(r); } };
             l.splice(nearIndex(l, r.at) + 1, 0, r);
-            nearHeld += n;
+            nearHeld += n; ctrl[16] = nearHeld;
             take(r);
           }
         };
@@ -1532,9 +1533,10 @@
   // [5] last read gen the worker picked up, [6] last gen the page gave up on (OT3-683),
   // [7] the worker's count: it is up, and busy (findings 1340, 1343),
   // [8] frames, [9] is somebody looking, [10] the page's seconds, [11] cells entered (finding 1765),
-  // [12] reads that asked the network (finding 1769), [13] stored pieces not confirmed yet (finding 1543), [14] how long the worker's clock stood (finding 1980)
+  // [12] reads that asked the network (finding 1769), [13] stored pieces not confirmed yet (finding 1543), [14] how long the worker's clock stood (finding 1980), [15] nearAsk,
+  // [16] the exact bytes the worker holds or has made room for
   function startWorker() {
-    const ctrlBuf = new SharedArrayBuffer(64), dataBuf = new SharedArrayBuffer(CHUNK);
+    const ctrlBuf = new SharedArrayBuffer(128), dataBuf = new SharedArrayBuffer(CHUNK);
     S.ctrl = new Int32Array(ctrlBuf);
     S.data = new Uint8Array(dataBuf);
     const w = S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
@@ -1684,7 +1686,7 @@
       chunk.set(S.data.subarray(0, n));
     }
     const n = chunk.length;
-    missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, cacheKey.slice(0, cacheKey.lastIndexOf(':')), start, n, named ? 1 : 0]);
+    missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, cacheKey.slice(0, cacheKey.lastIndexOf(':')), start, n, named ? 1 : 0, pos === undefined ? start : pos]);
     if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
     if (!slot || chunk !== slot.buf) keepChunk(cacheKey, chunk); // a bite's when it is whole (slotsDone)
     if (!again) ST.bytes += n;
@@ -1798,7 +1800,7 @@
     part.set(S.data.subarray(0, n));
     ST.misses++; ST.stallMs += waited; ST.parts = (ST.parts || 0) + 1; ST.bytes += n;
     noteWait(waited, whole, pos);
-    missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, whole.slice(0, whole.lastIndexOf(':')), start, n, S.pfSeen.has(whole) ? 1 : 0]);
+    missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, whole.slice(0, whole.lastIndexOf(':')), start, n, S.pfSeen.has(whole) ? 1 : 0, pos]);
     if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
     S.lastMiss = null; // no walk through the file for the network's read-ahead to follow
     hold(key, part); evict();
@@ -1829,7 +1831,10 @@
 
   // Finding 2074: the worker has, or is fetching, the exact bytes of a place (nearFiles); a piece that is not here is asked for there
   // first. What it answers is kept as `bits`, the last NEAR_KEEP of it: the game reads a file in several goes. ?exact=0 = off.
-  const EXACT = !/[?&]exact=0\b/.test(_q), NEAR_KEEP = 4 * 1048576, NEAR_MB = 24; // the dearest place out of doors needs 22 MB, the dearest house 11
+  const EXACT = !/[?&]exact=0\b/.test(_q), NEAR_KEEP = 4 * 1048576, NEAR_MB = 24; // the dearest nine cells need 22 MB, the dearest house 11
+  // The high tier draws land as far as 24576, and the load reads the models of 80 cells: 28 MB in Seyda Neen, 33 in Balmora, 39 in Vivec (s2221: a
+  // returning player's home never fitted, so the wait for it always ran out). At the distance of the middle tier 24 are enough.
+  const nearCap = () => (LRU_MAX >= 192 ? 2 : 1) * NEAR_MB * 1048576;
   const nearKept = [];
   let nearBytes = 0;
   function nearSync(src, keyPrefix, whole, pos) {
@@ -1843,9 +1848,10 @@
     ST.misses++; ST.stallMs += waited; ST.exact = (ST.exact || 0) + 1; ST.bytes += n;
     noteWait(waited, whole, pos);
     if (waited > 300 && typeof window.__omwSlowRead === 'function') try { window.__omwSlowRead(decodeURIComponent(keyPrefix.split('/').pop()).replace(/\?.*$/, ''), Math.floor(pos / CHUNK) * CHUNK, Math.round(waited), true, pos); } catch (e) {}
-    missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, keyPrefix, at, n, 1]);
+    missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, keyPrefix, at, n, 1, pos]);
     if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
     S.lastMiss = null;
+    evict();
     putBits(keyPrefix, at, buf);
     nearKept.push([keyPrefix, buf]); nearBytes += n;
     while (nearBytes > NEAR_KEEP && nearKept.length > 1) {
@@ -2069,7 +2075,7 @@
     sendTexDir();
     const id = ++S.nextId;
     S.near = true;
-    tell({ near: id, urgent: urgent ? 1 : 0, soft: soft ? 1 : 0, files, meshes, others, loose, chunk: CHUNK, cap: NEAR_MB * 1048576 });
+    tell({ near: id, urgent: urgent ? 1 : 0, soft: soft ? 1 : 0, files, meshes, others, loose, chunk: CHUNK, cap: nearCap() });
     return id;
   }
   /** A request that goes out at once, beside the queue. `tag`: arrived(tag) says when it is answered. */
@@ -2200,7 +2206,7 @@
     stood() { return S.ctrl && S.ctrl.length > 14 ? Atomics.exchange(S.ctrl, 14, 0) : 0; }, // finding 1980; ms, about 250 when all is well, 0 when not known
 
     stats() { return Object.assign({ cached: Math.ceil(heldPieces()), lruMax: LRU_MAX }, ST); },
-    // OT3-648: the misses that ended at or after `since` (performance.now() ms), oldest first.
+    // OT3-648: the misses that ended at or after `since` (performance.now() ms), oldest first: [begun, ms, file, from, bytes, named, the byte the game asked for].
     missLog(since) { const t = +since || 0; return missLog.filter((m) => m[0] + m[1] >= t); },
 
     init() {
