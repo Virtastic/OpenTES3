@@ -3708,6 +3708,7 @@ export class WorldState {
       if (p.id !== killer && !cellsVisible(p.cellKey, cellKey)) continue;
       if (!guest(p)) present.push(p);
     }
+    this.scriptOrders.forgetCopyLife(ref.key, vphase, present.map((p) => p.charId)); // finding 2424
     // Finding 765: a copy at rest is everybody's at that stage, strangers too. As for a quest's own spawn
     // (finding 163) the death is the fighters' and their party's: the others see it fall, no more.
     const owners = v?.kind === 'rest' && recordId ? this.killOwnerIds?.(vkill, present) : undefined;

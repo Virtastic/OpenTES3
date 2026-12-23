@@ -25,13 +25,15 @@ const SPRIG = 'c:63:1', PLAIN = 'c:64:1';
 const REFS = {
   'c:63:0': { id: 'bm_spriggan_co1', ops: ['disable', 'enable', 'resurrect', 'startcombat'] },
   'c:64:0': { id: 'quest_bandit', ops: ['disable', 'enable'] },
+  'c:65:0': { id: 'bm_spriggan_co4', ops: ['disable', 'enable', 'resurrect', 'startcombat'] },
+  'c:66:0': { id: 'bm_spriggan_st_unique', ops: ['disable', 'enable', 'resurrect'] }, // the seed grove's (treesprigScript)
 };
 
 async function rig(t: test.TestContext) {
   const dir = tmpDataDir();
   writeFileSync(pathJoin(dir, 'content-table.json'), JSON.stringify({}));
   writeFileSync(pathJoin(dir, 'phase-refs.json'), JSON.stringify({ [CELL]: REFS }));
-  writeFileSync(pathJoin(dir, 'script-classes.json'), JSON.stringify({ colonyspriggan1: { run: 'client' } }));
+  writeFileSync(pathJoin(dir, 'script-classes.json'), JSON.stringify({ colonyspriggan1: { run: 'client' }, treesprigscript: { run: 'client' }, spriggan: { run: 'client' } }));
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;
   const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
@@ -154,3 +156,46 @@ test('finding 630 wired: only an actor the game\'s scripts resurrect rises; a li
   await settle(300);
   assert.equal(fact(a), undefined, 'nothing to take back');
 });
+
+// Finding 2424: killed again within ten seconds of her rise. Her script says the same things after each death, once each, with some of
+// the same values; the order that equals one of the last ten seconds was dropped as a repeat, and she lay there for good.
+const FIGHT = { on: true, target: 'player' }, RESIST = { op: 'mod', stat: 'resistparalysis', value: 100 };
+for (const [who, i, rec, script] of [['of Raven Rock', 63, 'bm_spriggan_co1', 'colonyspriggan1'], ['of the seed grove', 66, 'bm_spriggan_st_unique', 'treesprigscript'],
+  ['of the forest lists, whose death is everybody\'s', 67, 'bm_spriggan', 'spriggan']] as const) {
+  test(`finding 2424 wired: a spriggan ${who} is killed again at once: two friends' scripts raise her once for each death, and no life is skipped`, async (t) => {
+    const { server, peer, epoch, join } = await rig(t);
+    const a = await join('Avis'), b = await join('Brannoc');
+    const me = (w: Who) => server.roster.get(w.id)!;
+    assert.equal(server.social.partyInvite(me(a), me(b).accountKey), 'ok');
+    assert.equal(server.social.partyAccept(me(b), me(a).accountKey), 'ok');
+    for (const w of [a, b]) me(w).lastActivityAt = Date.now();
+    await settle(400);
+    const shared = i === 67;
+    const say = (w: Who, kind: string, args: Record<string, string | number | boolean> = {}, ref: number = i, by: string = script): void =>
+      w.c.sendEvent('ScriptEffect', { ref: R(ref), cellKey: CELL, kind, args: { ...args, order: true }, script: by });
+    const copyOf = (w: Who): string | undefined => server.world.variantRouteFor(me(w), CELL, `c:${i}:1`);
+    const heard = (): string[] => evs(peer, 'ScriptOrder').filter((o) => (o['ref'] as { __refnum?: { index?: number } } | undefined)?.__refnum?.index === i).map((o) => String(o['kind']));
+    if (!shared) { // another one is in the same private fight and outlives her, so her deaths stay inside it
+      say(a, 'combat', FIGHT);
+      say(a, 'combat', FIGHT, 65, 'colonyspriggan4');
+      await a.c.waitUntil(() => copyOf(a) !== undefined && copyOf(a) === copyOf(b), 'one private copy for the two of them');
+      await settle(300);
+    }
+    let n = 100;
+    for (const life of [1, 2]) {
+      const vphase = copyOf(a), seen = evs(a.c, 'ActorDeath').length;
+      peer.sendEvent('ActorDeath', { ref: R(i), cellKey: CELL, epoch, deathNo: ++n, killedRecordId: rec, killerPlayerId: a.id, hitters: [a.id, b.id], ...(vphase ? { vphase } : {}) });
+      await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length > seen, `death ${life} is shown`);
+      peer.inbox.events.length = 0;
+      for (const w of [a, b]) { say(w, 'resurrect'); say(w, 'stat', RESIST); }
+      await settle(300);
+      assert.deepEqual(heard(), ['resurrect', 'stat'], `after death ${life} the simulator hears each order, and hears it once`);
+      say(a, 'resurrect');
+      say(b, 'resurrect');
+      await settle(200);
+      assert.equal(heard().length, 2, 'said again without a death in between: still a repeat');
+      peer.sendEvent('ActorRevive', { ref: R(i), cellKey: CELL, epoch, script: true, ...(copyOf(a) ? { vphase: copyOf(a)! } : {}) });
+      await settle(200);
+    }
+  });
+}

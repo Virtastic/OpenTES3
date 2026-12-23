@@ -816,6 +816,18 @@ export class ScriptOrders {
     for (const k of this.recent.keys()) if (k.startsWith(any) || (!renamed && k.startsWith('c|') && k.includes(mine))) this.recent.delete(k);
   }
 
+  /** Finding 2424: a private copy died: what `forgetActor` does, for this copy and the characters whose copy it is. A spriggan killed
+   *  again within ten seconds, in a fight that was still on, had her second Resurrect dropped as a repeat of the first. */
+  forgetCopyLife(refKey: string, vphase: string, charIds: readonly string[]): void {
+    const copy = `|${vphase}|${refKey}|`, own = charIds.map((c) => `${c}|${refKey}|`);
+    for (const k of this.recent.keys()) if (k.startsWith(`w${copy}`) || own.some((o) => k.startsWith(`c|${o}`))) this.recent.delete(k);
+    for (const k of this.asked.keys()) if (own.some((o) => k.startsWith(o))) this.asked.delete(k);
+    for (const k of [...this.returning.keys()]) if (own.some((o) => k.startsWith(o))) this.stopReturning(k);
+    for (const k of this.applied.keys()) if (k.includes(copy)) this.applied.delete(k);
+    for (const k of this.modNet.keys()) if (k.includes(copy)) this.modNet.delete(k);
+    for (const k of this.werewolf.keys()) if (k.endsWith(`|${vphase}|${refKey}`)) this.werewolf.delete(k);
+  }
+
   /** Finding 124: the actor died (or was reset): its next life takes its scripts' changes again. */
   forgetActor(refKey: string): void {
     const tag = `|${refKey}|`;
