@@ -130,6 +130,21 @@ const nSize = (st: ItemStateDoc | undefined): number => Math.max(1, st?.n ?? 1);
 export function soulStaysInPack(recId: string): boolean {
   return recId.toLowerCase() !== 'misc_soulgem_azura';
 }
+/** Finding 1697: the souls a pack's Stars hold, counted by name. */
+export function starSouls(states: Record<string, ItemStateDoc[]>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [rid, bucket] of Object.entries(states)) {
+    if (soulStaysInPack(rid)) continue;
+    for (const st of bucket) if (st.soul !== undefined) out.set(st.soul.toLowerCase(), (out.get(st.soul.toLowerCase()) ?? 0) + nSize(st));
+  }
+  return out;
+}
+/** Finding 1697: the page's last declaration named every soul this Star bucket holds. Told again it would write the soul
+ *  back onto a Star it has emptied since and not yet declared. Any other record: never. */
+export function starSoulsKnown(recId: string, bucket: ItemStateDoc[], declared: ReadonlyMap<string, number> | undefined): boolean {
+  if (soulStaysInPack(recId) || !declared) return false;
+  return [...starSouls({ [recId]: bucket })].every(([soul, n]) => (declared.get(soul) ?? 0) >= n);
+}
 const soulEq = (a: string | undefined, b: string | undefined): boolean =>
   a === undefined ? b === undefined : b !== undefined && a.toLowerCase() === b.toLowerCase();
 const stateful = (st: ItemStateDoc): boolean => st.condition !== undefined || st.charge !== undefined || st.soul !== undefined;

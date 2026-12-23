@@ -190,6 +190,8 @@ export interface Player {
   // session seeds both sides from the doc again.
   itemStateSeq?: number;
   itemStateStamps?: Map<string, { v?: number; pv?: number }>;
+  /** Finding 1697: the souls in Azura's Star as the page's last declaration named them. */
+  starSouls?: Map<string, number>;
   // Wall-clock of the last resurrect sent to this player. For a short window the peer's
   // dead-avatar bar reports (hp 0) are ignored so the respawned player is not re-killed
   // while the avatar body is being replaced on the peer.
