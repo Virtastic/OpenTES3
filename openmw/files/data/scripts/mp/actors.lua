@@ -75,6 +75,7 @@ local function refKeyOf(obj)
     -- server gave them (actorAddr), and resolved back with actorOf.
     return 'o:' .. obj.id
 end
+actors._refKeyOf = refKeyOf -- test handle
 -- OT3-1220: where an actor last took a landed blow; the next bar report that drops its health
 -- carries it (`hit`) so the watchers' puppets bleed there. Consumed once, stale after 0.5 s.
 local hitPosOf, hitPosN = {}, 0
@@ -2279,14 +2280,17 @@ end
 -- says a change: a fight over sooner (Umbra, asked for a warrior's death, needs two blows) is never said, nor its
 -- end, and the one our own StartCombat had put on the copy stayed for good. Called as we get up again; whoever
 -- goes for us after that is said anew.
+local fightsSaidOfUs = {} -- refKey -> true: the holder said it fights us, and has not said the end
 function actors.fightsWithUsOver()
     if mp.isSystem() or not mp.endFightWithUs then return end
-    local n = 0
-    for _, p in pairs(puppetActors) do
+    for key, p in pairs(puppetActors) do
         local ok, had = pcall(mp.endFightWithUs, p.obj)
-        if ok and had == true then n = n + 1 end
+        if ok and had == true then -- s2171 reads it: one never said is one nobody would have ended
+            print(string.format('[mp] up again after our death: %s still fought us on this page, ended (%s)',
+                tostring(p.obj.recordId), fightsSaidOfUs[key] and 'said by the holder' or 'never said'))
+        end
     end
-    if n > 0 then print('[mp] up again after our death: copies that still fought us, ended: ' .. n) end -- s2171 reads it
+    fightsSaidOfUs = {}
 end
 
 -- OT3-1063 (finding 536): THE FIGHTS WE HOLD, FOR WHOEVER COMES LATER. The report below goes out
@@ -3250,6 +3254,10 @@ actors.handlers.MP_ActorAI = function(data)
                 actors.fightsWaiting[key] = { data = data, till = core.getRealTime() + actors.FIGHT_WAIT_S }
                 return
             end
+        end
+        if not mp.isSystem() then
+            local own = deps.ownIdFn and deps.ownIdFn() or nil
+            fightsSaidOfUs[refKeyOf(obj)] = own ~= nil and data.combat == own and data.pursue ~= true or nil
         end
         if not foe and (data.foeRef ~= nil or data.foeNet ~= nil) then
             -- #351: the holder's actor is fighting another actor; mirror it so the state is readable.

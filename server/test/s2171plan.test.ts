@@ -11,24 +11,30 @@ import { MW, SCEN_DIR, morrowind } from './esmfacts';
 const NAME = 's2171-umbra-kills-you-and-talks-to-you-again.mjs', FILE = join(SCEN_DIR, NAME);
 const LUA = join(SCEN_DIR, '..', '..', 'openmw', 'files', 'data', 'scripts', 'mp', 'actors.lua');
 const opts = { skip: !existsSync(FILE) };
-interface Plan { judge: (seen: object) => boolean; timeoutMs: number; WHO: string; HILL: string; TOWN: string; VIA: string; VIA_HILL: string; NAME: string;
+interface Plan { judge: (seen: object) => string; ENDED: RegExp; timeoutMs: number; WHO: string; HILL: string; TOWN: string; VIA: string; VIA_HILL: string; NAME: string;
   WARRIOR: string; FIGHT: string; SPARE: string; AT_HILL: { x: number; y: number } }
 const plan = async () => await import(FILE) as Plan;
 
 test('s2171: passes on a good run, fails on each fault, and knows a round that proves nothing', opts, async () => {
-  const p = await plan(), good = { died: true, up: true, talked: true, why: '', ended: true };
-  assert.equal(p.judge(good), true);
-  assert.equal(p.judge({ ...good, ended: false }), false);
-  assert.throws(() => p.judge({ ...good, talked: false, why: 'noopen' }), /does not talk to A after killing them: noopen/, 'finding 1433');
-  assert.throws(() => p.judge({ ...good, died: false }), /nothing is proved/);
-  assert.throws(() => p.judge({ ...good, up: false }), /never got up/);
+  const p = await plan(), good = { talked: true, why: '', ended: true, lock: null, again: 0 }, lost = { ...good, talked: false, why: 'no window' };
+  assert.equal(p.judge(good), 'proved');
+  assert.equal(p.judge({ ...good, ended: false }), 'nothing');
+  for (const lock of [{ granted: true }, { granted: false, why: 'noopen' }]) assert.throws(() => p.judge({ ...lost, lock }), /granted and does not talk to A: no window/, 'finding 1433');
+  assert.match(p.judge({ ...lost, lock: { granted: false, why: 'busy_combat' } }), /refused, .*busy_combat/);
+  assert.match(p.judge({ ...lost, lock: { granted: true }, again: 1 }), /killed A again/);
+  assert.ok(p.timeoutMs <= 10 * 60_000);
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => f.startsWith('s2171-')), [NAME]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2171 | ${NAME} |`), 'a row in JOURNEY.md');
 });
 
-test('s2171 reads the line the client writes', { skip: opts.skip || !existsSync(LUA) }, () => {
-  const said = 'up again after our death: copies that still fought us, ended: ';
-  assert.ok(readFileSync(LUA, 'utf8').includes(`print('[mp] ${said}' .. n)`) && readFileSync(FILE, 'utf8').includes(said));
+test('s2171 reads the line the client writes', { skip: opts.skip || !existsSync(LUA) }, async () => {
+  const p = await plan();
+  const lua = readFileSync(LUA, 'utf8');
+  assert.ok(lua.includes("'[mp] up again after our death: %s still fought us on this page, ended (%s)'") && lua.includes("'said by the holder' or 'never said'"));
+  const line = (who: string, word: string) => `[mp] up again after our death: ${who} still fought us on this page, ended (${word})`;
+  assert.match(line('umbra', 'never said'), p.ENDED);
+  assert.doesNotMatch(line('umbra', 'said by the holder'), p.ENDED);
+  assert.doesNotMatch(line('cliff racer', 'never said'), p.ENDED);
 });
 
 test('s2171 on the retail master', { skip: opts.skip || !MW }, async () => {

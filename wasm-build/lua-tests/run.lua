@@ -16402,8 +16402,30 @@ do
     mpA.endFightWithUs = function(o) local had = fights[o.id] == true; fights[o.id] = nil; return had end
     local umbra = actor('umbra')
     umbra.recordId, umbra.contentFile, umbra.addScript = 'umbra', 'morrowind.esm', function() end
-    actors._puppets()['umbra'] = { obj = umbra, cellKey = '7,-7' }
+    local key, wasPrint, lines = 'umbra', print, {}
+    actors._puppets()[key] = { obj = umbra, cellKey = '7,-7' }
+    print = function(l) lines[#lines + 1] = tostring(l) end
     actors.fightsWithUsOver()
+    local first = lines[1]
+    -- The same with a fight the simulator has said, and with one whose end it has said too.
+    actors._puppets()[key] = nil
+    local refKey = actors._refKeyOf(umbra)
+    actors._puppets()[refKey] = { obj = umbra, cellKey = '7,-7' }
+    lines, fights.umbra = {}, true
+    actors.handlers.MP_ActorAI({ ref = umbra, cellKey = '7,-7', combat = 7 })
+    actors.fightsWithUsOver()
+    local second = lines[#lines]
+    lines, fights.umbra = {}, true
+    actors.handlers.MP_ActorAI({ ref = umbra, cellKey = '7,-7', combat = 7 })
+    actors.handlers.MP_ActorAI({ ref = umbra, cellKey = '7,-7', combat = false })
+    actors.fightsWithUsOver()
+    local third = lines[#lines]
+    print = wasPrint
+    actors._puppets()[refKey] = nil
+    check('finding 1433: the page says whose fight it ended, and whether the simulator had ever said it',
+      first == '[mp] up again after our death: umbra still fought us on this page, ended (never said)'
+      and tostring(second):find('ended (said by the holder)', 1, true) ~= nil and tostring(third):find('ended (never said)', 1, true) ~= nil,
+      tostring(first) .. ' / ' .. tostring(second) .. ' / ' .. tostring(third))
     check('finding 1433: up again after our death, the copy that a line had set on us is calm', fights.umbra == nil and fights.stranger == true)
     actors._puppets()['umbra'] = nil
     mpA.isSystem, mpA.endFightWithUs = wasSys, was
