@@ -26,11 +26,20 @@ number means a test exists there. None of it was played for this list.
 | Birthsign, race, class | page, before creation ends | on the record | fine, read (553, 1213) |
 | First skills and attributes of a new character | "creation done" goes first, the numbers one or two frames later | the character is finished without numbers | open, read; about 0.05 s, once in a character's life. Turning the order round would touch how the server ends the creation (saves, health, the pack's first count), which is the larger risk |
 | Bounty, fines, jail | page, stored with its base | replayed, and a paid fine was refused by the next session | **1440**, fixed |
+| "Follow me", "wait here", an NPC a line sends somewhere | page, said once | was lost, the stage stayed | **1442**, fixed for a dead line; a reload on a dead line still loses it |
+| Where the player went on a dead line (a cell's edge, a door, a paid trip) | page | put back | **1441**, fixed for a dead line; a reload still starts where the server last heard of them |
 | What a friend's credit raises, when the line drops and the same page comes back in that second | server | was lost, and gold undid the player's own | **1381**, fixed |
 
 **The speaker's variable.** Eleven stages of Morrowind.esm set one that the tables follow (the Redoran councillors' votes on the
 Telvanni monopoly, the wives for the Redoran stronghold, Goldbrand, four gifts). Read in the retail file: the votes and the wives' lines ask
 for the variable and not for the journal, so a lost one means that the line can be said again, and no quest stops on it. For the
 gifts it only keeps the line from giving twice.
+
+**What the server says once (pass 207, read only).** A guard's arrest is said again by the simulator about every 8 s. A crime's bounty is on the
+record and comes with the next join; the expulsion for a crime against a guildmate that goes with it is lost, in the player's favour. A forced greeting
+is told again with the cell. Attribute damage is a correction of the page's own number. Open, low and rare: a filled soul gem shows empty on the
+page until the next report or a login (the record has the soul); and stolen marks that a trade or a friend's pickup moved in the
+dead seconds stay with the giver, because the page's own list replaces the record's when it comes back. A cure would have to know which marks
+the page has heard of, and the server only knows which it has sent.
 
 **All of it:** a server killed outright in the same second can still lose what was not yet written.
