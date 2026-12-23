@@ -18,7 +18,7 @@
 // SEAMS (logged): takeref: (a step to the thing and the hand's own activation), PositionCell for the doors, give:, more health for A's fall,
 // Player->SetPos for the height, snapto:, takenet: (the hand's own activation), gvar: has the record written now.
 // RETAIL DATA + managed peer + TEST_HOOKS. Engine with "CL (OT3-2744)", "CL (OT3-2748)" and "CL (OT3-2758)", server with "CL (OT3-2747)". About
-// five minutes after the boot. Unrun at commit. Pinned to the retail master and to the window's layout by server/test/s2193plan.test.ts.
+// five minutes after the boot. First run (60271e3a): 1527 1528 1529 PASS by the command, 1530 not judged. Pinned to the retail master and to the window's layout by server/test/s2193plan.test.ts.
 import assert from 'node:assert/strict';
 import { GOLD, countOf, countUntil, give, poseOf, toughen } from './_journey.mjs';
 import { BOOT, FARGOTH, RETAIL, SEYDA, STEP, srvEvents } from './_phase.mjs';
@@ -28,6 +28,7 @@ import { closeWindows } from './_dayone.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
+export const windowSize = '1280,720'; // at the usual 640 wide the window has no room for a slot or its search box (first run, 60271e3a)
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 12 * 60_000;
 
@@ -50,11 +51,13 @@ const lc = (s) => String(s).toLowerCase();
 const SHIFT = { key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16 };
 
 /** Where to click, in pixels of a w x h canvas (the interface is drawn 1:1): settings-default.cfg "inventory x/y/w/h", the frame of
- *  MW_Window_Pinnable, InventoryWindow::adjustPanes, openmw_inventory_window.layout. `ground`: between the four windows. */
+ *  MW_Window_Pinnable, InventoryWindow::adjustPanes, openmw_inventory_window.layout. `ground`: between the four windows. Throws when the
+ *  canvas is too small: the row of buttons (six, about 60 wide) needs its width beside the search box, the list one slot of 42. */
 export const INVENTORY = { x: 0.015, y: 0.54, w: 0.45, h: 0.38 };
 export function spots(w, h) {
   const left = Math.trunc(INVENTORY.x * w), top = Math.trunc(INVENTORY.y * h), wide = Math.trunc(INVENTORY.w * w), high = Math.trunc(INVENTORY.h * h);
   const figure = Math.trunc((high - 44 - 24) * 0.5), pane = left + 8 + figure + 4, paneWide = wide - 12 - figure - 15;
+  if (paneWide < 400 || high - 28 - 38 - 3 - 16 < 42) throw new Error(`a canvas of ${w} x ${h} leaves the inventory window no room for its search box and one slot`);
   return { search: { x: pane + paneWide - 20, y: top + 28 + 18 }, first: { x: pane + 3 + 21, y: top + 28 + 38 + 3 + 21 }, ground: { x: 0.545 * w, y: 0.6 * h } };
 }
 /** A drag out of the inventory window onto the ground, with the mouse and the keyboard. True when A's page has `n` fewer. */
@@ -64,6 +67,7 @@ async function dragOut(ctx, c, { id, n, typed }) {
   await c.waitFor('String(window.omw.state.uiMode||"") === "Interface"', STEP, `${c.name}: the inventory is open`);
   await ctx.sleep(1_000);
   const box = await c.eval('(function(){var c=document.getElementById("canvas"),r=c.getBoundingClientRect();return {w:c.width,h:c.height,l:r.left,t:r.top,sx:r.width/c.width,sy:r.height/c.height};})()');
+  ctx.log(`  the canvas is ${box.w} x ${box.h}`);
   const at = spots(box.w, box.h), click = async (p) => {
     const x = box.l + p.x * box.sx, y = box.t + p.y * box.sy, over = await c.eval(`(function(){var e=document.elementFromPoint(${x},${y});return e?e.id||e.tagName:"nothing";})()`);
     if (over !== 'canvas') ctx.log(`  the page has "${over}" over the game at ${Math.round(x)},${Math.round(y)}: the click may go there`);
@@ -75,6 +79,15 @@ async function dragOut(ctx, c, { id, n, typed }) {
   for (let i = 0; i < 12; i++) await c.key({ key: 'Backspace', code: 'Backspace', keyCode: 8 });
   await type(typed);
   await ctx.sleep(500);
+  // Letters no box takes are keys of the game: the "o" of "arrow" opened Social in the first run, and a later click pressed a button in it.
+  const lost = await c.eval('(function(){var s=document.getElementById("omw-social");return s&&s.classList.contains("show")?"Social is open":String(window.omw.state.uiMode||"")!=="Interface"?"the inventory is closed":"";})()');
+  await c.screenshot(new URL(`../harness-out/s2193-${typed}-typed.png`, import.meta.url).pathname).catch(() => {}); // by eye: the name in the box, one slot under it
+  if (lost) {
+    ctx.log(`  "${typed}" went past the search box: ${lost}`);
+    await c.key({ key: 'Escape', code: 'Escape', keyCode: 27 });
+    await closeWindows(ctx, c);
+    return false;
+  }
   if (n > 1) await c.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...SHIFT });
   try { await click(at.first); } finally { if (n > 1) await c.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...SHIFT }); }
   await click(at.ground);

@@ -12,7 +12,7 @@ const NAME = 's2193-laid-down-for-a-friend.mjs', FILE = join(SCEN_DIR, NAME);
 const opts = { skip: !existsSync(FILE) };
 interface Plan { untested: (s: object) => string | null; handedOver: (s: object) => void; isIt: (id: string, record: string) => boolean;
   GOODS: { f: number; id: string; n: number; typed?: string }[]; SHOP: string; FOUND: string; INVENTORY: Record<string, number>;
-  spots: (w: number, h: number) => Record<'search' | 'first' | 'ground', { x: number; y: number }>; CLAIMS: Record<string, string>; LIFT: number; NEAR: number }
+  spots: (w: number, h: number) => Record<'search' | 'first' | 'ground', { x: number; y: number }>; CLAIMS: Record<string, string>; LIFT: number; NEAR: number; windowSize: string }
 const plan = async () => await import(FILE) as Plan;
 
 test('s2193: passes on a good run, fails on each fault', opts, async () => {
@@ -67,7 +67,9 @@ test('s2193: the clicks land in the inventory window, and the ground between the
   const rect = (w: string) => Object.fromEntries(['x', 'y', 'w', 'h'].map((k) => [k, Number(new RegExp(`^${w} ${k} = ([\\d.]+)`, 'm').exec(cfg)?.[1])])) as Record<string, number>;
   assert.deepEqual(rect('inventory'), p.INVENTORY);
   const inside = (r: Record<string, number>, q: { x: number; y: number }, w: number, h: number) => q.x >= r.x! * w && q.x <= (r.x! + r.w!) * w && q.y >= r.y! * h && q.y <= (r.y! + r.h!) * h;
-  for (const [w, h] of [[1280, 720], [1024, 768], [1920, 1080], [960, 600]] as const) {
+  assert.equal(p.windowSize, '1280,720');
+  assert.throws(() => p.spots(640, 273), /no room for its search box/, 'the canvas of the first run: the click hit the Magic button');
+  for (const [w, h] of [[1280, 633], [1280, 720], [1920, 1080]] as const) { // 633: what a window of 720 leaves for the canvas
     const s = p.spots(w, h);
     assert.ok(inside(p.INVENTORY, s.search, w, h) && inside(p.INVENTORY, s.first, w, h) && s.first.x < s.search.x && s.first.y > s.search.y, `${w}x${h}`);
     for (const win of ['inventory', 'stats', 'spells', 'map']) assert.ok(!inside(rect(win), s.ground, w, h), `${w}x${h}: ${win} lies over the ground`);
