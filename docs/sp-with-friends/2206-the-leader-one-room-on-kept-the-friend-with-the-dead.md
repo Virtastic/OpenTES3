@@ -11,6 +11,7 @@
   2. Outdoors the friend stays in their own world when a quest of theirs still needs somebody there who is dead in the leader's: for a death, or for a word he has to say now. Also when the friend's own quest has brought or left somebody there to be killed who
      is not there in the leader's world: that is `needsHere` of finding 1802, the same question, asked with the same function.
   3. They then keep their own world until they follow the leader again: after the kill nothing is needed any more, and six seconds later they stood before the leader's body and not their own (played). It holds over a reload of the page, not over a restart of the server.
+     So the leader's house, or whatever else 2380 keeps in sight, does not come back at once after the kill or the last word: only when the leader comes out, or the friend has gone out of sight of the place.
 - **What the friend sees then:** the place as their own quests have made it, with the person they need alive in it, and without what only the leader's quests have built there.
 - **Not the question of finding 2271:** that one says at a death whether it is the friend's too. This one says whose world they look at afterwards. Both read the same two tables (who must die, who has a word to say).
 - **Elsewhere in the retail files:** 33 places have a quest's victim beside a switched thing in the same cell. 26 of them are indoors and fall under part 1. Seven are outdoors (2,4; -19,23; -21,23; -22,16; -22,17; -23,23; -25,19) and fall under part 2, which also
