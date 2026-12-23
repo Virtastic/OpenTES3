@@ -855,7 +855,7 @@ function identity.applyPeerEffect(data)
         peerPending[data.id] = (peerPending[data.id] or 0) + 1
         if type(data.effects) == 'table' and #data.effects > 0 then
             local ok, err = pcall(function()
-                spells:add({ id = data.id, effects = data.effects, caster = self.object, stackable = true,
+                spells:add({ id = data.id, effects = data.effects, caster = not data.taken and self.object or nil, stackable = true, -- taken: finding 1895
                     magnitudes = data.magnitudes,
                     ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true })
             end)

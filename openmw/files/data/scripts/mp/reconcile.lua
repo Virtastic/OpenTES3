@@ -828,6 +828,21 @@ end
 local ABSORB_LEVEL = { absorbattribute = 'attr', absorbskill = 'skill' }
 local ABSORB_DYN = { absorbhealth = 'health', absorbmagicka = 'magicka', absorbfatigue = 'fatigue' }
 R.ABSORB_LEVEL, R.ABSORB_DYN = ABSORB_LEVEL, ABSORB_DYN
+-- Finding 1895: WHOM A MIRRORED EFFECT NAMES AS ITS CASTER. Put on a player's second body, an effect names that body. The
+-- engine gives the caster of an Absorb what it takes, so an enemy's Absorb Strength took 10 and gave 10 back at once: only
+-- the body it had struck was weaker. Nobody is named for those. (A record that moves a bar too keeps the body: the bars
+-- travel by themselves, and with no caster it would lose them twice.)
+function R.mirrorCaster(rec, indexes, body)
+    local level = false
+    for _, i in ipairs(indexes or {}) do
+        local e = rec and rec.effects and rec.effects[i + 1]
+        local id = e and string.lower(tostring(e.id))
+        if id and ABSORB_DYN[id] then return body end
+        if id and ABSORB_LEVEL[id] then level = true end
+    end
+    if level then return nil end
+    return body
+end
 function R.absorbSum(instances, casterId)
     local levels, rates, any = {}, {}, false
     for _, sp in ipairs(instances or {}) do

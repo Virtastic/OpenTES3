@@ -2009,7 +2009,7 @@ do
   -- of one Fortify Health custom spell were eight times the effect); distinct records still do.
   check('global.lua MP_AvatarActiveSpells stacks only distinct records per owner',
     g:find('local stack = (av.ownerActive[data.id][localId] or 0) <= 1', 1, true) ~= nil
-      and g:find('caster = p.obj, stackable = stack,', 1, true) ~= nil
+      and g:find('caster = av.mirrorCaster(localId, effects, p.obj), stackable = stack,', 1, true) ~= nil
       and g:find('caster = p.obj, stackable = true,', 1, true) == nil,
     'a repeated active-effect add stacks again')
   -- Backlog 213/214/216/218: the engine's script notes are drained once joined and reach
@@ -9517,6 +9517,18 @@ do
       #d .. '')
   end
 
+  -- Finding 1895: the engine gives an Absorb's caster what it takes; the body it struck is not its own caster.
+  do
+    local casterOf = R.mirrorCaster or function(_, _, b) return b end
+    local rec = { effects = { { id = 'firedamage' }, { id = 'AbsorbAttribute' }, { id = 'absorbskill' }, { id = 'absorbmagicka' } } }
+    check('finding 1895: an enemy\'s Absorb Strength does not pay us back what it takes from us',
+      casterOf(rec, { 1 }, 'me') == nil and casterOf(rec, { 0, 2 }, 'me') == nil)
+    check('finding 1895: every other effect keeps the body as its caster; so does one that moves a bar as well',
+      casterOf(rec, { 0 }, 'me') == 'me' and casterOf(rec, { 1, 3 }, 'me') == 'me' and casterOf(nil, { 0 }, 'me') == 'me')
+    check('finding 1895: both bodies are asked', globalSrc():find('caster = av.mirrorCaster(localId, effects, p.obj)', 1, true) ~= nil
+      and globalSrc():find('taken = av.mirrorCaster(localId, effects, true) == nil or nil,', 1, true) ~= nil)
+  end
+
   -- OT3-278: a re-applied doc sheds only what a doc granted, never what the peer gave the body.
   do
     local first = R.spellsToShed({ ['ancestor guardian'] = true, fireball = true }, { fireball = true }, nil)
@@ -16990,6 +17002,19 @@ do
   check('...and never declared back as our own cast (no active_spell_unknown, no double strike)', mentions('wild vipersword') == nil,
     tostring(mentions('wild vipersword')))
   -- The peer says it ended: one instance off, then the mark; neither an own add nor a "cure".
+  -- Finding 1895, through the handler itself.
+  local me = require('openmw.self')
+  local hadObj = me.object
+  me.object = 'me'
+  id.applyPeerEffect({ id = 'hand_of_ash', on = true, effects = { 0 }, magnitudes = { [0] = 5 }, taken = true })
+  local took = table.remove(added) or {}
+  id.applyPeerEffect({ id = 'hand_of_ash', on = true, effects = { 1 }, magnitudes = { [1] = 5 } })
+  local burnt = table.remove(added) or {}
+  check('finding 1895: an Absorb Strength from the world is put on us without a caster, a fire as ever',
+    took.id == 'hand_of_ash' and took.caster == nil and burnt.caster == 'me', tostring(took.caster) .. '/' .. tostring(burnt.caster))
+  id.applyPeerEffect({ id = 'hand_of_ash', on = false, remove = true })
+  id.applyPeerEffect({ id = 'hand_of_ash', on = false, remove = true })
+  me.object = hadObj
   id.applyPeerEffect({ id = 'wild vipersword', on = false, remove = true })
   check('the end removes that instance', removed[1] == '9', tostring(removed[1]))
   e.setActive(setmetatable({}, ops))
