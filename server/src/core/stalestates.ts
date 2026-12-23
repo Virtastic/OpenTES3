@@ -91,6 +91,8 @@ export interface StaleJudgeArgs {
   /** OT3-973: 'fresh' while the peer reports the avatar (wear and the soul are the peer's, see
    *  the header); 'stale' (the default) otherwise. */
   mode?: 'stale' | 'fresh';
+  /** Finding 1697: the claim says which of the peer's changes its client had applied (statesSeen). */
+  sawPeer?: boolean;
   /** OT3-991: the states of stacks of this record that left the pack lately (leftstates.ts
    *  parkedStates): what a stack the count grew by is judged against instead of a pristine item.
    *  Absent or empty: a new item (a barter buy, the caller decides). */
@@ -310,7 +312,9 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
     if (fresh) {
       // The peer's outright (the trap resolves in the avatar's gem); the one soul a client may
       // name is one the server handed it in a placement it picked up, on a stack holding none.
-      if (base.soul !== undefined) out.soul = base.soul;
+      // Finding 1697: but Azura's Star is emptied in place by the owner's enchanting or recharging, which the avatar never does.
+      const starUsed = held && a.sawPeer === true && mine.soul === undefined && !soulStaysInPack(recId);
+      if (base.soul !== undefined) { if (!starUsed) out.soul = base.soul; }
       else if (mine.soul !== undefined && a.pickedSoul?.(recId, mine.soul)) { explained.picked++; out.soul = mine.soul; }
     } else if (held && mine.soul === undefined && base.soul !== undefined && soulStaysInPack(recId)) {
       out.soul = base.soul; // OT3-1475: a gem kept in the pack is not emptied (soulStaysInPack)

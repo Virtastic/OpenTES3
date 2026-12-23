@@ -328,7 +328,10 @@ local function applyAvatarDoc(id)
         local statesV = doc.itemStatesV or {}
         for recId, bucket in pairs(doc.itemStates or {}) do
             local b = reconcile.itemStatesToApply(bucket, statesV[recId], sg.v)
-            if b then pcall(applyItemStates, inventory, worldmp.toLocal(recId), b, key) end
+            if b then
+                pcall(reconcile.emptyStars, inventory, worldmp.toLocal(recId), bucket, types.Item.itemData)
+                pcall(applyItemStates, inventory, worldmp.toLocal(recId), b, key)
+            end
         end
         -- What the shed left the body able to do, read a frame later (backlog 507).
         if r.removed > 0 then shedProbeAt[id] = core.getRealTime() + 1.0 end

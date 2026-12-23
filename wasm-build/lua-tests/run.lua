@@ -22734,6 +22734,25 @@ do
   check('no stamps at all after the seed: nothing is written', R.itemStatesToApply(b, nil, 0) == nil)
   check('maxStateV reads the newest stamp', R.maxStateV({ a = { 1, 9 }, b = { 4 } }) == 9 and R.maxStateV(nil) == 0)
 
+  do -- finding 1697: Azura's Star, used by its owner, is emptied on the body too
+    local function star(soul) return { recordId = 'misc_soulgem_azura', count = 1, d = { soul = soul } } end
+    local function run(id, bucket, ...)
+      local all = { ... }
+      return R.emptyStars({ getAll = function() return all end }, id, bucket, function(o) return o.d end)
+    end
+    local used = star('golden saint')
+    check('finding 1697: the used star is emptied', run('misc_soulgem_azura', { { n = 1 } }, used) == 1 and used.d.soul == nil)
+    local full = star('Golden Saint')
+    check('...one the doc holds filled is not', run('misc_soulgem_azura', { { n = 1, soul = 'golden saint' } }, full) == 0 and full.d.soul ~= nil)
+    local x, y = star('dremora'), star('golden saint')
+    check('...of two the one the doc no longer names',
+      run('misc_soulgem_azura', { { n = 1, soul = 'golden saint' }, { n = 1 } }, x, y) == 1 and x.d.soul == nil and y.d.soul == 'golden saint')
+    local petty = { recordId = 'misc_soulgem_petty', count = 1, d = { soul = 'mudcrab' } }
+    check('...and no other gem is ever emptied', run('misc_soulgem_petty', { { n = 1 } }, petty) == 0 and petty.d.soul == 'mudcrab')
+    local src = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    check('...asked only when the doc holds a newer change of the owner\'s',
+      src:find('if b then%s+pcall%(reconcile%.emptyStars, inventory, worldmp%.toLocal%(recId%), bucket, types%.Item%.itemData%)') ~= nil)
+  end
   local ok, av, T = loadAvatarsForDocTests()
   check('avatars.lua loads under the stubs', ok, tostring(av))
   if ok then

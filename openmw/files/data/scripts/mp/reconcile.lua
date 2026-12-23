@@ -696,6 +696,37 @@ function R.itemStatesToApply(bucket, vs, appliedV)
     end
     return any and out or nil
 end
+-- Finding 1697: AZURA'S STAR IS EMPTIED IN PLACE. Writing a state never takes a soul away, so the body kept the soul its
+-- owner had used and reported it back: the star was full again. `bucket`: the doc's word on the record, asked only when it
+-- holds a newer change of the owner's. As many souls come off as the body has over the doc, those the doc does not name first.
+R.STAR = 'misc_soulgem_azura'
+function R.emptyStars(inventory, localId, bucket, itemData)
+    if string.lower(tostring(localId)) ~= R.STAR then return 0 end
+    local named, want = {}, 0
+    for _, st in ipairs(bucket or {}) do
+        if st.soul ~= nil then
+            local k, n = string.lower(tostring(st.soul)), st.n or 1
+            named[k], want = (named[k] or 0) + n, want + n
+        end
+    end
+    local over, gone, stacks = R.soulUnits(inventory, localId, itemData) - want, 0, {}
+    for _, item in ipairs(inventory:getAll()) do
+        if item.recordId == localId and (item.count or 1) > 0 then
+            local soul = R.readState(item, itemData).soul
+            if soul then stacks[#stacks + 1] = { item = item, k = string.lower(soul) } end
+        end
+    end
+    for pass = 1, 2 do
+        for _, s in ipairs(stacks) do
+            local n = s.item.count or 1
+            if over >= n and not s.done then
+                if pass == 1 and (named[s.k] or 0) >= n then named[s.k] = named[s.k] - n
+                elseif pcall(function() itemData(s.item).soul = nil end) then s.done, over, gone = true, over - n, gone + n end
+            end
+        end
+    end
+    return gone
+end
 -- The newest client stamp a doc's itemStatesV carries (0 when none).
 function R.maxStateV(statesV)
     local m = 0

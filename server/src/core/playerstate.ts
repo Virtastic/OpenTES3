@@ -2454,7 +2454,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
         // OT3-278: a snapshot taken before this client applied the peer's latest change to a
         // stack (wear, a drain) is not a claim about it: the record's stack stands.
         stalePeer: (rid, i) => stalePeerChange(player, rid, i, statesSeen),
-        mode: 'fresh',
+        mode: 'fresh', sawPeer: statesSeen !== undefined,
         parked: parkedOf, countBefore: before,
       });
       noteStaleJudgement(ctx, player, judged, 'fresh');
@@ -3137,7 +3137,8 @@ export function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]
     const b = before[rid] ?? [], a = after[rid] ?? [];
     const old: ({ v?: number; pv?: number } | undefined)[] = [];
     for (let i = 0; i < Math.max(a.length, b.length); i++) old[i] = stamps.get(stampKey(rid, i));
-    if (!old.some((x) => x !== undefined) && !a.some(statefulOf)) continue; // nothing stamped, nothing to stamp
+    // Nothing stamped, nothing to stamp. Finding 1697: a state that went (Azura's Star, emptied) is a change too.
+    if (!old.some((x) => x !== undefined) && !a.some(statefulOf) && !(a.length > 0 && b.some(statefulOf))) continue;
     const used = new Set<number>(); // old indexes whose stamp has a home
     const kept = new Set<number>(); // new indexes already resolved
     const next: ({ v?: number; pv?: number } | undefined)[] = [];
