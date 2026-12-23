@@ -56,6 +56,10 @@ pictures. **These are shares, not frame rates**: other work ran on the machine.
 | OT3-2702 the compass without a party | hidden again ten times a second | once |
 | OT3-2704 a pose of an NPC | 100 batches of 20 leave 457 KB | under 1 KB |
 | OT3-2711 saving the un-acknowledged events | 100 at once: 3.9 million instructions | 0.2 million |
+| OT3-2763 the page's list of the people near by, twice a second | 60 people: 562 questions to the engine in one frame | 111 |
+| OT3-2764 writing a list as text | 60 people: 600 field names searched | 60 |
+| OT3-2766 the sim peer's steps in a browser | twelve in every frame, each returned at once | none |
+| OT3-2781 our own scripts, with script classes on | every 5 s each object of the cell is asked in one frame (650 in Seyda Neen); up to 32 watched ones in every frame | when the cell changes; once a second |
 
 By pass 332's prices the first is about 0.06 ms a frame on this laptop. **All together they are far below what the low
 tier is missing.** They take away garbage and one stop, not the frame's weight.
@@ -69,4 +73,11 @@ tier is missing.** They take away garbage and one stop, not the frame's weight.
 3. **Looking round in turns.** Each person at their own moment of the 0.3 s. It changes the order in which the game's dice
    are thrown (`awarenessCheck`), which is why it is not in this release.
 4. `processTimers` for containers with nothing waiting (0.04 to 0.08 ms, pass 332).
-5. The probe of all people near by, twice a second for the page's log (`actors.lua`), over several frames.
+5. The probe of all people near by, twice a second for the page's log (`actors.lua`), over several frames (since OT3-2763 it
+   asks a fifth of the questions).
+6. Not worth it, tried and counted: the search for a jump among a copy's 16 kept poses, 48 of about 1,350 instructions
+   a frame for each walking copy (OT3-2780, cancelled).
+
+**What grows with the crowd, each frame** (counted with the engine stubbed, prices of pass 332): a walking copy about
+1,100 to 1,250 instructions and 4 questions, about 45 microseconds; a standing one 1 or 2 questions. No single part of it
+is over a tenth, so there is no quick saving left there. These counts explain about 1 ms of Lua, not 7.
