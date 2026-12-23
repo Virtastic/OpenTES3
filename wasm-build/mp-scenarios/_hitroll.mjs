@@ -147,10 +147,10 @@ export function rollFaults(roll, own) {
 /** Finding 1918: the simulator's misses against the miss cues the page played for them. One in ten may be unheard (the body left the
  *  page's view before the verdict came; one of 45 was on 2026-12), none may be too many. Under ten misses say nothing. */
 export const CUES = { least: 10, share: 0.9 };
-export function cueVerdict(misses, cues) {
+export function cueVerdict(misses, cues, limits = CUES) {
   const said = `${cues} miss cues for ${misses} misses`;
   if (cues > misses) return ['FAIL', `${said}: a cue came from something other than the simulator's verdict`];
-  if (misses < CUES.least) return ['NOT JUDGED', `${said}: fewer than ${CUES.least} misses`];
-  if (cues < misses * CUES.share) return ['FAIL', `${said}: at least ${Math.ceil(misses * CUES.share)} are wanted, the others reached no body`];
+  if (misses < limits.least) return ['NOT JUDGED', `${said}: fewer than ${limits.least} misses`];
+  if (cues < misses * limits.share) return ['FAIL', `${said}: at least ${Math.ceil(misses * limits.share)} are wanted, the others reached no body`];
   return ['PASS', said];
 }
