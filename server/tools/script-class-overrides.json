@@ -130,6 +130,26 @@
    "run": "world",
    "reason": "OT3-1063 finding 526: the Ghostgate's switches keep 'the gate is moving' in GG_Gate2_State, a global only this script knows, so the rule took it for a character's story and the presser's client alone ran it: the portcullis stayed down on a friend's screen and on the sim peer, whose companions and escorts could not pass. It is a gate, like the Dwemer crank doors (world class): the peer raises it for everybody.",
    "textHash": "4f2f919325c96124"
+  },
+  "glenmorilring": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
+   "textHash": "4e858144b267a27d"
+  },
+  "hroldarring": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
+   "textHash": "73912a50deaa9179"
+  },
+  "ulfgarring": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
+   "textHash": "64b170fb7b4ea2f2"
+  },
+  "wolfritualring": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
+   "textHash": "44f1cab0da40f2d5"
   }
  }
 }
