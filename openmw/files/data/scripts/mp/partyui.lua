@@ -456,6 +456,9 @@ function M.newCompass(env)
         local marks = M.marks(self.members, self.downed, me, myCell, now())
         local s = M.compassSig(self.members, marks)
         if s == self.drawnSig then return marks end
+        -- OT3-2702: '' is never the remembered nil: without a party it was hidden again ten times a second.
+        if s == '' and self.hid then return marks end
+        self.hid = s == ''
         if s ~= '' then env.renderCompass(marks) else env.hideCompass() end
         self.drawnSig = s ~= '' and s or nil
         return marks

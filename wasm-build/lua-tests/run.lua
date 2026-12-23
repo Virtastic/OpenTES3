@@ -13429,6 +13429,18 @@ do
   c.setMembers({})
   c.update(0)
   check('alone: hidden', hides == 1)
+  for _ = 1, 100 do c.update(0.1) end -- OT3-2702: ten seconds alone
+  check('...once, not ten times a second (100 more before)', hides == 1, hides .. ' hides')
+  c.setMembers(members); pose = { x = 0, y = 0, yaw = 0 }; c.update(0); c.setMembers({}); c.update(0)
+  check('...and again after somebody was on it', draws == 4 and hides == 2, draws .. ' draws, ' .. hides .. ' hides')
+  hides = 1
+  do
+    local h = 0
+    local lone = pu.newCompass({ now = function() return t end, cellKey = function() return '3,4' end, pose = function() return pose end,
+      renderCompass = function() end, hideCompass = function() h = h + 1 end })
+    for _ = 1, 50 do lone.update(0.1) end
+    check('nobody ever: the page is told once that the strip is empty', h == 1, h .. ' hides')
+  end
   c.setMembers(members); c.update(0); c.setEnabled(false)
   check('switched off: hidden, no work', hides == 2 and c.update(1) == nil)
   -- The pair player.lua holds: one feed, a switch apiece.
