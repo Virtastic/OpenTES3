@@ -9243,7 +9243,7 @@ do
   end
   -- Finding 1028: the once-a-second line about how a body WALKS. A placed body (the live server's rule) does not
   -- walk, so it said "speed=0" for every moving player every second: most of what the peer writes with 200 online.
-  local function motionLines(placedBody)
+  local function motionLines(placedBody, move)
     local lines, was = 0, print
     print = function(l) if tostring(l):find('avatar motion', 1, true) then lines = lines + 1 end end
     me.position = v3(0, 0, 0); me.controls = {}
@@ -9251,7 +9251,7 @@ do
     av.eventHandlers.mpAvatarPolicy({ me = '1', placed = placedBody, mayHitMe = {} })
     for i = 1, 100 do
       now = 50 + i * 0.05
-      av.eventHandlers.mpAvatarInput({ id = 1, seq = i, move = 1, side = 0, yaw = 0, pitch = 0, flags = 1, simMs = 50 })
+      av.eventHandlers.mpAvatarInput({ id = 1, seq = i, move = move or 1, side = 0, yaw = 0, pitch = 0, flags = 1, simMs = 50 })
       av.engineHandlers.onUpdate(0.05)
     end
     print = was
@@ -9288,6 +9288,15 @@ do
     check('finding 2060: who ran does not crouch for it', upright == false, tostring(upright))
   end
   local walks, stands = motionLines(false), motionLines(true)
+  local function answers(placedBody) -- standing: these stubs have no fatigue for a placed body to spend on a walk
+    for i = #applied, 1, -1 do applied[i] = nil end
+    motionLines(placedBody, 0)
+    return #applied
+  end
+  local answered, placedAnswers = answers(false), answers(true)
+  check('finding 2033: control: a body that walks answers each input it has played', answered >= 95, answered)
+  check('finding 2033: a placed body tells nobody what it has played (an event per player and frame, for a stream that is dropped)',
+    placedAnswers == 0, placedAnswers)
   check('control: a body that walks by its owner\'s inputs says how, once a second', walks >= 4 and walks <= 6, walks)
   check('a body placed on its owner\'s poses says nothing', stands == 0, stands)
   local r = replay(false)
@@ -21837,6 +21846,27 @@ do
   if okA then
     local puppets = { [1] = { obj = body } }
     avs.init({ puppets = puppets, remoteIdentity = {}, kit = {} })
+    do -- finding 2033: connection.ts handleAvatarMoveBatch drops this stream whole under clientAuthority
+      local flags, sent, keep = package.loaded['scripts.mp.net'].flags, 0, {}
+      for k, v in pairs({ getWalkSpeed = function() return 100 end, getCurrentSpeed = function() return 50 end, getStance = function() return 0 end,
+        STANCE = { Nothing = 0, Weapon = 1, Spell = 2 } }) do keep[k] = rawget(env.types.Actor, k); env.types.Actor[k] = v end
+      local bodyWas = puppets[1]
+      puppets[1] = { obj = { id = 'av9', cell = { name = 'x' }, isValid = function() return true end, position = { x = 1, y = 2, z = 3 },
+        rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } } }
+      env.mp.sendAvatarMoveBatch = function(e) sent = sent + #e end
+      local at = 5000
+      local function ten() sent = 0; for _ = 1, 10 do at = at + 0.05; avs.avatarStreamTick(at) end; return sent end
+      flags.clientAuthority = false
+      local replayed = ten()
+      check('finding 2033: control: where the simulator moves the bodies it says where they are', replayed == 10, replayed)
+      flags.clientAuthority = true
+      local placedSent = ten()
+      check('finding 2033: where the owners place them it says nothing', placedSent == 0, placedSent)
+      flags.clientAuthority = nil
+      puppets[1] = bodyWas
+      env.types.Actor.getWalkSpeed, env.types.Actor.getCurrentSpeed = keep.getWalkSpeed, keep.getCurrentSpeed
+      env.types.Actor.getStance, env.types.Actor.STANCE = keep.getStance, keep.STANCE
+    end
     local function last(name) for i = #bodyEv, 1, -1 do if bodyEv[i].name == name then return bodyEv[i] end end end
     avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 30000 })
     local on = last('mpAvatarDowned')

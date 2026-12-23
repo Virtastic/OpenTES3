@@ -776,6 +776,9 @@ local function avatarStreamTick(now)
     guard.step('av.fallHealTick', fallHealTick, now)
     guard.step('av.ownerWaterTick', ownerWaterTick, now) -- OT3-943
     shedProbeTick(now)
+    -- Finding 2033: UNDER THE WOW MODEL NOBODY READS IT. The bodies stand where their owners' poses put them, and
+    -- the server drops this stream whole (connection.ts handleAvatarMoveBatch); it was made for every player in every frame.
+    if net.flags and net.flags.clientAuthority == true then return end
     if now - avatarStreamAt < AVATAR_STREAM_EVERY then return end
     avatarStreamAt = now
     local entries = {}

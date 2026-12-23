@@ -743,7 +743,9 @@ return guard.script({
             -- compares a pose with where it stood when that seq left (player.lua posAt), so the
             -- false claim was a correction on every start, stop and turn: constant micro
             -- rubber-banding. Reported once per new seq; global.lua stamps the stream with it.
-            if input.seq and input.id then
+            -- Finding 2033: a PLACED body is nobody's correction, and an event per player and frame said this for a
+            -- stream that is not sent then (avatars.lua avatarStreamTick).
+            if input.seq and input.id and not placed then
                 if input.seq ~= appliedSeqSent then
                     appliedSeqSent = input.seq
                     appliedFrame = frameNo
