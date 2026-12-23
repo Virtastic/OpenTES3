@@ -7,8 +7,10 @@
 //   VERDICT 15542  two trolls fall in the same second, and the page reports both in ONE step; reloaded then, the count is still two more and
 //                  stays there (the review's fault: one report closed one death, and the other was played again).
 // Written against what the player has, not against the server's lines: the count on the page, then in the stored record. The server's own words
-// (quest.death_scene_left, _played) are logged beside it.
-// NOT JUDGED (red): the count had moved before the reload (15541); three pairs of trolls and never one step of two (15542).
+// (quest.death_scene_left, _played) are logged beside it. After each reload the player is put back where the kill was: a death is played again
+// only near there, and 20 s after the return at the earliest.
+// NOT JUDGED (red): the count had moved before the reload, or it came right without the death being played again: the page's own late report, and
+// nothing was tested (15541); three pairs of trolls and never one step of two (15542).
 // SEAMS (logged): the quests before, the trips (PositionCell), toughen, health kept up, hitn: blows of 900.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a blow of 900 fells a troll; two that fall within a quarter of a second are read within the same second
 // in one of three tries (a creature may fall in different ways). About 10 minutes, estimated.
@@ -33,7 +35,7 @@ export const COUNT = 'trollsdead';
 const BEFORE = [['bm_cariusgone', 100], ['bm_ceremony1', 100], ['bm_bearhunt1', 100], [HUMAN, 70]];
 /** Which trolls (TROLLS, from 0): one by itself, then up to three pairs, each pair near each other. */
 export const ALONE = 0, PAIRS = [[4, 7], [1, 6], [2, 3]];
-export const COME_MS = 90_000, STAY_MS = 45_000; // what is owed waits up to 20 s after the return, and a death is shown for 8 s
+export const COME_MS = 90_000, STAY_MS = 60_000; // what is owed waits up to 20 s after the return, and a death is shown for 8 s
 
 /** The changes of the count, as the page saw them, from `base`: 'one' step of two, 'two' steps of one, else what was seen. */
 export function stepOf(base, seen) {
@@ -80,7 +82,7 @@ export default async function run(ctx) {
       assert.equal(kept, want, `the record says ${kept}, the page ${want}`);
     };
     let stop = keepFull(ctx, a);
-    const reload = async () => { await stop(); await reloadPage(a); stop = keepFull(ctx, a); };
+    const reload = async (i) => { await stop(); await reloadPage(a); stop = keepFull(ctx, a); await goTo(i, 'back to where the kill was'); };
     try {
       // --- 1. one troll, and gone.
       await v.need('to the first troll', () => goTo(ALONE, 'to the first troll'));
@@ -93,10 +95,13 @@ export default async function run(ctx) {
       if (!fell) v.skip(15541, 'no troll fell in 60 s');
       else if (await count() !== base) v.skip(15541, 'the count had moved before the page was gone');
       else {
-        const t0 = Date.now();
-        await reload();
+        const t0 = Date.now(), played = () => srvEvents(ctx, 'quest.death_scene_played').length, played0 = played();
+        await reload(ALONE);
         ctx.log(`the page was reloaded right after the kill and back ${Math.round((Date.now() - t0) / 1000)} s later`);
-        await v.beat([15541], 'after the reload', () => afterReload(base + 1));
+        const why = await afterReload(base + 1).then(() => '', (e) => String(e.message).split('\n')[0]);
+        if (why) v.fail(15541, why);
+        else if (played() === played0) v.skip(15541, 'counted, but the death was never played again: the page had reported it itself');
+        else v.ok(15541, 'played again and counted once');
       }
 
       // --- 2. two in one second.
@@ -117,7 +122,7 @@ export default async function run(ctx) {
         if (how !== 'one') continue;
         joint = true;
         await ctx.sleep(1_500); // the report is out
-        await reload();
+        await reload(j);
         await v.beat([15542], 'after the reload', () => afterReload(from + 2));
         break;
       }
