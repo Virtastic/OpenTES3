@@ -110,6 +110,7 @@ namespace MWMP
             int mPackage = -1;
             std::string mTarget;
             bool mCompanion = false; // finding 1233
+            bool mChasing = false; // finding 1752
         };
         std::unordered_map<ESM::RefNum, PuppetAiState, RefNumHash, RefNumEq>& puppetAi()
         {
@@ -172,6 +173,18 @@ namespace MWMP
     {
         const auto it = puppetAi().find(ref);
         return it != puppetAi().end() && it->second.mCompanion;
+    }
+
+    void setPuppetChasing(ESM::RefNum ref, bool on)
+    {
+        if (const auto it = puppetAi().find(ref); it != puppetAi().end())
+            it->second.mChasing = on;
+    }
+
+    bool isPuppetBusy(ESM::RefNum ref)
+    {
+        const auto it = puppetAi().find(ref);
+        return it != puppetAi().end() && (it->second.mCompanion || it->second.mChasing);
     }
 
     namespace

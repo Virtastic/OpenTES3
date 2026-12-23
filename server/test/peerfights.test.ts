@@ -50,17 +50,17 @@ test('on the wire: a new sim peer is told the fights and chases of the dead one,
   const thief = await join('Thief', '0,0', 100);
   const gone = await join('Gone', '40,40', 40 * 8192 + 100);
   const say = (body: Record<string, unknown>) => old.p.sendEvent('ActorAI', { cellKey: '0,0', epoch: old.epoch, ...body });
-  const pack = (index: number, ap: { t: number; tp?: number }) => old.p.sendEvent('ActorDisposition', { cellKey: '0,0', epoch: old.epoch, ref: ref(index), ap });
+  const pack = (index: number, ap: { t: number; ch?: number }) => old.p.sendEvent('ActorDisposition', { cellKey: '0,0', epoch: old.epoch, ref: ref(index), ap });
   server.roster.get(thief.playerId!)!.bounty = 25;
   say({ ref: ref(1), combat: near.playerId });  // fights
   say({ ref: ref(2), combat: near.playerId });  // fought, and calmed down
   say({ ref: ref(2), combat: false });
   say({ ref: ref(3), combat: gone.playerId });  // its foe ran far away
   say({ ref: ref(4), combat: thief.playerId }); // fights somebody who owes a fine
-  pack(5, { t: 6, tp: thief.playerId });        // a guard on its way to arrest
-  pack(6, { t: 6, tp: thief.playerId });        // one that gave up
+  pack(5, { t: 0, ch: thief.playerId });        // a guard on its way to arrest
+  pack(6, { t: 0, ch: thief.playerId });        // one that gave up
   pack(6, { t: 0 });
-  pack(7, { t: 6, tp: near.playerId });         // the fine has been paid since
+  pack(7, { t: 0, ch: near.playerId });         // the fine has been paid since
   old.p.sendEvent('ActorSnapshot', { cellKey: '0,0', epoch: old.epoch, actors: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ ref: ref(i), x: i, y: 0, z: 0, rotZ: 0, hp: { c: 9, b: 9 } })) });
   await fence(old.p, near, 'before');
   old.p.close();

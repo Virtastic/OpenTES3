@@ -558,7 +558,7 @@ namespace MWMechanics
         state.mConscious = isConscious(actor);
         state.mParalyzed = stats.isParalyzed();
         state.mFighting = seq.isInCombat() || stats.getDrawState() != DrawState::Nothing;
-        state.mWanders = seq.getTypeId() == AiPackageTypeId::Wander && !MWMP::isPuppetCompanion(ref);
+        state.mWanders = seq.getTypeId() == AiPackageTypeId::Wander && !MWMP::isPuppetBusy(ref);
         int package = -1;
         std::string target;
         if (MWMP::puppetAiState(ref, package, target)) // what the peer says it is doing
@@ -602,7 +602,8 @@ namespace MWMechanics
             return;
 
         const MWMechanics::AiSequence& seq = stats.getAiSequence();
-        if (seq.isInCombat() || seq.hasPackage(AiPackageTypeId::Follow) || seq.hasPackage(AiPackageTypeId::Escort))
+        if (seq.isInCombat() || seq.hasPackage(AiPackageTypeId::Follow) || seq.hasPackage(AiPackageTypeId::Escort)
+            || MWMP::isPuppetBusy(actor.getCellRef().getRefNum())) // finding 1752
             return;
 
         const osg::Vec3f playerPos(getPlayer().getRefData().getPosition().asVec3());
@@ -666,7 +667,8 @@ namespace MWMechanics
 
         if (seq.isInCombat() || MWBase::Environment::get().getWorld()->isSwimming(actor)
             || (packageId != AiPackageTypeId::Wander && packageId != AiPackageTypeId::Travel
-                && packageId != AiPackageTypeId::None))
+                && packageId != AiPackageTypeId::None)
+            || MWMP::isPuppetBusy(actor.getCellRef().getRefNum())) // finding 1752
         {
             actorState.setTurningToPlayer(false);
             actorState.setGreetingTimer(0);
@@ -1382,8 +1384,10 @@ namespace MWMechanics
         const auto mechanicsManager = MWBase::Environment::get().getMechanicsManager();
         const auto world = MWBase::Environment::get().getWorld();
 
-        if (actorClass.isClass(ptr, "Guard") && !creatureStats.getAiSequence().isInPursuit()
-            && !creatureStats.getAiSequence().isInCombat()
+        // Finding 1753: a page's copy of a guard hunts nobody of itself (as its fights, finding 1433). It never carries the
+        // chase out, so it never ends one, and Npc::activate answered "in combat" long after the guard had given up.
+        if (MWMP::judgesItsFights(ptr.getCellRef().getRefNum()) && actorClass.isClass(ptr, "Guard")
+            && !creatureStats.getAiSequence().isInPursuit() && !creatureStats.getAiSequence().isInCombat()
             && creatureStats.getMagicEffects().getOrDefault(ESM::MagicEffect::CalmHumanoid).getMagnitude() == 0)
         {
             const MWWorld::ESMStore& esmStore = world->getStore();

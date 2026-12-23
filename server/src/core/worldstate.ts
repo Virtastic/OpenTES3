@@ -80,8 +80,6 @@ function hittersOf(from: Player, body: LTable): number[] | undefined {
   }
   return out.length > 0 ? out : undefined;
 }
-/** Finding 863: AiPackageTypeId Pursue, a guard on its way to arrest. */
-const PURSUE_PACKAGE = 6;
 /** OT3-530: AiPackageTypeId Escort / Follow (aipackagetypeid.hpp), as ActorDisposition `ap.t`. */
 const FOLLOW_PACKAGES = new Set([2, 3]);
 /** OT3-530: what a holder's event about a FOLLOWED actor looks like to anyone but its owner:
@@ -5303,10 +5301,13 @@ export class WorldState {
         const t = typeof a['t'] === 'number' && Number.isInteger(a['t']) && a['t'] >= -1 && a['t'] <= 32 ? a['t'] : -1;
         const tr = typeof a['tr'] === 'string' && a['tr'].length > 0 && a['tr'].length <= 64 ? a['tr'] : undefined;
         const tp = typeof a['tp'] === 'number' && Number.isInteger(a['tp']) && a['tp'] > 0 ? a['tp'] : undefined;
+        // Finding 1752: the package of a guard on its way to arrest somebody never was in `t` (the engine keeps the last one a
+        // script may ask for), so the chase below was never known. It has a field of its own: the player's id.
+        const ch = typeof a['ch'] === 'number' && Number.isInteger(a['ch']) && a['ch'] > 0 ? a['ch'] : undefined;
         // Finding 1233: `w`, it walks with a player: every client hears it (bystanderView hides only the package), for it stops nobody.
-        out['ap'] = { t, ...(tr !== undefined ? { tr } : {}), ...(tp !== undefined ? { tp } : {}), ...(a['w'] === true ? { w: true } : {}) };
+        out['ap'] = { t, ...(tr !== undefined ? { tr } : {}), ...(tp !== undefined ? { tp } : {}), ...(a['w'] === true ? { w: true } : {}), ...(ch !== undefined ? { ch } : {}) };
         if (player.system === true && !ofCopy) { // finding 863
-          if (t === PURSUE_PACKAGE && tp !== undefined) { this.chaseOf.set(ref.key, tp); this.fightToldBy.set(ref.key, player.id); }
+          if (ch !== undefined) { this.chaseOf.set(ref.key, ch); this.fightToldBy.set(ref.key, player.id); }
           else this.chaseOf.delete(ref.key);
         }
       } else delete out['ap'];

@@ -26063,7 +26063,7 @@ do
     local oldGet, oldSet = rawget(mpPkg, 'aiState'), rawget(mpPkg, 'setPuppetAiState')
     local applied
     rawset(mpPkg, 'aiState', function() return { pkg = 3, targetPlayer = 7 } end)
-    rawset(mpPkg, 'setPuppetAiState', function(o, t, tg, w) applied = { o = o, t = t, tg = tg, w = w } end)
+    rawset(mpPkg, 'setPuppetAiState', function(o, t, tg, w, ch) applied = { o = o, t = t, tg = tg, w = w, ch = ch } end)
     local ap = actors.aiPackageState(npc)
     check('aiState reads the package and an avatar target as a player id', ap and ap.t == 3 and ap.tp == 7 and ap.tr == nil and ap.w == nil)
     rawset(mpPkg, 'aiState', function() return { pkg = 3, with = true } end)
@@ -26073,6 +26073,17 @@ do
       actors.applyAiPackage(npc, { t = -1, w = true }, 7) == true and applied.t == -1 and applied.w == true)
     check('finding 1233: and forgets it when the holder no longer says it',
       actors.applyAiPackage(npc, { t = 0 }, 7) == true and applied.w == false)
+    check('finding 1752: a guard on its way to arrest is marked on every copy, whoever it is after',
+      actors.applyAiPackage(npc, { t = 0, ch = 9 }, 7) == true and applied.ch == true and applied.t == 0 and applied.tg == '')
+    check('finding 1752: and the mark goes with the chase', actors.applyAiPackage(npc, { t = 0 }, 7) == true and applied.ch == false)
+    do
+      local was = rawget(mpPkg, 'aiState')
+      rawset(mpPkg, 'aiState', function() return { pkg = 0, chases = 9 } end)
+      local st = actors.aiPackageState(npc)
+      check('finding 1752: the simulator says whom the guard goes to arrest', st.t == 0 and st.ch == 9 and st.tp == nil)
+      check('finding 1752: a chase is no fight', actors.apIsCalm(st) == true)
+      rawset(mpPkg, 'aiState', was)
+    end
     rawset(mpPkg, 'aiState', function() return { pkg = 99, target = 'mudcrab' } end)
     ap = actors.aiPackageState(npc)
     check('an unknown package is none; an NPC target is its record id', ap and ap.t == -1 and ap.tr == 'mudcrab')

@@ -48,13 +48,13 @@ test('finding 610: mp.actorStamp covers every field the change-only events read'
   for (const field of [/addBar\(stats\.getDynamic\(i\)\.getCurrent\(\)\)/, /getSlot\(slot\)/, /getRefId\(\)/, /isWerewolf\(\)/,
     /getBaseDisposition\(\)/, /AiSetting::Fight, MWMechanics::AiSetting::Flee, MWMechanics::AiSetting::Alarm/,
     /getFriendlyHits\(\)/, /getAttacked\(\)/, /isAlarmed\(\)/, /alarmedAboutPlayers\(ptr\)/, /running\.mType/,
-    /running\.mTargetPlayer/, /running\.mTarget\)/, /running\.mWithPlayer/])
+    /running\.mTargetPlayer/, /running\.mTarget\)/, /running\.mWithPlayer/, /running\.mChasesPlayer/])
     srcMatch(body, field, `the stamp leaves out ${field.source}`);
   // The Lua side of the same list: a field added there has to be added to the stamp too.
   const lua = readFileSync(ACTORS, 'utf8');
   srcMatch(lua, /local AI_SETTINGS = \{ 'fight', 'flee', 'alarm' \}/);
   srcMatch(lua, /return \{ fh = [^\n]*, att = m\.att == true,\n\s+al = m\.al == true or #alp > 0, alp = alp \}/);
-  srcMatch(lua, /return \{ t = [^\n]*\n\s+tr = [^\n]*\n\s+tp = [^\n]*,\n\s+w = st\.with == true or nil \}/); // w: finding 1233
+  srcMatch(lua, /return \{ t = [^\n]*\n\s+tr = [^\n]*\n\s+tp = [^\n]*,\n\s+w = st\.with == true or nil,[^\n]*\n\s+ch = type\(st\.chases\) == 'number' and st\.chases or nil \}/); // w: finding 1233, ch: finding 1752
   srcMatch(lua, /local fp = dyn\.hp\.c \.\. '\/' \.\. dyn\.mp\.c \.\. '\/' \.\. dyn\.ft\.c/);
 });
 

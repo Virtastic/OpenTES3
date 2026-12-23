@@ -122,6 +122,12 @@ namespace MWMP
      *  itself is told to its leader alone, OT3-530). It stops no player (bodypass.hpp). */
     void setPuppetCompanion(ESM::RefNum ref, bool on);
     bool isPuppetCompanion(ESM::RefNum ref);
+    /** Finding 1752: the holder says this guard is on its way to arrest a player (`ap.ch`). The chase itself is on no
+     *  copy (finding 561). */
+    void setPuppetChasing(ESM::RefNum ref, bool on);
+    /** Somebody whose real self has no eye for passers-by: it walks with a player or goes to arrest one. The original
+     *  has it greet nobody and say no idle line; its copy knows of neither package. */
+    bool isPuppetBusy(ESM::RefNum ref);
 
     /** Finding 1232, SIM PEER: this NPC has tried to get on and could not, just now: for a second it walks past
      *  people (bodypass.hpp). Main thread. */

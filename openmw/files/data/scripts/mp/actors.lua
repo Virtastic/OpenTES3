@@ -259,7 +259,7 @@ end
 -- or follow script polls them on its puppet, which runs no AI: the package read -1 and the target
 -- nothing, so "wait until arrived" never passed. The holder's package type and combat target ride
 -- ActorDisposition as `ap` = {t = type id (-1 none), tr = target record id?, tp = target player
--- id?}, change-only like `cm`. nil on an engine without the binding.
+-- id?, w = walks with a player?, ch = the player it goes to arrest?}, change-only like `cm`. nil on an engine without the binding.
 function actors.aiPackageState(obj)
     if not mp.aiState then return nil end
     local ok, st = pcall(mp.aiState, obj)
@@ -268,11 +268,12 @@ function actors.aiPackageState(obj)
     return { t = (t >= -1 and t <= 32) and t or -1,
         tr = type(st.target) == 'string' and st.target ~= '' and string.sub(st.target, 1, 64) or nil,
         tp = type(st.targetPlayer) == 'number' and st.targetPlayer or nil,
-        w = st.with == true or nil } -- finding 1233: it walks with a player, and stops none
+        w = st.with == true or nil, -- finding 1233: it walks with a player, and stops none
+        ch = type(st.chases) == 'number' and st.chases or nil } -- finding 1752: it goes to arrest that player
 end
 local function apFp(ap)
     return ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')
-        .. (ap.w and 'w' or '')) or ''
+        .. (ap.w and 'w' or '') .. (ap.ch and 'c' .. tostring(ap.ch) or '')) or ''
 end
 -- Does the holder's `ap` say the actor fights nobody? None, Wander, Travel, Escort, Follow, Activate and the
 -- way back after a fight (10) all wait for a Combat package to end; the rest can run in the middle of one.
@@ -290,7 +291,7 @@ function actors.applyAiPackage(obj, ap, ownId)
     elseif type(ap.tr) == 'string' then
         target = ap.tr
     end
-    return (pcall(mp.setPuppetAiState, obj, t, target, ap.w == true))
+    return (pcall(mp.setPuppetAiState, obj, t, target, ap.w == true, ap.ch ~= nil))
 end
 
 local function withAddr(body, obj)
