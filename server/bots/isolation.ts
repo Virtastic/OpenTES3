@@ -228,15 +228,16 @@ export function isoPlan(i: number, t: IsoTable, home?: { cellKey: string; nth: n
   };
 }
 
-/** What a ref reads as in a viewer's WorldCellState: hidden, its lock, its item delta. */
-export interface RefView { hidden: boolean; lock: number | null; inv: number }
-const viewKey = (v: RefView) => `${v.hidden ? 'hidden' : 'shown'}/lock ${v.lock ?? '-'}/inv ${v.inv}`;
+/** What a ref reads as in a viewer's WorldCellState: hidden, lying there dead, its lock, its item delta. */
+export interface RefView { hidden: boolean; dead: boolean; lock: number | null; inv: number }
+const viewKey = (v: RefView) => `${v.hidden ? 'hidden' : v.dead ? 'body' : 'shown'}/lock ${v.lock ?? '-'}/inv ${v.inv}`;
 
 /** The view this plan leaves on `r`, given the base; undefined = its plan does not touch r. */
 export function ownView(p: IsoPlan, r: IsoRef, base: RefView): RefView | undefined {
   if (r.quest !== p.quest || r.stage > p.stage) return undefined;
   switch (r.op) {
-    case 'disable': case 'kill': return { ...base, hidden: true };
+    case 'disable': return { ...base, hidden: true };
+    case 'kill': return base.hidden ? base : { ...base, dead: true }; // finding 1490: a script's kill leaves the body
     case 'lock': return { ...base, lock: p.lockLevel };
     case 'unlock': return { ...base, lock: 0 };
     case 'additem': return { ...base, inv: base.inv + p.itemCount };
@@ -251,7 +252,7 @@ export function ownFact(p: IsoPlan, r: IsoRef, base?: RefView): Record<string, u
   if (r.quest !== p.quest || r.stage > p.stage) return undefined;
   switch (r.op) {
     case 'disable': return base?.hidden ? undefined : { t: 'disabled' };
-    case 'kill': return { t: 'dead' };
+    case 'kill': return base?.hidden ? { t: 'dead' } : { t: 'dead', lies: {} };
     case 'lock': return { t: 'lock', level: p.lockLevel };
     case 'unlock': return { t: 'lock', level: 0 };
     case 'additem': return { t: 'invDelta', items: { [ISO_ITEM]: p.itemCount } };
@@ -264,7 +265,8 @@ export function readView(body: Record<string, unknown>, refKey: string): RefView
   const inv = (body['invDeltas'] as Record<string, Record<string, number>> | undefined)?.[refKey]?.[ISO_ITEM]
     ?? ((body['containers'] as Record<string, { items?: { id?: string; count?: number }[] }> | undefined)?.[refKey]?.items ?? [])
       .filter((it) => String(it.id ?? '').toLowerCase() === ISO_ITEM).reduce((a, it) => a + (it.count ?? 0), 0);
-  return { hidden: disabled.includes(refKey), lock: lock === undefined ? null : (lock.lockLevel ?? 0), inv };
+  const deaths = (body['deaths'] as string[] | undefined) ?? [];
+  return { hidden: disabled.includes(refKey), dead: deaths.includes(refKey), lock: lock === undefined ? null : (lock.lockLevel ?? 0), inv };
 }
 
 // ---------------------------------------------------------------- violations
@@ -287,7 +289,8 @@ export interface IsoReport {
   table: { source: IsoTable['source']; quests: { id: string; stages: number[] }[]; refs: number; cells: number };
   bots: number;
   cohorts: Record<string, number>; // "quest@stage" -> bots
-  actions: { turns: number; journal: number; globals: number; effects: number };
+  /** `kinds`: how many effects of each kind the bots made. One at 0 was not looked at: its leak would not show. */
+  actions: { turns: number; journal: number; globals: number; effects: number; kinds: Record<IsoOp, number> };
   checks: { liveEvents: number; snapshots: number; adminListings: number; readbacks: number; ownLag: number };
   crossovers: number;
   persistence: number;
@@ -344,6 +347,7 @@ export class IsoSession {
   private t0 = Date.now();
   private seen = new Set<string>(); // dedupe identical violations
   private m0: Record<string, number> | null = null;
+  kinds = Object.fromEntries(ISO_OPS.map((op) => [op, 0])) as Record<IsoOp, number>;
   stats = { turns: 0, journal: 0, globals: 0, effects: 0, liveEvents: 0, snapshots: 0, adminListings: 0, readbacks: 0, ownLag: 0 };
 
   constructor(private o: IsoSessionOpts) {
@@ -394,7 +398,7 @@ export class IsoSession {
 
   private planText(p: IsoPlan): string { return p.cohort === 0 ? `${p.quest} not started` : `${p.quest}@${p.stage}`; }
   private baseOf(cellKey: string, refKey: string): RefView {
-    return this.base.get(`${cellKey.toLowerCase()}|${refKey}`) ?? { hidden: false, lock: null, inv: 0 };
+    return this.base.get(`${cellKey.toLowerCase()}|${refKey}`) ?? { hidden: false, dead: false, lock: null, inv: 0 };
   }
 
   private flag(v: Omit<IsoViolation, 't' | 'ms' | 'seerPlan'>, b: IsoBot): void {
@@ -547,6 +551,7 @@ export class IsoSession {
             b.addedItem.add(k);
           }
           this.stats.effects++;
+          this.kinds[r.op]++;
         }
         b.actedIn.add(cellKey);
       }
@@ -610,7 +615,9 @@ export class IsoSession {
     for (const b of this.bots) if (b) cohorts[this.planText(b.plan)] = (cohorts[this.planText(b.plan)] ?? 0) + 1;
     const crossovers = this.violations.filter((v) => v.kind === 'crossover').length;
     const persistence = this.violations.length - crossovers;
+    const idle = ISO_OPS.filter((op) => this.kinds[op] === 0);
     const limits = [
+      ...(idle.length ? [`no bot made an effect of the kind ${idle.join(', ')}: the quests' refs in these cells have none, so a leak of that kind would not show in this run`] : []),
       'kills are quest-script kills (ScriptEffect kill); combat deaths (OT3-270) and private-fight forks (OT3-269) need the sim peer to resolve blows and are not exercised',
       ...(this.o.metricsToken ? [] : ['no --metrics-token: S7 unexpected-effect, capture and peer story-drop counters not read']),
       ...(token ? [] : ['no admin token: the staff facts listing (GET /admin/api/facts) not read']),
@@ -620,7 +627,7 @@ export class IsoSession {
     return {
       table: { source: t.source, quests: t.quests, refs: t.refs.length, cells: this.cells.length },
       bots: this.bots.filter(Boolean).length, cohorts,
-      actions: { turns: this.stats.turns, journal: this.stats.journal, globals: this.stats.globals, effects: this.stats.effects },
+      actions: { turns: this.stats.turns, journal: this.stats.journal, globals: this.stats.globals, effects: this.stats.effects, kinds: { ...this.kinds } },
       checks: { liveEvents: this.stats.liveEvents, snapshots: this.stats.snapshots, adminListings: this.stats.adminListings, readbacks: this.stats.readbacks, ownLag: this.stats.ownLag },
       crossovers, persistence, violations: this.violations, metrics, failures: this.failures, limits,
     };

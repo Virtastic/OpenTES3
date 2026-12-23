@@ -26,3 +26,5 @@
   - Until the sim peer has loaded the actor's home cell since its start it cannot say what is on the body: nothing can be taken from it until then.
   - Staff who set a stage by hand get the death without the body.
 - **Proof:** five tests on a real server; the three that ask for a body and the one that loots it fail before the fix. Not played in a browser. Server rebuild only.
+- **The soak bots** (`server/bots/isolation.ts`) expected the old "hidden" until 2026-12-23 and did not see such a body in another player's
+  cell. They compare the body now; the test copies the fact the server really wrote onto the wrong player, one for every kind of effect.

@@ -1610,7 +1610,7 @@ async function main(): Promise<void> {
     if (iso) {
       const r = await iso.finish(JOIN_BATCH);
       console.log(`[iso] ${r.bots} bots ${JSON.stringify(r.cohorts)}; turns=${r.actions.turns} journal=${r.actions.journal} globals=${r.actions.globals} `
-        + `effects=${r.actions.effects}; checked live=${r.checks.liveEvents} snapshots=${r.checks.snapshots} admin=${r.checks.adminListings} `
+        + `effects=${r.actions.effects} ${JSON.stringify(r.actions.kinds)}; checked live=${r.checks.liveEvents} snapshots=${r.checks.snapshots} admin=${r.checks.adminListings} `
         + `readbacks=${r.checks.readbacks} (own-lag ${r.checks.ownLag}); crossovers=${r.crossovers} persistence=${r.persistence}; metrics ${JSON.stringify(r.metrics)}`);
       for (const l of r.limits) console.log(`[iso] limit: ${l}`);
       for (const v of r.violations.slice(0, 50)) failures.push(`ISOLATION ${formatViolation(v)}`);

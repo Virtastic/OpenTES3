@@ -251,6 +251,12 @@ test('the report ends with the thresholds, one line per kind, and the verdict', 
   assert.equal(lines[0], 'CAPACITY: FAIL (0 of 1 steps; worst sim_real_ratio 0.5, frame p99 30 ms, loop p99 10 ms, move drops 0.5 %)');
   assert.equal(lines[1], 'ISOLATION: FAIL (0 of 1 steps; cross-character writes 2)');
   assert.equal(lines[2], 'VERDICT: FAIL (town10, iso24)');
+  // "0" says what it is about: s100 and s200 stand where the quests only add something to a pack.
+  const iso = (kinds: Record<string, number>) => { const r = ISO([]); return evaluateStep(step('s100', 'isolation', {}, [{ isolation: { ...r.isolation, actions: { effects: 40, kinds } } }])); };
+  const s100 = iso({ disable: 0, kill: 0, lock: 0, unlock: 0, additem: 40 });
+  assert.equal(kindLine([s100], 'isolation'), 'ISOLATION: PASS (1 of 1 steps; cross-character writes 0 (looked at: journal, globals, additem; NOT looked at: disable, kill, lock, unlock))');
+  assert.match(s100.checks.find((c) => c.gate === 'zero isolation violations')!.value, /NOT looked at: disable, kill, lock, unlock/);
+  assert.match(kindLine([s100, iso({ disable: 1, kill: 2, lock: 3, unlock: 4, additem: 0 })], 'isolation')!, /looked at: journal, globals, disable, kill, lock, unlock, additem\)\)$/);
   // No isolation report: the count was not read, and that is not a zero.
   assert.equal(kindLine([evaluateStep(step('iso24', 'isolation', {}))], 'isolation'), 'ISOLATION: FAIL (0 of 1 steps; cross-character writes not read)');
   assert.equal(kindLine(good, 'capacity')!.startsWith('CAPACITY: PASS'), true);

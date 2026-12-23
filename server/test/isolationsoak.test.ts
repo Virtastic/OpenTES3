@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { startServer } from '../src/server';
 import { MANIFEST, tmpDataDir } from './helpers';
-import { IsoSession, isoPlan, isoTableFromPhaseDir, ownFact, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoReport } from '../bots/isolation';
+import { ISO_OPS, IsoSession, isoPlan, isoTableFromPhaseDir, ownFact, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoReport } from '../bots/isolation';
 
 const CELL = '0,0';
 const NAMES = MANIFEST.map((m) => m.name);
@@ -46,10 +46,11 @@ test('OT3-306: a disable on a ref the world already has disabled expects no fact
   const t = syntheticIsoTable([CELL], NAMES);
   const p = isoPlan(3, t); // a cohort past stage 0
   const r = { cellKey: CELL, scanKey: 'c:1:0', refKey: 'c:1:1', id: 'scaffold', op: 'disable' as const, quest: p.quest, stage: 10 };
-  assert.deepEqual(ownFact(p, r, { hidden: false, lock: null, inv: 0 }), { t: 'disabled' });
-  assert.equal(ownFact(p, r, { hidden: true, lock: null, inv: 0 }), undefined);
-  assert.deepEqual(ownFact(p, { ...r, op: 'kill' }, { hidden: true, lock: null, inv: 0 }), { t: 'dead' });
-  assert.equal(ownFact(p, { ...r, quest: 'other' }, { hidden: false, lock: null, inv: 0 }), undefined);
+  assert.deepEqual(ownFact(p, r, { hidden: false, dead: false, lock: null, inv: 0 }), { t: 'disabled' });
+  assert.equal(ownFact(p, r, { hidden: true, dead: false, lock: null, inv: 0 }), undefined);
+  assert.deepEqual(ownFact(p, { ...r, op: 'kill' }, { hidden: true, dead: false, lock: null, inv: 0 }), { t: 'dead' });
+  assert.deepEqual(ownFact(p, { ...r, op: 'kill' }, { hidden: false, dead: false, lock: null, inv: 0 }), { t: 'dead', lies: {} }, 'finding 1490: the body lies there');
+  assert.equal(ownFact(p, { ...r, quest: 'other' }, { hidden: false, dead: false, lock: null, inv: 0 }), undefined);
 });
 
 test('a bot starts on a quest it can act on in its cell, and every such cell has every cohort', () => {
@@ -102,29 +103,41 @@ test('clean: bots at different stages share a cell, act, and nothing crosses (S7
   assert.deepEqual(r.failures, [], brief(r));
   assert.ok(r.actions.effects > 0 && r.checks.snapshots > 0 && r.checks.readbacks === 8 && r.checks.adminListings === 8, brief(r));
   assert.ok((r.metrics.captured ?? 0) > 0, 'the effects became facts');
+  assert.ok(ISO_OPS.every((op) => r.actions.kinds[op] > 0), `every kind of effect was made: ${brief(r)}`);
+  assert.ok(!r.limits.some((l) => l.includes('of the kind')), brief(r));
   assert.equal(r.metrics.effectUnexpected, 0);
 });
 
-test('injected: a fact on the wrong character and a foreign journal entry are caught and attributed', async (t) => {
+// What is planted is what the server wrote for the one who really did it, not a shape typed in here: when a fact changes its
+// shape (finding 1490: a script's kill leaves a body instead of hiding him) this fails if the soak no longer sees it cross.
+test('injected: every kind of effect on the wrong character and a foreign journal entry are caught and attributed', async (t) => {
   const { server, table } = await world(t);
-  const killRef = table.refs.find((x) => x.quest === 'isoq_a' && x.op === 'kill')!;
+  const refs = table.refs.filter((x) => x.quest === 'isoq_a');
+  assert.deepEqual(refs.map((x) => x.op).sort(), [...ISO_OPS].sort(), 'one of each kind');
   const r = await runIsoSoak({
     ...opts(server.port, table, 'isox'),
     minRounds: 3,
     afterRound: async (round) => {
       if (round !== 1) return;
-      // isox0 is on isoq_a and has NOT started it; isox3 (isoq_a@30) is the one who kills.
-      const seer = server.roster.inWorld().find((p) => p.name === 'isox0')!;
-      server.world.writeFact!(seer.charId, CELL, killRef.refKey, { t: 'dead' });
+      // isox0 is on isoq_a and has NOT started it; isox3 (isoq_a@30) is the one who does it all.
+      const of = (name: string) => server.roster.inWorld().find((p) => p.name === name)!;
+      const theirs = server.playerStore.getCached(of('isox3').charId)?.facts?.[CELL] ?? {};
+      for (const x of refs) {
+        assert.ok(theirs[x.refKey], `isox3 has a fact of its own for ${x.op}`);
+        server.world.writeFact!(of('isox0').charId, CELL, x.refKey, structuredClone(theirs[x.refKey]!));
+      }
       // isox4 is on isoq_b: isoq_a's journal must never reach it.
-      server.roster.inWorld().find((p) => p.name === 'isox4')!.peer.sendEvent('JournalEntry', { questId: 'isoq_a', index: 20 });
+      of('isox4').peer.sendEvent('JournalEntry', { questId: 'isoq_a', index: 20 });
     },
   });
-  const fact = r.violations.filter((v) => v.kind === 'crossover' && v.seer === 'isox0' && v.key === `${CELL}|${killRef.refKey}`);
-  assert.ok(fact.some((v) => v.source === 'snapshot' || v.source === 'live'), `seen live: ${brief(r)}`);
-  assert.ok(fact.some((v) => v.source === 'admin'), `seen in the staff listing: ${brief(r)}`);
-  assert.ok(fact.some((v) => v.source === 'readback'), `seen after relog: ${brief(r)}`);
-  assert.ok(fact.every((v) => v.causers.includes('isox3')), 'attributed to the bot whose plan kills it');
+  for (const x of refs) {
+    const seen = r.violations.filter((v) => v.kind === 'crossover' && v.seer === 'isox0' && v.key === `${CELL}|${x.refKey}`);
+    const from = seen.map((v) => v.source);
+    assert.ok(from.includes('snapshot'), `${x.op}: seen in the cell: ${JSON.stringify(seen)}`);
+    assert.ok(from.includes('admin'), `${x.op}: seen in the staff listing: ${JSON.stringify(seen)}`);
+    assert.ok(from.includes('readback'), `${x.op}: seen after relog: ${JSON.stringify(seen)}`);
+    assert.ok(seen.every((v) => v.causers.includes('isox3')), `${x.op}: attributed to the bot whose plan does it: ${JSON.stringify(seen)}`);
+  }
   const j = r.violations.find((v) => v.seer === 'isox4' && v.key === 'journal isoq_a');
   assert.ok(j && j.source === 'live' && j.causers.includes('isox2'), brief(r));
   assert.ok(r.crossovers >= 4);
