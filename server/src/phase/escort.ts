@@ -917,7 +917,7 @@ export class EscortForks {
         const at = f?.t === 'dead' ? g.died : f?.t === 'moved' && f.cell !== g.home ? f.cell : undefined;
         // Another fact, their own kill, or a quest of theirs by now (a death they saw is still not theirs).
         if (at === undefined || (f?.t === 'moved' && this.theirs(p.charId, g.home, refKey))) { this.mark(p.charId, refKey, undefined); continue; }
-        if (this.sameWalk(p.charId, refKey, g.walk)) continue;
+        if (f?.t === 'moved' && this.sameWalk(p.charId, refKey, g.walk)) continue; // not one they saw die
         if (this.deps.near(p.charId, at)) continue;
         this.mark(p.charId, refKey, undefined);
         this.deps.writeFacts([p.charId], g.home, refKey, 'home', false);

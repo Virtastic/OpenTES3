@@ -94,3 +94,28 @@ for (const first of ['leader', 'friend'] as const) test(`finding 1929: only the 
   await w.walk(a, '6,6');
   await until(() => doc(w, a)?.facts?.[CELL]?.[X] === undefined, 'home again for the leader', 10_000);
 });
+
+test('finding 1929: he died beside a friend who only came along; one who was away then walks him: he does not rise for the first', async (t) => {
+  const w = await groupWorld(t, {}, REFS);
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cael');
+  for (const f of [b, c]) w.server.playerStore.update(f.charId, (d) => { (d.journal ??= {})[Q] = 10; }, 'soon');
+  w.party(c, a, b);
+  await settle(300);
+  assert.equal(w.server.world.onEscortOrder?.(b.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  for (const f of [a, b, c]) await w.walk(f, ROAD);
+  w.peer.sendEvent('ActorCellChange', { cellKey: CELL, epoch: w.epoch, ref: contentRef(50), vphase: live(w, CELL)[0]!.phase, toCellKey: ROAD, x: 4096, y: 12288, z: 0, rotZ: 0 });
+  await until(() => live(w, ROAD).length > 0, 'he is on the road');
+  c.c.close();
+  await until(() => !online(w, c), 'Cael is gone');
+  await settle(2_600);
+  w.peer.sendCellChange(ROAD, 4096, 12288, 0);
+  await until(() => w.server.world.holderOf(ROAD) !== undefined, 'the peer holds the road');
+  w.peer.sendEvent('ActorDeath', { ref: contentRef(50), cellKey: ROAD, epoch: w.server.world['authority'].currentEpoch(ROAD), vphase: live(w, ROAD)[0]!.phase, deathNo: 1, killedRecordId: 'lost pilgrim' });
+  const at = (f: Friend) => doc(w, f)?.facts?.[CELL]?.[X]?.t;
+  await until(() => at(a) === 'dead' && at(b) === 'dead', 'dead for both');
+  await back(t, w, c, ROAD);
+  await settle(6_600);
+  t.diagnostic(JSON.stringify([at(a), at(b), at(c), doc(w, a)?.escortGuests, doc(w, c)?.escortWaits, live(w, ROAD).map((v) => v.follow)]));
+  assert.deepEqual([at(a), at(b)], ['dead', 'dead']);
+});
