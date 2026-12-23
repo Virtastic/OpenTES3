@@ -23409,6 +23409,50 @@ do
   check('two gems filled in one report: said once', #said == 1)
 end
 
+-- Finding 1532: the simulator wears our armour down and takes a broken piece off its body; our page wrote the figure and kept it on.
+print('global.lua, player.lua -- finding 1532: a piece that broke on the body that fights comes off on the page too')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local p = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local h = g:match('MP_SelfItemStates = function%(data%)(.-)\n    end,') or ''
+  local a = p:match('MP_SelfItemStatesApplied = function%(data%)(.-)\n        end,') or ''
+  check('finding 1532: both handlers are found', h ~= '' and a ~= '')
+  local R = dofile('./openmw/files/data/scripts/mp/reconcile.lua')
+  local load_ = loadstring or load
+  local onGlobal = load_('local playerScript, types, worldmp, reconcile, applyItemStates, notice, core = ...\nreturn function(data)' .. h .. '\nend')
+  local onPlayer = load_('local mp, identity, types, self = ...\nreturn function(data)' .. a .. '\nend')
+  local function thing(id, kind, cond, health) return { recordId = id, count = 1, kind = kind, cond = cond,
+    type = { record = function() return { health = health } end } } end
+  local function run(worn, itemStates)
+    local sets, pack = {}, {}
+    for _, item in pairs(worn) do pack[#pack + 1] = item end
+    local types = { Actor = { inventory = function() return { getAll = function() return pack end } end,
+        getEquipment = function() local t = {}; for s, i in pairs(worn) do t[s] = i end return t end,
+        setEquipment = function(_, t) sets[#sets + 1] = t end },
+      Armor = { objectIsInstance = function(i) return i.kind == 'armor' end },
+      Weapon = { objectIsInstance = function(i) return i.kind == 'weapon' end },
+      Item = { itemData = function(i) return { condition = i.cond } end } }
+    local function apply(_, localId, bucket)
+      for _, i in ipairs(pack) do if i.recordId == localId then i.cond = bucket[1].condition end end
+    end
+    local player = { sendEvent = function(_, name, data)
+      if name == 'MP_SelfItemStatesApplied' then onPlayer({ set = function() end }, {}, types, {})(data) end end }
+    onGlobal(function() return player end, types, { toLocal = function(x) return x end }, R, apply, function() end,
+      { getGMST = function(k) return k end })({ itemStates = itemStates, seq = 1 })
+    return sets
+  end
+  local cuirass, shield, sword = thing('iron_cuirass', 'armor', 40, 300), thing('iron_shield', 'armor', 9, 400), thing('iron saber', 'weapon', 80, 700)
+  local torch, odd = thing('torch_infinite_time', 'light', 0, nil), thing('mod_blade', 'weapon', 0, 0)
+  local sets = run({ [1] = cuirass, [16] = sword, [17] = shield, [5] = torch, [6] = odd },
+    { iron_cuirass = { { n = 1, condition = 0 } }, iron_shield = { { n = 1, condition = 0 } } })
+  local t = sets[1] or {}
+  check('finding 1532: the broken cuirass and the broken shield come off, in one go', #sets == 1 and t[1] == nil and t[17] == nil, #sets)
+  check('finding 1532: ...the good sword, a burnt-out torch and a blade without health stay', t[16] == sword and t[5] == torch and t[6] == odd)
+  cuirass.cond = 40
+  sets = run({ [1] = cuirass }, { iron_cuirass = { { n = 1, condition = 1 } } })
+  check('finding 1532: control: a piece with a point left stays on', #sets == 0, #sets)
+end
+
 print('OT3-616 the server takes back a spell it did not keep (SelfSpells remove: a bystander\'s OnDeath Corprus, s445)')
 do
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')

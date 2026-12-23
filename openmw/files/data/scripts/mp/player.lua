@@ -2635,6 +2635,14 @@ local script = {
         MP_SelfItemStatesApplied = function(data)
             mp.set('selfItemStates', tostring(data and data.any == true))
             if data and type(data.seq) == 'number' then identity.statesSeen = data.seq end -- OT3-278
+            -- Finding 1532: what broke on the body that fights comes off here too, all of it in one go.
+            if data and type(data.broken) == 'table' then
+                local worn, off = types.Actor.getEquipment(self), false
+                for slot, item in pairs(worn) do
+                    for _, b in pairs(data.broken) do if item == b then worn[slot] = nil; off = true end end
+                end
+                if off then types.Actor.setEquipment(self, worn) end
+            end
         end,
         MP_PackRedeclare = function() identity.redeclare = true end, -- finding 1118 (global.lua MP_TradeApply)
         -- Arrest (global.lua MP_PlayerArrest): the guard that reached our avatar, resolved

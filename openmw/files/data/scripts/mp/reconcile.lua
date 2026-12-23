@@ -211,6 +211,25 @@ function R.applyItemStates(inventory, localId, bucket, itemData, key)
     return applied
 end
 
+-- Finding 1532: the armour and weapons this actor wears that are worn out (nil: none). Every engine takes such a piece off
+-- the body it breaks on; the owner's page only heard the figure and kept it on. A torch counts its light in `condition` and
+-- is none of these; a record without any health cannot break.
+function R.wornBroken(types, actor)
+    local out
+    local ok, worn = pcall(types.Actor.getEquipment, actor)
+    for _, item in pairs(ok and type(worn) == 'table' and worn or {}) do
+        pcall(function()
+            if not (types.Armor.objectIsInstance(item) or types.Weapon.objectIsInstance(item)) then return end
+            local cond = types.Item.itemData(item).condition
+            if cond ~= nil and cond <= 0 and (item.type.record(item).health or 0) > 0 then
+                out = out or {}
+                out[#out + 1] = item
+            end
+        end)
+    end
+    return out
+end
+
 -- ---------------------------------------------------------------- a container's stacks (OT3-972)
 -- A container op named a record and a count, so the server's debit took the record's TAIL stack:
 -- put the empty one of a filled and an empty gem away and the record moved the filled one. The op

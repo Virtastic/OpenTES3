@@ -2441,7 +2441,8 @@ local eventHandlers = {
         -- seq (OT3-278): handed to the player script, whose next inventory snapshot -- taken after
         -- this write -- echoes it as statesSeen (identity.lua), so the server can tell a claim
         -- about a stack from one that predates the peer's latest wear on it.
-        player:sendEvent('MP_SelfItemStatesApplied', { any = next(data.itemStates) ~= nil, seq = tonumber(data.seq) })
+        player:sendEvent('MP_SelfItemStatesApplied', { any = next(data.itemStates) ~= nil, seq = tonumber(data.seq),
+            broken = reconcile.wornBroken(types, player) }) -- finding 1532
     end,
 
     -- Phase 4A/2: the peer replaced this player's avatar body after a respawn; resurrect the
