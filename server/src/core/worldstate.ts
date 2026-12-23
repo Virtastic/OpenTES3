@@ -3081,18 +3081,25 @@ export class WorldState {
     // home) is judged there, with the viewer's key FOR THAT CELL: the cell it stands in has no tag
     // for it, and read as untagged it reached every viewer (duma gro-lag2 in -9,5).
     const judge = this.phaseStream.judgeCell(cellKey, refKey);
+    // Finding 1763: no place for their world on the peer (budget.ts): their key is in no tag for as long as that lasts. Judged as the
+    // base, the quest person on their own screen was refused to them once somebody else at that step had a place.
+    if (this.waitsForPlace(p, judge)) return this.ownFactsSay(p, judge, refKey) ?? this.phaseStream.present(judge, refKey, BASE_PHASE);
     if (!this.phaseStream.tagged(judge, refKey)) return true; // unphased cell, or a ref no phase changes (finding 1035: said before the viewer's key is worked out)
     const key = this.viewerPhaseKey(p, judge) ?? BASE_PHASE;
     // Finding 1060: the character's phase changed a moment ago (a stage just written) and the peer,
     // whose tags these are, has not been sent it: the key is in no tag, and every actor somebody
     // else has dead or turned on read as absent. Their own fact, else the base world, says it.
     if (!this.phaseStream.answersFor(judge, refKey, key)) {
-      const fact = this.factsFor(p, judge)?.[refKey];
-      if (fact?.t === 'enabled') return true;
-      if (fact?.t === 'dead' || fact?.t === 'disabled' || (fact?.t === 'moved' && fact.cell !== judge)) return false;
-      return this.phaseStream.present(judge, refKey, BASE_PHASE);
+      return this.ownFactsSay(p, judge, refKey) ?? this.phaseStream.present(judge, refKey, BASE_PHASE);
     }
     return this.phaseStream.present(judge, refKey, key);
+  }
+  /** Does `refKey` stand in `cellKey` in the world `p` sees, by the facts of that world? Undefined: they say nothing about it. */
+  private ownFactsSay(p: Player, cellKey: string, refKey: string): boolean | undefined {
+    const fact = this.factsFor(p, cellKey)?.[refKey];
+    if (fact?.t === 'enabled') return true;
+    if (fact?.t === 'dead' || fact?.t === 'disabled' || (fact?.t === 'moved' && fact.cell !== cellKey)) return false;
+    return this.refHome(p, cellKey, refKey) !== undefined ? true : undefined; // a quest moved it here
   }
 
   /** OT3-1063 finding 066: does `p`'s OWN world agree with the world they are looking at about
@@ -3117,16 +3124,16 @@ export class WorldState {
     return kind(theirs) === kind(mine);
   }
 
-  /** OT3-400: is the phase key `p` sees `cellKey` with capped right now (server.ts: PhaseBudget.isCapped)? */
-  phaseCapped?: (cellKey: string, key: string) => boolean;
+  /** OT3-400: does the world of this character in `cellKey` wait for a place on the peer right now (server.ts: PhaseBudget)?
+   *  Finding 1763: asked by character. The key of a waiting world is withheld (facts.ts keyOf), so asked by key it was never true. */
+  phaseWaits?: (cellKey: string, whose: () => string | undefined) => boolean;
+  private waitsForPlace(p: Player, cellKey: string): boolean { return this.phaseWaits?.(cellKey, () => this.viewerOf(p, cellKey)) === true; }
 
   /** OT3-400 (decision OT3-423): a capped viewer's own facts have `refKey` dead or disabled. Their
    *  peer key fell back to BASE, where the ref stands, so their hits on it are dropped at the
    *  combat router. False for the sim peer, an uncapped viewer, and any ref their world shows. */
   cappedHides(p: Player, cellKey: string, refKey: string): boolean {
-    if (p.system === true || !this.phaseCapped) return false;
-    const key = this.viewerPhaseKey(p, cellKey);
-    if (key === undefined || !this.phaseCapped(cellKey, key)) return false;
+    if (p.system === true || !this.waitsForPlace(p, cellKey)) return false;
     const t = this.factsFor(p, cellKey)?.[refKey]?.t;
     return t === 'dead' || t === 'disabled';
   }

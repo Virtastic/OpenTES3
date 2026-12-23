@@ -3631,7 +3631,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     releaseGraceMs: config.phases.releaseGraceSec * 1000,
   }, { regionOf: (cellKey) => regionMap.regionOf(cellKey) });
   world.ghosts.cap = config.phases.maxGhostTargetsPerViewer; // OT3-274
-  world.phaseCapped = (cellKey, key) => phaseBudget.isCapped(cellKey, key); // OT3-400
+  world.phaseWaits = (cellKey, whose) => { // OT3-400, finding 1763
+    if (!phaseBudget.waitsIn(cellKey)) return false; // nearly always: asked for every receiver of an actor's event
+    const charId = whose(), key = charId === undefined ? undefined : phases.wantedKeyOf(charId, cellKey);
+    return key !== undefined && phaseBudget.isCapped(cellKey, key);
+  };
   // OT3-273: whose world each player sees and acts in (a stronghold host, the party anchor,
   // else themselves). Following is state, moved only by refreshParty below.
   /** Finding 1802 ([rules] partyTarget = "needed"): stands `rec` in this character's own world, in the cell it is placed in? `maybe`: or

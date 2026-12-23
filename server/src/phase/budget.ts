@@ -152,6 +152,9 @@ export class PhaseBudget {
     return out.sort((a, b) => b.near - a.near || b.waitedMs - a.waitedMs);
   }
 
+  /** Does anybody wait for a place in this cell? */
+  waitsIn(cellKey: string): boolean { return this.waiting.has(cellKey); }
+
   isCapped(cellKey: string, key: string): boolean { return this.waiting.get(cellKey)?.has(key) === true; }
 
   /** Rule 4: how many keys of `rank` or below may be admitted under `cap`. */

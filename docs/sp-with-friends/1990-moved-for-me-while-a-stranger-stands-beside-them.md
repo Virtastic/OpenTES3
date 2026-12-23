@@ -20,5 +20,9 @@
   somewhere for another player's world says nothing about this player's; for them the game files say where the NPC lives. A made-up place is refused as before.
   A blow or a spell in the new place counts only once the player's own copy runs there. Before that (or when there is no room for a copy) it is
   dropped: the simulator finds a body by its number wherever it is loaded, so it would have hit the one at home, beside the stranger.
+- **When there is no room:** the simulator holds 24 worlds a cell, 12 of them for people who only miss somebody (killed or gone for them), 18 for those with a quest
+  person of their own; the rest is kept for private fights and walks. While it is full, such a blow stays dropped, until somebody leaves. The largest runs so far
+  (five with 256 bots, at most 102 round one town, two with 40) never refused a world and never asked for more than 12 in a cell. That says little: nearly
+  all those bots stood at the first step of their quests, so they shared one world. What a crowd with different records needs is being counted (finding 1763).
 - **Proof:** `server/test/movedreach1990.test.ts` on a real server, both ways round, with the false claims that must stay refused, and the blow and the spell. `leaks1990.test.ts` (follows) goes through every line of
   the retail tables that moves a person. Not played. Server rebuild only.
