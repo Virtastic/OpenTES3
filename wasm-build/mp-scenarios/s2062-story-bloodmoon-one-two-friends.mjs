@@ -32,7 +32,7 @@ const BEAR = 'bm_bear_spr_unique', KRISH = 'bm_riekling_krish_uniqu', GUARD = 's
 const WOLVES = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((x) => `bm_werewolf_skaal1${x}3`), HALL_WOLF = 'bm_werewolf_skaal2a';
 const carius = { npc: 'falx carius', cell: CHAMBERS, at: [4095, 3943, 15124] }, saenus = { npc: 'saenus lusius', cell: QUARTERS, at: [-1451, 37, -111] };
 const tharsten = { npc: 'tharsten heart-fang', cell: HALL, at: [-27, -149, -244] };
-const korstOutside = { npc: 'korst wind-eye', cell: VILLAGE, at: [-159017, 212262, 2949] }, rolf = { npc: 'rolf long-tooth', cell: WOODS, at: [-172076, 196573, 984] };
+const korstOutside = { npc: 'korst wind-eye', cell: VILLAGE, at: [-159017, 212262, 2949] }, rolf = { npc: 'rolf long-tooth', cell: WOODS, at: [-172348, 196352, 938] };
 
 export const ANCHORS = {
   "fort frostmoth, carius' chambers": 'furn_com_r_table_01',
@@ -113,10 +113,10 @@ export const STEPS = [
     } },
   { by: 'a', q: 'bm_ceremony1', stage: 100, ...korstOutside, talk: [['totem of claw and fang', '253583915584114124']], takes: [TOTEM] },
   { by: 'b', friend: 'first', q: 'bm_bearhunt1', stage: 15, ...korstOutside, talk: [['ristaag', '7585277012213828179']],
-    // rolfScript ends the hunt in the daylight after a night: noon now, and it never sees one.
-    also: async (S) => { await Promise.all(S.both.map((c) => S.restTo(c, 12))); } },
-  { by: 'a', q: 'bm_bearhunt1', stage: 20, ...rolf, talk: [['ristaag', '26117263882304727628']] },
-  { by: 'b', q: 'bm_bearhunt1', stage: 25, ...rolf, talk: [['ensure our success', '33121380253777860']] },
+    // At noon he greets with a goodbye and nobody gets a word in (rolftime 0); in the first daylight after the night rolfScript ends the hunt (105).
+    also: async (S) => { await Promise.all(S.both.map((c) => S.restTo(c, 21.5))); } },
+  // One conversation: from 20 on his greeting is a goodbye again.
+  { by: 'a', q: 'bm_bearhunt1', stage: 25, ...rolf, talk: [['ristaag', '26117263882304727628'], ['ensure our success', '33121380253777860']] },
   { set: [['bm_bearhunt1', 55]], why: "Sattir's and Grerid's deaths (trackerScript)" },
   { by: 'a', q: 'bm_bearhunt1', stage: 60, ...rolf, talk: [['greets', '2481581481971429807']] },
   { by: 'b', q: 'bm_bearhunt1', stage: 75, name: 'the Spirit Bear', cell: DEN, at: [-171540, 189016, 950], ms: LONG, dead: [BEAR], gets: [HEART], run: (S, c) => S.kill(c, BEAR, { dmg: 900, item: HEART }) },
