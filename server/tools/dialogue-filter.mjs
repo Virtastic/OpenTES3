@@ -17,7 +17,7 @@
 // `topic: 'greeting'` reads Greeting 0 to Greeting 9 in that order, as the engine does.
 // Names are compared lower case. Library only; no file is written.
 import { load } from './scan-quests.mjs';
-import { loadExtras, decodeCond, compare, declaresLocal } from './quest-plans.mjs';
+import { loadExtras, decodeCond, compare, declaresLocal, hiddenAtStart } from './quest-plans.mjs';
 
 /** The dialogue, NPCs and scripts of a load order, INFOs in the engine's order. */
 export function loadDialogue(files) {
@@ -34,7 +34,7 @@ export function loadDialogue(files) {
   const scriptOf = new Map();
   for (const [sid, objs] of db.attached) for (const o of objs) scriptOf.set(o, sid);
   return { dials: db.dials, npcs: ex.npcs, extra: ex.infos, scripts: db.scripts, scriptOf, globals: db.globals, creatures: ex.creatures,
-    placed: db.placed, factions: ex.factions, reactions: ex.reactions, gmst: ex.gmst };
+    placed: db.placed, hiddenAtStart: hiddenAtStart(db, ex), factions: ex.factions, reactions: ex.reactions, gmst: ex.gmst };
 }
 
 const low = (s) => String(s ?? '').toLowerCase();
@@ -81,9 +81,13 @@ export function judge(db, info, npc, cell, state) {
         lhs = 0; break;
       }
       case 'notLocal': {
-        // "Not Local x": passes when the speaker's script lacks x, else compares x.
-        if (!declaresLocal(npcScript, c.name)) lhs = 0; else { const v = get(state.locals, c.name); if (v === undefined) return `notLocal ${c.name}: the state names no value`; lhs = v; }
-        break;
+        // "Not Local x = v" is the reverse of "Local x = v" (filter.cpp Function_NotLocal: !testFunctionLocal):
+        // it passes for a speaker without x and for one whose x is not v.
+        if (!declaresLocal(npcScript, c.name)) continue;
+        const v = get(state.locals, c.name);
+        if (v === undefined) return `notLocal ${c.name}: the state names no value`;
+        if (compare(Number(v), c.cmp, c.value)) return false;
+        continue;
       }
       // The engine ignores the comparison here (filter.cpp Type_Inverted): "Not Cell X = 1" and "= 0" both mean "not in X".
       case 'notId': if (npc.id === c.name) return false; continue;

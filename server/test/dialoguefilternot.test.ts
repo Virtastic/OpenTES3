@@ -18,3 +18,13 @@ test('a Not condition fails for the thing it names and passes for any other, wha
     assert.equal(says(type, 'another', value), true, `type ${type} = ${value} names something else`);
   }
 });
+
+test('"Not Local x = v" passes for a speaker without x and for one whose x is not v (every NoLore line of the game)', async () => {
+  const { judge } = await import('../tools/dialogue-filter.mjs' as string) as { judge: (...a: unknown[]) => unknown };
+  const db = { extra: new Map(), scripts: new Map([['s', 'begin s\nshort NoLore\nend']]), scriptOf: new Map([[NPC.id, 's']]), globals: new Map() };
+  const says = (name: string, value: number, now: number) => judge(db, { id: '1', conds: [{ type: 'C', fn: 'CX', cmp: '0', name, value }] }, NPC, 'x', { locals: { nolore: now } });
+  assert.equal(says('NoLore', 0, 0), false, 'the townsman who declares it does not say the lore line');
+  assert.equal(says('NoLore', 0, 1), true);
+  assert.equal(says('NoLore', 1, 0), true);
+  assert.equal(says('other', 0, 0), true, 'one without it does');
+});
