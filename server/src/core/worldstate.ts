@@ -1742,7 +1742,7 @@ export class WorldState {
    *  cleared each other), and the peer's later Disable, filed as the base row, hid Almalexia from
    *  A and B alike, 140 ms after B's enable. Read as disabled, the enable is their `enabled` fact,
    *  which the base row never overrides. Undefined = the content default, as before. */
-  private baseOnOf(doc: CellDoc, cellKey: string, refKey: string): boolean | undefined {
+  private baseOnOf(doc: Pick<CellDoc, 'enabled'>, cellKey: string, refKey: string): boolean | undefined {
     const row = doc.enabled?.[refKey];
     if (row !== undefined || !this.baseSelfDisabledRecord) return row;
     const rec = this.contentRefId?.(cellKey, refKey);
@@ -1948,9 +1948,9 @@ export class WorldState {
       if (!this.phaseCapture?.relevant(cellKey, refKey)) return;
       const cur = this.viewerFacts?.(charId, cellKey)?.[refKey];
       if (layer(cur, 'enabled') && cur?.t !== 'disabled') return; // the client's report came first
-      // No doc = nobody ever changed the cell: the ref is at the content default (cells.get
-      // would create one).
-      const baseOn = this.cells.has(cellKey) ? this.baseOnOf(await this.cells.get(cellKey), cellKey, refKey) : undefined; // OT3-794
+      // No doc = nobody ever changed the cell (cells.get would create one): the ref is at the content default, or
+      // hidden by its own script (finding 1647: Constans Atrius, for whoever took his stage while his room was empty).
+      const baseOn = this.baseOnOf(this.cells.has(cellKey) ? await this.cells.get(cellKey) : {}, cellKey, refKey); // OT3-794
       // Only where it changes what this character sees: a base that holds the ref disabled
       // (Startup), or their own `disabled` fact. A ref that stands anyway gets no fact.
       if (baseOn !== false && cur?.t !== 'disabled') return;
