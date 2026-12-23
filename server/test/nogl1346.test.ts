@@ -112,9 +112,10 @@ test('a shader text is read once, and what one program is told is not handed to 
   assert.equal(g.getActiveUniform(a, 0), g.getActiveUniform(b, 0), 'the same text was read once');
 });
 
-test('the engine calls nothing the stand-in does not have', { skip: opts.skip ?? (existsSync(new URL('../../play/openmw.js', import.meta.url)) ? false : 'no built engine here') }, async () => {
+const BUILT = process.env.OMW_OPENMW_JS || new URL('../../play/openmw.js', import.meta.url);
+test('the engine calls nothing the stand-in does not have', { skip: opts.skip ?? (existsSync(BUILT) ? false : 'no built engine here (OMW_OPENMW_JS)') }, async () => {
   const { readFileSync } = await import('node:fs');
-  const js = readFileSync(new URL('../../play/openmw.js', import.meta.url), 'latin1'), g = standIn();
+  const js = readFileSync(BUILT, 'latin1'), g = standIn();
   const missing = [...new Set([...js.matchAll(/GLctx\.([a-z]\w+)\(/g)].map((m) => m[1]!))].filter((k) => typeof g[k] !== 'function');
   assert.deepEqual(missing.filter((k) => !/^(webgl|ext|omw|disjoint)/.test(k)), []);
 });

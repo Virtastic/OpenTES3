@@ -98,8 +98,8 @@ test('1587: what the start-up scripts hide for the whole world stays hidden, tho
   assert.deepEqual((await newcomer(t, server)).gone, [`c:${SWITCH}:1`]);
 });
 
-const TABLES = process.env.OMW_PHASE_TABLES;
-test('1587: the scanner files the walls under CharGenDisable, a client script', { skip: !TABLES || !existsSync(join(TABLES, 'client-local-refs.json')) }, async () => {
+const TABLES = process.env.OMW_TEST_TABLES ?? process.env.OMW_PHASE_TABLES;
+test('1587: the scanner files the walls under CharGenDisable, a client script', { skip: !TABLES || !existsSync(join(TABLES, 'client-local-refs.json')) ? 'no retail table set in OMW_TEST_TABLES' : false }, async () => {
   const { readFileSync } = await import('node:fs');
   const refs = JSON.parse(readFileSync(join(TABLES!, 'client-local-refs.json'), 'utf8')) as Record<string, Record<string, string>>;
   const n = Object.values(refs).flatMap((r) => Object.values(r)).filter((s) => s === 'chargendisable').length;
