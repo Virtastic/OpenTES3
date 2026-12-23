@@ -140,6 +140,7 @@ import { ensureInviteCode, inviteRequired } from './auth/invite';
 import { ensureVanillaManifest } from './data/vanilla-manifest';
 import { Locker, loadVanillaManifest } from './data/locker';
 import { lockerStorageFrom, blobRoutes, FsStorage, lockerPublicBase, requestBase } from './data/fsstorage';
+import { trimPeerLog } from './core/peerlog';
 import { mwDataRoutes } from './net/mwdata-routes';
 import { createSysInfo } from './net/admin/sysinfo';
 /** Just the parts of the storage backend the saves API needs. */
@@ -4920,6 +4921,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     catch (err) { log('warn', 'presence.join_write_failed', { error: String(err) }); }
   };
   simPeerTick.unref();
+  // Finding 1639: the simulator's own log file is held to a size.
+  const peerLogTick = guardedInterval('peer_log', () => config.simPeer.enabled && config.simPeer.configDir
+    ? trimPeerLog(join(config.simPeer.configDir, 'openmw.log')) : undefined, 30_000);
+  peerLogTick.unref();
   // OT3-278: WHEN THE PEER DIES. simHealth turns "is a peer in the world" + the supervisor's
   // disabled state into refusals, the grace-period eviction, the last-resort exit and the
   // status/metrics (core/simhealth.ts). Judged only where a peer is expected, so the peerless
@@ -5566,6 +5571,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // would keep a closed server's config alive and fire on the next server's log lines.
       unhookNotifier();
       clearInterval(simPeerTick);
+      clearInterval(peerLogTick);
       if (pvpPairsTimer) clearTimeout(pvpPairsTimer);
       clearInterval(simHealthTick);
       // OT3-1063 finding 410: a fresh snapshot of every held cell before the peers die, under a
