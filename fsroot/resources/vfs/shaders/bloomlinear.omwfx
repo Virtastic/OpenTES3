@@ -143,9 +143,9 @@ fragment nomipmap(target=RT_NoMipmap) {
 
     void main()
     {
-        // downsample into a smaller buffer with mipmapping disabled (no need for it + might interfere with the blurring process)
-        // do the gamma compression step while we're at it
+        // downsample into a smaller buffer with mipmapping disabled (no need for it + might interfere with the blurring process); do the gamma compression step while we're at it
         vec3 texel = omw_GetLastShader(omw_TexCoord).rgb;
+        texel = (floatBitsToUint(dot(texel, vec3(1.0/3.0))) & 0x7f800000u) != 0x7f800000u ? texel : vec3(0.0); // OT3-3421, finding 2334: by its bits, a pixel that is no number stays out of the blur
         bool is_sky = (omw_GetLinearDepth(omw_TexCoord) > omw.far*0.999);
         // OT3-2522: the sky glows only where it is brighter than its own colour, overhead or at the horizon: the sun by day,
         // the moons by night. All of it glowing laid a blue-grey veil over every trunk and leaf in front of a day sky.

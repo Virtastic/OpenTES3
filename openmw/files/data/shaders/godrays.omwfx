@@ -117,11 +117,11 @@ fragment mask(target=RT_GRMask) {
         float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
         vec3 light = grLightUv();
         vec2 aspect = vec2(omw.resolution.x / omw.resolution.y, 1.0);
-        // Bright sky, weighted toward the sun's position on screen.
-        float sky = dist > omw.far * 0.999 ? 1.0 : 0.0;
+        // Bright sky, weighted toward the sun's position on screen; only pixels that are a number, by the bits (finding 2334, OT3-3421).
+        bool sky = dist > omw.far * 0.999 && (floatBitsToUint(lum) & 0x7f800000u) != 0x7f800000u;
         float nearSun = 1.0 - smoothstep(0.0, 0.75, length((omw_TexCoord - light.xy) * aspect));
-        float w = sky * smoothstep(uSkyThreshold, 1.0, lum) * nearSun * light.z;
-        omw_FragColor = vec4(c * w, 1.0);
+        float w = smoothstep(uSkyThreshold, 1.0, lum) * nearSun * light.z;
+        omw_FragColor = vec4(sky ? c * w : vec3(0.0), 1.0); // chosen: a NaN times 0 is a NaN
     }
 }
 

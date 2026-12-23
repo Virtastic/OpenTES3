@@ -313,7 +313,7 @@ test('eyeadapt.omwfx (both copies, identical): the four passes, the grid, the ba
   srcMatch(a, /render_target RT_EyeAdapt \{\s*width = 1;\s*height = 1;\s*internal_format = rgba16f;[\s\S]*?clear_color = vec4\(0,0,0,0\);/);
   srcMatch(a, /fragment lumprev\(target=RT_EyePrev, rt1=RT_EyeAdapt\)/);
   srcMatch(a, /fragment lumadapt\(target=RT_EyeAdapt, rt1=RT_EyeGrid, rt2=RT_EyePrev\)/);
-  srcMatch(a, /sum \+= log2\(max\(dot\(c, vec3\(0\.2126, 0\.7152, 0\.0722\)\), 0\.0001\)\);/);
+  srcMatch(a, /float lum = dot\([^;]*, vec3\(0\.2126, 0\.7152, 0\.0722\)\);[^\n]*\n\s*sum \+= log2\(max\(\(floatBitsToUint\(lum\) & 0x7f800000u\) != 0x7f800000u \? lum : 0\.0, 0\.0001\)\);/);
   srcMatch(a, /if \(logAvg < lo\)\s*goal = lo - logAvg;\s*else if \(logAvg > hi\)\s*goal = hi - logAvg;\s*goal = clamp\(goal, -uDarken, uBrighten\);/);
   srcMatch(a, /if \(prev\.a > 0\.5\)\s*\{\s*float rate = goal < prev\.r \? uFastRate : uSlowRate;\s*float dt = clamp\(omw\.deltaSimulationTime, 0\.0, 1\.0\);\s*exposure = prev\.r \+ \(goal - prev\.r\) \* \(1\.0 - exp\(-dt \* rate\)\);/);
   srcMatch(a, /omw_FragColor = vec4\(color\.rgb \* exp2\(exposure\), color\.a\);/);
