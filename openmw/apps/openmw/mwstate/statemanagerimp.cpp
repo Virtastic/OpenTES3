@@ -567,7 +567,7 @@ void MWState::StateManager::quickSave(std::string name)
 {
     if (!(mState == State_Running
             && MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sCharGenState) == -1 // char gen
-            && MWBase::Environment::get().getWindowManager()->isSavingAllowed()))
+            && (mRescueSave || MWBase::Environment::get().getWindowManager()->isSavingAllowed())))
     {
         // You can not save your game right now
         MWBase::Environment::get().getWindowManager()->messageBox("#{OMWEngine:SaveGameDenied}");
@@ -594,15 +594,38 @@ void MWState::StateManager::quickSave(std::string name)
 // Finding 1086: the browser took the graphics card away (a driver reset, a laptop that slept) and the page
 // has to reload. The game itself is whole, so it is saved first, under the rule and the name of the save
 // before a rest. Nothing is drawn: no picture for the save, no loading screen.
+// Finding 1677: also with the inventory, a container, a shop, a book or a conversation open. The page goes away, so the
+// window is simply not there afterwards: nothing in it changes the world before its button is pressed. Not while something
+// waits for the player's answer (a script's message box, a choice in a conversation): the answer could never be given in the
+// loaded game; nor in a level-up, jail, character creation or a loading screen.
+namespace
+{
+    bool rescueWouldLoseAnAnswer()
+    {
+        const MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (windows.isInteractiveMessageBoxActive()
+            || (windows.containsMode(MWGui::GM_Dialogue) && MWBase::Environment::get().getDialogueManager()->isInChoice()))
+            return true;
+        for (int mode = MWGui::GM_Levelup; mode <= MWGui::GM_Jail; ++mode)
+            if (windows.containsMode(static_cast<MWGui::GuiMode>(mode)))
+                return true;
+        return false;
+    }
+}
+
 bool MWState::StateManager::rescueSave()
 {
     if (isOnlineSession() || mState != State_Running
         || MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sCharGenState) != -1
-        || !MWBase::Environment::get().getWindowManager()->isSavingAllowed())
+        || rescueWouldLoseAnAnswer())
         return false;
     const MWWorld::Ptr player = MWMechanics::getPlayer();
     if (player.getClass().getCreatureStats(player).isDead())
         return false;
+
+    // What a goodbye does: bribes and flattery count for this conversation only, up to their permanent part.
+    if (MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Dialogue))
+        MWBase::Environment::get().getDialogueManager()->goodbyeSelected();
 
     // saveGame names the save it wrote here, and tells the player of one it could not write.
     const std::filesystem::path last = std::exchange(mLastSavegame, {});

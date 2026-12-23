@@ -4,6 +4,7 @@
 // runs, nothing has been saved, the graphics card goes: the page has the engine write an Autosave before it
 // reloads, says so, and after the reload F9 at the title menu brings that game back. With WebGL2 the context
 // is really taken away; with WebGPU the page is told what the engine tells it on a lost device.
+// The journal is open at that moment (finding 1677: an open window cost the whole save).
 import assert from 'node:assert/strict';
 
 export const bootTimeoutMs = 300_000;
@@ -31,6 +32,8 @@ export default async function run(ctx) {
   assert.deepEqual(JSON.parse(await c.evalAsync(saves)), [], 'nothing is saved yet');
   assert.equal(await c.eval("typeof Module._omw_rescue_save"), 'function', 'the engine has the export');
 
+  await c.key({ key: 'j', code: 'KeyJ', keyCode: 74, text: 'j' });
+  await ctx.sleep(3_000);
   const how = await c.eval(`(function(){
     window.__s2077 = 1; // gone after the reload
     if (window.__omwRenderer && window.__omwRenderer.chosen === 'webgpu') { window.omwWebGpuDeviceLost(1, 's2077'); return 'webgpu'; }

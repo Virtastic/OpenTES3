@@ -64,7 +64,24 @@ test('1086: the save draws nothing and keeps the rules of the save before a rest
   const cpp = readFileSync(stateUrl, 'utf8'), at = cpp.indexOf('StateManager::rescueSave()');
   assert.ok(at > 0);
   const body = cpp.slice(at, cpp.indexOf('\n}', at));
-  for (const rule of [/isOnlineSession\(\)/, /State_Running/, /sCharGenState/, /isSavingAllowed\(\)/, /isDead\(\)/, /quickSave\("Autosave"\)/]) srcMatch(body, rule);
+  for (const rule of [/isOnlineSession\(\)/, /State_Running/, /sCharGenState/, /rescueWouldLoseAnAnswer\(\)/, /isDead\(\)/, /quickSave\("Autosave"\)/]) srcMatch(body, rule);
   srcMatch(cpp, /if \(!mRescueSave\)\s*\{[^}]*writeScreenshot/);
   srcMatch(cpp, /mRescueSave \? noScreen : \*/);
+});
+
+// Finding 1677: with the inventory, a shop, a book or a conversation open no save was made, and the player went back to the last one.
+test('1677: an open window does not cost the game; a question that waits for an answer still does', existsSync(stateUrl) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+  const cpp = readFileSync(stateUrl, 'utf8'), modes = readFileSync(new URL('../mwgui/mode.hpp', stateUrl), 'utf8');
+  const cut = (from: string) => { const i = cpp.indexOf(from); assert.ok(i > 0, from); return cpp.slice(i, cpp.indexOf('\n    }', i) > 0 ? cpp.indexOf('\n}', i) : undefined); };
+  const rule = cut('bool rescueWouldLoseAnAnswer()'), save = cut('StateManager::rescueSave()'), quick = cut('StateManager::quickSave(');
+  srcMatch(rule, /isInteractiveMessageBoxActive\(\)/);
+  srcMatch(rule, /containsMode\(MWGui::GM_Dialogue\) && [\s\S]*?isInChoice\(\)/);
+  assert.doesNotMatch(save, /isSavingAllowed/);
+  srcMatch(quick, /mRescueSave \|\| [\s\S]*?isSavingAllowed\(\)/);
+  assert.ok(save.indexOf('goodbyeSelected()') > 0 && save.indexOf('goodbyeSelected()') < save.indexOf('quickSave('), 'a bribe does not become permanent');
+  // The rule refuses a range of the list of windows: what stands in it is what is meant.
+  srcMatch(rule, /mode = MWGui::GM_Levelup; mode <= MWGui::GM_Jail; \+\+mode/);
+  const names = [...modes.slice(modes.indexOf('enum GuiMode'), modes.indexOf('};')).matchAll(/^\s*(GM_\w+)/gm)].map((m) => m[1]!);
+  assert.deepEqual(names.slice(names.indexOf('GM_Levelup'), names.indexOf('GM_Jail') + 1), ['GM_Levelup', 'GM_Name', 'GM_Race', 'GM_Birth', 'GM_Class',
+    'GM_ClassGenerate', 'GM_ClassPick', 'GM_ClassCreate', 'GM_Review', 'GM_Loading', 'GM_LoadingWallpaper', 'GM_Jail']);
 });
