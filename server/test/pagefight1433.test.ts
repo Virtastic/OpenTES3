@@ -21,6 +21,7 @@ const src = existsSync(ENG) ? {} : { skip: 'openmw/ is not part of the server im
 const opts = !existsSync(ENG) ? src : !haveCxx ? { skip: `no host C++ compiler (${CXX})` } : {};
 
 const DRIVER = `
+#include "clanlair.hpp"
 #include "pagefight.hpp"
 #include <cstdio>
 static int failed = 0;
@@ -43,6 +44,18 @@ int main()
     own.note(9);
     own.clear();
     CHECK(!own.take(9));
+
+    // Marara (va_vampmarara 40), Fight 90, spares a vampire on the simulator (finding 980). The vampire's own page picked the
+    // fight 0.6 s into their talk, companion.lua claimed it as the talk's outcome, and the server laid it on the shared Marara.
+    const auto aundae = [](std::string_view spell) { return spell == "vampire aundae specials"; };
+    const auto mortal = [](std::string_view) { return false; };
+    const auto picksAFight = [](bool client, bool copy, auto&& body) {
+        return judgesOwnFights(client, copy) && !MWMP::vampireSpares("mararaScript", body); // Actors::update, then isAggressive
+    };
+    CHECK(!picksAFight(true, true, aundae)); // her copy
+    CHECK(!picksAFight(true, false, aundae)); // the moments before she is one (finding 1434: the page's player counts)
+    CHECK(!picksAFight(true, true, mortal)); // a copy never does: the simulator says it when she attacks a mortal
+    CHECK(picksAFight(false, false, mortal)); // as in the original
     return failed == 0 ? 0 : 1;
 }
 `;

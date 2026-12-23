@@ -18,13 +18,19 @@
   |---|---|---|---|
   | Umbra | ms_umbra 50 | his line's StartCombat, then the player's death | yes, the same code |
   | Dhaunayne Aundae | va_vamphunter 10 | the page's check: it did not count the player's clan (1434) | yes, the same code |
+  | Marara | va_vampmarara 40 | the same, in the middle of the talk (below) | not in this form |
   | Carecalmo | mt_db_carecalmo 50 | the page's check, record Fight 90, calmed from afar | not in this form |
   | Remasa Othril | hh_odirniran 30, 80 | the same | not in this form |
   | Milyn Faram | ht_odirniran 30, 50 | the same | not in this form |
   | Faves Andas | ht_shishi 50 | the same | not in this form |
   | Brerama Selas | hr_shishireport 30 | the same; the row itself was not played | not in this form |
 
-  "Not in this form": that build has no calm from afar at all (finding 620), so there these five simply attack.
+  "Not in this form": that build does not calm them on the simulator (findings 620, 980), so there they simply attack.
+- **Worse in the middle of a talk (Marara):** a fight that comes up on the copy of whom you are talking to is claimed at the server as the
+  talk's outcome (a taunt, a line's StartCombat). The page cannot tell its own check's fight from those, so it claimed this one too. The
+  server admitted it, and as she is Fight 90 it was laid on the one Marara everybody shares: from then on she really fought the player
+  ("busy_combat"). With no fight of its own on the copy, the page has nothing false to claim. The server's rule is unchanged: a true claim
+  about somebody calmed looks the same there (Umbra after his line), so refusing it would lose real fights.
 - **All 27 the retail data calms from afar with a record Fight of 70 or more** (`content-table.json` `dialogueCalms`): the five above; at
   Odirniran and Shishi Anise Romoran, Haleneri Salor, Temis Romavel, Valyne Vedaren; in the Ministry of Truth Ervas Aradil, Fadren Dalis,
   Favas Nilem; the witches Bovkinna, Clendil, Domba, Eigma, Gnaw Tooth, Je Tee, Kar Alber, Kardryn, Oisig, Sloomalah; Brelda Quintella; four
