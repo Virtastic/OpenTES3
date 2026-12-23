@@ -7401,7 +7401,8 @@ export class WorldState {
     if (!ref) return undefined;
     const doc = await this.cells.get(cellKey);
     const wasDead = doc.actorDeaths?.[refKey] !== undefined;
-    const wasDisabled = doc.enabled?.[refKey] === false;
+    // Finding 1570: a hide by the object's own script is nobody's leak (with the class table off the peer makes it again at once).
+    const wasDisabled = doc.enabled?.[refKey] === false && !this.cells.hiddenByOwnScript(cellKey, refKey);
     if (wasDead) { delete doc.actorDeaths![refKey]; delete doc.placed[refKey]; }
     if (wasDisabled) delete doc.enabled![refKey];
     if (!wasDead && !wasDisabled) return { wasDead, wasDisabled };

@@ -1349,6 +1349,7 @@ export function parseScript(text) {
     // The positive journal tests are `when` already.
     const also = alsoAsked(e.asked, locals, sets).filter((c) => c.quest === undefined || !e.when.some((w) => w.quest === c.quest && w.cmp === c.cmp && w.value === c.value));
     if (e.op === 'enable' && also.length) e.also = also;
+    if (e.op === 'disable' && !e.ref && also.length) e.asks = also; // finding 1570: judged in refEffects (`later`)
     delete e.asked;
   }
   for (const b of blocks) stagesSet.push(...b.journals);
@@ -4330,13 +4331,22 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
     : globalNames.has(c.global) && isStoryGlobal(c.global) ? { ...c, start: compares(db.globals.get(c.global) ?? 0, c.cmp, c.value) }
       : { text: `${c.global} ${c.cmp} ${c.value}` }));
 
+  // Finding 1570: a hide of its own object that a new game does not reach, although the journal test around it
+  // passes at 0: Dilborn's ("< 1") waits for three deaths, the centurion of Baladas ("< 100") for stage 10.
+  // Everybody is alive then ("not x->GetHealth <= 0", Thormoor and Bereditte Jastal of Thirsk).
+  const alive = (text) => {
+    const m = /^(not )?(?:"?[^"]+"?\s*->\s*)?get(health|deadcount)\b[^<>=!]*?(==|>=|<=|!=|>|<|=|\b(?:eq|ne|ge|gt|le|lt)\b)\s*(\d+)$/i.exec(text ?? '');
+    return m !== null && compares(m[2].toLowerCase() === 'health' ? 100 : 0, OPS[m[3]] ?? m[3], Number(m[4])) === !m[1];
+  };
+  const notYet = (asks) => judged(asks).some((c) => (c.quest !== undefined ? !compares(0, c.cmp, c.value) : c.start !== true && !alive(c.text)));
+
   // Every instance: one per (root source, StartScript chain, statement, target id).
   const insts = [];
   for (const s of sources) {
     const root = s.from;
     const rootScript = root.startsWith('script:') ? root.slice(7) : null;
     for (const e of s.parsed.effects) {
-      const list = [{ op: e.op, ref: e.ref, args: e.args, via: [], line: e.line, self: !e.ref, when: e.when, also: e.also }];
+      const list = [{ op: e.op, ref: e.ref, args: e.args, via: [], line: e.line, self: !e.ref, when: e.when, also: e.also, asks: e.asks }];
       if (e.op === 'startscript' && e.args[0]) {
         const sub = effectsOf(e.args[0], rootScript ? [rootScript] : []);
         if (sub) list.push(...sub.map((x) => startedEffect(x, e.ref)));
@@ -4356,7 +4366,7 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
           }
         }
         const stages = [...e.stages];
-        const base = { op, cmd: x.op, args: x.args, source: root, ...(x.via.length ? { via: x.via } : {}), site, ...(x.when?.length && !x.via.length ? { when: x.when } : {}), ...(x.also && !x.via.length ? { also: judged(x.also) } : {}), ...(implicit ? { implicit: true } : {}) };
+        const base = { op, cmd: x.op, args: x.args, source: root, ...(x.via.length ? { via: x.via } : {}), site, ...(x.when?.length && !x.via.length ? { when: x.when } : {}), ...(x.also && !x.via.length ? { also: judged(x.also) } : {}), ...(implicit ? { implicit: true } : {}), ...(implicit && x.asks && !x.via.length && notYet(x.asks) ? { later: true } : {}) };
         if (reason) { insts.push({ ...base, target: null, unresolved: reason, root, stages }); continue; }
         for (const target of targets) {
           const st = [...stages];

@@ -1383,6 +1383,14 @@ export class ContentTable {
     return this.phaseRefIds.get(`${cellKey.toLowerCase()}|${refKey}`);
   }
 
+  /** Finding 1570: the refs of this cell whose own script hides them on a fresh journal (OT3-794:
+   *  EffectTables.baseSelfDisabled, read from the scripts' own conditions), in the server's index space. */
+  selfHiddenRefs(cellKey: string): readonly string[] {
+    const hidden = this.effectTables?.baseSelfDisabled;
+    if (!hidden || hidden.size === 0 || !this.contentListAdopted) return []; // the scanner's own keys would name other objects
+    return [...(this.phaseRefs.get(cellKey.toLowerCase()) ?? [])].filter((r) => hidden.has(this.phaseRefId(cellKey, r) ?? ''));
+  }
+
   /** Finding 941: the objects whose own client-class script hides them once a conversation says so
    *  (script-classes.json `talk-gate`: slaveScript, finding 641), by record id. */
   private talkGated = new Set<string>();

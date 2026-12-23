@@ -808,6 +808,20 @@ export class CellStore {
   /** Finding 941: refs whose SHARED hide can only be a leftover (ContentTable.hidesAfterTalk). */
   private leftoverHide?: (cellKey: string, refKey: string) => boolean;
   setLeftoverHide(fn: (cellKey: string, refKey: string) => boolean): void { this.leftoverHide = fn; }
+  /** Finding 1570: the refs of a cell whose own script hides them on a fresh journal (ContentTable.selfHiddenRefs).
+   *  With [sharing] scriptClasses on no peer runs that script, so nobody else files the row. */
+  private selfHidden?: (cellKey: string) => readonly string[];
+  setSelfHidden(fn: (cellKey: string) => readonly string[]): void { this.selfHidden = fn; }
+  private fillSelfHidden(cellKey: string, doc: CellDoc): void {
+    for (const k of this.selfHidden?.(cellKey) ?? []) (doc.enabled ??= {})[k] ??= false;
+  }
+  /** Finding 1570: the tables have just been keyed to the world's content list: the cells loaded before that. */
+  selfHiddenKeyed(): void {
+    for (const [cellKey, doc] of this.cache) { this.fillSelfHidden(cellKey, doc); this.touch(cellKey); }
+    this.enabledPeek.clear();
+  }
+  /** Finding 1570: hidden for whoever's quest has not brought it in, stored row or not. */
+  hiddenByOwnScript(cellKey: string, refKey: string): boolean { return this.selfHidden?.(cellKey).includes(refKey) === true; }
   setCharacterIdle(fn: ((charId: string) => boolean) | undefined): void { this.charIdle = fn; }
 
   /** OT3-503 slice 7 (core/hubcells.ts): with hub overflow on, a hub cell loads from the shared
@@ -856,6 +870,9 @@ export class CellStore {
         this.markDirty(cellKey);
       }
     }
+    // Finding 1570: the base of an object its own script hides. A row somebody stored wins. Not marked dirty: every
+    // load works it out again, so a cell nobody changed still has no stored document.
+    this.fillSelfHidden(cellKey, doc);
     const respelled = row ? lowerRowIds(doc) : 0; // before the compare below: both sides in one spelling
     if (respelled > 0) {
       log('info', 'world.cell_row_ids_lowered', { cellKey, entries: respelled });

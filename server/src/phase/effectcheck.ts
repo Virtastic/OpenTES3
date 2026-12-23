@@ -228,7 +228,7 @@ const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
   lock: ['lock'], unlock: ['unlock'], additem: ['additem'], removeitem: ['removeitem'],
 };
 
-type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; also?: unknown; via?: unknown; character?: unknown; source?: unknown; cmd?: unknown; args?: unknown; said?: unknown };
+type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; also?: unknown; via?: unknown; character?: unknown; source?: unknown; cmd?: unknown; args?: unknown; said?: unknown; later?: unknown };
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
@@ -345,7 +345,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     }
     // OT3-794: an implicit Disable whose gate holds on a fresh journal (every condition a journal `lt`).
     if (e.implicit === true && e.unresolved === undefined && op === 'disable' && none(e.via) && typeof e.site === 'string'
-      && freshJournalGate(e.when)) {
+      && e.later !== true && freshJournalGate(e.when)) { // finding 1570 (`later`): a new game does not get there
       const m = SITE_SCRIPT.exec(e.site);
       if (m) {
         baseSelfDisablers.add(m[1]!.toLowerCase());

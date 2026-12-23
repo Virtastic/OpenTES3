@@ -515,9 +515,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.reachCheck = config.limits.reachCheck;
   world.acceptScriptOrders = config.sharing.scriptClasses === true; // OT3-561
   world.positionClaimCheck = config.limits.positionClaimCheck;
+  // Finding 1570: with the class table on the peer runs no client-class script, so nobody reports these Disables (OT3-794).
+  if (config.sharing.scriptClasses) cellStore.setSelfHidden((cellKey) => contentTable.selfHiddenRefs(cellKey));
   cellStore.setLeftoverHide((cellKey, refKey) => contentTable.hidesAfterTalk(cellKey, refKey)); // finding 941
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
-  world.onContentList = (names) => contentTable.adoptContentList(names);
+  world.onContentList = (names) => { contentTable.adoptContentList(names); cellStore.selfHiddenKeyed(); };
   // OT3-322 (M5): a player's list may re-key the tables only if it is the scan's own plugin order.
   const PLUGIN = /\.(esm|esp|omwgame|omwaddon)$/i;
   const plugins = (names: readonly string[]) => names.filter((n) => PLUGIN.test(n)).map((n) => n.toLowerCase());
