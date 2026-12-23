@@ -14,7 +14,7 @@ Storm, ash and fog on high, from the older build `e737b718`. **No picture exists
 | 1 | **A white wall instead of distance.** Everything is perfectly clear up to 6,144 units and gone at 8,192. In Seyda Neen one tree is half crisp and half a white ghost, and the hill behind the hut goes from dark rock to white within a short stretch | every view outdoors in fair weather. Expected in Vivec too; no picture | the page starts the fog at 0.75 of its end on every tier (`webfog.hpp`). Mid and high have haze under it, low has none | seen, measured | **draft, OT3-2742** (below) |
 | 2 | **People appear at 43 m** | towns, Balmora most | `actors` 3,072 | counted (pass 333) | rebuild 3 |
 | 3 | **Sunlit ground, planks and moss 1.5 to 1.8 times as bright as the original's** (table below) | outdoors by day, **every tier** | noon light falls from the true height of the sun (`match sunlight to sun`), and sun plus ambient may exceed full light (`clamp lighting = false`) | measured; cause read | on purpose. `?suncap=1` (OT3-2456) and `?daycolour=1` (OT3-2529) wait for a yes |
-| 4 | **Leaves and ropes with hard stairs** | trees, everywhere | no edge smoothing on low | seen | OT3-1126; nothing cheap enough |
+| 4 | **Leaves with hard stairs** (corrected in pass 342: roofs and ropes are smooth on low too, and the leaves are the same on mid and high) | trees, everywhere | leaves are cut out instead of blended, on every tier | seen | OT3-1126; nothing cheap enough |
 | 5 | **Flat blue water with a hard line at the shore** | Seyda Neen, Vivec | no shore tint, foam or caustics on low | seen | `?shore=1`, 0.4 ms (computed) |
 | 6 | **Nights lit from the wrong side**: a wall glows blue-white without a moon, and light runs through houses | every night outdoors | the original's night sun stands where no moon is; moonlight is off on low | seen on another tier with the switch off; low read | `?moonlight=1`, cost 0 or less. Needs one picture on low, then a yes |
 
@@ -85,6 +85,8 @@ Proof: `outdoor-looks` on low, look `lowfog`, five pairs. The Balmora street dec
 **What changes:** in mist and ash, rocks and creatures under water become darker and clearer, as on a desktop. Proof: `sea-fog` and `sea-ashwind` once before and once after; `sea-clear` as the control. Swimming creatures move, so judge the sea floor.
 
 ## 4. Next
+
+**Pass 342: [`low-what-is-nearly-free.md`](low-what-is-nearly-free.md)**, what low lacks against mid and the three things it could have for under 1 ms.
 
 1. When the run on `1152f3dc` ends: its pictures, and `grep -E "wgsl (miss|fallback)"` over its logs.
 2. Pictures nobody has: low in Vivec, low at 21:00 with and without `?moonlight=1`, low in rain, a cast spell on both renderers.
