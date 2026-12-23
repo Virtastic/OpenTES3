@@ -188,7 +188,7 @@ interface PlacedObject {
   /** OT3-278: a PRIVATE script spawn (a sleeper's assassin): the character whose client-run
    *  script placed it. Named, listed and relayed only to viewers of that character's world
    *  (them and party members following them); never on the wire. */
-  owner?: { charId: string; at: number; by?: string; // by (finding 637): the character whose script asked, when it is not charId
+  owner?: { charId: string; at: number; by?: string; also?: string[]; // by (finding 637): the character whose script asked, when it is not charId
     summon?: true; // finding 903: conjured by a private spawn; ends with the engine that ran the spell
     owed?: true; // finding 890: a counted spawn killed while its character was away stands again for them
     uncounted?: true; // finding 1555: owed because their page left first; its late report may still say it was counted

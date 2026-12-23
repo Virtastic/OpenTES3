@@ -99,9 +99,14 @@ test('finding 704: one body serves the party, and each friend whose script asked
   assert.equal(r.asks().length, 1, 'one body for the two of them, however many are owed it');
   r.peer.inbox.events.length = 0;
   lead.c.close();
+  await settle(5000);
+  assert.deepEqual([r.peer.inbox.events.filter((e) => e.name === 'ObjectDelete').length, r.asks().length], [0, 0], 'it is the friend\'s now, as it stands (finding 2170)');
+  friend.c.close();
   await r.peer.waitEvent('ObjectDelete');
+  r.peer.inbox.events.length = 0;
+  const back = await r.join('Brannoc', true);
   await r.peer.waitUntil(() => r.asks().length > 0, 'the friend is owed it too', 15_000);
-  assert.equal(r.asks()[0]!['forId'], friend.me.id);
+  assert.equal(r.asks()[0]!['forId'], back.me.id);
 });
 
 test('finding 704: a world with spawns under two keys names both for its avatars', async (t) => {
