@@ -28,7 +28,7 @@ import { settleStandings } from './standinggifts'; // finding 1385
 import { savedTakes, takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
-import { alignToRecord, judgeStaleStates, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses, starSouls, starSoulsKnown } from './stalestates';
+import { alignToRecord, CHARGE_DRIFT, judgeStaleStates, pageHas, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
@@ -2392,7 +2392,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // snapshot. Absent from an older client: its claims are taken as before.
   const seenRaw = finite(body.get('statesSeen'));
   const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
-  player.starSouls = starSouls(states); // finding 1697
+  player.statesDeclared = states; // finding 1700
   observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out, Date.now(), statesSeen); // OT3-322 M1, OT3-328
   takesDeclared(player, out, !player.invDeclared); // finding 915
   player.invDeclared = true; // OT3-673: this session has declared its pack (handleItemAcquired)
@@ -3286,7 +3286,9 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
           const maxOf = ctx.itemMax?.(rid);
           const strikes = maxOf === undefined || maxOf.h !== undefined;
           if (!strikes && mine.charge !== undefined) out.charge = mine.charge;
-          else if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = Math.min(theirs.charge, mine.charge);
+          // Finding 1700: a body a hair behind has cast nothing. Taken, it was stamped as the body's newer word, and a
+          // soul-gem recharge the page declared at that moment was thrown out as made before it.
+          else if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = mine.charge - theirs.charge < CHARGE_DRIFT ? mine.charge : theirs.charge;
           // `own` (#233): the avatar never uses a lockpick or burns a torch, so its copy's
           // condition is the untouched original -- the doc's (the client's) stands.
           if (mine.own) {
@@ -3330,7 +3332,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
       else delete doc.itemStates;
     }, 'sweep');
     const wire: Record<string, JsLike[]> = {};
-    for (const [rid, bucket] of Object.entries(merged)) if (!starSoulsKnown(rid, bucket, p.starSouls)) wire[rid] = bucket as JsLike[];
+    for (const [rid, bucket] of Object.entries(merged)) if (!pageHas(p.statesDeclared?.[rid], bucket)) wire[rid] = bucket as JsLike[];
     // `seq` (OT3-278): the client echoes it as PlayerInventory.statesSeen once applied.
     p.peer.sendEvent('SelfItemStates', { itemStates: wire, seq: p.itemStateSeq ?? 0 }); // bare name; the engine adds MP_
     if (soulsKept.size > 0) {

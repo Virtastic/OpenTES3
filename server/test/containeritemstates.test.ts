@@ -470,7 +470,8 @@ test('OT3-1024: an empty gem dropped and picked up goes to the back of the owner
   // The body still holds them in the old order and reports so.
   a.inbox.events.length = 0;
   peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] } }] });
-  const sent = ((await a.waitEvent('SelfItemStates')).value as { itemStates: States }).itemStates[GEM]!;
+  const sent = ((await a.waitEvent('SelfItemStates')).value as { itemStates: States }).itemStates[GEM]
+    ?? recordOf(server, charId, GEM).states; // finding 1700: not told, the page has it; what it would have been told
   owner = clientWrites(owner, sent);
   assert.deepEqual(owner.map((s) => s.soul ?? null), ['scamp', null],
     `the owner's engine, handed ${JSON.stringify(sent)}, holds ${JSON.stringify(owner)}: the soul was copied onto the empty gem`);

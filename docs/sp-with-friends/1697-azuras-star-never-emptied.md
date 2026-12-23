@@ -13,6 +13,6 @@
   away gains nobody anything. The change is stamped as the owner's, and the body empties its Star too. No other gem can be
   emptied this way (OT3-1475 stays).
 - **The two seconds after a use (OT3-2846, second commit, server only):** a report that arrived between a recharge and the page's
-  next declaration still put the soul back once. The server no longer repeats to a page a soul that its last declaration named.
+  next declaration still put the soul back once. The server no longer repeats to a page what its last declaration said (finding 1700).
 - **Proof:** `soulstaysinpack.test.ts` "finding 1697" on a running server with a played simulator (fails before), Lua runner for
   the body. Not played with two engines. Server and peer rebuild.

@@ -276,5 +276,5 @@ test('a rest told before the pack keeps what it recharged, on the record and in 
   await a.waitEvent('TimeOffset');
   got = await declare(server, peer, a, charId, ITEMS, refilled);
   assert.equal(got['expensive_ring_01']![0]!.charge, 400, 'the rest first: the record holds the refill');
-  assert.equal(await handed(400), 400, 'and so does the player');
+  assert.equal(await handed(400), undefined, 'and so does the player: nothing else is written onto the ring (finding 1700)');
 });

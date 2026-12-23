@@ -130,21 +130,6 @@ const nSize = (st: ItemStateDoc | undefined): number => Math.max(1, st?.n ?? 1);
 export function soulStaysInPack(recId: string): boolean {
   return recId.toLowerCase() !== 'misc_soulgem_azura';
 }
-/** Finding 1697: the souls a pack's Stars hold, counted by name. */
-export function starSouls(states: Record<string, ItemStateDoc[]>): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const [rid, bucket] of Object.entries(states)) {
-    if (soulStaysInPack(rid)) continue;
-    for (const st of bucket) if (st.soul !== undefined) out.set(st.soul.toLowerCase(), (out.get(st.soul.toLowerCase()) ?? 0) + nSize(st));
-  }
-  return out;
-}
-/** Finding 1697: the page's last declaration named every soul this Star bucket holds. Told again it would write the soul
- *  back onto a Star it has emptied since and not yet declared. Any other record: never. */
-export function starSoulsKnown(recId: string, bucket: ItemStateDoc[], declared: ReadonlyMap<string, number> | undefined): boolean {
-  if (soulStaysInPack(recId) || !declared) return false;
-  return [...starSouls({ [recId]: bucket })].every(([soul, n]) => (declared.get(soul) ?? 0) >= n);
-}
 const soulEq = (a: string | undefined, b: string | undefined): boolean =>
   a === undefined ? b === undefined : b !== undefined && a.toLowerCase() === b.toLowerCase();
 const stateful = (st: ItemStateDoc): boolean => st.condition !== undefined || st.charge !== undefined || st.soul !== undefined;
@@ -152,6 +137,27 @@ const stateful = (st: ItemStateDoc): boolean => st.condition !== undefined || st
 function worse(x: ItemStateDoc, y: ItemStateDoc): number {
   const cmp = (p: number, q: number): number => (p < q ? -1 : p > q ? 1 : 0);
   return cmp(val(x.condition), val(y.condition)) || cmp(val(x.charge), val(y.charge));
+}
+/** Finding 1700: the page and the body recharge an item each on its own, a twentieth of a point a second, and are a little
+ *  apart. A cast costs at least a point: less than this between them is no cast. */
+export const CHARGE_DRIFT = 0.5;
+/** Finding 1700: THE PAGE'S LAST DECLARATION ALREADY SAYS WHAT THIS BUCKET SAYS (every unit with a state; a charge to
+ *  within CHARGE_DRIFT). Told again it writes nothing, or it undoes what the page did since and
+ *  has not declared yet: a sword a smith was just paid for was worn again, a ring filled with a soul gem was empty, Azura's
+ *  Star had its soul back (finding 1697). */
+export function pageHas(claim: readonly ItemStateDoc[] | undefined, bucket: readonly ItemStateDoc[]): boolean {
+  const near = (a: number | undefined, b: number | undefined, d: number): boolean =>
+    a === b || (a !== undefined && b !== undefined && Math.abs(a - b) < d);
+  const left = (claim ?? []).map(nSize);
+  return bucket.every((st) => {
+    let need = stateful(st) ? nSize(st) : 0;
+    (claim ?? []).forEach((c, i) => {
+      if (need <= 0 || !soulEq(c.soul, st.soul) || !near(c.condition, st.condition, 0.5) || !near(c.charge, st.charge, CHARGE_DRIFT)) return;
+      const k = Math.min(need, left[i]!);
+      left[i]! -= k; need -= k;
+    });
+    return need <= 0;
+  });
 }
 const sameState = (a: ItemStateDoc, b: ItemStateDoc): boolean =>
   a.condition === b.condition && a.charge === b.charge && soulEq(a.soul, b.soul);
