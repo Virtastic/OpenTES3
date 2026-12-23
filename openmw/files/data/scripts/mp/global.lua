@@ -464,8 +464,12 @@ end
 -- Fighting or not (finding 211): vanilla passes includeHostiles=true for the player. The local
 -- var is the memberVar mirrored per backlog #107.
 local FOLLOW_RANGE = 800
-local function canFollowThroughDoor(obj, from, destCellArg_)
+local function canFollowThroughDoor(obj, from, destCellArg_, fromCell)
     if not (obj and obj:isValid()) then return false end
+    -- Finding 1880: `from` is a spot in the leader's own room. Every interior has its own coordinates round 0, and this
+    -- engine holds them all: a companion left in a tomb (Recall) can stand "200 u" from the shop door its leader takes.
+    local okc, here, there = pcall(function() return shared.cellKeyOf(fromCell), shared.cellKeyOf(obj.cell) end)
+    if okc and here and there and not shared.cellsVisible(here, there) then return false end
     -- Finding 211: combat does not keep it back (vanilla carries the player's followers fighting or not).
     local okd, dist = pcall(function() return (obj.position - from):length() end)
     if not okd then return false end
@@ -3276,6 +3280,7 @@ local eventHandlers = {
                 -- the mover is genuinely visible.
                 local dest = (mp.isSystem()) and inviteCellArg(data.cellKey) or destCellArg()
                 local from = p.obj.position -- the leader's position BEFORE the move
+                local fromCell = p.obj.cell -- ...and its room (finding 1880)
                 -- AN EXTERIOR BORDER IS NOT A DOOR. The body walked across it on its own; a
                 -- follow-teleport there popped every friend's puppet and zeroed the avatar's
                 -- fall height on the peer (no fall damage across a border, #200). Interiors
@@ -3313,7 +3318,7 @@ local eventHandlers = {
                 local carryFollowers = carry and function()
                     local carried = {}
                     for _, follower in pairs(actors.followersOf(data.id)) do
-                        if canFollowThroughDoor(follower.obj, from, dest) then
+                        if canFollowThroughDoor(follower.obj, from, dest, fromCell) then
                             if tryTeleport(follower.obj, dest, util.vector3(data.x, data.y, data.z)) then
                                 carried[#carried + 1] = follower.obj
                             end

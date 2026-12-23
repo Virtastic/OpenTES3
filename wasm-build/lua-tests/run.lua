@@ -36584,9 +36584,44 @@ do
       and f(100, 1, true, false) == true and f(100, 1, false, true) == true)
   end
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
-  local body = g:match('local function canFollowThroughDoor%(obj, from, destCellArg_%)(.-)\nend\n') or ''
+  local body = g:match('local function canFollowThroughDoor%(obj, from, destCellArg_, fromCell%)(.-)\nend\n') or ''
   check('finding 211: the peer carry no longer skips a follower in combat',
     body ~= '' and body:find('inCombat', 1, true) == nil and body:find('shared.followsThroughDoor(', 1, true) ~= nil)
+end
+
+-- OT3-1063 finding 1880: a follower left behind in another room (Recall, "wait" is another matter) was pulled across
+-- the world by the next door its leader took, when the two rooms' coordinates happened to lie within 800 u.
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local src = g:match('(local function canFollowThroughDoor%(.-\nend\n)')
+  local make = src and (loadstring or load)('local shared, world = ...\n' .. src .. '\nreturn canFollowThroughDoor')
+  local can = make and make(sh, { mwscript = { getLocalScript = function() return nil end } })
+  local V = {}
+  V.__index = V
+  V.__sub = function(a, b) return setmetatable({ x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, V) end
+  function V:length() return math.sqrt(self.x ^ 2 + self.y ^ 2 + self.z ^ 2) end
+  local function v(x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end
+  local function room(name) return { isExterior = false, name = name, id = name } end
+  local function land(x, y) return { isExterior = true, gridX = x, gridY = y, name = '', id = x .. ',' .. y } end
+  local function actor(cell, x, y, z) return { cell = cell, position = v(x, y, z), isValid = function() return true end } end
+  local tomb, shop, street, next_ = room('Andrano Ancestral Tomb'), room('Balmora, Ra\'Virr: Trader'), land(-3, -2), land(-3, -3)
+  check('finding 1880: the function is found and runs', type(can) == 'function')
+  if type(can) == 'function' then
+    local at = v(100, 50, 0) -- the leader's spot in the shop, as it takes the door out
+    check('finding 1880: a companion left in a tomb does not come out of a shop with its leader',
+      can(actor(tomb, 200, 80, 0), at, '', shop) == false)
+    check('finding 1880: the one beside the leader in the shop does', can(actor(shop, 200, 80, 0), at, '', shop) == true)
+    check('finding 1880: outdoors a cell border between them is no wall',
+      can(actor(next_, 200, 80, 0), at, 'Balmora, Temple', street) == true)
+    check('finding 1880: one left indoors does not go in with a leader in the street',
+      can(actor(tomb, 200, 80, 0), at, 'Balmora, Temple', street) == false)
+    check('finding 1880: a leader whose cell cannot be read: the distance alone, as before',
+      can(actor(shop, 200, 80, 0), at, '', nil) == true)
+  end
+  check('finding 1880: the carry reads the leader\'s cell before it moves',
+    g:find('local fromCell = p.obj.cell', 1, true) ~= nil and g:find('canFollowThroughDoor(follower.obj, from, dest, fromCell)', 1, true) ~= nil)
 end
 
 -- OT3-1063 finding 381: THE FALLBACK POSE PATH HOLDS NO SWING IN A MENU. poseFlags (the client's own
