@@ -3655,6 +3655,9 @@ function actors.giveWorn(obj, slots)
             if not ok then print('[mp] ' .. guard.rid(obj) .. ' cannot be given ' .. tostring(id) .. ': ' .. tostring(err))
             else
                 if first and own and not named[own.recordId] then own:remove() end
+                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                print(string.format('[mp] gear given "%s" %s %s', guard.rid(obj), tostring(obj.id), tostring(id):gsub(' ', '_'))) -- s2228
+                -- @testhook end
             end
         end
     end

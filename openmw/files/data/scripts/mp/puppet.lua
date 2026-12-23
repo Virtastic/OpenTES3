@@ -385,6 +385,49 @@ local function probeSwing(label)
             stop and string.format('%.3f', stop) or 'nil'))
     end)
 end
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- s2228 (findings 1977 to 1979, 2100 to 2102): what the simulator's report of a blow on an enemy told this page, and what the page
+-- then plays and shows. A line per blow; a fall of the fatigue alone is counted (`quiet`), not said.
+friend.quiet = 0
+function friend.later(s, fn) pcall(function() require('openmw.async'):newUnsavableSimulationTimer(s, function() pcall(fn) end) end) end
+function friend.whoIs() return string.format('"%s" %s', tostring(self.object.recordId), tostring(self.object.id)) end
+function friend.playing(sound) local ok, on = pcall(core.sound.isSoundPlaying, sound, self); return ok and on == true and 1 or 0 end
+function friend.shows(what, s)
+    friend.later(s, function()
+        local anim = require('openmw.animation')
+        local G = anim.BONE_GROUP
+        print(string.format('[mp] blow shown %s %s floored=%s legs=%s left=%s', friend.whoIs(), what, tostring(mp.isFloored(self.object)),
+            tostring(anim.getActiveGroup(self, G.LowerBody)), tostring(anim.getActiveGroup(self, G.LeftArm))))
+    end)
+end
+function friend.sawBlow(data, hpDrop, ftDrop)
+    -- `gap`: milliseconds since this body's last report: before finding 2101 never under 250 where it is sent.
+    local now = core.getRealTime()
+    local gap = friend.toldAt and string.format('%.0f', (now - friend.toldAt) * 1000) or 'none'
+    friend.toldAt = now
+    local thud = math.max(friend.playing('Hand To Hand Hit'), friend.playing('Hand To Hand Hit 2'))
+    if not (hpDrop or data.kd or data.pn or data.arm or thud == 1) then
+        if ftDrop then friend.quiet = friend.quiet + 1 end
+        return
+    end
+    print(string.format('[mp] blow told %s hp=%.1f ft=%.1f drop=%s kd=%s pn=%s arm=%s gap=%s | wound=%s ring=%s thud=%s quiet=%s', friend.whoIs(),
+        data.hp and data.hp.c or -1, data.ft and data.ft.c or -1, tostring(hpDrop == true), tostring(data.kd == true), tostring(data.pn == true),
+        tostring(data.arm):gsub(' ', '_'), gap, friend.playing('Health Damage'), type(data.arm) == 'string' and friend.playing(data.arm) or 0, thud, friend.quiet))
+    if data.kd == true then friend.shows('fall', 0.4) end
+end
+function friend.sawGear(want)
+    friend.later(0.5, function()
+        local function list(t, id)
+            local out = {}
+            for slot, v in pairs(t) do out[#out + 1] = tostring(slot) .. '=' .. string.lower(tostring(id(v))):gsub(' ', '_') end
+            table.sort(out)
+            return table.concat(out, ',')
+        end
+        print(string.format('[mp] gear on %s want=%s has=%s', friend.whoIs(), list(want, function(v) return v end),
+            list(types.Actor.getEquipment(self), function(v) return v.recordId end)))
+    end)
+end
+-- @testhook end
 -- A RUNNING GROUP IS NOT RESTARTED BY PLAYING IT AGAIN. Animation::play on a group already in its
 -- state map only updates the priority and returns (mwrender/animation.cpp): the wind-up, held at
 -- 'chop min attack' (autoDisable = false), kept the group alive, so the blow asked for the same
@@ -538,6 +581,9 @@ local function equipTick(now)
     if not pending then return end
     pendingEquip = nil -- first: a push that throws is said once (guard.step) and not tried again in every frame
     if not shared.equipWhenReady(types, self, pending, equipRetryUntil, now, 'puppet') then pendingEquip = pending end
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    if not pendingEquip and not playerId then friend.sawGear(pending) end
+    -- @testhook end
 end
 
 -- M5: intercept every hit landed on this puppet. Handlers run last-registered-first
@@ -1518,6 +1564,9 @@ return guard.script(waking({
                 end
                 if hpDrop or ftDrop then lastSwingAt = 0; lastPunchSoundAt = 0 end
             end)
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            if not playerId then pcall(friend.sawBlow, data, hpDrop, ftDrop) end
+            -- @testhook end
             -- Speed is the one attribute the body needs: on the template's Speed a fast
             -- friend's puppet fell 128 units behind and teleported (backlog 134).
             -- Finding 456: plus whatever the stream showed this body needs to keep up (keepPace).
@@ -1549,6 +1598,12 @@ return guard.script(waking({
             if dead or not data then return end
             pcall(flinch.block)
             if type(data.snd) == 'string' then pcall(core.sound.playSound3d, data.snd, self) end
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            if not playerId then
+                print(string.format('[mp] block told %s snd=%s | ring=%s', friend.whoIs(), tostring(data.snd):gsub(' ', '_'), friend.playing(tostring(data.snd))))
+                friend.shows('block', 0.15)
+            end
+            -- @testhook end
         end,
         -- OT3-2680: a summoned creature came: the light around it, as summoning.cpp shows it. A body has no
         -- animation to hang it on until it is in the scene (addVfx would throw later, unseen): asked again.
