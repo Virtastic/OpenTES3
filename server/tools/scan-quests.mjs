@@ -3280,6 +3280,10 @@ export const SAME_TALK_STAGES = { va_vampchild: [70], va_vampcurse: [20] };
  *  Finding 1857: and one lie (MG_SpyCatch 110, Ranis Athrys denounced). `choices` misses it: the truthful answer writes no stage. */
 export const SLIP_STAGES = { tt_sanctusshrine: [70], da_azura: [25], da_mephala: [55, 57], da_mehrunes: [25], eb_express: [30], hh_disguisedarmor: [150],
   hh_ashlanderebony: [200], hr_honorchallenge: [200], ht_monopoly: [200], ms_adulterer: [110], co_6: [100], co_12a: [150], mg_spycatch: [110] };
+/** Finding 1856: stages of another road that credit hands on all the same (quest -> the member's stage -> the writer's). The writer's
+ *  road ends in the death of the one person who can still end the member's, and by one quest a death is shared: Falco (CO_12) owes his
+ *  thanks from 100 on; Tul (MV_FakeSlave) writes nothing when he dies at 55. The writer's end is better than none. */
+export const ROAD_NEEDS_THE_DEAD = { co_12: { 100: [200] }, mv_fakeslave: { 55: [90] } };
 export const CHOICE_FN = '50'; // SCVR function code of `Choice`
 /** OT3-1063 finding 230: the stages written by the answers to the Choice `info`'s result offers:
  *  INFOs of `dial` by the same speaker (any, when the question names none) filtered `Choice == v`
@@ -3558,7 +3562,7 @@ export function otherRoads(db, liveSources, quests) {
     const answers = new Set((row.choices ?? []).flat());
     for (const have of all) {
       if (SLIP_STAGES[quest]?.includes(have)) continue; // who went wrong is still taken along by a friend who did not (1851)
-      const list = all.filter((s) => s > have && !reach.get(have).has(s) && all.some((was) => was < have && next.get(was).includes(s))
+      const list = all.filter((s) => s > have && !ROAD_NEEDS_THE_DEAD[quest]?.[have]?.includes(s) && !reach.get(have).has(s) && all.some((was) => was < have && next.get(was).includes(s))
         && [...reach.get(have)].some((x) => !reach.get(s).has(x) && x !== s && (m.get(x).some((w) => w.gives) || (answers.has(have) && row.branches?.includes(x)))));
       if (list.length) (out[quest] ??= {})[have] = list;
     }
