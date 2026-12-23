@@ -75,7 +75,7 @@ case "$1" in
   save) echo "$2=$(resolve "$2")"; exit 0 ;;
   load) while IFS='=' read -r t id; do [ -n "$t" ] && printf '%s' "$id" > "$S/tags/$(key "$t")"; done; exit 0 ;;
   run)
-    case " $* " in *" /srv/engine-version.txt "*) echo "$FAKE_ENGINE_VER"; exit 0 ;; esac
+    case " $* " in *":prev /srv/engine-version.txt "*) echo 541aa95e601e; exit 0 ;; *" /srv/engine-version.txt "*) echo "$FAKE_ENGINE_VER"; exit 0 ;; esac
     case " $* " in *check-config.mjs*) echo "config check sees $(grep '^pin')" >> "$FAKE_LOG"; exit 0 ;; esac
     # The backup container: make the --out dir under the -v host:/backups mount.
     vol=""; out=""; prev=""

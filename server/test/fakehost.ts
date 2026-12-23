@@ -26,7 +26,10 @@ if [ -n "$at" ] && [ "$n" -ge "$at" ] && { [ -z "$k" ] || [ "$n" -lt $((at + k))
   echo "ssh: connect to host $host: Connection timed out" >&2; exit 255
 fi
 echo "ssh $n: $(printf '%s' "$*" | head -c 900 | tr "\n" " ")" >> "$FAKE_LOG"
-export FAKE_SIDE=host; exec bash -c "$*"
+export FAKE_SIDE=host
+# FAKE_DEAF: the line goes while the way back is under way there: nobody reads what it says any more.
+case "$FAKE_DEAF:$*" in 1:*"bash -s"*opentes3:prev*) bash -c "$*" 2>&1 | head -c 5 >/dev/null; exit 255 ;; esac
+exec bash -c "$*"
 `;
 const DOCKER = `#!/usr/bin/env bash
 side="\${FAKE_SIDE:-local}"; echo "docker[$side] $*" >> "$FAKE_LOG"
@@ -103,7 +106,7 @@ export class FakeHost {
       '--engine-tag', 'opentes3:prod', '--peer-tag', 'opentes3-mp:prod', '--public-host', 'play.example.org', '--skip-smoke', '--no-cdn-purge', '--no-sudo', ...flags, ...args], {
       encoding: 'utf8', timeout: 60_000,
       env: { ...process.env, PATH: `${join(this.dir, 'bin')}:${process.env.PATH}`, HOME: this.dir, FAKE_LOG: this.log, FAKE_STATE: this.state, FAKE_ENGINE_DIR: this.engineDir,
-        FAKE_UNHEALTHY: '', FAKE_FAIL: '', FAKE_DIE_AT: '', HEALTH_TIMEOUT: '1', LINE_WAIT: '1', ENGINE_TAG: '', PEER_TAG: '', ...env } });
+        FAKE_UNHEALTHY: '', FAKE_FAIL: '', FAKE_DIE_AT: '', FAKE_DEAF: '', HEALTH_TIMEOUT: '1', LINE_WAIT: '1', ENGINE_TAG: '', PEER_TAG: '', ...env } });
     return { status: r.status, out: r.stdout + r.stderr, calls: readFileSync(this.log, 'utf8'), ssh: Number(readFileSync(join(this.state, 'calls'), 'utf8')) };
   }
   private get(p: string) { const f = join(this.state, 'host', p); return existsSync(f) ? readFileSync(f, 'utf8').trim() : ''; }
