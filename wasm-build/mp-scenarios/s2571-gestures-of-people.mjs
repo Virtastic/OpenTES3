@@ -99,6 +99,7 @@ async function watch(ctx, c, until) {
     if (await until(seen)) break;
     await ctx.sleep(100);
   }
+  seen.end = Date.now();
   seen.snaps = snapsOf().slice(n0);
   return seen;
 }
@@ -114,6 +115,13 @@ export function judgeStill(on, off) {
 /** Whole dances only: idle9 of the three lasts 14.33 s (xanim_dancinggirl.kf), so 120 s hold nine at most. More starts are dances cut off. */
 export const DANCES = 10, DANCE_MS = 120_000;
 export const dancesOf = (made, from) => Object.fromEntries(DANCERS.map((d) => [d, made.filter((g) => g.who === d && g.group === 'idle9' && g.t - from < DANCE_MS).length]));
+/** Per dancer: dances begun in the first DANCE_MS of the watch, and how many of them were danced to the end. The engine says only when a gesture
+ *  begins, so a dance is finished when the same person begins the next one (of any kind) a whole dance later, or the watch (`end`) went on that long. */
+export const WHOLE_MS = 14_000; // 14.33 s, less what the clock of this file may be off (it looks ten times a second)
+export const finishedOf = (made, from, end) => Object.fromEntries(DANCERS.map((d) => {
+  const own = made.filter((g) => g.who === d), begun = own.filter((g) => g.group === 'idle9' && g.t - from < DANCE_MS);
+  return [d, { begun: begun.length, finished: begun.filter((g) => (own[own.indexOf(g) + 1]?.t ?? end) - g.t >= WHOLE_MS).length }];
+}));
 export function judgeDances(n) {
   const bad = Object.entries(n).filter(([, k]) => k > DANCES);
   assert.equal(bad.length, 0, `cut off and begun again: ${bad.map(([who, k]) => `${who} ${k} starts`).join(', ')} in ${DANCE_MS / 1000} s, where at most nine whole dances fit`);
@@ -161,7 +169,7 @@ export default async function run(ctx) {
 
     if (on.made.length === 0) for (const n of [2, 3, 4, 5, 7]) v.skip(n, 'nobody made a gesture at all');
     else {
-      await v.beat([7], 'the dances', () => { const n = dancesOf(on.made, on.from); ctx.log(`  dances begun in ${DANCE_MS / 1000} s: ${JSON.stringify(n)}`); judgeDances(n); });
+      await v.beat([7], 'the dances', () => { const n = dancesOf(on.made, on.from); ctx.log(`  dances in ${DANCE_MS / 1000} s: ${Object.entries(finishedOf(on.made, on.from, on.end)).map(([d, k]) => `${d} begun ${k.begun} finished ${k.finished}`).join(', ')}`); judgeDances(n); });
       await v.beat([2], 'where they stand', () => {
         const far = farOf(on.places), plain = farOf(off.places);
         ctx.log(`  units from the first place: on ${JSON.stringify(far)}, off ${JSON.stringify(plain)}`);

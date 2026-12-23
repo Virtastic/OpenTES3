@@ -13,6 +13,7 @@ const file = scenarioFile('s2571'), gone = skipWithout(file);
 type Row = { t: number; x: number; y: number };
 type Made = { who: string; group: string; t: number };
 interface Plan {
+  finishedOf(made: Made[], from: number, end: number): Record<string, { begun: number; finished: number }>;
   dancesOf(made: Made[], from: number): Record<string, number>; judgeDances(n: Record<string, number>): void;
   farOf: (places: Record<string, Row[]>) => Record<string, number>; judgeStill: (on: Record<string, number>, off: Record<string, number>) => void;
   gestureOf(line: string): { who: string; group: string } | null; walked(rows: Row[]): boolean; judge4(made: Made[], places: Record<string, Row[]>): Made[];
@@ -63,6 +64,18 @@ test('s2571: the starts of the first run are dances cut off, nine in two minutes
   assert.deepEqual(n, { [DANCERS[0]!]: 41, [DANCERS[1]!]: 9, [DANCERS[2]!]: 0 });
   assert.throws(() => judgeDances(n), /breton dancer girl 41 starts in 120 s/);
   judgeDances(dancesOf(DANCERS.flatMap((d) => starts(d, 9)), 5_000));
+});
+
+test('s2571: a dance is finished when nothing else began for as long as it lasts', { skip: gone }, async () => {
+  const { finishedOf, DANCERS } = await plan(), d = DANCERS[0]!;
+  const g = (t: number, group = 'idle9', who = d): Made => ({ who, group, t });
+  const of = (made: Made[], end: number) => finishedOf(made, 0, end)[d];
+  assert.deepEqual(of([g(0), g(14_330), g(28_700)], 43_100), { begun: 3, finished: 3 });
+  assert.deepEqual(of([g(0), g(3_000), g(6_000, 'idle2')], 60_000), { begun: 2, finished: 0 }, 'cut off by the next dance and by another gesture');
+  assert.deepEqual(of([g(0), g(3_000, 'idle2', 'snorri')], 20_000), { begun: 1, finished: 1 }, 'somebody else does not end it');
+  assert.deepEqual(of([g(0)], 9_000), { begun: 1, finished: 0 }, 'the watch ended first');
+  assert.deepEqual(of([g(119_000), g(121_000)], 200_000), { begun: 1, finished: 0 }, 'begun after the two minutes: not counted, but it ends the one before');
+  assert.deepEqual(of([], 200_000), { begun: 0, finished: 0 });
 });
 
 test('s2571 on the retail master: who stands in the house, who walks, and what their records allow', { skip: retailSkip(file) }, async () => {
