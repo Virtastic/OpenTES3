@@ -3882,6 +3882,14 @@ function objects.orderRepeated(kind, obj, args, now)
     sentOrders[key] = { sig = sig, at = now }
     return false
 end
+-- Finding 2424: it died: what a script orders for its next life is no repeat. ColonySpriggan1-4 order the same bare Resurrect
+-- after the first and the second death, once each: killed again within ten seconds, she lay there for good.
+function objects.forgetOrders(obj)
+    local tag = '|' .. tostring(obj and obj.id) .. '|'
+    for key in pairs(sentOrders) do
+        if key:find(tag, 1, true) then sentOrders[key] = nil; sentOrderCount = sentOrderCount - 1 end
+    end
+end
 
 -- OT3-272: A QUEST GIFT ON A REF THE SERVER HAS NO ROW FOR (nobody opened that NPC / chest).
 -- The cell state then names our world's delta itself (invDeltas = {refKey = {recordId = signed

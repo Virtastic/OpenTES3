@@ -1903,6 +1903,7 @@ local function start()
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         actorDeathFn = function(obj)
             quests.onActorDeath(obj)
+            objects.forgetOrders(obj) -- finding 2424
             -- #110: the peer's engine showed sKilledEssential; the owner's copy never died locally.
             pcall(function()
                 if types.NPC.objectIsInstance(obj) and types.NPC.record(obj).isEssential then

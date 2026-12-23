@@ -4056,6 +4056,8 @@ do
   check('actors.lua hands every MP_ActorDeath to the quest layer',
     ac:find('if obj and deps.actorDeathFn then pcall(deps.actorDeathFn, obj) end', 1, true) ~= nil
     and g:find("actorDeathFn = function%(obj%)%s+quests.onActorDeath%(obj%)") ~= nil)
+  check('finding 2424: ...and to the memory of the orders sent for it',
+    g:find("actorDeathFn = function%(obj%)%s+quests.onActorDeath%(obj%)%s+objects.forgetOrders%(obj%)") ~= nil)
   check('#110 an essential NPC death names sKilledEssential on every client, inside pcall',
     g:find("pcall%(function%(%)%s+if types.NPC.objectIsInstance%(obj%) and types.NPC.record%(obj%).isEssential then%s+notice%(core.getGMST%('sKilledEssential'%)%)") ~= nil)
   check('quests.onActorDeath closes the window on the lock holder and releases the lock',
@@ -19658,6 +19660,23 @@ do
   objects.onScriptEffect({ kind = 'enable', ref = npc, cellKey = '-2,-9' })
   objects.onScriptEffect({ kind = 'kill', ref = npc })
   check('chargen cells, non-effect kinds and keyless notes send nothing', #env.calls.events == n0, tostring(#env.calls.events - n0))
+  -- Finding 2424: a spriggan killed again within ten seconds: her script's second Resurrect equals the first.
+  local function orders(ref)
+    local from = #env.calls.events
+    objects.onScriptEffect({ kind = 'resurrect', ref = ref, cellKey = '-24,19', order = true, script = 's' })
+    objects.onScriptEffect({ kind = 'combat', ref = ref, cellKey = '-24,19', on = true, target = 'player', order = true, script = 's' })
+    return #env.calls.events - from
+  end
+  local other = { id = 'co4', contentFile = 'bloodmoon.esm', recordId = 'bm_spriggan_co4' }
+  orders(other)
+  for _, rec in ipairs({ 'bm_spriggan_co2', 'bm_spriggan_st_unique', 'bm_spriggan' }) do
+    local ref = { id = '0x' .. rec, contentFile = 'bloodmoon.esm', recordId = rec }
+    local first, again = orders(ref), orders(ref)
+    check('finding 2424: ' .. rec .. ': an order said again in the same life goes out once', first == 2 and again == 0, first .. ' ' .. again)
+    pcall(function() objects.forgetOrders(ref) end) -- she died
+    check('finding 2424: ...after her next death the same orders go out again, once', orders(ref) == 2 and orders(ref) == 0)
+  end
+  check('finding 2424: ...and nobody else\'s are forgotten', orders(other) == 0)
 end
 
 -- OT3-283: the peer keeps the causing player through a script run and stamps it on what goes out.
