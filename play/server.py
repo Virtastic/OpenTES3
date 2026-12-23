@@ -343,7 +343,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 out = []
                 for dirpath, _, names in os.walk(root):
                     for n in names:
-                        if n.startswith('.') or n.endswith('.br'):
+                        if n.startswith('.') or n.endswith('.br') or n.lower().endswith('.ini'):
                             continue  # dotfiles and brotli siblings aren't game data
                         p = os.path.join(dirpath, n)
                         try:

@@ -256,6 +256,7 @@ const directory = await startDirectory({
   // page rather than the next restart.
   mwdata: mwDataRoutes({
     gameDataDir: gameDataDir(sharedDir),
+    iniDirs: [sharedDir], // OT3-2657
     modDoc: () => presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),
     allowStockSwap: () => config.content.allowStockSwap,
     meshCleanup: () => config.engine.meshCleanup,

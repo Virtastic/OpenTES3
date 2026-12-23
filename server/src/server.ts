@@ -3020,6 +3020,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // without a restart.
     mwDataRoutes({
       gameDataDir: gameDataDir(sharedDir),
+      iniDirs: [sharedDir], // OT3-2657
       // Re-read per request, like the delivery answer above: enabling a mod in the dashboard
       // should reach the next player to load the page, not the next restart.
       modDoc: () => presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),

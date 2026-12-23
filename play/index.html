@@ -2563,6 +2563,78 @@ function omwLookCfgLines(search){
              'fallback=Weather_Clear_Fog_Night_Color,012,014,018');
   return out;
 }
+/*GAMETEXTS*/
+ // OT3-2657: THE GAME'S OWN CLASS QUESTIONS AND LEVEL-UP MESSAGES. openmw.cfg carries OpenMW's placeholders; the
+ // originals stand only in the retail Morrowind.ini: the server's (two groups of it, server/src/data/ini-texts.ts, same
+ // rules) or the player's own, beside their Data Files. The start never waits for them, and without them, or with
+ // anything odd in them, it shows the texts of before. They are never logged.
+ function omwTextKeys(){
+   var k = [], n;
+   for (n = 1; n <= 10; n++) ['Question', 'AnswerOne', 'AnswerTwo', 'AnswerThree'].forEach(function(p){ k.push('Question_' + n + '_' + p); });
+   for (n = 2; n <= 20; n++) k.push('Level_Up_Level' + n);
+   k.push('Level_Up_Default');
+   return k;
+ }
+ // Known names, whole questions, one line each: a value can never become a line of its own, and an empty one would
+ // stop the engine's start.
+ function omwTextsClean(t){
+   var out = {}, own = Object.prototype.hasOwnProperty, keys = omwTextKeys();
+   if (!t || typeof t !== 'object') return out;
+   function ok(k){
+     if (!own.call(t, k) || typeof t[k] !== 'string') return false;
+     return t[k].trim() !== '' && t[k].length <= 1000 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufffd]/.test(t[k]);
+   }
+   keys.forEach(function(k){
+     var q = k.indexOf('Question_') === 0 ? k.slice(0, k.lastIndexOf('_') + 1) : '';
+     if (q ? keys.every(function(o){ return o.indexOf(q) !== 0 || ok(o); }) : ok(k)) out[k] = t[k];
+   });
+   return out;
+ }
+ function omwTextLines(t){
+   var c = omwTextsClean(t);
+   return Object.keys(c).map(function(k){ return 'fallback=' + k + ',' + c[k]; });
+ }
+ function omwIniTexts(bytes){
+   var text, names = {}, found = {}, section = '';
+   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch (e) { text = new TextDecoder('windows-1252').decode(bytes); }
+   omwTextKeys().forEach(function(k){
+     var at = k.lastIndexOf('_');
+     names['=' + k.slice(0, at).replace(/_/g, ' ').toLowerCase() + '=' + k.slice(at + 1).toLowerCase()] = k;
+   });
+   text.split('\n').forEach(function(raw){
+     var line = raw.trim(), eq = line.indexOf('='), end = line.indexOf(']');
+     if (line.charAt(0) === ';') return;
+     if (line.charAt(0) === '[' && end > 0) { section = line.slice(1, end).trim().toLowerCase(); return; }
+     var k = eq < 1 ? '' : names['=' + section + '=' + line.slice(0, eq).trim().toLowerCase()], one = {};
+     if (!k || found[k]) return;
+     one[k] = line.slice(eq + 1).trim();
+     if (one[k] !== '' && one[k].length <= 1000 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufffd]/.test(one[k])) found[k] = one[k];
+   });
+   return omwTextsClean(found);
+ }
+ function omwTextsFile(file){
+   if (!file || file.size > 1048576) return Promise.resolve(null);
+   return file.arrayBuffer().then(function(b){ return omwIniTexts(new Uint8Array(b)); });
+ }
+ // The texts may come before openmw.cfg is written or after it: whichever is second appends them, until the engine starts.
+ function omwTextsPut(){
+   var T = window.__omwTexts;
+   if (!T || !T.cfg || !T.lines.length || (window.Module && window.Module.__omwRuntimeUp)) return;
+   var lines = T.lines; T.lines = [];
+   FS.writeFile('/openmw.cfg', FS.readFile('/openmw.cfg', { encoding: 'utf8' }) + '\n' + lines.join('\n')); // the last line of a name wins
+   append('[cfg] class questions and level-up messages: ' + lines.length + ' of ' + omwTextKeys().length + ' texts from ' + T.from);
+ }
+ function omwTextsUse(coming, from){
+   var T = window.__omwTexts = { lines: [], cfg: false, from: from };
+   if (coming) Promise.resolve(coming).then(function(t){ if (window.__omwTexts !== T) return; T.lines = omwTextLines(t); omwTextsPut(); })
+     .catch(function(){ append('[cfg] no class questions from ' + from + ', the built-in texts stay'); });
+ }
+ function omwTextsCfgWritten(){
+   if (!window.__omwTexts) return;
+   window.__omwTexts.cfg = true;
+   try { omwTextsPut(); } catch (e) { append('[cfg] texts not applied: ' + e, 'err'); }
+ }
+ /*END GAMETEXTS*/
 function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(String(search || '')); }
  // '' for a hardware adapter, else why it is software: 'fallback' (the browser's flag) or the name.
  function omwSoftwareAdapter(info, adapter){
@@ -7141,7 +7213,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 
          // Data Files itself, the install around it, or a folder up to three above it (finding 1085: live,
          // no player told "not found there" got in that session). Only folder names are read on the way, level by level.
+         // OT3-2657: Morrowind.ini lies beside Data Files, so it is seen when the install folder (or one above) was picked.
          async function findData(root){
+           var up = new Map(), inis = new Map();
+           function use(h){ var f = inis.get(h) || inis.get(up.get(h)); omwTextsUse(f ? f.getFile().then(omwTextsFile) : null, 'your files'); return h; }
            for (var level = [root], d = 0; d <= 3 && level.length; d++) {
              var next = [], only = null;
              for (const h of level) {
@@ -7149,15 +7224,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                try {
                  for await (const ent of h.entries()) {
                    var n = ent[0].toLowerCase();
-                   if (ent[1].kind === 'directory') { if (n === 'data files') next.unshift(ent[1]); else if (next.length < 500) next.push(ent[1]); }
+                   if (ent[1].kind === 'directory') { up.set(ent[1], h); if (n === 'data files') next.unshift(ent[1]); else if (next.length < 500) next.push(ent[1]); }
                    else if (n === 'morrowind.esm') esm = true;
                    else if (n === 'morrowind.bsa') bsa = true;
+                   else if (n === 'morrowind.ini') inis.set(h, ent[1]);
                  }
                } catch(e){ if (h === root) throw e; }
-               if (esm && bsa) return h;
+               if (esm && bsa) return use(h);
                if (esm && !only) only = h;
              }
-             if (only) return only;
+             if (only) return use(only);
              level = next;
            }
            return null;
@@ -7206,6 +7282,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              var m = /^((?:[^/]+\/){0,3})morrowind\.esm$/i.exec(f.rel);
              if (m && (at === null || m[1].split('/').length < at.split('/').length)) at = m[1];
            });
+           // OT3-2657: in Data Files itself, or beside it when the folder above was picked.
+           var ini = null, near = at === null ? [] : [at.replace(/[^\/]+\/$/, '') + 'morrowind.ini', at + 'morrowind.ini'].map(function(x){ return x.toLowerCase(); });
+           near.forEach(function(x){ arr.forEach(function(f){ if (f.rel.toLowerCase() === x) ini = f.file; }); });
+           omwTextsUse(ini ? omwTextsFile(ini) : null, 'your files');
            if (at) arr = arr.filter(function(f){ return f.rel.indexOf(at) === 0; }).map(function(f){ return { rel: f.rel.slice(at.length), file: f.file }; });
            try {
              await mountAll(arr.map(function(f){ return { rel: f.rel, size: f.file.size, blob: function(){ return Promise.resolve(f.file); },
@@ -7306,6 +7386,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              omwLookCfgLines(location.search).forEach(function(l){ cfg.push(l); }); // OT3-1065 look switches
              if (window.__omwSpFinishCfg) cfg = window.__omwSpFinishCfg(cfg, { dataDir: '/mwdata', pack: pack }); // OT3-293 SP
              FS.writeFile('/openmw.cfg', cfg.join('\n'));
+             omwTextsCfgWritten(); // OT3-2657
              append('[local] READY -> ' + lo.content.join(' + ') + ' (your files)');
              removeRunDependency('mw-local');
            })();
@@ -7371,7 +7452,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          window.__mwRootFiles = new Map(); window.__mwHasVideoBik = false;
          if (window.__omwLockerToken) setInterval(omwRenewFiles, 6 * 3600 * 1000); // finding 586
          omwFileFetch('mwdata-manifest.json')
-         .then(function(r){ if (!r.ok) return noGameData('no manifest (HTTP '+r.status+')', r.status); window.__mwDataOrigin = r.headers.get('x-mwdata-origin') || ''; return r.json(); },
+         .then(function(r){ if (!r.ok) return noGameData('no manifest (HTTP '+r.status+')', r.status); window.__mwDataOrigin = r.headers.get('x-mwdata-origin') || '';
+                 // OT3-2657: only when the server has them, always from this origin, and nobody waits for the answer.
+                 if (r.headers.get('x-mwdata-texts')) omwTextsUse(fetch('mwdata/morrowind-texts.json').then(function(t){ return t.ok ? t.json() : null; }).then(function(j){ return j && j.v === 1 ? j.texts : null; }), 'the server');
+                 return r.json(); },
                function(){ return noGameData('no manifest'); })
          .then(function(list){
            // OT3-44: the operator may host the BULK bytes on a data origin (an S3-compatible bucket or a CDN
@@ -7475,6 +7559,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                omwLookCfgLines(location.search).forEach(function(l){ cfg.push(l); }); // OT3-1065 look switches
                if (window.__omwSpFinishCfg) cfg = window.__omwSpFinishCfg(cfg, { dataDir: '/mwdata', pack: window.__assetPack });
                FS.writeFile('/openmw.cfg', cfg.join('\n'));
+               omwTextsCfgWritten(); // OT3-2657
                // OT3-210: THE SERVER'S MESH CLEANUP WINS. The peer loads meshes with the world's
                // [engine] meshCleanup, so every browser does too, whatever ?meshcleanup= said.
                var eo = window.__mwEngineOpts;

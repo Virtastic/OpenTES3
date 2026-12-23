@@ -29,6 +29,8 @@ import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const SKIP_DIR = /^(\.|__pycache__$|node_modules$)/;
+/** OT3-2657: the operator's Morrowind.ini never goes into a bucket nobody signs in to (src/data/ini-texts.ts INI_FILE). */
+const INI_FILE = /^morrowind[^/\\]*\.ini/i;
 const hex = (b) => createHash('sha256').update(b).digest('hex');
 const hmac = (k, d) => createHmac('sha256', k).update(d).digest();
 const encodeRfc3986 = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
@@ -49,7 +51,7 @@ export async function walk(root, dir = root, out = []) {
   let names;
   try { names = await readdir(dir); } catch { return out; }
   for (const name of names.sort()) {
-    if (SKIP_DIR.test(name)) continue;
+    if (SKIP_DIR.test(name) || INI_FILE.test(name)) continue;
     const full = join(dir, name);
     if (dir === root && name === 'mods') continue;
     let st;

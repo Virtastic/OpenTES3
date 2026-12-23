@@ -27,11 +27,12 @@ import { createHash } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream';
 import { constants as Z, createBrotliCompress, createGzip } from 'node:zlib';
-import { join, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { HttpRoute } from './http';
 import { log } from '../log';
 import { DATA_ORIGIN_HEADER } from './data-origin';
+import { INI_FILE, iniTextsReader } from '../data/ini-texts';
 import { MODS_SUBDIR, resolveMods, type ModDoc } from '../core/mods';
 
 /** One entry of mwdata-manifest.json: `p`ath relative to the folder, `s`ize, and `m`time
@@ -64,7 +65,7 @@ async function walk(root: string, dir = root, out: Entry[] = [], skip?: string):
     return out; // an unreadable subfolder is not a reason to serve nothing
   }
   for (const name of names) {
-    if (SKIP_DIR.test(name)) continue;
+    if (SKIP_DIR.test(name) || INI_FILE.test(name)) continue; // the ini: OT3-2657, two groups of its texts only
     const full = join(dir, name);
     if (skip !== undefined && dir === root && name === skip) continue;
     let st;
@@ -78,6 +79,8 @@ async function walk(root: string, dir = root, out: Entry[] = [], skip?: string):
 interface MwDataDeps {
   /** The folder the dashboard uploads into. */
   gameDataDir: string;
+  /** OT3-2657: where else the operator's Morrowind.ini may lie (gameDataDir comes first). */
+  iniDirs?: string[];
   /** Installed mods, in order. Read per request so a change lands without a restart. */
   modDoc?(): ModDoc;
   /** `[content] allowStockSwap`. Read per request. Absent = off. */
@@ -106,6 +109,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
   // boot, but nothing stops anything else asking. Same mtime key as the manifest above.
   let modCache: { at: string; body: string } | undefined;
   let compressing = 0;
+  const iniTexts = iniTextsReader([deps.gameDataDir, ...(deps.iniDirs ?? [])]);
 
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     const isManifest = url.pathname === '/mwdata-manifest.json';
@@ -121,6 +125,17 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       res.writeHead(404, { 'cache-control': 'no-store' }); res.end('not found'); return true;
     }
     const noCache = 'private, no-cache';
+
+    // OT3-2657: the class questions and level-up messages of the operator's Morrowind.ini, if there is one.
+    if (url.pathname === '/mwdata/morrowind-texts.json') {
+      const t = await iniTexts();
+      if (!t) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end('not found'); return true; }
+      const th = { 'content-type': 'application/json; charset=utf-8', 'cache-control': noCache, etag: t.etag };
+      if (req.headers['if-none-match'] === t.etag) { res.writeHead(304, th); res.end(); return true; }
+      res.writeHead(200, th);
+      res.end(req.method === 'HEAD' ? undefined : t.body);
+      return true;
+    }
 
     if (isManifest) {
       // BOTH directories. Creating gamedata/mods bumps gamedata's mtime once, when the folder
@@ -141,6 +156,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       const mh: Record<string, string> = { 'content-type': 'application/json', 'cache-control': noCache, etag: cache.etag };
       const origin = deps.dataOrigin?.() ?? '';
       if (origin !== '') mh[DATA_ORIGIN_HEADER] = origin;
+      if (await iniTexts()) mh['x-mwdata-texts'] = '1'; // the page asks for them only then
       if (req.headers['if-none-match'] === cache.etag) { res.writeHead(304, mh); res.end(); return true; }
       res.writeHead(200, mh);
       res.end(req.method === 'HEAD' ? undefined : cache.body);
@@ -240,6 +256,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       }
       path = resolve(deps.gameDataDir, rel);
       if (!path.startsWith(resolve(deps.gameDataDir) + sep)) throw new Error('escape');
+      if (INI_FILE.test(basename(path))) throw new Error('the ini'); // OT3-2657: never as a file
     } catch {
       res.writeHead(404); res.end(); return true;
     }

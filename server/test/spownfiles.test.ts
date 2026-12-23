@@ -17,7 +17,7 @@ function dir(name: string, t: Tree): Record<string, unknown> {
   return {
     kind: 'directory', name,
     async *entries() {
-      for (const [n, v] of Object.entries(t)) yield [n, typeof v === 'string' ? { kind: 'file', name: n, getFile: async () => ({ size: v.length }) } : dir(n, v)];
+      for (const [n, v] of Object.entries(t)) yield [n, typeof v === 'string' ? { kind: 'file', name: n, getFile: async () => ({ size: v.length, text: v }) } : dir(n, v)];
     },
   };
 }
@@ -25,6 +25,7 @@ const err = (name: string, message: string): Error => Object.assign(new Error(me
 /** The panel on a page whose folder picker answers as told; returns what was mounted and the note. */
 async function panel(o: { pick?: () => Promise<unknown>; platform?: string; files?: string[] }) {
   const mounted: string[] = [];
+  let ini: Promise<unknown> | null = null; // OT3-2657: the Morrowind.ini the page would read
   const els = new Map<string, El>();
   const el = (id: string): El => { if (!els.has(id)) els.set(id, { textContent: '', focus() {}, click() {}, setAttribute() {} }); return els.get(id)!; };
   const wrap = { style: {}, setAttribute() {}, querySelector: (q: string) => (q === '#omw-local-again' ? null : el(q)), querySelectorAll: () => [] };
@@ -34,18 +35,19 @@ async function panel(o: { pick?: () => Promise<unknown>; platform?: string; file
   const html = readFileSync(file, 'utf8'), from = html.indexOf('       function mountLocalMorrowind(){');
   const body = html.slice(from, html.indexOf('\n       }\n', from) + 10); // the function's own closing line
   new Function('window', 'navigator', 'document', 'StreamFS', 'FS', 'ENV', 'append', 'fatalOverlay', 'addRunDependency', 'removeRunDependency',
-    'indexedDB', 'location', 'buildLoadOrder', 'mountAssetPack', `${body}\nmountLocalMorrowind();`)(
+    'indexedDB', 'location', 'buildLoadOrder', 'mountAssetPack', 'omwTextsUse', 'omwTextsFile', `${body}\nmountLocalMorrowind();`)(
     win, nav, { createElement: () => wrap, body: { appendChild() {} } },
     { init() {}, mountLocal: put, mountBlob: put }, { mkdirTree() {}, analyzePath: () => ({ exists: false }) }, {}, () => {}, () => {}, () => {}, () => {},
-    { open() { throw new Error('no store'); } }, { search: '' }, () => ({ fbarch: [], content: [] }), () => new Promise(() => {}));
+    { open() { throw new Error('no store'); } }, { search: '' }, () => ({ fbarch: [], content: [] }), () => new Promise(() => {}),
+    (t: Promise<unknown> | null) => { ini = t; }, async (f: { text?: string; rel?: string }) => f.text ?? f.rel);
   await new Promise((r) => setTimeout(r, 20));
   if (o.files) {
     const d = el('#omw-local-dir');
-    d.files = o.files.map((p) => ({ webkitRelativePath: p, name: p.split('/').pop(), size: 1 }));
+    d.files = o.files.map((p) => ({ webkitRelativePath: p, rel: p, name: p.split('/').pop(), size: 1 }));
     d.onchange!();
   } else await el('#omw-local-pick').onclick!();
   await new Promise((r) => setTimeout(r, 30));
-  return { mounted: mounted.sort(), note: el('#omw-local-note').textContent };
+  return { mounted: mounted.sort(), note: el('#omw-local-note').textContent, ini: await ini };
 }
 const data: Tree = { 'Morrowind.esm': 'x', 'Morrowind.bsa': 'x', Music: { 'a.mp3': 'x' } };
 const all = ['/mwdata/Morrowind.bsa', '/mwdata/Morrowind.esm', '/mwdata/Music/a.mp3'];
@@ -58,6 +60,20 @@ test('1085: the game is found in the folder, in the install, and up to three fol
   for (const pre of ['Data Files/', 'Morrowind/Data Files/', 'common/Morrowind/Data Files/', 'steam/common/Morrowind/Data Files/']) {
     assert.deepEqual((await panel({ files: ['Morrowind.esm', 'Morrowind.bsa', 'Music/a.mp3'].map((f) => pre + f).concat('Data Files/notes.txt'.startsWith(pre) ? [] : [`${pre.split('/')[0]}/other.txt`]) })).mounted, all, `Firefox, ${pre}`);
   }
+});
+
+test('2657: Morrowind.ini is seen inside Data Files or right beside it, when the page may look there, and no other one', opts, async () => {
+  const pick = async (t: Tree) => (await panel({ pick: async () => dir('picked', t) })).ini;
+  assert.equal(await pick(data), null, 'Data Files itself: the folder above it is out of sight');
+  assert.equal(await pick({ ...data, 'morrowind.INI': 'inside' }), 'inside');
+  assert.equal(await pick({ 'Data Files': data, 'Morrowind.ini': 'beside' }), 'beside');
+  assert.equal(await pick({ 'Morrowind.ini': 'too far up', Morrowind: { 'Data Files': data } }), null);
+  assert.equal(await pick({ Morrowind: { 'Data Files': { ...data, 'Morrowind.ini': 'inside' }, 'Morrowind.ini': 'beside' } }), 'inside');
+  const files = async (...f: string[]) => (await panel({ files: ['M/Data Files/Morrowind.esm', 'M/Data Files/Morrowind.bsa', ...f] })).ini;
+  assert.equal(await files('M/x.txt'), null);
+  assert.equal(await files('M/x.txt', 'M/MORROWIND.ini'), 'M/MORROWIND.ini');
+  assert.equal(await files('M/Morrowind.ini', 'M/Data Files/Morrowind.ini'), 'M/Data Files/Morrowind.ini');
+  assert.equal(await files('M/Data Files/Sub/Morrowind.ini'), null);
 });
 
 test('1085: what the player reads when it does not work', opts, async () => {
