@@ -4,7 +4,7 @@
 // mp-scenarios/s2005-light-looks-ab.mjs, the test server/test/lightlooks.test.ts.
 //
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
-// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and twelve cover all.
+// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and fourteen cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
 import { meshListErrors } from './harness-loglines.mjs';
 
@@ -81,6 +81,9 @@ export const BOOTS = {
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },
   grainoff: { query: `&tier=high&wet=0${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
   grainon: { query: `&tier=high&wet=0${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
+  // OT3-1142 on the low tier, where it is off: two boots of their own, everything else as low has it.
+  lownight: { query: '&tier=low&moonlight=0', cfg: { 'Shaders/web moon light': null } },
+  lowmoon: { query: '&tier=low&moonlight=1', cfg: { 'Shaders/web moon light': 'true' } },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
@@ -95,6 +98,8 @@ export const LOOKS = [
     what: "low tier: by day the light stops where the original's did (?tier=low&suncap=1)", look: 'Faces, snow and pale walls show their texture instead of burning out; everything in the sun is darker, the shade is as it was. Is it too dark?' },
   { name: 'daycolour', ticket: 'OT3-2529', on: false, a: 'after', b: 'colour', views: ['docks-noon', 'balmora-noon', 'balmora-moon', 'mages'],
     what: 'colours as strong as the original draws them (?daycolour=1)', look: 'By day a bluer sky and greener moss, no brighter glare on pale stone. By night and in the room: is it still light enough, and are lamps too orange?' },
+  { name: 'lowmoonlight', ticket: 'OT3-1142', on: false, a: 'lownight', b: 'lowmoon', views: ['balmora-moon', 'docks-moon', 'canton-moon', 'balmora-moonless'], shadow: 'moon',
+    what: 'low tier: night light from Masser (?tier=low&moonlight=1)', look: 'Shadows point away from the moon one sees, and at 21:00 there are none. The night must not be darker, and a frame not longer.' },
   { name: 'lampshadow', ticket: 'OT3-1178', on: false, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',
     what: 'indoor shadows fall away from the lamps (?lampshadow=0|1)', look: 'The shadow lies on the far side of the lamp. Look for a hard line across a face turned from the lamp.' },
   { name: 'lampamb', ticket: 'OT3-2059', on: true, a: 'before', b: 'after', views: ['arrille', 'mages', 'waistworks'],
