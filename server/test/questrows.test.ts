@@ -15,7 +15,7 @@ import { retail } from './sideplan';
 import { menuOf, talkStep } from './plantalk';
 import { rig, storySkip } from './storyreplay';
 
-interface Seam { k: string; npc?: string; id?: string; n?: number; name?: string; value?: number; quest?: string; what?: string }
+interface Seam { k: string; npc?: string; id?: string; n?: number; name?: string; value?: number; quest?: string; what?: string; items?: string[]; counts?: { npc?: string; name: string; value: number } }
 interface Step { act: string; stage: number; also?: { npc?: string; name: string; value: number }[]; again?: boolean; sameInfo?: string[]; npc?: string; cell?: string; topic?: string | null; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: Seam[]; script?: string; why?: string }
 interface Plan { id: string; steps: Step[]; stages: number[]; finished: number[] }
 type R = Awaited<ReturnType<typeof rig>>;
@@ -35,8 +35,14 @@ function bring(r: R, n: string, s: Step): void {
     else if (x.k === 'global') r.apply(n, `set ${x.name} to ${x.value}`, undefined, true);
     else if (x.k === 'disposition') st.disposition[x.npc!] = Math.min(100, Math.max(st.disposition[x.npc!] ?? 0, (r.D.npcs.get(x.npc!)?.disposition ?? 50) + x.value!)); // a plan's seam is a ModDisposition by that much
     else if (x.k === 'item') st.items[x.id!] = Math.max(st.items[x.id!] ?? 0, x.n ?? 1);
-    else if (x.k === 'dead') die(r, n, x.npc!, x.n ?? 1);
-    else if (x.k === 'local') r.setLocal(n, x.npc!, x.name!, x.value!, true);
+    else if (x.k === 'dead') {
+      die(r, n, x.npc!, x.n ?? 1);
+      if (x.counts?.npc) r.setLocal(n, x.counts.npc, x.counts.name, x.counts.value, true); else if (x.counts) r.apply(n, `set ${x.counts.name} to ${x.counts.value}`, undefined, true); // what their script adds up
+    } else if (x.k === 'worn' || x.k === 'put' || x.k === 'spell' || x.k === 'led') { // done instead of written: what the speaker's script then reads off it
+      if (x.k === 'worn') st.items[x.id!] = Math.max(st.items[x.id!] ?? 0, 1);
+      for (const i of x.items ?? []) st.items[i] = Math.max(0, (st.items[i] ?? 0) - 1);
+      if (x.npc) r.setLocal(n, x.npc, x.name!, x.value ?? 1, true); else if (x.name) r.apply(n, `set ${x.name} to 1`, undefined, true);
+    } else if (x.k === 'local') r.setLocal(n, x.npc!, x.name!, x.value!, true);
     else if (x.k === 'unsupported') {
       let m = /^item (.+?) eq 0/.exec(x.what!); if (m) st.items[m[1]!] = 0;
       m = /^local (\w+) lt (-?\d+)/.exec(x.what!); if (m) r.setLocal(n, s.npc!, m[1]!, Number(m[2]) - 1, true);

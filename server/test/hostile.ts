@@ -6,7 +6,7 @@
 // interpreted here, and which line answers is asked of the retail dialogue (tools/dialogue-filter.mjs).
 // Not a test file: hostilereplay.test.ts uses it.
 
-export type Seam = { k: string; id?: string; npc?: string; quest?: string; name?: string; faction?: string; value?: number; n?: number; rank?: number; what?: string; clan?: string; why?: string };
+export type Seam = { k: string; id?: string; npc?: string; quest?: string; name?: string; faction?: string; value?: number; n?: number; rank?: number; what?: string; clan?: string; why?: string; items?: string[]; counts?: { npc?: string; name: string; value: number } };
 /** `sameInfo`: other lines that do the same; `again`: a line by chance, asked until it comes; `before`: said in the same talk first; `expectRank`: the rank's
  *  requirements are met by the step's seams. */
 export type PlanStep = { act: string; stage: number; npc?: string; cell?: string; topic?: string | null; script?: string; expectInfo?: string;
@@ -265,7 +265,9 @@ export function meet(b: Body, seams: readonly Seam[] | undefined): { items: [str
   for (const s of seams ?? []) {
     switch (s.k) {
       case 'item': b.item(lc(s.id), s.n ?? 1); items.push([lc(s.id), s.n ?? 1]); break;
-      case 'dead': b.dead.set(lc(s.npc), Math.max(b.dead.get(lc(s.npc)) ?? 0, s.n ?? 1)); kills.push([lc(s.npc), s.n ?? 1]); break;
+      case 'dead': b.dead.set(lc(s.npc), Math.max(b.dead.get(lc(s.npc)) ?? 0, s.n ?? 1)); kills.push([lc(s.npc), s.n ?? 1]);
+        if (s.counts) { if (s.counts.npc) b.locals.set(`${lc(s.counts.npc)}|${lc(s.counts.name)}`, s.counts.value); else b.globals.set(lc(s.counts.name), s.counts.value); }
+        break;
       case 'journal': b.journal.set(lc(s.quest), s.value!); lineGave(b, lc(s.quest), s.value!); stages.push([lc(s.quest), s.value!]); break;
       case 'global': b.globals.set(lc(s.name), s.value!); break;
       case 'local': b.locals.set(`${lc(s.npc)}|${lc(s.name)}`, s.value!); break;
@@ -274,9 +276,15 @@ export function meet(b: Body, seams: readonly Seam[] | undefined): { items: [str
       case 'expel': fac(lc(s.faction)).out = true; break;
       case 'disposition': b.disp.set(lc(s.npc), (b.disp.get(lc(s.npc)) ?? 0) + s.value!); break; // below 0: a line for somebody disliked (HT_SpyBaladas 60)
       case 'level': fn(6, s.value!); break;
+      case 'health': fn(64, s.value!); break;
       case 'pcreputation': b.stats.set('reputation', s.value!); fn(5, s.value!); break;
       case 'skill': fn(11 + SKILLS.indexOf(lc(s.id)), s.value!); break;
       case 'attribute': fn(ATTRIBUTE_FN[lc(s.id)]!, s.value!); fn(2, 3); break; // asked only for a rank: its requirements are met now
+      // Done instead of written since 2026-12-22: what the speaker's script then reads off it (quest-plans.mjs).
+      case 'worn': b.item(lc(s.id), 1); items.push([lc(s.id), 1]); if (s.npc) b.locals.set(`${lc(s.npc)}|${lc(s.name)}`, 1); else if (s.name) b.globals.set(lc(s.name), 1); break;
+      case 'put': for (const i of s.items ?? []) b.item(lc(i), -1); b.locals.set(`${lc(s.npc)}|${lc(s.name)}`, 1); break;
+      case 'spell': b.locals.set(`${lc(s.npc)}|${lc(s.name)}`, 1); break;
+      case 'led': b.locals.set(`${lc(s.npc)}|${lc(s.name)}`, s.value!); break;
       case 'soul': b.locals.set(`${lc(s.npc)}|${lc(s.name)}`, s.value!); break; // the script counts the filled gem into it
       case 'clothes': fn(42, s.value!); break;
       case 'talk': b.stats.set(`talked|${lc(s.npc)}`, 1); fn(63, 1); break;

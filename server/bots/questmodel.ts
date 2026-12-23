@@ -39,7 +39,7 @@ import type { ManifestEntry } from '../src/proto/session';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 type Row = Record<string, unknown>;
-export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; falls?: { npc: string; n: number }[]; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[] };
+export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; falls?: { npc: string; n: number }[]; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[]; means?: string[] };
 type Place2 = { cell: string; pos: number[] };
 /** `quest`: the quest of a plan that is another way through it ("hh_bankfraud+100"). */
 export type Plan = { id: string; quest?: string; kind: string; steps: Step[] };
@@ -131,7 +131,8 @@ export class Data {
       case 5: return c.reputation;
       case 6: return c.level;
       case 8: return 50;
-      case 9: case 64: return 100;
+      case 9: return 100;
+      case 64: return c.stats['health'] ?? 40;
       case 10: return c.stat('strength');
       case 39: return mine?.expelled ? 1 : 0;
       case 42: return c.worn.reduce((a, id) => a + (WORTH[id] ?? 1), 0); // the player record's shirt, trousers and shoes; 0 is naked ("Cover yourself!")
@@ -272,7 +273,7 @@ export class ModelClient {
       pose: () => JSON.stringify({ x: this.pos[0], y: this.pos[1], z: this.pos[2] }),
       journalEngine: () => JSON.stringify(this.me.journal), topics: () => [...this.me.topics].join(','),
       factions: () => JSON.stringify(Object.fromEntries([...this.me.factions].map(([f, v]) => [f, `${v.rank}|${v.reputation}|${v.expelled}`]))),
-      dialogueLock: () => JSON.stringify(this.lock), equippedIds: () => this.me.worn.join(','), selfStats: () => '40/40', selfDivergence: () => 0,
+      dialogueLock: () => JSON.stringify(this.lock), equippedIds: () => this.me.worn.join(','), selfStats: () => `${this.me.stats['health'] ?? 40}/${this.me.stats['health'] ?? 40}`, selfDivergence: () => 0,
       gameTime: () => JSON.stringify({ abs: this.w.hours() + this.hourOffset, gameHour: (this.w.hours() + this.hourOffset) % 24, month: 1, day: Math.floor((this.w.hours() + this.hourOffset) / 24) }),
       actorProbe: () => this.probe().here, actorProbeOff: () => this.probe().off, puppetedActors: () => 1,
     };
@@ -397,10 +398,18 @@ export class ModelClient {
       case 'topic': this.learn([lc(arg)]); return;
       case 'countof': this.state['countOf'] = `${arg}=${this.me.items[lc(arg)] ?? 0}`; return;
       case 'count': this.state['count'] = String(this.me.items[lc(arg)] ?? 0); return;
-      case 'lscript': this.state['localScript'] = JSON.stringify({ nonce: tail, present: true, scripted: true, vars: { follownow: 1, ...(this.playing?.step.led ? { [this.playing.step.led]: 1 } : {}), ...(this.me.locals.get(lc(head)) ?? {}) } }); return; // it follows as soon as it is told to
+      case 'lscript': { const near = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'led' && lc(x['npc']) === lc(head)); if (near) this.setLocal(lc(head), lc(near['name']), Number(near['value'])); }
+        this.state['localScript'] = JSON.stringify({ nonce: tail, present: true, scripted: true, vars: { follownow: 1, ...(this.playing?.step.led ? { [this.playing.step.led]: 1 } : {}), ...(this.me.locals.get(lc(head)) ?? {}) } }); return; // it follows as soon as it is told to
       case 'activate': { const s = this.playing?.step; if (s?.activate && lc(s.npc) === lc(arg) && (s.laid || this.me.dead[lc(arg)])) this.setStage(questOf(this.playing!.plan), s.stage!, null); return; } // SadriTadera: her body looked at
       case 'hitn': return this.hit(lc(head));
-      case 'topics': case 'face': case 'sethp': case 'sethpbase': return;
+      case 'castspellat': { // spell:record; the script lets them die once all it asks for are on them
+        const rec = lc(tail), means = (this.playing?.step.means ?? []) as string[];
+        this.onThem.add(`${rec}|${lc(head)}`);
+        return means.length && means.every((m) => this.onThem.has(`${rec}|${lc(m)}`)) ? this.hit(rec) : undefined;
+      }
+      case 'topics': case 'face': case 'sethp': return;
+      case 'sethpbase': this.me.stats['health'] = Number(arg); return;
+      case 'bounty': this.me.crime = Number(arg); return;
       default: throw new Error(`the model has no command ${op}`);
     }
   }
@@ -459,6 +468,7 @@ export class ModelClient {
     return (this.cache = { key, here: JSON.stringify(rows), off: JSON.stringify(Object.fromEntries(off.filter((x) => !rows[x]).map((x) => [x, true]))) });
   }
   /** The speaker's own script lets them talk with the companion near (spuriousScript). */
+  private readonly onThem = new Set<string>();
   private calmed(rec: string, here: Body[]): boolean { const s = this.playing?.step; return !!s?.beside && lc(s.npc) === rec && here.some((x) => x.rec === lc(s.beside)); }
   private living(rec: string): Body | null {
     if (this.w.data.corpse(rec)) return null;
@@ -672,8 +682,12 @@ export class ModelClient {
       }
       case 'sethealth': if (who && who !== 'player' && num(0) === 0) { for (const p of this.w.data.at.get(who) ?? []) this.deadRefs.add(p.refKey); this.version++; } return;
       case 'enable': case 'disable': if (who) this.show(who, op === 'enable', self); return;
-      case 'positioncell': { const cell = lc(a.slice(4).join(' ')), p = [num(0), num(1), num(2)]; if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }
-      case 'position': { const p = [num(0), num(1), num(2)], cell = cellAt(p[0]!, p[1]!); if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }
+      case 'positioncell': { // the name of an outdoor cell only says outdoors: x and y say where
+        const name = lc(a.slice(4).join(' ')), p = [num(0), num(1), num(2)], inside = name === this.playing?.step.cell || [...this.w.data.at.values()].some((all) => all.some((x) => x.cell === name)), cell = inside ? name : cellAt(p[0]!, p[1]!);
+        if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }
+      case 'position': { // whoever is indoors, but for the player, is moved about in there
+        const p = [num(0), num(1), num(2)], now = who ? this.movedTo.get(who)?.cell ?? this.w.data.at.get(who)?.[0]?.cell ?? '' : '', cell = ref === 'player' || !now || /^-?\d+,-?\d+$/.test(now) ? cellAt(p[0]!, p[1]!) : now;
+        if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }
       default: {
         const st = /^(set|mod)([a-z]+)$/.exec(op);
         if (ref === 'player' && st) { me.stats[st[2]!] = st[1] === 'set' ? num(0) : me.stat(st[2]!) + num(0); return; }
