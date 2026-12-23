@@ -207,8 +207,8 @@ test('playtest: the test server wires every quest-table field of server.ts\'s Qu
     field = /^ {4}(\w+)[:(,]/.exec(l)?.[1] ?? field;
     if (l.includes('contentTable.effectTables')) used.add(field);
   }
-  // Not party credit: the refs a stage enables in the world.
-  for (const f of ['stageReached', 'scriptsStarted', 'journalJoined']) used.delete(f);
+  // Not party credit: the refs a stage enables in the world, and whom its lines sent away (1560).
+  for (const f of ['stageReached', 'scriptsStarted', 'journalJoined', 'stepsCaughtUp']) used.delete(f);
   assert.ok(used.has('choiceBetween') && used.has('unwrittenStage') && used.size >= 20, `the fields read off server.ts: ${[...used].join(' ')}`);
   const wired = new Set(Object.keys(tableCtx(buildEffectTables({ stages: {} }, {}))));
   assert.deepEqual([...used].filter((f) => !wired.has(f)), [], 'add these to creditserver.ts tableCtx, and their rule to playtest.mjs creditRule');
