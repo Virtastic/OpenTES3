@@ -11900,6 +11900,49 @@ for _, x in ipairs({
   check(x[4] .. ': known after a login', page(true, false) == x[3])
 end
 
+print("finding 1455 quests.lua -- what a person's script remembers is filed in a cell full of trees and hanging signs too")
+do
+  local e, q = questEnv()
+  local cell = { isExterior = false, name = 'Mournhold, Godsreach' }
+  local player = { id = 'player', cell = cell }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'mournhold, godsreach' end })
+  local texts = { treelivescript = 'begin treeliveScript\n\nshort doOnce\n\nend',
+    signrotate = 'begin SignRotate\r\n\r\nfloat \t timer\r\nfloat swingTime\r\n\r\nDontSaveObject\r\n\r\nend',
+    colony_d_1_f = 'Begin Colony_D_1_F\n; short of nothing\nif ( ColonyState >= 1 )\nDisable\nendif\nEnd',
+    tarenscript = 'begin tarenScript\n\nshort walkstate\nshort doonce\nend' }
+  e.core.mwscripts = { records = setmetatable({}, { __index = function(_, id)
+    return texts[string.lower(id)] and { id = id, text = texts[string.lower(id)] } or nil
+  end }) }
+  local objs, scripts = {}, {}
+  local function add(id, script, vars)
+    objs[#objs + 1] = { id = id, recordId = id, contentFile = 'tribunal.esm', isValid = function() return true end, cell = cell }
+    scripts[id] = { recordId = script, variables = vars }
+  end
+  for i = 1, 10 do add('sign' .. i, 'SignRotate', { timer = 0, swingTime = 0 }) end
+  for i = 1, 40 do add('house' .. i, 'colony_d_1_f', {}) end
+  for i = 1, 40 do add('tree' .. i, 'treeliveScript', { doOnce = 0 }) end
+  add('taren andoren', 'tarenScript', { walkstate = 0, doonce = 0 }) -- people come after every activator
+  cell.getAll = function() return objs end
+  e.world.mwscript.getLocalScript = function(o) return scripts[o.id] end
+  q.handlers.MP_ScriptClasses({ world = {}, client = { 'colony_d_1_f', 'signrotate', 'treelivescript', 'tarenscript' }, both = {} })
+  local function sent(name)
+    local n, last = 0, nil
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then n, last = n + 1, c.body.value end end
+    return n, last
+  end
+  q.cellStateHere('Mournhold, Godsreach')
+  e.advance(2); q.tick(e.now())
+  scripts['taren andoren'].variables.doonce = 1
+  scripts['taren andoren'].variables.walkstate = 4
+  for i = 1, 20 do
+    for k = 1, 10 do scripts['sign' .. k].variables.timer = i / 10 end
+    e.advance(1); q.tick(e.now())
+  end
+  check('Taren has hidden once and walks: both are filed', select(2, sent('doonce')) == 1 and select(2, sent('walkstate')) == 4,
+    tostring(select(2, sent('doonce'))) .. ' ' .. tostring(select(2, sent('walkstate'))))
+  check('a sign that the game itself does not save says nothing', sent('timer') == 0, tostring(sent('timer')) .. ' sent')
+end
+
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
 do
   local e, q = questEnv()

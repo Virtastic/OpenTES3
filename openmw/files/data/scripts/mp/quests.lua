@@ -1049,6 +1049,25 @@ end
 -- change made on the entry frame, before the scan, still goes out.
 local OWN_WATCH_MAX = 32
 local ownScanAt = 0
+-- Finding 1455: A SCRIPT WITH NOTHING TO FILE TAKES NO WATCH: one that declares no local (Raven Rock's houses), or one
+-- the game itself does not save (DontSaveObject: every hanging sign, whose timer never rests). Unreadable = watched.
+local fileless = {} -- script id -> true/false
+local function hasNothingToFile(rid)
+    local id = string.lower(rid)
+    if fileless[id] == nil then
+        local ok, text = pcall(function() return core.mwscripts.records[rid].text end)
+        local vars, unsaved = false, false
+        if ok and type(text) == 'string' then
+            for line in string.gmatch(string.lower(text), '[^\r\n]+') do
+                local word = string.match(line, '^%s*(%a+)')
+                if word == 'short' or word == 'long' or word == 'float' then vars = true
+                elseif word == 'dontsaveobject' then unsaved = true end
+            end
+            fileless[id] = unsaved or not vars
+        else fileless[id] = false end
+    end
+    return fileless[id]
+end
 local function armOwnCellWatches(now)
     if now < ownScanAt or mp.isSystem() or not (next(clientScripts) or next(namedOwnScripts)) then return end
     ownScanAt = now + SCRIPTED_SCAN_INTERVAL
@@ -1057,20 +1076,33 @@ local function armOwnCellWatches(now)
     if not (okp and cell) then return end
     local cellKey = cellKeyOf(cell)
     local okc, list = pcall(function() return cell:getAll() end)
-    local armed = 0
+    -- Finding 1455: a cell with more of them than there are watches (94 live and 94 dead trees before the Temple in
+    -- Mournhold) watches the rarest scripts first: people and quest things stand there once, scenery by the dozen.
+    local mine, carried = {}, {}
     for _, obj in ipairs(okc and list or {}) do
-        if armed >= OWN_WATCH_MAX then break end
         local oks, script = pcall(world.mwscript.getLocalScript, obj)
         local okr, rid = pcall(function() return script and script.recordId end)
+        if oks and script and okr and isOwnScript(rid) and not hasNothingToFile(rid) and npcAddr(obj) then
+            carried[rid] = (carried[rid] or 0) + 1
+            mine[#mine + 1] = { obj = obj, script = script, rid = rid, at = #mine }
+        end
+    end
+    if #mine > OWN_WATCH_MAX then
+        table.sort(mine, function(a, b)
+            if carried[a.rid] ~= carried[b.rid] then return carried[a.rid] < carried[b.rid] end
+            return a.at < b.at
+        end)
+    end
+    for i = 1, math.min(#mine, OWN_WATCH_MAX) do
+        local obj, script = mine[i].obj, mine[i].script
         -- Finding 1280: an object the server's cell state named no locals for holds none there: every local
         -- a script has starts at 0, so what its first frames set (the ring that counts the days of an
         -- expulsion from the Mages Guild: myDay) is news. Read as the baseline it was never filed. Not
         -- before the state is here: ours would go out over the older value it brings. Finding 1390: nor with part of
         -- its memory here since the login (ownKnown): the rest still reads 0.
-        local own = oks and script and ownKnown[obj.id]
+        local own = ownKnown[obj.id]
         local told = cellStateAt[string.lower(cellKey or '')]
-        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) and told and (own or now >= told + 1) then
-            armed = armed + 1
+        if told and (own or now >= told + 1) then
             local watch = memberWatch[obj.id]
             if not own then
                 own = safeSnapshot(script)
