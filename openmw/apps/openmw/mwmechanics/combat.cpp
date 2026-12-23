@@ -85,6 +85,11 @@ namespace MWMechanics
         if (!blocker.getClass().hasInventoryStore(blocker))
             return false;
 
+        // Finding 1978: NOT FROM THIS ENGINE'S OWN DICE ON A COPY. The simulator rolls the block that counts; this one
+        // raised the shield and rang on it for a blow that had landed there. The real one comes with the bars.
+        if (MWMP::isHurtElsewhere(blocker))
+            return false;
+
         MWMechanics::CreatureStats& blockerStats = blocker.getClass().getCreatureStats(blocker);
 
         if (blockerStats.getKnockedDown() // Used for both knockout or knockdown

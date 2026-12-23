@@ -58,6 +58,11 @@ test('ActorStatsDynamic hit position: bounded, rounded, else stripped', async (t
   assert.equal(await was('solvistapp'), 'solvistapp');
   for (const v of ['x'.repeat(200), 7, '', { a: 1 }]) assert.equal(await was(v), undefined);
 
+  // Finding 1978: the shield that stopped a blow: one of the engine's three sounds.
+  const blk = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, blk: v } as never); return (await next())['blk']; };
+  assert.equal(await blk('Heavy Armor Hit'), 'Heavy Armor Hit');
+  for (const v of ['Thunderclap', 7, '', { a: 1 }]) assert.equal(await blk(v), undefined);
+
   // Finding 2100: the armour a blow met: one of the engine's three sounds.
   const arm = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, arm: v } as never); return (await next())['arm']; };
   assert.equal(await arm('Light Armor Hit'), 'Light Armor Hit');

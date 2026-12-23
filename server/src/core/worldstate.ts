@@ -401,6 +401,7 @@ function boundHitPos(out: Record<string, JsLike>): void {
   const was = out['was']; // finding 639: what an NPC last wounded it with
   if (was !== undefined && !(typeof was === 'string' && was.length > 0 && was.length <= 64)) delete out['was'];
   if (out['kd'] !== undefined && out['kd'] !== true) delete out['kd']; // finding 1977: the blow threw it down
+  if (out['blk'] !== undefined && !ARMOUR_SOUNDS.has(out['blk'] as string)) delete out['blk']; // finding 1978: a shield stopped it
   if (out['pn'] !== undefined && out['pn'] !== true) delete out['pn']; // finding 1979: a punch landed
   if (out['arm'] !== undefined && !ARMOUR_SOUNDS.has(out['arm'] as string)) delete out['arm']; // finding 2100: the armour it met
   const h = out['hit'];

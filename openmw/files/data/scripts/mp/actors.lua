@@ -138,6 +138,9 @@ function actors.blowNews(obj, t, body)
     local met = actors.armourMet[key]
     actors.armourMet[key] = nil
     if met and core.getRealTime() - met[2] <= HIT_POS_S then body.arm = met[1] end
+    -- Finding 1978: `blk`, the sound of the shield that stopped a blow since the last report (a block costs fatigue: there is one).
+    local okB, blk = pcall(mp.takeBlock, obj)
+    if okB and type(blk) == 'string' and blk ~= '' then body.blk = blk end
     return body
 end
 -- Finding 639: what an NPC last wounded this actor with (nil: a player, or nobody). Every report of a wounded
@@ -1982,6 +1985,7 @@ actors.handlers.MP_ActorStatsDynamic = function(data)
             end
         end
         pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was, kd = data.kd, pn = data.pn, arm = data.arm }) end)
+        if type(data.blk) == 'string' then pcall(function() obj:sendEvent('MP_Blocked', { snd = data.blk }) end) end -- finding 1978
     end
 end
 

@@ -28767,11 +28767,23 @@ do
   local lc = io.open('./openmw/files/data-mw/scripts/omw/combat/local.lua'):read('*a')
   check('finding 2100: the engine script tells the piece it rolled, on the simulator only',
     lc:find("if not isPlayer and mp.isSystem() then\n                core.sendGlobalEvent('mpActorHitPos', { actor = self.object, arm = skillid })", 1, true) ~= nil)
+  -- Finding 1978: the shield that stopped a blow is told once.
+  local shield = 'Heavy Armor Hit'
+  env.mp.takeBlock = function() local s = shield; shield = ''; return s end
+  local s1, s2 = news(foe, t).blk, news(foe, t).blk
+  check('finding 1978: a block since the last report goes with it, once', s1 == 'Heavy Armor Hit' and s2 == nil, tostring(s1) .. ' ' .. tostring(s2))
+  env.mp.takeBlock = nil
   env.mp.isFloored = nil
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('finding 1977: the bar report carries it, the pose loop watches for the standing up, the page hands it on',
     src:find('withAddr(actors.blowNews(obj, tracked, {', 1, true) ~= nil
     and src:find('if tracked.floored then actors.stoodUp(obj, tracked) end', 1, true) ~= nil and src:find('kd = data.kd', 1, true) ~= nil)
+  check('finding 1978: the page raises the shield of the copy',
+    src:find("obj:sendEvent('MP_Blocked', { snd = data.blk })", 1, true) ~= nil)
+  local cb = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
+  local from = cb:find('bool blockMeleeAttack', 1, true)
+  local gate, dice = cb:find('if (MWMP::isHurtElsewhere(blocker))', from, true), cb:find('roll0to99', from, true)
+  check('finding 1978: a page rolls no block of its own for a copy', gate ~= nil and gate < dice)
   -- (the news of 1978, 1979, 2100 and 2101 are checked here too)
 end
 

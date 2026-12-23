@@ -398,8 +398,8 @@ namespace MWMP
     /** Is anything recorded for this actor? What a copy asks every frame before it drains. */
     bool hasMagicHitsFor(ESM::RefNum target);
 
-    /** An avatar BLOCKED on the peer (backlog 312): the shield's hit sound, kept until the
-     *  stats report drains it so the owner hears the block their engine never rolled. */
+    /** An avatar BLOCKED on the peer (backlog 312), or an enemy (finding 1978): the shield's hit sound, kept until the
+     *  stats report drains it so the pages hear the block their engines never rolled. Older than 2 s: dropped. */
     void noteBlock(ESM::RefNum blocker, std::string sound);
     std::string takeBlockFor(ESM::RefNum blocker);
 

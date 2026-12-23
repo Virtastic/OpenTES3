@@ -3061,17 +3061,29 @@ namespace MWMP
 
     namespace
     {
-        std::unordered_map<ESM::RefNum, std::string, RefNumHash, RefNumEq>& blocks()
+        struct NotedBlock
         {
-            static std::unordered_map<ESM::RefNum, std::string, RefNumHash, RefNumEq> sBlocks;
+            std::string mSound;
+            std::chrono::steady_clock::time_point mAt;
+        };
+        constexpr std::size_t sMaxBlocks = 512;
+        constexpr std::chrono::seconds sBlockIsNews{ 2 };
+
+        std::unordered_map<ESM::RefNum, NotedBlock, RefNumHash, RefNumEq>& blocks()
+        {
+            static std::unordered_map<ESM::RefNum, NotedBlock, RefNumHash, RefNumEq> sBlocks;
             return sBlocks;
         }
     }
 
     void noteBlock(ESM::RefNum blocker, std::string sound)
     {
-        if (isAvatar(blocker))
-            blocks()[blocker] = std::move(sound);
+        // Finding 1978: everybody's on the simulator, not only the players': an enemy's shield is seen and heard too.
+        if (!isAvatar(blocker) && !isSimPeer())
+            return;
+        if (blocks().size() >= sMaxBlocks)
+            blocks().clear();
+        blocks()[blocker] = NotedBlock{ std::move(sound), std::chrono::steady_clock::now() };
     }
 
     std::string takeBlockFor(ESM::RefNum blocker)
@@ -3079,7 +3091,9 @@ namespace MWMP
         auto it = blocks().find(blocker);
         if (it == blocks().end())
             return {};
-        std::string out = std::move(it->second);
+        std::string out;
+        if (std::chrono::steady_clock::now() - it->second.mAt <= sBlockIsNews)
+            out = std::move(it->second.mSound);
         blocks().erase(it);
         return out;
     }
