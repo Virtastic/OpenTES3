@@ -4199,6 +4199,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        Object.keys(h).forEach(function(c){ send('keyup', h[c]); });
      }, true);
      window.addEventListener('blur', function(){ held = {}; }); // SDL lets go of its keys itself
+     // Finding 1737: Caps Lock is Always Run. On a Mac one press is one event: in Chrome keydown when the lock goes
+     // on and keyup when it goes off, in Firefox always keydown. The game takes each as a full press, as SDL's own
+     // Mac code does.
+     function caps(e){
+       if (!e.isTrusted || e.key !== 'CapsLock' || window.__omwUiHold || isEditable(e.target)) return;
+       e.stopImmediatePropagation();
+       var k = { key: 'CapsLock', code: 'CapsLock', keyCode: 20, location: 0 };
+       send('keydown', k); send('keyup', k);
+     }
+     window.addEventListener('keydown', caps, true); window.addEventListener('keyup', caps, true);
    })();
    /*END MACKEYS*/
    window.addEventListener('keydown', function(e){

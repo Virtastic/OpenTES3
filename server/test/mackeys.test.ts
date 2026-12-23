@@ -53,3 +53,24 @@ test('with the second Cmd key still down, and on other systems, nothing is let g
   w.fire('keydown', 'KeyW'); w.fire('keydown', 'MetaLeft'); w.fire('keyup', 'MetaLeft');
   assert.ok(w.held.has('KeyW'), 'Windows and Linux do send the keyup');
 });
+
+test('finding 1737: every press of Caps Lock on a Mac is a whole press for the game, in Chrome and in Firefox', { skip }, () => {
+  const chrome = rig();
+  for (const t of ['keydown', 'keyup', 'keydown', 'keyup']) chrome.fire(t, 'CapsLock');
+  assert.deepEqual(chrome.pressed, Array(4).fill('CapsLock'), 'four presses of the key switch Always Run four times');
+  assert.deepEqual([...chrome.held], []);
+  const firefox = rig();
+  for (let i = 0; i < 4; i++) firefox.fire('keydown', 'CapsLock');
+  assert.deepEqual(firefox.pressed, Array(4).fill('CapsLock'));
+  assert.deepEqual([...firefox.held], []);
+  const pc = rig('Linux x86_64');
+  pc.fire('keydown', 'CapsLock'); pc.fire('keyup', 'CapsLock');
+  assert.deepEqual(pc.pressed, ['CapsLock'], 'elsewhere it is an ordinary key');
+});
+
+test('finding 1737: Caps Lock while typing in chat stays out of the game', { skip }, () => {
+  const r = rig();
+  r.window.__omwUiHold = true;
+  r.fire('keyup', 'CapsLock', { target: { tagName: 'INPUT' } });
+  assert.deepEqual(r.pressed, []);
+});
