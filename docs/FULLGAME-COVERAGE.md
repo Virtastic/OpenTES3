@@ -445,6 +445,24 @@ with before. A leak of each kind is planted first (a person moved for a stranger
   - The crash came after everything had been written to disk. What a kill between two writes does is not in this test.
 - With `OMW_MWDATA` set to a retail folder the test takes about 7 minutes; without it, it is skipped.
 
+### Quests that clash: one needs somebody whom another kills, hides, moves or leads away (2026-12-23, OT3-1063)
+
+**This was not played in a browser.** Two characters on the real server with the retail tables and script classes on, a model of the page
+(`server/test/questclash.test.ts`, the list from `questclash.ts`). 712 such pairs of quests in the three games. Each is played with the other
+quest done first, half-way, and in the same minute.
+
+- **As strangers:** all 712 pairs, 2,136 runs. Nobody was stopped.
+- **As two friends of one party, each of them leading once:** all 712 pairs, 4,272 runs. No quest stopped for good. While the friend walks in the leader's world they
+  often cannot see somebody their own quest needs (about 2,600 steps). They play that step after the party has parted, or lead themselves.
+- **Two endings of one quest among friends** (The Barbarian and the Book, the Hlaalu list of Mournhold): when the one friend kills those whom
+  the other should talk to, the deaths count for both, and the quest ends the way of the dead. For the Hlaalu list this was run to its end
+  (18 cases): who stood there gets 170 from Tienius Delitian; who was in another room of Mournhold has the man alive, can still warn him, and gets 100.
+- **What a full run still names:** BM_WolfGiver_a (see finding 1604) and IC13_Fight, the note that one has made Cunius Pelelius angry. A friend credited with the donation's next step cannot get it any more;
+  the donation itself goes on. Two gifts to Han-Ammu (B4_Robe, B4_WarAxe) after he has become ashkhan: read, he needs no more.
+- **Not in the model:** the walk of people, fights, and scripts that run by themselves on the page. That Dilborn's script closes his quest
+  after those deaths is read, not run.
+- The suite plays three of the pairs; `CLASH_ALL=1` plays all of them, about three hours.
+
 ### The same in the original
 
 Stages the matrix cannot reach because retail Morrowind cannot either. They are no gap of ours, and a plan that writes one by a
