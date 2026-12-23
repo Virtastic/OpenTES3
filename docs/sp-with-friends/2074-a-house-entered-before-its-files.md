@@ -37,7 +37,24 @@ for trips. The place a returning player is put in counts as here when its exact 
   pieces have followed fetches those exact bytes once more.
 - **More traffic:** the exact bytes come twice, once alone and once within their piece: about 3 % on top.
 - **A file of its own** (not in an archive) is left as it was: its pieces are its exact bytes.
+- **A request that is refused or cut off** (404, 429, 503, no line) is tried once more, or not at all after a 404; then the game reads that file with its piece, as it always did. After three
+  in a row the rest of the place is not asked for by its exact bytes. The engine is never told that a file is missing because of this.
 - **Off:** `?exact=0`.
+
+## How many requests that is
+
+Counted with the worker's own code and the real places of the files, 25 Mbit/s, nothing here yet. Never more than 16 at once for one person.
+
+| place | requests | MB fetched |
+|---|---|---|
+| the middle interior | 103 | 3.4 |
+| the largest of Vivec | 243 | 7.8 |
+| Vivec, nine cells | 234 | 12.9 |
+| Balmora, nine cells | 324 | 15.8 |
+| Seyda Neen, nine cells | 324 | 15.8 |
+
+Nothing of ours limits them: the game file route has no limit by address or account, and neither Caddy has one. With the real route on a laptop, 60 people asking at once for a middle house (6,540
+requests) had it after 2.3 s in the middle and 3.9 s at the latest without a ceiling, 3.2 and 5.6 s under 300 Mbit/s of finding 1933's ceiling; every answer was whole. Whether the CDN has a rule of its own is not known here.
 
 ## Before and after, in the model
 
@@ -67,6 +84,6 @@ The live stops were shorter than the "before" of the model (8.5 s at the most), 
 
 ## Proof
 
-`server/test/door2074.test.ts` (10): the times above on a house of the same shape, the rule, the store afterwards, the memory limit, and the whole reader with a real worker
+`server/test/door2074.test.ts` (15): the times above on a house of the same shape, the rule, the store afterwards, the memory limit, refused requests, and the whole reader with a real worker
 thread and a server, every byte compared. With the reader of before, or with one of the parts of the rule taken out, they fail. The other tests of the reader pass.
 **Not run in a browser and not in a running game.** Page only: no engine build needed.

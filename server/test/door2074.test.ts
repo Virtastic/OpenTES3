@@ -18,15 +18,16 @@ const models = files.map((f) => f[0]), textures = [...new Set(files.flatMap((f) 
 const pieces = [...new Set(models.concat(textures).map(pieceOf))];
 
 /** The house entered `lead` ms after a door named it (-1: never named). Seconds stood still, the longest wait, and the line. */
-async function enter(mbit: number, lead: number, exact = true) {
+async function enter(mbit: number, lead: number, refused?: number) {
   const l = line(mbit, [], undefined, undefined, files.map(([m, t]) => [m + 4, '\0' + t.map((x) => `textures/t${x}.dds\0`).join('')]));
   await l.read(399 * CHUNK); // the line's speed is known
   l.post({ texDir: { srcs: [l.file], names: textures.map((t) => `textures/t${t}.dds`).join('|'), where: new Float64Array(textures.flatMap((t) => [0, t, SIZE])) } });
-  const near = (urgent: number) => { if (exact) l.post({ near: 50 + urgent, urgent, files: [l.file], meshes: models.map((m) => [0, m, SIZE]), others: [], chunk: CHUNK, cap: 24 << 20 }); };
+  if (refused) for (let i = 0; i < 5000; i++) l.faults.push(refused); // whatever does not begin with a piece
+  const near = (urgent: number) => { l.post({ near: 50 + urgent, urgent, files: [l.file], meshes: models.map((m) => [0, m, SIZE]), others: [], chunk: CHUNK, cap: 24 << 20 }); };
   if (lead >= 0) { near(0); l.prefetch(pieces, false); await l.wait(lead); }
   const t = l.now();
   near(1);
-  l.post({ prefetch: 1, id: 9, urgent: 1, exact: exact ? 1 : undefined, chunk: CHUNK, files: [{ ...l.file, offs: pieces }], meshes: [] });
+  l.post({ prefetch: 1, id: 9, urgent: 1, exact: 1, chunk: CHUNK, files: [{ ...l.file, offs: pieces }], meshes: [] });
   let worst = 0, missed = 0;
   for (const [m, tex] of files) for (const at of [m, ...tex]) for (let p = at; p < at + SIZE;) {
     const a = await l.ask(p);
@@ -34,10 +35,12 @@ async function enter(mbit: number, lead: number, exact = true) {
     worst = Math.max(worst, a.ms);
     if (a.n) { p += a.n; continue; }
     missed++;
-    worst = Math.max(worst, (await l.read(pieceOf(p))).ms);
+    const r = await l.read(pieceOf(p));
+    assert.ok(r.ok, 'the piece came');
+    worst = Math.max(worst, r.ms);
     p = at + SIZE;
   }
-  return { s: (l.now() - t) / 1000, worst, missed, l };
+  return { s: (l.now() - t) / 1000, worst, missed, l, refusals: l.requests.filter((r) => r.start % CHUNK !== 0).length };
 }
 
 for (const [mbit, most] of [[5, 8], [25, 2.5], [100, 1.2]] as const) test(`2074: a house nobody named before, ${mbit} Mbit/s: its exact bytes, and the game goes on`, { skip, timeout: 60_000 }, async () => {
@@ -54,6 +57,13 @@ test('2074: named by the door 2.5 s before, 25 Mbit/s: nothing left to wait for;
   g.l.post({ near: 70, urgent: 1, files: [g.l.file], meshes: [], others: [], chunk: CHUNK, cap: 24 << 20 });
   await g.l.run(() => g.l.said.some((m) => m.nearIn === 70));
   assert.equal(g.l.said.at(-1)!.held, 0, 'and the memory is free again');
+});
+
+for (const status of [404, 429, 503]) test(`2074: exact bytes refused with ${status}: every file comes with its piece, and not one request a file is wasted on asking`, { skip, timeout: 60_000 }, async () => {
+  const g = await enter(25, -1, status);
+  assert.equal(g.missed, files.length * 4, 'all of them the old way');
+  assert.ok(g.refusals <= 40, `${g.refusals} requests refused`);
+  assert.ok(g.l.said.some((m) => m.nearIn && !m.all), 'and nobody is told that the place is here');
 });
 
 test('2074: THE RULE: while exact bytes are under way or the game waits, nothing that is only fetched ahead is on the line', { skip, timeout: 60_000 }, async () => {
@@ -132,6 +142,19 @@ const house = () => {
   for (const [n, b] of Object.entries(f)) { at.set(n, o); o += b.length; }
   return { all, order: order.map((n) => [at.get(n)!, f[n]!.length] as const), models: order.filter((n) => n.endsWith('.nif')) };
 };
+// Nothing but the first bytes of the pieces' own requests may be missing in the end: the engine must never be told that a file is not there.
+for (const status of [404, 429]) test(`2074: the whole reader while the server refuses the exact bytes with ${status}: every byte right, no read fails`, { skip, timeout: 120_000 }, async () => {
+  const h = house(), g = await whole('', undefined, h.all);
+  try {
+    g.read(0, 100);
+    g.fault('status', 6, status); // the six models' exact bytes
+    g.SF.prefetchPaths(h.models, undefined, true);
+    for (const [at, n] of h.order) assert.equal(g.is(g.read(at, n).b, at, n), 0);
+    assert.equal(g.SF.stats().readErrors, undefined);
+    assert.ok(g.st[1]! <= 0, 'the refusals were given');
+  } finally { await g.close(); }
+});
+
 for (const search of ['', '?exact=0']) test(`2074: the whole reader, blocked in the load${search ? `, with ${search}: as before` : ': every byte right, in a fraction of a piece\'s time'}`, { skip, timeout: 120_000 }, async () => {
   const h = house(), g = await whole(search, undefined, h.all);
   try {

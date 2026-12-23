@@ -1028,7 +1028,7 @@
       const RUN = 262144, GAP = 32768, NEAR_LANES = 16;
       const nearAt = new Map();  // pkey -> its runs by place: { f, at, end, buf, done, fl, begun, dead }
       const nearOld = [], nearLists = new Set();
-      let nearHeld = 0, nearAir = 0, nearGoing = 0;
+      let nearHeld = 0, nearAir = 0, nearGoing = 0, nearBad = 0;
       // The last run that begins at or before pos.
       const nearIndex = (l, pos) => { let lo = 0, hi = l.length; while (lo < hi) { const c = (lo + hi) >> 1; if (l[c].at <= pos) lo = c + 1; else hi = c; } return lo - 1; };
       function nearFind(pkey, pos) { const l = nearAt.get(pkey), i = l ? nearIndex(l, pos) : -1; return i >= 0 && pos < l[i].end ? l[i] : undefined; }
@@ -1108,8 +1108,10 @@
             }
           }
           nearAir -= n; nearGoing--;
-          if (r.buf) nearOld.push(r); else nearDrop(r); // the game reads it the old way
+          if (r.buf) { nearBad = 0; nearOld.push(r); } else { nearBad++; nearDrop(r); } // without: the game reads it the old way
           r.ok();
+          // Refused or cut off three times in a row: the rest of the place comes in pieces, as it always did.
+          if (nearBad >= 3) for (const x of q.splice(0)) if (!x.begun) { x.begun = true; nearDrop(x); x.ok(); }
         };
         const cached = async (f, s, at, to) => {
           const b = cacheDead ? undefined : await cacheRead('https://sfs.chunk/' + encodeURIComponent(f.pkey) + '/' + s);
