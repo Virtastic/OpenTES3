@@ -4,6 +4,8 @@
 
 OT3-1065 note. Notes only, nothing run (hotfix 13 bake in progress). Read at `58d2fcf4a`.
 
+> **23 December:** the parts of one crossing, and what is made ahead of it after all: [`cell-change-part-by-part.md`](cell-change-part-by-part.md).
+
 ## What the live data says
 
 Source: the `[telemetry]` lines in `~/opentes3-work/logs/live-chargen-20261201/` (2026-12-01, 3055 lines, the
