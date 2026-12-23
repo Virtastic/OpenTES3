@@ -70,3 +70,8 @@ test('findings 1786, 1787: the effects go by it', { skip }, () => {
   // A script's loss and a mine's are claimed the same way.
   srcMatch(readFileSync(join(APPS, 'mwscript/statsextensions.cpp'), 'utf8'), /const float shown = MWMP::claimOwnLoss\(index, current, after\);/);
 });
+
+test('finding 1788: a weapon is worn by the body that strikes the blow', { skip }, () => {
+  const s = readFileSync(join(APPS, 'mwmechanics/combat.cpp'), 'utf8');
+  srcMatch(s, /void reduceWeaponCondition\([^)]*\)\s*\{(?:(?!setCharge)[\s\S])*attacker == getPlayer\(\) && MWMP::isClient\(\) && MWMP::peerRulesBody\(\)\)\s*return;/);
+});

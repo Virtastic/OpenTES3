@@ -489,6 +489,12 @@ namespace MWMechanics
         if (weapon.isEmpty())
             return;
 
+        // Finding 1788: the body on the simulator strikes the same blow and wears the same weapon, and its figure comes
+        // back every two seconds. Worn here as well, a weapon near its end broke on the page some strokes early and was
+        // put away, on both bodies.
+        if (attacker == getPlayer() && MWMP::isClient() && MWMP::peerRulesBody())
+            return;
+
         if (!hit)
             damage = 0.f;
 
