@@ -206,18 +206,17 @@ end
 -- it goes on as always, up too. `outdoors`: true, false, or nil (no cell yet). Returns the distance to apply, else nil.
 function M.place(s, outdoors)
     if outdoors == nil or outdoors == s.outdoors then return nil end
-    local came = s.outdoors ~= nil
-    s.outdoors = outdoors
+    local came, street = s.outdoors ~= nil, s.street
+    s.outdoors, s.street = outdoors, nil
     if not came or s.pinned then return nil end
-    if not outdoors then s.street = s.vd; return nil end
-    local street = s.street
-    s.street = nil
-    if not street or street >= s.vd then return nil end
-    s.vd = street
+    -- What was being tried on the one side is not judged by the frames of the other.
     s.judging, s.probing, s.returning, s.descent = nil, nil, nil, nil
     s.futile, s.futileFrom = 0, nil
     forget(s)
     s.settleFrom, s.lastStep = s.clock, s.clock
+    if not outdoors then s.street = s.vd; return nil end
+    if not street or street >= s.vd then return nil end
+    s.vd = street
     s.why = 'street'
     return s.vd
 end
