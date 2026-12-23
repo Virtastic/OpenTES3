@@ -2878,6 +2878,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (tier.pbr) { t.pbr = 0; cap.push('pbr0'); }
    if (tier.genNormals) { t.genNormals = 0; cap.push('gen0'); }
    if (tier.bloom) { t.bloom = false; cap.push('bloom0'); }
+   if (+tier.farPlayers > 24) t.farPlayers = '24'; // finding 1512: as on mid (not named in the cap: s1614 reads it)
    t.ssao = false; t.hdr = false;
    return { tier: t, cap: cap.join(',') };
  }
@@ -5090,9 +5091,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIERS = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, shadowPcf: 1, skin: true, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512', bloom: false },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, shadowPcf: 4, skin: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true },
-           high: { vd: '24576', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, shadowPcf: 4, skin: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true }
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', farPlayers: '8', lru: 48, objShadow: false, shadowPcf: 1, skin: true, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512', bloom: false },
+           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', farPlayers: '24', lru: 96, objShadow: true, shadowPcf: 4, skin: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true },
+           high: { vd: '24576', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', farPlayers: '256', lru: 192, objShadow: true, shadowPcf: 4, skin: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true }
          };
          var TIER = TIERS[__tier];
          TIER.lru = TIERS[__devTier.mem].lru; // OT3-1837: the streaming cache follows the memory, not the GPU
@@ -5199,7 +5200,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var __bloom = (/[?&]bloom=([01])(?:&|$)/.exec(__fxQ) || [])[1];
          __bloom = __bloom ? __bloom === '1' : (__tier !== 'low' && TIER.bloom === true && __hdrPick.all === true && __hdrPick.fs === true);
          // actors: the engine's "actors processing range" also decides which actors are DRAWN
-         // (348). Player puppets are exempt in actors.cpp, but peer-moved NPCs are not, so
+         // (348). A few player puppets are exempt (farPlayers, 1512), peer-moved NPCs are not, so
          // mid/high reach toward the server's lodMidRadius (server/config.default.toml) — an
          // NPC the server streams at mid LOD should still be on screen. low stays tight.
          // streamfs.js is parsed before this runs, so it resolves LRU_MAX lazily from this global.
@@ -5464,6 +5465,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            '[Game]\n' +
            // MP: 7168 so a friend stays drawn across a cell (backlog 348); solo keeps 4096 on mid/high.
            'actors processing range = ' + (ENV.OPENMW_MP_URL ? TIER.actors : (TIER.actors === '7168' ? '4096' : TIER.actors)) + '\n' +
+           'far players = ' + TIER.farPlayers + '\n' + // finding 1512: other players drawn past that range, the own party first
            (__outdoor('todease') ? 'web ease time of day = true\n' : '') + // OT3-1515: dawn and dusk without bends (off until the maintainer's yes; ?todease=1)
            (__outdoor('animblend') ? 'smooth animation transitions = true\n' : '') + // OT3-2570: people ease from one movement into the next (off until the maintainer's yes; ?animblend=1)
            (__outdoor('blizzard') ? 'web blizzard anchor = true\n' : '') + // OT3-1651: flakes stay put as you walk (off until the maintainer's yes; ?blizzard=1)

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "../mwmp/farplayers.hpp"
 #include "../mwworld/simanchorgrid.hpp"
 
 #include "actor.hpp"
@@ -234,6 +235,10 @@ namespace MWMechanics
         bool isFarAiCandidate(const MWWorld::Ptr& ptr, bool luaDisablesAi) const;
         bool isFarFromPlayers(const MWWorld::Ptr& ptr, float distance) const;
         void reportFarAi(int farThisFrame, int skippedThisFrame);
+
+        MWMP::FarPlayers<ESM::RefNum> mFarPlayers; // finding 1512
+        float mFarPlayersLand = 0.f; // how far the land is drawn this frame
+        void chooseFarPlayers();
 
         void updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl) const;
 

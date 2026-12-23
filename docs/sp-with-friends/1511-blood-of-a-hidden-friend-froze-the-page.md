@@ -3,8 +3,8 @@
 - **Where:** `scripts/mp/puppet.lua` `othersBloodPos`, `mwlua/objectbindings.cpp` `getBoundingBox`, `mwrender/effectmanager.cpp`.
 - **What the player sees:** a friend loses health somewhere out of sight, and half a second later the picture stops. The page
   never answers again; only a reload helps.
-- **Who:** anybody with a friend in a loaded area but past the distance at which bodies are drawn: 3,072 units (about 44 m) on
-  the low setting, 7,168 on the others. Falling, drowning or a fight is enough: a friend's health comes without the place of
+- **Who:** anybody with a friend in a loaded area but past the distance at which bodies are drawn: 3,584 units (about 51 m) on
+  the low setting (the page asks for 3,072, the engine allows no less than 3,584), 7,168 on the others. Falling, drowning or a fight is enough: a friend's health comes without the place of
   the blow. An NPC does it too when its report names no place. Since 5ad255233 (2026-12-04).
 - **Severity:** high.
 - **Seen:** `s131` on fa9f1157, 2026-12-23. The log, 0.46 s before the first bad line:

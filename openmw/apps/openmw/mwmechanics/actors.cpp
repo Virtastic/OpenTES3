@@ -55,6 +55,7 @@
 
 #include "../mwmechanics/aibreathe.hpp"
 
+#include "../mwrender/renderingmanager.hpp"
 #include "../mwrender/vismask.hpp"
 
 #include "../mwsound/constants.hpp"
@@ -1567,6 +1568,26 @@ namespace MWMechanics
         updateVisibility(ptr, it->getCharacterController());
     }
 
+    // Finding 1512: once a frame, who of the other players is drawn past the actors processing range (farplayers.hpp).
+    void Actors::chooseFarPlayers()
+    {
+        mFarPlayers.begin();
+        const float range = static_cast<float>(Settings::game().mActorsProcessingRange);
+        mFarPlayersLand = MWBase::Environment::get().getWorld()->getRenderingManager()->getViewDistance();
+        const int party = MWMP::partyOfPlayer(MWMP::localPlayer());
+        for (const Actor& actor : mActors)
+        {
+            if (actor.isInvalid())
+                continue;
+            const ESM::RefNum ref = actor.getPtr().getCellRef().getRefNum();
+            if (!MWMP::isPlayerPuppet(ref))
+                continue;
+            mFarPlayers.ask(ref, nearestSimDistanceSqr(actor.getPtr().getRefData().getPosition().asVec3()),
+                party > 0 && MWMP::partyOfPlayer(MWMP::playerOfPuppet(ref)) == party, range, mFarPlayersLand);
+        }
+        mFarPlayers.choose(Settings::game().mFarPlayers);
+    }
+
     void Actors::updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl) const
     {
         MWWorld::Ptr player = MWMechanics::getPlayer();
@@ -1585,7 +1606,10 @@ namespace MWMechanics
         // under a healthy holder.
         const osg::Vec3f actorPos = ptr.getRefData().getPosition().asVec3();
         const float dist = std::sqrt(nearestSimDistanceSqr(actorPos));
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        float actorsProcessingRange = static_cast<float>(Settings::game().mActorsProcessingRange);
+        // Finding 1512: another player who has one of the far places is drawn as far as the land is.
+        if (mFarPlayers.shows(ptr.getCellRef().getRefNum()))
+            actorsProcessingRange = std::max(actorsProcessingRange, mFarPlayersLand);
         if (!heldInterior && dist > actorsProcessingRange)
         {
             ptr.getRefData().getBaseNode()->setNodeMask(0);
@@ -1597,7 +1621,7 @@ namespace MWMechanics
         // Fade away actors on large distance (>90% of actor's processing distance)
         float visibilityRatio = 1.0;
         const float fadeStartDistance = actorsProcessingRange * 0.9f;
-        const float fadeEndDistance = static_cast<float>(actorsProcessingRange);
+        const float fadeEndDistance = actorsProcessingRange;
         // A held interior is never faded: `dist` to it is meaningless, and fading would make
         // the peer's own view of those actors wrong without changing whether they simulate.
         const float fadeRatio
@@ -2394,6 +2418,8 @@ namespace MWMechanics
             mTimerUpdateEquippedLight += duration;
             mTimerUpdateHello += duration;
             mTimerDisposeSummonsCorpses += duration;
+
+            chooseFarPlayers();
 
             // Animation/movement update
             CharacterController* playerCharacter = nullptr;
