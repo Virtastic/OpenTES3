@@ -1879,8 +1879,8 @@ local function recordValue(id)
     return 0
 end
 -- (pure) The purse delta to send and the player's gold change for a settled trade: `moved` lists
--- every op of the trade { op=, value=, refused= }; `delta` is the merchant's gain.
-function objects.barterSettle(delta, moved)
+-- every op of the trade { op=, value=, refused= }; `delta` is the merchant's gain, `both` 2 for a creature.
+function objects.barterSettle(delta, moved, both)
     local vb, vs = 0, 0
     for _, m in ipairs(moved) do
         if m.op == 'take' then vb = vb + m.value else vs = vs + m.value end
@@ -1890,11 +1890,12 @@ function objects.barterSettle(delta, moved)
     if vs == 0 and vb > 0 then fb = delta / vb
     elseif vb == 0 and vs > 0 then fs = -delta / vs
     elseif vb > 0 then
-        -- Finding 1693: BOTH SIDES AT ONCE. Merchants ask more than a thing is worth and pay less, by about the same part
-        -- `m`: delta = (1 + m) vb - (1 - m) vs. One factor for both sides, with the refund held to what was paid on
-        -- top, gave 200 back for a dagger of 3,200 that 3,000 of loot had paid for.
-        local m = math.max(-0.9, math.min(1, (delta - vb + vs) / (vb + vs)))
-        fb, fs = 1 + m, 1 - m
+        -- Finding 1693: BOTH SIDES AT ONCE. What an NPC asks and what they pay for a thing worth 1 come to 1.5 together,
+        -- however they like the player (getBarterOffer; the 75% caps of the trade window meet at the same point); a
+        -- creature that trades asks and pays 1. So the total tells both. (A haggled total moves them a little.)
+        both = both or 1.5
+        fb = math.max(both / 2, math.min(both, (delta + both * vs) / (vb + vs)))
+        fs = both - fb
     end
     if not (fb > 0) then fb = 1 end -- also NaN
     if not (fs >= 0) then fs = 1 end
@@ -1925,7 +1926,8 @@ local function settleBarter(w)
     w.settled = true
     local moved = {}
     for _, m in ipairs(w.moved or {}) do moved[#moved + 1] = m end
-    local send, toPlayer = objects.barterSettle(w.goldDelta or 0, moved)
+    local okC, beast = pcall(function() return types.Creature.objectIsInstance(w.obj) end)
+    local send, toPlayer = objects.barterSettle(w.goldDelta or 0, moved, okC and beast == true and 2 or nil)
     if toPlayer ~= 0 then
         local player = deps.playerFn()
         pcall(function()

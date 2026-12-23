@@ -12,6 +12,10 @@
 - **Fix (OT3-2821):** the merchant's margin is worked out from the whole trade, dearer when buying and cheaper when selling,
   and the refused items are priced with it. A trade refused whole is undone exactly. The purse never moves further than the
   trade said. Trades of one side only are settled as before.
-- **Limit:** the page knows the total and the items' values, not each price, so in a mixed trade the refund is close, not
-  exact. In the example it is near 3,200.
-- **Proof:** Lua runner, three "finding 1693" checks. Not played with two people. Engine rebake.
+- **Second step (OT3-2821):** the first version took it that a merchant's asking and paying price come to twice the value. For an
+  NPC they always come to 1.5 times (`getBarterOffer`; the two caps of 75% in the trade window meet at the same point), for a
+  creature that trades to twice. At a new character's prices (1.17 and 0.33) the first version gave back 618 instead of 468
+  for a refused thing worth 400, and took 546 instead of 396 for refused loot worth 1,200. Now each comes to its shown price, to
+  rounding. The example above (3,000 and 3,200) only shows the shape; no NPC has such prices.
+- **Limit:** a haggled total moves both prices a little, so there the refund is close, not exact.
+- **Proof:** Lua runner, four "finding 1693" checks. Not played with two people. Engine rebake.
