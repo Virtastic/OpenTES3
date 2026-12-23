@@ -16,3 +16,5 @@
 - **Limit:** the fight has to be over on the sim peer. If it is not (the fine is unpaid), it goes on, as it should.
 - **Proof:** Lua runner, the `finding 1304` checks (4 failed first). Not played yet: `s2133` leaves in the middle
   of a fight and comes back (unrun). Needs an engine rebake. Plane OT3-2464.
+  Played on 60271e3a (12-23): nothing said about this finding. `s2133` looked for the guard under a key the page does not
+  use, and took another guard's arrest window for an answer in the fight. It reads the fight from A's own copy now.

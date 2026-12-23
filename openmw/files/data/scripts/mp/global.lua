@@ -4888,7 +4888,9 @@ local eventHandlers = {
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     mpTestFollow = function(data)
         for _, obj in ipairs(world.activeActors) do
-            if obj:isValid() and obj.recordId == data.id then
+            -- '#<index>': that one placed actor, where a record has several bodies (s2133's three guards).
+            local n = obj:isValid() and data.probe and tonumber((obj.id:gsub('^@?0x', '')), 16)
+            if obj:isValid() and (obj.recordId == data.id or (n and data.id == string.format('#%d', n % 0x1000000))) then
                 if data.probe then
                     pcall(function() obj:sendEvent('mpTestFollowProbe', {}) end)
                     return

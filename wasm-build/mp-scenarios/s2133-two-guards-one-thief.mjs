@@ -9,17 +9,21 @@
 //         to A again. He used to answer "in combat" until the page was reloaded.
 // SEAMS (logged): the bounty is bounty:, not a crime; A is put in place by snapto:, Arrille's by mwscript:; the fine is
 // bounty:0, within the two minutes the server allows a payment after an arrest.
-// NOT JUDGED rather than failed: 1305 when only one guard saw A; 1304 when A was not refused in the fight, or the
-// fine was refused.
+// NOT JUDGED rather than failed: 1305 when only one guard came; 1304 when A's copy of the guard never had the fight, or
+// the fine was refused.
+// On 60271e3a (12-23) both verdicts were the scenario's own mistakes: a second guard who waits his turn beside A never says
+// "reached" (he does only once the first has let go), and the tap's keys are '<file>:<index>', not the server's 'c:<index>'.
 // LIMITS: that the fight is one and the same for everybody is the server test's (worldstate.test.ts finding 1305): Seyda
 // Neen's guards are never private copies.
-// NEEDS: retail data, the managed peer, TEST_HOOKS=1, engine and peer with OT3-2472 and OT3-2464. Unrun at commit time.
+// NEEDS: retail data, the managed peer, TEST_HOOKS=1, engine and peer with OT3-2472 and OT3-2464, and the
+// followprobe:#<index> of the test build.
 import assert from 'node:assert/strict';
 import { scriptMove } from './_contract.mjs';
 import { bot, talkTo } from './_dialogue.mjs';
 import { barsOf, toughen } from './_journey.mjs';
 import { RETAIL, STEP, partyUp, rowOf, seydaPair, srvEvents } from './_phase.mjs';
-import { actorTapOf } from './_realfight.mjs';
+import { aiProbeUntil } from './_companion.mjs';
+import { actorTapOf, placedPose } from './_realfight.mjs';
 import { seam } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
@@ -36,6 +40,10 @@ export const SHOP = "Seyda Neen, Arrille's Tradehouse", KEEPER = 'arrille';
 export const INSIDE = 'Player->PositionCell -257 -100 135 0 "Seyda Neen, Arrille\'s Tradehouse"';
 const RESIST = 3;
 const REACHED = /\[mp\] arrest: imperial guard reached avatar #(\d+) \((@?0x[0-9a-f]+)\)/i;
+/** The simulator's word on a guard on his way: his object and how far he still has to go (companion.lua). */
+export const COMES = /L@?(0x[0-9a-f]+)\[.*\[mp\] Pursue on peer: imperial guard leader=\S+ at (\d+)/i;
+/** Beside A: a waiting guard stood at 136, and one who starts a talk at once does so from about 225. */
+export const BESIDE = 260;
 const REMEMBERS = /\[mp\] witness (\d+) remembers a crime of avatar (\d+) /;
 /** A content ref's index: the low 24 bits of its id. */
 export const refIndex = (id) => parseInt(String(id).replace(/^@?0x/i, ''), 16) & 0xffffff;
@@ -69,7 +77,8 @@ export default async function run(ctx) {
     const from = Date.now();
     const said = (re) => srvEvents(ctx, 'simpeer.output').filter((e) => Date.parse(e.ts) >= from)
       .map((e) => re.exec(String(e.text ?? ''))).filter(Boolean);
-    const arrivals = () => [...new Set(said(REACHED).filter((m) => Number(m[1]) === idA).map((m) => refIndex(m[2])))];
+    const arrivals = () => [...new Set([...said(REACHED).filter((m) => Number(m[1]) === idA).map((m) => refIndex(m[2])),
+      ...said(COMES).filter((m) => Number(m[2]) <= BESIDE).map((m) => refIndex(m[1]))])]; // only A is wanted: he comes for A
 
     const first = await v.need('the first arrest', async () => {
       seam(ctx, a, `snapto: between two posts, bounty:${BOUNTY}`);
@@ -115,8 +124,10 @@ export default async function run(ctx) {
 
     // 3. A runs out of the fight, the fine is paid, and A comes back to that guard.
     if (!resisted) { v.skip(1304, 'there was no fight to leave'); return; }
-    const refused = await bot(a, `talk:${GUARD}`, { allowFail: true, timeoutMs: 25_000 }) /* the bot gives up after 20 s */.catch((e) => ({ ok: false, result: e.message }));
-    ctx.log(`A speaks to a guard in the fight: ok=${refused.ok} ${refused.result ?? ''}`);
+    // The copy's own list, not a talk: the bot waits 20 s for a refusal, and another guard's arrest window answers in between.
+    const fights = (s) => /pkg:Combat/.test(s);
+    const had = await aiProbeUntil(ctx, a, `#${caught}`, fights, 15_000);
+    ctx.log(`guard ${caught} on A's page, in the fight: ${had.said}`);
     seam(ctx, a, 'mwscript: into the tradehouse, bounty:0 for the fine');
     const paid = await v.need('the fine', async () => {
       await scriptMove(ctx, a, GUARD, INSIDE, '/tradehouse/i', 'out of the fight');
@@ -125,13 +136,19 @@ export default async function run(ctx) {
       return await wanted(a) === 0 && !srvEvents(ctx, 'quest.crime_drop_refused').some((e) => Date.parse(e.ts) >= from);
     });
     if (!paid) { v.skip(1304, 'the fine was refused (more than two minutes after the arrest?)'); return; }
-    await judge(1304, /^timeout:the Dialogue window/.test(String(refused.result)), refused.ok ? 'the guard talked to A in the middle of the fight already: A\'s copy never had it'
-      : `A was not refused for the fight (${refused.result ?? ''}), so nothing says A's copy had it`, 'the guard talks again', async () => {
+    if (!had.ok) { v.skip(1304, `A's copy of guard ${caught} never had the fight (${had.said})`); return; }
+    await judge(1304, true, '', 'the guard talks again', async () => {
       await scriptMove(ctx, a, KEEPER, `Player->Position ${SPOT.x} ${SPOT.y} ${SPOT.z} 0`, '/^-2,-9$/', 'back in the village');
-      const key = `c:${caught}:`;
-      await a.waitFor(`Object.keys((window.__omwActorTap||{}).last||{}).some((k)=>k.startsWith(${JSON.stringify(key)}))`, STEP, 'A sees that guard again');
-      const { last } = await actorTapOf(a);
-      const at = last[Object.keys(last).find((k) => k.startsWith(key))];
+      const back = Date.now();
+      let at = null;
+      for (; !at && Date.now() < back + 30_000; await ctx.sleep(500)) {
+        const { last, now } = await actorTapOf(a); // the page's clock; a pose from before the door does not count
+        at = placedPose(last, caught, { now, freshMs: 1_000 });
+      }
+      assert.ok(at, `no pose of guard ${caught} reached A in 30 s after A came back`);
+      const over = await aiProbeUntil(ctx, a, `#${caught}`, (s) => !fights(s) && !s.startsWith('ERR'), 20_000);
+      ctx.log(`guard ${caught} on A's page, after the return: ${over.said}`);
+      assert.ok(over.ok, `the fight is still on A's copy of the guard: ${over.said}`);
       await a.cmd(`snapto:${Math.round(at.x + 90)},${Math.round(at.y)},${Math.round(at.z + 8)}`);
       await ctx.sleep(3_000);
       const near = refIndex((await rowOf(a, GUARD))?.id);
