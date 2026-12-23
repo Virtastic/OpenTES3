@@ -17,7 +17,12 @@
   they see the victim die and lie there, and find them alive once they have left the place. Not where a line of the quest asks
   after the death anyway (a Morag Tong writ takes a dead man for done): there the death is shared as before.
 - **Unchanged:** who strikes a blow owns the kill; friends on the same step share it.
-- **Proof:** `sides1180.test.ts` "finding 1286" on the real server, and `questaudit-sides.test.ts` "finding 1286" over the retail files
+- **With nobody on the quest** (two people without it kill the Udyrfrykte): who struck a blow has killed it for good, as in the original;
+  Svenja tells of the attack only while it lives. Who only stood by finds it alive again, by finding
+  [1005](1005-the-giver-asks-that-they-live.md). One gap was left there: it carries the heart, a quest item, and the kill of a carrier
+  is shared by friends who are on any quest together (1180), the main quest for example. Whoever a quest needs alive to begin is
+  spared now all the same. A victim no such line asks for (Merta) stays shared, as before.
+- **Proof:** `sides1180.test.ts` "finding 1286" and "findings 1005 and 1286" on the real server, and `questaudit-sides.test.ts` "finding 1286" over the retail files
   (both failed before). Found by `careerdrops.test.ts`, the walk that plays the late faction lines with a friend who drops at
   each step or comes late. Scenario s2128 (written, never run) has Merta for two players. Not seen on a real peer.
 - **Not repaired:** a character who has such a death already keeps it (staff can clear it).

@@ -212,8 +212,11 @@ test('finding 1286: a friend who has not begun the quest keeps its quarry when t
   const { t, table } = await data();
   const lost = NOT_BEGUN.filter(([who, q, at]) => !table.storyGoesOnWith(who, {}, [{ [q]: at }])).map(([who, q]) => `${who}: lost to ${q}`);
   assert.deepEqual(lost, []);
-  // as a stranger to the quest who helped nobody on it, and where the death is asked after later (a writ), it is shared as before
-  assert.equal(table.storyGoesOnWith('bm_udyrfrykte', {}, [{}]), false, 'nobody\'s quest asked for the kill');
+  // where nobody was on the quest, and where the death is asked after later (a writ), it is shared as before
+  assert.equal(table.storyGoesOnWith('merta', {}, [{}]), false, 'nobody\'s quest asked for the kill, and no line asks for her to be alive');
+  // Svenja tells of the attack (BM_MeadHall 10) only while the beast lives (finding 1005): whoever stood by keeps it, asked for or not.
+  assert.equal(table.storyGoesOnWith('bm_udyrfrykte', {}, [{}]), true, 'the quest could never begin for them');
+  assert.ok(t.talk['bm_udyrfrykte'].some((r: any) => r.join() === 'bm_meadhall,0,0'), 'by Svenja\'s line');
   assert.equal(table.storyGoesOnWith('mathyn bemis', {}, [{ mt_writbemis: 10 }]), false, 'a writ counts a man who is dead already');
   assert.equal(table.storyGoesOnWith('bm_udyrfrykte', { bm_meadhall: 30 }, [{ bm_meadhall: 30 }]), false, 'friends on the quest share it');
   // nobody else on the retail list is left out

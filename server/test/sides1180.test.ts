@@ -151,6 +151,23 @@ test('finding 1164: a murder nobody asked for: somebody a quest comes to later s
   assert.deepEqual([a, b, c].map((f) => counted(f)), [true, false, true]);
 });
 
+test('findings 1005 and 1286: a kill no quest asked for, of somebody a quest needs alive to begin: who stood by keeps them, whatever they carry', async (t) => {
+  // The Udyrfrykte: Svenja asks for help only while it lives, and it carries the heart she wants. Both friends are on the main quest.
+  const w = await groupWorld(t, {}, {}, { ...TABLES, 'story-talk.json': { boss: [['hall', 0, 0]] }, 'content-table.json': { questItems: ['boss_key'], questCarriers: { boss: ['boss_key'] } },
+    'story-kills.json': { boss: [{ quest: 'hall', index: 40, from: 30, source: 't' }] },
+    'phase-quests.json': { hall: { name: 'h', kind: 'side', stages: [10, 30, 40, 100], branches: [100] }, errand: { name: 'e', kind: 'side', stages: [10, 100], branches: [100] } } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(a, b);
+  await journal(a, 'errand', 10);
+  await journal(b, 'errand', 10);
+  await kill(w, a);
+  assert.equal(counted(a), true, 'Avis struck: it is dead for good, as in the original');
+  assert.equal(counted(b), false, 'the quest can still begin for Brannoc');
+  await w.walk(b, FAR);
+  await until(() => fact(w, b) === undefined, 'it lives in Brannoc\'s own story');
+  assert.deepEqual(fact(w, a), { t: 'dead' });
+});
+
 // OT3-1063 finding 1240: findings 630, 693 and 1180 on one body. The thug's fight of the same fork runs on, so the first
 // death is only noted, not written; the boss's own script stands him up again and Brannoc strikes this time.
 test('finding 1240: who stood by at the first death and struck at the second has killed him for good', async (t) => {

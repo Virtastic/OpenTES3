@@ -1146,7 +1146,7 @@ export class ContentTable {
    *  death writes is as often the failure (Krish, a pilgrim, `deathEndings`) as the goal: a friend spared by mistake can still
    *  kill them, one who took the death by mistake has lost the quest. A kill no quest of the fighters asked for stays
    *  shared, as before, between friends on one quest with the actor, or on any quest when the body carries a quest item
-   *  (it may be what they came for). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
+   *  (it may be what they came for; not of somebody without whom another quest of theirs cannot begin). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
    *  death that writes their stage only `from` a later one on (OnDeath is true once) is no use to them now; of a quest they
    *  have not begun only when the kill was asked for (1286: and no line asks after the death before that stage: Svenja sends
    *  nobody after an Udyrfrykte who is dead already, a writ counts a dead man), or (finding 1164) when no quest has a use for this
@@ -1170,7 +1170,8 @@ export class ContentTable {
       || (k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo))))) return false;
     if (asked) return true;
     const together = (q: string): boolean => on(journal, q) && fighters.some((f) => on(f, q));
-    return (tooSoon || !lines.some(([q]) => together(q))) && !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together));
+    const begins = lines.some(([q, , hi]) => hi === 0 && journal[q] === undefined); // only while they live: 1005
+    return (tooSoon || !lines.some(([q]) => together(q))) && (begins || !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together)));
   }
 
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own
