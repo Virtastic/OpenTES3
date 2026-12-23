@@ -391,7 +391,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   };
 
   /** Before anybody's things are counted: what was credited to them in a talk comes 1.5 s later (finding 2220). */
-  const onTheWay = (c: ModelClient): string[] => ((world.server.roster.get(c.playerId)?.owedGives ?? []) as { id: string; held?: unknown }[]).filter((g) => g.held !== undefined).map((g) => lc(g.id));
+  const onTheWay = (c: ModelClient): string[] => ((world.server.roster.get(c.playerId)?.owedGives ?? []) as { id: string; n: number; held?: unknown }[]).flatMap((g) => (g.held === undefined ? [] : Array.from({ length: g.n }, () => lc(g.id))));
   const allCame = async (c: ModelClient): Promise<void> => {
     for (const until = Date.now() + 5_000; onTheWay(c).length > 0 && Date.now() < until;) await nap(20);
     await nap(50);
@@ -417,7 +417,8 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
           continue;
         }
         if (late && i === drop) together();
-        const coming = gone ? new Set(onTheWay(mate)) : [];
+        const coming = new Map<string, number>();
+        if (gone) for (const i of onTheWay(mate)) coming.set(i, (coming.get(i) ?? 0) + 1); else await allCame(mate); // nobody is at the next speaker within 1.5 s
         if (gone) { mate.close(); await mate.tc.closed; }
         else {
           if (s.cell && s.pos) await mate.go(s.cell, s.pos);
@@ -437,7 +438,8 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
           await mate.cameBack(was);
           for (const [i, k] of Object.entries(was.me.gained)) mate.me.gained[i] = (mate.me.gained[i] ?? 0) + k;
           // What was still on its way when they left is in their pack now, and was never told to a page.
-          for (const i of coming) mate.me.gained[i] = (mate.me.gained[i] ?? 0) + Math.max(0, (mate.me.items[i] ?? 0) - (was.me.items[i] ?? 0));
+          // No more than that: this model never says PlayerItemAcquired for its own line's thing, as a page does, so the server puts that one in again.
+          for (const [i, k] of coming) mate.me.gained[i] = (mate.me.gained[i] ?? 0) + Math.min(k, Math.max(0, (mate.me.items[i] ?? 0) - (was.me.items[i] ?? 0)));
           continue;
         }
         // The first line of a quest is each one's own, and so is whatever credit leaves to them. Beside the leader they see
