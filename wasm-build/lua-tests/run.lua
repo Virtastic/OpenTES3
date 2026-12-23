@@ -14081,7 +14081,7 @@ do
   check('stage 1 without the package gets it back', #g == 1 and g[1] == 'bk_a1_1_caiuspackage', #g .. ' granted')
   a, g = join(1, true, true)
   check('a character still carrying it is not given a second', #g == 0, #g .. ' granted')
-  a, g = join(10, false, true)
+  a, g = join(12, false, true)
   check('past stage 1 (handed to Caius) nothing is granted', #g == 0, #g .. ' granted')
   a, g = join(nil, false, false)
   check('nothing runs before chargen is reported (mid-chargen, restore pending)', a == 0 and #g == 0)

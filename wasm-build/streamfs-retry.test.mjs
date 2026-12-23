@@ -287,8 +287,10 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const movies = new RegExp(html.match(/var BOOT_MOVIES = \/(.*)\/i;/)[1], 'i');
   assert.deepEqual(['Video/bethesda logo.bik', 'video/MW_Logo.bik', 'Video/mw_intro.bik', 'Video/mw_credits.bik', 'Video/mw_menu.bik']
     .map((p) => movies.test('/mwdata/' + p)), [true, true, true, false, false]);
-  const pfBg = html.match(/StreamFS\.prefetchPaths\(StreamFS\.mounted\(\/([^)]*explore[^)]*)\/i\)\.map\(function\(p\)\{ return p\.slice\(8\); \}\), false\)/);
+  // Explore music goes to the background prefetch by VFS path (finding 1667 gave the list a name and put battle tracks behind it).
+  const pfBg = html.match(/var music = StreamFS\.mounted\(\/(\^.*?)\/i\);/);
   assert.ok(pfBg && new RegExp(pfBg[1], 'i').test('/mwdata/Music/Explore/mx_explore_2.mp3') && '/mwdata/'.length === 8, 'explore music prefetched by VFS path');
+  assert.ok(/StreamFS\.prefetchPaths\([^;]*music/.test(html), 'the music list is what is prefetched');
   assert.ok(!new RegExp(pfBg[1], 'i').test('/mwdata/Splash/Splash_Netch.tga'), 'the splash screens are not (OT3-1231)');
   // The arrival soundscape rides the boot preload (prod 2026-10-24: wind, dock, silt strider stalls).
   const arrive = html.match(/StreamFS\.mounted\(\/(\^\\\/mwdata\\\/sound\\\/\(fx\\\/regn.*?)\/i\)\.forEach/);
@@ -371,6 +373,9 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   assert.equal(r.net, true); assert.equal(fetches, 1);
 }
 
+// The last message of a preload, without what is only for the page's log (part, line).
+const ended = (msgs) => { const { part, line, ...rest } = msgs.at(-1); return rest; };
+
 // PRELOAD BEFORE THE ENGINE (prod 2026-10-20: the content files were read a chunk at a time inside
 // the engine's blocking start, 12 s median, 130 s worst, a frozen screen). Every chunk of the file
 // is fetched and stored with one progress message each; a second run fetches nothing; a chunk that
@@ -386,7 +391,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   await mk(store, async () => { fetches++; return ok(2); }, msgs)(files, 2, 7);
   assert.equal(fetches, 3, 'every chunk of the file, once');
   assert.equal(stored.size, 3);
-  assert.deepEqual(msgs.at(-1), { preload: 7, end: true, done: 3, total: 3, bytes: 5, have: 5 });
+  assert.deepEqual(ended(msgs), { preload: 7, end: true, done: 3, total: 3, bytes: 5, have: 5 });
   assert.equal(msgs.filter((m) => m.preload !== undefined && !m.end).length, 3, 'one progress message per chunk');
   // Each chunk's bytes go to the page for its in-memory LRU (prod 2026-10-21: stored-only chunks
   // were fetched again by the engine when the store answered late), with where they belong.
@@ -400,7 +405,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const failed = [];
   await mk({ open: async () => ({ match: async () => undefined, put: async () => {} }) },
     async () => status(404), failed)([{ url: 'u', pkey: 'x', size: 4, offs: [0, 2] }], 2, 9);
-  assert.deepEqual(failed.at(-1), { preload: 9, end: true, done: 2, total: 2, bytes: 0, have: 0 }, 'a failed chunk is skipped, the run ends');
+  assert.deepEqual(ended(failed), { preload: 9, end: true, done: 2, total: 2, bytes: 0, have: 0 }, 'a failed chunk is skipped, the run ends');
 }
 
 // THE FILE STORE (prod 2026-10-19..21: a Cache API read cost ~224 ms on mid-tier machines, as much
@@ -624,7 +629,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   let w = mk(msgs);
   await w.preload([f], 5, 1);
   assert.deepEqual(seen, [{ url: 'https://h/mwdata/Morrowind.esm?v=2&z=1', range: undefined }], 'one whole-file request, under its own query');
-  assert.deepEqual(msgs.at(-1), { preload: 1, end: true, done: 5, total: 5, bytes: 23, have: 23 });
+  assert.deepEqual(ended(msgs), { preload: 1, end: true, done: 5, total: 5, bytes: 23, have: 23 });
   for (let s = 0; s < 23; s += 5) assert.deepEqual([...await w.opfsGet(f.pkey, s, Math.min(s + 5, 23), 5)], [...file.slice(s, s + 5)], 'chunk ' + s + ' byte-identical');
   assert.deepEqual(msgs.filter((m) => m.buf).map((m) => m.s), [0, 5, 10, 15, 20], 'every chunk handed to the page');
   // A reload: everything stored, nothing fetched.
