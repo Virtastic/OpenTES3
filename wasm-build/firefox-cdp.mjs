@@ -13,7 +13,7 @@
 //  - Firefox sets prefs of its own for every driven browser (remote.prefs.recommended): among them the "this page is
 //    slowing down Firefox" bar is off. That bar cannot be tested here.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readdirSync, readFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,11 +48,42 @@ export async function spawnFirefox({ profile, webgpu, prefs = {}, env = process.
   const all = { ...PREFS.always, ...(webgpu ? PREFS.webgpu : PREFS.webgl2), ...prefs };
   writeFileSync(join(profile, 'user.js'), Object.entries(all).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});\n`).join(''));
   const screen = await wayland(env);
-  return spawn(env.FIREFOX_BIN || 'firefox', ['--profile', profile, '--no-remote', '--remote-debugging-port=0', 'about:blank'], {
+  const p = spawn(env.FIREFOX_BIN || 'firefox', ['--profile', profile, '--no-remote', '--remote-debugging-port=0', 'about:blank'], {
     stdio: ['ignore', 'ignore', 'pipe'], detached: true,
     // Off the developer machine there are no user namespaces for its sandbox (Chrome gets --no-sandbox there).
-    env: { ...env, HOME: profile, MOZ_CRASHREPORTER_DISABLE: '1', ...(env.CHROME_BIN ? { MOZ_DISABLE_CONTENT_SANDBOX: '1', MOZ_DISABLE_GPU_SANDBOX: '1', MOZ_DISABLE_RDD_SANDBOX: '1', MOZ_DISABLE_SOCKET_PROCESS_SANDBOX: '1' } : {}),
+    env: { ...env, HOME: profile, MOZ_CRASHREPORTER: '1', MOZ_CRASHREPORTER_NO_REPORT: '1', MOZ_CRASHREPORTER_SHUTDOWN: '1', ...(env.CHROME_BIN ? { MOZ_DISABLE_CONTENT_SANDBOX: '1', MOZ_DISABLE_GPU_SANDBOX: '1', MOZ_DISABLE_RDD_SANDBOX: '1', MOZ_DISABLE_SOCKET_PROCESS_SANDBOX: '1' } : {}),
       ...screen, MOZ_ENABLE_WAYLAND: '1', GDK_BACKEND: 'wayland' } });
+  // A browser that dies says where: its own dump stays on this machine (NO_REPORT), in harness-out/ beside the logs.
+  p.on('exit', (code, signal) => {
+    const dir = join(profile, 'minidumps');
+    let dumps = [];
+    try { dumps = readdirSync(dir).filter((f) => f.endsWith('.dmp')); } catch { /* it never got that far */ }
+    for (const f of dumps) {
+      let what; try { what = crashOf(readFileSync(join(dir, f))); } catch (e) { what = 'unreadable dump: ' + e.message; }
+      console.log(`[harness] FIREFOX CRASHED (exit ${signal ?? code}): ${what}`);
+      try { mkdirSync(OUT, { recursive: true }); copyFileSync(join(dir, f), join(OUT, 'firefox-' + f)); } catch (e) { console.log('[harness] the dump was not kept: ' + e.message); }
+    }
+  });
+  return p;
+}
+const OUT = join(import.meta.dirname, 'harness-out');
+
+/** Where a minidump (x86-64) says the process died: signal, address, thread, and the modules on that thread's stack. */
+export function crashOf(b) {
+  const u32 = (o) => b.readUInt32LE(o), u64 = (o) => b.readBigUInt64LE(o), at = new Map(), mods = [];
+  if (b.toString('latin1', 0, 4) !== 'MDMP') throw new Error('no minidump');
+  for (let i = 0, d = u32(12); i < u32(8); i++, d += 12) at.set(u32(d), u32(d + 8));
+  const str = (o) => b.toString('utf16le', o + 4, o + 4 + u32(o)), M = at.get(4), X = at.get(6), T = at.get(3), N = at.get(24);
+  for (let i = 0; i < u32(M); i++) { const o = M + 4 + i * 108; mods.push({ base: u64(o), end: u64(o) + BigInt(u32(o + 8)), name: str(u32(o + 20)).split('/').pop() }); }
+  const where = (a) => { const m = mods.find((x) => a >= x.base && a < x.end); return m ? `${m.name}+0x${(a - m.base).toString(16)}` : null; };
+  const tid = u32(X), ctx = u32(X + 164), rip = u64(ctx + 0xF8), rsp = u64(ctx + 0x98), stack = [];
+  let thread = '?';
+  if (N) for (let i = 0; i < u32(N); i++) if (u32(N + 4 + i * 12) === tid) thread = str(Number(u64(N + 8 + i * 12)));
+  for (let i = 0; i < u32(T); i++) {
+    const o = T + 4 + i * 48; if (u32(o) !== tid) continue;
+    for (let p = Number(rsp - u64(o + 24)); p >= 0 && p + 8 <= u32(o + 32) && stack.length < 14; p += 8) { const w = where(u64(u32(o + 36) + p)); if (w) stack.push(w); }
+  }
+  return `signal ${u32(X + 8)} at 0x${u64(X + 24).toString(16)} in ${where(rip) ?? '0x' + rip.toString(16)}, thread "${thread}"; addresses on its stack: ${stack.join(' ')}`;
 }
 /** The address in a line of Firefox's stderr, or null. */
 export const bidiUrl = (line) => { const m = /WebDriver BiDi listening on (ws:\/\/\S+)/.exec(String(line)); return m ? m[1] + '/session' : null; };

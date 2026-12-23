@@ -108,3 +108,32 @@ test('firefox: a WebGPU run has a display too, because the page needs WebGL2 in 
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Firefox once died on its own right after the first world picture, and nothing said where: its recorder was switched off.
+test('firefox: a browser that crashes leaves its dump beside the logs and says which module', { skip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ffcrash-')), bin = (name: string, body: string) => { const f = join(dir, name); writeFileSync(f, '#!/bin/sh\n' + body); chmodSync(f, 0o755); return f; };
+  // A dump as Breakpad lays it out: one module, one thread with a stack, the exception and the thread's name.
+  const b = Buffer.alloc(4096), text = (o: number, s: string) => { b.writeUInt32LE(s.length * 2, o); b.write(s, o + 4, 'utf16le'); };
+  b.write('MDMP', 0, 'latin1'); b.writeUInt32LE(4, 8); b.writeUInt32LE(32, 12);
+  [[4, 100], [3, 300], [6, 400], [24, 600]].forEach(([kind, at], i) => { b.writeUInt32LE(kind!, 32 + i * 12); b.writeUInt32LE(at!, 40 + i * 12); });
+  b.writeUInt32LE(1, 100); b.writeBigUInt64LE(0x10000n, 104); b.writeUInt32LE(0x1000, 112); b.writeUInt32LE(700, 124); text(700, '/usr/lib/libdriver.so');
+  b.writeUInt32LE(1, 300); b.writeUInt32LE(7, 304); b.writeBigUInt64LE(0x5000n, 328); b.writeUInt32LE(32, 336); b.writeUInt32LE(3000, 340);
+  b.writeBigUInt64LE(0x10040n, 3016);
+  b.writeUInt32LE(7, 400); b.writeUInt32LE(11, 408); b.writeBigUInt64LE(0xe5n, 424); b.writeUInt32LE(1000, 564);
+  b.writeBigUInt64LE(0x10020n, 1000 + 0xF8); b.writeBigUInt64LE(0x5008n, 1000 + 0x98);
+  b.writeUInt32LE(1, 600); b.writeUInt32LE(7, 604); b.writeBigUInt64LE(800n, 608); text(800, 'Compositor');
+  writeFileSync(join(dir, 'made.dmp'), b);
+  const { spawnFirefox, crashOf } = await load();
+  assert.equal(crashOf(b), 'signal 11 at 0xe5 in libdriver.so+0x20, thread "Compositor"; addresses on its stack: libdriver.so+0x40');
+  const env = { ...process.env, WESTON_BIN: bin('weston', 'touch "$XDG_RUNTIME_DIR/omw"; exec sleep 5\n'),
+    FIREFOX_BIN: bin('firefox', `echo "$MOZ_CRASHREPORTER $MOZ_CRASHREPORTER_NO_REPORT $MOZ_CRASHREPORTER_DISABLE." >&2\nmkdir -p "$HOME/minidumps"; cp ${join(dir, 'made.dmp')} "$HOME/minidumps/unit-test.dmp"; kill -SEGV $$\n`) };
+  const lines: string[] = [], log = console.log, kept = join(ROOT, 'wasm-build', 'harness-out', 'firefox-unit-test.dmp');
+  console.log = (l: string) => { lines.push(String(l)); };
+  try {
+    const p = await spawnFirefox({ profile: join(dir, 'p'), webgpu: true, env });
+    const said = await new Promise<string>((ok) => { let t = ''; p.stderr.on('data', (d: Buffer) => { t += d; }); p.on('close', () => ok(t)); });
+    assert.equal(said.trim(), '1 1 .', 'it records, and it sends nothing');
+    assert.ok(lines.some((l) => /FIREFOX CRASHED \(exit SIGSEGV\): signal 11 at 0xe5 in libdriver\.so\+0x20/.test(l)), lines.join('\n'));
+    assert.ok(existsSync(kept), 'the dump is kept after the profile goes');
+  } finally { console.log = log; rmSync(kept, { force: true }); rmSync(dir, { recursive: true, force: true }); }
+});
