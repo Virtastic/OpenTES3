@@ -91,7 +91,7 @@ import { log } from '../log';
 import { metrics } from '../metrics';
 import { census } from '../metrics';
 import { namedIn, type CellFacts, type Fact } from './facts';
-import { layer, standsAsShared } from './layers';
+import { layer, standsAsShared, without } from './layers';
 import { stands } from './relocate';
 import type { BlowOpts, ForeignOpts, Fought, VariantDeath, VariantStats, VariantWeaken } from './variants';
 
@@ -579,7 +579,12 @@ export class PhaseForks {
       const w = this.deps.player(id);
       if (w) there.add(w.charId);
     }
-    if (extra.length) a.witnesses = extra;
+    const begun = extra.filter((c) => this.begunElsewhere(c, d.cellKey, d.refKey)), rest = extra.filter((c) => !begun.includes(c));
+    if (rest.length) a.witnesses = rest;
+    if (begun.length) { // finding 1776: now, not at the fight's end, when they may have begun on him again
+      this.deps.writeFacts(begun, d.cellKey, d.refKey, { t: 'dead' });
+      this.deps.onDead?.(begun, d.cellKey, d.refKey, a.recordId, 'fork');
+    }
     if (d.witnesses) a.there = there;
     const spared = (d.spared ?? []).flatMap((id) => this.deps.player(id)?.charId ?? []).filter((c) => f.members.includes(c));
     if (spared.length) a.spared = new Set(spared);
@@ -605,6 +610,13 @@ export class PhaseForks {
     return x?.t === 'forked' ? x : undefined;
   }
 
+  /** Finding 1776: is this opponent still alive in another fight of `charId`? They struck him beside somebody else and
+   *  now stand beside this fight's people: the next passes part them from that fight (dropApart), the kill is theirs now. */
+  private begunElsewhere(charId: string, cellKey: string, refKey: string): boolean {
+    const x = this.held(charId, cellKey, refKey);
+    return x !== undefined && !x.fell && standsAsShared(without(this.deps.facts(charId, cellKey)?.[refKey], 'forked'), cellKey);
+  }
+
   /** The human witnesses of a copy's death who are not members of its fight (finding 196). */
   private latecomers(f: Fork, d: VariantDeath): string[] {
     const out: string[] = [];
@@ -624,7 +636,7 @@ export class PhaseForks {
     const f = this.find(d.cellKey, d.refKey, d.phase);
     if (f?.actors.get(d.refKey)?.state !== 'live') return [];
     const spared = new Set((d.spared ?? []).map((id) => this.deps.player(id)?.charId)); // finding 1180: it is not their kill
-    return [...f.members.filter((c) => !spared.has(c)), ...this.latecomers(f, d).filter((c) => standsAsShared(this.deps.facts(c, d.cellKey)?.[d.refKey], d.cellKey) && !this.elsewhere(c, d.cellKey, d.refKey, f.members, d.recordId))];
+    return [...f.members.filter((c) => !spared.has(c)), ...this.latecomers(f, d).filter((c) => (standsAsShared(this.deps.facts(c, d.cellKey)?.[d.refKey], d.cellKey) || this.begunElsewhere(c, d.cellKey, d.refKey)) && !this.elsewhere(c, d.cellKey, d.refKey, f.members, d.recordId))];
   }
 
   /** Finding 630: a script's Resurrect stood a fork's copy up again while another fight of the same
