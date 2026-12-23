@@ -50,6 +50,8 @@ export interface DeathSceneDeps<P extends Who> {
   /** The refs of `cell` that are dead for this character alone, and what the script on each of them writes at its death. */
   deadIn(charId: string, cell: string): { ref: string; stages: DeathStages }[];
   finished(quest: string, index: number): boolean;
+  /** Finding 1555: a counted one that a script had placed: it is to stand again for its character. */
+  owe?(cell: string, ref: string): void;
   /** Is it still dead for them? undefined: the fight it fell in goes on, ask again. */
   dead(charId: string, cell: string, ref: string): boolean | undefined;
   /** Stand it up and let it die on `p`'s page. false: not now. */
@@ -162,8 +164,27 @@ export class DeathScenes<P extends Who> {
     this.watched.delete(this.key(charId, s.cell, s.ref));
   }
 
+  // Finding 1555: A WEREWOLF'S HUNTER, which a script placed. Its body goes, and no death can be shown again; whoever left before the
+  // script had counted it finds it standing once more (WorldState.standAgain, finding 890).
+  private readonly uncounted = new Map<string, { charId: string; rec: string }>();
+  spawnUncounted(ref: string): boolean { return this.uncounted.has(ref); }
+  onSpawnDeath(p: P, cell: string, ref: string, recordId: string): void {
+    const row = { charId: p.charId, rec: recordId.toLowerCase() };
+    this.uncounted.set(ref, row);
+    let left = Math.ceil(this.d.showMs() / DeathScenes.TICK_MS);
+    const tick = (): void => {
+      if (this.uncounted.get(ref) !== row) return;
+      const here = this.d.sees(p, cell);
+      if (here && --left > 0) { this.d.schedule(tick, DeathScenes.TICK_MS); return; }
+      if (!here) this.d.owe?.(cell, ref);
+      this.uncounted.delete(ref);
+    };
+    this.d.schedule(tick, DeathScenes.TICK_MS);
+  }
+
   /** `p`'s page reports a global, an item, a rank or a topic: the oldest open death whose script does that has been read. */
   onEffect(charId: string, kind: string, what: string): void {
+    for (const [ref, u] of this.uncounted) if (u.charId === charId && this.d.does?.(u.rec, kind, what) === true) { this.uncounted.delete(ref); return; }
     const s = this.rows(charId).find((x) => x.fx && !x.done && this.d.does?.(x.rec, kind, what) === true);
     if (!s) return;
     this.file(charId, DeathScenes.over(s));

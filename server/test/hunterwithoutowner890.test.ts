@@ -98,3 +98,21 @@ test('finding 890: killed by somebody who has left the party, it still comes off
   await h.killByA();
   assert.deepEqual([h.onDeaths(h.a.c), h.onDeaths(h.b.c)], [0, 1]);
 });
+
+for (const counted of [false, true]) test(`finding 1555: the werewolf kills a hunter and the page closes ${counted ? 'after the count: it is gone' : 'before the script has counted it: it stands again'}`, async (t) => {
+  const h = await hunt(t);
+  await h.killByA(); // together: it is on B's count, whose script placed it
+  assert.equal(h.onDeaths(h.b.c), 1);
+  if (counted) { h.b.c.sendEvent('GlobalVarUpdate', { name: 'huntercount', value: 0 }); await settle(); }
+  assert.equal(h.peer.inbox.events.filter((e) => e.name === 'QuestSpawn').length, 0);
+  h.b.c.close();
+  await settle(1500);
+  const again = await TestClient.connect(h.server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Brannoc');
+  const me = await h.enter(again, 'Brannoc');
+  await settle();
+  for (let i = 0; i < 3; i++) { h.server.world.sweepPrivateSpawns(); await settle(400); } // one pass takes the dead one away, the next asks
+  const asks = h.peer.inbox.events.filter((e) => e.name === 'QuestSpawn').map((e) => e.value as { recordId: string; forId: number });
+  assert.deepEqual(asks.map((x) => [x.recordId, x.forId]), counted ? [] : [['skaal_hunter', me.id]]);
+});

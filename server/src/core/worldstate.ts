@@ -4143,6 +4143,8 @@ export class WorldState {
   }
   /** Finding 636: does a character's quest count this actor's death (ContentTable.countsForCharacter)? */
   countsForCharacter?: (recordId: string) => boolean;
+  /** Finding 1555: it fell a moment ago, and its character's page has not counted it yet. */
+  spawnUncounted?: (refKey: string) => boolean;
   /** OT3-1063 finding 481: A SCRIPT-PLACED KILL TARGET IS OWED UNTIL IT IS KILLED. Navil Ienith's
    *  script places Ranes Ienith once (its doOnce persists) and Ranes stands nowhere in the content, so
    *  a private spawn that went (15 min, the owner's logout, a released cell, a restart) left
@@ -4342,7 +4344,7 @@ export class WorldState {
     let n = 0;
     for (const [key, s] of [...this.privateSpawns]) {
       const counted = s.recordId !== undefined && this.countsForCharacter?.(s.recordId) === true
-        && (s.owed === true || this.cells.getCached(s.cellKey)?.actorDeaths?.[key] === undefined);
+        && (s.owed === true || this.spawnUncounted?.(key) === true || this.cells.getCached(s.cellKey)?.actorDeaths?.[key] === undefined);
       if (s.pet && this.cells.getCached(s.cellKey)?.placed[key] === undefined && this.cells.getCached(s.cellKey)) { this.privateSpawns.delete(key); continue; } // its body is gone
       const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId, counted);
       if (!why) continue;

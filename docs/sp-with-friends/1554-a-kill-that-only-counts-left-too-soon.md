@@ -12,7 +12,7 @@
 - **Fix (OT3-2843):** these deaths are noted and played again in the same way: the body stands up on that one page, falls, and the script does the rest. No stage says that it has been read,
   so what the script does says it: the count, the item or the rank it gives, reported by the page. Without such a report a death watched for 8 s counts as read, as in 1430.
 - **With finding [1553](1553-characters-short-of-a-count.md):** while such a death is still owed, the login repair leaves the count alone (Krish wants eight exactly, not nine).
-- **Not covered:** actors a script placed (a werewolf's hunters): nothing is left to stand up. Characters from before the release: only 1553's eight counts; for Volar
+- **Not covered:** actors a script placed (a werewolf's hunters): nothing is left to stand up; see [1555](1555-the-hunter-nobody-counted.md). Characters from before the release: only 1553's eight counts; for Volar
   staff give `daedric_crescent_unique` (`/give`).
 - **Proof:** `server/test/deathscene1430.test.ts` (left too soon: once more, once; counted before they left: never; another global says nothing) and `lostscript1550.test.ts` (with 1553). Not played.
 - **Needs:** server rebuild only. In the live build 8093645c: yes.

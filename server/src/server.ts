@@ -2142,6 +2142,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     livesThere: (p, cellKey, ref) => world.livesInTheirWorld(p, cellKey, ref), // finding 1481
     stagesOf: (rec) => contentTable.deathStagesOf(rec),
     doesMore: (rec) => contentTable.deathDoesMore(rec), // finding 1554
+    owe: (cellKey, ref) => world.oweCountedKill(cellKey, ref), // finding 1555
     does: (rec, kind, what) => (kind === 'global' ? contentTable.isKillGlobal(rec, what) : contentTable.isKillEffect(rec, kind as 'item' | 'faction' | 'topic')),
     deadIn: (charId, cellKey) => Object.entries(playerStore.getCached(charId)?.facts?.[cellKey] ?? {}).flatMap(([ref, f]) => {
       const stages = f.t === 'dead' ? contentTable.deathStagesAt(ref) : undefined;
@@ -2157,6 +2158,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     schedule: (fn, ms) => { guardedTimeout('death_scene', fn, ms).unref(); },
     showMs: () => WorldState.DEATH_SHOW_MS,
   });
+  world.spawnUncounted = (refKey) => deathScenes.spawnUncounted(refKey);
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
   const deathTakers = (ck: string, kill: Parameters<typeof killEffects.deathOwners>[0] & { took?: ReadonlySet<number> }, seen: Player[]) => {
     const { owners, bystanders } = killEffects.deathOwners(kill, seen);
@@ -2175,6 +2177,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const seen = witnesses.map((id) => roster.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);
     const { owners, bystanders, asker, own } = deathTakers(ck, kill, seen);
     if (asker !== undefined && own.length === 0) world.oweCountedKill(ck, kill.refKey!);
+    else if (asker !== undefined) deathScenes.onSpawnDeath(own[0]!, ck, kill.refKey!, kill.recordId); // finding 1555
     const borrowed = owners.filter((p) => !own.includes(p));
     if (borrowed.length) log('info', 'quest.ondeath_not_own_world', { cellKey: ck, refKey: kill.refKey, recordId: kill.recordId, members: borrowed.map((p) => p.name) });
     if (kill.refKey !== undefined) for (const p of own) if (p.system !== true && !p.bot) { // finding 1430
