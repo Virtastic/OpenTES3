@@ -5,10 +5,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { minuteLine, startMinuteLine } from '../src/core/minuteline';
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
+import { SimPeerSupervisor } from '../src/core/simpeer';
 import { onLog } from '../src/log';
 import { tmpDir } from './tmpdirs';
 
@@ -28,8 +31,9 @@ test('finding 1817: the line comes at every interval, until it is stopped', asyn
   assert.ok(n >= 2, String(n)); assert.equal(got.length, n);
 });
 
-/** `looks`: what the server logged before each look. */
-function watch(looks: string[][], freeMb: number[], every = '0', dead = false, backupMin?: number): string[] {
+/** `looks`: what the server logged before each look. The line with the numbers of each look; `all`: the simulator's line under it too. */
+function watch(...a: Parameters<typeof all>): string[] { return all(...a).filter((l) => /^\d\d:\d\d  speed/.test(l)); }
+function all(looks: string[][], freeMb: number[], every = '0', dead = false, backupMin?: number): string[] {
   const root = tmpDir('nightwatch-'), bin = join(root, 'bin'); mkdirSync(bin);
   looks.forEach((l, i) => writeFileSync(join(root, `log${i}`), l.map((x) => x + '\n').join('')));
   freeMb.forEach((f, i) => writeFileSync(join(root, `df${i}`), `Filesystem 1M Used Available Use% Mounted\n/dev/x 1 1 ${f} 1% /\n`));
@@ -40,7 +44,7 @@ function watch(looks: string[][], freeMb: number[], every = '0', dead = false, b
   if (backupMin !== undefined) { const at = Date.now() / 1000 - backupMin * 60, f = join(root, 'backup-status.json'); writeFileSync(f, '{}'); utimesSync(f, at, at); writeFileSync(join(root, 'cron'), ''); }
   const r = spawnSync('bash', ['-s'], { input: `exec bash ${SCRIPT}`, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env['PATH']}`, RUNS: String(freeMb.length), EVERY: every, DATA: root, CRON: join(root, 'cron') } });
   assert.equal(r.status, 0, r.stderr); assert.equal(r.stderr, '');
-  return r.stdout.trim().split('\n').slice(1);
+  return r.stdout.trimEnd().split('\n').slice(1);
 }
 const minute = (s: number | undefined, n = 143): string => `{"ts":"x","level":"info","event":"world.minute","players":${n},"waiting":2,${s === undefined ? '' : `"simReal":${s},`}"loopP99Ms":31}`;
 const failed = '{"level":"error","event":"players.flush_failed","players":["Nerevar"],"error":"Error: database or disk is full"}';
@@ -72,4 +76,66 @@ test('finding 1817: a container that is not running is something to act on', { s
 test('finding 1817: an hourly backup that has stopped is something to act on', { skip }, () => {
   assert.match(watch([[minute(1)]], [9000], '60', false, 59)[0]!, /backup 59 min ago \| ok$/);
   assert.match(watch([[minute(1)]], [9000], '60', false, 121)[0]!, /backup 121 min ago \| ACT: the hourly backup does not run: see 1\.1;$/);
+});
+
+/** The lines as the server itself writes them (core/simpeer.ts through log.ts): one crash after a long run, then five early deaths, and a
+ *  start that never ends. What the simulator last wrote stands in them, and here it holds names and a line that looks like one of ours. */
+function simulatorLines(): Record<'lone' | 'loop' | 'timeout', string[]> {
+  let got: string[] = [];
+  const off = onLog((e) => { if (e.event.startsWith('simpeer.')) got.push(JSON.stringify(e)); });
+  const take = (): string[] => { const g = got; got = []; return g; };
+  const make = () => {
+    let clock = 1_000_000;
+    const kids: (EventEmitter & { stderr: EventEmitter })[] = [];
+    const sup = new SimPeerSupervisor({
+      settings: { enabled: true, binary: '/x', configDir: '/x', userDataDir: '/x', startCell: 'Seyda Neen', maxPeers: 2, idleReapMs: 60_000, startTimeoutMs: 120_000, restartBackoffMs: 15_000 },
+      wsUrl: () => 'ws://127.0.0.1:9/ws', password: 'pw', now: () => clock,
+      spawner: () => { const c = Object.assign(new EventEmitter(), { pid: 1, stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true }); kids.push(c); return c as unknown as ChildProcess; },
+    });
+    const dies = (): void => {
+      kids.at(-1)!.stderr.emit('data', Buffer.from('Fatal error: Nerevar 10.1.2.3 {"ts":"2026-12-25T01:02:03.000Z","level":"error","event":"simpeer.crashed","key":"world","streak":77,"backoffMs":77777}\n'));
+      kids.at(-1)!.emit('exit', 134, null);
+    };
+    return { sup, dies, advance: (ms: number) => { clock += ms; } };
+  };
+  const a = make();
+  a.sup.ensure('world'); a.sup.noteHello('world'); a.advance(3_600_000); a.dies();
+  const lone = take();
+  for (const wait of [1_000, 15_000, 30_000, 60_000, 120_000]) { a.advance(wait); a.sup.ensure('world'); a.dies(); }
+  const loop = take();
+  const b = make();
+  b.sup.ensure('world'); b.advance(120_001); b.sup.sweep();
+  const timeout = take();
+  off();
+  return { lone, loop, timeout };
+}
+
+test('OT3-3277: the simulator has a line of its own: its crashes with streak and wait, nothing else of those lines, and that there were none', { skip }, () => {
+  const { lone, loop, timeout } = simulatorLines();
+  const crash = lone.find((l) => l.includes('"event":"simpeer.crashed"'))!;
+  assert.match(crash, /Nerevar 10\.1\.2\.3/, 'the sample is the real shape: it holds what the simulator wrote');
+  const out = all([[chat, minute(1)], [...lone, minute(1)], [minute(1)], [...loop, minute(1)], [...timeout, minute(1)], [minute(1)]], Array(6).fill(9000));
+  assert.equal(out.length, 12);
+  const num = (i: number): string => out[2 * i]!, sim = (i: number): string => out[2 * i + 1]!.trim();
+  assert.match(sim(0), /^simulator: no crash since \d\d:\d\d$/); assert.match(num(0), /ok$/);
+  assert.match(sim(1), /^simulator: 1 crashed, 1 lines since the last look: \d\d:\d\d:\d\d crashed streak 0 backoffMs 1000$/);
+  assert.match(num(1), /look again: simulator$/);
+  assert.equal(sim(2), `simulator: no crash since ${/\d\d:\d\d(?=:\d\d crashed)/.exec(sim(1))![0]}`); assert.match(num(2), /ok$/);
+  assert.equal(sim(3).replace(/\d\d:\d\d:\d\d /g, ''), 'simulator: 5 crashed, 7 lines since the last look: crashed streak 1 backoffMs 15000; crashed streak 2 backoffMs 30000; '
+    + 'crashed streak 3 backoffMs 60000; crashed streak 4 backoffMs 120000; crashed streak 5 backoffMs 300000; crash_loop streak 5; disabled');
+  assert.match(num(3), /ACT: the simulator does not stay up: call;$/);
+  assert.match(sim(4), /^simulator: 0 crashed, 1 lines since the last look: \d\d:\d\d:\d\d start_timeout$/); assert.match(num(4), /ACT: /);
+  assert.match(sim(5), /^simulator: no crash since /);
+  assert.doesNotMatch(out.join('\n'), /Nerevar|10\.1|77|Fatal|world"|key|\{/);
+});
+
+test('OT3-3277: what cannot be read is not called quiet', { skip }, () => {
+  assert.deepEqual(all([], [9000], '60', true).slice(1).map((l) => l.trim()), ['simulator: not known']);
+});
+
+test('OT3-3277: it only reads: no docker but `docker logs`, and no temporary file', { skip }, () => {
+  const code = readFileSync(SCRIPT, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+    .replaceAll('2>/dev/null', '').replace('<heads now>', '').replace('EVERY > 0', '');
+  assert.deepEqual([...code.matchAll(/\bdocker (?!does)(\S+)/g)].map((m) => m[1]), ['logs']);
+  assert.doesNotMatch(code, /<<<|<<\s*\w|mktemp|\/tmp|\btee\b|>\s*["$/\w]/);
 });
