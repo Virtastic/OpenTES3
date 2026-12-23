@@ -1770,7 +1770,46 @@ function omwStateDump(s){
    // Binary frames as the BROWSER receives them, by envelope type: tells "never arrived"
    // apart from "arrived and the engine dropped it" (the Lua counters only see the latter).
    var wsRx = {}, lastSeq = 0, dumped = false;
-   var actorTap = window.__omwActorTap = { last: {}, hist: {}, edges: [], events: [] };
+   /*ACTORTAP*/
+   // Finding 1328: this runs for every pose the server sends (45 people at 20 Hz: 900 a second), beside the engine on the one
+   // thread it has. The keys are made once per actor, and the oldest of an actor's 40 poses becomes the newest.
+   function omwActorTap(){ return { last: {}, hist: {}, edges: [], events: [] }; }
+   function omwTapPoses(tap, keys, v, size, now){
+     for (var i = 0, n = v.getUint8(10); i < n && 11 + (i + 1) * 28 <= size; i++) {
+       var o = 11 + i * 28, idx = v.getUint32(o, true), cf = v.getInt32(o + 4, true), id = cf * 4294967296 + idx, k = keys.get(id);
+       if (k === undefined) keys.set(id, k = (cf === -2 ? 'n' : cf + ':') + idx);
+       var fl = v.getUint8(o + 23), was = tap.last[k], h = tap.hist[k] || (tap.hist[k] = []);
+       if (was && ((was.fl ^ fl) & 8)) tap.edges.push([now, k, fl]);
+       var p = h.length >= 40 ? h.shift() : { t: 0, x: 0.5, y: 0.5, z: 0.5, fl: 0, yaw: 0.5 }; // ~2 s at 20 Hz: the path npcPath measures against
+       p.t = now; p.x = v.getFloat32(o + 8, true); p.y = v.getFloat32(o + 12, true); p.z = v.getFloat32(o + 16, true);
+       p.fl = fl; p.yaw = v.getUint16(o + 20, true) * 2 * Math.PI / 65536;
+       h.push(p); tap.last[k] = p;
+     }
+     if (tap.edges.length > 600) tap.edges.splice(0, 300);
+   }
+   // An actor not streamed for 10 s: out of every window, dropped. -> how many are left.
+   function omwTapForget(tap, keys, now){
+     var left = 0, gone = 0;
+     for (var k in tap.last) { if (now - tap.last[k].t > 10000) { delete tap.last[k]; delete tap.hist[k]; gone++; } else left++; }
+     if (gone) keys.clear();
+     return left;
+   }
+   // How far (squared) a place is from the path of the last 2 s; Infinity without one. On its own, so that the browser compiles it.
+   function omwPathD2(h, now, x, y){
+     var best = Infinity;
+     for (var j = 0; j < h.length; j++) {
+       var a = h[j];
+       if (now - a.t > 2000) continue;
+       var b = j + 1 < h.length && now - h[j + 1].t <= 2000 ? h[j + 1] : a, ex = b.x - a.x, ey = b.y - a.y, len = ex * ex + ey * ey;
+       var u = len > 0 ? ((x - a.x) * ex + (y - a.y) * ey) / len : 0;
+       u = u > 1 ? 1 : u > 0 ? u : 0;
+       var qx = a.x + u * ex - x, qy = a.y + u * ey - y, dq = qx * qx + qy * qy;
+       if (dq < best) best = dq;
+     }
+     return best;
+   }
+   /*END ACTORTAP*/
+   var actorTap = window.__omwActorTap = omwActorTap(), tapKeys = new Map();
    var NativeWS = window.WebSocket;
    if (NativeWS) {
      window.WebSocket = function(url, protocols){
@@ -1795,15 +1834,7 @@ function omwStateDump(s){
          // Keys: 'n<netId>' for a named runtime actor (contentFile -2), '<cf>:<index>' otherwise.
          var now = Date.now();
          if (ty === 0x200 && d.byteLength >= 11) {
-           for (var i = 0, n = v.getUint8(10); i < n && 11 + (i + 1) * 28 <= d.byteLength; i++) {
-             var o = 11 + i * 28, cf = v.getInt32(o + 4, true), k = (cf === -2 ? 'n' : cf + ':') + v.getUint32(o, true);
-             var fl = v.getUint8(o + 23), was = actorTap.last[k];
-             if (was && ((was.fl ^ fl) & 8)) actorTap.edges.push([now, k, fl]);
-             actorTap.last[k] = { t: now, x: v.getFloat32(o + 8, true), y: v.getFloat32(o + 12, true), z: v.getFloat32(o + 16, true), fl: fl, yaw: v.getUint16(o + 20, true) * 2 * Math.PI / 65536 };
-             var h = actorTap.hist[k] || (actorTap.hist[k] = []);
-             h.push(actorTap.last[k]); if (h.length > 40) h.shift(); // ~2 s at 20 Hz: the path npcPath measures against
-           }
-           if (actorTap.edges.length > 600) actorTap.edges.splice(0, 300);
+           omwTapPoses(actorTap, tapKeys, v, d.byteLength, now);
          } else if (ty === 0x0002 && d.byteLength > 7) {
            var nl = v.getUint8(6), nm = '';
            for (var j = 0; j < nl && 7 + j < d.byteLength; j++) nm += String.fromCharCode(v.getUint8(7 + j));
@@ -1838,6 +1869,7 @@ function omwStateDump(s){
      var v = parseInt(p.id, 16);
      return Math.floor(v / 16777216) + ':' + (v % 16777216);
    }
+   function ad(u, v){ return Math.abs(((u - v) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI); }
    setInterval(function(){
      var s = st();
      if (s.netstate !== 'Joined' || !s.actorProbe) return;
@@ -1881,9 +1913,8 @@ function omwStateDump(s){
          var nh = actorTap.hist[nearK] || [];
          var pa = nh.length > 1 ? nh[nh.length - 2] : null;
          var sp = pa && near.t > pa.t ? Math.hypot(near.x - pa.x, near.y - pa.y) / ((near.t - pa.t) / 1000) : 0;
-         var ad = function(u, v){ return Math.abs(((u - v) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI); };
          var spread = 0;
-         for (var yi = 0; yi < nh.length; yi++) if (now - nh[yi].t < 2000) spread = Math.max(spread, ad(nh[yi].yaw, near.yaw));
+         if (sp > 20) for (var yi = 0; yi < nh.length; yi++) if (now - nh[yi].t < 2000) spread = Math.max(spread, ad(nh[yi].yaw, near.yaw));
          if (sp > 20 && spread < 0.79) {
            var dyaw = ad(p.yaw, near.yaw), bad = dyaw > 2.1;
            npcFacingN++; if (bad) { npcFacingBad++; if (npcFacingWhy.length < 4) npcFacingWhy.push(Math.round(Math.sqrt(best)) + '/' + Math.round(sp) + '/' + Math.round(dyaw * 57.3)); }
@@ -1902,15 +1933,7 @@ function omwStateDump(s){
        // path distance is what a jerk or a desync shows up in: the NPC drawn where it never was.
        var bestPath = Infinity, hks = own ? [own] : Object.keys(actorTap.hist);
        for (var hi = 0; hi < hks.length; hi++) {
-         var hh = actorTap.hist[hks[hi]] || [];
-         for (var j = 0; j < hh.length; j++) {
-           if (now - hh[j].t > 2000) continue;
-           var a = hh[j], b = hh[j + 1] && now - hh[j + 1].t <= 2000 ? hh[j + 1] : a;
-           var ex = b.x - a.x, ey = b.y - a.y, len = ex * ex + ey * ey;
-           var u = len > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * ex + (p.y - a.y) * ey) / len)) : 0;
-           var qx = a.x + u * ex - p.x, qy = a.y + u * ey - p.y, dq = qx * qx + qy * qy;
-           if (dq < bestPath) bestPath = dq;
-         }
+         bestPath = Math.min(bestPath, omwPathD2(actorTap.hist[hks[hi]] || [], now, p.x, p.y));
        }
        if (bestPath < 1024 * 1024 || (own && bestPath < Infinity)) {
          npcPath.push(Math.sqrt(bestPath));
@@ -1964,8 +1987,7 @@ function omwStateDump(s){
      lastSfs = sfs ? { misses: sfs.misses, stallMs: sfs.stallMs, slow: sfs.slow || 0, pf: sfs.slowPf || 0, nopf: sfs.slowNoPf || 0 } : null;
      // An actor not streamed for 10 s is out of every window above: drop it. Kept, the tap held
      // every actor this session ever saw, 40 poses each, and the 1 s scan walked them all.
-     var taps = 0;
-     for (var tk in actorTap.last) { if (now - actorTap.last[tk].t > 10000) { delete actorTap.last[tk]; delete actorTap.hist[tk]; } else taps++; }
+     var taps = omwTapForget(actorTap, tapKeys, now);
      // pumps: engine frames per second (window.__fps) against fps (displayed frames): one each
      // per refresh. heapMb/jsMb: the wasm heap and the JS heap (Chrome only), for growth.
      // frameMs: engine CPU ms per pump (1 s mean) -- high frameMs = CPU-bound, low frameMs
