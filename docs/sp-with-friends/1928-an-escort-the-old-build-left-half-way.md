@@ -23,4 +23,6 @@
   them and leaves them alone. The place stays on the `moved` fact in the shape it knows, and the NPC stands there, as it does on the live build today. On the way
   forward again a wait whose NPC stands somewhere else by then is dropped.
 - **Beside finding 1476 (walks over a restart):** `walkOrders` holds walks to a place only, and an NPC with an escort wait loses its entry there: one of the two speaks, never both.
-- **Proof:** `server/test/escortold1928.test.ts`, seven tests on a real server; with the change taken out three of the first four fail. Not played. Server rebuild only.
+- **From the review:** a page that comes back in the two seconds before the first pass may already say "stop" to the NPC. The number was still on the record then, and
+  the wait was written again from it. That order now takes the number off as well.
+- **Proof:** `server/test/escortold1928.test.ts`, eight tests on a real server; with the change taken out three of the first four fail. Not played. Server rebuild only.

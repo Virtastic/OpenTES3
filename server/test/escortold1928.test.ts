@@ -86,6 +86,21 @@ test('finding 1928: a fight left behind in its own cell is no walk, once the que
   assert.equal(doc(w, a)?.escortWaits?.[X], undefined);
 });
 
+test('finding 1928: told to stop before the first pass after the login: it does not follow them again', async (t) => {
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  const a = await w.join('Avis');
+  quest(w, a);
+  await leaveOld(w, a, WALKING);
+  const told = t.mock.method(w.server.world, 'sweepVariants'); // the 2 s pass begins with it
+  await until(() => told.mock.callCount() > 0, 'a pass'); // the next one is 2 s away
+  await back(t, w, a, NEXT);
+  assert.equal((doc(w, a)?.facts?.[CELL]?.[X] as { id?: string }).id, WALKING.id, 'no pass yet');
+  w.server.world.onEscortOrderEnd?.(a.me, X);
+  await settle(4_600);
+  assert.deepEqual([live(w, NEXT).length, doc(w, a)?.escortWaits?.[X]], [0, undefined]);
+  assert.equal(doc(w, a)?.facts?.[CELL]?.[X]?.t, 'moved', 'it stands where it was');
+});
+
 // Two of a party on the way with it at the stop: both have the quest open and the same walk's id. Beside the record of the
 // live build one as this build writes it: what comes of the two must be the same (who is back second: finding 1929).
 const WAIT = { home: CELL, at: { cell: NEXT, x: 4096, y: 12000, z: 0, rotZ: 0 } };

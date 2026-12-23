@@ -641,7 +641,16 @@ export class EscortForks {
   orderOnEscorted(charId: string, refKey: string, spoken = true): boolean {
     const e = this.of(charId, refKey);
     if (!e) {
-      if (spoken) this.dropWait(charId, refKey);
+      if (spoken) {
+        this.dropWait(charId, refKey);
+        // Finding 1928: told so before the first pass after their login: the id still on their record is no walk any more.
+        for (const [home, k] of this.deps.namedFacts?.(charId) ?? namedIn(this.deps.allFacts(charId))) {
+          const f = k === refKey ? this.deps.facts(charId, home)?.[k] : undefined;
+          if (f?.t !== 'moved' || f.id === undefined || this.escorts.has(f.id)) continue;
+          const { id: _over, under: _u, ...rest } = f;
+          this.deps.writeFacts([charId], home, k, rest, false);
+        }
+      }
       return false;
     }
     if (!this.look(e) && !e.last && e.escortTo && e.cellKey !== e.home) e.pose = { x: e.escortTo.x, y: e.escortTo.y, z: e.escortTo.z, rotZ: e.pose?.rotZ ?? 0 };
