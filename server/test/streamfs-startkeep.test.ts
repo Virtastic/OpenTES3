@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 import { srcMatch } from './srcassert';
 
-const SFS = join(process.cwd(), '..', 'play', 'streamfs.js');
+const SFS = process.env.SFSRC ?? join(process.cwd(), '..', 'play', 'streamfs.js');
 const skip = existsSync(SFS) ? false : 'play/ is not in this build context';
 const CHUNK = 2 * 1024 * 1024;
 const RETAIL = { 'Morrowind.esm': 40, 'Tribunal.esm': 3, 'Bloodmoon.esm': 7 };
@@ -64,7 +64,15 @@ function page(keep: number) {
   };
   /** The engine reads the first piece of `n` files the start's download did not bring. */
   const others = (n: number) => { for (let i = 0; i < n; i++) { SF.mount(`/mwdata/other${i}.bsa`, `mwdata/other${i}.bsa`, CHUNK); const node = nodes.get(`other${i}.bsa`); node.stream_ops.read({ node, position: 0 }, new Uint8Array(16), 0, 16, 0); } };
-  return { SF, start, pass, others };
+  /** A second download before the engine starts: the page waits for the intro by itself on a slow line (finding 1930). */
+  const film = async (n: number) => {
+    SF.mount('/mwdata/film.bik', 'mwdata/film.bik', n * CHUNK);
+    const done = SF.preload([{ path: '/mwdata/film.bik' }]);
+    for (let s = 0; s < n * CHUNK; s += CHUNK) worker.onmessage({ data: { preload: ask.id, fi: 0, s, buf: new Uint8Array(CHUNK) } });
+    worker.onmessage({ data: { preload: ask.id, end: true } });
+    await done;
+  };
+  return { SF, start, pass, others, film };
 }
 
 test('finding 925: a low-memory start goes over the content files twice and reads none of them back', { skip }, async () => {
@@ -85,6 +93,19 @@ test('finding 1349: what the start reads before the content files does not push 
     p.others(n);
     p.pass(RETAIL); p.pass(RETAIL);
     assert.equal(p.SF.stats().misses, n, 'only those themselves: no piece of the content files is read back');
+  }
+});
+
+test('finding 1930: the intro waited for in a second download leaves the content files their room, and still goes before them', { skip }, async () => {
+  for (const n of [9, 20]) {
+    const p = page(48);
+    await p.start(RETAIL, 60);
+    await p.film(13);
+    p.others(n);
+    p.pass(RETAIL); p.pass(RETAIL);
+    assert.equal(p.SF.stats().misses - n, 0, `pieces of the content files read back with the page frozen, ${n} other reads`);
+    p.SF.started();
+    assert.ok(p.SF.stats().cached <= 48, 'and the room is given back');
   }
 });
 

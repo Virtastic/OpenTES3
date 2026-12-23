@@ -8569,8 +8569,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  pre = pre.filter(function(f){ return behind.indexOf(f) < 0; });
                  var rank = function(f){ return /\.bik$/i.test(f.path) ? 0 : /\/vo\//i.test(f.path) ? 1 : 2; }, began = Date.now();
                  behind.sort(function(a, b){ return rank(a) - rank(b); });
-                 var progress = function(d){
+                 var gone = 0, got = 0, progress = function(d){ // gone: MB of the first wait, once a second one follows it
                    if (!LD || !d.total) return;
+                   got = (d.have || d.bytes) / 1048576;
+                   // The second wait goes on where the first ended. Its share of the whole was not known then, so no percent: it would start again.
+                   if (gone) return LD.set(null, 'Downloading the game data', Math.round(gone + got) + ' MB');
                    // The MB counts every chunk ready, not only the fetched ones: on a return visit they
                    // come from this device and the bar read "0 MB" while the percent rose (2026-10-26).
                    LD.set(null, d.bytes ? 'Downloading the game data' : 'Loading the game data from this device',
@@ -8583,6 +8586,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    var slow = d && d.line / Math.max(1, Date.now() - began) < 800;
                    var first = !StreamFS.canFetchAhead() ? behind : slow ? behind.filter(function(f){ return !rank(f); }) : [];
                    if (!first.length) return d;
+                   gone = got || 1;
                    return StreamFS.preload(first, progress, Math.max(1000, 180000 - (Date.now() - began))).then(function(){ return d; });
                  }).then(function(d){
                    if (behind.length) try { StreamFS.fetchAhead(behind, true); } catch (e) {}

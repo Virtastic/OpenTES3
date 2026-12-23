@@ -1862,8 +1862,10 @@
   // Finding 1349: THE START'S CONTENT FILES ARE THE LAST TO GO. They arrive first, so they were the oldest in memory, and
   // the start reads the archives' directories and a film before them: one piece over the limit pushed out the first of
   // Morrowind.esm, reading that back the second, and so through all of them. What arrived beside them goes before them now.
+  // Finding 1930: of every download before the start, for the page may wait for the intro in a second one.
+  const own = new Set();
   function contentLast(files) {
-    const own = new Set(files.filter((f) => f.content).map((f) => f.key));
+    for (const f of files) if (f.content) own.add(f.key);
     for (const [k, v] of [...S.cache]) if (own.has(k.slice(0, k.lastIndexOf(':')))) { S.cache.delete(k); S.cache.set(k, v); }
   }
   // Finding 1348: pieces wanted only perhaps (a new game, for somebody with a save): one at a time, behind everything.
@@ -2131,7 +2133,8 @@
           content: whole, whole: whole && new URL(src.url).origin === location.origin });
       }
       if (!S.worker || !files.length || typeof caches === 'undefined' || (navigator.connection && navigator.connection.saveData)) return Promise.resolve(null);
-      startMax = content + START_SPARE <= START_LIMIT ? content + START_SPARE : 0;
+      // A second download without content files (the intro on a slow line) leaves the room of the first as it is.
+      if (content) startMax = content + START_SPARE <= START_LIMIT ? content + START_SPARE : 0;
       const id = ++S.nextId;
       if (S.gaveUp && !isUp()) return Promise.resolve(null);
       return new Promise((resolve) => {

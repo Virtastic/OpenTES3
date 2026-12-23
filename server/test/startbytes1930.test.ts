@@ -34,18 +34,18 @@ const sizeOf = (p: string) => Object.values(SHIPPED as Record<string, Record<str
 async function boot(kind: Kind, o: { files: string[]; size?: (p: string) => number | undefined; search?: string; line?: number; ahead?: boolean; off?: string[] }) {
   const h = html(), from = h.indexOf('var LD = window.__omwLoading, pre = '), to = h.indexOf('window.__omwPreload = d;', from);
   assert.ok(from > 0 && to > from, 'the boot list is where it was');
-  const waited: Item[][] = [], ahead: { items: Item[]; now: boolean }[] = [], bar: number[] = [];
-  const window: Record<string, any> = { __omwLoading: { set() {}, step: (n: number) => bar.push(n) }, __omwFx: { off: o.off ?? [] }, [kind]: true, __omwSkipMenu: kind !== '__omwTitleMenu' };
+  const waited: Item[][] = [], ahead: { items: Item[]; now: boolean }[] = [], bar: number[] = [], text: string[] = [];
+  const window: Record<string, any> = { __omwLoading: { set: (_p: unknown, _t: string, sub: string) => text.push(sub), step: (n: number) => bar.push(n) }, __omwFx: { off: o.off ?? [] }, [kind]: true, __omwSkipMenu: kind !== '__omwTitleMenu' };
   let now = 1e12;
   const StreamFS = {
     chunk: CHUNK, sizeOf: o.size ?? sizeOf, mounted: (re: RegExp) => o.files.filter((p) => re.test(p)), canFetchAhead: () => o.ahead ?? true,
     fetchAhead: (items: Item[], n: boolean) => { ahead.push({ items: [...items], now: n }); return items.length; },
-    preload: async (items: Item[], progress: (d: any) => void) => { waited.push([...items]); progress({ done: 1, total: 100, bytes: 1, have: 1, part: 0.5 }); now += 10_000; return { line: (o.line ?? 25) * 1.25e6 }; },
+    preload: async (items: Item[], progress: (d: any) => void) => { waited.push([...items]); for (const part of [0.5, 1]) progress({ done: 1, total: 100, bytes: 1, have: part * 74 * 1048576, part }); now += 10_000; return { line: (o.line ?? 25) * 1.25e6 }; },
   };
   const l = lib(), norm = (search: string, off: string[]) => search + (off ?? []).map((x) => `&${x}=0`).join('');
   vm.runInNewContext(`${h.slice(from, to)} });`, { window, StreamFS, location: { search: o.search ?? '' }, omwStartBytes: l.omwStartBytes, omwFxSearch: norm, append() {}, Date: { now: () => now }, Math, setTimeout });
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
-  return { waited, ahead, bar };
+  return { waited, ahead, bar, text };
 }
 const FEW = ['/mwdata/Morrowind.esm', '/mwdata/Sound/Fx/foot/walkl.wav', '/mwdata/Sound/Fx/regn/wndcalm.wav', '/mwdata/Sound/Vo/Misc/CharGen Boat1.mp3', '/mwdata/Video/mw_intro.bik', '/mwdata/Video/mw_logo.bik', '/mwdata/Video/menu_background.bik'];
 const names = (l: Item[] | undefined) => (l ?? []).map((i) => i.path.split('/').pop());
@@ -64,6 +64,8 @@ test('finding 1930: a new character waits for the content files and the bytes th
 test('finding 1930: on a line too slow for the film, and where nothing can be kept, they are waited for as before', { skip }, async () => {
   const slow = await boot('__omwNewGame', { files: FEW, line: 5 });
   assert.deepEqual(slow.waited.slice(1).map(names), [['mw_intro.bik']]);
+  assert.deepEqual(slow.text, ['37 MB · 50%', '74 MB · 100%', '111 MB', '148 MB'], 'the second wait goes on where the first ended');
+  assert.deepEqual(slow.bar, [33, 45], 'and the bar does not go back');
   const none = await boot('__omwNewGame', { files: FEW, ahead: false });
   assert.deepEqual(none.waited.slice(1).map(names), [['mw_intro.bik', 'CharGen Boat1.mp3', 'walkl.wav', 'wndcalm.wav']]);
 });
@@ -87,7 +89,7 @@ test('finding 1930: an archive of another size, ?startbytes=0 and the live switc
 });
 
 test('finding 1930: the bar shows the part of the bytes, not of the files', { skip }, async () => {
-  assert.deepEqual((await boot('__omwNewGame', { files: FEW })).bar, [22 + 11]);
+  assert.deepEqual((await boot('__omwNewGame', { files: FEW })).bar, [22 + 11, 22 + 23]);
 });
 
 test('finding 1930: how much is waited for, with the retail files and the pack that ships', { skip: noData }, async () => {

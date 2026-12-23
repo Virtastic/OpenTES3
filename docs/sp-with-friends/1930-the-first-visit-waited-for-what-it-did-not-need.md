@@ -24,6 +24,12 @@
 - **Proof:** `server/test/startbytes1930.test.ts` (10 tests, all fail on the old page; with the retail files the old page waits for 233 MB, the
   new one for less than 65, the engine's own 15 not counted). Runs in Chromium, see below. Not run against a world server, nor on WebGPU.
 
+**Mended the same day, before any release:** on a line under about 6.4 Mbit/s the page waits for the intro in a second download, and that one took
+back the memory the first had reserved for the content files. With little memory all 50 pieces of them were read back twice with the page frozen
+(findings 925 and 1349 again; 100 reads in the test's model, none now). Found by a second reader. The text under the bar went back to
+"0 MB · 0%" too; it goes on counting MB now, and the bar stands still until the intro is here. The 180 s are one limit for both downloads, as before.
+Tests: `streamfs-startkeep.test.ts`, `startbytes1930.test.ts`; not run in a browser.
+
 ## Measured
 
 Chromium 159, empty profile, tier low, WebGL2 in software, everything through one line of 25 Mbit/s with 40 ms delay, a busy
