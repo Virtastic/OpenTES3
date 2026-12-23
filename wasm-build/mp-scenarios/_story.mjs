@@ -135,7 +135,8 @@ class Story {
       }
     });
   }
-  /** `cs` behind the walking `rec`, on ground it has passed, never nearer than `gap` and never much farther than `far`, until `done()`. */
+  /** `cs` behind the walking `rec`, on ground it has passed, never nearer than `gap` and never much farther than `far`, until `done()`.
+   *  Returns where it was seen on the way and the seconds that took. */
   async trail(cs, rec, done, { gap = 200, far = gap + 230, ms = 600_000 } = {}) {
     const who = [cs].flat(), path = [], t0 = Date.now(), d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
     let at = null, told = 0;
@@ -150,7 +151,9 @@ class Story {
         if (back && me && d(me, at) > far) await c.cmd(`snapto:${Math.round(back.x + 45 * i)},${Math.round(back.y)},${Math.round(back.z + 10)}`);
       }
     }
-    this.log(`   ${rec} took ${Math.round((Date.now() - t0) / 1000)} s over this way`);
+    const secs = (Date.now() - t0) / 1000;
+    this.log(`   ${rec} took ${Math.round(secs)} s over this way`);
+    return { path, secs };
   }
   /** `c` through the load door beside `at`, into a cell whose name fits `re`. */
   async door(c, at, re, what) { await this.stand(c, at); await throughDoor(this.ctx, c, re, what); }

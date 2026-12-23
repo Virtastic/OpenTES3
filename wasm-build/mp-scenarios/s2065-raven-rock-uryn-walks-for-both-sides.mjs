@@ -7,6 +7,10 @@
 // speaks to B (50), and Carnius pays (60). Only these two endings set ColonyState 9: without the walk no later errand
 // of the colony opens, for either side. s1417 sets both 50s by hook; no other scenario plays the walk.
 //
+// VERDICT 1475: he walks it. On 60271e3a each leg counted as done before he was there, and he spoke to B after 15 s, somewhere on
+// the way; that passed here. Judged by where he was seen and by the length of the way (walkWrong), for B; A's half is 1474's, and
+// is taken in when he walks it.
+//
 // [sharing] scriptClasses is on: his walks arrive with it off too (docs/quest-audit/script-orders.md).
 // SEAMS: the sides (gvar:), the errands before the walk (CO_3 10, CO_5 70, CO_6 40, CO_6a 30), the ways between cells. The
 // place behind him is snapped to, on ground he has walked himself.
@@ -27,10 +31,39 @@ const falco = { npc: 'falco galenus', cell: '-25,19', at: [-197322, 160351, 869]
 
 export const ANCHORS = { 'raven rock, mine': 'in_bm_tomb_3way_01' };
 
+/** Where the script (ColonyUryn) sends him, as far as he has to be seen there: to the ore, and for Carnius's man on to the end. */
+export const WAY = { co_6: [[6003.94, 3417.528]], co_6a: [[6003.94, 3417.528], [5180.572, 4727.381]] };
+/** Nobody in the game walks faster than this at Speed 100 (fMaxWalkSpeed); he sneaks for half of it, slower still. */
+export const FASTEST = 200;
+/** What is wrong with a walk of which `path` was seen and which took `secs`; '' = nothing. The least he can need is the straight
+ *  line from where he was first seen over WAY, at FASTEST. */
+export function walkWrong(q, path, secs) {
+  if (!path.length) return 'he was not seen at all';
+  const d = (p, [x, y]) => Math.hypot(p.x - x, p.y - y), last = path.at(-1);
+  for (const [x, y] of WAY[q]) {
+    const near = Math.min(...path.map((p) => d(p, [x, y])));
+    if (near > 300) return `he never came to ${Math.round(x)},${Math.round(y)}: ${Math.round(near)} units away at the nearest, and he spoke at ${Math.round(last.x)},${Math.round(last.y)} after ${Math.round(secs)} s`;
+  }
+  const units = WAY[q].reduce((n, to, i) => n + d(i ? { x: WAY[q][i - 1][0], y: WAY[q][i - 1][1] } : path[0], to), 0) - 300, least = units / FASTEST;
+  return secs < least ? `he was there after ${Math.round(secs)} s; ${Math.round(units)} units take ${Math.round(least)} s at the least` : '';
+}
+
 /** Behind him to the end of his way: the script asks for the player within 512 of him there. */
 const follow = (q) => async (S, c) => {
-  await S.sees(c, URYN);
-  await S.guarded('the walk through the mine', () => S.trail(c, URYN, () => S.at(c, q, 50, 500), { gap: 200, ms: 480_000 }));
+  let bad = null;
+  try {
+    await S.sees(c, URYN);
+    const { path, secs } = await S.guarded('the walk through the mine', () => S.trail(c, URYN, () => S.at(c, q, 50, 500), { gap: 200, ms: 480_000 }));
+    bad = walkWrong(q, path, secs);
+    S.log(`   ${q}: seen at ${path.length} places over ${Math.round(secs)} s, first ${Math.round(path[0]?.x)},${Math.round(path[0]?.y)}, last ${Math.round(path.at(-1)?.x)},${Math.round(path.at(-1)?.y)}`);
+    if (bad) S.find(`1475: ${c.name}'s Uryn did not walk his way (${q}): ${bad}`);
+  } finally {
+    if (q === 'co_6' && bad) S.rushed = bad;
+    if (q === 'co_6a') {
+      const why = [S.rushed && `for A: ${S.rushed}`, bad && `for B: ${bad}`].filter(Boolean).join('; ');
+      S.log(`VERDICT 1475 ${why ? `FAIL: ${why}` : bad === null ? 'NOT JUDGED: his walk for B never came to its end' : 'PASS: he walks the whole way to the ore and back before he speaks'}`);
+    }
+  }
   await closeAll(c).catch(() => {});
 };
 const colony = async (S, c) => { if (!(await c.waitFor(hasExpr('globalVars', 'ColonyState', 9), STEP, 'x').then(() => true, () => false))) S.find(`${c.name}'s colony does not go on: ColonyState is not 9`); };
