@@ -1443,8 +1443,11 @@ namespace MWMechanics
         const bool ownFade = MWMP::isOwnLastingFade(MWMP::isPuppet(target.getCellRef().getRefNum()),
             !caster.isEmpty() && caster == target, spellParams.hasFlag(ESM::ActiveSpells::Flag_SpellStore),
             effect.mEffectId == ESM::MagicEffect::Chameleon || effect.mEffectId == ESM::MagicEffect::Invisibility);
+        // Finding 1467: and our own player's spell on a body not marked yet (the first moment in a cell). It is kept like any
+        // other and goes out when puppet.lua comes onto the body. Only ours: what an NPC wears and is works on it natively.
         if (!(effect.mFlags & ESM::ActiveEffect::Flag_Remove) && target.getClass().isActor()
-            && MWMP::isPuppet(target.getCellRef().getRefNum()) && !ownFade && !ownerMirror)
+            && (caster == getPlayer() ? MWMP::isHurtElsewhere(target) : MWMP::isPuppet(target.getCellRef().getRefNum()))
+            && !ownFade && !ownerMirror)
         {
             // A WEAPON'S ON-STRIKE ENCHANTMENT IS THE AVATAR'S SWING. The avatar lands the blow
             // on the peer and casts the enchantment there natively; the owner's dead local

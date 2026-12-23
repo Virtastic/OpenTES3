@@ -21,6 +21,17 @@ namespace MWMP
         return !(client && puppet);
     }
 
+    /** Finding 1467: WHO HURTS THIS BODY. A page's blow, arrow or spell does nothing to a body the simulator rules: it lands
+     *  there. That a body is one, its mark (`puppet`) says, and the mark comes with the simulator's first word on the cell: a
+     *  round trip after the door, up to a second for one that loads late. What landed before it killed on this screen alone.
+     *  So the page does not wait for the mark: `simulated`, somebody simulates this world (peerRulesBody, known before
+     *  the first cell loads), is enough for everybody but our own player (`self`). A page runs its actors itself while
+     *  its character is made (`creating`) and in the two rooms of the opening, which nobody simulates (`openingRoom`). */
+    inline bool hurtElsewhere(bool client, bool puppet, bool self, bool simulated, bool creating, bool openingRoom)
+    {
+        return puppet || (client && !self && simulated && !creating && !openingRoom);
+    }
+
     /** The actors for which this page itself began a fight while they were not copies yet (the first
      *  moments in a cell, the simulator away). Dropped when they become copies. */
     template <class Ref, class Hash = std::hash<Ref>, class Eq = std::equal_to<Ref>>

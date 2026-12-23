@@ -30,10 +30,9 @@ Nothing put it right afterwards. A body is stood up again after a death the serv
   stands up again, but it was still sent that copy's health. In the first 1.5 s that only fills the bar of the dead one; later it would have stood
   him up. It is not sent to whoever killed him.
 
-## Not covered
+## Not covered here
 
-An NPC who stands there from the start is not in the registry before `puppet.lua` is on them. That happens when the cell is handed over, or with the
-first pose, so the gap is about one round trip after you come in. Not seen in any run; not changed.
+An NPC who stands there from the start, in the first moment after you come in: finding 1467. It replaced `mp.isPuppet` with `mp.isHurtElsewhere`.
 
 ## The three deaths of Raven Rock and Ano Vando (1152f3dc, script classes off)
 
@@ -47,8 +46,8 @@ first pose, so the gap is about one round trip after you come in. Not seen in an
 ## Proof
 
 **The class.** 83 people in retail are brought in by a script or a line, and a stage hangs on their death (`OnDeath`, `GetDeadCount`, or a line's Dead
-condition). 82 of them are in the scanner's tables (102 bodies in 53 cells). Each was brought in and killed by a lone player on the real server with its own row,
-once, by hand: all 102 gave the page one death and the count, no revive, no health bar, no hiding. `Skaal_hunter` is placed by a script while it runs: not played here.
+condition). 82 of them are in the scanner's tables (102 bodies in 53 cells). Each is brought in and killed by a lone player on the real server with its own row
+(`broughtdeath1466.test.ts`, 6 s): all 102 give the page one death and the count, no revive, no health bar, no hiding. `Skaal_hunter` is placed by a script while it runs: not played here.
 24 more came up in the search and do not belong to it: 21 stand there from the start and are only taken away, and three (`BM_werewolf_ritual`, the two
 `wolfender_f`) are placed nowhere in the game. No stage hangs on an `OnMurder` of anybody in the class.
 

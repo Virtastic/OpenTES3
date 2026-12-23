@@ -996,9 +996,9 @@ namespace MWMP
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().removePackagesById(
                     MWMechanics::AiPackageTypeId::Combat);
         };
-        // Finding 1466: the game's own weapon handler (omw/combat/local.lua) asks before it hurts anybody.
-        api["isPuppet"] = [](const sol::object& obj) -> bool {
-            return obj.is<MWLua::Object>() && isPuppet(obj.as<MWLua::Object>().id());
+        // Findings 1466, 1467: the game's own weapon handler (omw/combat/local.lua) asks before it hurts anybody.
+        api["isHurtElsewhere"] = [](const sol::object& obj) -> bool {
+            return obj.is<MWLua::Object>() && isHurtElsewhere(obj.as<MWLua::Object>().ptrOrEmpty());
         };
         // Finding 1433: the simulator says a fight our copy already shows: it is no longer only ours.
         api["fightSaid"] = [](const sol::object& obj) {

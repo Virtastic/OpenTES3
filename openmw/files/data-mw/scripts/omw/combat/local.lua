@@ -273,10 +273,10 @@ local function spawnBloodEffect(position)
 end
 
 local function onHit(data)
-    -- OpenTES3 finding 1466: a body the simulator rules is not ours to hurt, also while scripts/mp/puppet.lua (which cancels
-    -- the blow before it gets here) is not on it yet: from a script's Enable to the first pose, up to a second. A blow that
-    -- killed it then left it dead on this screen alone and counted nowhere. Magic asks the same (spelleffects.cpp).
-    if mp.isPuppet(self.object) then return end
+    -- OpenTES3 findings 1466, 1467: a body the simulator rules is not ours to hurt, also while scripts/mp/puppet.lua (which
+    -- cancels the blow before it gets here) is not on it yet: after a script's Enable, after our own door. A blow that killed
+    -- it then left it dead on this screen alone and counted nowhere. Magic asks the same (spelleffects.cpp).
+    if mp.isHurtElsewhere(self.object) then return end
     if data.successful and not godMode() then
         if not data.ignoreArmor then
             I.Combat.applyArmor(data)

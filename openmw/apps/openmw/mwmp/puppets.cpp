@@ -2,6 +2,7 @@
 #include "arrestprompt.hpp"
 #include "awaitedrecord.hpp" // finding 1412
 #include "chaserange.hpp"
+#include "clientnavmesh.hpp" // finding 1467: isChargenCell
 #include "deferredorders.hpp"
 #include "playersides.hpp"
 #include "itemscript.hpp"
@@ -31,12 +32,14 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmechanics/actorutil.hpp"
 #include "../mwworld/cell.hpp"
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/containerstore.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/globals.hpp"
 #include "../mwworld/inventorystore.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
@@ -219,6 +222,21 @@ namespace MWMP
     bool isPuppet(ESM::RefNum ref)
     {
         return !puppets().empty() && puppets().find(ref) != puppets().end();
+    }
+
+    bool isHurtElsewhere(const MWWorld::Ptr& target)
+    {
+        if (target.isEmpty())
+            return false;
+        if (isPuppet(target.getCellRef().getRefNum()))
+            return true;
+        if (!isClient() || !peerRulesBody()) // nearly every other question ends here: single player, the simulator
+            return false;
+        const MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const MWWorld::CellStore* cell = target.isInCell() ? target.getCell() : nullptr;
+        return hurtElsewhere(true, false, target == MWMechanics::getPlayer(), true,
+            world.getGlobalInt(MWWorld::Globals::sCharGenState) != -1,
+            cell != nullptr && !cell->isExterior() && isChargenCell(cell->getCell()->getNameId()));
     }
 
     namespace

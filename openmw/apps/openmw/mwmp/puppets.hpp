@@ -48,6 +48,9 @@ namespace MWMP
     /** True when this actor's damage belongs to somebody else. Safe to call every effect tick. */
     bool isPuppet(ESM::RefNum ref);
 
+    /** Finding 1467 (pagefight.hpp): a blow or a spell of this engine does nothing to this body, marked or not yet. */
+    bool isHurtElsewhere(const MWWorld::Ptr& target);
+
     /** Finding 1433 (pagefight.hpp): false for a page's copy of the simulator's actor, whose fights the
      *  simulator decides. */
     bool judgesItsFights(ESM::RefNum ref);

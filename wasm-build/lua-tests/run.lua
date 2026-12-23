@@ -39465,7 +39465,7 @@ do
   package.loaded['openmw.util'] = { makeStrictReadOnly = function(t) return t end }
   package.loaded['openmw_aux.util'] = dofile('./openmw/files/data/openmw_aux/util.lua')
   package.loaded['openmw.storage'] = { globalSection = function() return { get = function() return false end } end }
-  package.loaded['openmw.mp'] = { isPuppet = function(o) return marked[o.id] == true end }
+  package.loaded['openmw.mp'] = { isHurtElsewhere = function(o) return marked[o.id] == true end }
   local iface = dofile('./openmw/files/data/scripts/omw/combat/interface.lua')
   package.loaded['openmw.interfaces'].Combat = iface.interface
   dofile('./openmw/files/data-mw/scripts/omw/combat/local.lua')
@@ -39485,7 +39485,7 @@ do
   check('...and is again once the mark is off', blow(true) == 1)
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local cpp = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
-  check('...the engine has the question', cpp:find('api["isPuppet"]', 1, true) ~= nil)
+  check('...the engine has the question', cpp:find('api["isHurtElsewhere"]', 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
