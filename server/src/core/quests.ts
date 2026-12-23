@@ -2940,6 +2940,12 @@ export class Quests {
   private static readonly MOVING_MS = 3000;
   private static readonly MOVING_AFTER = 5;
   private readonly moving = new Map<string, { at: number; n: number }>();
+  /** Finding 1508: is this the next value of such a timer? Asked before it is filed. */
+  timerRuns(player: Player, body: LTable, now = Date.now()): boolean {
+    const ref = parseObjRef(body), name = str(body.get('name')), cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const m = ref && name && cellKey ? this.moving.get(`${player.charId}|${cellKey}|${ref.key}|${name}`) : undefined;
+    return m !== undefined && now - m.at <= Quests.MOVING_MS && m.n >= Quests.MOVING_AFTER;
+  }
   private neverRests(key: string, now = Date.now()): boolean {
     const m = this.moving.get(key);
     if (m && now - m.at <= Quests.MOVING_MS) { m.at = now; return ++m.n > Quests.MOVING_AFTER; }

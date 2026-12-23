@@ -745,6 +745,7 @@ export class PlayerStore {
   private forget(key: string): void {
     this.cache.delete(key);
     this.dirty.delete(key);
+    this.pressing.delete(key);
     this.soonKeys.delete(key);
     this.factRows.delete(key);
     this.factMarks.delete(key);
@@ -1221,6 +1222,7 @@ export class PlayerStore {
     }
     fn(doc);
     this.dirty.add(key);
+    if (flush === 'soon' || flush === 'now') this.pressing.add(key);
     if (flush === 'soon' && this.soonMs === 0) flush = 'sweep';
     if (flush === 'now' && this.batching > 0) {
       this.batchKeys.add(key);
@@ -1252,6 +1254,11 @@ export class PlayerStore {
   unsaved(key: string): boolean {
     return this.dirty.has(key) && !this.creating.has(key) && !this.ephemeral.has(key);
   }
+
+  /** Finding 1508: characters with a change of 'soon' or 'now' that is not written yet. */
+  private readonly pressing = new Set<string>();
+  /** Finding 1508: unsaved, and more than what may wait ('debounced', 'sweep'): the Ack of an event waits for this. */
+  pressed(key: string): boolean { return this.pressing.has(key) && this.unsaved(key); }
 
   /** OT3-278: every 'now' write inside fn lands in ONE transaction at its end: a value moving
    *  between two characters (a trade) is on disk for both or for neither. */
@@ -1291,7 +1298,7 @@ export class PlayerStore {
     const staged = this.stageKeys(keys);
     if (staged.length !== keys.length) {
       this.unstage(staged);
-      for (const k of keys) if (this.cache.has(k)) this.dirty.add(k);
+      for (const k of keys) if (this.cache.has(k)) { this.dirty.add(k); this.pressing.add(k); }
       throw new Error('players.batch_with_unwritable');
     }
     try {
@@ -1395,6 +1402,7 @@ export class PlayerStore {
     for (const st of staged) {
       if (!this.cache.has(st.key)) continue;
       this.dirty.add(st.key);
+      this.pressing.add(st.key);
       this.factRows.delete(st.key);
       if (st.snap !== undefined) this.lastSnapshot.delete(st.key);
     }
@@ -1431,6 +1439,7 @@ export class PlayerStore {
       if (!ok) { this.forget(key); return undefined; }
     }
     this.dirty.delete(key);
+    this.pressing.delete(key);
     this.soonKeys.delete(key);
     const pending = this.debounce.get(key);
     if (pending) {
@@ -1582,7 +1591,7 @@ export class PlayerStore {
         }
       }
     } catch (err) {
-      for (const key of keys) if (this.cache.has(key)) this.dirty.add(key);
+      for (const key of keys) if (this.cache.has(key)) { this.dirty.add(key); this.pressing.add(key); }
       metrics.persistFlushFailed.inc({ store: 'players' });
       log('error', 'players.sweep_failed', { error: String(err) });
     } finally {

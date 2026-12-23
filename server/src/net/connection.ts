@@ -1364,7 +1364,9 @@ export class Connection implements Peer {
   // writes 'now' takes it to disk with its own change, and one that writes later takes it with
   // its change too (the whole doc is one row). Refused events count as applied: replaying a
   // refusal would only be refused again.
-  private admitOneShot(name: string, seq: number): boolean {
+  // Finding 1508: a running timer's number may wait as its value does (finding 1033), and is acknowledged before it is
+  // written: with a number written 'soon' for each, the whole character went to disk every 1.5 s all the same.
+  private admitOneShot(name: string, seq: number, body: LTable): boolean {
     const p = this.player!;
     const applied = p.oseqApplied ?? 0;
     const verdict = admitOseq(applied, seq);
@@ -1376,7 +1378,7 @@ export class Connection implements Peer {
     metrics.outboxEvents.inc({ verdict });
     if (verdict === 'gap') log('warn', 'outbox.gap', { player: p.name, name, applied, seq });
     p.oseqApplied = seq;
-    this.ctx.players.update(p.charId, (doc) => { doc.oseq = seq; });
+    this.ctx.players.update(p.charId, (doc) => { doc.oseq = seq; }, name === 'MemberVarUpdate' && this.ctx.quests.timerRuns(p, body) ? 'debounced' : 'soon');
     return true;
   }
 
@@ -1390,10 +1392,10 @@ export class Connection implements Peer {
       this.ackTimer = undefined;
       const p = this.player;
       if (p?.oseqApplied === undefined || this.state !== 'IN_WORLD') return;
-      if (this.ctx.players.unsaved(p.charId)) {
+      if (this.ctx.players.pressed(p.charId)) {
         if (waited + ACK_DELAY_MS < ACK_FORCE_MS) { this.scheduleAck(waited + ACK_DELAY_MS); return; }
         this.ctx.players.commitKeys([p.charId]);
-        if (this.ctx.players.unsaved(p.charId)) { this.scheduleAck(0); return; } // the write failed: not yet
+        if (this.ctx.players.pressed(p.charId)) { this.scheduleAck(0); return; } // the write failed: not yet
       }
       this.sendText(outboxAck(p.oseqApplied));
     }, ACK_DELAY_MS);
@@ -1507,7 +1509,7 @@ export class Connection implements Peer {
     if (this.outbox && value instanceof Map && value.has(OSEQ_KEY)) {
       const stamp = value.get(OSEQ_KEY);
       value.delete(OSEQ_KEY);
-      if (validOseq(stamp) && !this.admitOneShot(name, stamp)) return;
+      if (validOseq(stamp) && !this.admitOneShot(name, stamp, value)) return;
     }
     if (name === 'PlayerCellChange') {
       this.handleCellChange(value);
