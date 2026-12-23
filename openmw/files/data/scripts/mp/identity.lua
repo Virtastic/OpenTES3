@@ -1579,7 +1579,10 @@ function identity.tick(now)
 
     step('identity.progression', function()
         if baselineReady then takeRaises() end
-        if baselineReady and now >= nextAt.progression then identity.progressionTick(now) end
+        if baselineReady and now >= nextAt.progression then
+            nextAt.acquire = 0 -- finding 1899: the pack is looked at in this frame too (below): a trained skill and its price go together
+            identity.progressionTick(now)
+        end
     end)
 
     identity.packTick(now)

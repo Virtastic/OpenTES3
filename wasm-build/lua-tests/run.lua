@@ -36675,6 +36675,16 @@ do
   identity.tick(21.65)
   local _, late = sent('PlayerSkills')
   check('finding 738: ...or a frame later', late and late.longblade == 33, tostring(late and late.longblade))
+  -- 1899. The numbers are looked at once a second, the pack four times: the skill was told up to a quarter of a second before its price.
+  identity.tick(22.75)
+  identity.tick(23.7) -- the pack was just looked at
+  env.calls.events = {}
+  env.skills.longblade.base = 34
+  env.setInventory({ { recordId = 'gold_001', count = 10 } })
+  identity.tick(23.8) -- the numbers are due, the pack is not
+  local _, told = sent('PlayerSkills')
+  check('finding 1899: the test tells the skill at the beat of the numbers', told and told.longblade == 34, tostring(told and told.longblade))
+  check('finding 1899: a skill never goes out before the gold that paid for it', sent('mpInventoryOut') == 1, tostring(sent('mpInventoryOut')))
 end
 
 -- OT3-1063 finding 556: A RECONNECT TOOK BACK WHAT THE PLAYER HAD JUST LEARNED. The link dies silently
