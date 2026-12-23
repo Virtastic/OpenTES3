@@ -310,6 +310,9 @@ void OMW::Engine::executeLocalScripts()
         // then hurt us as if we wore none.
         if (MWMP::isOthersItem(script.second))
             continue;
+        // Finding 1451, clients only: nor one that lies about while we wear another of its kind.
+        if (MWMP::clearsOwnWornMark(script.first, script.second))
+            continue;
         // OT3-278 diagnostic, clients only: the first time a PUPPET's own local script passes
         // every gate above and is handed to the interpreter, say so (once per ref and script,
         // at most 512 lines). Settles "do quest scripts on puppeted NPCs run on a browser".

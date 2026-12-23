@@ -99,3 +99,69 @@ test('finding 533: the retail scripts are the ones modelled', existsSync(ESM) ? 
   assert.match(script('wraithguardScript'), /if \( OnPCEquip == 1 \).{0,60}set wraithguardEquipped to 1 else set wraithguardEquipped to 0 endif/i);
   assert.match(script('ouch_sunder'), /if \( wraithguardEquipped == 0 \) Set extraDamage to Random 75/i);
 });
+
+// Finding 1451: the same mark cleared by a thing that lies about: the glove a friend laid down, the council helm in a
+// chest of the room, a second one in one's own pack. Each frame walks the list, as above.
+const LYING = `
+#include "itemscript.hpp"
+#include <cstdio>
+#include <vector>
+struct Item { const char* script; bool worn; };
+static int marked(const std::vector<Item>& list, bool rule)
+{
+    int mine = 0, global = 0;
+    for (const Item& i : list) if (i.worn) mine = MWMP::wornMark(i.script);
+    for (int frame = 0; frame < 3; ++frame)
+        for (const Item& i : list)
+            if (!rule || !MWMP::markIsHeldByWorn(MWMP::wornMark(i.script), i.worn, mine))
+                global = i.worn ? 1 : 0;
+    return global;
+}
+int main()
+{
+    int failed = 0;
+    auto is = [&](const char* what, int got, int want) { if (got != want) { std::printf("%s: %d\\n", what, got); ++failed; } };
+    is("the fault: a glove on the ground after mine", marked({ { "glovescript", true }, { "glovescript", false } }, false), 0);
+    for (const char* s : { "glovescript", "disguisedarmor", "wraithguardscript", "bladescript", "theranaskirtscript" })
+    {
+        is(s, marked({ { s, true }, { s, false } }, true), 1);
+        is(s, marked({ { s, false }, { s, true } }, true), 1);
+        is("nobody wears one", marked({ { s, false } }, true), 0);
+    }
+    is("the jury rig in a chest, the other Wraithguard worn", marked({ { "wraithguardscript", true }, { "ouch_wraithguard", false } }, true), 1);
+    is("another mark is not touched", MWMP::markIsHeldByWorn(MWMP::wornMark("glovescript"), false, MWMP::wornMark("disguisedarmor")), 0);
+    is("a script with no mark always runs", MWMP::markIsHeldByWorn(MWMP::wornMark("hircineringscript"), false, 0), 0);
+    return failed;
+}
+`;
+
+test('finding 1451: a thing lying about never clears the mark of the one I wear (host c++)', opts, () => {
+  const dir = tmpDir('lyingitem-');
+  try {
+    writeFileSync(join(dir, 'main.cpp'), LYING);
+    const bin = join(dir, 'a.out');
+    const cc = spawnSync(CXX!, ['-std=c++17', '-Wall', '-Wextra', '-Werror', '-I', join(APP, 'mwmp'), join(dir, 'main.cpp'), '-o', bin], { encoding: 'utf8' });
+    assert.equal(cc.status, 0, cc.stderr.slice(0, 2000));
+    const run = spawnSync(bin, [], { encoding: 'utf8', timeout: 30_000 });
+    assert.equal(run.status, 0, run.stdout.slice(-2000));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const engine = readFileSync(join(APP, 'engine.cpp'), 'utf8');
+  const loop = engine.slice(engine.indexOf('void OMW::Engine::executeLocalScripts()'), engine.indexOf('bool OMW::Engine::frame('));
+  const at = loop.search(/if \(MWMP::clearsOwnWornMark\(script\.first, script\.second\)\)\s+continue;/);
+  assert.ok(at > 0 && at < loop.indexOf('mScriptManager->run('), 'the loop asks before the script runs');
+});
+
+test('finding 1451: the marks are exactly the retail scripts that say "not worn" anew every frame', existsSync(ESM) ? {} : { skip: 'no retail data' }, async () => {
+  const scan = await import('../tools/scan-quests.mjs' as string) as { load(f: string[]): { scripts: Map<string, string> }; loadOrderFrom(d: string): string[] };
+  const found: string[] = [];
+  for (const [id, raw] of scan.load(scan.loadOrderFrom(join(ESM, '..'))).scripts) {
+    const t = raw.replace(/;[^\r\n]*/g, '').replace(/\s+/g, ' ').toLowerCase();
+    // the branch "worn" sets something of the player's to 1 and its else sets it back
+    if (/if \( ?onpcequip == 1 ?\) set ("?[\w']+"?(?:\.\w+)?) to 1 else set \1 to 0/.test(t)) found.push(id.toLowerCase());
+  }
+  const hdr = readFileSync(HDR, 'utf8');
+  const listed = [...hdr.matchAll(/script == "(\w+)"/g)].map((m) => m[1]!).filter((s) => s !== 'bladescript'); // its light is an item, not a variable
+  assert.deepEqual(found.sort(), listed.sort());
+});

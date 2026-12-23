@@ -36,6 +36,7 @@
 #include "../mwworld/class.hpp"
 #include "../mwworld/containerstore.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/inventorystore.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
 #include "../mwworld/scene.hpp"
@@ -300,6 +301,29 @@ namespace MWMP
             return false;
         const MWWorld::Ptr& holder = store->getPtr();
         return !holder.isEmpty() && !itemScriptRunsHere(true, isPlayerPuppet(holder.getCellRef().getRefNum()));
+    }
+
+    bool clearsOwnWornMark(const ESM::RefId& script, const MWWorld::Ptr& item)
+    {
+        if (!isClient() || script.empty() || item.isEmpty())
+            return false;
+        const int mark = wornMark(Misc::StringUtils::lowerCase(script.getRefIdString()));
+        if (mark == 0)
+            return false;
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        MWWorld::InventoryStore& worn = player.getClass().getInventoryStore(player);
+        const bool itemWorn = item.getContainerStore() == &worn && worn.isEquipped(item);
+        for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+        {
+            const auto it = worn.getSlot(slot);
+            if (it == worn.end())
+                continue;
+            const ESM::RefId& other = it->getClass().getScript(*it);
+            if (!other.empty()
+                && markIsHeldByWorn(mark, itemWorn, wornMark(Misc::StringUtils::lowerCase(other.getRefIdString()))))
+                return true;
+        }
+        return false;
     }
 
     bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded)
