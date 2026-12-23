@@ -10087,7 +10087,56 @@ do
         check('OT3-2684: ...and its Fortify Luck, neither put on nor glowing, is said to land', table.concat(fx.landed or {}, ',') == 'fortifyluck', table.concat(fx.landed or {}, ','))
         mag.enchantments.records['unseen_en'], env.types.Clothing = nil, savedCloth
       end
+      -- Finding 2021: AN EVENING OF COMING AND GOING. A player's number is never given again in a run of the server, so a row that
+      -- outlives its player is kept for good. Every table the shipped scripts can reach is searched for a row under the number
+      -- (but json.lua's keyText, 512 keys at most, and ghosts.lua's bodies, a page's list swept twice a second).
+      local function rowsOf(id)
+        local seen, queue, out = { [env] = true, [package.loaded] = true, [_G] = true }, {}, {}
+        local function add(v, path)
+          local t = type(v)
+          if (t ~= 'table' and t ~= 'function') or seen[v] then return end
+          seen[v] = true
+          if t == 'function' and not debug.getinfo(v, 'S').source:find('scripts/mp/', 1, true) then return end
+          queue[#queue + 1] = { v, path }
+        end
+        for name, m in pairs(package.loaded) do if name:find('^scripts%.mp%.') then add(m, name:sub(12)) end end
+        for _, set in ipairs({ script.eventHandlers, script.engineHandlers }) do for name, h in pairs(set) do add(h, name) end end
+        local n = 0
+        while queue[n + 1] do -- the nearest first: no depth to give up at
+          n = n + 1
+          local v, path = queue[n][1], queue[n][2]
+          if type(v) == 'function' then
+            for i = 1, 200 do
+              local name, up = debug.getupvalue(v, i)
+              if not name then break end
+              add(up, path .. '^' .. name)
+            end
+          else
+            if (rawget(v, id) ~= nil or rawget(v, tostring(id)) ~= nil) and not path:find('keyText$') and not path:find('bodies$') then out[#out + 1] = path:match('[%w_%.]*$') end
+            for k, x in next, v do if type(k) == 'string' or type(k) == 'number' then add(x, path .. '.' .. tostring(k)) end end
+          end
+        end
+        table.sort(out)
+        return out
+      end
+      pcall(script.eventHandlers.MP_AvatarResurrect, { id = 865, hp = 20 })
+      av.clearDeadLatch(865, spawned, true, 20, now); av.clearDeadLatch(865, spawned, true, 20, now + 2)
+      local actorsm = require('scripts.mp.actors')
+      local guardNpc = { id = '@guard865', recordId = 'guard', contentFile = 'morrowind.esm', isValid = function() return true end, sendEvent = function() end }
+      actorsm.noteCrimeFoe(guardNpc, { crime = true, combat = 865 })
+      actorsm.noteCrimeFoe(guardNpc, { crime = true, combat = 865, pursue = true })
+      check('finding 2021: (test setup) the search finds the rows of a player who is here', #rowsOf(865) > 10, table.concat(rowsOf(865), ' '))
       pcall(script.eventHandlers.MP_PlayerLeaveWorld, { id = 865 })
+      check('finding 2021: nothing is kept under the number of a player who left', #rowsOf(865) == 0, table.concat(rowsOf(865), ' '))
+      check('finding 2021: ...and no guard is alarmed about them', #actorsm.alarmedAbout(guardNpc) == 0)
+      -- And one who was gone before the simulator had built them a body (a login closed again at once).
+      local bodiless = { id = 866, seq = 3, flags = 12, add = { { key = '1', id = 'own_levitate', effects = { 0 } } }, remove = {}, spells = {}, inventory = {}, equipment = {} }
+      for _, name in ipairs({ 'MP_AvatarState', 'MP_AvatarActiveSpells', 'MP_PlayerInput', 'MP_AvatarResurrect' }) do
+        if script.eventHandlers[name] then pcall(script.eventHandlers[name], bodiless) end
+      end
+      check('finding 2021: (test setup) the one without a body has rows', #rowsOf(866) > 2, table.concat(rowsOf(866), ' '))
+      pcall(script.eventHandlers.MP_PlayerLeaveWorld, { id = 866 })
+      check('finding 2021: ...and nothing of theirs is kept either', #rowsOf(866) == 0, table.concat(rowsOf(866), ' '))
       check('finding 865: a player who left is forgotten', av.observedActives[865] == nil and av.activesReplay[865] == nil)
       mpm.isSystem, corem.getRealTime, worldm.createObject, worldm.activeActors = saved.isSystem, saved.clock, saved.create, saved.active
       env.types.Actor.activeSpells = saved.spells

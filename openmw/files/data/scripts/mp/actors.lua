@@ -3284,6 +3284,10 @@ end
 
 function actors.forgetFollowers(playerId)
     followersOf[playerId] = nil
+    if actors.crimeWitnesses[playerId] or actors.crimePursuers[playerId] then -- finding 2021: nobody is alarmed about them now
+        actors.crimeWitnesses[playerId], actors.crimePursuers[playerId] = nil, nil
+        actors.mindGen = actors.mindGen + 1
+    end
 end
 
 -- OT3-566: how far a talker's body may be from the NPC they park. A greeting starts within a few

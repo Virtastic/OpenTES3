@@ -3199,6 +3199,7 @@ local eventHandlers = {
         avatarPhase[data.id] = nil
         avatarOwn[data.id] = nil
         av.forgetPlayer(data.id)
+        kit.respawnHolds[data.id] = nil -- finding 2021
         combat.forgetAbsorb(data.id) -- finding 674
         mirrorRoster()
     end,

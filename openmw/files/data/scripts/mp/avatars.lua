@@ -1988,8 +1988,8 @@ function M.movieProtect(id, ms)
     sweepFoes(o)
 end
 -- OT3-278: a player who LEFT the world (global.lua MP_PlayerLeaveWorld): every per-player row
--- here that nothing else clears. Ids are reused, and a stale row (a dirty doc, a retry count)
--- would land on the next player to get the id.
+-- here that nothing else clears. An id is not given again before 65,535 joins (server players.ts
+-- allocId), so what is left behind is kept until the simulator restarts.
 function M.forgetPlayer(id)
     avatarDocDirty[id] = nil
     avatarDocFails[id] = nil
@@ -2001,6 +2001,10 @@ function M.forgetPlayer(id)
     fallheal.forget(id) -- OT3-895
     floorAsk[id], avatarDry[id], avatarDryObj[id] = nil, nil, nil -- OT3-916
     ownerWater[id], avatarWaterSent[id] = nil, nil -- OT3-943
+    -- Finding 2021: and these, the first of them a character's whole spell list.
+    avatarSpellsPrev[id], avatarSpellsCured[id], avatarOwnerEffectsBody[id] = nil, nil, nil
+    M.resurrectAt[id], latchSince[id], latchFixAt[id] = nil, nil, nil
+    M.ownerActive[id] = nil -- without a body despawnPuppet has nothing to clear
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)

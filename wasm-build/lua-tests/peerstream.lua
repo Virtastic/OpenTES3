@@ -197,7 +197,7 @@ return function(check, stubs, fresh)
     table.concat(alp, ' ') == '1: 20:1=2 40:', table.concat(alp, ' '))
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local _, writes = src:gsub('actors%.mindGen = actors%.mindGen %+ 1', '')
-  check('every place that files or drops a claimed crime counts it', writes == 2 -- filed in noteCrimeFoe, dropped in calmCrimeWitnesses
+  check('every place that files or drops a claimed crime counts it', writes == 3 -- filed in noteCrimeFoe, dropped in calmCrimeWitnesses and when they leave (2021)
     and src:find('lists[data.combat][refKeyOf(obj)] = data.pursue == true or obj\n    actors.mindGen', 1, true) ~= nil
     and select(2, src:gsub('actors%.noteCrimeFoe%(obj, data%)', '')) == 3, tostring(writes)) -- its definition and two calls
 
