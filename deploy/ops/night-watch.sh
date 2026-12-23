@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+# SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+#
+# The three numbers of docs/RELEASE-2026-12-25.md 5.7, once a minute, each with the value at which to act. From the laptop:
+#
+#   ssh ovh-vps 'bash -s' < deploy/ops/night-watch.sh          Ctrl-C ends it
+#
+# It only reads: `docker logs` and `df`. It prints numbers, never a line of the log: no names, no addresses.
+#   speed         the slowest simulator; 1.00 is full speed. From the world.minute line (finding 1817); "?" = no such line in
+#                 the last three minutes: a version before the release, or a server that has stopped writing.
+#   failed saves  in the last hour.
+#   backup        minutes since the last good one; it is a reason to act (over 120) only where the hourly backup is installed.
+set -uo pipefail
+CONTAINER=${CONTAINER:-opentes3-mp} DISK=${DISK:-/} DATA=${DATA:-/opt/opentes3-mp/data} CRON=${CRON:-/etc/cron.d/opentes3-backup} EVERY=${EVERY:-60} RUNS=${RUNS:-0}
+FAILED='"event":"(players\.flush_failed|persist\.intent_failed|world\.(cell|global)_flush_failed)"'
+KEEP=$(( (3600 + EVERY - 1) / (EVERY > 0 ? EVERY : 1) ))   # looks that make an hour
+export LC_ALL=C
+
+from=$(( $(date +%s) - 3600 )) fails=() low=0 silent=0 speed='?' players='?' waiting='?' loop='?' run=0
+echo "act: speed under 0.90 for 5 minutes or under 0.70 at once; disk under 3 GB; failed saves over 0 (see 5.7)"
+while :; do
+  now=$(date +%s) act=() look=()
+  # One pass over what is new, and only what is counted is kept: an hour of a full world's log is hundreds of MB.
+  if new=$(docker logs --since "$from" --until "$now" "$CONTAINER" 2>&1 | grep -aoE "$FAILED|\"event\":\"world\.minute\".*"; exit "${PIPESTATUS[0]}"); then
+    fails+=("$(grep -cE "$FAILED" <<< "$new")")
+    from=$now
+    line=$(grep '"world\.minute"' <<< "$new" | tail -n 1)
+    if [ -n "$line" ]; then
+      silent=0
+      num() { local v; v=$(grep -oE "\"$1\":[0-9.]+" <<< "$line"); echo "${v##*:}"; }
+      speed=$(num simReal) players=$(num players) waiting=$(num waiting) loop=$(num loopP99Ms)
+    else
+      silent=$((silent + 1))
+      [ "$silent" -lt 3 ] || speed='?' players='?' waiting='?' loop='?'
+    fi
+  else
+    act+=("docker does not answer for $CONTAINER: is it running?") speed='?' players='?' waiting='?' loop='?'
+  fi
+  [ "${#fails[@]}" -le "$KEEP" ] || fails=("${fails[@]:1}")
+  failed=0; for n in "${fails[@]:-0}"; do failed=$((failed + n)); done
+  free=$(df -Pm "$DISK" | awk 'NR == 2 { print $4 }')
+
+  s=${speed:--}   # empty: nobody is in a place that has to be simulated
+  below() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a ~ /^[0-9.]+$/ && a + 0 < b) }'; }
+  if below "$s" 0.90; then low=$((low + 1)); else low=0; fi
+  if below "$s" 0.70 || [ $((low * EVERY)) -ge 300 ]; then act+=("the world is slow: /live maxPlayers <heads now>")
+  elif [ "$low" -gt 0 ]; then look+=("speed"); fi
+  if [ "$free" -lt 3072 ]; then act+=("make room on the disk"); elif [ "$free" -lt 5120 ]; then look+=("disk"); fi
+  [ "$failed" -eq 0 ] || act+=("saves fail: do NOT restart, read why")
+
+  backup='?'
+  if at=$(stat -c %Y "$DATA/backup-status.json" 2>/dev/null); then backup=$(( (now - at) / 60 )); fi
+  if [ -e "$CRON" ] && { [ "$backup" = '?' ] || [ "$backup" -gt 120 ]; }; then act+=("the hourly backup does not run: see 1.1"); fi
+
+  end=ok
+  [ "${#look[@]}" -eq 0 ] || end="look again: ${look[*]}"
+  if [ "${#act[@]}" -gt 0 ]; then end="ACT:"; for a in "${act[@]}"; do end="$end $a;"; done; fi
+  printf '%s  speed %-4s (0.90)  disk %5.1f GB free (3)  failed saves %s (0)  | %s players, %s waiting, loop %s ms, backup %s min ago | %s\n' \
+    "$(date -u +%H:%M)" "$s" "$(awk -v m="$free" 'BEGIN { print m / 1024 }')" "$failed" "${players:-?}" "${waiting:-?}" "${loop:-?}" "$backup" "$end"
+  run=$((run + 1))
+  [ "$run" != "$RUNS" ] || exit 0
+  sleep "$EVERY"
+done

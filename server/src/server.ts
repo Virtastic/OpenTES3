@@ -141,6 +141,7 @@ import { ensureVanillaManifest } from './data/vanilla-manifest';
 import { Locker, loadVanillaManifest } from './data/locker';
 import { lockerStorageFrom, blobRoutes, FsStorage, lockerPublicBase, requestBase } from './data/fsstorage';
 import { trimPeerLog } from './core/peerlog';
+import { startMinuteLine } from './core/minuteline';
 import { mwDataRoutes } from './net/mwdata-routes';
 import { createSysInfo } from './net/admin/sysinfo';
 /** Just the parts of the storage backend the saves API needs. */
@@ -5071,6 +5072,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const peer = peerOfRegion(region), recent = peerLoad.recent(region, now, HOLD_WINDOW_MS);
     return { region, ...(peer ? { peerId: peer.id } : {}), ...(recent && rtOf(region).claimed.size > 0 ? { recent } : {}) };
   });
+  // Finding 1817: the world's speed, its players and this loop, once a minute in the log.
+  const stopMinuteLine = startMinuteLine(() => ({ players: roster.humanCount, waiting: ctx.worldLine.waiting(),
+    simReal: simSpeeds().flatMap((r) => (r.recent ? [r.recent.simReal] : [])) }));
   const simHoldTick = config.server.holdJoinsSimReal > 0
     ? guardedInterval('sim.hold', () => simHold.look(simSpeeds(), roster.humanCount, ctx.worldLine.waiting()), HOLD_WINDOW_MS) : undefined;
   (simHoldTick as { unref?: () => void } | undefined)?.unref?.();
@@ -5575,6 +5579,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       unhookNotifier();
       clearInterval(simPeerTick);
       clearInterval(peerLogTick);
+      stopMinuteLine();
       if (pvpPairsTimer) clearTimeout(pvpPairsTimer);
       clearInterval(simHealthTick);
       // OT3-1063 finding 410: a fresh snapshot of every held cell before the peers die, under a
