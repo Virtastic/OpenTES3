@@ -328,7 +328,7 @@ namespace MWMechanics
                 if (!knockedDown && MWMP::isAvatar(attacker.getCellRef().getRefNum()))
                     MWMP::noteCriticalBlow(attacker.getCellRef().getRefNum(), victim.getCellRef().getRefNum(),
                         MWMP::Critical_Sound);
-                if (!knockedDown && !(attacker == getPlayer() && MWMP::isPuppet(victim.getCellRef().getRefNum())))
+                if (!knockedDown && !(attacker == getPlayer() && MWMP::isHurtElsewhere(victim)))
                     MWBase::Environment::get().getSoundManager()->playSound3D(
                         victim, ESM::RefId::stringRefId("critical damage"), 1.0f, 1.0f);
             }

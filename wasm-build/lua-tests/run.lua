@@ -19003,6 +19003,7 @@ do
     local np = io.open('./openmw/apps/openmw/mwclass/npc.cpp'):read('*a')
     check('finding 2061: on a copy the engine says nothing of its own; the simulator notes the critical blow for the owner',
       np:find('if (ptr == MWMechanics::getPlayer() && !cosmetic)', 1, true) ~= nil and np:find('if (healthdmg && !cosmetic)', 1, true) ~= nil
+      and np:find('getPlayer() && MWMP::isHurtElsewhere(victim);', 1, true) ~= nil -- not marked a copy yet: not ours either
       and np:find('MWMP::noteCriticalBlow(', 1, true) ~= nil and cc:find('MWMP::noteCriticalBlow(', 1, true) ~= nil)
   end
   local h2h = cc:find('void getHandToHandDamage', 1, true)

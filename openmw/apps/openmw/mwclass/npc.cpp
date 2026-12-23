@@ -769,8 +769,7 @@ namespace MWClass
                 damage *= store.find("fCombatCriticalStrikeMult")->mValue.getFloat();
                 // Finding 2061: on a copy this is not the roll that lands. The simulator says when the real blow
                 // was a critical one (companion.lua, AvatarBlow), and the words and the sound come then.
-                const bool cosmetic
-                    = ptr == MWMechanics::getPlayer() && MWMP::isPuppet(victim.getCellRef().getRefNum());
+                const bool cosmetic = ptr == MWMechanics::getPlayer() && MWMP::isHurtElsewhere(victim);
                 if (avatarBlow)
                     MWMP::noteCriticalBlow(ptr.getCellRef().getRefNum(), victim.getCellRef().getRefNum(),
                         MWMP::Critical_Words | (healthdmg ? MWMP::Critical_Sound : 0));
