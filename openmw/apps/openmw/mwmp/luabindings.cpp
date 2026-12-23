@@ -2206,8 +2206,13 @@ namespace MWMP
         //                  fight-back rule (a Fight 0 actor with an OnPCHitMe local does not fight);
         //   crime = false: the same fight-back rule without the report ([phases] forkAssaultCrime off);
         // then OnPCHitMe on the copy's script, the hit-attempt actors and the blow's causer (OT3-283).
+        // Finding 1615: `original` = the shared actor, given when it was in a fight already as it was struck. The copy
+        // stands up fighting nobody, so the blow looked like the player's assault, and the death like a murder. It
+        // fights on whatever its script says, and its death is a murder only as in vanilla: it had seen a crime.
+        // Finding 1616: `byCreature` = the blow was a summon's or a companion's: OnPCHitMe is not set.
         // -> true when the copy now fights the avatar. Peer only.
-        api["forkFirstBlow"] = [](const sol::object& victim, const sol::object& attacker, const sol::object& crimeArg) -> bool {
+        api["forkFirstBlow"] = [](const sol::object& victim, const sol::object& attacker, const sol::object& crimeArg,
+                                   const sol::object& original, const sol::object& byCreature) -> bool {
             if (!isSimPeer() || !victim.is<MWLua::Object>() || !attacker.is<MWLua::Object>())
                 return false;
             const MWWorld::Ptr v = victim.as<MWLua::Object>().ptrOrEmpty();
@@ -2223,10 +2228,12 @@ namespace MWMP
                 return false;
             const ESM::RefNum vRef = v.getCellRef().getRefNum();
             const ESM::RefNum aRef = a.getCellRef().getRefNum();
-            const bool crime = crimeArg.is<bool>() ? crimeArg.as<bool>() : true;
-            if (mechanics->canCommitCrimeAgainst(v, a))
+            const bool fought = original.is<MWLua::Object>();
+            const bool crime = !fought && (crimeArg.is<bool>() ? crimeArg.as<bool>() : true);
+            if (fought ? witnessCrimeId(original.as<MWLua::Object>().id(), aRef) != -1
+                       : mechanics->canCommitCrimeAgainst(v, a))
                 noteForkAssault(vRef, aRef);
-            bool setOnPcHitMe = true;
+            bool setOnPcHitMe = !(byCreature.is<bool>() && byCreature.as<bool>());
             if (!stats.getAiSequence().isInCombat(a))
             {
                 stats.setAttacked(true);
@@ -2235,7 +2242,7 @@ namespace MWMP
                 else if (!stats.getAiSequence().isInPursuit())
                 {
                     const ESM::RefId& script = v.getClass().getScript(v);
-                    const bool peaceful = !script.empty() && v.getRefData().getLocals().hasVar(script, "onpchitme")
+                    const bool peaceful = !fought && !script.empty() && v.getRefData().getLocals().hasVar(script, "onpchitme")
                         && stats.getAiSetting(MWMechanics::AiSetting::Fight).getModified() == 0;
                     if (!peaceful)
                         mechanics->startCombat(v, a, nullptr);
@@ -2975,6 +2982,10 @@ namespace MWMP
                 return true;
             return MWMechanics::playerSidesMayFight(
                 actor.as<MWLua::Object>().ptrOrEmpty(), target.as<MWLua::Object>().ptrOrEmpty());
+        };
+        // Finding 1616 (sim peer): the player whose avatar, summon, companion or commanded creature this is; 0 = nobody's.
+        api["playerSideOf"] = [](const sol::object& actor) {
+            return actor.is<MWLua::Object>() ? MWMechanics::playerSide(actor.as<MWLua::Object>().ptrOrEmpty()) : 0;
         };
         api["partyLevel"] = []() { return partyLevel(); };
         api["setLocalSpawns"] = [](bool enabled) { setLocalSpawns(enabled); };

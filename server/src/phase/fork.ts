@@ -93,7 +93,7 @@ import { census } from '../metrics';
 import { namedIn, type CellFacts, type Fact } from './facts';
 import { layer, standsAsShared } from './layers';
 import { stands } from './relocate';
-import type { BlowOpts, ForeignOpts, VariantDeath, VariantStats, VariantWeaken } from './variants';
+import type { BlowOpts, ForeignOpts, Fought, VariantDeath, VariantStats, VariantWeaken } from './variants';
 
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
  *  retired) and the NPC goes back to the world whole. */
@@ -127,6 +127,9 @@ export interface ForkRequest {
   /** OT3-547: a player's withheld blow asked for this fork (ActorForkRequest), not a script's
    *  StartCombat (OT3-358): the player struck first, and the variant replays that blow (OT3-540). */
   blow?: boolean;
+  /** Finding 1615: they were in a fight already when the blow fell (they had attacked the thief): no assault.
+   *  'creature' (finding 1616): the blow was that of a summon or a companion of `playerId`. */
+  fought?: Fought;
   /** OT3-553: this actor sides with `allyOf` (it follows or escorts it, or `allyOf` follows it:
    *  vanilla getActorsSidingWith) and joins the attacker's running fork of `allyOf` to come to
    *  its aid, as vanilla actorAttacked pulls a victim's siders into the fight. Never starts a fork. */
@@ -415,7 +418,7 @@ export class PhaseForks {
     if (req.walk && this.deps.walkRoom?.(req.cellKey) === false && !this.makeWalkRoom(req.cellKey)) return this.capped(p, req, 'walks');
     const mayJoin = (f: Fact | undefined): boolean => (req.walk ? stands(req.cellKey, f) && f?.t !== 'forked' : standsAsShared(f, req.cellKey));
     const theirs = (c: string): boolean => mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey]) && !this.elsewhere(c, req.cellKey, req.refKey, [world], actorId);
-    const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
+    const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: !req.fought && (this.deps.assaultCrime?.() ?? true), ...(req.fought ? { fought: req.fought } : {}) } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
     if (running && this.deps.keyOf(world, req.cellKey) === running.phase) {
       const join = running.members.filter((c) => theirs(c) || c === world);

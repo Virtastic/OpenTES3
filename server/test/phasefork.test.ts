@@ -167,6 +167,12 @@ test('OT3-540/547 pure: a blow fork replays the blow (with the crime unless [pha
     'forkAssaultCrime off: the blow is still replayed (OnPCHitMe, fight-back), without the report');
 });
 
+test('finding 1615 pure: somebody who was fighting already when the blow fell: the copy replays the blow, but it is no assault', () => {
+  const h = harness();
+  assert.equal(h.forks.request(req(1, { blow: true, fought: 'self' })), 'forked');
+  assert.deepEqual(h.variants.get(`${CELL}|${X}|${h.keyOf('B')!}`), { state: 'live', combat: 1, struck: 1, crime: false, fought: 'self', seed: { hp: { c: 70, b: 100 } } });
+});
+
 test('pure: no peer phase slot -> refused, nothing written, the attacker told once per 10 s', () => {
   const h = harness({ room: false });
   assert.equal(h.forks.request(req(1)), 'capped');

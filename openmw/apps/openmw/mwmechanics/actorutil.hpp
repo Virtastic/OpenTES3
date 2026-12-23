@@ -123,6 +123,11 @@ namespace MWMechanics
      *  leave `target` alone, a peaceful actor everybody shares who fights nobody on that side
      *  (mwmp/playersides.hpp strayMagicSpares)? */
     bool strayMagicSpares(const MWWorld::Ptr& caster, const MWWorld::Ptr& target);
+
+    /** Finding 1616 (sim peer): the player whose summon, companion or commanded creature `caster` is, when what it does
+     *  to `target`, whom it fights, belongs in that player's own fight with a private copy; else 0
+     *  (mwmp/playersides.hpp creatureForks). */
+    int creatureForksFor(const MWWorld::Ptr& caster, const MWWorld::Ptr& target);
     /** SIM PEER ONLY: would a player's first blow on this actor open a private fight with a copy of it, as
      *  far as the engine can tell (mwmp/strikehold.hpp holdsStrike; scripts/mp/forkrule.lua decides)? */
     bool forksForStriker(const MWWorld::Ptr& target);

@@ -13097,6 +13097,69 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
+print("finding 1616: what a player's summon or hireling does to somebody peaceful is that player's own fight")
+do
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.storage' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local A = { id = 'bodyA', recordId = 'Generated:0x1' }
+  local scamp, stray, rat = { id = 'scamp', recordId = 'scamp_summon' }, { id = 'strayscamp', recordId = 'scamp' }, { id = 'rat', recordId = 'rat' }
+  local values = { avatars = { bodyA = 1 }, byAvatar = { bodyA = {} }, actors = {}, open = false, parties = {} }
+  local events, clk, comp
+  -- The guild guide: placed by the game, Fight 30 unless said; `foes`: whom she fights; `side`: whose companion she is.
+  local function guide(o)
+    local handler
+    local me = { id = 'guide', recordId = 'masalinie merian', contentFile = 'morrowind.esm', type = { record = function() return { isRespawning = false } end } }
+    me.sendEvent = function(_, name, a) events[#events + 1] = { name = name, data = a } end
+    events, clk = {}, 10
+    package.loaded['openmw.self'] = { object = me }
+    package.loaded['openmw.core'] = { getRealTime = function() return clk end, sendGlobalEvent = function(name, data) events[#events + 1] = { name = name, data = data } end }
+    package.loaded['openmw.types'] = { Actor = { isDead = function() return false end, stats = { ai = { fight = function() return { modified = o.fight or 30 } end } } } }
+    package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function(h) handler = h end },
+      AI = { getTargets = function(k) return k == 'Combat' and o.foes or {} end, getActivePackage = function() return nil end } }
+    package.loaded['openmw.mp'] = { isSystem = function() return true end, refPhases = function() return {} end, sidesMayFight = function() return true end,
+      playerSideOf = function(x) return ({ bodyA = 1, scamp = 1, guide = o.side or 0 })[x.id] or 0 end }
+    package.loaded['openmw.storage'] = { globalSection = function() return { get = function(_, k) return values[k] end, getCopy = function(_, k) return values[k] end } end }
+    comp = dofile('./openmw/files/data/scripts/mp/companion.lua')
+    pcall(comp.engineHandlers.onUpdate)
+    return function(who)
+      events = {}
+      local r = handler({ attacker = who, successful = true, sourceType = 'melee', damage = { health = 12 } })
+      local fork
+      for _, e in ipairs(events) do if e.name == 'mpForkHit' then fork = e.data end end
+      return r ~= false and 'lands' or fork and 'forks' or 'nothing', fork
+    end
+  end
+  local hit = guide({ foes = { A } })
+  local got, fork = hit(scamp)
+  check("finding 1616: the blow of A's summon on the guild guide who attacked A does not land on everybody's guide", got == 'forks', got)
+  check('finding 1616: ...the private fight is A\'s, and no assault', fork ~= nil and fork.player == 1 and fork.attacker == scamp and fork.fought == 'creature' and fork.damage == 12)
+  check("finding 1616: a creature that serves nobody strikes as ever", hit(stray) == 'lands' and hit(rat) == 'lands')
+  -- The server will not make a copy (somebody A's own quest brought in): the held blow lands, and the next ones.
+  events = {}
+  comp.eventHandlers.mpForkLand({ attacker = A })
+  check('finding 1616: a refused private fight gives the held blow back', #events == 1 and events[1].name == 'Hit' and events[1].data.attacker == scamp, #events)
+  check('finding 1616: ...and lets the next land', hit(scamp) == 'lands')
+  hit = guide({ foes = { A }, fight = 90 })
+  check('finding 1616: a bandit is struck as ever', hit(scamp) == 'lands')
+  hit = guide({ foes = { A }, side = 2 })
+  check("finding 1616: another player's companion too (finding 963 decides there)", hit(scamp) == 'lands')
+  values.actors = { ['masalinie merian'] = true }
+  hit = guide({ foes = { A } })
+  check('finding 1616: a story actor A may not hurt is spared by the summon as by A', hit(scamp) == 'nothing')
+  values.byAvatar.bodyA['masalinie merian'] = true
+  check('finding 1616: ...and one A may fight is A\'s fight', hit(scamp) == 'forks')
+  values.actors = {}
+  print('finding 1615: whoever strikes back at somebody who attacked them has not begun the fight')
+  hit = guide({ foes = { A } })
+  got, fork = hit(A)
+  check('finding 1615: she had attacked A: said with the blow', got == 'forks' and fork.fought == 'self' and fork.player == nil, got)
+  hit = guide({ foes = {} })
+  got, fork = hit(A)
+  check('finding 1615: she stood in peace: an assault, as ever', got == 'forks' and fork.fought == nil, got)
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
 print('1.7.1 silent failures are said: a refused drop that cannot go back, an avatar detach that throws')
 do
   local g = globalSrc()
@@ -17239,7 +17302,7 @@ do
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('the melee veto refuses an avatar body the licence does not map yet',
-    cp:find("if aid and (lic or avatars[aid]) then", 1, true) ~= nil and cp:find("licensed = lic ~= nil and lic[rid] == true", 1, true) ~= nil)
+    cp:find("if hand and (lic or avatars[hand]) then", 1, true) ~= nil and cp:find("licensed = lic ~= nil and lic[rid] == true", 1, true) ~= nil)
   check('every avatar body is noted on spawn (with its player) and dropped on despawn',
     gl:find('combat.noteAvatarBody(obj, true, id)', 1, true) ~= nil and gl:find('pcall(combat.noteAvatarBody, p.obj, false)', 1, true) ~= nil)
 end
@@ -17359,10 +17422,10 @@ do
   end
   local cpf = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('OT3-551: companion.lua counts its leader\'s blows into the verdict',
-    cpf:find('local by = followsActor(attack.attacker)', 1, true) ~= nil and cpf:find("info.follower, info.friendlyHits = true, countFriendly(aid, by == 'leader' or info.party)", 1, true) ~= nil
+    cpf:find('local by = followsActor(attack.attacker)', 1, true) ~= nil and cpf:find("info.follower, info.friendlyHits = true, countFriendly(hand, by == 'leader' or info.party)", 1, true) ~= nil
     and cpf:find('local function followsActor(actor)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
   check('finding 018: companion.lua counts a blow of its leader\'s party as a friendly hit, per attacker',
-    cpf:find("local by = followsActor(attack.attacker) and 'leader'\n                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section))", 1, true) ~= nil
+    cpf:find("local by = followsActor(attack.attacker) and 'leader'\n                            or fr.friendlyBy(leaderPids(avatars), avatars[hand], fr.partiesFrom(section))", 1, true) ~= nil
     and cpf:find("local mayFight = require('openmw.mp').sidesMayFight\n                            info.party = by == 'party' and not (mayFight and mayFight(self.object, attack.attacker))", 1, true) ~= nil
     and cpf:find('local function leaderPids(avatars)', 1, true) ~= nil
     and cpf:find('local function leaderPids(avatars)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
@@ -17479,10 +17542,10 @@ do
     combat.requestFork({ id = 'sd', recordId = 'guar', isValid = function() return true end }, 3, nil, wolf2)
     check('OT3-808: a sider\'s request asks no answer (no token)', #forks() == nb + 1 and forks()[nb + 1].token == nil)
     check('OT3-808: companion.lua holds the withheld blow, replays it through Hit on mpForkLand, and lets the attacker through',
-      cp:find('holdBlow(aid, attack, nowR)', 1, true) ~= nil and cp:find('mpForkLand = function(data)', 1, true) ~= nil
+      cp:find('holdBlow(hand, attack, nowR)', 1, true) ~= nil and cp:find('mpForkLand = function(data)', 1, true) ~= nil
       and cp:find("self.object:sendEvent('Hit', h.attack)", 1, true) ~= nil
-      and cp:find("if verdict == 'fork' and landFor[aid] and landFor[aid] > nowR then", 1, true) ~= nil
-      and cp:find("if verdict == 'fork' and landFor[aid]", 1, true) < cp:find("if verdict == 'spare' then", 1, true))
+      and cp:find("if verdict == 'fork' and landFor[hand] and landFor[hand] > nowR then", 1, true) ~= nil
+      and cp:find("if verdict == 'fork' and landFor[hand]", 1, true) < cp:find("if verdict == 'spare' then", 1, true))
   end
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
   check('MP_CombatSpellHit asks forkGate after the licence check, for a harmful cast only (OT3-550)',
@@ -18844,6 +18907,25 @@ do
   local vg = made['guard']
   check('OT3-547: a script-ordered fork is never noted as the player\'s assault', #notes == 0 and #blows == 0, #notes)
   check('...and it still starts the fight it was ordered', aiOf(vg.id) ~= nil and aiOf(vg.id).target == avatar)
+  -- Findings 1615 and 1616: struck in a fight he was in already: the engine is given the original to ask.
+  for _, by in ipairs({ 'self', 'creature' }) do
+    variants.applyCellState('3,4', nil)
+    blows, notes, made = {}, {}, {}
+    env.mp.forkFirstBlow = function(v, a, crime, orig, byCreature)
+      blows[#blows + 1] = { crime = crime, orig = orig and orig.id, byCreature = byCreature }; return true
+    end
+    local row = { ref = 'c:42:1', phase = 'K', combat = 5, struck = 5, blow = true, fought = by }
+    standUp({ row })
+    check('finding 1615: the replay says that he was fighting, and by whom he was struck (' .. by .. ')', #blows == 1
+      and blows[1].crime == false and blows[1].orig ~= nil and blows[1].orig ~= made['athyn'].id and blows[1].byCreature == (by == 'creature'), #blows)
+    removed[made['athyn'].id] = true
+    made = {}
+    variants.tick(4)
+    for _, o in pairs(made) do o.cell = cell end
+    variants.tick(5); variants.tick(5.5)
+    check('finding 1615: a body stood up again makes no murder of it (' .. by .. ')', made['athyn'] ~= nil and #blows == 1 and #notes == 0
+      and aiOf(made['athyn'].id) ~= nil, #notes)
+  end
   -- Another player's fight on a variant A's blow forked (combat 7, struck 5): no replay, no note for 7.
   variants.applyCellState('3,4', nil)
   blows, notes, made = {}, {}, {}
@@ -18997,6 +19079,24 @@ do
       check('finding 966: a story actor this player may not hurt is spared the blast', #cast == 0 and #reqs() == q0, #cast .. '/' .. (#reqs() - q0))
       combat.handlers.MP_StoryLicense({ actors = {}, players = {} })
       cast, clock = {}, clock + 100
+    end
+    -- Findings 1615 and 1616: the request says that the actor was fighting already, and a creature's blow asks for its master's.
+    do
+      cast, clock = {}, clock + 100
+      variants.applyCellState('3,4', nil)
+      local function last() local r = reqs(); return #r, r[#r] or {} end
+      local q0 = last()
+      combat.onForkHit({ actor = origs[42], attacker = { id = 'scamp' }, player = 5, damage = 3, successful = true, fought = 'creature' })
+      local q1, d = last()
+      check("finding 1616: a creature's blow asks for its master's private fight", q1 == q0 + 1 and d.playerId == 5 and d.fought == 'creature' and d.token ~= nil, q1 - q0)
+      combat.onForkHit({ actor = origs[42], attacker = { id = 'scamp' }, damage = 3, successful = true })
+      check('finding 1616: a creature nobody answers for asks for none', (last()) == q1)
+      clock = clock + 100
+      combat.noteAvatarBody(avatar, true, 5)
+      combat.onForkHit({ actor = origs[42], attacker = avatar, damage = 3, successful = true })
+      q1, d = last()
+      check('finding 1615: a blow at somebody in peace says nothing of a fight', q1 == q0 + 2 and d.fought == nil, q1 - q0)
+      clock = clock + 100
     end
     -- A story actor this player may not hurt: spared the blow, spared the enchantment.
     cast = {}

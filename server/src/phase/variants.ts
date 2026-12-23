@@ -93,6 +93,8 @@ export interface Variant {
   blow?: boolean;
   /** OT3-540: with `blow`, the replay commits the assault crime ([phases] forkAssaultCrime). */
   crime?: boolean;
+  /** Finding 1615: the original was in a fight when `struck` hit it. Kept as long as `struck`. */
+  fought?: Fought;
   /** OT3-679: the holder last reported the copy fighting (ActorAI with a combat target), and the
    *  humans (player ids) its fight was relayed to. Each of them holds a mirrored Combat package
    *  on their copy of the original, which only an explicit `combat = false` removes: a retire
@@ -169,7 +171,7 @@ export class VariantRegistry {
     const v: Variant = { cellKey, refKey, phase, state: 'live', since: opts.now ?? Date.now(),
       ...(opts.combat !== undefined ? { combat: opts.combat } : {}),
       // OT3-540/547: only a NEW variant replays a blow; a repeat request is the same fight.
-      ...(opts.struck !== undefined ? { struck: opts.struck, blow: true, ...(opts.crime === true ? { crime: true } : {}) } : {}),
+      ...(opts.struck !== undefined ? { struck: opts.struck, blow: true, ...(opts.crime === true ? { crime: true } : {}), ...(opts.fought ? { fought: opts.fought } : {}) } : {}),
       ...(opts.weaken ? { weaken: { steps: opts.weaken.steps, attributes: { ...opts.weaken.attributes } } } : {}) };
     applyForeign(v, opts);
     cell.set(slot(refKey, phase), v);
@@ -282,12 +284,17 @@ export class VariantRegistry {
   all(): Variant[] { return [...this.cells.values()].flatMap((c) => [...c.values()]); }
 }
 
+/** Finding 1615: who struck somebody who was in a fight already: the player, or (finding 1616) a creature of theirs. */
+export type Fought = 'self' | 'creature';
+
 /** OT3-540/547: a variant forked by a player's withheld first blow (fork.ts), not by a script. */
 export interface BlowOpts {
   /** The player whose blow it was. */
   struck?: number;
   /** The replay commits the assault crime ([phases] forkAssaultCrime). */
   crime?: boolean;
+  /** Finding 1615. */
+  fought?: Fought;
   /** OT3-900: the copy is stood up weakened by its fork's ash vampire kills (core/deathweakens.ts). */
   weaken?: VariantWeaken;
 }
@@ -323,7 +330,7 @@ const lastSeen = (v: Variant): Pick<PeerVariantRow, 'fight' | 'ai' | 'disp' | 'f
 /** The peer's WorldCellState row for one live variant. */
 export interface PeerVariantRow { ref: string; phase: string; combat?: number; seed?: VariantStats;
   /** OT3-547: the player whose blow forked it; OT3-540: replay that blow now (one-shot), with the crime. */
-  struck?: number; blow?: boolean; crime?: boolean;
+  struck?: number; blow?: boolean; crime?: boolean; fought?: Fought;
   /** OT3-900: attribute offsets the copy's own script applies once it stands (companion.lua). */
   weaken?: VariantWeaken;
   /** Finding 864: whom the holder last reported it fighting (false: nobody, or no player). Absent: nothing
@@ -389,7 +396,7 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
     if (v.state === 'live') {
       const inv = invOf?.(v.refKey, v.phase), pack = packOf?.(v);
       rows.push({ ref: v.refKey, phase: v.phase, ...(pack ? { pack } : {}), ...(v.combat !== undefined ? { combat: v.combat } : {}),
-        ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}),
+        ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}), ...(v.fought ? { fought: v.fought } : {}),
         ...(v.pose ? { pose: v.pose } : {}), ...lastSeen(v),
         ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}), ...(v.weaken ? { weaken: v.weaken } : {}),
         ...(v.follow !== undefined ? { follow: v.follow, ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}) } : {}), // finding 745: not at its post

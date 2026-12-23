@@ -212,6 +212,17 @@ namespace MWMechanics
             const int party = MWMP::partyOfPlayer(playerSide(a));
             return party > 0 && party == MWMP::partyOfPlayer(playerSide(b));
         }
+
+        // Does `caster` fight `target`, or `target` anybody on the side of player `side`?
+        bool fightsSide(const MWWorld::Ptr& caster, const MWWorld::Ptr& target, int side)
+        {
+            if (caster.getClass().getCreatureStats(caster).getAiSequence().isInCombat(target))
+                return true;
+            std::vector<MWWorld::Ptr> foes;
+            target.getClass().getCreatureStats(target).getAiSequence().getCombatTargets(foes);
+            return std::any_of(
+                foes.begin(), foes.end(), [side](const MWWorld::Ptr& foe) { return playerSide(foe) == side; });
+        }
     }
 
     bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)
@@ -242,15 +253,16 @@ namespace MWMechanics
             return false;
         const MWMP::StrikeVictim victim = strikeVictimOf(target);
         const bool peaceful = victim.placed && !victim.dead && victim.fight < MWMP::kHostileFight;
-        bool fighting = caster.getClass().getCreatureStats(caster).getAiSequence().isInCombat(target);
-        if (!fighting)
-        {
-            std::vector<MWWorld::Ptr> foes;
-            target.getClass().getCreatureStats(target).getAiSequence().getCombatTargets(foes);
-            fighting = std::any_of(
-                foes.begin(), foes.end(), [side](const MWWorld::Ptr& foe) { return playerSide(foe) == side; });
-        }
-        return MWMP::strayMagicSpares(side, false, playerSide(target), peaceful, fighting);
+        return MWMP::strayMagicSpares(side, false, playerSide(target), peaceful, fightsSide(caster, target, side));
+    }
+
+    int creatureForksFor(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)
+    {
+        if (!MWMP::isSimPeer() || caster.isEmpty() || !caster.getClass().isActor() || caster == target
+            || MWMP::isAvatar(caster.getCellRef().getRefNum()) || !forksForStriker(target))
+            return 0;
+        const int side = playerSide(caster);
+        return MWMP::creatureForks(side, false, playerSide(target), true) && fightsSide(caster, target, side) ? side : 0;
     }
 
     bool forksForStriker(const MWWorld::Ptr& target)

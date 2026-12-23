@@ -281,6 +281,25 @@ namespace MWMechanics
         if (!exploded)
             explodeSpell(effects, target, range);
 
+        // Finding 1616: harm that a player's creature does to a peaceful person who fights them is that player's
+        // own fight: like a blast of the player's (finding 966) it waits for the scripts, which stand up a private copy.
+        if (targetIsActor && !targetIsDeadActor)
+            if (const int player = creatureForksFor(mCaster, target); player > 0)
+            {
+                MWMP::HeldStrike held{ target.getCellRef().getRefNum(), mId.serializeText(), {}, true };
+                bool harms = false;
+                for (const auto& effect : params.getEffects())
+                {
+                    held.mIndexes.push_back(static_cast<int>(effect.mEffectIndex));
+                    harms = harms || (store.find(effect.mEffectId)->mData.mFlags & ESM::MagicEffect::Harmful);
+                }
+                if (harms)
+                {
+                    MWMP::recordHeldStrike(MWMP::avatarOfPlayer(player), std::move(held));
+                    return;
+                }
+            }
+
         if (!target.isEmpty())
         {
             if (!params.getEffects().empty())

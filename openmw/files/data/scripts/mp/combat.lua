@@ -940,7 +940,11 @@ local forkSent, forkSentN = {}, 0
 local forkTokens, forkTokenN, forkTokenCount = {}, 0, 0
 -- OT3-553: `allyOf` = the victim this actor sides with: it joins that fork (never starts one).
 -- OT3-808: `attacker` (a withheld melee blow's avatar body) asks for an answer (the token).
-function combat.requestFork(actor, playerId, hp, allyOf, attacker)
+-- Finding 1615: `fought` = the actor was fighting already when it was struck, by the player ('self') or by a
+-- creature of theirs ('creature', finding 1616). Vanilla (canCommitCrimeAgainst) calls
+-- that no assault; the copy stands up fresh, fighting nobody, and the replayed blow was one: a bounty, and out of the
+-- guild, for striking back at a member who had attacked first.
+function combat.requestFork(actor, playerId, hp, allyOf, attacker, fought)
     if not mp.isSystem() or not (actor and playerId) then return false end
     local okv, valid = pcall(function() return actor:isValid() end)
     if not (okv and valid) then return false end
@@ -959,8 +963,12 @@ function combat.requestFork(actor, playerId, hp, allyOf, attacker)
         token = forkTokenN
         forkTokens[token] = { actor = actor, attacker = attacker, playerId = playerId }
     end
+    if not fought and allyOf == nil then -- a spell's: as the actor's own script last said (once a second)
+        local okA, acts = pcall(require, 'scripts.mp.actors')
+        if okA and acts.inCombat ~= nil and acts.inCombat(actor) then fought = 'self' end
+    end
     mp.sendEvent('ActorForkRequest', { cellKey = cellKey, epoch = deps.epochOf and deps.epochOf(cellKey) or 0,
-        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf, token = token })
+        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf, token = token, fought = fought })
     return true
 end
 
@@ -1053,7 +1061,11 @@ end
 function combat.onForkHit(data)
     if not mp.isSystem() or type(data) ~= 'table' or not data.actor or not data.attacker then return end
     local okp, pid = pcall(function() return avatarBodies[data.attacker.id] end)
-    if not (okp and type(pid) == 'number') then return end
+    local body = data.attacker
+    if okp and pid == nil and type(data.player) == 'number' then -- finding 1616: a creature of this player struck
+        pid, body = data.player, deps and deps.puppetObjOf and deps.puppetObjOf(data.player) or nil
+    end
+    if not (okp and type(pid) == 'number' and body) then return end
     local hp = nil
     pcall(function()
         local h = types.Actor.stats.dynamic.health(data.actor)
@@ -1061,7 +1073,7 @@ function combat.onForkHit(data)
         if data.successful and type(data.damage) == 'number' and data.damage > 0 then c = c - data.damage end
         hp = { c = math.max(1, math.floor(c + 0.5)), b = math.max(1, math.floor(h.base + 0.5)) }
     end)
-    if combat.requestFork(data.actor, pid, hp, nil, data.attacker) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553, OT3-808
+    if combat.requestFork(data.actor, pid, hp, nil, body, data.fought) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553, OT3-808
 end
 
 function combat.effectHarms(e) -- an effect nobody can read counts as harm

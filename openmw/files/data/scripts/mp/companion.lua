@@ -90,6 +90,11 @@ local function fightsAnother(aid)
     end
     return any
 end
+-- Finding 1615: is there a fight already, with anybody (vanilla isEngagedWithActor)?
+local function inAnyFight()
+    local ok, foes = pcall(function() return I.AI.getTargets('Combat') end)
+    return ok and foes ~= nil and #foes > 0
+end
 local function countFriendly(aid, forgives)
     if forgives and fightsAnother(aid) then friendlyHits[aid] = nil; return 1 end
     friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
@@ -394,9 +399,24 @@ return guard.script({
                     local byAvatar = aid and section:get('byAvatar') or {}
                     local avatars = aid and section:get('avatars') or {}
                     local lic = aid and byAvatar[aid]
+                    -- Finding 1616: THE BLOW OF A PLAYER'S CREATURE IS THE PLAYER'S. A witness attacks a thief, the
+                    -- thief's summon or hireling strikes back, and that blow asked nobody: the guild guide or the
+                    -- shopkeeper of every player lay dead for all of them. The engine says whose creature it is
+                    -- (playersides.hpp creatureForks says the same of its spells). Not on anybody's companion.
+                    -- `hand`: the body of the player who is answerable, their own or their creature's master's.
+                    local hand, owner = aid, nil
+                    local sideOf = aid and not lic and not avatars[aid] and require('openmw.mp').playerSideOf
+                    if sideOf then
+                        local pid = sideOf(attack.attacker)
+                        if type(pid) == 'number' and pid > 0 and sideOf(self.object) == 0 then
+                            for body, p in pairs(section:getCopy('avatars') or {}) do
+                                if p == pid then hand, owner, lic = body, pid, byAvatar[body] end
+                            end
+                        end
+                    end
                     -- An avatar the licence does not map yet (spawned since the last push) is a
                     -- player all the same: refused until a licence says otherwise.
-                    if aid and (lic or avatars[aid]) then
+                    if hand and (lic or avatars[hand]) then
                         local actors = section:get('actors') or {}
                         local rid = string.lower(self.object.recordId)
                         local fr = require('scripts.mp.forkrule')
@@ -409,16 +429,16 @@ return guard.script({
                         -- OT3-1063 (finding 018): and a blow of a member of our leader's party is
                         -- one too, counted per attacker (the engine's friendlyHit does the same).
                         local by = followsActor(attack.attacker) and 'leader'
-                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section))
+                            or fr.friendlyBy(leaderPids(avatars), avatars[hand], fr.partiesFrom(section))
                         if by ~= nil then
                             -- Finding 525: never against our leader's friend, unless they duel.
                             local mayFight = require('openmw.mp').sidesMayFight
                             info.party = by == 'party' and not (mayFight and mayFight(self.object, attack.attacker))
-                            info.follower, info.friendlyHits = true, countFriendly(aid, by == 'leader' or info.party)
+                            info.follower, info.friendlyHits = true, countFriendly(hand, by == 'leader' or info.party)
                         end
                         local verdict = fr.decide(info)
                         local nowR = core.getRealTime()
-                        if verdict == 'fork' and landFor[aid] and landFor[aid] > nowR then
+                        if verdict == 'fork' and landFor[hand] and landFor[hand] > nowR then
                             verdict = nil -- OT3-808: the server refused this fork: the blow lands here
                         end
                         if verdict == 'spare' then
@@ -426,8 +446,9 @@ return guard.script({
                             return false
                         elseif verdict == 'fork' then
                             print(string.format('[mp] %s: blow from %s withheld, fight forks', rid, tostring(who)))
-                            holdBlow(aid, attack, nowR) -- OT3-808: replayed if the fork is refused
-                            core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker,
+                            holdBlow(hand, attack, nowR) -- OT3-808: replayed if the fork is refused
+                            core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker, player = owner,
+                                fought = owner and 'creature' or inAnyFight() and 'self' or nil, -- findings 1615, 1616: no assault
                                 damage = d.health, successful = attack.successful == true, leaders = npcLeaders(avatars) })
                             return false
                         end

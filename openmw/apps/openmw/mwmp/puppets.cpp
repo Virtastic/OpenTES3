@@ -2220,6 +2220,14 @@ namespace MWMP
         return it == avatarPlayers().end() ? 0 : it->second;
     }
 
+    ESM::RefNum avatarOfPlayer(int player)
+    {
+        for (const auto& [ref, id] : avatarPlayers())
+            if (id == player)
+                return ref;
+        return {};
+    }
+
     namespace
     {
         std::map<int, int>& playerParties()

@@ -3509,7 +3509,8 @@ export class WorldState {
     const rawAlly = body.get('allyOf');
     const ally = rawAlly === undefined ? undefined : parseObjRef(new Map<LValue, LValue>([['ref', rawAlly]]));
     if (ally === null) { this.invalid(player, 'ActorForkRequest'); return; }
-    const outcome = this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(ally ? { allyOf: ally.key } : { blow: true }), ...(recordId ? { recordId } : {}),
+    const fought = body.get('fought'); // finding 1615
+    const outcome = this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(ally ? { allyOf: ally.key } : { blow: true, ...(fought === 'self' || fought === 'creature' ? { fought } : {}) }), ...(recordId ? { recordId } : {}),
       ...(c !== undefined && b !== undefined && b > 0 ? { hp: { c: Math.max(1, Math.min(c, b)), b } } : {}) });
     // OT3-808: the peer held the blow back for this fork; answer it, so a refusal that leaves
     // nothing to fork lands the blow on the peer's actor (combat.lua MP_ActorForkResult) instead

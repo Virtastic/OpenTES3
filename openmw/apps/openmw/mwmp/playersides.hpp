@@ -75,6 +75,15 @@ namespace MWMP
         return casterSide > 0 && !casterIsPlayer && targetSide <= 0 && targetPeaceful && !fightingUs;
     }
 
+    // Finding 1616: THE BLOW OF A PLAYER'S CREATURE IS THE PLAYER'S. A witness attacks a thief, the thief's summon
+    // or hireling strikes back, and the guild guide of every player lay dead for all of them for days. The player's
+    // own blow opens a private fight with a copy (scripts/mp/forkrule.lua); so does their creature's. `forks`: a
+    // blow of the player on the target would (strikehold.hpp holdsStrike). Not on a creature of any player's.
+    inline bool creatureForks(int attackerSide, bool attackerIsPlayer, int targetSide, bool forks)
+    {
+        return attackerSide > 0 && !attackerIsPlayer && targetSide <= 0 && forks;
+    }
+
     // Findings 962 and 974: WHICH EFFECTS DO NOT PASS between two sides that may not fight. All harm. And what
     // only takes something away, though the game's data does not call it harmful (`takesAway`: a Dispel ends
     // your spells and summons, a weak Levitate holds you to a crawl), unless a friend does it: the same line as

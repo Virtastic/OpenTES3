@@ -357,7 +357,9 @@ local function startFight(v, now)
         -- the assault (with v.crime), OnPCHitMe, and vanilla's choice to fight back -- a
         -- Fight 0 actor with an OnPCHitMe local does not, its script decides.
         v.blowDone = true
-        local okB, fights = pcall(mp.forkFirstBlow, v.obj, foe, v.crime == true)
+        -- Finding 1615: struck in a fight it was in already: no assault, and a murder only if the original saw a
+        -- crime of theirs. Finding 1616: by a creature of theirs: nor is OnPCHitMe set.
+        local okB, fights = pcall(mp.forkFirstBlow, v.obj, foe, v.crime == true, v.fought and v.orig or nil, v.fought == 'creature')
         if okB then return end
         print('[mp] variant first blow failed: ' .. tostring(fights))
     end
@@ -367,7 +369,7 @@ local function startFight(v, now)
     -- never a murder (mechanicsmanagerimp.cpp actorKilled) and OnMurder never fired.
     -- OT3-547: only when a blow of THIS player forked it; a script's StartCombat (OT3-358)
     -- is the NPC attacking, and killing it is no murder.
-    if struck then pcall(mp.noteForkAssault, v.obj, foe) end
+    if struck and not v.fought then pcall(mp.noteForkAssault, v.obj, foe) end -- (nor of somebody who was fighting, finding 1615)
     pcall(function() v.obj:sendEvent('StartAIPackage', { type = 'Combat', target = foe }) end)
 end
 
@@ -438,6 +440,7 @@ function variants.applyCellState(cellKey, rows)
         -- OT3-547: whose blow forked it (nil: a script's fight); OT3-540: the one-shot replay of
         -- that blow, kept until this body (or the next one in this process) has replayed it.
         v.struck = tonumber(r.struck)
+        v.fought = r.fought -- finding 1615
         if r.blow == true and not v.blowDone then v.blow, v.crime = true, r.crime == true end
         v.seed = type(r.seed) == 'table' and r.seed or nil
         v.inv = type(r.inv) == 'table' and r.inv or nil -- OT3-272

@@ -435,7 +435,8 @@ namespace MWMP
      *  withheld for a fork (mwmp/strikehold.hpp), not applied: avatars.lua hands it to combat.lua
      *  onHeldStrike, which applies it where the blow went. mItem: the weapon's or projectile's
      *  serialized RefId; mIndexes: the effects of its enchantment that are the victim's; mSplash
-     *  (finding 966): the victim only stood in the blast, so no blow asks for its fork. */
+     *  (finding 966): the victim only stood in the blast, so no blow asks for its fork; nor does one
+     *  when the caster was a creature of the player's (finding 1616). */
     struct HeldStrike
     {
         ESM::RefNum mVictim;
@@ -798,6 +799,8 @@ namespace MWMP
     /** The player id an avatar belongs to (mp.setAvatarPlayer), 0 when it is not an avatar. */
     void setAvatarPlayer(ESM::RefNum ref, int playerId);
     int avatarPlayer(ESM::RefNum ref);
+    /** The body of that player's avatar on this sim peer; unset when there is none. */
+    ESM::RefNum avatarOfPlayer(int player);
     /** Finding 973: the same for a body that is gone (its player logged out, or has a new one). A spell it
      *  cast still runs, and still is that player's. */
     int avatarPlayerOnce(ESM::RefNum ref);

@@ -98,10 +98,11 @@ int main()
     {
         const int a = side(r.attacker), t = side(r.target);
         const bool may = MWMP::playerSidesMayFight(a, t, pairs.allowed(a, t));
-        std::printf("%d %d %d %d %d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.canBecomeCopy, r.sameParty) ? 1 : 0,
+        std::printf("%d %d %d %d %d %d %d %d\\n", may ? 1 : 0, MWMP::strikePassesBy(may, r.canBecomeCopy, r.sameParty) ? 1 : 0,
             MWMP::strayMagicSpares(a, r.attackerIsPlayer, t, r.targetPeaceful, false) ? 1 : 0,
             MWMP::strayMagicSpares(a, r.attackerIsPlayer, t, r.targetPeaceful, true) ? 1 : 0,
-            MWMP::magicRefused(may, true, false, r.sameParty) ? 1 : 0, MWMP::magicRefused(may, false, true, r.sameParty) ? 1 : 0);
+            MWMP::magicRefused(may, true, false, r.sameParty) ? 1 : 0, MWMP::magicRefused(may, false, true, r.sameParty) ? 1 : 0,
+            MWMP::creatureForks(a, r.attackerIsPlayer, t, r.targetPeaceful) ? 1 : 0, MWMP::creatureForks(a, r.attackerIsPlayer, t, false) ? 1 : 0);
     }
 }
 `;
@@ -140,6 +141,9 @@ test('engine: whom a swing or a shot can meet, and whether harm lands, for every
       assert.equal(got[i]![4] === 1, !r.harm, `${r.attacker} -> ${r.target}: a harmful effect is refused`);
       // Finding 974: Dispel and Levitate, which the game does not call harmful: a friend's lands, a stranger's does not.
       assert.equal(got[i]![5] === 1, !r.harm && !sameParty(r.attacker, r.target), `${r.attacker} -> ${r.target}: a Dispel is refused`);
+      // Finding 1616: what a player's creature does to a peaceful person who fights them is the player's own fight.
+      assert.equal(got[i]![6] === 1, stray, `${r.attacker} -> ${r.target}: a private fight for its master`);
+      assert.equal(got[i]![7], 0, `${r.attacker} -> ${r.target}: nobody who would not fork for the player does for a creature of theirs`);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -189,8 +193,32 @@ test('finding 972: the area spell of a summon or companion asks before it lands 
   const util = fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool strayMagicSpares(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)');
   srcMatch(util, /if \(!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
   srcMatch(util, /victim\.placed && !victim\.dead && victim\.fight < MWMP::kHostileFight/);
-  srcMatch(util, /isInCombat\(target\)/, 'it fights them');
-  srcMatch(util, /getCombatTargets\(foes\)/, 'or they fight somebody of ours');
+  srcMatch(util, /fightsSide\(caster, target, side\)/);
+  const fights = read('mwmechanics', 'actorutil.cpp').split('bool fightsSide(')[1]!.slice(0, 700);
+  srcMatch(fights, /isInCombat\(target\)/, 'it fights them');
+  srcMatch(fights, /getCombatTargets\(foes\)/, 'or they fight somebody of ours');
+});
+
+test('finding 1615: a blow at somebody who was fighting already is no assault, and their death a murder only if they saw a crime', srcOpts, () => {
+  const src = read('mwmp', 'luabindings.cpp');
+  const fn = src.slice(src.indexOf('api["forkFirstBlow"]'), src.indexOf('api["forkFirstBlow"]') + 4500);
+  srcMatch(fn, /const bool crime = !fought && /, 'no assault');
+  srcMatch(fn, /if \(fought \? witnessCrimeId\(original\.as<MWLua::Object>\(\)\.id\(\), aRef\) != -1\s*: mechanics->canCommitCrimeAgainst\(v, a\)\)\s*noteForkAssault\(vRef, aRef\);/, 'vanilla actorKilled');
+  srcMatch(fn, /bool setOnPcHitMe = !\(byCreature\.is<bool>\(\) && byCreature\.as<bool>\(\)\);/, 'a creature of the player is not the player (1616)');
+  srcMatch(fn, /const bool peaceful = !fought && /, 'they fight on');
+});
+
+test('finding 1616: a harmful spell of a player\'s creature at somebody peaceful who fights them waits for the private fight', srcOpts, () => {
+  const util = fnOf(read('mwmechanics', 'actorutil.cpp'), 'int creatureForksFor(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)');
+  srcMatch(util, /!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
+  srcMatch(util, /!forksForStriker\(target\)/, 'only where a blow of the player would open one');
+  srcMatch(util, /MWMP::creatureForks\(side, false, playerSide\(target\), true\) && fightsSide\(caster, target, side\)/, 'a bystander stays spared (finding 972)');
+  const inflict = fnOf(read('mwmechanics', 'spellcasting.cpp'), 'void CastSpell::inflict(');
+  const gate = inflict.indexOf('creatureForksFor(mCaster, target)');
+  assert.ok(gate > inflict.indexOf('explodeSpell(effects, target, range)'), 'the blast still reaches the others');
+  assert.ok(gate > 0 && gate < inflict.indexOf('getActiveSpells().addSpell(params)'), 'before it lands');
+  srcMatch(inflict, /ESM::MagicEffect::Harmful/, 'a heal lands');
+  srcMatch(inflict, /MWMP::recordHeldStrike\(MWMP::avatarOfPlayer\(player\), std::move\(held\)\);\s*return;/);
 });
 
 test('finding 973: harm that was allowed when it landed ends with the permission, also when its caster has left', srcOpts, () => {
@@ -241,7 +269,7 @@ const SCRIPT_GATES: { way: string; finding: number; file: string; asks: RegExp }
   { way: 'a spell at a story character', finding: 967, file: 'combat.lua',
     asks: /if not story\.open and not combat\.storyMayHurt\(victim, data\.attackerId\) then/ },
   { way: 'my own stray blow at my companion', finding: 968, file: 'companion.lua',
-    asks: /info\.friendlyHits = true, countFriendly\(aid, by == 'leader' or info\.party\)/ },
+    asks: /info\.friendlyHits = true, countFriendly\(hand, by == 'leader' or info\.party\)/ },
   { way: 'a duel between two worlds', finding: 970, file: 'global.lua',
     asks: /if #keys > 0 and av\.pvpAble\[string\.format\('%\.0f', id\)\] then keys\[#keys \+ 1\] = 'pvp' end/ },
 ];
