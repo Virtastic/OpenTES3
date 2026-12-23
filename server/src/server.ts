@@ -1777,7 +1777,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     holderOf: (cellKey) => world.holderOf(cellKey),
     epochOf: (cellKey) => world.epochOf(cellKey),
     refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-267
-    actorElsewhere: (cellKey, refKey) => world.actorStreamedElsewhere(cellKey, refKey), // OT3-566
+    actorElsewhere: (cellKey, refKey, p) => world.actorStreamedElsewhere(cellKey, refKey, p), // OT3-566
     deadTarget: (p, cellKey, refKey) => { // OT3-1163
       const deathNo = world.recordedDeath(cellKey, refKey);
       if (deathNo === undefined) return false;

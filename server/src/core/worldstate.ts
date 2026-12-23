@@ -1093,15 +1093,25 @@ export class WorldState {
     there.set(refKey, Date.now());
     this.actorRefs.set(to, there);
   }
-  actorStreamedElsewhere(cellKey: string, refKey: string): boolean {
+  actorStreamedElsewhere(cellKey: string, refKey: string, player?: Player): boolean {
     if (this.isActorRef(cellKey, refKey)) return false;
+    if (player && this.refHome(player, cellKey, refKey) !== undefined) return false; // finding 1990
     const now = Date.now();
     for (const [k, refs] of this.actorRefs) {
       if (k === cellKey) continue;
       const at = refs.get(refKey);
-      if (at !== undefined && now - at <= ACTOR_REF_TTL_MS) return true;
+      if (at !== undefined && now - at <= ACTOR_REF_TTL_MS && !(player && this.othersCopyOnly(player, k, cellKey, refKey))) return true;
     }
     return false;
+  }
+  /** Finding 1990: THE STREAM IS REMEMBERED BY THE PERSON, NOT BY WHOSE WORLD IT WAS SEEN FOR. One a quest moved for A only is
+   *  streamed at home (for B) and in the new place (for A) under one key, so seen in one, the other's true claim read as "streamed
+   *  in another cell": no talk, no blow, no script local, until the next sample there. A copy in `seen` that `player` does not
+   *  have says nothing about where the person stands for them; the files say where that is. */
+  private othersCopyOnly(player: Player, seen: string, claimed: string, refKey: string): boolean {
+    if (this.variantRouteFor(player, seen, refKey) !== undefined || !this.variants.inCell(seen).some((v) => v.refKey === refKey)) return false;
+    const home = this.contentActorCell?.(refKey);
+    return home === undefined || cellsVisible(home.toLowerCase(), claimed.toLowerCase());
   }
 
   /** OT3-566: where the content files place a ref, whatever cell a claim names
@@ -1131,6 +1141,7 @@ export class WorldState {
     const near = (other: string): boolean => (mode === 'see'
       ? cellsVisible(viewer, other) : cellsVisible(lc, other));
     // 1. An actor the holder streams (a moved actor is where the stream says, not where the files do).
+    if (near(lc) && this.refHome(player, cellKey, ref.key) !== undefined) return undefined; // finding 1990: it stands there in their world
     const now = Date.now();
     let streamed = false;
     for (const [k, refs] of this.actorRefs) {
@@ -1138,6 +1149,7 @@ export class WorldState {
       if (at === undefined || now - at > ACTOR_REF_TTL_MS) continue;
       // The same cell, or outdoors a neighbouring one (an actor that just crossed a border).
       if (near(k.toLowerCase())) return undefined;
+      if (this.othersCopyOnly(player, k, cellKey, ref.key)) continue; // finding 1990
       streamed = true;
     }
     if (streamed) {

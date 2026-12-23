@@ -93,7 +93,7 @@ interface CombatCtx {
   // OT3-267: is this ref in the attacker's phase of the cell (worldstate.ts refPresentFor)?
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-566: the holder streams this actor in another cell, not the claimed one (worldstate). */
-  actorElsewhere?(cellKey: string, refKey: string): boolean;
+  actorElsewhere?(cellKey: string, refKey: string, player?: Player): boolean;
   // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
   // variantRouteFor); undefined = the original, phase-checked as before.
   variantRouteFor?(p: Player, cellKey: string, refKey: string): string | undefined;
@@ -396,7 +396,7 @@ export class Combat {
     }
     // OT3-566: the claimed cell must be where the actor is. The peer finds the victim by RefNum
     // wherever it is loaded, so a client naming its own cell and a far NPC's ref hit that NPC.
-    if (!attacker.system && target.ref.kind === 'ref' && this.ctx.actorElsewhere?.(target.cellKey, target.ref.key) === true) {
+    if (!attacker.system && target.ref.kind === 'ref' && this.ctx.actorElsewhere?.(target.cellKey, target.ref.key, attacker) === true) {
       this.drop(attacker, name, 'target actor is in another cell');
       return null;
     }
