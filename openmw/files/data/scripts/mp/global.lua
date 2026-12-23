@@ -2144,7 +2144,7 @@ net.onProfileResult = function(msg)
     toPlayer('MP_ProfileResult', { ok = msg.ok == true, error = msg.error or '' })
 end
 
--- OT3-1063 finding 1911: WHO IS WALKED (lodNearMaxAvatars) is chosen from everybody in view, four times a second, not from whoever happened to be
+-- OT3-1063 finding 1911: WHO IS WALKED (lodNearMaxAvatars) is chosen from everybody in view who moves, four times a second, not from whoever happened to be
 -- in the batch: a batch holds only those who moved, so the choice changed with it. The party comes first, then friends,
 -- then the nearest (as with the names, finding 1705). Whoever has a place counts a fifth nearer (as at the display cap,
 -- OT3-2773), or two at the same distance took it from each other in turns, and stopped and ran in turns with it.
@@ -2159,7 +2159,8 @@ function kit.chooseNear(now, origin, cap, midR2)
     for id in pairs(puppets) do
         local l = lastPose[id]
         local d2 = l and (l.x - origin.x) ^ 2 + (l.y - origin.y) ^ 2 + (l.z - origin.z) ^ 2
-        if d2 and d2 <= midR2 then
+        -- Who has not moved for two seconds needs no place: in a square nearly everybody stands, and they kept it from who walks.
+        if d2 and d2 <= midR2 and now - (l.moved or 0) < 2 then
             n = n + 1
             list[n] = id
             if c.set[id] then d2 = d2 * 0.64 end
@@ -2218,6 +2219,7 @@ kit.sendPose = actors.sendPose -- finding 1406: in this frame, unless the body i
 function kit.notePose(id, e)
     local l = lastPose[id]
     if not l then l = {}; lastPose[id] = l end
+    if l.x ~= e.x or l.y ~= e.y or l.z ~= e.z then l.moved = core.getRealTime() end -- (kit.chooseNear)
     l.x, l.y, l.z = e.x, e.y, e.z
     if e.yaw then l.yaw, l.pitch, l.flags = e.yaw, e.pitch, e.flags end
 end

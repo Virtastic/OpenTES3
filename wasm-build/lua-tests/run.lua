@@ -10735,7 +10735,7 @@ do
   local mkR = r0 and r1 and s0 and loadstring('local puppets, puppetBodies, lastPose, lastFlags, jumpEdges, tierSeen, plateState, spawnPuppet, mpR = ...\n'
     .. "local kit, net, mp, actors = { near = {} }, { playerId = 1, flags = {} }, mpR, {}\n"
     .. aR:sub(s0, select(2, aR:find('\nend\n', s0, true)))
-    .. "local isChargenCell, ownCellKeyCache = function() return false end, '0,0'\n"
+    .. "local isChargenCell, ownCellKeyCache = function() return false end, '0,0'\nlocal core = { getRealTime = function() return 12.5 end }\n"
     .. "local TIER_NEAR, TIER_MID, TIER_FAR = 0, 1, 2\nlocal TIER_NAME = { [0] = 'near', [1] = 'mid', [2] = 'far' }\n"
     .. g:sub(r0, r1) .. '\nreturn kit')
   check('MP_MoveBatch routes a pose where this test expects it', mkR ~= nil)

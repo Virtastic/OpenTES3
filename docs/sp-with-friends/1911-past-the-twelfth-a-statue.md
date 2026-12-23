@@ -10,7 +10,8 @@
 - **Reproduce:** twenty people in one square, some of them walking.
 - **Who:** everybody where more than twelve players stand together. **Severity:** high in a crowd (looks only).
 - **Live:** yes, in the build that is live (8093645c).
-- **Fix:** who is not walked still turns, looks, sneaks and draws. The twelve are chosen four times a second from everybody in view: the party, then friends,
+- **Fix:** who is not walked still turns, looks, sneaks and draws. The twelve are chosen four times a second from everybody in view who has moved in the last two seconds
+  (review: without that, twelve people who stood in a square kept the places, and the only one who walked through was moved in steps): the party, then friends,
   then the nearest (the order of the names, finding 1705), and whoever has a place counts a fifth nearer, as at the display cap (OT3-2773).
   The simulator no longer sorts players for tiers its avatars do not have.
 - **Left:** the thirteenth still moves in steps where the page has no time for more (finding 1912).

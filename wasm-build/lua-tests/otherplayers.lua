@@ -99,33 +99,52 @@ function M.checks(check)
   check('1911: global.lua chooses who is walked from everybody there', choose ~= nil)
   if choose then
     local puppets, last, party, friends = {}, {}, {}, {}
-    local kit = run('local puppets, lastPose, plateState, partyOf = ...\nlocal kit = { near = { at = -1, set = {}, list = {}, key = {}, n = 0, cap = 0 } }\n'
+    local clock = 0
+    local kit = run('local puppets, lastPose, plateState, partyOf, core = ...\nlocal kit = { near = { at = -1, set = {}, list = {}, key = {}, n = 0, cap = 0 } }\n'
       .. "local require = function() return { inParty = function(id) return partyOf[id] == true end } end\n"
-      .. choose .. '\nreturn kit')(puppets, last, { titles = friends }, party)
+      .. note .. '\n' .. choose .. '\n' .. piece(src, 'function kit.isNear(') .. '\nreturn kit')(puppets, last, { titles = friends }, party,
+      { getRealTime = function() return clock end })
+    -- Everybody in `ids` takes a step, the others stand (the server says nothing of who stands).
+    local function step(at, ids, dy) clock = at; for _, id in ipairs(ids) do kit.notePose(id, { x = last[id].x, y = (last[id].y or 0) + (dy or 0.01), z = 0, yaw = 0, flags = 0 }) end end
+    local all = {}
+    for id = 1, 20 do all[id] = id end
     local me = { x = 0, y = 0, z = 0 }
     for id = 1, 20 do puppets[id] = {}; last[id] = { x = id * 50, y = 0, z = 0 } end
     local function who() local o = {}; for id = 1, 30 do if kit.near.set[id] then o[#o + 1] = id end end return table.concat(o, ' ') end
+    step(0, all)
     kit.chooseNear(0, me, 12, 8192 ^ 2)
     check('1911: with strangers only, the twelve nearest', who() == '1 2 3 4 5 6 7 8 9 10 11 12', who())
     party[19], friends[20] = true, { friend = true }
+    step(1, all)
     kit.chooseNear(1, me, 12, 8192 ^ 2)
     check('1911: a party member and a friend behind them are among the twelve', who() == '1 2 3 4 5 6 7 8 9 10 19 20', who())
+    step(2, all)
     kit.chooseNear(2, me, 1, 8192 ^ 2)
     check('1911: ...the party before the friend', who() == '19', who())
     party[19], friends[20] = nil, nil
+    step(3, all)
     kit.chooseNear(3, me, 12, 8192 ^ 2)
     last[13].x = 595 -- a step nearer than the twelfth
+    step(4, all)
     kit.chooseNear(4, me, 12, 8192 ^ 2)
     check('1911: two at the same distance do not take the place from each other in turns', who() == '1 2 3 4 5 6 7 8 9 10 11 12', who())
     last[13].x = 400
+    step(5, all)
     kit.chooseNear(5, me, 12, 8192 ^ 2)
     check('1911: ...one who comes clearly nearer does', kit.near.set[13] == true and not kit.near.set[12], who())
     last[1].x = 9000
+    step(6, all)
     kit.chooseNear(6, me, 30, 8192 ^ 2)
     check('1911: nobody past the mid radius', not kit.near.set[1] and kit.near.set[20] == true, who())
     last[1].x = 50
     kit.chooseNear(6.1, me, 30, 8192 ^ 2)
     check('1911: chosen four times a second at most', not kit.near.set[1])
+    -- Finding 1911, review: a place is for walking, and who stands needs none. In a square nearly everybody stands.
+    kit.near.set, kit.near.at = {}, -1
+    for t = 10, 20, 0.2 do step(t, { 18 }, 5); kit.chooseNear(t, me, 12, 8192 ^ 2) end
+    check('1911: the only one who walks through a crowd that stands is walked, not moved in steps', kit.isNear(18, 900 ^ 2, 8192 ^ 2) == true, who())
+    step(20.1, { 3 }, 5)
+    check('1911: ...and who sets off then takes a free place at once', kit.isNear(3, 150 ^ 2, 8192 ^ 2) == true, who())
   end
   print('OT3-1063 1913: what is sent of how a player stands')
   local psrc = read('./openmw/files/data/scripts/mp/player.lua')
