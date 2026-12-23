@@ -19,6 +19,6 @@
 - **Proof:** `wasm-build/shadowfit-hosttest` (run by `server/test/shadowfit.test.ts`): sun moving, player standing, turning and walking, all hours: at most 0.021 texel
   a frame within 200 units of the player, no jump anywhere. The old way in the same test: red. The old cases (sun at rest) hold: 1e-10 texel. The cascades'
   crops follow the base's grid.
-- **What stays:** the grid still turns, so 1,000 units away it moves by up to 0.085 texel a frame at noon. That comes with a map whose axes follow the sun.
+- **What stays:** round noon an edge a few metres off still steps once or twice a second (finding 2167). The grid still turns, so 1,000 units away it moves by up to 0.085 texel a frame at noon. That comes with a map whose axes follow the sun.
 - **For who compares pictures:** a door, a teleport or a step over 2,048 units lays the grid out from zero again, so the same place under the same sun gives the
   same map. After walking about under a moving sun the edges of two page loads may differ by a part of a texel.
