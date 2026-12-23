@@ -218,6 +218,17 @@ namespace MWMP
     void setAvatarKnownWerewolf(ESM::RefNum ref, bool on);
     bool isAvatarKnownWerewolf(ESM::RefNum ref);
 
+    /** Finding 1781: true while a login puts a stored werewolf back into their form. A save game does that without
+     *  asking who is watching; here it is the transformation itself, whose witnesses make a known werewolf. */
+    bool isWolfFormRestoring();
+    struct WolfFormRestore
+    {
+        explicit WolfFormRestore(bool on);
+        ~WolfFormRestore();
+        WolfFormRestore(const WolfFormRestore&) = delete;
+        WolfFormRestore& operator=(const WolfFormRestore&) = delete;
+    };
+
     /** OT3-1063 finding 620: the actors (record id -> Fight value) this avatar's character has calmed
      *  from afar: a dialogue-started script's SetFight on NPCs of another cell (the player's own side at
      *  Shishi and Odirniran). getFightTerm uses the value in place of a higher base Fight toward this

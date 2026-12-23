@@ -2559,7 +2559,7 @@ local function applyPhase2(record)
     -- player record and would undo it) AND after the base writes above, or the snapshot is
     -- of the chargen defaults and the dawn revert leaves negative modifiers (backlog #153).
     if record.appearance and record.appearance.isWerewolf == true then
-        pcall(function() NPC.setWerewolf(self, true) end)
+        pcall(function() NPC.setWerewolf(self, true, true) end) -- finding 1781: restored, not changed before witnesses
     end
     -- Seed every diff cache from the just-applied state: the first broadcast tick after a
     -- restore must see "no change" (server already holds this snapshot). Appearance is the

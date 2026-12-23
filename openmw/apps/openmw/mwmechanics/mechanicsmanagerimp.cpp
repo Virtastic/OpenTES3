@@ -2351,6 +2351,10 @@ namespace MWMechanics
 
             windowManager->setWerewolfOverlay(werewolf);
 
+            // Finding 1781: a login as the wolf changes nobody before anybody's eyes.
+            if (MWMP::isWolfFormRestoring())
+                return;
+
             // Witnesses of the player's transformation will make them a globally known werewolf
             std::vector<MWWorld::Ptr> neighbors;
             const MWWorld::Store<ESM::GameSetting>& gmst

@@ -597,6 +597,26 @@ namespace MWMP
 
     namespace
     {
+        bool sWolfFormRestoring = false; // finding 1781
+    }
+
+    WolfFormRestore::WolfFormRestore(bool on)
+    {
+        sWolfFormRestoring = on;
+    }
+
+    WolfFormRestore::~WolfFormRestore()
+    {
+        sWolfFormRestoring = false;
+    }
+
+    bool isWolfFormRestoring()
+    {
+        return sWolfFormRestoring;
+    }
+
+    namespace
+    {
         std::unordered_map<ESM::RefNum, std::map<ESM::RefId, int>, RefNumHash, RefNumEq>& calmsOfAvatars()
         {
             static std::unordered_map<ESM::RefNum, std::map<ESM::RefId, int>, RefNumHash, RefNumEq> s;

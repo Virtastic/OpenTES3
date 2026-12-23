@@ -2790,7 +2790,10 @@ do
     magic.spells.records[GLORY] = { type = 1, effects = { { id = 'fortifyhealth', magnitudeMin = 10 } } }
     local wolf, turn = already == true, false
     e.types.NPC.isWerewolf = function() return wolf end
-    e.types.NPC.setWerewolf = function(_, on) turn = on end
+    e.types.NPC.setWerewolf = function(_, on, restored)
+      turn = on
+      check('finding 1781: a login puts the form back; it is no transformation somebody can witness', on == true and restored == true)
+    end
     local id = require('scripts.mp.identity')
     id.applyRecord({ appearance = { race = 'nord', head = 'h', hair = 'x', isMale = true, class = 'nightblade', name = 'w', isWerewolf = true },
       stats = { level = 20, dynamic = { hp = doc, mp = { c = 60, b = 60 }, ft = { c = 100, b = 180 } } }, spells = { GLORY } })

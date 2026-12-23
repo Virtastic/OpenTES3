@@ -33,3 +33,15 @@ test('the werewolf-witness loop skips avatars and other players\' puppets', { sk
   srcMatch(hpp, /bool isPlayerPuppet\(ESM::RefNum ref\);/);
   srcMatch(hpp, /bool isAvatar\(ESM::RefNum ref\);/);
 });
+
+// Finding 1781: a login (or a reload) as the wolf puts the stored form back through the same call. Whoever stood near then "saw the
+// transformation": a known werewolf, and a bounty of 1000, for a change nobody had seen. A save game restores the form without it.
+test('finding 1781: a login as the wolf has no witnesses', { skip }, () => {
+  const cpp = readFileSync(CPP, 'utf8');
+  const loop = cpp.indexOf('// Witnesses of the player\'s transformation will make them a globally known werewolf');
+  const out = cpp.search(/if \(MWMP::isWolfFormRestoring\(\)\)\s*return;/);
+  assert.ok(out >= 0 && out < loop, 'a restored form returns before the witnesses');
+  assert.ok(cpp.lastIndexOf('setWerewolfOverlay(werewolf);', loop) < out, 'and after everything the form itself needs');
+  srcMatch(readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwlua', 'types', 'npc.cpp'), 'utf8'), /const MWMP::WolfFormRestore quiet\(restored\);/);
+  srcMatch(readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'identity.lua'), 'utf8'), /NPC\.setWerewolf\(self, true, true\)/);
+});
