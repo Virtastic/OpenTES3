@@ -7447,7 +7447,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                (async function(){
                  var got; try { got=(await (await api('/locker/files')).json()).files; } catch(e){ got=null; }
                  await reseat();
-                 setTimeout(function(){ wiz.hide(); resolve(got||[]); }, 800);
+                 // Finding 1545: no answer to this is not "nothing arrived": the server took every file on the list.
+                 if (!Array.isArray(got)) got=have.map(function(n){ return { name:n }; });
+                 setTimeout(function(){ wiz.hide(); resolve(got); }, 800);
                })();
              }
              // ASK FOR THE SEAT AGAIN. The launcher opened this player's world BEFORE the boot,
@@ -7705,15 +7707,19 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // What the optional flag changes is that the offer is DECLINABLE, not that it stops
            // being made: `missingReq` is what may hold the player here against their will.
            var missingReq = missing.filter(needs);
+           // Finding 1545: nor does "no answer" prove the files: with an earlier upload in the library the game went on to the
+           // hosted copy, and a player who had not proven them read "Your session has ended".
+           if (neededFailed) {
+             if (neededFailed === 'HTTP 401') return signedOut(neededFailed);
+             return lockerStop('Could not check your game files',
+               'The server could not say which files it needs. Wait a minute, then reload to try again.', neededFailed);
+           }
            if (lkInvited){
              append('[locker] ' + (lkGrant === 'invited' ? 'invited account' : 'hosted-files grant (' + lkGrant + ')')
                + ': this server provides the game files.');
            } else if (!files || !files.length){
-             if (!needed.length) {
-               if (neededFailed === 'HTTP 401') return signedOut(neededFailed);
-               return lockerStop('Could not check your game files',
-                 'The server could not say which files it needs. Wait a minute, then reload to try again.', neededFailed || 'empty list');
-             }
+             if (!needed.length) return lockerStop('Could not check your game files',
+               'The server could not say which files it needs. Wait a minute, then reload to try again.', 'empty list');
              append('[locker] first visit — showing the upload wizard.');
              try { files = await runWizard(needed, []); } catch(e){ return lockerStop('Your files were not sent',
                'Something went wrong on the way to the server. Check your internet connection, then reload to try again.', e && e.message || e); }

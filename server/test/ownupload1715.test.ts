@@ -72,6 +72,14 @@ test('1715: too many tries, and a sign-in that ran out, are said as such', opts,
   }
 });
 
+test('1545: every file arrived, and the list asked for afterwards has no answer: the game goes on', opts, async () => {
+  for (const list of ['broken', { status: 502 }, { status: 429, body: { error: 'slow_down' } }] as Reply[]) {
+    const w = wizard((what) => (what === 'files' ? list : {}));
+    await w.pick();
+    assert.equal((w.out.v as unknown[] | undefined)?.length, NEED.length, 'not "No Morrowind files found"');
+  }
+});
+
 test('1717: the check that finds no answer does not open the upload; one that finds a grant goes on', opts, async () => {
   const from = html.indexOf('         (async function(){\n           var files;'), end = "           'Something went wrong. Reload to try again.', e && e.message || e); });";
   const src = html.slice(from, html.indexOf(end, from) + end.length);
@@ -91,6 +99,9 @@ test('1717: the check that finds no answer does not open the upload; one that fi
   assert.deepEqual(await run({ status: 500, body: { error: 'internal' } }, need({ owned: false })), ['The server did not answer'], 'a refusal has no list either');
   assert.deepEqual(await run({ status: 401, body: { error: 'sign_in_first' } }, need({ owned: false })), ['signed out']);
   assert.deepEqual(await run(list, 'down'), ['Could not check your game files']);
+  const old = { status: 200, body: { files: [{ name: 'Morrowind.esm' }] } }; // finding 1545: uploaded once, perhaps not proven
+  assert.deepEqual(await run(old, 'down'), ['Could not check your game files']);
+  assert.deepEqual(await run(old, { status: 401, body: {} }), ['signed out']);
   assert.deepEqual(await run(list, need({ owned: true, grant: 'invited' })), ['hosted']);
   assert.equal((await run(list, need({ owned: false })))[0], 'UPLOAD', 'an answer decides');
 });
