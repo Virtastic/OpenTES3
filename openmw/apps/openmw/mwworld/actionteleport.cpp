@@ -46,14 +46,15 @@ namespace MWWorld
         // Finding 025: vanilla leaves the followers where they stood on Recall and the
         // Interventions; on the sim peer the avatar's followers are carried by global.lua, which
         // must be told this move was not a door or travel. Asked before the move: the player's
-        // Ptr changes with its cell.
+        // Ptr changes with its cell. Finding 1881: a door or a trip is noted too, for the hatches and ladders that lead
+        // a few steps on in the same room.
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        const bool lonePlayer = !mTeleportFollowers && actor == world->getPlayerPtr();
+        const bool isPlayer = actor == world->getPlayerPtr();
 
         teleport(actor);
 
-        if (lonePlayer)
-            MWMP::noteSelfLoneTeleport(world->getPlayerPtr());
+        if (isPlayer)
+            MWMP::noteSelfTeleport(world->getPlayerPtr(), mTeleportFollowers);
     }
 
     void ActionTeleport::teleport(const Ptr& actor)

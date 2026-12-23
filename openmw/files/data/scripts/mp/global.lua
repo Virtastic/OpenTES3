@@ -3293,7 +3293,7 @@ local eventHandlers = {
                 local sameCell = prevCell == data.cellKey
                 local walked = (sameCell or (parseExteriorKey(prevCell) ~= nil and parseExteriorKey(data.cellKey) ~= nil))
                     and (from - util.vector3(data.x, data.y, data.z)):length2() <= 256 * 256 -- player.lua SNAP_DIST
-                if walked then return end
+                if walked and data.door ~= true then return end -- finding 1881: a hatch in one room is a door
                 -- COMPANIONS COME THROUGH THE DOOR TOO. The engine only carries followers
                 -- of a PLAYER across cells; this avatar is an NPC to it, so its follower
                 -- would be left standing at the door for everyone. Same move, same spot.

@@ -2259,7 +2259,7 @@ do
     and ob:find("if pending.sent ~= open then sendAddressed('DoorState', obj, { open = open }) end", 1, true) ~= nil
     and ob:find('pending.sent ~= data.open', 1, true) ~= nil)
   check('global.lua does not follow-teleport across an exterior border the body walked (200)',
-    g:find('if walked then return end', 1, true) ~= nil
+    g:find('if walked and data.door ~= true then return end', 1, true) ~= nil
     and g:find('parseExteriorKey(prevCell) ~= nil and parseExteriorKey(data.cellKey) ~= nil', 1, true) ~= nil)
   check('identity.lua diffs active effects at 0.1 s (201)',
     idn:find('active = 0.1, activesSave = 10.0 }', 1, true) ~= nil)
@@ -3427,7 +3427,7 @@ do
   check('wired: player.lua drains mp.takeSelfScriptMove every frame and names the cause on the jump',
     pl:find('pcall(mp.takeSelfScriptMove)', 1, true) ~= nil
     and pl:find('shared.scriptJumpCause(selfScriptMove, key, pos.x, pos.y, pos.z, now)', 1, true) ~= nil
-    and pl:find('script = scriptCause, alone = alone })', 1, true) ~= nil)
+    and pl:find('script = scriptCause, alone = alone, door = hop })', 1, true) ~= nil)
 end
 
 -- OT3-348: the peer judges an avatar by its owner's PCKnownWerewolf (AvatarState.kw, AvatarKnownWerewolf).
@@ -5191,7 +5191,7 @@ do
   check('MP_PlayerCellChange treats a same-cell snap within SNAP_DIST as walked',
     g:find('local sameCell = prevCell == data.cellKey', 1, true) ~= nil
     and g:find('local walked = (sameCell or (parseExteriorKey(prevCell) ~= nil and parseExteriorKey(data.cellKey) ~= nil))\n                    and (from - util.vector3(data.x, data.y, data.z)):length2() <= 256 * 256', 1, true) ~= nil
-    and g:find('if walked then return end', 1, true) ~= nil)
+    and g:find('if walked and data.door ~= true then return end', 1, true) ~= nil)
   -- OT3-1002 (s340 on 0ed264dd): A's 400 u stride was a follow-teleport, and its carry put the
   -- escort guide, waiting 527 u ahead, back on A's landing (-12529,-68358): it stood 45 s 36 u
   -- from A. An open-world jump within FOLLOW_RANGE leaves the followers to walk.
@@ -5246,10 +5246,10 @@ do
       and sh.loneJump(lone, '-2,2', caldera.x + 400, caldera.y, caldera.z, 10.2) == false
       and sh.loneJump(nil, '-2,2', caldera.x, caldera.y, caldera.z, 10.2) == false)
     local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
-    check('finding 025: player.lua drains mp.takeSelfLoneTeleport and sends `alone` on the jump it explains',
-      pl:find('local okL, l = pcall(mp.takeSelfLoneTeleport)', 1, true) ~= nil
-      and pl:find('local alone = shared.loneJump(selfLoneTeleport, key, pos.x, pos.y, pos.z, now) or nil', 1, true) ~= nil
-      and pl:find('script = scriptCause, alone = alone })', 1, true) ~= nil)
+    check('finding 025: player.lua drains mp.takeSelfTeleport and sends `alone` on the jump it explains',
+      pl:find('local okL, l = pcall(mp.takeSelfTeleport)', 1, true) ~= nil
+      and pl:find('local alone = shared.loneJump(selfTeleport, key, pos.x, pos.y, pos.z, now) or nil', 1, true) ~= nil
+      and pl:find('script = scriptCause, alone = alone, door = hop })', 1, true) ~= nil)
   end
   -- #138: revive in place through the per-actor resurrect (#293), on the peer and on clients.
   check('revivePuppet resurrects the standing body, moves it to the pose, clears the dead latch and pushes the bars',
@@ -36622,6 +36622,31 @@ do
   end
   check('finding 1880: the carry reads the leader\'s cell before it moves',
     g:find('local fromCell = p.obj.cell', 1, true) ~= nil and g:find('canFollowThroughDoor(follower.obj, from, dest, fromCell)', 1, true) ~= nil)
+end
+
+-- OT3-1063 finding 1881: a companion stayed under the hatch its leader climbed through: a load door that leads less than
+-- 256 u on in the same room was announced to nobody.
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  local room = 'balmora, guild of fighters'
+  local hatch = { cellKey = room, x = 0, y = 50, z = 160, carries = true, at = 10 }
+  check('finding 1881: the rule is there', type(sh.doorHop) == 'function')
+  if type(sh.doorHop) == 'function' then
+    check('finding 1881: a hatch in the same room is a door however short', sh.doorHop(hatch, room, 0, 50, 150, 10.1) == true)
+    check('finding 1881: ...not a Recall, not another room, not once we have walked on or a second later',
+      sh.doorHop({ cellKey = room, x = 0, y = 50, z = 160, carries = false, at = 10 }, room, 0, 50, 160, 10.1) == false
+      and sh.doorHop(hatch, 'balmora, temple', 0, 50, 160, 10.1) == false
+      and sh.doorHop(hatch, room, 0, 150, 160, 10.1) == false
+      and sh.doorHop(hatch, room, 0, 50, 160, 11.5) == false and sh.doorHop(nil, room, 0, 50, 160, 10) == false)
+    check('finding 1881: a door is never taken for a Recall (finding 025)', sh.loneJump(hatch, room, 0, 50, 160, 10.1) == false)
+    check('finding 1881: the followers are carried on it',
+      sh.carriesFollowers(room, room, { x = 0, y = 0, z = 0 }, { x = 0, y = 50, z = 160, door = true }) == true)
+  end
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('finding 1881: the page announces it, the simulator moves the body and its followers for it',
+    pl:find('if hop then jumped = true end', 1, true) ~= nil and gl:find('if walked and data.door ~= true then return end', 1, true) ~= nil)
 end
 
 -- OT3-1063 finding 381: THE FALLBACK POSE PATH HOLDS NO SWING IN A MENU. poseFlags (the client's own

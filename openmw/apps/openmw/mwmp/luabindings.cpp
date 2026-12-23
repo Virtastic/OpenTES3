@@ -1606,13 +1606,15 @@ namespace MWMP
             out["z"] = move.mPos[2];
             return out;
         };
-        // Finding 025: the latest follower-less teleport of the local player (Recall, an
-        // Intervention) since the last take, or nil: {cellKey=, x=, y=, z=}. player.lua drains it.
-        api["takeSelfLoneTeleport"] = [](sol::this_state state) -> sol::object {
-            const MWMP::SelfScriptMove move = MWMP::takeSelfLoneTeleport();
+        // Findings 025, 1881: the latest teleport of the local player by the engine since the last take, or nil:
+        // {cellKey=, x=, y=, z=, carries=}. carries: false = Recall, an Intervention; true = a load door, a paid trip.
+        // player.lua drains it.
+        api["takeSelfTeleport"] = [](sol::this_state state) -> sol::object {
+            const MWMP::SelfScriptMove move = MWMP::takeSelfTeleport();
             if (!move.mSet)
                 return sol::nil;
             sol::table out(state, sol::create);
+            out["carries"] = move.mCarries;
             out["cellKey"] = move.mCellKey;
             out["x"] = move.mPos[0];
             out["y"] = move.mPos[1];

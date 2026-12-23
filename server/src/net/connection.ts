@@ -2307,6 +2307,8 @@ export class Connection implements Peer {
     // Finding 025: a Recall or an Intervention of the player (the engine left the followers
     // behind). Only ever makes the peer carry fewer followers, so it is taken as said.
     const alone = !this.isSystem && body instanceof Map && body.get('alone') === true;
+    // Finding 1881: a load door that leads a few steps on in the same room (a hatch). Only makes the peer carry the followers.
+    const hatch = !this.isSystem && body instanceof Map && body.get('door') === true && player.cellKey === cellKey;
     if (
       typeof cellKey !== 'string' || cellKey.length === 0 || cellKey.length > 128 ||
       typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number' ||
@@ -2539,7 +2541,7 @@ export class Connection implements Peer {
       if (p.id !== player.id && p.system !== true && !cellsVisible(p.cellKey, cellKey) && !cellsVisible(p.cellKey, oldCell)) continue;
       // OT3-207: the peer tags the avatar with the mover's phase for the new cell.
       const phase = p.system === true && player.system !== true ? this.ctx.world.avatarPhaseKey(player, cellKey) : undefined; // OT3-273: the world they see there
-      const lone = p.system === true && (alone || entersSealedPlace(oldCell, cellKey)) ? { alone: true } : {}; // findings 025, 814: the peer's carry
+      const lone = p.system === true && (alone || entersSealedPlace(oldCell, cellKey)) ? { alone: true } : p.system === true && hatch ? { door: true } : {}; // findings 025, 814, 1881: the peer's carry
       p.peer.sendEvent('PlayerCellChange', phase === undefined ? { id: player.id, cellKey, x, y, z, ...lone } : { id: player.id, cellKey, x, y, z, phase, ...lone });
       // OT3-59: whoever the mover has just come into view of learns how they look now (looks
       // are not broadcast world-wide).

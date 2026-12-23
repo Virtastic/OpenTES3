@@ -534,7 +534,7 @@ local SNAP_COOLDOWN_S = 2.0
 local teleportSeq = nil
 local lastOwnPos = nil -- teleport (single-frame jump) detector; see PlayerCellChange below
 local selfScriptMove = nil -- OT3-349: the last script move of us (mp.takeSelfScriptMove), with `at`
-local selfLoneTeleport = nil -- finding 025: our last follower-less teleport (mp.takeSelfLoneTeleport), with `at`
+local selfTeleport = nil -- findings 025, 1881: the engine's last teleport of us (mp.takeSelfTeleport), with `at`
 -- WHERE WE ANNOUNCED WE WENT, and until when a sample from anywhere else is stale. The input
 -- sequence alone cannot tell: a sample the peer produced BEFORE it applied our teleport still
 -- acknowledges inputs we sent after it, so it passed as fresh, sat 900 units from us, and
@@ -851,11 +851,13 @@ local function movementTick()
             core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z, script = m.script })
         end
     end
-    -- Finding 025: a Recall / Intervention of us (the engine leaves the followers behind).
-    if mp.takeSelfLoneTeleport then
-        local okL, l = pcall(mp.takeSelfLoneTeleport)
-        if okL and type(l) == 'table' then l.at = now; selfLoneTeleport = l end
+    -- Finding 025: a Recall / Intervention of us (the engine leaves the followers behind). Finding 1881: or a load door.
+    if mp.takeSelfTeleport then
+        local okL, l = pcall(mp.takeSelfTeleport)
+        if okL and type(l) == 'table' then l.at = now; selfTeleport = l end
     end
+    local hop = not jumped and key == lastCellKey and shared.doorHop(selfTeleport, key, pos.x, pos.y, pos.z, now) or nil
+    if hop then jumped = true end
     -- NEVER ANNOUNCE THE ORIGIN. The engine reports (0,0,0) for a frame or two before the
     -- player is actually placed in the world, and the join-time cell change is sent the
     -- instant we are Joined -- so a player who then STANDS STILL leaves the server holding
@@ -887,9 +889,9 @@ local function movementTick()
         end
         local scriptCause = jumped and shared.scriptJumpCause(selfScriptMove, key, pos.x, pos.y, pos.z, now) or nil
         if scriptCause then selfScriptMove = nil end
-        local alone = shared.loneJump(selfLoneTeleport, key, pos.x, pos.y, pos.z, now) or nil
-        if alone then selfLoneTeleport = nil end
-        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause, alone = alone })
+        local alone = shared.loneJump(selfTeleport, key, pos.x, pos.y, pos.z, now) or nil
+        if alone or selfTeleport and selfTeleport.carries then selfTeleport = nil end
+        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause, alone = alone, door = hop })
         if travelWatch and (not travelWatch.until_ or now < travelWatch.until_) then
             -- Finding 152: only a trip the window SOLD (gold left, no script or lone jump).
             local drop = travelWatch.gold - goldCount()

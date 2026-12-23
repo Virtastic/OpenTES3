@@ -475,15 +475,26 @@ end
 
 -- Finding 025: RECALL AND THE INTERVENTIONS LEAVE THE FOLLOWERS BEHIND, as vanilla does
 -- (ActionTeleport's teleportFollowers is false for them, true for a door and for travel). The
--- client's engine notes such a move of the player (mp.takeSelfLoneTeleport, with `at` = when it
+-- client's engine notes such a move of the player (mp.takeSelfTeleport, with `at` = when it
 -- was taken); it explains the jump it is declaring when it is recent (SCRIPT_MOVE_S), in the same
 -- cell and put the player within SNAP of where they now are. The jump's PlayerCellChange then
 -- says `alone`, and the peer does not carry the avatar's followers (shared.carriesFollowers).
 function shared.loneJump(lone, cellKey, x, y, z, now)
-    if type(lone) ~= 'table' or type(lone.at) ~= 'number' or now - lone.at > shared.SCRIPT_MOVE_S then return false end
+    if type(lone) ~= 'table' or lone.carries == true or type(lone.at) ~= 'number' or now - lone.at > shared.SCRIPT_MOVE_S then return false end
     if lone.cellKey ~= cellKey or type(lone.x) ~= 'number' or type(lone.y) ~= 'number' or type(lone.z) ~= 'number' then return false end
     local dx, dy, dz = x - lone.x, y - lone.y, z - lone.z
     return dx * dx + dy * dy + dz * dz <= 256 * 256
+end
+
+-- Finding 1881: A HATCH OR A LADDER INSIDE ONE ROOM IS A DOOR, HOWEVER SHORT. 36 load doors lead 130 to 500 u on in their
+-- own cell (the Balmora fighters' hall, houses in Pelagiad). A move under SNAP_DIST is announced to nobody, and the body on
+-- the peer follows our poses, so the followers were never carried: they stood a floor below with no way up. `move` is
+-- the engine's note of a teleport that brings followers; it is this frame's move when we stand where it put us.
+function shared.doorHop(move, cellKey, x, y, z, now)
+    if type(move) ~= 'table' or move.carries ~= true or type(move.at) ~= 'number' or now - move.at > shared.SCRIPT_MOVE_S then return false end
+    if move.cellKey ~= cellKey or type(move.x) ~= 'number' or type(move.y) ~= 'number' or type(move.z) ~= 'number' then return false end
+    local dx, dy, dz = x - move.x, y - move.y, z - move.z
+    return dx * dx + dy * dy + dz * dz <= 64 * 64
 end
 
 -- Does the peer carry a leader's followers along on this move? Not on a lone teleport (finding

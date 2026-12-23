@@ -1022,16 +1022,19 @@ namespace MWMP
         std::string mScript;
         std::string mCellKey;
         float mPos[3] = { 0.f, 0.f, 0.f };
+        bool mCarries = false; // noteSelfTeleport: the followers come along
     };
     void noteSelfScriptMove(const MWWorld::Ptr& player);
     SelfScriptMove takeSelfScriptMove();
     /** Finding 025 (CLIENT): the engine moved the LOCAL PLAYER with an ActionTeleport that leaves
      *  the followers behind (teleportFollowers false: Recall, Almsivi / Divine Intervention, COC,
-     *  COE, the void reset). Where it put the player is kept until taken (mp.takeSelfLoneTeleport);
+     *  COE, the void reset). Where it put the player is kept until taken (mp.takeSelfTeleport);
      *  player.lua marks the jump's PlayerCellChange `alone`, and the peer then does not carry the
-     *  avatar's followers (global.lua), as vanilla leaves them where they stood. mScript unused. */
-    void noteSelfLoneTeleport(const MWWorld::Ptr& player);
-    SelfScriptMove takeSelfLoneTeleport();
+     *  avatar's followers (global.lua), as vanilla leaves them where they stood. mScript unused.
+     *  Finding 1881: `carries` = one that brings them (a load door, a paid trip). A hatch that leads a few steps on in the
+     *  same room is no jump by its length, so nobody told the peer and they stayed a floor below. */
+    void noteSelfTeleport(const MWWorld::Ptr& player, bool carries);
+    SelfScriptMove takeSelfTeleport();
 }
 
 #endif

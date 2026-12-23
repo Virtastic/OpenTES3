@@ -3001,7 +3001,7 @@ namespace MWMP
     namespace
     {
         SelfScriptMove sSelfScriptMove;
-        SelfScriptMove sSelfLoneTeleport; // finding 025
+        SelfScriptMove sSelfTeleport; // findings 025, 1881
     }
 
     void noteSelfScriptMove(const MWWorld::Ptr& player)
@@ -3024,22 +3024,23 @@ namespace MWMP
         return out;
     }
 
-    void noteSelfLoneTeleport(const MWWorld::Ptr& player)
+    void noteSelfTeleport(const MWWorld::Ptr& player, bool carries)
     {
         if (!isClient() || player.isEmpty() || !player.isInCell())
             return;
         const ESM::Position& pos = player.getRefData().getPosition();
-        sSelfLoneTeleport.mSet = true;
-        sSelfLoneTeleport.mCellKey = cellKeyOf(*player.getCell());
-        sSelfLoneTeleport.mPos[0] = pos.pos[0];
-        sSelfLoneTeleport.mPos[1] = pos.pos[1];
-        sSelfLoneTeleport.mPos[2] = pos.pos[2];
+        sSelfTeleport.mSet = true;
+        sSelfTeleport.mCarries = carries;
+        sSelfTeleport.mCellKey = cellKeyOf(*player.getCell());
+        sSelfTeleport.mPos[0] = pos.pos[0];
+        sSelfTeleport.mPos[1] = pos.pos[1];
+        sSelfTeleport.mPos[2] = pos.pos[2];
     }
 
-    SelfScriptMove takeSelfLoneTeleport()
+    SelfScriptMove takeSelfTeleport()
     {
-        SelfScriptMove out = sSelfLoneTeleport;
-        sSelfLoneTeleport = SelfScriptMove();
+        SelfScriptMove out = sSelfTeleport;
+        sSelfTeleport = SelfScriptMove();
         return out;
     }
 }
