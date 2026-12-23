@@ -81,7 +81,7 @@ run('with ?part=0, whole pieces', async (g) => {
 
 test('1663: only with little memory, only once the game runs, and a part gives way to a piece that is being fetched', { skip }, () => {
   const src = readFileSync(join(process.cwd(), '..', 'play', 'streamfs.js'), 'utf8');
-  srcMatch(src, /started\(\) \{ startMax = 0; S\.partsOn = PART > 0 && \(LRU_MAX <= 48 \|\| !!PART_SET\); evict\(\); \}/);
+  srcMatch(src, /started\(\) \{ startMax = 0; S\.partsOn = PART > 0 && \(LRU_MAX <= 48 \|\| !!PART_SET\); evict\(\);/);
   srcMatch(src, /async function readPart\(m\) \{[\s\S]{0,200}if \(!pfFlight\.has\([^\n]+\n\s*wants\(1\);/);
 });
 

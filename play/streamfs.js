@@ -398,7 +398,7 @@
       // ones), so cell loads stalled even for players who had it all. The origin-private file
       // system with a synchronous handle in this worker reads a chunk in a few ms: one sparse file
       // per source file (chunk at its own offset) plus a flag byte per chunk, the flag written only
-      // after the data is flushed, so a write cut short reads as absent, never as wrong bytes.
+      // after the data is flushed (settleFile), so a write cut short reads as absent, never as wrong bytes.
       // Where it is not available (another tab holds the handles, an old browser) every call
       // answers "no" and the Cache API path below runs exactly as before. A chunk found there is
       // moved across as it is read (opfsAdopt).
@@ -431,7 +431,7 @@
       function opfsLeave(left) {
         opfsLeft = left;
         if (!left) return;
-        for (const f of opfsFiles.values()) f.then((o) => { if (o) { try { o.h.close(); o.m.close(); } catch (err) { /* already gone */ } } });
+        for (const f of opfsFiles.values()) f.then(opfsClose);
         opfsFiles.clear();
       }
       function opfsFile(pkey) {
@@ -447,7 +447,7 @@
         if (opfsFiles.size >= OPFS_OPEN) {
           const [oldKey, old] = opfsFiles.entries().next().value;
           opfsFiles.delete(oldKey);
-          old.then((o) => { if (o) { try { o.h.close(); o.m.close(); } catch (err) { /* already gone */ } } });
+          old.then(opfsClose);
         }
         f = (async () => {
           if (!opfsRoot) opfsRoot = await (await navigator.storage.getDirectory()).getDirectoryHandle('sfs-chunks-v1', { create: true });
@@ -459,7 +459,7 @@
           const flags = new Uint8Array(Math.max(64, m.getSize()));
           m.read(flags.subarray(0, m.getSize()), { at: 0 });
           if (!opfsSaid) { opfsSaid = true; postMessage({ store: 'file' }); }
-          return { h, m, flags };
+          return { h, m, flags, due: new Set() };
         })().catch((err) => {
           // No OPFS at all (no API, or blocked): off for the page. One file held by another tab:
           // only that file falls back.
@@ -509,13 +509,48 @@
           const i = start / chunk;
           if (i >= f.flags.length) { const g = new Uint8Array(Math.max(i + 1, f.flags.length * 2)); g.set(f.flags); f.flags = g; }
           if (f.h.write(buf, { at: start }) !== buf.length) return false;
-          f.h.flush();
-          f.flags[i] = 1;
-          f.m.write(f.flags.subarray(i, i + 1), { at: i });
-          f.m.flush();
+          f.flags[i] = 1; // there to be read from now on
+          f.due.add(i); unsettled.add(f);
+          lastPut = Date.now();
+          if (!dueCount++) dueSince = lastPut;
+          if (flushEach) settleFile(f);
+          else if (!settling) settle();
           return true;
         } catch (err) { return false; } // full, or the handle went away: the Cache API takes it
       }
+      // Finding 1664: THE GAME'S READS WAITED FOR THE DISK TO CONFIRM EVERY PIECE THAT WAS BEING STORED. A flush holds
+      // this worker (20 to 35 ms on an NVMe disk in use, up to 0.8 s), and it came after each piece fetched ahead: just
+      // when a border is near. A piece can be read as soon as it is written; its flag, which the next start goes by, is
+      // written once the data is flushed. In play that waits until nothing was read for 2 s and nothing stored for 10: by
+      // then the system has written most of it by itself (20 pieces: 0.4 s at once, mostly under 40 ms after 10 s). Without
+      // such a pause for 2 minutes: at the next 2 s without a read. A browser killed before that downloads those again.
+      // The flags need no flush of their own: one that is lost reads "absent". Behind the loading screen, and with
+      // ?storeflush=1, after each piece, as before: a download cut short is kept.
+      const SETTLE_READ = 2000, SETTLE_PUT = 10000, SETTLE_MS = 120000;
+      const unsettled = new Set(); // open files with pieces due
+      let dueCount = 0, dueSince = 0, lastPut = 0, settling = false, flushEach = true;
+      function settleFile(o) {
+        if (!o.due.size) return;
+        const due = [...o.due];
+        o.due.clear(); unsettled.delete(o); dueCount -= due.length;
+        o.h.flush();
+        for (const i of due) o.m.write(o.flags.subarray(i, i + 1), { at: i });
+      }
+      async function settle() {
+        settling = true;
+        while (unsettled.size) {
+          await nap(250);
+          const t = Date.now();
+          if (fg || t - lastFg < SETTLE_READ || (t - lastPut < SETTLE_PUT && t - dueSince < SETTLE_MS) || !unsettled.size) continue;
+          try { settleFile(unsettled.values().next().value); } catch (err) { /* not flagged: the next start downloads it */ }
+        }
+        settling = false;
+      }
+      const opfsClose = (o) => {
+        if (!o) return;
+        try { settleFile(o); } catch (err) { /* not flagged */ }
+        try { o.h.close(); o.m.close(); } catch (err) { /* already gone */ }
+      };
       // A chunk read from the Cache API moves to the file store and out of the cache.
       const opfsAdopt = (pkey, ckey, start, buf, chunk) => opfsPut(pkey, start, buf, chunk)
         .then((ok) => { if (ok && !cacheDead) store().then((c) => c.delete(ckey)).catch(() => {}); return ok; });
@@ -1130,6 +1165,7 @@
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
         if (m.giveRoom) { giveRoom(m.bytes, m.chunk).then((bytes) => postMessage({ gave: m.giveRoom, bytes })); return; }
         if (m.room) { roomIs(m.room); return; }
+        if (m.inPlay) { flushEach = false; return; }
         if (m.left !== undefined) { opfsLeave(m.left); return; }
         if (m.mountLocal) { handles.set(m.mountLocal.id, m.mountLocal.handle); return; }
         // A Blob (BSA from the Cache API) reads exactly like a File (slice + stream), so it
@@ -2109,7 +2145,7 @@
     },
     record(on) { if (on) S.rec = S.rec || new Set(); else if (S.rec) { S.recDone = S.rec; S.rec = null; } },
     /** Finding 925: the game has started (index.html, the loading screen goes): the content files' room is given back. */
-    started() { startMax = 0; S.partsOn = PART > 0 && (LRU_MAX <= 48 || !!PART_SET); evict(); },
+    started() { startMax = 0; S.partsOn = PART > 0 && (LRU_MAX <= 48 || !!PART_SET); evict(); if (S.worker && !/[?&]storeflush=1\b/.test(_q)) tell({ inPlay: 1 }); },
     /** Finding 1210: the page is going away (index.html, pagehide): the memory of every piece is given back now, not at
      *  the browser's next collection. A page the browser brings back reads what it needs again. */
     release() {

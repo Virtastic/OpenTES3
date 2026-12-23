@@ -40,7 +40,7 @@ pictures. **These are shares, not frame rates**: other work ran on the machine.
 | Reading a file that was not there yet | live: the most frequent, 147 stops of 250 to 1000 ms | reads ahead in two lanes | same note |
 | A shader seen for the first time | 498 to 556 ms on the ship, 313 to 346 of it linking | WebGPU: two a frame at once, the rest beside the frame, and a list from last time (OT3-1789, -1792, -1836) | the first visit only |
 | Lua's collector | 10 ms on 1 December. In one live session (not Chromium) a stop about every 100 s grew from 113 to 188 ms with no file read: **it fits a full collection, not shown** | young passes only | OT3-2651, after the release |
-| The state of a cell from the server (`WorldCellState`) | not measured | **no**: every list is applied in the frame it comes in. Containers probably cost most (each is filled anew) | below |
+| The state of a cell from the server (`WorldCellState`) | **counted** (23 December, our scripts with the engine replaced, prices of pass 332): Balmora 3x3 in use 9 ms; everything in it touched (204 chests, 70 doors, 150 things taken, 100 lying about) 36 to 47; Vivec 27 to 31; a dungeon with 200 changes 10 to 12 | **no**, all in the frame it comes in | not worth the risk, see below |
 | Saving the un-acknowledged events (`outbox.lua`) | computed: 30 at once 10 ms, 100 at once 105 ms, and as much again for the answers | **mended (OT3-2711)**: 1.3 and 5.4 ms | - |
 | Everybody looks round for somebody to look at, all in the same frame, every 0.3 s | not measured; a sight test only for whoever is nearer than the best so far, so a few ms with 60 people | no | below |
 
@@ -67,9 +67,10 @@ tier is missing.** They take away garbage and one stop, not the frame's weight.
 ## After the release
 
 1. **A capture that explains Lua's 7 ms** ([the run](perf-profile-balmora-vivec-run.md)), before any further Lua work.
-2. **The cell state over several frames.** What must stay in the first: bodies, the dead, what is hidden, what was taken.
-   Containers and locks could follow, a few a frame, the one the player opens first. Risk: a chest opened before its turn
-   shows the original's contents, so that order has to be tested.
+2. **The cell state over several frames: not needed for the one-second goal.** The counts above are for all nine cells in one frame, which
+   is the worst case; a slow laptop may take two to three times as long. The engine's own part is not in them (making and placing the
+   things that lie about, and reading their models). If a tour shows it: chests can follow later, a few a frame, the one the player opens
+   first. What must stay in the first frame: bodies, the dead, what is hidden or taken, locks, traps and doors.
 3. **Looking round in turns.** Each person at their own moment of the 0.3 s. It changes the order in which the game's dice
    are thrown (`awarenessCheck`), which is why it is not in this release.
 4. `processTimers` for containers with nothing waiting (0.04 to 0.08 ms, pass 332).

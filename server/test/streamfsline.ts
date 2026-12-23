@@ -23,8 +23,9 @@ export const byteAt = (o: number) => (o >> 12) % 251;
 const bytes = (at: number, n: number) => { const b = new Uint8Array(n); for (let o = at; o < at + n; o = (o | 4095) + 1) b.fill(byteAt(o), o - at, Math.min(n, (o | 4095) + 1 - at)); return b; };
 
 /** One hosted file of 800 MB. `stored`: the offsets the browser's file store already holds (undefined: no such store, the Cache API).
- *  `silent`: the store's files whose opening the browser never answers (finding 883). */
-export function line(mbit: number, stored?: number[], silent?: RegExp) {
+ *  `silent`: the store's files whose opening the browser never answers (finding 883).
+ *  `disk`: what a flush costs the worker, and what the store was told, in order; `each`: the loading screen is still up (finding 1664). */
+export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { flushMs: number; log: string[]; each?: boolean }) {
   const tpl = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(readFileSync(SFS, 'utf8'));
   assert.ok(tpl, 'workerSource() template not found');
   const FILE = { url: 'https://h/mwdata/m.bsa', pkey: 'm', key: 'm.bsa', size: 400 * CHUNK };
@@ -85,9 +86,10 @@ export function line(mbit: number, stored?: number[], silent?: RegExp) {
   const flags = new Uint8Array(400);
   for (const s of stored ?? []) flags[s / CHUNK] = 1;
   const handle = (map: boolean) => ({
-    getSize: () => flags.length, flush: () => {}, close: () => {},
+    getSize: () => flags.length, close: () => { disk?.log.push(map ? 'close map' : 'close'); },
+    flush: () => { if (disk) { disk.log.push(map ? 'flush map' : 'flush'); now += disk.flushMs; } },
     read: (b: Uint8Array, o: { at: number }) => { if (map) b.set(flags.subarray(o.at, o.at + b.length)); return b.length; },
-    write: (b: Uint8Array, o: { at: number }) => { if (map) flags.set(b, o.at); return b.length; },
+    write: (b: Uint8Array, o: { at: number }) => { disk?.log.push(map ? `flag ${o.at}` : `data ${o.at / CHUNK}`); if (map) flags.set(b, o.at); return b.length; },
   });
   const dir = { getDirectoryHandle: async () => dir, getFileHandle: async (name: string) => ({ createSyncAccessHandle: () => (silent?.test(name) ? new Promise<never>(() => {}) : Promise.resolve(handle(name.endsWith('.map')))) }) };
   const navigator = stored ? { storage: { getDirectory: async () => dir } } : {};
@@ -98,6 +100,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp) {
     { now: () => now }, class { constructor(public b: Uint8Array) {} }) as (e: { data: Msg }) => void;
   const ctrl = new Int32Array(new SharedArrayBuffer(64)), data = new Uint8Array(new SharedArrayBuffer(CHUNK));
   post({ data: { init: 1, ctrl: ctrl.buffer, data: data.buffer, t0: now } });
+  if (disk && !disk.each) post({ data: { inPlay: 1 } }); // StreamFS.started()
 
   /** Runs the clock until `ok`; false when nothing is left that could make it so. */
   const run = async (ok: () => boolean) => {
@@ -120,6 +123,8 @@ export function line(mbit: number, stored?: number[], silent?: RegExp) {
     now: () => now,
     wait: (ms: number) => { const t = now + ms; setT(() => {}, ms); return run(() => now >= t); },
     prefetch: (offs: number[], urgent: boolean) => post({ data: { prefetch: 1, id: 1, urgent: urgent ? 1 : undefined, chunk: CHUNK, files: [{ ...FILE, offs }], meshes: [] } }),
+    /** The page is going away (StreamFS.release). */
+    leave: () => post({ data: { left: true } }),
     /** A sound that waits for its bytes (StreamFS.soon). */
     soon: (offs: number[]) => post({ data: { soon: offs.map((start) => ({ url: FILE.url, pkey: FILE.pkey, start, end: start + CHUNK, chunk: CHUNK })), id: 3 } }),
     preload: (offs: number[]) => post({ data: { preload: [{ ...FILE, offs }], chunk: CHUNK, id: 2 } }),
