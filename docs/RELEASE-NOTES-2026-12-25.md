@@ -70,6 +70,9 @@ this for you. <!-- NOT PROVEN YET: finding 584; unit tests only, no scenario -->
 - **Several promotions in one talk** (guild master, Grandmaster, Archmagister) are kept. <!-- NOT PROVEN YET: findings 190, 621; run s1598 -->
 - **Vampires and werewolves:** the nightly hunger comes back every night, the Ring of Hircine lets go of you again, and
   one player's stronger claws no longer change every werewolf in the world. <!-- NOT PROVEN YET: findings 590, 594, 596; run s1841, s1844, s1845 -->
+- **Tribunal's bridges and cave-ins** stay as you left them after a new login. <!-- NOT PROVEN YET: findings 1450, 1452; s2178 -->
+- **Both werewolves of the Skaal village** have to fall before the quest goes on, and one kill counts once. <!-- NOT PROVEN YET: finding 1465; s2185 -->
+- **Very long games** keep changing the world: after quests in 512 places it used to stop. <!-- NOT PROVEN YET: finding 1456; unit tests only -->
 
 ## Combat
 
@@ -96,6 +99,11 @@ this for you. <!-- NOT PROVEN YET: finding 584; unit tests only, no scenario -->
 - **Guards:** a paid fine is paid, you can talk to a guard who is after you, and they stop running when you have left
   town. <!-- NOT PROVEN YET: findings 560, 561, 805; run s1811, s1812 -->
 - **People who like you** do not attack you any more. <!-- NOT PROVEN YET: finding 564; unit tests only, no scenario -->
+- **Two swords, shields or rings of one kind:** you fight with the one in your hand, and a repair or recharge stays on the one you paid for.
+  <!-- NOT PROVEN YET: findings 1523, 1524; scenario being written -->
+- **Levitate, Water Walking and Shield** cast again before they ran out no longer stop too early. <!-- NOT PROVEN YET: finding 1522; unit tests only -->
+- **Food and other ingredients** do what they say. <!-- NOT PROVEN YET: finding 1521; unit tests only -->
+- **Gedna Relvel** no longer grows stronger with every visitor. <!-- NOT PROVEN YET: finding 1454; server/test/scriptorders.test.ts; needs script classes ON -->
 
 ## The world
 
@@ -121,6 +129,8 @@ this for you. <!-- NOT PROVEN YET: finding 584; unit tests only, no scenario -->
 - **When the server starts again,** wounded, moved and angry people are as you left them, and companions follow. <!-- NOT PROVEN YET: findings 862, 863; run s2013 -->
 - **The chat** shows every line once, also after a reload. <!-- NOT PROVEN YET: finding 1105; unit tests only, no scenario -->
 - **Mournhold** has the same weather for everyone in it. <!-- NOT PROVEN YET: finding 721; run s1785 -->
+- **Friends in the distance** no longer vanish at 51 m (low) or 102 m: your party and the nearest people stay in sight. <!-- NOT PROVEN YET: finding 1512; s2189 -->
+- **Doors left open stand open** when you arrive, and a friend who is dead lies still instead of falling once more. <!-- NOT PROVEN YET: OT3-2695, OT3-2718; s2187 -->
 
 ## Speed and loading
 
@@ -136,6 +146,7 @@ this for you. <!-- NOT PROVEN YET: finding 584; unit tests only, no scenario -->
 - **Waiting in line works:** when the world is full you keep your place instead of being thrown out. <!-- NOT PROVEN YET: findings 551, 658, 659; unit tests only, no scenario -->
 - **Long evenings:** voices and objects no longer go missing when your last sign-in was a day ago. <!-- NOT PROVEN YET: finding 586; unit tests only, no scenario -->
 - **Messages you can read:** when something goes wrong, the page says what happened and what to do next. <!-- NOT PROVEN YET: findings 585, 587; unit tests only, no scenario -->
+- **The game no longer freezes for good** when a friend far away is hurt. <!-- NOT PROVEN YET: findings 1398, 1511; s2188, s131, s1481 -->
 
 ## Looks
 
@@ -163,6 +174,8 @@ so; everything else is for everybody.
 - **The new graphics system is steadier:** if your graphics card has a hiccup, the game comes back as it was instead of
   staying black or falling back for two weeks. <!-- NOT PROVEN YET: findings 820, 821, 823, 825; run s1997, s1998 -->
 - **Some tablets, phones and browsers** showed everything in black. They show Morrowind now. <!-- NOT PROVEN YET: finding 663; unit tests only, no scenario -->
+- **Archers and throwers** aim up and down, load again, and what they throw leaves the hand. <!-- NOT PROVEN YET: OT3-2705, OT3-2733; s2187 -->
+- **Mournhold's water** has its sun back, and long rooms fade softly on slower computers. <!-- NOT PROVEN YET: OT3-2699, OT3-2729; pictures -->
 
 ## Controls
 
