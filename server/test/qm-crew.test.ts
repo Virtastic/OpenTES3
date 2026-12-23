@@ -30,7 +30,9 @@ class Toy {
     return runInNewContext(expr, { window: { __fps: 30, omw: { state: this.state() } } });
   }
   private countOf = '';
-  state() { return { journalEngine: JSON.stringify(this.journal), countOf: this.countOf, uiMode: 'none' }; }
+  killed = '';
+  cell = '';
+  state() { return { cell: this.cell, pose: '{"x":1,"y":2,"z":3}', killCountOf: this.killed, journalEngine: JSON.stringify(this.journal), countOf: this.countOf, uiMode: 'none' }; }
   async cmd(c: string) { if (c.startsWith('countof:')) this.countOf = `${c.slice(8)}=${this.gold}`; }
   async waitFor(expr: string) { if (!(await this.eval(expr))) throw new Error(`timeout: ${expr}`); }
   logMatches() { return []; }
@@ -251,6 +253,64 @@ test('OT3-2809: a party: they go to a step together, a credited stage is the fri
   assert.equal(r.order.filter((o) => o.endsWith(':30')).length, 2);
   assert.ok(r.trips.some((t) => t.who === made[0]![1] && t.cell === 'b'), 'the friend goes along');
   assert.ok(!r.trips.some((t) => t.who === made[0]![1] && t.cell === 'c'), '... not into a greeting that is said once');
+});
+
+test('OT3-2809: a party: with one plan parked for a body, who comes along to the next plan stays there and is not sent home at every turn', { skip }, async () => {
+  // The friend ends the first plan, so begins the second and kills first; the third is given another quest, so the leader begins it.
+  const o = three('o', at('abbey')), p = three('p', at('town'), at('lair', { act: 'kill', npc: 'boss' }));
+  const q = three('q', at('yonder', { seams: [{ k: 'journal', quest: 'x', value: 5 }] }), at('yonder'), at('yonder'));
+  const foot = { p: { clash: {}, needs: ['boss'], kills: [{ npc: 'boss', shared: true }], sets: ['p'] } }, l = logged();
+  const r = await pairOf([o, p, q], foot, (c, _p, s) => { if (s.act === 'kill') l.say({ event: 'world.kill', refId: 'boss', by: c.name }); }, { mode: 'party', together: async () => {}, standsAgainMs: 1_500 }, l.ctx);
+  const line = r.order.map((x) => x.split(':').slice(-2).join('')).join(' '), friend = r.order.find((x) => x.includes(':p:'))!.split(':')[0]!;
+  assert.match(line, /^o10 o10 p10 p10 p20 q10/, 'q is played while p waits for its body');
+  const n = (cell: string) => r.trips.filter((t) => t.who === friend && t.cell === cell).length;
+  assert.ok(n('-2,-9') <= 5 && n('yonder') <= 6, `the friend went home ${n('-2,-9')} times and along ${n('yonder')} times`);
+});
+
+test('OT3-2872: a party: both kill counts are said after a step that wants several of a kind, and a friend counted short is a defect, one who was not there is not', { skip }, async () => {
+  const { severalOf } = await load('_qmfast.mjs');
+  assert.deepEqual(severalOf({ act: 'kill', npc: 'Lich', seams: [{ k: 'dead', npc: 'lich', n: 4 }] }), [['lich', 5]]);
+  assert.deepEqual([severalOf({ act: 'kill', npc: 'lich', seams: [] }), severalOf({ act: 'script', falls: [{ npc: 'spriggan', n: 3 }] })], [[], [['spriggan', 3]]]);
+  for (const [b, says, verdict] of [[3, /^KILLS p rat A 3 B 3 of 3$/, false], [1, /^KILLS p rat A 3 B 1 of 3: .* COUNTED SHORT$/, true], [0, /^KILLS p rat A 3 B 0 of 3: not shared$/, false]] as [number, RegExp, boolean][]) {
+    const said: string[] = [];
+    const r = await pairOf([three('p', at('a'), at('a', { act: 'script', falls: [{ npc: 'rat', n: 3 }] }))], {}, (c, p, s, all) => {
+      if (s.act !== 'script' || c.killed) return;
+      for (const o of all) { o.killed = `rat=${o === c ? 3 : b}`; o.journal[p.id] = 20; }
+    }, { mode: 'party', together: async () => {}, log: (x: string) => said.push(x) });
+    const x = r.file('p', 'party');
+    assert.ok(said.some((l) => says.test(l)), said.join(' | '));
+    assert.equal(!!x.row.b.blocked, verdict, `${b} of 3`);
+    if (verdict) assert.match(x.row.b.why, /counts 1 of the 3 rat/);
+  }
+});
+
+test('OT3-2809: a party: the leader neither strikes nor speaks in the next room before the friend has come after them (fg_rathunt: 2 of 3 rats)', { skip }, async () => {
+  const seen: string[] = [];
+  const p = three('p', at('hall'), at('hall', { act: 'script' }));
+  const go = async (_: unknown, c: Toy, __: unknown, cell: string) => { await new Promise((r) => setTimeout(r, 30)); c.cell = cell; };
+  const play = async (_: unknown, c: Toy, __: unknown, q: Plan, s: Step, all: Toy[]) => {
+    if (s.stage === 20 && seen.length === 0) {
+      for (const line of ['hitn:rat:1000', 'activate:her']) { c.cell = 'cellar'; await c.cmd(line); seen.push(`${line.split(':')[0]} ${all.filter((o) => o.cell === 'cellar').length}`); }
+    }
+    c.journal[q.id] = s.stage;
+    return { seams: [] };
+  };
+  const run = async () => {
+    const all: Toy[] = [];
+    seen.length = 0;
+    const r = await pairOf([p], {}, () => {}, { mode: 'party', together: async (cs: Toy[]) => { all.push(...cs); }, travel: go, playOne: (...a: Any[]) => play(a[0], a[1], a[2], a[3], a[4], all) });
+    return { r, all };
+  };
+  const { all } = await run();
+  assert.deepEqual(seen.slice(0, 2), ['hitn 2', 'activate 2'], 'both were there');
+  assert.ok(all.every((c) => !Object.hasOwn(c, 'cmd')), 'and the page is as it was');
+  const { waitsFor } = await load('_qmcrew.mjs');
+  const [a, b] = [new Toy('a'), new Toy('b')], said: string[] = [];
+  a.cell = 'cellar';
+  const back = waitsFor(a, b, sleep, { ms: 50, say: (x: string) => said.push(x) });
+  await a.cmd('hitn:rat:1000'); await a.cmd('hitn:rat:1000'); await a.cmd('topics');
+  back();
+  assert.equal(said.length, 1, 'one who never comes is waited for once, and it is said');
 });
 
 test('OT3-2809: a party of which nobody is ever credited stops after ten plans, and the server\'s line is waited for', { skip }, async () => {

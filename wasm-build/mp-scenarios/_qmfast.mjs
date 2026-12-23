@@ -201,6 +201,11 @@ export function nextBundle(queue, active, dead, now) {
 
 // ---- ONE CHARACTER'S (OR TWO CHARACTERS') WAY THROUGH A BUNDLE ---------------------------------
 
+/** Two friends see the world of the one who leads the party (character 0), so that one goes first where it matters: when the
+ *  harness gives whoever goes first another quest's stage (somebody it shows is not in the leader's world otherwise), and when a
+ *  plan begins with a death (the friend's private kill lies dead before the leader for some seconds). */
+export const leaderFirst = (plan) => deadly(plan.steps[0]) || plan.steps.some((s) => (s.seams ?? []).some((x) => x.k === 'journal'));
+
 /** The plans of a bundle as the seat plays them. Each plan has a leader and, in pair mode, a
  *  follower one step behind, who plays the same step after the leader (as s710 does). Two plans are
  *  under way at once, one led by each, so nobody stands and waits: `turn(who)` gives the next step
@@ -225,7 +230,7 @@ export class SeatPlay {
     for (const r of open) if (r.busy === null && r.readyAt <= now && this.who(r) === who) return this.take(r, who);
     if (open.filter((r) => r.readyAt <= now).length >= (this.pair && !this.together ? 2 : 1)) return null;
     for (const [i, r] of this.rows.entries()) {
-      if (r.lead !== null) continue;
+      if (r.lead !== null || (this.together && who === 1 && leaderFirst(r.plan))) continue;
       if (this.rows.slice(0, i).every((q) => q.done || mayMix(this.foot, q.plan.id, r.plan.id)) && open.every((q) => mayMix(this.foot, q.plan.id, r.plan.id))) { r.lead = who; return this.take(r, who); }
     }
     return null;
@@ -409,6 +414,17 @@ export function logExcerpt(text, { names = [], words = [], max = 40 } = {}) {
 
 /** The server's deaths per character, read once (s710 joined and searched the whole log each time,
  *  which grew with the run: several times a second for six characters). Feed it the new text. */
+/** The records a step wants more than one of, and how many: [[record, n]]. A kill step's own victim counts with its seams
+ *  (tr_shrinedead 50: a kill and four more). */
+export function severalOf(step) {
+  const n = new Map(), own = step?.act === 'kill' ? String(step.npc).toLowerCase() : null;
+  for (const s of [...(step?.seams ?? []).filter((x) => x.k === 'dead'), ...(step?.falls ?? [])]) { const id = String(s.npc).toLowerCase(); n.set(id, Math.max(n.get(id) ?? 0, s.n ?? 1)); }
+  if (own && n.has(own)) n.set(own, n.get(own) + 1);
+  return [...n].filter(([, k]) => k > 1);
+}
+/** Finding 1645: two friends side by side share these deaths. `a`, `b`: what each counted during the step. */
+export const countedShort = (a, b) => b > 0 && b < a;
+
 export class DeathTally {
   constructor() { this.rest = ''; this.by = new Map(); }
   feed(text) {

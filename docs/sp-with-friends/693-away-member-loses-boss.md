@@ -26,5 +26,15 @@ killeffects, killtable, realfightunique tests pass. Not played in a harness.
 **Still true, by design.** Beside the party's leader a member is shown the leader's world, where the boss is dead. To
 fight it again they go in alone, or the party syncs to them, and then the others can help.
 
+**The same rule in a cave with a door (seen on the model, 2026-12-23, OT3-2809).** In the Fighters Guild's first task the leader
+goes into the second room and kills a rat before the friend has loaded it. The friend counts 2 of 3. With the friend beside the
+leader at the report they get the stage all the same (party credit), and nobody notices. If the friend talks to Drarayne Thelas alone, she
+asks whether they are going to kill the rats, and nothing tells them that one is left for them. Beside the leader they see it
+dead; away from the leader it stands again (the rule above; this case was not played). How often this happens to real players is not known.
+
+**For a decision (2):** whether a party member who comes into the same room within about 30 seconds of the death should be
+counted, if they are at the same stage of that quest. The price: kills they took no part in, and a boss they wanted to fight
+themselves; so perhaps only where a quest wants several of a kind.
+
 **For a decision:** whether a friend who fell in the fight should share the win instead. That means giving the stage,
 the count and the loot to someone who is not in the room. This fix does not do it.

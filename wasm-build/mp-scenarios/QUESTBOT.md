@@ -702,7 +702,11 @@ server's lines in its file. `Journal entries to look at` in the report are entri
 stage the server credits to the friend is not played again (`CREDITED 40 by ...` on their row). What the server leaves to each
 character (an answer, a pick, a journey, a dream, a death that begins a quest) the friend plays afterwards, and the first goes
 home meanwhile: beside each other both would see the leader's world. A death both have a share in is not asked for again
-(`SHARED`), and what the harness itself had put into the first's hands for a credited step the friend is given too.
+(`SHARED`), and what the harness itself had put into the first's hands for a credited step the friend is given too. Both see the
+world of who leads the party, so that one begins a plan that starts with a death or needs another quest's stage. Before a blow
+or a talk the leader waits up to 25 s for the friend to come through the same door: who is still outside has no share in it
+(finding 693). Where a step wants several of a kind, both pages' own counts are told, `KILLS <plan> <record> A 3 B 3 of 3`;
+`WAS COUNTED SHORT` stops the plan, `not shared` means that the friend has theirs still to fight.
 `FIRST 10 PLANS` says how many stages were credited; with none the run halts, for then it is no party. Money is not
 compared here (a helper is paid as well).
 

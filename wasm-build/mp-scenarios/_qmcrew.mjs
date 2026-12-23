@@ -8,7 +8,7 @@
 // people, the clock and the files. QUESTBOT.md "The fast matrix".
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { DeathTally, SeatPlay, actorsOf, comesAlong, creditedIn, deadly, diedPrivately, fell, logExcerpt, needs, nextBundle, pack, paidAlike, readResults, gpuNotes, keepGpu, saveAttempt, sharedVictims, strays, waitAt, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
+import { DeathTally, SeatPlay, actorsOf, comesAlong, countedShort, creditedIn, deadly, diedPrivately, fell, logExcerpt, needs, nextBundle, pack, paidAlike, readResults, gpuNotes, keepGpu, saveAttempt, severalOf, sharedVictims, strays, waitAt, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
 import { keepAliveHp, questOf, splitWhy, stepPassed } from './_qmrun.mjs';
 import { Blocked, PACE, goTo, pageSays, playStep, verdictOf } from './s710-quest-matrix.mjs';
 import { closeAll, countOf, stageOf } from './_dialogue.mjs';
@@ -24,6 +24,21 @@ async function heal(c) {
 }
 const valueIn = (j, quest) => Number(Object.entries(j ?? {}).find(([q]) => q.toLowerCase() === quest)?.[1] ?? NaN);
 const whereIs = async (c) => { try { const d = JSON.parse(String(await c.eval('JSON.stringify({ c: String(window.omw.state.cell || "").toLowerCase(), p: window.omw.state.pose || "null" })'))), p = JSON.parse(d.p); return { cell: d.c, pos: p && [p.x, p.y, p.z].map(Math.round) }; } catch { return null; } };
+/** The leader does not strike or speak before the friend has come after them into the room: whoever is a door behind has no share
+ *  in a death or a stage (finding 693: the server is right; fg_rathunt's rats are in two rooms). Returns what puts `c` back. */
+export function waitsFor(c, o, sleep, { ms = 25_000, say = () => {} } = {}) {
+  const own = Object.hasOwn(c, 'cmd'), cmd = c.cmd;
+  let alone = false;
+  c.cmd = async (line, ...rest) => {
+    if (!alone && /^(?:hitn|activate):/.test(String(line))) {
+      const end = Date.now() + ms, together = async () => (await whereIs(o))?.cell === (await whereIs(c))?.cell;
+      for (;;) { alone = !(await together()); if (!alone || Date.now() > end) break; await sleep(100); }
+      if (alone) say(`${o.name} did not come after ${c.name} in ${ms / 1000} s: this step goes on without them`);
+    }
+    return cmd.call(c, line, ...rest);
+  };
+  return () => { if (own) c.cmd = cmd; else delete c.cmd; };
+}
 /** Of the seams of steps a character was credited with, those they have not and the other, `o`, still has: each once. */
 async function lacking(c, o, seams) {
   if (!seams.length) return [];
@@ -234,6 +249,8 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       st.passing = credited;
       let blocked = false, clean = true;
       const trail = follow(c);
+      const unpaired = party && leader && !row.stopped[1 - who] && comesAlong(step, k === 0) ? waitsFor(c, o, ctx.sleep, { say: (x) => { log(`  (${plan.id} ${step.stage ?? step.act}: ${x})`); st.notes.push(x); } }) : null;
+      const several = party && leader ? severalOf(step) : [], countOfKills = (i, id) => kills[i].get(id) ?? 0, hadKills = several.map(([id]) => [countOfKills(0, id), countOfKills(1, id)]);
       try {
         // What the harness put into the other's hands for a credited step (Alen's note, another quest's stage) this one has not:
         // a player fetches it, here it comes with the first step they play themselves.
@@ -249,6 +266,12 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         r.seams.push(...got.seams);
         clean = paidAlike(got.seams);
         r.stage = step.stage ?? r.stage;
+        for (const [i, [id, n]] of several.entries()) { // both counts, told by their own pages: a credited step says nothing of them
+          for (const end = Date.now() + 5_000; Date.now() < end && Math.min(countOfKills(0, id), countOfKills(1, id)) < n;) await ctx.sleep(200);
+          const got2 = [0, 1].map((x) => countOfKills(x, id) - hadKills[i][x]), short2 = countedShort(got2[who], got2[1 - who]);
+          log(`KILLS ${plan.id} ${id} A ${countOfKills(0, id)} B ${countOfKills(1, id)} of ${n}${short2 ? `: ${o.name} WAS COUNTED SHORT` : got2[1 - who] > 0 ? '' : got2[who] > 0 ? ': not shared' : ': none fell in this step'}`);
+          if (short2) st.short ??= { stage: step.stage, why: `${o.name} counts ${got2[1 - who]} of the ${got2[who]} ${id} that fell with both of them there (GetDeadCount, finding 1645)` };
+        }
       } catch (e) {
         const w = splitWhy(e.message);
         // The page's own last lines; the renderer's reports, some kilobytes every five seconds, pushed them out.
@@ -263,6 +286,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         blocked = true;
         if (GONE.test(e.message) || stuck) broken = true; else await closeAll(c).catch(() => {});
       }
+      unpaired?.();
       clearInterval(trail.timer);
       // What the page's renderer said during this step.
       const gpuSaid = c.logMatches(/\[gpu\]/);
@@ -334,6 +358,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair && !friendHasIt && !row.stopped[1 - who] ? Date.now() + wait : 0 });
       // Every other plan these characters have begun, also the one the pair's other half leads meanwhile (OT3-2186).
       st.before = seat.rows.filter((r) => r.lead !== null && r !== row).map((r) => r.plan.id);
+      if (over && st.short && !st.b.blocked) Object.assign(st.b, { blocked: true, blockedAt: st.short.stage, why: st.short.why });
       if (over && !broken) changed.clear();
       if (over || (blocked && broken)) {
         st.renderer = c.renderer?.tag;
@@ -355,7 +380,9 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         // Nothing to do until the other is done, or until a body stands again: not in the room the step is played in
         // (OT3-898), and nowhere where waiting would begin the next step too early (waitAt).
         const parked = (r) => r.busy === null && r.readyAt > Date.now() && seat.who(r) === 1 - who;
-        const mineNext = pair ? seat.rows.find((r) => r.lead !== null && !r.done && (r.busy === 1 - who || parked(r)) && !r.stopped[who] && r.at[who] > r.at[1 - who]) : null;
+        // The step they play together comes first: with another plan parked, the friend went home for it and back again at every turn.
+        const theirs = party ? seat.rows.find((r) => r.busy === 1 - who && !r.stopped[who] && r.at[who] === r.at[1 - who]) : null, step = theirs?.plan.steps[theirs.at[who]];
+        const mineNext = pair && !step ? seat.rows.find((r) => r.lead !== null && !r.done && (r.busy === 1 - who || parked(r)) && !r.stopped[who] && r.at[who] > r.at[1 - who]) : null;
         if (mineNext && party && book.get(mineNext.plan.id)?.passing === null) { await ctx.sleep(100); continue; }
         if (mineNext && ahead !== mineNext) {
           ahead = mineNext;
@@ -366,7 +393,6 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
           const spot = where === 'next' ? next : where === 'home' ? HOME : null;
           if (spot) await travel(my, chars[who], cells, spot.cell, spot.pos, who ? Math.PI : 0).catch(() => {});
         }
-        const theirs = party ? seat.rows.find((r) => r.busy === 1 - who && !r.stopped[who] && r.at[who] === r.at[1 - who]) : null, step = theirs?.plan.steps[theirs.at[who]];
         // They go together: where the step is, and before that wherever the other goes for it (a victim in another cell).
         if (step && comesAlong(step, theirs.at[who] === 0)) {
           const at = await whereIs(chars[1 - who]), place = at?.cell && at.pos ? at : { cell: String(step.cell).toLowerCase(), pos: step.pos };

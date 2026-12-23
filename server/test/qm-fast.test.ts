@@ -79,6 +79,20 @@ test('a pair: one blocked character does not stop the other, and the end is the 
   for (let t; (t = s.turn(1));) { seen.push(t.step.stage); s.finish(t, 1); }
   assert.deepEqual([seen, s.over], [[10, 20, 30], true]);
 });
+test('two friends: the one who leads the party begins a plan that is given another quest, or that begins with a death', { skip }, async () => {
+  const m = await lib(), base = plan('p', 1), of = (step: object) => ({ ...base, steps: [{ ...base.steps[0], ...step }] });
+  for (const p of [of({ seams: [{ k: 'journal', quest: 'x', value: 10 }] }), of({ act: 'kill', seams: [] })]) {
+    const s = new m.SeatPlay([p], foot({}, ['p']), { pair: true, together: true });
+    assert.equal(s.turn(1), null, 'the friend waits');
+    const t = s.turn(0);
+    assert.equal(t.leader, true);
+    s.finish(t, 0);
+    assert.ok(s.turn(1), 'and plays it after');
+    assert.ok(new m.SeatPlay([p], foot({}, ['p']), { pair: true }).turn(1), 'strangers: either begins');
+  }
+  assert.ok(new m.SeatPlay([of({ act: 'talk', seams: [] })], foot({}, ['p']), { pair: true, together: true }).turn(1), 'any other plan: either begins');
+});
+
 test('alone: one plan after the other, in the bundle\'s order', { skip }, async () => {
   const m = await lib();
   const s = new m.SeatPlay([plan('p', 2), plan('q', 1)], foot({}, ['p', 'q']));
