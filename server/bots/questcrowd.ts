@@ -134,7 +134,7 @@ export type Act = (rival: ModelClient, now: Now, w: World) => Promise<boolean | 
 export const ACTS: Record<string, Act> = {
   talk: async (c, x) => { await c.cmd(`bot:talk:${x.npc}`); const ok = JSON.parse(String(await c.eval('window.omw.state.bot || "{}"'))).ok === true; await nap(1500); await c.cmd('bot:bye'); return ok; },
   gone: (c, x) => c.cmd(`mwscript:${x.npc}:"${x.npc}"->disable`),
-  kill: async (c, x) => { const n = c.me.dead[x.npc] ?? 0; await c.cmd(`hitn:${x.npc}`); return (c.me.dead[x.npc] ?? 0) > n; },
+  kill: async (c, x) => { const n = c.me.dead[x.npc] ?? 0; await c.cmd(`hitn:${x.npc}:1`); return (c.me.dead[x.npc] ?? 0) > n; },
 };
 
 /** Strangers who take the quest that is being played right now, and play it against whoever plays it. */

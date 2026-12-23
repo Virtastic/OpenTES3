@@ -51,5 +51,6 @@ test('questcrowd: eight bots and three rivals around three plans', { skip, timeo
   assert.deepEqual([...r!.stopped], []);
   assert.equal(r!.done.size, 3);
   assert.deepEqual(r!.faults, []);
-  assert.match(r!.did, /the crowd: .*hops \d.*the rivals: .*(talk|gone|kill) \d/);
+  assert.match(r!.did, /the crowd: .*hops \d/);
+  for (const act of ['talk', 'gone', 'kill']) assert.match(r!.did, new RegExp(`the rivals: .*\\b${act} \\d`), `a rival did ${act}`);
 });
