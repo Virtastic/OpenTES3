@@ -2483,7 +2483,7 @@ function omwStateDump(s){
  if (!self.isSecureContext){
    // The launcher says the same: a desktop browser on http://<LAN address> is not "unsupported".
    omwPreflightFail('insecure-context', 'Open this page over HTTPS',
-     'The engine needs a secure page, and browsers only treat https:// (or this computer\'s own '
+     'The game needs a secure page, and browsers only treat https:// (or this computer\'s own '
      + 'localhost) as one. Ask the server\'s owner for its https:// address, or play on the '
      + 'server machine itself at http://localhost.');
  } else if (!((navigator.userAgentData && navigator.userAgentData.brands
@@ -2502,9 +2502,8 @@ function omwStateDump(s){
  } else if (!self.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined'){
    // Chromium on a secure page without isolation is the server's headers, not the player.
    omwPreflightFail('not-isolated', 'This server is not set up to run the game',
-     'The page arrived without the security headers the game needs (COOP: same-origin and '
-     + 'COEP: require-corp), so it cannot start here. Nothing on your side will fix it: tell '
-     + 'whoever runs this server.', { actionLabel: 'Back', actionHref: '/' });
+     'The page did not arrive the way the game needs it, so the game cannot start here. Nothing on '
+     + 'your side will fix it: tell whoever runs this server.', { actionLabel: 'Back', actionHref: '/' });
  }
  // MEMORY64. The engine is a wasm64 build -- it addresses more than the 4 GiB a 32-bit wasm
  // module can reach, which is what makes a Tamriel Rebuilt load order fit at all. A browser
@@ -2525,9 +2524,9 @@ function omwStateDump(s){
      } catch (e) { return false; } })()){
    // The probe is a feature test, so the message names everything that passes it.
    omwPreflightFail('no-memory64', 'Update your browser',
-     'This game needs 64-bit WebAssembly memory, which Chrome and Edge 133 or later and Firefox '
-     + '134 or later have. Update your browser (or turn off any setting that disables '
-     + 'WebAssembly features), then open this page again.', { actionLabel: 'Back', actionHref: '/' });
+     'This browser is too old for the game. It runs in Chrome or Edge 133 or later, or Firefox 134 or later. '
+     + 'Update it, then open this page again. If yours is new enough already, a setting or an add-on is '
+     + 'switching off WebAssembly, which the game needs.', { actionLabel: 'Back', actionHref: '/' });
  }
  // OT3-159 TOUCH-ONLY GATE: BEGIN
  // KEYBOARD AND MOUSE ARE REQUIRED. The game has no on-screen controls: no movement stick, no
@@ -2592,12 +2591,12 @@ function omwStateDump(s){
        + 'button or F5. Your game is safe.', { actionLabel: 'Try again' });
    else if (!failed)
      omwPreflightFail('no-webgl2', 'Graphics are turned off in this browser',
-       'This game needs WebGL 2, and this browser would not start it. Turn on hardware '
-       + 'acceleration in the browser\'s settings, update your graphics driver, restart the browser, '
-       + 'then open this page again.', { actionLabel: 'Back', actionHref: '/' });
+       'This browser would not let the game use the graphics card. Turn on graphics (or hardware) '
+       + 'acceleration in the browser\'s settings, restart the browser and open this page again. '
+       + 'If that does not help, update the driver of your graphics card.', { actionLabel: 'Back', actionHref: '/' });
    else
      omwPreflightFail('no-webgl2', 'Graphics stopped working',
-       'WebGPU stopped working in this browser, and WebGL 2, the other way to draw the game, is not available here. '
+       'The browser stopped drawing the game, and the other way to draw it (WebGL) is switched off here. '
        + 'Your game is safe. Try again, or allow WebGL in the browser\'s settings.', { actionLabel: 'Try again' });
    var answer = function(what){
      if (!what) {
@@ -7936,7 +7935,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        function mountLocalMorrowind(){
          try { StreamFS.init(); }
          catch(e){ append('[local] streamfs unavailable: '+e,'err');
-           fatalOverlay('Streaming unavailable', 'Your browser could not start the file streamer. Try Chrome, Edge or Firefox on a computer.',
+           fatalOverlay('This browser cannot run the game', 'Open this page in Chrome, Edge or Firefox on a computer.',
              false, { actionLabel: 'Back', actionHref: '/' }); return; }
          addRunDependency('mw-local');
          function idb(mode, fn){
@@ -9022,12 +9021,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
     // An UNSTAMPED page (__ENGINE_DIR === '') is the copy git ships, which no release replaced:
     // the engine was never installed on this server, and "Reload" can never fix that. Say so,
     // and say who can (2026-10-19: a self-hoster reloaded for an evening).
-    s.onerror = function(){ if (typeof fatalOverlay === 'function') fatalOverlay('Engine failed to load',
+    s.onerror = function(){ if (typeof fatalOverlay === 'function') fatalOverlay('Could not download the game',
       __ENGINE_DIR === ''
         ? 'The game engine is not installed on this server, so the game cannot start. If you run this server: '
           + 'put the engine build (openmw.js, openmw.wasm, openmw.data, and openmw-demo.js/.data for the free demo) into its "play" folder, then reload. '
           + 'Otherwise, let whoever runs it know.'
-        : 'Could not load the game engine (' + __ENGINE_DIR + 'openmw.js). Reload to try again.'); };
+        : 'Part of the game did not download. Check your internet connection, then reload to try again.'); };
     // OT3-1072: the ?nomw demo's package (openmw-demo.js, which fetches openmw-demo.data), ONLY on
     // a demo boot; online and retail boots never request it. It runs BEFORE openmw.js: its loader
     // then queues its /gamedata files on Module.preRun, where emscripten holds the engine's start
@@ -9040,11 +9039,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
       var d = document.createElement('script');
       d.src = __DEMO_DIR + 'openmw-demo.js';
       d.onload = function(){ ran(); };
-      d.onerror = function(){ if (typeof fatalOverlay === 'function') fatalOverlay('The free demo failed to load',
+      d.onerror = function(){ if (typeof fatalOverlay === 'function') fatalOverlay('Could not download the free demo',
         __DEMO_DIR === ''
           ? 'The free demo is not installed on this server (openmw-demo.js and openmw-demo.data are missing), so it cannot start. '
             + 'Morrowind itself is not affected. If you run this server: put the demo package from the engine build into its "play" folder, then reload.'
-          : 'Could not load the free demo (' + __DEMO_DIR + 'openmw-demo.js). Reload to try again.'); };
+          : 'Part of the demo did not download. Check your internet connection, then reload to try again.'); };
       document.body.appendChild(d);
     });
     function start(){

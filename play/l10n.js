@@ -348,7 +348,7 @@
   "page.door.no_providers": "This server has no sign-in method switched on yet. Its operator can turn one on in the <a href=\"/admin\">admin dashboard</a>.",
   "page.door.no_providers_answer": "Could not reach the server to ask how sign-in works. It may be starting up. Try again in a moment.",
   "page.door.unsupported_browser": "This game runs in <b>Chrome</b> or <b>Edge</b> 133+, or <b>Firefox</b> 134+, on a desktop or laptop. Open this page there.",
-  "page.door.unsupported_memory64": "This browser is too old for the game (it needs 64-bit WebAssembly memory: <b>Chrome</b> or <b>Edge</b> 133+, <b>Firefox</b> 134+). Update it, then open this page again.",
+  "page.door.unsupported_memory64": "This browser is too old for the game. It runs in <b>Chrome</b> or <b>Edge</b> 133+, or <b>Firefox</b> 134+. Update it, then open this page again.",
   "page.door.unsupported_phone": "This game needs a <b>keyboard and mouse</b>: it has no touch controls yet. Open this page on a desktop or laptop.",
   "page.fs.about": "A fellowship is a lasting group of friends with its own chat. It keeps its members when they log out.",
   "page.fs.chat": "Fellowship chat",

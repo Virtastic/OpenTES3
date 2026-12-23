@@ -258,7 +258,7 @@ test('index.html: a demo package that will not load says so and never starts the
   const b = bootPage(true);
   b.appended[0]!.onerror!();
   await tick(); await tick();
-  assert.deepEqual(b.fatal, ['The free demo failed to load']);
+  assert.deepEqual(b.fatal, ['Could not download the free demo']);
   assert.equal(b.appended.length, 1, 'no openmw.js: the engine would boot without /gamedata');
 });
 

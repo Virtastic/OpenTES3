@@ -68,9 +68,9 @@ test('pre-flight: every branch is routed, specific and says what to do', opts, (
     ['insecure-context', /https:\/\//],
     ['unsupported-browser', /Chrome or Edge 133 or later, or Firefox 134 or later/],
     ['not-isolated', /tell '\s*\+ 'whoever runs this server|tell whoever runs this server/],
-    ['no-memory64', /Chrome and Edge 133 or later and Firefox '\s*\+ '134 or later/],
+    ['no-memory64', /Chrome or Edge 133 or later, or Firefox 134 or later\. '/],
     ['touch-only', /keyboard and mouse/],
-    ['no-webgl2', /hardware '\s*\+ 'acceleration/],
+    ['no-webgl2', /graphics \(or hardware\) '\s*\+ 'acceleration/],
   ];
   for (const [check, says] of want) {
     const i = html.indexOf(`omwPreflightFail('${check}'`);
