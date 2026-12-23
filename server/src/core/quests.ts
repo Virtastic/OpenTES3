@@ -294,6 +294,8 @@ export interface QuestCtx {
   bodyStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 111, OT3-1568): is `idx` written by a line that also moves the writer elsewhere (TR_SothaSil 20)? */
   journeyStage?(questId: string, idx: number): boolean;
+  /** Finding 1851: does `idx` say that the writer alone went wrong (the vow broken, TT_SanctusShrine 70)? */
+  slipStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 503): is `idx` a journal stage nothing in the game ever writes (TT_Hassour 50)? */
   unwrittenStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 504): do the lines that write `idx` give different items or spells (IC29_Crusher 50)? */
@@ -1935,6 +1937,14 @@ export class Quests {
       // journal past the offer and could never make the trip. It stays theirs to take.
       if (this.ctx.journeyStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_journey', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // Finding 1851: a stage that says the writer went wrong, by a word, a refusal or by being seen (the vow of
+      // silence broken, Azura's wager disturbed). Since 471 a friend in step was handed it, and their own quest was
+      // lost by somebody else's mistake. Unlike the stages above it is no step: a later stage passes over it.
+      if (this.ctx.slipStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_slip', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }

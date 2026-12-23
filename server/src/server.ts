@@ -1992,6 +1992,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     dreamStage: (q, i) => contentTable.effectTables?.dreamStages?.get(q)?.has(i) === true, // OT3-1063 finding 108
     bodyStage: (q, i) => contentTable.effectTables?.bodyStages?.get(q)?.has(i) === true, // OT3-1063 finding 110
     journeyStage: (q, i) => contentTable.effectTables?.journeyStages?.get(q)?.has(i) === true, // OT3-1063 finding 111
+    slipStage: (q, i) => contentTable.effectTables?.slipStages?.get(q)?.has(i) === true, // finding 1851
     unwrittenStage: (q, i) => contentTable.effectTables?.unwrittenStages?.get(q)?.has(i) === true, // OT3-1063 finding 503
     pickStage: (q, i) => contentTable.effectTables?.pickStages?.get(q)?.has(i) === true, // OT3-1063 finding 504
     clockStage: (q, i) => contentTable.effectTables?.clockStages?.get(`${q}:${i}`), // finding 468

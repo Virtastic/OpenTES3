@@ -1,0 +1,51 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 finding 1851: A FRIEND'S MISTAKE WAS MINE TOO. Two friends under the vow of silence: one speaks to somebody
+// (TT_SanctusShrine 70) and the other's vow was broken with it, even when theirs had already been lifted at the shrine (50).
+// The same for Azura's wager, Balyn's poison, the helm at Neminda's and the rest of SLIP_STAGES. On the retail files, through
+// the server's own credit code. Skipped without the retail ESMs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MW } from './sideplan';
+import { storySkip } from './storyreplay';
+import { creditServer } from './creditserver';
+import { buildEffectTables } from '../src/phase/effectcheck';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const low = (s: unknown): string => String(s ?? '').toLowerCase();
+
+test('finding 1851: what one of two friends does wrong is not credited to the other', { skip: storySkip() }, async () => {
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as any;
+  const { scan, SLIP_STAGES } = await import('../tools/scan-quests.mjs' as string) as any;
+  const t = scan(defaultContentList(MW!)), tables = buildEffectTables(t.refEffects as never, t.quests as never);
+  /** The friend's stage after the writer, at `from`, writes `to`. */
+  const friend = (q: string, have: number, from: number, to: number): number | undefined => {
+    const s = creditServer(['w', 'f'], tables);
+    s.setJournal('w', q, from); s.setJournal('f', q, have);
+    return s.write('w', q, to).f!.stage;
+  };
+  for (const [q, have, from, to] of [
+    ['tt_sanctusshrine', 20, 20, 70], // both under the vow
+    ['tt_sanctusshrine', 50, 20, 70], // mine is over: I have been to the shrine
+    ['da_azura', 10, 10, 25], ['da_azura', 20, 20, 25],
+    ['da_mephala', 40, 40, 55], ['da_mephala', 50, 50, 55], ['da_mephala', 50, 50, 57],
+    ['da_mehrunes', 10, 10, 25],
+    ['eb_express', 10, 10, 30], ['hh_disguisedarmor', 10, 10, 150], ['hh_ashlanderebony', 30, 30, 200],
+    ['hr_honorchallenge', 70, 70, 200], ['ht_monopoly', 32, 32, 200], ['ms_adulterer', 20, 20, 110],
+    ['co_6', 40, 40, 100], ['co_12a', 30, 30, 150],
+  ] as const) assert.equal(friend(q, have, from, to), have, `${q}: the writer goes ${from} -> ${to}, the friend stays at ${have}`);
+
+  // What is done right is shared as before, over the mistake too.
+  for (const [q, have, from, to] of [
+    ['tt_sanctusshrine', 20, 20, 50], ['tt_sanctusshrine', 50, 50, 100], ['da_azura', 10, 10, 20], ['da_azura', 20, 20, 30],
+    ['da_mephala', 40, 40, 50], ['da_mephala', 50, 50, 60], ['hh_disguisedarmor', 50, 50, 100], ['ms_adulterer', 20, 20, 30],
+  ] as const) assert.equal(friend(q, have, from, to), to, `${q}: the writer goes ${from} -> ${to}, and so does the friend`);
+
+  // Every one of the list is a stage of the game that something writes.
+  const quests = new Map(Object.entries<any>(t.quests).map(([k, v]) => [low(k), v]));
+  for (const [q, list] of Object.entries<number[]>(SLIP_STAGES)) {
+    const row = quests.get(q);
+    assert.deepEqual(row?.slips, list, `${q}: all of its stages are in the tables`);
+    for (const i of list) assert.ok(!row.unwritten?.includes(i), `${q} ${i} has a writer`);
+  }
+});

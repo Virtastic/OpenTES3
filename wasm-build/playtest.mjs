@@ -43,7 +43,7 @@ export const QUESTS = Object.freeze({
 });
 
 /** The fields of a phase-quests.json row the credit rule reads (creditRule, creditGives). */
-export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'pick', 'clock', 'globals', 'items', 'found', 'standing']);
+export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'slips', 'pick', 'clock', 'globals', 'items', 'found', 'standing']);
 
 /** `defs` (QUESTS, MQ_QUESTS) with the credit fields of the run's own tables, and what to say about it. */
 export function questRows(defs, table, from = 'the tables') {
@@ -185,7 +185,7 @@ function payHelper(ledger, writer, helper, questId, idx) {
  * `writerWas` (undefined: never on the quest). quests.ts creditParty and creditGap under `partyCredit =
  * "adjacent"`, restated from the quest's row of phase-quests.json:
  *   own     never handed on: the other answer of a Choice (094), an ending from an ending (093), a dream
- *           (108), a body stage (110), a journey (111), an ending past another answer's (473), a reward
+ *           (108), a body stage (110), a journey (111), a stage that says the writer went wrong (1851), an ending past another answer's (473), a reward
  *           that differs by answer or character (504), an ending that needs a death a lower one does not (505),
  *           a stage of one side of the story for a member on neither or the other (1272: Raven Rock's ColonySide,
  *           `globals` = the member's own, 0 for one not named), a deadline each engine keeps by itself (1290, '*')
@@ -214,7 +214,7 @@ export function creditRule(row, have, idx, writerWas, globals = {}) {
   };
   const own = (s) => has('dreams', s) || has('body', s) || has('journey', s) || has('pick', s) || picked(s);
   const offSide = Object.entries(row.globals?.[idx]?.side ?? {}).some(([g, may]) => !may.includes(globals[g] ?? 0));
-  if (together('choices', have, idx) || offSide || row.clock?.[idx] === '*' || own(idx) || (has('branches', have) && has('branches', idx) && !goesOn(have, idx))) return { kind: 'own', skipped: [] };
+  if (together('choices', have, idx) || offSide || row.clock?.[idx] === '*' || has('slips', idx) || own(idx) || (has('branches', have) && has('branches', idx) && !goesOn(have, idx))) return { kind: 'own', skipped: [] };
   const between = (row.stages ?? []).filter((s) => s > have && s < idx && !has('unwritten', s) && !together('alternatives', s, idx));
   const inStep = writerWas !== undefined && writerWas !== null && have >= writerWas;
   if (inStep && between.some((s) => together('endings', s, idx))) return { kind: 'own', skipped: [] };

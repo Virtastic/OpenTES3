@@ -14,5 +14,5 @@
 - **Proof:** `server/test/questscan.test.ts` "finding 501" (failed first); `questcredit.test.ts` "finding 111" holds the
   credit side of the list. On the retail data TT_SanctusShrine 20 is the only stage it finds and the only row that
   changes. Needs the tables rebuilt (peer image), no engine rebake. Not played. OT3-1947.
-- **Checked, no defect:** a friend who breaks their own vow (70) does not break yours: `adjacent` credit refuses 20 -> 70
-  because 50 lies between.
+- **Correction (finding 1851):** this file said that a friend who breaks their own vow (70) does not break yours. That was true only at 20
+  and only until finding 471. See [1851](1851-a-friends-mistake-was-mine-too.md).
