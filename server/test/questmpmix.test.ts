@@ -231,10 +231,10 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       const copy = () => { const k = phase(n) ?? 'base'; return w.server.world.variants.get(CELL, K(i), k)?.state === 'live' ? k : undefined; };
       if (!copy() && !HIDDEN.has(i)) { const how = await w.blow(p, i); assert.ok(how === 'forked' || (friends && how === 'already'), `${p.name}'s blow on npc${i}: ${how}, seed ${seed0}, ${log.join(' ')}`); await settle(60); }
       // They parted from the others in the middle of the fight: it stays with whoever is in its world, and at the server's 2 s pass he
-      // stands in theirs again. Until then he is on no screen of theirs, and the simulator lands no blow: they strike him after it.
+      // stands in theirs again, or the fight itself has come to theirs. Until then he is on no screen of theirs, and the simulator lands no blow: they strike him after it.
       if (!copy() && !HIDDEN.has(i) && factsOf(n)?.[K(i)]?.t === 'forked') {
-        for (const end = Date.now() + 6_000; Date.now() < end && factsOf(n)?.[K(i)]?.t === 'forked';) await settle(100);
-        assert.equal(await w.blow(p, i), 'forked', `${p.name}'s blow on npc${i} after the parting: seed ${seed0}, ${log.join(' ')}`);
+        for (const end = Date.now() + 6_000; Date.now() < end && !copy() && factsOf(n)?.[K(i)]?.t === 'forked';) await settle(100);
+        if (!copy()) assert.equal(await w.blow(p, i), 'forked', `${p.name}'s blow on npc${i} after the parting: seed ${seed0}, ${log.join(' ')}`);
         await settle(60);
       }
       if (!copy()) { if (!struck.has(i)) struck.set(i, new Set()); struck.get(i)!.add(n); }
