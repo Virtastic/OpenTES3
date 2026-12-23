@@ -64,3 +64,20 @@ test('1942: a box that ends or holds up a session has the keyboard: Tab stays in
   // Before the guards that take Tab and the engine's focus, on the same node.
   assert.ok(html.indexOf('omwBoxKey(e, box, Date.now())') < html.indexOf("if (e.key === 'Tab'){ e.preventDefault(); return; }"));
 });
+
+test('1943: Enter and Space press the button of Social that has the focus; Enter on Cancel is Cancel', opts, () => {
+  const own = new Function(`${block('OWNBUTTON')}; return omwOwnButton;`)() as (e: unknown) => boolean;
+  const btn = (id: string, win: string) => { const b = { id, closest: (s: string) => (s === 'button' ? b : s.split(', ').includes(win) ? {} : null) }; return b; };
+  assert.equal(own({ key: 'Enter', target: btn('', '#omw-social') }), true, 'Accept, Invite, a section');
+  assert.equal(own({ key: ' ', target: btn('', '#omw-social') }), true);
+  assert.equal(own({ key: 'Enter', target: btn('omw-tour-next', '#omw-tour') }), true);
+  assert.equal(own({ key: 'Enter', target: btn('omw-social-close', '#omw-social') }), false, 'the x has the focus unasked: Enter is the chat, as before');
+  assert.equal(own({ key: 'Enter', target: btn('', '#omw-chat') }), false);
+  assert.equal(own({ key: 'o', target: btn('', '#omw-social') }), false);
+  assert.equal(own({ key: 'Enter', target: { closest: () => null } }), false);
+  const at = html.indexOf('if (omwOwnButton(e))');
+  assert.ok(at > 0 && at < html.indexOf('var act = omwKeyRoute(e,'), 'asked before the chat takes the Enter');
+  const from = html.indexOf('  function askConfirm('), ask = html.slice(from, html.indexOf('\n  function showNotice(', from));
+  assert.match(ask, /a === 'yes' && document\.activeElement === no\) a = 'no'/);
+  assert.match(ask, /else yes\.focus\(/, 'the ring is on what Enter does');
+});

@@ -11577,6 +11577,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // open, Esc closed Social under the dialog and Enter opened chat instead of answering.
       function key(e){
         var a = omwAskKey(e);
+        if (a === 'yes' && document.activeElement === no) a = 'no'; // finding 1943: Enter on Cancel is Cancel
         if (a){ e.preventDefault(); done(a === 'yes'); return; }
         var by = { ArrowDown: 40, ArrowUp: -40, PageDown: 120, PageUp: -120 }[e.key]; // a long list (finding 1941)
         if (by && e.target !== field) bodyEl.scrollTop += by;
@@ -11585,7 +11586,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       no.onclick = function(){ done(false); };
       window.__omwAsk = key;
       bd.classList.add('show'); focusDialog(bd);
-      if (field) field.focus(); else no.focus();
+      if (field) field.focus(); else yes.focus({ preventScroll: true }); // what Enter does has the ring (1943)
     });
   }
 
@@ -12861,6 +12862,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return Math.max(MIN, Math.ceil((Number(b.y || 0) + Number(b.h)) * u + GAP));
   }
   /*END TOPCLEAR*/
+  /*OWNBUTTON*/
+  // Finding 1943: Enter and Space press the button of Social or the tour that has the focus. The route took the Enter for
+  // the chat, SDL the Space. The x has the focus when the window opens, before the player chose anything: Enter there is
+  // the chat's, as it was.
+  function omwOwnButton(e){
+    var b = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!b || (e.key !== 'Enter' && e.key !== ' ') || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.key === 'Enter' && (b.id === 'omw-social-close' || b.id === 'omw-tour-x')) return false;
+    return !!b.closest('#omw-social, #omw-tour');
+  }
+  /*END OWNBUTTON*/
   /*KEYROUTE*/
   // OT3-1063 (finding 035): the Social key is the one the player bound in Options > Controls.
   // social.lua mirrors the binding's SDL scancode as state.socialKey; this turns it into the
@@ -12930,6 +12942,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return null;
   }
   /*END KEYROUTE*/
+  // Space presses a button when it comes up, and the engine prevents every key it gets: a key we kept is ours to its end.
+  // One that went down in the game comes up there, or the character would walk on.
+  var ownKeys = {};
+  window.addEventListener('keyup', function(e){ if (ownKeys[e.code]){ delete ownKeys[e.code]; e.stopImmediatePropagation(); } }, true);
   function typing(e){
     var t = e.target;
     return t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
@@ -12937,7 +12953,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   window.addEventListener('keydown', function(e){
     // OT3-929: a confirmation (askConfirm) is modal and on top of everything, Social included:
     // it takes Esc and Enter, Tab stays inside it, and no key reaches Social, chat or the engine.
+    delete ownKeys[e.code];
     if (window.__omwAsk){
+      ownKeys[e.code] = 1;
       if (e.key === 'Tab'){ var askDlg = visibleDialog(); if (askDlg) trapTab(e, askDlg); }
       else window.__omwAsk(e);
       e.stopImmediatePropagation();
@@ -12960,6 +12978,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       else if (escTop === 'social'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeSocial(); }
       return;
     }
+    if (omwOwnButton(e)){ if (e.repeat) e.preventDefault(); ownKeys[e.code] = 1; e.stopImmediatePropagation(); return; }
     // OT3-971: the chat's close has the focus: its Enter/Space closes (the route below would take
     // that Enter back into the field), and the key reaches neither the button's click nor SDL.
     if (chatOpen && e.target === chatCloseBtn && omwChatCloseKey(e)){
