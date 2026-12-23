@@ -171,6 +171,30 @@ function M.checks(check)
     check('1913: ...not in the air, nor with more than one can carry', not ask(false, false, 400) and not ask(true, false, 0))
     check('1913: ...an engine that does not say how high: as before', ask(true, false, nil) == true)
   end
+
+  print('OT3-1063 1914: another player is dressed in the first picture')
+  do
+    local tail = spawn:sub(spawn:find('    local worn = pushEquipmentToPuppet(id)', 1, true) or #spawn + 1)
+    local put = spawn:find('obj:teleport(cellArg,', 1, true)
+    check('1914: a new body is dressed after it was put into the scene, in the same step', #tail > 0 and put ~= nil and put < #spawn - #tail)
+    local function go(system, worn, bound)
+      local did = {}
+      if #tail > 0 then
+        run('local id, obj, mp, types, pushEquipmentToPuppet, pushStatsToPuppet = ...\n' .. tail)(7, 'body',
+          { isSystem = function() return system end },
+          { Actor = bound and { _dress = function(o, s) did.o, did.s = o, s end } or {} },
+          function() return worn end, function() did.stats = true end)
+      end
+      return did
+    end
+    local d = go(false, { ['0'] = 'helm', [1] = 'cuirass' }, true)
+    check('1914: ...in what they wear, each in its place', d.o == 'body' and d.s and d.s[0] == 'helm' and d.s[1] == 'cuirass' and d.s['0'] == nil)
+    check('1914: ...not on the simulator, not before their gear is known, not on an engine without it',
+      go(true, { [1] = 'x' }, true).o == nil and go(false, nil, true).o == nil and go(false, { [1] = 'x' }, false).stats == true)
+    local a = read('./openmw/apps/openmw/mwlua/types/actor.cpp')
+    check('1914: the engine has it, and does it as setEquipment does', a:find('actor["_dress"] = [queueEquipment](const GObject& obj', 1, true) ~= nil
+      and a:find('actor["setEquipment"] = [queueEquipment](const SelfObject& obj', 1, true) ~= nil)
+  end
 end
 
 return M

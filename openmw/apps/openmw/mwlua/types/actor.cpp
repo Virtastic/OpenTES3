@@ -380,7 +380,7 @@ namespace MWLua
             MWWorld::InventoryStore& store = ptr.getClass().getInventoryStore(ptr);
             return store.isEquipped(item.ptr());
         };
-        actor["setEquipment"] = [context](const SelfObject& obj, const sol::table& equipment) {
+        const auto queueEquipment = [context](const Object& obj, const sol::table& equipment) {
             const MWWorld::Ptr& ptr = obj.ptr();
             if (!ptr.getClass().hasInventoryStore(ptr))
             {
@@ -399,6 +399,15 @@ namespace MWLua
             }
             context.mLuaManager->addAction(
                 [obj = Object(ptr), eqp = std::move(eqp)] { setEquipment(obj.ptr(), eqp); }, "SetEquipmentAction");
+        };
+        actor["setEquipment"] = [queueEquipment](const SelfObject& obj, const sol::table& equipment) {
+            queueEquipment(obj, equipment);
+        };
+        // OT3-1063 finding 1914 (scripts/mp/global.lua spawnPuppet): for a global script that has just put a body into the
+        // scene and things into its pack. The orders of a frame are carried out in turn, so the body is dressed before
+        // it is drawn; its own script could do it a frame later at the earliest.
+        actor["_dress"] = [queueEquipment](const GObject& obj, const sol::table& equipment) {
+            queueEquipment(obj, equipment);
         };
         actor["getPathfindingAgentBounds"] = [](sol::this_state thisState, const LObject& o) {
             const DetourNavigator::AgentBounds agentBounds

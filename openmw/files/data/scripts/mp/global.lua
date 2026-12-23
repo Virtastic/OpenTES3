@@ -671,6 +671,7 @@ local function pushEquipmentToPuppet(id)
         for slot in pairs(nth or {}) do if not effective[slot] then nth[slot] = nil end end
     end
     p.obj:sendEvent('MP_Equip', { slots = effective, nth = nth })
+    return effective
 end
 
 local function pushStatsToPuppet(id)
@@ -896,7 +897,12 @@ local function spawnPuppet(id, pose)
     print('[mp] puppet spawned for ' .. name .. ' (#' .. tostring(id) .. ')')
     -- Identity that arrived before the spawn applies now, so the first visible frame
     -- already has the right look/equipment/health.
-    pushEquipmentToPuppet(id)
+    local worn = pushEquipmentToPuppet(id)
+    if worn and not mp.isSystem() and types.Actor._dress then -- finding 1914: before it is drawn; its script is a frame later
+        local slots = {}
+        for slot, rec in pairs(worn) do slots[tonumber(slot) or slot] = rec end
+        pcall(types.Actor._dress, obj, slots)
+    end
     pushStatsToPuppet(id)
 end
 
