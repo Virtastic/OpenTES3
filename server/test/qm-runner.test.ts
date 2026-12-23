@@ -142,16 +142,22 @@ test('OT3-2599: what can decide who stands where is set before anybody is looked
 
 // A page that answers the step player: `off` are the refs switched off for this character, `brings` the
 // people a journal stage brings into the cell they are looked for in.
-function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string; brings?: Record<string, string> }) {
+type Row = Record<string, unknown>;
+interface World { state: Row; journal: Record<string, number>; probe: Record<string, Row>; logs: string[]; server: string[]; set: (q: string, n: number) => void; say: (cmd: string, r: Row) => void }
+function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string; brings?: Record<string, string>; probe?: Record<string, Row>; on?: (x: string, w: World) => void }) {
   const state: Record<string, unknown> = { cell: o.cell, uiMode: 'none', selfStats: '40/40', actorProbeOff: '{}', journalEngine: '{}', pose: '{"x":0,"y":0,"z":0}' };
-  const journal: Record<string, number> = {}, sent: string[] = [], logs: string[] = [];
-  Object.defineProperty(state, 'actorProbe', { get: () => JSON.stringify(Object.fromEntries(Object.entries(o.brings ?? {}).filter(([, q]) => (journal[q] ?? 0) > 0).map(([n]) => [n, { x: 0, y: 0, z: 0, dead: false, hp: 50, n: 1 }]))) });
+  const journal: Record<string, number> = {}, sent: string[] = [], logs: string[] = [], server: string[] = [], probe = o.probe ?? {};
+  let seq = 0;
+  const w: World = { state, journal, probe, logs, server, set: (q, n) => { journal[q] = n; state['journalEngine'] = JSON.stringify(journal); }, say: (cmd, r) => { state['bot'] = JSON.stringify({ seq: ++seq, cmd, ok: true, result: 'ok', topics: [], choices: [], responses: [], ...r }); } };
+  Object.defineProperty(state, 'actorProbe', { get: () => JSON.stringify({ ...probe, ...Object.fromEntries(Object.entries(o.brings ?? {}).filter(([, q]) => (journal[q] ?? 0) > 0).map(([n]) => [n, { x: 0, y: 0, z: 0, dead: false, hp: 50, n: 1 }])) }) });
   const vm = createContext({ window: { omw: { state } } });
   const ev = async (x: string) => runInContext(x, vm);
   const c = { name: 'A', sent, eval: ev, logMatches: (re: RegExp) => logs.filter((l) => re.test(l)),
     waitFor: async (x: string, _ms?: number, what?: string) => { for (let n = 0; n < 40; n++) { if (await ev(x)) return; await new Promise((r) => setTimeout(r, 1)); } throw new Error(`timeout: ${what ?? x}`); },
     cmd: async (x: string) => {
       sent.push(x);
+      if (x === 'bot:close' || x === 'bot:goodbye') w.say(x, {});
+      o.on?.(x, w);
       if (x === 'door:enter' && o.door) state['cell'] = o.door;
       const q = /^quest:([^:]+):(\d+)$/.exec(x), m = /^mwscript:([^:]+):(.*)$/s.exec(x);
       if (q) { journal[q[1]!] = Number(q[2]); state['journalEngine'] = JSON.stringify(journal); }
@@ -161,9 +167,9 @@ function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string;
       const to = /PositionCell .* "(.*)"$/.exec(m[2]!);
       if (to && !o.deaf?.includes(m[1]!)) state['cell'] = to[1]!.toLowerCase();
     } };
-  return { c, sent, logs, ctx: { log: () => {}, sleep: () => new Promise((r) => setTimeout(r, 1)), serverLogSince: () => ({ text: '', mark: 0 }) } };
+  return { c, sent, logs, ctx: { log: () => {}, sleep: () => new Promise((r) => setTimeout(r, 1)), serverLogTail: () => server.join('\n'), serverLogSince: () => ({ text: server.join('\n'), mark: 0 }) }, w };
 }
-const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1 }); return m; };
+const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50 }); return m; };
 
 test('OT3-2599: a script line whose door is switched off for this character goes to the next ref at once (co_9 20 stood 90 s at the Raven Rock mine)', { skip }, async () => {
   const { goTo } = await s710();
@@ -211,6 +217,113 @@ test('OT3-2599: a stage the plan takes for granted is set before the speaker is 
     assert.ok(set >= 0, `${act}: the stage is set (${s.join(' | ')})`);
     assert.ok(looked < 0 || set < looked, `${act}: before anybody is looked for (${s.join(' | ')})`);
   }
+});
+
+
+const HERE = { cell: 'here', pos: [0, 0, 0] }, body = (more: Row = {}) => ({ x: 0, y: 0, z: 0, dead: false, hp: 50, n: 1, ...more });
+const play = async (p: ReturnType<typeof page>, step: Row, steps: Row[] = [step]) => { const { playStep } = await s710(); return (await playStep(p.ctx, p.c, {}, { id: 'q', steps }, step, 0)).seams as string[]; };
+
+test('OT3-2599: what a script reads off a worn thing is put on, and an item that writes a stage is carried or used: no hook stands in (hh_disguisedarmor 50, bm_brodirgrove 30)', { skip }, async () => {
+  let wears = '', has = 0;
+  const on = (x: string, w: World) => {
+    if (x === 'give:a helm' || x === 'give:book') has = 1;
+    if (x.startsWith('count:')) w.state['count'] = String(has);
+    if (x === 'use:a helm') { wears = 'a helm'; w.state['globalVars'] = '{"wearinghelm":1}'; }
+    w.state['equippedIds'] = wears;
+    if (x === 'bot:talk:spy') w.say(x, { info: 'hi', topics: ['secret'] });
+    if (x === 'bot:topic:secret') { w.say(x, wears ? { info: 's' } : { info: 'never' }); if (wears) w.set('q', 50); }
+    if (x === 'use:book') w.set('q', 30);
+  };
+  const p = page({ cell: 'here', probe: { spy: body() }, on });
+  const seams = await play(p, { act: 'talk', stage: 50, npc: 'spy', ...HERE, topic: 'secret', expectInfo: 's', choices: [], seams: [{ k: 'worn', id: 'a helm', name: 'wearinghelm' }] });
+  assert.ok(p.sent.includes('use:a helm') && !p.sent.some((x) => x.startsWith('gvar:')), p.sent.join(' | '));
+  assert.ok(!seams.some((x) => /does not read 1/.test(x)), seams.join(' | '));
+  has = 0;
+  const b = page({ cell: 'here', on });
+  assert.match((await play(b, { act: 'script', stage: 30, script: 'bookscript', item: 'book', use: true, seams: [] })).join(' | '), /^USED book; given/);
+  assert.ok(!b.sent.some((x) => x.startsWith('quest:')));
+});
+
+test('OT3-2599: a script that counts days gets them by rest; when a hook must stand in, what the script sets with the stage is set too (hr_stronghold 70)', { skip }, async () => {
+  let day = 1;
+  const step = { act: 'script', stage: 55, script: 'house', days: 3, also: [{ name: 'stronghold', value: 1 }], seams: [] };
+  const p = page({ cell: 'here', on: (x, w) => { if (x === 'rest:24') { day++; w.state['gameTime'] = `{"month":7,"day":${day}}`; if (day === 4) w.set('q', 55); } } });
+  assert.match((await play(p, step)).join(' | '), /^RESTED 3 days by rest:24 for house, which wrote 55$/);
+  assert.ok(!p.sent.some((x) => /^(quest|gvar):/.test(x)));
+});
+
+test('OT3-2599: two for one writ: the one the first calls in dies too, and 80 or 90 is the end, 85 is not (mt_writnavil 100)', { skip }, async () => {
+  const dead: string[] = [];
+  const on = (end: number) => (x: string, w: World) => {
+    const m = /^hitn:([^:]+)/.exec(x);
+    if (!m || dead.includes(m[1]!)) return;
+    dead.push(m[1]!); w.state['killCountOf'] = `${m[1]}=1`; w.probe[m[1]!]!['dead'] = true;
+    if (dead.length === 1) w.probe['ranes'] = body({ id: '@0x1' }); else w.set('q', end);
+  };
+  const step = { act: 'kill', stage: 80, oneOf: [80, 90], then: 'ranes', npc: 'navil', ...HERE, script: 'x', seams: [] };
+  const p = page({ cell: 'here', probe: { navil: body() }, on: on(90) });
+  assert.match((await play(p, step)).join(' | '), /KILL ranes by hitn: too/);
+  assert.deepEqual(dead, ['navil', 'ranes']);
+  dead.length = 0;
+  await assert.rejects(play(page({ cell: 'here', probe: { navil: body() }, on: on(85) }), step), /did not set 80/);
+});
+
+test('OT3-2599: whom a script laid dead is found, not killed (ms_thief 60)', { skip }, async () => {
+  const p = page({ cell: 'here', probe: { tadera: body({ dead: true }) }, on: (x, w) => { if (x === 'activate:tadera') w.set('q', 60); } });
+  assert.match((await play(p, { act: 'kill', stage: 60, npc: 'tadera', ...HERE, script: 'x', laid: true, activate: true, seams: [] })).join(' | '), /FOUND tadera dead/);
+  assert.ok(!p.sent.some((x) => x.startsWith('hitn:')));
+});
+
+test('OT3-2599: the planted thing is moved into the chest by hand, and the local is never written (mg_sabotage 100)', { skip }, async () => {
+  let opened = false, inside = false;
+  const p = page({ cell: 'here', probe: { cat: body() }, on: (x, w) => {
+    if (x.startsWith('count:')) w.state['count'] = '1';
+    if (x === 'chest:adopt:desk') w.state['chestAdopted'] = 'c:1:0';
+    if (x === 'chest:open') opened = true;
+    if (x === 'chest:put:gem') { inside = opened; w.state['chestPut'] = inside ? 'gem=moved:1' : 'gem=no-chest'; }
+    if (x === 'bot:talk:cat') w.say(x, { info: 'hi', topics: ['fake'] });
+    if (x === 'bot:topic:fake') { w.say(x, { info: inside ? 'g' : 'no' }); if (inside) w.set('q', 100); }
+  } });
+  const seams = await play(p, { act: 'talk', stage: 100, npc: 'cat', ...HERE, topic: 'fake', expectInfo: 'g', choices: [], seams: [{ k: 'put', container: 'desk', items: ['gem'], ...HERE, npc: 'cat', name: 'gemin' }] });
+  assert.match(seams.join(' | '), /PUT gem into desk/);
+  assert.ok(!p.sent.some((x) => /^mwscript:.*set /i.test(x)));
+});
+
+test('OT3-2599: goods that did not reach the pack stop the step before the talk, by name (co_3a 20: six picks, no ref took the AddItem)', { skip }, async () => {
+  const p = page({ cell: 'here', probe: { falco: body() }, on: (x, w) => { if (x.startsWith('count:')) w.state['count'] = '0'; } });
+  await assert.rejects(play(p, { act: 'talk', stage: 20, npc: 'falco', ...HERE, topic: 'pick axes', expectInfo: 'six', choices: [], seams: [{ k: 'item', id: "miner's pick", n: 2 }] }), /the pack holds 0 of 2 miner's pick/);
+  assert.ok(!p.sent.some((x) => x.startsWith('bot:talk')));
+});
+
+test('OT3-2599: another line with the same result goes on and is named; one with another result stops (mg_paydues 100)', { skip }, async () => {
+  const on = (x: string, w: World) => { if (x === 'bot:talk:ranis') w.say(x, { info: 'hi', topics: ['dues'] }); if (x === 'bot:topic:dues') { w.say(x, { info: 'plain' }); w.set('q', 100); } };
+  const step = { act: 'talk', stage: 100, npc: 'ranis', ...HERE, topic: 'dues', expectInfo: 'warm', choices: [], seams: [] };
+  assert.match((await play(page({ cell: 'here', probe: { ranis: body() }, on }), { ...step, sameInfo: ['plain'] })).join(' | '), /OTHER LINE, same result: INFO plain answered for warm/);
+  const other = { ...step, sameInfo: ['else'] };
+  await assert.rejects(play(page({ cell: 'here', probe: { ranis: body() }, on: (x, w) => { on(x, w); w.set('q', 0); } }), other), /answered by INFO plain, the plan wants warm/);
+});
+
+test('OT3-2599: somebody calm only beside a companion is talked to beside them; still hostile there, the row calls it a defect of the game (bm_smugglers 90)', { skip }, async () => {
+  const { playStep } = await s710();
+  const step = { act: 'talk', stage: 90, npc: 'spur', ...HERE, topic: 'deal', expectInfo: 'd', choices: [], seams: [], beside: 'lus', within: 512 };
+  const p = page({ cell: 'here', probe: { spur: body({ fight: 30 }), lus: body({ x: 100 }) }, on: (x, w) => { if (x === 'bot:talk:spur') w.say(x, { info: 'hi', topics: ['deal'] }); if (x === 'bot:topic:deal') { w.say(x, { info: 'd' }); w.set('q', 90); } } });
+  const got = (await playStep(p.ctx, p.c, {}, { id: 'q', steps: [step] }, step, 0)).seams.join(' | ');
+  assert.match(got, /BESIDE lus came along/);
+  assert.match(got, /CALM spur: Fight 30, lus 100 u away/);
+});
+
+test('OT3-2599: after the second death beside the speaker nobody goes back (bm_smugglers 90 died 12 times)', { skip }, async () => {
+  const { notTalkable, notTalkableNote } = await import(pathToFileURL(LIB).href);
+  assert.deepEqual([notTalkable(3, 4), notTalkable(3, 5), notTalkable(0, 12)], [false, true, true]);
+  assert.equal(notTalkableNote('spur', 2, 90), 'hostile, not talkable here: the character died 2 times in the talk to spur (Fight 90)');
+});
+
+test('OT3-2599: a talk that opens no window says what the page knew (va_vamphunter 10: calm, granted, no window)', { skip }, async () => {
+  const p = page({ cell: 'here', probe: { dhau: body({ fight: 30, id: '@0x2' }) }, on: (x, w) => { if (x === 'bot:talk:dhau') { w.logs.push('[log] [mp] dialogue granted: dhau'); w.say(x, { ok: false, result: 'noopen' }); } if (x.startsWith('lscript:')) w.state['localScript'] = JSON.stringify({ nonce: x.split(':')[2], vars: { met: 1 } }); } });
+  await assert.rejects(play(p, { act: 'talk', stage: 10, npc: 'dhau', ...HERE, topic: null, expectInfo: 'g', choices: [], seams: [] }), (e: Error) => {
+    for (const want of [/noopen/, /window none/, /0 u away, alive/, /Fight 30/, /a copy of this character's own/, /"met":1/, /dialogue granted: dhau/]) assert.match(e.message, want);
+    return true;
+  });
 });
 
 test('OT3-865: a stage an earlier line already passed is not a block', { skip }, async () => {
@@ -419,7 +532,7 @@ test('OT3-881: a kill is blows through the holder (hitn:), never a client-side k
   // never move a quest).
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   srcNoMatch(src, /c\.cmd\(`killnpc:/);
-  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 3);
+  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 4); // and whom the first victim's script calls in
   srcMatch(src, /await c\.cmd\(killHit\(rec\)\)/);
   srcMatch(src, /afterHit\(\{ tally: await deadCount\(c, rec\), want/);
 });
@@ -656,7 +769,7 @@ test('OT3-891: the greeting is the first response that is no voice bark; a first
   const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
   srcMatch(dlg, /if \(adoptOpenTalk\(\{ mode: [^\n]*firstTalk: !!opts\.firstTalk, helloGreets: opts\.helloGreets \}\)\)/);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  srcMatch(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk, helloGreets: step\.helloGreets \}\)/);
+  srcMatch(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk, helloGreets: step\.helloGreets, stop: enough \}\)/);
   srcMatch(src, /greeting INFO \$\{greetingInfo\(greet\)/);
 });
 
@@ -677,7 +790,7 @@ test('OT3-898: a death inside the conversation talks again; in pair A leaves for
   assert.deepEqual(leaveAhead(s75, { act: 'kill', cell: '1,2', pos: [0, 0, 0] }), { cell: '1,2', pos: [0, 0, 0] });
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   srcMatch(src, /talkAgainAfterDeath\(life, dLife, deathCount\(ctx, c\)\)/);
-  srcMatch(src, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly\)/);
+  srcMatch(src, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly, enough\)/);
   srcMatch(src, /const ahead = b \? leaveAhead\(step, plan\.steps\[plan\.steps\.indexOf\(step\) \+ 1\]\) : null;/);
 });
 
@@ -902,7 +1015,7 @@ test('OT3-935: a topic whose first conversation can open on its own is taught be
   const trip = talk.indexOf('await goTo(ctx, c, cells, step.cell, step.pos, side)');
   assert.ok(trip > teach, 'the teach comes before the first trip to the speaker\'s cell');
   assert.ok(talk.indexOf('for (const s of trips) seams.push(await applySeam(') > teach, 'and before a dead seam\'s trip');
-  srcMatch(talk, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly\)/);
+  srcMatch(talk, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly, enough\)/);
   const conv = src.slice(src.indexOf('async function converse('), src.indexOf('const verdictOf ='));
   srcMatch(conv, /let taughtBefore = !!taughtEarly;/);
   srcMatch(conv, /if \(!taughtBefore && step\.topic && step\.firstTalk\)/, 'no second teach after the early one');

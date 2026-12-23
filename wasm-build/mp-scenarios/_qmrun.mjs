@@ -467,7 +467,7 @@ export const viaFor = (here, cells, probe) => viasFor(here, cells, probe)[0] ?? 
  *  looked for Severia Gratius, whom BM_Morale 100 brings, before it was set), 'here' (in the cell, before
  *  the speaker is looked for) or 'speaker' (on the speaker, or once they are there). */
 export function seamWhen(s) {
-  if (s && (s.k === 'dead' || s.k === 'talk') && !!s.cell && Array.isArray(s.pos)) return 'trip';
+  if (s && (s.k === 'dead' || s.k === 'talk' || s.k === 'put') && !!s.cell && Array.isArray(s.pos)) return 'trip';
   return ['journal', 'faction', 'vampire'].includes(s?.k) ? 'before' : s?.k === 'global' ? 'here' : 'speaker';
 }
 
@@ -528,6 +528,12 @@ export const teachBeforeTrip = (step) => !!(step?.topic && (step.firstTalk || st
 
 /** True when a conversation that failed should be made again (OT3-898): the character died since it
  *  began (`d0` deaths counted before the talk, `now` after the failure), twice at most. */
+/** The end of a talk step whose character died again and again beside the speaker (bm_smugglers 90 on fa9f1157:
+ *  Gualtierus Spurius killed it 12 times in 342 s): after the second death nobody goes back. `base`: the deaths
+ *  counted when the character first stood there. */
+export const TALK_DEATHS = 2;
+export const notTalkable = (base, now) => Number(now) - Number(base) >= TALK_DEATHS;
+export const notTalkableNote = (npc, n, fight) => `hostile, not talkable here: the character died ${n} times in the talk to ${npc}${fight === undefined || fight === null ? '' : ` (Fight ${fight})`}`;
 export const talkAgainAfterDeath = (life, d0, now, max = 2) => Number(life) < max && Number(now) > Number(d0);
 
 /** Where A goes after a step in pair mode, before B plays the same step (OT3-898): the next step's

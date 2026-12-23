@@ -17,6 +17,13 @@ const plan = (id: string, n = 1, cell = 'hall', more: object = {}) => ({ id, kin
 const foot = (over: Record<string, object> = {}, ids: string[] = []) => Object.fromEntries(ids.map((id) => [id, { clash: {}, needs: [`npc-${id}`], kills: [], ...over[id] }]));
 const ok = { seams: [] }, stop = (why: string, at = 20) => ({ seams: [], blocked: true, blockedAt: at, why });
 
+test('the excerpt of the server log keeps who the sim peer had switched off, whatever else was said (finding 1462)', { skip }, async () => {
+  const { logExcerpt } = await lib();
+  const text = ['actor hroldar came into -21,17 as a puppet: simulated here again', 'nobody', ...Array.from({ length: 80 }, (_, i) => `CombatHit hroldar ${i}`)].join('\n');
+  const got = logExcerpt(text, { words: ['hroldar'] }) as string[];
+  assert.deepEqual([got.length, got[0]!.includes('as a puppet'), got.at(-1)], [40, true, 'CombatHit hroldar 79']);
+});
+
 test('the audits say what changed, and what never ran comes first', { skip }, async () => {
   const m = await lib();
   const audit = m.parseAudit(['| Finding | House quests |\n| hh_a (100) | 1 kill | fixed 505, 497 | test |\n| b8_x | 1 | defect 470, fixed | matrix seams 11-27; unrun: s1706 |\n| 480 (engine) | x |']);

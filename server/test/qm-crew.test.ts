@@ -105,6 +105,23 @@ test('OT3-2599: a character that cannot be moved plays nothing more, and its pla
   assert.equal(classOf(plans[1], [old('b'), old('b')]).cls, 'runner');
 });
 
+test('OT3-2599: a character whose seam or trip timed out is sent home, the row says what its page showed and its console without the renderer (co_3 30, qm-s132)', { skip }, async () => {
+  const dir = tmpDir('qm-crew-'), plans = ['a', 'b', 'c'].map((i) => plan(i));
+  let once = false;
+  const r = await crew(plans, dir, { seats: 1 }, (c, p) => {
+    if (p.id !== 'b' || once) return;
+    once = true;
+    c.logMatches = ((re: RegExp) => ['[log] [mp] no ref of note', ...Array.from({ length: 60 }, () => '[log] [gpu] perf frame')].filter((l) => re.test(l))) as never;
+    throw new Error('[x] timeout (20000ms) waiting for: x: seam {"k":"journal","quest":"co_1","value":10}');
+  });
+  const [first, second] = r.file('b').attempts;
+  assert.match(first.row.why, /seam .*; the page: window none, conversation none/);
+  assert.equal(first.clientLog, '[log] [mp] no ref of note');
+  assert.equal(second.row.verdict, 'played');
+  assert.ok(!r.all.some((c) => c.played.some((x) => x.startsWith('c')) && c.name === first.names[0]), 'the next plan went to another character');
+  assert.equal(r.file('c').attempts.at(-1).row.verdict, 'played');
+});
+
 test('a pair: both characters play every step, each leads, and nothing moves the other', { skip }, async () => {
   const dir = tmpDir('qm-crew-'), plans = ['a', 'b', 'c', 'd'].map((i) => plan(i));
   const r = await crew(plans, dir, { mode: 'pair', seats: 2 });

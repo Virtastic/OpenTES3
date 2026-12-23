@@ -318,7 +318,10 @@ export function saveAttempt(dir, mode, plan, attempt, { mkdirSync, readFileSync,
 export function logExcerpt(text, { names = [], words = [], max = 40 } = {}) {
   const want = [...names, ...words].filter(Boolean).map((s) => String(s).toLowerCase());
   const lines = String(text ?? '').split('\n').filter((l) => l.trim());
-  return lines.filter((l) => /"level":"(?:warn|error)"/i.test(l) || want.some((w) => l.toLowerCase().includes(w))).slice(-max).map((l) => l.slice(0, 400));
+  // Finding 1462: who the sim peer had switched off, and when it simulates them again; never crowded out.
+  const off = lines.filter((l) => /as a puppet/.test(l)).slice(-3);
+  const kept = lines.filter((l) => !off.includes(l) && (/"level":"(?:warn|error)"/i.test(l) || want.some((w) => l.toLowerCase().includes(w)))).slice(-(max - off.length));
+  return lines.filter((l) => off.includes(l) || kept.includes(l)).map((l) => l.slice(0, 400));
 }
 
 /** The server's deaths per character, read once (s710 joined and searched the whole log each time,

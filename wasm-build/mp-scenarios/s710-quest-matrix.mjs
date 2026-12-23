@@ -80,6 +80,7 @@ import { toughenSteps } from './_qmrun.mjs'; // OT3-909
 import { RESET_REAL_MS, resetNote, SHARED_RESET_HOURS, sharedReset } from './_qmrun.mjs'; // OT3-933
 import { matrixTotals } from './_qmrun.mjs'; // OT3-645
 import { teachBeforeTrip } from './_qmrun.mjs'; // OT3-935
+import { notTalkable, notTalkableNote } from './_qmrun.mjs';
 import { CLEAR_MAX, clearedNote, clearsFor, hostilesAround, planActors } from './_qmrun.mjs'; // OT3-936
 import { presetFilter } from './_qmrun.mjs'; // OT3-645: the named slices
 import { besideSpot, dropLines } from './_qmrun.mjs'; // OT3-903
@@ -110,7 +111,7 @@ const OUTDOOR = /^-?\d+,-?\d+$/;
 /** The waits no state answers. s2073 (the fast matrix, which plays these same steps) turns `states`
  *  on: `settle` then ends as soon as the cell's actors stand still in the probe, and a poll looks
  *  more often. This scenario keeps the times its recorded runs were measured with. */
-export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000 };
+export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000 };
 async function settle(ctx, c, ms) {
   if (!PACE.states) return ctx.sleep(ms);
   const t0 = Date.now();
@@ -202,7 +203,8 @@ async function runVia(ctx, c, cells, line, not = null) {
 }
 const MOVE_MS = 10_000; // a move takes 3 s on the busy box
 /** What the page says a character that does not move is doing: a window up, a conversation, its health. */
-const pageSays = async (c) => String(await c.eval('(() => { const s = window.omw.state; return "window " + (s.uiMode || "none") + ", conversation " + (s.dialogueLock || "none") + ", health " + (s.selfStats || "?") + ", restarting " + (s.serverRestarting || "no"); })()').catch((e) => `the page did not answer: ${e.message}`));
+export const pageSays = async (c) => String(await c.eval('(() => { const s = window.omw.state; return "window " + (s.uiMode || "none") + ", conversation " + (s.dialogueLock || "none") + ", health " + (s.selfStats || "?") + ", restarting " + (s.serverRestarting || "no"); })()').catch((e) => `the page did not answer: ${e.message}`));
+const HIDDEN_MS = 15_000;
 const VIA_MS = 6_000; // the hook looks for 3 s before it says so (global.lua retry.again)
 
 /** Stand at `pos` in cell `key`: a snap inside the same worldspace, else a script move. */
@@ -262,10 +264,44 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       break;
     }
     case 'global': await c.cmd(`gvar:${s.name}:${s.value}`); await ctx.sleep(PACE.global); break;
+    case 'worn': { // the thing itself, put on by the inventory's own click: its script sets the value, and takes back one written from outside
+      extra = await haveOne(ctx, c, s.id);
+      const on = async () => (await wornNow(c)).map(lc).includes(s.id);
+      if (!(await on())) await c.cmd(`use:${s.id}`);
+      for (const until = Date.now() + 20_000; Date.now() < until && !(await on());) await ctx.sleep(PACE.poll);
+      if (!(await on())) throw new Error(`timeout: ${c.name}: seam ${label}: it wears ${(await wornNow(c)).join(', ') || 'nothing'}`);
+      if (!s.name) break;
+      // Somebody's local (theranaSkirtScript: Therana.wearingClothes), or a global.
+      const read = async () => (s.npc ? Number((await localsOf(c, s.npc, 10_000).catch(() => null))?.vars?.[s.name]) === 1 : !!(await c.eval(hasExpr('globalVars', s.name, 1))));
+      let ok = false;
+      for (const until = Date.now() + 15_000; !(ok = await read()) && Date.now() < until;) await ctx.sleep(PACE.poll);
+      if (!ok) extra += `; WORN, but ${s.npc ? `${s.npc}'s ` : ''}${s.name} does not read 1 on this page: the script of ${s.id} did not run`;
+      break;
+    }
+    case 'put': { // planted there by hand: the container opened, the things moved in, closed; its own script sees them
+      for (const id of s.items) extra += await haveOne(ctx, c, id);
+      await goTo(ctx, c, cells, s.cell, s.pos);
+      await c.eval('window.omw.state.chestAdopted = window.omw.state.chestPut = ""; 1');
+      await c.cmd(`chest:adopt:${s.container}`);
+      await c.waitFor('String(window.omw.state.chestAdopted||"") !== ""', 20_000, `${c.name}: seam ${label}: ${s.container} is here`);
+      await c.cmd('chest:open');
+      await ctx.sleep(PACE.global);
+      for (const id of s.items) {
+        await c.cmd(`chest:put:${id}`);
+        await c.waitFor(`String(window.omw.state.chestPut||"").toLowerCase().indexOf(${JSON.stringify(`${id}=moved`)}) === 0`, 20_000, `${c.name}: seam ${label}: ${id} moved into ${s.container} (${await c.eval('String(window.omw.state.chestPut||"")')})`);
+      }
+      await clearWindows(ctx, c, `after ${s.container}`);
+      await ctx.sleep(PACE.global); // some frames of the container's script
+      extra += `; PUT ${s.items.join(', ')} into ${s.container} by chest:put:`;
+      break;
+    }
     case 'vampire': { // OT3-2378: the script the game itself ends the disease with (_vampclan.mjs turnInto)
       const script = `Vampire_${s.clan[0].toUpperCase()}${s.clan.slice(1)}_PC`;
       await runLine(`StartScript ${script}`);
+      const mark = ctx.serverLogSince?.(Number.MAX_SAFE_INTEGER).mark, known = () => /"event":"state\.vampire_changed"/.test(ctx.serverLogSince(mark).text);
       await c.waitFor(hasExpr('globalVars', 'pcvampire', 1), 20_000, `${c.name}: seam ${label}: ${script} made no vampire`);
+      // Before anybody travels: a lair attacks whoever the server does not know as one of its clan.
+      if (mark !== undefined) { for (const until = Date.now() + 10_000; Date.now() < until && !known();) await ctx.sleep(250); if (!known()) extra = '; the server logged no state.vampire_changed within 10 s'; }
       break;
     }
     case 'item': {
@@ -275,7 +311,8 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       if (n <= 0) { extra = '; the kill brought it'; break; }
       if (n <= 3 && s.id !== 'gold_001') for (let i = 0; i < n; i++) await c.cmd(`give:${s.id}`);
       else await runLine(`Player->AddItem ${JSON.stringify(s.id)} ${n}`);
-      for (const until = Date.now() + 20_000; Date.now() < until && (await countOf(c, s.id)) < had + s.n;) await ctx.sleep(PACE.poll);
+      for (const until = Date.now() + PACE.wait; Date.now() < until && (await countOf(c, s.id)) < had + s.n;) await ctx.sleep(PACE.poll);
+      { const has = await countOf(c, s.id); if (has < had + s.n) throw new Error(`timeout: ${c.name}: seam ${label}: the pack holds ${has} of ${had + s.n} ${s.id}`); } // co_3a 20: no ref took AddItem, and the line for fewer answered
       break;
     }
     case 'faction':
@@ -361,6 +398,8 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
             // A victim only a line of the game brings (the pack rats Rerlas Mon sells): brought the same way.
             if (s.bring) for (let i = k; i < n; i++) await runLine(`PlaceAtPC ${JSON.stringify(s.npc)} 1 256 1`);
             // One the game hides from the start and no line of the plan's path brings (planner: `hidden`).
+            // (A script the story just started may be bringing them: colonyAssassin takes some seconds for Capiton Popillius.)
+            if (s.hidden) for (const until = Date.now() + HIDDEN_MS; Date.now() < until && !(await c.eval(standing(s.npc)));) await ctx.sleep(500);
             if (s.hidden && !(await c.eval(standing(s.npc)))) { await runLine(`${JSON.stringify(s.npc)}->Enable`); extra += '; ENABLED by mwscript: (hidden from the start of the game)'; }
             // The probe keeps one row per record (the holder's first body), so only a cell's first kill
             // waits for a standing one; mpTestHit itself picks the nearest living body each time.
@@ -414,7 +453,7 @@ async function killThroughHolder(ctx, c, rec, want, label, died0 = deathCount(ct
     if (Date.now() > until) {
       const said = c.logMatches(/mpTestHit|combat:/).slice(-3).join(' | ');
       const srv = (ctx.serverLogTail ? ctx.serverLogTail(4000) : '').split('\n').filter((l) => /combat\.(drop|held)|CombatHit|world\.kill|ActorDeath/.test(l)).slice(-3).join(' | ');
-      throw new Error(`timeout: ${c.name}: ${label}: GetDeadCount ${rec} reached ${want} after ${hits} blow(s) through the holder (killCountOf ${await c.eval('window.omw.state.killCountOf||"(unset)"')}; probe row ${JSON.stringify(JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec] ?? null)}; client: ${said || '-'}; server: ${srv || '-'})`);
+      throw new Error(`timeout: ${c.name}: ${label}: no GetDeadCount ${rec} of ${want} after ${hits} blow(s) through the holder (killCountOf ${await c.eval('window.omw.state.killCountOf||"(unset)"')}; probe row ${JSON.stringify(JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec] ?? null)}; client: ${said || '-'}; server: ${srv || '-'})`);
     }
     if (act === 'hit') { await c.cmd(killHit(rec)); hitAt = Date.now(); hits++; }
     await ctx.sleep(500);
@@ -438,12 +477,22 @@ export const ROLLS = 75;
 /** True when the wanted line answered, or one that writes the same stage (bm_morale 55: the guards'
  *  thanks for a second bottle). */
 const heard = (r, step) => [step.expectInfo, ...(step.sameInfo ?? [])].some((id) => answered(r, id));
+/** ... and what to say when it was another line than the plan's. */
+const otherLine = (r, step) => (answered(r, step.expectInfo) ? [] : [`OTHER LINE, same result: INFO ${r.info} answered for ${step.expectInfo}`]);
 const answered = (r, want) => [String(r.info), ...((r.responses ?? []).filter((x) => x && x.type !== 'voice').map((x) => String(x.info)))].includes(String(want));
 
+/** One of `id` in the pack; what to say about it. */
+async function haveOne(ctx, c, id) {
+  if (await countOf(c, id) > 0) return '';
+  await c.cmd(`give:${id}`);
+  for (const until = Date.now() + 20_000; Date.now() < until && (await countOf(c, id)) < 1;) await ctx.sleep(PACE.poll);
+  return '; given';
+}
 /** Wait for what a step must leave behind. */
 function doneExpr(plan, step) {
   if (step.expectRank) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return Number(String(f[k]).split("|")[0])>=${Number(step.expectRank)};}return false;})()`;
   if (step.expectReadmit) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return String(f[k]).split("|")[2]==="false";}return false;})()`;
+  if (step.oneOf) return `(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j){if(k.toLowerCase()===${JSON.stringify(String(questOf(plan)).toLowerCase())})return ${JSON.stringify(step.oneOf)}.indexOf(Number(j[k]))>=0||Number(j[k])>${Math.max(...step.oneOf)};}return false;})()`; // both dead: 85 is not 80 or 90
   return `(${stageExpr(questOf(plan), step.stage)}||(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j){if(k.toLowerCase()===${JSON.stringify(String(questOf(plan)).toLowerCase())})return Number(j[k])>${Number(step.stage)};}return false;})())`;
 }
 
@@ -463,7 +512,7 @@ async function bringNpc(ctx, c, cells, step) {
     const off = JSON.parse(String(await c.eval('window.omw.state.actorProbeOff||"{}"')) || '{}');
     const row = seen ? await probeRow(c, step.npc) : null;
     const dead = !!row && row.dead === true && !(Number(row.n) > 1);
-    const act = unseenAction({ seen, dead, disabled: !!off[step.npc], enableable: !!step.enableable, tried });
+    const act = unseenAction({ seen, dead, disabled: !!off[step.npc] && !(step.follows && !tried.includes('fetch')), enableable: !!step.enableable, tried });
     if (act === 'ok') return seams;
     // OT3-889: Sondaale of Shimmerene, the escort, killed by Telasero's dreamers (pair B: "no-npc").
     if (act === 'dead') {
@@ -483,7 +532,7 @@ async function bringNpc(ctx, c, cells, step) {
       await runVia(ctx, c, cells, line);
       seams.push(`FETCH ${step.npc} to ${step.cell} by mwscript: (enabled but not here: moved by a line or a script, or a follower left elsewhere)`);
     } else if (act === 'disabled') {
-      throw new Blocked(`${step.npc} is disabled in ${step.cell} for this character (actorProbeOff) and no line of the data enables it`);
+      throw new Blocked(`${step.npc} is disabled in ${step.cell} for this character (actorProbeOff)${tried.includes('enable') ? ', also after an Enable: their own script hides them again' : ' and no line or script the plan knows of enables them'}`);
     } else {
       throw new Blocked(`${step.npc} not seen in ${step.cell} (${tried.join(', ')} tried; console: ${c.logMatches(/mpTestRunScript/).slice(-2).join(' | ')})`);
     }
@@ -509,6 +558,7 @@ export async function playStep(ctx, c, cells, plan, step, side) {
   const stopKeepAlive = KEEPALIVE ? keepAlive(ctx, c) : async () => '';
   try {
     const got = await playStepHere(ctx, c, cells, plan, step, side);
+    await noteFollowers(c, plan, step);
     const kept = await stopKeepAlive();
     return { seams: [...pre, ...got.seams, ...(kept ? [kept] : [])] };
   } catch (e) {
@@ -563,25 +613,51 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
   }
   if (step.act === 'script') {
     const done = () => c.eval(stageExpr(questOf(plan), step.stage));
+    // An item's own script writes it: the item is carried, and used or put on when the script asks for that.
+    if (step.item) {
+      const how = await haveOne(ctx, c, step.item);
+      await ctx.sleep(PACE.global); // some frames of its script in the pack
+      if (step.use && !(await done())) await c.cmd(`use:${step.item}`);
+      seams.push(`${step.use ? 'USED' : 'CARRIED'} ${step.item}${how}: ${step.script} runs on it`);
+    }
+    // It counts the days itself (the stronghold is built in six): they pass by rest, and the script is seen to run.
+    const dayNow = async () => { const t = JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"')) || '{}'); return `${t.month}/${t.day}`; };
+    let rested = 0;
+    for (; step.days && rested < step.days + 2 && !(await done()); rested++) {
+      const day = await dayNow();
+      await c.cmd('rest:24');
+      for (const until = Date.now() + 30_000; Date.now() < until && await dayNow() === day;) await ctx.sleep(250);
+      for (const until = Date.now() + 3_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll); // some frames of the script on the new day
+    }
+    if (rested) seams.push(`RESTED ${rested} day${rested > 1 ? 's' : ''} by rest:24 for ${step.script}${await done() ? `, which wrote ${step.stage}` : ''}`);
     for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll);
     if (!(await done())) {
       await changeCellAndBack(ctx, c, { settleMs: 2_000 }).catch((e) => ctx.log(`  (${c.name}: no cell change for ${step.script}: ${e.message})`));
       for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll);
     }
+    if (step.item) await clearWindows(ctx, c, `after ${step.item}`); // a book or a scroll opened itself
+    if (step.use && !(await done())) throw new Blocked(`${step.script} did not write ${step.stage} though ${step.item} was used (journal ${await stageOf(c, questOf(plan))}): no hook stands in for that`);
     if (!(await done())) {
       seams.push(`SCRIPT ${step.script} did not set ${step.stage}: set by quest:`);
       await c.cmd(`quest:${questOf(plan)}:${step.stage}`);
       await c.waitFor(stageExpr(questOf(plan), step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
+      // What the script would have set with it (Stronghold 1 brings Bugdul gro-Kharbush).
+      for (const x of step.also ?? []) { await c.cmd(`gvar:${x.name}:${x.value}`); seams.push(`${x.name} = ${x.value} by gvar:, as ${step.script} sets with it`); }
+      if (step.also?.length) await ctx.sleep(PACE.global);
     }
     return { seams };
   }
+  // Somebody who follows the character is with them, or where they were last together: not at home (Botrir at
+  // 50, whose place there this character's story has emptied).
+  const planned = step;
+  if (step.follows) step = { ...step, ...await whereWith(c, step) };
   if (step.act === 'kill') {
     // OT3-892: the victim or its cell's hostiles can kill the character on the way in or before the
     // first blow (the dead seam's Rels Tenim and Zallay, 2771453d pair A): deaths are counted before
     // the trip, and after one the kill step travels again from the respawn, once.
     // One death with two endings (the Morag Tong contracts: bill_mt_writoran writes 80 when the
     // killing was seen and 90 when not): the plan lists both, the character can only have one.
-    const other = plan.steps.slice(0, plan.steps.indexOf(step)).find((x) => x.act === 'kill' && x.npc === step.npc && x.script === step.script);
+    const other = plan.steps.slice(0, plan.steps.indexOf(planned)).find((x) => x.act === 'kill' && x.npc === step.npc && x.script === step.script);
     if (other && Number(await stageOf(c, questOf(plan))) >= other.stage) { // (killCountOf names only the last record killed)
       seams.push(`OTHER ENDING of the death of ${step.npc}: ${step.script} wrote ${await stageOf(c, questOf(plan))}, not ${step.stage}`);
       return { seams };
@@ -613,6 +689,39 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
   return playTalk(ctx, c, cells, plan, step, side, seams);
 }
 
+/** Where a follower is: beside us now, else where this character last had them near, else the plan's place. */
+async function whereWith(c, step) {
+  const here = async () => { const p = JSON.parse(String(await c.eval('window.omw.state.pose||"null"'))); return p && [p.x, p.y, p.z].map(Math.round); };
+  if (await c.waitFor(standing(step.npc), 5_000, `${step.npc} beside us`).then(() => true, () => false)) { const row = await probeRow(c, step.npc); return { cell: await cellNow(c), pos: row ? [row.x, row.y, row.z].map(Math.round) : await here() }; }
+  return c.qmWith?.get(step.npc) ?? {};
+}
+/** Whom the speaker's own script wants near before they let anybody talk (spuriousScript: Saenus Lusius within
+ *  512). Our trip is a teleport and leaves a follower behind; in the game they walk in together. The distance
+ *  is then the real one, and the calm the script's own. */
+async function companion(ctx, c, cells, step) {
+  if (await c.waitFor(standing(step.beside), 5_000, `${step.beside} beside us`).then(() => true, () => false)) return [`BESIDE ${step.beside} came along to ${step.cell}`];
+  await runVia(ctx, c, cells, fetchLine(step.beside, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos));
+  await c.waitFor(standing(step.beside), 20_000, `${step.beside} here`).catch(() => { throw new Blocked(`${step.beside}, who follows the character, is not seen in ${step.cell} after the fetch`); });
+  return [`FETCH follower ${step.beside} to ${step.cell} by mwscript: (${step.npc} is calm only with them within ${step.within})`];
+}
+/** ... and the speaker calmed by it, or what is wrong: with the companion that near it is no fault of the plan. */
+async function calmed(ctx, c, step) {
+  let me = null, them = null;
+  const near = () => (me && them ? Math.round(Math.hypot(me.x - them.x, me.y - them.y, me.z - them.z)) : null);
+  for (const until = Date.now() + 20_000; Date.now() < until; await ctx.sleep(500)) {
+    me = await probeRow(c, step.npc).catch(() => null); them = await probeRow(c, step.beside).catch(() => null);
+    if (me && Number(me.fight) < 80) return `CALM ${step.npc}: Fight ${me.fight}, ${step.beside} ${near() ?? '?'} u away`;
+  }
+  throw new Blocked(`STILL HOSTILE: ${step.npc} has Fight ${me?.fight ?? '?'} with ${step.beside} ${near() ?? '?'} u away${near() !== null && near() <= step.within ? `, within the ${step.within} their script asks: a defect of the game` : `, and their script asks for ${step.within}`}`);
+}
+/** Remember who of the plan's later steps follows us from here. */
+async function noteFollowers(c, plan, step) {
+  for (const npc of new Set(plan.steps.slice(plan.steps.indexOf(step) + 1).filter((x) => x.follows).map((x) => x.npc))) {
+    const row = await probeRow(c, npc).catch(() => null);
+    if (row && !row.dead) (c.qmWith ??= new Map()).set(npc, { cell: await cellNow(c), pos: [row.x, row.y, row.z].map(Math.round) });
+  }
+}
+
 /** A kill step's trip and blows (OT3-892: split out so a death travels again). Throws Blocked, or
  *  killThroughHolder's error ({ died: true } when the character died). */
 async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set()) {
@@ -629,6 +738,12 @@ async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set(
   await apply('trip');
   await goTo(ctx, c, cells, step.cell, step.pos, side);
   await apply('here');
+  // Laid dead there by a line's script (SadriThief: Tadera Andules, SetHealth 0): the body is found, not made.
+  if (step.laid) {
+    await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(step.npc)}]`, 30_000, `${step.npc} lies in ${step.cell}`).catch(() => fail(`${step.npc}, laid dead by a script, is not seen in ${step.cell}`));
+    if ((await probeRow(c, step.npc))?.dead === true) { seams.push(`FOUND ${step.npc} dead in ${step.cell}, as the script laid them`); await lookAt(ctx, c, step.npc); return; }
+    seams.push(`${step.npc} STANDS in ${step.cell} though a script laid them dead (SetHealth 0)`);
+  }
   seams.push(...await bringNpc(ctx, c, cells, step));
   await apply('speaker');
   // A death that counts only for somebody who has been led (rabinna_death: hasfollowed): it follows first.
@@ -664,9 +779,18 @@ async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set(
   // saw the death, so bolvynScript's OnDeath and ulyneFollow's GetDeadCount never ran there).
   if (!seams.includes(`KILL ${step.npc} by hitn: through the holder`)) seams.push(`KILL ${step.npc} by hitn: through the holder`);
   await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`, died0);
+  // Whom the victim's own script calls in (Navil Ienith, once hit: Ranes, a copy of this character's own):
+  // the last of the two deaths writes the stage.
+  if (step.then) {
+    await c.waitFor(standing(step.then), 30_000, `${step.then} called in`).catch(() => fail(`${step.script} called no ${step.then} in (PlaceAtPC) that this page shows`));
+    const row = await probeRow(c, step.then);
+    await killThroughHolder(ctx, c, step.then, (await deadCount(c, step.then)) + 1, `kill ${step.then}`, deathCount(ctx, c));
+    seams.push(`KILL ${step.then} by hitn: too, called in by ${step.script} (body ${row?.id ?? '?'}, GetDeadCount ${await deadCount(c, step.then)})`);
+  }
   // SadriTadera writes MS_Thief 60 when the body is looked at.
-  if (step.activate) { await ctx.sleep(1_000); await c.cmd(`activate:${step.npc}`); await ctx.sleep(1_500); await closeAll(c).catch(() => {}); }
+  if (step.activate) await lookAt(ctx, c, step.npc);
 }
+const lookAt = async (ctx, c, npc) => { await ctx.sleep(1_000); await c.cmd(`activate:${npc}`); await ctx.sleep(1_500); await closeAll(c).catch(() => {}); };
 
 /** OT3-910: the follower's local script on this client (lscript:), or null when the hook did not
  *  answer. */
@@ -721,6 +845,7 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
     let brought = null, err = null;
     try {
       await goTo(ctx, c, cells, step.cell, step.pos, side);
+      if (step.beside) seams.push(...await companion(ctx, c, cells, step));
       for (; inCell.length; inCell = inCell.slice(1)) seams.push(await applySeam(ctx, c, cells, inCell[0], step, held));
       brought = await bringNpc(ctx, c, cells, step);
     } catch (e) { err = e; }
@@ -736,6 +861,10 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
     arrived = now;
     break;
   }
+  const there = arrived; // the deaths from here on are the talk's
+  const enough = () => notTalkable(there, deathCount(ctx, c));
+  const giveUp = async () => { if (enough()) throw new Blocked(notTalkableNote(step.npc, deathCount(ctx, c) - there, (await probeRow(c, step.npc).catch(() => null))?.fight)); };
+  if (step.beside) seams.push(await calmed(ctx, c, step));
   for (const s of after) if (seamWhen(s) === 'speaker') seams.push(await applySeam(ctx, c, cells, s, step, held));
   // OT3-936: an escort is kept alive as the character is: the cell's hostiles die first.
   if (clearsFor(step, KEEPALIVE)) { const cleared = await clearAround(ctx, c, plan, step); if (cleared) seams.push(cleared); }
@@ -772,11 +901,12 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   for (let life = 0; ; life++) {
     const dLife = deathCount(ctx, c);
     try {
-      r = await converseUntil(ctx, c, cells, plan, step, side, seams, taughtEarly);
+      r = await converseUntil(ctx, c, cells, plan, step, side, seams, taughtEarly, enough);
       if (r === null) return { seams }; // the speaker's own ForceGreeting played the step
       break;
     } catch (e) {
       if (!(e instanceof Blocked)) throw e;
+      if (!stepPassed(await stageOf(c, questOf(plan)), step)) await giveUp();
       if (!talkAgainAfterDeath(life, dLife, deathCount(ctx, c))) {
         const why = backToSpeaker({ retried: backed, arrived, now: deathCount(ctx, c), cell: await cellNow(c), stepCell: step.cell, why: e.message });
         if (!why) throw e;
@@ -846,10 +976,10 @@ async function teachIfUnknown(ctx, c, step, seams, when) {
 
 /** The conversation, held again while a roll of Random100 gives the word to another line (`again`:
  *  Main rolls it every frame, "little advice" has a dozen lines on it): a player asks again too. */
-async function converseUntil(ctx, c, cells, plan, step, side, seams, taughtEarly) {
+async function converseUntil(ctx, c, cells, plan, step, side, seams, taughtEarly, enough) {
   for (let n = 1; ; n++) {
     try {
-      const r = await converse(ctx, c, cells, plan, step, side, seams, taughtEarly);
+      const r = await converse(ctx, c, cells, plan, step, side, seams, taughtEarly, enough);
       if (n > 1) ctx.log(`  (${c.name}: ${step.npc} gave the line at the ${n}th asking: it hangs on Random100)`);
       return r;
     } catch (e) {
@@ -864,7 +994,7 @@ async function converseUntil(ctx, c, cells, plan, step, side, seams, taughtEarly
 /** One conversation of a talk step (OT3-898: split out so a death in it talks again): the talk,
  *  the topic and the choices. Resolves the last report, or null when the speaker's own
  *  ForceGreeting already played the step (OT3-888). Throws Blocked. */
-async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = false) {
+async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = false, enough = () => false) {
   const fail = (why) => { throw new Blocked(why); };
   // OT3-888: a topic only the first conversation can ask (`firstTalk`: the Grand Inquisitor's later
   // greetings are SetFight 100 and Goodbye) is taught BEFORE it when not known, never after.
@@ -887,7 +1017,8 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
   // the warp beside her fell to the seabed) is fetched back to that spot, once.
   for (let again = 0, fetched = false; ; again++) {
     const d0 = deathCount(ctx, c);
-    try { r = await talkTo(ctx, c, step.npc, { side, firstTalk: !!step.firstTalk, helloGreets: step.helloGreets }); break; } catch (e) {
+    try { r = await talkTo(ctx, c, step.npc, { side, firstTalk: !!step.firstTalk, helloGreets: step.helloGreets, stop: enough }); break; } catch (e) {
+      if (enough()) throw new Blocked(notTalkableNote(step.npc, 'several', (await probeRow(c, step.npc).catch(() => null))?.fight)); // playTalk says how many
       if (again < 2 && deathCount(ctx, c) > d0) {
         await ctx.sleep(8_000); // the respawn teleport lands first
         seams.push(`DIED (player.death at the talk to ${step.npc}: respawned in "${await cellNow(c)}"; travelled to ${step.cell} again)`);
@@ -904,7 +1035,7 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
         await ctx.sleep(3_000);
         continue;
       }
-      fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`);
+      fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}; ${await talkFacts(c, step.npc)}`);
     }
   }
   const greet = r; // what the conversation opened with (its greeting INFO, or adopted)
@@ -927,7 +1058,7 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
     for (const [k, ch] of (x.choices ?? []).entries()) {
       if (isPast(ask, k + 1)) continue;
       r = await choose(c, ch.n, { allowFail: true });
-      if (!r.ok || !answered(r, ch.expectInfo)) fail(`choice ${ch.n} (stage ${x.stage}, in the same talk): ${r.ok ? `answered by INFO ${r.info}, the plan wants ${ch.expectInfo}` : r.result}`);
+      if (!r.ok || !heard(r, ch)) fail(`choice ${ch.n} (stage ${x.stage}, in the same talk): ${r.ok ? `answered by INFO ${r.info}, the plan wants ${ch.expectInfo}` : r.result}`);
     }
   }
   const mine = asks.length - 1;
@@ -959,13 +1090,24 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
     return null;
   }
   if (!isPast(mine) && !heard(r, step)) throw Object.assign(new Blocked(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}${disp(r)}`), { otherLine: true });
+  if (!isPast(mine)) seams.push(...otherLine(r, step));
   for (const [k, ch] of (step.choices ?? []).entries()) {
     if (isPast(mine, k + 1)) continue;
     r = await choose(c, ch.n, { allowFail: true });
     if (!r.ok) fail(`choice ${ch.n}: ${r.result} (choices ${JSON.stringify(r.choices)})`);
-    if (!answered(r, ch.expectInfo)) fail(`choice ${ch.n} was answered by INFO ${r.info}, the plan wants ${ch.expectInfo}${disp(r)}`);
+    if (!heard(r, ch)) fail(`choice ${ch.n} was answered by INFO ${r.info}, the plan wants ${ch.expectInfo}${disp(r)}`);
+    seams.push(...otherLine(r, ch));
   }
   return r;
+}
+/** What the page knows about a talk that did not open, and its last lines about it (va_vamphunter 10 on fa9f1157:
+ *  Dhaunayne stood calm, the server granted the talk twice, no window came). */
+async function talkFacts(c, npc) {
+  const row = await probeRow(c, npc).catch(() => null), l = await localsOf(c, npc, 5_000).catch(() => null);
+  const is = JSON.parse(String(await c.eval('(() => { const s = window.omw.state, g = JSON.parse(s.globalVars || "{}"), f = {}; for (const k in g) if (/^(pcvampire|vampclan|pcwerewolf)$/i.test(k)) f[k.toLowerCase()] = g[k]; return JSON.stringify({ p: s.pose || "null", f, w: s.playerPhase || "" }); })()').catch(() => '{}')) || '{}');
+  const p = JSON.parse(is.p ?? 'null'), d = p && row ? Math.round(Math.hypot(p.x - row.x, p.y - row.y, p.z - row.z)) : '?';
+  const tail = c.logMatches(/^/).filter((x) => /\[mp\]|\[bot\]|dialog/i.test(x)).slice(-10);
+  return `${await pageSays(c)}, character ${JSON.stringify(is.f ?? {})}; ${row ? `${npc} ${d} u away, ${row.dead ? 'dead' : 'alive'} (hp ${row.hp}), Fight ${row.fight}, ${String(row.id ?? '').startsWith('@') ? 'a copy of this character\'s own' : 'the placed body'}${row.puppet ? ', moved by its holder' : ''}${l?.vars ? `, its script ${JSON.stringify(l.vars).slice(0, 160)}` : ''}` : `${npc} not in the probe`} (paralysis and the AI package are not on the page)\n--- last logs ---\n${tail.join('\n')}`;
 }
 export const verdictOf = (row) => (row.blocked ? `blocked@${row.blockedAt}` : row.seams.length ? 'seams' : 'played');
 

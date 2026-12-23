@@ -10,7 +10,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { DeathTally, SeatPlay, actorsOf, logExcerpt, needs, nextBundle, pack, readResults, gpuNotes, keepGpu, saveAttempt, strays, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
 import { questOf, splitWhy } from './_qmrun.mjs';
-import { Blocked, PACE, goTo, playStep, verdictOf } from './s710-quest-matrix.mjs';
+import { Blocked, PACE, goTo, pageSays, playStep, verdictOf } from './s710-quest-matrix.mjs';
 import { closeAll, countOf, stageOf } from './_dialogue.mjs';
 
 const IO = { ...fs, join };
@@ -18,6 +18,9 @@ const IO = { ...fs, join };
 export const STANDS_AGAIN_MS = 245_000;
 /** What only a dead or stuck browser says: the character is given up, not the plan. */
 const GONE = /could not be moved from "|Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|tab was killed|net::ERR|Protocol error/i;
+// A page that lives and does not follow: a seam or a trip that timed out. Three plans went to one such character
+// (qm-s132 on fa9f1157): the next plan gets a new one.
+const STUCK = /timeout.*(?:\bseam\b|\bmoved from ")/is;
 
 /** What a launch says when the picture is not drawn by what the run asked for. A software adapter is the
  *  machine's fault, not a plan's: the run stops at once. A fallback stops it too when no browser has come up
@@ -175,10 +178,13 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         r.stage = step.stage ?? r.stage;
       } catch (e) {
         const w = splitWhy(e.message);
-        if (w.tail) st.tail = w.tail;
+        // The page's own last lines; the renderer's reports, some kilobytes every five seconds, pushed them out.
+        const said = c.logMatches(/^/).filter((l) => !/\[gpu\]/.test(l)).slice(-40).map((l) => String(l).slice(0, 300)), stuck = !(e instanceof Blocked) && STUCK.test(e.message);
+        if (said.length || w.tail) st.tail = said.length ? said.join('\n') : w.tail;
+        if (!(e instanceof Blocked) && !/\bwindow \w+, conversation/.test(w.why)) w.why += `; the page: ${await pageSays(c)}`;
         Object.assign(r, { blocked: true, blockedAt: step.stage ?? step.act, why: e instanceof Blocked ? w.why : `runner: ${w.why}` });
         blocked = true;
-        if (GONE.test(e.message)) broken = true; else await closeAll(c).catch(() => {});
+        if (GONE.test(e.message) || stuck) broken = true; else await closeAll(c).catch(() => {});
       }
       clearInterval(trail.timer);
       // What the page's renderer said during this step.

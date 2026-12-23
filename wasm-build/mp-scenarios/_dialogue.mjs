@@ -162,6 +162,7 @@ export async function talkTo(ctx, c, npc, opts = {}) {
   // OT3-934: after a too-far Activate, the next approach aims at the body it measured, closer.
   let tooFar = 0, aim = null;
   for (let i = 0; i < 4; i++) {
+    if (i && opts.stop?.()) break; // the caller has seen enough (killed there twice)
     await clearWindows(ctx, c, `before talking to "${npc}"`);
     await moveNear(ctx, c, npc, tooFar ? { ...opts, at: aim, reach: retryReach(opts.reach, tooFar) } : opts);
     r = await bot(c, `talk:${npc}`, { timeoutMs: 45_000, allowFail: true });
