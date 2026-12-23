@@ -18,6 +18,7 @@
 //
 //   SCENARIOS="s2069 s2070" bash ci/jenkins/run-harness.sh                       the short form, 10 min each
 //   MEASURE_TOUR_MIN=60 HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS="s2069 s2070" ...       the gate's form, idle machine
+//   node wasm-build/memory-growth.mjs <the run's log, or harness-out/grand-tour-*.json>   what grew, per five minutes, and what of it never falls
 //   MEASURE_TIER=low|mid|high, MEASURE_THROTTLE=4 (CPU slower; 1 = as it is, the default)
 //
 // LIMITS: this machine's GPU and RAM, not an 8 GB laptop's: it shows growth, not the moment such a laptop
@@ -46,6 +47,20 @@ const SAMPLE = `(function(){
     budgetMb: r.budgetMb, growFailed: r.growFailed, census: typeof omwCensusTelemetry === 'function' ? omwCensusTelemetry(globalThis.__omwCensus) : '', cell: String(window.omw.state.cell || '') });
 })()`;
 
+// What else the page holds, for wasm-build/memory-growth.mjs (goal E): textures and buffers on the card (WebGPU only: the page counts them),
+// pieces in the streaming cache, open files, the bridge's state, and the sounds decoded since HEAR was put in (those not collected yet).
+const HEAR = `(function(){ if (window.__tourHeard) return 1; var l = window.__tourHeard = [], P = window.BaseAudioContext && BaseAudioContext.prototype;
+  if (!P || !window.WeakRef) return 0; var make = P.createBuffer;
+  P.createBuffer = function(){ var b = make.apply(this, arguments); l.push(new WeakRef(b)); return b; }; return 1; })()`;
+export const HOLDS = `(function(){ var h = {}, one = function(k, f){ try { var x = f(); if (isFinite(x) && x !== null) h[k] = Math.round(x * 10) / 10; } catch (e) {} };
+  one('tex', function(){ return omwGpuMem.on && omwGpuMem.tex ? omwGpuMem.tex / 1048576 : NaN; });
+  one('buf', function(){ return omwGpuMem.on && omwGpuMem.buf ? omwGpuMem.buf / 1048576 : NaN; });
+  one('sfs', function(){ return StreamFS.stats().cached; });
+  one('files', function(){ return Module.FS.streams.filter(Boolean).length; });
+  one('state', function(){ return JSON.stringify(window.omw.state).length / 1024; });
+  one('sound', function(){ var l = window.__tourHeard, sum = 0; if (!l) return NaN; l = window.__tourHeard = l.filter(function(r){ var b = r.deref(); if (b) sum += b.length * b.numberOfChannels * 4; return b; }); return sum / 1048576; });
+  return JSON.stringify(h); })()`;
+
 // The cell now, and the engine's longest frame of 100 ms or more since the last look (globalThis.__omwLong, OT3-1825; taken, so the next is new).
 const LOOK = `(function(){ var f = globalThis.__omwLong || null; globalThis.__omwLong = null;
   return JSON.stringify({ cell: String(window.omw.state.cell || ''), long: f }); })()`;
@@ -59,6 +74,7 @@ export async function grandTour(ctx, renderer) {
   await c.waitFor('window.omw.state.state === "Joined"', 300_000, 'joined');
   await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled');
   await toughen(ctx, c, 2);
+  await c.eval(HEAR).catch(() => 0); // reported only: never a reason to fail
   if (THROTTLE > 1) await c.cdp('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
   ctx.log(`${renderer}, tier ${TIER}, CPU ${THROTTLE}x slower, ${TOUR_MIN} minutes`);
 
@@ -96,9 +112,12 @@ export async function grandTour(ctx, renderer) {
       await ctx.sleep(1_500);
     }
     if (samples.at(-1).cell) seen.add(samples.at(-1).cell);
-    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, cells: seen.size, long, waits, census: samples.at(-1).census || '' };
+    const holds = JSON.parse(await c.eval(HOLDS).catch(() => '{}'));
+    const back = (await c.cdp('Runtime.getHeapUsage').catch(() => null))?.backingStorageSize; // Chrome 136 and later
+    if (back) holds.back = Math.round(back / 1048576);
+    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, cells: seen.size, long, waits, census: samples.at(-1).census || '', holds };
     rows.push(row);
-    ctx.log(tourLine(row) + (row.census ? `;${row.census}` : '')); // OT3-2819: what the engine's memory is made of
+    ctx.log(tourLine(row) + (row.census ? `;${row.census}` : '') + ` | holds ${Object.entries(holds).map(([k, v]) => `${k} ${v}`).join(', ')}`); // OT3-2819: what the engine's memory is made of
     return row;
   };
   while (homes.length < 3 || minutes() < TOUR_MIN) {
