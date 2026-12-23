@@ -15,8 +15,8 @@ itself asks for it.
 **Fix.** The scanner also names a local that makes another line of the same speaker and topic answer. On the retail data
 that adds these three stages and nothing else.
 
-**Not changed.** The credited friend keeps their own deed, as they keep any quest item, and can still sell it to the
-other traitor. That is the rule for every credited hand-in.
+**Not changed.** The credited friend keeps their own deed, as they keep any quest item. That they could still sell it to the
+other traitor is mended by [1620](1620-paid-with-the-friend-and-again-for-ones-own.md).
 
 **Proof.** `server/test/scriptlocalcredit786.test.ts` "789", which failed before; `questcredit.test.ts` and
 `questscan.test.ts` pass. Not played.

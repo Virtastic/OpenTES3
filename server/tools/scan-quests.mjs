@@ -2158,6 +2158,40 @@ export function stageFound(sources, quests, carried) {
   return out;
 }
 
+/** Finding 1620: the stages whose line takes a thing for a reward and stays open to whoever stands there and still has theirs
+ *  (phase-quests.json `handIn`: { "<index>": { item: n } }): Trebonius and Tarer's book (MS_Apologies 10). Shut by the line's own
+ *  journal condition, by another line of the same speaker that answers from the stage on (whoever has the thing, too), by a
+ *  question that is not asked again, or by a speaker who leaves. */
+export function stageHandIn(sources, quests) {
+  const holds = (c, v) => [v === c.value, v !== c.value, v > c.value, v >= c.value, v < c.value, v <= c.value][Number(c.cmp)] === true;
+  const isChoice = (c) => c.type === '1' && c.fn === CHOICE_FN;
+  const out = new Map();
+  for (const s of sources) {
+    const who = s.actor?.toLowerCase();
+    if (!who || !s.dial || !s.parsed.itemGives?.length || /^\s*disable\s*(?:;.*)?$/im.test(s.result ?? '')) continue;
+    const taken = {};
+    for (const e of s.parsed.effects) if (e.op === 'removeitem' && e.ref === 'player' && e.args?.[0]) taken[String(e.args[0]).toLowerCase()] = Number(e.args[1] ?? 1);
+    delete taken.gold_001;
+    if (Object.keys(taken).length === 0) continue;
+    const lines = [...s.dial.infos.values()].filter((l) => l.actor?.toLowerCase() === who);
+    // Baladas's `givenReward`: the line asks for its own local and sets it, and the credit hands that on (finding 096).
+    if (s.conds.some((c) => c.type === '3' && c.name && new RegExp(`\\bset\\s+"?${c.name}"?\\s+to\\b`, 'i').test(s.result ?? ''))) continue;
+    const after = new Map(); // every quest the line moves: a friend is credited with all of it
+    for (const j of s.parsed.stagesSet) after.set(j.quest.toLowerCase(), Math.max(j.index, after.get(j.quest.toLowerCase()) ?? 0));
+    for (const { quest, index, items } of s.parsed.itemGives) {
+      if (items.length === 0 || !quests[quest]?.items?.[index]) continue;
+      const own = (l) => (l.conds ?? []).filter((c) => c.type === '4' && after.has(c.name?.toLowerCase()));
+      const open = (l) => own(l).every((c) => holds(c, after.get(c.name.toLowerCase())));
+      const says = (l) => (l.conds ?? []).every((c) => c.type !== '5' || taken[c.name?.toLowerCase()] === undefined || holds(c, taken[c.name.toLowerCase()]));
+      if (!open(s)) continue;
+      if (s.conds.some(isChoice) && !lines.some((l) => /\bchoice\b/i.test(l.result ?? '') && open(l) && says(l))) continue;
+      if (lines.some((l) => l.id !== s.info.id && !l.conds?.some(isChoice) && own(l).length > 0 && open(l) && says(l) && !/\bchoice\b/i.test(l.result ?? ''))) continue;
+      out.set(`${quest}:${index}`, { quest, index: String(index), items: taken });
+    }
+  }
+  return [...out.values()];
+}
+
 /** Finding 1800: the dead a stage rests on while a later line of the quest counts them again (phase-quests.json `fell`:
  *  { "<index>": { actor: n } }). Alof's word that the Orcs are gone (FG_AlofsFarm 50) is said to whoever killed Burub
  *  gra-Bamog, and Eydis pays (100) by the same count. Named when every line that writes the stage asks for them. */
@@ -3878,6 +3912,7 @@ export function scan(files, opts = {}) {
     const at = key.lastIndexOf(':');
     (quests[key.slice(0, at)].sky ??= {})[key.slice(at + 1)] = JSON.parse(rows[0]);
   }
+  for (const { quest, index, items } of stageHandIn(liveSources, quests)) (quests[quest].handIn ??= {})[index] = items; // finding 1620
   // OT3-1063 (finding 096): the speaker's own locals that keep an item-giving writer from being
   // said twice (Baladas Demnevanni's `givenReward`, Cunius Pelelius's `givenKey`): the writer's
   // filter wants the local at its start value and its result sets it. A member credited the stage

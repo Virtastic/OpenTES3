@@ -54,6 +54,7 @@ Never "between": the other arm of the same if/else (OT3-1463, 63 pairs), and a s
 | Faction standing | 086 | reputation and PCRaiseRank, members in good standing only, capped at the last rank | 385 |
 | Faction join | 088 | PCJoinFaction (never a faction that expelled them; a rank is kept) | 6 |
 | Items | 095, 096, 098, 504 | what every line a member can hear gives (never gold), once per line and item (ledger `creditedItems`), never lost on a drop | 438 |
+| Own hand-in | 1620 | where the line stays open to whoever still holds what it takes (`handIn`), a member who holds it is credited with the stage and not with its items or speaker locals: their own hand-in pays | 3 |
 | Spells | 109, 504 | what every line a member can hear adds or removes (no diseases: Corprus cure) | 12 |
 | Speaker locals | 096 | the speaker local that stops the item line replaying | 13 |
 | Driver scripts | 097, 466 | StartScript of quest drivers (All_Hortator, stronghold timers) and of scripts that also order named NPCs about (ColonyTimer) | 75 |

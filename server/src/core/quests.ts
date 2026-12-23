@@ -330,6 +330,8 @@ export interface QuestCtx {
   stageSky?(questId: string, idx: number): readonly SkyRow[] | undefined;
   /** Finding 1601: items whose carrier is gone from the world with this stage, while a later line still asks for them. */
   stageFound?(questId: string, idx: number): readonly string[] | undefined;
+  /** Finding 1620: what the stage's line takes for its reward, where it stays open to whoever stands there with theirs. */
+  stageHandIn?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
   /** Finding 1800: whom the stage rests on being dead (record id -> how many), while a later line counts them again. */
   stageFell?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
   creditSky?(m: Player, sky: readonly SkyRow[]): void;
@@ -2034,7 +2036,16 @@ export class Quests {
       // (Athyn Sarethi's Hortator package writes B5_RedoranHort 50 and B8_MeetVivec 1: two credits,
       // one ring), and a quest whose journal may move back is credited again: the ledger on the
       // member's doc keeps each line's item to the one copy the line itself gives.
-      for (const [item, count] of this.lineItems(m, questId, idx)) {
+      // Finding 1620: Trebonius still takes the friend's own copy of the book, and pays them for it. Paid with the credit as well,
+      // they had what one person gets twice. Who has nothing to hand in is paid here, once: not for Odral's deed again when a
+      // friend sells theirs to the other traitor (HH_ReplaceDocs 50, then 55).
+      const due = Object.entries(this.ctx.stageHandIn?.(ql, idx) ?? {});
+      const theirs = due.length > 0 && due.every(([item, n]) => this.packHolds(m.charId, item) >= n);
+      if (theirs) log('info', 'quest.party_credit_own_hand_in', { questId, index: idx, to: m.name, items: due.map(([item]) => item) });
+      const paid = !theirs && due.length > 0 && (this.ctx.players.getCached(m.charId)?.journalLog ?? []).some((e) => e.q.toLowerCase() === ql && e.i !== idx
+        && due.some(([item]) => this.ctx.stageHandIn?.(ql, e.i)?.[item] !== undefined));
+      if (paid) log('info', 'quest.party_credit_paid_before', { questId, index: idx, to: m.name });
+      for (const [item, count] of theirs || paid ? [] : this.lineItems(m, questId, idx)) {
         this.ctx.creditItem?.(m, item, count, questId, idx);
         log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
       }
@@ -2068,7 +2079,7 @@ export class Quests {
       }
       // OT3-1063 (finding 096): the speaker's locals that stop the item line from playing twice
       // (Baladas's givenReward): the writer's own write of them goes onto the member too.
-      const locals = this.ctx.stageLocals?.(ql, idx) ?? [];
+      const locals = theirs ? [] : this.ctx.stageLocals?.(ql, idx) ?? []; // 1620: the line has to stay open to them
       if (locals.length > 0) this.creditLocals(player, m, locals);
       // OT3-1063 (finding 097): the quest-driver scripts the writer starts with the stage (MoonAndStar's
       // All_Hortator and All_Nerevarine: they write B8_All_Hortator 50 once the three Houses have named
