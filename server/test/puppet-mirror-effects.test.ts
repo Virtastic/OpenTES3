@@ -44,7 +44,8 @@ test('isOwnerEffectMirror: only a Lua-added self-cast on a puppet', engine, () =
 
 test('the observer adds the mirror with the puppet as caster (what the predicate keys on)', engine, () => {
   const src = readFileSync(glob, 'utf8');
-  srcMatch(src, /spells:add\(\{ id = localId, effects = effects, caster = p\.obj,/);
+  // The body itself, but for an Absorb of an attribute or a skill, which names nobody (finding 1895; the rule is run in the Lua runner).
+  srcMatch(src, /spells:add\(\{ id = localId, effects = effects, caster = av\.mirrorCaster\(localId, effects, p\.obj\),/);
 });
 
 test('the NPC relay adds its mirror with the puppet as caster, from Lua (pass 199)', engine, () => {
