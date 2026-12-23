@@ -10025,7 +10025,7 @@ export class WorldState {
       if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
       // OT3-640: a merchant's fixed stock just went short: its return timer starts at the sale.
       if (shared) noteSoldTaken(cont, itemId); // finding 917
-      if (shared && this.fixedStockHours > 0) noteStockShort(cont, itemId, nowHView, this.neverRestocks);
+      if (shared && this.fixedStockHours > 0) noteStockShort(cont, itemId, worldHView, this.neverRestocks); // finding 1489: the shelf is everybody's, its clock the world's
       // OT3-367: taking back what this character stored in its own copy is not loot: no new
       // trade window for a bound item (only an id the container's own roll has opens one).
       if (player.charId && !player.system && (shared || cont.items.some((i) => i.id === itemId))) {
