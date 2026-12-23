@@ -18,11 +18,12 @@ const CRASH_MS = 10 * 60_000;
 export function noteLawTalk(doc: PlayerDoc, key: string, at: number, until?: number): void {
   doc.lawTalk = { key, at, ...(until !== undefined ? { until } : {}) };
 }
-/** The session ended, last heard at `heardAt`: a conversation over before that admits nothing. */
-export function lawTalkLeft(doc: PlayerDoc, heardAt: number, now = Date.now()): void {
+/** The session ended, last heard at `heardAt`: a conversation over before that admits nothing. `open`: an arrest's window still
+ *  stood (finding 1534), however long ago the arrest was. */
+export function lawTalkLeft(doc: PlayerDoc, heardAt: number, now = Date.now(), open = false): void {
   const t = doc.lawTalk;
   if (!t || t.left) return; // cut again before the page had said it
-  if (t.until !== undefined && heardAt > t.until) delete doc.lawTalk;
+  if (!open && t.until !== undefined && heardAt > t.until) delete doc.lawTalk;
   else doc.lawTalk = { key: t.key, at: now, left: true };
 }
 /** The one the session before this one was cut in, if this one began just now. */

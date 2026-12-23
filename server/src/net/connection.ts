@@ -1005,7 +1005,7 @@ export class Connection implements Peer {
           }
           const raised = pendingRaises(this.player!, this.lastInAt);
           if (raised.length > 0) { doc.raises = listMore(doc.raises, raised); forgetRaises(this.player!); }
-          lawTalkLeft(doc, this.lastInAt); // finding 1440
+          lawTalkLeft(doc, this.lastInAt, Date.now(), this.ctx.quests.arrestStands(this.player!)); // findings 1440, 1534
           // Finding 915: a pickup whose item the client never showed did not happen.
           delete doc.openTakes;
           const takes = closeTakes(this.player!, () => (doc.inventory ??= []));

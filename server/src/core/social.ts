@@ -1775,7 +1775,7 @@ export class Social {
     // guard's arrest window: pay or go to jail) and was moved away with the NPC's lock, its
     // park and the arrest left behind. Vanilla travel cannot start in a dialogue.
     if (this.d.talking?.(p)) return 'not_allowed';
-    if (p.arrestBy !== undefined && this.d.now() - p.arrestBy.at <= ARREST_HOLD_MS) return 'not_allowed';
+    if (p.arrestBy !== undefined && this.d.now() - p.arrestBy.at <= ARREST_HOLD_MS) return 'not_allowed'; // longer while its window is open: `talking`
     return undefined;
   }
 

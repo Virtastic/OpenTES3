@@ -286,6 +286,12 @@ export class BusyFlags {
     return this.cfg.pvpShield && this.isBusy(id);
   }
 
+  /** Finding 1534: since when a window (or a hidden tab over one) has been claimed without a break; undefined: none is. */
+  windowSince(id: number): number | undefined {
+    const s = this.st.get(id);
+    return s !== undefined && (this.uiClaimed(s, this.d.now()) || s.hiddenSince !== undefined) ? s.claimSince : undefined;
+  }
+
   /** Hit, or attacked/cast, within recentCombatMs. */
   inCombat(id: number): boolean {
     const s = this.st.get(id);

@@ -2035,6 +2035,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind), // #366
     partyMembers: (acct) => social.partyMembers(acct), // OT3-90; social is built below, called later
     busyOf: (p) => busy.inWindow(p.id), // OT3-105: a member in a menu still earns party credit (not hidden/AFK: OT3-278)
+    windowSince: (p) => busy.windowSince(p.id), // finding 1534
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
     peerScriptClasses: () => peerScriptClasses(), // OT3-350
     scriptCensusClass: (id) => contentTable.censusClassOf(id), // OT3-451 (#13)
@@ -2390,7 +2391,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     inCombat: (p) => busy.inCombat(p.id),
     downed: (p) => (downed?.isDowned(p.id) ?? false) || deathWait.isWaiting(p.id), // finding 802: a corpse is down
-    talking: (p): boolean => quests.holdsDialogue(p.id), // OT3-1063 finding 302
+    talking: (p): boolean => quests.holdsDialogue(p.id) || quests.arrestStands(p), // OT3-1063 findings 302, 1534
     questHeld: (p) => questPlaceEntry(p.cellKey, playerStore.getCached(p.charId)?.journal) !== undefined, // finding 692
     // OT3-450: the group travel fare comes off the server's copy of the pack (trades is built
     // below; this runs only on a PartyFollow, long after both exist).

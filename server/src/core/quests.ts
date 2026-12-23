@@ -254,6 +254,8 @@ export interface QuestCtx {
   ownWorldAgrees?(p: Player, cellKey: string, refKey: string): boolean;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
   busyOf?(player: Player): boolean;
+  // Finding 1534: since when this player has had a window open without a break (busy.ts); undefined: none is.
+  windowSince?(player: Player): number | undefined;
   // OT3-90: party accounts for an account, itself included (social.ts partyMembers).
   partyMembers?(accountKey: string): string[];
   // OT3-278: 'adjacent' (default) | 'any'; see creditParty. Absent = 'any'.
@@ -3178,11 +3180,11 @@ export class Quests {
     }
     // ECONOMY FIX 8. (a) An ARREST is held open: the arrest window takes no lock and stamps
     // nothing on close, so a player who read the guard's lines for more than 10 s had the fine
-    // refused and was arrested again. It stands for FORCED_DIALOGUE_MS from the arrest.
+    // refused and was arrested again. It stands while that window is open (arrestStands).
     // (b) Otherwise the player is talking (lock held, however long) or let go within 10 s --
     // and the NPC must be a known guard (fineGuardCheck), not any shopkeeper.
     const now = Date.now();
-    const arrested = player.arrestBy !== undefined && now - player.arrestBy.at <= Quests.FORCED_DIALOGUE_MS;
+    const arrested = this.arrestStands(player, now);
     const talked = this.holdsDialogue(player.id)
       || (player.lastDialogueAt !== undefined && now - player.lastDialogueAt <= Quests.GUEST_WRITE_GRACE_MS);
     // Finding 1440: ...or was when the line died: the session before this one knew.
@@ -3656,6 +3658,17 @@ export class Quests {
   }
   private static readonly RECENT_LOCK_MS = 5_000;
   private static readonly FORCED_DIALOGUE_MS = 120_000;
+  /** Finding 1534: AN ARREST STANDS AS LONG AS ITS WINDOW IS OPEN, however long the player thinks it over: the
+   *  window has no lock, but the page says that one is open (UiBusy, every 20 s). For FORCED_DIALOGUE_MS without that word. */
+  arrestStands(player: Player, now = Date.now()): boolean {
+    const at = player.arrestBy?.at;
+    if (at === undefined) return false;
+    if (now - at <= Quests.FORCED_DIALOGUE_MS) return true;
+    const open = this.ctx.windowSince?.(player);
+    return open !== undefined && open <= at + Quests.ARREST_OPENS_MS;
+  }
+  /** The guard's window is on the screen this long after the peer's word at the latest. */
+  private static readonly ARREST_OPENS_MS = 10_000;
   // OT3-278: after an idle release, the window the client has to send what was agreed.
   private static readonly IDLE_COMMIT_MS = 30_000;
   // #44: an arrest dialogue is forced onto the wanted player's screen by the peer (no lock is
@@ -3706,7 +3719,8 @@ export class Quests {
     const recent = this.recentlyHeld.get(k);
     if (recent && Date.now() - recent.at <= (recent.ttl ?? Quests.RECENT_LOCK_MS)) return true;
     if (recent) this.recentlyHeld.delete(k);
-    return false;
+    const p = this.ctx.roster.get(playerId); // finding 1534: the guard whose arrest is still on the screen
+    return p?.arrestBy !== undefined && (p.arrestBy.key === refKey || p.arrestBy.others?.includes(refKey) === true) && this.arrestStands(p);
   }
 
   // ------------------------------------------------- personal disposition (OT3-155)
