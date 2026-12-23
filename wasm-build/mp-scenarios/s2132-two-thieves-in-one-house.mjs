@@ -8,7 +8,9 @@
 //         next. After every round each stored mark is where the goods are: the drop's with B, the new one with A.
 //         B took nothing off a shelf and is not wanted; A is wanted for more than after the pocket.
 // SEAMS (logged): A stands where snapto: puts them; the sneak is held by walk:0,0,<ms>:sneak; things leave the shelf by
-// takeref: (the hand's own activation), the floor by takenet:. setskill:sneak:100 makes it likely (about 3 in 4), not
+// takeref: (the hand's own activation), the floor by takenet:. They are laid down by the script command Player->Drop, which
+// makes a new object as the inventory window does; drop: moves the thing itself, which keeps the number of the shelf it came
+// from, and the page takes it for what always lay there and tells nobody (the run on 60271e3a, finding 1530). setskill:sneak:100 makes it likely (about 3 in 4), not
 // certain, that closing the pocket is not noticed; Arrille (Alarm 100, Fight 30) attacks over a theft he sees, so
 // sethp: refills both. The peer has to see A sneaking when it grants the talk: the 2 s before activate: are for that.
 // LIMITS: whether a round meets 1302's gap (a theft not yet reported when the server's list comes) is a matter of
@@ -138,7 +140,7 @@ export default async function run(ctx) {
         await steal(a, held);
         await markIs(ctx, MA, held, 1, 'after the first theft, A');
         for (const [i, wait] of DELAYS.entries()) {
-          await a.cmd(`drop:${held}`);
+          await a.cmd(`mwscript:${VICTIM}:Player->Drop "${held}" 1`); // not drop:, see SEAMS
           await b.waitFor(`${netsOf(held)}.length === 1`, STEP, `B sees ${held} on the floor`);
           const net = await b.eval(`${netsOf(held)}[0]`);
           await b.cmd(`takenet:${net}`);

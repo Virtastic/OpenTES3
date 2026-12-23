@@ -3,7 +3,7 @@
 // Findings 1302 and 1303: s2132 puts a thief beside Arrille and steals from his shelves. Holds its numbers to the retail data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MW, SCEN_DIR, morrowind } from './esmfacts';
 
@@ -29,4 +29,15 @@ test('s2132: Arrille does not look at the thief from the start, and the angles a
   const o = { x: 0, y: 0 };
   assert.ok(Math.abs(s.bearing(o, { x: 1, y: 0 }) - Math.PI / 2) < 1e-9, '+x is a quarter turn from +y');
   assert.ok(Math.abs(s.apart(3.1, -3.1) - (2 * Math.PI - 6.2)) < 1e-9, 'across the half turn');
+});
+
+// drop: moves the thing itself, and one that was taken off a shelf keeps the shelf's number: the page passes over it and
+// tells nobody (s2132 on 60271e3a). The game lays a new object down (finding 1530), and so does Player->Drop.
+test('a scenario that takes a thing off a shelf does not lay it down with drop:', { skip: !existsSync(FILE) }, () => {
+  const GIVEN = ['s1030-item-states-honest-paths.mjs']; // what it drops it was given; the thing it takes it keeps
+  const wrong = readdirSync(SCEN_DIR).filter((f) => f.endsWith('.mjs') && !GIVEN.includes(f)).filter((f) => {
+    const code = readFileSync(join(SCEN_DIR, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    return /[`'"](takeref:|takeowned)/.test(code) && /[`'"]drop:/.test(code);
+  });
+  assert.deepEqual(wrong, []);
 });
