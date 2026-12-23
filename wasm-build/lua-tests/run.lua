@@ -32717,6 +32717,7 @@ do
   package.loaded['scripts.mp.chargenseal'] = nil
 end
 
+dofile('./wasm-build/lua-tests/wired.lua')(check) -- finding 2020
 dofile('./wasm-build/lua-tests/packcost.lua')(check, stubs, fresh)
 dofile('./wasm-build/lua-tests/peerstream.lua')(check, stubs, fresh)
 dofile('./wasm-build/lua-tests/heldcost.lua')(check, stubs, fresh)
