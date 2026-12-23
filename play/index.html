@@ -4176,6 +4176,31 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var t = el.tagName;
      return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || el.isContentEditable === true;
    }
+   /*MACKEYS*/
+   if (/^Mac/.test(navigator.platform || '')) (function(){
+     function send(type, k){
+       var ev = new KeyboardEvent(type, { key: k.key, code: k.code, location: k.location, bubbles: true, cancelable: true });
+       try { Object.defineProperty(ev, 'keyCode', { value: k.keyCode }); Object.defineProperty(ev, 'which', { value: k.keyCode }); } catch(x){}
+       window.dispatchEvent(ev);
+     }
+     // Finding 1736: macOS tells a browser nothing of a key let go while Cmd is down, so W stayed held and the
+     // character walked on. When Cmd comes up the game lets go of every key it was given (a key still held is
+     // pressed again by its own repeat). Shift, Ctrl and Alt do report themselves.
+     var held = {};
+     window.addEventListener('keydown', function(e){
+       if (!e.isTrusted || window.__omwUiHold || isEditable(e.target) || /^(Meta|Shift|Control|Alt|CapsLock)$/.test(e.key)) return;
+       held[e.code] = { key: e.key, code: e.code, keyCode: e.keyCode, location: e.location };
+     }, true);
+     window.addEventListener('keyup', function(e){
+       if (!e.isTrusted) return;
+       delete held[e.code];
+       if (e.key !== 'Meta' || e.metaKey) return;
+       var h = held; held = {};
+       Object.keys(h).forEach(function(c){ send('keyup', h[c]); });
+     }, true);
+     window.addEventListener('blur', function(){ held = {}; }); // SDL lets go of its keys itself
+   })();
+   /*END MACKEYS*/
    window.addEventListener('keydown', function(e){
      var mod = e.ctrlKey || e.metaKey;
      // An HTML overlay (chat/social) owns the keyboard while it is open: none of the guards
