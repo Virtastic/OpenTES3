@@ -320,8 +320,11 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
     case 'item': {
       // The server pays a victim's quest items itself (core/questloot.ts): what this step's own kill brought
       // counts, or a line that wants exactly one finds two (MS_Warlords 40: Soscean's sword).
-      const now = await countOf(c, s.id), had = Math.min(held[s.id] ?? now, now), n = had + s.n - now;
+      // `total`: somebody felled in an earlier step carried it, so the body may have paid it already.
+      if (s.total) for (const until = Date.now() + Math.min(5_000, PACE.wait); (await countOf(c, s.id)) < s.total && Date.now() < until;) await ctx.sleep(PACE.poll);
+      const now = await countOf(c, s.id), had = s.total ? s.total - s.n : Math.min(held[s.id] ?? now, now), n = had + s.n - now;
       if (n <= 0) { extra = '; the kill brought it'; break; }
+      if (s.total) extra = '; the body had not paid it'; // a container or corpse the player would search
       if (n <= 3 && s.id !== 'gold_001') for (let i = 0; i < n; i++) await c.cmd(`give:${s.id}`);
       else await runLine(`Player->AddItem ${JSON.stringify(s.id)} ${n}`);
       for (const until = Date.now() + PACE.wait; Date.now() < until && (await countOf(c, s.id)) < had + s.n;) await ctx.sleep(PACE.poll);
@@ -461,6 +464,12 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
         for (let k2 = await deadCount(c, s.npc); k2 < n && await c.eval(standing(s.npc)); k2 = await deadCount(c, s.npc)) { await killThroughHolder(ctx, c, s.npc, k2 + 1, `seam ${label}`); extra += ', one more was killed'; }
         if ((await deadCount(c, s.npc)) < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount ${s.npc} fell back from ${n} to ${now} and stayed there`);
         break;
+      }
+      if (s.counts) { // what the victims' own script adds up for this character (trollsdead 8): never written by a hook
+        const reads = async () => (s.counts.npc ? Number((await localsOf(c, s.counts.npc, 10_000).catch(() => null))?.vars?.[s.counts.name]) >= s.counts.value : !!(await c.eval(hasExpr('globalVars', s.counts.name, s.counts.value))));
+        let ok = false;
+        for (const until = Date.now() + PACE.wait; !(ok = await reads()) && Date.now() < until;) await ctx.sleep(PACE.poll);
+        extra += ok ? `; ${s.counts.name} reads ${s.counts.value} by their script` : `; COUNTED WRONG: ${s.counts.name} does not read ${s.counts.value} on this page after the last death`;
       }
       break;
     }

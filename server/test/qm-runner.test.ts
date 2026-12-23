@@ -268,6 +268,32 @@ test('OT3-2599: a character already in the lair leaves it before it becomes a va
   assert.ok(out >= 0 && out < turned && turned < back, p.sent.join(' | '));
 });
 
+test('OT3-2599: after the last of a counted fight the row says what the count reads, and no hook writes it (bm_frostgiant1 80)', { skip }, async () => {
+  const run = async (credited: boolean) => {
+    let dead = 0;
+    const p = page({ cell: 'here', probe: { krish: body(), troll: body() }, on: (x, w) => {
+      if (x.startsWith('hitn:')) { dead++; w.state['killCountOf'] = `troll=${dead}`; if (dead === 2 && credited) w.state['globalVars'] = '{"TrollsDead":2}'; }
+      if (x === 'bot:talk:krish') { w.say(x, { info: 'k' }); w.set('q', 80); }
+    } });
+    const rows = await play(p, { act: 'talk', stage: 80, npc: 'krish', ...HERE, topic: null, expectInfo: 'k', choices: [], seams: [{ k: 'dead', npc: 'troll', n: 2, ...HERE, spots: [HERE, HERE], counts: { name: 'trollsdead', value: 2 } }] });
+    assert.ok(!p.sent.some((x) => x.startsWith('gvar:')));
+    return rows.join(' | ');
+  };
+  assert.match(await run(true), /trollsdead reads 2 by their script/);
+  assert.match(await run(false), /COUNTED WRONG: trollsdead does not read 2/);
+});
+
+test('OT3-2599: an item the felled one of an earlier step carried is not given a second time (BM_MeadHall 50)', { skip }, async () => {
+  const run = async (paid: number) => {
+    const p = page({ cell: 'here', probe: { svenja: body() }, on: (x, w) => { if (x === 'give:heart') paid++; if (x.startsWith('count:')) w.state['count'] = String(paid); if (x === 'bot:talk:svenja') { w.say(x, { info: 'h' }); w.set('q', 50); } } });
+    const rows = await play(p, { act: 'talk', stage: 50, npc: 'svenja', ...HERE, topic: null, expectInfo: 'h', choices: [], seams: [{ k: 'item', id: 'heart', n: 1, total: 1 }] }).catch((e: Error) => [e.message]);
+    return [p.sent.filter((x) => x === 'give:heart').length, rows.join(' | ')] as const;
+  };
+  const [n, rows] = await run(1);
+  assert.equal(n, 0); assert.match(rows, /the kill brought it/);
+  assert.equal((await run(0))[0], 1);
+});
+
 test('OT3-2599: a script that counts days gets them by rest; when a hook must stand in, what the script sets with the stage is set too (hr_stronghold 70)', { skip }, async () => {
   let day = 1;
   const step = { act: 'script', stage: 55, script: 'house', days: 3, also: [{ name: 'stronghold', value: 1 }], seams: [] };
