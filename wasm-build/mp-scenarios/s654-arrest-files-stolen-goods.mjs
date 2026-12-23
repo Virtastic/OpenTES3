@@ -43,7 +43,7 @@ const bountyOf = async (c) => Number(await c.eval('window.omw.state.bounty||"0"'
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
 /** OT3-908: refill `c`'s health every second while the scene runs; returns the stop function,
  *  which resolves to the KEPT ALIVE note ('' when no blow landed). */
-function keepAlive(ctx, c) {
+export function keepAlive(ctx, c) {
   let on = true;
   const seen = { refills: 0, low: Infinity, max: 0 };
   const run = (async () => {
