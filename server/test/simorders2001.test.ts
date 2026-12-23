@@ -55,6 +55,18 @@ test('finding 2001: the simulator dies in the middle of a walk: the next one is 
   await a.c.waitUntil(() => evs(a.c, 'ActorAI').some((e) => e['done'] === true), 'the script hears that he is there', 4000);
 });
 
+for (const how of ['order', 'claim']) test(`finding 2062: a sneaking walk is told to the next simulator as a sneaking one (${how})`, async (t) => {
+  const h = await town(t);
+  const a = await h.join('Watcher');
+  if (how === 'order') h.say(a, 'ai', { ...LEG, sneak: true });
+  else a.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(FARGOTH), travel: { x: 5000, y: 5000, z: 0, sneak: true } } as never); // script classes off
+  await h.peer.waitUntil(() => h.heard(h.peer, 'ai').length + evs(h.peer, 'ActorAI').filter((e) => e['travel']).length === 1, 'he walks', 4000);
+  await h.dies();
+  const { peer } = await h.next();
+  await h.pass();
+  assert.deepEqual(h.heard(peer, 'ai').map((o) => (o['args'] as Body)['sneak']), [true]);
+});
+
 test('finding 2001: a walk that was over is not walked again', async (t) => {
   const h = await town(t);
   const a = await h.join('Watcher');

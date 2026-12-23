@@ -5314,7 +5314,7 @@ export class WorldState {
           if (phase !== undefined) body.set(VARIANT_FIELD, phase);
           const copy = str(body.get(VARIANT_FIELD), 128);
           const holder = this.authority.holderOf(cellKey);
-          const o: OrderInput = { kind: 'ai', cellKey, ref, args: { package: 'travel', x, y, z } };
+          const o: OrderInput = { kind: 'ai', cellKey, ref, args: { package: 'travel', x, y, z, ...(tt!.get('sneak') === true ? { sneak: true } : {}) } }; // finding 2062
           if (holder !== undefined) this.unheard.said(p.charId, o); else if (p.system !== true && this.simExpected()) this.unheard.add(p.charId, o); // finding 2001
           if (copy !== undefined && p.charId) {
             this.aiWaits.ordered(p.charId, ref, copy, undefined, holder === undefined ? undefined : { o, holder }); this.onCopyOrdered?.(cellKey, ref.key, copy);
