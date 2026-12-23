@@ -41,7 +41,7 @@ tried in a running game for this page**. A number is a finding in `docs/sp-with-
 | Antialiasing | live, no more than 5.5 million pixels; on WebGPU four samples a pixel on top | slow; pick Off (2082) |
 | Edge antialiasing | live | no |
 | **Water** | | |
-| Shader, refraction, texture size, reflection detail | live | slow with much reflection. Shader off on WebGPU is not proven |
+| Shader, refraction, texture size, reflection detail | live | slow with much reflection. With the shader off WebGPU has every shader it needs (looked up in the bake of 2026-12-23) |
 | Sunlight scattering, wobbly shores, rain ripples | WebGL 2 live; WebGPU **grey** | no |
 | **Lights** | | |
 | Max lights | WebGL 2 live (1679); WebGPU **grey** | no |
@@ -55,7 +55,8 @@ F2 opens OpenMW's window of screen effects. It saves the whole list, which then 
 
 ## Not in Options
 
-- **Size of texts and menus.** There is no control for it. The zoom in the browser's own menu changes it.
+- **Size of texts and menus.** The browser's text size: Ctrl (on a Mac Cmd) with plus, minus and 0 while a window is open, or the
+  zoom in the browser's own menu (2114). In play Ctrl with these keys belongs to the game.
 - **Quality for the machine (tier).** The page picks it at each start; a player cannot choose it. For support, for one start:
   `tier=low`, `tier=mid` or `tier=high` in the address.
 - **The renderer.** Online: Social > Settings > Renderer (Automatic, WebGL2, WebGPU). It says that the game reloads, and the

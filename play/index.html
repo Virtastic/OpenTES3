@@ -4983,6 +4983,18 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    });
    /*END GAMEPASTE*/
 
+   /*TEXTSIZE*/
+   // Finding 2114: Ctrl (on a Mac Cmd) with plus, minus and 0 is the browser's text size, and the game's windows grow with
+   // it (finding 1517). SDL prevents the default of every Ctrl+key, so nothing happened. With the mouse captured, Ctrl
+   // stays the game's: it sneaks, and minus, equals and 0 cycle spells and use a quick key. Cmd is bound to nothing.
+   function omwZoomKey(e){
+     return !e.altKey && (e.ctrlKey || e.metaKey) && (/^[-+=_0]$/.test(e.key) || [48, 61, 96, 107, 109, 171, 173, 187, 189].indexOf(e.keyCode) >= 0);
+   }
+   window.addEventListener('keydown', function(e){
+     if (omwZoomKey(e) && (document.pointerLockElement !== canvas || (e.metaKey && !e.ctrlKey))) e.stopImmediatePropagation();
+   }, true);
+   /*END TEXTSIZE*/
+
    // --- Pointer-lock helper: cursor warping is impossible in browsers — pointer lock is the
    // only correct relative-mouse model. If the engine wants relative mode but the lock was
    // refused (request arrived before a user gesture), re-request it on the next click.
