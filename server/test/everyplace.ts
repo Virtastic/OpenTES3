@@ -7,11 +7,13 @@
 // keeps its pack but for the ids the server moved), reconcile.lua (withStoredPack, lateGives).
 import type { TestContext } from 'node:test';
 import { cpSync } from 'node:fs';
+import { giveItem } from '../src/core/owedgives';
 import { groupWorld, contentRef, settle, until, GROUP_CELL, type GroupWorld } from './partygroup';
 import { MANIFEST, TestClient, tmpDataDir } from './helpers';
 
 type Json = Record<string, unknown>;
-export const RING = 'ring_test_a', GOLD = 'gold_001', SHIELD = 'ebony_shield', AMULET = 'amulet_test_b';
+/** OMW_THING: another thing in the ring's place, one that exists in the game (oweall2164.test.ts). */
+export const RING = process.env.OMW_THING ?? 'ring_test_a', GOLD = 'gold_001', SHIELD = 'ebony_shield', AMULET = 'amulet_test_b';
 export const HOUSE = 'balmora, council club';
 export const CHESTS: [number, string][] = [[301, GROUP_CELL], [302, HOUSE]];
 /** Loose things of the content files: one ring in each place. */
@@ -47,6 +49,8 @@ export class Mover {
   token: string | undefined;
   cell = GROUP_CELL;
   line: Line = 'live';
+  /** Nothing is waited for: the next act goes out on the heels of this one. */
+  rush = false;
   /** Messages that still get through before the line dies; undefined: it holds. */
   left: number | undefined;
   op = 0;
@@ -141,15 +145,38 @@ export class Mover {
     this.c.sendCellChange(cell, this.x, 4096, 0);
     await this.answers();
   }
+  gifts = new Map<string, number>();
+  /** The server gives (staff, party credit, a helper's gold). */
+  async gift(id: string, n: number): Promise<void> {
+    const p = this.w.server.roster.inWorld().find((x) => x.name === this.name);
+    if (!p) return;
+    giveItem(p, this.w.server.playerStore as never, id, n);
+    this.gifts.set(id, (this.gifts.get(id) ?? 0) + n);
+    await this.answers();
+  }
+  /** Finding 1559: with a container's window open the game has a dropped thing back in the pack at once, and the page asks for it
+   *  when the drop has been answered (objects.lua, finding 074). */
+  async native(id: string): Promise<void> {
+    this.rush = true;
+    await this.drop(id, 1);
+    this.add(id, 1); this.one('PlayerItemAcquired', { id, n: 1 }); this.declare();
+    this.rush = false;
+    await this.answers();
+    const net = [...this.floor.keys()][0];
+    if (net === undefined) throw new Error('the drop was not answered');
+    this.c.sendEvent('ObjectTakeRequest', { opId: 900, cellKey: this.cell, net, native: true, itemId: id, n: 1 } as never);
+    this.floor.clear();
+    await this.answers();
+  }
   /** What the server said reaches the page (not a deaf one). */
   async answers(): Promise<void> {
-    if (this.line === 'dead') return;
+    if (this.line === 'dead' || this.rush) return;
     await fence(this.c); await this.w.server.world.drain(); await fence(this.c);
     if (this.line !== 'live' || this.left !== undefined) return; // the line is about to go: nothing comes back on it
     this.hear();
   }
   private paid(id: string, n: number): number { const use = Math.min(n, this.owes.get(id) ?? 0); this.owes.set(id, (this.owes.get(id) ?? 0) - use); return use; }
-  private hear(): void {
+  hear(): void {
     const ev = this.c.inbox.events;
     let changed = false;
     for (; this.read < ev.length; this.read++) {
@@ -174,7 +201,7 @@ export class Mover {
         if (v['ok'] !== true) { this.log.push(`refused pick ${a[0]}: ${String(v['reason'])}`); continue; }
         this.add(a[0], a[1]);
         this.one('PlayerItemAcquired', { id: a[0], n: a[1] }); changed = true;
-      } else if (name === 'AdminGive') { this.add(String(v['recordId']).toLowerCase(), v['count'] as number); this.one('PlayerItemAcquired', { id: String(v['recordId']).toLowerCase(), n: v['count'] }); changed = true; }
+      } else if (name === 'AdminGive') { if (typeof v['k'] === 'string') this.had.add(v['k']); /* net.givesHad (global.lua) */ this.add(String(v['recordId']).toLowerCase(), v['count'] as number); this.one('PlayerItemAcquired', { id: String(v['recordId']).toLowerCase(), n: v['count'] }); changed = true; }
     }
     const ack = Math.max(0, ...this.c.inbox.json.filter((j) => j['t'] === 'Ack').map((j) => j['seq'] as number));
     this.queue = this.queue.filter((q) => q.seq > ack);
@@ -298,6 +325,16 @@ export async function kill(t: TestContext, m: Mover): Promise<void> {
   old.peer.close(); await old.stop();
   await settle(20);
 }
+/** The server is stopped as a release stops it (SIGTERM), with whatever is still on the wire, and starts again on the same folder. */
+export async function stop(t: TestContext, m: Mover): Promise<void> {
+  const old = m.w;
+  await old.server.close();
+  if (!m.c.isClosed) await new Promise((res) => m.c.ws.once('close', res));
+  m.line = 'live'; m.left = undefined; m.hear(); m.line = 'dead'; // all that was said before the goodbye is heard
+  await old.stop().catch(() => undefined);
+  m.w = await groupWorld(t, { limits: LIMITS }, undefined, tables, old.dataDir);
+  m.rush = false;
+}
 
 /** What a character does, in short: 'take gold_001 2 301; left 1; drop gold_001 3; lose; back token'. */
 export async function play(t: TestContext, m: Mover, acts: string): Promise<void> {
@@ -313,9 +350,14 @@ export async function play(t: TestContext, m: Mover, acts: string): Promise<void
     else if (op === 'walk') m.x = Number(a);
     else if (op === 'go') await m.go(a === 'house' ? HOUSE : GROUP_CELL);
     else if (op === 'left') m.left = Number(a);
-    else if (op === 'lose') await m.lose();
+    else if (op === 'lose') { await m.lose(); m.rush = false; }
     else if (op === 'back') await m.back(a === 'new', a === 'token');
     else if (op === 'kill') { await kill(t, m); m.token = undefined; }
+    else if (op === 'rush') m.rush = a !== 'off';
+    else if (op === 'stop') await stop(t, m);
+    else if (op === 'gift') await m.gift(a!, Number(b));
+    else if (op === 'native') await m.native(a!);
+    else if (op === 'settle') await settle(150);
     else if (op === 'declare') { m.declare(); await m.answers(); await settle(20); await m.answers(); }
     else throw new Error(`no such act: ${s}`);
   }
