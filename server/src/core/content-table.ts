@@ -1277,7 +1277,10 @@ export class ContentTable {
     if (asked) return true;
     const together = (q: string): boolean => on(journal, q) && fighters.some((f) => on(f, q));
     const begins = lines.some(([q, , hi]) => hi === 0 && journal[q] === undefined); // only while they live: 1005
-    return (tooSoon || !lines.some(([q]) => together(q))) && (begins || !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together)));
+    // Finding 2271: a fighter who is past all this one had to say there is no friend on the same quest any more: they have finished it, and strike
+    // down somebody only the friend still needs.
+    const inStep = ([q, , hi]: [string, number, number]): boolean => on(journal, q) && fighters.some((f) => on(f, q) && f[q]! <= hi);
+    return (tooSoon || !lines.some(inStep)) && (begins || !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together)));
   }
 
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own

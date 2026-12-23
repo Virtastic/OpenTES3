@@ -1,0 +1,20 @@
+# 2271: a friend who is past the quest kills the person you still have to talk to, and they are gone for you for good
+
+- **Where:** `storyGoesOnWith` in `server/src/core/content-table.ts`.
+- **What the players notice.** One friend finished a quest long ago, the other is in the middle of it. The first one kills somebody they no longer need. For the other that person is dead too, before their last word: the
+  quest cannot be finished.
+- **Why.** [1180](1180-friend-lost-the-giver-my-quest-killed.md) spares a friend who only stood by, when the dead still has something to say to them. Two friends on the *same* quest share the death on purpose. "On the same quest"
+  was read from the journal alone, so somebody who is past everything that person had to say still counted.
+- **How often:** counted on the retail tables (1,256 lines that a quest waits for, the other friend at the last stage of the same quest): 62 people lost that way before, 14 after. The 14 are people whose last line stays open to the end.
+- **The mend:** a friend counts as being on the same quest only while that person still has a line of it ahead for them, too.
+
+| Who | After the mend |
+|---|---|
+| the friend in the middle of the quest, who only stood by | sees the body while they stay, and finds the person standing when they come back; no kill is counted |
+| the killer | the person is dead for them, once, and stays so, also when the party parts |
+| both still within that person's lines | they share the death, as before |
+| whoever struck a blow | has killed them, as before |
+| a stranger in the room | nothing changes |
+
+- **Proof:** `finishedkiller2271.test.ts` (real server, stand-in simulator): @PROOF71@
+- **Who:** every party with one friend further on, on the live build too. **Severity:** high when it happens: a quest that cannot be finished. **Ships with:** a server (peer image) rebuild. OT3-3420.
