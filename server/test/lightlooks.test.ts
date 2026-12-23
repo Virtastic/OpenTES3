@@ -93,7 +93,7 @@ test('the spells are what the retail game has: a fire shield on oneself, fire ov
     found[zstr(r.subs.find((s: Any) => s[0] === 'NAME')[1]).toLowerCase()] = r.subs.filter((s: Any) => s[0] === 'ENAM').map((s: Any) => [s[1].readInt16LE(0), s[1].readInt32LE(4), s[1].readInt32LE(8), s[1].readInt32LE(12)]);
   const [shield, area] = m.SPELLS;
   assert.deepEqual(found[shield.spell], [[4, 0, 0, shield.lasts]]); // Fire Shield, self
-  assert.deepEqual(found[area.spell].map((e) => e.slice(0, 3)), [[14, 2, 10]]); // Fire Damage, target, 10 feet
+  assert.deepEqual(found[area.spell]!.map((e) => e.slice(0, 3)), [[14, 2, 10]]); // Fire Damage, target, 10 feet
 });
 
 test('an engine without this checkout\'s mesh fix list is a failure with its reason (OT3-2480)', opts, async () => {
