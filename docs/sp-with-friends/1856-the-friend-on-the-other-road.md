@@ -37,3 +37,35 @@
   together still does. All of them read against their journal texts. Not played.
 - **Not repaired:** a character already moved keeps the stage.
 - **Ships with:** a peer image build (server and tables). No engine rebake.
+
+## Open: the dead friend of the friend's road (OT3-3176, Backlog)
+
+For Falco (CO_12 100) and Tul (MV_FakeSlave 55) the better answer is that the person lives on for the friend, as Nevrasa does. **Cure:** in `storyGoesOnWith`, a death that writes only a stage of another
+road than the friend's (`roads` in `phase-quests.json`) is no use to them, so they keep the person; then take the two out of `ROAD_NEEDS_THE_DEAD`. It changes the kill rule, so not before the release.
+The probe that showed the present state, on the real server with a stand-in for the simulator (it printed and held nothing; a test for the cure asserts that the friend's fact is not `dead`):
+
+```ts
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { groupWorld, settle, contentRef, GROUP_CELL as CELL } from './partygroup';
+const D = '<scanner output>/', J = (f: string) => JSON.parse(readFileSync(D + f, 'utf8'));
+const X = 'c:50:1';
+const tables = Object.fromEntries(['phase-ref-effects.json', 'phase-quests.json', 'story-kills.json', 'story-talk.json'].map((f) => [f, J(f)]));
+test('falco', async (t) => {
+  const who = 'falco galenus', q = 'co_12';
+  const w = await groupWorld(t, {}, { [CELL]: { 'c:50:0': { id: who, stages: [`${q}:10`] } } }, tables);
+  const b = await w.join('Writer'), a = await w.join('Friend');
+  for (const [p, n] of [[b, 20], [a, 100]] as [typeof a, number][]) {
+    w.server.playerStore.update(p.charId, (d) => { (d.journal ??= {})[q] = n; }, 'soon');
+    w.server.phaseFacts.set(p.charId, CELL, X, { t: 'moved', cell: CELL, pos: [4000, 4000, 0], rot: [0, 0, 0] }); // the same without
+  }
+  w.party(b, a);
+  await settle(2600);
+  w.server.world.onOrderedFight?.('c:77:1', who, b.id); // the same without
+  const v = w.server.world.variants.inCell(CELL).filter((x) => x.refKey === X && x.state === 'live');
+  w.peer.sendEvent('ActorDeath', { cellKey: CELL, epoch: w.epoch, ref: contentRef(50), ...(v[0] ? { vphase: v[0].phase } : {}), deathNo: 1, killedRecordId: who });
+  await settle(1500);
+  // read w.server.playerStore.getCached(a.charId).facts[CELL][X] and .kills[who]; then w.walk(a, '6,6'), settle(3000), and again
+});
+// Tul (writer 45, friend 55): instead of onOrderedFight `w.server.world.onEscortOrder?.(b.me, CELL, CELL, X)`, settle(2300), then ActorDeath with the copy's vphase.
+```
