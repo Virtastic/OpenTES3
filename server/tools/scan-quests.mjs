@@ -3372,7 +3372,16 @@ export const SAME_TALK_STAGES = { va_vampchild: [70], va_vampcurse: [20] };
  *  test/slips1851.test.ts holds them to those. Not own stages for the gap rule: a friend passes them by like the writer.
  *  Finding 1857: and one lie (MG_SpyCatch 110, Ranis Athrys denounced). `choices` misses it: the truthful answer writes no stage. */
 export const SLIP_STAGES = { tt_sanctusshrine: [70], da_azura: [25], da_mephala: [55, 57], da_mehrunes: [25], eb_express: [30], hh_disguisedarmor: [150],
-  hh_ashlanderebony: [200], hr_honorchallenge: [200], ht_monopoly: [200], ms_adulterer: [110], co_6: [100], co_12a: [150], mg_spycatch: [110] };
+  hh_ashlanderebony: [200], hr_honorchallenge: [200], ht_monopoly: [200], ms_adulterer: [110], co_6: [100], co_12a: [150], mg_spycatch: [110],
+  // Finding 2300: the goblet called stolen, the riddles lost, and two words to the next person before the one who rewards.
+  tg_ss_churchpolice: [60], il_courtesy: [70], hr_clearsarethi: [110], tt_maargan: [110],
+  // A word that needs less than the writer's friend has: Adusamsi saved by who was never sent (the errand's own end is 40 or 45, and at 50
+  // Lalatia goes on to the next). Finding 2301: Vivec on Dagoth Ur, before he has offered Wraithguard; at 55 he offers it no more.
+  ic27_oracle_a: [50], b8_meetvivec: [55] };
+/** Finding 2300: "no" to the person who asks, where the question is not put again. A friend who has not answered keeps the question, as at a
+ *  slip (they are in `slips` too), and unlike a slip the refusal holds: who said no is not taken along by the friend who says yes (1856). */
+export const REFUSED_STAGES = { da_mephala: [30], eb_actor: [35], eb_bone: [30], eb_deadmen: [40], eb_invisible: [40], eb_pest: [26], eb_unrequited: [30],
+  ms_apologies: [7], mv_bountyhunter: [40], mv_lostring: [30], mv_richpilgrim: [30], mv_traderabandoned: [30], mv_wanderingpilgrim: [40] };
 /** Finding 1856: stages of another road that credit hands on all the same (quest -> the member's stage -> the writer's). The writer's
  *  road ends in the death of the one person who can still end the member's, and by one quest a death is shared: Falco (CO_12) owes his
  *  thanks from 100 on; Tul (MV_FakeSlave) writes nothing when he dies at 55. The writer's end is better than none. */
@@ -4436,7 +4445,8 @@ export function scan(files, opts = {}) {
   // Finding 1851: and the ones that say the writer went wrong (`slips`).
   // Finding 1856. After `choices` and `branches`, which it reads.
   for (const [q, rows] of Object.entries(otherRoads(db, liveSources, quests))) quests[q].roads = rows;
-  for (const [q, list] of Object.entries(SLIP_STAGES)) {
+  for (const q of new Set([...Object.keys(SLIP_STAGES), ...Object.keys(REFUSED_STAGES)])) {
+    const list = [...(REFUSED_STAGES[q] ?? []), ...(SLIP_STAGES[q] ?? [])];
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     const has = list.filter((i) => row?.stages?.includes(i) || row?.unlisted?.includes(i));
     if (has.length) row.slips = has;

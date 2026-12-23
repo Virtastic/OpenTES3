@@ -76,7 +76,7 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
   const quests = new Map(Object.entries<any>(t.quests).map(([k, v]) => [low(k), v]));
   for (const [q, list] of Object.entries<number[]>(SLIP_STAGES)) {
     const row = quests.get(q);
-    assert.deepEqual(row?.slips, list, `${q}: all of its stages are in the tables`);
+    assert.deepEqual(list.filter((i) => !row?.slips?.includes(i)), [], `${q}: all of its stages are in the tables`);
     for (const i of list) assert.ok(!row.unwritten?.includes(i), `${q} ${i} has a writer`);
   }
 });
