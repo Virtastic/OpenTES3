@@ -13,14 +13,18 @@
 // SEAMS (logged): MT_WritYasalmibaal 10 and MT_WritSaren 10 by quest: (Eno's lines, s485 and s1162 play them), PositionCell for
 // every trip and for the door out, hitn: blows.
 // SCRIPT CLASSES: as the server has them by default; nothing here depends on them.
-// ASSUMPTION ONLY A RUN CAN CONFIRM: the page shows the kill, and A is out, before the animation ends (blows of 900; the page is
-// asked every 100 ms).
+// HOW A GETS OUT IN TIME. First run (65b8c54f, 23 December, classes on): NOT JUDGED, A left 1.1 s and 0.9 s after the kill and the
+// stage was there both times. With script classes on the script reads the death as soon as the server's grant is on the page, not
+// at the end of the animation (s2172's page log: 22 to 39 ms). So A must be on the way out when the grant comes: a light blow first
+// (the fight gets its own copy), then the killing blow, and LEAVE_FRAMES frames later, when it is on the line, the door (the page
+// loads the next room and hears nothing meanwhile) or the end of the engine's frames (__omwHungUp, the page's own switch) with the
+// reload after it. Whether the kill was still A's is the server's to say (quest.ondeath_grant); if not, NOT JUDGED. Unrun so.
 // IMAGES: a peer image (server) with the commit "OT3-2647: finding 1430"; the engine needs nothing new.
-// RETAIL DATA + phase tables + managed peer + TEST_HOOKS. Pinned to the retail master by server/test/s2167plan.test.ts. Unrun.
+// RETAIL DATA + phase tables + managed peer + TEST_HOOKS. Pinned to the retail master by server/test/s2167plan.test.ts.
 import assert from 'node:assert/strict';
 import { BOOT, deadOrGoneExpr, realTables, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, STEP, inCellExpr, reloadPage, toughen } from './_journey.mjs';
-import { jump, skipped, stageByHook, stageNow } from './_trib.mjs';
+import { jump, seam, skipped, stageByHook, stageNow } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
@@ -34,7 +38,15 @@ export const WRITS = {
   manor: { quest: 'mt_writsaren', npc: 'toris saren', cell: 'Vivec, Saren Manor', via: 'in_velothismall_ndoor_01', at: { x: 1474, y: 261, z: -174 } },
 };
 export const ORDERED = 10, DONE = [80, 90];
-const AWAY_MS = 15_000, BACK_MS = 60_000;
+const AWAY_MS = 15_000, BACK_MS = 60_000, LEAVE_FRAMES = 3;
+
+/** In the page: the killing blow, and `then` that many frames after the engine has taken it. Nothing here waits for an answer. */
+export const blowAndLeave = (npc, then, frames = LEAVE_FRAMES) => `(function(){var n=0;function f(){if(++n<${frames})return requestAnimationFrame(f);${then}}`
+  + `window.omw.send(${JSON.stringify(`hitn:${npc}:900`)}).then(function(){requestAnimationFrame(f);});return 1;})()`;
+/** Out by the door: the same line jump() runs. */
+export const doorOut = (w) => `window.omw.send(${JSON.stringify(`mwscript:${w.via}:Player->PositionCell ${HOME.at.x} ${HOME.at.y} ${HOME.at.z} 0 ${JSON.stringify(HOME.cell)}`)});`;
+/** The engine gets no frame any more, so nothing that arrives is read; the socket stays open until the reload. */
+export const STAND_STILL = 'window.__omwHungUp=true;';
 
 const of = (ctx, event, w) => srvEvents(ctx, event).filter((e) => String(e.cellKey).toLowerCase() === w.cell.toLowerCase()).length;
 
@@ -56,23 +68,24 @@ export default async function run(ctx) {
     const enter = async (w) => {
       await jump(ctx, a, HOME.via, w.cell, w.at, 'the way there is not played');
     };
-    /** Killed, and `out` at once. False (and the beat not judged) when the script had read the death before A was gone. */
-    const killAndGo = async (key, w, out) => {
+    /** Killed, and on the way out before the page hears of it. False (and the beat not judged) when the kill was not A's or the script had read it. */
+    const killAndGo = async (key, w, why, then, after) => {
       try {
         await stageByHook(ctx, a, w.quest, ORDERED, "Eno Hlaalu's order");
         await enter(w);
         await a.waitFor(standingExpr(w.npc), LONG, `A sees ${w.npc}`);
         await ctx.sleep(4_000); // the script has noted the crime level (CellChanged)
-        const left = of(ctx, 'quest.death_scene_left', w);
-        let fell = 0;
-        for (const until = Date.now() + 60_000; !fell && Date.now() < until;) {
-          await a.cmd(`hitn:${w.npc}:900`);
-          for (const next = Date.now() + 1_500; !fell && Date.now() < next; await ctx.sleep(100)) if (await a.eval(deadOrGoneExpr(w.npc))) fell = Date.now();
-        }
-        assert.ok(fell, `${w.npc} did not fall in 60 s`);
-        await out();
+        await a.cmd(`hitn:${w.npc}:1`);
+        await ctx.sleep(3_000); // the fight has its own copy now, and the next blow falls on that
+        const left = of(ctx, 'quest.death_scene_left', w), mine = of(ctx, 'quest.ondeath_grant', w);
+        seam(ctx, a, `the killing blow, and ${LEAVE_FRAMES} frames later ${why}`);
+        await a.eval(blowAndLeave(w.npc, then));
+        const hit = Date.now();
+        for (; of(ctx, 'quest.ondeath_grant', w) === mine; await ctx.sleep(50)) assert.ok(Date.now() < hit + 15_000, `the server gave A no kill of ${w.npc}: gone too early, or the blow did not land`);
+        const fell = Date.now();
+        await after();
         for (const until = Date.now() + 20_000; of(ctx, 'quest.death_scene_left', w) === left; await ctx.sleep(500)) {
-          assert.ok(Date.now() < until, `the server did not see A leave before the death had been shown (${w.quest} ${await stageNow(a, w.quest)})`);
+          assert.ok(Date.now() < until, `the script had read the death before the server saw A leave (${w.quest} ${await stageNow(a, w.quest)})`);
         }
         ctx.log(`  A was away ${Math.round((Date.now() - fell) / 100) / 10} s after the kill at the latest`);
         return true;
@@ -88,7 +101,7 @@ export default async function run(ctx) {
 
     // --- 1. out of the door.
     const { yurt, manor } = WRITS;
-    if (await killAndGo(14301, yurt, () => jump(ctx, a, yurt.via, HOME.cell, HOME.at, 'the door, within a second of the kill'))) {
+    if (await killAndGo(14301, yurt, 'the door', doorOut(yurt), () => a.waitFor(inCellExpr(HOME.cell), LONG, 'A is out of the yurt'))) {
       await v.beat([14301], 'back in the yurt', async () => {
         await ctx.sleep(AWAY_MS);
         const early = await stageNow(a, yurt.quest);
@@ -104,7 +117,7 @@ export default async function run(ctx) {
     });
 
     // --- 2. a reload. 3. and never again.
-    if (!(await killAndGo(14302, manor, () => reloadPage(a)))) return;
+    if (!(await killAndGo(14302, manor, "the page's engine stands still, then the reload", STAND_STILL, () => reloadPage(a)))) return;
     const back = await v.beat([14302], 'after the reload', async () => {
       await a.waitFor(inCellExpr(manor.cell), LONG, 'A is back in the manor');
       await counted(manor);

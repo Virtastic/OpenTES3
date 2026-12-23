@@ -32,3 +32,21 @@ test('s2167: both deaths write 80 or 90 for somebody with the order, and both ta
   }
   assert.ok(placesOf(db, m.HOME.via).some((p) => p.cell === m.HOME.cell.toLowerCase()));
 });
+
+test('s2167: the way out begins three frames after the engine has taken the killing blow, not before', { skip: gone }, async () => {
+  const m = await scenarioExports(file!) as unknown as { blowAndLeave: (npc: string, then: string) => string; doorOut: (w: Writ) => string; STAND_STILL: string; WRITS: Record<string, Writ>; HOME: { cell: string } };
+  const { yurt } = m.WRITS;
+  for (const then of [m.STAND_STILL, m.doorOut(yurt!)]) {
+    const sent: string[] = [], frames: (() => void)[] = [];
+    let taken = (): void => {};
+    const window: Record<string, unknown> = { omw: { send: (t: string) => { sent.push(t); return { then: (fn: () => void) => { taken = fn; } }; } } };
+    new Function('window', 'requestAnimationFrame', `return ${m.blowAndLeave(yurt!.npc, then)}`)(window, (fn: () => void) => { frames.push(fn); });
+    const gone = (): boolean => window['__omwHungUp'] === true || sent.length > 1;
+    assert.deepEqual(sent, [`hitn:${yurt!.npc}:900`]);
+    assert.equal(frames.length, 0, 'no frame is counted before the engine has the blow');
+    taken();
+    for (let i = 1; i <= 3; i++) { assert.equal(gone(), false, `still there before frame ${i}`); frames.shift()!(); }
+    assert.equal(gone(), true);
+    if (then !== m.STAND_STILL) assert.match(sent[1]!, new RegExp(`^mwscript:${yurt!.via}:Player->PositionCell -?\\d+ -?\\d+ -?\\d+ 0 "${m.HOME.cell}"$`));
+  }
+});
