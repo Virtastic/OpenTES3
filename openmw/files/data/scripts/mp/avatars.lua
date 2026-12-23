@@ -2157,6 +2157,22 @@ M.avatarItemStatesSentAt = avatarItemStatesSentAt
 M.avatarItemStatesTick = avatarItemStatesTick
 M.ownerActive = ownerActive
 M.visibleEffectIndexes = visibleEffectIndexes
+-- Finding 1860: of the remembered spell `key`, only the effects `left` still run (a new entry: the old
+-- one is the message's own table).
+function M.unveil(seen, key, left)
+    local op, still = seen[key], {}
+    if not op then return end
+    for _, i in ipairs(left or {}) do still[i] = true end
+    local new = { effects = {}, mags = op.mags and {} or nil }
+    for k, v in pairs(op) do if new[k] == nil then new[k] = v end end
+    for n, i in ipairs(op.effects or {}) do
+        if still[i] then
+            new.effects[#new.effects + 1] = i
+            if op.mags then new.mags[#new.effects] = op.mags[n] end
+        end
+    end
+    seen[key] = new
+end
 M.effectFxOf = effectFxOf
 -- OT3-1063 (finding 013): what each player is under as the server last said (id -> { op key -> op }),
 -- and the bodies that must be given it again (spawned, rebuilt; on the peer: not simulated yet, finding 865).

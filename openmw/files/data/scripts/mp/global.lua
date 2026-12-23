@@ -2760,6 +2760,7 @@ local eventHandlers = {
                     end
                 end
             end
+            for _, sp in ipairs(data.shown or {}) do av.unveil(seen, opKey(sp, 0), sp.effects) end -- finding 1860
         end
         local p = puppets[data.id]
         if not (p and p.obj and p.obj:isValid()) then return end
@@ -2894,6 +2895,8 @@ local eventHandlers = {
                 end) end
             end
         end
+        -- Finding 1860: they are seen again while the spell's other effect runs on.
+        if data.shown then pcall(function() types.Actor.activeEffects(p.obj):remove('invisibility') end) end
     end,
 
     -- Phase 4A: a client restoration (potion/rest/heal) raised a bar; mirror it onto the
@@ -4757,7 +4760,9 @@ local eventHandlers = {
         for _, e in ipairs(data.remove or {}) do
             if not worldmp.cancelWaiting(e.id, 'effect ' .. tostring(e.key)) then remove[#remove + 1] = op(e) end
         end
-        if #add > 0 or #remove > 0 then mp.sendEvent('PlayerActiveSpells', { add = add, remove = remove }) end
+        if #add > 0 or #remove > 0 or data.shown then
+            mp.sendEvent('PlayerActiveSpells', { add = add, remove = remove, shown = data.shown }) -- shown: finding 1860
+        end
     end,
     -- A spell made at the spellmaker's is a dynamic record still registering on the tick its
     -- add is diffed: toNet answers with the LOCAL id, and that is what the doc kept -- on

@@ -896,13 +896,26 @@ function identity.applyPeerEffect(data)
     identity.notePeerEffect(data.id, false)
 end
 
+-- Finding 1860: A DOOR, A CHEST OR A TAKEN CUP ENDS INVISIBILITY AND NOTHING ELSE OF THE SPELL
+-- (World::breakInvisibility purges the effect). A spell with a second effect runs on, so the diff
+-- below had nothing to tell: the peer's body and every friend's screen kept the player unseen to
+-- the spell's end. `veils`: the instances that hide us now; `unveiled`: those that did, still run,
+-- and were not told. Told once nothing hides us any more: the others take Invisibility off whole.
+identity.veils, identity.unveiled = {}, {}
 local function snapActive()
     claimInstances(Actor.activeSpells(self)) -- OT3-820
     local set = {}
     local peerNow = {}
+    local veils, runs = {}, {}
     local ok = pcall(function()
         for _, sp in pairs(Actor.activeSpells(self)) do
             if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil then
+                local aid, left = tostring(sp.activeSpellId), {}
+                for _, e in ipairs(sp.effects or {}) do
+                    if e.index ~= nil then left[#left + 1] = e.index end
+                    if e.id == 'invisibility' then veils[aid] = true end
+                end
+                if #left > 0 then runs[aid] = left end
                 if peerEffects[sp.id] then
                     peerNow[tostring(sp.activeSpellId)] = sp.id
                 else
@@ -935,7 +948,16 @@ local function snapActive()
         end
     end
     peerLocal = peerNow
-    return set, cured
+    for aid in pairs(identity.veils) do if not veils[aid] then identity.unveiled[aid] = true end end
+    identity.veils = veils
+    local shown = {}
+    if next(veils) == nil then
+        for aid in pairs(identity.unveiled) do
+            if runs[aid] then shown[#shown + 1] = { key = aid, effects = runs[aid] } end
+        end
+        identity.unveiled = {}
+    end
+    return set, cured, shown
 end
 
 -- OT3-278 (state F1): EVERY RUNNING TIMED EFFECT, FOR THE CHARACTER RECORD. The diff above feeds
@@ -1735,7 +1757,7 @@ function identity.effectsTick(now)
     step('identity.active', function()
         if baselineReady and now >= nextAt.active then
             nextAt.active = now + INTERVALS.active
-            local active, cured = snapActive()
+            local active, cured, shown = snapActive()
             if active then
                 local add, remove = {}, {}
                 for _, c in ipairs(cured or {}) do remove[#remove + 1] = c end
@@ -1763,9 +1785,9 @@ function identity.effectsTick(now)
                 local seen = {}
                 for key in pairs(active) do seen[key] = true end
                 activeSeen, activeSeeded = seen, true
-                if #add > 0 or #remove > 0 then
+                if #add > 0 or #remove > 0 or #shown > 0 then
                     -- Through global for the record registry (toNet), like the spellbook.
-                    core.sendGlobalEvent('mpActiveSpellsOut', { add = add, remove = remove })
+                    core.sendGlobalEvent('mpActiveSpellsOut', { add = add, remove = remove, shown = #shown > 0 and shown or nil })
                 end
                 last.active = active
             end

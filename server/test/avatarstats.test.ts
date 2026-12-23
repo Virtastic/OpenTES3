@@ -566,6 +566,35 @@ test("a player's active effects reach the other clients, and a late joiner is ca
   assert.equal(d.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'nothing to catch up on');
 });
 
+// Finding 1860: a door or a taken cup ends Invisibility and leaves the spell's other effect running. The owner's
+// page says so (`shown`): those in view and the peer hear it, and whoever comes later is not told of the Invisibility.
+test('finding 1860: seen again while the spell runs on: friends, the peer and a late joiner know', async (t) => {
+  const { server, peer, a } = await world(t);
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { playerId } = await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === playerId);
+    return c;
+  };
+  const b = await join('Watcher');
+  a.sendEvent('PlayerSpellbook', { add: ['khajiit'] });
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '7', id: 'khajiit', effects: [0, 1], mags: [1, 50] }], remove: [] });
+  await b.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === a.playerId);
+  a.sendEvent('PlayerActiveSpells', { add: [], remove: [], shown: [{ key: '7', effects: [1] }, { key: 'nobody', effects: [0] }] });
+  const isShown = (v: unknown): boolean => ((v as { shown?: unknown[] }).shown?.length ?? 0) > 0;
+  for (const c of [b, peer]) {
+    const got = (await c.waitEvent('AvatarActiveSpells', isShown, 3000)).value as { id: number; shown: { key: string; effects: number[] }[] };
+    assert.equal(got.id, a.playerId);
+    assert.deepEqual(got.shown[0], { key: '7', effects: [1] });
+  }
+  const c = await join('Latecomer');
+  const add = ((await c.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === a.playerId)).value as { add: { effects: number[]; mags: number[] }[] }).add;
+  assert.deepEqual([add.length, add[0]!.effects, add[0]!.mags], [1, [1], [50]], 'the late joiner is told of the other half alone');
+});
+
 // OT3-1063 (finding 013): A FRIEND WHO CAST OUT OF VIEW. The op went only to those in view
 // (OT3-509), so whoever walked up to A afterwards saw A solid, unlit, unshielded for the
 // effect's whole duration. Coming into view hands over what A is under, as a resync, either way

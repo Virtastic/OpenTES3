@@ -9860,6 +9860,19 @@ do
         check('finding 1522: and the owner keeps it too', gone('a_spell') == 0, tostring(gone('a_spell')))
         op(nil, { { key = 'c3', id = 'a_spell' } }); beat(2)
         check('finding 1522: control: when the new one is over, it is over', count('a_spell') == 0, tostring(count('a_spell')))
+        -- Finding 1860: the owner was seen again (a door, a taken cup), the spell's other half runs on.
+        do
+          local savedFx, off = rawget(env.types.Actor, 'activeEffects'), {}
+          env.types.Actor.activeEffects = function(o) return { remove = function(_, x) off[#off + 1] = o.id .. ' ' .. x end, getEffect = function() return { magnitude = 0 } end } end
+          op({ { key = 'v1', id = 'khajiit', effects = { 0, 1 }, mags = { 1, 50 } } }); beat(1)
+          pcall(script.eventHandlers.MP_AvatarActiveSpells, { id = 865, add = {}, remove = {}, shown = { { key = 'v1', effects = { 1 } } } })
+          check('finding 1860: the body that fights is seen again, and its spell runs on', #off == 1 and off[1] == spawned.id .. ' invisibility' and count('khajiit') == 1, table.concat(off, ';'))
+          local kept = av.observedActives[865]['v1']
+          check('finding 1860: ...also after a door: what is handed over again no longer hides it',
+            kept ~= nil and table.concat(kept.effects, ',') == '1' and table.concat(kept.mags, ',') == '50', kept and table.concat(kept.effects, ','))
+          op(nil, { { key = 'v1', id = 'khajiit' } }); beat(2)
+          env.types.Actor.activeEffects = savedFx
+        end
         env.types.Potion = savedPotion
         -- Finding 1370: what a ring's or a scroll's magic shows on another player's screen.
         local savedCloth, mag = rawget(env.types, 'Clothing'), corem.magic
@@ -17091,6 +17104,45 @@ do
     and h:find("toPlayer('MP_PeerEffect', { id = localId, on = true, effects = effects,", 1, true) ~= nil, #h .. ' chars')
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua MP_PeerEffect calls identity.applyPeerEffect', pl:find('if data then identity.applyPeerEffect(data) end', 1, true) ~= nil)
+end
+
+do
+  -- Finding 1860: a door, a chest, a taken cup end Invisibility and nothing else of the spell (World::breakInvisibility
+  -- purges the effect). The spell runs on with its other half, so nothing was said and everybody else still saw nobody.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  id.markBaselineReady()
+  id.tick(0)
+  local function inst(aid, rec, fx)
+    local l = {}
+    for _, x in ipairs(fx) do l[#l + 1] = { index = x[1], id = x[2], magnitudeThisFrame = 1, duration = 60, durationLeft = 40 } end
+    return { id = rec, activeSpellId = aid, temporary = true, effects = l }
+  end
+  local function shown()
+    local o = {}
+    for _, ev in ipairs(e.calls.events) do
+      if ev.name == 'mpActiveSpellsOut' then for _, x in ipairs(ev.body.shown or {}) do o[#o + 1] = x.key .. ':' .. table.concat(x.effects, ',') end end
+    end
+    e.calls.events = {}
+    return table.concat(o, ' ')
+  end
+  local t = 1
+  local function look(list) e.setActive(list); t = t + 0.6; id.tick(t); return shown() end
+  local both, half = { { 0, 'invisibility' }, { 1, 'nighteye' } }, { { 1, 'nighteye' } }
+  check('finding 1860: control: unseen, nothing to say', look({ inst('1', 'khajiit', both) }) == '')
+  local got = look({ inst('1', 'khajiit', half) })
+  check('finding 1860: seen again while the spell runs on: the others are told, with what is left of it', got == '1:1', got)
+  got = look({ inst('1', 'khajiit', half) })
+  check('finding 1860: ...once', got == '', got)
+  look({ inst('2', 'khajiit', both), inst('3', 'potion', { { 0, 'invisibility' } }) })
+  got = look({ inst('2', 'khajiit', half), inst('3', 'potion', { { 0, 'invisibility' } }) })
+  check('finding 1860: one of two ran out by itself: still unseen, nothing is told', got == '', got)
+  got = look({ inst('2', 'khajiit', half) })
+  check('finding 1860: ...until the other is over too', got == '2:1', got)
+  look({ inst('4', 'other', { { 0, 'nighteye' }, { 1, 'light' } }) })
+  got = look({ inst('4', 'other', { { 1, 'light' } }) })
+  check('finding 1860: control: another effect of a spell that ran out needs no word', got == '', got)
 end
 
 do

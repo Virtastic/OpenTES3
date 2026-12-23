@@ -3498,6 +3498,19 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   const add = list(body.get('add'), true);
   const remove = list(body.get('remove'), false);
   if (!add || !remove) return false;
+  // Finding 1860: `shown`: Invisibility ended (a door, a taken cup) while the spell's other effects run on.
+  // What is left of each such instance; the peer and those in view take the Invisibility off.
+  const shown: { key: string; effects: number[] }[] = [];
+  const rawShown = tbl(body.get('shown'));
+  if (rawShown && rawShown.size > MAX_ACTIVE_SPELL_OPS) return false;
+  for (const [, ev] of rawShown ?? []) {
+    const e = tbl(ev);
+    const kv = e?.get('key');
+    const key = typeof kv === 'string' && kv.length <= 32 ? kv : undefined;
+    const fx = [...(tbl(e?.get('effects'))?.values() ?? [])].map((i) => finite(i));
+    if (!key || fx.length > MAX_EFFECT_INDEXES || !fx.every((i): i is number => i !== undefined && Number.isInteger(i) && i >= 0 && i < MAX_EFFECT_INDEXES)) return false;
+    shown.push({ key, effects: fx });
+  }
   // THE PEER PAYS FOR EVERY ADD. An honest client diffs ten times a second and a potion is one entry;
   // 60 messages a second of 32 adds each is a way to make the world's one simulator spend
   // its frame on activeSpells:add. Budgeted per player, and over budget is dropped and
@@ -3516,12 +3529,12 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     if (left > 0) player.restoredActives!.set(op.id, left - 1);
     return left > 0;
   }));
-  const ops = add.length - restoredOps.size + remove.length;
+  const ops = add.length - restoredOps.size + remove.length + shown.length;
   if (!(player.activeOps ??= new TokenBucket(ACTIVE_OPS_PER_SEC, MAX_LIVE_ACTIVES)).take(ops)) {
     noteGain(ctx, player, 'active_spell_flood', { ops });
     return true; // consumed, not forwarded
   }
-  if (add.length === 0 && remove.length === 0) return true;
+  if (add.length === 0 && remove.length === 0 && shown.length === 0) return true;
   // #359: EVERY ADD NEEDS A SOURCE THE PLAYER HAS -- a spell in their book or an item (a
   // potion, a scroll) in their inventory, the same test CombatSpellHit applies. A retail
   // NPC-only spell or a stranger's custom record applied to one's own avatar is refused.
@@ -3562,7 +3575,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     noteGain(ctx, player, 'active_spell_unknown', { id: op.id });
     add.splice(k--, 1);
   }
-  if (add.length === 0 && remove.length === 0) return true; // consumed, nothing to forward
+  if (add.length === 0 && remove.length === 0 && shown.length === 0) return true; // consumed, nothing to forward
   if (blessed.size > 0) {
     blessings.take(player, blessed);
     log('info', 'state.blessing', { from: player.name, spells: [...blessed.keys()].slice(0, 8) });
@@ -3614,7 +3627,14 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     player.actives.set(op.key, op);
     cureCheck.noteActive(player, op.key, activeEffects([op])); // OT3-328: a cause while it runs
   }
-  if (add.length === 0 && remove.length === 0) return true;
+  for (const s of shown) { // in place: castAt knows the op by identity
+    const op = player.actives.get(s.key) as ActiveOp | undefined;
+    if (!op?.effects) continue;
+    const keep = op.effects.map((i) => s.effects.includes(i));
+    if (op.mags) op.mags = op.mags.filter((_, n) => keep[n]);
+    op.effects = op.effects.filter((_, n) => keep[n]);
+  }
+  if (add.length === 0 && remove.length === 0 && shown.length === 0) return true;
   // The peer applies the whole effect to the avatar; every other client gets the same op and
   // keeps only what is VISIBLE on a puppet (invisibility, chameleon, light -- global.lua),
   // so a friend who drank an invisibility potion fades on your screen too.
@@ -3622,7 +3642,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // has no puppet of), and the peer. It went to the whole world: a potion in Balmora was a
   // message to everyone in Vvardenfell, and a roster walk per diff.
   // OT3-452: one body, encoded once for every recipient.
-  fanOut({ id: player.id, add, remove }, (op) => ctx.roster.viewersAndPeers(player.cellKey, (other) => {
+  fanOut({ id: player.id, add, remove, ...(shown.length > 0 ? { shown } : {}) }, (op) => ctx.roster.viewersAndPeers(player.cellKey, (other) => {
     if (other.id !== player.id) other.peer.sendEvent('AvatarActiveSpells', op);
   }));
   return true;
