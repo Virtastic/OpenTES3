@@ -35,26 +35,27 @@ function scpt(id: string, text: string): Buffer {
 // INFOs in the engine's order by it (OT3-882).
 let lastInfo = '';
 const dial = (id: string, type: number) => { lastInfo = ''; return record('DIAL', [['NAME', z(id)], ['DATA', u8(type)]]); };
-function info(o: { id: string; prev?: string; index?: number; disposition?: number; result?: string; actor?: string; faction?: string; pcFaction?: string; pcRank?: number; name?: boolean; finished?: boolean; conds?: [string, number][] }): Buffer {
+function info(o: { id: string; prev?: string; index?: number; disposition?: number; result?: string; actor?: string; faction?: string; pcFaction?: string; pcRank?: number; name?: boolean; text?: string; finished?: boolean; conds?: [string, number][] }): Buffer {
   const data = Buffer.alloc(12); data.writeInt32LE(o.index ?? o.disposition ?? 0, 4); data.writeInt8(-1, 8); data.writeInt8(-1, 9); data.writeInt8(o.pcRank ?? -1, 10);
   const subs: Sub[] = [['INAM', z(o.id)], ['PNAM', z(o.prev ?? lastInfo)], ['NNAM', z('')], ['DATA', data]];
   lastInfo = o.id;
   if (o.actor) subs.push(['ONAM', z(o.actor)]);
   if (o.faction) subs.push(['FNAM', z(o.faction)]);
   if (o.pcFaction) subs.push(['DNAM', z(o.pcFaction)]);
-  subs.push(['NAME', raw('text')]);
+  subs.push(['NAME', raw(o.text ?? 'text')]);
   for (const [c, v] of o.conds ?? []) subs.push(['SCVR', raw(c)], ['INTV', i32(v)]);
   if (o.result) subs.push(['BNAM', raw(o.result)]);
   if (o.name) subs.push(['QSTN', u8(1)]);
   if (o.finished) subs.push(['QSTF', u8(1)]);
   return record('INFO', subs);
 }
-function npc(id: string, o: { faction?: string; rank?: number; script?: string; female?: boolean; race?: string; level?: number; health?: number } = {}): Buffer {
+function npc(id: string, o: { faction?: string; rank?: number; script?: string; female?: boolean; race?: string; level?: number; health?: number; fight?: number } = {}): Buffer {
   let npdt = Buffer.alloc(12); npdt.writeInt16LE(o.level ?? 5, 0); npdt.writeUInt8(50, 2); npdt.writeUInt8(o.rank ?? 0, 4);
   if (o.health !== undefined) { npdt = Buffer.alloc(52); npdt.writeInt16LE(o.level ?? 5, 0); npdt.writeUInt16LE(o.health, 38); npdt.writeUInt8(50, 44); npdt.writeUInt8(o.rank ?? 0, 46); }
   const subs: Sub[] = [['NAME', z(id)], ['RNAM', z(o.race ?? 'Dark Elf')], ['CNAM', z('Guard')], ['NPDT', npdt], ['FLAG', i32(o.female ? 1 : 0)]];
   if (o.faction) subs.push(['ANAM', z(o.faction)]);
   if (o.script) subs.push(['SCRI', z(o.script)]);
+  if (o.fight !== undefined) subs.push(['AIDT', Buffer.from([0, 0, o.fight, 0, 0, 0, 0, 0, 0, 0, 0, 0])]);
   return record('NPC_', subs);
 }
 function fact(id: string, skills: number[], reactions: [string, number][] = []): Buffer {
@@ -927,13 +928,13 @@ test('a speaker a script puts at one of several places has them all, a victim a 
 
 test('a line for every place but this one, for a bare hand, or for fewer dead does not come first (a1_7huleeyainformant 2, tg_ss_generosity1 10, eb_pest 40)', () => {
   const p = run([...quest('q_hul', [2], 2), ...quest('q_glove', [10], 10), ...quest('q_rat', [40], 40),
-    scpt('glovescript', 'begin glovescript\nshort onpcequip\nif ( onpcequip == 1 )\nset wears to 1\nelse\nset wears to 0\nendif\nend'), record('GLOB', [['NAME', z('wears')], ['FNAM', raw('s')], ['FLTV', f32(0)]]),
+    scpt('glovescript', 'begin glovescript\nshort onpcequip\nif ( onpcequip == 1 )\nset wears to 1\nelse\nset wears to 0\nendif\nend'), record('GLOB', [['NAME', z('wears')], ['FNAM', raw('s')], ['FLTV', f32(0)]]), record('CLOT', [['NAME', z('a glove')], ['SCRI', z('glovescript')]]),
     dial('fools', 0), info({ id: 'elsewhere', actor: 'hul', conds: [['0BXX0Hall', 1]] }), info({ id: 'here', actor: 'hul', result: 'Journal q_hul 2' }),
     dial('locket', 0), info({ id: 'no glove', actor: 'stacey', conds: [['02fX0wears', 0]] }), info({ id: 'glove', actor: 'stacey', result: 'Journal q_glove 10' }),
     dial('rats', 0), info({ id: 'some', actor: 'aud', conds: [['06DX4vermin', 10]] }), info({ id: 'all', actor: 'aud', conds: [['06DX3vermin', 10]], result: 'Journal q_rat 40' }),
     npc('hul'), npc('stacey'), npc('aud'), npc('vermin'), ...hall('hul', 'stacey', 'aud', 'vermin')]).byId;
   assert.deepEqual([p.q_hul.steps[0].expectInfo, p.q_hul.steps[0].mayAnswerFirst, p.q_hul.steps[0].seams], ['here', undefined, []]);
-  assert.deepEqual([p.q_glove.steps[0].mayAnswerFirst, p.q_glove.steps[0].seams], [undefined, [{ k: 'global', name: 'wears', value: 1 }]]);
+  assert.deepEqual([p.q_glove.steps[0].mayAnswerFirst, p.q_glove.steps[0].seams], [undefined, [{ k: 'worn', id: 'a glove', name: 'wears' }]]);
   assert.deepEqual([p.q_rat.steps[0].mayAnswerFirst, p.q_rat.steps[0].seams[0].n], [undefined, 10]);
 });
 
@@ -1050,4 +1051,199 @@ test('a death that sets somebody else\'s local shuts the line that wants it unse
   const ways = (Object.values(p) as { id: string; quest?: string; steps: unknown }[]).filter((x) => x.id === 'q_brawl' || x.quest === 'q_brawl').map((x) => (x.steps as P[]).map((s) => s.stage).join(' '));
   assert.ok(!ways.some((x) => /40 110/.test(x)), ways.join(' | '));
   assert.ok(ways.some((x) => /20 110/.test(x)) && ways.some((x) => /40 130/.test(x)), ways.join(' | '));
+});
+
+const why = (p: { skipped: { stage: number; why: string }[] }, stage: number) => p.skipped.find((x) => x.stage === stage)?.why ?? '';
+const item = (type: string, id: string, script?: string) => record(type, [['NAME', z(id)], ...(script ? [['SCRI', z(script)] as Sub] : [])]);
+const glob = (id: string) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', f32(0)]]);
+
+test('two people for one writ: both die for real, and the stage is what the last death writes (mt_writvendu 110, mt_writnavil 100)', () => {
+  const writ = (q: string, other: string, extra = '') => `begin ${q}\n${extra}if ( OnDeath == 1 )\nif ( GetJournalIndex ${q} > 0 )\nif ( seen == 1 )\nif ( GetDeadCount "${other}" == 0 )\nJournal ${q} 75\nelse\nJournal ${q} 80\nendif\nelse\nif ( GetDeadCount "${other}" == 0 )\nJournal ${q} 85\nelse\nJournal ${q} 90\nendif\nendif\nendif\nendif\nend`;
+  const p = run([...quest('q_pair', [10, 75, 80, 85, 90, 110], 110), ...quest('q_call', [10, 75, 80, 85, 90, 100], 100),
+    scpt('pairone', writ('q_pair', 'two')), scpt('pairtwo', writ('q_pair', 'one')), scpt('callone', writ('q_call', 'called', 'if ( OnPCHitMe == 1 )\nPlaceAtPC "called" 1 128 1\nendif\n')), scpt('calltwo', writ('q_call', 'caller')),
+    dial('writ', 0), info({ id: 'a', actor: 'eno', conds: [['04JX0q_pair', 0]], result: 'Journal q_pair 10' }), info({ id: 'b', actor: 'eno', conds: [['04JX3q_pair', 80]], result: 'Journal q_pair 110' }),
+    dial('call', 0), info({ id: 'c', actor: 'eno', conds: [['04JX0q_call', 0]], result: 'Journal q_call 10' }), info({ id: 'd', actor: 'eno', conds: [['04JX3q_call', 80]], result: 'Journal q_call 100' }),
+    npc('eno'), npc('one', { script: 'pairone' }), npc('two', { script: 'pairtwo' }), npc('caller', { script: 'callone' }), npc('called', { script: 'calltwo' }), ...hall('eno', 'one', 'two', 'caller')]).byId;
+  assert.deepEqual(stepsOf(p.q_pair), [['talk', 10], ['kill', 80], ['talk', 110]]);
+  const both = p.q_pair.steps[1];
+  assert.deepEqual([both.oneOf, both.seams.map((x: P['seams'][0]) => [x.k, x.npc])], [[80, 90], [['dead', both.npc === 'one' ? 'two' : 'one']]]);
+  const one = p['q_pair+75'].steps[1]; // one alone is an ending of its own
+  assert.deepEqual([one.act, one.stage, one.oneOf, one.seams], ['kill', 75, undefined, []]);
+  // Nobody finds the second in the data: the first calls them in.
+  const call = p.q_call.steps[1];
+  assert.deepEqual([call.npc, call.then, call.oneOf, call.seams], ['caller', 'called', [80, 90], []]);
+});
+
+test('after a kill that ends at 80 or at 90 the line for either is the step (mt_writnavil 100, mt_writvendu 100)', () => {
+  const p = run([...quest('q_writ', [80, 90, 100], 100), scpt('navilscript', 'begin navilscript\nshort cl1\nshort cl2\nif ( OnDeath == 1 )\nif ( cl2 > cl1 )\nif ( GetDeadCount "ranes" == 0 )\nJournal q_writ 75\nelse\nJournal q_writ 80\nendif\nelse\nif ( GetDeadCount "ranes" == 0 )\nJournal q_writ 85\nelse\nJournal q_writ 90\nendif\nendif\nendif\nend'),
+    dial('writ', 0), info({ id: 'w9', actor: 'dun', conds: [['04JX0q_writ', 90]], result: 'Journal q_writ 100\nPlayer->AddItem gold_001 2000' }), info({ id: 'w8', actor: 'dun', conds: [['04JX0q_writ', 80]], result: 'Journal q_writ 100' }),
+    npc('dun'), npc('navil', { script: 'navilscript' }), npc('ranes', { script: 'navilscript' }), ...hall('dun', 'navil', 'ranes')]).byId;
+  const two = run([...quest('q_two', [80, 90, 100, 110], 110), scpt('ethalscript', 'begin ethalscript\nshort cl1\nif ( OnDeath == 1 )\nif ( cl1 > 0 )\nif ( GetDeadCount "ethal" == 0 )\nJournal q_two 75\nelse\nJournal q_two 80\nendif\nelse\nif ( GetDeadCount "ethal" == 0 )\nJournal q_two 85\nelse\nJournal q_two 90\nendif\nendif\nendif\nend'),
+    dial('writ', 0), info({ id: 'v9', actor: 'dun', conds: [['04JX0q_two', 90]], result: 'Journal q_two 110' }), info({ id: 'v8', actor: 'dun', conds: [['04JX0q_two', 80]], result: 'Journal q_two 100' }), npc('dun'), npc('idroso', { script: 'ethalscript' }), npc('ethal'), ...hall('dun', 'idroso', 'ethal')]).byId.q_two.steps.at(-1);
+  assert.deepEqual([[two.expectInfo, ...(two.sameInfo ?? [])].sort(), two.oneOf], [['v8', 'v9'], [100, 110]], JSON.stringify(two));
+  const last = p.q_writ.steps.at(-1);
+  assert.deepEqual([last.act, last.stage, [last.expectInfo, ...(last.sameInfo ?? [])].sort()], ['talk', 100, ['w8', 'w9']], JSON.stringify(p.q_writ.steps));
+});
+
+test('a quest whose only written stage has no journal entry is played all the same (ic12_dinner_not, ms_bouncer_galms)', () => {
+  const p = run([...quest('q_not', [0], 0), dial('shells', 0), info({ id: 'g', actor: 'galms', result: 'Journal q_not 50' }), npc('galms'), ...hall('galms')]).byId;
+  assert.deepEqual([stepsOf(p.q_not), p.q_not.orphan], [[['talk', 50]], undefined]);
+});
+
+test('a script that counts days says how many, and what it sets with the stage (hr_stronghold 70: Stronghold 1 brings Bugdul)', () => {
+  const p = run([...quest('q_house', [50, 55, 70], 70), glob('stronghold'), glob('day'), scpt('housescript', 'begin housescript\nshort myday\nshort passed\nif ( GetJournalIndex q_house == 50 )\nif ( myday != Day )\nset passed to ( passed + 1 )\nset myday to Day\nendif\nif ( passed > 5 )\nset stronghold to 1\nJournal q_house 55\nendif\nendif\nend'),
+    dial('house', 0), info({ id: 'a', actor: 'lord', conds: [['04JX0q_house', 0]], result: 'Journal q_house 50' }), info({ id: 'b', actor: 'lord', conds: [['04JX3q_house', 55]], result: 'Journal q_house 70' }), npc('lord'), ...hall('lord')]).byId;
+  assert.deepEqual([p.q_house.steps[1].act, p.q_house.steps[1].days, p.q_house.steps[1].also], ['script', 6, [{ name: 'stronghold', value: 1 }]]);
+});
+
+test('what a script reads off a worn thing is worn, not written: a global, somebody\'s local; a ring that sets one by a menu is no such thing (hh_disguisedarmor 50, ht_theranaclothes 70, bm_wolfgiver 10)', () => {
+  const p = run([...quest('q_helm', [50], 50), ...quest('q_skirt', [70], 70), ...quest('q_ring', [10], 10), glob('wearinghelm'), glob('iswolf'),
+    scpt('helmscript', 'begin helmscript\nshort OnPCEquip\nif ( OnPCEquip == 1 )\nset wearinghelm to 1\nelse\nset wearinghelm to 0\nendif\nend'),
+    scpt('skirtscript', 'begin skirtscript\nshort OnPCEquip\nif ( OnPCEquip == 1 )\nset "lady".wearing to 1\nelse\nset "lady".wearing to 0\nendif\nend'),
+    scpt('ringscript', 'begin ringscript\nshort OnPCEquip\nshort using\nif ( using == 9 )\nset iswolf to 1\nendif\nend'), scpt('ladyscript', 'begin ladyscript\nshort wearing\nend'),
+    item('ARMO', 'a helm', 'helmscript'), item('CLOT', 'a skirt', 'skirtscript'), item('CLOT', 'a ring', 'ringscript'),
+    dial('greeting 1', 2), info({ id: 'mine', actor: 'lady', conds: [['03sX0wearing', 1]], result: 'Journal q_skirt 70\nSetFight 100' }),
+    dial('secret', 0), info({ id: 's', actor: 'spy', conds: [['02sX0wearinghelm', 1]], result: 'Journal q_helm 50' }), info({ id: 'w', actor: 'spy', conds: [['02sX0iswolf', 1]], result: 'Journal q_ring 10' }),
+    npc('lady', { script: 'ladyscript' }), npc('spy'), ...hall('lady', 'spy')]).byId;
+  assert.deepEqual(p.q_helm.steps[0].seams, [{ k: 'worn', id: 'a helm', name: 'wearinghelm' }]);
+  assert.deepEqual(p.q_skirt.steps[0].seams, [{ k: 'worn', id: 'a skirt', npc: 'lady', name: 'wearing' }]);
+  assert.deepEqual(p.q_ring.steps[0].seams, [{ k: 'global', name: 'iswolf', value: 1 }]);
+});
+
+test('an item\'s own script writes the stage on the item itself: carried, used, or in hand at a death (c0_act_c 10, bm_brodirgrove 30, da_sheogorath 60)', () => {
+  const p = run([...quest('q_blade', [10], 10), ...quest('q_book', [30], 30), ...quest('q_fork', [55, 60], 60),
+    scpt('bladescript', 'begin bladescript\nshort OnPCEquip\nshort once\nif ( once == 1 )\nreturn\nendif\nJournal q_blade 10\nset once to 1\nend'),
+    scpt('bookscript', 'begin bookscript\nshort OnPCEquip\nif ( OnPCEquip == 1 )\nJournal q_book 30\nendif\nend'),
+    scpt('forkscript', 'begin forkscript\nshort OnPCEquip\nif ( "bull"->OnDeath == 1 )\nif ( OnPCEquip == 1 )\nJournal q_fork 60\nelseif ( OnPCEquip != 1 )\nJournal q_fork 55\nendif\nendif\nend'),
+    item('WEAP', 'blade', 'bladescript'), item('BOOK', 'book', 'bookscript'), item('WEAP', 'fork', 'forkscript'), record('CREA', [['NAME', z('bull')], ['NPDT', Buffer.alloc(96)]]), npc('x'), ...hall('x', 'bull')]).byId;
+  assert.deepEqual([p.q_blade.steps[0].item, p.q_blade.steps[0].use], ['blade', undefined]);
+  assert.deepEqual([p.q_book.steps[0].item, p.q_book.steps[0].use], ['book', true]);
+  const f = p.q_fork.steps;
+  assert.deepEqual([f.length, f[0].act, f[0].npc, f[0].stage, f[0].seams], [1, 'kill', 'bull', 60, [{ k: 'worn', id: 'fork' }]]);
+  const bare = p['q_fork+55'].steps[0];
+  assert.deepEqual([bare.act, bare.npc, bare.seams], ['kill', 'bull', [{ k: 'item', id: 'fork', n: 1 }]]);
+});
+
+test('what a script reads out of a chest is put there by hand (mg_sabotage 100: Galbedir\'s desk; tg_ss_enamor 100: Stacey\'s own script)', () => {
+  const p = run([...quest('q_gem', [100], 100), ...quest('q_love', [100], 100), item('MISC', 'fake gem'), item('WEAP', 'dagger'), item('BOOK', 'note'), item('CONT', 'desk', 'deskscript'), item('CONT', 'box'),
+    scpt('deskscript', 'begin deskscript\nif ( GetItemCount "fake gem" > 0 )\nset "cat".gemin to 1\nelse\nset "cat".gemin to 0\nendif\nend'), scpt('catscript', 'begin catscript\nshort gemin\nend'),
+    scpt('jimscript', 'begin jimscript\nshort inbox\nif ( "box"->GetItemCount "dagger" >= 1 )\nif ( "box"->GetItemCount "note" >= 1 )\nset inbox to 1\nendif\nendif\nend'),
+    dial('gem', 0), info({ id: 'g', actor: 'cat', conds: [['03sX0gemin', 1]], result: 'Journal q_gem 100' }), dial('love', 0), info({ id: 'l', actor: 'jim', conds: [['03sX0inbox', 1]], result: 'Journal q_love 100' }),
+    npc('cat', { script: 'catscript' }), npc('jim', { script: 'jimscript' }), ...hall('cat', 'jim', 'desk', 'box')]).byId;
+  const put = (x: { steps: P[] }) => { const { k, container, items, cell: at, npc: who, name } = x.steps[0]!.seams[0] as unknown as Record<string, unknown>; return [k, container, items, at, who, name]; };
+  assert.deepEqual(put(p.q_gem), ['put', 'desk', ['fake gem'], 'hall', 'cat', 'gemin']);
+  assert.deepEqual(put(p.q_love), ['put', 'box', ['dagger', 'note'], 'hall', 'jim', 'inbox']);
+});
+
+test('somebody who attacks on sight is talked to only beside whom their script wants near; a choice another person took from us is another branch (bm_smugglers 90, 65)', () => {
+  const p = run([...quest('q_smug', [30, 65, 90], 90), glob('luschosen'), glob('artchosen'),
+    scpt('spurscript', 'begin spurscript\nif ( GetJournalIndex q_smug >= 30 )\nif ( GetDistance "lus" <= 512 )\nif ( luschosen >= 1 )\nForceGreeting\nStopCombat Player\nSetFight 30\nendif\nendif\nendif\nend'),
+    dial('assist', 0), info({ id: 'l', actor: 'lus', result: 'Journal q_smug 30\nset luschosen to 1\n"art"->Disable\nAiFollow Player 0 0 0 0 0 0' }), info({ id: 'a', actor: 'art', result: 'set artchosen to 1\n"lus"->Disable\nAiFollow Player 0 0 0 0 0 0' }),
+    dial('weapons', 0), info({ id: 'w', actor: 'zeno', conds: [['02sX0artchosen', 1]], result: 'Journal q_smug 65' }), dial('deal', 0), info({ id: 'd', actor: 'spur', conds: [['04JX3q_smug', 30]], result: 'Journal q_smug 90' }),
+    npc('lus'), npc('art'), npc('zeno'), npc('spur', { script: 'spurscript', fight: 90 }), ...hall('lus', 'art', 'zeno', 'spur')]).byId;
+  assert.deepEqual(stepsOf(p.q_smug), [['talk', 30], ['talk', 90]]);
+  assert.deepEqual([p.q_smug.steps[1].beside, p.q_smug.steps[1].within], ['lus', 512]);
+  const alone = run([...quest('q_deal', [90], 90), glob('luschosen'), scpt('spurscript', 'begin spurscript\nif ( GetDistance "lus" <= 512 )\nSetFight 30\nendif\nend'), dial('deal', 0), info({ id: 'd', actor: 'spur', result: 'Journal q_deal 90' }),
+    npc('lus'), npc('spur', { script: 'spurscript', fight: 90 }), ...hall('lus', 'spur')]).byId;
+  assert.deepEqual([alone.q_deal.steps.map((x: P & { why?: string }) => [x.act, x.why])], [[['hook', 'spur attacks on sight and is calmed only beside lus (INFO d)']]]);
+});
+
+test('the rank of a House quest is the one its giver offers it at, and what the script it starts asks for (ht_odirniran 10, ht_shishi 10)', () => {
+  const recs = (gated: boolean) => [fact('telv', [1]), ...quest('q_odir', [10], 10), scpt('fights', 'begin fights\nif ( GetPCRank "Telv" > 0 )\n"milyn"->SetFight 30\nelse\n"milyn"->SetFight 90\nendif\nstopscript fights\nend'),
+    dial('odir', 0), info({ id: 'o', actor: 'aryon', ...(gated ? { pcFaction: 'telv' } : {}), result: 'Journal q_odir 10\nStartScript fights' }),
+    dial('chores', 0), info({ id: 'c5', actor: 'aryon', pcFaction: 'telv', pcRank: 5, text: 'Go back to Odir.' }), info({ id: 'c4', actor: 'aryon', pcFaction: 'telv', pcRank: 4, text: 'He is assaulted at Odir.' }), info({ id: 'other', actor: 'aryon', pcFaction: 'telv', pcRank: 1, text: 'Nothing for you.' }),
+    npc('aryon', { faction: 'telv', rank: 8 }), npc('milyn'), ...hall('aryon', 'milyn')];
+  for (const gated of [true, false]) assert.deepEqual(run(recs(gated)).byId.q_odir.steps[0].seams, [{ k: 'faction', id: 'telv', rank: 5 }], `gated ${gated}`);
+});
+
+test('a line with the very same result is the same step (mg_paydues 100, tr09_journalist 95); one of another person\'s is not named', () => {
+  const p = run([...quest('q_dues', [100], 100), dial('dues', 0), info({ id: 'other', actor: 'bob', result: 'Journal q_dues 100' }), info({ id: 'plain', actor: 'ranis', conds: [['01500', 1], ['04JX3q_x', 5]], result: 'Journal "q_dues" 100 ; paid\nGoodbye' }), info({ id: 'warm', actor: 'ranis', conds: [['01500', 1]], result: 'journal q_dues, 100' }),
+    info({ id: 'ask', actor: 'ranis', result: 'Choice "Pay" 1' }), npc('ranis'), npc('bob'), ...hall('ranis')]).byId;
+  assert.deepEqual([p.q_dues.steps[0].choices[0].expectInfo, p.q_dues.steps[0].choices[0].sameInfo], ['warm', ['plain']]);
+});
+
+test('whoever a line sends along follows; whoever its script lays dead is found; whoever its own script takes away ends the plan (mv_recoverwidowmaker, ms_thief 60, romance_ahnassi 33)', () => {
+  const p = run([...quest('q_axe', [10, 50], 50), ...quest('q_thief', [40, 60], 60), ...quest('q_love', [30, 33, 37], 37),
+    scpt('sadri', 'begin sadri\n"alvan"->PositionCell 1 2 3 0 "Hall"\n"tadera"->SetHealth 0\nstopscript sadri\nend'), scpt('taderascript', 'begin taderascript\nif ( GetDeadCount "tadera" > 0 )\nif ( GetJournalIndex q_thief >= 40 )\nif ( OnActivate == 1 )\nJournal q_thief 60\nendif\nendif\nendif\nend'),
+    scpt('ahnassiscript', 'begin ahnassiscript\nif ( GetJournalIndex q_love == 33 )\nDisable\nendif\nend'),
+    dial('axe', 0), info({ id: 'a', actor: 'botrir', conds: [['04JX0q_axe', 0]], result: 'Journal q_axe 10\nAiFollow Player 0 0 0 0' }), info({ id: 'b', actor: 'botrir', conds: [['04JX0q_axe', 10]], result: 'Journal q_axe 50' }),
+    dial('thief', 0), info({ id: 't', actor: 'botrir', result: 'Journal q_thief 40\nStartScript sadri' }),
+    dial('friend', 0), info({ id: 'f3', actor: 'ahnassi', conds: [['04JX0q_love', 0]], result: 'Journal q_love 30' }), info({ id: 'f7', actor: 'ahnassi', conds: [['01500', 1]], result: 'Journal q_love 37' }), info({ id: 'no', actor: 'ahnassi', conds: [['01500', 2]], result: 'Journal q_love 33' }), info({ id: 'q', actor: 'ahnassi', conds: [['04JX3q_love', 30]], result: 'Choice "Yes" 1 "No" 2' }),
+    npc('botrir'), npc('alvan'), npc('tadera', { script: 'taderascript' }), npc('ahnassi', { script: 'ahnassiscript' }), ...hall('botrir', 'alvan', 'tadera', 'ahnassi')]).byId;
+  assert.equal(p.q_axe.steps[1].follows, true);
+  assert.deepEqual([p.q_thief.steps[1].act, p.q_thief.steps[1].laid, p.q_thief.steps[1].activate], ['kill', true, true]);
+  assert.deepEqual(stepsOf(p.q_love), [['talk', 30], ['talk', 37]]);
+});
+
+test('a death its script never sees in OpenMW is not asked for, and not called impossible in the original (mv_runawayslave 90)', () => {
+  const p = run([...quest('q_slave', [10, 90, 100], 100), scpt('slavescript', 'begin slavescript\nif ( GetCurrentAiPackage != 3 )\nreturn\nendif\nif ( OnDeath == 1 )\nJournal q_slave 90\nendif\nend'),
+    dial('slave', 0), info({ id: 'a', actor: 'reeh', conds: [['04JX0q_slave', 0]], result: 'Journal q_slave 10' }), info({ id: 'b', actor: 'im', conds: [['04JX3q_slave', 10]], result: 'Journal q_slave 100' }), npc('reeh', { script: 'slavescript' }), npc('im'), ...hall('reeh', 'im')]).byId;
+  assert.deepEqual(stepsOf(p.q_slave), [['talk', 10], ['talk', 100]]);
+  assert.match(why(p.q_slave, 90), /^not reachable in OpenMW either/);
+});
+
+const alive = Buffer.alloc(96); alive.writeInt32LE(50, 40);
+const creature = (id: string, script?: string) => record('CREA', [['NAME', z(id)], ['NPDT', alive], ...(script ? [['SCRI', z(script)] as Sub] : [])]);
+
+test('a speaker or victim whose own script shows them only at a value gets that value first (co_11 40, hh_stronghold 70, ms_natural 40, ms_summoner 1)', () => {
+  const p = run([...quest('q_guard', [40], 40), ...quest('q_camp', [70], 70), ...quest('q_nat', [10, 40], 40), ...quest('q_summ', [1], 1), ...quest('q_port', [70], 70), glob('state'),
+    scpt('gratianscript', 'begin gratianscript\nshort guard\nif ( guard == 0 )\nif ( GetJournalIndex q_port < 70 )\nDisable\nendif\nif ( GetJournalIndex q_port >= 70 )\nEnable\nendif\nendif\nend'),
+    scpt('foreman', 'begin foreman\nif ( state <= 0 )\nDisable\nendif\nif ( state == 3 )\nEnable\nendif\nend'),
+    scpt('gaenorb', 'begin gaenorb\nif ( GetJournalIndex q_nat < 25 )\nDisable\nendif\nif ( GetJournalIndex q_nat == 25 )\nEnable\nendif\nif ( OnDeath == 1 )\nJournal q_nat 40\nendif\nend'),
+    scpt('gaenortimer', 'begin gaenortimer\nshort myday\nshort gone\nif ( myday != Day )\nset gone to gone + 1\nset myday to Day\nendif\nif ( gone > 2 )\nJournal q_nat 25\nendif\nend'),
+    scpt('ovisscript', 'begin ovisscript\nif ( "drathas".change != 1 )\nDisable\nelseif ( "drathas".change == 1 )\nEnable\nendif\nif ( OnDeath == 1 )\nJournal q_summ 1\nendif\nend'),
+    scpt('cellcheck', 'begin cellcheck\nif ( CellChanged == 1 )\nset "drathas".change to 1\nendif\nend'), scpt('drathasscript', 'begin drathasscript\nshort change\nend'),
+    dial('hire', 0), info({ id: 'h', actor: 'gratian', result: 'Journal q_guard 40' }), dial('camp', 0), info({ id: 'c', actor: 'durbul', result: 'Journal q_camp 70' }),
+    dial('favor', 0), info({ id: 'f', actor: 'zeno', result: 'Journal q_nat 10\nStartScript gaenortimer' }), dial('rumors', 0), info({ id: 'r', actor: 'drathas', result: 'StartScript cellcheck' }),
+    npc('gratian', { script: 'gratianscript' }), npc('durbul', { script: 'foreman' }), npc('gaenor_b', { script: 'gaenorb' }), npc('zeno'), npc('drathas', { script: 'drathasscript' }), npc('ovis', { script: 'ovisscript' }),
+    ...hall('gratian', 'durbul', 'gaenor_b', 'zeno', 'drathas', 'ovis')]).byId;
+  assert.deepEqual(p.q_guard.steps[0].seams, [{ k: 'journal', quest: 'q_port', value: 70 }]);
+  assert.deepEqual(p.q_camp.steps[0].seams, [{ k: 'global', name: 'state', value: 3 }]);
+  assert.deepEqual(p.q_nat.steps.map((s: P & { days?: number }) => [s.act, s.stage, s.days]), [['talk', 10, undefined], ['script', 25, 3], ['kill', 40, undefined]]);
+  const met = p.q_summ.steps[0].seams[0] as unknown as Record<string, unknown>;
+  assert.deepEqual([met['k'], met['npc'], met['expectInfo'], met['leave']], ['talk', 'drathas', 'r', true]);
+});
+
+test('a script\'s own "done so far" does not hide where it puts its owner (tg_ss_greedyslaver 30: Brallion in Fara\'s Hole from 10, outside again from 50)', () => {
+  const p = run([...quest('q_ring', [10, 30, 60], 60), scpt('brallionscript', 'begin brallionscript\nshort doonce\nif ( doonce == -1 )\nreturn\nendif\nif ( doonce == 0 )\nif ( GetJournalIndex q_ring >= 10 )\nbrallion->PositionCell 80,100,140,0 "Tavern"\nset doonce to 1\nendif\nendif\nif ( doonce == 1 )\nif ( GetJournalIndex q_ring >= 50 )\nPositionCell 1 2 3 0 "Hall"\nset doonce to -1\nendif\nendif\nend'),
+    dial('ring', 0), info({ id: 's', actor: 'stacey', conds: [['04JX0q_ring', 0]], result: 'Journal q_ring 10' }), info({ id: 'b', actor: 'brallion', conds: [['04JX0q_ring', 10]], result: 'Journal q_ring 30' }), info({ id: 'c', actor: 'stacey', conds: [['04JX3q_ring', 30]], result: 'Journal q_ring 60' }),
+    npc('stacey'), npc('brallion', { script: 'brallionscript' }), ...hall('stacey', 'brallion'), cell('Tavern', [['x', 1, 2, 3]])]).byId;
+  assert.deepEqual([p.q_ring.steps[1].npc, p.q_ring.steps[1].cell, p.q_ring.steps[1].pos], ['brallion', 'tavern', [80, 100, 140]]);
+});
+
+test('who comes out at an hour is waited for on the character\'s own clock (co_13a 20: Toralf between 20 and 22)', () => {
+  const p = run([...quest('q_night', [10, 20], 20), glob('gamehour'),
+    scpt('toralfscript', 'begin toralfscript\nif ( GetJournalIndex q_night < 10 )\nDisable\nendif\nif ( GetJournalIndex q_night == 10 )\nif ( GameHour > 20 )\nif ( GameHour < 22 )\nEnable\nendif\nendif\nendif\nend'),
+    dial('camp', 0), info({ id: 'a', actor: 'zeno', result: 'Journal q_night 10' }), info({ id: 'b', actor: 'toralf', result: 'Journal q_night 20' }), npc('zeno'), npc('toralf', { script: 'toralfscript' }), ...hall('zeno', 'toralf')]).byId;
+  const s = p.q_night.steps[1].seams[0] as unknown as Record<string, unknown>;
+  assert.deepEqual([s['k'], s['value'], s['shows']], ['hour', 21, 'toralf']);
+});
+
+test('a spell the speaker\'s script asks for every frame is given, not the local it sets (bm_skaalattack 50)', () => {
+  const p = run([...quest('q_ill', [50], 50), scpt('korstscript', 'begin korstscript\nshort ill\nif ( Player->GetSpell "wolf blood" == 1 )\nset ill to 1\nelse\nset ill to 0\nendif\nend'),
+    dial('infected', 0), info({ id: 'k', actor: 'korst', conds: [['03sX0ill', 1]], result: 'Journal q_ill 50' }), npc('korst', { script: 'korstscript' }), ...hall('korst')]).byId;
+  assert.deepEqual(p.q_ill.steps[0].seams, [{ k: 'spell', id: 'wolf blood', npc: 'korst', name: 'ill' }]);
+});
+
+test('creatures that rise again are felled as often as the script waits for (co_10 30: four spriggans, three deaths each)', () => {
+  const rises = (wait: string) => `short deathvar\nif ( deathvar == 3 )\n${wait}\nendif\nif ( deathvar == 1 )\nResurrect\nendif`;
+  const p = run([...quest('q_sprig', [30], 30), scpt('sprig1', `begin sprig1\n${rises('')}\nend`), scpt('sprig4', `begin sprig4\n${rises('if ( "s1".deathvar >= 3 )\nJournal q_sprig 30\nendif')}\nend`),
+    creature('s1', 'sprig1'), creature('s4', 'sprig4'), npc('x'), ...hall('x', 's1', 's4')]).byId;
+  assert.deepEqual(p.q_sprig.steps[0].falls.map((v: { npc: string; n: number }) => [v.npc, v.n]), [['s1', 3], ['s4', 3]]);
+});
+
+test('a creature that a line names is talked to like anybody (Vivec, Yagrum Bagarn), and one whose line attacks is not asked twice (ms_umbra 40)', () => {
+  const p = run([...quest('q_god', [10], 10), ...quest('q_umbra', [40, 50], 50), dial('fate', 0), info({ id: 'v', actor: 'vivec', result: 'Journal q_god 10' }),
+    dial('challenge', 0), info({ id: 'u5', actor: 'umbra', conds: [['01500', 2]], result: 'Journal q_umbra 50' }), info({ id: 'u4', actor: 'umbra', conds: [['01500', 1]], result: 'Journal q_umbra 40\nStartCombat Player' }), info({ id: 'u', actor: 'umbra', result: 'Choice "Die" 1 "Wait" 2' }),
+    creature('vivec'), npc('umbra'), ...hall('vivec', 'umbra')]).byId;
+  assert.deepEqual([p.q_god.steps[0].act, p.q_god.steps[0].npc], ['talk', 'vivec']);
+  assert.deepEqual(stepsOf(p.q_umbra), [['talk', 50]]);
+  assert.deepEqual(stepsOf(p['q_umbra+40']), [['talk', 40]], 'a plan of its own');
+});
+
+test('of two who could say a line, nobody picks the one in a cell without a door, or the one who attacks on sight (bm_rumors 10)', () => {
+  const door = (to: string) => record('CELL', [['NAME', z('street')], ['DATA', i32(1, 0, 0)], ['FRMR', i32(900001)], ['NAME', z('adoor')], ['DODT', Buffer.alloc(24)], ['DNAM', z(to)], ['DATA', Buffer.alloc(24)]]);
+  const recs = (fight?: number) => [...quest('q_rum', [10], 10), dial('rumors', 0), info({ id: 'r', result: 'Journal q_rum 10' }), npc('a smuggler'), npc('b local', fight === undefined ? {} : { fight }), npc('c local'), cell('nowhere', [['a smuggler', 1, 2, 3]]), cell('inn', [['b local', 1, 2, 3], ['c local', 9, 2, 3]]), door('inn')];
+  assert.equal(run(recs()).byId.q_rum.steps[0].npc, 'b local');
+  assert.equal(run(recs(90)).byId.q_rum.steps[0].npc, 'c local');
 });
