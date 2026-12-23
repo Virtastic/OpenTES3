@@ -283,6 +283,15 @@ export const NEW_SINCE_LIVE_PLAYERS = {
   },
   bram: { stats: { attributes: { strength: 125 }, skills: { sneak: 120 } } }, // vampire, Bittercup (finding 360)
 } satisfies Record<string, Partial<PlayerDoc>>;
+/** New parts of a fact the live build knows by its kind: who a script killed lies there (findings 1490, 1491), what an effect left under another
+ *  (760), a move within the cell (763), an actor lent by a friend's world (762). */
+export const NEW_SINCE_LIVE_FACTS = { [SN]: {
+  [K(9420, 1)]: { t: 'dead', lies: { cell: EMPTY_CELL, pos: [1, 2, 3], rot: [0, 0, 1], items: { rh_gem: 1, rh_ring: -1 } } },
+  [K(9421, 1)]: { t: 'dead', lies: {} },
+  [K(9422, 1)]: { t: 'disabled', under: { t: 'enabled' } },
+  [K(9423, 1)]: { t: 'moved', cell: SN, pos: [4, 5, 6], rot: [0, 0, 2], here: true },
+  [K(9424, 1)]: { t: 'enabled', lent: true },
+} } satisfies PlayerDoc['facts'];
 export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknown> }[] = [
   { cellKey: SN, doc: {
     placed: { 'n:5003': { netId: 5003, recordId: 'iron boots', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 2, byAccount: 'cleo', stolen: { from: '@cleo', marks: [{ item: 'iron boots', owner: 'arrille', count: 1 }] } } },

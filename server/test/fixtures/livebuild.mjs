@@ -95,7 +95,7 @@ async function plant(chars) {
   for (const [a, set] of Object.entries(spec.plantPlayers ?? {})) {
     const key = chars[a];
     await players.get(key);
-    players.update(key, (d) => lay(d, named(set)));
+    players.update(key, (d) => { if (d.facts && set.facts) d.facts = structuredClone(d.facts); lay(d, named(set)); }); // a cell of facts is saved when it is another object
   }
   const gains = new Map(Object.entries(spec.plantGains ?? {}).map(([a, g]) => [chars[a], new Map(g)]));
   const owed = new Map(Object.entries(spec.plantOwed ?? {}).map(([a, g]) => [chars[a], g]));

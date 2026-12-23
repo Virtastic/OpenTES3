@@ -36,7 +36,7 @@ import { TestClient } from './helpers';
 import {
   generateOldDataDir, runOld, writeTables, OLD_COMMIT, OLDEST_COMMIT, SETUP_WEEK_COMMIT, WORLD_ID, PEER_PASS, PASSWORD,
   L0, L1, SN, MH, SO, XC, FIXTURE_TAKEN, type OldDataDir,
-  LIVE_COMMIT, LIVE_ACCOUNTS, NEW_SINCE_LIVE_PLAYERS, NEW_SINCE_LIVE_CELLS, liveSpec, runLive,
+  LIVE_COMMIT, LIVE_ACCOUNTS, NEW_SINCE_LIVE_PLAYERS, NEW_SINCE_LIVE_CELLS, NEW_SINCE_LIVE_FACTS, liveSpec, runLive,
 } from './upgradefixture';
 
 const N = Number(process.env.UPGRADE_REHEARSAL_N ?? 300);
@@ -755,7 +755,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
   // The release starts, people log in and out, and it leaves every field the live build does not know.
   const root = copyDir(live.root);
   runLive('current', 'look', liveSpecOn(root));
-  runLive('current', 'plant', { ...liveSpecOn(root), chars: live.chars, kills: [], plantPlayers: NEW_SINCE_LIVE_PLAYERS, plantCells: NEW_SINCE_LIVE_CELLS, plantGains: { ava: [['rh_gem', 2]] }, plantOwed: { ava: [{ id: 'rh_glove', n: 1 }] } });
+  runLive('current', 'plant', { ...liveSpecOn(root), chars: live.chars, kills: [], plantPlayers: { ...NEW_SINCE_LIVE_PLAYERS, ava: { ...NEW_SINCE_LIVE_PLAYERS.ava, facts: NEW_SINCE_LIVE_FACTS } }, plantCells: NEW_SINCE_LIVE_CELLS, plantGains: { ava: [['rh_gem', 2]] }, plantOwed: { ava: [{ id: 'rh_glove', n: 1 }] } });
   const written = players(root), writtenCells = cells(root);
   const sql = <T>(q: string, ...a: string[]): T => { const db = new DatabaseSync(join(root, 'players.db')); try { return db.prepare(q).get(...a) as T; } finally { db.close(); } };
   sql('INSERT INTO map_tiles (key, cell, px) VALUES (?, ?, ?)', liveChar('ava'), SN, 'px'); // finding 723: a table the live build has not
@@ -798,7 +798,9 @@ test('live build put back on what this one wrote (images-only rollback): what it
   const known = (r: Record<string, unknown> | null): Record<string, unknown> => { // the record without what is new, the clock-stamped position and what was planted
     const { positions: _p, creditedItems: _c, stats: _s, ...rest } = noFights(r)!;
     for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']) if (k !== 'creditedItems') delete (rest as Record<string, unknown>)[k];
-    return walksOver(rest);
+    const facts = structuredClone((rest as { facts?: Facts }).facts);
+    for (const ref of Object.keys(NEW_SINCE_LIVE_FACTS[SN]!)) delete facts?.[SN]?.[ref];
+    return walksOver({ ...rest, ...(facts ? { facts } : {}) });
   };
   for (const a of LIVE_ACCOUNTS) sameBig(known(old.seen[a]!.record), known(toldByLive[a]!.record), `${a} back on the live build`);
   for (const a of LIVE_ACCOUNTS) for (const e of ['JournalSync', 'GlobalVarSync', 'GlobalScriptsSync', 'SelfTalkedTo', 'MailBox', 'WeatherOverrides']) {
@@ -807,12 +809,16 @@ test('live build put back on what this one wrote (images-only rollback): what it
   }
   // CANNOT SEE: the last pickups of a release that was killed (a graceful stop counts them first).
   assert.equal((old.seen['ava']!.record!['inventory'] as { id: string }[]).some((i) => i.id === 'rh_gem'), false);
+  // ...and the bodies of those whom a quest's script killed (finding 1490): dead and hidden, as the live build has always had them.
+  const hidden = old.seen['ava']!.cell['disabled'] as string[], planted = Object.entries(NEW_SINCE_LIVE_FACTS[SN]!);
+  for (const [ref, f] of planted) assert.equal(hidden.includes(ref), f.t === 'dead' || f.t === 'disabled', `${ref} (${f.t}) on the live build`);
   // BREAKS, FOR GOOD: a base value past 110 is stored as 110 at the next declaration.
   const bram = players(root).get(liveChar('bram'))!;
   assert.equal(bram.stats!.attributes!['strength'], 110);
   assert.equal(bram.stats!.skills!['sneak'], 110);
   // Everything else new is carried through untouched, so putting the release on again finds it.
   for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']) assert.deepEqual(ava()[k], (written.get(liveChar('ava'))! as unknown as Record<string, unknown>)[k], `${k} survives the live build`);
+  for (const [ref, f] of planted) assert.deepEqual((ava()['facts'] as Facts)[SN]?.[ref], f, `the fact on ${ref} survives the live build`);
   assert.equal(sql<{ n: number }>('SELECT count(*) n FROM map_tiles').n, 1, 'the painted map waits');
   const sn = cells(root).get(SN)!, was = writtenCells.get(SN)!;
   assert.deepEqual(sn.stuckArrows, was.stuckArrows);
@@ -826,4 +832,5 @@ test('live build put back on what this one wrote (images-only rollback): what it
   assert.equal(ava()['gains'], undefined);
   assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === 'rh_glove')?.n, 1);
   assert.equal(ava()['owed'], undefined);
+  assert.ok((again.seen['ava']!.cell['deaths'] as string[]).includes('c:9421:1'), 'and the body lies there again');
 });
