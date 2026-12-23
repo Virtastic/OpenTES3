@@ -243,6 +243,20 @@ test('OT3-2809: a leak that is one is still said, with the server\'s lines besid
   assert.ok(r.file('p').serverLog.length > 0);
 });
 
+test('OT3-2809: one answer writes two stages and the friend is credited with the first: no leak; without the server\'s line it is one', { skip }, async () => {
+  for (const credited of [true, false]) {
+    const l = logged();
+    const r = await pairOf([three('p', at('a'), at('b'), at('c'))], {}, (c, q, s, all) => {
+      const o = all.find((x) => x !== c)!;
+      if (s.stage !== 20 || (o.journal[q.id] ?? 0) >= 20) return;
+      o.journal[q.id] = 20;
+      if (credited) l.say({ event: 'quest.party_credit', questId: q.id, index: 20, from: c.name, to: o.name });
+      queueMicrotask(() => { c.journal[q.id] = 25; });
+    }, { mode: 'party', together: async () => {} }, l.ctx);
+    assert.equal(r.out.leaks.length, credited ? 0 : 1, JSON.stringify(r.out.leaks));
+  }
+});
+
 test('OT3-2809: a party: they go to a step together, a credited stage is the friend\'s and is not played again, what was not credited is', { skip }, async () => {
   const made: string[][] = [], p = three('p', at('a'), at('b'), at('c', { helloGreets: 1 }));
   const r = await pairOf([p], {}, (c, q, s, all) => { if (s.stage === 20) for (const o of all) if (o !== c && (o.journal[q.id] ?? 0) < 20) o.journal[q.id] = 20; }, { mode: 'party', together: async (cs: Toy[]) => { made.push(cs.map((c) => c.name)); } });

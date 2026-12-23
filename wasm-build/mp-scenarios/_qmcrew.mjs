@@ -265,7 +265,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       try {
         // What the harness put into the other's hands for a credited step (Alen's note, another quest's stage) this one has not:
         // a player fetches it, here it comes with the first step they play themselves.
-        if (credited) (st.missed ??= []).push(...(step.seams ?? []).filter((s) => ['item', 'journal', 'global', 'faction', 'dead'].includes(s.k)));
+        if (credited) (st.missed ??= []).push(...(step.seams ?? []).filter((s) => ['item', 'journal', 'global', 'faction', 'dead', 'worn'].includes(s.k)));
         // The page shows the count of the last record that fell only; the friend had their share of an earlier one (Remasa Othril, then a rat).
         const shared = !credited && party && !leader ? (step.seams ?? []).filter((s) => s.k === 'dead' && (kills[who].get(String(s.npc).toLowerCase()) ?? 0) >= (s.n ?? 1)) : [];
         r.seams.push(...shared.map((s) => `SHARED ${s.npc}: died for this character too, with ${o.name}`));
@@ -328,7 +328,8 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
           if ((now ?? null) !== (theirs ?? null)) {
             const mineNow = await stageOf(c, questOf(plan)).catch(() => null), what = `${c.name}'s step ${step.act} ${step.stage ?? ''} moved ${o.name}'s journal ${theirs ?? null} -> ${now ?? null}`;
             // A stage this step did not give its own player is a script of the other's, come late.
-            if (party && now === mineNow) { /* the server's credit */ }
+            // One answer may write two stages, and the second be each one's own (the airship's 90, then its reward at 100): the friend has the first.
+            if (party && (now === mineNow || creditedIn(logFrom(logAt), o.name, questOf(plan), now))) { /* the server's credit */ }
             else if (now === mineNow || now === step.stage || !(Number(now) > Number(theirs ?? -1))) st.leaks.push(what);
             else st.notes.push(`${what}, while ${c.name}'s own reads ${mineNow ?? null}: a script of ${o.name}'s that came late?`);
           }
