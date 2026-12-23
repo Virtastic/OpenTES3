@@ -175,8 +175,11 @@ test('finding 1498: whom her quest moved into another cell stands there for her,
   await settle();
   const far = evs(a, 'WorldCellState').filter((b) => b['cellKey'] === FAR).at(-1)!;
   assert.ok(WOLF in (far['foreign'] as Body), 'moved in for her');
-  assert.deepEqual(seen(a, FAR).off, [SPRIG], 'and not hidden again by the same message');
-  assert.deepEqual(seen(await w.human('Bea')).off, [WOLF, OTHER], 'at home he is hidden for the others');
+  assert.deepEqual([seen(a, FAR).off, seen(a, FAR).on], [[], [SPRIG]], 'and not hidden again by the same message; the one placed there is of the same kind and shown at her stage (finding 1648)');
+  const b = await w.human('Bea');
+  b.sendEvent('ResyncRequest', { cellKey: FAR });
+  await settle();
+  assert.deepEqual([seen(b).off, seen(b, FAR).off], [[WOLF, OTHER], [SPRIG]], 'for the others he is hidden at home, and the next cell hides only who is placed there');
 });
 
 test('finding 1498: when hers walks into the next cell, the hide of its own cell stays there; a login with the same files touches no cell', async (t) => {
@@ -218,7 +221,8 @@ test('finding 1498, from the review: a hide that walked into the next cell with 
   assert.deepEqual(await rows(), [false, undefined], 'on: it is hidden where it is placed, and nowhere else');
   a = await w.human('Ann', true);
   assert.ok(seen(a).on.includes(WOLF));
-  assert.deepEqual([seen(a, FAR).off, seen(peer, FAR).off], [[SPRIG], [SPRIG]], 'the next cell takes it from nobody (before: Ann had it on by one message and off by the other)');
+  assert.deepEqual([seen(a, FAR).off, seen(peer, FAR).off], [[], [SPRIG]], 'the next cell takes it from nobody (before: Ann had it on by one message and off by the other)');
+  assert.deepEqual(seen(a, FAR).on, [SPRIG], 'its own one is of the same kind and shown at her stage (finding 1648)');
   const b = await w.human('Bea');
   assert.deepEqual(seen(b).off, [WOLF, OTHER], 'the stranger does not meet it');
   await w.stop();
