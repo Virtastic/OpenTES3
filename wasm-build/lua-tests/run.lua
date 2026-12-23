@@ -27851,6 +27851,26 @@ do
         s = boot() -- F5
         pack = has(rc.withStoredPack(rec(), s.ob, 5))
         check('finding 1384: the reloaded page has it too', pack.Ring_Keley == 7 and pack.gold_001 == 550, tostring(pack.Ring_Keley) .. '/' .. tostring(pack.gold_001))
+        -- Finding 1502: what the page moved and the server has not heard: taken, laid in a chest, dropped, traded. Set to the
+        -- record's count and said again after that, a ring put into a chest was in the chest and in the pack.
+        store = {}
+        s, q = boot()
+        s.net.onClose()
+        s.ob.send('ContainerOpRequest', { opId = 1, op = 'put', itemId = 'Ring_Keley', n = 2 })
+        s.ob.send('ContainerOpRequest', { opId = 2, op = 'take', itemId = 'gold_001', n = 30 })
+        s.ob.send('ObjectSpawnRequest', { tempId = 3, recordId = 'ring_keley', count = 1, fromInventory = true })
+        s.ob.send('ObjectSpawnRequest', { tempId = 4, recordId = 'ring_keley', count = 9, fromInventory = false }) -- a script's
+        s.ob.send('ContainerOpRequest', { opId = 5, op = 'take', itemId = 'ring_keley', n = 9, script = true }) -- a script's too
+        s.ob.send('ContainerOpRequest', { opId = 6, op = 'gold', goldDelta = 25 })
+        s.ob.send('BarterDone', { items = {}, gold = -25 })
+        s.ob.send('ContainerOpRequest', { opId = 7, op = 'put', itemId = 'shield', n = 1 })
+        pack = has(rc.withStoredPack(rec(), s.ob, 5, nil, only))
+        check('finding 1502: a page that dropped keeps its unheard puts, drops, takes and trades', pack.Ring_Keley == 3 and pack.gold_001 == 405,
+            tostring(pack.Ring_Keley) .. '/' .. tostring(pack.gold_001))
+        check('finding 1502: ...of the ids the server moved only', pack.shield == nil)
+        s = boot() -- F5: none of them outlives the page
+        pack = has(rc.withStoredPack(rec(), s.ob, 5))
+        check('finding 1502: a reloaded page has the record as it is', pack.Ring_Keley == 6 and pack.gold_001 == 400, tostring(pack.Ring_Keley) .. '/' .. tostring(pack.gold_001))
         check('finding 1384: wired for both ways back', globalSrc():find('(prog.firstHere or only) and net.outbox', 1, true) ~= nil)
     end
     -- A dropped link on the SAME page: the engine is ahead of what it queued and nothing is put back.

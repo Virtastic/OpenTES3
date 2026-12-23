@@ -842,6 +842,17 @@ function R.withStoredPack(list, outbox, since, gives, only)
     for _, b in ipairs(read('ItemGain', since)) do
         for _, e in ipairs(type(b.took) == 'table' and b.took or {}) do add(e.id, type(e.n) == 'number' and -e.n or nil) end
     end
+    if only then
+        -- Finding 1502: this page's pack is ahead of the record by what it moved and nobody heard, and says it again after this.
+        -- Set to the record's count, a ring laid in a chest or dropped was there AND in the pack; one taken was nowhere.
+        for _, b in ipairs(read('ContainerOpRequest', since)) do
+            if type(b.n) == 'number' and b.script ~= true then add(b.itemId, b.op == 'take' and b.n or b.op == 'put' and -b.n or nil) end
+        end
+        for _, b in ipairs(read('ObjectSpawnRequest', since)) do
+            if b.fromInventory == true and type(b.count) == 'number' then add(b.recordId, -b.count) end
+        end
+        for _, b in ipairs(read('BarterDone', since)) do add('gold_001', b.gold) end
+    end
     if not only then outbox.storedTaken('PlayerItemAcquired', 'ItemGain') end
     if not any then return list end
     local out = {}
