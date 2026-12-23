@@ -115,9 +115,16 @@ For the first two a draft is ready (`ot3-1065-s2009-cloudyday.diff` in `~/opente
 
 **1 to 3 need no new build**, only the maintainer's yes and a line of the page by 08:00 UTC on 24 December. Each can be turned off on the server without a build.
 
-**Nobody has seen the three together yet; pictures are booked for this afternoon** (pass 346, `ecab6e2a6`): look `together` of s2009 on low, clear and cloudy, still and film, in step `rainlite`, about 9 minutes. New place for it: grass, ferns and trees at 700 to 1,700 units, ridges out to 8,100 (from land heights and placed things; nobody has stood there).
+**The three together: seen as stills on 23 December, 18:20 UTC, and they look like one picture** (`65b8c54f`, WebGPU, low, noon, hills north of Seyda Neen; `together-low-together-*` in `pictures/rainlite/outdoor-looks/`). The films have not been looked at yet, so this says nothing about how the motion looks.
 
-- **Can they disturb each other? I expect not.** Haze is mixed in while the scene is drawn, the colour change comes after it, the wind only moves plants by a few units (read). With early haze the end of the zone where plants sway (4,500 to 6,500 units) lies in the haze, which hides it.
+- **Better, clear and cloudy.** Without them the far rocks stand as dark cut-outs and the ones behind are pale ghosts, with nothing between. With them trees, rocks and hills fade step by step, and the land has depth. The haze is far enough away not to lie over the near ground as milk, cloudy weather included. This is open country, not the village street.
+- **Moss a little greener, trunks a little deeper;** nothing glares. No plant is torn or lifted off the ground.
+- **What one may stumble over:** a tree at middle distance, right of the centre, looks half see-through. By eye that is the haze and not a hole: haze is paler than the blue sky behind the crown, so the crown pales more than its background, while a near branch in front of it stays dark. In cloudy weather it shows less. The pale rim round the farthest dome has the same reason and is there without the switches too. The haze has one colour, and only the last tenth of the view melts into the sky (read). No reason for a no.
+- **Frame time:** 17.9 before and 16.1 ms after in clear weather, 19.7 and 15.1 in cloudy (one run on a busy desktop). Read it as "no cost seen", not as a gain: nothing in the three saves work.
+
+Before the pictures, by reading and computing:
+
+- **Can they disturb each other? Not expected.** Haze is mixed in while the scene is drawn, the colour change comes after it, the wind only moves plants by a few units (read). With early haze the end of the zone where plants sway (4,500 to 6,500 units) lies in the haze, which hides it.
 - **Computed on low:** the colours of far land with all three differ from haze alone by at most 5 of 255, and by 7 in the red of the farthest, clear haze. So the colours do not undo what the haze wins.
 - **One thing was found on the way:** the list of WebGPU pipelines that a first visit gets ready was recorded without wind, so trees would have come a few frames late after a yes. Mended in the recording, `e7fd9be4b` (OT3-1253); not run yet.
 
