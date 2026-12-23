@@ -4,6 +4,9 @@
 
 **Priority: P2** (AP1), **P3** (AP2). Look track, next tier after the top 10. Notes only, no run.
 
+**Counted in pass 333** (retail file, walls ignored, standing places chosen by hand): of the people within 7,168 units low leaves out 9 of 15 at Balmora's silt strider, 11 of 16 by
+the river, 9 of 12 in the high town, and 3 or 4 of 13 in Seyda Neen.
+
 ## What we have now
 
 - `play/index.html` TIER table (`:3244-3246`): `actors` = 3072 on low, 7168 on mid and high; single player without a

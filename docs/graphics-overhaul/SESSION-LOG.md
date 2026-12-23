@@ -3418,3 +3418,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Tools and drafts: `~/opentes3-work/gfx-diffs-combined/`, README under pass 332.
 - Next: the pictures of 23 December, with a night (moons) and Solstheim in snow among them; then the profile run; then the title music and the other pieces of the boot lists.
 - Notes only; no bake, sweep, push or deploy. Single test files and host simulations ran through `ci/capped.sh`; nothing ran in the game.
+
+
+## 2026-12-23: research pass 333 (what differs from the original by mistake: records, meshes, scripts, copies)
+
+- `differs-from-the-original.md` (new): all records and 7,481 meshes read by script and held against our code. Three faults of one kind, all only online, all committed on `ot3-fan-hf15scen` for the bake of 12:00 UTC: idle gestures and the creatures' sounds in them (OT3-2663), torches (OT3-2669,
+  peer), Dwemer ghosts (OT3-2670). Unit tests and syntax gates only; nothing ran in the game.
+- Corrected on the way: ancestor ghosts are not solid without their ability (the mesh is at 0.45); the first message about them said so.
+- Tickets left: OT3-2665 (werewolf view), OT3-1540 (shared colour, still in the code).
+- Low, first ten minutes: no fault that is only on low; people drawn to 3,072 units is the largest difference.
+- Removed: the stray file `docs/graphics-overhaul/0` (numbers, committed by accident in pass 160).
+- Next: s2571's verdict, the torches in two rooms, the pictures of 23 December; then the list "Not looked at yet" in the new note, bubbles, vampires and first person first.
+- Notes only by this ticket; the three drafts were handed over as diffs. No bake, sweep, push or deploy.

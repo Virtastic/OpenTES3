@@ -1,7 +1,8 @@
-# The first five minutes: what still looks poor (one page, pass 331)
+# The first five minutes: what still looks poor (one page, pass 331, brought up to date in pass 333)
 
-OT3-1065, notes only, 2026-12-22. From the web address to the first steps in Seyda Neen by day, with the original textures and shapes. **Most noticeable first.** What has already been repaired and only waits for the next build is not here
-(white minimap, grey sails, surf on the creek, stripes on walls, jagged edges of the figure in character creation).
+OT3-1065, notes only, 2026-12-23. From the web address to the first steps in Seyda Neen by day, with the original textures and shapes. **Most noticeable first.** What has already been repaired and only waits for the next build is not here
+(white minimap, grey sails, surf on the creek, stripes on walls, jagged edges of the figure in character creation; since 23 December also: moons of the right size, people and creatures that
+make gestures and sounds while they stand, and torches only where it is dark). That build comes on 23 December after 12:00 UTC; nobody has seen it yet.
 
 **How sure.** *Seen*: in a picture of 22 December. *Measured*: in the live log. *Expected*: from the files or the code; nobody has looked. **There is no picture of the ship, character creation or the census office at all.** The order is my judgement.
 
@@ -12,7 +13,7 @@ OT3-1065, notes only, 2026-12-22. From the web address to the first steps in Sey
 | 3 | **People jerk from one movement into the next**: Jiub, the guard, everybody after them | everybody, always | known from the code | let them ease over. It is there, but has two faults to repair first | `?animblend=1`, OT3-2570, OT3-2571. After Christmas |
 | 4 | **The sky and the ground are paler** than in the original, in the first view outside | everybody | seen | the finished correction. Costs next to nothing | `?daycolour=1`, OT3-2529. **Waits for your yes** (row 71, picture on 23 December) |
 | 5 | **Blurred walls and crates** close to the eye on the ship: at least 30 of its 42 textures are 128 pixels or smaller | everybody | expected | fine grain up close: on in the next build for mid and high with a real graphics card. Others see no change | `?grain=0` turns it off, OT3-2213 |
-| 6 | **Things appear as one walks**: on low people at about 45 m, on mid plants, posts and barrels at the edge of a cell | low, mid | computed | mid: show small things from further off, one number on the page. Low: only with the new engine | OT3-2607, OT3-2632; low: rebuild step 3 |
+| 6 | **Things appear as one walks**: on low people at about 43 m (at the silt strider of Balmora 9 of 15 are missing, counted), on mid plants, posts and barrels at the edge of a cell | low, mid | computed | mid: show small things from further off, one number on the page. Low: only with the new engine | OT3-2607, OT3-2632; low: rebuild step 3 |
 | 7 | **Corners on round things**: barrels, posts, pots, masts | everybody | seen in other places | rounder shapes made from the original ones. Built, not in the Christmas release | `?meshround=1`, OT3-2501 |
 | 8 | **The water meets the shore in a hard line** | low | expected | a soft shoreline, 0.4 ms of the graphics card (computed) | `?shore=1`; try it on a small laptop first (s2097) |
 | 9 | **Hair, ropes and leaves with stairs for edges** | mid and low | expected | high gets smooth edges in the next build. For mid nothing is cheap enough yet | OT3-2069 (`?smaa=`), high only |

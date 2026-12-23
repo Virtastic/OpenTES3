@@ -1,5 +1,7 @@
 # Names and numbers the retail files decide, and the sky while the weather changes (pass 332)
 
+**The second half of this search**, records, meshes, scripts and what the server's copies lose: [`differs-from-the-original.md`](differs-from-the-original.md) (pass 333).
+
 OT3-1065, notes only, 2026-12-23. Method: a script looked up every name in `fsroot/openmw.cfg`, `settings-default.cfg`, the engine's string literals, our Lua and MyGUI files and the page in the directories of Morrowind.bsa, Tribunal.bsa, Bloodmoon.bsa, our asset pack and the engine's own files, and every record name in the three ESMs. **Everything here was read or looked up; nothing has been seen or heard in the game.**
 
 ## What is wrong
