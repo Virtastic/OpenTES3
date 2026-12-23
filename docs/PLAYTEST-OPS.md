@@ -139,6 +139,7 @@ Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest s
 | The orders, armor or miner of a House quest never reached the NPC (622) | `/quest set <player> HH_DisguisedArmor 10 effects`, `/quest set <player> HH_Stronghold 150 effects` |
 | The hunters are dead and the hunt does not end (636, 637, 1459; the first login after the release mends characters from before, 2125) | `/quest set <player> BM_Ceremony2 50` or `/quest set <player> BM_BearHunt2 30` |
 | Out of the Clockwork City or Hircine's maze with the quest open (692) | `/send <player> <a player or staff character who is inside>` |
+| Krish is dead and Castle Karstaag shut, BM_FrostGiant1 30 to 85 (2212): he is back after two game hours; only if he is not | `/quest set <player> BM_FrostGiant1 90 live`, then the report to Korst Wind-Eye |
 | The people of Shishi or Odirniran attack on sight (620) | have the line that calmed them said again; staff cannot set a calm |
 | A friend lacks a kill the leader has (631) | they still have the actor in their own world: party off, kill it there |
 | Things handed to Calvus or the bear are gone (740); made gear lost after a dropped connection (554) | `/restoreitem <player> <recordId> <count> live <reason>` |

@@ -284,6 +284,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
     movies: { 'mw_end.bik': { at: 0, n: 3 } }, // finding 1306
     gives: [{ k: 'rh_g1', id: 'rh_glove', n: 1 }], raises: [{ k: 'rh_r1', add: { reputation: 5 } }], spellsGone: ['rh_ataxia'], standings: [{ k: 'rh_s1', at: 1, factionId: 'rh_guild', rank: 2, add: { k: 'rh_s1', q: 'rh_q', i: 10, rank: 1, reputation: 5 } }], // finding 1381: counted in the pack and the numbers already
     huntsSeen: true, // finding 2125
+    stoodUp: { [K(9405, 1)]: [{ id: 'iron dagger', n: 1 }] }, // finding 2212: a rollback only leaves his own things on his next body too
     lawTalk: { key: K(100, 1), at: 1, left: true }, // finding 1440: a rollback only refuses the fine, as before
   },
   bram: { stats: { attributes: { strength: 125 }, skills: { sneak: 120 } } }, // vampire, Bittercup (finding 360)

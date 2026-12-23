@@ -8715,6 +8715,7 @@ export class WorldState {
       return { hide: true };
     }
     const row = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.script ? { script: true } : {}), ...(ask.fell ? { fell: { ...ask.fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    for (const c of ask.chars) this.laterBody(row, c, cellKey, refKey); // finding 2212
     this.putForkCorpse(doc, cellKey, refKey, row);
     for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, row, g.charId, g.item, g.n); // finding 482
     this.cells.markDirty(cellKey);
@@ -9876,6 +9877,15 @@ export class WorldState {
       this.cells.markDirty(cellKey);
     }, cellKey);
   }
+  /** Finding 2212: did this one stand up again for them once, because their quest needs him? His own things were on the first body,
+   *  so there is nothing of his on any later one, whoever killed him. */
+  stoodUp?: (charId: string, refKey: string) => boolean;
+  /** ... so they have a copy of their own of it, with nothing on it yet. True = made now. */
+  private laterBody(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): boolean {
+    if (cont.gold !== undefined || cont.views?.[charId] || this.stoodUp?.(charId, refKey) !== true) return false;
+    this.emptyCopy(cont, charId, cellKey, refKey);
+    return true;
+  }
   private emptyCopy(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): void {
     const view = this.bodyCopy(cont, charId, cellKey, refKey);
     view.items = []; view.stateSeq += 1;
@@ -9888,7 +9898,8 @@ export class WorldState {
   }
   private openBody(player: Player, doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
     if (!player.system) this.unsearched.delete(`${player.charId}|${cellKey}|${refKey}`); // finding 1802
-    let any = this.applyStuck(doc, cellKey, refKey, cont);
+    const late = typeof doc.actorDeaths?.[refKey] === 'object' && !player.system && !!player.charId && this.laterBody(cont, player.charId, cellKey, refKey); // finding 2212: before anything is laid on it for them
+    let any = this.applyStuck(doc, cellKey, refKey, cont) || late;
     const d = doc.actorDeaths?.[refKey], paid = typeof d === 'object' ? d.paid : undefined;
     if (paid && cont.gold === undefined) {
       for (const [c, items] of Object.entries(paid)) for (const i of items) this.lessPaid(cont, c, cellKey, refKey, i);
@@ -10605,6 +10616,7 @@ export class WorldState {
       for (const [c, items] of Object.entries(d.gifts ?? {})) for (const [item, n] of Object.entries(items)) if (n > 0) void this.deathGift(c, cellKey, refKey, item, n); // finding 1621
       return chars;
     }
+    for (const c of chars) this.laterBody(shared, c, cellKey, refKey); // finding 2212: they never looked, and it is kept for them now
     this.applyStuck(doc, cellKey, refKey, shared); // finding 294
     this.applyGifts(d, cellKey, refKey, shared); // finding 1621
     for (const c of chars) this.withoutTaken(shared, c, cellKey, refKey); // finding 1722

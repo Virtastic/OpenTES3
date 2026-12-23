@@ -162,11 +162,13 @@ export class FollowerPacks {
     }).filter((i) => i.n > 0);
     for (const i of body) left.set(i.id, (left.get(i.id) ?? 0) + i.n);
     const gear = own.filter((i) => !this.deps.questItem(i.id)).map((i) => ({ ...i, n: Math.min(i.n, left.get(i.id) ?? 0) })).filter((i) => i.n > 0);
+    const given = beyond(body, gear); // finding 2212: what is not his own
     for (const c of new Set(e.members)) {
       if (read && this.deps.doc(c)?.facts?.[e.home]?.[e.refKey]?.t !== 'dead') continue; // the answer came after a guest had left
-      const mine = (c === e.owner ? body : gear).map((i) => ({ ...i }));
-      this.deps.update(c, (doc) => { if (doc.followerPacks) delete doc.followerPacks[e.refKey]; });
-      this.seed(c, e.refKey, { home: e.home, dead: at, ...(fell ? { fell: { ...fell } } : {}), items: mine, stateSeq: (had?.stateSeq ?? 0) + 1, origin: mine.map((i) => ({ ...i })), ...(c === e.owner && had?.stolen ? { stolen: had.stolen } : {}), ...(read ? { read: true } : {}) });
+      const again = this.deps.doc(c)?.stoodUp?.[e.refKey]; // finding 2212: his own things were on the first body
+      const mine = (again ? [...again, ...(c === e.owner ? given : [])] : c === e.owner ? body : gear).map((i) => ({ ...i }));
+      this.deps.update(c, (doc) => { if (doc.followerPacks) delete doc.followerPacks[e.refKey]; if (again) doc.stoodUp![e.refKey] = []; });
+      this.seed(c, e.refKey, { home: e.home, dead: at, ...(fell ? { fell: { ...fell } } : {}), items: mine, stateSeq: (had?.stateSeq ?? 0) + 1, origin: again ? [] : mine.map((i) => ({ ...i })), ...(c === e.owner && had?.stolen ? { stolen: had.stolen } : {}), ...(read ? { read: true } : {}) });
     }
     return true;
   }
@@ -304,6 +306,19 @@ export function layBodies<T extends Record<string, unknown>>(body: T, bodies: { 
  *  not theirs to keep). */
 const spent = (doc: PlayerDoc, refKey: string, pack: FollowerPack): boolean =>
   pack.dead !== undefined && doc.facts?.[pack.home]?.[refKey]?.t !== 'dead';
+
+/** What lies in `items` over what `own` accounts for. */
+function beyond(items: FollowerPack['items'], own: FollowerPack['items']): FollowerPack['items'] {
+  const less = new Map<string, number>();
+  for (const i of own) less.set(i.id.toLowerCase(), (less.get(i.id.toLowerCase()) ?? 0) + i.n);
+  return items.map((i) => {
+    const id = i.id.toLowerCase(), n = Math.min(i.n, less.get(id) ?? 0);
+    less.set(id, (less.get(id) ?? 0) - n);
+    return { ...i, n: i.n - n };
+  }).filter((i) => i.n > 0);
+}
+/** Finding 2212: he stands up again for them: what they had laid on this body. */
+export const laidOnBody = (pack: FollowerPack | undefined): FollowerPack['items'] => (pack?.dead === undefined ? [] : beyond(pack.items, pack.origin ?? []));
 
 const held = (items: FollowerPack['items'], id: string): number => items.reduce((sum, i) => sum + (i.id.toLowerCase() === id ? i.n : 0), 0);
 /** `n` more (or fewer, the caller knows there are enough) of `id` in the list. */

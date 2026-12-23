@@ -188,7 +188,7 @@ import { MovedIndex, crossCell, hereRow, placedHere, placeOf, stands, touchedDes
 import { itemsOf, laid, layer, walked, withItems, without } from './phase/layers';
 import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
-import { FollowerPacks } from './phase/followerpack';
+import { FollowerPacks, laidOnBody } from './phase/followerpack';
 import { RespawnDead } from './phase/respawndead';
 import { soakFactsSource } from './phase/soakfacts';
 
@@ -4256,7 +4256,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
   });
   // OT3-1063 finding 497: a Respawn-flagged quest actor comes back in its killer's own world.
+  // Finding 2212: KRISH IS THE ONLY KEY TO CASTLE KARSTAAG. With him dead nobody gets up to Dulk (BM_FrostGiant1 90), and here is no saved game to load.
+  // Not on the werewolf's way (BM_FrostGiant2): there he is one of those to kill, and the front door opens.
   const respawnDead = new RespawnDead({
+    needed: (charId) => {
+      const krish = contentTable.phaseRefsOf('bm_riekling_krish_uniqu')[0], facts = factsOf(charId);
+      if (!krish || facts?.[krish.cellKey]?.[krish.refKey]?.t !== 'dead') return undefined;
+      const j = lowerJournal(playerStore.getCached(charId)?.journal), at = j['bm_frostgiant1'] ?? 0;
+      if (at < 30 || at >= 90 || (j['bm_frostgiant2'] ?? 0) >= 10) return undefined;
+      return { refKey: krish.refKey, cells: [krish.cellKey, ...Object.keys(facts).filter((c) => c !== krish.cellKey && facts[c]?.[krish.refKey]?.t === 'dead')] };
+    },
+    backFor: (charId, home, refKey) => {
+      playerStore.update(charId, (doc) => { (doc.stoodUp ??= {})[refKey] = [...doc.stoodUp?.[refKey] ?? [], ...laidOnBody(doc.followerPacks?.[refKey])]; }, 'soon');
+      // He was on the way up with them (75 on): he is again.
+      if ((lowerJournal(playerStore.getCached(charId)?.journal)['bm_frostgiant1'] ?? 0) >= 75) setEscortWait(charId, refKey, { home });
+    },
     respawns: (id) => contentTable.respawnQuestActors.has(id.toLowerCase()),
     homeOf: (refKey) => contentTable.actorHome(refKey), // finding 2230
     nowH: () => absGameHours(cellStore.worldM7().time),
@@ -4499,6 +4513,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     else relocatedDeath(d);
   };
   world.onVariantRevive = (cellKey, refKey, phase) => { forks.noteRevive(cellKey, refKey, phase); }; // finding 630
+  world.stoodUp = (charId, refKey) => playerStore.getCached(charId)?.stoodUp?.[refKey] !== undefined; // finding 2212
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId, respawns) => { // OT3-270
     const chars = forks.sharedDeath(cellKey, refKey, credited, recordId);
     if (respawns) respawnDead.due(chars, cellKey, refKey); // finding 985

@@ -34,6 +34,10 @@ export interface RespawnDeadDeps {
   near(charId: string, cellKey: string): boolean;
   due(charId: string): Record<string, RespawnDue> | undefined;
   setDue(charId: string, refKey: string, d: RespawnDue | undefined): void;
+  /** Finding 2212: a dead man this character's quest cannot go on without, and the cells they have him dead in (his home first). */
+  needed?(charId: string): { refKey: string; cells: string[] } | undefined;
+  /** ... and he stands again. */
+  backFor?(charId: string, home: string, refKey: string): void;
   homeOf?(refKey: string): string | undefined;
 }
 
@@ -98,6 +102,11 @@ export class RespawnDead {
     const now = this.deps.nowH();
     for (const p of this.deps.online()) {
       if (p.system === true || p.bot === true) continue;
+      const him = this.deps.needed?.(p.charId); // finding 2212: whoever killed him, and whenever: after the two hours of a shared story death
+      if (him && !this.running(p.charId, him.refKey)) {
+        this.put(p.charId, him.refKey, him.cells.map((cell) => ({ cell })), now + LENT_UNTIL_HOURS, undefined, true);
+        log('info', 'phase.needed_dead', { charId: p.charId, cells: him.cells, refKey: him.refKey });
+      }
       for (const [refKey, d] of Object.entries(this.deps.due(p.charId) ?? {})) {
         const cells = this.running(p.charId, refKey)?.cells ?? []; // none: a staff reset, or a quest's own fact since
         if (cells.length > 0 && (now < d.atH || (d.until !== true && cells.some((x) => this.deps.near(p.charId, x.cell))))) continue;
@@ -106,6 +115,7 @@ export class RespawnDead {
         for (const x of cells) this.deps.writeFacts([p.charId], x.cell, refKey, x.was);
         if (d.home && this.deps.facts(p.charId, d.home.cell)?.[refKey] === undefined) this.deps.writeFacts([p.charId], d.home.cell, refKey, d.home.was); // finding 2230
         log('info', 'phase.respawned', { charId: p.charId, cellKey: d.cell, refKey });
+        if (him?.refKey === refKey) this.deps.backFor?.(p.charId, him.cells[0]!, refKey);
         n++;
       }
     }

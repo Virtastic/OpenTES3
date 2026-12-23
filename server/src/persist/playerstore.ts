@@ -469,6 +469,9 @@ export interface PlayerDoc {
   // OT3-1063 finding 497: when a Respawn-flagged quest actor this character killed in a fight of their own
   // stands again for them (phase/respawndead.ts), by content-ref key.
   respawnDue?: Record<string, RespawnDue>;
+  // OT3-1063 finding 2212: who stood up again for them because their quest needs him, by content-ref key. He gave them his body
+  // once: the next one has on it only what they had laid on the last (these items), and what they gave him since.
+  stoodUp?: Record<string, FollowerPack['items']>;
   // OT3-1063 finding 496: escorts this character only walked along with (phase/escort.ts THE GUEST),
   // by content-ref key: the NPC goes home in their world once they have left it.
   escortGuests?: Record<string, EscortGuest>;
@@ -552,6 +555,7 @@ export function remapPlayerDocKeys(doc: PlayerDoc, idxMap: Map<number, number>):
   if (doc.escortGuests) doc.escortGuests = rekey(doc.escortGuests);
   if (doc.followerPacks) doc.followerPacks = rekey(doc.followerPacks);
   if (doc.respawnDue) doc.respawnDue = rekey(doc.respawnDue);
+  if (doc.stoodUp) doc.stoodUp = rekey(doc.stoodUp);
   if (doc.talkedTo) {
     const out: string[] = [];
     for (const k of doc.talkedTo) {
