@@ -1,11 +1,16 @@
 #ifndef OPENMW_PHASESPLIT_H
 #define OPENMW_PHASESPLIT_H
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 
 // OT3-1825: where the main thread's frame goes, for the page's [telemetry] line (phases=). The
 // engine's ScopedProfile scopes and the two viewer traversals add to running totals, always on: two
 // clock reads per scope, about ten scopes a frame. Main thread only (the web build has no Lua thread).
+// Finding 2032: the sim peer keeps them too, and the parts of its Lua frame (LuaPart, SimFrame below).
 // Not per frame and not osg::Stats: ?perfstats=1 keeps doing that, and costs what it measures.
 namespace OMW::PhaseSplit
 {
@@ -27,6 +32,17 @@ namespace OMW::PhaseSplit
     };
 
     using Clock = std::chrono::steady_clock;
+
+    // The page and the sim peer; a desktop game measures nothing.
+    inline bool enabled()
+    {
+#ifdef __EMSCRIPTEN__
+        return true;
+#else
+        static const bool simPeer = std::getenv("OPENMW_MP_SYSTEM") != nullptr;
+        return simPeer;
+#endif
+    }
 
     struct Totals
     {
@@ -108,6 +124,106 @@ namespace OMW::PhaseSplit
     private:
         const Phase mPhase;
         const Clock::time_point mStart;
+    };
+
+    // Finding 2032: WHERE THE SIM PEER'S FRAME GOES, one log line in 600 frames beside "[mp] sim tiers".
+    // Its Lua runs on a thread of its own, which the main thread waits for: each writes only its own numbers,
+    // and SimFrame::end reads them after that wait (Worker::finishUpdate), so nothing is shared at once.
+    enum LuaPart
+    {
+        LuaGc,
+        LuaLists, // object lists, script bookkeeping
+        LuaInbound, // frames from the server turned into events
+        LuaTimers,
+        LuaEvents, // every event handler, global and local
+        LuaEngine, // callbacks and engine handlers (onActive, onActivate...)
+        LuaLocal, // onUpdate of every object's own scripts
+        LuaGlobal, // onUpdate of the global scripts
+        LuaSend,
+        LuaPartCount
+    };
+
+    inline double (&luaParts())[LuaPartCount]
+    {
+        static double ms[LuaPartCount] = {};
+        return ms;
+    }
+
+    // Adds the time since the last call to the part that has just ended. Nothing in the browser.
+    class LuaLap
+    {
+    public:
+#ifdef __EMSCRIPTEN__
+        void ended(LuaPart) {}
+#else
+        void ended(LuaPart part)
+        {
+            if (!enabled())
+                return;
+            const Clock::time_point now = Clock::now();
+            luaParts()[part] += std::chrono::duration<double, std::milli>(now - mLast).count();
+            mLast = now;
+        }
+
+    private:
+        Clock::time_point mLast = Clock::now();
+#endif
+    };
+
+    // The line of the last `Every` frames, in ms per frame; empty on every other frame.
+    class SimFrame
+    {
+    public:
+        static constexpr unsigned Every = 600;
+
+        std::string end()
+        {
+            const Totals& t = totals();
+            double frame = 0.0;
+            for (int i = 0; i < PhaseCount; ++i)
+                if (i != Gc)
+                    frame += t.mMs[i];
+            mWorst = std::max(mWorst, frame - mLastFrame);
+            mLastFrame = frame;
+            if (++mFrames < Every)
+                return {};
+            static constexpr const char* phases[PhaseCount]
+                = { "input", "sound", "lua", "script", "mech", "phys", "world", "gui", "update", "focus", "render", "gc" };
+            static constexpr const char* parts[LuaPartCount]
+                = { "gc", "lists", "inbound", "timers", "events", "engine", "local", "global", "send" };
+            std::string out = "all=" + number((frame - mFrameBefore) / mFrames) + " worst=" + number(mWorst);
+            for (int i = 0; i < PhaseCount; ++i)
+            {
+                if (const double ms = (t.mMs[i] - mBefore[i]) / mFrames; ms >= 0.01)
+                    out += std::string(" ") + phases[i] + "=" + number(ms);
+                mBefore[i] = t.mMs[i];
+            }
+            out += " | lua:";
+            for (int i = 0; i < LuaPartCount; ++i)
+            {
+                out += std::string(" ") + parts[i] + "=" + number((luaParts()[i] - mPartsBefore[i]) / mFrames);
+                mPartsBefore[i] = luaParts()[i];
+            }
+            mFrameBefore = frame;
+            mWorst = 0.0;
+            mFrames = 0;
+            return out;
+        }
+
+    private:
+        static std::string number(double ms)
+        {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%.2f", ms);
+            return text;
+        }
+
+        unsigned mFrames = 0;
+        double mWorst = 0.0;
+        double mLastFrame = 0.0;
+        double mFrameBefore = 0.0;
+        double mBefore[PhaseCount] = {};
+        double mPartsBefore[LuaPartCount] = {};
     };
 }
 

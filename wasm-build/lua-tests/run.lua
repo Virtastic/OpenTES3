@@ -41422,6 +41422,34 @@ do
   check('...the engine has the question', cpp:find('api["isHurtElsewhere"]', 1, true) ~= nil)
 end
 
+-- Finding 2032: the simulator's clock over its own steps and handlers; off until the peer turns it on.
+do
+  print('guard.lua -- what a step costs (finding 2032)')
+  local g = assert(loadfile('./openmw/files/data/scripts/mp/guard.lua'))()
+  local t = 0
+  local h = g.handlers({ MP_Dear = function(d) t = t + d.s; return 7 end, onUpdate = function() t = t + 9 end })
+  g.step('early', function() t = t + 5 end)
+  h.MP_Dear({ s = 5 })
+  check('nothing is counted before the peer asks', g.costs(1, 9) == '')
+  g.time(function() return t end)
+  for _ = 1, 10 do g.step('cheap', function() t = t + 0.001 end); g.step('dear', function() t = t + 0.004 end) end
+  local r = h.MP_Dear({ s = 0.02 })
+  h.onUpdate()
+  local said = g.costs(10, 2)
+  check('the dearest first, in ms a frame, onUpdate as its steps', said == 'dear=4.00 MP_Dear=2.00' and r == 7, said)
+  check('and it starts again', g.costs(10, 9) == '')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local body = gl:match('\nfunction kit%.frameCosts%(%)\n.-\nend\n')
+  local on, lines, kitT = 0, 0, {}
+  local load51 = loadstring or load
+  local f = assert(load51('local kit, guard, core, print = ...\n' .. body))
+  f(kitT, { time = function(c) if c then on = on + 1 end end, costs = function(frames, most) return frames .. '/' .. most end },
+    { getRealTime = function() return 0 end }, function(l) lines = lines + (l == '[mp] sim lua: 46/16' and 1 or 100) end)
+  for _ = 1, 598 * 3 do kitT.frameCosts() end
+  check('the clock runs in 46 of 598 frames, one line for each 598', on == 46 * 3 and lines == 3, on .. ' ' .. lines)
+  check('only the sim peer counts', gl:find('if mp.isSystem() then kit.frameCosts() end', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

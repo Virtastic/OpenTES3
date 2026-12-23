@@ -26,9 +26,26 @@ function guard.log(kind, name, err)
     end
 end
 
+-- Finding 2032: THE SIM PEER'S OWN CLOCK. Off (nil) everywhere but in the frames the peer's global script
+-- turns it on for (guard.time): in those every step and handler adds what it took, and guard.costs says the dearest.
+local clock, cost = nil, {}
+function guard.time(fn) clock = fn end
+-- "<name>=<ms per frame> ..." of the `most` dearest over `frames` frames, and starts again.
+function guard.costs(frames, most)
+    local rows = {}
+    for name, s in pairs(cost) do rows[#rows + 1] = { name, s * 1000 / frames } end
+    cost = {}
+    table.sort(rows, function(a, b) return a[2] > b[2] end)
+    local out = {}
+    for i = 1, math.min(most, #rows) do out[i] = string.format('%s=%.2f', tostring(rows[i][1]), rows[i][2]) end
+    return table.concat(out, ' ')
+end
+
 -- A tick step: fn(...) isolated. Returns true when it ran to the end.
 function guard.step(name, fn, ...)
+    local from = clock and clock()
     local ok, err = pcall(fn, ...)
+    if from then cost[name] = (cost[name] or 0) + clock() - from end
     if not ok then guard.log('onUpdate tick', name, err) end
     return ok
 end
@@ -59,7 +76,9 @@ function guard.handlers(tbl, opts)
         local body = mpBody and type(name) == 'string' and name:sub(1, 3) == 'MP_'
         local g = function(a, ...)
             if body and a == nil then a = {} end
+            local from = clock and name ~= 'onUpdate' and clock() -- onUpdate is its steps
             local ok, r = pcall(fn, a, ...)
+            if from then cost[name] = (cost[name] or 0) + clock() - from end
             if ok then return r end
             guard.log('handler', name, r)
             return nil

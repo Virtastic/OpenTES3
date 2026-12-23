@@ -73,7 +73,7 @@ test('engine: every scope of the frame feeds a phase, plus the update and render
   const prof = readFileSync(join(app, 'profile.hpp'), 'utf8');
   srcMatch(prof, /PhaseSplit::add\(\*phase, /);
   const eng = readFileSync(join(app, 'engine.cpp'), 'utf8');
-  srcMatch(eng, /PhaseSplit::Scope phase\(PhaseSplit::Update\);\s*#endif\s*mViewer->eventTraversal\(\);\s*mViewer->updateTraversal\(\);/);
+  srcMatch(eng, /PhaseSplit::Scope phase\(PhaseSplit::Update\);\s*mViewer->eventTraversal\(\);\s*mViewer->updateTraversal\(\);/);
   srcMatch(eng, /PhaseSplit::Scope phase\(PhaseSplit::Render\);\s*#endif\s*mViewer->renderingTraversals\(\);/);
   // Lua runs inline in finishUpdate on the web, so the publish has to come after it.
   assert.ok(eng.indexOf('__omwPhases') > eng.indexOf('mLuaWorker->finishUpdate('), 'published after the Lua update');
@@ -117,4 +117,38 @@ int main() {
     srcMatch(eng, /globalThis\.__omwLong/);
     const lua = readFileSync(join(app, 'mwlua', 'luamanagerimp.cpp'), 'utf8');
     srcMatch(lua, /PhaseSplit::Scope \w+\(OMW::PhaseSplit::Gc\);[^\n]*\n#endif\s*lua_gc\(mLua\.unsafeState\(\), LUA_GCSTEP, steps\);/);
+  });
+
+// Finding 2032: the simulator's own frame. Its log had the number of actors and objects and no word of what
+// a frame costs: a harness run showed half of it in the Lua thread, and nothing said in what.
+test('engine (finding 2032): the sim peer says where its frame went once in 600 frames, a desktop game nothing',
+  existsSync(app) && cxx ? {} : { skip: 'needs openmw/ and g++' }, () => {
+    const dir = tmpDir('simframe-');
+    writeFileSync(join(dir, 't.cpp'), `
+#include "phasesplit.hpp"
+#include <thread>
+using namespace OMW::PhaseSplit;
+int main() {
+  SimFrame f;
+  for (int i = 0; i < 1300; ++i) {
+    add(Mechanics, 3); add(Lua, 4); add(Physics, i == 700 ? 61 : 1);
+    LuaLap lap;
+    if (i == 100) std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    lap.ended(LuaEvents); lap.ended(LuaLocal);
+    if (const std::string s = f.end(); !s.empty()) std::printf("%d %s\\n", i, s.c_str());
+  }
+}`);
+    execFileSync('g++', ['-std=c++20', '-Wall', '-Werror', '-I', app, join(dir, 't.cpp'), '-o', join(dir, 't')]);
+    const run = (env: NodeJS.ProcessEnv) => execFileSync(join(dir, 't'), { env }).toString().trim().split('\n');
+    const [one, two, more] = run({ OPENMW_MP_SYSTEM: '1' });
+    assert.equal(more, undefined);
+    assert.match(one!, /^599 all=8\.00 worst=8\.00 lua=4\.00 mech=3\.00 phys=1\.00 \| lua: gc=0\.00 lists=0\.00 inbound=0\.00 timers=0\.00 events=0\.1\d engine=0\.00 local=0\.00 global=0\.00 send=0\.00$/);
+    assert.match(two!, /^1199 all=8\.10 worst=68\.00 lua=4\.00 mech=3\.00 phys=1\.10 \| lua: .*events=0\.00 /, 'each line is its own 600 frames');
+    assert.match(run({})[0]!, / events=0\.00 /, 'no clock is read off the sim peer');
+    const eng = readFileSync(join(app, 'engine.cpp'), 'utf8');
+    srcMatch(eng, /if \(PhaseSplit::enabled\(\)\)[^\n]*\s*\{\s*static PhaseSplit::SimFrame simFrame;[\s\S]*?"\[mp\] sim frame: "/);
+    assert.ok(eng.indexOf('SimFrame simFrame') > eng.indexOf('mLuaWorker->finishUpdate('), 'read after the Lua thread is done');
+    const lua = readFileSync(join(app, 'mwlua', 'luamanagerimp.cpp'), 'utf8');
+    assert.deepEqual([...lua.matchAll(/lap\.ended\(OMW::PhaseSplit::(\w+)\)/g)].map((m) => m[1]),
+      ['LuaGc', 'LuaLists', 'LuaInbound', 'LuaTimers', 'LuaEvents', 'LuaEngine', 'LuaLocal', 'LuaGlobal', 'LuaSend']);
   });

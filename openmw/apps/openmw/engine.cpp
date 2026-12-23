@@ -544,9 +544,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 #endif
 
     {
-#ifdef __EMSCRIPTEN__
         const PhaseSplit::Scope phase(PhaseSplit::Update);
-#endif
         mViewer->eventTraversal();
         mViewer->updateTraversal();
     }
@@ -668,6 +666,15 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 #endif
 
     mLuaWorker->finishUpdate(frameStart, frameNumber, *stats);
+
+#ifndef __EMSCRIPTEN__
+    if (PhaseSplit::enabled()) // finding 2032: the sim peer
+    {
+        static PhaseSplit::SimFrame simFrame;
+        if (const std::string line = simFrame.end(); !line.empty())
+            Log(Debug::Info) << "[mp] sim frame: " << line;
+    }
+#endif
 
 #ifdef __EMSCRIPTEN__
     // OT3-1825: the running phase totals, about once a second (the page prints the window's ms per frame).

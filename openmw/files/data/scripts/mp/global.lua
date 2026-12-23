@@ -5190,6 +5190,19 @@ local function activesReplayTick()
         end
     end
 end
+-- Finding 2032: which of the simulator's own steps and event handlers its Lua time goes to, beside the
+-- engine's "[mp] sim frame" (phasesplit.hpp), once in 598 frames. The clock runs in one frame of 13 only: an event
+-- comes for every player in every frame, and 13 never falls in step with what is done once a second (20 frames).
+-- Called near the end of a frame: what it turns on is the next one, its events first.
+function kit.frameCosts()
+    local n = (kit.costFrames or 0) + 1
+    if n >= 598 then
+        print('[mp] sim lua: ' .. guard.costs(46, 16))
+        n = 0
+    end
+    kit.costFrames = n
+    guard.time(n % 13 == 6 and core.getRealTime or nil)
+end
 local tickStep = guard.step -- logs '[mp] onUpdate tick <name> failed: <msg>', rate-limited
 
 return guard.script({
@@ -5312,6 +5325,7 @@ return guard.script({
                 tickStep('av.avatarDocTick', av.avatarDocTick) -- one doc apply per avatar per frame (backlog 507)
             end
             tickStep('selfStatesTick', selfStatesTick) -- a restore's item states, once its grant has landed
+            if mp.isSystem() then kit.frameCosts() end
             -- LAST: every event handler and onUpdate of this frame has run; the adds they
             -- queued land in applyDelayedActions right after (luamanagerimp.cpp).
             tickStep('reconcile.nextFrame', reconcile.nextFrame)

@@ -114,7 +114,6 @@ namespace OMW
         ForEachUserStatsValue<static_cast<UserStatsType>(0)>::apply(std::forward<F>(f));
     }
 
-#ifdef __EMSCRIPTEN__
     // OT3-1825: the telemetry phase a scope counts to.
     constexpr std::optional<PhaseSplit::Phase> telemetryPhase(UserStatsType type)
     {
@@ -143,7 +142,6 @@ namespace OMW
                 return std::nullopt;
         }
     }
-#endif
 
     template <UserStatsType type>
     class ScopedProfile
@@ -164,10 +162,8 @@ namespace OMW
 
         ~ScopedProfile()
         {
-#ifdef __EMSCRIPTEN__
-            if (constexpr std::optional<PhaseSplit::Phase> phase = telemetryPhase(type))
+            if (constexpr std::optional<PhaseSplit::Phase> phase = telemetryPhase(type); phase && PhaseSplit::enabled())
                 PhaseSplit::add(*phase, mTimer.delta_m(mScopeStart, mTimer.tick()));
-#endif
             if (!mStats.collectStats("engine"))
                 return;
 
