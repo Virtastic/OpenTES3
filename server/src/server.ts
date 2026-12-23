@@ -201,6 +201,7 @@ import { PartyPhase, SHIFT_DIFF_CAP, partyAround, type Shift } from './phase/par
 import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
 import { CalledOutFights } from './core/calledout';
+import { noteMade } from './core/scriptmade';
 import { LeftDead } from './core/leftdead';
 import { WalkOrders } from './core/walkorders';
 import { HandOvers } from './core/handovers';
@@ -4323,6 +4324,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     order: (p, o) => world.orderAgain(p, o),
   });
   world.onQuestFight = calledOut;
+  world.scriptMade = { // finding 2260
+    note: (p, o) => { noteMade(playerStore.getCached(p.charId), (fn) => playerStore.update(p.charId, fn), o.ref.key, o); },
+    of: (c, refKey) => playerStore.getCached(c)?.madeOf?.[refKey],
+  };
   const leftDead = new LeftDead({ // finding 1464
     online: () => roster.inWorld(), doc: (c) => playerStore.getCached(c), refs: (cellKey, rec) => contentTable.riseRefs(cellKey, rec),
     dead: (c, cellKey, refKey) => layer(factsOf(c)?.[cellKey]?.[refKey], 'dead') !== undefined,

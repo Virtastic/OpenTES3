@@ -56,6 +56,7 @@ import { Unheard } from './unheard';
 import type { WalkOrders, WalkPlace } from './walkorders';
 import { AiWaits } from './aiwaits';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk, type OrderInput, type OrderResult } from './scriptorders';
+import type { MadeOrder } from './scriptmade';
 import { PickpocketRolls } from './pickpocket';
 import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { isWorldSetupScript } from './worldsetup';
@@ -2908,6 +2909,9 @@ export class WorldState {
     },
     fightBegun: (p, o) => { if (!p.system && p.charId) this.onQuestFight?.begun(p, o); }, // finding 1378
     fightOver: (p, refKey) => { if (!p.system && p.charId) this.onQuestFight?.over(p, refKey); },
+    made: (p, o) => { // finding 2260
+      if (!p.system && p.charId && this.phaseCapture?.relevant(this.refHome(p, o.cellKey, o.ref.key) ?? o.cellKey, o.ref.key) === true) this.scriptMade?.note(p, o);
+    },
     broughtIn: (p, cellKey, refKey) => { // finding 1453
       const home = this.refHome(p, cellKey, refKey) ?? cellKey;
       const shown = (x: Player): boolean => layer(this.viewerFacts?.(this.viewerOf(x, home) ?? x.charId, home)?.[refKey], 'enabled') !== undefined;
@@ -2966,6 +2970,21 @@ export class WorldState {
   }
   /** Finding 1378 (server.ts): the fights quest scripts ordered against their player (core/calledout.ts). */
   onQuestFight?: { begun(p: Player, o: OrderInput, quests?: string[]): void; over(p: Player, refKey: string): void };
+  /** Finding 2260 (server.ts): what characters' scripts made of story actors (core/scriptmade.ts). */
+  scriptMade?: { note(p: Player, o: OrderInput): void; of(charId: string, refKey: string): readonly MadeOrder[] | undefined };
+  /** A new copy stands up: as the scripts of whoever fights him made him, or else those of a friend who is in it. */
+  private remakeCopy(cellKey: string, refKey: string, phase: string, first: number | undefined): void {
+    const ref = parseRefKey(refKey), holderId = this.authority.holderOf(cellKey);
+    const holder = holderId === undefined ? undefined : this.roster.get(holderId);
+    if (!ref || holder?.system !== true) return;
+    const theirs = this.roster.inWorld().filter((p) => p.system !== true && (p.id === first || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === phase));
+    for (const p of theirs.sort((a, b) => Number(b.id === first) - Number(a.id === first))) {
+      const orders = this.scriptMade?.of(p.charId, refKey);
+      if (!orders?.length) continue;
+      this.scriptOrders.remake(holder, p, cellKey, ref, phase, orders);
+      return;
+    }
+  }
   /** Finding 1378: one of them given again; past the repeat checks, it is not the script's own repeat. */
   orderAgain(p: Player, o: OrderInput): Promise<OrderResult> {
     return new Promise((done) => this.enqueue(async () => { done(p.inWorld ? await this.giveOrder(p, o, true) : 'out_of_reach'); }));
@@ -3743,6 +3762,7 @@ export class WorldState {
     this.resendPeerCell(cellKey);
     const fighter = opts.combat !== undefined ? this.roster.get(opts.combat) : undefined; // OT3-274
     if (fighter) this.ghosts.engage(fighter.id, 'fight', cellKey, refKey, { vphase: phase, actor: true });
+    if (r.created) this.remakeCopy(cellKey, refKey, phase, opts.combat); // finding 2260
     return { ok: true };
   }
 

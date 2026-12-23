@@ -269,6 +269,8 @@ export interface ScriptOrderDeps {
   /** Finding 1378: `p`'s script set him on them, or called him off (core/calledout.ts). */
   fightBegun?(p: Player, o: OrderInput): void;
   fightOver?(p: Player, refKey: string): void;
+  /** Finding 2260: `p`'s script says what becomes of a story actor (core/scriptmade.ts). */
+  made?(p: Player, o: OrderInput): void;
   /** Finding 1453: `p`'s own quest brought this actor in (an `enabled` fact) -> the party friends in that cell who see it
    *  too; undefined = it stands there for everybody. */
   broughtIn?(p: Player, cellKey: string, refKey: string): Player[] | undefined;
@@ -450,6 +452,8 @@ export class ScriptOrders {
     // OT3-900: ashvampire's ModHealth on Dagoth Ur is the server's, from the character's facts.
     if (o.script !== undefined && this.deps.serverComputed?.(o.script) === true) return drop('server_computed');
     if (!cellsVisible(player.cellKey, cellKey)) return drop('out_of_reach');
+    // Before every check that is about the one body: another's same order, or nobody there to carry it out, leaves theirs as it is.
+    if (!settledReturn && ref.kind === 'ref') this.deps.made?.(player, { ...o, args }); // finding 2260
     const holderId = this.deps.holderOf(cellKey);
     const holder = holderId === undefined ? undefined : this.deps.player(holderId);
     // No holder: nobody puppets the actor, so the client applied it itself (ordersPuppet is false
@@ -635,15 +639,7 @@ export class ScriptOrders {
       g.has += more;
       args.value = more;
     } else if (relative && typeof args.value === 'number' && args.value !== 0 && !(o.script ?? '').startsWith('@dialogue:')) {
-      const what = kind === 'stat' ? `${args.op}:${String(args.stat)}` : `ai:${String(args.setting)}`;
-      const key = `${holder.id}|${vphase ?? ''}|${ref.key}|${(o.script ?? '').toLowerCase()}|${what}|${Math.abs(args.value)}`;
-      const sign = Math.sign(args.value);
-      const cur = this.modNet.get(key);
-      const next = (cur?.net ?? 0) + sign;
-      const first = cur?.first ?? sign;
-      if (next !== 0 && next !== first) return drop('mod_applied', { stat: String(args.stat ?? args.setting), value: args.value });
-      if (this.modNet.size >= ScriptOrders.MAX_REMEMBERED && !cur) this.modNet.clear();
-      this.modNet.set(key, { net: next, first });
+      if (!this.countMod(holder.id, vphase, ref.key, o.script, kind, args)) return drop('mod_applied', { stat: String(args.stat ?? args.setting), value: args.value });
     }
 
     // A follower / escort of THIS character: one owner per actor (the recruit's arbitration).
@@ -782,6 +778,35 @@ export class ScriptOrders {
       this.count(next.order.kind, 'forwarded');
     };
     wait();
+  }
+
+  /** Finding 2260: a new private copy of theirs is as their scripts made him. Not through handle(): nothing here is a repeat. */
+  remake(holder: Player, player: Player, cellKey: string, ref: ObjRef, vphase: string, orders: readonly { kind: string; args: Record<string, JsLike>; script: string }[]): void {
+    for (const o of orders) {
+      if (!orderArgsOk(o.kind, o.args)) continue; // a record from elsewhere
+      if (o.kind === 'werewolf') this.werewolf.set(`${holder.id}|${vphase}|${ref.key}`, o.args.on === true);
+      if (o.kind === 'stat' && (o.args.op === 'mod' || o.args.op === 'modcurrent') && Number(o.args.value) !== 0) {
+        // The new body has nothing yet; counted, so a friend who pays while it stands does not take it from him twice.
+        this.countMod(holder.id, vphase, ref.key, o.script, o.kind, o.args, true);
+      }
+      this.forward(holder, player, { kind: o.kind, cellKey, ref, args: { ...o.args }, script: o.script }, vphase);
+    }
+  }
+
+  /** One script's relative change of one actor: false when the body has it already (once each way). */
+  private countMod(holderId: number, vphase: string | undefined, refKey: string, script: string | undefined, kind: string, args: Record<string, JsLike>, fresh = false): boolean {
+    const value = Number(args.value);
+    const what = kind === 'stat' ? `${args.op}:${String(args.stat)}` : `ai:${String(args.setting)}`;
+    const key = `${holderId}|${vphase ?? ''}|${refKey}|${(script ?? '').toLowerCase()}|${what}|${Math.abs(value)}`;
+    const sign = Math.sign(value);
+    if (fresh) this.modNet.delete(key); // a new body
+    const cur = this.modNet.get(key);
+    const next = (cur?.net ?? 0) + sign;
+    const first = cur?.first ?? sign;
+    if (next !== 0 && next !== first) return false;
+    if (this.modNet.size >= ScriptOrders.MAX_REMEMBERED && !cur) this.modNet.clear();
+    this.modNet.set(key, { net: next, first });
+    return true;
   }
 
   /** Finding 1479: a private copy went away, or (`renamed`) goes on in another phase. The next one in this phase (the one who left
