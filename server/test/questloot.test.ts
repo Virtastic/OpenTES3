@@ -26,11 +26,12 @@ function harness() {
     now: () => now,
     hideBody: (chars, cell, ref) => { hidden.push([chars, cell, ref]); },
   });
-  const advance = (ms: number) => {
+  const advance = (ms: number, early = 0) => { // `early`: the timers run that much ahead of the clock
     now += ms;
+    for (const t of timers) t.at -= early;
     for (const t of timers.splice(0).filter((x) => { if (x.at <= now) return true; timers.push(x); return false; })) t.fn();
   };
-  return { ql, docs, online, given, hidden, advance };
+  return { ql, docs, online, given, hidden, timers, advance };
 }
 
 test('a private (forked) kill pays its members at once, once (OT3-338)', () => {
@@ -85,6 +86,42 @@ test('a restart before the grace (the timer is gone): the join pays once it is d
   const later = new QuestLoot<string>({ ...(fresh as unknown as { d: object }).d, now: () => 1_000 + 181_000 } as never);
   later.settle('B');
   assert.deepEqual(h.given, [['B', 'sunder']]);
+});
+
+test('finding 2005: a timer a millisecond ahead of the clock: the first fighter is paid too, a millisecond later', () => {
+  const h = harness();
+  for (const c of ['A', 'B']) h.online.add(c);
+  h.ql.onDead(['A', 'B'], 'c', 'vemyn', 'dagoth vemyn', 'shared');
+  h.advance(179_999, 1);
+  assert.equal(h.given.length, 0, 'not due by the clock');
+  h.advance(1);
+  assert.deepEqual(h.given.map(([c]) => c).sort(), ['A', 'B']);
+  h.advance(200_000);
+  assert.deepEqual([h.given.length, h.timers.length], [2, 0], 'once, and nothing goes on asking');
+});
+
+test('finding 2005: back before the grace is over, after a restart that took the timer: paid when it is due, not at the join after', () => {
+  const h = harness();
+  h.online.add('A');
+  h.ql.onDead(['A'], 'c', 'vemyn', 'dagoth vemyn', 'shared');
+  h.timers.length = 0; // the restart
+  h.advance(60_000);
+  h.ql.settle('A'); // the join
+  h.ql.settle('A'); // and a second one: still one timer
+  assert.deepEqual([h.given.length, h.timers.length], [0, 1]);
+  h.advance(120_000);
+  assert.deepEqual(h.given, [['A', 'sunder']]);
+});
+
+test('finding 2005: many bodies one after the other: each is paid when due, and the timers do not pile up', () => {
+  const h = harness();
+  h.online.add('A');
+  for (let i = 0; i < 40; i++) { h.ql.onDead(['A'], 'c', `r${i}`, 'brallion', 'shared'); h.advance(1_000); }
+  let most = 0;
+  for (let i = 0; i < 200; i++) { h.advance(1_000); most = Math.max(most, h.timers.length); }
+  assert.equal(h.given.length, 40);
+  assert.ok(most <= 41, `${most} timers`);
+  assert.equal(h.timers.length, 0);
 });
 
 test('an actor that carries no quest item owes nothing', () => {

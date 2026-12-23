@@ -40,6 +40,8 @@ export interface QuestLootDeps<P> {
 }
 
 export class QuestLoot<P> {
+  /** Finding 2005: charId -> when they are asked again. */
+  private readonly waits = new Map<string, number>();
   constructor(private readonly d: QuestLootDeps<P>) {}
 
   has(charId: string, key: string): boolean {
@@ -108,6 +110,26 @@ export class QuestLoot<P> {
   /** Pay what is due to this character, if they are in the world. Called when a grace runs out
    *  and when the character joins (a restart dropped the timer, or they were away). */
   settle(charId: string): void {
+    this.payDue(charId);
+    this.askAgain(charId);
+  }
+
+  /** Finding 2005: WHAT IS NOT DUE YET IS ASKED FOR AGAIN WHEN IT IS. The timer that wakes a payment can be a millisecond ahead of
+   *  the clock (one kill in six); whoever was asked in that moment was skipped until their next join, and so was
+   *  whoever joined before the grace was over after a restart had taken the timer. */
+  private askAgain(charId: string): void {
+    const owed = this.d.doc(charId)?.questLootOwed;
+    if (!owed?.length || !this.d.online(charId)) return; // away: the join asks
+    const next = Math.min(...owed.map((o) => o.due)), set = this.waits.get(charId);
+    if (set !== undefined && set <= next) return;
+    this.waits.set(charId, next);
+    this.d.schedule(() => {
+      if (this.waits.get(charId) === next) this.waits.delete(charId);
+      this.settle(charId);
+    }, Math.min(3_600_000, Math.max(1, next - this.d.now()))); // at most an hour: a clock set back a year is no timer's length
+  }
+
+  private payDue(charId: string): void {
     const owed = this.d.doc(charId)?.questLootOwed;
     if (!owed?.length) return;
     const now = this.d.now();

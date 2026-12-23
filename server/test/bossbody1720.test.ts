@@ -250,8 +250,11 @@ test('finding 1847: seventy people bring him down together: each of them has a b
   const all: Awaited<ReturnType<typeof w.join>>[] = [];
   for (let i = 0; i < 70; i++) all.push(await w.join(`Fighter ${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`));
   await w.kill(1, all, [...LOOT, { id: NOTE, n: 1 }]);
-  await settle(1500);
-  assert.equal(all.filter((x) => w.evs(x.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length === 1).length, 70, 'the thing a quest asks for is handed to each of them once');
+  const without = () => all.filter((x) => !w.evs(x.c, 'AdminGive').some((e) => e['recordId'] === NOTE)).map((x) => x.name);
+  for (let i = 0; i < 100 && without().length > 0; i++) await settle(200); // a busy machine is late with it
+  await settle(300);
+  assert.deepEqual(without(), [], 'the thing a quest asks for is handed to each of them');
+  assert.deepEqual(all.filter((x) => w.evs(x.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length !== 1).map((x) => x.name), [], 'once');
   await w.standsAgain();
   const late = await w.join('Brannoc');
   await w.kill(2, [late]);
@@ -261,6 +264,20 @@ test('finding 1847: seventy people bring him down together: each of them has a b
     assert.equal(await w.take(who, CRESCENT), true, who.name);
     assert.equal(await w.take(who, CRESCENT), 'gone', who.name);
   }
+});
+
+// The timer and the clock are two clocks. Read a millisecond apart, whoever came first was "not due yet" and was never asked again.
+test('finding 2005: the clock is a little behind the timer: his killers are handed the quest thing all the same, once', async (t) => {
+  const w = await hall(t);
+  const all = [await w.join('Avis'), await w.join('Brannoc'), await w.join('Cyra')];
+  await w.kill(1, all, [...LOOT, { id: NOTE, n: 1 }]);
+  const real = Date.now;
+  t.after(() => { Date.now = real; });
+  Date.now = () => real() - 100;
+  const paid = () => all.map((x) => w.evs(x.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length);
+  for (let i = 0; i < 40 && paid().includes(0); i++) await settle(200);
+  await settle(500);
+  assert.deepEqual(paid(), [1, 1, 1]);
 });
 
 test('finding 1841: what a killer was handed is not on their copy of the body any more, and is on a quicker friend\'s only until they take it', async (t) => {
