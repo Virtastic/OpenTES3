@@ -2438,9 +2438,10 @@ async function pageEconomy() {
 /** New accounts, H2 probation, the sign-up limiter, shared addresses and bans (OT3-192). */
 async function pageSignups() {
   setTitle('Signups & abuse', 'Who joined lately, who is still on probation, and who shares an address.');
-  const s = await worldApi('/signups?days=7');
+  // Who was turned away is known where people sign in (finding 2131): the front door, not the world.
+  const [s, turned] = await Promise.all([worldApi('/signups?days=7'), api('/signups/refused')]);
   const onProb = s.accounts.filter((a) => a.probationUntil).length;
-  const refused = Object.entries(s.refused).map(([k, n]) => html`<span class="badge text-bg-secondary me-2">${k.replace(/_/g, ' ')}: ${n}</span>`).join('');
+  const refused = Object.entries(turned.refused).map(([k, n]) => html`<span class="badge text-bg-secondary me-2">${k.replace(/_/g, ' ')}: ${n}</span>`).join('');
   const acctRows = s.accounts.map((a) => html`
     <tr><td class="small text-secondary text-nowrap">${fmtTs(a.createdAt)}</td><td>${a.username || a.account}</td>
       <td class="small">${raw(a.banned ? '<span class="badge text-bg-danger">banned</span>'
@@ -2464,7 +2465,7 @@ async function pageSignups() {
     <div class="row"><div class="col-12">
       <p class="small text-secondary">${s.total} new accounts in the last 7 days, ${onProb} still on probation
         (${s.probationHours} h: no global chat and slower chat; drops and sales are allowed and a new account's sales are watched, OT3-1102).
-        Sign-ups refused since ${fmtTs(s.processSince)}: ${raw(refused)}</p>
+        Sign-ups refused since ${fmtTs(turned.since)}: ${raw(refused)}</p>
     </div><div class="col-lg-6">
       ${raw(table('New accounts, last 7 days', 'bi-person-plus', ['Created', 'Account', 'Status', 'Last address'], acctRows, 'No new accounts.', 4))}
     </div><div class="col-lg-6">

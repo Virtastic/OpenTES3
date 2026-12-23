@@ -44,7 +44,8 @@
 //   GET  /admin/api/worldmap           [moderator] the live map's background image (land records)
 //   GET  /admin/api/economy            [moderator] gold sources/sinks, top item movers (OT3-192)
 //   GET  /admin/api/itemsources        [moderator] characters with unexplained item increases (OT3-278)
-//   GET  /admin/api/signups?days=      [moderator] new accounts, probation, limiter, shared IPs, bans (OT3-192)
+//   GET  /admin/api/signups?days=      [moderator] new accounts, probation, shared IPs, bans (OT3-192)
+//   GET  /admin/api/signups/refused    [moderator] sign-ups refused by this process, by reason (finding 2131)
 //   GET  /admin/api/accounts           [moderator]
 //   POST /admin/api/accounts/role      [owner]
 //   POST /admin/api/accounts/invited   [owner]     OT3-700: mark/unmark an account invited
@@ -67,6 +68,7 @@ import type { AdminSessionStore } from '../../auth/identities';
 import type { IpRateLimiter } from '../ratelimit';
 import { clientIp, isPrivateAddress, redirect, type HttpRoute } from '../http';
 import { log, logWindow } from '../../log';
+import { metrics } from '../../metrics';
 import { json, readJson } from './util';
 import { gate, passwordLogin, passwordProblem, resolveAuth, totpFailureWindows, type LoginDeps } from './auth';
 import { serveWebFile } from './static';
@@ -1158,6 +1160,15 @@ export function adminRoutes(deps: AdminDeps) {
     if (method === 'GET' && path === '/admin/api/signups' && deps.signups) {
       if (!await gate(req, res, auth, 'moderator')) return true;
       json(res, 200, deps.signups(Number(url.searchParams.get('days') ?? 7)));
+      return true;
+    }
+
+    // Finding 2131: sign-ups are refused where people sign in, which on the live server is the front door and not the
+    // world. So this one is asked of the process the page came from, and it is no part of the world's answer above.
+    if (method === 'GET' && path === '/admin/api/signups/refused') {
+      if (!await gate(req, res, auth, 'moderator')) return true;
+      json(res, 200, { since: new Date(Date.now() - process.uptime() * 1000).toISOString(), refused: Object.fromEntries(
+        ['invite_required', 'invite_locked', 'signup_limited', 'email_unverified', 'registration_disabled'].map((reason) => [reason, metrics.signupRefused.get({ reason }) ?? 0])) });
       return true;
     }
 

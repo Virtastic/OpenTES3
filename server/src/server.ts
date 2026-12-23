@@ -2882,8 +2882,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return { since: new Date(startedAt).toISOString(), gold: rows, topItems: metrics.itemMovers.topItems() };
     },
     // OT3-192: the Signups & abuse page. Accounts made lately and who is still on H2 probation,
-    // sign-ups the per-address limiter refused (this process), addresses shared across
-    // accounts (OT3-186 login history), and the live bans.
+    // addresses shared across accounts (OT3-186 login history), and the live bans.
     signups: (days) => {
       const now = Date.now();
       const since = now - Math.min(Math.max(1, days || 7), 90) * 86_400_000;
@@ -2894,9 +2893,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         .sort((x, y) => y.created - x.created);
       return {
         probationHours: config.limits.probationHours,
-        processSince: new Date(startedAt).toISOString(),
-        refused: Object.fromEntries(['signup_limited', 'email_unverified', 'registration_disabled']
-          .map((reason) => [reason, metrics.signupRefused.get({ reason }) ?? 0])),
         accounts: recent.slice(0, 200).map(({ a, created }) => ({
           account: a.name, username: a.username ?? null, createdAt: a.createdAt,
           probationUntil: (a.rank ?? 0) === 0 && probMs > 0 && created + probMs > now ? new Date(created + probMs).toISOString() : null,
