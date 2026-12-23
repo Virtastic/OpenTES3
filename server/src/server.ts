@@ -3660,6 +3660,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   const partyPhase = new PartyPhase({
     ...(config.rules.partyTarget === 'needed' ? { needsHere, settled: (p: Player) => !busy.inCombat(p.id) && !quests.holdsDialogue(p.id) } : {}),
+    talking: (p) => quests.holdsDialogue(p.id), // finding 2098
     players: () => roster.inWorld(),
     partyOf: (acct) => socialStore.partyOf(acct),
     anchorOf: (party) => social.phaseAnchorOf(party),

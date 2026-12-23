@@ -92,6 +92,8 @@ export interface PartyPhaseDeps {
   needsHere?: (who: Player, than: Player) => boolean;
   /** Finding 1802: neither fighting nor talking: their world may change now. */
   settled?: (p: Player) => boolean;
+  /** Finding 2098: holds a talk with somebody now. Whoever does begins to follow when it is over. */
+  talking?: (p: Player) => boolean;
 }
 
 /** Finding 1802: the member the leader's place is lent to, where, and since when they are apart. */
@@ -225,6 +227,7 @@ export class PartyPhase {
     const { next, reason } = this.wanted(p, cur, now);
     if (next) {
       if (cur && cur.anchorChar === next.anchorChar) { cur.anchorId = next.anchorId; cur.lostAt = next.lostAt; return; }
+      if (!cur && this.deps.talking?.(p)) return; // finding 2098: whom they speak to may be dead or elsewhere in that world
       this.follows.set(p.id, next);
       const party = this.deps.partyOf(p.accountKey);
       const wasAnchor = party !== undefined && this.lastAnchor.get(party.id) === p.accountKey;
