@@ -49,6 +49,12 @@ Typed lines go on the page **Players**, card **Anything else**, then **Run**; th
 | **The site is down** | Try a phone without Wi-Fi: if it opens there, it is your line. Else wait five minutes, it starts again by itself after a crash. Then call |
 | **The helper asks for a restart** *(owner)* | `restart 5 -- back in a few minutes` warns everybody for five minutes; `restart cancel` stops it |
 
+**A quest thing is gone after somebody tried to put it down.** Such things cannot be put on the ground; on a bad line one can vanish for good. Ask
+them first to look where they tried it. *(owner)* **Logs**, **the world**, type `bound_drop_refused`, press Enter: the line with their name also has the
+thing's id, after `recordId=`. (That line comes with every such try; alone it means nothing.) Then, on **Players**, `inventory "Their Name" the_id`: the thing
+with `x1` behind it means they still have it, stop here; `0 stack(s)` means it is gone. Then `restoreitem "Their Name" the_id 1 live lost when put down`
+gives it back, once. They need not leave.
+
 ## Call the helper at once
 
 - The site or the dashboard is down for more than five minutes, or **World** is red.
