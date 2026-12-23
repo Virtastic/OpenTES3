@@ -12,6 +12,8 @@
 //    Wayland compositor (weston) gives it one, on the box's GPU. A WebGL2 run is what a Linux player gets.
 //  - Firefox sets prefs of its own for every driven browser (remote.prefs.recommended): among them the "this page is
 //    slowing down Firefox" bar is off. That bar cannot be tested here.
+//  - FIREFOX_PREFS='{"name":value}' adds prefs for one run and says so in the log, to tell suspects apart:
+//    {"media.cubeb.force_null_context":true} is a run in which Firefox never opens a sound device.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readdirSync, readFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -45,7 +47,8 @@ async function wayland(env) {
 /** Starts Firefox on `profile`. The child is a process group of its own, as Chrome is. */
 export async function spawnFirefox({ profile, webgpu, prefs = {}, env = process.env }) {
   mkdirSync(profile, { recursive: true });
-  const all = { ...PREFS.always, ...(webgpu ? PREFS.webgpu : PREFS.webgl2), ...prefs };
+  const all = { ...PREFS.always, ...(webgpu ? PREFS.webgpu : PREFS.webgl2), ...prefs, ...JSON.parse(env.FIREFOX_PREFS || '{}') };
+  if (env.FIREFOX_PREFS) console.log('[harness] firefox: prefs for this run only: ' + env.FIREFOX_PREFS);
   writeFileSync(join(profile, 'user.js'), Object.entries(all).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});\n`).join(''));
   const screen = await wayland(env);
   const p = spawn(env.FIREFOX_BIN || 'firefox', ['--profile', profile, '--no-remote', '--remote-debugging-port=0', 'about:blank'], {

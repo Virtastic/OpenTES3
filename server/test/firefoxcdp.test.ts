@@ -109,6 +109,20 @@ test('firefox: a WebGPU run has a display too, because the page needs WebGL2 in 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// The stop at the first key: whether the sound does it can only be told by a run without a sound device.
+test('firefox: FIREFOX_PREFS adds prefs for one run and nothing when it is not set', { skip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ffprefs-')), bin = (name: string, body: string) => { const f = join(dir, name); writeFileSync(f, '#!/bin/sh\n' + body); chmodSync(f, 0o755); return f; };
+  const env = { ...process.env, WESTON_BIN: bin('weston', 'touch "$XDG_RUNTIME_DIR/omw"; exec sleep 5\n'), FIREFOX_BIN: bin('firefox', 'exit 0\n') };
+  const { spawnFirefox } = await load(), prefs = async (name: string, more: Record<string, string>) => {
+    await spawnFirefox({ profile: join(dir, name), webgpu: true, env: { ...env, FIREFOX_PREFS: '', ...more } }); return readFileSync(join(dir, name, 'user.js'), 'utf8'); };
+  try {
+    assert.doesNotMatch(await prefs('a', {}), /cubeb/);
+    const js = await prefs('b', { FIREFOX_PREFS: '{"media.cubeb.force_null_context":true}' });
+    assert.match(js, /user_pref\("media\.cubeb\.force_null_context", true\);/);
+    assert.match(js, /user_pref\("dom\.webgpu\.enabled", true\);/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 // Firefox once died on its own right after the first world picture, and nothing said where: its recorder was switched off.
 test('firefox: a browser that crashes leaves its dump beside the logs and says which module', { skip }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ffcrash-')), bin = (name: string, body: string) => { const f = join(dir, name); writeFileSync(f, '#!/bin/sh\n' + body); chmodSync(f, 0o755); return f; };
