@@ -1256,7 +1256,9 @@ export class ContentTable {
       && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true) || orders(journal).some(elsewhere);
     if (lines.length === 0 && !tooSoon) return false;
     const theKills = (q: string): boolean => kills.some((k) => k.quest === q) && fighters.some((f) => on(f, q));
-    if (keepNeeded && lines.some(([q]) => on(journal, q) && !theKills(q)) && (asked || this.questItemsCarriedBy(id).length === 0)) return true;
+    // A quest of the friend's that wants this death itself is no other quest, unless the person has a word for them there right now.
+    const ordered = (q: string): boolean => orders(journal).some((k) => k.quest === q);
+    if (keepNeeded && lines.some(([q, lo]) => on(journal, q) && !theKills(q) && (at(q) >= lo || !ordered(q))) && (asked || this.questItemsCarriedBy(id).length === 0)) return true;
     if (orders(journal).some((k) => !elsewhere(k) && journal[k.quest]! >= (k.asks ?? 0) && (fighters.some((f) => on(f, k.quest))
       || (k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo))))) return false;
     if (asked) return true;

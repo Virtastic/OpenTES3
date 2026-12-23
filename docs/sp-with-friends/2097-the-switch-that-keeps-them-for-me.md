@@ -21,7 +21,10 @@
 
 ## How far it goes
 
-- Without the switch the friend loses the person in 260 combinations of person, killing quest and other quest they have begun (68 people, retail tables). With it, in none.
+- Without the switch the friend loses the person in 260 combinations of person, killing quest and other quest they have begun (68 people, retail tables). With it, nobody is lost who has a
+  word for the friend that can be said now. Four are still lost at an early step, where their only word comes later in a quest that wants their death as well: Falco (CO_12 10, 20), Graring (CO_8 10, 30),
+  Gamin Girith (CO_3 10), Trebonius (MS_Apologies 1).
+- A friend with one quest only is not touched by the switch. The first version kept four people for them for a later line of the very quest that wants the death; found in review, mended.
 - **Not covered: a quest the friend has not begun.** The rule reads the journal, and nothing in it says that they will want Baladas for the council one day. 72 people can still be lost that way.
 - Not kept: somebody killed without an order whose body carries a quest item. In the retail tables no begun quest is lost by that.
 - Whoever strikes a blow themselves, or began the fight by their own answer, has killed them, whatever they still needed.

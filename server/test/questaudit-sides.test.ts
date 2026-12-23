@@ -108,6 +108,27 @@ test("finding 2094: Toralf and his men stay for a friend who has not armed them 
   assert.equal(t.storyKills['tadera andules'][0].from, undefined, 'a body that is found, not a death that is heard once');
 });
 
+// Finding 2097, from the review: with one quest only there is no other one that needs the person (Im-Kilaya, Sosia Caristiana, Rigmor
+// Halfhand and Gamin Girith were kept for a later line of the quest that wants them dead). And a word they have for the friend now is never lost.
+test('finding 2097: the switch changes nothing for a friend with one quest; with two, a word that can be said now is kept', { skip }, async () => {
+  const { t, table } = await data(), changed = new Set<string>(), lost = new Set<string>(), later = new Set<string>();
+  const going = (q: string): number[] => (t.quests[q]?.stages ?? []).filter((s: number) => s > 0 && !table.effectTables?.questFinishing?.get(q)?.has(s));
+  for (const [who, kills] of Object.entries<any>(t.storyKills)) {
+    const talk: [string, number, number][] = t.talk[who] ?? [], quests = new Set<string>([...kills.map((k: any) => k.quest), ...talk.map((r) => r[0])]);
+    for (const k of kills) for (const ks of going(k.quest).filter((s) => s < k.index && s >= (k.from ?? 0))) for (const q of quests) for (const s of going(q)) {
+      const killer = [{ [k.quest]: ks }];
+      if (table.storyGoesOnWith(who, { [q]: s }, killer) !== table.storyGoesOnWith(who, { [q]: s }, killer, false, undefined, true)) changed.add(`${who} | ${q} ${s}`);
+      if (q === k.quest || table.questItemsCarriedBy(who).length > 0 || !talk.some(([x, , hi]) => x === q && s <= hi)) continue;
+      if (table.storyGoesOnWith(who, { [q]: s, [k.quest]: ks }, killer, false, undefined, true)) continue;
+      (talk.some(([x, lo, hi]) => x === q && lo <= s && s <= hi) ? lost : later).add(`${who} | ${q} ${s}, both on ${k.quest}`);
+    }
+  }
+  assert.deepEqual([...changed].slice(0, 12), [], `${changed.size} changed`);
+  assert.deepEqual([...lost].slice(0, 12), [], `${lost.size} lost`);
+  // Still shared: only a later line, in a quest that wants the death itself.
+  assert.deepEqual([...new Set([...later].map((x) => x.split(',')[0]!.replace(/ \d+$/, '')))].sort(), ['falco galenus | co_12', 'gamin girith | co_3', 'graring | co_8', 'trebonius artorius | ms_apologies']);
+});
+
 // Finding 2097 ([rules] partyKill = "needed"): both have the order, the friend has begun another quest that needs the person's word.
 test('finding 2097: with the switch, nobody is taken from a friend whose other quest still needs them; without it, or without such a quest, as before', { skip }, async () => {
   const { t, table } = await data(), taken: string[] = [], people = new Set<string>();
