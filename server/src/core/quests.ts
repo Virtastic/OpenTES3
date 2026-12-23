@@ -223,6 +223,8 @@ export interface QuestCtx {
   peerFor?(cellKey?: string): Player | undefined;
   /** Every region peer, for world-wide facts (globals). */
   allPeers?(): Player[];
+  /** Finding 2004 (worldstate.ts). */
+  finePaid?(player: Player, quest?: Record<string, { foe?: string }>): void;
   // Who simulates a cell (worldstate.ts): the holder hears its cells wherever it stands.
   holderOf?(cellKey: string): number | undefined;
   /** OT3-278 (dialogue F6) / OT3-790: is this NPC fighting the talker ('combat': refused), fighting
@@ -3374,6 +3376,7 @@ export class Quests {
     const body = { byId: player.id, ...this.charKey(player) };
     const peers = this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined);
     for (const pr of peers) pr.peer.sendEvent('CrimeCleared', body);
+    this.ctx.finePaid?.(player, this.ctx.players.getCached(player.charId)?.calledOut); // finding 2004: the fights that wait for the next simulator
   }
 
   private crime(player: Player, body: LTable): void {

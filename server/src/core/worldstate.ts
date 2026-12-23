@@ -4887,6 +4887,17 @@ export class WorldState {
     if (foe === undefined) return owes ? { combat: who!, pursue: true, crime: true, again: true } : undefined;
     return { combat: foe, again: true, ...(owes ? { crime: true } : {}) };
   }
+  /** Finding 2004: this player's fine is paid. A simulator that is up ends the fights over it itself and reports that. A fight whose
+   *  simulator is gone waits here for the next one, which would be told to go on with it and that no fine is about it: over, as it
+   *  would be had they paid after it was told. Not a fight with them that a quest's script ordered (`quest`, finding 1378; `foe`: one with somebody else). */
+  finePaid(player: Player, quest?: Record<string, { foe?: string }>): void {
+    for (const [key, foe] of [...this.combatOf]) {
+      const by = this.fightToldBy.get(key);
+      if (foe !== player.id || (by !== undefined && this.roster.get(by) !== undefined) || (quest?.[key] && quest[key].foe === undefined)) continue;
+      this.combatOf.delete(key);
+      log('info', 'actor.fight_paid_off', { player: player.name, key });
+    }
+  }
   // THE COMPANION SURVIVES THE WORLD'S RESTART. replayFollows only ever helped a restarted
   // PEER; a restarted world process had an empty map and every companion stood where it was
   // left. The claims live in the doc of the cell the companion stands in (storeFollow, written

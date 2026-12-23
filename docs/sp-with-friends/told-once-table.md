@@ -66,11 +66,12 @@ Both run on one machine. Something is lost here only when the simulator goes dow
 | `QuestSpawn` | a quest's own creature | asked again (889) (T) | nothing |
 | `ActorDeath`, `PeerMurder`, `PeerKnockout`, `ActorFought` | what happened in a fight | nothing: the fight stands where the last picture had it, up to 5 s earlier (R) | the last blows |
 | `AvatarRestore`, `AvatarResurrect`, `FollowersRest` | the bars of the player's body, a companion's rest | the body is made new from the record; the companion's rest is lost (R) | a companion's healing of one night |
-| `CrimeCleared` | the fine is paid | not looked at for a simulator that is down in that moment | |
+| `CrimeCleared` | the fine is paid | **was nothing** while no simulator was up; finding 2004: the fights that wait for the next one are over (T) | a witness fought on, and no fine ended it |
 
 ## Left open
 
 - **Reloaded on a dead line:** what was done to things in those seconds did not happen, on both sides. The quest steps are kept.
 - **Taken from an open window, heard, and the page reloaded in that instant** before the next message: gone from the world and in no pack (finding 2002).
 - **The server killed outright** forgets what waits in memory only: the last trip (2000), the steps kept for a friend (1560). A stop in order writes 1562's file.
-- **`CrimeCleared`** with no simulator up: see above.
+- **A server that was started again** knows of no fight any more: a bystander can get the greeting of a fight they only watched (finding 2003, OT3-3268).
+- **A fine paid to a simulator that has just died** and is still thought to be up: the fight is told to the next one (finding 2004).

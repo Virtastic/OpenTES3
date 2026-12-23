@@ -72,6 +72,41 @@ test('on the wire: a new sim peer is told the fights and chases of the dead one,
   assert.deepEqual(claims(fresh.p), [`1:fight:-:${near.playerId}`, `4:fight:crime:${thief.playerId}`, `5:chase:crime:${thief.playerId}`]);
 });
 
+// Finding 2004: the word that a fine is paid goes to the simulators that are up. Paid while none was, the next one was told to go on
+// with the fight, and that no fine is about it: nothing the player could do would end it.
+test('on the wire: a fine paid while no simulator is up ends the fight for the next one too', async (t) => {
+  const { server, peerIn, join } = await world(t);
+  const old = await peerIn('Peer');
+  const near = await join('Near', '0,0', 0);
+  const thief = await join('Thief', '0,0', 100);
+  const debtor = await join('Debtor', '0,0', 200);
+  const at = (c: TestClient) => server.roster.get(c.playerId!)!;
+  at(thief).bounty = 25;
+  at(debtor).bounty = 40;
+  const say = (index: number, combat: number) => old.p.sendEvent('ActorAI', { cellKey: '0,0', epoch: old.epoch, ref: ref(index), combat });
+  say(1, near.playerId!);   // nothing to do with a fine
+  say(2, thief.playerId!);  // a witness; the fine is paid below
+  say(3, thief.playerId!);  // a quest's script set this one on them
+  say(4, debtor.playerId!); // still owes
+  say(5, thief.playerId!);  // a witness whom a quest's script had set on somebody else
+  old.p.sendEvent('ActorSnapshot', { cellKey: '0,0', epoch: old.epoch, actors: [1, 2, 3, 4, 5].map((i) => ({ ref: ref(i), x: i, y: 0, z: 0, rotZ: 0, hp: { c: 9, b: 9 } })) });
+  await fence(old.p, near, 'before');
+  const quest = { cell: '0,0', script: 'x', stages: {} };
+  server.playerStore.update(at(thief).charId, (doc) => { doc.calledOut = { 'c:3:0': quest, 'c:5:0': { ...quest, foe: 'somebody' } }; });
+  old.p.close();
+  await near.waitEvent('ActorAuthorityInfo', (v) => (v as { cellKey: string; holderId?: number }).cellKey === '0,0'
+    && (v as { holderId?: number }).holderId === undefined);
+
+  at(thief).lastDialogueAt = Date.now(); // the guard they paid
+  thief.sendEvent('CrimeUpdate', { bounty: 0, base: 25 });
+  await fence(thief, near, 'paid');
+  assert.equal(at(thief).bounty, 0);
+
+  const fresh = await peerIn('Peer2');
+  await fence(near, fresh.p, 'after');
+  assert.deepEqual(claims(fresh.p), [`1:fight:-:${near.playerId}`, `3:fight:-:${thief.playerId}`, `4:fight:crime:${debtor.playerId}`]);
+});
+
 test('on the wire: an engine that reported the fight itself is not told it again when the cell wakes up', async (t) => {
   const { server, peerIn, join } = await world(t);
   const { p, epoch } = await peerIn('Peer');
