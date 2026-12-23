@@ -65,6 +65,17 @@ function M.sig(v)
     return table.concat({ v.title, v.line, tostring(v.dim) }, '|')
 end
 
+-- Finding 2261: NOBODY GETS UP WITH THE THING THAT KILLED THEM IN THEIR HAND. Keening and Sunder take 50 to 125 health a second
+-- from whoever holds one without Wraithguard (ouch_keening, ouch_sunder). The original ends there and an earlier save has it
+-- out of the hand. Here the respawn stood the player up with it, and they died again a second or two later, at every respawn.
+M.DEADLY = { keening = true, sunder = true }
+M.GUARDS = { wraithguard = true, wraithguard_jury_rig = true }
+--- Is the weapon in hand one that kills its bearer, with no Wraithguard on? (record ids, nil = nothing there)
+function M.deadlyInHand(weaponId, gauntletId)
+    return M.DEADLY[string.lower(tostring(weaponId or ''))] == true
+        and M.GUARDS[string.lower(tostring(gauntletId or ''))] ~= true
+end
+
 -- env = { now(), text(code, args), render(view), hide(),
 --         getSwitch(name) -> bool|nil, setSwitch(name, on), closeMode(mode), mirror(state)?,
 --         layDown()? (a resumed wait: the body, if standing, dies again) }

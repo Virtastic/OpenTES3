@@ -2856,6 +2856,14 @@ local script = {
             downedState.flush()
             pcall(downedUi.death.onResurrect) -- OT3-1076: up again: the notice closes, the controls come back
             if data and data.restoreHp then
+                pcall(function() -- finding 2261: it goes back into the pack
+                    local worn, S = types.Actor.getEquipment(self), types.Actor.EQUIPMENT_SLOT
+                    local function id(slot) return worn[slot] and worn[slot].recordId end
+                    if require('scripts.mp.deathwait').deadlyInHand(id(S.CarriedRight), id(S.LeftGauntlet)) then
+                        worn[S.CarriedRight] = nil
+                        types.Actor.setEquipment(self, worn)
+                    end
+                end)
                 local d = types.Actor.stats.dynamic
                 d.health(self).current = d.health(self).base
                 d.magicka(self).current = d.magicka(self).base
