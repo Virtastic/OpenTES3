@@ -12,16 +12,22 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MW } from './esmfacts';
 import { MANIFEST, TestClient, tmpDataDir } from './helpers';
-import { groupWorld, until, eventsOf, GROUP_CELL, type Friend } from './partygroup';
+import { contentRef, groupWorld, until, eventsOf, GROUP_CELL, type Friend } from './partygroup';
 
 export type Route = [string, number[]][];
 type Pack = Record<string, number>;
-interface Quest { stages: number[]; items?: Record<string, Pack>; topics?: Record<string, string[]>; raises?: Record<string, Pack> }
+interface Quest { stages: number[]; items?: Record<string, Pack>; topics?: Record<string, string[]>; raises?: Record<string, Pack>;
+  standing?: Record<string, { rep?: Pack; raise?: string[]; join?: string[] }> }
 
 /** A THIRD FRIEND ON A BAD LINE (pass 206): one page from the first step to the last, whose line dies at every step. The friend's
  *  gift goes into the dead line, or it lands and the word of it does not, or both do and only the pack is missing. All the
  *  while they play on: they sell and pay with the gold they hold. The page is a model of the game's own rules at a warm resume
- *  (global.lua restoreTick, reconcile.lateGives, identity.lua lateRaises, the outbox). */
+ *  (global.lua restoreTick, reconcile.lateGives, identity.lua lateRaises, the outbox).
+ *  Pass 207: they are also in the guilds the route works for and earn a point of their own at every step, fall ill and are
+ *  cured by a friend, steal, are seen by the simulator, and pay the guard, all of it on that line (1383, 1385, 1440). */
+const GUILDS = ['fighters guild', 'mages guild', 'thieves guild', 'temple'];
+interface Standing { rank: number; rep: number }
+interface Life { fac: Record<string, Standing>; gifts: Record<string, string[]>; book: Set<string>; bounty: number; base: number }
 interface BadLine { f: Friend; token: string; pack: Pack; nums: Pack; had: Set<string>; seq: number; unacked: { seq: number; name: string; body: Record<string, unknown> }[]; read: number; gold: number }
 
 export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ step: number; own: number }> {
@@ -48,6 +54,14 @@ export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ st
     f.c.sendEvent('PlayerAttributes', { strength: n['attributes:strength']! });
     f.c.sendEvent('PlayerSkills', { mercantile: n['skills:mercantile']!, axe: n['skills:axe']! });
     f.c.sendEvent('PlayerLevel', { level: 1, reputation: n['reputation']! });
+  };
+  const standingOf = (row: Quest, stage: number, to: Record<string, Standing>): string[] => {
+    const st = row.standing?.[String(stage)];
+    if (!st) return [];
+    for (const f of st.join ?? []) if (!((to[f]?.rank ?? 0) > 0)) to[f] = { rank: 1, rep: to[f]?.rep ?? 0 };
+    for (const [f, n] of Object.entries(st.rep ?? {})) if ((to[f]?.rank ?? 0) > 0) to[f]!.rep += n;
+    for (const f of st.raise ?? []) if ((to[f]?.rank ?? 0) > 0) to[f]!.rank++;
+    return [...new Set([...(st.join ?? []), ...Object.keys(st.rep ?? {}), ...(st.raise ?? [])])].filter((f) => to[f] !== undefined);
   };
   for (const f of [a, b]) { nums.set(f, { ...START }); tell(f); await until(() => JSON.stringify(numsOf(f)) === JSON.stringify(START), `${f.name}'s numbers`); }
   const wantNums: Pack = { ...START };
@@ -87,8 +101,43 @@ export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ st
       const v = e.value as { k: string; recordId: string; count: number; add: Pack };
       if (e.name === 'AdminGive') { c.had.add(v.k); gain(v.recordId.toLowerCase(), v.count, heard); }
       if (e.name === 'SelfRaise') { c.had.add(v.k); add(c.nums, v.add); }
+      if (e.name === 'FactionUpdate') guildNews(e.value as GuildNews, heard);
+      if (e.name === 'SelfSpells') {
+        const b = e.value as { add?: string[]; remove?: string[] };
+        for (const s of b.add ?? []) life.book.add(s);
+        for (const s of b.remove ?? []) if (life.book.delete(s)) say('PlayerSpellbook', { add: [], remove: [s] }, heard);
+      }
+      if (e.name === 'PlayerCrime') { // global.lua: the record, and what we have not told yet
+        const total = (e.value as { total: number }).total, unsent = life.bounty - life.base;
+        life.base = total; life.bounty = total + unsent;
+        sayBounty(life.bounty, heard);
+      }
+      if (e.name === 'CrimeUpdate') life.bounty = life.base = (e.value as { bounty: number }).bounty;
     }
     c.read = c.f.c.inbox.events.length;
+  };
+  const guilds = (): Record<string, Standing> => Object.fromEntries(GUILDS.map((g) => [g, { rank: 2, rep: 10 }]));
+  const life: Life = { fac: guilds(), gifts: {}, book: new Set(['fireball']), bounty: 0, base: 0 };
+  const wantFac = guilds(); // what the steps give, and the points of their own
+  let law = 0; // what they are wanted for, whoever knows of it
+  w.server.playerStore.update(c.f.charId, (d) => { d.factions = Object.fromEntries(GUILDS.map((g) => [g, { rank: 2, reputation: 10 }])); });
+  const sayGuild = (f: string, heard: boolean): void => say('FactionUpdate', { factionId: f, rank: life.fac[f]!.rank, reputation: life.fac[f]!.rep, had: life.gifts[f] ?? [] }, heard);
+  const sayBounty = (level: number, heard: boolean): void => { life.bounty = level; say('CrimeUpdate', { bounty: level, base: life.base }, heard); life.base = level; };
+  type GuildNews = { factionId: string; rank: number; reputation?: number; add?: { k: string; rank?: number; reputation?: number; join?: boolean } };
+  /** quests.lua MP_FactionUpdate: a credit once, on what the page has; anything else as it stands. */
+  const guildNews = (v: GuildNews, heard: boolean): void => {
+    const f = v.factionId, mine = life.fac[f];
+    if (v.add) {
+      if (c.had.has(v.add.k)) return;
+      c.had.add(v.add.k);
+      life.gifts[f] = [...(life.gifts[f] ?? []), v.add.k].slice(-8);
+      if (mine && (mine.rank > 0 || v.add.join)) {
+        life.fac[f] = { rank: Math.max(mine.rank, 1) + (v.add.rank ?? 0), rep: mine.rep + (v.add.reputation ?? 0) };
+        if (life.fac[f]!.rank !== v.rank || life.fac[f]!.rep !== (v.reputation ?? 0)) sayGuild(f, heard);
+        return;
+      }
+    }
+    life.fac[f] = { rank: v.rank, rep: v.reputation ?? 0 };
   };
   const given = new Set<string>(); // every gold the server ever sent, seen or not
   const goldSent = (): void => {
@@ -110,12 +159,28 @@ export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ st
     goldSent(); // what came on the old line since
     c.f.c = conn; c.f.id = me.id; c.f.me = me; c.token = hi['sessionToken'] as string; c.read = 0;
     w.awake(c.f);
-    const r = (hi['playerRecord'] ?? { invSrv: [] }) as { inventory?: { id: string; n: number }[]; invSrv: string[]; gives?: { k?: string; id: string; n: number; line?: boolean }[]; raises?: { k: string; add: Pack }[] };
+    const r = (hi['playerRecord'] ?? { invSrv: [] }) as { inventory?: { id: string; n: number }[]; invSrv: string[]; gives?: { k?: string; id: string; n: number; line?: boolean }[]; raises?: { k: string; add: Pack }[];
+      factions?: Record<string, { rank: number; reputation?: number }>; standings?: { k: string; factionId: string; add: GuildNews['add'] }[]; spells?: string[]; spellsGone?: string[]; bounty?: number };
     if (cold) { c.pack = Object.fromEntries((r.inventory ?? []).map((i) => [i.id.toLowerCase(), i.n])); c.nums = numsOf(c.f); }
     for (const id of r.invSrv) c.pack[id] = r.inventory?.find((i) => i.id.toLowerCase() === id)?.n ?? 0;
     const applied = (hi['serverFlags'] as { oseq?: number } | undefined)?.oseq ?? me.oseqApplied ?? 0;
     c.unacked = c.unacked.filter((e) => e.seq > applied);
+    // quests.lua restoreStanding: the record's, but for what is still waiting here; then the credits this page has not had.
+    const waits = (name: string, f?: string) => c.unacked.filter((e) => e.name === name && (f === undefined || e.body['factionId'] === f)).at(-1)?.body;
+    for (const [f, st] of Object.entries(r.factions ?? {})) if (!waits('FactionUpdate', f)) life.fac[f] = { rank: st.rank, rep: st.reputation ?? 0 };
+    if (r.bounty !== undefined && !waits('CrimeUpdate')) life.bounty = life.base = r.bounty;
     for (const e of c.unacked) conn.sendEvent(e.name, { ...e.body, oseq: e.seq });
+    for (const g of r.standings ?? []) {
+      const st = r.factions?.[g.factionId], mine = waits('FactionUpdate', g.factionId);
+      if (!st || c.had.has(g.k)) continue;
+      if (!mine || (mine['had'] as string[]).includes(g.k)) { c.had.add(g.k); life.gifts[g.factionId] = [...(life.gifts[g.factionId] ?? []), g.k].slice(-8); continue; }
+      guildNews({ factionId: g.factionId, rank: st.rank, ...(st.reputation !== undefined ? { reputation: st.reputation } : {}), add: g.add! }, true);
+      const now = life.fac[g.factionId]!;
+      if (now.rank !== mine['rank'] || now.rep !== mine['reputation']) sayGuild(g.factionId, true);
+    }
+    // identity.lua keepLiveSheet: the page's own book, less what the server took out, and what the record has more.
+    for (const s of r.spellsGone ?? []) if (!(r.spells ?? []).includes(s) && life.book.delete(s)) say('PlayerSpellbook', { add: [], remove: [s] }, true);
+    for (const s of r.spells ?? []) if (!waits('PlayerSpellbook') || !c.unacked.some((e) => e.name === 'PlayerSpellbook' && (e.body['remove'] as string[]).includes(s))) life.book.add(s);
     for (const g of r.gives ?? []) if (g.k && !c.had.has(g.k)) { c.had.add(g.k); if (!cold && !r.invSrv.includes(g.id.toLowerCase())) gain(g.id.toLowerCase(), g.n, true); }
     for (const u of r.raises ?? []) if (!c.had.has(u.k)) { c.had.add(u.k); if (!cold) add(c.nums, u.add); }
   };
@@ -134,6 +199,7 @@ export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ st
   await redial();
   w.party(a, c.f);
   await declareC('the start');
+  say('PlayerSpellbook', { add: ['fireball'], remove: [] }, true);
   let step = 0, own = 0;
   for (const [quest, route] of ROUTE) for (const stage of route) {
     const what = `${quest} ${stage}`, row = table[quest]!;
@@ -142,6 +208,10 @@ export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ st
     add(wantNums, ups);
     w.awake(a); w.awake(b);
     add(engine.get(a)!, gives); add(nums.get(a)!, ups); // the line's own result, on the page that talks
+    // Cael, the line still good: ill at every other step, and stopped by a guard at every fourth, wanted since the ones before.
+    const way = step % 4, ill = step % 2 === 0, fine = step % 5 === 3 && law > 0;
+    if (ill) { life.book.add('ataxia'); say('PlayerSpellbook', { add: ['ataxia'], remove: [] }, true); await until(() => doc(c.f).spells?.includes('ataxia') === true, `${what}: Cael is ill`); }
+    if (fine) { w.peer.sendEvent('PlayerArrest', { id: c.f.id, guard: contentRef(300) }); await c.f.c.waitEvent('PlayerArrest'); }
     a.c.sendEvent('JournalEntry', { questId: quest, index: stage });
     declare(a); tell(a);
     want.journal[quest] = stage;
@@ -163,7 +233,6 @@ export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ st
     }
     if (Object.keys(gives).length > 0) await until(() => JSON.stringify(questItems(packOf(a))) === JSON.stringify(questItems(want.items)), `${what}: Avis's pack`).catch(() => assert.deepEqual(questItems(packOf(a)), questItems(want.items), `${what}: Avis's pack`));
     // Cael: credited beside them, or does it later; the line dies in one of four ways, and the gold moves meanwhile.
-    const way = step % 4;
     if (doc(c.f).journal?.[quest] === stage) {
       await until(() => eventsOf(c.f.c, 'JournalEntry').some((e) => e['questId'] === quest && e['index'] === stage), `${what}: Cael is told`);
       for (const [id, n] of Object.entries(gives)) await until(() => eventsOf(c.f.c, 'AdminGive').some((e) => e['recordId'] === id && e['count'] === n), `${what}: Cael's ${id}`);
@@ -171,11 +240,19 @@ export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ st
       add(c.nums, ups);
       say('JournalEntry', { questId: quest, index: stage }, way > 1);
       for (const [id, n] of Object.entries(gives)) gain(id.toLowerCase(), n, way > 1);
+      for (const f of standingOf(row, stage, life.fac)) sayGuild(f, way > 1);
     }
+    standingOf(row, stage, wantFac);
+    if (ill) { w.peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: c.f.id, spellsRemove: ['ataxia'] }] }); await until(() => doc(c.f).spells?.includes('ataxia') === false, `${what}: a friend cures Cael`); }
+    if (step % 3 === 2) { const was = doc(c.f).bounty ?? 0; w.peer.sendEvent('PlayerCrime', { id: c.f.id, bounty: 40, kind: 'assault' }); law += 40; await until(() => doc(c.f).bounty === was + 40, `${what}: Cael is seen`); }
     if (way > 0) hear(way > 1); // 1: it landed, and the word of it is lost. 0: it never landed.
     const paid = step % 3 === 0 ? Math.min(35, c.pack['gold_001'] ?? 0) : 0;
     if (paid) { c.pack['gold_001']! -= paid; c.gold -= paid; } // a trainer: the server hears of it with the pack
     if (step % 3 === 1) { gain('gold_001', 25, way > 1); c.gold += 25; }
+    const guild = GUILDS[step % GUILDS.length]!; // a point of their own
+    life.fac[guild]!.rep++; wantFac[guild]!.rep++; sayGuild(guild, way > 1);
+    if (step % 3 === 1) { law += 5; sayBounty(life.bounty + 5, way > 1); } // a theft
+    if (fine) { law -= life.bounty; sayBounty(0, way > 1); }
     if (way === 3) await declareC(what);
     await redial();
     if (step % 5 === 4) await redial(); // and once more before the pack
@@ -183,6 +260,13 @@ export async function playRoute(t: test.TestContext, ROUTE: Route): Promise<{ st
     hear(true);
     await declareC(what);
     goldSent();
+    await until(() => { hear(true); return (doc(c.f).bounty ?? 0) === law && life.bounty === law; }, `${what}: wanted for ${law}`)
+      .catch(() => assert.deepEqual([doc(c.f).bounty ?? 0, life.bounty], [law, law], `${what}: what Cael is wanted for, on the record and on the page`));
+    const facOf = (): Record<string, Standing> => Object.fromEntries(Object.entries(doc(c.f).factions ?? {}).map(([f, st]) => [f, { rank: st.rank, rep: st.reputation ?? 0 }]));
+    const same = (x: object, y: object): boolean => JSON.stringify(Object.entries(x).sort()) === JSON.stringify(Object.entries(y).sort());
+    await until(() => { hear(true); return same(facOf(), wantFac) && same(life.fac, wantFac); }, `${what}: Cael's guilds`)
+      .catch(() => { assert.deepEqual(facOf(), wantFac, `${what}: Cael's guilds, on the record`); assert.deepEqual(life.fac, wantFac, `${what}: Cael's guilds, on the page`); });
+    await until(() => { hear(true); return doc(c.f).spells?.includes('ataxia') !== true && !life.book.has('ataxia'); }, `${what}: Cael is well again`);
     assert.deepEqual(questItems(packOf(c.f)), questItems(want.items), `${what}: Cael has each thing once`);
     assert.equal(packOf(c.f)['gold_001'] ?? 0, c.gold, `${what}: Cael's gold`);
     await until(() => JSON.stringify(numsOf(c.f)) === JSON.stringify(wantNums), `${what}: Cael's points`).catch(() => assert.deepEqual(numsOf(c.f), wantNums, `${what}: Cael has each point once`));
