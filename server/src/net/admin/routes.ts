@@ -152,6 +152,8 @@ export interface AdminDeps {
   itemSourceWorst?(): unknown;
   /** The live map's background: the world drawn from the game's land records, or undefined. */
   worldMap?(): { png: Buffer; x0: number; y0: number; x1: number; y1: number; px: number } | undefined;
+  /** Finding 2071: the account keys in bans.db now, for the Accounts page. */
+  bannedAccounts?: () => string[] | Promise<string[]>;
   /** OT3-192: the Signups & abuse page (recent accounts, probation, limiter, shared IPs, bans). */
   signups?(days: number): unknown;
   gameDataDir: string;
@@ -1174,12 +1176,13 @@ export function adminRoutes(deps: AdminDeps) {
         .sort((x, y) => (y.lastPlayedAt ?? '').localeCompare(x.lastPlayedAt ?? '')).slice(0, 20));
       const cards = readCharacterCards(deps.sharedDir ?? deps.dataDir, listed.flat().map((c) => c.id));
       const enrolled = twoFactorKeys();
+      const bannedNow = new Set(await deps.bannedAccounts?.());
       const out = all.map((a, i) => ({
           name: a.name,
           username: a.username ?? null,
           rank: a.rank,
           dashboardRole: a.dashboardRole ?? null,
-          banned: !!a.banned,
+          banned: !!a.banned || bannedNow.has(a.name.toLowerCase()), // finding 2071: a ban with an end leaves no mark on the account
           twoFactor: enrolled.has(a.name.toLowerCase()) || !!a.totpSecret,
           invited: a.invitedAt !== undefined, // OT3-700
           createdAt: a.createdAt,

@@ -1428,14 +1428,11 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (!name) return usage(rec, '/unban <account|ip>');
       // No outrank check: lifting a ban takes nothing from the target.
       rec.targetKey = name; rec.targetName = name;
-      const lifted = ctx.bans.unbanAccount(name);
+      const lifted = await liftAccountBan(ctx.bans, ctx.accounts, name);
       const liftedIp = ctx.bans.unbanIp(name);
-      // Load the account first: setBanned only touches the cache, and after a restart the
-      // account is not in it — without this the ban list would say "lifted" while
-      // accounts/<name>.json still carried banned:true and every login stayed refused.
-      if (lifted && (await ctx.accounts.get(name))) ctx.accounts.setBanned(name, false);
       if (!lifted && !liftedIp) return rec.no('notfound', `"${name}" is not banned.`);
-      audit(rec, actor, 'unban', { account: lifted, ip: liftedIp });
+      if (lifted) rec.targetKey = lifted.toLowerCase();
+      audit(rec, actor, 'unban', { account: lifted !== undefined, ip: liftedIp });
       return `Unbanned ${name}${liftedIp ? ' (IP)' : ''}.`;
     },
   },
@@ -1697,6 +1694,19 @@ function looksLikeIp(s: string): boolean {
   // as a literal IP string, the roster loop matched nobody, and the operator was told it
   // worked. A real address always carries '.' or ':'.
   return /^(?=.*\.)[0-9.]+$/.test(s) || /^(?=.*[.:])[0-9a-fA-F:.]+$/.test(s);
+}
+
+/** Finding 2071: a permanent ban is TWO marks, the row in bans.db and `banned` on the account, and every sign-in reads both.
+ *  They are lifted together, here, whichever of them is left (a row alone, or a mark alone after an unban that took only the
+ *  row). `who` is an account name or a handle; the account of that very name comes first. The name that was let in again, or undefined. */
+export async function liftAccountBan(bans: Pick<BanStore, 'unbanAccount'>, accounts: AccountStore, who: string): Promise<string | undefined> {
+  for (const key of new Set([who.toLowerCase(), accounts?.keyForUsername?.(who) ?? who.toLowerCase()])) {
+    const account = await accounts?.get?.(key); // loads it: setBanned touches the cache only
+    const marked = account?.banned === true, row = bans.unbanAccount(key);
+    if (marked) accounts.setBanned(key, false);
+    if (row || marked) return account?.name ?? who;
+  }
+  return undefined;
 }
 
 /** A move the server orders, live (staff /tp /tpto /send; OT3-647: the player's own /stuck). */

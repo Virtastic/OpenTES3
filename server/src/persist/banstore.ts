@@ -120,7 +120,7 @@ export class BanStore {
   // Returns false when nothing was lifted, so the caller can say so plainly.
   unbanAccount(name: string): boolean {
     const key = name.toLowerCase();
-    if (!this.doc.accounts[key]) return false;
+    if (!this.read('account', key) && !this.doc.accounts[key]) return false; // the shared table, not the list from the start (finding 2071)
     delete this.doc.accounts[key];
     this.remove('account', key);
     return true;
@@ -133,7 +133,7 @@ export class BanStore {
   }
 
   unbanIp(ip: string): boolean {
-    if (!this.doc.ips[ip]) return false;
+    if (!this.read('ip', ip) && !this.doc.ips[ip]) return false;
     delete this.doc.ips[ip];
     this.remove('ip', ip);
     return true;

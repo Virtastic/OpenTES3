@@ -34,7 +34,7 @@ import type { AdminSessionStore } from '../auth/identities';
 import { Moderation, reportView } from '../core/moderation';
 import { gameDataDir } from '../core/gamedata';
 import { deleteAccount } from '../persist/erase';
-import { operatorRank, PLATFORM_ACTOR } from '../core/admin';
+import { liftAccountBan, operatorRank, PLATFORM_ACTOR } from '../core/admin';
 import { BanStore } from '../persist/banstore';
 import { log, logHistory } from '../log';
 import { IpRateLimiter } from '../net/ratelimit';
@@ -175,6 +175,7 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
     reports: async (limit) => ({
       reports: (await moderation.reports.list(Math.min(Math.max(1, limit || 20), 100))).map(reportView),
     }),
+    bannedAccounts: async () => { const b = new BanStore(deps.sharedDir); const names = b.listAccounts(); await b.close(); return names; },
     // Bans live in the SHARED bans.db, so lifting one needs no game: a fresh store reads
     // the db as it is now (a long-lived one would only know the bans it booted with).
     // Every other kind acts on the players of one game, and stays refused here.
@@ -183,10 +184,10 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
       // OT3-191: the world's /unban is rank 2; the platform-level one is no looser.
       if (await operatorRank(deps.accounts, by) < 2) return { ok: false, message: '/unban requires rank 2 (admin).' };
       const bans = new BanStore(deps.sharedDir);
-      const lifted = bans.unbanAccount(target);
+      const lifted = await liftAccountBan(bans, deps.accounts, target); // finding 2071: the row and the mark on the account
       await bans.close();
-      if (lifted) log('info', 'moderation.unban', { target: target.toLowerCase(), by });
-      return { ok: lifted, message: lifted ? `unban ${target}` : `${target} was not banned` };
+      if (lifted) log('info', 'moderation.unban', { target: lifted.toLowerCase(), by });
+      return { ok: lifted !== undefined, message: lifted ? `${lifted} may play again.` : `${target} was not banned` };
     },
     runCommand: async () => refuse,
     commandCatalog: () => [],
