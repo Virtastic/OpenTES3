@@ -60,6 +60,30 @@ async function hall(t: TestContext) {
   return { w, a, b, at, fact, toggles, shows, says, falls, takes };
 }
 
+test('2200: her speech and her death both missed at the door: neither is theirs, and when the leader has gone they have the fight and the Mazed Band themselves', async (t) => {
+  const { w, a, b, at, fact, shows, says, falls, takes } = await hall(t);
+  await says(a, 70); await falls(a); await says(a, 100);
+  assert.equal(await takes(a), 'ok');
+  await says(a, 110);
+  await w.walk(b, CELL); await settle(500);
+  assert.deepEqual([at(b), fact(b) === 'dead'], [50, false]);
+  await w.walk(a, OUT); await settle(2_500);
+  assert.equal(at(b), 50, 'the step after her death does not carry them over it either');
+  await shows(b); await says(b, 70);
+  await falls(b); await says(b, 100);
+  assert.deepEqual([fact(b), await takes(b)], ['dead', 'ok']);
+});
+
+test('2200: only her speech missed: they come into the fight, at 70 as the leader, and her death and the band are theirs too', async (t) => {
+  const { w, a, b, at, fact, says, falls, takes } = await hall(t);
+  await says(a, 70);
+  await w.walk(b, CELL);
+  await until(() => at(b) === 70, 'in the fight'); await settle(2_500);
+  await falls(a, b); await says(a, 100);
+  await until(() => at(b) === 100, 'the end');
+  assert.deepEqual([fact(b), await takes(b)], ['dead', 'ok']);
+});
+
 for (const [what, strikes] of [['strikes her', true], ['only watches', false]] as const) {
   test(`2205: a friend who stood too far off for their own script to show her, and ${what}: she stands in their world from 70 on, and her death and the band are theirs`, async (t) => {
     const { w, a, b, at, fact, says, falls, takes } = await hall(t);

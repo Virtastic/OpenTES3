@@ -24,7 +24,8 @@ async function play(t: test.TestContext, when: When, third: boolean) {
   for (const f of all) f.c.sendEvent('JournalEntry', { questId: 'fg_kill', index: 10 });
   await settle(600);
   const inside = all.filter((f) => f !== b);
-  if (when !== 'beside') { for (const f of inside) await w.walk(f, HALL); await settle(4000); }
+  // Longer than Quests.LEFT_MS: whoever left the yard within the last five seconds still counts as beside them for a step (finding 2202).
+  if (when !== 'beside') { for (const f of inside) await w.walk(f, HALL); await settle(5500); }
   for (const f of all) w.awake(f);
   w.blow(b, 50, 'boss');
   await until(() => w.server.forks.all().length === 1, 'the fight');
@@ -82,7 +83,7 @@ for (const inside of [false, true]) test(`finding 2380: a step the friend's talk
   w.party(a, b);
   for (const f of [a, b]) f.c.sendEvent('JournalEntry', { questId: 'q_talk', index: 10 });
   await settle(600);
-  if (inside) { await w.walk(a, HALL); await settle(4000); }
+  if (inside) { await w.walk(a, HALL); await settle(5500); } // longer than Quests.LEFT_MS, as above
   for (const f of [a, b]) w.awake(f);
   b.c.sendEvent('JournalEntry', { questId: 'q_talk', index: 20, actorRefId: 'boss' });
   await settle(600);

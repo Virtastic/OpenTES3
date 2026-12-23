@@ -308,9 +308,11 @@ export class EscortForks {
 
   private dropWait(charId: string, refKey: string): void {
     this.retryAt.delete(`${charId} ${refKey}`);
+    this.leftBy.delete(`${charId} ${refKey}`);
     if (this.deps.waits?.(charId)?.[refKey]) this.deps.setWait?.(charId, refKey, undefined);
   }
 
+  private leftBy = new Map<string, string>(); // `charId refKey` it waits for since then -> who ended the walk
   /** Finding 1600: the quest of who ended the walk went on with it, and theirs did not: the NPC still waits for them. */
   private leftBehind(): void {
     const now = this.now();
@@ -318,6 +320,8 @@ export class EscortForks {
       if (this.of(c, refKey) || this.deps.waits?.(c)?.[refKey]) return false;
       if (!this.deps.ahead?.(by, c, w.home, refKey)) return now < until;
       this.deps.setWait?.(c, refKey, w);
+      if (this.leftBy.size >= 512) this.leftBy.delete(this.leftBy.keys().next().value!);
+      this.leftBy.set(`${c} ${refKey}`, by);
       this.count('left_behind');
       log('info', 'phase.escort_left_behind', { charId: c, refKey, at: w.at?.cell ?? w.home });
       return false;
@@ -346,6 +350,9 @@ export class EscortForks {
           log('info', 'phase.escort_back_at_door', { charId: p.charId, home: w.home, refKey, was: w.at.cell });
           continue;
         }
+        // Finding 2200: they came out of the door later than that, and the step the walk ended with was kept for them: it is over for them too.
+        const by = this.leftBy.get(`${p.charId} ${refKey}`);
+        if (by !== undefined && this.deps.allFacts(by) !== undefined && !this.deps.ahead?.(by, p.charId, w.home, refKey)) { this.dropWait(p.charId, refKey); continue; }
         if (this.sameWalk(p.charId, refKey, w.walk)) { n++; continue; }
         const at = w.aside ? p.cellKey : w.at?.cell ?? w.home;
         const k = `${p.charId} ${refKey}`;

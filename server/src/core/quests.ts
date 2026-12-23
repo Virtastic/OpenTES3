@@ -265,6 +265,8 @@ export interface QuestCtx {
   comesWith?(refKey: string): { cellKey: string; stages: readonly string[] } | undefined;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
   busyOf?(player: Player): boolean;
+  /** Finding 2200: when they went through a door whose far side their page is still loading (busy.ts). */
+  atDoorSince?(player: Player): number | undefined;
   // Finding 1534: since when this player has had a window open without a break (busy.ts); undefined: none is.
   windowSince?(player: Player): number | undefined;
   // OT3-90: party accounts for an account, itself included (social.ts partyMembers).
@@ -475,7 +477,14 @@ export function presentForCredit(m: Pick<Player, 'lastInputAt' | 'lastActivityAt
 type JournalLogEntry = NonNullable<PlayerDoc['journalLog']>[number];
 type OwnLocal = { cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number };
 /** Finding 1560: a step the party took while this member's page was away, with what the writer's page said around it. */
-type MissedStep = { writer: Player; questId: string; idx: number; speaker?: string | undefined; writerWas?: number | undefined; at: number; how: 'dialogue' | 'script'; menus: Map<string, OpenMenu>; locals: OwnLocal[] };
+type MissedStep = { writer: Player; questId: string; idx: number; speaker?: string | undefined; writerWas?: number | undefined; at: number; how: 'dialogue' | 'script'; menus: Map<string, OpenMenu>; locals: OwnLocal[];
+  /** Finding 2200: the cell it was taken in, for a friend still at the door of it. */
+  where?: string | undefined;
+  /** ...and they are known to have gone through a door by then (a second one may follow). */
+  through?: boolean };
+const sameQuest = (s: { questId: string }, q: string): boolean => s.questId.toLowerCase() === q.toLowerCase();
+/** Stages from which an enemy's own script no longer brings them in, and the one their death writes. */
+const SCENES: Record<string, { from: number; falls: number }> = { tr_sothasil: { from: 70, falls: 100 } };
 /** ...and the member, as they were when it went. */
 interface Gone { charId: string; name: string; cellKey?: string | undefined; lastInputAt?: number | undefined; lastActivityAt?: number | undefined; at: number; missed: MissedStep[] }
 
@@ -1951,11 +1960,16 @@ export class Quests {
         if (g && partyNear(from, g) && presentForCredit(g, now)) this.keepStep(g, player, questId, idx, speaker, writerWas, now);
         continue;
       }
-      if (!this.creditEligible(from, m, now)) continue;
+      // Finding 2202: "Done, come on!": they were beside the writer as the word was said, and out of the door before it reached the server.
+      const left = m.prevCellKey !== undefined && now - (m.cellChangedAt ?? 0) <= Quests.LEFT_MS && partyNear(from, { cellKey: m.prevCellKey })
+        && m.system !== true && m.inChargen !== true && presentForCredit(m, now);
+      const near = left || this.creditEligible(from, m, now);
+      if (g === undefined && this.waitsAtDoor(m, near, player, questId, now)) { this.keepAtDoor(m, from, near, player, questId, idx, speaker, writerWas, now); continue; }
+      if (!near) continue;
       // In order, and after what their page still has to say itself: a step they took too on a dead line, with its reward.
       if (g?.charId === m.charId) { this.keepStep(g, player, questId, idx, speaker, writerWas, now); continue; }
       this.creditMember(player, m, questId, idx, speaker, writerWas);
-      if (stored) this.ctx.stepsCaughtUp?.(m); // the closed page cannot tell whom its line sent away
+      if (stored || left) this.ctx.stepsCaughtUp?.(m); // the closed page cannot tell whom its line sent away
     }
   }
 
@@ -1981,8 +1995,65 @@ export class Quests {
     return this.gone.size;
   }
 
-  private keepStep(g: Gone, by: Player, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, at: number): void {
+  // Finding 2200: A FRIEND WHOSE PAGE IS LOADING THE ROOM IS ON THE THRESHOLD. The leader is through the door, says the word and
+  // the quest moves; the friend clicked the same door and their page still loads for ten seconds. For the server they stand in the
+  // street, so they were nobody's company, and by the rule 'adjacent' every later step of the quest passed them by. Their page says when it
+  // goes through a door (UiBusy loading). A step taken meanwhile waits, and counts if they come out where it was taken.
+  private atDoor = new Map<string, { charId: string; name: string; missed: MissedStep[] }>(); // by character
+  static LEFT_MS = 5_000; // finding 2202: as long as what they saw there counts elsewhere (finding 1501)
+  static DOOR_KEPT_MS = 60_000; // from the step: the slowest load, and a second door behind the first
+
+  private waitsAtDoor(m: Player, near: boolean, by: Player, questId: string, now: number): boolean {
+    if (this.atDoor.get(m.charId)?.missed.some((s) => sameQuest(s, questId))) return true; // in order: behind the steps of that quest that wait already
+    const since = this.ctx.atDoorSince?.(m);
+    // Finding 2202: their click on the door may be seconds late as well. Whoever stands where the writer came from has that long to say so.
+    const behind = by.prevCellKey !== undefined && now - (by.cellChangedAt ?? 0) <= Quests.DOOR_KEPT_MS && partyNear({ cellKey: by.prevCellKey }, m);
+    return !near && (behind || (since !== undefined && now - since <= Quests.DOOR_KEPT_MS)) && m.system !== true && m.bot !== true && m.inChargen !== true && presentForCredit(m, now);
+  }
+
+  private keepAtDoor(m: Player, from: { cellKey?: string }, near: boolean, by: Player, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, now: number): void {
+    let w = this.atDoor.get(m.charId);
+    if (!w) this.atDoor.set(m.charId, w = { charId: m.charId, name: m.name, missed: [] });
+    const n = w.missed.length;
+    this.keepStep(w, by, questId, idx, speaker, writerWas, now);
+    const step = w.missed[n];
+    if (!step) { if (w.missed.length === 0) this.atDoor.delete(m.charId); return; }
+    step.where = near ? undefined : from.cellKey;
+    step.through = now - (this.ctx.atDoorSince?.(m) ?? 0) <= Quests.DOOR_KEPT_MS;
+    for (const ms of [Quests.LEFT_MS, Quests.DOOR_KEPT_MS]) guardedTimeout('step_at_door', () => { if (m.inWorld) this.arrived(m); }, ms + 50).unref();
+  }
+
+  /** They are in another cell, or a step has waited long enough: what was taken there is theirs, in order. */
+  arrived(m: Player): void {
+    const w = this.atDoor.get(m.charId);
+    if (!w) return;
+    const now = Date.now();
+    const clicked = this.ctx.atDoorSince?.(m);
+    const due: MissedStep[] = [], waits: MissedStep[] = [];
+    for (const s of w.missed) {
+      if (waits.some((x) => sameQuest(x, s.questId))) { waits.push(s); continue; }
+      const there = s.where === undefined || partyNear({ cellKey: s.where }, m);
+      if (clicked !== undefined && Math.abs(clicked - s.at) <= (clicked > s.at ? Quests.LEFT_MS : Quests.DOOR_KEPT_MS)) s.through = true;
+      if (!there && now - s.at < (s.through ? Quests.DOOR_KEPT_MS : Quests.LEFT_MS)) { waits.push(s); continue; }
+      if (!there) { log('info', 'quest.party_step_not_followed', { questId: s.questId, index: s.idx, from: s.writer.name, to: m.name }); continue; }
+      due.push(s);
+    }
+    w.missed = waits;
+    if (waits.length === 0) this.atDoor.delete(m.charId);
+    for (const s of due) this.creditMember(s.writer, m, s.questId, s.idx, s.speaker, s.writerWas, s);
+    if (due.length > 0) this.ctx.stepsCaughtUp?.(m);
+  }
+
+  private keepStep(g: Pick<Gone, 'charId' | 'name' | 'missed'>, by: Player, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, at: number): void {
     if (g.missed.length >= 32) return;
+    // Almalexia shows herself in the Clockwork City only to a journal below 70, and 100 is her death. Who was away for both would have
+    // the end without her, and her body has the only way out of the city: they see her for themselves.
+    const scene = SCENES[questId.toLowerCase()];
+    if (scene && idx >= scene.falls && (this.ctx.players.getCached(g.charId)?.journal?.[questId] ?? 0) < scene.from) {
+      log('info', 'quest.party_scene_missed', { questId, index: idx, from: by.name, to: g.name });
+      g.missed.splice(0, g.missed.length, ...g.missed.filter((s) => !sameQuest(s, questId)));
+      return;
+    }
     const writer = { id: by.id, charId: by.charId, name: by.name, accountKey: by.accountKey } as Player; // not the whole of them, for half an hour
     const q = questId.toLowerCase();
     const menus = new Map(Object.entries(this.ctx.players.getCached(writer.charId)?.openMenus ?? {}).filter(([, o]) => o.quest === q && o.stage === idx));
@@ -1993,7 +2064,7 @@ export class Quests {
   }
 
   private *missedOf(writer: string): Generator<MissedStep> {
-    for (const g of this.gone.values()) for (const s of g.missed) if (s.writer.charId === writer) yield s;
+    for (const from of [this.gone, this.atDoor]) for (const g of from.values()) for (const s of g.missed) if (s.writer.charId === writer) yield s;
   }
 
   private keepLocal(s: MissedStep, w: OwnLocal): void {
@@ -2810,13 +2881,16 @@ export class Quests {
   /** OT3-278: a character left the world: the story values the peer holds for them are reset. */
   onCharacterLeft(player: Player): void {
     if (player.system === true || !player.charId) return;
+    // Finding 2200: they come back in front of the door they were in. What was taken at their side and waited in order is theirs all the same.
+    const beside = (this.atDoor.get(player.charId)?.missed ?? []).filter((s) => s.where === undefined);
+    this.atDoor.delete(player.charId);
     if (player.bot === true || player.inChargen === true) this.gone.delete(player.accountKey);
     else { // finding 1560
       const before = this.gone.get(player.accountKey);
       const kept = before?.charId === player.charId ? before : undefined;
       const { charId, name, cellKey, lastInputAt, lastActivityAt } = player;
       // Gone again before the page had said its cell: they stand where they stood.
-      if (!kept || cellKey !== undefined) this.gone.set(player.accountKey, { charId, name, cellKey, lastInputAt, lastActivityAt, at: kept?.missed.length ? kept.at : Date.now(), missed: kept?.missed ?? [] });
+      if (!kept || cellKey !== undefined || beside.length > 0) this.gone.set(player.accountKey, { charId, name, cellKey, lastInputAt, lastActivityAt, at: kept?.missed.length || beside.length ? kept?.at ?? Date.now() : Date.now(), missed: [...kept?.missed ?? [], ...beside] });
       if (this.gone.size > 512) for (const [k, g] of this.gone) if (Date.now() - g.at > (g.missed.length > 0 ? Quests.MISSED_KEPT_MS : PARTY_CREDIT_AFK_MS)) this.gone.delete(k);
     }
     if (this.ctx.roster.inWorld().some((p) => p.id !== player.id && p.charId === player.charId)) return;

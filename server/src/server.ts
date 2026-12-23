@@ -2128,6 +2128,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     inQueue: (fn) => world.inQueue(fn),
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind), // #366
     partyMembers: (acct) => social.partyMembers(acct), // OT3-90; social is built below, called later
+    atDoorSince: (p) => busy.atDoorSince(p.id), // finding 2200
     busyOf: (p) => busy.inWindow(p.id), // OT3-105: a member in a menu still earns party credit (not hidden/AFK: OT3-278)
     windowSince: (p) => busy.windowSince(p.id), // finding 1534
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
