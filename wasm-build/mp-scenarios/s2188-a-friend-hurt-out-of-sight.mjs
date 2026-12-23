@@ -8,6 +8,8 @@
 //   3. B strikes Darvame Hleran three times while A stands 7,600 units from her: the same (13982).
 // 1511 is the cause itself: no blood is put at a place that is none, also when the engine's guards save the page.
 // Part 3 needs a page that survived part 2; else it is NOT JUDGED.
+// Since finding 1512 a friend is drawn past that range: A plays with "far players = 0" (_pagecfg.mjs), as somebody without a
+// place is seen in a crowd; a friend who is drawn and drowns 7,400 units off is s131's case. ?tier=mid, for its 7,168 units.
 // EXPECTED: FAIL of 13981 and 1511 on fa9f1157; on a build with 1398's guards alone 1511 FAIL, 13981 either way; all PASS
 // with the fix of 1511. ASSUMPTION ONLY A REAL RUN CAN CONFIRM: Darvame, who stands still by her silt strider, takes blows
 // from B's page (hitn:). RETAIL DATA + managed peer + TEST_HOOKS (snapto:, walk:, sethpbase:, hitn:). Unrun at commit time.
@@ -18,6 +20,7 @@ import { snapTo } from './_dayone.mjs';
 import { drown, SEABED } from './_death.mjs';
 import { verdicts } from './_verdicts.mjs';
 import { watchViews } from './_viewwatch.mjs';
+import { settingOf, settingsScript } from './_pagecfg.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -54,7 +57,7 @@ export default async function run(ctx) {
     1511: 'blood is only ever put at a place in the world',
   });
   await v.play(async () => {
-    const [a, b] = await v.need('two players in Seyda Neen', () => Promise.all([ctx.launchClient('far-a', '', BOOT), ctx.launchClient('far-b', '', BOOT)]));
+    const [a, b] = await v.need('two players in Seyda Neen', () => Promise.all([ctx.launchClient('far-a', '&tier=mid', { ...BOOT, newDocScript: settingsScript([['Game', 'far players', '0']]) }), ctx.launchClient('far-b', '', BOOT)]));
     const views = watchViews([a], ctx); // names who was looking, and cuts the flood off at 300 lines
     try {
       const barsOfB = async () => Number(/^(-?[\d.]+)\//.exec(String(await b.eval('window.omw.state.selfStats||""')))?.[1] ?? NaN);
@@ -74,6 +77,9 @@ export default async function run(ctx) {
       const blood = () => spraysIn(a.logMatches(SPRAY));
       const off = async (c, p) => { const q = JSON.parse(await c.eval('window.omw.state.pose||"null"')); return Math.hypot(q.x - p.x, q.y - p.y); };
 
+      await v.need('A draws nobody past 7,168 units', async () => {
+        assert.deepEqual([await settingOf(a, 'far players'), await settingOf(a, 'actors processing range')], ['0', String(HIDDEN)]);
+      });
       await v.need('one party, and B with health for two minutes under water', async () => {
         await partyUp(ctx, a, [[b, 'far-b']]); // a person struck by a stranger is another copy of them
         await a.waitFor('Object.keys(JSON.parse(window.omw.state.puppets||"{}")).length > 0', 120_000, 'A sees B');
