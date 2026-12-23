@@ -200,7 +200,11 @@ namespace
                              << " objMs=" << static_cast<int>(phase[Misc::CrossTiming::Obj])
                              << " actMs=" << static_cast<int>(phase[Misc::CrossTiming::Act])
                              << " outMs=" << static_cast<int>(phase[Misc::CrossTiming::Out])
-                             << " scrMs=" << static_cast<int>(phase[Misc::CrossTiming::Screen]);
+                             << " scrMs=" << static_cast<int>(phase[Misc::CrossTiming::Screen])
+                             << " nameMs=" << static_cast<int>(phase[Misc::CrossTiming::Names])
+                             << " refMs=" << static_cast<int>(phase[Misc::CrossTiming::Refs])
+                             << " navMs=" << static_cast<int>(phase[Misc::CrossTiming::Nav])
+                             << " mapMs=" << static_cast<int>(phase[Misc::CrossTiming::Map]);
 #ifdef __EMSCRIPTEN__
             EM_ASM(
                 {
@@ -1311,7 +1315,10 @@ namespace MWWorld
         MWMP::navigatedRoom() = nullptr; // finding 1751, and as below: what was loaded is out by now
         mNavigator.setBuilding(MWMP::plansPaths(MWMP::isClient(), true, {})); // finding 1040
 
-        mNavigator.updateBounds(playerCellIndex.mWorldspace, cellGridBounds, pos, navigatorUpdateGuard.get());
+        {
+            const Misc::CrossTiming::Scope crossNav(Misc::CrossTiming::Nav); // OT3-3249
+            mNavigator.updateBounds(playerCellIndex.mWorldspace, cellGridBounds, pos, navigatorUpdateGuard.get());
+        }
 
         mHalfGridSize = halfGridSize;
         mCurrentGridCenter = osg::Vec2i(playerCellX, playerCellY);
@@ -1331,6 +1338,7 @@ namespace MWWorld
         mBootRoom = false;
         try
         {
+            const Misc::CrossTiming::Scope crossNames(Misc::CrossTiming::Names); // OT3-3249
             prefetchGridArea(pos, playerCellIndex, halfGridSize, 1);
         }
         catch (const std::exception&)
@@ -1338,7 +1346,10 @@ namespace MWWorld
         }
 #endif
 
-        updateSelfStates(); // before any distant chunk of this place is built
+        {
+            const Misc::CrossTiming::Scope crossRefs(Misc::CrossTiming::Refs); // OT3-3249
+            updateSelfStates(); // before any distant chunk of this place is built
+        }
 
         {
             const Misc::CrossTiming::Scope crossLand(Misc::CrossTiming::Land); // OT3-2405
@@ -1352,10 +1363,13 @@ namespace MWWorld
             if (!mPreloader->isTerrainLoaded(PositionCellGrid{ pos, newGrid }, mRendering.getReferenceTime()))
                 preloadTerrain(pos, playerCellIndex.mWorldspace, true);
         }
-        mPagedRefs.clear();
-        mRendering.getPagedRefnums(newGrid, mPagedRefs);
+        {
+            const Misc::CrossTiming::Scope crossRefs(Misc::CrossTiming::Refs); // OT3-3249
+            mPagedRefs.clear();
+            mRendering.getPagedRefnums(newGrid, mPagedRefs);
 
-        addPostponedPhysicsObjects();
+            addPostponedPhysicsObjects();
+        }
 
         std::size_t refsToLoad = 0;
         std::vector<std::pair<int, int>> cellsPositionsToLoad;
@@ -1421,12 +1435,18 @@ namespace MWWorld
             }
         }
 
-        mNavigator.update(pos, navigatorUpdateGuard.get());
+        {
+            const Misc::CrossTiming::Scope crossNav(Misc::CrossTiming::Nav); // OT3-3249
+            mNavigator.update(pos, navigatorUpdateGuard.get());
 
-        navigatorUpdateGuard.reset();
+            navigatorUpdateGuard.reset();
+        }
 
         CellStore& current = mWorld.getWorldModel().getExterior(playerCellIndex);
-        MWBase::Environment::get().getWindowManager()->changeCell(&current);
+        {
+            const Misc::CrossTiming::Scope crossMap(Misc::CrossTiming::Map); // OT3-3249
+            MWBase::Environment::get().getWindowManager()->changeCell(&current);
+        }
 
         if (changeEvent)
             mCellChanged = true;

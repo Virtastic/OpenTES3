@@ -23,7 +23,13 @@ namespace Misc::CrossTiming
         Act = 6, // people and creatures put into the scene, likewise
         Out = 7, // the place left: unloading its cells
         Screen = 8, // frames of the engine's loading screen, drawn inside the load (LoadingScreen::draw)
-        PhaseCount = 9
+        // OT3-3249: in the log line only ([cell] load to=). What was left without a name: 74 to 131 ms, also in a jump within
+        // the same nine cells, where nothing is unloaded and nothing loaded.
+        Names = 9, // listing the files of all cells in view for the page (Scene::prefetchGridArea)
+        Refs = 10, // which things the merged statics stand for, and what waited for its shape
+        Nav = 11, // the path mesh's bounds and tiles
+        Map = 12, // the map and its markers (WindowManager::changeCell)
+        PhaseCount = 13
     };
 
     using Clock = std::chrono::steady_clock;
