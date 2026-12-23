@@ -50,7 +50,7 @@ int main()
         }
     check(same && one.tiles() == vanilla, "one player has the circle of single player, tile for tile");
 
-    // Eight places far apart. A tile is 435 units; a fight reaches 4096 at the most.
+    // Eight places far apart. A tile is 870 units; a fight reaches 4096 at the most.
     std::vector<SimTile> eight;
     for (int i = 0; i < 8; ++i)
         eight.push_back({ i * 100, (i % 3) * 100 });
@@ -59,7 +59,7 @@ int main()
     bool all = true;
     for (const SimTile& p : eight)
         all = all && covers(many, p, 8);
-    check(all, "eight places: 8 tiles (3480 units) round every player");
+    check(all, "eight places: 8 tiles (6960 units) round every player");
 
     // Thirty players in one town cost little more than one.
     std::vector<SimTile> town;

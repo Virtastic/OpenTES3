@@ -2,25 +2,26 @@
 
 - **Where:** the simulator. `openmw/components/detournavigator/makenavmesh.hpp` (`shouldAddTile`), `navmeshmanager.cpp`,
   `openmw/apps/openmw/mwmechanics/pathfinding.cpp` (`buildPathByNavigatorImpl`), `aicombat.cpp` (`attack`).
-- **What:** walkers plan over a navmesh of at most 1,024 tiles (435 units each). In single player all of them lie round the one
+- **What:** walkers plan over a navmesh of at most 1,024 tiles (870 units each; corrected in the review, finding 1325: the first version said 435, and every reach was half of what it is). In single player all of them lie round the one
   player. The simulator cut them into equal parts, one for its own body and one for the **middle** of every occupied cell:
 
   | occupied cells far apart | before: reach from the middle of the cell | now: reach from the player |
   |---|---|---|
-  | 1 | 5,560 u | 7,850 u (as in single player) |
-  | 3 | 3,930 u | 6,410 u |
-  | 8 | 2,610 u | 3,930 u |
-  | 20 | 1,700 u | 2,480 u |
+  | 1 | 11,110 u | 15,690 u (as in single player) |
+  | 3 | 7,860 u | 12,910 u |
+  | 8 | 5,240 u | 7,830 u |
+  | 20 | 3,430 u | 5,000 u |
 
-  A cell is 8,192 units wide, so from three places on a player by the edge of a cell had no tile at their feet.
+  A cell is 8,192 units wide, so from seven places on a player in the corner of a cell had no tile at their feet, and an
+  enemy beyond them lost its own earlier.
 - **What the enemy did there:** no tile was taken for "there is no way to the target". The plan then falls back to the cell's path
   grid, and 1,031 of the 1,178 outdoor cells with somebody in them have none (counted in the retail files). With no plan at all
   `AiCombat` says "flee" and runs. The same happened on arrival, until the tiles of the new place were built, and indoors in 37 rooms
   without a grid that players can reach (98 people and creatures with the two test rooms: Magas Volar, the Bitter Coast grottos, most shipwrecks).
   Companions and escorts simply stood.
 - **Also:** the tiles were built nearest to the simulator's own body first, so whoever stood farthest from it waited for everybody else's.
-  Each time a door moved, every body size looked at 3,136 tiles for every occupied cell.
-- **Who:** everybody outdoors once players are in three or more places. **Severity:** high. **Live:** the build that is live (8093645c) has it.
+  Each time a door moved, every body size looked at some 840 tiles for every occupied cell.
+- **Who:** everybody outdoors once players are in several places: about seven for a player in the corner of a cell, fewer for an enemy farther out. **Severity:** high. **Live:** the build that is live (8093645c) has it.
 - **How it was found:** by reading and counting. No line in the logs names it; it was not seen in a run.
 - **Fix:**
   - The tiles go round the players, each circle as wide as in single player, and all are made smaller by the same amount only when they do
@@ -29,7 +30,7 @@
   - Each player's tiles are built in turn.
   - No tile means "no navmesh": the path grid, or straight on where there is none, as the original does. The plan is made again when the tiles are there.
     On the simulator that straight leg still ends at the first cliff (finding 144).
-- **Left as it is:** from about 15 places on the circle is smaller than the reach of a long fight (4,096 u); beyond it people walk by the grid or
+- **Left as it is:** from about 27 places on the circle is smaller than the reach of a long fight (4,096 u); beyond it people walk by the grid or
   straight on. 4,096 tiles would be possible (1,024 polygons each).
 - **Cost:** up to twice the tiles, about 7 MB for each body size when the pool is full (computed from the average tile, not measured).
 - **Proof:** `server/test/simtileshare.test.ts`: the sharing itself is compiled and run, the callers are pinned. Syntax gate. Not run in an engine:

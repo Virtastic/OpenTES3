@@ -146,7 +146,7 @@ namespace DetourNavigator
     float NavMeshManager::getAreaRadius() const
     {
         if (mSimTileShare->active())
-            return std::max(1.f, std::floor(mSimTileShare->radius()) - 1);
+            return mSimTileShare->reach();
         return getMaxNavmeshAreaRadius(mSettings);
     }
 

@@ -4,10 +4,11 @@
 // Finding 1750. Which navmesh tiles the sim peer keeps while players stand in many places. Standard library
 // only, so the host can run it (server/test/simtileshare.test.ts).
 //
-// A navmesh has a fixed number of tiles (dtNavMesh's pool, `max tiles number`). In single player all of them lie
-// round the one player: 1024 tiles, a circle of 18 tiles (7850 units). The peer used to cut the pool into as many
-// equal parts as there are occupied cells, plus one for its own body, and drew each part round the MIDDLE of the
-// cell: with 8 places 113 tiles each, 2600 units, so a player by the edge of a cell had none at their feet.
+// A navmesh has a fixed number of tiles (dtNavMesh's pool, `max tiles number`). A tile is 870 units wide (128 cells of
+// 0.2 / 0.0294). In single player all of them lie round the one player: 1024 tiles, a circle of 18 tiles (15,700
+// units). The peer used to cut the pool into as many equal parts as there are occupied cells, plus one for its own
+// body, and drew each part round the MIDDLE of the cell: with 8 places 113 tiles each, 5200 units, so a player in the
+// corner of a cell had none at their feet.
 //
 // Now: a circle round each PLAYER, as wide as in single player, and only when all of them together do not fit are
 // all made smaller by the same amount. Tiles two circles share count once, so a crowd costs little more than one
@@ -37,7 +38,7 @@ namespace DetourNavigator
     public:
         // One player's circle in single player: `max tiles number` as the game ships it.
         static constexpr int sVanillaTiles = 1024;
-        // A circle stays where it is until its player is this many tiles from its middle (1300 units), so that
+        // A circle stays where it is until its player is this many tiles from its middle (2600 units), so that
         // walking about does not throw tiles away and fetch them again on every report.
         static constexpr int sKeepTiles = 3;
 
@@ -69,6 +70,13 @@ namespace DetourNavigator
         const std::vector<SimTile>& centres() const { return mCentres; }
 
         float radius() const { return std::sqrt(static_cast<float>(mRadiusSqr)); }
+
+        // How many tiles ahead a walker near a player may plan (finding 1325): what is left of the circle when the
+        // player is sKeepTiles from its middle, and one for the walker being ahead of the player.
+        float reach() const
+        {
+            return std::max(1.f, std::floor(radius()) - 1 - static_cast<float>(sKeepTiles));
+        }
 
         int tiles() const { return count(mRows); }
 
