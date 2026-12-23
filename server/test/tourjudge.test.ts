@@ -76,6 +76,7 @@ test('every stop says the heap, the graphics memory and the cells so far; every 
     [{ frameMs: 9, draws: 400, usedMb, jsMb: 180, gpuMb }]), heap: usedMb + 100, cells: places * 3, long: null, ...more });
   assert.equal(tourLine(row(3.1, 4, 640, 700, { long: { t: 182.4, at: 6, top: 'wrld 120, rend 40' } })),
     '3.1 min, Seyda Neen: wasm heap 740, used 640, js 180, gpu 700 MB; 4 places, 12 cells so far; 9.0 ms a frame, 400 draws, longest frame of the walk 182 ms 6 s in (wrld 120, rend 40)');
+  assert.match(tourLine(row(3.1, 4, 640, 700, { waits: { n: 2, ms: 341.6 } })), /400 draws, 2 pieces waited for on the walk \(342 ms\)$/);
   assert.match(tourLine(row(3.1, 4, 640, NaN)), /gpu \? MB/, 'a missing reading shows');
   assert.equal(homeLine([row(3.1, 4, 640, 700), row(6.2, 8, 704, 710)]),
     'GROWTH at home, time 2, 6.2 min, 8 places, 24 cells: wasm heap 740 -> 804 MB, used 640 -> 704 MB, js 180 -> 180 MB, gpu 700 -> 710 MB');

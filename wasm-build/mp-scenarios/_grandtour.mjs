@@ -6,7 +6,8 @@
 // stop: the engine's allocator, the JS heap, the GPU process's memory (kernel counters, gpu-memory.mjs),
 // engine ms a frame and draws. The garbage collector is never forced: what waits for it is part of the test.
 // One line a stop (two a minute), with the places and cells visited so far, and a GROWTH line every time home: a run that dies half way
-// still shows how it grew. The longest frame of each walk is reported, not judged: finding 1660 lets a left town go during it.
+// still shows how it grew. Reported, not judged, for each walk: its longest frame (finding 1660 lets a left town go during it) and the pieces of
+// files the game stood still for (finding 1662 names what comes into view ahead of the player; a run with ?pfwalk=0 is not made here).
 //
 // PASS (wasm-build/tour-judge.mjs, pinned by server/test/tourjudge.test.ts): the last time home against the
 // first, each of the three memories level; the peak under the tier's budget; the frame no slower at a like
@@ -49,6 +50,8 @@ const SAMPLE = `(function(){
 const LOOK = `(function(){ var f = globalThis.__omwLong || null; globalThis.__omwLong = null;
   return JSON.stringify({ cell: String(window.omw.state.cell || ''), long: f }); })()`;
 
+const WAITS = `(function(){ var s = window.StreamFS && StreamFS.stats ? StreamFS.stats() : null; return JSON.stringify(s ? { n: s.misses, ms: s.stallMs } : null); })()`;
+
 export async function grandTour(ctx, renderer) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(HOME.cell)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
@@ -64,9 +67,10 @@ export async function grandTour(ctx, renderer) {
   let places = 0, budgetMb = 0, growFailed = 0;
   const stop = async (at) => {
     await goTo(ctx, c, {}, at.cell, at.pos);
-    let long = null;
+    let long = null, waits = null;
     if (at !== HOME) {
       const [dx, dy] = RUNS[(places + Math.floor(places / PLACES.length)) % RUNS.length]; // another way out each time round
+      const w0 = JSON.parse(await c.eval(WAITS));
       await c.eval(LOOK); // the arrival's own long frame is not the walk's
       await c.cmd(`walk:${dx},${dy},${WALK_S * 1000}:run`);
       for (let s = 2; s <= WALK_S; s += 2) {
@@ -79,6 +83,8 @@ export async function grandTour(ctx, renderer) {
         }
       }
       await ctx.sleep(500);
+      const w1 = JSON.parse(await c.eval(WAITS));
+      if (w0 && w1) waits = { n: w1.n - w0.n, ms: w1.ms - w0.ms };
     }
     await ctx.sleep(at === HOME ? 20_000 : 4_000); // unreferenced things expire after 5 s; home is read settled
     const samples = [];
@@ -90,7 +96,7 @@ export async function grandTour(ctx, renderer) {
       await ctx.sleep(1_500);
     }
     if (samples.at(-1).cell) seen.add(samples.at(-1).cell);
-    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, cells: seen.size, long, census: samples.at(-1).census || '' };
+    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, cells: seen.size, long, waits, census: samples.at(-1).census || '' };
     rows.push(row);
     ctx.log(tourLine(row) + (row.census ? `;${row.census}` : '')); // OT3-2819: what the engine's memory is made of
     return row;

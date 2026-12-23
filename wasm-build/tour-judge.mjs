@@ -56,8 +56,9 @@ export function tourRow(stop, min, places, samples) {
 export function tourLine(row) {
   const mb = (v) => (Number.isFinite(v) ? Math.round(v) : '?');
   const long = row.long ? `, longest frame of the walk ${Math.round(row.long.t)} ms ${row.long.at} s in${row.long.top ? ` (${row.long.top})` : ''}` : '';
+  const waits = row.waits ? `, ${row.waits.n} pieces waited for on the walk (${Math.round(row.waits.ms)} ms)` : '';
   return `${row.min} min, ${row.stop}: wasm heap ${mb(row.heap)}, used ${mb(row.used)}, js ${mb(row.js)}, gpu ${mb(row.gpu)} MB; ${row.places} places, ${row.cells} cells so far; `
-    + `${Number.isFinite(row.frameMs) ? row.frameMs.toFixed(1) : '?'} ms a frame, ${row.draws} draws${long}`;
+    + `${Number.isFinite(row.frameMs) ? row.frameMs.toFixed(1) : '?'} ms a frame, ${row.draws} draws${long}${waits}`;
 }
 /** Every time home (every 3 minutes or so): each memory against the first time home. */
 export function homeLine(homes) {
