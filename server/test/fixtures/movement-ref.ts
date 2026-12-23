@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-525: the movement tick AS IT WAS before its allocation-free rewrite (src/core/movement.ts at
-// 2dce67f1), kept verbatim (comments trimmed) as the reference test/movetick-equiv.test.ts compares
+// 2dce67f1), kept verbatim (comments trimmed, and finding 2290's rule for the party added) as the reference test/movetick-equiv.test.ts compares
 // the live MoveBroadcaster against, frame for frame. Not used by the server.
 import { metrics } from '../../src/metrics';
 import type { Player, Roster } from '../../src/core/players';
@@ -178,6 +178,15 @@ export class RefMoveBroadcaster {
       this.inD2.push(d2);
     }
 
+    // Finding 2290, the one rule added since: the party is in view whatever the radius says (before the floor, in candidate order).
+    const mates = this.outSet.length + this.inSet.length > s.minPeers ? this.partyOf?.(recipient) : undefined;
+    if (mates) {
+      const far = this.outSet.map((p, i) => ({ p, d2: this.outD2[i]! }));
+      for (const f of far.filter((x) => mates.has(x.p.accountKey))) { this.inSet.push(f.p); this.inD2.push(f.d2); }
+      const rest = far.filter((x) => !mates.has(x.p.accountKey));
+      this.outSet.splice(0, Infinity, ...rest.map((x) => x.p));
+      this.outD2.splice(0, Infinity, ...rest.map((x) => x.d2));
+    }
     const need = Math.min(s.minPeers - this.inSet.length, this.outSet.length);
     if (need > 0) {
       const order = this.outSet.map((_, i) => i).sort((a, b) => this.outD2[a]! - this.outD2[b]!);
