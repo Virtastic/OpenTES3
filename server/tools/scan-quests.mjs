@@ -4229,8 +4229,20 @@ export function scan(files, opts = {}) {
       for (const k of killStages(info.result)) addKill(k.actor, k.quest, k.index, from, undefined, asksOf(info, k.quest));
     }
   }
+  const lateDeaths = new Map(); // actor -> what its own OnDeath writes only from a stage on (finding 2094)
+  for (const [id, text] of db.scripts) if (/\bondeath\b/i.test(text)) for (const obj of db.attached.get(id) ?? []) {
+    const rows = killStages(text, obj).filter((k) => k.actor === obj && k.from !== undefined);
+    if (rows.length) lateDeaths.set(obj, rows);
+  }
   for (const [id, text] of db.scripts) {
-    for (const k of killStages(text)) addKill(k.actor, k.quest, k.index, `script:${id}`);
+    // Finding 2094: a stage that the last of a group to fall writes (Toralf and his five, CO_13a 40: each script asks for its own OnDeath and
+    // counts the others) keeps the `from` of that OnDeath for all of them: who sees them dead before stage 30 never gets it.
+    const sameEnd = (k, rows) => rows?.find((g) => g.quest === k.quest && g.index === k.index);
+    const group = (db.attached.get(id) ?? []).flatMap((obj) => lateDeaths.get(obj) ?? []);
+    for (const k of killStages(text)) {
+      const last = sameEnd(k, group);
+      addKill(k.actor, k.quest, k.index, `script:${id}`, last && sameEnd(k, lateDeaths.get(k.actor)) ? last.from : undefined);
+    }
     for (const obj of db.attached.get(id) ?? []) {
       for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from, undefined, k.place);
       // Finding 1619: the script of a thing in the player's hand that watches somebody else die (da_forkScript: "netch_giant_unique"->OnDeath).

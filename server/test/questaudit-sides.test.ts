@@ -96,6 +96,18 @@ test('finding 1181: nor from a friend who needs them only at a later step', { sk
   assert.equal(table.storyGoesOnWith('draugr_aesliip', { bm_draugr: 30 }, [{ bm_draugr: 80 }]), false, 'nor kept where the death writes the stage whatever the friend\'s is');
 });
 
+// Finding 2094: each of the six counts the other five, and only a last death at stage 30 writes 40. Dead earlier, they end the quest for good.
+test("finding 2094: Toralf and his men stay for a friend who has not armed them yet", { skip }, async () => {
+  const { t, table } = await data(), q = 'co_13a', six = ['toralf', 'audmund', 'bryngrim', 'ormvard', 'alfbrand', 'valgeir'];
+  const lost: string[] = [];
+  for (const who of six) {
+    for (const at of [0, 10, 20, 25]) if (!table.storyGoesOnWith(who, at ? { [q]: at } : {}, [{ [q]: 30 }])) lost.push(`${who} at ${at}`);
+    assert.equal(table.storyGoesOnWith(who, { [q]: 30 }, [{ [q]: 30 }]), false, `${who}: one fight for two friends at 30`);
+  }
+  assert.deepEqual(lost, []);
+  assert.equal(t.storyKills['tadera andules'][0].from, undefined, 'a body that is found, not a death that is heard once');
+});
+
 test('finding 1180: friends on the same quest still share its kill', { skip }, async () => {
   const { t, table } = await data();
   const bad: string[] = [];
