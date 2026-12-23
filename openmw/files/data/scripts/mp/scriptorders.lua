@@ -111,9 +111,14 @@ local function holdOrder(data)
 end
 scriptorders.heldCount = function() return #held end -- test handle
 local applyOrder
+-- Each look goes through all copies the simulator holds: 256 waiting cost 8 to 34 ms (measured), so many are looked at four times
+-- a second. All together: a new order must not overtake an older one to the same person.
+local nextLook, FEW, LOOK_S = 0, 32, 0.25
 actors.heldOrdersTick = function()
     if not held[1] then return end
     local now, keep, go = core.getRealTime(), {}, {}
+    if #held > FEW and now < nextLook and nextLook - now <= LOOK_S then return end
+    nextLook = now + LOOK_S
     for _, h in ipairs(held) do
         if now <= h.untilT and actors.copyToCome(h.data, now) then keep[#keep + 1] = h else go[#go + 1] = h end
     end

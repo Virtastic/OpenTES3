@@ -64,6 +64,7 @@ simulator alone: the server tells the next one. When the server itself restarts,
 - **The simulator** keeps an order given again, 2001's too, for up to 60 s, not 10, while the place is still loading. Up to 256 such orders wait in places of
   their own, so that a restart with many people on the way loses none, and an order said now still has its place. One said now to somebody
   who waits for an old one waits as long and comes after it (from the review).
+  With more than 32 waiting they are looked at four times a second: 256 cost 8 to 34 ms a look (measured in the runner's Lua 5.1 on a busy machine).
 
 ## Not mended
 

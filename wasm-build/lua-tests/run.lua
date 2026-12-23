@@ -20963,6 +20963,19 @@ do
     check('finding 1476: ...and an order said now still has its place', so.heldCount() == 101)
     for i = 1, 200 do H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = i }, by = 7, again = true }) end
     check('finding 1476: ...256 at most', so.heldCount() == 257)
+    -- From the review: with many waiting they are looked at four times a second, all together, not every frame.
+    local ctc, looks = ac630.copyToCome, 0
+    ac630.copyToCome = function(...) looks = looks + 1 return ctc(...) end
+    now630 = 455
+    ac630.heldOrdersTick()
+    local first = looks
+    now630 = 455.1
+    ac630.heldOrdersTick()
+    local second = looks
+    now630 = 455.3
+    ac630.heldOrdersTick()
+    check('finding 1476: ...many are looked at four times a second, not every frame', first == 257 and second == 257 and looks == 514, first .. '/' .. second .. '/' .. looks)
+    ac630.copyToCome = ctc
     now630 = 512
     ac630.heldOrdersTick()
     -- The same walk as the page's claim (script classes off, or a line of dialogue).
