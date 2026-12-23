@@ -1,6 +1,6 @@
 # 1602: the friend nobody had sent met Dagoth Gares first
 
-- **Where:** `journal` / `notYetSentTo` in `server/src/core/quests.ts`; `comesWith` in `server/src/server.ts`; `phaseRefCell` in `content-table.ts`.
+- **Where:** `journal` / `notYetSentTo` in `server/src/core/quests.ts`; `comesWith` in `content-table.ts`.
 - **What:** Dagoth Gares is hidden until Caius sends a player to him (A2_2_6thHouse 5 switches him on). A friend in the party sees the leader's world,
   so he stands there for them too, and he speaks to anybody. His first line writes 40 whatever the journal holds. The friend was then on the quest and
   was credited up to 50.
@@ -15,6 +15,12 @@
   them on, the player has not reached that stage, and the line lies past it. The friend takes the errand from whoever gives it, later or beside the leader.
   It applies to everybody a quest switches on, among them Rolf Long-Tooth and Raven Rock's Hroldar and Tirvel Balen. Nothing changes for
   a player in their own world.
+- **From the review:** two lines a friend rightly heard were refused as well. (1) Any stage of the quest that touched the speaker counted as the one that
+  brings them, also one that only moves them or sends them away. Ahnassi has moved house for a leader at 80; beside that leader a friend at 30 was
+  refused her 40, although she stands in the friend's own world too. The same for the couples of the Mournhold matchmaker. Now only a stage that switches
+  the speaker on counts. (2) Somebody the friend had let go of within five seconds counted as the speaker, also when they already talked to somebody else.
+  Nothing was lost for good in either case: alone, the friend could hear the line again.
+- **Left:** what else a refused line does stays done on the page. Gualtierus Spurius's deal (BM_Smugglers 93) gives a silver axe with it, and can be asked for again.
 - **Proof:** `unsent1602.test.ts` (on the retail masters: red first at A1_1 18, now the friend plays the line to the end, and kills a Gares of their own).
   Found by the late-friend walks (`latejoin2757.test.ts`). Not played in the harness.
 - **Ships with:** a peer image build (server only). No engine rebake, no new tables. OT3-2902.

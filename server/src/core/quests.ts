@@ -618,6 +618,14 @@ export class Quests {
     for (const [k, r] of this.recentlyHeld) if (k.endsWith(tail) && now - r.at <= (r.ttl ?? Quests.RECENT_LOCK_MS)) out.push(k.slice(0, -tail.length));
     return out;
   }
+  /** Finding 1602: whose line it can be that this player reports now: everybody they talk to; nobody: the last one they let go of. */
+  speakersOf(playerId: number, now = Date.now()): string[] {
+    const held = [...this.dialogueLocks].filter(([, talkers]) => talkers.has(playerId)).map(([key]) => key);
+    if (held.length > 0) return held;
+    const tail = `#${playerId}`;
+    const [last] = [...this.recentlyHeld].filter(([k, r]) => k.endsWith(tail) && now - r.at <= (r.ttl ?? Quests.RECENT_LOCK_MS)).sort((a, b) => b[1].at - a[1].at);
+    return last ? [last[0].slice(0, -tail.length)] : [];
+  }
   // Relays exclude the sender: it already applied the change locally, and clients seed
   // their diff caches from applied state (the §M6 echo guard).
   private relayAll(exceptId: number, name: string, body: JsLike): void {
@@ -783,12 +791,14 @@ export class Quests {
   private notYetSentTo(player: Player, questId: string, idx: number): string | undefined {
     if (!this.ctx.comesWith || !this.ctx.ownWorldAgrees) return undefined;
     const q = questId.toLowerCase(), mine = this.storedStage(player.charId, questId) ?? -1;
-    return this.talkingWith(player.id).find((refKey) => {
+    const early = (refKey: string): boolean => {
       const comes = this.ctx.comesWith!(refKey);
       const at = (comes?.stages ?? []).filter((s) => s.slice(0, s.lastIndexOf(':')) === q).map((s) => Number(s.slice(s.lastIndexOf(':') + 1)));
       const first = Math.min(...at); // Infinity: another quest's doing
       return mine < first && idx > first && !this.ctx.ownWorldAgrees!(player, comes!.cellKey, refKey);
-    });
+    };
+    const all = this.speakersOf(player.id);
+    return all.every(early) ? all[0] : undefined; // two at once: it may be the other one's line
   }
 
   /** The borrowed object `player` used within the window, if any. */

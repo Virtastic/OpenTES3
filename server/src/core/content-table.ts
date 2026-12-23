@@ -729,8 +729,18 @@ export class ContentTable {
   enableTargets(): ReadonlyMap<string, ReadonlySet<string>> { return this.phaseEnableRefs; }
   private phaseRefStages = new Map<string, string[]>();
   private phaseRefCells = new Map<string, string>();
-  /** Finding 1602: the cell phase-refs.json has this ref in (refCell knows no actors). */
-  phaseRefCell(refKey: string): string | undefined { return this.phaseRefCells.get(refKey); }
+  /** Finding 1602: whom a quest switches on: the cell they are placed in, and the stages that do it. A quest that only moves them, has
+   *  them follow or sends them away brings nobody: they stand in everybody's world. */
+  comesWith(refKey: string): { cellKey: string; stages: readonly string[] } | undefined {
+    const cellKey = this.phaseRefCells.get(refKey), id = cellKey === undefined ? undefined : this.phaseRefId(cellKey, refKey);
+    if (cellKey === undefined || id === undefined) return undefined;
+    const by = (op: string): { quest?: string; index?: number }[] => this.effectTables?.byOpTarget.get(`${op}|${id}`) ?? [];
+    const on = by('enable');
+    if (on.length === 0) return undefined;
+    // A script that shows them at no stage we know (Ragash gra-Shuzgub): from the stage on that ends her hiding.
+    const stages = [...on, ...by('disable').filter((d) => !on.some((e) => e.quest === d.quest))].filter((l) => l.quest !== undefined).map((l) => `${l.quest}:${l.index}`);
+    return { cellKey, stages };
+  }
   private phaseRefsById = new Map<string, { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[]>();
   /** OT3-295: the phase-refs.json rows of one record id (lowercase), as written. */
   phaseRefsOf(id: string): readonly { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[] {

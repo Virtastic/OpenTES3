@@ -18,7 +18,7 @@ import { loadLibs, ModelClient, openWorld, type Plan, type Step, type World } fr
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
-const CONTENT = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'];
+export const CONTENT = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'];
 const lc = (s: unknown): string => String(s ?? '').toLowerCase();
 const nap = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 export const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => d && CONTENT.every((f) => existsSync(join(d, f))));
