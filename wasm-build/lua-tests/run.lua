@@ -9957,6 +9957,40 @@ do
     check('finding 1501: a take said again and refused leaves the pack', pack[1].count == 0, tostring(pack[1].count))
     objects.handlers.MP_ContainerOpResult({ opId = put, ok = false, reason = 'refused' })
     check('finding 1501: a put said again and refused comes back, its chest out of sight', made[1] == 'iron shield 2' and #made == 1, table.concat(made, ','))
+    -- ...with the wear, the charge and the soul it was laid away with; never the server's own empty gem out of the same chest.
+    local function thing(id, n, st) local o; o = { recordId = id, count = n, st = st or {}, moveInto = function(_, to) made[#made + 1] = { o = o, to = to } end } return o end
+    local wasData = ty.Item and ty.Item.itemData
+    ty.Item = ty.Item or {}
+    ty.Item.itemData = function(o) return o.st end
+    w.createObject = function(id, n) return thing(id, n) end
+    local function putBack(id, n, stacks, store)
+      made = {}
+      local chest = { id = 'chest' .. id .. tostring(n), type = 'Container', recordId = 'chest', isValid = function() return true end, contentFile = 'morrowind.esm', cell = { name = 'x', isExterior = false } }
+      local wasContent = ty.Container and ty.Container.content
+      ty.Container = ty.Container or {}
+      ty.Container.content = function() return { getAll = function() return store or {} end } end
+      local wasIs = ty.Container.objectIsInstance
+      ty.Container.objectIsInstance = function(o) return o == chest end
+      local op = objects.sendContainerOp(chest, 'put', id, n, nil, nil, stacks)
+      if op then
+        held[op] = {}
+        objects.reset()
+        objects.handlers.MP_ContainerOpResult({ opId = op, ok = false, reason = 'refused' })
+      end
+      ty.Container.content, ty.Container.objectIsInstance = wasContent, wasIs
+      local out = {}
+      for _, m in ipairs(made) do out[#out + 1] = string.format('%s x%s %s/%s/%s%s', m.o.recordId, m.o.count, tostring(m.o.st.condition), tostring(m.o.st.enchantmentCharge), tostring(m.o.st.soul), m.o.theirs and ' theirs' or '') end
+      return op and table.concat(out, ',') or 'not sent'
+    end
+    local saint = { { n = 1, soul = 'golden saint' } }
+    local got = putBack('misc_soulgem_grand', 1, saint)
+    check('finding 1501: a filled gem that comes back is filled', got == 'misc_soulgem_grand x1 nil/nil/golden saint', got)
+    local theirs = thing('misc_soulgem_grand', 1) theirs.theirs = true
+    got = putBack('misc_soulgem_grand', 1, saint, { theirs })
+    check("finding 1501: ...and not the chest's own empty one", got == 'misc_soulgem_grand x1 nil/nil/golden saint', got)
+    got = putBack('iron saber', 3, { { n = 1, condition = 40, charge = 7 }, { n = 2 } })
+    check('finding 1501: a worn one and two good ones come back as they were', got == 'iron saber x1 40/7/nil,iron saber x2 nil/nil/nil', got)
+    ty.Item.itemData = wasData
     ty.Actor.inventory, w.createObject, outbox.pendingBy = wasInv, wasMake, wasPending
   end
   -- Placements go into the cell the server names, not the receiver's own (the peer's dummy

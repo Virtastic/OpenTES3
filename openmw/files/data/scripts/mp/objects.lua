@@ -2877,12 +2877,13 @@ handlers.MP_ContainerUpdate = function(data)
 end
 
 -- Finding 1501: a put said again after a dead line was refused, and the chest is out of sight or shows the server's contents
--- again: the piece itself is gone, so it comes back as a new one. Answers how many.
-function objects.returnMissing(localId, n, player)
-    if n <= 0 then return 0 end
-    local ok, err = pcall(function() world.createObject(localId, n):moveInto(types.Actor.inventory(player)) end)
-    if not ok then print('[mp] a refused put could not go back into the pack: ' .. tostring(err)) return 0 end
-    return n
+-- again: the piece itself is gone, so it comes back as a new one, with the wear, charge and soul it was put away with. Answers how many.
+function objects.returnKept(op, player)
+    local localId = worldmp.toLocal(op.itemId)
+    local back = reconcile.applyDelta(types.Actor.inventory(player), localId, op.n, op.stacks, types.Item.itemData, world.createObject)
+    if back < op.n then print('[mp] a refused put could not go back into the pack: ' .. tostring(back) .. ' of ' .. tostring(op.n) .. ' ' .. tostring(localId)) end
+    local watch = op.obj and containerWatch[op.obj.id]
+    if watch and watch.pack and back > 0 then watch.pack[localId] = (watch.pack[localId] or 0) + back end
 end
 handlers.MP_ContainerOpResult = function(data)
     local op = pendingOps[data.opId]
@@ -2973,7 +2974,9 @@ handlers.MP_ContainerOpResult = function(data)
         -- condition and charge come with it.
         local player = deps.playerFn()
         local store = lootStore(op.obj, true)
-        if player and store then
+        if player and op.kept then
+            objects.returnKept(op, player)
+        elseif player and store then
             local localId = worldmp.toLocal(op.itemId)
             local watch = op.obj and containerWatch[op.obj.id]
             if watch then
@@ -2999,14 +3002,11 @@ handlers.MP_ContainerOpResult = function(data)
                     end
                 end
             end)
-            if op.kept then moved = moved + objects.returnMissing(localId, op.n - moved, player) end
             -- ...and the pack it comes back to is the pack's baseline too: the rebase keeps the
             -- pack's (OT3-529), so this return must not read as a lone take into the pack.
             if watch and watch.pack and moved > 0 then
                 watch.pack[localId] = (watch.pack[localId] or 0) + moved
             end
-        elseif player and op.kept then
-            objects.returnMissing(worldmp.toLocal(op.itemId), op.n, player)
         end
     end
     noteBarterOp(op, true)
@@ -4168,7 +4168,7 @@ function objects.sendContainerOp(obj, op, itemId, n, watch, script, stacks)
     end
     itemId = worldmp.toNet(itemId) -- net form: the Update echo names it in net form and consumes this op
     pendingOps[opCounter] = { op = op, itemId = itemId, n = n, key = refKeyOfObj(obj), obj = obj, at = core.getRealTime(),
-        script = script == true or nil }
+        script = script == true or nil, stacks = stacks }
     -- OT3-278: an op a barter window made settles with that barter's purse delta (settleBarter).
     -- OT3-617: the watch that diffed it, when given: onBarterClose lets the watch go BEFORE its last
     -- diff, so a take that diff found was linked to no barter: a lost race ('gone') took the item

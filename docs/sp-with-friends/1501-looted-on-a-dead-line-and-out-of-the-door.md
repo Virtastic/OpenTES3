@@ -10,16 +10,22 @@
   part hit every refusal of a repeated take or put (somebody else was faster, a full chest). Finding 1443 is the other side of the door: there the *first* room was the known one.
 - **Fix (OT3-2723):** in the first minute back, what is said again may be about the room the line died in, and at any time about the room just left (5 s). Anything
   further away is refused, and always with an answer. The page keeps the takes and puts it will say again, and undoes a refused one: what was
-  taken leaves the pack, what was put away comes back.
+  taken leaves the pack, what was put away comes back, with its wear, charge and soul (second commit).
   A trade said again (finding 040) is settled the same way: refused goods are paid back, and the purse takes the price although the talk is over,
-  within what the trade itself said.
+  within what the trade itself said. Out of the door too (second commit: before it, the trade's own word was still out of reach there, the purse stayed
+  as it was and an honest player got a `merchant_gold_refused`).
 - **Which side wins:** the server's answer. The thing then stays where the server has it, so it is neither lost nor there twice. What can be lost is the *act*
-  (the loot has to be taken again), never the thing.
-- **While a release is going out:** an old page with the new server is right in the ordinary case and as before in the refused one (it passes the refusal over). **A
+  (the loot has to be taken again), not the thing, but for the body under "Left".
+- **While a release is going out:** an old page with the new server is right in the ordinary case and as before in the refused one (it passes the refusal over);
+  finding 1502's duplicate stays with an old page, and now also when it went out of the door after the put (9 of 8 rings; the old server dropped that put). **A
   new page (1502) with an old server is worse than before in one case:** a thing the server had just moved, put away on a dead line, and out of the door
   before the line is back, is lost (7 of 8 rings in the test; today's page keeps 8), because the old server drops the put without a word. So the new
   server goes out with or before the new page, and a rollback takes both back, never the server alone.
-- **Proof:** `everyplace1500.test.ts`, the stories "1501" (2 shields of 1, 202 of 200, 0 of 1 on the old server); in the Lua runner "finding 1501" (three checks).
+- **Proof:** `everyplace1500.test.ts`, the stories "1501" (2 shields of 1, 202 of 200, 0 of 1 on the old server); in the Lua runner "finding 1501" (six checks).
   Not played.
 - **Left:** a chest in a room *between* two doors, both passed on the dead line: refused and undone, so the loot is still in the chest and the player has to go back.
+- **Left too:** a body the server cleared away while the line was dead: the take is refused and the loot goes back, but there is no body to take it from
+  again, so it is gone (before, the page kept it; the reviewer's test).
+- **Checked, no defect:** finding 405, a tab killed with a put in its tail, and the login after it. A put is not kept over a closed page, a reward is: the
+  reward is in the pack, once, and nothing is in the chest (four stories).
 - **Needs:** a server rebuild and an engine rebake. The server alone fixes the ordinary case (the room the line died in).

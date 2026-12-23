@@ -6439,7 +6439,7 @@ export class WorldState {
     // no prior visit (backlog 384): a quest enable into a never-visited interior is the
     // ordinary case, and refusing it left the enable on one client only.
     const farOk = name === 'ObjectEnabled' && (player.system === true || this.farEnableAllowed(player, cellKey, body.get('enabled') === false));
-    if (!player.system && !fare && !farOk && !cellsVisible(player.cellKey, cellKey) && !(name === 'ContainerOpRequest' && this.sawCell(player, cellKey))) {
+    if (!player.system && !fare && !farOk && !cellsVisible(player.cellKey, cellKey) && !((name === 'ContainerOpRequest' || name === 'BarterDone') && this.sawCell(player, cellKey))) {
       log('warn', 'object.out_of_reach', { from: player.name, name, at: player.cellKey ?? null, cellKey });
       return undefined;
     }
