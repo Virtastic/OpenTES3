@@ -25,7 +25,7 @@ All three are committed on `ot3-fan-hf15scen` for the build of 23 December, 12:0
 | what | who sees it | how many | mend | proof |
 |---|---|---|---|---|
 | **Nobody made a gesture while standing**: no stretching, looking round or scratching; the dancers in Suran stood still. **Creatures were silent too**: their growls, moans and squeaks are part of these movements | everybody online, everywhere, all the time | chances for gestures: 3,270 of 3,441 placed people, 1,020 of 1,357 creatures; 842 of those creatures have sounds in them | OT3-2663, `0d85cd789` (engine, page, server list). Off with `?idlegestures=0`, or live through `[fx] off` | unit tests; s2571 not yet run |
-| **Torches by the wrong place**: at night people held one in lit shops; guards in dark mines had none by day; rain at the dummy's spot put out every torch on the island, rain where one stood did not | everybody online | 294 placed people carry a light: 170 indoors where the original never lights it, 25 in dark places, 99 outdoors | OT3-2669, `5a0abba91` (peer) | unit test; where to look: South Wall Cornerclub at 23:00, Caldera Mine at noon |
+| **Torches by the wrong place**: at night people held one in lit shops; guards in dark mines had none by day; rain at the dummy's spot put out every torch on the island, rain where one stood did not | everybody online | 294 placed people carry a light: 170 indoors where the original never lights it, 25 in dark places, 99 outdoors | OT3-2669, `5a0abba91` (peer) | unit test; s2170 (Caldera Mine by day, South Wall Cornerclub at night), not yet run |
 | **Dwemer ghosts almost solid**: 0.9 instead of 0.4, shield and weapon 1.0 | everybody online, in Dwemer ruins | 60 levelled spots can roll one | OT3-2670, `1a3e7ce24` (engine) | unit test |
 
 **Not wrong: ancestor ghosts.** They lost the same ability, but their mesh is see-through by itself (0.45 against 0.5). My first message about the ghosts
@@ -66,9 +66,11 @@ I found no new mistake that is only on low. The three above are the same on ever
 - **Water indoors:** both ways of storing its height are read. **Settings:** no default of OpenMW was changed in `settings-default.cfg`.
 - **Unchanged from OpenMW's own code:** spell effects on bodies (`effectmanager`), weapons in the hand, rings on water, summoning looks (two lines).
 
+- **Spell effects:** all 141 name shapes that exist (cast, bolt, hit, area). **A friend who is a vampire** has the face of one: the spell is sent with the looks (`global.lua`, OT3-649).
+
 ## Not looked at yet
 
-Bubbles and breath; the heads of vampires on friends' copies; beast races' feet and tails; a werewolf's body; hands and weapons in first person; colours and shapes of all spell effects;
+Beast races' feet and tails; a werewolf's body; hands and weapons in first person; the colours of spell effects;
 the sun's path; the water of Mournhold's five open-air cells; textures that repeat although they were packed into a shared picture.
 
 ## The tools

@@ -3428,5 +3428,5 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Tickets left: OT3-2665 (werewolf view), OT3-1540 (shared colour, still in the code).
 - Low, first ten minutes: no fault that is only on low; people drawn to 3,072 units is the largest difference.
 - Removed: the stray file `docs/graphics-overhaul/0` (numbers, committed by accident in pass 160).
-- Next: s2571's verdict, the torches in two rooms, the pictures of 23 December; then the list "Not looked at yet" in the new note, bubbles, vampires and first person first.
+- Next: the verdicts of s2571 and s2170, the pictures of 23 December; then the list "Not looked at yet" in the new note, first person and beast races first.
 - Notes only by this ticket; the three drafts were handed over as diffs. No bake, sweep, push or deploy.
