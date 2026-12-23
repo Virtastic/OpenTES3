@@ -35,6 +35,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 | Moons in the original's size | OT3-2660 | any clear night picture with a moon in view |
 | The water's bottom fogged once | OT3-1541 | step `seafog`, only if the card is free |
 | The dark rim round the own arms; sun on Mournhold's water; sharper clouds at the horizon; the dry seabed in rain; the figure in the inventory (armour, edges, and `?peoplecap=1` with a torch) | OT3-2942; -2699; -1292; -2556; -2527, -1519, -2871 | s2215, written for them, tonight if there is room |
+| **Fault: no figure in the inventory window on WebGPU** (empty box, or a foot or legs too large); the mend is a few lines of engine code, and the figure in the row above cannot be judged before it | OT3-3074 | any picture with the inventory open, once mended |
 
 ### Merged and off, waiting for a yes
 

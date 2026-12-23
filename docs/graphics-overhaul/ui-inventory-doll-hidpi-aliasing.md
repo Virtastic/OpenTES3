@@ -1,5 +1,28 @@
 # The inventory doll: fixed 512x1024 render, stretched and aliased on HiDPI (OT3-1065, pass 51)
 
+
+## 2026-12-23: on WebGPU the figure is not there at all (OT3-3074)
+
+**Seen:** the box is empty in five pictures of the build `60271e3a` (s2193, WebGPU, 1280x633), and in s1011's pair of 30 November the
+figure is there on WebGL2 and missing on WebGPU.
+
+**Cause (read, not run):** `InventoryPreview::setViewport` puts the drawing size into the camera's state set. WebGL2 applies it.
+WebGPU's `targetFor` (`wasm-build/webgpu/osg/osg_wgpu_bridge.cpp`) reads only the camera's own viewport, 512x1024: the figure is drawn over the
+whole texture and the window shows its lower left corner.
+
+**Share of the figure's picture in the box (computed, width x height; the figure begins at about 30% from the left):**
+
+| window | before OT3-1519 (the live build) | with OT3-1519 |
+|---|---|---|
+| 1280x633, default size | 16% x 13% | 31% x 26% |
+| 1920x1080, default size | 32% x 29% | 64% x 59% |
+| 2560x1440, default size | 46% x 43% | 91% x 86% |
+| 1920x1080, maximized | 84% x 82% | 100% x 97% |
+
+**Mend:** in `targetFor`, the pass viewport comes from the state set's VIEWPORT attribute when there is one; the target's size stays the
+camera's. Engine rebake, no shader bake, no cost in a frame. Priority: first, it is a fault. Until then OT3-1519's smoother edges
+cannot be judged on WebGPU, and s2001, which compares WebGPU with itself, can pass with two empty boxes.
+
 ## What we have now
 
 - `openmw/apps/openmw/mwrender/characterpreview.cpp:380`: `InventoryPreview` renders the player into a fixed
