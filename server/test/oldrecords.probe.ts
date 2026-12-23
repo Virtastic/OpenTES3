@@ -3,7 +3,7 @@
 // OT3-1063: IS A LOGIN REPAIR DONE AGAIN AT THE NEXT LOGIN? For every quest stage of the game files a character with
 // the record of the live build (journal and log up to that stage, and no fact of it) comes in twice. The second time nothing may change.
 // Not part of `npm test`: it reads the retail files, takes about eleven minutes and writes docs/sp-with-friends/old-records-two-logins.md.
-//   cd server && OMW_TESTS_WAIT=1800 ../ci/capped.sh 4 -- npx tsx --test test/oldrecords.probe.ts
+//   cd server && ~/opentes3-work/bin/room.sh 4 -- npx tsx --test test/oldrecords.probe.ts
 // OMW_MWDATA: the Data Files (default ../play/mwdata). OMW_TABLES: ready phase tables (default: scanned from them first).
 // OMW_PROBE_OUT: another file for the table. OMW_PROBE_ONLY: one quest, or a few with commas.
 import test from 'node:test';
@@ -96,7 +96,7 @@ test('a record of the live build at every quest stage: the second login changes 
   writeFileSync(OUT, `# Records of the live build: two logins at every quest stage
 
 Written by \`server/test/oldrecords.probe.ts\` on ${new Date().toISOString().slice(0, 10)}; do not edit it by hand. To make it again on another head, in \`server/\`:
-\`OMW_TESTS_WAIT=1800 ../ci/capped.sh 4 -- npx tsx --test test/oldrecords.probe.ts\`
+\`~/opentes3-work/bin/room.sh 4 -- npx tsx --test test/oldrecords.probe.ts\`
 
 **What is tried.** For each stage that a line or a script of the three game files writes: a character whose journal stands there, with
 the log up to it and without any fact, as a record can be that was written before the repairs existed. It logs in, leaves, and logs in again, on a
