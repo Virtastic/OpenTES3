@@ -136,6 +136,24 @@ test('1514: a worker that stops in the middle of the game costs 4 s once, not fo
   assert.ok(back.by === 1 && back.ms < 100, `${back.by}, ${back.ms} ms`);
 });
 
+test('1547: a worker that stopped: a voice is read by the page, and nobody is waited for, until it counts again', { skip }, () => {
+  const g = page(true);
+  g.SF.mount('/mwdata/sound/a.mp3', '/mwdata/sound/a.mp3', 9000);
+  g.SF.mount('/mwdata/sound/b.mp3', '/mwdata/sound/b.mp3', 9000);
+  g.SF.mount('/mwdata/m.bsa', '/mwdata/m.bsa', 60 * CHUNK); // the one g.read() reads
+  g.run(20_000);
+  assert.equal(g.SF.soon('sound/a.mp3'), 0, 'on its way');
+  g.SF.prefetchPaths(['sound/b.mp3'], undefined, true, 'body:x');
+  assert.equal(g.SF.arrived('body:x'), 0);
+  const w = g.made[0];
+  w.up = false;
+  assert.equal(g.read(3).by, 2, 'the page finds it stopped');
+  assert.equal(g.SF.soon('sound/a.mp3'), 1, 'not "on its way" for the rest of the session');
+  assert.equal(g.SF.arrived('body:x'), 1);
+  w.up = true; Atomics.add(w.ctrl, 7, 1);
+  assert.equal(g.SF.soon('sound/a.mp3'), 0, 'it lives: not read with the game standing still');
+});
+
 test('1514: the page asks no more after 70 s, as the worker', { skip }, () => {
   const g = page(false);
   g.read(1);

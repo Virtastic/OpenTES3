@@ -1290,6 +1290,9 @@
   // used from the moment it is up. Until then the page reads by itself, after one wait of ACK_MS (S.noWorker).
   const START_TICKS = 10;
   const isUp = () => Atomics.load(S.ctrl, 7) > 0;
+  // Never up (finding 1343), or found stopped by a read (finding 1514) and not counting since: nobody waits for what it brings. A voice
+  // or a body was "on its way" for the rest of the session (finding 1547).
+  const isGone = () => S.gaveUp && !isUp() || S.stoppedAt !== null && Atomics.load(S.ctrl, 7) === S.stoppedAt;
   function tell(m) {
     // A read is not told again: the page has helped itself by then.
     if (S.told && m.gen === undefined && m.bite === undefined) { if (isUp()) S.told = null; else S.told.push(m); }
@@ -2088,7 +2091,7 @@
      *  enough: the read would still wait for the worker.) 2 = no: that fetch failed (the worker's four attempts);
      *  the answer for SOON_AGAIN_MS, then asking fetches again. */
     soon(path) {
-      const hit = S.worker && !(S.gaveUp && !isUp()) ? resolveVfs(path) : null;
+      const hit = S.worker && !isGone() ? resolveVfs(path) : null;
       if (!hit || !hit.size) return 1;
       const { url, pkey, key, size } = hit.src, chunks = [];
       for (let s = Math.floor(hit.off / CHUNK) * CHUNK; s < hit.off + hit.size; s += CHUNK) if (!S.cache.has(key + ':' + s)) chunks.push({ url, pkey, start: s, end: Math.min(s + CHUNK, size), chunk: CHUNK });
@@ -2181,7 +2184,7 @@
      *  its textures too? Yes when none was named, and when this browser can keep nothing (no file store, the cache given up as too slow;
      *  or no room left for more, finding 1088):
      *  waiting would only fetch it all twice. */
-    arrived(tag = 'arrival') { return S.waits.has(tag) && !(S.gaveUp && !isUp()) && !ST.full && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
+    arrived(tag = 'arrival') { return S.waits.has(tag) && !isGone() && !ST.full && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
 
     // Which chunks the engine read while recording, as [{path, offs}] -- the list preload() takes.
     // Recording starts at init and ends with record(false) (index.html: when the boot is released).
