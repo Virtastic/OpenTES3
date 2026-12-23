@@ -9865,8 +9865,37 @@ do
     frame2()
     check('OT3-1475: no state named: the count still converges', inv2:countOf('misc_soulgem_petty') == 1)
   end
+  -- Finding 2423: the filled gem was used; after a login the empty one lies first in the body's pack.
+  do
+    local GEM = 'misc_soulgem_grand'
+    local soulsGone = R.soulsGone or function() return nil, nil end
+    local function used(before, now, n, fill)
+      local W, frame = world()
+      local inv = W.inventory()
+      fill(inv)
+      local _, souls = soulsGone(nil, { [GEM] = before })
+      local gone = soulsGone(souls, { [GEM] = now })
+      recon(W, inv, { { id = GEM, n = n } }, { states = { [GEM] = now }, itemData = W.itemData, gone = gone })
+      frame()
+      return string.format('%d/%d/%d', inv:countOf(GEM), inv:countWhere(GEM, 'soul', 'atronach_storm'), inv:countWhere(GEM, 'soul', 'golden saint'))
+    end
+    local function pack(inv) inv:put(GEM, 1, {}); inv:put(GEM, 1, { soul = 'atronach_storm' }); inv:put(GEM, 1, { soul = 'golden saint' }) end
+    local A, B = { n = 1, soul = 'Atronach_Storm' }, { n = 1, soul = 'golden saint' }
+    local got = used({ { n = 1 }, A, B }, { { n = 1 }, B }, 2, pack)
+    check('2423: the gem that was handed in goes, not the empty one before it; the other soul stays', got == '2/0/1', got)
+    got = used({ { n = 1 }, A }, { { n = 1 } }, 1, function(inv) inv:put(GEM, 1, {}); inv:put(GEM, 1, { soul = 'atronach_storm' }) end)
+    check('2423: the same with one filled gem', got == '1/0/0', got)
+    got = used({ { n = 1 }, A }, nil, 1, function(inv) inv:put(GEM, 1, {}); inv:put(GEM, 1, { soul = 'atronach_storm' }) end)
+    check('2423: and with a record that has no states left', got == '1/0/0', got)
+    got = used({ { n = 1 } }, {}, 1, function(inv) inv:put(GEM, 1, {}); inv:put(GEM, 1, { soul = 'atronach_storm' }) end)
+    check('2423: a soul no doc has named is the body\'s own catch: the empty gem goes', got == '1/1/0', got)
+    got = used({ A }, {}, 1, function(inv) inv:put(GEM, 1, { soul = 'atronach_storm' }); inv:put(GEM, 1, { soul = 'atronach_storm' }) end)
+    check('2423: one of two alike, the other just caught: one stays', got == '1/1/0', got)
+  end
   do
     local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    check('2423: ...and the souls the owner gave up, asked again while a surplus is on its way',
+      av:find('shed = doc.inventory ~= nil, gone = gone,', 1, true) ~= nil and av:find('not r.pending then avatarDocCounts[id].souls = souls end', 1, true) ~= nil)
     check('OT3-1475: the avatar reconcile hands reconcileInventory the doc states and itemData',
       av:find('states = docStates, itemData = types.Item.itemData', 1, true) ~= nil)
   end

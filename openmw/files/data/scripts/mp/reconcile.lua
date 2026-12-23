@@ -522,6 +522,28 @@ function R.applyDelta(inventory, localId, dn, st, itemData, createObject)
     return done
 end
 
+-- Finding 2423: WHICH SOULS THE OWNER GAVE UP. `now`: this doc's states, `before`: what the last doc named (the second value
+-- returned then). A soul the last doc named and this one does not was used, sold or handed in: its gem is the one to go.
+-- A soul no doc has named yet is not in it: the body has just trapped it, and the owner's page has not heard.
+function R.soulsGone(before, now)
+    local souls, gone = {}, {}
+    for rid, bucket in pairs(now or {}) do
+        for _, st in ipairs(bucket) do
+            if type(st.soul) == 'string' and st.soul ~= '' then
+                local of, k = souls[rid] or {}, string.lower(st.soul)
+                souls[rid], of[k] = of, (of[k] or 0) + math.max(1, math.floor(tonumber(st.n) or 1))
+            end
+        end
+    end
+    for rid, of in pairs(before or {}) do
+        for k, n in pairs(of) do
+            local d = n - (souls[rid] and souls[rid][k] or 0)
+            if d > 0 then gone[rid] = gone[rid] or {}; gone[rid][k] = d end
+        end
+    end
+    return gone, souls
+end
+
 -- ---------------------------------------------------------------- bringing a pack to a doc
 -- opts:
 --   inventory     the pack
@@ -538,6 +560,7 @@ end
 --   states        optional { [recordId] = bucket }: with shed, a surplus goes from the units no
 --                 stateful entry of the doc's bucket names first (OT3-1475); needs itemData
 --   itemData      types.Item.itemData, to read each stack's state
+--   gone          optional { [recordId] = { [soul] = n } } (soulsGone): a surplus takes these first (finding 2423)
 -- Returns { added = n, removed = n, unresolved = {ids}, pending = bool }. `pending` means adds
 -- are in flight or a surplus is still on its way in: call again next frame, and it converges.
 function R.reconcileInventory(opts)
@@ -562,11 +585,12 @@ function R.reconcileInventory(opts)
     -- `opts.states[recordId]` (the doc's bucket) and `opts.itemData`, the units a
     -- stateful entry matches are kept for it and the rest go first; then anything.
     local function removeFromStacks(recordId, n, bucket)
+        local gone = opts.gone and opts.gone[recordId] -- finding 2423
         local stacks = {}
         for _, item in ipairs(inv:getAll()) do
             if item.recordId == recordId and (item.count or 1) > 0 then
                 stacks[#stacks + 1] = { item = item, left = item.count or 1, keep = 0,
-                    st = (type(bucket) == 'table' and opts.itemData) and R.readState(item, opts.itemData) or nil }
+                    st = ((type(bucket) == 'table' or gone) and opts.itemData) and R.readState(item, opts.itemData) or nil }
             end
         end
         if type(bucket) == 'table' and opts.itemData then
@@ -585,10 +609,17 @@ function R.reconcileInventory(opts)
             end
         end
         local done = 0
-        for pass = 1, 2 do
+        -- Finding 2423: pass 0 is the gem whose soul the owner used. An empty one names no state, so nothing kept it, and
+        -- after a login it lies before the filled ones: it went, the body reported the used soul, and the owner had it back.
+        for pass = gone and 0 or 1, 2 do
             for _, s in ipairs(stacks) do
                 if done >= n then break end
-                local avail = pass == 1 and (s.left - s.keep) or s.left
+                local avail = pass < 2 and (s.left - s.keep) or s.left
+                if pass == 0 then
+                    local k = s.st and s.st.soul and string.lower(s.st.soul)
+                    avail = math.min(avail, k and gone[k] or 0)
+                    if avail > 0 then avail = math.min(avail, n - done); gone[k] = gone[k] - avail end
+                end
                 if avail > 0 then
                     local take = math.min(n - done, avail)
                     if pcall(function() s.item:remove(take) end) then

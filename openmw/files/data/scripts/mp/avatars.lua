@@ -290,7 +290,8 @@ local function applyAvatarDoc(id)
                 end
             end
         end
-        if doc.inventory ~= nil then avatarDocCounts[id] = { obj = obj.id, counts = counts } end
+        local prevSouls = prevCounts and prevC.souls or nil -- finding 2423
+        if doc.inventory ~= nil then avatarDocCounts[id] = { obj = obj.id, counts = counts, souls = prevSouls } end
         local keep = {}
         local eq = remoteIdentity[id] and remoteIdentity[id].equipment
         for _, recordId in pairs((eq and eq.slots) or {}) do keep[worldmp.toLocal(recordId)] = true end
@@ -307,12 +308,14 @@ local function applyAvatarDoc(id)
             end
             docStates[worldmp.toLocal(recId)] = lb
         end
+        local gone, souls = reconcile.soulsGone(prevSouls, docStates)
         local r = reconcile.reconcileInventory({
-            inventory = inventory, items = items, key = key, keep = keep, shed = doc.inventory ~= nil,
+            inventory = inventory, items = items, key = key, keep = keep, shed = doc.inventory ~= nil, gone = gone,
             states = docStates, itemData = types.Item.itemData,
             createObject = function(rid, n) return world.createObject(rid, n) end,
             log = function(msg) print('[mp] avatar #' .. tostring(id) .. ' ' .. msg) end,
         })
+        if doc.inventory ~= nil and not r.pending then avatarDocCounts[id].souls = souls end -- a surplus still to go asks again
         for _, rid in ipairs(r.unresolved) do
             print('[mp] AVATAR ITEM UNRESOLVABLE for #' .. tostring(id) .. ': ' .. tostring(rid))
             mp.set('avatarUnresolvable', tostring(rid))
