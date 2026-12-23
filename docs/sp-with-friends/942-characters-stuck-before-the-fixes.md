@@ -23,6 +23,7 @@
 | 497 | a quest actor who stands up again in the original is dead for this character, with no time to stand up | the time: 72 game hours from now |
 | 640 | Savile Imayn's record says the slave was sold, and the slave's says nobody's. No line sets it back | the slave is bought |
 | 642 | more than one death of somebody who is placed once, cannot come back, and is asked for exactly once | one death |
+| 1458 | BM_WildHunt 85 or 87 to 89, Hircine's script has not got to his question, and no aspect stands or is dead | he asks, or the chosen aspect comes |
 | 987 | see finding 1260 | the vampire's spells with their points, or Corprus |
 
 - **Setting:** `"apply"` by default, `"report"` logs only, `"off"`. For the maintainer to confirm: it writes to stored characters.

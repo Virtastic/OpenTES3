@@ -14,6 +14,7 @@ import { bookSettled, bookTaken } from './bookgone';
 import { repairBases, type PlayerDoc } from '../persist/playerstore';
 import { RESPAWN_DEAD_HOURS } from '../phase/respawndead';
 import { putDocGlobal } from './quests';
+import { layer } from '../phase/layers';
 
 export type StuckRepairMode = 'off' | 'report' | 'apply';
 export interface StuckRepair { finding: number; what: string }
@@ -25,7 +26,12 @@ export interface StuckRepairTables {
   phaseRefsOf(id: string): readonly { cellKey: string; refKey: string }[];
   killedOnce: ReadonlySet<string>;
   respawnQuestActors: ReadonlySet<string>;
+  /** Where the one object with this page script stands (ContentTable.clientLocalPlace). */
+  scriptPlace?(script: string): { cellKey: string; refKey: string } | undefined;
 }
+
+/** Finding 1458: stage of BM_WildHunt -> the answer it stands for (hircine2Script's `aspect`) and who comes then. */
+export const HIRCINE_ANSWER: Readonly<Record<number, readonly [number, string]>> = { 87: [1, 'bm_hircine_straspect'], 88: [2, 'bm_hircine_spdaspect'], 89: [3, 'bm_hircine_huntaspect'] };
 
 /** Finding 469: the scripts that give orders without naming the NPC, and the one speaker who starts each.
  *  Not MirisaTeleport: a dying monster starts it, and it has moved Mirisa before it needs a target. Karrod's own
@@ -192,6 +198,24 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     (doc.owedSpawns ??= {})['ranes ienith'] = { cellKey: NAVIL.cellKey, x: NAVIL.x, y: NAVIL.y, z: NAVIL.z };
     doc.deathScenes = [...(doc.deathScenes ?? []).filter((s) => s.ref !== ref), { cell: NAVIL.cellKey, ref, rec: 'ranes ienith', had: { mt_writnavil: stage('mt_writnavil') } }];
     out.push({ finding: 1432, what: 'the death of ranes ienith was never read' });
+  }
+
+  // Finding 1458: with script classes off nobody kept what this script remembers, and it does not find its way back
+  // from an empty memory at these stages.
+  const memory = (script: string): { get(name: string): number; set(vals: Record<string, number>): void; cell: string; ref: string } | undefined => {
+    const at = t.scriptPlace?.(script);
+    return at && { cell: at.cellKey, ref: at.refKey, get: (name) => ci(doc.memberVars?.[at.cellKey]?.[at.refKey], name) ?? 0, set: (vals) => {
+      const own = ((doc.memberVars ??= {})[at.cellKey] ??= {})[at.refKey] ??= {};
+      for (const [n, v] of Object.entries(vals)) own[Object.keys(own).find((k) => k.toLowerCase() === n) ?? n] = v;
+    } };
+  };
+  // 85 is written as he begins his question, 87 to 89 with the answer. 10 asks it, 15 brings the aspect.
+  const hunt = stage('bm_wildhunt'), answer = HIRCINE_ANSWER[hunt];
+  const hircine = hunt === 85 || answer ? memory('hircine2script') : undefined;
+  if (hircine && hircine.get('speech') < 10) {
+    const come = answer && t.phaseRefsOf(answer[1])[0], fact = come && doc.facts?.[come.cellKey]?.[come.refKey];
+    if (!answer) { hircine.set({ speech: 10 }); out.push({ finding: 1458, what: 'hircine asks again' }); }
+    else if (fact?.t !== 'dead' && !layer(fact, 'enabled')) { hircine.set({ speech: 15, aspect: answer[0] }); out.push({ finding: 1458, what: `${answer[1]} comes` }); }
   }
 
   // Finding 987: the stage and PCVampire were stored, the spells of the same script were not.
