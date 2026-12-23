@@ -39,7 +39,7 @@ import type { ManifestEntry } from '../src/proto/session';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 type Row = Record<string, unknown>;
-export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; spots?: Place2[] };
+export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[] };
 type Place2 = { cell: string; pos: number[] };
 /** `quest`: the quest of a plan that is another way through it ("hh_bankfraud+100"). */
 export type Plan = { id: string; quest?: string; kind: string; steps: Step[] };
@@ -273,7 +273,7 @@ export class ModelClient {
       journalEngine: () => JSON.stringify(this.me.journal), topics: () => [...this.me.topics].join(','),
       factions: () => JSON.stringify(Object.fromEntries([...this.me.factions].map(([f, v]) => [f, `${v.rank}|${v.reputation}|${v.expelled}`]))),
       dialogueLock: () => JSON.stringify(this.lock), equippedIds: () => this.me.worn.join(','), selfStats: () => '40/40', selfDivergence: () => 0,
-      gameTime: () => JSON.stringify({ abs: this.w.hours() + this.hourOffset, gameHour: (this.w.hours() + this.hourOffset) % 24 }),
+      gameTime: () => JSON.stringify({ abs: this.w.hours() + this.hourOffset, gameHour: (this.w.hours() + this.hourOffset) % 24, month: 1, day: Math.floor((this.w.hours() + this.hourOffset) / 24) }),
       actorProbe: () => this.probe().here, actorProbeOff: () => this.probe().off, puppetedActors: () => 1,
     };
     for (const [k, get] of Object.entries(live)) Object.defineProperty(this.state, k, { get, set: () => {}, enumerable: true });
@@ -364,9 +364,25 @@ export class ModelClient {
       case 'bot': return this.bot(text, arg);
       case 'snapto': { const p = arg.split(',').map(Number); await this.go(OUTDOOR.test(this.cell) ? cellAt(p[0]!, p[1]!) : this.cell, p); return; }
       case 'mwscript': { const m = /^(.*?):((?:Player|"|[A-Z]).*)$/s.exec(arg); if (!m) throw new Error(`model: ${text}`); this.lines.push(`mpTestRunScript: ${lc(m[1])} id=model`); await this.exec(m[2]!, lc(m[1])); return; }
+      case 'door': return this.go(this.cell === '-2,-9' ? '-1,-9' : '-2,-9', this.cell === '-2,-9' ? [-4000, -70000, 100] : [-12000, -70000, 100]); // out by the nearest door
       case 'quest': return this.setStage(head, Number(tail), null);
       case 'gvar': return this.setGlobal(head, Number(tail));
       case 'give': return this.addItem(arg, 1);
+      case 'chest': { // chest:adopt:/open/put:
+        const [what, ...rest] = arg.split(':'), id = lc(rest.join(':')), s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'put');
+        if (what === 'adopt') this.state['chestAdopted'] = id;
+        if (what !== 'put' || !this.me.items[id]) return;
+        await this.addItem(id, -1);
+        this.state['chestPut'] = `${id}=moved`;
+        if (s && lc((s['items'] as string[]).at(-1)) === id) await this.setLocal(lc(s['npc']), lc(s['name']), 1);
+        return;
+      }
+      case 'use': { // put on: its script sets the global
+        const id = lc(arg), s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'worn' && x['id'] === id);
+        if (!this.me.items[id]) return;
+        this.me.worn.push(id);
+        return !s?.['name'] ? undefined : s['npc'] ? this.setLocal(lc(s['npc']), lc(s['name']), 1) : this.setGlobal(String(s['name']), 1);
+      }
       case 'equip': this.me.worn.push(lc(head)); return this.addItem(head, 1);
       case 'faction': return this.setFaction(head, { rank: Math.max(Number(tail), this.me.factions.get(lc(head))?.rank ?? 0) });
       case 'setskill': this.me.stats[lc(head)] = Number(tail); return;
@@ -377,7 +393,7 @@ export class ModelClient {
       case 'countof': this.state['countOf'] = `${arg}=${this.me.items[lc(arg)] ?? 0}`; return;
       case 'count': this.state['count'] = String(this.me.items[lc(arg)] ?? 0); return;
       case 'lscript': this.state['localScript'] = JSON.stringify({ nonce: tail, present: true, scripted: true, vars: { follownow: 1, ...(this.playing?.step.led ? { [this.playing.step.led]: 1 } : {}), ...(this.me.locals.get(lc(head)) ?? {}) } }); return; // it follows as soon as it is told to
-      case 'activate': { const s = this.playing?.step; if (s?.activate && lc(s.npc) === lc(arg) && this.me.dead[lc(arg)]) this.setStage(questOf(this.playing!.plan), s.stage!, null); return; } // SadriTadera: her body looked at
+      case 'activate': { const s = this.playing?.step; if (s?.activate && lc(s.npc) === lc(arg) && (s.laid || this.me.dead[lc(arg)])) this.setStage(questOf(this.playing!.plan), s.stage!, null); return; } // SadriTadera: her body looked at
       case 'hitn': return this.hit(lc(head));
       case 'topics': case 'face': case 'sethp': case 'sethpbase': return;
       default: throw new Error(`the model has no command ${op}`);
@@ -426,17 +442,19 @@ export class ModelClient {
   }
   private cache: { key: string; here: string; off: string } | null = null;
   private probe(): { key: string; here: string; off: string } {
-    const key = `${this.cell}|${this.pos.join()}|${this.version}|${this.playing?.plan.id ?? ''}`;
+    const key = `${this.cell}|${this.pos.join()}|${this.version}|${this.playing?.plan.id ?? ''}|${this.playing?.step.stage ?? ''}`;
     if (this.cache?.key === key) return this.cache;
     const { here, off } = this.bodies(), rows: Record<string, Row> = {};
     for (const b of here) {
       const dead = (b.refKey !== null && this.deadRefs.has(b.refKey)) || this.w.data.corpse(b.rec), r = rows[b.rec];
       if (r && (r['dead'] !== true || dead)) { r['n'] = Number(r['n']) + 1; continue; }
       const at = b.pos ?? [this.pos[0]! + 50, this.pos[1]!, this.pos[2]!];
-      rows[b.rec] = { x: at[0], y: at[1], z: at[2], dead, hp: dead ? 0 : 50, n: Number(r?.['n'] ?? 0) + 1, fight: this.w.data.fights.get(b.rec) ?? 30 };
+      rows[b.rec] = { x: at[0], y: at[1], z: at[2], dead, hp: dead ? 0 : 50, n: Number(r?.['n'] ?? 0) + 1, fight: this.calmed(b.rec, here) ? 30 : this.w.data.fights.get(b.rec) ?? 30 };
     }
     return (this.cache = { key, here: JSON.stringify(rows), off: JSON.stringify(Object.fromEntries(off.filter((x) => !rows[x]).map((x) => [x, true]))) });
   }
+  /** The speaker's own script lets them talk with the companion near (spuriousScript). */
+  private calmed(rec: string, here: Body[]): boolean { const s = this.playing?.step; return !!s?.beside && lc(s.npc) === rec && here.some((x) => x.rec === lc(s.beside)); }
   private living(rec: string): Body | null {
     if (this.w.data.corpse(rec)) return null;
     const all = this.bodies().here.filter((b) => b.rec === rec);
@@ -459,15 +477,23 @@ export class ModelClient {
       if ((this.me.dead[rec] ?? 0) > had) { this.deadRefs.add(b.refKey); this.version++; }
     }
     const s = this.playing?.step;
-    if (s?.act !== 'kill' || lc(s.npc) !== rec || s.activate || !((this.me.dead[rec] ?? 0) > 0)) return;
+    const falls = s?.falls as { npc: string; n: number }[] | undefined, one = falls?.find((v) => v.npc === rec);
+    if (falls && one) { // its script raises it until the last death, and the last one's writes the stage
+      if ((this.me.dead[rec] ?? 0) < one.n) { this.deadRefs.delete(b.refKey); this.version++; } else if (falls.every((v) => (this.me.dead[v.npc] ?? 0) >= v.n)) this.asScript();
+      return;
+    }
+    if (s?.act === 'kill' && s.then && lc(s.npc) === rec) { this.brought.set(lc(s.then), this.cell); this.version++; return; } // Navil calls Ranes in; the second death writes the stage
+    if (s?.act !== 'kill' || lc(s.then ?? s.npc) !== rec || s.activate || !((this.me.dead[rec] ?? 0) > 0)) return;
     // One death, two endings (a Morag Tong contract: 80 when it was seen, 90 when not): nobody saw it.
-    const ends = this.playing!.plan.steps.filter((x) => x.act === 'kill' && lc(x.npc) === rec && x.script === s.script).map((x) => x.stage!);
+    this.also();
+    const ends = s.oneOf ?? this.playing!.plan.steps.filter((x) => x.act === 'kill' && lc(x.npc) === rec && x.script === s.script).map((x) => x.stage!);
     this.setStage(questOf(this.playing!.plan), Math.max(...ends), null);
   }
   /** The stage a script of the game writes: here as the plan says, by the same event. */
   /** A script put the step's speaker at one of several places (CO_9: Carnius Magius): here the second. */
   asPlaced(): void { const s = this.playing!.step, at = s.spots?.[1] ?? s.spots?.[0]; if (at && this.movedTo.get(lc(s.npc)) === undefined) { this.movedTo.set(lc(s.npc), at); this.version++; } }
-  asScript(): void { const p = this.playing!; if (p.step.stage !== undefined) this.setStage(questOf(p.plan), p.step.stage, null); }
+  asScript(): void { const p = this.playing!; if (p.step.stage !== undefined) this.setStage(questOf(p.plan), p.step.stage, null); this.also(); }
+  private also(): void { for (const x of this.playing!.step.also ?? []) if (x.npc) this.setLocal(x.npc, x.name, x.value); else this.setGlobal(x.name, x.value); }
 
   // ---- what the character's engine changes, and tells the server
 
@@ -592,6 +618,11 @@ export class ModelClient {
     switch (op) {
       case 'journal': case 'setjournalindex': this.setStage(a[0]!, num(1), self); return;
       case 'additem': if (ref === 'player') this.addItem(a[0]!, num(1)); return;
+      case 'addspell': { // the speaker's own script asks for it every frame
+        const s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'spell' && lc(x['id']) === lc(a.join(' ')));
+        if (ref === 'player' && s) this.setLocal(lc(s['npc']), lc(s['name']), 1);
+        return;
+      }
       case 'addsoulgem': { // the speaker's own script counts the filled gems (StrongSoulCheck), as the plan's seam says
         if (ref === 'player') this.addItem(a[1]!, 1);
         const s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'soul' && lc(x['id']) === lc(a[0]));
@@ -618,11 +649,20 @@ export class ModelClient {
       case 'modpccrimelevel': me.crime = Math.max(0, me.crime + num(0)); return;
       case 'startscript': { // the game's Vampire_<Clan>_PC; other scripts are the plan's to report
         const clan = /^vampire_(aundae|berne|quarra)_pc$/.exec(lc(a[0]))?.[1];
-        if (!clan) { this.note('not done by the model: startscript'); return; }
+        if (!clan) { // who it moves, hides or lays dead at once (SadriThief)
+          let depth = 0;
+          for (const raw of String(this.w.data.db.scripts.get(lc(a[0])) ?? '').split(/\r?\n/)) {
+            const l = raw.replace(/;.*$/, '').trim();
+            if (/^if\b/i.test(l)) depth++; else if (/^endif\b/i.test(l)) depth--;
+            else if (!depth && /->\s*(?:position(?:cell)?|enable|disable|sethealth)\b/i.test(l)) await this.run(l, null);
+          }
+          return;
+        }
         this.setGlobal('PCVampire', 1);
         this.setGlobal('VampClan', ['aundae', 'berne', 'quarra'].indexOf(clan) + 1);
         return;
       }
+      case 'sethealth': if (who && who !== 'player' && num(0) === 0) { for (const p of this.w.data.at.get(who) ?? []) this.deadRefs.add(p.refKey); this.version++; } return;
       case 'enable': case 'disable': if (who) this.show(who, op === 'enable', self); return;
       case 'positioncell': { const cell = lc(a.slice(4).join(' ')), p = [num(0), num(1), num(2)]; if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }
       case 'position': { const p = [num(0), num(1), num(2)], cell = cellAt(p[0]!, p[1]!); if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }
