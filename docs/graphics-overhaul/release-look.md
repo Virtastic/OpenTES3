@@ -36,7 +36,7 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 
 | # | what | who | how sure | the way out |
 |---|---|---|---|---|
-| 1 | **The land ends sooner.** High drew 16,384 units on every machine; now built-in graphics get 12,288, and shadows of half the resolution. With four processor threads or fewer they start on **low**: 8,192 units, no shadows of houses, townsfolk only within 43 m | built-in graphics: Intel UHD and Iris, AMD without a card, Snapdragon | read, and the page's functions run | wanted, for speed (OT3-1499, OT3-1837), but section 6 proposes to give the 16,384 back. For one player `?vd=16384` does it; `?tier=high` and `?igpucap=0` also switch on every new look and the large shadows |
+| 1 | **The land ends sooner.** High drew 16,384 units on every machine; now built-in graphics get 12,288, and shadows of half the resolution. With four processor threads or fewer they start on **low**: 8,192 units, no shadows of houses, townsfolk only within 43 m | built-in graphics: Intel UHD and Iris, AMD without a card, Snapdragon | read, and the page's functions run | 12,288 as approved on 2026-12-10 because of OT3-1499 (a chip that hung); open question to the maintainer, section 6. For one player `?vd=16384` does it; `?tier=high` and `?igpucap=0` also switch on every new look and the large shadows |
 | 2 | **Grey over the middle distance.** The haze begins a few houses away, so hills behind the village lose colour. Still clearer than the original | mid, high | seen, measured above | `?volfog=0`, server: `[fx] off volfog` |
 | 3 | **Noon slightly dimmer** (the sky at about 0.9). Colours paler than the original's are not new: every tier has them today | mid and high with a separate card | worked out from the code in pass 325 and in OT3-2529 | `?daycolour=1` is built; the maintainer is asked today |
 | 4 | **Darker walls close by** in the shade | mid and high with a separate card | measured above | `?ssao=0` |
@@ -155,19 +155,28 @@ MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 S2005_LOOKS
 | missing | leaves no longer black (the first thing everybody sees), moonlight, stars, the moons |
 | missing | built-in graphics see less far than today |
 
-## 6. Shorter view on built-in graphics (pass 348)
+## 6. Shorter view on built-in graphics (pass 348, OT3-3170)
 
-**OT3-3170. On high, built-in graphics get 12,288 units; live they have 16,384. Proposal: give the 16,384 back and keep the smaller shadows.** Mid (12,288) and low stay. It is one number on the page (`omwTierGpuCap`), to be in by 24 December, 08:00, and the maintainer's or the coordinator's call.
+**12,288 as approved on 2026-12-10 because of OT3-1499; question to the maintainer open: back to 16,384 with the smaller shadows kept.** Answer needed by 24 December, 08:00 UTC. It is about high only: mid has 12,288 anyway, and low 8,192.
 
-- **Would haze hide it? No.** Fog in percent, computed from the engine's formulas for an eye and land near the shore:
+**For 16,384:** these players lose the coast across the bay of Seyda Neen, which they see today, and haze does not hide that; and nothing shows that they need the shorter view for speed (Iris Xe and Xe-LPG hold 16.7 ms a frame at 16,384, live). **For 12,288:** the same two kinds of chip are the ones that hang in their first frames outdoors, four times live so far, all with the long view and the large shadows; nobody knows which of the two it was, if either, and the release is the first build with both made smaller.
 
-| clear weather, distance | 8,192 | 10,240 | 11,264 | 12,288 | 14,000 | 16,384 |
+**My recommendation: keep 12,288 for Christmas and ask again in January.** (The first version of this section said the opposite. It knew one hang, not four.)
+
+- **The laptop of OT3-1499** (Intel UHD, gen-12lp, 3 December): high, so 16,384 units of view and two shadow maps of 4,096 (read: the page of that day). First frames 164 ms in the mean, the longest 2,038 ms, the device lost three seconds later.
+- **Shadows or view? The log cannot say.** The whole frame goes to the card as one piece, and the time was not split by part. The larger shadow maps mean four times the pixels to clear and fill. The longer view means about 1.8 times the area of land and buildings, all new in those frames; the game shortens the view by itself only after things have settled, so never in time.
+- **Three more hangs** on gen-12lp and Xe-LPG from 10 to 22 December, in 43 starts outdoors; none in about 200 on other cards ([`824`](../sp-with-friends/824-gpu-hang-without-a-trail.md)). Cause unknown; in one of them it may have been a fault and not too much work, and then neither limit helps. The page now comes back by itself with lighter graphics, still a black screen at the first step outdoors.
+- **When to ask again:** at 3 in 43, about 43 starts outdoors on these chips without a hang would be luck only one time in twenty. The new line `[gpu] at the loss` will also say how long the frame ran.
+- **A way to have both, after Christmas** (idea, client Lua): begin at 12,288 and let the game's own view control climb to 16,384 once the first frames are through. The first frames stay small, the coast comes a few seconds later out of the haze.
+
+Fog in percent, computed from the engine's formulas for an eye and land near the shore, clear weather:
+
+| distance, units | 8,192 | 10,240 | 11,264 | 12,288 | 14,000 | 16,384 |
 |---|---|---|---|---|---|---|
 | live, 16,384 | 0 | 0 | 0 | 0 | 42 | 100 |
 | release, 12,288 | 35 | 62 | 82 | **100** | gone | gone |
 | release, if 16,384 | 35 | 42 | 46 | 49 | 73 | 100 |
 
-  Clouds and overcast are nearly the same. In rain the land ends at 11,059 units either way, in fog, ash and blizzard sooner: no difference there. The coast across the bay of Seyda Neen lies 13,000 to 16,000 units away (note in `viewdistctl.lua`, OT3-978), so **these players lose it, on the first screen of the game**.
-- **Does it buy speed? Not shown.** Live, on high with 16,384 units (hotfix 13, [`low-tier-looks.md`](low-tier-looks.md)): Iris Xe 16.6 ms and Xe-LPG 16.7 ms a frame in the median, so they hold 60. A Radeon of the RDNA 2 kind had 27.6 ms and had **already shortened its view by itself**: the game lowers it, down to half, wherever that helps. The fourth, a UHD 605, starts on low if it reports four cores or fewer. Four machines are few.
-- **Why there was a limit:** one Intel UHD hung at the start (OT3-1499). It drew shadows of 4,096 then; those stay at 2,048, a quarter of the pixels. So 16,384 with small shadows is still lighter than live in that respect. Against it: these chips now also draw haze, water and moonlight, and nobody has measured that on one.
-- **Tell players?** If 12,288 stays, yes, one line: "Built-in graphics: the view ends a little sooner than before, to keep the game smooth." If 16,384 comes back, there is nothing to tell. For machines that now start on low it is worth a line in any case: "Some small laptops now start on the low setting."
+Clouds and overcast are nearly the same. In rain the land ends at 11,059 units either way, in fog, ash and blizzard sooner: no difference there. The coast lies 13,000 to 16,000 units away (`viewdistctl.lua`, OT3-978).
+
+**Tell players?** With 12,288, one line: "Built-in graphics: the view ends a little sooner than before, to keep the game stable." In any case: "Some small laptops now start on the low setting."

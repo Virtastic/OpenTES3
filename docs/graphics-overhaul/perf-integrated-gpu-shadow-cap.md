@@ -6,6 +6,8 @@
 tier), OT3-1135 (a very-low tier), OT3-1127 (dynamic resolution), OT3-1074 (draws and GPU ms on the telemetry line)
 and the archived `perf-low-tier-laptops.md`. Notes only, from the OT3-1499 production evidence and the code; no run.
 
+> **23 December 2026 (pass 348):** in the release as IG1. 12,288 as approved on 2026-12-10 because of OT3-1499; question to the maintainer open (OT3-3170): back to 16,384 with the smaller shadows kept. For and against, and three more hangs since: [`release-look.md`](release-look.md), section 6.
+
 ## What happened (OT3-1499, prod 2026-12-03 00:20 UTC)
 
 - Adapter `intel/gen-12lp` (Intel UHD, Tiger Lake, 32 EU or fewer), WebGPU chosen by policy, **1920x1080**, tier
