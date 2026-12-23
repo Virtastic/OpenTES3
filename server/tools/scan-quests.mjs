@@ -1511,7 +1511,7 @@ export function parseScript(text) {
  */
 export function killStages(text, ownActor, rewards = false, living = false) {
   const out = [];
-  const stack = [[]]; // per if-frame: the actors whose death the current branch requires
+  const stack = [[]]; // per if-frame: the actors whose death the current branch requires, and how many of them (`n`)
   const froms = [{}]; // per if-frame: quest -> the lowest stage the branch asks for
   const early = [undefined]; // per if-frame: what holds after it when its first branch returns
   const places = [{}]; // per if-frame: the cell name its branch asks for (`at`); of its own test, `not` and whether that branch returns
@@ -1533,11 +1533,11 @@ export function killStages(text, ownActor, rewards = false, living = false) {
     let m;
     while ((m = re.exec(line))) {
       const op = OPS[m[2]], n = Number(m[3]);
-      if ((op === 'gt' && n >= 0) || (op === 'ge' && n >= 1) || (op === 'eq' && n >= 1) || (op === 'ne' && n === 0)) actors.push(m[1].toLowerCase());
+      if ((op === 'gt' && n >= 0) || (op === 'ge' && n >= 1) || (op === 'eq' && n >= 1) || (op === 'ne' && n === 0)) actors.push({ a: m[1].toLowerCase(), n: op === 'gt' ? n + 1 : op === 'ne' ? 1 : n });
     }
     if (ownActor) {
       const d = line.match(/\bondeath\b\s*\)?\s*(?:(==|=|!=|>=|>)\s*(\d+))?/i);
-      if (d && (!d[1] || (OPS[d[1]] === 'eq' && d[2] === '1') || (OPS[d[1]] === 'ne' && d[2] === '0') || (OPS[d[1]] === 'gt' && d[2] === '0') || (OPS[d[1]] === 'ge' && d[2] === '1'))) actors.push(ownActor);
+      if (d && (!d[1] || (OPS[d[1]] === 'eq' && d[2] === '1') || (OPS[d[1]] === 'ne' && d[2] === '0') || (OPS[d[1]] === 'gt' && d[2] === '0') || (OPS[d[1]] === 'ge' && d[2] === '1'))) actors.push({ a: ownActor, n: 1 });
     }
     return actors;
   };
@@ -1567,18 +1567,20 @@ export function killStages(text, ownActor, rewards = false, living = false) {
     if (/^return\b/i.test(line) && early.at(-1) && !early.at(-1).past) early.at(-1).returns = true;
     if (/^return\b/i.test(line) && places.at(-1).not) places.at(-1).returns = true;
     // Finding 1289: `sethealth 0` on itself is its death as well (ColonyFalco, once the poisoned arrow is in him: CO_12a 40).
-    if (ownActor && /^sethealth\s*,?\s*0\s*$/i.test(line)) stack[stack.length - 1] = [...stack[stack.length - 1], ownActor];
-    const need = living ? (stack[stack.length - 1].length ? [] : [ownActor]) : stack[stack.length - 1];
+    if (ownActor && /^sethealth\s*,?\s*0\s*$/i.test(line)) stack[stack.length - 1] = [...stack[stack.length - 1], { a: ownActor, n: 1 }];
+    const need = living ? (stack[stack.length - 1].length ? [] : [{ a: ownActor, n: 1 }]) : stack[stack.length - 1];
     if (!need.length) continue;
+    const many = new Map(); // finding 1061: the branch asks for four of them, not for one
+    for (const { a, n } of need) many.set(a, Math.max(n, many.get(a) ?? 1));
     const w = words(line.replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, ''));
     const op = w[0]?.toLowerCase();
     if ((op === 'journal' || op === 'setjournalindex') && w[1] && /^-?\d+$/.test(w[2] ?? '')) {
       const from = froms[froms.length - 1][w[1].toLowerCase()];
       const place = places.at(-1).at;
-      for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]), ...(from > 0 && actor === ownActor ? { from } : {}), ...(place && actor === ownActor ? { place } : {}) });
+      for (const [actor, n] of many) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]), ...(n > 1 ? { n } : {}), ...(from > 0 && actor === ownActor ? { from } : {}), ...(place && actor === ownActor ? { place } : {}) });
     }
     const gift = rewards && line.match(/^"?player"?\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/i);
-    if (gift) for (const actor of new Set(need)) out.push({ actor, reward: (gift[1] ?? gift[2]).toLowerCase() });
+    if (gift) for (const actor of many.keys()) out.push({ actor, reward: (gift[1] ?? gift[2]).toLowerCase() });
   }
   return out;
 }
@@ -4355,7 +4357,7 @@ export function scan(files, opts = {}) {
       // answers write: the INFOs of the same topic and speaker filtered on one of its values
       // (HR_GuardGuarHerds 50: Drulene Falen's bandits). Missed, the targets were open-world mobs.
       if (dead.length) for (const st of choiceAnswerStages(dial, info)) for (const { a, n } of dead) addKill(a, st.quest, st.index, from, undefined, asksOf(info, st.quest), undefined, n);
-      for (const k of killStages(info.result)) addKill(k.actor, k.quest, k.index, from, undefined, asksOf(info, k.quest));
+      for (const k of killStages(info.result)) addKill(k.actor, k.quest, k.index, from, undefined, asksOf(info, k.quest), undefined, k.n);
     }
   }
   const lateDeaths = new Map(); // actor -> what its own OnDeath writes only from a stage on (finding 2094)
@@ -4370,15 +4372,15 @@ export function scan(files, opts = {}) {
     const group = (db.attached.get(id) ?? []).flatMap((obj) => lateDeaths.get(obj) ?? []);
     for (const k of killStages(text)) {
       const last = sameEnd(k, group);
-      addKill(k.actor, k.quest, k.index, `script:${id}`, last && sameEnd(k, lateDeaths.get(k.actor)) ? last.from : undefined);
+      addKill(k.actor, k.quest, k.index, `script:${id}`, last && sameEnd(k, lateDeaths.get(k.actor)) ? last.from : undefined, undefined, undefined, k.n);
     }
     for (const obj of db.attached.get(id) ?? []) {
-      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from, undefined, k.place);
+      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from, undefined, k.place, k.n);
       // Finding 1619: the script of a thing in the player's hand that watches somebody else die (da_forkScript: "netch_giant_unique"->OnDeath).
       // Only who has that thing hears of it (`by`): for everybody else beside them the death writes nothing.
       if (!db.actorIds.has(obj)) for (const [, who] of text.matchAll(/"([^"]+)"\s*->\s*ondeath\b/gi)) {
         const own = text.replaceAll(new RegExp(`"${who.replace(/[^\w ]/g, '\\$&')}"\\s*->\\s*(?=ondeath\\b)`, 'gi'), '');
-        for (const k of killStages(own, who.toLowerCase())) if (k.actor === who.toLowerCase()) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from, undefined, k.place, 1, obj);
+        for (const k of killStages(own, who.toLowerCase())) if (k.actor === who.toLowerCase()) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from, undefined, k.place, k.n, obj);
       }
     }
   }
