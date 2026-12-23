@@ -31,7 +31,7 @@ import { markServerInv } from './net/outbox'; // OT3-278
 import { bookSettled, bookTaken } from './core/bookgone'; // finding 1383
 import { applyRaises, pendingRaises } from './core/stageraises'; // finding 736
 import { giveItem, giveName, oweLineItem, owedOnDisk, SETTLE_MS as OWED_SETTLE_MS } from './core/owedgives'; // OT3-1063 findings 098, 735, 1161
-import { savedTakes, takeKey } from './core/opentakes'; // OT3-1063 finding 915
+import { savedTakes, takeKey, takeLeft } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
 import { checkStamp, describeProblem, resolveTablesDir, sizesOf, tableContentList } from './core/tables';
@@ -476,7 +476,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.contentLockLevel = (cellKey, refKey) => contentTable.phaseLockLevel(cellKey, refKey); // finding 1185
   world.contentRefId = (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey); // OT3-314
   world.contentRefSoul = (refKey) => contentTable.refSoul(refKey); // OT3-974
-  world.keptClick = (refKey) => contentTable.keptClick(refKey); // finding 2412
+  world.keptClick = (refKey) => contentTable.keptClick(refKey); // finding 2411
   world.keptClickOf = (recordId) => contentTable.keptClickOf(recordId); // finding 2412
   world.stageAt = (charId, quest) => { // finding 2412
     for (const [q, i] of Object.entries(playerStore.getCached(charId)?.journal ?? {})) if (q.toLowerCase() === quest) return i;
@@ -1275,6 +1275,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     return moved;
   };
   const debitInventory = (player: Player, recordId: string, total: number, named?: readonly NamedStack[], drop = false): ItemStateDoc[] => {
+    if (takeLeft(player, recordId, total)) world.saveOpenTakes?.(player); // finding 2411
     const gone: ItemStateDoc[] = [];
     // OT3-591: first what the doc has already lost (a declaration that overtook this transfer):
     // it leaves the pack now, so it is a departure, but the doc must not lose it twice.

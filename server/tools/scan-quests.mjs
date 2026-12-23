@@ -2860,20 +2860,25 @@ export function refSouls(placed) {
   return out;
 }
 
-/** Finding 2412: the loose things whose script hands a click on (Activate: the thing goes into the pack) at one time and
- *  not at another. `from`: only once this quest stands at this stage; the first take writes the third number. */
+/** Findings 2411, 2412: the loose things whose script hands a click on (Activate: the thing goes into the pack) at one time and
+ *  not at another. `from`: only once this quest stands at this stage; the first take writes the third number.
+ *  `asks`: a question comes first, and one of its answers, which writes this stage, leaves nothing to take.
+ *  keptclicks2411.test.ts plays every loose thing of the game with an OnActivate and finds no other. */
 export const CLICK_RULES = {
   dwemer_box: { from: ['a1_2_antabolisinformant', 1, 7] }, // the Dwemer puzzle box, before Caius has sent anybody for it
+  bittercup: { asks: ['tg_bitterbribe', 25] }, // drink from it, or pick it up
 };
 /** Record types that lie about and go into the pack by a click (a book opens instead, and says by itself when it was taken). */
 export const LOOSE_KINDS = new Set(['MISC', 'WEAP', 'ARMO', 'CLOT', 'ALCH', 'INGR', 'APPA', 'LOCK', 'PROB', 'REPA', 'LIGH']);
-/** kept-clicks.json -- cellKey -> refKey -> {id, from} of every placed loose thing that a click does not always pick up. The server writes down no take that cannot have happened. */
+/** kept-clicks.json -- cellKey -> refKey -> {id, from?, asks?} of every placed loose thing that a click does not always pick
+ *  up. Neither from nor asks: never (the ash mask of Gnisis). The server writes down no take that cannot have happened. */
 export function keptClicks(placed, kinds, scripts, attached) {
   const of = new Map(); // object id -> its rule
   for (const [sid, text] of scripts) {
     const lines = String(text ?? '').split(/\r?\n/).map((l) => stripComment(l).trim());
     if (!lines.some((l) => /^(?:else)?if\b.*\bonactivate\b/i.test(l))) continue;
-    const rule = CLICK_RULES[sid.toLowerCase()];
+    const never = !lines.some((l) => /^(?:(?:"[^"]+"|[^\s"]+?)\s*->\s*)?activate\b/i.test(l));
+    const rule = never ? {} : CLICK_RULES[sid.toLowerCase()];
     if (rule) for (const id of attached.get(sid) ?? []) if (LOOSE_KINDS.has(kinds.get(String(id).toLowerCase()))) of.set(String(id).toLowerCase(), rule);
   }
   const out = {};
@@ -4439,7 +4444,7 @@ export function scan(files, opts = {}) {
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
   const souls = refSouls(db.placed); // OT3-974
   report.refSouls = Object.values(souls).reduce((n, c) => n + Object.keys(c).length, 0);
-  const kept = keptClicks(db.placed, db.kinds, db.scripts, db.attached); // finding 2412
+  const kept = keptClicks(db.placed, db.kinds, db.scripts, db.attached); // finding 2411
   report.keptClicks = Object.values(kept).reduce((n, c) => n + Object.keys(c).length, 0);
   const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
   report.stashChests = Object.values(stashes).reduce((n, c) => n + Object.keys(c).length, 0);
@@ -4807,7 +4812,7 @@ export function writeTables(outDir, t) {
   if (t.gifts) w('follow-gifts.json', t.gifts); // finding 1431 (OT3-2648; optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
-  w('kept-clicks.json', t.kept ?? {}); // finding 2412 (always written; without it the puzzle box can be lost again)
+  w('kept-clicks.json', t.kept ?? {}); // findings 2411, 2412 (always written; without it the puzzle box can be lost again)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
   if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the

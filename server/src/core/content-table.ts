@@ -359,8 +359,8 @@ export function guildStashMember(g: GuildStash | undefined,
   return !!hit && !hit.expelled && hit.rank >= g.rank + 1;
 }
 
-/** From when on a click on a loose thing picks it up (tools/scan-quests.mjs CLICK_RULES). */
-export interface KeptClick { from: { quest: string; stage: number; took: number } }
+/** When a click on a loose thing picks it up (tools/scan-quests.mjs CLICK_RULES); neither field = never. */
+export interface KeptClick { from?: { quest: string; stage: number; took: number }; asks?: { quest: string; stage: number } }
 
 export class ContentTable {
   readonly questItems: ReadonlySet<string>;
@@ -1340,22 +1340,24 @@ export class ContentTable {
     return this.refSouls.get(refKey);
   }
   get refSoulCount(): number { return this.refSouls.size; }
-  /** Finding 2412: kept-clicks.json -- cellKey -> refKey -> {id, from} of the loose things that a click does not
+  /** Findings 2411, 2412: kept-clicks.json -- cellKey -> refKey -> {id, from?, asks?} of the loose things that a click does not
    *  always pick up (tools/scan-quests.mjs keptClicks). Unset = no table: a click on one is a pickup, as before. */
   private rawKeptClicks: Record<string, Record<string, unknown>> | undefined = undefined;
   private keptClicks = new Map<string, KeptClick>();
-  private keptRecords = new Map<string, KeptClick>(); // by record: one a player dropped has the same script
+  private keptRecords = new Map<string, KeptClick>(); // those with `from`, by record: one a player dropped has the same script
   setKeptClicks(table: Record<string, Record<string, unknown>>): void {
     this.rawKeptClicks = table;
     const out = new Map<string, KeptClick>(), records = new Map<string, KeptClick>();
     for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
       if (refs && typeof refs === 'object') for (const [r, v] of Object.entries(refs)) {
-        const row = v as { id?: unknown; from?: unknown } | null;
-        const f = row?.from;
-        if (typeof row?.id !== 'string' || !Array.isArray(f) || typeof f[0] !== 'string' || typeof f[1] !== 'number' || typeof f[2] !== 'number') continue;
-        const k: KeptClick = { from: { quest: f[0].toLowerCase(), stage: f[1], took: f[2] } };
+        const row = v as { id?: unknown; from?: unknown; asks?: unknown } | null;
+        if (typeof row?.id !== 'string') continue;
+        const f = row.from, a = row.asks, k: KeptClick = {};
+        if (Array.isArray(f) && typeof f[0] === 'string' && typeof f[1] === 'number' && typeof f[2] === 'number') k.from = { quest: f[0].toLowerCase(), stage: f[1], took: f[2] };
+        if (Array.isArray(a) && typeof a[0] === 'string' && typeof a[1] === 'number') k.asks = { quest: a[0].toLowerCase(), stage: a[1] };
+        if ((f !== undefined && !k.from) || (a !== undefined && !k.asks)) continue; // a malformed rule is none: "never" would leave the thing there for good
         out.set(r, k);
-        records.set(row.id.toLowerCase(), k);
+        if (k.from) records.set(row.id.toLowerCase(), k);
       }
     }
     this.keptClicks = out;
@@ -1455,7 +1457,7 @@ export class ContentTable {
     if (this.rawStatRaiseRefs) this.setStatRaiseRefs(this.rawStatRaiseRefs); // finding 192
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
-    if (this.rawKeptClicks) this.setKeptClicks(this.rawKeptClicks); // finding 2412
+    if (this.rawKeptClicks) this.setKeptClicks(this.rawKeptClicks); // finding 2411
     if (this.rawFollowGifts) this.setFollowGifts(this.rawFollowGifts); // finding 1431
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
     // Finding 1002: the credited locals name their object too (`state@c:14127:1`, finding 395).
@@ -2088,7 +2090,7 @@ export class ContentTable {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_souls', { error: String(err) });
       }
-      // Finding 2412: the loose things a click does not pick up yet. Missing = none.
+      // Finding 2411: the loose things nobody can pick up. Missing = none.
       try {
         table.setKeptClicks(JSON.parse(await readFile(join(phaseDir, 'kept-clicks.json'), 'utf8')) as Record<string, Record<string, unknown>>);
         log('info', 'content_table.kept_clicks', { refs: table.keptClickCount });

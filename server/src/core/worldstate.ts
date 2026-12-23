@@ -33,8 +33,8 @@ import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold, notePickup, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
-import { openTake, resumeTakes, type OpenTake } from './opentakes'; // OT3-1063 finding 915
-import type { KeptClick } from './content-table'; // finding 2412
+import { openTake, resumeTakes, takeLeft, type OpenTake } from './opentakes'; // OT3-1063 finding 915
+import type { KeptClick } from './content-table'; // finding 2411
 import type { SavedTake } from '../persist/playerstore';
 import { addStates, dropOldStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
@@ -1756,22 +1756,26 @@ export class WorldState {
   /** OT3-974: the record id and soul of a content ref the content files fill with a soul
    *  (ContentTable.refSoul); undefined = none, or no table. */
   contentRefSoul?: (refKey: string) => { id: string; soul: string } | undefined;
-  /** Finding 2412: the loose things whose script does not always hand a click on (ContentTable.keptClick), by placed ref
+  /** Findings 2411, 2412: the loose things whose script does not always hand a click on (ContentTable.keptClick), by placed ref
    *  and, for one somebody dropped, by record. A take the script cannot have allowed is not written down. Unset = none. */
   keptClick?: (refKey: string) => KeptClick | undefined;
   keptClickOf?: (recordId: string) => KeptClick | undefined;
   /** The stage this character's own journal has reached (0 = not begun); the quest in lower case. */
   stageAt?: (charId: string, quest: string) => number;
-  /** ...and what was written down as taken before that was known, and never was, is there again for `player`, whose journal
-   *  lacks the stage that its script writes with every real take. */
+  /** ...and what was written down as taken before that was known, and never was, is there again: for everybody where nobody can take
+   *  it; the puzzle box for `player`, whose journal lacks the stage that its script writes with every real take. */
   private returnKept(player: Player, doc: CellDoc, cellKey: string): void {
     if (player.system || !doc.taken || !this.keptClick) return;
     let back = 0;
     for (const [k, who] of Object.entries(doc.taken)) {
       const rule = this.keptClick(k);
-      if (!rule || !who.includes(player.charId) || (this.stageAt?.(player.charId, rule.from.quest) ?? rule.from.took) >= rule.from.took) continue;
-      if (player.openTakes?.some((t) => t.ref === k)) continue; // taken this moment
-      const left = who.filter((c) => c !== player.charId);
+      if (!rule || rule.asks) continue;
+      let left: string[] = [];
+      if (rule.from) {
+        if (!who.includes(player.charId) || (this.stageAt?.(player.charId, rule.from.quest) ?? rule.from.took) >= rule.from.took) continue;
+        if (player.openTakes?.some((t) => t.ref === k)) continue; // taken this moment
+        left = who.filter((c) => c !== player.charId);
+      }
       if (left.length) doc.taken[k] = left; else delete doc.taken[k];
       back++;
     }
@@ -6955,6 +6959,7 @@ export class WorldState {
     // picker's record (OT3-961). Before the debit, which takes the stack this names.
     if (!player.system && !actor && this.dropState) state = this.dropState(player, recordId, state, fromInventory, count);
     if (fromInventory) this.debitAcquired?.(player, recordId, count, undefined, !player.system && !actor && this.dropState !== undefined);
+    else if (!player.system && takeLeft(player, recordId, count)) this.saveOpenTakes?.(player); // finding 2411: the debit does it for the pack's own
     // A runtime-spawned ACTOR the holder is naming (levelled-list creature, script spawn).
     // Holder-only by construction: a client's actor placement would be a body it can then
     // steer nowhere; the flag is carried so every client builds an actor, not an item.
@@ -7324,7 +7329,8 @@ export class WorldState {
     }
     const placed = ref.kind === 'net' ? doc.placed[ref.key] : undefined;
     const rule = player.system ? undefined : placed ? this.keptClickOf?.(placed.recordId) : this.keptClick?.(ref.key);
-    if (rule && ref.kind === 'ref' && body.get('native') === true && this.stageAt && this.stageAt(player.charId, rule.from.quest) < rule.from.took) {
+    if (rule && ref.kind === 'ref' && body.get('native') === true
+      && (rule.from ? this.stageAt !== undefined && this.stageAt(player.charId, rule.from.quest) < rule.from.took : !rule.asks)) {
       // Picked up past its script, with a window open: the page takes the copy out of the pack again. Written down, returnKept
       // would put the thing back while the copy stayed: a new one at every visit.
       log('info', 'world.kept_click_native_refused', { player: player.name, cellKey, key: ref.key });
@@ -7332,9 +7338,14 @@ export class WorldState {
       return;
     }
     const kept = body.get('native') === true ? undefined : rule;
+    if (kept && !kept.from && !kept.asks) { // finding 2411: its script answers the click, and it stays
+      player.questTriggerAt = Date.now();
+      reply(true);
+      return;
+    }
     // Finding 2412: too early: its script does nothing with the click. No answer either: the page forgets an unanswered click,
     // and a refusal would put a line on the screen that the game does not have.
-    if (kept && this.stageAt && this.stageAt(player.charId, kept.from.quest) < kept.from.stage) return;
+    if (kept?.from && this.stageAt && this.stageAt(player.charId, kept.from.quest) < kept.from.stage) return;
     if (ref.kind === 'ref' && !player.system) {
       let total = 0;
       let mine = 0;
@@ -7349,7 +7360,7 @@ export class WorldState {
       }
       ((doc.taken ??= {})[ref.key] ??= []).push(player.charId);
       this.cells.markDirty(cellKey);
-      this.openContentTake(player, body, cellKey, ref.key); // finding 915: in the commit below
+      this.openContentTake(player, body, cellKey, ref.key, kept?.asks); // finding 915: in the commit below
       this.valueMoved?.(player, cellKey); // OT3-278: the record is client-claimed: no credit here
       player.questTriggerAt = Date.now();
       this.creditContentPickup(player, body, cellKey, ref.key);
@@ -7392,12 +7403,14 @@ export class WorldState {
 
   // Finding 915: until the client shows the item, the take can still be taken back (opentakes.ts). `native`:
   // the item was in the pack before the ask (a book window's Take, the cursor, a shelf purchase).
-  private openContentTake(player: Player, body: LTable, cellKey: string, refKey: string): void {
+  private openContentTake(player: Player, body: LTable, cellKey: string, refKey: string, asks?: KeptClick['asks']): void {
     const id = str(body.get('itemId'), MAX_RECORD_ID);
     if (!id || body.get('native') === true) return;
     const n = body.get('n') === undefined ? 1 : itemCount(body.get('n'), id.toLowerCase());
     if (n === undefined) return;
-    openTake(player, { id, n, base: this.packCount?.(player, id) ?? 0, at: Date.now(), ...this.takeAt(player.charId, cellKey, refKey) });
+    const unanswered = (): boolean => !!asks && (this.stageAt?.(player.charId, asks.quest) ?? asks.stage) < asks.stage;
+    openTake(player, { id, n, base: this.packCount?.(player, id) ?? 0, at: Date.now(), ...this.takeAt(player.charId, cellKey, refKey),
+      ...(asks && unanswered() ? { waits: unanswered } : {}) }); // the stage there before the click (a friend's credit) answers nothing
     this.saveOpenTakes?.(player);
   }
 
@@ -7496,6 +7509,7 @@ export class WorldState {
     }
     if (gold > 0) hintGold(player, 'merchant'); // a sale's gold, as the purse op hints it
     itemSources.reportCredits(player, 'barter', bought, cellKey);
+    for (const s of sold) if (takeLeft(player, s.id, s.n)) this.saveOpenTakes?.(player); // finding 2411
   }
 
   // H3: A HUMAN DELETES OR LOCKS ONLY WHAT IT DROPPED. Both used to accept any object in

@@ -34,6 +34,8 @@ export interface OpenTake {
   cell?: string;
   ref?: string;
   undo?: () => void;
+  /** Finding 2411: a question stands before the take (the Bitter Cup): true while the answer is still to come, however long. */
+  waits?: () => boolean;
   redo?: () => void;
 }
 
@@ -64,13 +66,28 @@ export function takeArrived(p: Player, id: string, n: number): void {
   });
 }
 
+/** Finding 2411: `n` of `id` leave the pack (dropped, put away, sold). More than it held before an open content take: that one
+ *  had arrived, though no report said so. Left open, it was undone at the session's end, and the thing was there twice. */
+export function takeLeft(p: Player, id: string, n: number): boolean {
+  const k = takeKey(id);
+  if (!p.openTakes?.length || k === 'gold_001') return false;
+  const before = p.openTakes.length;
+  p.openTakes = p.openTakes.filter((t) => {
+    if (!t.undo || takeKey(t.id) !== k) return true;
+    if (t.base < n) return false;
+    t.base -= n;
+    return true;
+  });
+  return p.openTakes.length < before;
+}
+
 /** An accepted declaration; `first` = this session's first. */
 export function takesDeclared(p: Player, declared: readonly { id: string; n: number }[], first: boolean, now = Date.now()): void {
   if (!p.openTakes?.length && !(first && undone.has(p.charId))) return;
   const have = new Map<string, number>();
   for (const i of declared) have.set(takeKey(i.id), (have.get(takeKey(i.id)) ?? 0) + i.n);
   const shows = (t: OpenTake): boolean => (have.get(takeKey(t.id)) ?? 0) >= t.base + t.n;
-  if (p.openTakes) p.openTakes = p.openTakes.filter((t) => !shows(t) && now - t.at < SETTLE_MS);
+  if (p.openTakes) p.openTakes = p.openTakes.filter((t) => !shows(t) && (now - t.at < SETTLE_MS || t.waits?.() === true));
   if (first) { redo(p.charId, shows); undone.delete(p.charId); }
 }
 
@@ -91,7 +108,7 @@ export function closeTakes(p: Player, inv: () => { id: string; n: number }[]): {
   const out = { back: [] as string[], undone: [] as string[] };
   const kept: OpenTake[] = [];
   for (const t of list) {
-    if (t.undo) { t.undo(); kept.push(t); out.undone.push(t.id); continue; }
+    if (t.undo) { if (t.waits?.() === false) continue; t.undo(); kept.push(t); out.undone.push(t.id); continue; }
     const pack = inv();
     const have = pack.filter((i) => takeKey(i.id) === takeKey(t.id)).reduce((a, i) => a + i.n, 0);
     const missing = Math.min(t.n, t.base + t.n - have);
