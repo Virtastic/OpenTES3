@@ -27025,6 +27025,31 @@ do
     check('finding 1162: confirmed, it is not told again', #s.events('MemberVarUpdate') == 0)
   end
 
+  -- Finding 1446: "THEY FOLLOW ME NOW", SAID ON A DEAD LINE, AND THE PAGE CLOSED. The stage was stored and the claim was not.
+  do
+    local store = {}
+    local function pre(e)
+      e.mp.setOutboxJournal = function(char, str) store[char] = (str ~= '' and str) or nil end
+      e.mp.getOutboxJournal = function(char) return store[char] or '' end
+    end
+    local s = session(5, { pre = pre })
+    s.net.onClose()
+    local pilgrim = { id = '0x1000032', isValid = function() return true end }
+    s.ob.send('ActorAI', { ref = pilgrim, cellKey = '3,4', epoch = 7, follow = 12, mine = true, escort = { x = 1, y = 2, z = 3, duration = 0 } })
+    s.ob.send('ActorAI', { ref = pilgrim, cellKey = '3,4', epoch = 7, travel = { x = 1, y = 2, z = 3 } }) -- not theirs to say later
+    s.ob.send('ActorAI', { ref = { id = '@0x7' }, net = 12, cellKey = '3,4', epoch = 7, follow = 12, mine = true }) -- a runtime actor
+    s = session(5, { pre = pre }) -- F5
+    local got = s.events('ActorAI')
+    check('finding 1446: the next page says who follows, by a name that outlives a page', #got == 1 and got[1].key == 'c:50:1' and got[1].ref == nil
+      and got[1].mine == true and got[1].follow == 12 and got[1].cellKey == '3,4' and got[1].escort.x == 1, tostring(#got))
+    s = session(5, { pre = pre }) -- and once more, before anybody confirmed it
+    got = s.events('ActorAI')
+    check('finding 1446: closed again unconfirmed, it is said again', #got == 1 and got[1].key == 'c:50:1', tostring(#got))
+    if got[1] then s.ob.ack(got[1].oseq) end
+    s = session(5, { pre = pre })
+    check('finding 1446: confirmed, it is not', #s.events('ActorAI') == 0)
+  end
+
   -- Finding 1157: THE RELOADED PAGE HEARS ITS OWN TAIL. 405 replays it to the server; but the page is new, its
   -- engine holds only the sync, which does not include the tail, and quests.lua only noted "not acknowledged yet, kept".
   -- The step the player had just done was undone on their screen until the next login.

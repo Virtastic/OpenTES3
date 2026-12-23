@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
+import type { Moderation } from '../src/core/moderation';
 import { page, stage, type Json } from './deadline';
 import { contentRef, eventsOf, groupWorld, GROUP_CELL as CELL, settle, until, type Friend, type GroupWorld } from './partygroup';
 
@@ -67,6 +68,51 @@ test('1442: nobody is recruited without a talk, and nobody for somebody else', a
   const was = await dropped(w, f, token);
   f.c.sendEvent('ActorAI', { ref: contentRef(51), cellKey: CELL, epoch: 0, follow: was, mine: true, oseq: 1 }); // never talked to
   f.c.sendEvent('ActorAI', { ...at, epoch: 0, follow: was, oseq: 2 }); // names an id that is not theirs
+  await stage(w, f, 'heard', 10);
+  await settle(300);
+  assert.equal(follows(w, f).length, 0);
+});
+
+const notes = (w: GroupWorld, f: Friend): Record<string, number> => 
+  (w.server.admin as unknown as { ctx: { moderation: Moderation } }).ctx.moderation.anomaliesFor(f.me.accountKey);
+test('1445: said again long after the line died: refused at worst, and no mark against the player', async (t) => {
+  const { w, f, token } = await talking(t);
+  f.c.sendEvent('JournalEntry', { questId: 'heard', index: 1, oseq: 1 });
+  await until(() => w.server.playerStore.getCached(f.charId)?.journal?.['heard'] === 1, 'a stamped event');
+  const was = await dropped(w, f, token);
+  f.c.sendEvent('ActorAI', { ref: contentRef(51), cellKey: CELL, epoch: 0, follow: was, mine: true, oseq: 2 }); // a talk nobody remembers
+  await stage(w, f, 'heard', 10);
+  await settle(300);
+  assert.equal(follows(w, f).length, 0);
+  assert.equal(notes(w, f)['follow_claim'], undefined);
+  f.me.replaysUntil = Date.now() - 1; // and later it is one again
+  f.c.sendEvent('ActorAI', { ref: contentRef(51), cellKey: CELL, epoch: 0, follow: f.id });
+  await until(() => notes(w, f)['follow_claim'] === 1, 'noted');
+});
+
+for (const quest of [false, true]) {
+  test(`1446: the page closed on the dead line: the next one says it by the NPC's place in the files (${quest ? 'a quest NPC, their own copy' : 'an ordinary one'})`, async (t) => {
+    const { w, f } = await talking(t, quest ? QUEST : undefined);
+    const was = f.id;
+    f.c.ws.terminate();
+    await until(() => w.server.roster.inWorld().every((p) => p.name !== 'Cael'), 'the line is dead');
+    await page(w, f); // a new page: signed in anew
+    f.c.sendEvent('ActorAI', { key: X, cellKey: CELL, epoch: 0, follow: was, mine: true, oseq: 1 });
+    if (quest) await until(() => copies(w).some((v) => v.follow === f.id), 'their pilgrim walks with them');
+    else {
+      await until(() => follows(w, f).length > 0, 'the simulator hears that the pilgrim follows');
+      await until(() => eventsOf(f.c, 'ActorAI').some((e) => e['follow'] === f.id), 'and so does the new page, whose copy of them stands still');
+    }
+  });
+}
+
+test('1446: by that name nobody is recruited without a talk, later in a session, or by another\'s claim', async (t) => {
+  const { w, f, token } = await talking(t);
+  await dropped(w, f, token);
+  f.c.sendEvent('ActorAI', { key: 'c:51:1', cellKey: CELL, epoch: 0, follow: f.id, mine: true });
+  f.c.sendEvent('ActorAI', { key: X, cellKey: CELL, epoch: 0, follow: f.id });
+  f.me.joinedWorldAt = Date.now() - 61_000;
+  f.c.sendEvent('ActorAI', { key: X, cellKey: CELL, epoch: 0, follow: f.id, mine: true });
   await stage(w, f, 'heard', 10);
   await settle(300);
   assert.equal(follows(w, f).length, 0);

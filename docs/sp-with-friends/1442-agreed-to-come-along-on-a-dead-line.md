@@ -15,6 +15,6 @@
 - **Proof:** `deadfollow1442.test.ts` on the wire: an ordinary NPC, a quest NPC (their own copy) together with the disposition of the same talk, "wait
   here", and that nobody is recruited without a talk or under another's id. The first two fail on the old server; "wait here" was lost by
   the page only. Lua runner, "finding 1442": both claims wait on the dead line and go out after it; fails on the old script. Not played.
-- **Left:** a page that is reloaded or closed in those seconds still loses the claim (it names the NPC by an engine handle, which is not stored). An NPC
+- **Left:** a page reloaded or closed in those seconds (now 1446), a way back of more than two minutes (now 1445). An NPC
   told to attack the player on a dead line does not attack; left so on purpose.
 - **Needs:** an engine rebake and a server rebuild.

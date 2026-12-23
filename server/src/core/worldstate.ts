@@ -149,6 +149,8 @@ const MAX_FIRST_OPEN_STACK = 100;
 // (spawned or moved refs; content refs have no server-side pose). A little past activation
 // distance plus the pose stream's lag.
 const OBJECT_REACH = 512;
+/** Finding 1446: how long after a join a claim may come from the page before. */
+const STORED_FOLLOW_MS = 60_000;
 /** Finding 1444: from this Fight on an actor attacks whoever comes near, whatever it thinks of them. */
 const HOSTILE_ON_SIGHT = 70;
 const STOPPED_WITH_CALM_MS = 3_000;
@@ -3453,7 +3455,7 @@ export class WorldState {
     }
     if (ACTOR_EVENTS.has(name)) {
       const body = value instanceof Map ? value : undefined;
-      if (!body) this.invalid(player, name);
+      if (!body || (name === 'ActorAI' && body.get('key') !== undefined && !this.storedFollow(player, body))) this.invalid(player, name);
       else this.enqueue(() => this.actorEvent(player, name, body));
       return true;
     }
@@ -4499,6 +4501,19 @@ export class WorldState {
     }
   }
 
+  /** Finding 1446: A FOLLOW CLAIM FROM A CLOSED PAGE'S STORED TAIL (outbox.lua) names the NPC by its refKey: an engine handle does
+   *  not outlive a page. Only first thing in a session, and only an object of the game files; the rest is the claim's
+   *  own rules (the talk the last session was cut in, the cell). True = it names its NPC now as any claim does. */
+  private storedFollow(player: Player, body: LTable): boolean {
+    const ref = parseRefKey(str(body.get('key'), 64) ?? '');
+    body.delete('key');
+    if (ref?.kind !== 'ref' || body.get('mine') !== true || player.system === true) return false;
+    if (player.joinedWorldAt === undefined || Date.now() - player.joinedWorldAt > STORED_FOLLOW_MS) return false;
+    for (const [k, v] of jsToL(objRefToJs(ref)) as LTable) body.set(k, v);
+    body.set('stored', true); // the page that says it has no package on its copy: it is told like the others
+    return true;
+  }
+
   private async followClaim(player: Player, body: LTable): Promise<void> {
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const ref = parseObjRef(body);
@@ -4631,7 +4646,7 @@ export class WorldState {
       this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
-    this.relayCellExcept(cellKey, player.id, 'ActorAI', aiClaimBody(body, ['follow', 'escort']), true); // OT3-278: not into a chargen view; OT3-577: checked fields only
+    this.relayCellExcept(cellKey, body.get('stored') === true ? -1 : player.id, 'ActorAI', aiClaimBody(body, ['follow', 'escort']), true); // OT3-278: not into a chargen view; OT3-577: checked fields only
   }
 
   /** OT3-563: the actor `refKey` turned on the character it follows or escorts (a fork of it by

@@ -108,7 +108,16 @@ local function memberKeyOf(body)
     return body.ref ~= nil and refKeyOf(body.ref) or nil
 end
 
+-- Finding 1446: and "they follow me now" / "wait here" (actors.lua noteFollow), said once with the stage of the same line: the
+-- next page's journal had them on their way, and they stood there. By their place in the game files, as above.
+local function followKeyOf(body)
+    if type(body) ~= 'table' or body.mine ~= true or type(body.cellKey) ~= 'string' or body.net ~= nil then return nil end
+    if type(body.key) == 'string' then return body.key end
+    return body.ref ~= nil and refKeyOf(body.ref) or nil
+end
+
 local function outlives(name, body)
+    if name == 'ActorAI' then return followKeyOf(body) ~= nil end
     if name == 'MemberVarUpdate' then return memberKeyOf(body) ~= nil end
     return DURABLE[name] == true or (name == 'PlayerItemAcquired' and type(body) == 'table' and body.script == true)
 end
@@ -118,6 +127,7 @@ end
 local function storedBody(name, body)
     if not outlives(name, body) then return nil end
     if name == 'MemberVarUpdate' then body = { key = memberKeyOf(body), name = body.name, value = body.value, cellKey = body.cellKey, cross = body.cross } end
+    if name == 'ActorAI' then body = { key = followKeyOf(body), cellKey = body.cellKey, epoch = 0, mine = true, follow = body.follow, escort = body.escort } end
     if not plainValue(body, 0) then return nil end
     if name ~= 'PlayerSpellbook' then return body end
     local out, n = {}, 0
