@@ -179,6 +179,22 @@ bash tools/build-tables.sh <Data Files> /tmp/tables
 One line counts for each size and mode: `QUESTCROWD PASS|FAIL|NOT A RESULT`. The head of the file says what makes it fail and what
 it does not prove: the simulator is a stand-in, so no walk, no real fight, no script of the game and no container is in it.
 
+## One quest, one room, the same minutes (`questrooms.ts`, OT3-3403)
+
+Here everybody plays the SAME quest: `--players` characters come to its first speaker within `--spread` seconds and go on to its end, two of every eight
+as friends in a party. A fight lasts about `--fight` seconds and whoever strikes meanwhile has a share in it. It prints for each quest who ended it, which
+steps had to be tried again, for how long, and who never got there. `--late` lets the friends come only after their leader has finished; `--target needed`
+sets `[rules] partyTarget`.
+
+```
+bash tools/build-tables.sh <Data Files> /tmp/tables
+../ci/capped.sh 4 -- npx tsx bots/questrooms.ts --data-dir <Data Files> --tables /tmp/tables --plans '^(a1_1_findspymaster|fg_orcbounty)$' --players 40
+```
+
+Build the tables from the same commit: with older ones it reports faults that are mended. A plan asks for its kill at one step only, and quests are played
+one after another by the same characters, so a quest that another one shuts reads as "never": play it alone before you believe it. No walk, no escort, no
+collision and no script of the game is in it (the simulator is a stand-in).
+
 # Test companions
 
 `soak.ts` proves the server survives load. `companion-bots.ts` gives you players to
