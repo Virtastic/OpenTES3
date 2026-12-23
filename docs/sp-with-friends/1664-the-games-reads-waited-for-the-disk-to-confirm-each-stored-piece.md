@@ -16,7 +16,7 @@
 
 - **Fix (OT3-2896):** a piece can be read as soon as it is written. In play its flag waits: once nothing was read for 2 s and nothing
   stored for 10 s, the data is flushed once and all flags are written after it. Without such a pause for 2 minutes it is done at the
-  next 2 s without a read. A page that goes away does it before it closes the files. `?storeflush=1` = as before.
+  next 2 s without a read. A page that goes away does it before it closes the files. (Its worker did not live long enough for that: [1543](1543-a-closed-game-forgot-what-it-had-stored.md).) `?storeflush=1` = as before.
 - **Why 10 s:** one flush for 20 pieces cost 190 to 410 ms straight away, and 0.2 to 28 ms after 10 or 20 s, 2 to 89 ms after 36 or 45 s: the
   system writes by itself meanwhile. The 2 minute rule can still meet a fresh piece and take longer; that is rare and at a quiet moment.
 - **What it costs:** a browser that is killed in play (not closed) downloads again what it stored in the last seconds to minutes. Never wrong

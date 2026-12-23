@@ -123,6 +123,10 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     now: () => now,
     wait: (ms: number) => { const t = now + ms; setT(() => {}, ms); return run(() => now >= t); },
     prefetch: (offs: number[], urgent: boolean) => post({ data: { prefetch: 1, id: 1, urgent: urgent ? 1 : undefined, chunk: CHUNK, files: [{ ...FILE, offs }], meshes: [] } }),
+    /** The background fill of the file's first `pieces` (StreamFS.warm). */
+    warm: (pieces: number) => post({ data: { warm: [{ ...FILE, size: pieces * CHUNK }], chunk: CHUNK } }),
+    /** Pieces stored and not confirmed yet, as the page sees it. */
+    due: () => Atomics.load(ctrl, 13),
     /** The page is going away (StreamFS.release). */
     leave: () => post({ data: { left: true } }),
     /** A sound that waits for its bytes (StreamFS.soon). */

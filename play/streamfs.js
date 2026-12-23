@@ -95,7 +95,7 @@
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
   const S = { held: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, later: [], idle: [], idleEnd: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
-  const SOON_AGAIN_MS = 5000;
+  const SOON_AGAIN_MS = 5000, LEAVE_MS = 400;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
   // (see fetchChunkSync), so this is the only place the stall is observable. Two adds per read —
@@ -513,9 +513,11 @@
           if (i >= f.flags.length) { const g = new Uint8Array(Math.max(i + 1, f.flags.length * 2)); g.set(f.flags); f.flags = g; }
           if (f.h.write(buf, { at: start }) !== buf.length) return false;
           f.flags[i] = 1; // there to be read from now on
-          f.due.add(i); unsettled.add(f);
           lastPut = Date.now();
-          if (!dueCount++) dueSince = lastPut;
+          if (!dueCount) dueSince = lastPut;
+          if (!f.due.has(i)) dueCount++; // two may store the same piece (finding 1543)
+          f.due.add(i); unsettled.add(f);
+          sayDue();
           if (flushEach) settleFile(f);
           else if (!settling) settle();
           return true;
@@ -529,22 +531,27 @@
       // such a pause for 2 minutes: at the next 2 s without a read. A browser killed before that downloads those again.
       // The flags need no flush of their own: one that is lost reads "absent". Behind the loading screen, and with
       // ?storeflush=1, after each piece, as before: a download cut short is kept.
-      const SETTLE_READ = 2000, SETTLE_PUT = 10000, SETTLE_MS = 120000;
+      // Finding 1543: a game that is never without a read for 2 s: after 5 minutes at any moment without one. And ctrl[13] is how
+      // many pieces are due: a page that goes away waits for them (release()), for this worker ends with it.
+      const SETTLE_READ = 2000, SETTLE_PUT = 10000, SETTLE_MS = 120000, SETTLE_LAST = 300000;
       const unsettled = new Set(); // open files with pieces due
       let dueCount = 0, dueSince = 0, lastPut = 0, settling = false, flushEach = true;
+      const sayDue = () => { if (ctrl && ctrl.length > 13) Atomics.store(ctrl, 13, dueCount); };
       function settleFile(o) {
         if (!o.due.size) return;
         const due = [...o.due];
         o.due.clear(); unsettled.delete(o); dueCount -= due.length;
-        o.h.flush();
-        for (const i of due) o.m.write(o.flags.subarray(i, i + 1), { at: i });
+        try {
+          o.h.flush();
+          for (const i of due) o.m.write(o.flags.subarray(i, i + 1), { at: i });
+        } finally { sayDue(); }
       }
       async function settle() {
         settling = true;
         while (unsettled.size) {
           await nap(250);
           const t = Date.now();
-          if (fg || t - lastFg < SETTLE_READ || (t - lastPut < SETTLE_PUT && t - dueSince < SETTLE_MS) || !unsettled.size) continue;
+          if (fg || (t - lastFg < SETTLE_READ && t - dueSince < SETTLE_LAST) || (t - lastPut < SETTLE_PUT && t - dueSince < SETTLE_MS) || !unsettled.size) continue;
           try { settleFile(unsettled.values().next().value); } catch (err) { /* not flagged: the next start downloads it */ }
         }
         settling = false;
@@ -1295,7 +1302,8 @@
   // [0] done gen, [1] bytes, [2] reads in flight, [3] oldest start, [4] failed attempts,
   // [5] last read gen the worker picked up, [6] last gen the page gave up on (OT3-683),
   // [7] the worker's count: it is up, and busy (findings 1340, 1343),
-  // [8] frames, [9] is somebody looking, [10] the page's seconds, [11] cells entered (finding 1765)
+  // [8] frames, [9] is somebody looking, [10] the page's seconds, [11] cells entered (finding 1765),
+  // [12] reads that asked the network (finding 1769), [13] stored pieces not confirmed yet (finding 1543)
   function startWorker() {
     const ctrlBuf = new SharedArrayBuffer(64), dataBuf = new SharedArrayBuffer(CHUNK);
     S.ctrl = new Int32Array(ctrlBuf);
@@ -2201,6 +2209,9 @@
         if (typeof addEventListener === 'function') addEventListener('pageshow', () => tell({ left: false }), { once: true });
       }
       for (const b of held) try { if (b.buffer.transfer) b.buffer.transfer(0); } catch (e) { /* the collection frees it */ }
+      // Finding 1543: the worker ends with this page, before it has heard that: pieces it has not confirmed were downloaded again
+      // at the next start. Not longer than LEAVE_MS (a browser waits half a second for a page that closes); none due: no wait.
+      if (S.worker) for (const till = performance.now() + LEAVE_MS; Atomics.load(S.ctrl, 13) > 0 && performance.now() < till;);
     },
     bootSet() {
       const byUrl = new Map();
