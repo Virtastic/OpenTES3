@@ -96,3 +96,19 @@ test('finding 397: a stronghold guest picks their own drop back up, never the ow
   const r = await take(guest, HOME, trophy);
   assert.deepEqual([r.ok, r.reason], [false, 'guest'], "the owner's display stays look-only");
 });
+
+// Finding 2360: the East Empire Company builds its factor an estate in Raven Rock, the one home the player is given on Solstheim.
+test("finding 2360: the factor's estate in Raven Rock is a home too: a stranger takes nothing off its floor, junk throws nothing out", async (t) => {
+  const { server, join, drop, take } = await world(t);
+  const ESTATE = "Raven Rock, Factor's Estate";
+  const owner = await join('Owner', ESTATE), stranger = await join('Stranger', ESTATE);
+  const trophy = await drop(owner, ESTATE, 'daedric_crescent');
+  assert.equal((await take(stranger, ESTATE, trophy)).reason, 'not_yours');
+  for (let i = 0; i < MAX_LITTER_PER_ACCOUNT + 2; i++) await drop(owner, ESTATE);
+  const doc = await (server.world as unknown as { cells: CellStore }).cells.get(ESTATE);
+  assert.equal(Object.keys(doc.placed).length, MAX_LITTER_PER_ACCOUNT + 3);
+  assert.equal((await take(owner, ESTATE, trophy)).ok, true);
+  const bar = 'Raven Rock, Bar';
+  for (const c of [owner, stranger]) { c.sendCellChange(bar, 0, 0, 0); await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === bar); }
+  assert.equal((await take(stranger, bar, await drop(owner, bar))).ok, true, 'the bar is everybody\'s');
+});

@@ -52,6 +52,10 @@ export function strongholdAt(cellKey: string): Stronghold | undefined {
   return s;
 }
 
+/** Findings 330, 2360: a home a quest gives to the player, where what somebody laid down is theirs: the strongholds, and the
+ *  estate the East Empire Company builds for its factor in Raven Rock. */
+export const ownedHomeAt = (cellKey: string): boolean => strongholdAt(cellKey) !== undefined || /^raven rock, factor's estate$/i.test(cellKey);
+
 /** Finding 1285: the stronghold built in this exterior cell. */
 export const siteAt = (cellKey: string): Stronghold | undefined => STRONGHOLDS.find((s) => s.site === cellKey);
 
