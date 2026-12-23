@@ -211,6 +211,8 @@ export interface OrderInput {
   ref: ObjRef;
   args: Record<string, JsLike>;
   script?: string;
+  /** Findings 1476 and 2001: no simulator there is has heard it: this one may still be loading the place. */
+  again?: true;
 }
 
 export interface ScriptOrderDeps {
@@ -278,6 +280,8 @@ export interface ScriptOrderDeps {
   unheard?(p: Player, o: OrderInput): void;
   /** Finding 2001: `p`'s script says this and there is a simulator to hear it. */
   heard?(p: Player, o: OrderInput): void;
+  /** Finding 1476: an `ai` order their script waits for, whether it went out, waits in line or was a repeat. */
+  aiKept?(p: Player, o: OrderInput): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -509,7 +513,7 @@ export class ScriptOrders {
           if (to && to.id !== p.id) this.forward(to, p, { kind, cellKey, ref, args, script: o.script }, this.deps.variantRoute?.(p, cellKey, ref.key));
         });
         if (got === 'copy') vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
-        else if (got === 'full') { this.remember(mineKey, this.now()); return this.count(kind, 'deferred'); }
+        else if (got === 'full') { this.remember(mineKey, this.now()); this.deps.aiKept?.(player, o); return this.count(kind, 'deferred'); }
       }
     } else if (kind === 'ai' && vphase === undefined && this.deps.walkWaits?.(player, ref.key) === true) { // finding 1400
       // A wander about is the end of a walk (Hrisskar's last line, the script's last step); one on the spot is the pause
@@ -543,7 +547,7 @@ export class ScriptOrders {
     const appliedKey = slot === undefined ? undefined : `${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`;
     const anyKey = playerRelative ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
     const repeat = (why: 'duplicate' | 'idempotent'): OrderResult => {
-      if (kind === 'ai') this.deps.aiRepeated?.(player, ref, vphase, cellKey, sig);
+      if (kind === 'ai') { this.deps.aiKept?.(player, o); this.deps.aiRepeated?.(player, ref, vphase, cellKey, sig); }
       return drop(why);
     };
     if (!settledReturn) {
@@ -684,7 +688,7 @@ export class ScriptOrders {
         return this.count(kind, 'forwarded');
       }
     }
-    this.forward(holder, player, { kind, cellKey, ref, args, script: o.script }, vphase);
+    this.forward(holder, player, { kind, cellKey, ref, args, script: o.script, ...(o.again ? { again: true } : {}) }, vphase);
     if (kind === 'combat' && args.on !== false && toPlayer) this.deps.fightBegun?.(player, o); // finding 1378
     // Finding 1453: his copy goes away with them as after a StartCombat, and the script raises him once (the Talos traitors).
     if (turnsHostile && vphase !== undefined && this.deps.onePerson?.(o.script) === true) this.deps.fightBegun?.(player, o);
@@ -696,8 +700,9 @@ export class ScriptOrders {
     const script = o.script === undefined ? undefined : str(o.script, MAX_RECORD_ID + 16);
     holder.peer.sendEvent('ScriptOrder', {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
-      ...(vphase !== undefined ? { vphase } : {}),
+      ...(vphase !== undefined ? { vphase } : {}), ...(o.again ? { again: true } : {}),
     });
+    if (kind === 'ai') this.deps.aiKept?.(player, o); // finding 1476
     if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey, args.package === 'wander' && Number(args.range) > 0, argSig(args),
       args.package === 'travel' ? { o, holder: holder.id } : undefined); // findings 703, 1400 and 2001
     const slot = stateSlot(kind, args);

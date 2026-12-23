@@ -80,6 +80,9 @@ local function mirror(s) pcall(function() mp.set('scriptOrder', s) end) end
 -- BecomeWerewolf, SetFight) name that copy before it stands: they were dropped as `no-actor`, or
 -- undone when the copy took its original's bars. In order, at most HELD_S, bounded.
 local held, HELD_S, HELD_MAX = {}, 10, 64
+-- Finding 1476: given again after a restart (`again`): this simulator may still be loading the place, and everybody's come at once.
+-- They have places of their own: the server thinks them told, and nobody says them a third time.
+local HELD_AGAIN_S, HELD_AGAIN_MAX = 60, 256
 local function sameCopy(a, b)
     local ok, same = pcall(function() return a.vphase == b.vphase and a.net == b.net and (a.ref and a.ref.id) == (b.ref and b.ref.id) end)
     return ok and same
@@ -95,15 +98,15 @@ end
 local function holdOrder(data)
     if data.vphase ~= nil and type(data.vphase) ~= 'string' then return false end
     -- Finding 2001: HELD_MAX for copies and as many for the rest, so that who never comes takes no copy's place.
-    local wait, n = false, 0
+    local wait, n, again, till = false, 0, data.again == true, 0
     for _, h in ipairs(held) do
-        if (h.data.vphase == nil) == (data.vphase == nil) then n = n + 1 end
-        if sameCopy(h.data, data) then wait = true end
+        if (h.data.again == true) == again and (again or (h.data.vphase == nil) == (data.vphase == nil)) then n = n + 1 end
+        if sameCopy(h.data, data) then wait, till = true, math.max(till, h.untilT) end -- whoever waits behind another waits as long
     end
-    if n >= HELD_MAX then return false end
+    if n >= (again and HELD_AGAIN_MAX or HELD_MAX) then return false end
     local now = core.getRealTime()
     if not wait and not actors.copyToCome(data, now) then return false end
-    held[#held + 1] = { data = data, untilT = now + HELD_S }
+    held[#held + 1] = { data = data, untilT = math.max(till, now + (again and HELD_AGAIN_S or HELD_S)) }
     return true
 end
 scriptorders.heldCount = function() return #held end -- test handle
@@ -138,7 +141,7 @@ applyOrder = function(data)
     local kind, a, by = data.kind, type(data.args) == 'table' and data.args or {}, data.by
     if not obj then
         mirror(tostring(kind) .. ':no-actor')
-        if data.vphase ~= nil then print(string.format('[mp] script order %s dropped: no copy %s here (%s)', tostring(kind), tostring(data.vphase), tostring(data.script))) end
+        if data.vphase ~= nil or data.again then print(string.format('[mp] script order %s dropped: no copy %s here (%s)', tostring(kind), tostring(data.vphase), tostring(data.script))) end
         return
     end
     local avatar = by ~= nil and actors.playerObjOf(by) or nil

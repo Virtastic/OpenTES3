@@ -20,8 +20,8 @@
   (`core/aiwaits.ts`), and says it again with the cell's state until that character's next order to the actor. Only the
   one who gave the order hears it. The client keeps the word until the actor is a puppet there (up to 60 s); before, it
   dropped it.
-- **Not fixed:** a restart of the server or the peer during the walk. The order dies with the peer's run and nothing
-  gives it again.
+- **Not fixed here:** a restart of the server or the peer during the walk. The order dies with the peer's run and nothing
+  gives it again. That is finding 1476.
 - **Proof:** `server/test/aidoneowed.test.ts` (a real server, relogs: both failed before) and the Lua runner's "finding
   703" (failed before). The duel itself was only read, not played.
 - **Needs:** engine rebake (client Lua) and peer rebuild (server).

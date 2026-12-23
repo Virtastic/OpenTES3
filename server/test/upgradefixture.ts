@@ -269,6 +269,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
     openMenus: { rh_fargoth: { topic: 'little secret', info: '123', quest: 'rh_qa', stage: 20, item: 'rh_gem', left: 0 } }, mapShown: ['rh shrine'],
     escortWaits: { [K(9402, 1)]: { home: SN, at: { cell: XC, x: 1, y: 2, z: 3, rotZ: 0 }, walk: 'abcdefabcdef' } }, // walk: finding 1929
     escortGuests: { [K(9403, 1)]: { home: SN, joined: true } },
+    walkOrders: { [K(9404, 1)]: { cell: SN, args: { package: 'travel', x: 1, y: 2, z: 3 }, script: 'rh_walk', at: { x: 4, y: 5, z: 6, rotZ: 0 } } }, // finding 1476: a rollback only leaves the walk unfinished
     followerPacks: { [K(9402, 1)]: { home: SN, items: [{ id: 'iron dagger', n: 1 }], stateSeq: 3, origin: [] } },
     respawnDue: { [K(100, 1)]: { cell: SN, atH: 4_000_000 } }, owedSpawns: { rh_boss: { cellKey: SN, x: 1, y: 2, z: 3 } }, calms: { rh_guard: 0 },
     creditedItems: ['script:rh_stone|global:rh_stones'],

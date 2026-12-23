@@ -23,6 +23,7 @@ function seedDoc(): PlayerDoc {
     dispositions: { [K(6, 1)]: { cellKey: 'cellA', d: 10 }, [K(7, 2)]: { cellKey: 'cellA', d: 20 } },
     talkedTo: [K(8, 1), K(9, 2), 'n:3'],
     escortWaits: { [K(10, 1)]: { home: 'cellA' } }, // OT3-1063 finding 414
+    walkOrders: { [K(10, 1)]: { cell: 'cellA', args: { package: 'travel', x: 1, y: 2, z: 3 } } }, // finding 1476
   };
 }
 
@@ -58,6 +59,7 @@ test('a file inserted before Morrowind.esm shifts every character key, offline a
     assert.deepEqual(Object.keys(doc.dispositions!), [K(6, 2), K(7, 3)]);
     assert.deepEqual(doc.talkedTo, [K(8, 2), K(9, 3), 'n:3']);
     assert.deepEqual(doc.escortWaits, { [K(10, 2)]: { home: 'cellA' } });
+    assert.deepEqual(Object.keys(doc.walkOrders ?? {}), [K(10, 2)]);
     assert.deepEqual(doc.keyspace, NEW);
   }
   await store.close();

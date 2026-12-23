@@ -20927,8 +20927,46 @@ do
     building, now630 = false, 281
     ac630.heldOrdersTick()
     ac630.actorOf = of2001
-    -- The same walk as the page's claim (script classes off, or a line of dialogue).
+    -- Finding 1476: given again after a restart, to a simulator that is still loading the place.
     known, building, now630 = false, true, 300
+    local n1476 = #selfEv
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 6 }, by = 7, again = true })
+    now630 = 355
+    ac630.heldOrdersTick()
+    check('finding 1476: an order given again after a restart waits longer than 10 s for its copy', so.heldCount() == 1 and #selfEv == n1476)
+    known, building = true, false
+    ac630.heldOrdersTick()
+    check('finding 1476: ...and is carried out when it stands', so.heldCount() == 0 and #selfEv == n1476 + 1 and selfEv[#selfEv].data.args.value == 6)
+    known, building = false, true
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 6 }, by = 7, again = true })
+    now630 = 416
+    ac630.heldOrdersTick()
+    check('finding 1476: ...at most a minute', so.heldCount() == 0 and #selfEv == n1476 + 1)
+    -- From the review: what is said now to somebody who is told an old order again waits behind it for as long, and has the last word.
+    now630 = 417
+    local nBehind = #selfEv
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 1 }, by = 7, again = true })
+    now630 = 422
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 2 }, by = 7 })
+    now630 = 442
+    ac630.heldOrdersTick()
+    known, building = true, false
+    ac630.heldOrdersTick()
+    check('finding 1476: ...an order said behind one said again waits as long, and comes after it', so.heldCount() == 0 and #selfEv == nBehind + 2
+      and selfEv[#selfEv - 1].data.args.value == 1 and selfEv[#selfEv].data.args.value == 2)
+    known, building = false, true
+    -- After a restart many wait at once: none of them is lost, and what is said now has its own places.
+    now630 = 450
+    for i = 1, 100 do H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = i }, by = 7, again = true }) end
+    check('finding 1476: ...a hundred of them wait', so.heldCount() == 100)
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 101 }, by = 7 })
+    check('finding 1476: ...and an order said now still has its place', so.heldCount() == 101)
+    for i = 1, 200 do H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = i }, by = 7, again = true }) end
+    check('finding 1476: ...256 at most', so.heldCount() == 257)
+    now630 = 512
+    ac630.heldOrdersTick()
+    -- The same walk as the page's claim (script classes off, or a line of dialogue).
+    known, building, now630 = false, true, 600
     local claim, nApplied = { ref = copyRef, vphase = 'K', cellKey = '0,0', travel = { x = 1, y = 2, z = 3 } }, #applied
     local took = ac630.holdWalk(claim)
     local waits = so.heldCount()

@@ -147,6 +147,15 @@ export class AiWaits {
     }
   }
 
+  /** Finding 1476: the walk of this actor that `charId` waits for; undefined = this process has never heard of one. */
+  stateOf(charId: string, refKey: string): 'out' | 'done' | undefined {
+    for (const [k, w] of this.byChar.get(charId) ?? []) if (k.startsWith(`${refKey}|`)) return w.doneIn !== undefined ? 'done' : 'out';
+    return undefined;
+  }
+
+  /** Finding 1476: it was over before this process began. */
+  overBefore(charId: string, ref: ObjRef, cellKey: string): void { this.wait(charId, { ref, vphase: undefined, doneIn: cellKey }); }
+
   /** The actor died: nobody waits for it any more. */
   forgetActor(refKey: string): void {
     for (const m of this.byChar.values()) for (const k of m.keys()) if (k.startsWith(`${refKey}|`)) m.delete(k);

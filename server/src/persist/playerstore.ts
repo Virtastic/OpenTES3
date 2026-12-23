@@ -253,6 +253,7 @@ export type ItemStateDoc = { n?: number; condition?: number; charge?: number; so
 
 import { namesARun, type Fact } from '../phase/facts';
 import type { EscortGuest, EscortWait } from '../phase/escort';
+import type { WalkOrder } from '../core/walkorders';
 import type { RespawnDue } from '../phase/respawndead';
 import type { FollowerPack } from '../phase/followerpack';
 import { beat, guardedInterval, guardedTimeout } from '../core/beat';
@@ -455,6 +456,9 @@ export interface PlayerDoc {
   // OT3-1063 finding 414: the escorted NPCs that still follow this character (phase/escort.ts THE
   // WAIT), by content-ref key: a copy left behind walks on when they are back.
   escortWaits?: Record<string, EscortWait>;
+  // OT3-1063 finding 1476: the walks this character's quest scripts ordered (core/walkorders.ts), by content-ref key: given
+  // again when a restart of the server or the simulator took them.
+  walkOrders?: Record<string, WalkOrder>;
   // OT3-1063 finding 740: what the NPCs who walk, or walked, with this character carry (phase/followerpack.ts),
   // by content-ref key.
   followerPacks?: Record<string, FollowerPack>;
@@ -537,6 +541,7 @@ export function remapPlayerDocKeys(doc: PlayerDoc, idxMap: Map<number, number>):
   perCell(doc.memberVars);
   if (doc.dispositions) doc.dispositions = rekey(doc.dispositions);
   if (doc.escortWaits) doc.escortWaits = rekey(doc.escortWaits);
+  if (doc.walkOrders) doc.walkOrders = rekey(doc.walkOrders);
   if (doc.escortGuests) doc.escortGuests = rekey(doc.escortGuests);
   if (doc.followerPacks) doc.followerPacks = rekey(doc.followerPacks);
   if (doc.respawnDue) doc.respawnDue = rekey(doc.respawnDue);

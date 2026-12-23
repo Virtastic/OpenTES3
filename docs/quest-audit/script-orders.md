@@ -100,7 +100,7 @@ arrival is told back (`scriptwalksoff1461.test.ts`; the same road as Fargoth's l
 | `bill_fg_hrelvesuu` | daedroth_fg_nchur | StartCombat larienna macrina | **only with ON** | the daedroth fights the player, not Larienna Macrina who came along | yes | model ON |
 | `bill_fg_nchurdamz_centurions` | centurion_sphere_nchur, centurion_spider_nchur, centurion_steam_nchur | StartCombat larienna macrina | works | runs on the peer in both settings | - | reading |
 | `bill_mt_writbaladas` | baladas demnevanni | StartCombat ragash gra-shuzgub | works | nothing of the journal is asked: the peer runs the line | yes (seen: 100, OFF) | model ON |
-| `botrirscript` | botrir | StartCombat iveri llothri; ForceGreeting | works | nothing of the journal is asked: the peer runs the line (seen in a server log, OFF) | yes, with finding 1460 | model ON |
+| `botrirscript` | botrir | StartCombat iveri llothri; ForceGreeting | works | nothing of the journal is asked: the peer runs the line (seen in a server log, OFF) | yes, with finding 1460 (played: s2169 passed on 60271e3a, 2026-12-23) | model ON; browser |
 | `cent_fab_attack` | centurion_steam_c_l | StartCombat fabricant_hulking_c_l | works | runs on the peer in both settings | - | reading |
 | `colonyassassin` | started script | StartCombat falco galenus; StartCombat baslod | **only with ON** | nobody attacks Falco: Baslod, Capiton and Cimber stand idle | `CO_12`: yes, if the player strikes Capiton and Cimber. `CO_12a`: 30 never comes, 40 by the player's own arrow does | model ON |
 | `colonycoventina` | coventina celata | StartCombat graring; StartCombat aenar; StartCombat hidar | **only with ON** | she does not fight Graring and his two friends | `CO_8`: only if the player kills her (20) or Graring (150) | model ON |
@@ -214,7 +214,7 @@ arrival is told back (`scriptwalksoff1461.test.ts`; the same road as Fargoth's l
 | `colonyfalco` | falco galenus | ForceGreeting | works | the greeting opens | yes | reading |
 | `colonytoralf` | toralf | ForceGreeting | works | the greeting opens | yes | reading |
 | `colonyunel` | unel lloran | ForceGreeting | works | the greeting opens | yes | reading |
-| `colonyuryn` | uryn maren | ForceGreeting | works | all his walks arrive (6 for Falco, 10 for Carnius), then he greets | yes | model OFF (walks) |
+| `colonyuryn` | uryn maren | ForceGreeting | works, with findings 1474 and 1475 | all his walks arrive (6 for Falco, 10 for Carnius), then he greets. On 60271e3a (s2065, ON) he stood still for Falco and was "there" too early for Carnius | yes, with 1474 and 1475 | model OFF (walks); a browser saw it fail, the mend is not played yet |
 | `corprusonpc` | dagoth gares, dagoth gares | ForceGreeting | works | the greeting opens | yes | browser: s445 OFF, s492 OFF |
 | `dandrasscript` | dandras vules | ForceGreeting | works | he greets when he is nearly dead. Who kills him with one blow gets no last word: he does not rise | yes | browser: s712 OFF |
 | `dandsascript` | dandsa | ForceGreeting | works | the greeting opens | yes | reading |

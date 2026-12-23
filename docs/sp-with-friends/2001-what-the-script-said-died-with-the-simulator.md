@@ -22,6 +22,5 @@
     called off began again. What is said anew replaces it.
   - A walk nobody took (the walker had died) was offered at every pass for good; after five tries it is not. Nor is anybody told who is dead for everybody.
 - **Proof:** `server/test/simorders2001.test.ts` (two of its first three cases failed before; the fourth is two friends who wait for one walk; five of the six from the review failed on the first form), Lua runner "finding 2001". Not run with a real simulator.
-- **Left:** the server itself restarting: walks and orders are in memory (finding 703 says why). The script then asks for an arrival nobody
-  reports; its next order, or leaving the place, helps.
+- **Left:** the server itself restarting: finding 1476.
 - **Needs:** server and simulator image (its Lua).

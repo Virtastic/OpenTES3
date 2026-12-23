@@ -51,6 +51,7 @@ import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { WalkQueue, type WalkCopy } from './walkqueue';
 import { Unheard } from './unheard';
+import type { WalkOrders, WalkPlace } from './walkorders';
 import { AiWaits } from './aiwaits';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk, type OrderInput, type OrderResult } from './scriptorders';
 import { PickpocketRolls } from './pickpocket';
@@ -2779,13 +2780,18 @@ export class WorldState {
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
-    unheard: (p, o) => { if (this.simExpected()) this.unheard.add(p.charId, o); }, // finding 2001
+    unheard: (p, o) => { // findings 2001 and 1476
+      if (!this.simExpected()) return;
+      this.unheard.add(p.charId, o);
+      if (o.kind === 'ai') this.walkOrders?.ordered(p, o);
+    },
     heard: (p, o) => this.unheard.said(p.charId, o),
     aiOrdered: (p, ref, vphase, cellKey, home, sig, walk) => { // finding 703
       if (p.system || !p.charId) return;
       this.aiWaits.ordered(p.charId, ref, vphase, sig, walk);
       if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase, home); // finding 1360
     },
+    aiKept: (p, o) => this.walkOrders?.ordered(p, o), // finding 1476
     aiRepeated: (p, ref, vphase, cellKey, sig) => { // finding 1475
       if (p.system || !p.charId || !this.aiWaits.repeated(p.charId, ref, vphase, sig, cellKey)) return;
       p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
@@ -2839,7 +2845,7 @@ export class WorldState {
       for (const o of [...this.unheard.take(p.charId, can), ...walks.keys()]) {
         // Dead since, for everybody: there is nobody to tell.
         if (o.kind !== 'resurrect' && this.cells.getCached(o.cellKey)?.actorDeaths?.[o.ref.key] !== undefined && this.variantRouteFor(p, o.cellKey, o.ref.key) === undefined) continue;
-        void this.orderAgain(p, o).then((result) => {
+        void this.orderAgain(p, { ...o, again: true }).then((result) => {
           const walk = walks.get(o);
           if (walk && result !== 'no_holder') walk.tries = (walk.tries ?? 0) + 1; // told, it has a new entry
           if (result === 'no_holder' && !this.unheard.newer(p.charId, o)) this.unheard.add(p.charId, o); // it is gone again
@@ -2854,6 +2860,22 @@ export class WorldState {
   /** Finding 1378: one of them given again; past the repeat checks, it is not the script's own repeat. */
   orderAgain(p: Player, o: OrderInput): Promise<OrderResult> {
     return new Promise((done) => this.enqueue(async () => { done(p.inWorld ? await this.scriptOrders.handle(p, o, true) : 'out_of_reach'); }));
+  }
+  /** Finding 1476: the walks as the characters' records keep them (core/walkorders.ts); wired by server.ts. */
+  walkOrders?: WalkOrders;
+  /** A walk from before this process: told by the pass above, like all that no simulator has heard; a later word of theirs counts. */
+  walkAgain(p: Player, o: OrderInput): void { if (!this.unheard.newer(p.charId, o)) this.unheard.add(p.charId, o); }
+  /** He goes with them by now, or is dead in the world they stand in. */
+  walkGone(p: Player, cellKey: string, refKey: string): boolean {
+    return this.escorting?.(p.charId, refKey) === true || this.followedBy.get(refKey)?.charId === p.charId
+      || this.deadFor(this.viewerOf(p, cellKey) ?? p.charId, cellKey, refKey) === true;
+  }
+  walkWait(charId: string, refKey: string): 'out' | 'done' | undefined { return this.aiWaits.stateOf(charId, refKey); }
+  walkOver(charId: string, ref: ObjRef, cellKey: string): void { this.aiWaits.overBefore(charId, ref, cellKey); }
+  /** Where this character's own copy of the actor stands. */
+  copyPlace(p: Player, cellKey: string, refKey: string): WalkPlace | undefined {
+    const phase = this.variantRouteFor(p, cellKey, refKey), v = phase === undefined ? undefined : this.variants.get(cellKey, refKey, phase);
+    return v?.seenAt ?? v?.pose;
   }
   /** Finding 1400: the walks that wait for a copy of their own (core/walkqueue.ts); server.ts sweeps it. */
   readonly walkQueue: WalkQueue = new WalkQueue({
@@ -3700,6 +3722,7 @@ export class WorldState {
   /** Finding 703: the actors here that finished what this character's script told them to do. */
   private sayArrived(p: Player, cellKey: string): void {
     if (!p.charId) return;
+    this.walkOrders?.restored(p.charId); // finding 1476
     for (const ref of this.aiWaits.arrived(p.charId, cellKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE, p.id)) {
       p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
     }
@@ -5278,7 +5301,10 @@ export class WorldState {
           const holder = this.authority.holderOf(cellKey);
           const o: OrderInput = { kind: 'ai', cellKey, ref, args: { package: 'travel', x, y, z } };
           if (holder !== undefined) this.unheard.said(p.charId, o); else if (p.system !== true && this.simExpected()) this.unheard.add(p.charId, o); // finding 2001
-          if (copy !== undefined && p.charId) { this.aiWaits.ordered(p.charId, ref, copy, undefined, holder === undefined ? undefined : { o, holder }); this.onCopyOrdered?.(cellKey, ref.key, copy); }
+          if (copy !== undefined && p.charId) {
+            this.aiWaits.ordered(p.charId, ref, copy, undefined, holder === undefined ? undefined : { o, holder }); this.onCopyOrdered?.(cellKey, ref.key, copy);
+            this.walkOrders?.ordered(p, o); // finding 1476
+          }
           this.relayActor(cellKey, p.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
         };
         const got = !body.has(VARIANT_FIELD) && ref.kind === 'ref' && !leaves

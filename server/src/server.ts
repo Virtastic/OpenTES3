@@ -199,6 +199,7 @@ import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
 import { CalledOutFights } from './core/calledout';
 import { LeftDead } from './core/leftdead';
+import { WalkOrders } from './core/walkorders';
 import { HandOvers } from './core/handovers';
 import { DeathWeakens, WEAKEN_SCRIPT, weakenCarriers } from './core/deathweakens';
 /** OT3-902: a blow this recent makes a character a fighter of the shared actor (the peer reports
@@ -4166,7 +4167,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     schedule: (fn, ms) => { guardedTimeout('hand_over', fn, ms).unref(); },
   });
   world.handedOver = (p, home, refKey) => handOvers.given(p, home, refKey);
-  world.onWalkOrder = (p, cellKey, refKey) => forks.request({ cellKey, refKey, playerId: p.id, walk: true });
+  const walkOrders = new WalkOrders({ // finding 1476
+    online: () => roster.inWorld(), doc: (c) => playerStore.getCached(c), update: (c, fn, flush) => playerStore.update(c, fn, flush),
+    holder: (cellKey) => { const id = world.holderOf(cellKey); return id !== undefined && roster.get(id)?.system === true ? id : undefined; },
+    sees: (p, cellKey) => cellsVisible(p.cellKey, cellKey),
+    place: (p, cellKey, refKey) => world.copyPlace(p, cellKey, refKey),
+    wait: (c, refKey) => world.walkWait(c, refKey), gone: (p, cellKey, refKey) => world.walkGone(p, cellKey, refKey), over: (c, ref, cellKey) => world.walkOver(c, ref, cellKey),
+    again: (p, o) => world.walkAgain(p, o),
+  });
+  world.walkOrders = walkOrders;
+  world.onWalkOrder = (p, cellKey, refKey) => {
+    const at = walkOrders.begins(p.charId, cellKey, refKey);
+    return forks.request({ cellKey, refKey, playerId: p.id, walk: true, ...(at ? { at } : {}) });
+  };
   world.onWalkEnd = (p, cellKey, refKey) => forks.endWalk(p.charId, cellKey, refKey, 'left_cell') !== undefined;
   world.onCopyOrdered = (cellKey, refKey, phase, home) => forks.walkOrdered(cellKey, refKey, phase, home);
   const calledOut = new CalledOutFights({ // finding 1378
@@ -4921,7 +4934,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
     awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
-    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); world.walkQueue.sweep(); world.sweepOrders(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); if (config.sharing.scriptClasses) leftDead.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
+    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); world.walkQueue.sweep(); walkOrders.sweep(); world.sweepOrders(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); if (config.sharing.scriptClasses) leftDead.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
   }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.

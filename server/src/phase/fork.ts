@@ -137,6 +137,8 @@ export interface ForkRequest {
   /** Finding 1360: no fight: a script of `playerId` sends the NPC for a walk (AiTravel, core/scriptorders.ts). The
    *  copy walks for them; everybody else keeps the one at its post. */
   walk?: boolean;
+  /** Finding 1476: where the copy stood when a restart of the server took it; a new one begins there. */
+  at?: { x: number; y: number; z: number; rotZ: number };
 }
 
 export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string; pose?: { x: number; y: number; z: number } }
@@ -431,7 +433,7 @@ export class PhaseForks {
       }
       if (!req.walk) this.deps.beforeFight?.(p, actorId);
       const weaken = this.deps.weaken?.(actorId, running.members); // OT3-900
-      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...running.members], req), ...(weaken ? { weaken } : {}), ...(req.walk ? { walks: true } : {}) });
+      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { ...foe, ...blow, ...this.poseOf(cur), ...(req.at ? { pose: req.at } : {}), ...this.seeded([p.charId, ...running.members], req), ...(weaken ? { weaken } : {}), ...(req.walk ? { walks: true } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live', ...(req.walk ? {} : { begunBy: p.charId }) });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
@@ -466,7 +468,7 @@ export class PhaseForks {
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
     if (!req.walk) this.deps.beforeFight?.(p, actorId);
     const weaken = this.deps.weaken?.(actorId, uniq); // OT3-900
-    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...uniq], req), ...(weaken ? { weaken } : {}), ...(req.walk ? { walks: true } : {}) });
+    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { ...foe, ...blow, ...this.poseOf(cur), ...(req.at ? { pose: req.at } : {}), ...this.seeded([p.charId, ...uniq], req), ...(weaken ? { weaken } : {}), ...(req.walk ? { walks: true } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.

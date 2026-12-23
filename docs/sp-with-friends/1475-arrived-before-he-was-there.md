@@ -22,5 +22,5 @@
     leaves within a minute of being told is told again when they are back.
 - **Proof:** `server/test/strangerwalk1360.test.ts`, six cases "finding 1475"; `server/test/twofriendswalk1475.test.ts`, two friends over ten legs, taking turns, and with a door
   in between. The cases of the review failed on 4ca7a01b3. Not played. Server only.
-- **Still open** (named in finding 703): a restart of the server during a walk. Nobody remembers that walk, and the script waits.
+- **A restart during a walk** (named in finding 703) is finding 1476.
 - **Ticket:** OT3-3047.
