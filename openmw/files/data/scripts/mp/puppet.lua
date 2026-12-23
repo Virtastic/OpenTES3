@@ -405,16 +405,15 @@ local function showSwing(release, full)
         swingGroup, swingKind = group, kind
         if release then
             local startKey = kind .. (full and ' start' or ' max attack')
-            if ranged then
-                playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = 'shoot release' })
-            else
-                playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = kind .. ' hit' })
-                -- The follow section once the strike has run, timed off the group's own keys.
-                local a = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. startKey)
-                local b = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. kind .. ' hit')
-                followAt = core.getRealTime() + ((a and b and b > a) and (b - a) or (full and 0.8 or 0.4))
-                followGroup = { name = group, kind = kind }
-            end
+            -- OT3-2705: a shot has a follow section too: the crossbow's reload with the next bolt, the arm that
+            -- threw. Held at the release until then, or the body stood level for a frame between the two.
+            local strike = ranged and 'shoot release' or kind .. ' hit'
+            playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = strike, autoDisable = not ranged })
+            -- The follow section once the strike has run, timed off the group's own keys.
+            local a = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. startKey)
+            local b = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. strike)
+            followAt = core.getRealTime() + ((a and b and b > a) and (b - a) or (full and 0.8 or 0.4))
+            followGroup = { name = group, section = ranged and 'shoot follow' or kind .. ' small follow', from = a, to = b }
             core.sound.playSound3d('Weapon Swish', self)
         else
             followAt = nil -- a new wind-up: the last blow's recovery is not played over it
@@ -769,6 +768,10 @@ end
 local CORPSE_OFF = 128
 local function placeCorpse(px, py, pz)
     pressLatch, releaseLatch = false, false
+    if followAt then -- OT3-2705: killed in the middle of a blow: none of it is finished when they get up again
+        followAt = nil
+        pcall(function() require('openmw.animation').cancel(self, followGroup.name) end)
+    end
     if not actorKey then return end
     local a, b = interp.buf[#interp.buf], interp.buf[#interp.buf - 1]
     if not a or not b or (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2 > 1 then return end -- still falling
@@ -856,11 +859,20 @@ local function swingTick(now)
         followAt = nil
         pcall(function()
             local anim = require('openmw.animation')
+            -- OT3-2705: a weapon put away or changed since the strike: the engine plays that in the same group (or
+            -- has another), and a follow section over it left the weapon in the hand. A shot still held is let go.
+            local f, t = followGroup, anim.getCurrentTime and anim.getCurrentTime(self, followGroup.name)
+            local taken = t and f.from and f.to and (t < f.from - 0.05 or t > f.to + 0.05)
+            local down = types.Actor.isDead and types.Actor.isDead(self) -- a friend's copy falls by its bar alone
+            if taken or down or types.Actor.getStance(self) ~= types.Actor.STANCE.Weapon then
+                if t and not taken then anim.cancel(self, f.name) end
+                return
+            end
             -- SMALL follow: the sections exist as small/medium/large only (character.cpp picks one
-            -- by attack strength); a size-less key is in no retail weapon group (s172).
+            -- by attack strength); a size-less key is in no retail melee group (s172). A shot has just the one.
             playFresh(anim, followGroup.name, {
                 priority = swingPriority(anim),
-                startKey = followGroup.kind .. ' small follow start', stopKey = followGroup.kind .. ' small follow stop' })
+                startKey = followGroup.section .. ' start', stopKey = followGroup.section .. ' stop' })
         end)
     end
     while swingProbes[1] and now >= swingProbes[1].at do guard.step('puppet.probeSwing', probeSwing, table.remove(swingProbes, 1).label) end
@@ -1248,6 +1260,7 @@ return guard.script(waking({
         end,
         onInactive = function()
             interp:clear()
+            followAt = nil -- OT3-2705: the body left the scene, and the held shot with it
         end,
     },
     eventHandlers = {

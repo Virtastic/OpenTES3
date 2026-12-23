@@ -8353,6 +8353,65 @@ do
       and played[2] == 'handtohand:' .. name .. ' max attack>' .. name .. ' hit'
       and played[3] == 'handtohand:' .. name .. ' small follow start>' .. name .. ' small follow stop' and #played == 3, table.concat(played, ' '))
   end
+  -- OT3-2705: A SHOT HAS A FOLLOW TOO (the crossbow's reload, the arm that threw), held at the release until it
+  -- plays, so the group (and the lean into the aim that character.cpp reads off it) never lapses between the two.
+  local ty, an = package.loaded['openmw.types'], package.loaded['openmw.animation']
+  ty.Weapon.TYPE = { MarksmanBow = 9, MarksmanCrossbow = 10, MarksmanThrown = 11 }
+  ty.Weapon.objectIsInstance = function(o) return o ~= nil end
+  ty.Weapon.record = function(o) return { type = o.kind } end
+  for _, w in ipairs({ { 9, 'bowandarrow' }, { 10, 'crossbow' }, { 11, 'throwweapon' } }) do
+    ty.Actor.getEquipment = function() return { kind = w[1] } end
+    now = now + 3; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
+    played = {}
+    now = now + 0.05; pup.eventHandlers.MP_Pose(pose(24)); pup.engineHandlers.onUpdate(0.05)
+    now = now + 0.5; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
+    local heldAtRelease = held[w[2]]
+    now = now + 1; pup.engineHandlers.onUpdate(0.05)
+    check('OT3-2705: a copy\'s shot (' .. w[2] .. '): draw, release, then its follow section',
+      played[1] == w[2] .. ':shoot start>shoot min attack' and played[2] == w[2] .. ':shoot max attack>shoot release'
+      and played[3] == w[2] .. ':shoot follow start>shoot follow stop' and #played == 3, table.concat(played, ' '))
+    check('...held at the release until then, and let go after it (' .. w[2] .. ')', heldAtRelease and not held[w[2]])
+  end
+  -- What lets go of the held shot when something comes between the release and the follow.
+  do
+    local keys = { ['crossbow: shoot max attack'] = 306.4, ['crossbow: shoot release'] = 306.533 }
+    local at, stance, cancelled = nil, 1, 0
+    local cancelWas = an.cancel
+    an.getTextKeyTime = function(_, k) return keys[k] end
+    an.getCurrentTime = function() return at end
+    an.cancel = function(o, g) cancelled = cancelled + 1; cancelWas(o, g) end
+    ty.Actor.getStance = function() return stance end
+    ty.Actor.getEquipment = function() return { kind = 10 } end
+    local function shot(between)
+      now, stance, at = now + 3, 1, nil
+      pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
+      now = now + 0.05; pup.eventHandlers.MP_Pose(pose(24)); pup.engineHandlers.onUpdate(0.05)
+      now = now + 0.5; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
+      played, cancelled, at = {}, 0, 306.533
+      between()
+      now = now + 0.2; pup.engineHandlers.onUpdate(0.05)
+      return #played .. ' played, ' .. (held.crossbow and 'held' or 'free') .. ', ' .. cancelled .. ' let go'
+    end
+    local got = shot(function() end)
+    check('OT3-2705: control: nothing in between: the follow is played', got == '1 played, free, 1 let go', got)
+    got = shot(function() stance = 0 end)
+    check('OT3-2705: the weapon is lowered: no follow, and the shot is let go', got == '0 played, free, 1 let go', got)
+    got = shot(function() stance, at, held.crossbow = 0, 308.0, nil end) -- the engine's own unequip, in the same group
+    check('OT3-2705: the engine is putting it away in the same group: left alone', got == '0 played, free, 0 let go', got)
+    got = shot(function() pup.engineHandlers.onInactive(); held.crossbow = nil; pup.engineHandlers.onActive() end)
+    check('OT3-2705: the body left the scene and came back: no late follow', got == '0 played, free, 0 let go', got)
+    got = shot(function() pup.eventHandlers.MP_Kill() end)
+    check('OT3-2705: the archer is killed: the shot is let go at once', got == '0 played, free, 1 let go', got)
+    pup.eventHandlers.MP_Revive(); played = {}
+    now = now + 0.2; pup.engineHandlers.onUpdate(0.05)
+    check('OT3-2705: ...and nothing of it is played when they stand up again', #played == 0, table.concat(played, ' '))
+    local dead = false
+    ty.Actor.isDead = function() return dead end
+    got = shot(function() dead = true end)
+    check('OT3-2705: a friend falls (their bar says it, nobody sends a kill): no follow either', got == '0 played, free, 1 let go', got)
+    ty.Actor.isDead = nil
+    an.cancel, an.getTextKeyTime, an.getCurrentTime = cancelWas, nil, nil
+  end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local cpp = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
   check('character.cpp does not smooth a puppet\'s speed a second time (the peer already did)',

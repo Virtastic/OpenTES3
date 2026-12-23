@@ -35,6 +35,7 @@
 
 #include <components/sceneutil/positionattitudetransform.hpp>
 
+#include "../mwmp/copyaim.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/puppetgait.hpp" // OT3-1082
@@ -867,6 +868,8 @@ namespace MWMechanics
         resetCurrentHitState();
         resetCurrentIdleState();
         resetCurrentJumpState();
+        if (MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+            mAnimation->setPitchFactor(0.f); // OT3-2705: killed while aiming: nothing below sets it for the dead
 
         playBlendedAnimation(
             mCurrentDeath, Priority_Death, MWRender::BlendMask_All, false, 1.0f, "start", "stop", startpoint, 0);
@@ -1903,6 +1906,15 @@ namespace MWMechanics
                 else
                     mAnimation->setPitchFactor(1.f - complete);
             }
+        }
+        else if (mUpperBodyState == UpperBodyState::WeaponEquipped
+            && (weapclass == ESM::WeaponType::Ranged || weapclass == ESM::WeaponType::Thrown)
+            && MWMP::isPuppet(mPtr.getCellRef().getRefNum()) && mAnimation->getInfo(mCurrentWeapon))
+        {
+            // OT3-2705: a copy's shot never enters the states above.
+            const auto at = [&](const char* key) { return mAnimation->getTextKeyTime(mCurrentWeapon + ": shoot " + key); };
+            mAnimation->setPitchFactor(MWMP::copyAimFactor(mAnimation->getCurrentTime(mCurrentWeapon), at("start"),
+                at("min attack"), at("follow start"), at("follow stop"), mWeaponType == ESM::Weapon::MarksmanCrossbow));
         }
 
         mAnimation->setAccurateAiming(mUpperBodyState > UpperBodyState::WeaponEquipped);
