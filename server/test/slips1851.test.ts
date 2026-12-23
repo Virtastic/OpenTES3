@@ -39,6 +39,12 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
   for (const [q, have, to] of [['fg_dissaplamine', 40, 110], ['fg_dissaplamine', 70, 110], ['il_smuggler', 10, 200]] as const)
     assert.equal(friend(q, have, have, to), have, `${q}: the writer's ${to} is not the friend's at ${have}`);
 
+  // Finding 1855: Trebonius's word to who has finished gives nothing, and took the 20 from everybody.
+  const s55 = creditServer(['w', 'f'], tables);
+  s55.setJournal('w', 'mg_killtelvanni', 10); s55.setJournal('f', 'mg_killtelvanni', 10);
+  const got = s55.write('w', 'mg_killtelvanni', 100).f!;
+  assert.deepEqual([got.stage, got.rep['mages guild']], [100, 20], 'the standing goes with the stage');
+
   // What is done right is shared as before, over the mistake too.
   for (const [q, have, from, to] of [
     ['tt_sanctusshrine', 20, 20, 50], ['tt_sanctusshrine', 50, 50, 100], ['da_azura', 10, 10, 20], ['da_azura', 20, 20, 30],

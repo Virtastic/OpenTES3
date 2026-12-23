@@ -411,13 +411,15 @@ test('quest table: a gift only a stranger to the quest misses is handed on, one 
     ...['Q_WRIT', 'Q_HAMMER', 'Q_SPELL', 'Q_SAME'].flatMap((q) => [dial(q, 4), info({ id: `${q}1`, index: 10 }), info({ id: `${q}2`, index: 50 })]),
     dial('talk', 0), ...['Q_WRIT', 'Q_HAMMER', 'Q_SPELL', 'Q_SAME'].map((q) => info({ id: `s${q}`, result: `Journal ${q} 10` })),
     info({ id: 'w0', conds: [on('Q_WRIT', 0, 0)], result: 'Journal Q_WRIT 50' }), // killed before he was asked to
-    info({ id: 'w1', conds: [on('Q_WRIT', 3, 10)], result: 'Journal Q_WRIT 50\nPlayer->AddItem "Gold_001" 500\nPlayer->AddItem deed 1' }),
+    info({ id: 'w1', conds: [on('Q_WRIT', 3, 10)], result: 'Journal Q_WRIT 50\nPlayer->AddItem "Gold_001" 500\nPlayer->AddItem deed 1\nModPCFacRep 5 "Morag Tong"\nPlayer->ModReputation 1' }),
+    info({ id: 'w2', conds: [on('Q_WRIT', 3, 50)], result: 'Journal Q_WRIT 50' }), // said again to who has finished it (Trebonius, MG_KillTelvanni 100)
     info({ id: 'h1', conds: [on('Q_HAMMER', 3, 10)], result: 'Journal Q_HAMMER 50\nplayer->additem foe-grinder 1' }),
     info({ id: 'h2', conds: [on('Q_HAMMER', 3, 10)], result: 'Journal Q_HAMMER 50\nplayer->additem foe-quern 1' }),
     info({ id: 'p1', result: 'player->addspell "lucky"\nJournal Q_SPELL 50' }), info({ id: 'p2', result: 'player->addspell "quick"\nJournal Q_SPELL 50' }),
     info({ id: 'a1', result: 'Journal Q_SAME 50\nplayer->additem ring 1' }), info({ id: 'a2', result: 'Journal Q_SAME 50\nplayer->additem ring 2' }),
   ]]);
-  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { items?: unknown; pick?: number[] }>).map(([k, v]) => [k.toLowerCase(), v]));
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { items?: unknown; pick?: number[]; standing?: unknown; raises?: unknown }>).map(([k, v]) => [k.toLowerCase(), v]));
+  assert.deepEqual([q.q_writ!.standing, q.q_writ!.raises], [{ 50: { rep: { 'morag tong': 5 } } }, { 50: { reputation: 1 } }], 'nor for the standing (finding 1855)');
   assert.deepEqual([q.q_writ!.items, q.q_writ!.pick], [{ 50: { deed: 1 } }, undefined], 'the line for somebody never on the quest is not one a member can get');
   assert.deepEqual([q.q_hammer!.items, q.q_hammer!.pick], [undefined, [50]]);
   assert.deepEqual(q.q_spell!.pick, [50]);

@@ -3728,13 +3728,25 @@ export function scan(files, opts = {}) {
     const at = k.lastIndexOf(':');
     if (set) (quests[k.slice(0, at)].asked ??= {})[k.slice(at + 1)] = [...set].sort();
   }
+  // OT3-1063 (finding 504): can the line a stage is written by be said to a party member who is on the quest and
+  // behind the stage? Not when its own test of the quest fails at every stage below (TT_GalomDeus 100's
+  // `Journal TT_GalomDeus = 0`, the target killed before anybody asked). Such a line says nothing about what the
+  // member misses. When none can be said to one, all count.
+  const memberRows = (sources, quest, index, rows) => {
+    const at = [...written].filter((k) => k.startsWith(`${quest.toLowerCase()}:`)).map((k) => Number(k.slice(k.lastIndexOf(':') + 1))).filter((i) => i > 0 && i < index);
+    const holds = (c, i) => [i === c.value, i !== c.value, i > c.value, i >= c.value, i < c.value, i <= c.value][Number(c.cmp)] !== false;
+    const can = (s) => { const own = (s.conds ?? []).filter((c) => c.type === '4' && c.name === quest); return own.length === 0 || at.some((i) => own.every((c) => holds(c, i))); };
+    const kept = rows.filter((_, i) => can(sources[i]));
+    return kept.length > 0 ? kept : rows;
+  };
   // OT3-1063 (finding 086): stage -> the faction standing its writer gives with it (phase-quests.json
   // `standing`: { "<index>": { rep: { faction: n }, raise: [faction], join: [faction] } }). Every writer of the stage
   // counts: the reputation is the least any writer gives (a writer giving none makes it 0), and a
   // rank is raised only when every writer raises it, so party credit never hands on more than the
-  // stage itself always gave. No faction argument means the speaker's (ONAM's faction, else the
+  // stage itself always gave. As for items, only the lines a member can hear count (finding 1855: Trebonius's word to who
+  // has finished MG_KillTelvanni gives nothing, and took the 20 from everybody). No faction argument means the speaker's (ONAM's faction, else the
   // INFO's speaker-faction filter); a script writer with none named is left out of the reward.
-  const standingRows = new Map();
+  const standingRows = new Map(), standingFrom = new Map();
   for (const s of liveSources) {
     const own = s.from.startsWith('info:') ? ((s.actor && db.npcFaction?.get(s.actor)) || s.faction || null) : null;
     for (const st of s.parsed.standing ?? []) {
@@ -3747,13 +3759,15 @@ export function scan(files, opts = {}) {
       const join = [];
       for (const f of st.join ?? []) { const fac = f ?? own; if (!fac) { ok = false; break; } join.push(fac); }
       const key = `${st.quest}:${st.index}`;
-      if (!standingRows.has(key)) standingRows.set(key, []);
+      if (!standingRows.has(key)) { standingRows.set(key, []); standingFrom.set(key, []); }
+      standingFrom.get(key).push(s);
       standingRows.get(key).push(ok ? { rep, raise, join } : { rep: {}, raise: [], join: [] });
     }
   }
-  for (const [key, rows] of standingRows) {
+  for (const [key, all] of standingRows) {
     const at = key.lastIndexOf(':');
     const quest = key.slice(0, at), index = key.slice(at + 1);
+    const rows = memberRows(standingFrom.get(key), quest, Number(index), all);
     const rep = {};
     for (const f of new Set(rows.flatMap((r) => Object.keys(r.rep)))) {
       const n = Math.min(...rows.map((r) => r.rep[f] ?? 0));
@@ -3803,17 +3817,6 @@ export function scan(files, opts = {}) {
   for (const { quest, index, items } of stageFound(liveSources, quests, db.actorItems)) (quests[quest].found ??= {})[index] = items;
   for (const { quest, index, fell } of stageFell(liveSources, quests)) (quests[quest].fell ??= {})[index] = fell;
   for (const { quest, index, side } of stageSides(liveSources, quests)) ((quests[quest].globals ??= {})[index] ??= {}).side = side;
-  // OT3-1063 (finding 504): can the line a stage is written by be said to a party member who is on the quest and
-  // behind the stage? Not when its own test of the quest fails at every stage below (TT_GalomDeus 100's
-  // `Journal TT_GalomDeus = 0`, the target killed before anybody asked). Such a line says nothing about what the
-  // member misses. When none can be said to one, all count.
-  const memberRows = (sources, quest, index, rows) => {
-    const at = [...written].filter((k) => k.startsWith(`${quest.toLowerCase()}:`)).map((k) => Number(k.slice(k.lastIndexOf(':') + 1))).filter((i) => i > 0 && i < index);
-    const holds = (c, i) => [i === c.value, i !== c.value, i > c.value, i >= c.value, i < c.value, i <= c.value][Number(c.cmp)] !== false;
-    const can = (s) => { const own = (s.conds ?? []).filter((c) => c.type === '4' && c.name === quest); return own.length === 0 || at.some((i) => own.every((c) => holds(c, i))); };
-    const kept = rows.filter((_, i) => can(sources[i]));
-    return kept.length > 0 ? kept : rows;
-  };
   // (finding 504) quest -> the stages whose lines give different items or spells (IC29_Crusher 50's Foe-Grinder or
   // Foe-Quern by skill, IC2_Muck 15's spell of the player's choice), phase-quests.json `pick`: party credit can
   // hand on neither, and past the stage the line is gone, so it stays the member's own.
@@ -3881,17 +3884,19 @@ export function scan(files, opts = {}) {
   }
   // Finding 736: stage -> what its writer adds to the player's own numbers with it (phase-quests.json `raises`:
   // { "<index>": { "reputation": 5, "skills:mercantile": 1 } }), the least any writer of the stage gives.
-  const raiseRows = new Map();
+  const raiseRows = new Map(), raiseFrom = new Map();
   for (const s of liveSources) {
     for (const st of s.parsed.raiseGives ?? []) {
       if (!quests[st.quest]) continue;
       const key = `${st.quest}:${st.index}`;
-      if (!raiseRows.has(key)) raiseRows.set(key, []);
+      if (!raiseRows.has(key)) { raiseRows.set(key, []); raiseFrom.set(key, []); }
+      raiseFrom.get(key).push(s);
       raiseRows.get(key).push(st.raises);
     }
   }
-  for (const [key, rows] of raiseRows) {
+  for (const [key, all] of raiseRows) {
     const at = key.lastIndexOf(':');
+    const rows = memberRows(raiseFrom.get(key), key.slice(0, at), Number(key.slice(at + 1)), all);
     const raises = {};
     for (const k of Object.keys(rows[0]).sort()) if (rows.every((r) => r[k] > 0)) raises[k] = Math.min(...rows.map((r) => r[k]));
     if (Object.keys(raises).length > 0) (quests[key.slice(0, at)].raises ??= {})[key.slice(at + 1)] = raises;
