@@ -36,8 +36,13 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 | 1773, 1775 a lost graphics card in Firefox | 1773 high | s2216, in Firefox | 12-23, about 15:10 | ____ |
 | OT3-3074 the figure in the inventory window, WebGPU | not set | s1011 VERDICT 3074 (a SKIP the last time) | 12-23, about 13:30 | ____ |
 | 1329 the page's notice while the game stands still | low | s866; shows only that the notice still comes | night, last | ____ |
-| 1832 "Back to sign-in" did not sign out | high | s448 VERDICT 1832 (new) | on no list yet | ____ |
-| 1837 the key outlived the sign-out | medium | s448 VERDICT 1837 (new) | on no list yet | ____ |
+| 1832 "Back to sign-in" did not sign out | high | s448 VERDICT 1832 (new) | night | ____ |
+| 1837 the key outlived the sign-out | medium | s448 VERDICT 1837 (new) | night | ____ |
+| 2070 a newcomer who came back was thrown into the game | high | s448 VERDICT 2070 (new); an account whose characters were deleted stands for the newcomer | night | ____ |
+| 1856 moved onto the writer's other road | high | s2123 VERDICT 1856 (new), one of 40 quests | night | ____ |
+| 1857 the friend's lie about Ranis | medium | s2123 VERDICT 1857 (new) | night | ____ |
+| 1786 an enemy's magic taken off twice | high | s2085 VERDICT 1786 (new): Absorb Magicka in a duel. The death on the page alone is not covered | night | ____ |
+| 1990 a moved NPC would not talk for a moment | high | s1102 VERDICT 1990 (new). The old fault lasted about a second, so a PASS is weaker than a FAIL | on no list yet | ____ |
 
 ## 2. No run would notice
 
@@ -72,7 +77,17 @@ A search found these scenarios for them; nobody has read whether they judge the 
 | 1844 a body full again after two weeks | s1989 VERDICT 1844, on a list for the night |
 | 1930 the first visit waited for what it did not need | s2221 VERDICT 1930, 12-23 in the afternoon |
 
+Placed by the coordinator (12-23), not read by me against the finding:
+
+| Finding | What is to show it |
+|---|---|
+| 2057 a creature through a door, unseen by the friend | s1982, which says in its log when 2057 was not tested |
+| 1932 the fetching ahead stopped for good | s2221; the old fault came in about every other run, so one good run is weak |
+| 1648 the liches and other groups given to the leader alone | the rats (EB_Pest) in the matrix run for two friends |
+| 1879 (with many players) | the crowd run of 12-23 |
+| 1818, 1819, 2035, 2036 the deploy | the dry run of the deploy on 12-24 |
+
 The search found **no** line for these:
 
-- **high:** 1648, 1786, 1856, 1928, 1932, 1990, 2057, 2060, 2070; and 1879 (with many players), 1818, 1819, 2035, 2036 (all four about the deploy)
-- **medium or low:** 1563, 1787, 1788, 1846, 1847, 1855, 1857, 1895, 1926, 1949, 1971, 1972, 1980, 2022 to 2025, 2037, 2045 to 2049, 2058, 2059, 2061
+- **high:** 1928, 2060
+- **medium or low:** 1563, 1787, 1788, 1846, 1847, 1855, 1895, 1926, 1949, 1971, 1972, 1980, 2022 to 2025, 2037, 2045 to 2049, 2058, 2059, 2061
