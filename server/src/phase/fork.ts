@@ -90,7 +90,7 @@ import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { census } from '../metrics';
-import type { CellFacts, Fact } from './facts';
+import { namedIn, type CellFacts, type Fact } from './facts';
 import { layer, standsAsShared } from './layers';
 import { stands } from './relocate';
 import type { BlowOpts, ForeignOpts, VariantDeath, VariantStats, VariantWeaken } from './variants';
@@ -194,6 +194,8 @@ export interface ForkDeps {
   online(): Iterable<ForkPlayer>;
   facts(charId: string, cellKey: string): CellFacts | undefined;
   allFacts(charId: string): Record<string, CellFacts> | undefined;
+  /** Finding 1030: [cell, ref] of their facts that name a fight or a walk. Absent = found by walking through allFacts. */
+  namedFacts?(charId: string): [string, string][];
   /** Writes (fact) or clears (undefined) one ref's fact for every listed character. */
   writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined): boolean;
   /** The admitted peer key (undefined = base or capped). */
@@ -986,15 +988,14 @@ export class PhaseForks {
    *  (finding 772: until the next pass an NPC they had fought would not follow them). */
   returned(charId: string): number {
     let n = 0;
-    for (const [cellKey, cell] of Object.entries(this.deps.allFacts(charId) ?? {})) {
-      for (const [refKey, fact] of Object.entries(cell)) {
-        if (fact.t !== 'forked' || this.forks.has(fact.id) || this.deps.ownsId?.(fact.id) === true) continue;
-        this.deps.writeFacts([charId], cellKey, refKey, fact.fell ? { t: 'dead' } : undefined);
-        if (fact.fell) this.deps.onDead?.([charId], cellKey, refKey, this.deps.recordOf?.(cellKey, refKey)?.toLowerCase(), 'fork');
-        metrics.phaseForks.inc({ result: 'stale' });
-        log('info', 'phase.fork_stale', { charId, cellKey, refKey, fell: fact.fell === true });
-        n++;
-      }
+    for (const [cellKey, refKey] of this.deps.namedFacts?.(charId) ?? namedIn(this.deps.allFacts(charId))) {
+      const fact = this.deps.facts(charId, cellKey)?.[refKey];
+      if (fact?.t !== 'forked' || this.forks.has(fact.id) || this.deps.ownsId?.(fact.id) === true) continue;
+      this.deps.writeFacts([charId], cellKey, refKey, fact.fell ? { t: 'dead' } : undefined);
+      if (fact.fell) this.deps.onDead?.([charId], cellKey, refKey, this.deps.recordOf?.(cellKey, refKey)?.toLowerCase(), 'fork');
+      metrics.phaseForks.inc({ result: 'stale' });
+      log('info', 'phase.fork_stale', { charId, cellKey, refKey, fell: fact.fell === true });
+      n++;
     }
     return n;
   }

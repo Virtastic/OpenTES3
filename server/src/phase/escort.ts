@@ -96,7 +96,7 @@ import { msg, type Msg } from '../l10n';
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
-import type { CellFacts, Fact } from './facts';
+import { namedIn, type CellFacts, type Fact } from './facts';
 import { layer, sameStand, standing } from './layers';
 import { stands } from './relocate';
 import type { ForeignOpts, Variant, VariantDeath, VariantStats } from './variants';
@@ -170,6 +170,8 @@ export interface EscortDeps {
   online(): Iterable<ForkPlayer>;
   facts(charId: string, cellKey: string): CellFacts | undefined;
   allFacts(charId: string): Record<string, CellFacts> | undefined;
+  /** Finding 1030: [cell, ref] of their facts that name a fight or a walk. Absent = found by walking through allFacts. */
+  namedFacts?(charId: string): [string, string][];
   /** Finding 683: the character whose world `charId` stands in here. Absent = their own. */
   worldOf?(charId: string, cellKey: string): string;
   /** Lays the walk's own layer over each listed character's fact, or takes it off (layers.ts `walked`,
@@ -735,25 +737,24 @@ export class EscortForks {
     // no longer exists drops its id -- the NPC stays at the last place the server recorded.
     for (const p of this.deps.online()) {
       if (p.system === true || p.bot === true) continue;
-      for (const [home, cell] of Object.entries(this.deps.allFacts(p.charId) ?? {})) {
-        for (const [refKey, f] of Object.entries(cell)) {
-          const e = (f.t === 'moved' || f.t === 'forked') && f.id !== undefined ? this.escorts.get(f.id) : undefined;
-          if (e) {
-            // Finding 741: a running escort they are no longer in. Not theirs: the NPC is home for them.
-            if (e.members.includes(p.charId) || this.rejoin(e, p.charId)) continue;
-            this.deps.writeFacts([p.charId], home, refKey, undefined, false);
-            this.count('stale');
-            log('info', 'phase.escort_stale', { charId: p.charId, home, refKey, at: 'home' });
-            n++;
-            continue;
-          }
-          if (f.t !== 'moved' || f.id === undefined) continue;
-          const { id: _drop, under: _u, ...rest } = f;
-          this.deps.writeFacts([p.charId], home, refKey, rest, false);
+      for (const [home, refKey] of this.deps.namedFacts?.(p.charId) ?? namedIn(this.deps.allFacts(p.charId))) {
+        const f = this.deps.facts(p.charId, home)?.[refKey];
+        const e = (f?.t === 'moved' || f?.t === 'forked') && f.id !== undefined ? this.escorts.get(f.id) : undefined;
+        if (e) {
+          // Finding 741: a running escort they are no longer in. Not theirs: the NPC is home for them.
+          if (e.members.includes(p.charId) || this.rejoin(e, p.charId)) continue;
+          this.deps.writeFacts([p.charId], home, refKey, undefined, false);
           this.count('stale');
-          log('info', 'phase.escort_stale', { charId: p.charId, home, refKey, at: f.cell });
+          log('info', 'phase.escort_stale', { charId: p.charId, home, refKey, at: 'home' });
           n++;
+          continue;
         }
+        if (f?.t !== 'moved' || f.id === undefined) continue;
+        const { id: _drop, under: _u, ...rest } = f;
+        this.deps.writeFacts([p.charId], home, refKey, rest, false);
+        this.count('stale');
+        log('info', 'phase.escort_stale', { charId: p.charId, home, refKey, at: f.cell });
+        n++;
       }
     }
     return n + this.releaseGuests() + this.resumeWaits();

@@ -246,7 +246,7 @@ export type DynamicStatDoc = {
 
 export type ItemStateDoc = { n?: number; condition?: number; charge?: number; soul?: string; own?: true };
 
-import type { Fact } from '../phase/facts';
+import { namesARun, type Fact } from '../phase/facts';
 import type { EscortGuest, EscortWait } from '../phase/escort';
 import type { RespawnDue } from '../phase/respawndead';
 import type { FollowerPack } from '../phase/followerpack';
@@ -749,10 +749,26 @@ export class PlayerStore {
     this.factsObj.delete(key);
   }
 
+  /** Finding 1030: this character's facts that name a running fight or walk (`forked`, or `moved` with an id), as [cell, ref].
+   *  Every pass of the server asks it for everybody online: only the first walks through all their cells. */
+  namedFactsOf(key: string): [string, string][] {
+    const facts = this.cache.get(key)?.facts;
+    if (!facts) return [];
+    let at = this.namedFacts.get(facts);
+    if (!at) this.namedFacts.set(facts, (at = { cells: new Set(), touched: new Set(Object.keys(facts)) }));
+    for (const c of at.touched) if (Object.values(facts[c] ?? {}).some(namesARun)) at.cells.add(c); else at.cells.delete(c);
+    at.touched.clear();
+    const out: [string, string][] = [];
+    for (const c of at.cells) for (const [ref, f] of Object.entries(facts[c] ?? {})) if (namesARun(f)) out.push([c, ref]);
+    return out;
+  }
+
   /** OT3-278: a writer changed doc.facts[cell] (phase/facts.ts setFact/clearFact), so that row is
    *  rewritten at the next flush without comparing every cell. Unmarked changes are still
    *  caught: by identity when doc.facts is replaced, and by the full compare each snapshot. */
   touchFacts(key: string, cell: string): void {
+    const facts = this.cache.get(key)?.facts;
+    if (facts) this.namedFacts.get(facts)?.touched.add(cell);
     const m = this.factMarks.get(key);
     if (m === 'all') return;
     if (m) m.add(cell); else this.factMarks.set(key, new Set([cell]));
@@ -819,6 +835,8 @@ export class PlayerStore {
   private factMarks = new Map<string, Set<string> | 'all'>();
   // The doc.facts object last written: a writer replacing it wholesale is caught by identity.
   private factsObj = new Map<string, object | undefined>();
+  // Finding 1030: per doc.facts object, the cells with a fact that names a fight or a walk, and the cells touched since.
+  private namedFacts = new WeakMap<object, { cells: Set<string>; touched: Set<string> }>();
   private soonKeys = new Set<string>();
   private soonTimer?: NodeJS.Timeout;
   private soonMs = DEFAULT_SOON_MS;
@@ -938,7 +956,7 @@ export class PlayerStore {
     // among them) and sit in the key space their row was read in: they follow too.
     for (const [key, doc] of this.cache) {
       const r = moveDocTo(doc, names, assumed);
-      if (r.touched) { this.dirty.add(key); this.factMarks.set(key, 'all'); }
+      if (r.touched) { this.dirty.add(key); this.factMarks.set(key, 'all'); if (doc.facts) this.namedFacts.delete(doc.facts); }
       note(key, r);
     }
     if (!sameContentList(this.content, names) && (changed || dropped)) {

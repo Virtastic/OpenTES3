@@ -3872,6 +3872,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // {} for a loaded character with no fact anywhere yet (a new player): undefined means not loaded,
     // and finding 196's late friend was skipped as such (finding 681).
     allFacts: (charId) => { const doc = playerStore.getCached(charId); return doc ? doc.facts ?? {} : undefined; },
+    namedFacts: (charId) => playerStore.namedFactsOf(charId),
     writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => {
       const next = laid(factsOf(c)?.[cellKey]?.[refKey], fact); // findings 686, 760
       return changeFact(c, cellKey, refKey,
@@ -3966,6 +3967,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     online: () => roster.inWorld(),
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
     allFacts: (charId) => playerStore.getCached(charId)?.facts,
+    namedFacts: (charId) => playerStore.namedFactsOf(charId),
     writeFacts: (charIds, cellKey, refKey, fact, quiet, skipPlayerId) => charIds.map((c) => {
       const next = walked(factsOf(c)?.[cellKey]?.[refKey], fact); // findings 708, 762
       return changeFact(c, cellKey, refKey,

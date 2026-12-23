@@ -198,6 +198,13 @@ export function peerKeyOfOverlay(o: PhaseOverlay): string | undefined {
 }
 
 /** The minimal PlayerStore surface the fact writes need. */
+/** Finding 1030: does the fact name a fight (fork.ts) or a walk (escort.ts) that may be over? */
+export const namesARun = (f: Fact): boolean => f.t === 'forked' || (f.t === 'moved' && f.id !== undefined);
+
+export function namedIn(facts: Record<string, CellFacts> | undefined): [string, string][] {
+  return Object.entries(facts ?? {}).flatMap(([cell, refs]) => Object.entries(refs).filter(([, f]) => namesARun(f)).map(([ref]): [string, string] => [cell, ref]));
+}
+
 export interface FactStore {
   update(key: string, fn: (doc: PlayerDoc) => void, flush: 'now' | 'soon' | 'debounced' | 'sweep'): void;
   getCached(key: string): PlayerDoc | undefined;
