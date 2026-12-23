@@ -53,3 +53,5 @@
   class, so it could not tell an order from the peer's own copy's effect (every engine would order).
 - **This pass's code:** s1481 runs with the switch on and waits for both clients' class table (its leg 7 cast
   is such an order); `server/test/s1481plan.test.ts` fails before, passes after.
+- **Corrected 2026-12-23:** a script's `AiTravel` does arrive with the switch off, and so does its `StartCombat Player`. Every script, one row each,
+  and which quests stop: [script-orders.md](../quest-audit/script-orders.md).

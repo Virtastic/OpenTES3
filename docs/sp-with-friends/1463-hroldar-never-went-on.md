@@ -16,11 +16,11 @@ report only at 30, so the quest stays at 20.
 
 **Severity:** high: the quest cannot be finished.
 
-**Fix:** a new destination under the same leader is ordered. The same one said again, as every cell state does, is not. The server's half
-(an escort that is already yours may be sent on without a conversation) is separate; until it is in, `CO_9a` still stops with script classes off.
+**Fix:** a new destination under the same leader is ordered. The same one said again, as every cell state does, is not. The server's half:
+whoever leads the running escort may send it to another place without a conversation. A stranger and a plain follow stay refused.
 
 **Proof:** Lua runner "finding 1463", fails without the fix. That the server passes the second destination on with classes on, and drops it
-with classes off, was tested on the server. Not seen in a browser; the solo row `co_9a` had stage 30 set for it.
+with classes off, was tested on the server; `secondescort1463.test.ts` fails without the server's half. Not seen in a browser; the solo row `co_9a` had stage 30 set for it.
 
 **Needs:** peer rebuild (Lua); server rebuild for its half.
 

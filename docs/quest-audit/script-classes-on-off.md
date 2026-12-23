@@ -75,28 +75,12 @@ for before it gives higher duties. The main quest does not ask for it.
 
 These are older than the 165, and only ON repairs them.
 
-- **What quest scripts tell an NPC does not reach the NPC** (finding 184). Walking, following, healing, spells, standing up
-  again, the werewolf change, and NPC against NPC: the player's page runs the line, but the server refuses the order.
-  In the retail files 134 scripts carry such a line behind a journal stage. That is an upper bound: some of the lines also run
-  on the sim peer. Examples: the followers' own scripts, Karrod's duel, the trackers of BM_BearHunt1, the Skaal werewolves,
-  Raven Rock's colonists.
-  Finding 184 said 172. It counted `StartCombat Player`, which does arrive with OFF, by a claim of its own
-  (`scriptcombat`, `aiextensions.cpp` OpStartCombat), and lines that only change Fight or Hello.
-  **The quests this stops** (the staff card, [PLAYTEST-OPS.md](../PLAYTEST-OPS.md) "Quests that stop with `[sharing] scriptClasses` off", says
-  the same in short). Read from the retail scripts and dialogue (OT3-2531); "played by" names the scenario that plays the walk with the switch ON.
-
-  | quest | what never happens with OFF | how it can end with OFF | played by, with ON (all unrun) |
-  |---|---|---|---|
-  | Raven Rock, Falco's side (CO_6) | Uryn Maren walks to his ore (CO_6 50) | he catches you (100). Only the end of CO_6 or CO_6a sets ColonyState 9, and no later errand opens before that | s2065 |
-  | Raven Rock, Carnius's side (CO_6a) | the same walk and back (CO_6a 50) | stays at 40, the colony as above | s2065 |
-  | Raven Rock's grove (CO_10, both sides) | the four spriggans rise twice (30) | stays at 10 or 20; reached only after CO_6 or CO_6a | none |
-  | Rite of the Wolf Giver (BM_WolfGiver) | the innocent rises as a werewolf (120, the cure) | stays at 110, still a werewolf | s1465 |
-  | The Ristaag (BM_BearHunt1) | Rolf, Sattir and Grerid walk (40 to 80) | lost at daybreak (105); the main quest goes on | s2066 |
-  | Shrine of the Dead (TR_ShrineDead) | Urvel Dulni cleanses the shrine (60) | only once Dulni is dead (110); the main quest goes on | s2060 |
-  | The jealous wife (MS_Adulterer) | Taren Andoren walks to his meeting (30) | caught (110), or with a death (120, 130); never 150 | s2067 |
-
-  s715 and s729 pass with OFF, but both set these stages by hook. Karrod's duel (TR_Champion) does not begin by itself with OFF; the player can strike
-  first, as s714 does.
+- **Part of what quest scripts tell an NPC does not reach the NPC** (finding 184): following, healing, spells, standing up again, the werewolf
+  change, and NPC against NPC. The player's page runs the line, but the server refuses the order or is never told.
+  A fight with the player (`StartCombat Player`) and a walk (`AiTravel`) do arrive.
+  Every script and quest, one row each: [script-orders.md](script-orders.md). Two quests stop with OFF: `CO_10` and `BM_WolfGiver`.
+  **Corrected on 2026-12-23:** this place and the staff card said that `CO_6`, `CO_6a`, `BM_BearHunt1`, `TR_ShrineDead` and `MS_Adulterer` stop too,
+  because nobody walks. That was read from the code and is wrong: the walks arrive (`scriptwalksoff1461.test.ts`).
 - **A script forgets at logout.** 468 of the 774 client scripts on placed objects keep a variable of their own. With OFF the
   server files it only after a click or a talk, or if the script is named in `ownLocalScripts` or by the server itself (1280, 1391). With ON it files all of them.
 - **A friend who only stood by runs the death script too** (findings 066, 637, 890, 1180 share this).

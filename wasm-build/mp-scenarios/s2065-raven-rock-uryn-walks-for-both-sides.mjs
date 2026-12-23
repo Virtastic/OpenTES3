@@ -7,7 +7,7 @@
 // speaks to B (50), and Carnius pays (60). Only these two endings set ColonyState 9: without the walk no later errand
 // of the colony opens, for either side. s1417 sets both 50s by hook; no other scenario plays the walk.
 //
-// [sharing] scriptClasses is on: with it off colonyUryn's AiTravel is dropped and he never moves (finding 184).
+// [sharing] scriptClasses is on: his walks arrive with it off too (docs/quest-audit/script-orders.md).
 // SEAMS: the sides (gvar:), the errands before the walk (CO_3 10, CO_5 70, CO_6 40, CO_6a 30), the ways between cells. The
 // place behind him is snapped to, on ground he has walked himself.
 import { LONG, STEP, hasExpr } from './_journey.mjs';

@@ -6,7 +6,7 @@
 // (30); five seconds within 500 units of either friend and he turns round (110). One reports (150), the
 // other is credited (never with gold: the 250 septims are the speaker's). s661 looks at his enabling only and s1453 at the talk; no other scenario plays the walk.
 //
-// [sharing] scriptClasses is on: with it off tarenScript's AiTravel is dropped and 30 never comes (finding 184).
+// [sharing] scriptClasses is on: his walks arrive with it off too (docs/quest-audit/script-orders.md).
 // SEAMS: the ways between cells. The place behind him is snapped to, on ground he has walked himself.
 import { LONG } from './_journey.mjs';
 import { SCRIPT_CLASSES_RULES } from './_phase.mjs';

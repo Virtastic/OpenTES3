@@ -101,14 +101,14 @@ Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest s
 
 ## Quests that stop with `[sharing] scriptClasses` off (OT3-2531)
 
-With the switch off no quest script can send a person walking or raise the dead, so Raven Rock stops for both sides
-(Uryn Maren never walks to his ore: CO_6 for Falco, CO_6a for Carnius; no later errand of the colony opens, and CO_10 could not end either) and the
-Rite of the Wolf Giver never cures the werewolf (BM_WolfGiver stays at 110).
-Three more quests can only be lost: the hunt with Rolf Long-Tooth (BM_BearHunt1, 105 at daybreak), the Shrine of the Dead
-(TR_ShrineDead, 110, once Urvel Dulni is dead) and the watch on Taren Andoren (MS_Adulterer, never 150).
-After those losses both main quests still go on, and Karrod's duel (TR_Champion) can be won by striking him first; all of this is
-read from the game's scripts and dialogue, not played with the switch off (quest by quest: [script-classes-on-off.md](quest-audit/script-classes-on-off.md),
-"What else players lose with OFF").
+With the switch off the server refuses to let a quest script raise the dead. Two quests stop:
+- the spriggans' grove at Raven Rock (`CO_10`, both sides) stays at 10 or 20;
+- the Rite of the Wolf Giver (`BM_WolfGiver`) stays at 110, and the werewolf is not cured.
+
+In some other quests a companion does not come along or two people do not fight each other, but the quest can still end; `CO_8`, `CO_12`, `CO_12a` and
+`HR_CowardDisgrace` then need the player to strike somebody. Quest by quest: [script-orders.md](quest-audit/script-orders.md).
+People whom a script sends walking do walk with the switch off (Uryn Maren, Rolf Long-Tooth, Urvel Dulni, Taren Andoren). An earlier version of this
+card said the opposite. All of this is from tests on the server and from reading, not played with the switch off.
 
 ## Checks: observe or enforce for the 2026-11-16 playtest (OT3-389)
 

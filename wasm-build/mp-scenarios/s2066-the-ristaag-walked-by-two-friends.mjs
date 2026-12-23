@@ -7,8 +7,8 @@
 // one's copy halts all three hunters while its player is more than 500 units from Rolf, so both must keep up: they do.
 // s2062 and s1462 set 55 by hook; no other scenario plays the way.
 //
-// [sharing] scriptClasses is on: with it off trackerScript's AiTravel is dropped, the hunters never move and the hunt is only
-// lost at daybreak (105, finding 184).
+// [sharing] scriptClasses is on: with it off the hunters walk too, but Rolf does not follow at 70, and two strangers pull at
+// one Rolf (docs/quest-audit/script-orders.md).
 // SEAMS: BM_Ceremony1 100, noon on both clocks (rolfScript ends the hunt in the daylight after a night), the ways between cells
 // and to the two bodies. The place behind Rolf is snapped to, on ground he has walked himself.
 import { LONG, mirror } from './_journey.mjs';
