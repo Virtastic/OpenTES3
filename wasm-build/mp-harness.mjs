@@ -1919,7 +1919,7 @@ for (const file of files) {
     }
     // Finding 1771: A DRAW THE BROWSER REFUSED IS A FAILURE, on both renderers: WebGL2 drew no ground, house or person in sunless weather,
     // the browser said so 256 times in every run, and it was read by nobody. HARNESS_GPU_ERRORS=note only prints it.
-    const refused = refusedDraws(scenarioConsoles.map(({ handle, logs }) => ({ name: handle.name, logs })));
+    const refused = refusedDraws(scenarioConsoles.map(({ handle, logs }) => ({ name: handle.name, renderer: handle.renderer, logs })));
     await Promise.race([Promise.all(scenarioConsoles.map(({ handle }) => handle.judged)), sleep(5000)]);
     const flat = scenarioConsoles.filter(({ handle }) => flatRun(handle.pictures ?? []) >= FLAT_PICTURES)
       .map(({ handle }) => `${handle.name} ${flatRun(handle.pictures)} of ${handle.pictures.length}`).join(', ');

@@ -281,9 +281,13 @@ export function drawnWatch({ mode, vendor = null, any = false, fallbackOk = fals
  * '<client>: <text> (x<n>)' for the first two kinds of each. Errors with a ticket (KNOWN_GPU_ERRORS) and WebGL calls that are not
  * draws do not count. clients as for gpuErrorNote.
  */
+// OT3-3276: a WebGPU page keeps its WebGL2 context hidden, and four draws of each page load are refused there (60271e3a and 65b8c54f5,
+// Chromium on the Arc): nobody can see them. Known on a client that RAN WebGPU, for this text alone, and no more than HIDDEN_GL_DRAWS.
+const HIDDEN_GL = /GL_INVALID_OPERATION: glDrawArrays: Mismatch between texture format and sampler type/;
+export const HIDDEN_GL_DRAWS = 24;
 export function refusedDraws(clients) {
   const out = [];
-  for (const { name, logs } of clients) {
+  for (const { name, renderer, logs } of clients) {
     const seen = new Map();
     for (const l of logs) {
       const m = /\bGL_INVALID(?:_FRAMEBUFFER)?_OPERATION: glDraw[^\r\n]*|\bINVALID_(?:FRAMEBUFFER_)?OPERATION: draw[^\r\n]*|\[gl\] refused: [^\r\n]*|\[gpu\] error type=\d+: [^\r\n]*/.exec(l);
@@ -291,6 +295,7 @@ export function refusedDraws(clients) {
       const text = m[0].trim().slice(0, 200);
       seen.set(text, (seen.get(text) ?? 0) + 1);
     }
+    if (renderer?.chosen === 'webgpu') for (const [text, n] of seen) if (n <= HIDDEN_GL_DRAWS && HIDDEN_GL.test(text)) seen.delete(text);
     for (const [text, n] of [...seen].slice(0, 2)) out.push(`${name}: ${text} (x${n})`);
   }
   return out.join('; ');

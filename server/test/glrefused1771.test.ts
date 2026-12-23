@@ -99,6 +99,14 @@ test('1771: the harness fails a run for a refused draw on either renderer, and f
   assert.match(of('[log] WebGL: INVALID_OPERATION: drawElements: no valid shader program in use'), /drawElements/);
   assert.match(of('[log] [gpu] error type=2: bad bind group'), /bad bind group/);
   assert.equal(of('[log] [gpu] error type=2: [Buffer "omw-gpu-time-read"] used in submit while mapped.'), '', 'known, with a ticket');
+  // OT3-3276: the four draws of each page load on the hidden WebGL2 context of a WebGPU page.
+  const arr = REAL.replace('glDrawElements', 'glDrawArrays');
+  const on = (chosen: string, l: string[]) => m.refusedDraws([{ name: 'a', renderer: { asked: 'webgpu', chosen }, logs: l }]);
+  assert.equal(on('webgpu', Array(8).fill(arr)), '');
+  assert.match(on('webgpu', Array(m.HIDDEN_GL_DRAWS + 1).fill(arr)), /glDrawArrays/, 'too many');
+  assert.match(on('webgl2', [arr]), /glDrawArrays/, 'a client that fell back to WebGL2');
+  assert.match(on('webgpu', [REAL]), /glDrawElements/, 'any other draw');
+  assert.match(on('webgpu', [arr, '[log] [gpu] error type=2: bad bind group']), /^a: \[gpu\] error type=2: bad bind group \(x1\)$/);
   assert.equal(of('[log] WebGL: INVALID_OPERATION: texImage2D: a buffer is bound to PIXEL_UNPACK_BUFFER', '[log] WebGL: INVALID_ENUM: enable: invalid capability', '[log] [gl] renderer: x'), '');
 });
 
