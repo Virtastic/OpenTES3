@@ -215,11 +215,14 @@ namespace MWRender::WaterLook
     };
 
     /// U2: the region tint, per channel the water's deep colour over the clear coast's, held in
-    /// [0.35, 2] so no channel vanishes or blows out.
+    /// [0.35, 2] so no channel vanishes or blows out, and red no stronger than green. For a diver only: the
+    /// water seen from above is drawn from the deep colour itself.
     inline float regionTint(const Mixed& w, int channel)
     {
-        const float clear = waterClass(Clear).deep[channel];
-        return std::clamp(w.deep[channel] / clear, 0.35f, 2.f);
+        const auto of = [&](int c) { return std::clamp(w.deep[c] / waterClass(Clear).deep[c], 0.35f, 2.f); };
+        // Finding 2076: the clear coast's deep has next to no red (0.02), the original's fog a good deal, so a ratio
+        // of the two turned the creek of Seyda Neen rust-brown and the northern seas mauve for a diver.
+        return channel == 0 ? std::min(of(0), of(1)) : of(channel);
     }
 
     /// The per-tier defaults of the page's TIER table (play/index.html): [Water] web caustics,

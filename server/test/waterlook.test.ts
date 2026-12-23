@@ -115,12 +115,62 @@ test('OT3-1335 / OT3-1306: the region tint -- clear coast 1, swamp olive (G > B)
   std::printf("%.4f %.4f %g %g\\n", approach(0.f, 1.f, 3.f), approach(0.f, 1.f, 1.f / 60.f), approach(0.3f, 1.f, 0.f), approach(0.f, 1.f, 1e6f));`);
   assert.equal(out[0], '1 1 1');
   const [sr, sg, sb] = out[1]!.split(' ').map(Number);
-  assert.equal(sr, 2, 'red clamped at 2 (0.07 / 0.02)');
+  assert.equal(sr, sg, 'red no stronger than green: 0.07 / 0.02 made the creek rust-brown under water');
   assert.ok(sg! > sb!, 'the swamp\'s underwater fog is olive: G > B');
   assert.equal(sb, 0.35, 'blue clamped at 0.35');
   const [nr, ng, nb] = out[2]!.split(' ').map(Number);
-  assert.ok(nr === 1 && ng! < 1 && nb! < 1, 'Solstheim slate: darker green and blue');
+  assert.ok(nr === ng && ng! < 1 && nb! < 1 && nb! > ng!, 'Solstheim slate: darker, blue least');
   assert.equal(out[3], '0.6321 0.0055 0.3 1', 'e-folding 3 s; a frame moves 0.55%; no time no change; a load jumps');
+});
+
+const CFG = join(ROOT, 'openmw', 'files', 'openmw.cfg');
+/** The original's colour under water (FogManager::getFogColor without the web's light and tint) at an hour of a weather. */
+function original() {
+  const cfg = readFileSync(CFG, 'utf8');
+  const nums = (k: string) => { const m = new RegExp(`^fallback=${k},(.*)$`, 'm').exec(cfg); assert.ok(m, k); return m[1]!.split(',').map(Number); };
+  const one = (k: string) => nums(k)[0]!;
+  const rise = one('Weather_Sunrise_Time'), dayStart = rise + one('Weather_Sunrise_Duration'), dayEnd = one('Weather_Sunset_Time'), night = dayEnd + one('Weather_Sunset_Duration');
+  const from = rise - one('Weather_Fog_Pre-Sunrise_Time'), to = dayStart + one('Weather_Fog_Post-Sunrise_Time');
+  const down = dayEnd - one('Weather_Fog_Pre-Sunset_Time'), dark = night + one('Weather_Fog_Post-Sunset_Time');
+  const water = nums('Water_UnderwaterColor'), weight = one('Water_UnderwaterColorWeight');
+  const mix = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i]! - v) * t);
+  const weathers = [...cfg.matchAll(/^fallback=Weather_(\w+)_Fog_Day_Color,/gm)].map((m) => m[1]!);
+  const colour = (weather: string, hour: number) => { // TimeOfDayInterpolator::getValue
+    const [N, R, D, S] = ['Night', 'Sunrise', 'Day', 'Sunset'].map((k) => nums(`Weather_${weather}_Fog_${k}_Color`)) as [number[], number[], number[], number[]];
+    const leg = (a: number[], m: number[], b: number[], t: number) => (t <= 1 ? mix(a, m, t) : mix(m, b, t - 1));
+    const fog = hour < from || hour > dark ? N : hour <= to ? leg(N, R, D, 2 * (hour - from) / (to - from)) : hour < down ? D : leg(D, S, N, 2 * (hour - down) / (dark - down));
+    return fog.map((f, i) => water[i]! * weight + f * (1 - weight));
+  };
+  return { weathers, colour, glare: (w: string) => one(`Weather_${w}_Glare_View`) };
+}
+
+test('finding 2076 (OT3-3301): no water is brown or mauve for a diver, and none is brighter than the original, in every weather at every hour', host, () => {
+  const { weathers, colour } = original();
+  assert.equal(weathers.length, 10);
+  // every class, and the Bitter Coast's way from the clear coast to the swamp in tenths
+  const out = runHost(`
+  for (int c = 0; c < ClassCount; ++c) for (int i = 0; i <= (c == Clear ? 10 : 0); ++i) { const Mixed m = waterAt(c, i / 10.f);
+    std::printf("%d %d %.6f %.6f %.6f\\n", c, i, regionTint(m, 0), regionTint(m, 1), regionTint(m, 2)); }`);
+  assert.equal(out.length, 15);
+  for (const line of out) {
+    const [c, swamp, ...tint] = line.split(' ').map(Number);
+    for (const w of weathers)
+      for (let h = 0; h < 24; h += 0.5) {
+        const was = colour(w, h), [r, g, b] = was.map((v, i) => v * tint[i]!), what = `class ${c}, swamp ${swamp! / 10}, ${w} ${h}:00: ${[r, g, b].map((v) => Math.round(v!))}`;
+        assert.ok(r! * was[1]! <= g! * was[0]! + 1e-3, `${what}: redder than the original ${was.map(Math.round)}`);
+        if (w !== 'Blight') assert.ok(r! <= g!, `${what}: red over green`); // the original's own fog is red there
+        was.forEach((v, i) => assert.ok([r, g, b][i]! <= v + 1e-3, `${what}: brighter than the original ${was.map(Math.round)}`));
+        if (c === 0 && swamp === 0) assert.deepEqual(tint, [1, 1, 1], 'the clear coast is the original');
+      }
+  }
+});
+
+test('finding 2076: the view from above keeps its colours: the tint reaches the fog of the diver alone', eng, () => {
+  const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8'), frag = readFileSync(FRAG[0]!, 'utf8');
+  srcMatch(rm, /look\.mDeep = osg::Vec3f\(mWaterDeep\[0\], mWaterDeep\[1\], mWaterDeep\[2\]\);/, 'from above: the deep colour, untinted');
+  assert.equal(rm.match(/regionTint\(/g)?.length, 3, 'one use, three channels');
+  assert.equal(frag.match(/underwaterColour/g)?.length, 2, 'declared, and read once');
+  srcMatch(frag, /if \(cameraPos\.z < 0\.0\)\s*reflection = underwaterColour;/, 'only with the camera below the surface');
 });
 
 test('OT3-1306: Beer-Lambert as the shader does it -- red half gone in 2.3 m, green in 11 m, blue in 23 m (clear coast)', host, () => {
