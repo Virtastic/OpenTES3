@@ -2206,3 +2206,20 @@ Next finding 415.
 - **Open, not proven:** common_shoes_01 +1 with no source 15 s after a login (2026-12-21). A refused sale's returned item is logged as `item.unexplained_increase`: the refused drop has a `returned` credit, the refused put has none (observe only).
 - Not reached: alchemy apparatus quality, Slowfall, prison and vampirism beside a friend (earlier passes cover the last two alone), Tribunal/Bloodmoon arrivals.
 Findings 415-419 are used; 420-464 were handed to other agents on this date.
+
+## Pass 208 (2026-12-23): between a script on one engine and a record on the server; findings 1443 (second half), 1442 (second half), 1447, 1448, 1449
+
+All by reading, over the scripts of the three ESMs and the script-classes table. "Page" = runs on the player's page with script classes on.
+
+| Seam | Retail scripts | Result |
+|---|---|---|
+| OnPCAdd / OnPCDrop / OnPCRepair | 3 / 0 / 0 | bound to the player or right for a friend as well |
+| Pick-up by OnActivate, thing laid down for a friend | about 75 item scripts | cursed shrine things: 1447. Notes and books: each character's own first time |
+| OnPCEquip | 30, all page | 533 holds. Lead, rare: a Bal Molagmer glove or the Council helm lying on the ground writes 0 to the wearer's global |
+| World script that swallows an activation (the fake ash mask) | `noPickUp` | forwarded to the simulator, nothing picked up |
+| GetDetected / GetLOS / StartCombat by name | 2 on the simulator that matter | 1449 (open). On the page there is one body per name |
+| SayDone | 24, all page | 920 and OT3-682/786 hold, also with the sound suspended |
+| PlaceAtPC | 15 (4 unused) | 1447; the others are the player's own spawns (120, 704) |
+| ExplodeSpell from a thing | 5 | 1448 |
+| Cast from an activator on the player | about 45, page or both | on one's own page. What a friend beside a proximity mine sees was not checked |
+| Rented rooms, day counters | 62 readers of the clock | 748, 815, 1185, 1294 hold |
