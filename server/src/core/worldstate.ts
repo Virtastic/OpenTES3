@@ -7,7 +7,7 @@
 // are transactional: first-opener contents become canonical, take/put conserve items,
 // the losing racer gets ok=false.
 
-import { msSince } from './clock';
+import { msSince, steadyNow } from './clock';
 import type { StageActRef } from '../phase/stageenable';
 import { randomUUID } from 'node:crypto';
 import { serverLine } from './chat';
@@ -3442,7 +3442,7 @@ export class WorldState {
   /** Finding 567: ...and not before the eyes of who killed it: a killer who stands in the world of a friend
    *  whose kill it was not (the friend leads) had two seconds to search the body. */
   private restRises(cellKey: string, v: Variant): boolean {
-    if (v.kind !== 'rest' || v.state !== 'dead' || Date.now() - (v.diedAt ?? 0) < WorldState.REST_RISE_MS) return false;
+    if (v.kind !== 'rest' || v.state !== 'dead' || steadyNow() - (v.diedAt ?? 0) < WorldState.REST_RISE_MS) return false;
     return !v.owners || ![...this.phaseChars(cellKey, v.phase)].some((c) => v.owners!.has(c));
   }
 

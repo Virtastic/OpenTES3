@@ -79,7 +79,7 @@ export class DeathWait {
   isWaiting(id: number): boolean { return this.armed.has(id); }
   leftMs(id: number): number | undefined {
     const a = this.armed.get(id);
-    return a ? Math.max(0, a.rec.until - this.d.now()) : undefined;
+    return a ? this.left(a.rec) : undefined;
   }
 
   /** The respawn is due: wait for it. Idempotent while a wait runs. A stored wait of this
@@ -177,8 +177,11 @@ export class DeathWait {
 
   // ---------------------------------------------------------------- internals
 
+  /** Never longer than the wait itself: the end is stored as an hour, and the clock may have been set back (finding 2117). */
+  private left(rec: DeathRecord): number { return Math.max(0, Math.min(rec.until - this.d.now(), rec.until - rec.at)); }
+
   private arm(p: Player, rec: DeathRecord, reason: string, minMs: number): void {
-    const ms = Math.max(minMs, rec.until - this.d.now());
+    const ms = Math.max(minMs, this.left(rec));
     const entry: Armed = { charId: p.charId, rec, reason, timer: undefined };
     entry.timer = this.d.setTimer(() => this.fire(p.id, entry), ms);
     this.armed.set(p.id, entry);
@@ -189,9 +192,9 @@ export class DeathWait {
     if (this.armed.get(id) !== entry) return;
     const p = this.d.byId(id);
     if (!p || p.charId !== entry.charId) { this.armed.delete(id); return; }
-    // A timer may fire a hair early: never respawn before the stored end.
+    // A timer may fire a hair early: never respawn before the stored end. A whole second is no hair: the clock was set back.
     const rest = entry.rec.until - this.d.now();
-    if (rest > 0) { entry.timer = this.d.setTimer(() => this.fire(id, entry), rest); return; }
+    if (rest > 0 && rest < 1_000) { entry.timer = this.d.setTimer(() => this.fire(id, entry), rest); return; }
     this.armed.delete(id);
     this.d.save(entry.charId, undefined);
     log('info', 'deathwait.end', { id, name: p.name, reason: entry.reason, waitedMs: this.d.now() - entry.rec.at });
@@ -219,16 +222,15 @@ export class DeathWait {
   private tell(p: Player, resume = false): void {
     const a = this.armed.get(p.id);
     if (!a) return;
-    const now = this.d.now();
     this.d.send(p, 'PlayerDeathWait', {
-      leftMs: Math.max(0, a.rec.until - now),
+      leftMs: this.left(a.rec),
       totalMs: Math.max(0, a.rec.until - a.rec.at),
       ...(resume ? { resume: true } : {}),
     });
   }
 
   private logResume(p: Player, rec: DeathRecord): void {
-    log('info', 'deathwait.resume', { id: p.id, name: p.name, leftMs: Math.max(0, rec.until - this.d.now()) });
+    log('info', 'deathwait.resume', { id: p.id, name: p.name, leftMs: this.left(rec) });
   }
 }
 

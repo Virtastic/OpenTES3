@@ -7,6 +7,7 @@ import { coded, msg, type Msg } from './l10n';
 import { RestartCountdown } from './core/restart';
 import { Arrivals } from './core/arrivals';
 import { LoopWatch, LOOP_TICK_MS } from './core/loopwatch';
+import { steadyNow } from './core/clock';
 import { VERSION } from './version';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -980,7 +981,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   // Who may not be hurt just now: a revive's window (downed.ts) and a story movie (finding 1306).
   const protection = new Protection({
-    now: () => Date.now(),
+    now: steadyNow,
     setTimer: (fn, ms) => { const t = guardedTimeout('protection', fn, ms); t.unref?.(); return t; },
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
     ended: () => pushPvpPairs(), // OT3-904: the peers may hurt them again from now, not from the next 2 s pass
@@ -995,7 +996,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     hpFraction: dr.reviveHpFraction ?? 0.25, protectMs: (dr.reviveProtectSec ?? 3) * 1000,
     facingDeg: dr.reviveFacingDeg ?? 75,
   }, {
-    now: () => Date.now(),
+    now: steadyNow,
     setTimer: (fn, ms) => { const t = guardedTimeout('downed', fn, ms); t.unref?.(); return t; },
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
     byId: (id) => roster.get(id),

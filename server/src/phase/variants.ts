@@ -40,6 +40,7 @@
 // worldstate.ts foreignVariantFor / seedVariantCorpse);
 // P11 parties sharing a phase; P12 ghosts (an out-of-phase viewer seeing the variant translucent:
 // subscribe them to the variant's K tag set, see stream.ts).
+import { steadyNow } from '../core/clock';
 import { BASE_PHASE } from './peertags';
 
 /** The event field that names the variant (its phase key) between the server and the peer. */
@@ -241,7 +242,7 @@ export class VariantRegistry {
     v.deathNo = deathNo;
     v.state = 'dead';
     if (at) v.pose = at;
-    v.diedAt = Date.now();
+    v.diedAt = steadyNow();
     return true;
   }
 

@@ -7,3 +7,7 @@ export const msSince = (at: number, now: number): number => Math.max(0, now - at
 
 /** Finding 2078: does `at` lie in the last `ms` before `now`? Not one that is still to come: the clock was set back. */
 export const inLast = (at: number, now: number, ms: number): boolean => at <= now && now - at < ms;
+
+/** Finding 2117: the time for waits that live and end in this process: as Date.now() was at its start, and nothing sets it.
+ *  Not for a time that is stored or said to a page. */
+export const steadyNow = (): number => performance.timeOrigin + performance.now();

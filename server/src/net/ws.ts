@@ -100,7 +100,7 @@ export function attachWss(
   });
 
   const heartbeat = guardedInterval('ws_heartbeat', () => {
-    const now = Date.now();
+    const now = performance.now(); // finding 2117: a clock set a minute ahead dropped every line at once
     for (const ws of wss.clients) {
       const st = rttState.get(ws);
       if (st && now - st.lastPongAt > deadlineMs) {
@@ -130,14 +130,14 @@ export function attachWss(
       ws.close(1002, 'subprotocol required');
       return;
     }
-    rttState.set(ws, { lastPongAt: Date.now() });
+    rttState.set(ws, { lastPongAt: performance.now() });
     // Whatever they say is a sign of life: our ping waits behind a message that is being compressed (ws keeps the order of
     // control frames too), so in a full world the pong of somebody who was playing came too late, and they were dropped.
-    ws.on('message', () => { const st = rttState.get(ws); if (st) st.lastPongAt = Date.now(); });
+    ws.on('message', () => { const st = rttState.get(ws); if (st) st.lastPongAt = performance.now(); });
     ws.on('pong', (data: Buffer) => {
       const st = rttState.get(ws);
       if (!st) return;
-      st.lastPongAt = Date.now();
+      st.lastPongAt = performance.now();
       // A client that echoes garbage (or nothing) still counts as alive, it just yields no
       // RTT sample — warn+drop, never throw, and never fall back to a client-supplied value.
       const rtt = pongRtt(st, data, performance.now());

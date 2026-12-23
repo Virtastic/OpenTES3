@@ -23,6 +23,7 @@ import { isPeerTriageLine, peerTriageLevel } from './triage';
 import { RING_MARGIN_PEER_SLACK } from '../peers/regions';
 import { aggroSpec, type AggroSettings } from './aggro';
 import { guarded, guardedInterval, guardedTimeout } from './beat';
+import { steadyNow } from './clock';
 
 export interface SimPeerSettings {
   enabled: boolean;
@@ -176,7 +177,7 @@ export class SimPeerSupervisor {
   private readonly now: () => number;
 
   constructor(private readonly deps: SimPeerDeps) {
-    this.now = deps.now ?? Date.now;
+    this.now = deps.now ?? steadyNow;
   }
 
   get running(): number {
