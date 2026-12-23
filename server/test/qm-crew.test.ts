@@ -280,3 +280,34 @@ test('OT3-2188: one line says early what became of the first ten plans', { skip 
   assert.equal(line.length, 1);
   assert.match(line[0]!, /^FIRST 10 PLANS: \d played to the end, [12] stopped: q2 blocked@10: no topic/);
 });
+
+test('OT3-2659: a shader drawn with the nearest baked one, or none, is a verdict of its own beside the quest: kept in the row of the plan whose step met it, counted in the report', { skip }, async () => {
+  const { keepGpu, report } = await load('_qmfast.mjs');
+  const near = '[log] [gpu] wgsl fallback: compatibility/objects.frag 0123456789abcdef -> fedcba9876543210 (nearest; asked: a=1; drawn: a=0)';
+  class Page extends Toy {
+    lines = ['[log] [gpu] adapter: some card', '[log] something else'];
+    override logMatches(re?: RegExp) { return this.lines.filter((l) => re!.test(l)) as never[]; }
+  }
+  const plans = [plan('a'), plan('sewers'), plan('z')];
+  const rule: Rule = (c, p, s) => { if (p.id === 'sewers' && s.stage === 20) (c as Page).lines.push(near, near, ...Array.from({ length: 30 }, (_, i) => `[log] [gpu] note ${i}`)); };
+  const r = await crew(plans, tmpDir('qm-crew-'), { seats: 1, launch: async (n: string) => new Page(n) }, rule);
+  const kept = r.file('sewers').attempts[0].row.gpu;
+  assert.equal(r.file('sewers').attempts[0].row.verdict, 'played');
+  assert.deepEqual([kept.lines.length, kept.lines[0]], [20, near.replace('[log] ', '')], 'each line once, the gap first, at most 20');
+  assert.ok(kept.more >= 11);
+  const rep = report(plans, r.out.results, { mode: 'solo' });
+  assert.deepEqual([rep.gaps.map((g: { id: string }) => g.id), rep.totals.pass], [['sewers'], 3]);
+  assert.match(rep.text, /## Shader gap: 1 plans\n\n- \*\*sewers\*\*\n  - `\[gpu\] wgsl fallback: .*\(nearest;/);
+  assert.deepEqual(keepGpu(null, ['[log] [gpu] wgsl fallback: x 1 -> 2 (asked: a; drawn: b)']).lines, ['[gpu] wgsl fallback: x 1 -> 2 (asked: a; drawn: b)']);
+  assert.equal(report([plan('q')], new Map([['q', { attempts: [{ renderer: 'webgpu', row: { gpu: { lines: ['[gpu] wgsl fallback: x 1 -> 2 (asked: a; drawn: b)'] } }, before: [] }] }]]), { mode: 'solo' }).gaps.length, 0, 'the near key of OT3-1801 is no gap');
+});
+
+test('a stage nobody reaches in OpenMW either has words of its own: neither passed nor called blocked in the original game (mv_runawayslave 90)', { skip }, async () => {
+  const { classOf, report } = await load('_qmfast.mjs');
+  const skipped = [{ stage: 90, why: 'not reachable in OpenMW either: the script returns first' }];
+  const main = { ...plan('slave'), skipped }, only = { ...plan('slave+90'), quest: 'slave', steps: [], skipped };
+  assert.equal(classOf(only, []).cls, 'openmw');
+  const rep = report([main, only], new Map(), { mode: 'solo' });
+  assert.deepEqual([rep.totals.openmw, rep.totals.original], [1, 0]);
+  assert.equal(rep.text.match(/^- \*\*slave 90\*\*: not reachable in OpenMW either/gm)?.length, 1);
+});

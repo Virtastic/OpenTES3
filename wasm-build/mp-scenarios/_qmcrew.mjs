@@ -8,7 +8,7 @@
 // people, the clock and the files. QUESTBOT.md "The fast matrix".
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { DeathTally, SeatPlay, actorsOf, logExcerpt, needs, nextBundle, pack, readResults, gpuNotes, saveAttempt, strays, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
+import { DeathTally, SeatPlay, actorsOf, logExcerpt, needs, nextBundle, pack, readResults, gpuNotes, keepGpu, saveAttempt, strays, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
 import { questOf, splitWhy } from './_qmrun.mjs';
 import { Blocked, PACE, goTo, playStep, verdictOf } from './s710-quest-matrix.mjs';
 import { closeAll, countOf, stageOf } from './_dialogue.mjs';
@@ -181,6 +181,10 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         if (GONE.test(e.message)) broken = true; else await closeAll(c).catch(() => {});
       }
       clearInterval(trail.timer);
+      // What the page's renderer said during this step.
+      const gpuSaid = c.logMatches(/\[gpu\]/);
+      r.gpu = keepGpu(r.gpu, gpuSaid.slice(c.qmGpuAt ?? 0));
+      c.qmGpuAt = gpuSaid.length;
       // The page says it in its console a moment before it reloads: whatever the step stopped at is that then.
       const wrong = webgpuFailed(c) ?? (broken ? null : await check(c).catch(() => null));
       if (wrong) { // the picture's fault, not the plan's

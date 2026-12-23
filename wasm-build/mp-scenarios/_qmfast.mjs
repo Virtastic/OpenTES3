@@ -189,6 +189,20 @@ export function gpuNotes(lines, { tail = 40, max = 60 } = {}) {
     tail: upTo.slice(-tail),
   };
 }
+/** A shader the bake lacks: none near it (the page leaves WebGPU), or drawn with the nearest one (finding 1354). */
+export const SHADER_GAP = /\[gpu\] wgsl miss: |\[gpu\] wgsl fallback: .*\(nearest;/;
+const GPU_LINES = 20;
+/** The "[gpu]" lines of a page's console a row keeps: each once, the shader gaps first, at most 20. `had`: the
+ *  row's lines so far; `more` counts what did not fit. A page logs each gap once, so it stands with the plan
+ *  whose step met it first. */
+export function keepGpu(had, lines) {
+  const cut = (l) => String(l).replace(/^\[\w+\]\s+(?=\[gpu\])/, '').replace(/\s+/g, ' ').slice(0, 400);
+  const all = [...new Set([...(had?.lines ?? []), ...lines.filter((l) => /\[gpu\]/.test(l)).map(cut)])], gaps = all.filter((l) => SHADER_GAP.test(l));
+  const kept = [...gaps, ...all.filter((l) => !gaps.includes(l))];
+  return { lines: kept.slice(0, GPU_LINES), more: (had?.more ?? 0) + Math.max(0, kept.length - GPU_LINES) };
+}
+/** Every shader gap of a plan, in all its attempts and both characters. */
+export const gapsOf = (attempts) => [...new Set((attempts ?? []).flatMap((a) => [a.row, a.row?.b]).flatMap((r) => [...(r?.gpu?.lines ?? []).filter((l) => SHADER_GAP.test(l)), ...(r?.gpu ? [] : (r?.webgpu?.misses ?? []).map((m) => `[gpu] wgsl miss: ${m}`))]))];
 const spot = (x) => (x?.cell ? `"${x.cell}"${x.pos ? ` at ${x.pos.join(', ')}` : ''}` : 'a place nobody read');
 /** One line for a list: the plan, the step, the place, what the page said, the shaders. */
 export function webgpuLine(id, row, at = '') {
@@ -237,7 +251,11 @@ export function stopOf(why) {
  *    webgpu     the browser left WebGPU there twice: a fault of the picture, the plan is not judged
  *    open       it is not finished (needs() says what is missing)
  *  `model`: questmodel's row for the plan, when there is one. */
+/** The stages the plan says nobody reaches in OpenMW either (quest-plans.mjs NOT_IN_OPENMW): said by themselves,
+ *  neither passed nor called blocked in the original, which nobody has tried. */
+export const openmwOnly = (plan) => (plan.skipped ?? []).filter((x) => String(x.why).startsWith('not reachable in OpenMW either'));
 export function classOf(plan, attempts, model = null) {
+  if (!(plan.steps ?? []).length && openmwOnly(plan).length) return { cls: 'openmw', why: openmwOnly(plan)[0].why };
   if (!(plan.steps ?? []).length) return { cls: 'original', why: plan.orphan ? 'nothing in the game data writes this journal' : 'no line, script or death of the game data reaches a stage' };
   if (!attempts?.length) return { cls: 'open', why: 'not played yet' };
   if (worst(attempts.at(-1).row).webgpu) {
@@ -362,9 +380,9 @@ export function measuredPace(plans, results, min = 10) {
 
 // ---- THE REPORT ---------------------------------------------------------------------------------
 
-export const CLASSES = ['defect', 'company', 'webgpu', 'runner', 'plan', 'original', 'open', 'pass'];
+export const CLASSES = ['defect', 'company', 'webgpu', 'runner', 'plan', 'original', 'openmw', 'open', 'pass'];
 const TITLE = { defect: 'Defects: blocked for a new character', company: 'Blocked only after other plans', runner: 'Runner faults (failed twice)', webgpu: 'Not judged: the browser left WebGPU there twice',
-  plan: 'Faults of the plan: the original game answers with that line too', original: 'Blocked in the original game too', open: 'Not finished', pass: 'Passed' };
+  plan: 'Faults of the plan: the original game answers with that line too', original: 'Blocked in the original game too', openmw: 'Not reachable in OpenMW either', open: 'Not finished', pass: 'Passed' };
 /** What drew the picture, how many browsers there were and how fast: the lines under the report's table. */
 export function playedOn(rows, { minFps = 8 } = {}) {
   const last = rows.map((r) => ({ id: r.id, a: r.attempts.at(-1) })).filter((x) => x.a);
@@ -387,6 +405,13 @@ export function report(plans, results, { mode, models = new Map(), leaks = [] } 
   // Every time a browser left WebGPU, also where the plan was played later: a real player's page does the same.
   const webgpu = rows.flatMap((r) => r.attempts.map((a) => ({ a, w: worst(a.row) })).filter((x) => x.w.webgpu).map((x) => ({ line: webgpuLine(r.id, x.w, x.a.at), w: x.w })));
   if (webgpu.length) out.push('', '## The browser left WebGPU (no fault of the quest)', '', ...webgpu.flatMap(({ line, w }) => [`- ${line}`, ...(w.webgpu.errors ?? []).slice(0, 6).map((e) => `  - \`${e.replace(/`/g, "'")}\``)]));
+  // A verdict of its own, beside the quest's: the picture there was not the one the game asked for.
+  const gaps = rows.map((r) => ({ id: r.id, lines: gapsOf(r.attempts) })).filter((x) => x.lines.length);
+  const unread = rows.filter((r) => r.attempts.some((a) => /webgpu/i.test(a.renderer ?? '') && !a.row?.gpu)).length;
+  out.push('', `## Shader gap: ${gaps.length} plans`, '', ...gaps.flatMap((g) => [`- **${g.id}**`, ...g.lines.map((l) => `  - \`${l.replace(/`/g, "'")}\``)]));
+  if (unread) out.push(`- not read for ${unread} plans played on WebGPU before the rows kept the page's [gpu] lines`);
+  const never = plans.flatMap((p) => openmwOnly(p).map((x) => `- **${p.quest ?? p.id} ${x.stage}**: ${x.why}`));
+  if (never.length) out.push('', '## Stages not reachable in OpenMW either (not played, not passed)', '', ...new Set(never));
   for (const c of CLASSES.filter((x) => x !== 'pass')) {
     const mine = rows.filter((r) => r.cls === c);
     if (!mine.length) continue;
@@ -399,5 +424,5 @@ export function report(plans, results, { mode, models = new Map(), leaks = [] } 
     }
     if (c === 'open') { const n = mine.filter((r) => !r.attempts.length).length; if (n) out.push(`- ${n} plans not played yet`); }
   }
-  return { totals, leaks: all, webgpu: webgpu.map((x) => x.line), rows, text: out.join('\n') + '\n' };
+  return { totals, leaks: all, gaps, unread, webgpu: webgpu.map((x) => x.line), rows, text: out.join('\n') + '\n' };
 }

@@ -44,7 +44,8 @@
 #   qm-<mode>-merged.json               the merged matrix of a mode (_qmmerge.mjs)
 #   summary.txt                         the MATRIX lines of both modes, for GATE-EVIDENCE-V2
 # A slice whose JSON is already there is not run again (a stopped run resumes); --force reruns it.
-# Exit status: 0 when every slice ran, wrote its JSON and found no leak; 1 otherwise. Test only:
+# Exit status: 0 when every slice ran, wrote its JSON and found no leak, and with --fast no shader
+# gap ("wgsl miss", or a shader drawn with the nearest baked one); 1 otherwise. Test only:
 # never touches production.
 set -euo pipefail
 
@@ -183,6 +184,8 @@ if [ -n "$FAST" ]; then
   for mode in $MODES; do helper report "$mode" | tee -a "$OUT/summary.txt"; done
   # A browser that left WebGPU is listed there ("LEFT WEBGPU") and is no fault of a quest.
   if grep '^MATRIX' "$OUT/summary.txt" | grep -qv 'leaks 0;'; then fails=$((fails + 1)); fi
+  # A shader the bake lacks (missing, or drawn with the nearest one) is a verdict of its own; the goal is none.
+  if grep '^MATRIX' "$OUT/summary.txt" | grep -qv 'shader gap: 0 plans;'; then echo "==> shader gaps: see SHADER GAP in $OUT/summary.txt" >&2; fails=$((fails + 1)); fi
   [ "$fails" -eq 0 ]
   exit
 fi

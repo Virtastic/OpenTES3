@@ -60,6 +60,19 @@ test('run-quest-matrix.sh --fast plays slice after slice until nothing is left, 
   assert.match(go('--modes', 'solo').stdout, /solo: nothing left to play/);
 });
 
+test('OT3-2659: one shader gap in a row and the run ends with 1, whatever the quests say', { skip }, () => {
+  const { out, go } = tree(9);
+  assert.equal(go('--modes', 'solo').status, 0);
+  assert.match(readFileSync(join(out, 'summary.txt'), 'utf8'), /^MATRIX solo fast: .*; leaks 0; shader gap: 0 plans;/m);
+  const f = join(out, 'solo', 'q3.json'), r = JSON.parse(readFileSync(f, 'utf8'));
+  r.attempts[0].row.gpu = { lines: ['[gpu] wgsl miss: compatibility/objects.frag 0123456789abcdef'], more: 0 };
+  writeFileSync(f, JSON.stringify(r));
+  const again = go('--modes', 'solo');
+  assert.equal(again.status, 1);
+  assert.match(readFileSync(join(out, 'summary.txt'), 'utf8'), /"pass":7\}; leaks 0; shader gap: 1 plans;.*\nSHADER GAP q3: \[gpu\] wgsl miss: compat/);
+  assert.match(again.stderr, /shader gaps: see SHADER GAP/);
+});
+
 test('the default renderer is the one players have, a folder holds one renderer, and a wrong one stops the whole run', { skip }, () => {
   const { src, out, go } = tree(3);
   const env: NodeJS.ProcessEnv = { ...process.env, SRC: src, HOST_SRC: src };
