@@ -645,7 +645,7 @@ return {
         ["srv.helper.stage"] = "{name}'s party reached a stage you helped with: {gold} gold.",
         ["srv.helper.stage_mentor"] = "{name}'s party reached a stage you helped with: {gold} gold (mentor bonus included).",
         ["srv.inventory.held"] = "Some of your items are being verified; they will be saved in a moment. Nothing is lost.",
-        ["srv.litter.expired"] = "Items you drop are temporary: your oldest drop here has vanished to make room. Store things you want to keep in a container.",
+        ["srv.litter.expired"] = "Items you drop are temporary: there were too many here, so the least valuable one has vanished. Store things you want to keep in a container.",
         ["srv.name.length"] = "Character names are {min}-{max} characters long.",
         ["srv.name.letters"] = "Character names use letters only, with single spaces, apostrophes or hyphens between words.",
         ["srv.name.npc"] = "That name belongs to someone in the game.",
