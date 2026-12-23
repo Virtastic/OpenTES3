@@ -1471,3 +1471,12 @@ combat, two minutes at most, over when the movie is over, skipped, or the page c
 protected, and nothing is shown on the screen.
 **Unchanged.** A window the player opens is still no protection (OT3-535 decision 4).
 **How.** The revive's protection, decided by the server: docs/sp-with-friends/1306-hurt-while-a-movie-plays.md.
+
+## Finding 184 Script classes ship ON with the Christmas release (2026-12-23, maintainer)
+
+**Decision.** `[sharing] scriptClasses = true` on play.opentes3.com from the release of 2026-12-25 on. This confirms finding 061's
+decision of 2026-12-01, whose proof run was never made. The condition stays: the release head passes its gate, the quest matrix
+and the crowd runs with it on; a failure that comes only with it on means the release ships with it off.
+**Why.** With it off, `CO_10`, `BM_WolfGiver` and `BM_Smugglers` stop (the first and the last were played on 1152f3dc on
+2026-12-23), and 212 player scripts give orders to people that go nowhere (docs/quest-audit/script-orders.md).
+**Way back.** One config line and a restart; nothing stored is read differently.
