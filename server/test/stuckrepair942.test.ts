@@ -127,6 +127,21 @@ test('2124: a stone whose ritual was begun for a friend remembers that it spoke'
   assert.deepEqual(at({ bm_stones: 50 }), [[], undefined], 'not begun');
 });
 
+test('2210: the wolf door that let a friend in knows whoever was credited with the answer', () => {
+  const at = (journal: Record<string, number>, vars?: Record<string, number>) => {
+    const d: PlayerDoc = { journal, ...(vars ? { memberVars: { '-24,25': { 'c:19769:2': vars } } } : {}) };
+    const T2 = { ...T, scriptPlace: (s: string) => (s === 'wolfdoorscript' ? { cellKey: '-24,25', refKey: 'c:19769:2' } : undefined) };
+    const found = repairStuck(T2, d, 0).map((r) => r.finding);
+    assert.deepEqual(repairStuck(T2, d, 0), [], 'once');
+    return [found, d.memberVars?.['-24,25']?.['c:19769:2']];
+  };
+  assert.deepEqual(at({ BM_Airship_a: 20 }), [[2210], { controlvar: 2 }]);
+  assert.deepEqual(at({ bm_airship_a: 20 }, { controlvar: 1 }), [[2210], { controlvar: 2 }], 'they had asked it already');
+  assert.deepEqual(at({ bm_airship_a: 20 }, { controlvar: 2 }), [[], { controlvar: 2 }]);
+  assert.deepEqual(at({ bm_airship_a: 10 }, { controlvar: -1 }), [[], { controlvar: -1 }], 'a wrong answer is a wrong answer');
+  assert.deepEqual(at({}), [[], undefined]);
+});
+
 test('finding 640: a slave who was paid for is the buyer\'s again', () => {
   const sold = { '15,5': { [SAVILE]: { ciralindebought: 1 } } };
   const [f, d] = run({ memberVars: sold });

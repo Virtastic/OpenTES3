@@ -10,6 +10,7 @@
 // the line above asks for that local. Finding 096 credited such a local only where the paying line itself asks for it, so a
 // friend credited with the stage and the reward handed over their own deed and was paid again.
 // Finding 2124: each of the six Skaal stones writes its ritual's 10 with its own `doOnce` 1, and takes the finished errand only from who has it.
+// Finding 2210: the wolf door of Hrothmund's Barrow opens for whoever's own `controlvar` is 2, and hears no answer once BM_Airship_a is 20.
 // Retail part skips without the masters.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -91,6 +92,35 @@ End`;
   assert.deepEqual(rowsOf(stone('< 10').replace('Journal DA_X 10', 'Journal DA_X 10\n\t\t\tMessageBox "Will you?" "Yes" "No"')), {}, 'a question that is open on the writer\'s page alone');
 });
 
+test('2210: the local a door asks for before it lets anybody through is credited with the stage', () => {
+  const door = (opens: string, box = ''): string => `Begin Door
+short said
+if ( OnActivate == 1 )
+\tif ( said == 0 )
+\t\tset said to 1
+\telseif ${opens}
+\t\tactivate
+\tendif
+endif
+if ( GetJournalIndex DA_X >= 20 )
+\treturn
+endif
+if ( said == 1 )
+\tif ( GetButtonPressed == 2 )
+\t\tMessageBox "You may pass."${box}
+\t\tset said to 2
+\t\tJournal DA_X 20
+\telse
+\t\tset said to -1
+\t\tJournal DA_X 10
+\tendif
+endif
+End`;
+  assert.deepEqual(rowsOf(door('said > 1')), { da_x: { 20: ['said@c:1:0'] } }, 'the right answer, and not the wrong one');
+  assert.deepEqual(rowsOf(door('( said != 1 )')), {}, 'who has nothing gets through too');
+  assert.deepEqual(rowsOf(door('said > 1', ' "Yes" "No"')), {}, 'a question that is open on the writer\'s page alone');
+});
+
 test('789: the local that makes the line above answer is credited with the reward it ends', () => {
   const line = (id: string, conds: unknown[], result = '', actor = 'crassius') => ({ id, actor, conds, result });
   const is = (name: string, value: number) => ({ type: '3', fn: 'sX', cmp: '0', name, value });
@@ -123,6 +153,7 @@ test('786, 787, 789: on the retail data that is Boethiah\'s shrine and the bear,
       // Finding 2124: the stones, the horker that swims ahead, and Malacath, who pays only whom he sent (1618).
       bm_earth: { 10: ['doonce@c:10916:2'] }, bm_sun: { 10: ['doonce@c:10510:2'] }, bm_trees: { 10: ['doonce@c:10512:2'] }, bm_wind: { 10: ['doonce@c:10511:2'] },
       bm_water: { 10: ['doonce@c:10899:2'], 50: ['moving@c:32237:2'] }, da_malacath: { 10: ['state@c:331093:0'] },
+      bm_airship_a: { 20: ['controlvar@c:19769:2'] }, // finding 2210
     });
     const tables = buildEffectTables(scanned as never, scanned.quests as never);
     assert.deepEqual(tables.stageLocals?.get('da_boethiah:70'), ['state@c:320831:0']);
@@ -151,6 +182,27 @@ test('2124: a friend who was given the beginning of a ritual finishes it at thei
     assert.notEqual(stone(0), 100, `${quest}: without it the stone never answers`);
     assert.equal(stone(1), 100, quest);
   }
+});
+
+test('2210: a friend who stood by when the wolf door had its answer gets into the barrow, today and on another day', { skip }, async () => {
+  const { db, scanned } = await retail();
+  const names = scanned.quests.bm_airship_a!.creditLocals?.[20] ?? [];
+  const door = parse('wolfdoorscript', db.scripts.get('wolfdoorscript')!);
+  /** Clicks on the door three times, each time with the right answer; how often it let them through. */
+  const through = (journal: number, controlvar: number): number => {
+    const w = newWorld(), own = new Map(controlvar ? [['controlvar', controlvar]] : []);
+    if (journal) w.journal.set('bm_airship_a', journal);
+    for (let i = 0; i < 12; i++) {
+      if (i % 4 === 0) w.events.add('onactivate'); else w.events.delete('onactivate');
+      w.inputs.set('getbuttonpressed', i % 4 === 2 ? 2 : -1);
+      frame(door, own, w);
+    }
+    return w.log.filter((l) => /^activate/i.test(l)).length;
+  };
+  assert.equal(through(0, 0), 2, 'control: alone, one answer and then two times through');
+  assert.equal(through(20, 0), 0, 'the friend without the word: no answer counts any more');
+  assert.equal(through(20, names.includes('controlvar@c:19769:2') ? 2 : 0), 3, 'the friend as they are credited');
+  assert.equal(scanned.quests.bm_airship_a!.creditLocals?.[10], undefined, 'a friend\'s wrong answer shuts nobody else out');
 });
 
 // The stages an NPC's line writes as it takes something from the player: a party of four stands at the stage before. One

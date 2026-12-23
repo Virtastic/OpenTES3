@@ -441,6 +441,12 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     stone.set({ doonce: 1 });
     out.push({ finding: 2124, what: `the stone of ${quest} remembers` });
   }
+  // Finding 2210: a friend was given "you spoke the truth", and their own door to Hrothmund's Barrow did not know it.
+  const wolf = stage('bm_airship_a') === 20 ? memory('wolfdoorscript') : undefined;
+  if (wolf && wolf.get('controlvar') !== 2) {
+    wolf.set({ controlvar: 2 });
+    out.push({ finding: 2210, what: 'the wolf door knows the answer' });
+  }
   // Only this script gives the count its first 3. (Below 0: a friend's hunt before their own, finding 637; theirs has not begun.)
   const hunted = ci(doc.globals, 'trackercount');
   const trackers = stage('bm_bearhunt2') >= 10 && stage('bm_bearhunt2') < 30 && hunted !== undefined && hunted >= 0 ? memory('weretrackerscript') : undefined;

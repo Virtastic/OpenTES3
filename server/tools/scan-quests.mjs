@@ -606,7 +606,8 @@ export function speakerCreditLocals(stages, infoActor, scripts, classes, placed,
  *  shrine asks for a stage it has left. Finding 787: and `companion`, whatever is paid: it opens an actor's pack to the
  *  player (beastBearScript with BM_Beasts 30: the arrow is taken out of the bear). Finding 2124: and a local the same script asks
  *  for before a later stage, when nothing sets it once the first stage is written: each of the six Skaal stones writes its ritual's
- *  10 with `doOnce` 1, and takes the finished errand only from who has it. Returns { quest: { index: ["local@refKey"] } } for creditLocals (096's mirror). */
+ *  10 with `doOnce` 1, and takes the finished errand only from who has it. Finding 2210: and a local that is asked for before the
+ *  click goes through (`Activate`): the wolf door of Hrothmund's Barrow. Returns { quest: { index: ["local@refKey"] } } for creditLocals (096's mirror). */
 export function scriptCreditLocals(scripts, classes, placed) {
   const refsOf = new Map(); // object id -> [refKey]
   for (const [refKey, p] of placed ?? []) {
@@ -638,7 +639,7 @@ export function scriptCreditLocals(scripts, classes, placed) {
       const b = open.pop();
       if (!b) return;
       const conds = [...open.map((o) => o.cond), b.cond];
-      if (b.stages.length > 0 || b.sets.length > 0) blocks.push({ ...b, conds });
+      if (b.stages.length > 0 || b.sets.length > 0 || b.opens) blocks.push({ ...b, conds });
       for (const [quest, index] of b.stages) {
         for (const [name, value] of b.sets) {
           if (name === 'companion') { row(quest, index, name); continue; } // finding 787: "Companion Share" in its talk
@@ -663,10 +664,12 @@ export function scriptCreditLocals(scripts, classes, placed) {
       else if ((m = /^journal[\s,]+"?([\w']+)"?[\s,]+(\d+)/i.exec(line))) top.stages.push([m[1].toLowerCase(), Number(m[2])]);
       else if ((m = /^set\s+([a-z_]\w*)\s+to\s+\(?\s*(-?\d+)\s*\)?$/i.exec(line)) && locals.has(m[1].toLowerCase())) top.sets.push([m[1].toLowerCase(), Number(m[2])]);
       else if (/^"?player"?\s*->\s*additem\b/i.test(line)) top.gives = true;
+      else if (/^activate\b/i.test(line)) top.opens = true;
       else if (/^messagebox[\s,]*"[^"]*"[\s,]*"/i.test(line)) top.box = true;
     }
     // Not beside a question: its box is open on the writer's page alone (DaedraMehrunes).
     for (const b of blocks) if (!b.box) for (const [quest, index] of b.stages) for (const [name, value] of b.sets) {
+      if (blocks.some((o) => o.opens && needs(o.conds, name, value))) { row(quest, index, name); continue; }
       if (!blocks.some((o) => o !== b && o.stages.length > 0 && needs(o.conds, name, value))) continue;
       const setters = blocks.filter((o) => o.sets.some(([n, v]) => n === name && v === value));
       if (setters.every((o) => past(o.conds, quest, index))) row(quest, index, name);
