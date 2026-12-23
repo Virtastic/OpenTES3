@@ -39,16 +39,16 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 | 1832 "Back to sign-in" did not sign out | high | s448 VERDICT 1832 (new) | night | ____ |
 | 1837 the key outlived the sign-out | medium | s448 VERDICT 1837 (new) | night | ____ |
 | 2070 a newcomer who came back was thrown into the game | high | s448 VERDICT 2070 (new); an account whose characters were deleted stands for the newcomer | night | ____ |
+| 1472 an enemy drawn off by a stranger | high | s2177 VERDICT 1472 (new), a netch bull | night | ____ |
 | 1856 moved onto the writer's other road | high | s2123 VERDICT 1856 (new), one of 40 quests | night | ____ |
 | 1857 the friend's lie about Ranis | medium | s2123 VERDICT 1857 (new) | night | ____ |
 | 1786 an enemy's magic taken off twice | high | s2085 VERDICT 1786 (new): Absorb Magicka in a duel. The death on the page alone is not covered | night | ____ |
-| 1990 a moved NPC would not talk for a moment | high | s1102 VERDICT 1990 (new). The old fault lasted about a second, so a PASS is weaker than a FAIL | on no list yet | ____ |
+| 1990 a moved NPC would not talk for a moment | high | s1102 VERDICT 1990 (new). The old fault lasted about a second, so a PASS is weaker than a FAIL | night, first to go | ____ |
 
 ## 2. No run would notice
 
 | Finding | Severity | What there is instead | The cheapest line |
 |---|---|---|---|
-| 1472 an enemy drawn off by a stranger | high | server test | s2177, 4 min |
 | 1875, 1877 (1876 medium) a crowd's packs, the simulator behind | high from 100 players | server tests; the server log of the 200-player step on 12-23 at 18:15 is searched | none in a browser |
 | 1471 a body over the border | medium | server test | s2177, 30 s |
 | 1785 a blow told at a handover | medium | Lua runner; s1885 judges the double blow only | s2032, a few seconds |

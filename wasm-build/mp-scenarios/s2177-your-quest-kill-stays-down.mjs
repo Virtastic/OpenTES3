@@ -10,14 +10,18 @@
 //   4. LAST, finding 1468: the breeding netch cow of Il_GiantNetch stands 200 units from a cell border and attacks on sight. She follows A over
 //      it and dies there. Two hours of the game later she stands at home again for the others: B, who comes only now, must see her
 //      (the control). A, who comes home too, must not. Before the fix she stood there alive for A as well.
+//   5. In the same trip, finding 1472: the bull of the pair lives on the other side of that border. He runs after A onto the cow's side, and A is
+//      gone. When B comes, more than two minutes later, he has to be at his own place again (server log: world.drawn_off_home). Before the
+//      fix he stood where A had left him, and whoever a quest sent to his home found nobody.
 // THE LINES: "[mp] revive applied: feruren oran" in A's CONSOLE is fault 1482. The same line in the server log (simpeer.output) is the
 // simulator's own copy and is right.
 // NOT JUDGED instead of a verdict: his death was not booked as A's alone (no phase.phase_copy_death), or, for 1482, the simulator never
 // stood its copy up (no world.revive_done): then the old code would pass too.
+// 1472: when he never crossed, or was home without the server's doing.
 // The same for 1468 when she did not die over the border (A's own record says where), or never stood at home for B.
 // SEAMS (logged): the ways by PositionCell and Position, the blows by hitn:, more health, Il_GiantNetch 10 by quest:. The join, the opening and the taking are played.
 // RETAIL DATA + managed peer + TEST_HOOKS + phase tables; script classes ON or OFF. Images: server with "CL (OT3-2693)" and
-// "CL (OT3-2694)"; for 1468 "CL (OT3-2771)". About 5 minutes, and 7 more for step 4 (4 of them are the two hours). Unrun at commit.
+// "CL (OT3-2694)"; for 1468 "CL (OT3-2771)", for 1472 "CL (OT3-2948)" (peer image too). About 5 minutes, and 8 more for steps 4 and 5 (4 of them are the two hours). Unrun at commit.
 import assert from 'node:assert/strict';
 import { MARK, converse, scriptMove } from './_contract.mjs';
 import { stageOf } from './_dialogue.mjs';
@@ -36,7 +40,7 @@ export const HALL = 'Vivec, Arena Hidden Area', CLUB = 'Vivec, Elven Nations Cor
 /** Beside Eno, and beside Oran. */
 export const AT_ENO = { x: 540, y: 298, z: 25 }, AT_ORAN = { x: -374, y: -160, z: -506 };
 /** Finding 1468: the cow, her place, and where A waits for her over the border (y 32768) and B and A look for her at home. */
-export const COW = 'netch_betty_ilgn', BULL = 'netch_bull_ilgn', COW_REF = 'c:287783:1', COW_QUEST = 'il_giantnetch', BORDER_Y = 32768;
+export const COW = 'netch_betty_ilgn', BULL = 'netch_bull_ilgn', COW_REF = 'c:287783:1', BULL_REF = 'c:287784:1', COW_QUEST = 'il_giantnetch', BORDER_Y = 32768;
 export const COW_HOME = '-8,3', COW_FELL = '-8,4', AT_OVER = { x: -58703, y: 33250, z: 0 }, AT_COW = { x: -58703, y: 32250, z: 170 };
 const RESET_H = 2.1; // worldstate.ts UNIQUE_RESET_HOURS, and a little
 export const WATCH_MS = 13_000, BLIP_MS = 1_000;
@@ -44,6 +48,7 @@ export const CLAIMS = {
   1482: 'whom you killed does not get up again on your screen',
   1483: 'the body stays where it fell, opens, and lies there when you come back',
   1468: 'whom you killed away from their home does not stand at home again for you',
+  1472: 'an enemy a runner drew off and left behind is back at its home for whoever comes next',
 };
 export const UP_AGAIN = /\[mp\] revive applied(?: \(queued\))?: feruren oran/i;
 
@@ -71,6 +76,15 @@ export function deadAtHomeToo({ fell, b, a }) {
   const up = a.find((x) => x && x.dead !== true);
   assert.ok(!up, `she stands at home for A, who killed her (${JSON.stringify(up && { x: up.x, y: up.y, hp: up.hp })})`);
   return {};
+}
+
+/** Finding 1472. `left`: his y on A's screen as A went. `sent`: the server said it put him home. `ys`: his y on B's screen in the first
+ *  seconds after B saw him there ([]: never seen). His home is past the border (y over BORDER_Y). */
+export function drawnOffHome({ left, sent, ys }) {
+  if (!(left < BORDER_Y)) return { skip: `he never ran after A over the border (y ${left})` };
+  const home = ys.some((y) => y > BORDER_Y);
+  assert.ok(home, ys.length ? `he stands where A left him, y ${Math.round(ys[0])}, and not at home` : 'nobody is there for B');
+  return sent ? {} : { skip: 'he was at home, but the server did not put him there: the old code could pass too' };
 }
 
 const isCell = (cell) => new RegExp(`^${cell}$`, 'i');
@@ -186,7 +200,20 @@ export default async function run(ctx) {
       }
       const died = await hours();
       ctx.log(`  she is dead for A in ${JSON.stringify(cells)}, at game hour ${died}`);
-      if (!cells.includes(COW_FELL)) { v.skip(1468, deadAtHomeToo({ fell: cells, b: [], a: [] }).skip); return; }
+      const drawn = { left: NaN, sent: false, ys: [] };
+      if (!cells.includes(COW_FELL)) v.skip(1468, deadAtHomeToo({ fell: cells, b: [], a: [] }).skip);
+      try {
+        ctx.log(`SEAM (${a.name}): back over the border by Position, for ${BULL} to run after`);
+        await scriptMove(ctx, a, BULL, ground(AT_COW), isCell(COW_HOME), "on the cow's side");
+        const y = async () => Number((await rowIn(a, BULL))?.y ?? NaN);
+        for (let blow = 0; blow < 3 && !((drawn.left = await y()) < BORDER_Y - 100); blow++) {
+          for (const end = Date.now() + 15_000; Date.now() < end && !((drawn.left = await y()) < BORDER_Y - 100);) await ctx.sleep(500);
+          if (!(drawn.left < BORDER_Y - 100)) await a.cmd(`hitn:${BULL}:1`);
+        }
+        ctx.log(`  ${BULL} runs after A: y ${drawn.left}, the border is y ${BORDER_Y}`);
+      } catch (e) { ctx.log(`  ${BULL} was not drawn off: ${String(e?.message ?? e).split('\n')[0]}`); }
+      if (!cells.includes(COW_FELL) && !(drawn.left < BORDER_Y)) { v.skip(1472, drawnOffHome(drawn).skip); return; }
+      const leftAt = Date.now();
       ctx.log(`SEAM (${a.name}): away by PositionCell, until the two hours are over`);
       await scriptMove(ctx, a, BULL, lineTo(AT_ENO, HALL), isCell(HALL), 'away from her');
       b = await ctx.launchClient('other', '', { ...BOOT, startCell: HALL });
@@ -197,6 +224,9 @@ export default async function run(ctx) {
       for (const end = Date.now() + 8 * 60_000; Date.now() < end && !(await hours() >= died + RESET_H);) await ctx.sleep(2_000);
       const seen = { fell: cells, b: [], a: [] };
       const atHome = (x) => x && x.dead !== true && Number(x.y) < BORDER_Y;
+      // His first rows on B's screen, by the page's own clock: he runs at B next.
+      await b.eval(`(function(){var w=window.__bull={ys:[],t:0};setInterval(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(BULL)}];`
+        + `if(!r||r.dead===true)return;w.t=w.t||Date.now();if(Date.now()-w.t<6000)w.ys.push(Number(r.y));},100);return 1;})()`);
       for (let trip = 0; trip < 2 && !seen.b.some(atHome); trip++) { // she rises when somebody comes, and goes home
         if (trip) await scriptMove(ctx, b, BULL, lineTo(AT_ENO, HALL), isCell(HALL), 'B away again');
         ctx.log(`SEAM (${b.name}): to her home by Position`);
@@ -204,6 +234,17 @@ export default async function run(ctx) {
         for (const end = Date.now() + 40_000; Date.now() < end && !atHome(seen.b.at(-1));) { await ctx.sleep(500); seen.b.push(await rowIn(b, COW)); }
       }
       ctx.log(`  B, who had no part in it, sees at her home: ${JSON.stringify(seen.b.at(-1) ?? null)}, game hour ${await hours()}`);
+      drawn.ys = JSON.parse(await b.eval('JSON.stringify(window.__bull.ys)'));
+      const put = srvEvents(ctx, 'world.drawn_off_home', 1e9).filter((e) => Date.parse(e.ts) >= leftAt && e.refKey === BULL_REF);
+      drawn.sent = put.length > 0;
+      ctx.log(`  ${BULL} on B's screen: y ${drawn.ys[0] ?? 'never seen'} at first, ${drawn.ys.at(-1) ?? ''} last; the server: ${JSON.stringify(put[0] ?? null)}`);
+      if (!(drawn.left < BORDER_Y)) v.skip(1472, drawnOffHome(drawn).skip);
+      else {
+        let skip;
+        try { ({ skip } = drawnOffHome(drawn)); if (skip) v.skip(1472, skip); else v.ok(1472, 'the server put him home, and B sees him there'); }
+        catch (e) { v.fail(1472, e.message); }
+      }
+      if (!cells.includes(COW_FELL)) return;
       if (seen.b.some(atHome)) {
         ctx.log(`SEAM (${a.name}): to her home by Position`);
         await scriptMove(ctx, a, ENO, ground(AT_COW), isCell(COW_HOME), 'A at her home');

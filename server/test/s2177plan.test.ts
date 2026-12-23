@@ -14,7 +14,8 @@ type At = { x: number; y: number; z: number };
 interface Plan { staysDown: (k: object) => void; staysThere: (k: object) => void; UP_AGAIN: RegExp; WATCH_MS: number; timeoutMs: number;
   ENO: string; ORAN: string; JOIN: string; JOINED: string; HALL: string; CLUB: string; VIA: string; RING: string; AT_ENO: At; AT_ORAN: At;
   COW: string; BULL: string; COW_REF: string; COW_QUEST: string; BORDER_Y: number; COW_HOME: string; COW_FELL: string; AT_OVER: At; AT_COW: At;
-  deadAtHomeToo: (k: { fell: string[]; b: (object | null)[]; a: (object | null)[] }) => { skip?: string } }
+  deadAtHomeToo: (k: { fell: string[]; b: (object | null)[]; a: (object | null)[] }) => { skip?: string }; BULL_REF: string;
+  drawnOffHome: (k: { left: number; sent: boolean; ys: number[] }) => { skip?: string } }
 const plan = async () => await import(FILE) as Plan;
 
 test('s2177: passes on a good run, fails on each fault', opts, async () => {
@@ -44,6 +45,16 @@ test('s2177, finding 1468: judged only when she died over the border and stands 
   assert.match(p.deadAtHomeToo({ fell, b: [null, body, { ...up, y: 33000 }], a: [null] }).skip!, /never stood at home/);
 });
 
+test('s2177, finding 1472: judged only when he crossed and the server sent him home', opts, async () => {
+  const p = await plan();
+  assert.deepEqual(p.drawnOffHome({ left: 32400, sent: true, ys: [33536, 33400] }), {});
+  assert.deepEqual(p.drawnOffHome({ left: 32400, sent: true, ys: [32400, 33536] }), {}, 'one old row first');
+  assert.throws(() => p.drawnOffHome({ left: 32400, sent: false, ys: [32410, 32300] }), /stands where A left him, y 32410/, 'the fault');
+  assert.throws(() => p.drawnOffHome({ left: 32400, sent: true, ys: [] }), /nobody is there/);
+  assert.match(p.drawnOffHome({ left: 32400, sent: false, ys: [33500] }).skip!, /did not put him there/);
+  for (const left of [33000, NaN]) assert.match(p.drawnOffHome({ left, sent: false, ys: [] }).skip!, /never ran after A/);
+});
+
 const LUA = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'actors.lua');
 test('s2177 reads the lines the page and the server write', { skip: opts.skip || !existsSync(LUA) }, async () => {
   const p = await plan(), lua = readFileSync(LUA, 'utf8'), server = readFileSync(join(ROOT, 'server', 'src', 'core', 'worldstate.ts'), 'utf8');
@@ -51,7 +62,8 @@ test('s2177 reads the lines the page and the server write', { skip: opts.skip ||
     assert.ok(lua.includes(`print('${said}'`), said);
     assert.match(`${said}${p.ORAN}`, p.UP_AGAIN);
   }
-  assert.ok(server.includes("'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId:") && server.includes("'world.revive_done', { cellKey, refKey: ref.key,"));
+  assert.ok(server.includes("'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId:") && server.includes("'world.revive_done', { cellKey, refKey: ref.key,")
+    && server.includes("'world.drawn_off_home', { refKey, home,"));
 });
 
 test('s2177 on the retail master', { skip: opts.skip || !MW }, async () => {
@@ -65,6 +77,7 @@ test('s2177 on the retail master', { skip: opts.skip || !MW }, async () => {
   // Finding 1468: she stands within a few steps of the border, A waits beyond it, and both come back to her place.
   at(p.COW, p.COW_HOME, undefined); at(p.BULL, p.COW_FELL);
   const cow = f.refs.find((r) => r.id === p.COW)!, cellAt = (q: At) => `${Math.floor(q.x / 8192)},${Math.floor(q.y / 8192)}`;
+  assert.ok(f.refs.find((r) => r.id === p.BULL)!.pos[1]! > p.BORDER_Y + 500, 'the bull lives past the border');
   assert.ok(p.BORDER_Y - cow.pos[1]! > 0 && p.BORDER_Y - cow.pos[1]! < 300);
   assert.deepEqual([cellAt(p.AT_OVER), cellAt(p.AT_COW)], [p.COW_FELL, p.COW_HOME]);
   assert.ok(p.AT_OVER.y - p.BORDER_Y >= 450, 'far enough in that she crosses with her whole body (s1320)');
