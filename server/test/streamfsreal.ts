@@ -59,9 +59,10 @@ const file = (version: number) => {
 };
 const FILES = [file(0), file(1)];
 
-export async function game(search = '', source = readFileSync(process.env.SFSRC ?? SFS, 'utf8')) { // SFSRC: another version of the reader, to compare
-  const st = new Int32Array(new SharedArrayBuffer(64));
-  const server = new Thread(SERVER, { eval: true, workerData: { files: FILES, st, size: SIZE } });
+export async function game(search = '', source = readFileSync(process.env.SFSRC ?? SFS, 'utf8'), archive?: Uint8Array) { // SFSRC: another version of the reader, to compare
+  const st = new Int32Array(new SharedArrayBuffer(64)), held = archive ? [new SharedArrayBuffer(FILES[0]!.byteLength)] : FILES; // `archive`: what the file begins with
+  if (archive) new Uint8Array(held[0]!).set(archive);
+  const server = new Thread(SERVER, { eval: true, workerData: { files: held, st, size: SIZE } });
   const port = await new Promise<number>((k, x) => { server.once('message', k); server.once('error', x); });
   const origin = `http://127.0.0.1:${port}`, location = { href: origin + '/', origin, search };
   const window: Record<string, any> = { location, __omwLruDefault: 48 };
@@ -79,7 +80,7 @@ export async function game(search = '', source = readFileSync(process.env.SFSRC 
   const SF = window.StreamFS;
   SF.init();
   SF.mount('/mwdata/m.bsa', origin + '/mwdata/m.bsa', SIZE);
-  const truth = FILES.map((f) => new Uint8Array(f));
+  const truth = held.map((f) => new Uint8Array(f));
   return {
     SF, st, threads, shared,
     fault(f: Fault, n: number, arg = 0) { st[2] = arg; st[0] = FAULTS.indexOf(f) + 1; Atomics.store(st, 1, n); },

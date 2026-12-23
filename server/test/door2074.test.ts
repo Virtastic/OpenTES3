@@ -1,0 +1,146 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// Finding 2074: a house entered before its files were here stood still for half a minute on 25 Mbit/s. It needs 3 MB in 90 places of the
+// archives, and the page fetched the 50 pieces of 2 MB around them. Now the exact bytes come first and the pieces afterwards. The
+// house here is made up, with the shape of the middle one of the retail interiors (counted over all 1,324 of them).
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bsa, game, skip as noPage, until } from './streamfsgame';
+import { CHUNK, line, skip } from './streamfsline';
+import { game as whole } from './streamfsreal';
+
+// 46 models and 138 textures of 20 KB in 50 pieces, in the order the engine reads them: a model, then its textures.
+const SIZE = 20 * 1024, files: [number, number[]][] = [];
+for (let i = 0; i < 46; i++) files.push([(i % 25) * 3 * CHUNK + 40_000 + i * 30_000, [0, 1, 2].map((k) => (100 + ((i * 3 + k) % 25) * 5) * CHUNK + 90_000 + (i * 3 + k) * 11_000)]);
+const pieceOf = (at: number) => Math.floor(at / CHUNK) * CHUNK;
+const models = files.map((f) => f[0]), textures = [...new Set(files.flatMap((f) => f[1]))];
+const pieces = [...new Set(models.concat(textures).map(pieceOf))];
+
+/** The house entered `lead` ms after a door named it (-1: never named). Seconds stood still, the longest wait, and the line. */
+async function enter(mbit: number, lead: number, exact = true) {
+  const l = line(mbit, [], undefined, undefined, files.map(([m, t]) => [m + 4, '\0' + t.map((x) => `textures/t${x}.dds\0`).join('')]));
+  await l.read(399 * CHUNK); // the line's speed is known
+  l.post({ texDir: { srcs: [l.file], names: textures.map((t) => `textures/t${t}.dds`).join('|'), where: new Float64Array(textures.flatMap((t) => [0, t, SIZE])) } });
+  const near = (urgent: number) => { if (exact) l.post({ near: 50 + urgent, urgent, files: [l.file], meshes: models.map((m) => [0, m, SIZE]), others: [], chunk: CHUNK, cap: 24 << 20 }); };
+  if (lead >= 0) { near(0); l.prefetch(pieces, false); await l.wait(lead); }
+  const t = l.now();
+  near(1);
+  l.post({ prefetch: 1, id: 9, urgent: 1, exact: exact ? 1 : undefined, chunk: CHUNK, files: [{ ...l.file, offs: pieces }], meshes: [] });
+  let worst = 0, missed = 0;
+  for (const [m, tex] of files) for (const at of [m, ...tex]) for (let p = at; p < at + SIZE;) {
+    const a = await l.ask(p);
+    assert.ok(a.n >= 0, 'the right bytes');
+    worst = Math.max(worst, a.ms);
+    if (a.n) { p += a.n; continue; }
+    missed++;
+    worst = Math.max(worst, (await l.read(pieceOf(p))).ms);
+    p = at + SIZE;
+  }
+  return { s: (l.now() - t) / 1000, worst, missed, l };
+}
+
+for (const [mbit, most] of [[5, 8], [25, 2.5], [100, 1.2]] as const) test(`2074: a house nobody named before, ${mbit} Mbit/s: its exact bytes, and the game goes on`, { skip, timeout: 60_000 }, async () => {
+  const g = await enter(mbit, -1);
+  assert.equal(g.missed, 0, 'no read went the old way');
+  assert.ok(g.s < most, `${g.s.toFixed(1)} s`);
+});
+
+test('2074: named by the door 2.5 s before, 25 Mbit/s: nothing left to wait for; the pieces follow into the store, for tomorrow', { skip, timeout: 60_000 }, async () => {
+  const g = await enter(25, 2500);
+  assert.ok(g.s < 0.3, `${g.s.toFixed(1)} s`);
+  await g.l.run(() => g.l.said.some((m) => m.prefetched === 9));
+  assert.deepEqual(pieces.filter((s) => !g.l.flags[s / CHUNK]), [], 'every piece is on the device');
+  g.l.post({ near: 70, urgent: 1, files: [g.l.file], meshes: [], others: [], chunk: CHUNK, cap: 24 << 20 });
+  await g.l.run(() => g.l.said.some((m) => m.nearIn === 70));
+  assert.equal(g.l.said.at(-1)!.held, 0, 'and the memory is free again');
+});
+
+test('2074: THE RULE: while exact bytes are under way or the game waits, nothing that is only fetched ahead is on the line', { skip, timeout: 60_000 }, async () => {
+  const l = line(5, []);
+  await l.read(399 * CHUNK);
+  l.prefetch([200, 201, 202, 203].map((n) => n * CHUNK), false);
+  await l.wait(700);
+  const t = l.now(), ahead = l.requests.filter((r) => r.start >= 200 * CHUNK && r.start < 204 * CHUNK);
+  assert.ok(ahead.length > 0 && ahead.every((r) => !r.cut), 'fetched ahead, under way');
+  l.post({ near: 60, urgent: 1, files: [l.file], meshes: [], others: models.map((m) => [0, m, SIZE]), chunk: CHUNK, cap: 24 << 20 });
+  await l.wait(100);
+  assert.ok(ahead.every((r) => r.cut), 'they stop at once');
+  await l.run(() => l.said.some((m) => m.nearIn === 60));
+  const between = l.requests.filter((r) => r.at > t && r.at < l.now() && r.end - r.start > 262144);
+  assert.equal(between.length, 0, 'and no piece begins before the exact bytes are in');
+  await l.wait(20_000);
+  assert.ok([200, 201, 202, 203].every((n) => l.flags[n]), 'then they go on');
+  // A read of the game that no list knew: alone on the line.
+  l.prefetch([210, 211, 212, 213].map((n) => n * CHUNK), false);
+  await l.wait(700);
+  const beside = l.requests.filter((q) => q.start >= 210 * CHUNK && q.start < 214 * CHUNK), r = await l.readAt(300 * CHUNK + 5000, 60_000);
+  assert.ok(beside.length > 0 && beside.every((q) => q.cut), `a read of ${r.ms} ms beside the pieces of another place`);
+  assert.ok(r.ms < 400, `${r.ms} ms`);
+});
+
+test('2074: a place on the device is not asked of the network again', { skip, timeout: 60_000 }, async () => {
+  const l = line(25, pieces), n = l.requests.length;
+  l.post({ near: 61, urgent: 1, files: [l.file], meshes: models.map((m) => [0, m, SIZE]), others: [], chunk: CHUNK, cap: 24 << 20 });
+  await l.run(() => l.said.some((m) => m.nearIn === 61));
+  assert.equal(l.requests.length, n);
+  assert.equal((await l.ask(models[0]!)).n, 0, 'the page reads the piece from the device');
+});
+
+test('2074: no more is held than the page allows; what has no room is read the old way', { skip, timeout: 60_000 }, async () => {
+  const l = line(25, []), others = Array.from({ length: 90 }, (_, i) => [0, i * CHUNK, 100_000]);
+  const list = (near: number, o: number[][]) => l.post({ near, urgent: 1, files: [l.file], meshes: [], others: o, chunk: CHUNK, cap: 1_000_000 });
+  list(62, others.slice(0, 9)); await l.run(() => l.said.some((m) => m.nearIn === 62));
+  list(63, others.slice(20)); await l.run(() => l.said.some((m) => m.nearIn === 63));
+  const ends = l.said.filter((m) => m.nearIn);
+  assert.deepEqual(ends.map((m) => m.all), [true, false]);
+  assert.ok(ends.every((m) => m.held <= 1_000_000));
+  assert.equal((await l.ask(0)).n, 0, 'the older place made room');
+  assert.equal((await l.ask(20 * CHUNK)).n, 100_000);
+  // A place further on takes only what room there is.
+  l.post({ near: 64, soft: 1, files: [l.file], meshes: [], others: [[0, 95 * CHUNK, 100_000]], chunk: CHUNK, cap: 1_000_000 });
+  await l.run(() => l.said.some((m) => m.nearIn === 64));
+  assert.equal((await l.ask(20 * CHUNK)).n, 100_000, 'nothing let go for it');
+});
+
+const nif = (tex: string) => { const b = new Uint8Array(4000); b.set(new TextEncoder().encode(tex), 2000); return b; };
+const archive = () => { const texture = new Uint8Array(6000).fill(7); return { texture, files: { 'Morrowind.bsa': bsa({ 'textures/pad.dds': new Uint8Array(2 * CHUNK), 'meshes/x/dock.nif': nif('Tx_dock.tga'), 'textures/pad2.dds': new Uint8Array(2 * CHUNK), 'textures/tx_dock.dds': texture, 'textures/pad3.dds': new Uint8Array(CHUNK) }) } }; };
+
+test('2074: the page: exact bytes for the models of a place and for the textures they name, in an archive; the piece itself after them', { skip: noPage, timeout: 20_000 }, async () => {
+  const a = archive(), g = game(a.files);
+  await g.SF.preload([{ path: '/mwdata/Morrowind.bsa', offs: [0] }]);
+  g.fetched.length = 0;
+  g.blocked.on = true; // the page stands still in the load
+  g.SF.prefetchPaths(['meshes/x/dock.nif'], undefined, true);
+  const inside = (f: string) => Number(f.split('@')[1]) % CHUNK !== 0;
+  await until('the pieces follow', () => g.fetched.filter((f) => !inside(f)).length >= 2);
+  assert.equal(g.fetched.findIndex((f) => !inside(f)), 2, `the model and its texture first: ${g.fetched.join(' ')}`);
+  g.unblock();
+});
+
+// The page blocked in its reads, the real worker on a second thread, a server on a third: 8 Mbit/s a connection, a piece takes 2 s.
+const house = () => {
+  const f: Record<string, Uint8Array> = {}, order: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const texture = new Uint8Array(30_000).map((_, k) => (k * (i + 3)) % 251);
+    f[`textures/pad${i}.dds`] = new Uint8Array(CHUNK);
+    f[`meshes/m${i}.nif`] = nif(`Tx_${i}.tga`); f[`textures/tx_${i}.dds`] = texture;
+    order.push(`meshes/m${i}.nif`, `textures/tx_${i}.dds`);
+  }
+  const all = bsa(f), dir = 12 + new DataView(all.buffer).getUint32(4, true) + Object.keys(f).length * 8, at = new Map<string, number>();
+  let o = dir;
+  for (const [n, b] of Object.entries(f)) { at.set(n, o); o += b.length; }
+  return { all, order: order.map((n) => [at.get(n)!, f[n]!.length] as const), models: order.filter((n) => n.endsWith('.nif')) };
+};
+for (const search of ['', '?exact=0']) test(`2074: the whole reader, blocked in the load${search ? `, with ${search}: as before` : ': every byte right, in a fraction of a piece\'s time'}`, { skip, timeout: 120_000 }, async () => {
+  const h = house(), g = await whole(search, undefined, h.all);
+  try {
+    g.read(0, 100); // the archive's directory
+    g.speed(8);
+    g.SF.prefetchPaths(h.models, undefined, true);
+    let ms = 0;
+    for (const [at, n] of h.order) for (let o = 0; o < n; o += 4096) { const len = Math.min(4096, n - o), r = g.read(at + o, len); assert.equal(g.is(r.b, at + o, len), 0); ms += r.ms; }
+    if (search) assert.equal(g.SF.stats().exact, undefined);
+    else { assert.ok(g.SF.stats().exact >= 6, 'answered from the exact bytes'); assert.ok(ms < 1500, `${ms.toFixed(0)} ms`); }
+  } finally { await g.close(); }
+});

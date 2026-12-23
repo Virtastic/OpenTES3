@@ -136,6 +136,15 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     leave: () => post({ data: { left: true } }),
     /** A sound that waits for its bytes (StreamFS.soon). */
     soon: (offs: number[]) => post({ data: { soon: offs.map((start) => ({ url: FILE.url, pkey: FILE.pkey, start, end: start + CHUNK, chunk: CHUNK })), id: 3 } }),
+    /** Finding 2074: the page's question for the exact bytes at `at`, and how long it stood still for them; `n`: how many it got from there on (0: read the piece). */
+    ask: async (at: number) => {
+      const t = now, g = ++gen;
+      post({ data: { ask: 1, pkey: FILE.pkey, pos: at, gen: g } });
+      await run(() => Atomics.load(ctrl, 0) === g);
+      const n = ctrl[1]!, rel = ctrl[15]!;
+      for (let i = rel; i < n; i += 1021) if (data[i] !== piece(at - rel + i, 1)[0]) return { ms: now - t, n: -1 };
+      return { ms: now - t, n: n && n - rel };
+    },
     preload: (offs: number[]) => post({ data: { preload: [{ ...FILE, offs }], chunk: CHUNK, id: 2 } }),
     /** The game's own read: how long the page is blocked in it, and whether it got its bytes. */
     read: async (start: number, next = false) => {

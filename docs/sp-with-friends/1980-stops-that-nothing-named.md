@@ -14,7 +14,7 @@
 | **nothing, same cell** | **26** | **11** | **1.8 s** | **4.8 s** | **55 s** | **unknown** |
 | nothing, new cell | 12 | 9 | 1.1 s | 1.8 s | 15 s | in part (826, 827, 1519); the load's parts are named (1214) |
 
-What is left of the 87 file stops, estimated from the number of reads and not measured: at 100 ms a read at most 29 would still last 1 s, 25 of them just after a
+**This estimate was too kind for doors, see [2074](2074-a-house-entered-before-its-files.md):** it gives each read the line to itself. What is left of the 87 file stops, estimated from the number of reads and not measured: at 100 ms a read at most 29 would still last 1 s, 25 of them just after a
 new cell; at 150 ms at most 35. Files that are fetched ahead on this branch are not taken off.
 
 ## What is known about the 26
