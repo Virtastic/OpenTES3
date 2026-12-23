@@ -69,3 +69,13 @@ Drawn the same way, in their idle pose, by daylight and at places where the game
 So the fault of section 1 belongs to the one who holds the torch; on creatures it hardly shows, and the switch covers them as well.
 
 Not looked at: flame and storm atronachs with their particles, ghosts, the netch's see-through parts from below, creatures in motion.
+
+## 6. The figure in the inventory and in the race menu (computed)
+
+The dialogue window has no figure; these two do. They are a scene of their own, with the original's one white light from the front, no shade on the far side, no fog, no weather and no shadows.
+
+- **A fault: a torch in its hand burns it out,** on every tier, worse than in the world: the picture has no curve to soften it. Share of the skin burnt out with the same torch: original 0%; now 71% (High Elf), 82% (Wood Elf), 77% (Nord). The switch of section 1 did not reach the figure.
+  With `?peoplecap=1` its light now stops at full light, the original's own rule: 2%, 0% and 8%. One value of one uniform, no shader.
+- **Without a torch: in order.** .75 to .78 of full light on skin against .67 to .70 in the original, 0 to 7% burnt out, high and low alike.
+- **The lamp colour change (OT3-2898) does not reach it, and need not:** it mends the filmic curve, and this picture has none.
+- **A matter of taste:** the world is lifted by a gamma of 1.2 and the figure is not, like all windows; the original lifted neither. Beside a dark room the figure looks brighter than its owner. The same in the original.

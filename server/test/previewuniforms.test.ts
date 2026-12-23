@@ -18,7 +18,8 @@ test('the inventory figure gives every value the scene root gives, and is lit as
   assert.ok(world.has('emissiveMult') && world.has('skinAmount'), 'the scene root is read');
   for (const [name, value] of world) assert.equal(figure.get(name), value, name);
   assert.equal(figure.get('sunDirectness'), '1.f');
-  assert.equal(figure.get('webDayCap'), '0.f');
+  // Its own, not the place's; with ?peoplecap=1 its light stops at full light, also beside the torch in its hand (OT3-2871).
+  assert.equal(figure.get('webDayCap'), 'Settings::shaders().mWebPeopleCap ? 2.f : 0.f');
   // OT3-2527: 700 units from its camera, the figure stood in the haze and the fog of the weather outside, and wet in its rain.
   assert.equal(figure.get('aerialHaze'), 'osg::Vec4f(0.f, 0.f, 1800.f, 0.f)');
   assert.match(figure.get('pbrState') ?? 'missing', /^osg::Vec4f\([^,]+, 0\.f, /, 'dry');

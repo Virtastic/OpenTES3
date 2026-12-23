@@ -319,7 +319,8 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("distortionStrength", 0.f));
         // The weather's, on the engine's root above: this light is the figure's own.
         stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));
-        stateset->addUniform(new osg::Uniform("webDayCap", 0.f));
+        // OT3-2871: a torch in its hand lights it too, at two to three times full light. 2: the sum stops at full light, the original's rule.
+        stateset->addUniform(new osg::Uniform("webDayCap", Settings::shaders().mWebPeopleCap ? 2.f : 0.f));
         // OT3-2527: nor its haze, fog and rain: the figure stands 700 units from its camera, and a blizzard took half its light.
         stateset->addUniform(new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)));
         stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, 0.f, Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
