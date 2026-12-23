@@ -35,6 +35,9 @@
 // disposition (npc, value), local (npc, name, value), dead (npc, n?, cell, pos, spots?: every placed
 // body when n > 1, OT3-884), expel (faction), level (value), hour (value, why: the character's
 // clock, for a local the speaker's script sets from GameHour; OT3-888),
+// worn (id, npc?, name?: put on, its script sets the local or global), put (id, into a chest), soul (id,
+// gem), spell (id, npc, name), talk (npc, topic, leave?: a line of somebody else first, then out and back),
+// hour with `shows` (the speaker is out only then: before the search),
 // unsupported (what): the runner cannot meet it and says so (persuasion, a PC stat it has no hook
 // for, a disposition below the NPC's own).
 //
@@ -1373,6 +1376,12 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
   /** True when an item's script sets the global to 1 while the player wears it (and to 0 when not, each
    *  frame it is carried: a value written from outside does not last). */
   // (or somebody's local: theranaSkirtScript sets Therana.wearingClothes)
+  /** The weapon a speaker's own script wants to see drawn before it sets `name` (ColonyBaro: Elberoth's saber); it
+   *  takes the value back every frame the weapon is not out. */
+  const drawnFor = (npc, name) => {
+    const x = statements(db.scripts.get(scriptOf.get(npc)), db.globals).find((s) => s.op === 'set' && !s.ref && s.args[0] === name && s.args[1] === '1' && s.unsure?.some((t) => /^\(?\s*player->getweapondrawn\s*=+\s*1/.test(t)));
+    return x?.unsure.map((t) => /^\(?\s*player->hasitemequipped\s+"?([^"=]+?)"?\s*=+\s*1/.exec(t)?.[1]).find(Boolean) ?? null;
+  };
   const wornSets = (name) => {
     if (!wornGlobals) {
       wornGlobals = new Map(); // global -> the items
@@ -1633,6 +1642,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     const { chain, sim, npc, first, again, same, twins, calm } = best;
     const seams = bringOut(best.seams.map((x) => (x.k === 'global' && x.value === 1 && wornSets(x.name) ? { k: 'worn', id: wornItem(x.name, state), name: x.name }
       : x.k === 'local' && x.value === 1 && wornSets(`${x.npc}.${x.name}`) ? { k: 'worn', id: wornItem(`${x.npc}.${x.name}`, state), npc: x.npc, name: x.name }
+      : x.k === 'local' && x.value === 1 && drawnFor(x.npc, x.name) ? { k: 'worn', id: drawnFor(x.npc, x.name), npc: x.npc, name: x.name, drawn: true }
       : x.k === 'local' && x.value === 1 && spellOf(x.npc, x.name) ? { k: 'spell', id: spellOf(x.npc, x.name), npc: x.npc, name: x.name }
       : x.k === 'local' && x.value === 1 && plantedIn(x.npc, x.name) ? { k: 'put', ...plantedIn(x.npc, x.name), npc: x.npc, name: x.name } : x)), state);
     // A victim another death brings comes after it.
