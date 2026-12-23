@@ -69,6 +69,20 @@ function M.feed(net, path, flags, sfps, seed)
   end, log
 end
 
+-- The simulator's stream of an NPC over the same line: 20 a second, each with the time it was made.
+function M.npc(net, path, seed)
+  local rnd, t, held = rng(seed or 7), 0, 0
+  return function(untilT, push)
+    while t <= untilT do
+      local x, y, yaw, run = path(t)
+      if rnd() < net.loss then held = math.max(held, t + 3 / 35 + 3 * net.lag) end
+      held = math.max(held, t + net.lag + net.jitter * rnd())
+      push({ arr = held, x = x, y = y, z = 0, yaw = yaw, pitch = 0, flags = run and 1 or 0, animVel = 1, st = math.floor(t * 1000 + 0.5) % 65536 })
+      t = t + 0.05 + 0.006 * (rnd() - 0.5)
+    end
+  end
+end
+
 -- THE LAST WORD: twenty seconds of a friend's life at random (walk, run, turn, sneak, draw, jump, strike, a door), then
 -- ten of rest. Returns what is wrong with their copy at the end ('' when it stands as they do), and jumps and blows, shown
 -- and made. FC: framecost.lua, the real puppet.lua on a body that turns, sneaks and draws.
@@ -208,6 +222,28 @@ function M.checks(check)
     local worst, between = M.doors(way)
     check(string.format('1915: control: a door %d u away, taken in or after a pause of the page, is a teleport', way), worst < 1.3 and between == 0,
       string.format('%.2f s at worst, %d pictures on the way', worst, between))
+  end
+
+  print('OT3-1063 finding 1917: an NPC that stops, or whose line held: carried past the last place it was told')
+  -- Four runs of two minutes: way walked back and teleports a minute, how far off at worst (p95).
+  local function npcs(path, net, fps)
+    local r = { back = 0, snaps = 0, p95 = 0 }
+    print = function() end
+    for seed = 1, 4 do
+      local o = Slow.sim({ path = path, fps = fps, jitter = 0.3, secs = 120, feed = M.npc(net, Slow.paths[path], seed * 7) })
+      r.back, r.snaps, r.p95 = r.back + o.back / 8, r.snaps + o.snapN / 8, r.p95 + o.p95 / 4
+    end
+    print = quiet
+    return r, string.format('%.0f u back, %.2f teleports a minute; p95 %.0f u off', r.back, r.snaps, r.p95)
+  end
+  -- Before: 42, 142 and 81 u back; what they may be off by is what they were, and a tenth.
+  for _, c in ipairs({ { 'walk', 1, 26, 35 }, { 'run', 1, 105, 76 }, { 'walk', 2, 62, 86 } }) do
+    local r, line = npcs(c[1], M.nets[c[2]], 15)
+    check(string.format('1917: an NPC, %s, %s, at 15 fps: hardly past its place and back', c[1], M.nets[c[2]].name), r.back < c[3] and r.p95 <= c[4], line)
+  end
+  for _, path in ipairs({ 'walk', 'corners' }) do -- before: 0.12 and 0.38 teleports a minute, up to 313 u
+    local r, line = npcs(path, M.nets[3], 60)
+    check(string.format('1917: an NPC, %s, over a bad line at 60 fps is never thrown ahead and fetched back', path), r.snaps == 0 and r.back < 10, line)
   end
 
   print('OT3-1063: the last word of a movement: how a friend\'s copy stands once they stand')

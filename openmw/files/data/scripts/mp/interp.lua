@@ -118,6 +118,9 @@ end
 -- and stood in between, its turning step stopping with it). Pitch and flags are the newer sample's. nil when the buffer is empty. A pose between two
 -- samples is written into `out`, the stream's own table: a new one a frame for every copy in a crowd
 -- was the largest garbage the scripts made.
+-- Finding 1917: the pace past the newest sample is the last step over the time it took, and never over less than the mean
+-- gap of the stream. After a silence the sender's times are laid 1 ms apart on our clock (push: never before the last
+-- one), and 7 u in 1 ms, carried on for EXTRAP_S, threw an NPC hundreds of units ahead, to be fetched back.
 local function sample(self, rt, out)
     local buf = self.buf
     local n = #buf
@@ -129,7 +132,7 @@ local function sample(self, rt, out)
             if not b then
                 local p, h = buf[i - 1], math.min(rt - a.t, EXTRAP_S)
                 if not p or h <= 0 or a.t - p.t < 1e-3 then return a end
-                local k = h / (a.t - p.t)
+                local k = h / math.max(a.t - p.t, self.mean or 0) -- finding 1917
                 out.t = rt
                 out.x, out.y, out.z = a.x + (a.x - p.x) * k, a.y + (a.y - p.y) * k, a.z + (a.z - p.z) * k
                 out.yaw, out.pitch, out.flags, out.animVel = a.yaw, a.pitch, a.flags, a.animVel
@@ -159,7 +162,7 @@ local function sampleXYZ(self, rt)
             if not b then
                 local p, h = buf[i - 1], math.min(rt - a.t, EXTRAP_S)
                 if not p or h <= 0 or a.t - p.t < 1e-3 then return a.x, a.y, a.z or 0 end
-                local k = h / (a.t - p.t)
+                local k = h / math.max(a.t - p.t, self.mean or 0) -- finding 1917
                 return a.x + (a.x - p.x) * k, a.y + (a.y - p.y) * k, a.z + (a.z - p.z) * k
             end
             local k = (rt - a.t) / math.max(b.t - a.t, 1e-6)

@@ -293,7 +293,7 @@ end
 function M.interpChecks(check)
   local Interp = dofile('./openmw/files/data/scripts/mp/interp.lua')
   local EXTRAP_S, WINDOW = 0.09, 0.1
-  local function sample(buf, rt)
+  local function sample(buf, rt, mean)
     if rt <= buf[1].t then return buf[1] end
     for i = #buf, 1, -1 do
       if buf[i].t <= rt then
@@ -303,7 +303,7 @@ function M.interpChecks(check)
         else
           local p, h = buf[i - 1], math.min(rt - a.t, EXTRAP_S)
           if not p or h <= 0 or a.t - p.t < 1e-3 then return a end
-          k, from, b, last = h / (a.t - p.t), p, a, a
+          k, from, b, last = h / math.max(a.t - p.t, mean or 0), p, a, a
         end
         local heading = last.yaw
         if from == a then -- between two poses it turns the short way round (finding 1754)
@@ -334,13 +334,13 @@ function M.interpChecks(check)
       local got = it:target(now)
       if got then
         frames = frames + 1
-        local want = sample(it.buf, now - it:delay())
+        local want = sample(it.buf, now - it:delay(), it.mean)
         for _, k in ipairs({ 't', 'x', 'y', 'z', 'yaw', 'pitch', 'flags', 'animVel' }) do
           if got[k] ~= want[k] then wrong = wrong or 'target ' .. k end
         end
         local vx, vy, vz = it:velocity(now)
         if #it.buf >= 2 then
-          local a, b = sample(it.buf, now - it:delay() - WINDOW / 2), sample(it.buf, now - it:delay() + WINDOW / 2)
+          local a, b = sample(it.buf, now - it:delay() - WINDOW / 2, it.mean), sample(it.buf, now - it:delay() + WINDOW / 2, it.mean)
           if vx ~= (b.x - a.x) / WINDOW or vy ~= (b.y - a.y) / WINDOW or vz ~= (b.z - a.z) / WINDOW then wrong = wrong or 'velocity' end
         elseif vx ~= 0 or vy ~= 0 or vz ~= 0 then wrong = wrong or 'velocity of one sample' end
       end
