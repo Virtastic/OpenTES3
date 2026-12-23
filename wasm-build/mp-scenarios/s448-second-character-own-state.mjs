@@ -14,6 +14,13 @@
 //   4. Back on character 1: its marker 41, stage 10 and gold are still there, none of 2's.
 //   5. THE SERVER'S RECORD (players.db): two stored characters under the account, one with
 //      marker 41 / stage 10 and one with 42 / 50.
+//   6. ON A SHARED COMPUTER (findings 1832 and 1837, one VERDICT line each, judged whatever came before): the player leaves the game
+//      for the character screen, sees both characters, and presses "Back to sign-in", the only way to sign out. The tab then holds
+//      nothing of them: no sign-in, no way back into the game, no chat. The browser's Back and "Morrowind Online" on the front page
+//      show nobody's characters (1832), and the server takes the old key no more (1837). Old build: the next person got the list, with
+//      Play, Delete and "Delete my account". In the engine page's own tab, against the real gateway.
+// SEAMS of 6: the provider's sign-in (the gateway's harness key is put where /join puts one), and a relay from the page server's
+// upstream port to this gateway, so that page and gateway are one origin as they are live.
 // THE HOOKS, plainly: gvar:, quest: and give: are the harness hooks (the values, not the
 // separation, are what they set); charcreate:/charswitch: are the Characters tab's own commands
 // (the tab is not driven by clicks here: s53 sends the same commands).
@@ -21,17 +28,99 @@
 //   - after a switch (page reload) the client re-syncs the journal and globals mirrors, so the
 //     scenario waits for journalSynced and a non-empty globals mirror before reading.
 //   - a retail marker global (FreedSlavesCounter) exists for the retail boot.
-// GATEWAY + the retail boot, no peer. Unrun at commit time.
+// GATEWAY + the retail boot, no peer. 1 to 5 ran on 60271e3a and before; 6 is unrun at commit time.
 import assert from 'node:assert/strict';
-import { gatewayRules, grantLockerSession, startGatewayAndClient } from './_gateway.mjs';
+import { connect, createServer } from 'node:net';
+import { gatewayRules, grantLockerSession, harnessSession, startGatewayAndClient } from './_gateway.mjs';
 import { RETAIL } from './_phase.mjs';
 import { GOLD, STEP, LONG, countOf, docByGlobal, give, globalOf, hasExpr, pick, stageOf, storedDocs } from './_journey.mjs';
+import { verdicts } from './_verdicts.mjs';
 
 const GW_PORT = 19240;
 export const bootTimeoutMs = 420_000;
 export const serverRules = gatewayRules(GW_PORT);
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const MARK = 'FreedSlavesCounter', QUEST = 'fg_rathunt';
+export const CLAIMS = {
+  1832: '"Back to sign-in" leaves nothing of the player in the tab, and the next person sees nobody\'s characters',
+  1837: 'the server takes the key of the player who signed out no more',
+};
+const SAID = 's448 a word before I go';
+
+/** Findings 1832 and 1837, in the tab `a` that has just played `account`. */
+async function signedOut(ctx, a, account) {
+  const v = verdicts(ctx, CLAIMS), home = `http://127.0.0.1:${GW_PORT}`;
+  const shown = (id) => `!!document.getElementById('${id}') && document.getElementById('${id}').classList.contains('show')`;
+  const people = "document.querySelectorAll('#cs-grid .cs-tile:not(.new)').length";
+  const list = (token) => fetch(`${home}/auth/characters`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+  const sockets = new Set();
+  const relay = createServer((s) => {
+    const [host, port] = home.slice(7).split(':'), up = connect(Number(port), host);
+    for (const x of [s, up]) { sockets.add(x); x.on('error', () => { s.destroy(); up.destroy(); }); x.on('close', () => sockets.delete(x)); }
+    s.pipe(up).pipe(s);
+  });
+  try {
+    await v.play(async () => {
+      let token = '';
+      await v.need('the character screen, signed in', async () => {
+        await a.cmd(`chat:${SAID}`);
+        await a.waitFor(`(sessionStorage.getItem('opentes3:chatlog') || '').includes(${JSON.stringify(SAID)})`, 20_000, 'the tab keeps the chat for a reload').catch(async (e) => {
+          ctx.log(`SEAM: ${e.message.split('\n')[0]}: a kept chat is put there by hand`);
+          await a.eval(`sessionStorage.setItem('opentes3:chatlog', ${JSON.stringify(JSON.stringify({ who: account, lines: [SAID] }))}); 1`);
+        });
+        const [host, port] = String(process.env.OPENMW_MP_UPSTREAM || '127.0.0.1:8080').split(':');
+        await new Promise((res, rej) => { relay.once('error', rej); relay.listen(Number(port), host, res); });
+        token = await harnessSession(GW_PORT, account);
+        assert.equal((await list(token)).status, 200, 'the key is good before');
+        ctx.log("SEAM: the provider's sign-in: the gateway's harness key is put into the tab");
+        await a.eval(`sessionStorage.setItem('opentes3-mp-session', ${JSON.stringify(JSON.stringify({ account, lockerToken: token }))}); window.__omwAllowLeave = true; location.href = '/join#characters'; 1`);
+        await a.waitFor(`${shown('ob-bd')} || (${shown('cs-bd')} && ${people} >= 2)`, STEP, 'the character screen');
+        if (await a.eval(shown('ob-bd'))) {
+          const name = `Shared${Date.now() % 100_000}`;
+          await a.eval(`document.getElementById('ob-username').value = '${name}'; document.getElementById('ob-email').value = '${name}@example.com'; 1`);
+          await a.click('#ob-continue');
+          await a.waitFor(`${shown('cs-bd')} && ${people} >= 2`, STEP, 'both characters on the screen');
+        }
+        const kept = JSON.parse(await a.eval('JSON.stringify(Object.keys(sessionStorage))'));
+        ctx.log(`signed in, the tab holds: ${kept.join(', ')}`);
+        assert.ok(kept.includes('opentes3:chatlog'), 'the chat is in the tab before the press, or its going proves nothing');
+      });
+      await a.click('#cs-back');
+      await v.beat([1832], 'the tab after "Back to sign-in"', async () => {
+        await a.waitFor("location.pathname === '/play' && document.readyState === 'complete'", 30_000, 'the sign-in page');
+        const kept = JSON.parse(await a.eval('JSON.stringify(Object.entries(sessionStorage))'));
+        ctx.log(`signed out, the tab holds: ${kept.map(([k]) => k).join(', ') || 'nothing'}`);
+        for (const [k, x] of kept) {
+          assert.ok(!/^opentes3(-mp-session|:(bootfrag|resume|chatlog|letter|invite|prov|switchAt))$/.test(k), `${k} is still there`);
+          for (const [what, mine] of [['the key', token], ['the account', account], ['the chat', SAID]]) assert.ok(!x.includes(mine), `${k} still holds ${what}`);
+        }
+      });
+      await v.beat([1837], 'the old key at the server', async () => {
+        let status = 200;
+        for (const by = Date.now() + 10_000; Date.now() < by && status !== 401; await ctx.sleep(500)) status = (await list(token)).status;
+        assert.equal(status, 401, 'the key of the player who signed out still opens their characters');
+      });
+      const nobody = async (how) => {
+        await ctx.sleep(6_000);
+        const at = await a.eval('location.pathname'), n = Number(await a.eval(people));
+        ctx.log(`${how}: ${at}, ${n} characters on the page`);
+        assert.equal(n, 0, `${how} shows ${n} characters of the player who signed out`);
+        assert.ok(at !== '/index.html', `${how} leads back into their game`);
+        return at;
+      };
+      await v.beat([1832], "the browser's Back", async () => { await a.eval('setTimeout(() => history.back(), 0); 1'); await nobody('Back'); });
+      await v.beat([1832], '"Morrowind Online" on the front page', async () => {
+        await a.eval("setTimeout(() => { location.href = '/'; }, 0); 1");
+        await a.waitFor("location.pathname === '/' && !!document.getElementById('chooser') && !document.getElementById('chooser').hidden", STEP, 'the front page');
+        await a.click('#card-online');
+        assert.equal(await nobody('"Morrowind Online"'), '/play', 'the next person is not asked to sign in');
+      });
+    });
+  } finally {
+    for (const x of sockets) x.destroy();
+    relay.close();
+  }
+}
 
 async function onCharacter(ctx, a, id, what) {
   await a.waitFor(`(window.omw.state.characterId||'') === ${JSON.stringify(id)}`, LONG, `${what}: the session landed on character ${id}`);
@@ -51,7 +140,9 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   const gw = await startGatewayAndClient(ctx, { gwPort: GW_PORT, name: 'two-chars', boot: BOOT });
   const a = gw.client;
+  let early = null;
   try {
+   try {
     await a.waitFor("(window.omw.state.characterId||'') !== ''", STEP, 'Welcome carried a characterId');
     const first = String(await a.eval('window.omw.state.characterId'));
     await a.waitFor('window.omw.state.journalSynced === "true"', LONG, 'journal synced');
@@ -99,6 +190,10 @@ export default async function run(ctx) {
     ctx.log(`stored characters in players.db: ${(await storedDocs(ctx)).length}`);
     assert.equal(a.luaErrors().length, 0, 'Lua errors:\n' + a.luaErrors().join('\n'));
     ctx.log('PASS: two characters on one account keep their own marker, journal and pack, in the client and in the server record');
+   } catch (e) { early = e; ctx.log(`the two characters: FAIL: ${String(e?.message ?? e).split('\n')[0]}`); }
+    // --- 6. By itself: what the two characters did wrong is thrown after it.
+    await signedOut(ctx, a, gw.account).catch((e) => { throw early ? new Error(`${e.message}\n  and before that: ${early.message}`, { cause: early }) : e; });
+    if (early) throw early;
   } finally {
     gw.stop();
   }
