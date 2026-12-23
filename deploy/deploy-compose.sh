@@ -484,16 +484,33 @@ echo "    Not /restart: it restarts the old server by itself at the end of its c
 # ---------------------------------------------------------------- 1. remember what runs now
 say "1/8 tag the running images :prev on $HOST"
 # The dry run stands in a placeholder id that passes the same check as a real one.
-ENGINE_CID="$(remote_out "cd $qENGINE_DIR && $DC ps -q | head -n1" engine-container 0123456789ab)"
-PEER_CID="$(remote_out "cd $qPEER_DIR && $DC ps -q | head -n1" peer-container 0123456789cd)"
+# -a: a run that was cut off after step 4 left them stopped. They are still what ran before (finding 1818).
+ENGINE_CID="$(remote_out "cd $qENGINE_DIR && $DC ps -aq | head -n1" engine-container 0123456789ab)"
+PEER_CID="$(remote_out "cd $qPEER_DIR && $DC ps -aq | head -n1" peer-container 0123456789cd)"
 [ -z "$ENGINE_CID" ] || check ENGINE_CID "$ENGINE_CID" "$RE_CID"
 [ -z "$PEER_CID" ] || check PEER_CID "$PEER_CID" "$RE_CID"
 HAVE_PREV=1
 if [ -z "$ENGINE_CID" ] || [ -z "$PEER_CID" ]; then
-  echo "    no running container in one of the projects: first deploy, no rollback target"
+  echo "    no container in one of the projects: first deploy, no rollback target"
   HAVE_PREV=0
 else
-  remote "docker tag \$(docker inspect -f '{{.Image}}' $(q "$ENGINE_CID")) $qENGINE_PREV && docker tag \$(docker inspect -f '{{.Image}}' $(q "$PEER_CID")) $qPEER_PREV"
+  ENGINE_RAN="\$(docker inspect -f '{{.Image}}' $(q "$ENGINE_CID"))" PEER_RAN="\$(docker inspect -f '{{.Image}}' $(q "$PEER_CID"))"
+  # Finding 1818: this deploy run a second time (it was cut off, or by mistake). The new build runs already, so :prev
+  # holds the version from before the release and must keep it; tagged anew there would be no way back, and step 9 would
+  # delete the old images. One of the two is new and the other is what :prev holds: cut off between the two starts.
+  layers='{{json .RootFS.Layers}}' again=""
+  if [ "$DRY" != 1 ]; then
+    is_new() { local l r; l="$(docker image inspect -f "$layers" "$1" 2>/dev/null)"; r="$(remote_out "docker image inspect -f '$layers' $2" "" "")"; [ -n "$l" ] && [ "$l" = "$r" ]; }
+    is_prev() { [ "$(remote_out "docker image inspect -f '{{.Id}}' $1" "" "" 2>/dev/null)" = "$(remote_out "echo $2" "" "")" ]; }
+    en=0 pn=0; if is_new "$ENGINE_IMAGE" "$ENGINE_RAN"; then en=1; fi; if is_new "$PEER_IMAGE" "$PEER_RAN"; then pn=1; fi
+    if [ "$en$pn" = 11 ] || { [ "$en$pn" = 01 ] && is_prev "$qENGINE_PREV" "$ENGINE_RAN"; } || { [ "$en$pn" = 10 ] && is_prev "$qPEER_PREV" "$PEER_RAN"; }; then again=1; fi
+  fi
+  if [ -n "$again" ]; then
+    echo "    this build was started here before: $ENGINE_PREV and $PEER_PREV stay, they are the way back"
+    OLD_PREV_IDS=()
+  else
+    remote "docker tag $ENGINE_RAN $qENGINE_PREV && docker tag $PEER_RAN $qPEER_PREV"
+  fi
 fi
 
 # ---------------------------------------------------------------- 2. ship
@@ -501,7 +518,7 @@ fi
 # their image ids, and the smoke below needs the images on the host.
 restore_tags() {
   if [ "$HAVE_PREV" = 1 ]; then
-    remote "docker tag $qENGINE_PREV $qENGINE_TAG && docker tag $qPEER_PREV $qPEER_TAG" || true
+    remote "docker tag $ENGINE_RAN $qENGINE_TAG && docker tag $PEER_RAN $qPEER_TAG" || true
   fi
 }
 say "2/8 ship $ENGINE_TAG and $PEER_TAG (the live containers keep running)"
