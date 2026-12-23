@@ -734,8 +734,14 @@ end
 av.retagAvatar = applyAvatarPhase
 local function noteAvatarPhase(id, key)
     if not mp.isSystem() then return end
+    local was = avatarPhase[id]
     avatarPhase[id] = (type(key) == 'string' and key ~= '') and key or nil
     applyAvatarPhase(id)
+    -- Finding 2382: another world, and the roof they stood on may have gone with the old one. The player's own fall is
+    -- forgiven by the server (finding 2381); whoever walks with them falls on this engine.
+    if avatarPhase[id] ~= was and mp.forgiveFall then
+        for _, f in pairs(actors.followersOf(id)) do pcall(mp.forgiveFall, f.obj) end
+    end
 end
 
 local function despawnPuppet(id)

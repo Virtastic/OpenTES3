@@ -38772,6 +38772,28 @@ do
   local function tagsFor(own) handle({ id = 7, own = own }); return table.concat(env.tags, ' ') end
   check('finding 704: one own key, several, and none', tagsFor('own:a') == 'k1 own:a'
     and tagsFor({ 'own:a', 'own:b' }) == 'k1 own:a own:b' and tagsFor('') == 'k1', tagsFor({ 'own:a', 'own:b' }))
+  -- Finding 2382: the roof goes with the world of the friend it belonged to, and a hireling falls on this engine.
+  print('global.lua, character.cpp -- a follower does not pay for the floor that went with another world (finding 2382)')
+  do
+    local note = g:match('local function noteAvatarPhase%(id, key%)(.-)\nend') or ''
+    local system, forgiven = true, {}
+    local e3 = { type = type, pairs = pairs, pcall = pcall, avatarPhase = {}, applyAvatarPhase = function() end,
+      actors = { followersOf = function(id) return id == 7 and { a = { obj = 'hireling' }, b = { obj = 'scamp' } } or {} end },
+      mp = { isSystem = function() return system end, forgiveFall = function(o) forgiven[#forgiven + 1] = o end } }
+    local s3 = 'return function(id, key)' .. note .. '\nend'
+    local f3 = assert((loadstring or load)(s3))
+    if setfenv then setfenv(f3, e3) else f3 = assert(load(s3, 'note', 't', e3)) end
+    local set = f3()
+    local function told(id, key) forgiven = {}; set(id, key); table.sort(forgiven); return table.concat(forgiven, ' ') end
+    check('finding 2382: another world for the leader: each follower\'s next fall is forgiven', told(7, 'k1') == 'hireling scamp', table.concat(forgiven, ' '))
+    check('finding 2382: the same world said again: nothing', told(7, 'k1') == '')
+    check('finding 2382: nobody else\'s followers', told(8, 'k2') == '')
+    check('finding 2382: back in a place that is one for all', told(7, nil) == 'hireling scamp')
+    system = false
+    check('finding 2382: never on a page', told(7, 'k3') == '')
+    local ch = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
+    check('finding 2382: the engine asks before it takes the health', (ch:find('takeForgivenFall', 1, true) or 1e9) < (ch:find('// inflict fall damages', 1, true) or 0))
+  end
   -- Finding 970: TWO PLAYERS WHO AGREED TO FIGHT MEET, whatever their worlds. The engine lets only bodies of
   -- one phase touch, so where their quests had changed the place in two ways their blows and arrows
   -- passed through each other, while a spell (relayed by the server) landed.

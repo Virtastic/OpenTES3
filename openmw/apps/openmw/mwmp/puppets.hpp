@@ -555,6 +555,12 @@ namespace MWMP
      *  is PLACED on the owner's poses and never falls by itself, so nobody took it at all (prod
      *  2026-10-23: long falls cost nothing). character.cpp records it here; Lua (identity.lua)
      *  takes it and claims it as hp.fall, which the server subtracts from the avatar. */
+    /** Finding 2382, SIM PEER ONLY: the world of this actor's leader changed (global.lua noteAvatarPhase), and with it maybe the
+     *  roof it stood on. Its first fall within ten seconds costs nothing, as its leader's does (finding 2381, the server). */
+    void forgiveFall(ESM::RefNum ref);
+    /** Is this landing that fall? Spent by the asking. */
+    bool takeForgivenFall(ESM::RefNum ref);
+
     void recordFall(float healthLost);
     float takeFall();
     // ...and a fall that knocked the owner down: the avatar must lie down too, or NPCs fight a

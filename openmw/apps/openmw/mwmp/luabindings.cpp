@@ -1262,6 +1262,11 @@ namespace MWMP
             if (!ptr.isEmpty())
                 MWBase::Environment::get().getWorld()->phaseTagChanged(ptr, mask);
         };
+        // Finding 2382: the next fall of this actor costs it nothing (sim peer; its leader's world, and the roof with it, went).
+        api["forgiveFall"] = [](const sol::object& obj) {
+            if (obj.is<MWLua::Object>())
+                forgiveFall(obj.as<MWLua::Object>().id());
+        };
         // Finding 518: where an actor placed beside `obj` has room (World::spotBeside), as x, y, z. For the
         // bodies the peer builds itself (global.lua mpQuestSpawn); nothing for a body that is not there.
         api["spotBeside"] = [](const sol::object& obj, int direction, float distance)

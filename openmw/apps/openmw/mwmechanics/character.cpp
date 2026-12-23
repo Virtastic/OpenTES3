@@ -2385,6 +2385,9 @@ namespace MWMechanics
                         = MWMP::isClient() && MWMP::isPlayerPuppet(mPtr.getCellRef().getRefNum());
                     if (!inwater && !placedAvatar && !friendsCopy)
                         healthLost = getFallDamage(mPtr, height);
+                    // Finding 2382: a follower whose floor went with somebody else's world. Asked only when it would hurt.
+                    if (healthLost > 0.0f && !isPlayer && MWMP::takeForgivenFall(mPtr.getCellRef().getRefNum()))
+                        healthLost = 0.f;
 
                     if (healthLost > 0.0f)
                     {

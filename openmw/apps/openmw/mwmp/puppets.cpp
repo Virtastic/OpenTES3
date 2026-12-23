@@ -1715,6 +1715,29 @@ namespace MWMP
         return kd;
     }
 
+    namespace
+    {
+        std::map<ESM::RefNum, std::chrono::steady_clock::time_point> sForgivenFalls; // finding 2382: until when
+    }
+
+    void forgiveFall(ESM::RefNum ref)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        std::erase_if(sForgivenFalls, [&](const auto& f) { return f.second <= now; });
+        if (isSimPeer())
+            sForgivenFalls[ref] = now + std::chrono::seconds(10);
+    }
+
+    bool takeForgivenFall(ESM::RefNum ref)
+    {
+        const auto it = sForgivenFalls.find(ref);
+        if (it == sForgivenFalls.end())
+            return false;
+        const bool free = it->second > std::chrono::steady_clock::now();
+        sForgivenFalls.erase(it);
+        return free;
+    }
+
     void recordFall(float healthLost)
     {
         if (healthLost > 0.f)
