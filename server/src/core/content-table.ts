@@ -359,6 +359,9 @@ export function guildStashMember(g: GuildStash | undefined,
   return !!hit && !hit.expelled && hit.rank >= g.rank + 1;
 }
 
+/** From when on a click on a loose thing picks it up (tools/scan-quests.mjs CLICK_RULES). */
+export interface KeptClick { from: { quest: string; stage: number; took: number } }
+
 export class ContentTable {
   readonly questItems: ReadonlySet<string>;
   readonly uniqueActors: ReadonlySet<string>;
@@ -1337,6 +1340,30 @@ export class ContentTable {
     return this.refSouls.get(refKey);
   }
   get refSoulCount(): number { return this.refSouls.size; }
+  /** Finding 2412: kept-clicks.json -- cellKey -> refKey -> {id, from} of the loose things that a click does not
+   *  always pick up (tools/scan-quests.mjs keptClicks). Unset = no table: a click on one is a pickup, as before. */
+  private rawKeptClicks: Record<string, Record<string, unknown>> | undefined = undefined;
+  private keptClicks = new Map<string, KeptClick>();
+  private keptRecords = new Map<string, KeptClick>(); // by record: one a player dropped has the same script
+  setKeptClicks(table: Record<string, Record<string, unknown>>): void {
+    this.rawKeptClicks = table;
+    const out = new Map<string, KeptClick>(), records = new Map<string, KeptClick>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (refs && typeof refs === 'object') for (const [r, v] of Object.entries(refs)) {
+        const row = v as { id?: unknown; from?: unknown } | null;
+        const f = row?.from;
+        if (typeof row?.id !== 'string' || !Array.isArray(f) || typeof f[0] !== 'string' || typeof f[1] !== 'number' || typeof f[2] !== 'number') continue;
+        const k: KeptClick = { from: { quest: f[0].toLowerCase(), stage: f[1], took: f[2] } };
+        out.set(r, k);
+        records.set(row.id.toLowerCase(), k);
+      }
+    }
+    this.keptClicks = out;
+    this.keptRecords = records;
+  }
+  keptClick(refKey: string): KeptClick | undefined { return this.keptClicks.get(refKey); }
+  keptClickOf(recordId: string): KeptClick | undefined { return this.keptRecords.get(recordId.toLowerCase()); }
+  get keptClickCount(): number { return this.keptClicks.size; }
   /** OT3-951: the record id of this placed speaker and the cell the content files put it in; undefined = not one (or no table). */
   speakerRef(refKey: string): { cell: string; id: string } | undefined {
     return this.speakerRefs.get(refKey);
@@ -1428,6 +1455,7 @@ export class ContentTable {
     if (this.rawStatRaiseRefs) this.setStatRaiseRefs(this.rawStatRaiseRefs); // finding 192
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
+    if (this.rawKeptClicks) this.setKeptClicks(this.rawKeptClicks); // finding 2412
     if (this.rawFollowGifts) this.setFollowGifts(this.rawFollowGifts); // finding 1431
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
     // Finding 1002: the credited locals name their object too (`state@c:14127:1`, finding 395).
@@ -2059,6 +2087,13 @@ export class ContentTable {
         log('info', 'content_table.ref_souls', { refs: table.refSoulCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_souls', { error: String(err) });
+      }
+      // Finding 2412: the loose things a click does not pick up yet. Missing = none.
+      try {
+        table.setKeptClicks(JSON.parse(await readFile(join(phaseDir, 'kept-clicks.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.kept_clicks', { refs: table.keptClickCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_kept_clicks', { error: String(err) });
       }
       // OT3-616: the content's value of every global. Missing = none: a refused write of a global
       // the character never stored is not corrected on the client, as before.

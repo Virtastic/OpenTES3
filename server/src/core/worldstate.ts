@@ -34,6 +34,7 @@ import { hintGold, notePickup, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
 import { openTake, resumeTakes, type OpenTake } from './opentakes'; // OT3-1063 finding 915
+import type { KeptClick } from './content-table'; // finding 2412
 import type { SavedTake } from '../persist/playerstore';
 import { addStates, dropOldStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
@@ -1753,6 +1754,30 @@ export class WorldState {
   /** OT3-974: the record id and soul of a content ref the content files fill with a soul
    *  (ContentTable.refSoul); undefined = none, or no table. */
   contentRefSoul?: (refKey: string) => { id: string; soul: string } | undefined;
+  /** Finding 2412: the loose things whose script does not always hand a click on (ContentTable.keptClick), by placed ref
+   *  and, for one somebody dropped, by record. A take the script cannot have allowed is not written down. Unset = none. */
+  keptClick?: (refKey: string) => KeptClick | undefined;
+  keptClickOf?: (recordId: string) => KeptClick | undefined;
+  /** The stage this character's own journal has reached (0 = not begun); the quest in lower case. */
+  stageAt?: (charId: string, quest: string) => number;
+  /** ...and what was written down as taken before that was known, and never was, is there again for `player`, whose journal
+   *  lacks the stage that its script writes with every real take. */
+  private returnKept(player: Player, doc: CellDoc, cellKey: string): void {
+    if (player.system || !doc.taken || !this.keptClick) return;
+    let back = 0;
+    for (const [k, who] of Object.entries(doc.taken)) {
+      const rule = this.keptClick(k);
+      if (!rule || !who.includes(player.charId) || (this.stageAt?.(player.charId, rule.from.quest) ?? rule.from.took) >= rule.from.took) continue;
+      if (player.openTakes?.some((t) => t.ref === k)) continue; // taken this moment
+      const left = who.filter((c) => c !== player.charId);
+      if (left.length) doc.taken[k] = left; else delete doc.taken[k];
+      back++;
+    }
+    if (back === 0) return;
+    if (Object.keys(doc.taken).length === 0) delete doc.taken;
+    this.cells.markDirty(cellKey);
+    log('info', 'world.kept_clicks_returned', { cellKey, charId: player.charId, refs: back });
+  }
   /** OT3-794: is this (lowercased) script one whose implicit Disable runs on a fresh journal
    *  (EffectTables.baseSelfDisablers)? Unset = none. */
   baseSelfDisable?: (script: string) => boolean;
@@ -7289,6 +7314,19 @@ export class WorldState {
       reply(false, PHASE_REFUSED);
       return;
     }
+    const placed = ref.kind === 'net' ? doc.placed[ref.key] : undefined;
+    const rule = player.system ? undefined : placed ? this.keptClickOf?.(placed.recordId) : this.keptClick?.(ref.key);
+    if (rule && ref.kind === 'ref' && body.get('native') === true && this.stageAt && this.stageAt(player.charId, rule.from.quest) < rule.from.took) {
+      // Picked up past its script, with a window open: the page takes the copy out of the pack again. Written down, returnKept
+      // would put the thing back while the copy stayed: a new one at every visit.
+      log('info', 'world.kept_click_native_refused', { player: player.name, cellKey, key: ref.key });
+      reply(false);
+      return;
+    }
+    const kept = body.get('native') === true ? undefined : rule;
+    // Finding 2412: too early: its script does nothing with the click. No answer either: the page forgets an unanswered click,
+    // and a refusal would put a line on the screen that the game does not have.
+    if (kept && this.stageAt && this.stageAt(player.charId, kept.from.quest) < kept.from.stage) return;
     if (ref.kind === 'ref' && !player.system) {
       let total = 0;
       let mine = 0;
@@ -10208,6 +10246,7 @@ export class WorldState {
       this.stateOwed.delete(`${player.id}|${cellKey}`); // before the doc is read: a change from here on asks again
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       this.dropStaleToggles(doc, cellKey);
+      this.returnKept(player, doc, cellKey);
       const deaths = this.liveDeaths(doc, cellKey); // before placed is read: an expired corpse takes its spawn entry with it
       // The body carries: placed/deleted/moved/locks/doors/containers; Phase 4 disabled and
       // (backlog 218) enabled refKeys -- an absent key means whatever the content files say;

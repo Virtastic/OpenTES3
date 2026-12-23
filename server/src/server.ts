@@ -475,6 +475,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.contentLockLevel = (cellKey, refKey) => contentTable.phaseLockLevel(cellKey, refKey); // finding 1185
   world.contentRefId = (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey); // OT3-314
   world.contentRefSoul = (refKey) => contentTable.refSoul(refKey); // OT3-974
+  world.keptClick = (refKey) => contentTable.keptClick(refKey); // finding 2412
+  world.keptClickOf = (recordId) => contentTable.keptClickOf(recordId); // finding 2412
+  world.stageAt = (charId, quest) => { // finding 2412
+    for (const [q, i] of Object.entries(playerStore.getCached(charId)?.journal ?? {})) if (q.toLowerCase() === quest) return i;
+    return 0;
+  };
   // ECONOMY FIX 4: a player-made item is named by its server record id (mp_<kind>_<n>), which no
   // content file lists: with an `items` whitelist in content-table.json every brewed potion and
   // enchanted ring was dropped from the declaration (inventory_unknown_record) and lost on relog.

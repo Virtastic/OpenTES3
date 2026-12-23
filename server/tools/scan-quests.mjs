@@ -2860,6 +2860,30 @@ export function refSouls(placed) {
   return out;
 }
 
+/** Finding 2412: the loose things whose script hands a click on (Activate: the thing goes into the pack) at one time and
+ *  not at another. `from`: only once this quest stands at this stage; the first take writes the third number. */
+export const CLICK_RULES = {
+  dwemer_box: { from: ['a1_2_antabolisinformant', 1, 7] }, // the Dwemer puzzle box, before Caius has sent anybody for it
+};
+/** Record types that lie about and go into the pack by a click (a book opens instead, and says by itself when it was taken). */
+export const LOOSE_KINDS = new Set(['MISC', 'WEAP', 'ARMO', 'CLOT', 'ALCH', 'INGR', 'APPA', 'LOCK', 'PROB', 'REPA', 'LIGH']);
+/** kept-clicks.json -- cellKey -> refKey -> {id, from} of every placed loose thing that a click does not always pick up. The server writes down no take that cannot have happened. */
+export function keptClicks(placed, kinds, scripts, attached) {
+  const of = new Map(); // object id -> its rule
+  for (const [sid, text] of scripts) {
+    const lines = String(text ?? '').split(/\r?\n/).map((l) => stripComment(l).trim());
+    if (!lines.some((l) => /^(?:else)?if\b.*\bonactivate\b/i.test(l))) continue;
+    const rule = CLICK_RULES[sid.toLowerCase()];
+    if (rule) for (const id of attached.get(sid) ?? []) if (LOOSE_KINDS.has(kinds.get(String(id).toLowerCase()))) of.set(String(id).toLowerCase(), rule);
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const id = String(p.id).toLowerCase(), rule = p.cell ? of.get(id) : undefined;
+    if (rule) (out[p.cell] ??= {})[refKey] = { id, ...rule };
+  }
+  return out;
+}
+
 /** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of every rented room's stash (and,
  *  OT3-716, {id, faction, rank} of every guild member stash, guildStashes below): for
  *  each bed a `rent_*` global lets the player use (the ACTI ref's BNAM, set when the publican rents
@@ -4415,6 +4439,8 @@ export function scan(files, opts = {}) {
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
   const souls = refSouls(db.placed); // OT3-974
   report.refSouls = Object.values(souls).reduce((n, c) => n + Object.keys(c).length, 0);
+  const kept = keptClicks(db.placed, db.kinds, db.scripts, db.attached); // finding 2412
+  report.keptClicks = Object.values(kept).reduce((n, c) => n + Object.keys(c).length, 0);
   const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
   report.stashChests = Object.values(stashes).reduce((n, c) => n + Object.keys(c).length, 0);
   // OT3-716: the guild member stashes ride the same table, as {id, faction, rank}; a rented room's
@@ -4427,7 +4453,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, victims, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, gifts, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, victims, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, gifts, speakers, souls, kept, stashes, globalDefaults, report };
 }
 
 /*
@@ -4781,6 +4807,7 @@ export function writeTables(outDir, t) {
   if (t.gifts) w('follow-gifts.json', t.gifts); // finding 1431 (OT3-2648; optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
+  w('kept-clicks.json', t.kept ?? {}); // finding 2412 (always written; without it the puzzle box can be lost again)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
   if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the
