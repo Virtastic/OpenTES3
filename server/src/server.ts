@@ -172,7 +172,7 @@ import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
-import { gatedEnableRefs, lowerJournal, missedGatedEnables, missedStageEnables, stageEnableRefs, startedGatedEnables } from './phase/stageenable';
+import { gatedEnableRefs, lowerJournal, missedGatedEnables, missedStageActs, missedStageEnables, stageActRefs, stageEnableRefs, startedGatedEnables } from './phase/stageenable';
 import { memberReplay, withoutMenuWaits, mirrorDelta, mirrorFor, type ViewMirrorDeps } from './phase/viewmirror';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
@@ -1987,9 +1987,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-681: and a local script's enable under a journal-only gate that this journal now holds.
     // OT3-717: or a global script's that runs for the character (their doc's `scripts`).
     stageReported: (p, q, i) => deathScenes.onJournal(p.charId, q, i), // finding 1430
-    stageReached: (p, q, i, via) => {
+    stageReached: (p, q, i, via, stored) => {
       if (!config.sharing.stageEnables) return;
       const refsOf = (id: string) => contentTable.phaseRefsOf(id);
+      if (stored) for (const r of stageActRefs(contentTable.effectTables, refsOf, q, i)) world.stageAct(p, r, false); // finding 1556
       // OT3-717: only the enables the writer of this write (a dialogue result or a script) makes.
       for (const r of stageEnableRefs(contentTable.effectTables, refsOf, q, i, via)) world.stageEnable(p, r.cellKey, r.refKey, r.stage);
       const doc = playerStore.getCached(p.charId);
@@ -2017,6 +2018,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage });
         world.stageEnable(p, r.cellKey, r.refKey, r.stage);
       }
+      for (const r of missedStageActs(contentTable.effectTables, refsOf, doc)) world.stageAct(p, r, true); // finding 1556
       for (const r of missedGatedEnables(contentTable.effectTables, refsOf, runsFor(doc), doc)) {
         log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage, gated: true });
         world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated`);

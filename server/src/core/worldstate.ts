@@ -7,6 +7,7 @@
 // are transactional: first-opener contents become canonical, take/put conserve items,
 // the losing racer gets ok=false.
 
+import type { StageActRef } from '../phase/stageenable';
 import { randomUUID } from 'node:crypto';
 import { serverLine } from './chat';
 import { msg } from '../l10n';
@@ -1950,6 +1951,19 @@ export class WorldState {
       if (!this.phaseCapture?.relevant(cellKey, refKey) || this.viewerFacts?.(charId, cellKey)?.[refKey] !== undefined) return;
       this.phaseCapture.capture({ kind: 'disable', origin: 'object', cellKey, refKey, args: {},
         causerCharId: charId, fromId: player.id, system: false, derived: true, script: `stage:${stage}` });
+    }, cellKey);
+  }
+
+  /** Finding 1556: ...and whom the line that wrote the stage placed elsewhere or took away. `missed`: only where they have no fact yet. */
+  stageAct(player: Player, r: StageActRef, missed: boolean): void {
+    if (!this.phaseCapture || player.system === true || !player.charId) return;
+    const charId = player.charId, { cellKey, refKey } = r;
+    this.enqueue(async () => {
+      if (!this.phaseCapture?.relevant(cellKey, refKey) || (missed && this.viewerFacts?.(charId, cellKey)?.[refKey] !== undefined)) return;
+      const baseOn = this.cells.has(cellKey) ? this.baseOnOf(await this.cells.get(cellKey), cellKey, refKey) : undefined;
+      this.phaseCapture.capture({ kind: r.op, origin: r.op === 'move' ? 'effect' : 'object', cellKey, refKey, args: r.to ?? {}, ...(baseOn !== undefined ? { baseOn } : {}),
+        causerCharId: charId, fromId: 0, system: false, derived: true, script: `stage:${r.stage}` });
+      log('info', 'phase.stage_act', { charId, cellKey, refKey, stage: r.stage, op: r.op, missed });
     }, cellKey);
   }
 

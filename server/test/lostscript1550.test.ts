@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentTable } from '../src/core/content-table';
+import { buildEffectTables } from '../src/phase/effectcheck';
+import { stageActRefs } from '../src/phase/stageenable';
 import { tmpDataDir } from './helpers';
 import { DREAMS, LAST_DREAM, RUNS_WHILE, SHARED_OUT, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
@@ -157,6 +159,12 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
   const says = (id: string) => [...table.onDeathGlobals.get(id) ?? []].filter((g) => table.countsDeathOf(id, g)).sort().join(' ');
   assert.deepEqual(['skaal_hunter', 'skaal_tracker', 'bm_icetroll_fg_uni', 'bm_werewolf_skaal1a3', 'hels_assassin1', 'atronach_frost_bm'].map(says),
     ['huntersdead', 'trackersdead', 'krishcount trollsdead', 'skaalattack werewolfdead', 'helsassdead', 'deaddaedra']);
+  // Finding 1556: whom the line of a step places elsewhere itself. The two games' main quests, by name.
+  table.setPhaseRefs(scanned.refs);
+  const effects = buildEffectTables(scanned.refEffects);
+  const placed = ['a2_4_milogone:1', 'bm_draugr:20', 'bm_draugr:100'].flatMap((x) => stageActRefs(effects, (id) => table.phaseRefsOf(id), x.split(':')[0]!, Number(x.split(':')[1])));
+  assert.deepEqual(placed.map((r) => [r.target, r.op, r.to?.destCellKey]),
+    [['mehra milo', 'move', 'ministry of truth, holding cells'], ['korst wind-eye', 'move', '-20,23'], ['tharsten heart-fang', 'move', 'skaal village, the greathall']]);
   for (const c of SHARED_OUT) {
     let there = 0;
     for (const id of c.dead) {

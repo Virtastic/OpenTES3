@@ -697,7 +697,8 @@ export class ContentTable {
           const id = row.id.toLowerCase();
           let a = this.phaseRefsById.get(id);
           if (!a) this.phaseRefsById.set(id, (a = []));
-          a.push({ cellKey: cell, refKey: r, stages: this.phaseRefStages.get(`${lc}|${r}`) ?? [] });
+          const home = (row as { home?: unknown }).home; // finding 1556: this row is where a quest takes them
+          a.push({ cellKey: cell, refKey: r, stages: this.phaseRefStages.get(`${lc}|${r}`) ?? [], ...(typeof home === 'string' ? { home } : {}) });
         }
       }
     }
@@ -717,9 +718,9 @@ export class ContentTable {
   /** OT3-723: the phase refs some script Enables, per cell (phase/viewmirror.ts). */
   enableTargets(): ReadonlyMap<string, ReadonlySet<string>> { return this.phaseEnableRefs; }
   private phaseRefStages = new Map<string, string[]>();
-  private phaseRefsById = new Map<string, { cellKey: string; refKey: string; stages: readonly string[] }[]>();
+  private phaseRefsById = new Map<string, { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[]>();
   /** OT3-295: the phase-refs.json rows of one record id (lowercase), as written. */
-  phaseRefsOf(id: string): readonly { cellKey: string; refKey: string; stages: readonly string[] }[] {
+  phaseRefsOf(id: string): readonly { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[] {
     return this.phaseRefsById.get(id.toLowerCase()) ?? [];
   }
   /** OT3-277: display names from phase-quests.json / phase-cells.json (lowercased keys). */

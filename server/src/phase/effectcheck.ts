@@ -164,7 +164,11 @@ export interface EffectTables {
    *  derived as before. phase/stageenable.ts stageEnableRefs. */
   stageWriters: Map<string, string[]>;
   stageEnableSources: Map<string, Map<string, Set<string>>>;
+  /** Finding 1556: "quest:index" -> whom the dialogue line that writes the stage places elsewhere or takes away itself. */
+  stageActs: Map<string, StageAct[]>;
 }
+/** `to`: PositionCell's or Position's own arguments (x, y, z, angle, cell name). `sources`: the lines that do exactly this. */
+export interface StageAct { op: 'move' | 'disable'; target: string; to?: string[]; sources: Set<string> }
 
 export type JournalCmp = 'ge' | 'gt' | 'eq' | 'lt' | 'le' | 'ne';
 export interface JournalCond { quest: string; cmp: JournalCmp; value: number }
@@ -222,7 +226,7 @@ const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
   lock: ['lock'], unlock: ['unlock'], additem: ['additem'], removeitem: ['removeitem'],
 };
 
-type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; also?: unknown; via?: unknown; character?: unknown; source?: unknown };
+type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; also?: unknown; via?: unknown; character?: unknown; source?: unknown; cmd?: unknown; args?: unknown };
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
@@ -242,6 +246,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageEnables = new Map<string, string[]>();
   const stageEnableSources = new Map<string, Map<string, Set<string>>>();
   const stageWriters = new Map<string, string[]>();
+  const stageActs = new Map<string, StageAct[]>();
   for (const [k, v] of Object.entries(effects.writers ?? {})) {
     if (!Array.isArray(v)) continue;
     const ws = v.filter((w): w is string => typeof w === 'string' && w.length > 0 && w.length <= 256).map((w) => w.toLowerCase());
@@ -291,6 +296,16 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         let ss = bt.get(id);
         if (!ss) bt.set(id, (ss = new Set()));
         ss.add(e.source.toLowerCase());
+      }
+    }
+    if ((op === 'move' || op === 'disable') && l.quest !== undefined && l.index !== undefined && e.character !== true && e.unresolved === undefined
+      && none(e.when) && none(e.via) && none(e.also) && typeof e.source === 'string' && e.source.startsWith('info:') && e.target.toLowerCase() !== 'player') {
+      const to = op === 'move' && Array.isArray(e.args) ? e.args.map((x) => String(x).toLowerCase()) : undefined;
+      if (op === 'disable' || (to && (e.cmd === 'positioncell' || e.cmd === 'position') && to.length >= 4 && to.slice(0, 4).every((x) => Number.isFinite(Number(x))))) {
+        const sk = `${l.quest}:${l.index}`, target = e.target.toLowerCase(), all = stageActs.get(sk) ?? [];
+        const same = all.find((a) => a.op === op && a.target === target && a.to?.join('|') === to?.join('|'));
+        if (same) same.sources.add(e.source.toLowerCase());
+        else stageActs.set(sk, [...all, { op, target, ...(to ? { to } : {}), sources: new Set([e.source.toLowerCase()]) }]);
       }
     }
     if (e.implicit === true && (op === 'enable' || op === 'disable')) ownToggled.add(e.target.toLowerCase());
@@ -619,7 +634,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageFound, stageSpells, stageRaises, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, deathEndings, dreamStages, bodyStages, journeyStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageFound, stageSpells, stageRaises, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, deathEndings, dreamStages, bodyStages, journeyStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources, stageActs };
 }
 
 /** Finding 1000: one region's sky a stage gives: ModRegion's chances and ChangeWeather's weather, region lowercase. */

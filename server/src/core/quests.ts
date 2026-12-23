@@ -340,7 +340,8 @@ export interface QuestCtx {
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
    *  script's. */
-  stageReached?(player: Player, questId: string, idx: number, via?: 'dialogue' | 'script'): void;
+  /** `stored` (finding 1556): an earlier page left it behind, with nothing else its line did. */
+  stageReached?(player: Player, questId: string, idx: number, via?: 'dialogue' | 'script', stored?: boolean): void;
   /** Finding 1430: a human's page reports this stage, whatever becomes of it. */
   stageReported?(player: Player, questId: string, idx: number): void;
   /** OT3-717: a human's engine reports these global scripts started (accepted onto their doc). */
@@ -1548,7 +1549,7 @@ export class Quests {
     }, 'debounced');
     // OT3-676: the enables this stage's result script makes are this character's, whether or not
     // its engine reports them (a ref it holds enabled already reports nothing).
-    this.ctx.stageReached?.(player, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script');
+    this.ctx.stageReached?.(player, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script', body.get('stored') === true);
     // Finding 1261: the spells the line gives or takes come from the page up to three frames later. The record takes them
     // with the stage: once, or a spell its owner deleted since would come back.
     if (!regressing) {
