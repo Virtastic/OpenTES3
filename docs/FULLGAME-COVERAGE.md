@@ -235,6 +235,17 @@ times solo):
 The fit comes from main-quest and Fighters Guild plans. Tribunal and Bloodmoon plans have more
 script and kill steps, so they may run slower.
 
+### The same in the original
+
+Stages the matrix cannot reach because retail Morrowind cannot either. They are no gap of ours, and a plan that writes one by a
+hook proves nothing about it.
+
+- **tt_hassour 50:** the script that would write it at Dagoth Fovon's death (bill_tt_dagoth_fovon) is attached to nobody. He dies,
+  the journal stays at 10, and Tuls Valen's next line gives 100 because he counts the dead.
+- **tt_mawia 50:** the same with bill_tt_delvam_andarys, which nobody carries. Tharer Rotheloth counts Delvam Andarys among the dead and gives 100.
+- **cx_backpath 65:** Yagrum Bagarn's answer wants less than 200 points of health, and his line for exactly that health (from stage 25 on) always comes first.
+- **cx_backpath 60:** the answer wants 200 to 219 points, and the question before it is only asked from 220. Stages 50 and 55 are planned, with the health their lines want.
+
 ### The fast way first
 
 `run-quest-matrix.sh --fast` plays the same 772 plans through s2073 in about 3 to 5 hours for both modes
