@@ -49,7 +49,9 @@ async function world(t: test.TestContext, opts: { contentTable?: Record<string, 
   process.env.OMW_PHASE_TABLES = dataDir;
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PASS }, limits: { harness: true }, time: { scale: 0 }, ...(opts.economy ? { economy: opts.economy } : {}) } as never,
+    configOverride: { server: { password: PASS }, limits: { harness: true }, time: { scale: 0 },
+      // The peer here is this process too: a machine that stands still for 2.5 s (the default) let the server give up on an answer that was there.
+      economy: { containerSeedWaitMs: 60_000, ...opts.economy } } as never,
   });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
   t.after(async () => { await server.flush(); await server.close(); });
