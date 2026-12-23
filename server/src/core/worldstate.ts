@@ -5150,7 +5150,11 @@ export class WorldState {
         if (doc.containers[ref.key]?.gold === undefined) delete doc.containers[ref.key];
         this.cells.markDirty(cellKey);
       }
-      this.relayActor(cellKey, player.id, name, lToJs(body) as Record<string, JsLike>, ref.key);
+      // Finding 1482: the copy of an actor only quests bring in stands up for the next character, never for whoever killed it.
+      // Alone, their `dead` fact leaves no tag in the cell (dead and not brought in are the same to the simulator), so the
+      // event went to everybody: their kill got up on their screen, before its script could read the death.
+      this.relayActor(cellKey, player.id, name, lToJs(body) as Record<string, JsLike>, ref.key, cellKey,
+        { body: null, to: (p) => this.factsFor(p, this.phaseStream.judgeCell(cellKey, ref.key))?.[ref.key]?.t === 'dead' });
       return;
     }
     if (name === 'ActorCellChange') {
