@@ -3,7 +3,8 @@
 // OT3-2245: NO MONEY OUT OF A CRASH. A friend who helps with a quest stage that gives them nothing is paid 40 gold by
 // the server (core/helperrewards.ts). The stage, the ledger row that says "paid" and the coins are three writes, the
 // coins only once the friend's game has shown them. The process dies between any two of them: never paid twice.
-// (Dying while the coins are on the wire takes them, unless the friend's page is still there to report them.)
+// Nor lost: coins on the wire when it dies stay owed (core/owedgives.ts, findings 1381 and 1384) and are on the record at the
+// next sign-in, whether the friend's page is still there to report them or not.
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync } from 'node:fs';
@@ -83,8 +84,8 @@ async function again(t: TestContext, s: RunningServer, resend: boolean): Promise
   return back.gold();
 }
 
-for (const [when, resend, act, coinsAfter] of [
-  ['as the coins are on their way and the page closes too', false, async () => {}, 0],
+for (const [when, resend, act] of [
+  ['as the coins are on their way and the page closes too', false, async () => {}],
   ['as the coins are on their way, and the game reports them after it', true, async () => {}],
   ['after the report', true, async (b: Pal) => {
     report(b);
@@ -96,11 +97,11 @@ for (const [when, resend, act, coinsAfter] of [
     await until(() => paid(s, 'Bo') === 100 + HELPER_GOLD, 'declared');
     await s.flush();
   }],
-] as [string, boolean, (b: Pal, s: RunningServer) => Promise<void>, number?][]) {
-  test(`a crash ${when}: a helper's 40 gold is never there twice`, async (t) => {
+] as [string, boolean, (b: Pal, s: RunningServer) => Promise<void>][]) {
+  test(`a crash ${when}: a helper's 40 gold is there once`, async (t) => {
     const w = await helped(t);
     await act(w.bo, w.s);
     const { s } = await crash(t, w.dataDir);
-    assert.equal(await again(t, s, resend), 100 + (coinsAfter ?? HELPER_GOLD));
+    assert.equal(await again(t, s, resend), 100 + HELPER_GOLD);
   });
 }
