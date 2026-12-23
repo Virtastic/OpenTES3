@@ -5715,7 +5715,7 @@ export class WorldState {
       if (toCellKey !== cellKey && ref.kind === 'ref') { // OT3-1063 (finding 048)
         const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
         if (x !== undefined && y !== undefined && z !== undefined) await this.noteActorAway(cellKey, toCellKey, ref.key, { x, y, z, rotZ: finite(body.get('rotZ')) ?? 0 },
-          this.combatOf.has(ref.key) || this.chaseOf.has(ref.key));
+          this.combatOf.has(ref.key) || this.chaseOf.has(ref.key) || body.get('led') === true); // finding 2422: under a Command
       }
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
       this.blows.moved(ref.key, toCellKey);
@@ -5989,7 +5989,7 @@ export class WorldState {
       }
     }
     const homeDoc = await this.cells.get(home);
-    // Finding 1472: drawn off by a fight, and by nobody who had it walk along or left it somewhere before.
+    // Finding 1472: drawn off by a fight (finding 2422: or a Command spell), and by nobody who had it walk along or left it somewhere before.
     const drawn = to !== home && !this.followedBy.has(refKey) && (homeDoc.drawnOff?.[refKey] !== undefined || (fighting && homeDoc.awayActors?.[refKey] === undefined));
     if (drawn) (homeDoc.drawnOff ??= {})[refKey] = Date.now();
     else if (homeDoc.drawnOff) { delete homeDoc.drawnOff[refKey]; if (Object.keys(homeDoc.drawnOff).length === 0) delete homeDoc.drawnOff; }

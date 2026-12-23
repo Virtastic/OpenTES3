@@ -13,7 +13,7 @@ type World = Awaited<ReturnType<typeof questWorld>>;
 type Who = Awaited<ReturnType<World['join']>>;
 
 /** `b`, a stranger, has drawn N from its home CELL three cells east; `a` has not been there. `how`: what N was doing at the border. */
-async function drawn(t: test.TestContext, how: 'fight' | 'follow' | 'walk') {
+async function drawn(t: test.TestContext, how: 'fight' | 'follow' | 'walk' | 'command') {
   const was = WorldState.DRAWN_OFF_MS;
   WorldState.DRAWN_OFF_MS = 300;
   t.after(() => { WorldState.DRAWN_OFF_MS = was; });
@@ -29,7 +29,7 @@ async function drawn(t: test.TestContext, how: 'fight' | 'follow' | 'walk') {
   if (how === 'fight') w.peer.sendEvent('ActorAI', { ...here, combat: b.id });
   if (how === 'follow') { b.c.sendEvent('ActorAI', { ref: R(N), cellKey: CELL, follow: b.id }); await settle(200); }
   await go(b, FAR);
-  w.peer.sendEvent('ActorCellChange', { ...here, toCellKey: FAR, x: 3 * 8192 + 200, y: 100, z: 0, rotZ: 0 });
+  w.peer.sendEvent('ActorCellChange', { ...here, toCellKey: FAR, x: 3 * 8192 + 200, y: 100, z: 0, rotZ: 0, ...(how === 'command' ? { led: true } : {}) });
   await settle(300);
   /** The home cell as `p` is told of it on arriving: 'away' or 'home'. */
   const home = async (p: Who): Promise<string> => {
@@ -81,4 +81,14 @@ for (const how of ['follow', 'walk'] as const) test(`finding 1472: one who went 
   await settle(400);
   assert.equal(await w.home(w.a), 'away');
   assert.equal(w.told(), 0);
+});
+
+test('finding 2422: a quest\'s creature a stranger led away with a Command spell is at home for the next who comes, once the stranger is gone', async (t) => {
+  const w = await drawn(t, 'command');
+  assert.equal(await w.home(w.a), 'away', 'while the stranger is there with it, it stays there');
+  await w.go(w.a, '60,60');
+  await w.go(w.b, '40,40');
+  await settle(400);
+  assert.equal(await w.home(w.a), 'home', 'the stranger is gone');
+  assert.equal(w.told(), 2, 'every simulator takes it home');
 });

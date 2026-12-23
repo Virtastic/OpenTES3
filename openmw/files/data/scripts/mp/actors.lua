@@ -1213,7 +1213,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                         cellKey = cellKey, epoch = epoch, toCellKey = toCell,
                         x = pos.x, y = pos.y, z = pos.z,
                     }, obj)
-                    if body then mp.sendEvent('ActorCellChange', body) end
+                    if body then body.led = actors.isLed(obj); mp.sendEvent('ActorCellChange', body) end
                     leftHome[refKeyOf(obj)] = obj -- OT3-1063 (finding 048)
                 end
             else
@@ -1790,7 +1790,7 @@ function actors.departTick(now)
                         cellKey = cellKey, epoch = d.epoch, toCellKey = toCell,
                         x = pos.x, y = pos.y, z = pos.z,
                     }, obj)
-                    if body then mp.sendEvent('ActorCellChange', body) end
+                    if body then body.led = actors.isLed(obj); mp.sendEvent('ActorCellChange', body) end
                     leftHome[refKeyOf(obj)] = obj -- OT3-1063 (finding 048)
                     d.actors[key] = nil
                 end
@@ -3310,7 +3310,7 @@ end
 function actors.commandedBy(creature, masterId)
     local ok, held = pcall(function()
         for _, spell in pairs(types.Actor.activeSpells(creature)) do
-            if spell.caster and spell.caster.id == masterId then
+            if masterId == nil or spell.caster and spell.caster.id == masterId then
                 for _, e in ipairs(spell.effects) do
                     if string.lower(tostring(e.id)) == 'commandcreature' and (e.magnitudeThisFrame or 0) >= types.Actor.stats.level(creature).current then return true end
                 end
@@ -3319,6 +3319,12 @@ function actors.commandedBy(creature, masterId)
         return false
     end)
     return ok and held
+end
+-- Finding 2422: IT CROSSES A BORDER UNDER SOMEBODY'S COMMAND. The server files it as led off, and has it go home once
+-- whoever led it is gone (finding 1472's way for an enemy a runner drew off).
+function actors.isLed(obj)
+    local ok, led = pcall(function() return types.Creature.objectIsInstance(obj) and actors.commandedBy(obj, nil) end)
+    return ok and led or nil
 end
 function actors.summonsOf(master)
     local out = {}

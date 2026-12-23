@@ -29750,11 +29750,12 @@ do
     cellKeyOf = function(c) return c end,
     withAddr = function(b, o) b.ref = o.ref; return b end,
     mp = { sendEvent = function(n, d) sent[#sent + 1] = { name = n, data = d } end },
+    actors = { isLed = function(o) return o.led end },
   }
   local fn, err = excerpt(AC, '    local TELEPORT_GRACE_S = 2\n', "    -- OT3-268: each variant's pose joins", nil, nil, names)
   check('the left-cell loop is where this test expects it', fn ~= nil, tostring(err))
   if fn then
-    local fol = { ref = 'fargoth', count = 0, cell = '-2,-9', position = { x = 1, y = 2, z = 3 }, isValid = function() return true end }
+    local fol = { ref = 'fargoth', led = true, count = 0, cell = '-2,-9', position = { x = 1, y = 2, z = 3 }, isValid = function() return true end }
     local summon = { ref = 'skel', count = 0, cell = '-2,-9', position = { x = 0, y = 0, z = 0 }, isValid = function() return true end }
     cell.actors.f = { obj = fol, seen = 9.95 }
     cell.actors.s = { obj = summon, seen = 9.95, netId = 77 }
@@ -29770,6 +29771,7 @@ do
     check('the next frame it stands in the interior and ActorCellChange names it (the door-carried follower, s117)',
       ok and cc ~= nil and cc.ref == 'fargoth' and cc.toCellKey == "seyda neen, census and excise warehouse"
         and cc.cellKey == '-2,-9' and cc.x == 1, tostring(e))
+    check('finding 2422: and it says that somebody\'s Command led it over', cc ~= nil and cc.led == true)
     names.now = 12.5
     ok, e = pcall(fn)
     local del
@@ -38147,6 +38149,13 @@ do
   table.sort(names)
   check('finding 749: a creature under the avatar\'s Command comes along; not one too strong for it, another player\'s, or one only hit by it; a summon once',
     table.concat(names, ',') == 'scamp,wolf', table.concat(names, ','))
+  types.Creature = types.Creature or {}
+  local savedIs = types.Creature.objectIsInstance
+  types.Creature.objectIsInstance = function() return true end
+  local led = {}
+  for _, o in ipairs({ wolf, weak, theirs, other }) do led[#led + 1] = tostring(actors.isLed and actors.isLed(o) == true) end
+  check('finding 2422: led by anybody\'s Command that reaches its level, and by nothing else', table.concat(led, ',') == 'true,false,true,false', table.concat(led, ','))
+  types.Creature.objectIsInstance = savedIs
   -- Finding 1898: what the body summoned goes with the body, wherever it stands: the engine ends only what has a time to run
   -- (ActiveSpells::unloadActor), so the creature of a ring that summons for good stayed, one more at every login.
   local function goer(id) local o = { id = id, recordId = id, count = 1 }
