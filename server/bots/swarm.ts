@@ -30,6 +30,7 @@
 //                           mixed (40/40/20) or old-world (20/40/40), instead of the first stage of 120 quests, which changes nothing in
 //                           the world. Needs --tables and --plans FILE (plans.json of tools/quest-plans.mjs, best with --endings)
 //   --killers P (0) --victims V (3)  with --story: P of 100 have killed up to V of the people who live where the crowd stands
+//   --own-fights P (0)               with --story: P of 100 fights are against somebody who lives there, in the attacker's own world
 //   --pages N (0)           what a real page sends for the scripts it runs: N script variables that change every second. The
 //                           retail census says 1 in Balmora, 0 to 2 in the other towns, 17 to 32 in the worst dungeons
 //                           (orders to NPCs are not in it: no recording says how many a page gives). They go through the page's
@@ -228,13 +229,19 @@ export function census(tables: string): Census {
 
 // ------------------------------------------------------------------ the stand-in peer (its own process)
 
-interface FightAsk { bot: number; name: string; cellKey: string; ref: number }
+interface FightAsk { bot: number; name: string; cellKey: string; ref: number; own?: boolean }
 
 async function runPeer(): Promise<void> {
   const totals = newTotals();
   const world = census(str('tables'));
   const cells = new Map<string, { epoch: number; actors: { index: number; contentFile: number }[]; sets: Record<string, number>; refs: Record<string, string[]>; x: number; y: number; packed?: Buffer[] }>();
   const fights = new Map<number, FightAsk & { until: number; hp: number; hitters: number[]; deathNo: number }>();
+  // PRIVATE FIGHTS (--own-fights): the blow falls on somebody who lives there, so the simulator asks the server for a copy of them in the
+  // attacker's own world (ActorForkRequest) and plays the fight there. `vphase`: that world's name, read from the cell state (`variants`).
+  // The copy does not walk about by itself here: the simulator's extra poses are not in these numbers.
+  interface OwnFight { by: number; ref: { index: number; contentFile: number }; refKey: string; cellKey: string; ms: number; hp: number; until?: number; vphase?: string }
+  const own = new Map<number, OwnFight>(), ownWhy: Record<string, number> = {};
+  let people: { cellKey: string; refKey: string }[] = [], ownToken = 0, ownMost = 0;
   let link: Link | undefined, again = false;
   let deathNo = 0;
   const avatars = new Set<number>();
@@ -255,7 +262,15 @@ async function runPeer(): Promise<void> {
       if (c) { c.sets = (v['sets'] ?? {}) as Record<string, number>; c.packed = undefined; }
       l.event('ActorPhaseSetsApplied', { cellKey: String(v['cellKey']), gen: Number(v['gen']) });
     };
-    l.on['WorldCellState'] = (v) => { const c = cells.get(String(v['cellKey'])); if (c) { c.refs = (v['phaseRefs'] ?? {}) as Record<string, string[]>; c.packed = undefined; } };
+    l.on['ActorForkResult'] = (v) => {
+      const why = String(v['why']), f = own.get(Number(v['token']));
+      ownWhy[why] = (ownWhy[why] ?? 0) + 1;
+      if (f && why !== 'forked' && why !== 'already') own.delete(Number(v['token'])); // the blow lands on the one everybody sees, or nowhere: no fight here
+      else if (f) f.until = performance.now() + f.ms;
+    };
+    l.on['WorldCellState'] = (v) => {
+      for (const row of (v['variants'] ?? []) as { ref: string; phase: string; combat?: number }[]) for (const f of own.values()) if (f.cellKey === v['cellKey'] && f.refKey === row.ref && f.by === row.combat) f.vphase = row.phase;
+      const c = cells.get(String(v['cellKey'])); if (c) { c.refs = (v['phaseRefs'] ?? {}) as Record<string, string[]>; c.packed = undefined; } };
     l.on['AvatarState'] = (v) => { avatars.add(Number(v['id'])); };
     l.on['PlayerLeft'] = (v) => { avatars.delete(Number(v['id'])); };
     await l.join('simpeer-world', { system: true, login: again });
@@ -307,6 +322,15 @@ async function runPeer(): Promise<void> {
         fights.delete(f.ref);
       }
     }
+    if (t % 5 === 2) for (const [k, f] of own) {
+      const c = cells.get(f.cellKey);
+      if (!c) { own.delete(k); continue; }
+      if (!f.vphase || !f.until) continue;
+      const at = { ref: { __refnum: f.ref }, cellKey: f.cellKey, epoch: c.epoch, vphase: f.vphase };
+      f.hp = Math.max(1, f.hp - 1);
+      l.event('ActorStatsDynamic', { ...at, hp: { c: f.hp, b: 80 }, mp: { c: 10, b: 10 }, ft: { c: 60, b: 90 } });
+      if (performance.now() > f.until) { l.event('ActorDeath', { ...at, deathNo: 1, killedRecordId: `townsman_${f.ref.index}`, killerPlayerId: f.by, hitters: [f.by] }); own.delete(k); ownWhy['died'] = (ownWhy['died'] ?? 0) + 1; }
+    }
     if (t % 100 === 50) for (const [ck, c] of cells) if (c.actors.length) l.event('ActorSnapshot', { cellKey: ck, epoch: c.epoch,
       actors: c.actors.map((r, k) => ({ ref: { __refnum: r }, x: c.x + 1500 + (k % 6) * 900 + (t % 40) * 4, y: c.y + 1500, z: 100, rotZ: 0, dead: false, hp: 40 })) });
   };
@@ -319,11 +343,21 @@ async function runPeer(): Promise<void> {
       const f = m['f'] as FightAsk & { hitters: number[]; ms: number };
       const c = cells.get(f.cellKey);
       if (!c || !link) return;
+      const here = f.own ? people.filter((p) => p.cellKey === f.cellKey) : [];
+      if (here.length) {
+        const refKey = here[f.ref % here.length]!.refKey, [, i, n] = refKey.split(':').map(Number);
+        const token = ++ownToken, ref = { index: i!, contentFile: n! };
+        own.set(token, { by: f.hitters[0]!, ref, refKey, cellKey: f.cellKey, ms: f.ms, hp: 70 });
+        ownMost = Math.max(ownMost, own.size);
+        link.event('ActorForkRequest', { cellKey: f.cellKey, epoch: c.epoch, ref: { __refnum: ref }, recordId: `townsman_${i}`, playerId: f.hitters[0]!, hp: { c: 70, b: 80 }, token });
+        return;
+      }
       link.event('ActorAI', { cellKey: f.cellKey, epoch: c.epoch, ref: { __refnum: { index: f.ref, contentFile: 1 } }, combat: f.hitters[0]! });
       fights.set(f.ref, { ...f, until: performance.now() + f.ms, hp: 80, deathNo: 0 });
     }
-    if (m['t'] === 'count') Object.assign(totals, newTotals());
-    if (m['t'] === 'totals') process.send!({ t: 'totals', totals, closed: link?.closed ? [`the peer: ${link.closeInfo}`] : [], cells: cells.size, actors: [...cells.values()].reduce((a, c) => a + c.actors.length, 0),
+    if (m['t'] === 'people') people = m['people'] as typeof people;
+    if (m['t'] === 'count') { Object.assign(totals, newTotals()); for (const k of Object.keys(ownWhy)) delete ownWhy[k]; ownMost = own.size; }
+    if (m['t'] === 'totals') process.send!({ t: 'totals', own: { ...ownWhy, atOnce: ownMost, open: own.size }, totals, closed: link?.closed ? [`the peer: ${link.closeInfo}`] : [], cells: cells.size, actors: [...cells.values()].reduce((a, c) => a + c.actors.length, 0),
       sets: [...cells.values()].reduce((a, c) => a + Object.keys(c.sets).length, 0) });
     if (m['t'] === 'exit') { link?.ws.terminate(); setTimeout(() => process.exit(0), 50); }
   });
@@ -452,6 +486,7 @@ export class Player {
 const SPACING = num('spacing', 260);
 
 /** The mix: what a player does, and how often. Seconds between, per player (see docs/CAPACITY). */
+const OWN_FIGHTS = num('own-fights', 0);
 export const MIX = { walkFlip: 8, chat: 40, spells: 20, inventory: 15, progress: num('progress', 1), talk: num('talk', 45), hop: 60, fight: 60, trade: 150, item: 25, actives: 10 } as const;
 
 async function runBots(): Promise<void> {
@@ -514,6 +549,14 @@ async function runBots(): Promise<void> {
     } finally { p.busy = false; }
   };
   const fight = (p: Player): void => {
+    if (p.rand() * 100 < OWN_FIGHTS) { // against somebody who lives there: a fight in this player's own world, alone (nothing for the ledger, which counts the bench's foes)
+      const ms = 8000 + p.rand() * 6000, foe = p.foe = `own ${p.fights}`;
+      process.send!({ t: 'fight', f: { bot: p.plan.i, name: p.name, cellKey: p.cellKey, ref: p.plan.i * 1000 + p.fights++, hitters: [p.link.id], ms, own: true } });
+      p.busy = true;
+      setTimeout(() => { if (p.foe === foe) { p.foe = ''; p.busy = false; } }, ms + 1000);
+      count('own_fights');
+      return;
+    }
     const side = [p, ...p.party.filter((m) => m !== p && !m.busy && m.here && m.cellKey === p.cellKey)], hitters = side.map((m) => m.link.id);
     const ref = 5_000_000 + p.plan.i * 1000 + p.fights++;
     process.send!({ t: 'fight', f: { bot: p.plan.i, name: p.name, cellKey: p.cellKey, ref, hitters, ms: 8000 + p.rand() * 6000 } });
@@ -853,6 +896,7 @@ async function main(): Promise<void> {
     if (tables && num('age', 1) === 1) { const r = await host.ask({ t: 'age', file: resolve(tables, 'phase-quests.json'), spells: num('spells', 0),
       ...(has('story') ? { story: { plans: resolve(str('plans')), tables: resolve(tables), cells: [...new Set(groups.flatMap((g) => g.keys))], shares: { ...mix!, killers: num('killers', 0), victims: num('victims', 3) } } } : {}) }, 'age');
       if (r['stories']) console.log(`STORIES ${str('story')}: ${JSON.stringify(r['stories'])}`);
+      peer?.p.send({ t: 'people', people: r['people'] ?? [] } as never);
       for (const k of kids) k.p.send({ t: 'past', docs: r['docs'] } as never); }
     const parties = num('quiet-world', 0) === 1 ? [] : await Promise.all(kids.map((k) => k.ask({ t: 'parties' }, 'partied')));
     await Promise.all(kids.map((k) => k.ask({ t: 'go' }, 'going')));
@@ -893,10 +937,11 @@ async function main(): Promise<void> {
     const row = { bots, pages: PAGES, scriptClasses: classes, place: str('place', 'towns'), alive, wall: +wall.toFixed(1), cpuMsPerS: +cpu.toFixed(1), threadMsPerS: +thread.toFixed(1), msPerBotS: +(thread / bots).toFixed(3), probeUs: Math.round(probeUs), threadPerProbe: +(thread / probeUs).toFixed(4),
       usPerMsg: +((thread * 1000) / msgs).toFixed(2), inPerS: Math.round(all.inFrames / wall), outPerS: Math.round(all.outFrames / wall), kibOutPerS: Math.round(all.outBytes / wall / 1024),
       loopP50: +(z['p50'] as number).toFixed(1), loopP99: +(z['p99'] as number).toFixed(1), rssMb: Math.round((z['mem'] as NodeJS.MemoryUsage).rss / 1e6), heapMb: Math.round((z['mem'] as NodeJS.MemoryUsage).heapUsed / 1e6),
-      answerP95: pct(0.95), answerMax: byMs.at(-1), cells: pt?.['cells'], actors: pt?.['actors'], sets: pt?.['sets'], story: has('story') ? str('story') : 'none', phases: z['phases'], tally };
+      answerP95: pct(0.95), answerMax: byMs.at(-1), cells: pt?.['cells'], actors: pt?.['actors'], sets: pt?.['sets'], story: has('story') ? str('story') : 'none', phases: z['phases'], ownFights: pt?.['own'], tally };
     console.log(`SWARM bots=${bots} alive=${alive} place=${spec} pid=${pid} window=${wall.toFixed(1)}s parties=${parties.reduce((s, r) => s + (r['made'] as number), 0)} joins, cells=${String(pt?.['cells'])} actors=${String(pt?.['actors'])} tag sets=${String(pt?.['sets'])}`);
     { const ph = z['phases'] as Record<string, number>; // the crowd says nothing about people at different points of the story when nearly nobody has a world of their own
       console.log(`  own worlds     at most ${ph['wantedPerCell']} asked for in one cell, ${ph['heldPerCell']} held there, ${ph['heldInAll']} in all; ${ph['refused']} refused in the window (${ph['refusedSinceStart']} since the start), at most ${ph['without']} players without${ph['wantedPerCell']! < 5 ? ': HARDLY ANY, this run says nothing about a town full of different stories' : ''}`); }
+    if (OWN_FIGHTS) console.log(`  own fights     ${JSON.stringify(pt?.['own'])} (what the server answered to a blow at somebody who lives there)`);
     console.log(`  server cpu     ${cpu.toFixed(0)} ms/s, main thread ${thread.toFixed(0)} ms/s = ${(thread / 10).toFixed(1)} % of a core; ${(thread / bots).toFixed(2)} ms per bot-second, ${((thread * 1000) / msgs).toFixed(1)} us per message; the fixed probe took ${probeUs.toFixed(0)} us, so ${(thread * 1000 / probeUs).toFixed(0)} probes a second`);
     console.log(`  loop           p50 ${row.loopP50} ms p95 ${(z['p95'] as number).toFixed(1)} ms p99 ${row.loopP99} ms max ${(z['max'] as number).toFixed(0)} ms; rss ${row.rssMb} MB heap ${row.heapMb} MB`);
     console.log(`  answers        p50 ${pct(0.5)} ms p95 ${pct(0.95)} ms max ${byMs.at(-1)} ms of game time, ${ans.length} asked; first third ${mean(early)} ms, last third ${mean(late)} ms on average; `

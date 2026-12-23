@@ -176,7 +176,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number; spells?: numb
     const answer = { t: m.t, probeUs: probes.length ? (probed * 1000) / probes.length : NaN, probedMs: probed, cpuMs: (c.user + c.system) / 1000, threadMs: t ? (t.user + t.system) / 1000 : NaN,
       wall: performance.now(), elu: performance.eventLoopUtilization(elu).utilization,
       p50: loop.percentile(50) / 1e6, p95: loop.percentile(95) / 1e6, p99: loop.percentile(99) / 1e6, max: loop.max / 1e6, mem: process.memoryUsage(),
-      writes: { ...writes }, humans: server.roster.humanCount, ...(m.t === 'age' ? { docs: journals(), stories } : {}), ...(m.t === 'unmark' ? { phases: { ...phaseMost, refused: refusedPhases() - phaseRefusedAt, refusedSinceStart: refusedPhases() } } : {}), ...(m.t === 'gc' ? { queues: queues() } : {}) };
+      writes: { ...writes }, humans: server.roster.humanCount, ...(m.t === 'age' ? { docs: journals(), stories, ...(m.story ? { people: mixTables(m.story.tables).people.filter((p) => m.story!.cells.includes(p.cellKey)) } : {}) } : {}), ...(m.t === 'unmark' ? { phases: { ...phaseMost, refused: refusedPhases() - phaseRefusedAt, refusedSinceStart: refusedPhases() } } : {}), ...(m.t === 'gc' ? { queues: queues() } : {}) };
     // The window is over and its numbers are taken: stopping the profiler and writing it out stops this loop for seconds, which is no stop of the server's.
     if (m.t === 'unmark' && prof) {
       const r = await post<{ profile: unknown }>(prof, 'Profiler.stop');
