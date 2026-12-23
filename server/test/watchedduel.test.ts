@@ -14,8 +14,8 @@ type World = Awaited<ReturnType<typeof questWorld>>;
 type Who = Awaited<ReturnType<World['join']>>;
 const HR = { [HOME]: { [`c:${NPC}:0`]: 1 } };
 
-const pit = (t: test.TestContext) => questWorld(t, {}, {
-  storyKills: { [NAME]: [{ quest: QUEST, index: 50, from: 30 } as { quest: string; index: number }, { quest: 'hr_archmaster', index: 70, from: 50 } as { quest: string; index: number }] },
+const pit = (t: test.TestContext, place?: string) => questWorld(t, {}, {
+  storyKills: { [NAME]: [{ quest: QUEST, index: 50, from: 30, ...(place ? { place } : {}) } as { quest: string; index: number }, { quest: 'hr_archmaster', index: 70, from: 50 } as { quest: string; index: number }] },
   tables: { 'actor-homes.json': HR, 'phase-refs.json': { [HOME]: { [`c:${NPC}:0`]: { id: NAME, ops: ['move'] } }, [CELL]: { [`c:${NPC}:0`]: { id: NAME, ops: ['move'], home: HOME } } } } });
 const stage = async (p: Who, idx: number) => { p.c.sendEvent('JournalEntry', { questId: QUEST, index: idx }); await settle(150); };
 const bring = async (w: World, p: Who) => {
@@ -55,5 +55,23 @@ for (const [what, own, helps] of [['has not begun the quest', undefined, false],
       assert.equal(kills(b), 1, 'the kill was theirs too');
       assert.equal(w.fact(b, NPC, HOME)?.t, 'dead', 'and no second one stands at home');
     }
+  });
+}
+
+// Finding 1008: the victim's script writes the duel's stage only for a player who stands in the arena. Killed anywhere else beside a
+// friend at that very step he was dead for them too, and he never comes into the pit again.
+for (const [what, place, theirs] of [['somewhere else', 'vivec, arena pit', false], ['in the place his script asks for', CELL, true]] as const) {
+  test(`finding 1008: a friend at the duel's own step, and he is killed beside them ${what}`, async (t) => {
+    const w = await pit(t, place);
+    const a = await w.join('Ada'), b = await w.join('Bo');
+    await stage(a, 30);
+    await stage(b, 30);
+    await w.party(a, b);
+    await bring(w, a);
+    for (const p of [a, b]) w.server.roster.get(p.id)!.lastInputAt = Date.now();
+    await falls(w, a);
+    assert.equal(kills(a), 1);
+    assert.equal(kills(b), theirs ? 1 : 0);
+    assert.equal(w.fact(b, NPC, HOME)?.t === 'dead', theirs);
   });
 }

@@ -253,6 +253,23 @@ test('story kills: a stage below which the script returns at its top', () => {
   assert.deepEqual(k['gladiator']?.map((x) => [x.index, x.from]), [[90, undefined]], 'only for as long as the test it stands in holds');
 });
 
+// Finding 1008: a duel's stage is written only for a player who stands in the arena; the same death anywhere else writes nothing, or a failure.
+test('story kills: the place a player must stand in for the stage', () => {
+  const t = run([[
+    dial('Q_Duel', 4), info({ id: 'j10', index: 10 }), info({ id: 'j70', index: 70 }), info({ id: 'j80', index: 80 }), info({ id: 'j90', index: 90 }),
+    scpt('masterscript', 'begin masterscript\nif ( GetPCCell "Vivec, Arena" == 0 )\n  Return\nendif\nif ( OnDeath == 1 )\n  Journal Q_Duel 70\nendif\nend'),
+    record('CREA', [['NAME', z('master')], ['SCRI', z('masterscript')]]),
+    scpt('rivalscript', 'begin rivalscript\nif ( GetPCCell "The Pit" == 1 )\n  if ( OnDeath == 1 )\n    Journal Q_Duel 80\n  endif\nelse\n  if ( OnDeath == 1 )\n    Journal Q_Duel 90\n  endif\nendif\nend'),
+    record('CREA', [['NAME', z('rival')], ['SCRI', z('rivalscript')]]),
+    scpt('loosescript', 'begin loosescript\nif ( GetPCCell "The Pit" == 0 )\n  if ( OnDeath == 1 )\n    MessageBox "gone"\n  endif\nendif\nif ( OnDeath == 1 )\n  Journal Q_Duel 70\nendif\nend'),
+    record('CREA', [['NAME', z('loose')], ['SCRI', z('loosescript')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { index: number; place?: string }[]>;
+  assert.deepEqual(k['master']?.map((x) => [x.index, x.place]), [[70, 'vivec, arena']]);
+  assert.deepEqual(k['rival']?.map((x) => [x.index, x.place]), [[80, 'the pit'], [90, undefined]]);
+  assert.deepEqual(k['loose']?.map((x) => [x.index, x.place]), [[70, undefined]], 'a test that does not return says nothing about the rest');
+});
+
 // OT3-1063 finding 1273: Carnius asks after Hroldar's death from CO_9a 50 on. The row says so (`asks`), apart from `from`: the
 // death itself is still there later. The easiest line counts.
 test('story kills: from which stage on somebody asks after the death', () => {

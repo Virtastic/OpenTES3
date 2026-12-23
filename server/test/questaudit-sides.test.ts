@@ -259,6 +259,28 @@ test('finding 1007: a friend on the way keeps whom a later step of their quest n
   assert.deepEqual(lost.slice(0, 10), []);
 });
 
+// Finding 1008: nor a death their quest wants in one place only. The duels of Vivec's arena: the opponent's own script writes the
+// stage for a player who stands in the arena, and nothing brings a dead one there.
+const DUELS: [string, string, number][] = [
+  ['bolvyn venim', 'b5_venimhort', 30], ['bolvyn venim', 'hr_archmaster', 50], ['trebonius artorius', 'mg_guildmaster', 50], ['varus vatinius', 'il_grandmaster', 10], ['garding', 'hh_berosupport', 50],
+];
+test('finding 1008: a friend whose duel is still to come keeps an opponent who was killed anywhere else', { skip }, async () => {
+  const { t, table } = await data();
+  const spared = (who: string, friend: Record<string, number>, leader: Record<string, number>, where: string): boolean => table.storyGoesOnWith(who, friend, [leader], false, where);
+  for (const [who, quest, at] of DUELS) {
+    assert.equal(spared(who, { [quest]: at }, {}, 'balmora, council club'), true, `${who}, murdered elsewhere beside a friend at ${quest} ${at}`);
+    // Two on the same quest: nothing is written for either, so nothing is done yet. Garding's death out there is a failure of the quest (200), and theirs together (1288).
+    assert.equal(spared(who, { [quest]: at }, { [quest]: at }, 'balmora, council club'), who !== 'garding', `${who}: and by somebody on the same quest`);
+    assert.equal(spared(who, { [quest]: at }, { [quest]: at }, 'Vivec, Arena Pit'), false, `${who} in the pit: the duel is for both`);
+  }
+  // Two quests that both want Trebonius dead: the apology is content with him dead anywhere, the Arch-Mage's duel is not.
+  assert.equal(spared('trebonius artorius', { mg_guildmaster: 50 }, { ms_apologies: 10 }, 'vivec, guild of mages'), true);
+  assert.deepEqual([...new Set(Object.entries<any>(t.storyKills).flatMap(([who, rows]) => rows.filter((k: any) => k.place).map((k: any) => `${who} ${k.quest}:${k.index} ${k.place}`)))].sort(), [
+    'bolvyn venim b5_venimhort:50 vivec, arena pit', 'bolvyn venim hr_archmaster:70 vivec, arena pit', 'garding hh_berosupport:70 vivec, arena pit',
+    'rothis nethan hr_cowarddisgrace:70 vivec, arena', 'trebonius artorius mg_guildmaster:100 vivec, arena', 'varus vatinius il_grandmaster:100 vivec, arena pit',
+  ]);
+});
+
 test('finding 1288: a death that is somebody\'s failure stays with who caused it', { skip }, async () => {
   const { t, table } = await data();
   const spared = (who: string, mine: Record<string, number>, his: Record<string, number>): boolean => table.storyGoesOnWith(who, mine, [his]);

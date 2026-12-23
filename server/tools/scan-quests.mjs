@@ -1468,12 +1468,19 @@ export function parseScript(text) {
  * a stage of the same quest on (`GetJournalIndex Q >= 40`) carries `from: 40`: the death of an actor who falls earlier is lost.
  * So does one behind `if ( GetJournalIndex Q < 40 ) Return endif` (treboniusScript; finding 567).
  * Finding 1289: so is what follows its own `sethealth 0` in the same branch.
+ * Finding 1008: `place` is where the player must stand for it (`if ( GetPCCell "Vivec, Arena" == 0 ) Return`, or the branch asks for == 1).
  */
 export function killStages(text, ownActor, rewards = false) {
   const out = [];
   const stack = [[]]; // per if-frame: the actors whose death the current branch requires
   const froms = [{}]; // per if-frame: quest -> the lowest stage the branch asks for
   const early = [undefined]; // per if-frame: what holds after it when its first branch returns
+  const places = [{}]; // per if-frame: the cell name its branch asks for (`at`); of its own test, `not` and whether that branch returns
+  const placeIn = (line) => {
+    const m = line.match(/^(?:else)?if\s*\(?\s*getpccell\s*,?\s*"([^"]+)"\s*\)?\s*(==|=|!=|>)\s*([01])\s*\)?$/i);
+    if (!m) return {};
+    return ((m[2] === '==' || m[2] === '=') === (m[3] === '1')) ? { at: m[1].toLowerCase() } : { not: m[1].toLowerCase() };
+  };
   const lines = text.split(/\r?\n/);
   const fromIn = (line) => {
     const lows = {};
@@ -1502,20 +1509,24 @@ export function killStages(text, ownActor, rewards = false) {
     const outer = () => stack[stack.length - 2] ?? [];
     if (head === 'if') {
       stack.push([...stack[stack.length - 1], ...deadIn(line)]); froms.push(merge(froms[froms.length - 1], fromIn(line)));
+      places.push({ at: places.at(-1).at, ...placeIn(line) });
       const m = line.match(/^if\s*\(?\s*getjournalindex\s*,?\s*"?(\w+)"?\s*\)?\s*(<=?)\s*(\d+)\s*\)?$/i);
       early.push(m ? { below: { [m[1].toLowerCase()]: Number(m[3]) + (m[2] === '<=' ? 1 : 0) }, returns: false } : undefined);
       continue;
     }
-    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; froms[froms.length - 1] = merge(froms[froms.length - 2] ?? {}, fromIn(line)); if (early.at(-1)) early.at(-1).past = true; continue; }
-    if (head === 'else') { stack[stack.length - 1] = [...outer()]; froms[froms.length - 1] = { ...froms[froms.length - 2] }; if (early.at(-1)) early.at(-1).past = true; continue; }
+    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; froms[froms.length - 1] = merge(froms[froms.length - 2] ?? {}, fromIn(line)); if (early.at(-1)) early.at(-1).past = true; places[places.length - 1] = { at: places.at(-2)?.at, ...placeIn(line), not: undefined }; continue; }
+    if (head === 'else') { stack[stack.length - 1] = [...outer()]; froms[froms.length - 1] = { ...froms[froms.length - 2] }; if (early.at(-1)) early.at(-1).past = true; places[places.length - 1] = { at: places.at(-1).not ?? places.at(-2)?.at }; continue; }
     if (head === 'endif') {
       if (stack.length === 1) continue;
       stack.pop(); froms.pop();
       const e = early.pop();
       if (e?.returns) froms[froms.length - 1] = merge(froms[froms.length - 1], e.below);
+      const p = places.pop();
+      if (p.returns) places.at(-1).at = p.not;
       continue;
     }
     if (/^return\b/i.test(line) && early.at(-1) && !early.at(-1).past) early.at(-1).returns = true;
+    if (/^return\b/i.test(line) && places.at(-1).not) places.at(-1).returns = true;
     // Finding 1289: `sethealth 0` on itself is its death as well (ColonyFalco, once the poisoned arrow is in him: CO_12a 40).
     if (ownActor && /^sethealth\s*,?\s*0\s*$/i.test(line)) stack[stack.length - 1] = [...stack[stack.length - 1], ownActor];
     const need = stack[stack.length - 1];
@@ -1524,7 +1535,8 @@ export function killStages(text, ownActor, rewards = false) {
     const op = w[0]?.toLowerCase();
     if ((op === 'journal' || op === 'setjournalindex') && w[1] && /^-?\d+$/.test(w[2] ?? '')) {
       const from = froms[froms.length - 1][w[1].toLowerCase()];
-      for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]), ...(from > 0 && actor === ownActor ? { from } : {}) });
+      const place = places.at(-1).at;
+      for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]), ...(from > 0 && actor === ownActor ? { from } : {}), ...(place && actor === ownActor ? { place } : {}) });
     }
     const gift = rewards && line.match(/^"?player"?\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/i);
     if (gift) for (const actor of new Set(need)) out.push({ actor, reward: (gift[1] ?? gift[2]).toLowerCase() });
@@ -3950,10 +3962,12 @@ export function scan(files, opts = {}) {
   const storyKills = {};
   // Finding 1273: `asks`: the least stage of its quest at which somebody asks after the death. Not `from`: a death counted
   // by GetDeadCount is there whenever it happened, so an early kill is not lost; the quest only does not want it yet.
-  const addKill = (actor, quest, index, source, from, asks) => {
+  // Finding 1008: `place`: the stage is written only for a player who stands there. One road that asks for no place is enough.
+  const addKill = (actor, quest, index, source, from, asks, place) => {
     const list = (storyKills[actor] ??= []);
     const had = list.find((k) => k.quest === quest && k.index === index);
-    if (!had) { list.push({ quest, index, source, ...(from !== undefined ? { from } : {}), ...(asks > 0 ? { asks } : {}) }); return; }
+    if (!had) { list.push({ quest, index, source, ...(from !== undefined ? { from } : {}), ...(asks > 0 ? { asks } : {}), ...(place ? { place } : {}) }); return; }
+    if (had.place !== place) delete had.place;
     if (had.from !== undefined && !(from >= had.from)) { if (from === undefined) delete had.from; else had.from = from; } // the easiest road to the stage
     if (had.asks !== undefined && !(asks >= had.asks)) { if (asks > 0) had.asks = asks; else delete had.asks; }
   };
@@ -3979,7 +3993,7 @@ export function scan(files, opts = {}) {
   for (const [id, text] of db.scripts) {
     for (const k of killStages(text)) addKill(k.actor, k.quest, k.index, `script:${id}`);
     for (const obj of db.attached.get(id) ?? []) {
-      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from);
+      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from, undefined, k.place);
     }
   }
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
@@ -3987,7 +4001,10 @@ export function scan(files, opts = {}) {
   // it (60): the quest failed. `byDeath` has those a line of dialogue writes.
   for (const list of Object.values(storyKills)) for (const k of list) {
     const ends = quests[k.quest]?.branches ?? [];
-    if (k.source.startsWith('script:') && ends.includes(k.index) && ends.some((o) => o < k.index && !list.some((x) => x.quest === k.quest && x.index === o))) k.fails = true;
+    // Finding 1008: or one past what the same script writes in its one place (Garding: 70 in the pit, 200 anywhere else).
+    const better = (o) => o < k.index && !list.some((x) => x.quest === k.quest && x.index === o);
+    if (k.source.startsWith('script:') && ends.includes(k.index) && (ends.some(better)
+      || (!k.place && list.some((x) => x.place && x.quest === k.quest && x.source === k.source && x.index < k.index)))) k.fails = true;
   }
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
