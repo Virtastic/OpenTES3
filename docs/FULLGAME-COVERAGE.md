@@ -255,7 +255,11 @@ fast matrix has been made in a browser yet. State: the branch of about 05:45 UTC
   most came from who began the plan. One, tr_shrinedead 50, was a fault of the server: finding 1648.
 - **Leaks between the strangers:** none found in journals, gold and the stored facts of people and objects (5064 comparisons). 56 facts changed
   while their owner did nothing; all 56 are of a quest that character had taken a step of. In a second run of 303 plans six false facts were planted
-  (two shown, two dead, two hidden), and all six were reported. Items, moved people and copies of a fight were compared, but none was planted.
+  (two shown, two dead, two hidden), and all six were reported. **Not covered:** a quest that moves a person or puts an item into a chest or on a
+  body. The model never makes those (its run made 190 deaths, 18 hides and 517 shows, no move and no item), so it could not have found such a leak. Server tests
+  hold those two for single cases, not plan by plan: `relocate.test.ts` (who was moved stands in the new place for the mover, in the old one for
+  others), `questinventory.test.ts` and `crowdquests.test.ts` (a quest's gift is the character's own), `guildhouseplans.test.ts`
+  (everything a guild or house quest moves, shows or fills is listed as the character's own; it reads the tables and plays nothing).
 
 ### The same in the original
 
