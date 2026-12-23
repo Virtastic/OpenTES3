@@ -2291,8 +2291,14 @@ namespace MWMP
             const ESM::RefNum aRef = a.getCellRef().getRefNum();
             const bool fought = original.is<MWLua::Object>();
             const bool crime = !fought && (crimeArg.is<bool>() ? crimeArg.as<bool>() : true);
-            if (fought ? witnessCrimeId(original.as<MWLua::Object>().id(), aRef) != -1
-                       : mechanics->canCommitCrimeAgainst(v, a))
+            const int sawCrime = fought ? witnessCrimeId(original.as<MWLua::Object>().id(), aRef) : -1;
+            if (sawCrime != -1)
+            {
+                // Finding 1867: the copy saw what the original saw: the paid fine ends its fight too.
+                noteWitnessCrime(vRef, aRef, sawCrime, 0, 0);
+                addAvatarGrudge(vRef, aRef, avatarGrudge(original.as<MWLua::Object>().id(), aRef));
+            }
+            if (fought ? sawCrime != -1 : mechanics->canCommitCrimeAgainst(v, a))
                 noteForkAssault(vRef, aRef);
             bool setOnPcHitMe = !(byCreature.is<bool>() && byCreature.as<bool>());
             if (!stats.getAiSequence().isInCombat(a))

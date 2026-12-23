@@ -214,7 +214,10 @@ test('finding 1615: a blow at somebody who was fighting already is no assault, a
   const src = read('mwmp', 'luabindings.cpp');
   const fn = src.slice(src.indexOf('api["forkFirstBlow"]'), src.indexOf('api["forkFirstBlow"]') + 4500);
   srcMatch(fn, /const bool crime = !fought && /, 'no assault');
-  srcMatch(fn, /if \(fought \? witnessCrimeId\(original\.as<MWLua::Object>\(\)\.id\(\), aRef\) != -1\s*: mechanics->canCommitCrimeAgainst\(v, a\)\)\s*noteForkAssault\(vRef, aRef\);/, 'vanilla actorKilled');
+  srcMatch(fn, /const int sawCrime = fought \? witnessCrimeId\(original\.as<MWLua::Object>\(\)\.id\(\), aRef\) : -1;/, 'what the original saw');
+  srcMatch(fn, /if \(fought \? sawCrime != -1\s*: mechanics->canCommitCrimeAgainst\(v, a\)\)\s*noteForkAssault\(vRef, aRef\);/, 'vanilla actorKilled');
+  // Finding 1867: the copy knows it too, so the paid fine ends its fight.
+  srcMatch(fn, /if \(sawCrime != -1\)\s*\{[^}]*noteWitnessCrime\(vRef, aRef, sawCrime, 0, 0\);\s*addAvatarGrudge\(vRef, aRef, avatarGrudge\(original\.as<MWLua::Object>\(\)\.id\(\), aRef\)\);\s*\}/, 'finding 1867: the copy');
   srcMatch(fn, /bool setOnPcHitMe = !\(byCreature\.is<bool>\(\) && byCreature\.as<bool>\(\)\);/, 'a creature of the player is not the player (1616)');
   srcMatch(fn, /const bool peaceful = !fought && /, 'they fight on');
   // What the request says is the engine's own rule, the package half of canCommitCrimeAgainst: a guard on the way to arrest them too.
