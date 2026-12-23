@@ -25,6 +25,13 @@ test('the plan: once per half hour, and three times when nobody was looking; lig
   assert.deepEqual(plan({}), { retry: true, lighter: false, snap: false, why: 'device-lost' });
   assert.equal(plan({ message: 'DXGI_ERROR_DEVICE_HUNG (0x887A0006)' }).lighter, true);
   assert.equal(plan({ runMs: 3000 }).lighter, true);
+  // Finding 1774: the loss says itself that the memory ran out, however long the game had run: lighter at once, and never the card's fault.
+  for (const message of ['reason=1 ID3D12Device::CreateCommittedResource failed with E_OUTOFMEMORY (0x8007000E)', 'vkQueueSubmit failed with VK_ERROR_OUT_OF_DEVICE_MEMORY',
+    'Not enough memory left.', 'Out of memory', 'Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory)']) {
+    assert.deepEqual(plan({ message }), { retry: true, lighter: true, snap: false, why: 'rt-oom-lost' }, message);
+    assert.equal(plan({ message, hidden: true }).lighter, false, 'nobody saw it: as it was');
+  }
+  assert.equal(plan({ message: 'VK_ERROR_DEVICE_LOST' }).why, 'device-lost');
   assert.equal(plan({ runMs: 3000, hidden: true }).lighter, false, 'a hidden tab\'s loss says nothing about the GPU');
   assert.equal(plan({ rtMs: 4000 }).lighter, true, 'right after a target that did not fit');
   assert.equal(plan({ message: MISMATCH, runMs: 900 }).snap, true);

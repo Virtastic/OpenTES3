@@ -3169,15 +3169,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // fault: it may come OMW_GPU_RETRY_MAX times within the gap.
  // Finding 1515: WebGL2 comes after lighter graphics, not instead of them: when nothing lighter was tried yet (rec.lighter),
  // the second loss within the gap starts WebGPU lighter. Not for a fault that lighter graphics cannot cure (light: false).
+ // Finding 1774: a loss that says itself that the memory ran out is that too (another game started): lighter at once, never held against the card.
  // ctx: { message, runMs, hidden (or just woken), rtMs (since the last rt-oom, -1 none), rec ({ n, at, lighter }:
  // this tab's retries, each within the gap of the one before), now }. snap: the driver could not import the canvas's texture (omwCanvasSnap).
  var OMW_GPU_RETRY_GAP_MS = 30 * 60 * 1000, OMW_GPU_RETRY_MAX = 3;
  var OMW_GPU_STUCK_S = [20, 60]; // finding 1319 (gpuWatch)
+ var OMW_GPU_NO_ROOM = /out_?\s?of_?\s?(host_|device_)?memory|(not enough|insufficient) memory/i; // D3D12 and Vulkan, Firefox, Metal
  function omwGpuRetryRec(rec, now){ return rec && rec.n > 0 && now - rec.at >= 0 && now - rec.at < OMW_GPU_RETRY_GAP_MS ? rec : null; }
  function omwGpuLostPlan(ctx){
    var msg = String(ctx.message || ''), rec = omwGpuRetryRec(ctx.rec, ctx.now);
    var early = typeof ctx.runMs === 'number' && ctx.runMs >= 0 && ctx.runMs < OMW_GPU_LOST_EARLY_MS;
-   var full = ctx.rtMs >= 0 && ctx.rtMs < 10000;
+   var full = ctx.rtMs >= 0 && ctx.rtMs < 10000 || OMW_GPU_NO_ROOM.test(msg);
    var excused = !!rec && !!ctx.hidden && ctx.runMs >= OMW_GPU_LOST_EARLY_MS && rec.n < OMW_GPU_RETRY_MAX;
    var untried = !!rec && !excused && !rec.lighter && ctx.light !== false && rec.n < OMW_GPU_RETRY_MAX;
    return {
