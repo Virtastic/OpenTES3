@@ -139,6 +139,7 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | WebGPU default risks | [`webgpu-default-risks.md`](webgpu-default-risks.md) (pass 271: per-family risks, exclude firefox) | |
 | WebGPU readiness audit | [`webgpu-readiness-audit.md`](webgpu-readiness-audit.md) (pass 304: every player-visible WebGPU/WebGL2 gap ranked; must-fix: sync pipelines, telemetry parity counters, wgsl/texture misses, exclude firefox; proposed renderer-policy gate) | |
 | WebGPU coverage gaps | [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md) (pass 305: shader keys the corpus lacks + texture formats the bridge refuses, ranked with fixes) | notes |
+| **WebGPU: what is full** | [`../webgpu-engine/limits.md`](../webgpu-engine/limits.md): read before adding a varying to the object shaders (16 of 16 used) or a value to the frame's block (512 of 512 bytes) | current, 23 December |
 | WebGPU permutation scan | [`webgpu-permutation-scan.md`](webgpu-permutation-scan.md) (pass 306: retail NIF material tuples vs `OBJECT_MATERIALS`, missing keys ranked, unit-number bug, corpus cost) | notes |
 | WebGPU non-object coverage | [`webgpu-coverage-nonobject.md`](webgpu-coverage-nonobject.md) (pass 307: terrain/water/sky/groundcover/spell VFX/post keys vs permutations.mjs, ranked, exact keys) | notes |
 | Next fidelity wins | [`next-fidelity-wins.md (pass 275: now DECISIONS-PENDING rows 33-37)`](next-fidelity-wins.md) (pass 274: top 5 after the hotfix-15 five; PBR-lite + generated maps need the materials call_once warm fix first) | |

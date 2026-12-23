@@ -15,6 +15,9 @@ on every card, a strong one too.
 | largest uniform block | 2,640 bytes | 65,536 bytes |
 | storage buffers a stage | 0 | 8 |
 
+Counted again on 23 December (1,428 shaders, 1,344 programs, tip `22e25f39d`): 16 of 16 values, 14 textures, 8 attributes, 4 blocks
+and 2,640 bytes, as above.
+
 **Do not add a varying to `objects.vert` / `objects.frag` without taking one away.** Three vertex shaders use all 16. The one
 with every map has: vertex colour, two shadow coordinates, the clip distance, five texture coordinates (diffuse, glow,
 environment, normal, gloss), view position, normal, tangent, the sky direction of PBR-lite, and `normalToViewMatrix`, a
@@ -26,6 +29,15 @@ One too many does not go unseen: the shader bake stops (`wgsl-prep.mjs pairLocat
 
 **Where there is room if one is needed** (not done): `passClipDist` is one float and fits into the free fourth part of
 `passViewPos`. That gives one place back in every one of them.
+
+**The block of the frame's values is full too: 512 of 512 bytes** (`wgsl-prep.mjs FRAME_BLOCK`: matrices of the view and the
+shadows, sun, fog, screen, near and far). This one is our own limit, not the card's, and nothing stops the build but the test that
+expects 512 (`webgpu-wgsl.test.ts`). Offsets go in steps of 256, so one more float makes every copy of the block 768 bytes, a
+third of it empty, and each camera pass writes at least one. What to do with a new value:
+
+- **One object or one effect may have its own** (`webDayCap` on a spell, `alphaRef`, a material): do not put it in the frame's block.
+  Without an entry there it lands in the block of its shader stage, which every draw fills from its own state.
+- **The same for the whole picture:** put it in the free fourth part of a vector that is there already, or take a member out.
 
 To measure again: bake, then `node wasm-build/webgpu/tintcheck.mjs [bake dir]`, and the same with `--firefox`: every program as
 a pipeline on a device with the default limits.
