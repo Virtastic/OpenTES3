@@ -68,8 +68,7 @@ for (const how of ['leaves by a door or Recall', 'closes the page', 'the server 
     await replayed(a, 'it dies again');
     await stage(w, a, 90); // the script wrote what it would have written
     assert.equal(row(w, a)?.done, true);
-    await settle(1800);
-    assert.ok(eventsOf(a.c, 'ObjectEnabled').some((b) => isX(b) && b['enabled'] === false), 'and the body goes again');
+    await until(() => eventsOf(a.c, 'ObjectEnabled').some((b) => isX(b) && b['enabled'] === false), 'and the body goes again');
     clear(a);
     await w.walk(a, FAR); await w.walk(a, CELL);
     await settle(1200);
