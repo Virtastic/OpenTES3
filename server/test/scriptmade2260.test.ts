@@ -5,7 +5,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { TestClient } from './helpers';
-import { madeOrder, withMade, type MadeOrder } from '../src/core/scriptmade';
+import { madeOrder, noteMade, withMade, type MadeOf, type MadeOrder } from '../src/core/scriptmade';
 import { groupWorld, settle, until, contentRef, eventsOf, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
 
 const X = 'c:50:1', FAR = '6,6', DUEL = 'karrodmovement', HIS = 'karrodscript';
@@ -143,4 +143,19 @@ test('finding 2260: the list', () => {
   assert.equal(madeOrder('stat', { stat: 'health', op: 'mod', value: -100 }, 's'), undefined, 'the bars come with the body');
   assert.equal(madeOrder('stat', { stat: 'speed', op: 'mod', value: -10 }, '@dialogue:x'), undefined, 'a line can be said again');
   assert.equal(madeOrder('aisetting', { setting: 'fight', op: 'set', value: 100 }, 's'), undefined);
+});
+
+test('finding 2260: a visit to the vampires between the bribe and the duel does not push him out; the dead make room', () => {
+  const doc: { madeOf?: MadeOf } = {}, dead = new Set<string>();
+  const note = (k: string): boolean => noteMade(doc, (fn) => fn(doc), k,
+    { kind: 'stat', cellKey: CELL, ref: contentRef(50) as never, args: { stat: 'restoration', op: 'mod', value: 75 }, script: 's' } as never, (r) => dead.has(r));
+  note(X);
+  for (let i = 0; i < 23; i++) note(`c:${900 + i}:0`);
+  assert.equal(doc.madeOf?.[X]?.length, 1, 'three clans seen, nobody killed');
+  assert.equal(Object.keys(doc.madeOf!).length, 24);
+  for (let i = 0; i < 22; i++) dead.add(`c:${900 + i}:0`);
+  note('c:990:0');
+  assert.deepEqual(Object.keys(doc.madeOf!).sort(), [X, 'c:922:0', 'c:990:0'].sort(), 'whoever is dead for them');
+  for (let i = 0; i < 200; i++) note(`c:${2000 + i}:0`);
+  assert.equal(Object.keys(doc.madeOf!).length, 64, 'bounded');
 });

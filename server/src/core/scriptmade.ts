@@ -11,7 +11,9 @@ import { BASE_STATS, type OrderInput } from './scriptorders';
 export interface MadeOrder { kind: 'stat' | 'spell' | 'werewolf'; args: Record<string, string | number | boolean>; script: string }
 /** Ref key -> what this character's scripts made of the actor, oldest first. */
 export type MadeOf = Record<string, MadeOrder[]>;
-const MAX_ACTORS = 8, MAX_ORDERS = 48;
+/** All that change themselves in this way in the retail data are about 60, 23 of them vampires of the three clans: a visit there must not
+ *  push out whoever is still to be fought. The dead make room first, so the list stays short. */
+const MAX_ACTORS = 64, MAX_ORDERS = 48;
 
 /** The order as it is kept; undefined = not one that a copy made from the record would lack. A line of talk can be said again. */
 export function madeOrder(kind: string, args: Record<string, JsLike>, script: string | undefined): MadeOrder | undefined {
@@ -42,8 +44,9 @@ export function withMade(list: readonly MadeOrder[], o: MadeOrder): readonly Mad
   return same ? list : list.filter((_, i) => i !== at);
 }
 
-/** Writes it on the character's record; false = nothing changed. */
-export function noteMade(doc: { madeOf?: MadeOf } | undefined, update: (fn: (doc: { madeOf?: MadeOf }) => void) => void, refKey: string, o: OrderInput): boolean {
+/** Writes it on the character's record; false = nothing changed. `dead`: that one is dead for this character. */
+export function noteMade(doc: { madeOf?: MadeOf } | undefined, update: (fn: (doc: { madeOf?: MadeOf }) => void) => void, refKey: string, o: OrderInput,
+  dead: (refKey: string) => boolean): boolean {
   const m = doc && madeOrder(o.kind, o.args, o.script);
   if (!m) return false;
   const had = doc.madeOf?.[refKey] ?? [], next = withMade(had, m);
@@ -51,7 +54,10 @@ export function noteMade(doc: { madeOf?: MadeOf } | undefined, update: (fn: (doc
   update((d) => {
     const all = (d.madeOf ??= {});
     if (next.length === 0) delete all[refKey]; else {
-      if (all[refKey] === undefined && Object.keys(all).length >= MAX_ACTORS) delete all[Object.keys(all)[0]!];
+      if (all[refKey] === undefined) {
+        for (const k of Object.keys(all)) if (dead(k)) delete all[k];
+        if (Object.keys(all).length >= MAX_ACTORS) delete all[Object.keys(all)[0]!];
+      }
       all[refKey] = [...next];
     }
     if (Object.keys(all).length === 0) delete d.madeOf;

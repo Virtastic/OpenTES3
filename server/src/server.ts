@@ -4325,7 +4325,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   world.onQuestFight = calledOut;
   world.scriptMade = { // finding 2260
-    note: (p, o) => { noteMade(playerStore.getCached(p.charId), (fn) => playerStore.update(p.charId, fn), o.ref.key, o); },
+    note: (p, o) => { noteMade(playerStore.getCached(p.charId), (fn) => playerStore.update(p.charId, fn), o.ref.key, o,
+      (k) => Object.values(factsOf(p.charId) ?? {}).some((refs) => layer(refs[k], 'dead') !== undefined)); },
     of: (c, refKey) => playerStore.getCached(c)?.madeOf?.[refKey],
   };
   const leftDead = new LeftDead({ // finding 1464
