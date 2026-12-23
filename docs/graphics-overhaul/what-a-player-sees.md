@@ -41,8 +41,8 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 | No red flash when hit, if the computer asks for reduced motion | yes | yes | yes | yes | read and tested, no picture |
 | Friends drawn far away, at most | 8 | 24 | 24 | 256 | measured on low |
 
-**In the build, no picture yet, so not for the notes:** larger moons (all), more small stars (all but low), sharper clouds at the horizon, chimney smoke in the light of the hour, light on the bottom, foam in a storm, sun rays (high), smoother edges (high), soft shade in corners (medium, high), people who stretch and look around, clean ghosts, sun on the water in Mournhold.
-**Never in the notes:** shadows under feet and posts, fine grain, warmer faces (seen, but nobody notices them); "shadow edges no longer shiver" (s2226 on the final build decides).
+**In the build, no picture yet, so not for the notes:** larger moons (all), more small stars (all but low), sharper clouds at the horizon, chimney smoke in the light of the hour, light on the bottom, foam in a storm, sun rays (high), soft shade in corners (medium, high), people who stretch and look around, clean ghosts, sun on the water in Mournhold.
+**Never in the notes:** shadows under feet and posts, fine grain, warmer faces, smoother edges (seen, but nobody notices them); "shadow edges no longer shiver" (s2226 on the final build decides).
 
 ## What is off and waits for the maintainer
 

@@ -118,6 +118,8 @@ How trees and candles look also depends on the files that go live with the relea
 
 **Shadow edges while the sun moves** (step `shadowedge`, s2226, `65b8c54f`, high, 18:59 UTC): the run says 0.00%, but it was blind, because the shadow there is only 7 to 11 of 255 darker. Followed by hand near 16:00, the edge jumps back 2 to 5 picture points, as in finding 2162, whose mend this build does not have. Faint in this view. **Never say that shadow edges stand still** before the final build has been measured.
 
+**Smooth edges** (step `smaa`, s2009, `65b8c54f`, high, WebGPU, 19:32 to 19:38 UTC): roofs, trees, fence, leaves and night compared at four and five times their size. Leaves against the sky have the same stairs with and without; 0.5 to 1.4% of the points differ by more than 8 of 255, part of that people who walked. Nothing is worse. **No claim: nobody can see it.** The sixth pair (hair) is void: the second picture is under water. Its first picture shows a jagged black band across the street of Seyda Neen, with `smaa` off, so that pass is not its cause.
+
 The step `rainlite` is marked FAIL by its own checks only: the camera stood 15 units beside its mark, and an empty sea has too few colours for the rule "is this a scene".
 
 **Bad weather on WebGL 2** (step `weather2`, s2205, `65b8c54f`, 18:24 UTC): rain, thunder, ash and blizzard on low and on high. **The land, houses, trees and water are there in all eight pictures.** The line "bad weather on the older graphics system no longer hides the whole land" holds. The step is marked FAIL on high only because it asks for the shape of the clear picture, and there the clear one has hard sun shadows that no bad weather has.
