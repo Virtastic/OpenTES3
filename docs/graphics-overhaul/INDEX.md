@@ -34,7 +34,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 | Gestures of people; the dead, open doors, archers; a friend's magic; ground wet on arrival | OT3-2663; -2679, -2695, -2705; -2680, -2681, -2684; -2850 | tonight, s2571, s2187, s2197, s2198 |
 | Moons in the original's size | OT3-2660 | any clear night picture with a moon in view |
 | The water's bottom fogged once | OT3-1541 | step `seafog`, only if the card is free |
-| **No picture is booked:** the dark rim round the own arms (OT3-2942), sun on Mournhold's water (OT3-2699), sharper clouds at the horizon (OT3-1292), the dry seabed after rain (OT3-2556), the figure in the inventory with a torch, without the sky's shine and with smooth edges (OT3-2871, -2527, -1519) | | look for them in pictures taken for something else: a storm film (seabed), s2205 with `S2205_STATES=all` (inventory) |
+| The dark rim round the own arms; sun on Mournhold's water; sharper clouds at the horizon; the dry seabed in rain; the figure in the inventory (armour, edges, and `?peoplecap=1` with a torch) | OT3-2942; -2699; -1292; -2556; -2527, -1519, -2871 | s2215, written for them, tonight if there is room |
 
 ### Merged and off, waiting for a yes
 

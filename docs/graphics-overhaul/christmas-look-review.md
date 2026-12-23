@@ -21,7 +21,7 @@ The questions themselves, with good and bad signs, are in `~/opentes3-work/pictu
 | 5 fewer rings in rain | `rainlite`, off | low | low, about 16:45 | saves 7 ms of GPU with half a screen of sea in rain (computed, UHD 620) |
 | 5b earlier haze | `lowfog`, off | low | low, about 19:25 | 0: a few additions (read) |
 | 5c dark rooms keep their shape | `roomshape`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | 0: two colours when a room loads (read) |
-| 5d lava lights the rock | `lavalight`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | 0 outside 47 rooms; in them a few more light sums, **not measured** (the low pair prints a frame time) |
+| 5d lava lights the rock | `lavalight`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | **cost unknown, 47 rooms**: a few more light sums in them, nothing anywhere else (read); the low pair prints a frame time |
 | 5e torch in the hand | `peoplecap`, off | all | high, about 15:15; low only computed: half of the holder's skin is burnt out there as well | 0: one shared uniform (read) |
 | 5f wind | `wind`, off | all | films on low, about 16:50 | GPU 0.1 to 0.15 ms on mid and high (estimate); low is timed in the same run |
 
