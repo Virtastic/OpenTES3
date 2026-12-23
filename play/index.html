@@ -3032,6 +3032,14 @@ function omwPinnedUserSettings(txt, webgpu){
   });
   return { txt: out.join('\n'), removed: removed };
 }
+function omwNoAutosave(txt){ // finding 2080: without the player's own [Saves] autosave, online
+  var section = '';
+  return String(txt || '').split('\n').filter(function(line){
+    var h = /^\s*\[([^\]]+)\]/.exec(line);
+    if (h) section = h[1].trim();
+    return !(section === 'Saves' && /^\s*autosave\s*=/.test(line));
+  }).join('\n');
+}
 var OMW_VIEW_MAX = 24576; // the highest tier's viewing distance; the slider in Options ends there too (viewdistancecap2079.test.ts)
 function omwSavedView(txt, tierVd, killed){
   // Finding 2079: the Options slider went to 81920 units, ten cells on every side: a load then reads 960 cells where the high
@@ -7098,6 +7106,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    }
                  }
                } catch(e){ append('[cfg pin err] '+e,'err'); }
+               // Finding 2080: online the server keeps the save, so a saved "autosave when resting" only brought a refusal at
+               // every Rest. The page's own autosave = false stands again.
+               try {
+                 var ucfgS = __userRoot + '/config/openmw/settings.cfg';
+                 if (ENV.OPENMW_MP_URL && FS.analyzePath(ucfgS).exists) {
+                   var tS = FS.readFile(ucfgS, {encoding:'utf8'}), nS = omwNoAutosave(tS);
+                   if (nS !== tS) { FS.writeFile(ucfgS, nS); append('[cfg] saved autosave dropped (online)'); }
+                 }
+               } catch(e){ append('[cfg autosave err] '+e,'err'); }
                // Finding 2079: a saved viewing distance no tier has, or one the last run died with.
                try {
                  var ucfgV = __userRoot + '/config/openmw/settings.cfg';

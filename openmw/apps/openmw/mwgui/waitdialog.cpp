@@ -234,7 +234,8 @@ namespace MWGui
         if (enemyCameSince())
             return;
 
-        if (Settings::saves().mAutosave) // autosaves when enabled
+        // autosaves when enabled; online the server keeps the save, and asking for one only brings a message (finding 2080)
+        if (Settings::saves().mAutosave && !MWMP::isClient())
             MWBase::Environment::get().getStateManager()->quickSave("Autosave");
 
         MWBase::World* world = MWBase::Environment::get().getWorld();
