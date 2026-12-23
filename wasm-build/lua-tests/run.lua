@@ -36608,6 +36608,32 @@ do
   check('finding 1782: caught again: three kept, three of the new one', mods.strength == 6, mods.strength)
   over(); idn.corprusTick()
   check('finding 1782: ...and five kept', mods.strength == 5 and select(2, sent()).k == 5, mods.strength)
+  -- Review of 1782: what happened to the disease since the last look, a second apart, counts too.
+  login({}); login({ w = 3, next = 200 })
+  add(1); state.worsenings = 4 -- a day passed while the line was cut: nobody looked
+  pcall(idn.applyRecord, {}) -- the login's first half: the rebuild below ends the disease
+  login({ w = 4, next = 224 })
+  check('finding 1782: a worsening while the line was cut is not left on the body', mods.strength == 5, mods.strength)
+  over(); catch(); idn.corprusTick() -- a death ends it, the spellbook starts it again at once
+  told = select(2, sent())
+  check('finding 1782: a death ends the disease between two looks: four stay, a new one runs', mods.strength == 5 and told.w == 0 and told.k == 4,
+    mods.strength .. '/' .. tostring(told.w) .. '/' .. tostring(told.k))
+  login({ w = 0, next = 24, k = 4 })
+  check('finding 1782: ...and a login changes nothing', mods.strength == 5, mods.strength)
+  login({ w = 3, next = 200 })
+  do -- the harm is not declared by a corpse, so its count must not be either: a reload just then kept the harm for good
+    local A, n = env.types.Actor, #env.calls.events
+    local wasDead = A.isDead
+    A.isDead = function() return true end
+    over()
+    local okP = pcall(idn.progressionTick, 1e6)
+    local said = 0
+    for i = n + 1, #env.calls.events do if env.calls.events[i].name == 'PlayerCorprus' then said = said + 1 end end
+    A.isDead = wasDead
+    check('finding 1782: a corpse does not say the disease is over', okP and said == 0, tostring(okP) .. '/' .. said)
+    catch(); idn.corprusTick()
+    check('finding 1782: ...the one who stands up again does', select(2, sent()).k == 3 and mods.strength == 4, tostring(select(2, sent()).k))
+  end
   local rec = { spells = { 'fireball' }, corprus = { w = 4, next = 200, k = 1 }, stats = { attributes = { speed = 40, speed_damage = 6, luck_damage = 2 } } }
   if idn.corprusEnded then idn.corprusEnded(rec) end
   check('finding 1782: a disease taken from the record keeps its share and gives back its harm',
@@ -36622,7 +36648,7 @@ do
   local idSrc = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   check('finding 134: wired (progression tick, restore, engine bindings)',
-    idSrc:find('identity.corprusTick() -- OT3-1598', 1, true) ~= nil and idSrc:find('identity.applyCorprus(record.corprus)', 1, true) ~= nil
+    idSrc:find('if not held then identity.corprusTick() end -- OT3-1598', 1, true) ~= nil and idSrc:find('identity.applyCorprus(record.corprus)', 1, true) ~= nil
     and lb:find('api["corprusState"]', 1, true) ~= nil and lb:find('api["setCorprusState"]', 1, true) ~= nil)
   package.loaded['scripts.mp.identity'] = nil
 end

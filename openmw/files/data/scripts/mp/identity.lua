@@ -1550,7 +1550,7 @@ function identity.progressionTick(now)
     end
     identity.reportBooks() -- Skill books read (OT3-16)
     identity.reportPowers() -- OT3-1596 (finding 132)
-    identity.corprusTick() -- OT3-1598 (finding 134)
+    if not held then identity.corprusTick() end -- OT3-1598 (finding 134); finding 1782: with the harm above, or not at all
     identity.reportStolen() -- OT3-505
     -- Spellbook add/remove diff on the same 1 s cadence.
     identity.spellbookTick()
@@ -2099,6 +2099,13 @@ local function corprusShares(effect) -- attribute -> points of one share
     end)
     return out
 end
+-- What the engine has now, against the last look: gone, or begun anew with fewer worsenings (a death ends every effect and
+-- the spellbook starts the disease again at once): the shares of the one that ended lie on the body.
+function identity.corprusSeen(st)
+    local body, w = corprus.body, type(st) == 'table' and tonumber(st.worsenings) or nil
+    if body.w > (w or 0) then corprus.kept, body.left = corprus.kept + body.w, body.left + body.w end
+    body.w = w or 0
+end
 -- The rebuild ends the disease (or has ended it already): bring the shares on this body to the character's own.
 local function layCorprusKept(kept, st)
     local body = corprus.body
@@ -2128,7 +2135,7 @@ end
 -- This engine's own count, in the record's shape (keepLiveExtras).
 function identity.corprusLive(st)
     local running = type(st) == 'table'
-    local k = corprus.kept + (running and 0 or corprus.body.w)
+    local k = corprus.kept
     if not running and k == 0 then return nil end
     return { w = running and st.worsenings or nil, next = running and st.next or nil, k = k > 0 and k or nil }
 end
@@ -2163,10 +2170,8 @@ function identity.corprusTick()
     local cur = nil
     if type(st) == 'table' and type(st.worsenings) == 'number' and type(st.next) == 'number' then
         cur = { w = st.worsenings, next = st.next }
-        corprus.body.w = st.worsenings
-    elseif corprus.body.w > 0 then -- finding 1782: cured
-        corprus.kept, corprus.body.left, corprus.body.w = corprus.kept + corprus.body.w, corprus.body.left + corprus.body.w, 0
     end
+    identity.corprusSeen(cur and st) -- finding 1782
     local fp = (cur and (cur.w .. '@' .. cur.next) or 'none') .. '+' .. corprus.kept
     if corprus.kept > 0 then cur = cur or {}; cur.k = corprus.kept end
     if fp == last.corprus then return false end
@@ -2393,6 +2398,10 @@ end
 function identity.applyRecord(record)
     restoring = true
     recordTaken = true -- OT3-987: the look goes out after this restore, with the record's name
+    if mp.corprusState then -- finding 1782: it may have worsened while the line was cut; the rebuild below ends it
+        local okC, st = pcall(mp.corprusState)
+        if okC then identity.corprusSeen(st) end
+    end
     local live = record.sameEngine and liveSheet() or nil -- finding 556: before the rebuild below
     local late = lateRaises(record.raises) -- finding 1381
     if live then

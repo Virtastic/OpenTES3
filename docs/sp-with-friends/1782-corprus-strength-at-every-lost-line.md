@@ -19,7 +19,12 @@
 - **Fix (OT3-2955):** the page counts the worsenings of diseases that have ended (`k`, stored with the character beside the running count) and
   what lies on its own body. A restore brings the body to the character's number, up or down. A record whose disease is gone gives back the
   harm and keeps the gain.
-- **Proof:** eleven checks in the Lua runner against a model of the engine's rule (eight of them failed on the old code: 7 points for 4),
+- **Second step (review):** the count was the one of the last look, up to a second old, and nobody looks while the line is down. A worsening in
+  between was left on the body (four worsenings: 6 points, then one more each time it happened). The restore now asks the engine first. A death
+  ends the disease and the spellbook starts it again at once, so fewer worsenings than at the last look means that the earlier ones have
+  ended (they were lost from the count: 10 points for 5 after the next login). A corpse does not declare its attributes (finding 063), so it does
+  not declare the count either: a page closed just then left the harm of the ended disease in the record with nothing to explain it.
+- **Proof:** eleven checks in the Lua runner against a model of the engine's rule (eight of them failed on the old code: 7 points for 4), five more for the second step (all failed on the first),
   `corprusworsen.test.ts`, `stuckrepair942.test.ts`. Not played.
 - **Not repaired:** points already doubled or lost before this build. A doubled gain is not in the record, so a reload removes it.
 - **Limits:** the simulator's body of the player has the running disease with the count of its own time only, so it hits with that much less Strength.
