@@ -327,6 +327,7 @@ maxBusyMin = 10
 #   Below the measured speed of the server's line, at least 1 for each place. Live, no restart: a number in <data dir>/mwdata-mbit counts instead.
 #   Does not count openmw.wasm and openmw.data (15 MB a visitor): the engine container sends those.
 # [phases] requireMatchingTables = true  refuse players while the tables do not fit the content list
+# [persist] stuckRepair = "apply"          at the login, gives a character stuck by an old fault back what it lost; "report" only logs, "off" does nothing (finding 942)
 # [persist] viewIdleDays = 60            idle characters' per-cell copies pruned after 60 days
 # [moderation] appealContact = ""        INFO here; the production profile WARNs when empty
 # [gateway.layers] enabled = false, hubCells = []   unproven; hubCells without layers is an ERROR
