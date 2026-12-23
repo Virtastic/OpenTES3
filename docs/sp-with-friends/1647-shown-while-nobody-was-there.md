@@ -4,7 +4,7 @@
 - **What:** Constans Atrius (`CO_9`) is hidden by a script of his own until stage 10. A player who took stage 10 while his room was
   empty came in and could not speak to him: the server refused the talk (`absent_in_phase`).
 - **Who:** anybody, alone or with friends, for people and objects whose own script hides them on a fresh journal and shows them at a
-  stage. The tables list 149 such records, most of them in Bloodmoon; seen for Constans Atrius only. In a real page the script can still show
+  stage. The tables list 137 such records, most of them in Bloodmoon; seen for Constans Atrius only. In a real page the script can still show
   them when the player walks in, which then reports it; whether every such script does was not played.
   **Severity:** medium.
 - **How it was found:** the quest matrix with two strangers, played on the server without browsers (OT3-2809): `CO_9` stopped at 20
