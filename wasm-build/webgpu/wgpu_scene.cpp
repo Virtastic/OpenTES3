@@ -1820,7 +1820,8 @@ namespace OmwWgpu
             {
                 // OT3-1801: which global define set this session's shaders come from.
                 loadFallbackIndex();
-                if (const int set = fallbackIdx.setOf(s.hash16); set >= 0)
+                // Finding 1354: a source several sets share tells nothing once one of this session's own was seen.
+                if (const int set = fallbackIdx.setOf(s.hash16); set >= 0 && (fallbackSet < 0 || fallbackIdx.oneSet(s.hash16)))
                     fallbackSet = set;
             }
             if (!m && !quiet)
@@ -1867,7 +1868,8 @@ namespace OmwWgpu
                     out = { vm, fm };
                     logOnce("fallback:" + std::string(f.key),
                         "[gpu] wgsl fallback: " + std::string(f.templateName) + " " + std::string(f.hash16) + " -> "
-                            + c->fragHash + " (" + c->defines + ")");
+                            + c->fragHash + (c->nearest ? " (nearest; asked: " : " (asked: ") + shortKey(f.key) + "; drawn: "
+                            + shortKey(std::string("|") + c->defines) + ")");
                 }
             }
             if (!out.first)
@@ -1887,7 +1889,9 @@ namespace OmwWgpu
                 // The WG5 corpus input: what a WebGPU run asked for and the bake did not have, in
                 // the omw-shaderlog/1 source shape (window.omwShaderDump can merge it).
                 const std::string templateName(s.templateName), hash16(s.hash16);
-                logOnce("miss:" + templateName + hash16, "[gpu] wgsl miss: " + templateName + " " + hash16);
+                const std::string asked = shortKey(s.key); // finding 1354: the hash alone names nothing
+                logOnce("miss:" + templateName + hash16,
+                    "[gpu] wgsl miss: " + templateName + " " + hash16 + (asked.empty() ? "" : " (asked: " + asked + ")"));
                 static const std::string empty;
                 const std::string& glsl = s.glsl ? *s.glsl : empty;
                 // clang-format off

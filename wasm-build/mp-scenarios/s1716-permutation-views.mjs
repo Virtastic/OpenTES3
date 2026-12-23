@@ -41,7 +41,7 @@ import { runLine } from './_trib.mjs';
 import { prepareCast } from './_spell.mjs';
 import { forceWeather, pinHour, reachPose, settleScene, setupCamera } from './_fixedpose.mjs';
 import { REGIONS, SERVER_RULES, WEATHER, poseOf } from '../look-ab.mjs';
-import { RETAIL, decision, gpuErrors, healthWindows, lastDraws, lines, notScene, wgslMisses } from './_wgproof.mjs';
+import { RETAIL, WGSL_GAP, decision, gpuErrors, healthWindows, lastDraws, lines, notScene, wgslMisses } from './_wgproof.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 's1716');
@@ -109,7 +109,7 @@ export default async function run(ctx) {
       if (webgpu) {
         const h = await healthWindows(ctx, c, 2);
         const draws = await lastDraws(c);
-        const newMiss = lines(c).slice(n0).filter((l) => /\[gpu\] wgsl miss: /.test(l));
+        const newMiss = lines(c).slice(n0).filter((l) => WGSL_GAP.test(l));
         note += `; draws ${draws}, missModules ${h?.missModules ?? '?'}, missTextures ${h?.missTextures ?? '?'}, new wgsl misses ${newMiss.length}`;
         if (!(draws > 0)) failures.push(`${v.name}: ${draws} WebGPU draws in the last frame`);
         if (!h) failures.push(`${v.name}: no WebGPU health telemetry (an engine without OT3-1793)`);

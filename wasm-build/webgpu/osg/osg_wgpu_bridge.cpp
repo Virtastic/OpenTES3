@@ -495,9 +495,11 @@ namespace
         info.source = withShaderDefines(std::move(info.source), defineStr);
         if (!info.source.empty())
             info.hash16 = sha256Hex(info.source).substr(0, 16);
-        // A StateSet define variant (FORCE_OPAQUE, DISTORTION) is not in the fallback index: no key.
-        if (defineStr.empty())
-            sh->getUserValue("omwKey", info.key);
+        // A StateSet define variant (FORCE_OPAQUE, DISTORTION) has a key of its own: the permutation's, then
+        // "|#FORCE_OPAQUE=1" (finding 1354; permutations.mjs keyIndex writes the same).
+        sh->getUserValue("omwKey", info.key);
+        if (!info.key.empty())
+            info.key += variantKey(defineStr);
         // std::map nodes do not move, so a variant's address is a stable cache key; forgotten in
         // installSceneBridge's onDeleted with the shader.
         info.id = defineStr.empty() ? static_cast<const void*>(sh) : static_cast<const void*>(&info);

@@ -49,18 +49,7 @@
   { "id": "objects.vert darkMap1+diffuseMap0+glowMap4+normalMap2+specularMap3 reconstructNormalZ", "why": "generated normal + gloss + enchant glow", "ticket": "OT3-1844" },
   { "id": "objects.frag darkMap1+diffuseMap0+glowMap4+normalMap2+specularMap3 reconstructNormalZ", "why": "generated normal + gloss + enchant glow", "ticket": "OT3-1844" },
   { "id": "objects.vert darkMap1+diffuseMap0+glowMap3+specularMap2 reconstructNormalZ", "why": "generated maps ready after the template + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.frag darkMap1+diffuseMap0+glowMap3+specularMap2 reconstructNormalZ", "why": "generated maps ready after the template + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.frag diffuseMap0+emissiveMap1+normalMap2 particle reconstructNormalZ", "why": "generated normal", "ticket": "OT3-1844" },
-  { "id": "objects.frag diffuseMap0+emissiveMap1+glowMap3+normalMap2 particle reconstructNormalZ", "why": "generated normal + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.frag diffuseMap0+emissiveMap1+normalMap2+specularMap3 particle reconstructNormalZ", "why": "generated normal + gloss", "ticket": "OT3-1844" },
-  { "id": "objects.frag diffuseMap0+emissiveMap1+glowMap4+normalMap2+specularMap3 particle reconstructNormalZ", "why": "generated normal + gloss + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.frag diffuseMap0+emissiveMap1+glowMap3+specularMap2 particle reconstructNormalZ", "why": "generated maps ready after the template + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.vert diffuseMap0+emissiveMap1+glowMap3+normalMap2 reconstructNormalZ", "why": "generated normal + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.frag diffuseMap0+emissiveMap1+glowMap3+normalMap2 reconstructNormalZ", "why": "generated normal + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.vert diffuseMap0+emissiveMap1+glowMap4+normalMap2+specularMap3 reconstructNormalZ", "why": "generated normal + gloss + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.frag diffuseMap0+emissiveMap1+glowMap4+normalMap2+specularMap3 reconstructNormalZ", "why": "generated normal + gloss + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.vert diffuseMap0+emissiveMap1+glowMap3+specularMap2 reconstructNormalZ", "why": "generated maps ready after the template + enchant glow", "ticket": "OT3-1844" },
-  { "id": "objects.frag diffuseMap0+emissiveMap1+glowMap3+specularMap2 reconstructNormalZ", "why": "generated maps ready after the template + enchant glow", "ticket": "OT3-1844" }
+  { "id": "objects.frag darkMap1+diffuseMap0+glowMap3+specularMap2 reconstructNormalZ", "why": "generated maps ready after the template + enchant glow", "ticket": "OT3-1844" }
  ],
  "switches": {
   "baked": {

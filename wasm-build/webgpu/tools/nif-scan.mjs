@@ -29,6 +29,7 @@ import { readRecords, sub, zstr } from '../../../server/tools/esm-reader.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..', '..');
 const SLOTS = { 0: 'diffuseMap', 1: 'darkMap', 2: 'detailMap', 3: 'glossMap', 4: 'emissiveMap', 5: 'bumpMap', 6: 'decalMap' };
+const WEATHER = /^meshes\/(ashcloud|blightcloud|snow|blizzard)\.nif$/;
 const TEST = [519, 513, 514, 515, 516, 517, 518, 512]; // nifloader.cpp getTestMode: ALWAYS LESS EQUAL LEQUAL GREATER NOTEQUAL GEQUAL NEVER
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d; };
 
@@ -92,10 +93,11 @@ export function nifDrawables(nif, fixed = undefined) {
     if (env) maps.envMap = 3;
     let blend = !!(flags & 1), func = flags & 0x200 ? TEST[(flags >> 10) & 7] : 519;
     if (blend && !(flags & 0x2000) && fixed !== undefined && (fixed === null || fixed.has((o.name ?? '').toLowerCase()))) { blend = false; func = 516; }
-    // additiveBlending: BLENDFUNC (SRC_ALPHA, ONE); the BlendFunc is only set with blending on
-    const additive = !!(flags & 1) && blend && ((flags >> 1) & 15) === 6 && ((flags >> 5) & 15) === 0;
+    // additiveBlending: BLENDFUNC (SRC_ALPHA, ONE); the BlendFunc is only set with blending on. OT3-2659 (finding
+    // 1354): handleAlphaBlending turns the destination DST_ALPHA (8) into ONE, so that is additive too.
+    const additive = !!(flags & 1) && blend && ((flags >> 1) & 15) === 6 && [0, 8].includes((flags >> 5) & 15);
     const scrolled = new Set();
-    if (!o.particles) for (const c of ctrls(o)) if (c.type === 'NiUVController') units.forEach((u, i) => { if (u.uvSet === (c.uvSet ?? 0)) scrolled.add(i); });
+    if (!o.particles) for (const c of ctrls(o)) if (c.type === 'NiUVController' && at(c.data)) units.forEach((u, i) => { if (u.uvSet === (c.uvSet ?? 0)) scrolled.add(i); });
     out.push({ maps, alphaFunc: func, blend, additive, particle: !!o.particles, texmat: [...scrolled].sort((a, b) => a - b).join(','), texture: units[0]?.name === 'diffuseMap' ? units[0].file : '' });
   };
   for (const r of roots) walk(r, { units: [], alpha: null, env: false, skip: false }, 0);
@@ -157,7 +159,7 @@ function main() {
   const has = (set, n) => set.has(n) || set.has(n.replace(/\\x([^\\]*)$/, '\\$1'));
   for (const [name, d, tex] of rows) {
     const { texture, ...t } = d, k = JSON.stringify(t);
-    if (!tuples.has(k)) tuples.set(k, { ...t, drawables: 0, meshes: new Set(), example: name.replaceAll('\\', '/'), doll: '', gen: '', dollGen: '', item: '', itemGen: '', glow: '' });
+    if (!tuples.has(k)) tuples.set(k, { ...t, drawables: 0, meshes: new Set(), example: name.replaceAll('\\', '/'), doll: '', gen: '', dollGen: '', item: '', itemGen: '', glow: '', weather: '' });
     const e = tuples.get(k), g = !!cls.get(tex), p = name.replaceAll('\\', '/');
     e.drawables++;
     e.meshes.add(name);
@@ -165,12 +167,13 @@ function main() {
     if (has(doll, name)) { e.doll ||= p; if (g) e.dollGen ||= p; }
     if (has(items, name)) { e.item ||= p; if (g) e.itemGen ||= p; }
     if (has(glow, name)) e.glow ||= p;
+    if (WEATHER.test(p)) e.weather ||= p;
   }
   const list = [...tuples.values()].sort((a, b) => b.drawables - a.drawables || (a.example < b.example ? -1 : 1)).map((t) => ({ ...t, meshes: t.meshes.size }));
   writeFileSync(out, JSON.stringify({
     format: 'omw-nif-materials/2',
     origin: `retail Morrowind/Tribunal/Bloodmoon BSA + ESM scan (wasm-build/webgpu/tools/nif-scan.mjs), meshfixes.yaml alpha entries applied: ${nifs} NIFs, ${drawables} drawables, ${stopped} not walked to the end; one row per distinct ShaderVisitor material, maps = { name: texture unit }`,
-    fields: { doll: 'an example mesh drawn on the character preview (body part, worn or held item)', gen: 'a mesh whose diffuse gets a generated normal map (OT3-1157)', dollGen: 'both', item: 'an enchantable worn or held item', itemGen: 'item and gen', glow: 'a mesh the enchantment / spell-cast glow can reach' },
+    fields: { doll: 'an example mesh drawn on the character preview (body part, worn or held item)', gen: 'a mesh whose diffuse gets a generated normal map (OT3-1157)', dollGen: 'both', item: 'an enchantable worn or held item', itemGen: 'item and gen', glow: 'a mesh the enchantment / spell-cast glow can reach', weather: 'a weather effect of settings-default.cfg [Models]' },
     tuples: list,
   }, null, 1).replace(/\n {3}"/g, ' "').replace(/\{ "maps": \{\s+/g, '{ "maps": { ').replace(/(\d)\s+\}, "alphaFunc"/g, '$1 }, "alphaFunc"').replace(/,\s+("\w+Map": \d)/g, ', $1').replace(/"\n {2}\}/g, '" }') + '\n');
   console.log(`${nifs} NIFs, ${drawables} drawables, ${stopped} stopped early, ${list.length} materials -> ${out}`);

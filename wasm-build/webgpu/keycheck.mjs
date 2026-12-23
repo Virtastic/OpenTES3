@@ -4,10 +4,10 @@
 //
 // OT3-1833 (webgpu-plan-after-hf15.md W1): is every shader the engine can ask for in the WGSL corpus?
 //
-// WebGPU draws only with the modules baked for permutations.mjs's list. A key the list lacks draws with
-// the nearest baked one (OT3-1801), and where there is no nearest one (the character preview, whose shaders
-// carry FORCE_OPAQUE; a global define set nobody baked) the page reloads on WebGL2 (OT3-1787). This file
-// derives the keys the engine CAN ask for, without the list, and reports the difference:
+// WebGPU draws only with the modules baked for permutations.mjs's list. A key the list lacks draws with a baked
+// one that has a map less (OT3-1801), else with the nearest of all (finding 1354: an odd blend, the character
+// preview), which can look wrong; a global define set nobody baked takes the page to WebGL2 (OT3-1787). This file
+// asks for every key but those a dropped map serves. It derives the keys the engine CAN ask for, without the list, and reports the difference:
 //
 //  - the materials of every retail mesh (nif-materials.json, tools/nif-scan.mjs, from the player's files);
 //  - what the engine does to a material after the loader (requiredMaterials below, each rule with its site);
@@ -110,7 +110,14 @@ export function materialToDefines(t) {
 export function requiredMaterials(tuples = readNifMaterials()) {
   const out = [];
   const need = (rule, t, example, { osg = '', generated = false } = {}) => { if (example) out.push({ rule, example, defines: materialToDefines(t), osg, generated }); };
+  // Built in code, with no mesh: the rain (sky.cpp createRain) and the rings on simple water (ripplesimulation.cpp).
+  for (const [rule, simpleLighting] of [['rain', true], ['ripple rings', false]]) {
+    const d = materialDefines({ particle: true, alphaBlend: true, simpleLighting });
+    out.push({ rule, example: rule, defines: d, osg: '', generated: false });
+  }
   for (const t of tuples) {
+    // sky.cpp gives every system of a weather's mesh simpleLighting (finding 1354: was in no rule)
+    if (t.weather) out.push({ rule: 'weather', example: t.weather, defines: { ...materialToDefines(t), simpleLighting: '1', forcePPL: '0' }, osg: '', generated: false });
     const opaque = `#define FORCE_OPAQUE ${t.blend ? 0 : 1}\n`; // characterpreview.cpp: 1 on the root, 0 on GL_BLEND statesets
     const gens = [[1, false, 'generated normal'], [2, false, 'generated normal + gloss'], [2, true, 'generated maps ready after the template']]
       .map(([l, a, n]) => [n, generatedMaps(t, l, a)]);
@@ -294,7 +301,7 @@ export function report(r, max = 12) {
   const lines = [], cut = (l, f, what) => { for (const x of l.slice(0, max)) lines.push(`  ${f(x)}`); if (l.length > max) lines.push(`  ... and ${l.length - max} more ${what}`); };
   if (r.missing.length) {
     const fatal = r.missing.filter((x) => !x.fallback);
-    lines.push(`${r.missing.length} keys the engine can ask for are not in the corpus (${fatal.length} without a nearest-key fallback: the page reloads on WebGL2):`);
+    lines.push(`${r.missing.length} keys the engine can ask for are not in the corpus (${fatal.length} that no dropped map leads to: drawn with some other shader, or the page reloads on WebGL2):`);
     cut([...fatal, ...r.missing.filter((x) => x.fallback)], (x) => `${x.fallback ? '' : 'FATAL '}${x.id}   <- ${x.rule}, ${x.example} (${x.sets.size} define sets)`, 'keys');
   }
   if (r.stale.length) { lines.push('allow entries that are baked now (remove them):'); cut(r.stale, (x) => x, 'entries'); }

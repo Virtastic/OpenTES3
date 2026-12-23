@@ -773,6 +773,16 @@ namespace OmwWgpu
     // Order: alphaToCoverage, specular, gloss, normal (with reconstructNormalZ/parallax/follows),
     // detail, dark, decal, env, bump, emissive, glow; each step keeps the earlier drops.
     std::vector<std::string> fallbackDefineSets(std::string_view defines);
+    // Finding 1354 (OT3-2659): how far the baked `have` is from the asked `want` ("a=1|b=0" lists), or -1 when a
+    // draw of `want` cannot use it. For a key the drops above do not reach: a campfire's smoke that adds AND tests
+    // alpha was baked neither way together, and that one mesh sent the tab to WebGL2. A shader that needs what the
+    // draw does not bring (a map, a soft edge's depth, an alpha reference, a texture matrix) is refused; one that
+    // leaves something out costs what the player sees of it.
+    int nearestCost(std::string_view want, std::string_view have);
+    // The StateSet defines OSG put before a source, as the end of its key: "#define FORCE_OPAQUE 1\n" -> "|#FORCE_OPAQUE=1".
+    std::string variantKey(std::string_view defineStr);
+    // The defines of a key that are on, for a log line: "additiveBlending alphaFunc=516 diffuseMap particle".
+    std::string shortKey(std::string_view key);
     // "compatibility/objects.frag|a=1|b=0" -> {"compatibility/objects.frag", "a=1|b=0"}
     std::pair<std::string_view, std::string_view> splitShaderKey(std::string_view key);
     class FallbackIndex
@@ -781,19 +791,24 @@ namespace OmwWgpu
         // Returns the number of lines read; malformed lines are skipped.
         std::size_t parse(std::string_view text);
         bool empty() const { return mByKey.empty(); }
-        // The global define set a baked hash belongs to (-1 when it is not in the index).
+        // The global define set a baked hash belongs to (-1 when it is not in the index), and whether it is in no
+        // other: a vertex shader that reads no light setting is the same source in several sets.
         int setOf(std::string_view hash16) const;
+        bool oneSet(std::string_view hash16) const;
         std::string hashFor(std::string_view key, int set) const;
-        // The nearest pair for a missed program: {vertex hash, fragment hash, defines}, or nullopt.
+        // The nearest pair for a missed program: {vertex hash, fragment hash, defines}, or nullopt. The fragment key
+        // may end in a StateSet define ("|#FORCE_OPAQUE=1", the character preview): only the same variant serves.
         struct Choice
         {
             std::string vertHash, fragHash, defines;
+            bool nearest = false; // no dropped map led there: a gap in the bake's list, and the log says so
         };
         std::optional<Choice> choose(std::string_view vertKey, std::string_view fragKey, int set) const;
 
     private:
         std::unordered_map<std::string, std::vector<std::pair<int, std::string>>> mByKey;
         std::unordered_map<std::string, int> mSetOf;
+        std::unordered_set<std::string> mShared;
     };
 
     // ---- pipeline cache key -------------------------------------------------------------------

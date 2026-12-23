@@ -58,7 +58,9 @@ export async function healthWindows(ctx, c, windows = 2) {
 
 /** Every console line of the client so far, in order (survives a reload: the handle keeps them). */
 export const lines = (c) => (typeof c.logMatches === 'function' ? c.logMatches(/./) : String(c.logTail?.(1_000_000) ?? '').split('\n'));
-export const wgslMisses = (c) => lines(c).filter((l) => /\[gpu\] wgsl miss: /.test(l));
+/** A shader the bake lacks: nothing drew, or (finding 1354) the nearest one did. A dropped map's stand-in is not one. */
+export const WGSL_GAP = /\[gpu\] wgsl (?:miss: |fallback: .*\(nearest; )/;
+export const wgslMisses = (c) => lines(c).filter((l) => WGSL_GAP.test(l));
 export const gpuErrors = (c) => lines(c).filter((l) => /\[gpu\] error type=/.test(l));
 
 /** '[gpu] limits: maxTextureDimension2D=N (adapter M)' -> { max, adapter } or null. */

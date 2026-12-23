@@ -259,9 +259,9 @@ export const OBJECT_MATERIALS = {
   // is built in code without a soft effect; the NIF effects get one from the loader (soft particles =
   // true on the page). The old entry (particleOcclusion=1, no simpleLighting) matched no system, so
   // rain and weather effects had no module on WebGPU.
-  // OT3-1834: a glow on the Bloodmoon rock slide (its only slot is a dark map): the nearest-key chain ends on
-  // an untextured particle, which is not baked, so this one has no fallback.
-  'particle dark0+enchant': { maps: { darkMap: 0, glowMap: 1 }, particle: true, alphaBlend: true, soft: true },
+  // OT3-1834: a glow on the rock slide (its only slot is a dark map; additive, finding 1354): no map can be
+  // dropped that leads to a baked key.
+  'particle additive dark0+enchant': { maps: { darkMap: 0, glowMap: 1 }, particle: true, alphaBlend: true, additive: true, soft: true },
   'weather particle (rain)': { particle: true, alphaBlend: true, simpleLighting: true },
   'weather particle': { particle: true, alphaBlend: true, simpleLighting: true, soft: true },
   'weather particle additive': { particle: true, alphaBlend: true, additive: true, simpleLighting: true, soft: true },
@@ -381,6 +381,8 @@ export function permutations() {
     'alpha-tested', 'alpha-tested+a2c', 'alpha-tested+normal1', 'alpha-tested greater', 'alpha-blended', 'alpha-blended+tested', 'alpha-blended+tested geq', 'additive',
     'diffuse+enchant', 'diffuse+env+enchant', 'alpha-tested+enchant', 'alpha-tested greater+enchant', 'alpha-blended+enchant', 'alpha-blended+tested+enchant',
     'alpha-tested+generated normal1', 'alpha-tested+generated normal1+gloss2', 'diffuse+glow1+generated normal2']) preview(OBJECT_MATERIALS[label], label);
+  // No retail item: the one state the nearest key could not serve (finding 1354, webgpu-keyfallback.test.ts).
+  preview({ maps: {}, alphaBlend: true }, 'untextured blended');
   for (const [base, m] of Object.entries(HELD_PARTICLES)) {
     preview(m, base);
     preview({ ...m, maps: { ...m.maps, glowMap: Object.keys(m.maps).length } }, `${base}+enchant`);
@@ -743,6 +745,9 @@ export function permutationKey(template, defines) {
   return [t, ...Object.keys(defines).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((k) => `${k}=${defines[k]}`)].join('|');
 }
 
+// scene_logic.cpp variantKey: '#define FORCE_OPAQUE 1\n' -> '|#FORCE_OPAQUE=1'
+export const variantKey = (osgDefines = '') => [...osgDefines.matchAll(/^#define (\S+)(?: (\S+))?$/gm)].map((m) => `|#${m[1]}=${m[2] ?? ''}`).join('');
+
 export function specText(globals, perms) {
   const lines = Object.entries(globals).map(([k, v]) => `@${k}=${v}`);
   for (const [t, d] of perms) {
@@ -857,7 +862,7 @@ function expandWith(perms, globals, work, withFx, set = 0) {
   if (r.status !== 0 && r.status !== 1) throw new Error(`shader_expand: ${r.stderr}`);
   const blocks = parseExpandOutput(readFileSync(out));
   for (const f of [spec, out]) rmSync(f, { force: true });
-  // OT3-1801: [set, hash, key] of every ShaderManager source (no StateSet defines), for the bridge's
+  // OT3-1801: [set, hash, key] of every ShaderManager source, for the bridge's
   // nearest-key fallback (wgsl-bake.mjs writes the translated ones to wgsl/out/fallback.idx).
   const failed = [], sources = [], seen = new Map(), keys = [], ends = new Map(), keyIndex = [];
   for (const b of blocks) {
@@ -868,7 +873,7 @@ function expandWith(perms, globals, work, withFx, set = 0) {
     const stage = t.endsWith('.vert') ? 'vert' : t.endsWith('.frag') ? 'frag' : 'comp';
     b.source = withOsgDefines(b.source, osgDefines);
     const hash = hashSource(b.source);
-    if (!osgDefines) keyIndex.push([set, hash, key]);
+    keyIndex.push([set, hash, key + variantKey(osgDefines)]); // finding 1354: with its StateSet define, if it has one
     for (const id of ids || []) {
       if (!ends.has(id)) ends.set(id, {});
       ends.get(id)[stage] = hash;

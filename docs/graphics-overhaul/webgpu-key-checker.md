@@ -9,6 +9,12 @@ from the scan, with the engine's own texture classes and mesh fixes; two keys co
 reads no define that differs; a gap may be allowed only when the nearest-key chain (OT3-1801) draws it; and
 an entry with two maps on one texture unit is refused. `node wasm-build/webgpu/keycheck.mjs --all` prints everything.
 
+**2026-12-23 (finding 1354, OT3-2659):** the checker is only as good as the scan it starts from. The scan had taken
+`SRC_ALPHA / DST_ALPHA` for a plain blend (the loader makes it additive), and a campfire's shader was missing. A test now
+holds the scan's reading of blend, alpha test and UV controllers against the loader's lines. At run time a missing key
+draws with the nearest baked one (`scene_logic.cpp nearestCost`) and logs `[gpu] wgsl fallback: ... (nearest; asked: ...;
+drawn: ...)`, so a gap now shows as that line, not as a page on WebGL2. Look for it in every sweep.
+
 OT3-1065, notes only. Head `433b19694`, 2026-12-13. Goal: a missing WebGPU permutation key is caught by
 `npm test`, not by a player who sees a blank mesh (or, since OT3-1787, a silent fall back to WebGL2).
 Today the only checks are the hand list itself (`wasm-build/webgpu/permutations.mjs`), browser captures

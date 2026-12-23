@@ -40,7 +40,7 @@ test('OT3-1833: the checker sees a missing key, set, switch and tier field, a st
   assert.equal(all.filter(bare).length, 1);
   const r = k.check({ perms: all.filter((p: Any) => !bare(p)) });
   assert.deepEqual(r.missing.map((x: Any) => [x.id, x.fallback]), [['objects.frag diffuseMap0 alphaFunc 516 adjustCoverage FORCE_OPAQUE 1', false]]);
-  srcMatch(k.report(r), /1 keys the engine can ask for are not in the corpus \(1 without a nearest-key fallback/);
+  srcMatch(k.report(r), /1 keys the engine can ask for are not in the corpus \(1 that no dropped map leads to/);
   // The live miss 78ef62b4218a676a: an enchanted item that blends and tests. The world has a nearest key for it.
   const worn = (p: Any) => p[0] === 'objects.frag' && !p[4] && p[1].alphaFunc === '516' && p[1].adjustCoverage === '0' && p[1].glowMap === '1' && p[1].reconstructNormalZ === '0';
   assert.deepEqual(k.check({ perms: all.filter((p: Any) => !worn(p)) }).missing.map((x: Any) => [x.id, x.fallback]), [['objects.frag diffuseMap0+glowMap1 alphaFunc 516', true]]);
@@ -127,7 +127,44 @@ test('OT3-1833: nif-materials.json is the scan\'s, with what the rules need of e
   const j = JSON.parse(read('wasm-build', 'webgpu', 'nif-materials.json'));
   assert.equal(j.format, 'omw-nif-materials/2');
   assert.ok(j.tuples.length >= 24);
-  for (const t of j.tuples) for (const f of ['doll', 'gen', 'dollGen', 'item', 'itemGen', 'glow']) assert.equal(typeof t[f], 'string', `${t.example}: ${f}`);
+  for (const t of j.tuples) for (const f of ['doll', 'gen', 'dollGen', 'item', 'itemGen', 'glow', 'weather']) assert.equal(typeof t[f], 'string', `${t.example}: ${f}`);
   // the mesh fixes' alpha test (171 entries) is in the scan: no retail file tests without blending
   assert.ok(j.tuples.some((t: Any) => t.alphaFunc === 516 && !t.blend && t.doll), 'the mesh-fixed gear');
+  // Finding 1354: the campfire's smoke blends SRC_ALPHA / DST_ALPHA, which the loader makes additive.
+  assert.ok(j.tuples.some((t: Any) => t.example === 'meshes/l/light_logpile.nif' && t.additive && t.particle && t.alphaFunc === 516), 'the campfire');
+  assert.ok(j.tuples.filter((t: Any) => t.weather).length >= 1, 'the weathers');
+});
+
+// The list is made from the scan, so a mistake of the scan is one the checker cannot see: finding 1354's campfire was
+// written down as a plain blend, its shader never baked, and the tab of whoever came near it went to WebGL2. What the
+// scan makes of each NIF state is therefore held against the loader's own lines.
+test('finding 1354: the mesh scan reads a blend, a test and a scrolling texture as the loader does', { skip: opts.skip || !existsSync(join(ROOT, 'wasm-build', 'webgpu', 'tools', 'nif-scan.mjs')) ? 'not here' : false }, async () => {
+  const { nifDrawables } = await import(join(ROOT, 'wasm-build', 'webgpu', 'tools', 'nif-scan.mjs'));
+  const loader = read('openmw', 'components', 'nifosg', 'nifloader.cpp'), sv = read('openmw', 'components', 'shader', 'shadervisitor.cpp');
+  const mesh = (flags: number, more: Any = {}, extra: Any[] = []) => nifDrawables({ roots: [0], blocks: [
+    { type: 'NiNode', kind: 'node', name: '', ctrl: -1, flags: 0, props: [], children: [1], effects: [] },
+    { type: 'NiTriShape', kind: 'shape', name: 'x', ctrl: -1, flags: 0, props: [2, 3], particles: false, ...more },
+    { type: 'NiAlphaProperty', kind: 'prop', ctrl: -1, flags },
+    { type: 'NiTexturingProperty', kind: 'prop', ctrl: -1, flags: 0, slots: [{ slot: 0, src: 4, uvSet: 0 }, { slot: 1, src: 4, uvSet: 1 }] },
+    { type: 'NiSourceTexture', kind: 'srctex', file: 'a.tga' }, ...extra] })[0];
+  // additive: the loader's rewrite of the destination, then the visitor's reading of the pair, for all 11 x 11 pairs
+  srcMatch(loader, /if \(blendFunc->getDestination\(\) == GL_DST_ALPHA\)\s*blendFunc->setDestination\(GL_ONE\);/);
+  srcMatch(sv, /mAdditiveBlending = blend->getSource\(\) == osg::BlendFunc::SRC_ALPHA\s*&& blend->getDestination\(\) == osg::BlendFunc::ONE;/);
+  const modes = [...(/getBlendMode\(int mode\) const([\s\S]*?)default:/.exec(loader)?.[1] ?? '').matchAll(/case (\d+):\s*return osg::BlendFunc::(\w+);/g)].map((m) => m[2]);
+  assert.equal(modes.length, 11);
+  for (let s = 0; s < 11; s++) for (let d = 0; d < 11; d++) {
+    const to = modes[d] === 'DST_ALPHA' ? 'ONE' : modes[d];
+    assert.equal(mesh(1 | s << 1 | d << 5).additive, modes[s] === 'SRC_ALPHA' && to === 'ONE', `${modes[s]} / ${modes[d]}`);
+    assert.equal(mesh(s << 1 | d << 5).additive, false, 'no blending, no BlendFunc');
+  }
+  const GL: Record<string, number> = { NEVER: 512, LESS: 513, EQUAL: 514, LEQUAL: 515, GREATER: 516, NOTEQUAL: 517, GEQUAL: 518, ALWAYS: 519 };
+  const tests = [...(/getTestMode\(int mode\) const([\s\S]*?)default:/.exec(loader)?.[1] ?? '').matchAll(/case (\d+):\s*return osg::AlphaFunc::(\w+);/g)].map((m) => m[2]!);
+  assert.equal(tests.length, 8);
+  tests.forEach((t, i) => { assert.equal(mesh(0x200 | i << 10).alphaFunc, GL[t]); assert.equal(mesh(i << 10).alphaFunc, 519); });
+  // the campfire's own flags
+  assert.deepEqual([mesh(4877).additive, mesh(4877).blend, mesh(4877).alphaFunc], [true, true, 516]);
+  // a UV controller scrolls the units whose texture uses its UV set, and none without data
+  srcMatch(loader, /if \(niuvctrl->mData\.empty\(\)\)\s*continue;[\s\S]{0,400}if \(boundTextures\[i\] == niuvctrl->mUvSet\)/);
+  const uv = (uvSet: number, data: number) => mesh(0, { ctrl: 5 }, [{ type: 'NiUVController', kind: 'ctrl', next: -1, flags: 8, uvSet, data }, { type: 'NiUVData' }]).texmat;
+  assert.deepEqual([uv(0, 6), uv(1, 6), uv(0, -1)], ['0', '1', '']);
 });

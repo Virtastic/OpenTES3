@@ -1035,6 +1035,55 @@ int main()
         CHECK(!idx.choose("", "", 0));
     });
 
+    run("finding 1354: a key no dropped map leads to draws with the nearest one there is", [] {
+        // The campfire's smoke: additive AND alpha tested, baked neither way together.
+        const std::string tail = "|diffuseMap=1|diffuseMapUV=0|forcePPL=0|particle=1|softParticles=1";
+        const std::string fire = "additiveBlending=1|adjustCoverage=0|alphaFunc=516" + tail + "|useGPUShader4=1";
+        const std::string add = "additiveBlending=1|adjustCoverage=0|alphaFunc=519" + tail;
+        const std::string tested = "additiveBlending=0|adjustCoverage=0|alphaFunc=516" + tail + "|useGPUShader4=1";
+        const std::string solid = "additiveBlending=0|adjustCoverage=0|alphaFunc=519|diffuseMap=1|diffuseMapUV=0|particle=0|softParticles=0";
+        CHECK_EQ(nearestCost(fire, fire), 0);
+        CHECK_EQ(nearestCost(fire, add), 3); // a blended texel of no alpha shows nothing: the test is the smaller loss
+        CHECK_EQ(nearestCost(fire, tested), 5);
+        CHECK(nearestCost(fire, solid) > 20);
+        CHECK_EQ(nearestCost(add, fire), -1); // no alpha reference on that draw
+        CHECK_EQ(nearestCost(solid, add), -1); // no depth for the soft edge
+        // maps: never one the draw has not; the same map on another unit reads other coordinates
+        CHECK_EQ(nearestCost("diffuseMap=1|diffuseMapUV=0", "diffuseMap=1|diffuseMapUV=0|envMap=1|envMapUV=3"), -1);
+        CHECK_EQ(nearestCost("normalMap=1|normalMapUV=2", "normalMap=1|normalMapUV=1"), -1);
+        CHECK_EQ(nearestCost("glowMap=1|glowMapUV=4", "glowMap=1|glowMapUV=1"), 0);
+        CHECK_EQ(nearestCost("darkMap=1|darkMapUV=0", "diffuseMap=1|diffuseMapUV=0"), 9); // the picture on unit 0 all the same
+        CHECK_EQ(nearestCost("darkMap=1|darkMapUV=1", "diffuseMap=1|diffuseMapUV=0"), -1);
+        // texture matrices: a unit the draw does not set would read a matrix of zeros
+        const std::string two = "darkMap=1|darkMapUV=1|diffuseMap=1|diffuseMapUV=0|textureMatrixUniforms=0,1";
+        CHECK_EQ(nearestCost(two, "darkMap=0|darkMapUV=0|diffuseMap=1|diffuseMapUV=0|textureMatrixUniforms=0"), 4);
+        CHECK_EQ(nearestCost(two, "darkMap=0|darkMapUV=0|diffuseMap=1|diffuseMapUV=0"), 10);
+        CHECK_EQ(nearestCost("diffuseMap=1|diffuseMapUV=0", "diffuseMap=1|diffuseMapUV=0|textureMatrixUniforms=0"), -1);
+        // what this list does not judge must be the same: the ground's layers
+        CHECK_EQ(nearestCost("blendMap=1|layerCount=2", "blendMap=1|layerCount=3"), -1);
+
+        FallbackIndex idx;
+        const auto lines = [](const std::string& set, const std::string& v, const std::string& f, const std::string& d, const std::string& variant = "") {
+            return set + "\t" + v + "\tcompatibility/objects.vert|" + d + "\n" + set + "\t" + f + "\tcompatibility/objects.frag|" + d + variant + "\n";
+        };
+        idx.parse(lines("0", "aaaaaaaaaaaaaaa0", "bbbbbbbbbbbbbbb0", add) + lines("0", "aaaaaaaaaaaaaaa1", "bbbbbbbbbbbbbbb1", tested)
+            + lines("1", "aaaaaaaaaaaaaaa1", "bbbbbbbbbbbbbbb2", tested) + lines("0", "aaaaaaaaaaaaaaa0", "bbbbbbbbbbbbbbb3", add, "|#FORCE_OPAQUE=0"));
+        const std::string V = "compatibility/objects.vert|", F = "compatibility/objects.frag|";
+        const auto c = idx.choose(V + fire, F + fire, 0);
+        CHECK(c && c->fragHash == "bbbbbbbbbbbbbbb0" && c->vertHash == "aaaaaaaaaaaaaaa0" && c->defines == add && c->nearest);
+        const auto other = idx.choose(V + fire, F + fire, 1); // that set has only the tested one
+        CHECK(other && other->fragHash == "bbbbbbbbbbbbbbb2");
+        // the character preview's own variant, and nothing of the world's for one it lacks
+        const auto doll = idx.choose(V + fire, F + fire + "|#FORCE_OPAQUE=0", 0);
+        CHECK(doll && doll->fragHash == "bbbbbbbbbbbbbbb3");
+        CHECK(!idx.choose(V + fire, F + fire + "|#FORCE_OPAQUE=1", 0));
+        CHECK_EQ(variantKey("#define FORCE_OPAQUE 1\n"), std::string("|#FORCE_OPAQUE=1"));
+        CHECK_EQ(variantKey(""), std::string());
+        CHECK_EQ(shortKey(F + fire), std::string("additiveBlending alphaFunc=516 diffuseMap particle softParticles useGPUShader4"));
+        // a vertex shader two sets share does not tell which one this session is in
+        CHECK(!idx.oneSet("aaaaaaaaaaaaaaa1") && idx.oneSet("bbbbbbbbbbbbbbb2") && !idx.oneSet("0000000000000000"));
+    });
+
     run("particle quads (WG7: rain/snow through the vertex ring)", [] {
         ParticleIn p;
         p.center[0] = 10;

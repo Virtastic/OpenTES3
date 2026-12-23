@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -2927,6 +2928,161 @@ namespace OmwWgpu
         return out;
     }
 
+    namespace
+    {
+        std::map<std::string_view, std::string_view> defineMap(std::string_view defines)
+        {
+            std::map<std::string_view, std::string_view> out;
+            for (std::size_t i = 0; i < defines.size();)
+            {
+                std::size_t e = defines.find('|', i);
+                if (e == std::string_view::npos)
+                    e = defines.size();
+                const std::string_view part = defines.substr(i, e - i);
+                const std::size_t eq = part.find('=');
+                if (eq != std::string_view::npos && eq > 0)
+                    out[part.substr(0, eq)] = part.substr(eq + 1);
+                i = e + 1;
+            }
+            return out;
+        }
+        // "a=1|b=0|#FORCE_OPAQUE=1" -> { "a=1|b=0", "|#FORCE_OPAQUE=1" }
+        std::pair<std::string_view, std::string_view> splitVariant(std::string_view defines)
+        {
+            const std::size_t at = defines.find("|#");
+            if (at == std::string_view::npos)
+                return { defines, {} };
+            return { defines.substr(0, at), defines.substr(at) };
+        }
+    }
+
+    int nearestCost(std::string_view want, std::string_view have)
+    {
+        // What a map that is left out costs; diffuseMap is a case of its own.
+        static const std::map<std::string_view, int> maps = { { "specularMap", 2 }, { "glossMap", 2 }, { "normalMap", 3 },
+            { "bumpMap", 3 }, { "detailMap", 3 }, { "darkMap", 4 }, { "decalMap", 4 }, { "envMap", 4 },
+            { "emissiveMap", 4 }, { "glowMap", 4 }, { "diffuseMap", 40 } };
+        const auto w = defineMap(want), h = defineMap(have);
+        auto value = [](const auto& m, std::string_view name) {
+            const auto it = m.find(name);
+            return it == m.end() ? std::string_view("0") : it->second;
+        };
+        auto unit = [&](const auto& m, std::string_view map) { return value(m, std::string(map) + "UV"); };
+        auto differs = [&](std::string_view name) { return value(w, name) != value(h, name); };
+        int cost = 0;
+        bool unit0 = false; // the draw binds something on unit 0
+        for (const auto& [map, price] : maps)
+            if (value(w, map) == "1" && unit(w, map) == "0")
+                unit0 = true;
+        for (const auto& [map, price] : maps)
+        {
+            const bool a = value(w, map) == "1", b = value(h, map) == "1";
+            if (a && b && unit(w, map) != unit(h, map) && map != "glowMap") // the glow reads no texture coordinates of its own
+                return -1;
+            // A mesh whose only picture is a dark map, drawn as if that were its texture: an unset sampler is unit 0.
+            if (b && !a && !(map == "diffuseMap" && unit(h, map) == "0" && unit0))
+                return -1;
+            if (a != b)
+                cost += b ? 5 : price;
+        }
+        const bool normal = value(h, "normalMap") == "1";
+        if (normal && (differs("reconstructNormalZ") || differs("normalMapFollowsDiffuse")))
+            return -1;
+        if (value(h, "specularMap") == "1" && differs("specularMapFollowsDiffuse"))
+            return -1;
+        // The four a shader may leave out but not add: they read an alpha, a depth or a map the draw has not set.
+        static const std::pair<std::string_view, int> oneWay[]
+            = { { "parallax", 2 }, { "diffuseParallax", 2 }, { "softParticles", 4 }, { "particleOcclusion", 3 } };
+        for (const auto& [name, price] : oneWay)
+            if (differs(name))
+            {
+                if (value(w, name) == "0")
+                    return -1;
+                cost += price;
+            }
+        const std::string_view wf = value(w, "alphaFunc"), hf = value(h, "alphaFunc");
+        const bool wt = wf != "0" && wf != "519", ht = hf != "0" && hf != "519"; // 519: GL_ALWAYS
+        if (ht && !wt)
+            return -1; // no alphaRef
+        if (wt && !ht)
+            cost += value(w, "adjustCoverage") == "0" ? 3 : 14; // blended, or a cut-out card that turns into a rectangle
+        else if (wf != hf)
+        {
+            // GREATER and GEQUAL are told apart by one value of alpha; the others are no neighbours of these
+            const bool near = (wf == "516" || wf == "518") && (hf == "516" || hf == "518");
+            cost += near ? 1 : 20;
+        }
+        if (wt && ht && (differs("adjustCoverage") || differs("alphaToCoverage")))
+            cost += 2;
+        if (differs("additiveBlending"))
+            cost += 5; // the blending itself is the draw's own state: only the colour of its fog
+        if (differs("particle"))
+            cost += 15;
+        if (differs("simpleLighting"))
+            cost += 8;
+        // The texture matrices: each unit the shader reads must be one the draw sets.
+        auto units = [](std::string_view list) {
+            std::set<std::string_view> out;
+            for (std::size_t i = 0; i < list.size();)
+            {
+                std::size_t e = list.find(',', i);
+                if (e == std::string_view::npos)
+                    e = list.size();
+                out.insert(list.substr(i, e - i));
+                i = e + 1;
+            }
+            return out;
+        };
+        const auto wm = w.find("textureMatrixUniforms"), hm = h.find("textureMatrixUniforms");
+        const std::set<std::string_view> wu = wm == w.end() ? std::set<std::string_view>() : units(wm->second);
+        const std::set<std::string_view> hu = hm == h.end() ? std::set<std::string_view>() : units(hm->second);
+        for (const std::string_view u : hu)
+            if (!wu.count(u))
+                return -1;
+        for (const auto& [map, price] : maps)
+            if (value(h, map) == "1" && wu.count(unit(h, map)) && !hu.count(unit(h, map)))
+                cost += 6; // a picture that ran stands still
+        // Everything else must be the same (the terrain's layers, the water's halves, a stereo view, a StateSet
+        // define), but for what follows from the above.
+        static const std::set<std::string_view> judged = { "reconstructNormalZ", "normalMapFollowsDiffuse",
+            "specularMapFollowsDiffuse", "parallax", "diffuseParallax", "softParticles", "particleOcclusion", "alphaFunc",
+            "adjustCoverage", "alphaToCoverage", "useGPUShader4", "additiveBlending", "particle", "simpleLighting",
+            "forcePPL", "disableNormals", "textureMatrixUniforms" };
+        auto strict = [&](std::string_view name) {
+            if (judged.count(name) || maps.count(name))
+                return false;
+            return !(name.size() > 2 && name.substr(name.size() - 2) == "UV" && maps.count(name.substr(0, name.size() - 2)));
+        };
+        for (const auto* m : { &w, &h })
+            for (const auto& [name, v] : *m)
+                if (strict(name) && differs(name))
+                    return -1;
+        return cost;
+    }
+
+    std::string variantKey(std::string_view defineStr)
+    {
+        std::string out;
+        std::istringstream lines{ std::string(defineStr) };
+        for (std::string word, name, line; std::getline(lines, line);)
+        {
+            std::istringstream words(line);
+            std::string v;
+            if (words >> word >> name && word == "#define")
+                out += "|#" + name + "=" + (words >> v ? v : std::string());
+        }
+        return out;
+    }
+
+    std::string shortKey(std::string_view key)
+    {
+        std::string out;
+        for (const auto& [name, v] : defineMap(splitShaderKey(key).second))
+            if (v != "0" && !(name == "alphaFunc" && v == "519") && name != "numViews")
+                out += (out.empty() ? "" : " ") + std::string(name) + (v == "1" ? "" : "=" + std::string(v));
+        return out;
+    }
+
     std::size_t FallbackIndex::parse(std::string_view text)
     {
         std::size_t n = 0;
@@ -2954,7 +3110,8 @@ namespace OmwWgpu
             if (!ok || hash.size() != 16 || key.empty())
                 continue;
             mByKey[key].emplace_back(set, hash);
-            mSetOf.emplace(hash, set);
+            if (const auto [it, fresh] = mSetOf.emplace(hash, set); !fresh && it->second != set)
+                mShared.insert(hash);
             ++n;
         }
         return n;
@@ -2964,6 +3121,11 @@ namespace OmwWgpu
     {
         const auto it = mSetOf.find(std::string(hash16));
         return it == mSetOf.end() ? -1 : it->second;
+    }
+
+    bool FallbackIndex::oneSet(std::string_view hash16) const
+    {
+        return setOf(hash16) >= 0 && mShared.count(std::string(hash16)) == 0;
     }
 
     std::string FallbackIndex::hashFor(std::string_view key, int set) const
@@ -2980,7 +3142,8 @@ namespace OmwWgpu
     std::optional<FallbackIndex::Choice> FallbackIndex::choose(std::string_view vertKey, std::string_view fragKey, int set) const
     {
         const auto [vt, vd] = splitShaderKey(vertKey);
-        const auto [ft, fd] = splitShaderKey(fragKey);
+        const auto [ft, fkey] = splitShaderKey(fragKey);
+        const auto [fd, variant] = splitVariant(fkey);
         if (set < 0 || vt.empty() || ft.empty() || vd != fd)
             return std::nullopt;
         // Finding 1351: first the key as it is. Its source can miss for a number among the global defines alone (the
@@ -2990,10 +3153,31 @@ namespace OmwWgpu
         for (const std::string& d : sets)
         {
             std::string vh = hashFor(std::string(vt) + "|" + d, set);
-            std::string fh = hashFor(std::string(ft) + "|" + d, set);
+            std::string fh = hashFor(std::string(ft) + "|" + d + std::string(variant), set);
             if (!vh.empty() && !fh.empty())
-                return Choice{ std::move(vh), std::move(fh), d };
+                return Choice{ std::move(vh), std::move(fh), d, false };
         }
-        return std::nullopt;
+        // Finding 1354: then whatever is nearest of all that is baked. Once per missed program (fallbackPair keeps it).
+        const std::string head = std::string(ft) + "|";
+        std::optional<Choice> best;
+        int bestCost = 0;
+        for (const auto& [key, entries] : mByKey)
+        {
+            if (key.compare(0, head.size(), head) != 0)
+                continue;
+            const auto [hd, hv] = splitVariant(std::string_view(key).substr(head.size()));
+            if (hv != variant)
+                continue;
+            const int cost = nearestCost(fd, hd);
+            if (cost < 0 || (best && (cost > bestCost || (cost == bestCost && hd >= best->defines))))
+                continue;
+            std::string vh = hashFor(std::string(vt) + "|" + std::string(hd), set);
+            std::string fh = hashFor(key, set);
+            if (vh.empty() || fh.empty())
+                continue;
+            best = Choice{ std::move(vh), std::move(fh), std::string(hd), true };
+            bestCost = cost;
+        }
+        return best;
     }
 }
