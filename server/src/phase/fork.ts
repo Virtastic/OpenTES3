@@ -412,7 +412,7 @@ export class PhaseForks {
     const foe = req.walk ? {} : { combat: p.id };
     if (req.walk && this.deps.walkRoom?.(req.cellKey) === false && !this.makeWalkRoom(req.cellKey)) return this.capped(p, req, 'walks');
     const mayJoin = (f: Fact | undefined): boolean => (req.walk ? stands(req.cellKey, f) && f?.t !== 'forked' : standsAsShared(f, req.cellKey));
-    const theirs = (c: string): boolean => mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey]) && (c === p.charId || !this.elsewhere(c, req.cellKey, req.refKey, [world, p.charId], actorId));
+    const theirs = (c: string): boolean => mayJoin(this.deps.facts(c, req.cellKey)?.[req.refKey]) && !this.elsewhere(c, req.cellKey, req.refKey, [world], actorId);
     const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
     if (running && this.deps.keyOf(world, req.cellKey) === running.phase) {

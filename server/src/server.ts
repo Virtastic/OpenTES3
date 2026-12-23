@@ -4051,10 +4051,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   /** Finding 567: the leader's quest brought this NPC here and `p`, who follows them, has not got that far: at home he
    *  still stands for them. Vivec's arena brings its four opponents only while GetDeadCount says 0, so a kill counted
-   *  now took their own duel away. They see him fall. One with the kill still ahead in a quest under way shares it. */
+   *  now took their own duel away. They see him fall. One with the kill still ahead in a quest under way shares it.
+   *  Finding 778: nor is he theirs when their own quest has set him down at another place in this cell. */
   const onlyWatches = (p: Player, cellKey: string, refKey: string, phase: string, recordId?: string): boolean => {
     const v = world.variants.get(cellKey, refKey, phase), home = v?.from ?? cellKey;
-    if (v?.kind !== 'rest' || broughtHere(p.charId, home, cellKey, refKey) || factsOf(p.charId)?.[home]?.[refKey]?.t === 'dead') return false;
+    const mine = factsOf(p.charId)?.[home]?.[refKey];
+    if (v?.kind !== 'rest' || mine?.t === 'dead') return false;
+    if (broughtHere(p.charId, home, cellKey, refKey) && (v.place === undefined || layer(mine, 'moved')?.pos.join() === v.place)) return false;
     if (recordId !== undefined && contentTable.killAhead(recordId, lowerJournal(playerStore.getCached(p.charId)?.journal))) return false;
     return roster.humansInWorld().some((q) => q.id !== p.id && broughtHere(q.charId, home, cellKey, refKey) && world.playerPhaseKey?.(q.charId, cellKey) === phase);
   };
