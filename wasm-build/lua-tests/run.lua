@@ -27256,6 +27256,31 @@ do
       tostring(#je) .. '/' .. tostring(#gv) .. ' depth ' .. tostring(s.ob.depth()))
     s.net.onJson(require('scripts.mp.json').encode({ t = 'Ack', seq = 7 }))
     check('finding 405: the ack clears the stored journal', noEntries(store['c1']) and s.ob.depth() == 0, tostring(store['c1']))
+    -- OT3-2711: the tail is written at every send and every ack: each event is put into words once, not the whole tail again.
+    do
+      local J = require('scripts.mp.json')
+      s = session(5, { pre = withStore })
+      s.ob.send('ItemGain', { recordId = 'warm', count = 1 }); s.ob.ack(6)
+      local real, chars = J.encode, 0
+      J.encode = function(v) local t = real(v); chars = chars + #t; return t end
+      for i = 1, 100 do s.ob.send('JournalEntry', { questId = 'a1_sc_courier', index = i }) end
+      local whole = J.decode(store['c1'])
+      for i = 1, 60 do s.ob.ack(6 + i) end
+      J.encode = real
+      local rest = J.decode(store['c1'])
+      check('OT3-2711: 100 stages at once and 60 acks: under 30 000 characters encoded (829 000 before)', chars < 30000, chars .. ' characters')
+      check('...and the tail holds every one of them, in order, less what was acknowledged',
+        #whole.entries == 100 and whole.entries[100].body.index == 100 and whole.entries[1].seq == 7 and #rest.entries == 40
+          and rest.entries[1].seq == 67 and rest.entries[40].body.index == 100 and rest.char == 'c1' and type(rest.tab) == 'string',
+        #whole.entries .. ', then ' .. #rest.entries)
+      s.ob.ack(106)
+      s.ob.send('MemberVarUpdate', { key = 'c:1:2', name = 'state', value = 1, cellKey = '-2,-9' })
+      s.net.onClose(); s.ob.send('MemberVarUpdate', { key = 'c:1:2', name = 'n', value = 1, cellKey = '-2,-9' })
+      s.ob.send('MemberVarUpdate', { key = 'c:1:2', name = 'n', value = 2, cellKey = '-2,-9' })
+      local last = J.decode(store['c1']).entries
+      check('...a value that changes while it waits is stored anew', #last == 2 and last[2].body.value == 2, store['c1'])
+      s.ob.ack(108); store['c1'] = nil
+    end
     -- The server already applied part of it (the ack was lost with the tab): only the rest goes.
     s = session(5, { pre = withStore })
     s.ob.send('JournalEntry', { questId = 'q', index = 10 })

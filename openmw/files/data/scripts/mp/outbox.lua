@@ -161,6 +161,17 @@ local function myTab()
     return tabId
 end
 
+-- OT3-2711: the text one entry is stored as, or false when it is not stored; made once. The tail is written at
+-- every send and every ack, and encoding all of it each time cost 100 stages at once some 100 ms of one frame.
+local function storedText(e)
+    if e.text == nil then
+        local body = storedBody(e.name, e.body)
+        local ok, enc = pcall(require('scripts.mp.json').encode, body and { seq = e.seq, name = e.name, body = body })
+        e.text = body and ok and enc or false
+    end
+    return e.text
+end
+
 local function persist(claim)
     if not enabled or type(charId) ~= 'string' or charId == '' then return end
     local api = mpApi()
@@ -176,16 +187,13 @@ local function persist(claim)
         end
     end
     local entries = {}
-    for _, e in ipairs(queue) do
-        local body = storedBody(e.name, e.body)
-        if body then entries[#entries + 1] = { seq = e.seq, name = e.name, body = body } end
-    end
+    for _, e in ipairs(queue) do entries[#entries + 1] = storedText(e) or nil end
     -- OT3-1806 (finding 408): an EMPTY tail is still signed. Clearing the slot to '' erased the
     -- claim with it, and an older tab that had not written since the newer one took over (so it
     -- never saw the signature) then wrote its stale tail into the empty slot.
-    local ok, enc = pcall(require('scripts.mp.json').encode, { v = 1, char = charId, tab = myTab(), entries = entries })
+    local ok, enc = pcall(require('scripts.mp.json').encode, { v = 1, char = charId, tab = myTab() })
     if not ok then return end
-    pcall(api.setOutboxJournal, charId, enc)
+    pcall(api.setOutboxJournal, charId, enc:sub(1, -2) .. ',"entries":[' .. table.concat(entries, ',') .. ']}')
 end
 
 -- The stored tail of `character` (the closed tab's), entries above `ackSeq` only. A tail the
@@ -396,6 +404,7 @@ local function coalesce(name, body)
         if q.name == name and memberKey(q.body) == key then
             q.body.value = body.value
             if body.script ~= nil then q.body.script = body.script end
+            q.text = nil -- OT3-2711
             return true
         end
     end
