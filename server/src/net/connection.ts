@@ -184,7 +184,7 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   if (edges) for (const [at, flags, anim] of edges) { out[at + MOVE_FLAGS_AT] = flags; out[at + MOVE_ANIM_AT] = anim; }
   return out;
 }
-import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendEffectsToPeer, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation, judgeHeldStatRaises } from '../core/playerstate';
+import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendEffectsToPeer, sendBars, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation, judgeHeldStatRaises } from '../core/playerstate';
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
@@ -2189,6 +2189,7 @@ export class Connection implements Peer {
       // A player whose pose is genuinely unknown is announced on their next move instead,
       // which is what happened before this sync existed at all.
       if (!p.pose) continue;
+      sendBars(this.ctx.players, player, p); // finding 2289: first, the copy is built with them
       player.peer.sendEvent('PlayerCellChange',
         { id: p.id, cellKey: p.cellKey, x: p.pose.x, y: p.pose.y, z: p.pose.z });
       sendLooks(this.ctx.players, player, p); // OT3-59: and how they look
@@ -2568,11 +2569,14 @@ export class Connection implements Peer {
       // OT3-207: the peer tags the avatar with the mover's phase for the new cell.
       const phase = p.system === true && player.system !== true ? this.ctx.world.avatarPhaseKey(player, cellKey) : undefined; // OT3-273: the world they see there
       const lone = p.system === true && (alone || entersSealedPlace(oldCell, cellKey)) ? { alone: true } : p.system === true && hatch ? { door: true } : {}; // findings 025, 814, 1881: the peer's carry
+      // Whoever the mover has just come into view of (OT3-59).
+      const met = p.id !== player.id && p.system !== true && player.system !== true
+        && cellsVisible(p.cellKey, cellKey) && !cellsVisible(p.cellKey, oldCell);
+      if (met) sendBars(this.ctx.players, p, player); // finding 2289: first, the copy is built with them
       p.peer.sendEvent('PlayerCellChange', phase === undefined ? { id: player.id, cellKey, x, y, z, ...lone } : { id: player.id, cellKey, x, y, z, phase, ...lone });
       // OT3-59: whoever the mover has just come into view of learns how they look now (looks
       // are not broadcast world-wide).
-      if (p.id !== player.id && p.system !== true && player.system !== true
-        && cellsVisible(p.cellKey, cellKey) && !cellsVisible(p.cellKey, oldCell)) sendLooks(this.ctx.players, p, player);
+      if (met) sendLooks(this.ctx.players, p, player);
     }
     // ...and the mover is told who is already where they now stand.
     if (!this.isSystem) this.sendVisibleOccupants(player);

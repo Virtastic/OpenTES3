@@ -563,7 +563,8 @@ test("a player's active effects reach the other clients, and a late joiner is ca
   d.sendCellChange('0,0', 0, 0, 0);
   await d.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === dId);
   await new Promise((r) => setTimeout(r, 300));
-  assert.equal(d.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'nothing to catch up on');
+  const told = d.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').map((e) => (e.value as { add?: unknown[] }).add?.length ?? 0);
+  assert.deepEqual(told, [0], 'under nothing any more (finding 2288: said, for whoever saw the spell and went away)');
 });
 
 // Finding 1860: a door or a taken cup ends Invisibility and leaves the spell's other effect running. The owner's

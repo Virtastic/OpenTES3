@@ -238,9 +238,22 @@ export function sendLooks(store: PlayerStore, to: Player, of: Player): void {
   // (a join, either one's cell change) is handed what that player is under, as a resync: the
   // copy applies it without the landing burst (global.lua MP_AvatarActiveSpells). The peer gets
   // its own from each owner's resyncActive.
-  if (to.system !== true && of.system !== true && of.actives && of.actives.size > 0) { // OT3-569: at most MAX_LIVE_ACTIVES
+  // Finding 2288: ...AND THAT THEY ARE UNDER NOTHING ANY MORE. What ended while they were apart was told to nobody
+  // here, and a set sent only when it held something left the copy as it was last seen: a friend whose Invisibility
+  // a door had ended stayed unseen on this screen. Who never had an effect this session has no map: nothing to take back.
+  if (to.system !== true && of.system !== true && of.actives) { // OT3-569: at most MAX_LIVE_ACTIVES
     to.peer.sendEvent('AvatarActiveSpells', { id: of.id, add: [...of.actives.values()], remove: [], resync: true });
   }
+}
+
+/** Finding 2289: the bars of `of` as they are now, BEFORE `to` is told where they stand. A client builds the copy with
+ *  the bars it heard last: of a friend it had seen die, that was 0, so they fell down dead at every return and stood up
+ *  with the simulator's next report, up to 3 s later. A 0 is told only of somebody who is dead now. */
+export function sendBars(store: PlayerStore, to: Player, of: Player): void {
+  if (to.system === true || of.system === true) return; // the peer owns them
+  const stats = store.getCached(of.charId)?.stats, d = stats?.dynamic;
+  if (!d || (d.hp.c <= 0 && of.avatarDead !== true)) return;
+  to.peer.sendEvent('PlayerStatsDynamic', { id: of.id, hp: d.hp, mp: d.mp, ft: d.ft, speed: stats?.attributes?.speed });
 }
 
 // ------------------------------------------------------- per-message handlers
