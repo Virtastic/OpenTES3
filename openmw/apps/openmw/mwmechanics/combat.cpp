@@ -646,9 +646,12 @@ namespace MWMechanics
         const MWMechanics::Stat<int> setting = actor.getClass().getCreatureStats(actor).getAiSetting(AiSetting::Fight);
         int base = setting.getBase();
         // Finding 620: this avatar's character calmed the actor from afar (mwmp/puppets.hpp avatarCalm).
-        if (avatar)
+        // Finding 1444: and whoever goes with that character is left alone with them (Saenus Lusius beside
+        // Gualtierus Spurius).
+        const MWWorld::Ptr calmer = avatar ? target : MWMP::isSimPeer() ? getPlayerLeader(target) : MWWorld::Ptr();
+        if (!calmer.isEmpty())
             if (const auto calm
-                = MWMP::avatarCalm(target.getCellRef().getRefNum(), actor.getCellRef().getRefId()))
+                = MWMP::avatarCalm(calmer.getCellRef().getRefNum(), actor.getCellRef().getRefId()))
                 base = std::min(base, *calm);
         int fight = base + (setting.getModified() - setting.getBase())
             + static_cast<int>(

@@ -149,6 +149,13 @@ const MAX_FIRST_OPEN_STACK = 100;
 // (spawned or moved refs; content refs have no server-side pose). A little past activation
 // distance plus the pose stream's lag.
 const OBJECT_REACH = 512;
+/** Finding 1444: from this Fight on an actor attacks whoever comes near, whatever it thinks of them. */
+const HOSTILE_ON_SIGHT = 70;
+const STOPPED_WITH_CALM_MS = 3_000;
+/** Not a story's calm: the vampires' scripts go by the body in front of them (mwmp/clanlair.hpp), a mine's blighted workers
+ *  (one record in twenty mines) by the queen of the mine. */
+const NO_STORY_CALM = new Set(['vampire_aundae', 'vampire_berne', 'vampire_quarra', 'mararascript', 'mertascript', 'irarakscript',
+  'diseaseashchancrekw']);
 // OT3-1063 (sp-with-friends 005): what Telekinesis lets an honest hand take or open. OpenMW adds the
 // effect's magnitude in feet (22.1 units each) to iMaxActivateDist (192): a 100 ft custom spell
 // reaches ~2400 units. A loose object's TAKE or LOCK (an Open spell cast at it) up to this far is
@@ -1478,6 +1485,13 @@ export class WorldState {
   dialogueCalmActors?: (script: string, what: 'stopcombat' | 'fight', fight?: number) => string[];
   /** Finding 620: keep a calm on an actor of a cell the talker is not in, on the character's record. */
   farCalm?: (charId: string, recordId: string, fight: number) => void;
+  /** Finding 1444: a character's own calm on a quest actor that attacks everybody on sight (server.ts: kept on the record
+   *  as farCalm's, the holders told at once). `fight` undefined: it is over. Returns whom it covers: them and their party. */
+  ownCalm?: (p: Player, recordId: string, fight: number | undefined) => Player[];
+  /** Finding 1444: does this client-run script ask the player's journal (scriptJournalRead)? */
+  orderScriptJournal?: (script: string) => boolean;
+  /** Finding 1444: the records a local script is attached to (script-classes.json attachedTo). */
+  scriptCarriers?: (script: string) => string[];
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
   personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number, mercantile?: number) => void;
   /** Finding 564: the holder spoke of this NPC's disposition: it is told how the NPC feels about the
@@ -2586,8 +2600,10 @@ export class WorldState {
       && this.orderScriptCombat?.(script) === true && this.privateAi.get(refKey)?.get(p.id)?.fight === undefined) {
       return true;
     }
-    if (this.orderScriptStory?.(script) !== true) return false;
     if (script.toLowerCase() === CATTLE_SCRIPT) return false; // finding 1262: the one being struck must hold still
+    if (setting === 'fight' && !NO_STORY_CALM.has(script.toLowerCase())
+      && (this.orderScriptStory?.(script) === true || this.orderScriptJournal?.(script) === true) && this.calmHostile(p, cellKey, ref, value, script)) return true;
+    if (this.orderScriptStory?.(script) !== true) return false;
     const shared = this.sharedAi.get(refKey)?.[setting];
     if (shared === undefined) return false; // no holder beat seen yet: the shared order, as before
     const views = this.privateAi.get(refKey);
@@ -2607,6 +2623,46 @@ export class WorldState {
     if (value !== shared) return false; // a raise past the shared value: the shared order, as before
     this.sendPrivateAi(p, cellKey, ref, { [setting]: shared });
     return true;
+  }
+
+  /** Finding 1444: AN ACTOR THAT ATTACKS EVERYBODY ON SIGHT, CALMED BY ONE CHARACTER'S STORY (Gualtierus Spurius and his four
+   *  smugglers, Krish). Finding 188's view was drawn on that player's screen only, and the simulator's actor struck them all
+   *  the same; in a fight, or by a line of a talk, the shared actor went calm for everybody. The calm is the character's own,
+   *  as finding 620's from afar, and their party's. Handled = nothing about the shared actor changes. */
+  private calmHostile(p: Player, cellKey: string, ref: ObjRef, value: number, script?: string): boolean {
+    const shared = this.sharedAi.get(ref.key)?.fight;
+    const rec = this.contentRefId?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key)?.toLowerCase();
+    // Who carries the script, when no table names this one (Mandas' guards): each of them says the same of itself.
+    const recs = rec !== undefined ? [rec] : script !== undefined ? this.scriptCarriers?.(script) ?? [] : [];
+    if (shared === undefined || shared < HOSTILE_ON_SIGHT || recs.length === 0 || recs.length > 8 || !this.ownCalm) return false;
+    const views = this.privateAi.get(ref.key);
+    if (value >= HOSTILE_ON_SIGHT) { // the story turned him on them again
+      for (const r of recs) this.ownCalm(p, r, undefined);
+      if (views?.get(p.id)?.fight === undefined) return false;
+      delete views.get(p.id)!.fight;
+      return false;
+    }
+    const m = views ?? new Map<number, Record<string, number>>();
+    if (m.size >= 64 && !m.has(p.id)) return false;
+    m.set(p.id, { ...m.get(p.id), fight: value });
+    this.privateAi.set(ref.key, m);
+    this.sendPrivateAi(p, cellKey, ref, { fight: value });
+    let spared: Player[] = [];
+    for (const r of recs) spared = this.ownCalm(p, r, value);
+    // A fight he is in does not end by being calm: the script's StopCombat came a moment before the calm did.
+    const foe = this.combatOf.get(ref.key), stop = this.stoppedBy.get(`${ref.key}|${p.id}`);
+    if (spared.some((q) => q.id === foe) || (stop !== undefined && Date.now() - stop <= STOPPED_WITH_CALM_MS)) this.standDownFor(spared, cellKey, ref);
+    log('info', 'world.hostile_calmed', { from: p.name, cellKey, key: ref.key, recs, fight: value, shared, spared: spared.length });
+    return true;
+  }
+  /** Finding 1444: refKey|player -> when that player's script or line last stopped the actor's fight with them. */
+  private readonly stoppedBy = new Map<string, number>();
+  private standDownFor(players: Player[], cellKey: string, ref: ObjRef): void {
+    const holder = this.roster.get(this.authority.holderOf(cellKey) ?? -1);
+    if (holder?.system !== true) return;
+    for (const q of players) {
+      if (cellsVisible(q.cellKey, cellKey)) holder.peer.sendEvent('ScriptOrder', { ...objRefToJs(ref), cellKey, kind: 'combat', args: { on: false }, by: q.id });
+    }
   }
 
   private sendPrivateAi(p: Player, cellKey: string, ref: ObjRef, ai: Record<string, number>): void {
@@ -4972,6 +5028,7 @@ export class WorldState {
               if (this.talkerFightRaise.size > 1024) this.talkerFightRaise.clear();
               this.talkerFightRaise.set(`${ref.key}|${player.id}`, Date.now());
             }
+            if (k === 'fight' && known?.[k] !== undefined && this.calmHostile(player, cellKey, ref, v as number)) continue; // finding 1444
             if (raise) log('info', 'actor.talker_ai_private', { from: player.name, cellKey, key: ref.key, setting: k, value: v as number, shared: known?.[k] ?? null });
             else kept[k] = v;
           }
@@ -7157,6 +7214,10 @@ export class WorldState {
     }
     metrics.scriptEffects.inc({ kind, result: 'accepted' });
     if (kind === 'combat' && !player.system && player.charId) this.noteLineFight(player, cellKey, ref, args, script);
+    if (kind === 'combat' && !player.system && args.on !== true) { // finding 1444
+      if (this.stoppedBy.size > 1024) this.stoppedBy.clear();
+      this.stoppedBy.set(`${ref.key}|${player.id}`, Date.now());
+    }
     if (kind === 'move' && !player.system) { // OT3-278 (wire F2): the cause a position claim needs
       const mk = `${player.id}|${ref.key}`;
       this.moveEffects.delete(mk); // re-inserted last: the map is pruned oldest-first

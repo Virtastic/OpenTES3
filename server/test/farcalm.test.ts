@@ -144,5 +144,5 @@ test('finding 620: the engine notes a far calm with the actor\'s record, and the
     assert.match(ai, /if \(far\) note\.mTarget = /);
     assert.match(src('mwmp/puppets.cpp'), /if \(script\.rfind\("@dialogue:", 0\) == 0\) return true;/);
     const fight = src('mwmechanics/combat.cpp');
-    assert.match(fight, /MWMP::avatarCalm\(target\.getCellRef\(\)\.getRefNum\(\), actor\.getCellRef\(\)\.getRefId\(\)\)/);
+    assert.match(fight, /MWMP::avatarCalm\(calmer\.getCellRef\(\)\.getRefNum\(\), actor\.getCellRef\(\)\.getRefId\(\)\)/);
   });

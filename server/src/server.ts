@@ -2063,6 +2063,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // character whose story globals (the script's) agree with a fighter's (scriptorders.ts).
   // Finding 188: a story script's calming of a shared actor is the reporter's view (worldstate.ts privateAiOrder).
   world.orderScriptStory = (script) => contentTable.scriptStoryGlobals.has(script.toLowerCase());
+  world.orderScriptJournal = (script) => contentTable.scriptJournalRead.has(script.toLowerCase()); // finding 1444
+  world.scriptCarriers = (script) => [...contentTable.scriptCarriers.get(script.toLowerCase()) ?? []];
   world.orderScriptCombat = (script) => contentTable.combatScripts.has(script.toLowerCase()); // finding 189
   world.orderStoryConflict = (p, cellKey, refKey, script, stages) => {
     const globals = contentTable.scriptStoryGlobals.get(script.toLowerCase());
@@ -4650,6 +4652,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       calmsSent.set(peer, sig);
       peer.peer.sendEvent('AvatarCalms', { calms });
     }
+  };
+  world.ownCalm = (p, recordId, fight) => { // finding 1444
+    if (playerStore.getCached(p.charId)?.calms?.[recordId] !== fight) {
+      playerStore.update(p.charId, (doc) => { if (fight === undefined) delete doc.calms?.[recordId]; else (doc.calms ??= {})[recordId] = fight; }, 'soon');
+    }
+    pushCalms(); // now: his fight is stopped behind it, and he must not begin another in between
+    const mates = new Set(social.partyMembers(p.accountKey).map((acct) => roster.activeForAccount(acct)?.id));
+    return roster.humansInWorld().filter((q) => q.id === p.id || mates.has(q.id));
   };
   // ONE PvP RULE ON THE PEER TOO (pvp-pairs.ts): the plugin's answer for every ordered pair of
   // players in view of each other, the whole table each push, so a restarted or new peer is
