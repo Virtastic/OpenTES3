@@ -8,7 +8,7 @@ plan that did not pass was judged against the retail scripts and dialogue lines 
 | group | plans | what it means |
 |---|---|---|
 | passed | 673 | every step reached; 27 of them only when played again |
-| stopped, the game was wrong | 11 | each has a finding, and every fix is merged; none has been played since |
+| stopped, the game was wrong | 11 | each has a finding, and every fix is merged; played again below |
 | **not proven, runner** | 10 | the runner could not make the trip, so the rest of the quest was not played. **Not passed:** bm_meadhall, bm_missionary, co_1, co_10, co_4, co_6, co_7, co_9, co_choice, co_estate |
 | stopped, the plan or the runner was wrong | 59 | the game did what the original does |
 | stopped, as in the original | 1 | mv_runawayslave |
@@ -18,15 +18,67 @@ plan that did not pass was judged against the retail scripts and dialogue lines 
 
 "Passed" is not the same as played by hand. In most plans some stages, items, ranks or kills are set by test hooks: 664 of the 673 passes are of that kind, 9 were played with none.
 
-**Beyond a stop nothing was played.** The 82 stopped plans need a new run once the plans and the runner are corrected. What they have until then is the replay
+**Beyond a stop nothing was played in this run.** The 82 stopped plans were played again on 1152f3dc (next section). Besides that there is the replay
 without a browser: `server/test/hostile.ts` plays a plan step by step on the retail dialogue. On branch ot3-fan-hf15scen of 2026-12-23 749 of the 755 plans with
 steps play to their end there, and so do all stopped plans but three:
 
-- **hh_retaliation:** the plan of this run spoke to a dead man. The corrected plan (35e32c764) asks Angahran; it has not been played. No other proof of stage 60.
-- **ms_bouncer:** the replay stops at 130. `textlessstage.test.ts` plays the other ending: Galms Seles agrees, and Hession pays 1000 gold.
+- **hh_retaliation:** the plan of this run spoke to a dead man. The corrected plan (35e32c764) asks Angahran, and passes on 1152f3dc.
+- **ms_bouncer:** the replay stops at 130. `textlessstage.test.ts` plays the other ending: Galms Seles agrees, and Hession pays 1000 gold. The corrected plan passes on 1152f3dc.
 - **bm_skaalattack:** the replay stops at 40. Scenarios s723, s724 and s1221 played parts of this quest.
 
 That replay used the plans as they were before 42f4ce705. It sees no fights, doors, walks or scripts that run by themselves.
+
+## Played again on 1152f3dc
+
+2026-12-23, 02:31 to 03:27 UTC: WebGPU on the Arc, corrected plans and runner, **script classes off** (as on the live site). All 82 stopped plans were played again:
+**71 pass, 11 stop.** So were all 27 that had needed a second attempt: 27 pass, 0 stop. 91 more plans, most of them changed since, were played as well: 83 pass, 8 stop.
+A pass here has the same limits as above: test hooks set stages, items and kills.
+
+- **bm_tymvaul** passed on a second try. The first stopped at 60: character and Tymvaul killed each other in the same second, and the character woke elsewhere before his script had read the death. Finding 1430 plays it again when they return to Rimhull; the runner did not go back, so that is not proven here (s2167, not run).
+- **c2_sunder** passed on a second try. In the first Dagoth Endus and his guards killed the character twice before he could be spoken to.
+
+With script classes on, as they are to ship, the matrix has not been played yet.
+
+**The game faults.**
+
+| quest | stopped at | on 1152f3dc |
+|---|---|---|
+| bm_smugglers | 90 | stops at 90, see below |
+| bm_wildhunt | 65 | passes |
+| co_9a | 80 | passes |
+| fg_corprusstalker | 90 | passes |
+| hh_odirniran | 30 | passes |
+| ms_umbra | 50 | passes |
+| mt_db_carecalmo | 50 | passes |
+| mv_recoverwidowmaker | 50 | passes; Botrir is there again and both talks work, but the runner fetched him by script. That he walks home by himself is s2169, not run |
+| mv_slavemule | 101 | passes |
+| tr_killgoblins | 57 | passes |
+| va_vamphunter | 10 | stops at 60, see below |
+| va_vampmarara | 40 | passes |
+
+**What stops now.**
+
+| quest | first run | now | why |
+|---|---|---|---|
+| a2_2_6thhouse | passed | 42 | Plan: it asks Dagoth Gares each topic in a talk of its own. He attacks when the first one closes, in the original too. All his topics belong in one talk |
+| bm_frostgiant1 | passed | 60 | **The game, script classes off.** Krish attacks the character he has just talked to: his script's "Fight 30" is dropped (finding 184; named in 1444). The first run did not see it, because it set his stages by hand |
+| bm_lycanthropycure | passed | 20 | Plan: the scroll works only for a werewolf (`PCWerewolf` 1), and the plan did not make the character one |
+| bm_skaalattack | stopped at 50 | 50 | 30 and 40 pass now, with both werewolves killed (finding 1465). Plan: the script's `Position` moves an NPC only inside the cell he is in, and BM_Draugr 20, which sends Korst Wind-Eye outdoors before, was left out. So he stayed in his hut |
+| bm_smugglers | stopped at 90 | 90 | **The game, script classes off.** The gap finding 1444 names itself: his script's "stop fighting" is dropped (finding 184), and Spurius strikes through the talk; the character died both times. Classes on: s1743, not run |
+| co_10 | stopped at 40 | 30 | **The game, script classes off** (finding 184): the second death of a spriggan that rises is not counted. Classes on: s2172, not run |
+| co_12 | stopped at 100 | 100 | First try: finding 1466 (a blow in the second after somebody is switched on killed on that screen only, uncounted). Second try: the runner, its open window held `colonyassassin` back |
+| co_12a | passed | 40 | Plan: `colonyfalco` writes 40 only while Falco is poisoned and blind, then kills him itself. No other death gives it, in the original neither |
+| co_13 | stopped at 5 | 40 | Plan: it looked for Carnius at the three places of the CO_9 timer. Nothing in CO_13 sends him there; he stands in the shrine of Fort Frostmoth |
+| co_7 | stopped at 20 | 30 | Not proven. Most likely the runner: it clicked 1.5 s after Dralora was switched on, was refused once and did not click again |
+| co_estate | stopped at 20 | 40 | Plan: it set Aldam's `torch` by hand, but his script sets it back every frame from the distance to the three torches. He has to be led there |
+| ms_barbarianbookc | stopped at 1 | 1 | Plan: `dilbornscript` hides Thrud and takes the other branch (MS_BarbarianBook_B) once the three thugs are dead and MS_BarbarianBook was never begun. The quest has to be begun, and Thrud and Dilborn killed before the last thug |
+| mv_traderabandoned | passed | 100 | Plan: the third talk about the bounty (70) is her leave: Pemenie stops following and stays where she is, in the original too. The corrected plan has these talks in the Caldera Mine, so she stays there, and the plan looks for her on the road. 70 and the happy end (90, 100) are two endings |
+| town_balmora | stopped at 1 | 35 | As in the original: the murders were seen, so Larrius Varro gives the other ending (stage 30 instead of 35, for a killer with a bounty) |
+| tr_blade | passed | 10 | Plan: as tr_missinghand_02, Almalexia is hidden while TR_MazedBand is below 90 |
+| tr_missinghand_02 | stopped at 90 | 1 | Plan: `almascript` hides Almalexia while TR_MazedBand is below 90. So the old stop at 90 was not reached |
+| tr_showpower | passed | 10 | Plan: as tr_missinghand_02 |
+| tr_sothasil | passed | 10 | Plan: as tr_missinghand_02 |
+| va_vamphunter | stopped at 10 | 60 | Plan: it killed the hunter by night. Finding 1433, the old stop at 10, is proven |
 
 ## The game was wrong
 
@@ -50,7 +102,7 @@ second half 1491 (somebody the same script had sent off first; OT3-2698).
 
 ## Not proven: the runner could not make the trip
 
-To be played again on today's build. The runner is corrected (6b2ff3fcb: it tries the next thing in the cell, then a load door).
+The runner is corrected (6b2ff3fcb: it tries the next thing in the cell, then a load door).
 
 | quest | stopped before | why |
 |---|---|---|
@@ -68,7 +120,7 @@ To be played again on today's build. The runner is corrected (6b2ff3fcb: it trie
 ## The plan or the runner was wrong
 
 "Corrected by" names the commit on ot3-fan-hf15scen. For a plan it was checked by building the plans before and after it: the step in question has changed as the
-reason asks. Whether the quest now plays through in a browser is not known yet.
+reason asks. Whether it plays through now is in "Played again on 1152f3dc".
 
 Stopped in the last attempt:
 
@@ -77,7 +129,7 @@ Stopped in the last attempt:
 | bm_moonsugar | 10 | Runner: Severia Gratius appears at BM_Morale 100, and it looked before setting that stage | 6b2ff3fcb |
 | bm_retribution | 60 | Plan: Sigvatr's script writes 60 only below stage 50. Found on the way: finding 1389, fixed and merged | 35e32c764 |
 | bm_rumors | 10 | Plan: it chose a hostile smuggler. Any Imperial's "latest rumors" gives the stage | 42f4ce705 |
-| bm_skaalattack | 50 | Plan: `wereskaalScript` puts Korst Wind-Eye outdoors at -159017,212262. He stood there; the plan looked in the hut. Behind it finding 1465: stage 30 was written after one of the two werewolves | 35e32c764, 42f4ce705 |
+| bm_skaalattack | 50 | Plan: it left out BM_Draugr 20, which sends Korst Wind-Eye outdoors. So `wereskaalScript` moved him to -159017,212262 inside the cell of his hut, out of the world. Behind it finding 1465: stage 30 was written after one of the two werewolves | 35e32c764, 42f4ce705 |
 | bm_wolfgiver | 40 | Plan: the stage that brings this person out is missing from it | 42f4ce705 |
 | bm_wolfgiver_a | 10 | Plan: the stage that brings this person out is missing from it | 42f4ce705 |
 | co_11 | 40 | Plan: Gratian Caerellius appears at CO_5 70 | 42f4ce705 |
