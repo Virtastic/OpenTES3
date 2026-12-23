@@ -32,7 +32,11 @@ the directional light is not raised above 0.5, so a wall turned away stays reada
 - **Rooms at 0.25 or more, and the 58 dark rooms with no light of a direction, do not change.** About 550 of 1,323 rooms change by more than a tenth (counted).
 - **People's shadows indoors get darker**, since they shade only that light: in a cave from about a fifth of the light on the floor to about half, away from lamps (computed).
 - **Cost: 0 on every tier and both renderers** (read): two colours worked out when a cell loads. No shader, no pass, no WebGPU key, no memory.
-- Where it shows most: tombs, strongholds, caves with pillars. Least: sewers, Telvanni towers.
+- **Where one sees it without being told: tombs and Dwemer ruins.** Elsewhere it is slight. Computed for every standing place and eight directions a room, the spread of the change in brightness (levels of 255, the middle view):
+
+| tombs (3) | Nchuleft, Mzuleft | Arkngthand | mines, caves (5) | shrines (2) | sewer | stronghold | one Telvanni tower |
+|---|---|---|---|---|---|---|---|
+| 6.3 to 6.4 | 6.1, 5.8 | 3.4 | 1.4 to 5.0 | 2.3, 3.8 | 3.4 | 3.0 | 0.9 |
 
 ## 3. The look: lava lights the rock around it (`?lavalight=1`, OT3-2792)
 
@@ -45,9 +49,9 @@ gives no bounce. In the lifted ambient the walls beside a pool are then grey; in
 
 ## 4. Pictures to take
 
-s2005 with `S2005_LOOKS=roomshape`: Salothan Ancestral Tomb, Vansunalit Egg Mine, Ashunartes' shrine, Arkngthand; two boots. The nearest creature or spawn point is at least 1,525 units from each camera (counted).
+s2005 with `S2005_LOOKS=roomshape`: Salothan and Norvayn Ancestral Tomb, Mzuleft; two boots, 37 minutes. The nearest creature or spawn point is at least 1,045 units from each camera (counted).
 `S2005_LOOKS=lavalight`: Subdun (small change) and Assemanu (clear change); two boots, one of them shared. The nearest spawn point in Assemanu is 1,093 units away: if something walks into the picture, take Subdun's.
-**What to ask of them:** do corners and round rock stand out, is the picture as bright as before, is a side turned from the light too dark?
+**What to ask of them:** do corners and round rock stand out, is the picture as bright as before, above all: is a side turned from the light too dark to play in?
 
 ## 5. Looked at and left alone
 
