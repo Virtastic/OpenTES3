@@ -757,9 +757,14 @@ namespace OmwWgpu
         // Finding 1321: which objects moved the epochs (recordEpoch, bindGroupEpoch, texGen): beside each of their
         // increments. ?wgkeepnames=0: any of them refuses every record, as before.
         omw::wg::keep::Moved moved;
-        const bool keepNames = EM_ASM_INT({
-            return typeof location !== "undefined" && (new RegExp("[?&]wgkeepnames=0(&|#|$)")).test(location.search) ? 0 : 1;
-        }) != 0;
+        // In a function: clang takes no EM_ASM in a member's own initialiser (the early bake of 2026-12-23 stopped here).
+        static bool keepNamesWanted()
+        {
+            return EM_ASM_INT({
+                return typeof location !== "undefined" && (new RegExp("[?&]wgkeepnames=0(&|#|$)")).test(location.search) ? 0 : 1;
+            }) != 0;
+        }
+        const bool keepNames = keepNamesWanted();
         bool recordHolds(const VertexBuf::DrawRecord& r) const
         {
             if (r.epoch == recordEpoch)
