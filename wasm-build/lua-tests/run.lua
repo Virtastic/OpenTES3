@@ -25669,6 +25669,18 @@ do
   check('finding 730: somebody else swayed by a line, not met yet: the change goes out as a change',
     sent()[3] and sent()[3].add == 40 and sent()[3].cellKey == "seyda neen, arrille's tradehouse", tostring(sent()[3] and sent()[3].add))
   check('finding 730: one we have a modifier for goes out whole, as before', sent()[1].add == nil or sent()[1].add == sent()[1].mod)
+  -- Finding 1503: Caius sways the same six trainers at every report. The second time we "had" a modifier, our own +40 alone, and
+  -- sent it whole: what the server held from before that (a bribe of last week) was gone.
+  actors.noteScriptDisposition({ kind = 'disposition', ref = arrille, cellKey = "seyda neen, arrille's tradehouse",
+    recordId = 'mod', value = 20, before = 90, script = '@dialogue:fargoth' })
+  check('finding 1503: a second word about somebody still not met goes out as a change, too',
+    sent()[4] and sent()[4].add == 20, tostring(sent()[4] and sent()[4].add) .. ' / mod ' .. tostring(sent()[4] and sent()[4].mod))
+  actors.handlers.MP_ActorDisposition({ ref = arrille, cellKey = "seyda neen, arrille's tradehouse", personal = 75 })
+  actors.noteScriptDisposition({ kind = 'disposition', ref = arrille, cellKey = "seyda neen, arrille's tradehouse",
+    recordId = 'mod', value = 5, before = 125, script = '@dialogue:fargoth' })
+  check('(met: the server has told us what it holds, and the sum goes out whole)', sent()[5] and sent()[5].add == nil and sent()[5].mod == 80,
+    tostring(sent()[5] and sent()[5].add) .. ' / mod ' .. tostring(sent()[5] and sent()[5].mod))
+  for _ = 1, 2 do table.remove(env.calls.events) end
   table.remove(env.calls.events)
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('avatars.lua routes the disposition note to actors.noteScriptDisposition',

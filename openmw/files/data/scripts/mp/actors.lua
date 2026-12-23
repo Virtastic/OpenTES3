@@ -1995,6 +1995,7 @@ end
 -- client against that client's own player.
 local dispBase = {}    -- refKey -> the shared base the holder last said
 local dispMod = {}     -- refKey -> this character's modifier
+actors.dispUnheard = {} -- finding 1503: refKey -> true: ours so far is only what lines of this session added
 local dispApplied = {} -- refKey -> the modifier currently written into the engine value
 local personalFor = {} -- holder only: refKey -> { [playerId] = modifier } (for its AI)
 -- OT3-883: refKey -> the engine value as this client last left it on purpose (applyPersonal's
@@ -2139,7 +2140,7 @@ actors.handlers.MP_ActorDisposition = function(data)
     -- The engine always ends up holding base + our modifier.
     local key = refKeyOf(obj)
     if type(data.personal) == 'number' then
-        dispMod[key] = data.personal
+        dispMod[key], actors.dispUnheard[key] = data.personal, nil
         applyPersonal(obj)
     elseif type(data.own) == 'number' then
         local base = actors.sharedDispositionOf(obj)
@@ -2252,7 +2253,7 @@ function actors.noteDisposition(obj, disposition, ai, before, mercantile)
     local mod = nil
     if base then
         mod = math.max(-100, math.min(100, math.floor(disposition - base + 0.5)))
-        dispBase[key], dispMod[key], dispApplied[key] = base, mod, mod
+        dispBase[key], dispMod[key], dispApplied[key], actors.dispUnheard[key] = base, mod, mod, nil
     end
     dispWritten[key] = engineDisp(disposition) -- OT3-883: recorded now (the engine holds it)
     local body = withAddr({
@@ -2289,7 +2290,10 @@ function actors.noteScriptDisposition(n)
     local mod = math.max(-100, math.min(100, math.floor(now - base + 0.5)))
     -- Finding 730: somebody this session has not met (Arrille in his shop, swayed by Fargoth's line). The server
     -- may hold what they thought of us before, and tells us on entering only: it adds the change itself.
-    local add = n.recordId == 'mod' and dispMod[key] == nil and value or nil
+    -- Finding 1503: and it goes on doing so until it has told us. What we knew after the first such line was that line alone,
+    -- and the second one (Caius sways the same six trainers at every report) went out whole, over a bribe of last week.
+    if dispMod[key] == nil or n.recordId ~= 'mod' then actors.dispUnheard[key] = n.recordId == 'mod' or nil end
+    local add = actors.dispUnheard[key] and value or nil
     dispBase[key], dispMod[key] = base, mod
     applyPersonal(obj)
     local cellKey = n.cellKey or actors.cellKeyOfObj(obj)
@@ -4675,7 +4679,7 @@ function actors.reset()
     variants.reset() -- OT3-268
     -- OT3-278: the modifiers were the session's character's; the server replays them on entry.
     -- dispApplied stays: it is what the engine value still carries.
-    dispMod, personalFor = {}, {}
+    dispMod, personalFor, actors.dispUnheard = {}, {}, {}
     actors.personalOf, actors.personalBody = {}, {} -- finding 564
     held = {}
     holderOfCell = {}
