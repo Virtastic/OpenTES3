@@ -299,7 +299,9 @@ test('OT3-2659: a shader drawn with the nearest baked one, or none, is a verdict
   assert.deepEqual([rep.gaps.map((g: { id: string }) => g.id), rep.totals.pass], [['sewers'], 3]);
   assert.match(rep.text, /## Shader gap: 1 plans\n\n- \*\*sewers\*\*\n  - `\[gpu\] wgsl fallback: .*\(nearest;/);
   assert.deepEqual(keepGpu(null, ['[log] [gpu] wgsl fallback: x 1 -> 2 (asked: a; drawn: b)']).lines, ['[gpu] wgsl fallback: x 1 -> 2 (asked: a; drawn: b)']);
-  assert.equal(report([plan('q')], new Map([['q', { attempts: [{ renderer: 'webgpu', row: { gpu: { lines: ['[gpu] wgsl fallback: x 1 -> 2 (asked: a; drawn: b)'] } }, before: [] }] }]]), { mode: 'solo' }).gaps.length, 0, 'the near key of OT3-1801 is no gap');
+  const mild = report([plan('q')], new Map([['q', { attempts: [{ renderer: 'webgpu', row: { gpu: { lines: ['[gpu] wgsl fallback: x 1 -> 2 (asked: a; drawn: b)'] } }, before: [] }] }]]), { mode: 'solo' });
+  assert.deepEqual([mild.gaps.length, mild.maps.length], [0, 1], 'a dropped map (OT3-1801) is counted by itself');
+  assert.match(mild.text, /Drawn without a map: 1 plans\n\n- q\n/);
 });
 
 test('a stage nobody reaches in OpenMW either has words of its own: neither passed nor called blocked in the original game (mv_runawayslave 90)', { skip }, async () => {

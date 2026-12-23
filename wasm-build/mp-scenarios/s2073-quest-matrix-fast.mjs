@@ -114,7 +114,7 @@ export default async function run(ctx) {
   const rep = report(plans, readResults(dir, MODE, { ...fs, join }), { mode: MODE, models: modelRows(env.S2073_MODEL ? inTree(env.S2073_MODEL) : null, MODE) });
   fs.writeFileSync(join(dir, `report-${MODE}.md`), rep.text);
   fs.writeFileSync(join(dir, `report-${MODE}.json`), JSON.stringify({ mode: MODE, totals: rep.totals, leaks: rep.leaks, rows: rep.rows.map(({ attempts, ...r }) => ({ ...r, tries: attempts.length })) }, null, 1) + '\n');
-  ctx.log(`MATRIX TOTALS ${JSON.stringify(rep.totals)}; leaks ${rep.leaks.length}; shader gap: ${rep.gaps.length} plans; ${got.played} attempts in ${Math.round(got.seconds / 60)} min; ${join(dir, `report-${MODE}.md`)}`);
+  ctx.log(`MATRIX TOTALS ${JSON.stringify(rep.totals)}; leaks ${rep.leaks.length}; shader gap: ${rep.gaps.length} plans; drawn without a map: ${rep.maps.length}; ${got.played} attempts in ${Math.round(got.seconds / 60)} min; ${join(dir, `report-${MODE}.md`)}`);
   for (const g of rep.gaps) for (const l of g.lines) ctx.log(`SHADER GAP ${g.id}: ${l}`);
   for (const l of rep.webgpu) ctx.log(`LEFT WEBGPU ${l}`);
   if (got.halt) halt(got.halt);

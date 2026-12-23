@@ -191,14 +191,16 @@ export function gpuNotes(lines, { tail = 40, max = 60 } = {}) {
 }
 /** A shader the bake lacks: none near it (the page leaves WebGPU), or drawn with the nearest one (finding 1354). */
 export const SHADER_GAP = /\[gpu\] wgsl miss: |\[gpu\] wgsl fallback: .*\(nearest;/;
+/** The milder gap (OT3-1801): the shader without one of its maps. Said in the report, not in the exit code. */
+export const MAP_GAP = /\[gpu\] wgsl fallback: (?!.*\(nearest;)/;
 const GPU_LINES = 20;
 /** The "[gpu]" lines of a page's console a row keeps: each once, the shader gaps first, at most 20. `had`: the
  *  row's lines so far; `more` counts what did not fit. A page logs each gap once, so it stands with the plan
  *  whose step met it first. */
 export function keepGpu(had, lines) {
   const cut = (l) => String(l).replace(/^\[\w+\]\s+(?=\[gpu\])/, '').replace(/\s+/g, ' ').slice(0, 400);
-  const all = [...new Set([...(had?.lines ?? []), ...lines.filter((l) => /\[gpu\]/.test(l)).map(cut)])], gaps = all.filter((l) => SHADER_GAP.test(l));
-  const kept = [...gaps, ...all.filter((l) => !gaps.includes(l))];
+  const all = [...new Set([...(had?.lines ?? []), ...lines.filter((l) => /\[gpu\]/.test(l)).map(cut)])], first = [SHADER_GAP, MAP_GAP].flatMap((re) => all.filter((l) => re.test(l)));
+  const kept = [...first, ...all.filter((l) => !first.includes(l))];
   return { lines: kept.slice(0, GPU_LINES), more: (had?.more ?? 0) + Math.max(0, kept.length - GPU_LINES) };
 }
 /** Every shader gap of a plan, in all its attempts and both characters. */
@@ -409,6 +411,8 @@ export function report(plans, results, { mode, models = new Map(), leaks = [] } 
   const gaps = rows.map((r) => ({ id: r.id, lines: gapsOf(r.attempts) })).filter((x) => x.lines.length);
   const unread = rows.filter((r) => r.attempts.some((a) => /webgpu/i.test(a.renderer ?? '') && !a.row?.gpu)).length;
   out.push('', `## Shader gap: ${gaps.length} plans`, '', ...gaps.flatMap((g) => [`- **${g.id}**`, ...g.lines.map((l) => `  - \`${l.replace(/`/g, "'")}\``)]));
+  const maps = rows.map((r) => ({ id: r.id, lines: [...new Set(r.attempts.flatMap((a) => [a.row, a.row?.b]).flatMap((x) => x?.gpu?.lines ?? []).filter((l) => MAP_GAP.test(l)))] })).filter((x) => x.lines.length);
+  out.push('', `Drawn without a map: ${maps.length} plans`, '', ...maps.flatMap((g) => [`- ${g.id}`, ...g.lines.map((l) => `  - \`${l.replace(/`/g, "'")}\``)]));
   if (unread) out.push(`- not read for ${unread} plans played on WebGPU before the rows kept the page's [gpu] lines`);
   const never = plans.flatMap((p) => openmwOnly(p).map((x) => `- **${p.quest ?? p.id} ${x.stage}**: ${x.why}`));
   if (never.length) out.push('', '## Stages not reachable in OpenMW either (not played, not passed)', '', ...new Set(never));
@@ -424,5 +428,5 @@ export function report(plans, results, { mode, models = new Map(), leaks = [] } 
     }
     if (c === 'open') { const n = mine.filter((r) => !r.attempts.length).length; if (n) out.push(`- ${n} plans not played yet`); }
   }
-  return { totals, leaks: all, gaps, unread, webgpu: webgpu.map((x) => x.line), rows, text: out.join('\n') + '\n' };
+  return { totals, leaks: all, gaps, maps, unread, webgpu: webgpu.map((x) => x.line), rows, text: out.join('\n') + '\n' };
 }
