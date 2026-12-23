@@ -31,3 +31,10 @@ back after a lost page. No mark, no refusal and no chat line in any of them.
 - **Proof:** `server/test/swimhorker1759.test.ts` on a real server, alone and with a friend, and a count over the three game files that no other
   placed actor has such a record. The table is from a run of its own that is not in the suite. Not run with an engine: how the horker swims was not looked at.
 - **Needs:** server. **Ticket:** OT3-3059.
+
+## Seen in a game: the white guar still brings marks
+
+In the class matrix on 65b8c54f (12-23, one real page, script classes on) the page said "it follows me" of the white guar twice, the first time on
+entering its cell. The server refused both as `follow claim without the conversation`, and each is a mark (`follow_claim`). So "no mark in any of
+them" above holds for the test, not for this script in a real page. The quest's step was written all the same. The mark is a count for the
+moderators and quarantines nobody. Why the page's claim was not covered by the script's order has not been looked into. After Christmas (OT3-3059).

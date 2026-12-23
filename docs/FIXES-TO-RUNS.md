@@ -54,7 +54,7 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 | 1785 a blow told at a handover | medium | Lua runner; s1885 judges the double blow only | s2032, a few seconds |
 | 1903, 1916 sounds and arms at a restart of the simulator | low, medium | Lua runner | s2209, 2 min |
 | 1884, 1885, 2000 a trip with a friend whose line drops | medium | server tests | s1565, 2 min; on no list |
-| 1758, 1759 marks against honest players | medium | server tests; the matrix's server logs are searched | none needed |
+| 1758, 1759 marks against honest players | medium | server tests; the server logs of the class matrix on 65b8c54f (12-23, 48 quests alone, classes on) are searched. 1758: no mark. **1759: two marks in one quest**, `follow_claim` for the white guar of MS_WhiteGuar (`rc-65b8c54f/matrix-on-rest-server.log`, 22:50:39 and 22:50:51 UTC). The step was written all the same, and nobody was quarantined; the horker's quest was played without a mark | none needed |
 | 1852 a duel's death seen by the friend | medium | table test | s475, 1 min; on no list |
 | 1619 the netch of Sheogorath | medium | server test | s1264, 1 min; on no list |
 | 1618 Malacath's word as the page closes | low to medium | server test | s1263, 1.5 min; on no list |
