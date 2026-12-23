@@ -277,7 +277,7 @@ export interface ServerCtx {
   peersNear?(cellKey?: string): Player[];
   worldPeer(): Player | undefined; // the default region's peer
   relayPose?(p: Player): void; // an accepted pose, to near observers now (MoveBroadcaster.relayNow)
-  crowdView?: Pick<MoveBroadcaster, 'noteTold' | 'isFull' | 'shownOf'>; // finding 2290: who of a crowd a client is shown
+  crowdView?: Pick<MoveBroadcaster, 'noteTold' | 'isFull' | 'shownOf' | 'apart' | 'knows'>; // finding 2290: who of a crowd a client is shown
   config: Config;
   accounts: AccountStore;
   roster: Roster;
@@ -2584,7 +2584,8 @@ export class Connection implements Peer {
       if (met) sendBars(this.ctx.players, p, player); // finding 2289: first, the copy is built with them
       // Finding 2290: a full screen is not told of one more; the next tick shows them there if they are to be.
       const inSight = cellsVisible(p.cellKey, cellKey);
-      if (!(inSight && this.ctx.crowdView?.isFull(p, player))) {
+      const view = this.ctx.crowdView; // finding 2241: no strangers in the rooms of the opening, and who leaves unknown leaves unsaid
+      if (!view || (inSight ? !view.isFull(p, player) && !view.apart(p, player) : view.knows(p, player))) {
         p.peer.sendEvent('PlayerCellChange', phase === undefined ? { id: player.id, cellKey, x, y, z, ...lone } : { id: player.id, cellKey, x, y, z, phase, ...lone });
         if (inSight && player.system !== true) this.ctx.crowdView?.noteTold(p, player);
       }
@@ -3656,7 +3657,7 @@ export class Connection implements Peer {
         // peer, so a resume with no stored pose must not send one.
         if (!pose) continue;
         if (p.id !== this.player.id && p.system !== true && !cellsVisible(p.cellKey, cellKey)) continue;
-        if (this.player.system !== true && this.ctx.crowdView?.isFull(p, this.player)) continue; // finding 2290: the tick introduces them when there is room
+        if (this.player.system !== true && (this.ctx.crowdView?.isFull(p, this.player) || this.ctx.crowdView?.apart(p, this.player))) continue; // findings 2290, 2241: the tick introduces them when they are to be shown
         p.peer.sendEvent('PlayerCellChange', { id: this.player.id, cellKey, x: pose.x, y: pose.y, z: pose.z });
         if (this.player.system !== true) this.ctx.crowdView?.noteTold(p, this.player);
       }

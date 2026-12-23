@@ -62,6 +62,11 @@ export function isChargenCell(cellKey: string | undefined): boolean {
   return k === 'seyda neen, census and excise office' || k === 'imperial prison ship';
 }
 
+/** Finding 2241: in the two rooms of the opening somebody who is still making their character meets no strangers: they
+ *  see none there, and none sees them. (On the dock and in the courtyard they meet like anybody.) */
+const apartInCreation = (a: Player, b: Player): boolean =>
+  (a.inChargen === true || b.inChargen === true) && isChargenCell(a.cellKey) && isChargenCell(b.cellKey);
+
 /** OT3-278: where Morrowind's opening can put a character: the two chargen rooms and the
  *  Seyda Neen exteriors around the dock and the census office (-2,-9 and its neighbours).
  *  Bounds what being in creation explains (connection.ts same-cell jumps): a character
@@ -381,6 +386,8 @@ export class MoveBroadcaster {
     /** Finding 2290: `recipient` is about to get the first pose of `sender`, whom it was not told of (noteTold): it hears
      *  first where they stand. Without that cell a page behind a door built the bodies of the room it had left (OT3-1066). */
     private readonly introduce?: (recipient: Player, sender: Player) => void,
+    /** Finding 2241: the recipient's party alone, as account keys: they see each other in the opening too. */
+    private readonly matesOf?: (recipient: Player) => ReadonlySet<string> | undefined,
   ) {
     // No settings = culling off, everything near tier: the M1 behaviour, so a caller that
     // does not opt in cannot silently lose peers.
@@ -498,12 +505,14 @@ export class MoveBroadcaster {
     // cell), so this single parse decides comparability for the whole inner loop.
     const rPose = exterior ? recipient.pose : undefined;
     const inR2 = Math.min(s.enterR2, s.exitR2);
+    const opening = recipient.system !== true && candidates.length > 0 && isChargenCell(recipient.cellKey); // finding 2241
+    const mates = opening ? this.matesOf?.(recipient) : undefined;
 
     this.pairsExamined += candidates.length;
     metrics.relayChecks.inc({}, candidates.length);
     for (let ci = 0; ci < candidates.length; ci++) {
       const sender = candidates[ci]!;
-      if (sender.id === recipient.id) continue;
+      if (sender.id === recipient.id || (opening && apartInCreation(recipient, sender) && !mates?.has(sender.accountKey))) continue;
       // No cellsVisible() call: the index yields exactly the set it would accept (own key,
       // or an exterior key within Chebyshev 1), so re-testing it here would only re-run two
       // regexes per pair on the hottest loop in the server. cellsVisible remains the
@@ -758,6 +767,18 @@ export class MoveBroadcaster {
     const views = this.perRecipient.get(recipient.id);
     return this.s.maxVisible > 0 && recipient.system !== true && recipient.id !== sender.id
       && views !== undefined && views.size >= this.s.maxVisible && !views.has(sender.id);
+  }
+
+  /** Finding 2241: `recipient` has been told of `sender` and not yet that they are gone. Whoever is not known there leaves unsaid:
+   *  a page kept the cell they went to, and built a body from it when it came into that cell itself, which nothing moved. */
+  knows(recipient: Player, sender: Player): boolean {
+    return recipient.system === true || recipient.id === sender.id || this.perRecipient.get(recipient.id)?.get(sender.id)?.sent === true;
+  }
+
+  /** Finding 2241: `recipient` is not to hear where `sender` stands: strangers in the rooms of the opening. */
+  apart(recipient: Player, sender: Player): boolean {
+    return recipient.system !== true && recipient.id !== sender.id && apartInCreation(recipient, sender)
+      && this.matesOf?.(recipient)?.has(sender.accountKey) !== true;
   }
 
   /** Those of `near` (all in view by the cell rule) that `recipient` is shown where it stands now: the tick's own choice. */

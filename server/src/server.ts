@@ -5524,7 +5524,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     (recipient, sender) => {
       if (sender.cellKey !== undefined && sender.pose) recipient.peer.sendEvent('PlayerCellChange', { id: sender.id, cellKey: sender.cellKey, x: sender.pose.x, y: sender.pose.y, z: sender.pose.z });
-    });
+    },
+    (recipient) => { const party = socialStore.partyOf(recipient.accountKey); return party && new Set(party.members); });
   moveBroadcaster.start();
   ctx.crowdView = moveBroadcaster; // finding 2290
   ctx.relayPose = (p) => { moveBroadcaster.relayNow(p); downed?.onPose(p); }; // OT3-294: revive range
