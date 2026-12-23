@@ -2007,6 +2007,24 @@ export class WorldState {
     }, cellKey);
   }
 
+  /** Finding 1920: AT THE JOIN, THE NPCS A QUEST PLACED WITHIN THEIR OWN CELL BEFORE THE RELEASE OF 2026-12-25. The build of 16 November
+   *  stored the place without `here` (finding 763), and without it the NPC stands on its first spot. The same rule as for a placing that
+   *  happens now; one the world hides, and this character's quest has not brought in, stays as it is. */
+  placedBefore(player: Player, facts: Record<string, Record<string, Fact>> | undefined): void {
+    const charId = player.charId;
+    if (player.system === true || !charId) return;
+    const old = (home: string, f: Fact | undefined): f is Extract<Fact, { t: 'moved' }> => f?.t === 'moved' && f.cell === home && f.id === undefined && f.here !== true;
+    for (const [cellKey, refs] of Object.entries(facts ?? {})) for (const refKey of Object.keys(refs)) {
+      if (!old(cellKey, refs[refKey]) || this.contentActorCell?.(refKey)?.toLowerCase() !== cellKey.toLowerCase()) continue;
+      this.enqueue(async () => {
+        const baseOn = this.baseOnOf(this.cells.has(cellKey) ? await this.cells.get(cellKey) : {}, cellKey, refKey);
+        const f = this.viewerFacts?.(charId, cellKey)?.[refKey];
+        if (!old(cellKey, f) || (baseOn === false && !layer(f, 'enabled')) || !this.placedApart(player, cellKey, refKey)) return;
+        if (this.writeFact?.(charId, cellKey, refKey, { ...f, here: true })) log('info', 'phase.placed_before', { charId, cellKey, refKey });
+      }, cellKey);
+    }
+  }
+
   /** OT3-266: whose world a human sees in this cell (a stronghold guest: the host's; OT3-273 a
    *  party follower: the anchor's). The same order as partyphase.ts worldOf. */
   private viewerOf(p: Player, cellKey: string): string | undefined {

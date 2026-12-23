@@ -2025,6 +2025,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       questReturn.watch(p); // finding 1557
       if (!config.sharing.stageEnables) return;
       sendPhaseView(p); // OT3-723: first, so the derived enables below arrive as its deltas
+      world.placedBefore(p, playerStore.getCached(p.charId)?.facts); // finding 1920
       const refsOf = (id: string) => contentTable.phaseRefsOf(id);
       const doc = playerStore.getCached(p.charId);
       for (const r of missedStageEnables(contentTable.effectTables, refsOf, doc)) {

@@ -24,5 +24,4 @@
 - **Proof:** `server/test/questmpplace763.test.ts` (real server, 6 cases, 5 fail without the fix): a stranger and three characters at two
   stages; the fight and the death; a death without a fight; a placing in the middle of a shared and of a private fight; indoors with the
   engine's letters. Server rebuild only. Not run in a browser.
-- **Left:** characters whose NPC was placed this way before the fix have the fact without `here`: for them it stays at its first spot until
-  a script places it again.
+- **Left:** characters whose NPC was placed this way before the fix have the fact without `here`; the login adds it (finding 1920).
