@@ -49,7 +49,7 @@ export default async function run(ctx) {
     6302: 'the third death of the last one writes CO_10 30',
     6303: 'Unel Lloran talks about the grove, CO_10 40',
   });
-  const rises = (id) => { const [key] = refsOf(GROVE, id); return srvEvents(ctx, 'phase.risen').filter((e) => e.refKey === key).length; };
+  const rises = (id) => { const [key] = refsOf(GROVE, id); return srvEvents(ctx, 'phase.risen', 1e9).filter((e) => e.refKey === key).length; };
   await v.play(async () => {
     const a = await v.need('into the grove', async () => {
       const c = await ctx.launchClient('grove', '', { ...BOOT, startCell: GROVE });
@@ -66,18 +66,18 @@ export default async function run(ctx) {
       const threeTimes = async ({ id, at }) => {
         await snapTo(ctx, a, at, { cell: GROVE, within: 900, what: id });
         await a.waitFor(standingExpr(id), 60_000, `${id} never stood there (after the one before her)`);
-        let blows = 0, down = 0, last = Date.now(), seen = 0, stood = 0;
+        let blows = 0, down = 0, last = Date.now(), seen = 0, stood = 0, met = true; // met: this life was seen standing
         const patience = ON ? 40_000 : 15_000;
         for (const until = Date.now() + 120_000; Date.now() < until; await ctx.sleep(1_000)) {
           const up = await a.eval(standingExpr(id)), n = rises(id);
-          if (n > seen) { seen = n; last = Date.now(); ctx.log(`  ${id} rose for the ${n}. time (${blows} blows so far)`); }
+          if (n > seen) { seen = n; last = Date.now(); down = 0; met = false; ctx.log(`  ${id} rose for the ${n}. time (${blows} blows so far)`); }
           if (up && down) stood++;
-          if (up) { await a.cmd(`hitn:${id}:900`); blows++; down = 0; continue; }
+          if (up) { met = true; await a.cmd(`hitn:${id}:900`); blows++; down = 0; continue; }
           down ||= Date.now();
-          if (n >= 2 && Date.now() - down > 6_000) { assert.equal(n, 2, `${id} rose ${n} times`); return; }
+          if (n >= 2 && met && Date.now() - down > 6_000) { assert.equal(n, 2, `${id} rose ${n} times`); return; }
           if (n < 2 && Date.now() - Math.max(down, last) > patience) break;
         }
-        const [key] = refsOf(GROVE, id), refused = srvEvents(ctx, 'world.script_order_forged').filter((e) => e.kind === 'resurrect' && e.key === key).length;
+        const [key] = refsOf(GROVE, id), refused = srvEvents(ctx, 'world.script_order_forged', 1e9).filter((e) => e.kind === 'resurrect' && e.key === key).length;
         if (!ON) { ctx.log(`REPORT OFF ${id}: stood up again ${stood} times on the screen, ${rises(id)} on the server; ${blows} blows; ${refused} Resurrect orders refused`); return; }
         assert.fail(`${id} rose ${rises(id)} times, not twice (${blows} blows, ${down ? `down for ${Math.round((Date.now() - down) / 1000)} s` : 'still standing'}, ${refused} Resurrect orders refused)`);
       };
