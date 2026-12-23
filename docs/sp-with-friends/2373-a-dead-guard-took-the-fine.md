@@ -13,3 +13,21 @@
   the line, and the gold would be gone with the crime still there.
 - **Proof:** Lua runner, "finding 2373": the real handlers (failed before). Not played in a browser. **Needs:** an engine rebake. **Live:** 8093645c has it, by its source.
 
+## What else was played: an arrest in the middle of something
+
+`server/test/arrestmiddle2373.test.ts`, the real server with three to four model pages, a stranger always beside them. None of it had a fault:
+
+| In the middle of | Fine | Jail |
+|---|---|---|
+| leading somebody (leader or friend arrested) | they go on walking with you | they wait where you were taken from, and walk with you again when you are back |
+| a private fight | goes on | the friend who stays has it to finish. Alone it ends as when you walk away (by reading) |
+| a talk | the guard ends it; the other person is free for the others at once. A question left open is asked again (finding [436](436-unanswered-choice-menu-lost.md)) | the same |
+| a duel | goes on: the opponent may strike you while the window is open, as in every window | stays open until its ten minutes are over |
+| a trade with a friend | waits on the table | ends |
+
+- A friend with nothing on them is not stopped, and nothing changes in their record. A friend who is wanted too is stopped for their own bounty; the fine of one pays nothing for the other.
+- Guard killed by a friend or a stranger: the murder is the killer's alone, you stay wanted for what you did, the next guard's arrest reaches you and can be paid.
+- A known werewolf or a vampire in the party, leading or not: their bounty, the guard and what they are stay theirs. Hand-ins count for everybody on the errand, in both directions,
+  also for one who stands before a guard at that moment.
+- **By reading only:** a second guard who reaches you within eight seconds of the first is not sent on (`arrestprompt.hpp`). For a bounty below 1000 he does not come a second time, so
+  whoever is freed by a friend's sword in those seconds walks away from both. It costs nobody anything.
