@@ -913,6 +913,14 @@ test('a topic whose speaker turns the character away at the next talk is asked i
   assert.deepEqual([p.steps[1].topic, p.steps[1].before], ['escape', [{ stage: 20, topic: 'prison', expectInfo: 'a', choices: [] }]]);
 });
 
+test('OT3-2308: --branches also plays the answer nobody had to give (ic8_bedraflod 10 or 20; MV_ParalyzedBarbarian 40, the potion instead of the spell); --endings alone says "another branch"', () => {
+  const recs = [...quest('q_alms', [10, 20], 20), dial('alms', 0), info({ id: 'gave', actor: 'nord', conds: [['04JX3q_alms', 10]] }), info({ id: 'five', actor: 'nord', conds: [['01500', 1]], result: 'Journal q_alms 10' }),
+    info({ id: 'ten', actor: 'nord', conds: [['01500', 2]], result: 'Journal q_alms 20' }), info({ id: 'ask', actor: 'nord', result: 'Choice "Five" 1 "Ten" 2' }), npc('nord'), ...hall('nord')];
+  const one = run(recs).byId, all = run(recs, ['--branches']).byId;
+  assert.match(one.q_alms.skipped.find((x: { stage: number }) => x.stage === 10).why, /^another branch/);
+  assert.deepEqual([one['q_alms+10'], stepsOf(all['q_alms+10']), stepsOf(all.q_alms)], [undefined, [['talk', 10]], [['talk', 20]]]);
+});
+
 test('a topic asked in the talk that begins the quest is not reached by another quest\'s stage set by hook (ic18_silver_staff 2: Kaye asks for the staff at every later talk)', () => {
   const p = run([...quest('q_staff', [1, 2, 50], 50), ...quest('q_not', [1], 1), dial('greeting 5', 2),
     info({ id: 'no', actor: 'kaye', conds: [['04JX3q_staff', 1], ['01500', 2]], result: 'Journal q_not 1\nGoodbye' }), info({ id: 'yes', actor: 'kaye', conds: [['04JX3q_staff', 1], ['01500', 1]], result: 'Journal q_staff 50\nGoodbye' }),

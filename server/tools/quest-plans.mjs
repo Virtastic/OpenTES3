@@ -50,7 +50,7 @@
 // `mayAnswerFirst` is a hint: the runner's expectInfo is the judge.
 //
 // Usage:
-//   node tools/quest-plans.mjs --out-dir <dir> [--quests <regex>] [--endings] (--data-dir <Data Files> | --content-list <file> | <files...>)
+//   node tools/quest-plans.mjs --out-dir <dir> [--quests <regex>] [--endings | --branches] (--data-dir <Data Files> | --content-list <file> | <files...>)
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -531,7 +531,8 @@ export const speakerFits = (npc, info, extra) => {
   return true;
 };
 
-/** `endings`: also a plan ("<quest>+<stage>") for each stage only another way through a quest reaches. */
+/** `endings`: also a plan ("<quest>+<stage>") for each stage only another way through a quest reaches; 'branches': and for each
+ *  stage of a branch the main path passes by (the other answer, the other gift), about 80 more. */
 export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, endings = false } = {}) {
   const db = load(files);
   const ex = loadExtras(files);
@@ -2042,12 +2043,12 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       main = again;
     }
     // What no path plays though nothing in the files forbids it: the main path took a branch it did not come
-    // back from (mv_strayedpilgrim 40 to 100). A plain "another branch" stays what it was: said, not played.
+    // back from (mv_strayedpilgrim 40 to 100). A plain "another branch" is played with --branches, else only said.
     const setters_ = (st) => (setters.get(`${q.id}:${st}`) ?? []).length > 0;
     for (const st of endings ? [...main.stages].reverse() : []) { // a long search, for --endings alone
       const has = (p) => p.steps.some((x) => x.stage === st && !shut(x));
       const why = main.skipped.find((x) => x.stage === st)?.why ?? '';
-      if (main.steps.some((x) => x.stage === st) || others.some(has) || !setters_(st) || (/^(?:another branch|another way|no way|only with|no setter|no placed|a creature)/.test(why) && !/writes it (?:at the death of .+ )?only while /.test(why))) continue;
+      if (main.steps.some((x) => x.stage === st) || others.some(has) || !setters_(st) || (/^(?:another way|no way|only with|no setter|no placed|a creature)/.test(why) || (endings !== 'branches' && /^another branch/.test(why) && !/writes it (?:at the death of .+ )?only while /.test(why)))) continue;
       let found = wayTo(q, st, exclude, 150);
       if (!found) { beyond = st; found = wayTo(q, st, exclude, 20); beyond = 0; }
       if (!found) { // said, not passed over: what stops it where every other end of the quest is left out
@@ -2627,12 +2628,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const opt = (k) => { const i = args.indexOf(k); if (i === -1) return undefined; const v = args[i + 1]; args.splice(i, 2); return v; };
   const outDir = opt('--out-dir');
   const q = opt('--quests');
+  const b = args.indexOf('--branches'), branches = b !== -1;
+  if (branches) args.splice(b, 1);
   const at = args.indexOf('--endings');
   if (at !== -1) args.splice(at, 1);
-  if (!outDir) { console.error('usage: quest-plans.mjs --out-dir <dir> [--quests <regex>] [--endings] (--data-dir <Data Files> | --content-list <file> | <content files...>)'); process.exit(2); }
+  if (!outDir) { console.error('usage: quest-plans.mjs --out-dir <dir> [--quests <regex>] [--endings | --branches] (--data-dir <Data Files> | --content-list <file> | <content files...>)'); process.exit(2); }
   const files = takeContentArgs(args) ?? args;
   if (!files.length) { console.error('no content files given'); process.exit(2); }
-  const t = buildPlans(files, { quests: q ? new RegExp(q, 'i') : null, endings: at !== -1 });
+  const t = buildPlans(files, { quests: q ? new RegExp(q, 'i') : null, endings: branches ? 'branches' : at !== -1 });
   writePlans(outDir, t);
   const s = t.summary;
   console.log(`${files.length} files: ${s.total} plans (${Object.entries(s.byKind).map(([k, v]) => `${k} ${v}`).join(', ')}); ${Object.entries(s.byClass).map(([k, v]) => `${k} ${v}`).join(', ')}`);
