@@ -515,7 +515,7 @@ function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): b
 
 /** A killer's own part of a body's record goes (not `chars`). */
 function forgetBody(fc: NonNullable<CellDoc['forkCorpses']>[string], charId: string): void {
-  for (const k of ['views', 'gifts', 'since'] as const) {
+  for (const k of ['views', 'gifts', 'since', 'laid'] as const) {
     const m = fc[k];
     if (m?.[charId] === undefined) continue;
     delete m[charId];
@@ -8591,8 +8591,10 @@ export class WorldState {
       (row.since ??= {})[c] = old!.since?.[c] ?? old!.at;
       (row.views ??= {})[c] = containerView(old!, c, false, true);
       if (old!.gifts?.[c]) (row.gifts ??= {})[c] = old!.gifts[c]!;
+      if (old!.laid?.[c]) (row.laid ??= {})[c] = old!.laid[c]!;
       row.chars.push(c);
     }
+    for (const [c, items] of Object.entries(doc.leftOn?.[refKey] ?? {})) if (row.chars.includes(c)) this.noteLaid(row, c, items.map((i) => i.id)); // finding 2362
     this.applyLaid(doc, cellKey, refKey, row, row.chars); // finding 1721
     const keys = Object.keys(rows);
     if (keys.length > WorldState.MAX_FORK_CORPSES) {
@@ -8617,7 +8619,17 @@ export class WorldState {
    *  away). A copy that still holds such a thing lies there until they have taken it (finding 1845). */
   onlyOne?: (itemId: string) => boolean;
   private readonly isOnly = (i: { id: string }): boolean => this.keptItems.has(i.id.toLowerCase()) || this.onlyOne?.(i.id) === true;
-  private holdsOnly(row: CellDoc['containers'][string], charId: string): boolean { return containerView(row, charId, false, false).items.some(this.isOnly); }
+  /** Finding 2362: and what they PUT on a body themselves (`laid`): he is dead for them for good, so no next body of his (finding
+   *  1721) will ever have it. */
+  private staysOn(row: CellDoc['containers'][string] & { laid?: Record<string, string[]> }, charId: string): (i: { id: string }) => boolean {
+    const own = row.laid?.[charId];
+    return (i) => this.isOnly(i) || own?.includes(i.id.toLowerCase()) === true;
+  }
+  private noteLaid(row: CellDoc['containers'][string] & { laid?: Record<string, string[]> }, charId: string, ids: string[]): void {
+    const own = ((row.laid ??= {})[charId] ??= []);
+    for (const id of ids) if (!own.includes(id.toLowerCase()) && own.length < MAX_CONTAINER_ENTRIES) own.push(id.toLowerCase());
+  }
+  private holdsOnly(row: CellDoc['containers'][string], charId: string): boolean { return containerView(row, charId, false, false).items.some(this.staysOn(row, charId)); }
   private bodyLies(row: CellDoc['containers'][string], charId: string): number {
     return this.holdsOnly(row, charId) ? Infinity : WorldState.FORK_CORPSE_TTL_MS;
   }
@@ -8633,9 +8645,9 @@ export class WorldState {
     const age = this.bodyAge(fc, charId);
     if (age <= WorldState.FORK_CORPSE_TTL_MS) return false;
     if (!this.bodyWaits(fc, charId, cellKey, refKey)) return true;
-    if (age > WorldState.KEPT_CORPSE_TTL_MS && containerView(fc, charId, false, false).items.some((i) => !this.isOnly(i))) {
+    if (age > WorldState.KEPT_CORPSE_TTL_MS && containerView(fc, charId, false, false).items.some((i) => !this.staysOn(fc, charId)(i))) {
       const view = containerView(fc, charId, false, true);
-      view.items = view.items.filter(this.isOnly);
+      view.items = view.items.filter(this.staysOn(fc, charId));
       view.stateSeq += 1;
       this.cells.markDirty(cellKey);
     }
@@ -10070,6 +10082,7 @@ export class WorldState {
       }
       if (item) item.n += n;
       else view.items.push({ id: itemId, n });
+      if (!player.system && (forkCorpse || doc.farBodies?.[ref.key]?.[player.charId])) this.noteLaid(cont, player.charId, [itemId]); // finding 2362
       if (!player.system && !shared && this.isArtifact?.(itemId) === true && !this.keptItems.has(itemId.toLowerCase())) this.onArtifactReturned?.(player.charId, cellKey, ref.key, itemId);
       if (!player.system && cont.gold !== undefined) this.noteSold(player, ref.key, itemId, n); // OT3-585: a sale the server saw
       // OT3-969: the stacks the putter's record gave up at the request (prePut's debit) land here;
@@ -10444,6 +10457,7 @@ export class WorldState {
       return !paid.has(id) || this.questItemTakenBefore?.({ charId: c }, cellKey, refKey, id) === true ? { ...i } : { ...i, n: i.n - his(id) };
     }).filter((i) => i.n > 0);
     for (const c of chars) { const v = shared.views?.[c]; if (v) (row.views ??= {})[c] = { ...v, items: theirs(c, v.items), stateSeq: v.stateSeq + 1 }; }
+    for (const [c, items] of laidBy(shared, (ch, id) => this.artifactTaken?.(ch, cellKey, refKey, id) === true)) if (chars.includes(c)) this.noteLaid(row, c, items.map((i) => i.id)); // finding 2362
     this.putForkCorpse(doc, cellKey, refKey, row);
     this.cells.markDirty(cellKey);
     return chars;

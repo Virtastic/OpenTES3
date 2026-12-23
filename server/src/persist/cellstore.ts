@@ -357,8 +357,9 @@ export interface CellDoc {
   // stays in `containers` (it still stands, alive, for everyone else); each member loots their
   // own copy (`views`, made on their first take/put, as OT3-82's) and nobody else sees it.
   // `gifts` (finding 482): the items the actor's own death script put on each member's copy.
+  // `laid` (finding 2362): the items a member put on it themselves; a body with one of them on it waits.
   // `fell` (finding 1140): where it fell; the body lies there whenever a member loads the cell.
-  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; since?: Record<string, number>; script?: boolean; gifts?: Record<string, string[]>; fell?: { x: number; y: number; z: number; rotZ: number } }>;
+  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number; since?: Record<string, number>; script?: boolean; gifts?: Record<string, string[]>; laid?: Record<string, string[]>; fell?: { x: number; y: number; z: number; rotZ: number } }>;
   // OT3-1063 (finding 1143): who killed here an NPC their quest had brought from another cell (`from`), and where
   // it fell. What is on the body is the `containers` row of the same ref.
   farBodies?: Record<string, Record<string, { from: string; x: number; y: number; z: number; rotZ: number; at: number }>>;
@@ -1282,6 +1283,7 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
     const keep = fc.chars.filter((id) => !gone(id));
     for (const id of Object.keys(fc.views ?? {})) if (gone(id)) delete fc.views![id];
     for (const id of Object.keys(fc.gifts ?? {})) if (gone(id)) delete fc.gifts![id];
+    for (const id of Object.keys(fc.laid ?? {})) if (gone(id)) delete fc.laid![id];
     for (const id of Object.keys(fc.since ?? {})) if (gone(id)) delete fc.since![id];
     n += fc.chars.length - keep.length;
     if (keep.length === 0) delete doc.forkCorpses![key];

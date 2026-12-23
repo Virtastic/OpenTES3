@@ -67,9 +67,9 @@ async function hall(t: test.TestContext, dir = tmpDataDir(), peerName = 'simpeer
     return (evs(who.c, 'ContainerState').slice(n).pop()?.['items'] as Item[] | undefined)?.map((i) => i.id).sort();
   };
   let op = 0;
-  const take = async (who: Who, itemId: string, n = 1): Promise<unknown> => {
+  const take = async (who: Who, itemId: string, n = 1, what = 'take'): Promise<unknown> => {
     const opId = ++op;
-    who.c.sendEvent('ContainerOpRequest', { ref: REF, cellKey: CELL, opId, op: 'take', itemId, n });
+    who.c.sendEvent('ContainerOpRequest', { ref: REF, cellKey: CELL, opId, op: what, itemId, n });
     const r = (await who.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean; reason?: string };
     return r.ok ? true : r.reason;
   };
@@ -175,10 +175,13 @@ test('finding 1720: a death from before this version (nobody named on it): he st
   assert.deepEqual([b.state.deaths, b.state.disabled], [[], []], 'alive for the next one');
 });
 
-type Rows = { forkCorpses?: Record<string, { at: number; chars: string[] }> };
+type Rows = { forkCorpses?: Record<string, { at: number; chars: string[]; since?: Record<string, number>; laid?: Record<string, string[]> }> };
 const aged = async (w: Awaited<ReturnType<typeof hall>>, hours: number): Promise<Rows> => {
   const doc = await (w.server.world as unknown as { cells: { get(c: string): Promise<Rows> } }).cells.get(CELL);
-  for (const b of Object.values(doc.forkCorpses ?? {})) b.at -= hours * 3600_000;
+  for (const b of Object.values(doc.forkCorpses ?? {})) {
+    b.at -= hours * 3600_000;
+    for (const c of Object.keys(b.since ?? {})) b.since![c]! -= hours * 3600_000;
+  }
   return doc;
 };
 
@@ -210,6 +213,33 @@ test('finding 1845: ... and also the one who comes back after fifteen days: only
   assert.equal(await w.take(a, CRESCENT), true);
   assert.deepEqual((await w.again(a)).deaths, []);
   assert.equal(doc.forkCorpses, undefined);
+});
+
+// Finding 2362: 1721 keeps what somebody put on a body for his NEXT body. Whoever is dead for his killer for good has none.
+test('finding 2362: what a killer put on the body themselves is still there the next evening, and after fifteen days', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(1, [a, b]);
+  for (const who of [a, b]) assert.equal(await w.take(who, CRESCENT), true);
+  assert.equal(await w.take(a, 'steel_cuirass', 1, 'put'), true); // while the death is still everybody's
+  await w.standsAgain();
+  assert.equal(await w.take(a, 'bitter_cup_of_tea', 4, 'put'), true); // and when the body is his killers' own
+  await aged(w, 20);
+  assert.deepEqual((await w.again(b)).deaths, [], 'B put nothing there');
+  assert.deepEqual((await w.again(a)).deaths, ['c:61:1']);
+  assert.deepEqual(await w.open(a), ['bitter_cup_of_tea', 'gold_001', 'steel_cuirass']);
+  const c = await w.join('Cyra');
+  await w.kill(2, [c]); // the next one's kill leaves it alone
+  await w.standsAgain();
+  const doc = await aged(w, 15 * 24);
+  assert.deepEqual((await w.again(a)).deaths, ['c:61:1']);
+  assert.deepEqual(await w.open(a), ['bitter_cup_of_tea', 'steel_cuirass'], 'his gold has gone');
+  assert.equal(await w.take(a, 'steel_cuirass'), true);
+  assert.equal(await w.take(a, 'steel_cuirass'), 'gone');
+  assert.equal(await w.take(a, 'bitter_cup_of_tea', 4), true);
+  await w.again(c); // hers lies there with the Crescent
+  assert.deepEqual((await w.again(a)).deaths, [], 'fetched: now it goes');
+  assert.deepEqual(Object.keys(doc.forkCorpses!['c:61:1']!.laid ?? {}), [], 'and nothing of it is kept');
 });
 
 test('finding 1844: a body some script keeps lying there is not full again after fifteen days', async (t) => {
