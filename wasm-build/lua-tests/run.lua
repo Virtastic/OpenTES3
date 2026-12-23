@@ -29461,6 +29461,37 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- Finding 1527: arrows, bolts, throwing knives and darts laid on the ground were deleted: taken for a missed shot, which
+-- the engine never leaves lying (projectilemanager.cpp ends every shot in the air, in a body or in a wall).
+print('objects.lua -- finding 1527: arrows laid down for a friend stay')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  local weaponWas = ty.Weapon
+  ty.Weapon = { TYPE = { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }, record = function(o) return { type = o.wtype } end }
+  local objects = require('scripts.mp.objects')
+  local near = setmetatable({ x = 1, y = 2, z = 3 }, { __sub = function() return { length = function() return 40 end } end })
+  objects.init({ playerFn = function() return { position = near } end, ownCellKeyFn = function() return '0,0' end,
+    noticeFn = function() end })
+  if objects.setPeerRules then objects.setPeerRules(true) end -- the ordinary state on a world with a simulator
+  local said, gone = {}, 0
+  objects.requestSpawn = function(it, _, _, fromPack) said[#said + 1] = { it = it, fromPack = fromPack } end
+  local i = 0
+  for name, t in pairs({ ['iron arrow'] = 12, ['iron bolt'] = 13, ['iron throwing knife'] = 11 }) do
+    i = i + 1
+    objects.onItemActive({ id = 'ammo' .. i, recordId = name, count = 20, wtype = t, position = near, remove = function() gone = gone + 1 end })
+  end
+  check('finding 1527: arrows, bolts and knives laid down are not deleted', gone == 0, gone .. ' of 3 deleted')
+  check('finding 1527: ...the friend is told of them, out of our pack', #said == 3 and said[1].fromPack == true and said[1].it.count == 20, #said)
+  objects.onItemActive({ id = 'sword1', recordId = 'iron longsword', count = 1, wtype = 1, position = near })
+  check('finding 1527: control: a sword laid down is told as before', #said == (gone == 0 and 4 or 1), #said)
+  ty.Weapon = weaponWas
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-611 (s426): a reconnect keeps the net objects it had. objects.reset() used to forget them while
 -- they stayed in the world, so the rejoin's cell state placed a second copy of each. An author's own
 -- chest of a dynamic record came back as a placeholder item, with the real chest orphaned beside it,

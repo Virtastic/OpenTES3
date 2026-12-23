@@ -1272,7 +1272,6 @@ local function localSummonsTick()
     -- cells load, and a creature rolled in that window is a ghost only this screen can see.
     local want = net.state == 'Joined'
         and not (simulated or actors.hasHolder(deps.ownCellKey()) or actors.anyHolder())
-    objects.setPeerRules(not want) -- backlog 109: the peer's avatar fires the real arrows
     -- Diagnostic mirror (s107): why local spawns are on or off, once a second.
     local nowD = core.getRealTime()
     if nowD - (localSpawnsDbgAt or 0) >= 1 then

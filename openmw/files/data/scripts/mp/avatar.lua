@@ -417,8 +417,8 @@ local equipRetryUntil = 0
 -- WHO SPENDS WHAT (OT3-300, read from the code): BOTH bodies loose every shot and each removes
 -- its own arrow. The owner's engine plays its own draw/release (character.cpp "shoot release" ->
 -- weaponanimation.cpp releaseArrow, not MWMP-gated: inv.remove(ammo, 1)); its projectile is
--- cosmetic -- a hit on a puppet is never forwarded (combat.lua) and a missed arrow it drops is
--- deleted (objects.lua, peerRules + isAmmo). This body looses the REAL one. The record follows
+-- cosmetic -- a hit on a puppet is never forwarded (combat.lua) and a missed one leaves nothing
+-- lying, on any engine (projectilemanager.cpp). This body looses the REAL one. The record follows
 -- the owner's PlayerInventory diff, so after N shots the owner, the record and this body all
 -- hold N fewer; a doc built between this body's shot and that diff does not re-grant it
 -- (reconcile.spendableWant: rise only by what the doc gained), and when one body looses a shot
