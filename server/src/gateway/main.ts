@@ -263,6 +263,7 @@ const directory = await startDirectory({
     meshCollisionFixes: () => config.engine.meshCollisionFixes,
     dataOrigin: () => config.content.dataOrigin,
     mayServe: frontDoor.mwdataGate,
+    packAtStart: true, // finding 1631
   }),
   // The player app (./play mounted at /client), served here so Caddy is optional (#203).
   ...(existsSync(defaultClientDir()) ? { client: clientRoutes({

@@ -21,6 +21,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { rm, mkdir, readdir, rename, rmdir, stat } from 'node:fs/promises';
 import { join, resolve, sep, dirname } from 'node:path';
+import { pipeline } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { corsOrigin, isSecureRequest, type HttpRoute } from '../net/http';
 import { log } from '../log';
@@ -474,10 +475,8 @@ async function getBlob(req: IncomingMessage, res: ServerResponse, path: string):
   res.writeHead(range ? 206 : 200, headers);
   if (req.method === 'HEAD') { res.end(); return; }
   await new Promise<void>((ok) => {
-    const s = range ? createReadStream(path, { start: range.start, end: range.end }) : createReadStream(path);
-    s.on('error', () => { res.destroy(); ok(); });
-    s.on('close', ok);
-    s.pipe(res);
+    // Finding 1630: `pipe` left the file open, and this promise waiting, when the browser went away in the middle.
+    pipeline(range ? createReadStream(path, { start: range.start, end: range.end }) : createReadStream(path), res, () => ok());
   });
 }
 

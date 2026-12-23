@@ -24,9 +24,10 @@
 
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream';
-import { constants as Z, createBrotliCompress, createGzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as Z, createBrotliCompress, createGzip } from 'node:zlib';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { HttpRoute } from './http';
@@ -46,6 +47,25 @@ const COMPRESS = /\.(esm|esp|omwaddon)$/i;
 /** At most this many on-the-fly compressions at once (each holds a brotli window); past it a whole
  *  GET is sent raw, which the client stores the same way. A .br sibling does not count. */
 const MAX_COMPRESS = 8;
+
+/** Finding 1631: a content file up to this size is compressed ONCE and kept, at most KEEP_BYTES of them
+ *  together (the three retail files are 36 MB); a bigger one (a large mod) is compressed per request as before. */
+const PACK_MAX_BYTES = 128 << 20, KEEP_BYTES = 96 << 20;
+/** No place left to stream and the copy not ready: this long for the copy, then raw. The page gives a request up
+ *  after 12 s without a byte (streamfs.js ATTEMPT_MS), and what it does then is slower than raw. */
+const PACK_WAIT_MS = 5_000;
+const RETAIL = /^(morrowind|tribunal|bloodmoon)\.esm$/i;
+const brotli = promisify(brotliCompress);
+
+/** Finding 1630: every file goes out through here. `pipe` alone left the file open for good when the
+ *  browser went away in the middle, and a file that could not be opened ended the whole gateway (an
+ *  'error' nobody listens to). A failed read cuts the connection: the client asks for that piece again. */
+const send = (src: string, res: ServerResponse, range?: { start: number; end: number }): void => {
+  pipeline(createReadStream(src, range), res, (err) => {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code !== undefined && code !== 'ERR_STREAM_PREMATURE_CLOSE') log('warn', 'mwdata.send_failed', { file: basename(src), code });
+  });
+};
 
 /** Skipped wholesale: not game data, and one of them is an operator secret. */
 const SKIP_DIR = /^(\.|__pycache__$|node_modules$)/;
@@ -97,6 +117,8 @@ interface MwDataDeps {
   /** May THIS request have the files (a signed-in account that proved it owns the game)?
    *  Absent = never, so the routes fail closed. */
   mayServe?(req: IncomingMessage): boolean | Promise<boolean>;
+  /** Finding 1631: compress the three retail files at start (the gateway), not at the first request. */
+  packAtStart?: boolean;
 }
 
 export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
@@ -109,6 +131,40 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
   // boot, but nothing stops anything else asking. Same mtime key as the manifest above.
   let modCache: { at: string; body: string } | undefined;
   let compressing = 0;
+  // Finding 1631: file -> its brotli form (undefined while it is made). Made one after the other: the zlib work
+  // shares four threads with every file read of this process.
+  const packs = new Map<string, { version: string; body?: Buffer; made: Promise<Buffer | undefined> }>();
+  let packing: Promise<unknown> = Promise.resolve();
+  const packOf = (path: string, version: string): { body?: Buffer; made: Promise<Buffer | undefined> } => {
+    const had = packs.get(path);
+    if (had?.version === version) return had;
+    const e: { version: string; body?: Buffer; made: Promise<Buffer | undefined> } = { version, made: packing.then(async () => {
+      try {
+        const raw = await readFile(path);
+        e.body = await brotli(raw, { params: { [Z.BROTLI_PARAM_QUALITY]: 5, [Z.BROTLI_PARAM_SIZE_HINT]: raw.length } });
+        let sum = 0;
+        for (const x of packs.values()) sum += x.body?.length ?? 0;
+        for (const [k, x] of packs) { if (sum <= KEEP_BYTES) break; if (x !== e && x.body) { sum -= x.body.length; packs.delete(k); } }
+        log('info', 'mwdata.packed', { file: basename(path), raw: raw.length, bytes: e.body.length });
+      } catch (err) {
+        if (packs.get(path) === e) packs.delete(path); // the next request tries again
+        log('warn', 'mwdata.pack_failed', { file: basename(path), error: String(err) });
+      }
+      return e.body;
+    }) };
+    packing = e.made;
+    packs.delete(path); packs.set(path, e);
+    return e;
+  };
+  const versionOf = (st: { size: number; mtimeMs: number }): string => `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  // Ready before the first visitor is: a restart is when most of them come at once.
+  if (deps.packAtStart) void (async () => {
+    for (const f of await readdir(deps.gameDataDir)) {
+      if (!RETAIL.test(f)) continue;
+      const path = resolve(deps.gameDataDir, f), st = await stat(path);
+      if (st.size <= PACK_MAX_BYTES && !await stat(path + '.br').catch(() => undefined)) packOf(path, versionOf(st));
+    }
+  })().catch(() => { /* no game data here: nothing to prepare */ });
   const iniTexts = iniTextsReader([deps.gameDataDir, ...(deps.iniDirs ?? [])]);
 
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
@@ -269,7 +325,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       if (!st.isFile()) throw new Error('not a file');
       size = st.size;
       mtimeMs = st.mtimeMs;
-      etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+      etag = versionOf(st);
     } catch {
       res.writeHead(404); res.end(); return true;
     }
@@ -301,8 +357,13 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
     // operator can add them), else compressed on the fly as a stream -- brotli quality 5 measured
     // 31.6 MB for Morrowind.esm in 1.3 s, as small as a quality-11 sibling (31.9 MB). The stream
     // follows the client's pace (backpressure), so a slow link costs little CPU.
+    // Finding 1631: AND THAT PACE HELD ONE OF THE EIGHT PLACES. A first visit asks for three files at once, so from
+    // the third visitor at the same time on people got them raw, 94 MB instead of 36, and the server compressed
+    // the same three files for everybody again. Now once, kept in memory, however many ask and however slowly;
+    // the places are for the seconds until that copy is ready.
     let enc: 'br' | 'gzip' | undefined;
     let sibling: string | undefined;
+    let pack: Buffer | undefined;
     if (req.headers.range === undefined && COMPRESS.test(path)) {
       const accept = String(req.headers['accept-encoding'] ?? '');
       if (/\bbr\b/.test(accept)) enc = 'br';
@@ -310,7 +371,16 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       if (enc === 'br') {
         try { if ((await stat(path + '.br')).mtimeMs >= mtimeMs) sibling = path + '.br'; } catch { /* none */ }
       }
-      if (enc && !sibling && compressing >= MAX_COMPRESS) enc = undefined; // raw: still one request
+      if (enc === 'br' && !sibling && size <= PACK_MAX_BYTES && req.method !== 'HEAD' && !String(req.headers['if-none-match'] ?? '').includes(etag.slice(0, -1))) {
+        const e = packOf(path, etag);
+        pack = e.body;
+        if (!pack && compressing >= MAX_COMPRESS) {
+          let t: NodeJS.Timeout | undefined;
+          pack = await Promise.race([e.made, new Promise<undefined>((r) => { t = setTimeout(() => r(undefined), PACK_WAIT_MS); })]);
+          clearTimeout(t);
+        }
+      }
+      if (enc && !sibling && !pack && compressing >= MAX_COMPRESS) enc = undefined; // raw: still one request
       if (enc) { head['content-encoding'] = enc; head.etag = etag = etag.slice(0, -1) + '-' + enc + '"'; }
     }
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); res.end(); return true; }
@@ -331,7 +401,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       res.writeHead(206, { ...head, 'content-range': `bytes ${start}-${end}/${size}`,
         'content-length': String(end - start + 1) });
       if (req.method === 'HEAD') { res.end(); return true; }
-      createReadStream(path, { start, end }).pipe(res);
+      send(path, res, { start, end });
       return true;
     }
 
@@ -339,7 +409,8 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       // No content-length: the compressed size is not known until it is sent.
       res.writeHead(200, head);
       if (req.method === 'HEAD') { res.end(); return true; }
-      if (sibling) { pipeline(createReadStream(sibling), res, () => { /* a dropped client */ }); return true; }
+      if (sibling) { send(sibling, res); return true; }
+      if (pack) { res.end(pack); return true; }
       const z = enc === 'br'
         ? createBrotliCompress({ params: { [Z.BROTLI_PARAM_QUALITY]: 5, [Z.BROTLI_PARAM_SIZE_HINT]: size } })
         : createGzip();
@@ -349,7 +420,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
     }
     res.writeHead(200, { ...head, 'content-length': String(size) });
     if (req.method === 'HEAD') { res.end(); return true; }
-    createReadStream(path).pipe(res);
+    send(path, res);
     return true;
   };
 }
