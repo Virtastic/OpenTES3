@@ -31,7 +31,7 @@
 It is not lent while anybody there is fighting or talking, nor when the leader's own quest wants somebody here who is dead in the friend's
 world. With two friends who need him, the first in the party's order comes first, then the other.
 
-- **What it does not solve:** somebody the friend must still *talk* to and who is dead or gone in the leader's world; and a kill that no journal
+- **What it does not solve:** somebody the friend must still *talk* to and who is dead, gone or not yet shown in the leader's world (Hannat, Wulf: finding 2090); and a kill that no journal
   entry of the friend's asks for yet, because the kill itself begins the quest (the bounties on Ovis Velas and on Variner's ghost, seen).
   Sync Up remains the way for both.
 - **Needs new tables:** `victim-refs.json` (`tools/scan-quests.mjs`): 462 places, where the people stand whom a quest wants dead. Without it nothing is
