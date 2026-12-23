@@ -242,3 +242,34 @@ export function gpuErrorNote(clients) {
   }
   return parts.length ? ` [WebGPU errors: ${parts.join('; ')}]` : '';
 }
+
+// ---------------------------------------------------------------- pages a scenario opens as they are (launchClient opts.rawPath)
+/** What the live server answers on GET /worlds as `renderer`: WebGPU for every browser. The front page and the game page read it, so a
+ *  single player gets WebGPU without a word in the address. server/test/webgpu-harness.test.ts compares the list with the server's. */
+export const PLAYER_POLICY = { webgpu: 'default', webgpuFor: ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] };
+/** Does this page of its own come to its renderer as a player's does? Not one that names it in its address, nor one that draws no game. */
+export const comesAsPlayer = (mode, opts) => !!mode && opts.rawPath !== undefined && !opts.anyRenderer && !/[?&]renderer=/.test(opts.rawPath);
+/** The decision of a page that has drawn a frame, with a number for the document (a reload is another one); null before. */
+export const DRAWN_EXPR = `(window.__omwBoot && window.__omwBoot.firstFrame !== undefined && window.__omwRenderer && window.__omwRenderer.chosen)
+  ? JSON.stringify({ doc: Math.round(performance.timeOrigin), d: window.__omwRenderer }) : null`;
+/**
+ * Judges what such a page drew with. `any`: the scenario says that it does not matter (an upload page, a door). `fallbackOk`: only the
+ * first game is judged, because the scenario then takes the graphics card away.
+ */
+export function drawnWatch({ mode, vendor = null, any = false, fallbackOk = false, say = () => {} }) {
+  const docs = new Set();
+  let bad = null;
+  return {
+    see(read) {
+      if (!read || !read.d || docs.has(read.doc)) return;
+      docs.add(read.doc);
+      say(read.d, docs.size);
+      if (any || bad || (fallbackOk && docs.size > 1)) return;
+      const why = rendererVerdict(mode, read.d, { vendor });
+      if (why) bad = `game page ${docs.size}: ${why}`;
+    },
+    bad: () => bad,
+    /** Once the scenario is over: why its verdict does not count, or null. */
+    end: () => bad ?? (!any && docs.size === 0 ? 'no page of this client ever drew a game: say anyRenderer: true in launchClient if none is meant to' : null),
+  };
+}

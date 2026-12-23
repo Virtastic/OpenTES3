@@ -5,11 +5,10 @@
 // reloads, says so, and after the reload F9 at the title menu brings that game back. With WebGL2 the context
 // is really taken away; with WebGPU the page is told what the engine tells it on a lost device.
 // The journal is open at that moment (finding 1677: an open window cost the whole save).
-// The renderer is the run's (HARNESS_RENDERER): this page is opened as it is, so the script asks for it, and fails on another.
+// The renderer is the run's (HARNESS_RENDERER), found as a player's page finds it; the harness fails the run on another. After the loss any will do.
 // A rescue save has no picture (the card is gone): 11,802 bytes on fa9f1157, where a quicksave with one has 83,000. That it is
 // whole is proven by F9.
 import assert from 'node:assert/strict';
-import { smokeGlFor, webgpuMode, withRenderer } from '../gpu-modes.mjs';
 
 export const bootTimeoutMs = 300_000;
 const STEP = 60_000;
@@ -29,10 +28,8 @@ async function pressUntilRunning(c, ctx, key, what) {
 }
 
 export default async function run(ctx) {
-  const gpuMode = webgpuMode(smokeGlFor(process.env.SMOKE_GL)), asked = gpuMode ? 'webgpu' : 'webgl2';
-  const c = await ctx.launchClient('sp-gpu', '', { rawPath: withRenderer('/index.html?nomw', gpuMode), noAuto: true, noJoin: true });
+  const c = await ctx.launchClient('sp-gpu', '', { rawPath: '/index.html?nomw', fallbackOk: true, noAuto: true, noJoin: true });
   await c.waitFor('window.__omwBoot && window.__omwBoot.firstFrame !== undefined', bootTimeoutMs, 'first frame');
-  assert.equal(await c.eval("String((window.__omwRenderer || {}).chosen)"), asked, 'the page draws with the renderer of this run');
   await pressUntilRunning(c, ctx, SPACE, 'New Game from the title menu');
   await ctx.sleep(8_000);
   assert.deepEqual(JSON.parse(await c.evalAsync(saves)), [], 'nothing is saved yet');

@@ -165,6 +165,9 @@ def _is_gateway_path(path):
 # the current shape as JSON. 404 without the env var.
 TEST_SHAPING = os.environ.get('OPENMW_TEST_SHAPING', '').strip() == '1'
 _shape = {'latencyMs': 0, 'kbps': 0, 'until': 0}
+# Same switch: GET /__test/worlds?renderer=<JSON> makes GET /worlds answer with that [renderer] policy, as the live server
+# does, while no gateway is up: single player in the harness then finds its renderer the way a player's page does. No parameter = off.
+_test_renderer = [None]
 _shape_lock = threading.Lock()
 
 def _shape_now():
@@ -255,10 +258,16 @@ class H(http.server.SimpleHTTPRequestHandler):
     # Every verb the gateway is reached with routes through the same relay. POST matters:
     # creating or joining a private world is POST /worlds.
     def do_GET(self):
+        if TEST_SHAPING and _test_renderer[0] is not None and self.path.split('?', 1)[0] == '/worlds':
+            return self._test_json({'worlds': [], 'renderer': _test_renderer[0]})
         if _is_gateway_path(self.path):
             return self._relay_to_gateway()
         if TEST_SHAPING and self.path.split('?', 1)[0] == '/__test/shape':
             return self._test_shape()
+        if TEST_SHAPING and self.path.split('?', 1)[0] == '/__test/worlds':
+            q = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '')
+            _test_renderer[0] = json.loads(q['renderer'][0]) if q.get('renderer') else None
+            return self._test_json({'renderer': _test_renderer[0]})
         return super().do_GET()
 
     def _test_shape(self):
@@ -268,7 +277,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         lat, kbps, for_ms = num('latencyMs'), num('kbps'), num('forMs')
         with _shape_lock:
             _shape.update(latencyMs=lat, kbps=kbps, until=(time.time() * 1000 + for_ms) if for_ms and (lat or kbps) else 0)
-        body = json.dumps(_shape_now()).encode()
+        self._test_json(_shape_now())
+
+    def _test_json(self, what):
+        body = json.dumps(what).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))

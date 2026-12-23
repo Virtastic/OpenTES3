@@ -8,8 +8,9 @@ import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -279,4 +280,83 @@ test('OT3-2467: a verdict line counts each WebGPU client\'s validation errors, t
   srcMatch(h, /scenarioRenderers\.clear\(\);\s*scenarioConsoles\.length = 0;/, 'a scenario never reports the one before it');
   for (const v of ['FAIL', 'DIAG', 'PASS']) srcMatch(h, new RegExp(`\`${v} \\$\\{file\\} \\(\\$\\{secs\\}s\\)\\$\\{rendererNote\\(\\)\\}`));
   srcMatch(h, /const rendererNote = \(\) =>[\s\S]{0,300}gpuErrorNote\(/);
+});
+
+// 2026-12-23: a page a scenario opens as it is (rawPath: single player, the front page) got no ?renderer= and no check: in a WebGPU
+// run s300 to s304, s781, s2077 and s2146 played on WebGL2 and their verdict lines did not say so.
+const SCEN = join(ROOT, 'wasm-build', 'mp-scenarios');
+test('a page of its own comes to WebGPU as a player does, and what it drew with is judged', opts, async () => {
+  const m: Any = await import(MODES);
+  const { RENDERER_FAMILIES } = await import('../src/config');
+  assert.deepEqual([...m.PLAYER_POLICY.webgpuFor].sort(), [...RENDERER_FAMILIES].sort(), 'every browser, as on the live server');
+  assert.equal(m.PLAYER_POLICY.webgpu, 'default');
+  const g = m.webgpuMode('webgpu-gpu');
+  assert.equal(m.comesAsPlayer(g, { rawPath: '/' }), true);
+  for (const o of [{}, { rawPath: '/', anyRenderer: true }, { rawPath: '/index.html?nomw&renderer=webgl2' }]) assert.equal(m.comesAsPlayer(g, o), false, JSON.stringify(o));
+  assert.equal(m.comesAsPlayer(null, { rawPath: '/' }), false, 'a WebGL2 run leaves the front page as it was');
+
+  const gpu = { chosen: 'webgpu', adapter: 'intel/gen-12hp' }, gl = { chosen: 'webgl2', source: 'default' };
+  const run = (o: Any, ...reads: Any[]) => { const said: string[] = [], w = m.drawnWatch({ mode: g, say: (d: Any, n: number) => said.push(`${n} ${d.chosen}`), ...o }); for (const r of reads) w.see(r); return { bad: w.bad(), end: w.end(), said }; };
+  assert.deepEqual(run({}, null, { doc: 1, d: gpu }, { doc: 1, d: gpu }, { doc: 2, d: gpu }), { bad: null, end: null, said: ['1 webgpu', '2 webgpu'] });
+  srcMatch(run({}, { doc: 1, d: gl }).bad, /^game page 1: webgpu-gpu: the client fell back to webgl2/); // what every one of them did
+  srcMatch(run({}, { doc: 1, d: gpu }, { doc: 2, d: gl }).end, /^game page 2: /);
+  assert.equal(run({ fallbackOk: true }, { doc: 1, d: gpu }, { doc: 2, d: gl }).end, null, 'the card was taken away on purpose');
+  srcMatch(run({ fallbackOk: true }, { doc: 1, d: gl }).end, /^game page 1: /);
+  assert.deepEqual(run({ any: true }, { doc: 1, d: gl }), { bad: null, end: null, said: ['1 webgl2'] }, 'it is said all the same');
+  srcMatch(run({}).end, /no page of this client ever drew a game/);
+  srcMatch(run({ mode: null }, { doc: 1, d: gpu }).end, /chose webgpu .* on a WebGL2 run/);
+  assert.equal(run({ mode: null }, { doc: 1, d: gl }).end, null);
+
+  const h = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
+  srcMatch(h, /if \(handle\.drawn\?\.bad\(\)\) throw/);
+  srcMatch(h, /const why = c\.drawn\.end\(\);\s*if \(why && skipReason === null\) throw/);
+  srcMatch(h, /if \(opts\.rawPath !== undefined\) \{\s*handle\.drawn = drawnWatch\(/);
+  // Set or cleared at every launch, or a WebGL2 page that loads again after a single player scenario came back on WebGPU.
+  srcMatch(h, /\n    const player = comesAsPlayer\(gpuMode, opts\);\n    const r = await fetch\(/);
+});
+
+test('every scenario with a page of its own: the renderer is judged, or it is one of the two that draw no game', opts, () => {
+  const DRAW_NONE: Record<string, string> = { s432: 'the upload wizard stands before the game', s2147: 'the front page while the server is away' };
+  const found: string[] = [];
+  for (const f of readdirSync(SCEN).filter((x) => /^s\d+-.*\.mjs$/.test(x))) {
+    const id = f.slice(0, f.indexOf('-')), src = readFileSync(join(SCEN, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    if (!/rawPath/.test(src)) { assert.doesNotMatch(src, /anyRenderer|fallbackOk/, `${id}: only for a page of its own`); continue; }
+    found.push(id);
+    assert.equal(/anyRenderer/.test(src), id in DRAW_NONE, `${id}: anyRenderer says that no verdict hangs on the renderer: name it here with the reason`);
+    // An address that names WebGL2 in a WebGPU run would be a red run for nothing: the client itself has to be a WebGL2 one.
+    if (/renderer=webgl2/.test(src)) srcMatch(src, /rawPath: [^\n]*renderer: 'webgl2'/);
+    if (/renderer=webgpu/.test(src)) assert.fail(`${id}: a player has no ?renderer=webgpu: leave it to the harness`);
+  }
+  for (const id of ['s300', 's301', 's302', 's303', 's304', 's432', 's781', 's1020', 's2077', 's2146', 's2147', 's2148']) assert.ok(found.includes(id), id);
+});
+
+const pyHere = opts.skip === undefined && existsSync(join(ROOT, 'play', 'server.py')) && spawnSync('python3', ['--version']).status === 0;
+test('the play server answers /worlds with the policy when the harness says so, and only then; the page then starts on WebGPU', pyHere ? {} : { skip: 'play/server.py or python3 is not here' }, async () => {
+  const m: Any = await import(MODES);
+  const port = await new Promise<number>((r) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as AddressInfo).port; s.close(() => r(p)); }); });
+  const root = `http://127.0.0.1:${port}`, start = (shaping: string) => spawn('python3', ['server.py'], { cwd: join(ROOT, 'play'), stdio: 'ignore',
+    env: { ...process.env, PORT: String(port), OPENMW_OPEN: '0', OPENMW_TEST_SHAPING: shaping, OPENMW_MP_UPSTREAM: '127.0.0.1:1' } });
+  const up = async () => { for (let i = 0; i < 50; i++) { if (await fetch(`${root}/launcher.html`).then((r) => r.ok, () => false)) return; await new Promise((r) => setTimeout(r, 200)); } assert.fail('play/server.py did not start'); };
+  const set = `${root}/__test/worlds?renderer=${encodeURIComponent(JSON.stringify(m.PLAYER_POLICY))}`;
+  let proc = start('1');
+  try {
+    await up();
+    assert.equal((await fetch(`${root}/worlds`)).status, 502, 'no gateway');
+    assert.equal((await fetch(set)).status, 200);
+    const body = await (await fetch(`${root}/worlds`)).json() as Any;
+    assert.deepEqual(body, { worlds: [], renderer: m.PLAYER_POLICY });
+    // The page's own rule, on this answer.
+    const html = readFileSync(join(ROOT, 'play', 'index.html'), 'utf8');
+    const cut = (name: string) => { const i = html.indexOf(`function ${name}(`); assert.ok(i > 0, name); return html.slice(i, html.indexOf('\n }', i) + 3); };
+    const ask = new Function(`${cut('omwRendererPolicyNorm')}\n${cut('omwBrowserFamily')}\n${cut('omwRendererRequest')}\nreturn (p, ua) => omwRendererRequest('?nomw', null, p, omwBrowserFamily(ua));`)();
+    assert.deepEqual(ask(body.renderer, 'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/140.0 Chrome/140.0 Safari/537.36'), { want: 'webgpu', source: 'policy' });
+    assert.deepEqual(ask(null, 'Chrome/140.0'), { want: 'webgl2', source: 'default' }, 'without an answer: what the harness played until now');
+    assert.equal((await fetch(`${root}/__test/worlds`)).status, 200);
+    assert.equal((await fetch(`${root}/worlds`)).status, 502, 'off again');
+    proc.kill('SIGTERM'); await new Promise((r) => proc.once('exit', r));
+    proc = start('');
+    await up();
+    assert.equal((await fetch(set)).status, 404, 'never without the switch of the harness');
+    assert.equal((await fetch(`${root}/worlds`)).status, 502);
+  } finally { proc.kill('SIGTERM'); }
 });

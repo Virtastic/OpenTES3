@@ -128,7 +128,7 @@ export default async function run(ctx) {
   await v.play(async () => {
     // ---- 1084: the front page while the server is away
     await v.beat([1084], 'the front page', async () => {
-      const c = await ctx.launchClient('door', '', { rawPath: '/', noAuto: true, noJoin: true });
+      const c = await ctx.launchClient('door', '', { rawPath: '/', anyRenderer: true, noAuto: true, noJoin: true });
       let back = null;
       try {
         await c.waitFor("!document.getElementById('chooser').hidden", STEP, 'the chooser');

@@ -31,7 +31,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { wantsFirefox, spawnFirefox, bidiUrl, bidiAsCdp } from './firefox-cdp.mjs';
-import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote, PLAYER_POLICY, comesAsPlayer, DRAWN_EXPR, drawnWatch } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
 import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
@@ -698,6 +698,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);
   // A WebGPU mode asks the game page for it (?renderer=webgpu); only the game page, never opts.url/rawPath.
+  // A rawPath page finds its renderer as a player's does: the play server answers /worlds with the live server's policy, and a page
+  // other than the front page is opened after it, which is where a player's browser learns the policy. opts.anyRenderer: it draws no
+  // game, or which renderer draws does not matter. opts.fallbackOk: only the first game is judged (the scenario takes the card away).
   const url = gpuMode && opts.rawPath === undefined && opts.url === undefined ? withRenderer(gameUrl, gpuMode) : gameUrl;
   // opts.chromeArgs (OT3-257 s989): extra Chrome switches for this client only, e.g. the
   // uncapped frame rate a renderer comparison needs (--disable-gpu-vsync --disable-frame-rate-limit).
@@ -933,6 +936,16 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // launcher never builds the game URL itself -- the launcher does, and navigates -- so this
     // is the only hook that can see that boot before index.html acts on it (s170).
     if (opts.newDocScript) await bsend('Page.addScriptToEvaluateOnNewDocument', { source: opts.newDocScript }, sessionId);
+    // Every launch sets or clears it: a WebGL2 page that loads again must not find the policy an earlier client was given.
+    const player = comesAsPlayer(gpuMode, opts);
+    const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/worlds${player ? `?renderer=${encodeURIComponent(JSON.stringify(PLAYER_POLICY))}` : ''}`).catch(() => null);
+    if (player && !r?.ok) throw new Error(`[${name}] play server has no /__test/worlds (HTTP ${r?.status}): reused a server the harness did not start with OPENMW_TEST_SHAPING=1`);
+    if (player && new URL(url).pathname !== '/') {
+      await bsend('Page.navigate', { url: `http://127.0.0.1:${PLAY_PORT}/` }, sessionId);
+      let told = false;
+      for (const by = Date.now() + 30_000; !told && Date.now() < by; await sleep(200)) told = await bsend('Runtime.evaluate', { expression: "!!localStorage.getItem('opentes3.rendererPolicy')", returnByValue: true }, sessionId).then((r) => r.result?.value === true, () => false); // handle.eval comes below
+      if (!told) throw new Error(`[${name}] the front page kept no renderer policy from /worlds in 30 s`);
+    }
     await bsend('Page.navigate', { url }, sessionId);
 
     // F5. A page-script reload (`setTimeout(location.reload)`) races the next eval: a
@@ -1387,6 +1400,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       // outlives it fails the wait at once and kills the tab at the CDP level.
       const bounded = (e) => evalBounded(e, Math.max(1_000, deadline - Date.now()) + HARD_EVAL_SLACK_MS);
       while (Date.now() < deadline) {
+        if (handle.drawn?.bad()) throw new Error(`[${name}] ${handle.drawn.bad()}`);
         try { if (await bounded(expr)) return; evalOk = true; lastErr = null; }
         catch (e) {
           lastErr = e;
@@ -1447,6 +1461,18 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       console.log(`[harness] ${name}: renderer ${tag} asked=${handle.renderer.asked}${smokeGl ? ` SMOKE_GL=${smokeGl}` : ''}${rendererDetail(d)} (${what})`);
     };
     await checkRenderer('before the engine');
+    if (opts.rawPath !== undefined) {
+      handle.drawn = drawnWatch({ mode: gpuMode, vendor: fx ? null : requiredVendor(), any: !!opts.anyRenderer, fallbackOk: !!opts.fallbackOk, say: (d, n) => {
+        const tag = rendererTag(d);
+        Object.assign(handle.renderer, { chosen: d.chosen, adapter: d.adapter || null, reason: d.reason || null, tag, adapterInfo: d.engineAdapter || d.adapterInfo || null, software: !!d.software });
+        scenarioRenderers.add(tag);
+        console.log(`[harness] ${name}: renderer ${tag} asked=${opts.anyRenderer ? 'any' : handle.renderer.asked}${smokeGl ? ` SMOKE_GL=${smokeGl}` : ''}${rendererDetail(d)} (game page ${n}) (engine up)`);
+      } });
+      let asking = null;
+      handle.lookDrawn = () => asking ??= handle.eval(DRAWN_EXPR).then((s) => handle.drawn.see(JSON.parse(s || 'null'))).catch(() => {}).finally(() => { asking = null; });
+      const every = setInterval(() => { if (handle.stuck || chrome.exitCode !== null || chrome.signalCode !== null) clearInterval(every); else handle.lookDrawn(); }, 1_000);
+      every.unref?.();
+    }
     // Error-path scenarios pass their own terminal condition (e.g. state === "Failed").
     // OT3-597: the default join wait also ends on a refusal that can never turn into a join.
     // BAD_CONTENT / BAD_ENGINE are terminal in net.lua (no auto-retry: the same game data is
@@ -1774,6 +1800,11 @@ for (const file of files) {
         return c;
       },
     })]);
+    for (const c of clients) if (c.drawn) {
+      await Promise.race([c.lookDrawn(), sleep(5_000)]); // a closed tab does not answer
+      const why = c.drawn.end();
+      if (why && skipReason === null) throw new Error(`[${c.name}] ${why}`);
+    }
   } catch (e) {
     err = e;
   } finally {

@@ -74,7 +74,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   const v = verdicts(ctx, CLAIMS);
   await v.play(async () => {
-    const c = await v.need('the first page', () => ctx.launchClient('own-files', '', { rawPath: '/import-save.html', noAuto: true, noJoin: true, newDocScript: CHIP }));
+    const c = await v.need('the first page', () => ctx.launchClient('own-files', '', { rawPath: '/import-save.html', renderer: 'webgl2', noAuto: true, noJoin: true, newDocScript: CHIP }));
     const S = async () => JSON.parse(await c.eval('JSON.stringify(window.__s2148)'));
     const bytes = await v.need('the folders', () => c.evalAsync(FOLDERS));
     ctx.log(`SEAM: ${ABOVE.join('/')} holds ${FILES.join(' and ')} (${Math.round(bytes / 1e6)} MB); the picker hands over ${WITHOUT[0]}, then ${ABOVE[0]}`);

@@ -92,6 +92,7 @@ export default async function run(ctx) {
     // ---------------------------------------------------------------- PART 1: the wizard.
     const page = await ctx.launchClient('upl-wizard', '', {
       rawPath: `/index.html?nomw&skipintro=1#locker=${encodeURIComponent(base)}&mplocker=${encodeURIComponent(token)}`,
+      anyRenderer: true, // the wizard stands before the game
       noAuto: true, noJoin: true,
     });
     await page.waitFor(`document.getElementById('lkwiz').classList.contains('show')`, 60_000,

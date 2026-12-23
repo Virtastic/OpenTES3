@@ -89,8 +89,7 @@ test('1677: an open window does not cost the game; a question that waits for an 
 const s2077 = new URL('../../wasm-build/mp-scenarios/s2077-sp-lost-gpu-keeps-progress.mjs', import.meta.url);
 test('1086: s2077 plays on the renderer of the run, and does not take a save without a picture for half a save', existsSync(s2077) ? {} : { skip: 'wasm-build/ is not part of the server image' }, () => {
   const src = readFileSync(s2077, 'utf8');
-  srcMatch(src, /rawPath: withRenderer\('\/index\.html\?nomw', gpuMode\)/); // the harness adds no ?renderer= to a rawPath: it played on WebGL2 in a WebGPU run
-  srcMatch(src, /\.chosen\)"\), asked/);
+  srcMatch(src, /rawPath: '\/index\.html\?nomw', fallbackOk: true/); // the harness brings the page to the run's renderer and judges the first game
   const floor = Number(/list\[0\]\[1\] > ([\d_]+)/.exec(src)![1]!.replace(/_/g, ''));
   assert.ok(floor > 0 && floor < 11_802, `${floor}: the rescue save of fa9f1157 had 11,802 bytes`);
 });

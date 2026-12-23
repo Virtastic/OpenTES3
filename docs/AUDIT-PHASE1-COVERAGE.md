@@ -24,6 +24,8 @@ Sources:
 
 How to read the verdicts:
 - **PASS 12-04** means it passed in sweep bada13b8 on both renderers. Any other head is named.
+  This does not hold for single player: s300 to s304 and s781 drew on WebGL2 in both halves of that sweep (found 2026-12-23,
+  OT3-1859: the harness neither asked those pages for WebGPU nor said so).
 - **never** means the scenario has not run yet.
 - A matrix row reads **seams** when the bot played the plan's dialogue path but met at least one
   hook (an item, kill, journal or travel seam). A pair row's `B` is the second player, one stage
