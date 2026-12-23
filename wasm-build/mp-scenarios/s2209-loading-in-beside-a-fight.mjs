@@ -85,12 +85,13 @@ export function judgeWound(lines) {
   assert.equal(how.toLowerCase(), 'silent', `an old wound (${was} -> ${now}) was heard as a blow`);
   return null;
 }
-/** `was` and `now`: B's own health as the line broke and after the time without it. Null: good; a text: not judged; a throw: bad. */
-export function judgeLine({ was, now, away }) {
+/** `was` and `now`: B's own health as the line broke and after the time without it, `ran`: the seconds B's game went on meanwhile.
+ *  Null: good; a text: not judged; a throw: bad. */
+export function judgeLine({ was, now, away, ran }) {
   if (!away) return 'the line was back too early';
-  if (!(was > 0)) return `B's own health is not known (${was})`;
+  if (!(was > 0 && now >= 0)) return `B's own health is not known (${was}, ${now})`;
   assert.ok(now >= was - 0.5, `B lost ${(was - now).toFixed(1)} health to a fight on its own page while the line was away`);
-  return null;
+  return ran >= AWAY_MS / 2_000 ? null : `B's game stood still without the line (${ran} s of ${AWAY_MS / 1_000})`;
 }
 /** Sounds started in each of the first ten seconds after `at`. */
 export const perSecond = (starts, at) => Array.from({ length: 10 }, (_, i) => starts.filter((t) => t >= at + i * 1_000 && t < at + (i + 1) * 1_000).length);
@@ -218,14 +219,15 @@ export default async function run(ctx) {
       // --- 4. the line.
       await throttle(b, 1);
       const own = async () => { await b.eval("window.omw.state.bars = ''; 1"); await b.cmd('bars'); await b.waitFor('!!window.omw.state.bars', 20_000, "B's own bars");
-        return Number(JSON.parse(String(await b.eval('window.omw.state.bars'))).hp?.c); };
-      let line = null;
+        const s = JSON.parse(String(await b.eval('window.omw.state.bars'))); return { hp: Number(s.hp?.c), t: Number(s.t) }; };
       if (await v.beat([1904], 'A goes out and she fights B', async () => {
-        const t = await probeOf(b, ENEMY), home = await b.eval('window.omw.state.pose');
-        assert.ok(t && !t.dead, `B does not see ${ENEMY} alive`);
+        const home = await b.eval('window.omw.state.pose');
         await snapTo(ctx, a, JSON.parse(String(home)), { what: 'beside B, near the door' });
         await a.cmd('door:enter');
         await a.waitFor(`String(window.omw.state.cell||"").toLowerCase() !== ${JSON.stringify(CAVE.cell.toLowerCase())}`, 90_000, 'A went out');
+        await ctx.sleep(3_000); // she went after A: where is she now?
+        const t = await probeOf(b, ENEMY);
+        assert.ok(t && !t.dead, `B does not see ${ENEMY} alive once A is out`);
         await b.cmd(`sethp:${maxHp[b.name]}`);
         await snapTo(ctx, b, { x: t.x + 70, y: t.y, z: t.z + 8 }, { what: `beside ${ENEMY}` });
         assert.ok(await fights(60_000, b), `${ENEMY} never struck B`);
@@ -238,11 +240,12 @@ export default async function run(ctx) {
           await ctx.sleep(700); // the blow in the air
           const was = await own(), at = Number(await b.eval('performance.now()'));
           await ctx.sleep(AWAY_MS);
-          line = { was, now: await own(), away: await b.eval('window.omw.state.state !== "Joined"') };
+          const now = await own();
+          const line = { was: was.hp, now: now.hp, ran: Math.round((now.t - was.t) * 10) / 10, away: await b.eval('window.omw.state.state !== "Joined"') };
           ctx.log(`line away: ${JSON.stringify(line)}; sounds second by second ${perSecond(await starts(b), at).join(' ')}`);
           await b.eval('window.__noLine = false; 1');
           const said = judgeLine(line);
-          assert.equal(said, null, said ?? '');
+          if (said) { v.skip(1904, said); return; }
           await b.waitFor('window.omw.state.state === "Joined"', 120_000, 'B is back by itself');
           const back = Number(await b.eval('performance.now()'));
           await b.cmd(`sethp:${maxHp[b.name]}`);

@@ -2104,6 +2104,7 @@ local function start()
             mp.set('simReady', '0')
             av.holdPreRestoreToggles(false) -- OT3-1580: the next Welcome decides again
             av.lastSimReady = nil
+            av.localSummonsTick() -- finding 1904: nobody begins a fight on this page alone (puppets.cpp judgesItsFights)
             roster = {}
             mirrorRoster()
             despawnAllPuppets()

@@ -1681,7 +1681,7 @@ local function dispatch(cmd)
         -- mirrors selfStats/selfFt/selfMagicka are the peer's word, and whole numbers).
         if cmd == 'bars' then
             local ok, v = pcall(function()
-                local d, out = types.Actor.stats.dynamic, {}
+                local d, out = types.Actor.stats.dynamic, { t = core.getSimulationTime() } -- t: moves while the game runs (s2209)
                 for k, f in pairs({ hp = d.health, mp = d.magicka, ft = d.fatigue }) do
                     out[k] = { c = math.floor(f(self).current * 100 + 0.5) / 100, b = math.floor(f(self).base * 100 + 0.5) / 100 }
                 end

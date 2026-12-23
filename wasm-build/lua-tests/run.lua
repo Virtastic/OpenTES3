@@ -4854,6 +4854,8 @@ do
     g:find('if M.lastSimReady ~= nil then simulated = M.lastSimReady end', 1, true) ~= nil
     and g:find('av.lastSimReady = (data and data.ready) == true', 1, true) ~= nil
     and g:find('av.lastSimReady = nil', 1, true) ~= nil)
+  check('finding 1904: at a lost session the page stops judging fights at once, also after an outage of the simulator',
+    g:find('av.lastSimReady = nil\n            av.localSummonsTick() -- finding 1904', 1, true) ~= nil)
   -- #328: a degraded puppet keeps its script and cancels every swing.
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('puppet.lua stays attached in degraded mode with the hit intercept armed (328)',
@@ -13267,6 +13269,18 @@ do
   events, lastBody = {}, nil
   pcall(actors.reset)
   check('finding 1904: a lost session says so to every copy', events[1] == 'MP_Detach' and type(lastBody) == 'table' and lastBody.lost == true, table.concat(events, ','))
+  -- The simulator went first: nobody is on the list of copies any more, and the page's own fights and chases run.
+  local calmed = {}
+  local function body(id) return { id = id, recordId = id, isValid = function() return true end,
+    sendEvent = function(_, name, what) calmed[#calmed + 1] = id .. ' ' .. name .. ' ' .. tostring(what) end } end
+  local me = body('player')
+  env.world.activeActors = { me, body('bandit') }
+  local wasPlayer = env.types.Player.objectIsInstance
+  env.types.Player.objectIsInstance = function(o) return o == me end
+  pcall(actors.reset)
+  env.types.Player.objectIsInstance = wasPlayer
+  check('finding 1904: a lost session ends the fights and chases the page began itself while the simulator was away',
+    table.concat(calmed, ',') == 'bandit RemoveAIPackages Combat,bandit RemoveAIPackages Pursue', table.concat(calmed, ','))
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end

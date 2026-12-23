@@ -4770,6 +4770,14 @@ function actors.tick(now)
 end
 
 function actors.reset()
+    -- Finding 1904: whom nobody drives (the simulator went before the line did) may be in a fight or a chase this page began
+    -- itself. Those end here, too.
+    for _, obj in ipairs(world.activeActors) do
+        if not types.Player.objectIsInstance(obj) and not puppetActors[refKeyOf(obj)] then
+            pcall(function() obj:sendEvent('RemoveAIPackages', 'Combat') end)
+            pcall(function() obj:sendEvent('RemoveAIPackages', 'Pursue') end)
+        end
+    end
     -- Detach all puppets on session loss.
     for key, p in pairs(puppetActors) do
         if p.obj:isValid() then

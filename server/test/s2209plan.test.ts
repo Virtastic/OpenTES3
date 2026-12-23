@@ -11,7 +11,7 @@ import { MW, ROOT, SCEN_DIR, morrowind } from './esmfacts';
 const FILE = join(SCEN_DIR, 's2209-loading-in-beside-a-fight.mjs');
 const opts = { skip: !existsSync(FILE) };
 type J = (lines: string[]) => string | null;
-const plan = async () => await import(FILE) as { judgeFights: J; judgeWeapon: J; judgeWound: J; burst: (s: number[], at: number) => object; perSecond: (s: number[], at: number) => number[]; judgeLine: (l: { was: number; now: number; away: boolean }) => string | null; ENEMY: string };
+const plan = async () => await import(FILE) as { judgeFights: J; judgeWeapon: J; judgeWound: J; burst: (s: number[], at: number) => object; perSecond: (s: number[], at: number) => number[]; judgeLine: (l: { was: number; now: number; away: boolean; ran: number }) => string | null; ENEMY: string };
 const bars = (was: number, now: number, how: string, by: string, who = 'tanisie verethi') => `[mp] first bars "${who}" ${was}.0 -> ${now}.0 ${how} by ${by}`;
 
 test('s2209: passes on a good run, fails on each fault, judges nothing it did not see', opts, async () => {
@@ -29,9 +29,12 @@ test('s2209: passes on a good run, fails on each fault, judges nothing it did no
   assert.match(p.judgeWound([bars(38, 34, 'silent', 'nothing', 'okaw')])!, /heard no bars/);
   assert.deepEqual(p.burst([90, 100, 150, 180, 700, 1_200], 95), { all: 4, most: 3 });
   assert.deepEqual(p.perSecond([50, 100, 1_099, 1_100, 9_500, 10_100], 100), [2, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
-  assert.equal(p.judgeLine({ was: 160, now: 160, away: true }), null);
-  assert.throws(() => p.judgeLine({ was: 160, now: 121, away: true }), /lost 39\.0 health/, 'finding 1904');
-  assert.match(p.judgeLine({ was: 160, now: 121, away: false })!, /too early/);
+  assert.equal(p.judgeLine({ was: 160, now: 160, away: true, ran: 15 }), null);
+  assert.throws(() => p.judgeLine({ was: 160, now: 121, away: true, ran: NaN }), /lost 39\.0 health/, 'finding 1904');
+  assert.match(p.judgeLine({ was: 160, now: 121, away: false, ran: 15 })!, /too early/);
+  assert.match(p.judgeLine({ was: 160, now: 160, away: true, ran: 0 })!, /stood still/);
+  assert.match(p.judgeLine({ was: 160, now: 160, away: true, ran: NaN })!, /stood still/, 'an engine whose bars name no time');
+  assert.match(p.judgeLine({ was: 160, now: NaN, away: true, ran: 15 })!, /not known/);
 });
 
 test('s2209: the lines it reads are written, in test builds only', { skip: opts.skip || !existsSync(join(ROOT, 'openmw')) }, () => {
