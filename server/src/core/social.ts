@@ -38,6 +38,9 @@ interface SocialTuning {
   pairCooldownMs?: number;
   senderCap?: number;
   targetCap?: number;
+  /** Finding 1799: the same for friend requests. Ten friends on their first evening are nine requests to one of them:
+   *  at six, three were told "Too many requests pending" for up to ten minutes. */
+  friendTargetCap?: number;
   spamWindowMs?: number;
 }
 
@@ -50,6 +53,7 @@ export const socialTuning: SocialTuning = {
   pairCooldownMs: 30_000,
   senderCap: 10,
   targetCap: 6,
+  friendTargetCap: 10,
   spamWindowMs: 10 * 60_000,
 };
 
@@ -363,7 +367,7 @@ export class Social {
     const target = recent(`${kind}|t|${to}`);
     const refuse = (pair.length > 0 && now - pair[pair.length - 1]! < (t.pairCooldownMs ?? 30_000))
       || sender.length >= (t.senderCap ?? 10)
-      || (!friends && target.length >= (t.targetCap ?? 6));
+      || (!friends && target.length >= (kind === 'friend' ? t.friendTargetCap ?? 10 : t.targetCap ?? 6));
     if (refuse) {
       log('info', 'social.spam_refused', { kind, from, to, sent: sender.length, received: target.length });
       return true;
