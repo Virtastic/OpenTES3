@@ -122,6 +122,15 @@ export const LOOKS = {
       { name: 'lowfog-fog', ...from('street'), hour: 12, weather: 'foggy', region: BC, what: 'the control: thick fog, which must stay alike' },
     ],
   },
+  together: { // the looks the maintainer answers one by one, all at once: `switches` in place of the look's own
+    ticket: 'OT3-2742, OT3-1253, OT3-2529', decides: true, only: 'low', switches: { lowfog: 'web early fog start = 0.4', wind: 'web wind sway = true', daycolour: 'web day colour = true' },
+    what: 'low only: the earlier haze, the wind in the plants and the stronger colours, all three on against all three off. Each has a pair of its own; here: do they still look like one picture',
+    // Open ground in the hills north of Seyda Neen (cell -3,-8): grass, a fern and four trees at 700 to 1,700 units, ridge behind ridge to 8,100.
+    scenes: [
+      { name: 'together-clear', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'clear', region: BC, clip: 8, what: 'the hills north of Seyda Neen, north-west under a clear sky' },
+      { name: 'together-cloudy', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'cloudy', region: BC, clip: 8, what: 'the same in cloudy weather, six of ten rolls there: whiter haze, twice the wind' },
+    ],
+  },
   seastate: {
     ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
     what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
@@ -211,6 +220,7 @@ export const REGIONS = [BC, AI, GL, WG, ASH, MM, IP];
  *     ends 5,400 units away, in clear weather and fog: there the sea is the old one up to 6,000.
  *   todease + blizzard: at noon the one changes nothing, under a clear sky the other.
  *   shore + ownstage: no water in the stronghold scenes, no stronghold in the shore scenes.
+ *   together shares with none: it is three looks at once, for the eye that has judged them one by one.
  *   rainlite + wind (low): the rain scenes stand where the sea scenes do; no water in the isles wind scenes, no rain on that of the Bitter Coast ones.
  * grasstint has a client pair of its own: its pictures need ?grass=1, the others are taken as the page ships.
  * relief too: `made` scenes are visited, left and entered again, for a wall gets its generated map when it loads the
@@ -221,6 +231,9 @@ export const SHARE = [['seastate', 'wind'], ['todease', 'blizzard'], ['shore', '
 /** Where a weather is entered from: a teleport into another region sets that region's weather at once. */
 export const HOP = { ...SPOTS.hill, yaw: 0, pitch: 0, region: AI };
 export const SPAWN_REGION = BC;
+
+/** The page switches a look turns on: { switch: its settings.cfg line }. */
+export const switchesOf = (l, tier) => l.switches ?? { [l.look]: typeof l.line === 'string' ? l.line : l.line[tier] };
 
 /**
  * The clients of a run: [{ name, side: 'before' | 'after', tier, base, on: [look], query, lines: [{ look, line, wants }],
@@ -250,9 +263,10 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
     const run = all.filter((l) => !l.only || l.only === tier); // a look one tier alone has
     const mine = run.filter((l) => (l.base ?? '') === base);
     if (!mine.length) continue;
+    const lines = new Map(run.flatMap((l) => Object.entries(switchesOf(l, tier)))); // a switch two looks share stands in the address once
     const client = (side, on) => clients.push({ name: `${side} ${on.map((l) => l.look).join('+') || mine.map((l) => l.look).join('+')}`, side, tier, base, on: on.map((l) => l.look),
-      query: `&tier=${tier}${base}${run.map((l) => `&${l.look}=${on.includes(l) ? 1 : 0}`).join('')}`,
-      lines: run.map((l) => ({ look: l.look, line: typeof l.line === 'string' ? l.line : l.line[tier], wants: on.includes(l) })),
+      query: `&tier=${tier}${base}${[...lines.keys()].map((n) => `&${n}=${on.some((l) => n in switchesOf(l, tier)) ? 1 : 0}`).join('')}`,
+      lines: [...lines].map(([look, line]) => ({ look, line, wants: on.some((l) => look in switchesOf(l, tier)) })),
       groups: groupsOf(on.length ? on : mine) });
     client('before', []);
     const left = [...mine];

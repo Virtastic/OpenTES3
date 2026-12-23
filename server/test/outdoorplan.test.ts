@@ -18,11 +18,12 @@ const plan = async (): Promise<Any> => import(FILE);
 
 test('the outdoor looks have their pairs, and the ones waiting for a yes stand first and are off by default', opts, async () => {
   const m = await plan(), page = outdoorLooksOf();
-  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'smaa', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'farhills', 'plume', 'grain', 'relief', 'watercut', 'rainlite', 'lowfog']) assert.ok(m.LOOKS[name], `${name} has a pair`);
-  for (const name of Object.keys(m.LOOKS)) assert.ok(page[name], `${name} is a look of the page`); // the lamp and moon looks have pairs of their own
+  for (const name of ['seastate', 'grasstint', 'wind', 'shore', 'stars', 'distland', 'smaa', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'farhills', 'plume', 'grain', 'relief', 'watercut', 'rainlite', 'lowfog', 'together']) assert.ok(m.LOOKS[name], `${name} has a pair`);
+  const named = Object.entries<Any>(m.LOOKS).flatMap(([name, l]) => Object.keys(l.switches ?? { [name]: 1 }).map((n) => [n, l]));
+  for (const [name] of named) assert.ok(page[name], `${name} is a look of the page`); // the lamp and moon looks have pairs of their own
   const decides = Object.values(m.LOOKS).map((l: Any) => !!l.decides);
   assert.deepEqual(decides, [...decides].sort((a, b) => Number(b) - Number(a)), 'waiting ones first');
-  for (const [name, l] of Object.entries<Any>(m.LOOKS)) if (l.decides) assert.equal(page[name]?.tiers, '', `${name} is off by default`);
+  for (const [name, l] of named) if (l.decides) assert.equal(page[name]?.tiers, '', `${name} is off by default`);
 });
 
 test('each client\'s switches write the lines the scenario reads back: every look of the run off but its own', opts, async () => {
@@ -30,7 +31,7 @@ test('each client\'s switches write the lines the scenario reads back: every loo
   for (const c of m.outdoorPlan({ tiers: ['low', 'mid', 'high'] })) {
     const lines = bootPage(`?stream${c.query}`).text.split('\n');
     for (const l of c.lines) assert.equal(lines.includes(l.line), l.wants, `${c.name} ${c.tier}: ${l.line}`);
-    assert.deepEqual(c.lines.filter((l: Any) => l.wants).map((l: Any) => l.look), c.on, c.name);
+    assert.deepEqual(c.lines.filter((l: Any) => l.wants).map((l: Any) => l.look).sort(), c.on.flatMap((n: string) => Object.keys(m.LOOKS[n].switches ?? { [n]: 1 })).sort(), c.name);
   }
 });
 
@@ -118,6 +119,16 @@ test('OT3-1253: on low the wind is filmed in the clients of the lighter rain: no
   for (const s of [storm, clear]) assert.ok(s.clip >= 10 && s.clip <= 15, `${s.name}: a film of 10 to 15 seconds`);
   // three looks: only those that all go with each other share a client (sea state and lighter rain do not)
   for (const c of m.outdoorPlan({ looks: ['seastate', 'wind', 'rainlite'], tiers: ['low'] })) assert.ok(!(c.on.includes('seastate') && c.on.includes('rainlite')));
+});
+
+test('OT3-1065: the three open looks at once, on against off, in the run that films the wind anyway: one boot more, and last', opts, async () => {
+  const m = await plan(), scenes = ['rain-shore', 'rain-sea', 'wind-isles-storm', 'wind-isles-clear'], all = [...scenes, 'together-clear', 'together-cloudy'];
+  const without = m.outdoorPlan({ looks: ['rainlite', 'wind'], tiers: ['low'], scenes }), clients = m.outdoorPlan({ looks: ['rainlite', 'wind', 'together'], tiers: ['low'], scenes: all });
+  assert.deepEqual(clients.map((c: Any) => c.query), ['&tier=low&wind=0&rainlite=0&lowfog=0&daycolour=0', '&tier=low&wind=1&rainlite=1&lowfog=0&daycolour=0', '&tier=low&wind=1&rainlite=0&lowfog=1&daycolour=1']);
+  assert.deepEqual(clients[2].groups.map((g: Any) => [g.weather, g.scenes.map((s: Any) => s.name)]), [['clear', ['together-clear']], ['cloudy', ['together-cloudy']]]);
+  const [a, b] = m.LOOKS.together.scenes;
+  assert.deepEqual([a.x, a.y, a.yaw, a.pitch, a.hour], [b.x, b.y, b.yaw, b.pitch, b.hour], 'one place in two weathers');
+  assert.ok(m.outdoorExpected(clients) - m.outdoorExpected(without) <= 10, String(m.outdoorExpected(clients) - m.outdoorExpected(without)));
 });
 
 test('OT3-2509: a scene with a clip is on the page as a film beside its pictures, and the hidden page notes stay out of them', opts, async () => {
