@@ -281,6 +281,17 @@ test('finding 1008: a friend whose duel is still to come keeps an opponent who w
   ]);
 });
 
+// Finding 1009: nor somebody on the way to safety behind them. After their last line it is their own script that writes the end of the
+// quest, where they arrive: no line of theirs is left, and the kill of a friend's other quest was shared.
+test('finding 1009: a friend keeps whom they are escorting when somebody else\'s quest has them killed', { skip }, async () => {
+  const { table } = await data();
+  const spared = (who: string, friend: Record<string, number>, leader: Record<string, number>): boolean => table.storyGoesOnWith(who, friend, [leader]);
+  assert.equal(spared('vedelea othril', { hh_odirniran: 50 }, { ht_odirniran: 10 }), true, 'Hlaalu\'s friend brings her home, Telvanni\'s has her killed');
+  assert.equal(spared('vedelea othril', { hh_odirniran: 70 }, { ht_odirniran: 10 }), false, 'she is home');
+  assert.equal(spared('assaba-bentus', { il_rescuehermit: 25 }, { b4_erabenimsunkill: 0 }), true, 'the hermit on his way');
+  assert.equal(spared('assaba-bentus', { il_rescuehermit: 30 }, { b4_erabenimsunkill: 0 }), false);
+});
+
 test('finding 1288: a death that is somebody\'s failure stays with who caused it', { skip }, async () => {
   const { t, table } = await data();
   const spared = (who: string, mine: Record<string, number>, his: Record<string, number>): boolean => table.storyGoesOnWith(who, mine, [his]);

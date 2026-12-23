@@ -1469,8 +1469,9 @@ export function parseScript(text) {
  * So does one behind `if ( GetJournalIndex Q < 40 ) Return endif` (treboniusScript; finding 567).
  * Finding 1289: so is what follows its own `sethealth 0` in the same branch.
  * Finding 1008: `place` is where the player must stand for it (`if ( GetPCCell "Vivec, Arena" == 0 ) Return`, or the branch asks for == 1).
+ * Finding 1009: with `living`, instead the stages it writes outside every branch that asks for a death.
  */
-export function killStages(text, ownActor, rewards = false) {
+export function killStages(text, ownActor, rewards = false, living = false) {
   const out = [];
   const stack = [[]]; // per if-frame: the actors whose death the current branch requires
   const froms = [{}]; // per if-frame: quest -> the lowest stage the branch asks for
@@ -1529,7 +1530,7 @@ export function killStages(text, ownActor, rewards = false) {
     if (/^return\b/i.test(line) && places.at(-1).not) places.at(-1).returns = true;
     // Finding 1289: `sethealth 0` on itself is its death as well (ColonyFalco, once the poisoned arrow is in him: CO_12a 40).
     if (ownActor && /^sethealth\s*,?\s*0\s*$/i.test(line)) stack[stack.length - 1] = [...stack[stack.length - 1], ownActor];
-    const need = stack[stack.length - 1];
+    const need = living ? (stack[stack.length - 1].length ? [] : [ownActor]) : stack[stack.length - 1];
     if (!need.length) continue;
     const w = words(line.replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, ''));
     const op = w[0]?.toLowerCase();
@@ -2663,8 +2664,8 @@ export function askedAlive(dials) {
  *  (by name, no line anybody of a class or faction could say) has a line that moves it on, 0 = not begun. A
  *  finished quest is not moved on by a line that does not ask for that very stage (HR_GuardGuarherds 200, "she died", is no
  *  need for Drulene Falen at 100). Read when a friend's quest kills them: whose story is not over with them keeps them. */
-export function storyTalk(dials, quests) {
-  const out = {};
+export function storyTalk(dials, quests, scripts = new Map(), attached = new Map()) {
+  const out = {}, escorts = {};
   for (const dial of dials.values()) {
     if (dial.type === 4) continue;
     for (const info of dial.infos.values()) {
@@ -2689,6 +2690,14 @@ export function storyTalk(dials, quests) {
       }
     }
   }
+  // Finding 1009: whoever has a line in a quest and whose own script moves it on later, while they live: somebody escorted (Vedelea
+  // Othril arrives: HH_Odirniran 70). From the stage the script asks for on; one that asks for none says nothing of the way there.
+  for (const [id, text] of scripts) for (const who of attached.get(id) ?? []) {
+    const lines = out[who];
+    if (!lines) continue;
+    for (const k of killStages(text, who, false, true)) if (k.from > 0 && k.index > k.from && lines.some((l) => l[0] === k.quest)) (escorts[who] ??= []).push([k.quest, k.from, k.index - 1]);
+  }
+  for (const [who, rows] of Object.entries(escorts)) out[who].push(...rows);
   for (const [who, quest, from = 0, to = 0] of askedAlive(dials)) (out[who] ??= []).push([quest, from, to]);
   for (const [actor, rows] of Object.entries(out)) {
     const uniq = [...new Map(rows.map((r) => [r.join('|'), r])).values()]
@@ -4111,7 +4120,7 @@ export function scan(files, opts = {}) {
   report.menuLocalRefs = Object.values(menuWaits).reduce((n, c) => n + Object.keys(c).length, 0);
   const speakers = speakerRefs(db.placed, db.dials); // OT3-951
   const sales = dialogueSales(db.dials); // finding 193
-  const talk = storyTalk(db.dials, quests); // finding 1180
+  const talk = storyTalk(db.dials, quests, db.scripts, db.attached); // finding 1180
   const gifts = followGifts(db.placed, db.dials, db.scripts); // finding 1431
   report.followGifts = gifts.gives.length;
   report.storyTalk = Object.keys(talk).length;

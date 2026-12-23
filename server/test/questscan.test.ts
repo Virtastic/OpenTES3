@@ -435,6 +435,19 @@ test('story talk: per actor the stages at which a line of theirs moves a quest o
   assert.deepEqual(Object.keys(t.talk).sort(), ['asker', 'boss', 'door', 'late', 'rival']);
 });
 
+// Finding 1009: somebody escorted has no line left; their own script ends the walk where they arrive.
+test('story talk: whoever is on the way, until their own script has them arrive', () => {
+  const walk = 'if ( OnDeath == 1 )\n  Journal Q_WALK 90\nendif\nif ( GetJournalIndex Q_WALK >= 70 )\n  Return\nendif\nif ( GetJournalIndex Q_WALK < 50 )\n  Return\nendif\nif ( GetDistance "home" < 512 )\n  Journal Q_WALK 70\nendif\nend';
+  const t = run([[
+    dial('Q_WALK', 4), ...[1, 50, 70, 90].map((n) => info({ id: `j${n}`, index: n })),
+    scpt('walkscript', `begin walkscript\n${walk}`),
+    record('CREA', [['NAME', z('guest')], ['SCRI', z('walkscript')]]), record('CREA', [['NAME', z('dumb')], ['SCRI', z('walkscript')]]),
+    dial('talk', 0), info({ id: 't1', actor: 'guest', result: 'Journal Q_WALK 50' }),
+  ]]);
+  assert.deepEqual(t.talk.guest, [['q_walk', 0, 49], ['q_walk', 50, 69]]);
+  assert.equal(t.talk.dumb, undefined, 'a beast with the same script has no story to go on with');
+});
+
 // OT3-1063 finding 503: the journal stages no line and no running script writes.
 test('quest table: `unwritten` lists the stages nothing that runs can write (finding 503)', () => {
   const t = run([[
