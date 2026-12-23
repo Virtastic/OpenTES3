@@ -48,8 +48,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 7. **People walk like people.** Townsfolk, companions and other players slide about, get stuck behind a crate or fall
    out of the world far less often. <!-- PROVEN in part by s2166; 519-523, 1231, 1405-1407, 1754, 1917; run s2115, s2118 -->
 8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- UNPROVEN: 429, 1918 -->
-9. **A better picture:** green leaves in the shade for everybody; except on low, also land that fades into haze, and
-   shadows by moonlight. <!-- see "Looks" -->
+9. **A better picture:** green leaves in the shade for everybody and, except on low, shadows by moonlight. <!-- see "Looks" -->
 10. **Room for more:** the world can hold 256 players instead of 30, and the server does much less work for each of them.
     <!-- UNPROVEN: OT3-535, 1020-1024, 1027, 1028, 1030-1036, 1040, 1951; TONIGHT crowd run; wording hangs on it and the opening cap -->
 
@@ -171,7 +170,8 @@ The game chooses the quality. Low is for about 4 GB of memory, and for small lap
 
 - **Shade is no longer black.** Trees have green leaves again, and you can see faces and clothes in the shade. <!-- seen on 65b8c54f, low and high; OT3-1542 -->
 - **The sea follows the wind.** On high it gets rough in an ash storm. <!-- seen on high only; OT3-2066; TONIGHT s2009 -->
-- **Except on low:** the land fades into haze, bit by bit, and by night shadows fall away from the moon. <!-- seen on 65b8c54f, high; medium, laptop TONIGHT s2005; OT3-1186, OT3-1142 -->
+- **Except on low:** by night shadows fall away from the moon, and distant land looks a little softer in the haze.
+  <!-- seen on 65b8c54f: high, medium, laptop settings; OT3-1186, OT3-1142 -->
 - **With a separate graphics card, except on low:** metal cups and jugs catch the candlelight, candles have a soft glow, and
   in dark halls your eyes get used to the dark. <!-- cups, glow: seen on 65b8c54f, high; halls: measured, TONIGHT s2145; both WebGPU only, need [fx] hdr -->
 - **High with a separate graphics card:** you see up to half as far again, to the hills behind Balmora and
