@@ -548,7 +548,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }, 'soon');
   world.owedSpawns = { // OT3-1063 finding 481
     needed: (recordId) => contentTable.hasKillStage(recordId),
-    killed: (charId, recordId) => Object.entries(playerStore.getCached(charId)?.kills ?? {}).some(([k, n]) => n > 0 && k.toLowerCase() === recordId),
+    killed: (charId, recordId) => !deathScenes.spawnOpen(charId, recordId)
+      && Object.entries(playerStore.getCached(charId)?.kills ?? {}).some(([k, n]) => n > 0 && k.toLowerCase() === recordId),
+    unread: (charId, recordId) => deathScenes.spawnUnread(charId, recordId), // finding 1432
     all: (charId) => playerStore.getCached(charId)?.owedSpawns,
     set: (charId, recordId, at) => playerStore.update(charId, (doc) => {
       if (at) { (doc.owedSpawns ??= {})[recordId] = at; return; }
@@ -2154,7 +2156,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (asker !== undefined && own.length === 0) world.oweCountedKill(ck, kill.refKey!);
     const borrowed = owners.filter((p) => !own.includes(p));
     if (borrowed.length) log('info', 'quest.ondeath_not_own_world', { cellKey: ck, refKey: kill.refKey, recordId: kill.recordId, members: borrowed.map((p) => p.name) });
-    if (kill.refKey !== undefined) for (const p of own) if (p.system !== true && !p.bot) deathScenes.onDeath(p, world.refHome(p, ck, kill.refKey) ?? ck, kill.refKey, kill.recordId, ck); // finding 1430
+    if (kill.refKey !== undefined) for (const p of own) if (p.system !== true && !p.bot) { // finding 1430
+      const placed = !kill.refKey.startsWith('c:'), at = placed ? playerStore.getCached(p.charId)?.owedSpawns?.[kill.recordId] : undefined;
+      if (at) deathScenes.onDeath(p, at.cellKey, DeathScenes.spawnRef(kill.recordId), kill.recordId, ck); // finding 1432
+      else if (!placed) deathScenes.onDeath(p, world.refHome(p, ck, kill.refKey) ?? ck, kill.refKey, kill.recordId, ck);
+    }
     quests.sendOnDeath(ck, ref, own.map((p) => p.id), bystanders.concat(borrowed).filter((p) => !own.includes(p)).map((p) => p.name));
   };
   // OT3-672: under enforce a bystander's engine never reads the death's OnDeath (ActorDeath `mute`).

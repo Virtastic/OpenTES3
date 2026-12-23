@@ -1800,17 +1800,20 @@ export class WorldState {
     timer.unref?.();
     this.hideTimers.set(tk, timer);
   }
-  /** Finding 1430: is `refKey` still dead for this character: their own fact, or (a script's spawn has none) the shared row? */
-  deadFor(charId: string, cellKey: string, refKey: string): boolean {
-    if (this.viewerFacts?.(charId, cellKey)?.[refKey]?.t === 'dead') return true;
+  /** Finding 1430: is `refKey` still dead for this character: their own fact, or (a script's spawn has none) the shared row?
+   *  undefined: it is in a fight of theirs, also when their copy has fallen and somebody else fights on (finding 771): not settled. */
+  deadFor(charId: string, cellKey: string, refKey: string): boolean | undefined {
+    const t = this.viewerFacts?.(charId, cellKey)?.[refKey]?.t;
+    if (t === 'dead') return true;
+    if (t === 'forked') return undefined;
     return !refKey.startsWith('c:') && this.cells.getCached(cellKey)?.actorDeaths?.[refKey] !== undefined;
   }
   /** Finding 1430 (deathscene.ts): `p`'s own kill dies once more on their page, so that its script reads the death. The body is
    *  shown and stood up, dies unmuted, and is hidden again after DEATH_SHOW_MS unless it lies there for them anyway.
-   *  false: they see somebody else's world here. */
+   *  false: they see somebody else's world here (a party's leader's), and there it is not dead. */
   replayDeath(p: Player, cellKey: string, refKey: string): boolean {
-    const ref = parseRefKey(refKey);
-    if (!ref || p.system === true || this.viewerOf(p, cellKey) !== p.charId) return false;
+    const ref = parseRefKey(refKey), viewer = this.viewerOf(p, cellKey);
+    if (!ref || p.system === true || viewer === undefined || (viewer !== p.charId && this.deadFor(viewer, cellKey, refKey) !== true)) return false;
     const doc = this.cells.getCached(cellKey) ?? emptyCellDoc();
     const lies = !refKey.startsWith('c:') || this.corpseFor(p, doc, cellKey)(refKey) !== false;
     const at = { ...objRefToJs(ref), cellKey };
@@ -4061,6 +4064,8 @@ export class WorldState {
   owedSpawns?: {
     needed(recordId: string): boolean;
     killed(charId: string, recordId: string): boolean;
+    /** Finding 1432: killed, but its killer had left before its script had read the death: it is owed once more. */
+    unread?(charId: string, recordId: string): boolean;
     all(charId: string): Record<string, OwedSpawn> | undefined;
     set(charId: string, recordId: string, at: OwedSpawn | undefined): void;
   };
@@ -4097,7 +4102,13 @@ export class WorldState {
                 ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}) });
             }
           }
-          if ([...this.privateSpawns].some(([k, s]) => s.recordId === recordId && this.spawnShown(p, at.cellKey, k) === true)) return;
+          const shown = [...this.privateSpawns].filter(([k, s]) => s.recordId === recordId && this.spawnShown(p, at.cellKey, k) === true);
+          // Finding 1432: what lies there is the body whose death was missed: it makes room, and the next pass places it anew.
+          if (shown.length > 0 && o.unread?.(p.charId, recordId) === true && shown.every(([k]) => doc.actorDeaths?.[k] !== undefined)) {
+            for (const [k] of shown) this.takePrivateSpawn(doc, at.cellKey, k, 'unread_death');
+            return;
+          }
+          if (shown.length > 0) return;
           const now = Date.now();
           const asked = this.privateAsks.get(`${at.cellKey}|${recordId}`)?.some((a) => spawnInWorld(a, world) && (a.to === undefined || now - a.at < 60_000));
           const holder = this.authority.holderOf(at.cellKey);
@@ -4254,18 +4265,19 @@ export class WorldState {
       this.privateSpawns.delete(key);
       n++;
       metrics.privateSpawns.inc({ result: why });
-      this.enqueue(async () => {
-        const doc = await this.cells.get(s.cellKey);
-        const p = doc.placed[key];
-        if (!p) return;
-        delete doc.placed[key];
-        delete doc.moved[key];
-        this.cells.markDirty(s.cellKey);
-        this.relayActorDelete(s.cellKey, p.netId);
-        log('info', 'world.private_spawn_removed', { cellKey: s.cellKey, netId: p.netId, recordId: p.recordId, why });
-      }, s.cellKey);
+      this.enqueue(async () => this.takePrivateSpawn(await this.cells.get(s.cellKey), s.cellKey, key, why), s.cellKey);
     }
     return n;
+  }
+  private takePrivateSpawn(doc: CellDoc, cellKey: string, key: string, why: string): void {
+    this.privateSpawns.delete(key);
+    const p = doc.placed[key];
+    if (!p) return;
+    delete doc.placed[key];
+    delete doc.moved[key];
+    this.cells.markDirty(cellKey);
+    this.relayActorDelete(cellKey, p.netId);
+    log('info', 'world.private_spawn_removed', { cellKey, netId: p.netId, recordId: p.recordId, why });
   }
   private positionClaimsBy = new Map<number, number[]>(); // #363: playerId -> recent lock-less claims
   private travelClaimsBy = new Map<number, number[]>(); // scripted travel legs, same shape

@@ -117,6 +117,16 @@ test('finding 481: Ranes Ienith, placed once and gone, is owed again beside Navi
   healthy('its own spot is known', { journal: { mt_writnavil: 75 }, kills: { 'navil ienith': 1 }, owedSpawns: { 'ranes ienith': { cellKey: 'x', x: 1, y: 2, z: 3 } } });
 });
 
+test('finding 1432: both brothers dead and the writ still at the first one: Ranes is owed once more', () => {
+  const both = { 'navil ienith': 1, 'ranes ienith': 1 }, at = { cellKey: NAVIL.cellKey, x: NAVIL.x, y: NAVIL.y, z: NAVIL.z };
+  const [f, d] = run({ journal: { mt_writnavil: 85 }, kills: both });
+  assert.deepEqual([f, d.owedSpawns, d.deathScenes], [[1432], { 'ranes ienith': at }, [{ cell: NAVIL.cellKey, ref: 'spawn:ranes ienith', rec: 'ranes ienith', had: { mt_writnavil: 85 } }]]);
+  once(d);
+  healthy('only Ranes so far', { journal: { mt_writnavil: 85 }, kills: { 'ranes ienith': 1 } });
+  healthy('Navil\'s own death is still to be played', { journal: { mt_writnavil: 85 }, kills: both, deathScenes: [{ cell: NAVIL.cellKey, ref: 'c:269206:1', rec: 'navil ienith' }] });
+  healthy('counted', { journal: { mt_writnavil: 90 }, kills: both });
+});
+
 test('finding 470: a friend who never heard the line gets the topics its credit gives now', () => {
   const [f, d] = run({ journal: { ms_x: 20 }, topics: ['Background'] });
   assert.deepEqual([f, d.topics], [[470], ['Background', 'the delivery', 'the errand']]);

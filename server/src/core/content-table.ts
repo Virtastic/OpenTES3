@@ -1391,6 +1391,7 @@ export class ContentTable {
       const add = (m: Map<string, DeathStages>, key: string): void => {
         const row = m.get(key) ?? { quests: new Map<string, Set<number>>(), recs: [] };
         row.quests.set(q, (row.quests.get(q) ?? new Set<number>()).add(k.index!));
+        (row.from ??= new Map()).set(q, Math.min(row.from.get(q) ?? Infinity, k.from ?? 0));
         if (!row.recs.includes(id)) row.recs.push(id);
         m.set(key, row);
       };

@@ -22,10 +22,10 @@ type Body = Record<string, unknown>;
 const settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
-async function rig(t: test.TestContext, dataDir = tmpDataDir()) {
+async function rig(t: test.TestContext, dataDir = tmpDataDir(), source?: string, from?: number) {
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
   writeFileSync(pathJoin(dataDir, 'phase-refs.json'), '{}');
-  writeFileSync(pathJoin(dataDir, 'story-kills.json'), JSON.stringify({ target_spawned: [{ quest: 'q_writ', index: 100 }] }));
+  writeFileSync(pathJoin(dataDir, 'story-kills.json'), JSON.stringify({ target_spawned: [{ quest: 'q_writ', index: 100, ...(source ? { source } : {}), ...(from ? { from } : {}) }] }));
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dataDir;
   const server = await startServer({
@@ -195,4 +195,56 @@ test('the peer died while its character was away: the new one builds the target 
   await r.enter(a.c, 'Ann');
   await settle(6000);
   assert.equal(asksFor(peer).length, 0, 'not placed twice');
+});
+
+// Finding 1432 (OT3-2647's rest): Ranes' own script writes MT_WritNavil 80/90 when the death animation has ended. Whoever had
+// left by then had the kill counted, was owed nothing more, and stood at 75/85 for good ("both must be executed").
+const SCRIPT = 'script:bill_mt_writnavil2';
+async function killed(peer: TestClient, epoch: number, a: { c: TestClient; id: number }, net: number, deathNo = 1): Promise<void> {
+  const n = evs(a.c, 'WorldKillCount').length;
+  peer.sendEvent('ActorDeath', { net, cellKey: CELL, epoch, deathNo, killerPlayerId: a.id, killedRecordId: target.recordId } as never);
+  await a.c.waitUntil(() => evs(a.c, 'WorldKillCount').length > n, 'the kill is counted');
+}
+
+test('finding 1432: killed, and gone before its script had read the death: it stands there again, by a logout and by the door', async (t) => {
+  const r = await rig(t, undefined, SCRIPT);
+  const { peer, epoch } = await r.peerIn();
+  const a = await r.join('Ann');
+  await killed(peer, epoch, a, await place(a, peer));
+  await settle();
+  a.c.close();
+  await peer.waitEvent('ObjectDelete');
+  peer.inbox.events.length = 0;
+  const back = await r.join('Ann', true);
+  assert.equal((await again(peer, 'placed again after the logout'))['forId'], back.id);
+  const net = await name(back.id, peer);
+  await killed(peer, epoch, back, net, 1);
+  await r.enter(back.c, 'Ann', AWAY);
+  await settle(1500);
+  peer.inbox.events.length = 0;
+  await r.enter(back.c, 'Ann');
+  await again(peer, 'placed again after the door');
+  assert.ok(evs(peer, 'ObjectDelete').some((v) => v['net'] === net), 'the body that lies there goes first');
+});
+
+test('finding 1432: a stage that has come, the body seen to the end, or a script with nothing to write: it is owed no more', async (t) => {
+  const show = WorldState.DEATH_SHOW_MS;
+  t.after(() => { WorldState.DEATH_SHOW_MS = show; });
+  for (const how of ['stage', 'seen', 'past it', 'no writ'] as const) {
+    WorldState.DEATH_SHOW_MS = how === 'seen' ? 1000 : show;
+    const r = await rig(t, undefined, SCRIPT, how === 'no writ' ? 1 : undefined);
+    const { peer, epoch } = await r.peerIn();
+    const a = await r.join('Ann');
+    if (how === 'past it') { a.c.sendEvent('JournalEntry', { questId: 'q_writ', index: 100 }); await settle(); }
+    await killed(peer, epoch, a, await place(a, peer));
+    if (how === 'stage') a.c.sendEvent('JournalEntry', { questId: 'q_writ', index: 100 });
+    await settle(2500);
+    a.c.close();
+    await peer.waitEvent('ObjectDelete');
+    peer.inbox.events.length = 0;
+    await r.join('Ann', true);
+    await settle(5000);
+    assert.equal(asksFor(peer).length, 0, how);
+    await r.close();
+  }
 });

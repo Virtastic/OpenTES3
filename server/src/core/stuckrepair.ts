@@ -9,6 +9,7 @@
 //
 // A repaired record no longer matches its rule, so each runs once. [persist] stuckRepair: "apply" (the default),
 // "report" (log only) or "off". One log line per repaired login, players.stuck_repair, by character id.
+import { DeathScenes } from './deathscene';
 import { bookSettled, bookTaken } from './bookgone';
 import { repairBases, type PlayerDoc } from '../persist/playerstore';
 import { RESPAWN_DEAD_HOURS } from '../phase/respawndead';
@@ -183,6 +184,14 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
       (doc.owedSpawns ??= {})['ranes ienith'] = { cellKey: NAVIL.cellKey, x: NAVIL.x, y: NAVIL.y, z: NAVIL.z };
       out.push({ finding: 481, what: 'ranes ienith is owed' });
     }
+  }
+  // Finding 1432: both are dead and the writ stands where the first death put it (75, 85): the second script never read its own.
+  if ([75, 85].includes(stage('mt_writnavil')) && killed('navil ienith') > 0 && killed('ranes ienith') > 0 && !ci(doc.owedSpawns, 'ranes ienith')
+    && !doc.deathScenes?.some((s) => s.rec === 'navil ienith' && !s.done)) {
+    const ref = DeathScenes.spawnRef('ranes ienith');
+    (doc.owedSpawns ??= {})['ranes ienith'] = { cellKey: NAVIL.cellKey, x: NAVIL.x, y: NAVIL.y, z: NAVIL.z };
+    doc.deathScenes = [...(doc.deathScenes ?? []).filter((s) => s.ref !== ref), { cell: NAVIL.cellKey, ref, rec: 'ranes ienith', had: { mt_writnavil: stage('mt_writnavil') } }];
+    out.push({ finding: 1432, what: 'the death of ranes ienith was never read' });
   }
 
   // Finding 987: the stage and PCVampire were stored, the spells of the same script were not.

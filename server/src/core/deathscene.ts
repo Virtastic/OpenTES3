@@ -24,7 +24,9 @@ export interface DeathSceneDoc { deathScenes?: DeathScene[]; journal?: Record<st
 export interface Who { id: number; charId: string }
 /** What a death's script writes: quest (lower case) -> its stages; and the records that carry the script. `asked`: the stages of
  *  other quests that lines give for the same death (Bedal Alen: TR08_Hlaalu 170, while his script notes TR08_Hlaalu_Alen_A 1 or 5). */
-export interface DeathStages { quests: Map<string, Set<number>>; recs: string[]; asked?: [string, number][] }
+export interface DeathStages { quests: Map<string, Set<number>>; recs: string[]; asked?: [string, number][];
+  /** quest -> the stage it must have reached for the script to write at all (0: none). */
+  from?: Map<string, number> }
 
 export interface DeathSceneDeps<P extends Who> {
   doc(charId: string): DeathSceneDoc | undefined;
@@ -38,8 +40,8 @@ export interface DeathSceneDeps<P extends Who> {
   /** The refs of `cell` that are dead for this character alone, and what the script on each of them writes at its death. */
   deadIn(charId: string, cell: string): { ref: string; stages: DeathStages }[];
   finished(quest: string, index: number): boolean;
-  /** Is it still dead for them? */
-  dead(charId: string, cell: string, ref: string): boolean;
+  /** Is it still dead for them? undefined: the fight it fell in goes on, ask again. */
+  dead(charId: string, cell: string, ref: string): boolean | undefined;
   /** Stand it up and let it die on `p`'s page. false: not now. */
   play(p: P, cell: string, ref: string): boolean;
   schedule(fn: () => void, ms: number): void;
@@ -104,10 +106,36 @@ export class DeathScenes<P extends Who> {
     this.d.schedule(tick, DeathScenes.TICK_MS);
   }
 
+  // Finding 1432: AN ACTOR A SCRIPT PLACED (Ranes Ienith) has no place in the data and its body goes with its owner, so there is
+  // nothing to stand up. Its death is filed under its record, and while it is open the actor stays owed (WorldState.owedSpawns):
+  // it is placed once more where it stood, alive, as if the killer had come back a moment before the kill.
+  static spawnRef(rec: string): string { return `spawn:${rec.toLowerCase()}`; }
+  static isSpawn(ref: string): boolean { return ref.startsWith('spawn:'); }
+  private spawnRow(charId: string, rec: string): DeathScene | undefined {
+    const ref = DeathScenes.spawnRef(rec), s = this.rows(charId).find((x) => x.ref === ref && !x.done), stages = s && this.d.stagesOf(s.rec);
+    if (!s || (stages && this.asksFor(charId, stages) && !this.reached(charId, s, stages))) return s;
+    this.file(charId, { cell: s.cell, ref, rec: s.rec, done: true });
+    return undefined;
+  }
+  /** Would the script still write something now? The fourth Dark Brotherhood assassin, or Ranes without the writ, is not owed twice. */
+  private asksFor(charId: string, stages: DeathStages): boolean {
+    const j = low(this.d.doc(charId)?.journal);
+    return [...stages.quests].some(([q, set]) => { const now = j.get(q) ?? 0; return now >= (stages.from?.get(q) ?? 0) && now < Math.max(...set); });
+  }
+  /** Its death is not read yet: it may be on their screen now. */
+  spawnOpen(charId: string, rec: string): boolean { return this.spawnRow(charId, rec) !== undefined; }
+  /** ... and they have left it. */
+  spawnUnread(charId: string, rec: string): boolean {
+    const s = this.spawnRow(charId, rec);
+    return s !== undefined && !this.watched.has(this.key(charId, s.cell, s.ref));
+  }
+
   /** `p`'s page wrote this stage: the oldest death still open that writes it has been read. */
   onJournal(charId: string, quest: string, index: number): void {
     const s = this.rows(charId).find((x) => !x.done && this.d.stagesOf(x.rec)?.quests.get(quest.toLowerCase())?.has(index) === true);
-    if (s) this.file(charId, { cell: s.cell, ref: s.ref, rec: s.rec, done: true });
+    if (!s) return;
+    this.file(charId, { cell: s.cell, ref: s.ref, rec: s.rec, done: true });
+    this.watched.delete(this.key(charId, s.cell, s.ref));
   }
 
   /** Did a stage of this death reach them by another way (a friend's page, party credit)? */
@@ -129,7 +157,7 @@ export class DeathScenes<P extends Who> {
   /** `p` was just sent the state of `cell`. */
   onArrive(p: P, cell: string): void {
     if (!p.charId) return;
-    const mine = this.rows(p.charId).filter((s) => s.cell === cell);
+    const mine = this.rows(p.charId).filter((s) => s.cell === cell && !DeathScenes.isSpawn(s.ref));
     const due = mine.filter((s) => !s.done).map((s) => s.ref);
     for (const { ref, stages } of this.d.deadIn(p.charId, cell)) {
       if (mine.some((s) => s.ref === ref)) continue;
@@ -152,12 +180,15 @@ export class DeathScenes<P extends Who> {
     const w = `${this.key(p.charId, cell, ref)}|${p.id}`, s = this.row(p.charId, cell, ref);
     if (!s || s.done || !this.d.sees(p, cell)) { this.waiting.delete(w); return; }
     const stages = this.d.stagesOf(s.rec);
-    if (!stages || !this.d.dead(p.charId, cell, ref) || this.reached(p.charId, s, stages)) {
+    const dead = this.d.dead(p.charId, cell, ref);
+    if (!stages || dead === false || this.reached(p.charId, s, stages)) {
       this.waiting.delete(w);
       this.file(p.charId, { cell, ref, rec: s.rec, done: true });
       return;
     }
-    if (!this.d.near(p, cell, s.at) || !this.d.play(p, cell, ref)) { this.d.schedule(() => this.tryPlay(p, cell, ref), 4 * DeathScenes.TICK_MS); return; }
+    // One death at a time: a second script would read journal, crime level and dead counts in the middle of the first.
+    const busy = [...this.watched.values()].includes(p.id);
+    if (dead === undefined || busy || !this.d.near(p, cell, s.at) || !this.d.play(p, cell, ref)) { this.d.schedule(() => this.tryPlay(p, cell, ref), 4 * DeathScenes.TICK_MS); return; }
     this.waiting.delete(w);
     log('info', 'quest.death_scene_played', { charId: p.charId, cellKey: cell, refKey: ref, recordId: s.rec });
     this.watch(p, cell, ref);

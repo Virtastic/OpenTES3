@@ -113,6 +113,96 @@ test('finding 1430: a friend in the party who has the death too gets it on their
   assert.notEqual(fact(w, s), 'dead');
 });
 
+test('finding 1430: back while a friend still fights the second one: played as soon as that fight is over', async (t) => {
+  quick(t);
+  const refs = { [CELL]: { ...REFS[CELL], 'c:51:0': { id: 'passerby', stages: ['mt_writ:5'] } } };
+  const w = await groupWorld(t, {}, refs, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(a, b);
+  for (const f of [a, b]) await stage(w, f, 10);
+  w.blow(a);
+  w.blow(a, 51, 'passerby');
+  const live = () => w.server.world.variants.inCell(CELL).filter((v) => v.state === 'live');
+  await until(() => live().length === 2, 'the fight with both');
+  await settle(300);
+  w.copyDies(live().find((v) => v.refKey === X)!.phase, 50, a);
+  await until(() => row(w, a) !== undefined, 'owed');
+  await w.walk(a, FAR);
+  await settle(1800);
+  clear(a);
+  await w.walk(a, CELL);
+  await settle(1500);
+  assert.deepEqual([deaths(a), row(w, a)?.done], [0, undefined], 'not in the middle of the fight, and not given up');
+  w.copyDies(live().find((v) => v.refKey === 'c:51:1')!.phase, 51, b, 'passerby');
+  await until(() => deaths(a) === 1, 'after the fight', 6000);
+});
+
+test('finding 1430: a member gets it while the leader, for whom it is dead too, stays in the cell', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  w.party(b, a); // Brannoc leads
+  for (const f of [a, b]) await stage(w, f, 10);
+  await kill(w, a);
+  await until(() => fact(w, b) === 'dead', 'dead for the leader');
+  await w.walk(a, FAR);
+  await settle(1800);
+  clear(a);
+  await w.walk(a, CELL);
+  await replayed(a, 'for the member');
+});
+
+test('finding 1430: two deaths owed in one cell are played one after the other, and a body that stands up gets nobody to fight', async (t) => {
+  quick(t);
+  const Y = 'c:51:1';
+  const refs = { [CELL]: { ...REFS[CELL], 'c:51:0': { id: 'other', stages: ['mt_other:90'] } } };
+  const w = await groupWorld(t, {}, refs, { ...TABLES,
+    'story-kills.json': { ...TABLES['story-kills.json'], other: [{ quest: 'mt_other', index: 90, source: 'script:bill_mt_other' }] },
+    'client-local-refs.json': { [CELL]: { 'c:50:0': SCRIPT, 'c:51:0': 'bill_mt_other' } } });
+  const a = await w.join('Avis');
+  for (const q of ['mt_writ', 'mt_other']) await stage(w, a, 10, q);
+  w.server.playerStore.update(a.charId, (d) => {
+    (d.facts ??= {})[CELL] = { [X]: { t: 'dead' }, [Y]: { t: 'dead' } };
+    d.kills = { townsman: 1, other: 1 };
+  });
+  await w.walk(a, FAR);
+  clear(a);
+  w.peer.inbox.events.length = 0;
+  await w.walk(a, CELL);
+  const all = () => a.c.inbox.events.filter((e) => e.name === 'ActorDeath' && (e.value as Body)['mute'] !== true).length;
+  await until(() => all() === 1, 'the first', 6000);
+  for (const i of [50, 51]) a.c.sendEvent('ScriptOrder', { ref: contentRef(i), cellKey: CELL, kind: 'combat', args: { on: true, target: a.id }, script: i === 50 ? SCRIPT : 'bill_mt_other' });
+  await settle(900);
+  assert.equal(all(), 1, 'the second waits');
+  assert.equal(eventsOf(w.peer, 'ScriptOrder').length, 0, 'an order of somebody dead for them goes nowhere');
+  await until(() => all() === 2, 'the second', 6000);
+});
+
+test('finding 1430: a leader for whom it is alive stays: it waits, over a logout too, and comes when the leader has gone', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  let a = await w.join('Avis');
+  const b = await w.join('Brannoc');
+  await stage(w, a, 10);
+  await w.walk(b, FAR);
+  await kill(w, a); // b has no part in it
+  await w.walk(a, FAR);
+  await settle(1800);
+  w.party(b, a);
+  await w.walk(b, CELL);
+  clear(a);
+  await w.walk(a, CELL);
+  await settle(1500);
+  assert.deepEqual([deaths(a), row(w, a)?.done], [0, undefined], 'Brannoc\'s world, where he lives');
+  a.c.ws.terminate();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone');
+  a = await w.join('Avis', true);
+  await settle(1000);
+  assert.equal(row(w, a)?.done, undefined, 'still owed');
+  await w.walk(b, FAR);
+  await until(() => deaths(a) === 1, 'when Brannoc has left', 8000);
+});
+
 test('finding 1430: a stage that came by a friend meanwhile ends it: nothing is played', async (t) => {
   quick(t);
   const w = await groupWorld(t, {}, REFS, TABLES);
