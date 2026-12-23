@@ -4,6 +4,8 @@
 - **What happens:** two friends play. The leader logs off first and the friend plays on. After two minutes (`partyLeadGraceSec`, 120) the lead
   goes to the friend, and it stays there. The next evening the friend is further in the story, and beside them the old leader sees the friend's
   world. Somebody the old leader's own quest still needs may be dead or gone there.
+- **Who is on first the next evening decides it:** if the old leader has been on for two minutes before the friend comes, the lead is theirs
+  again by the same rule. If the friend is on first, or both come at about the same time, it stays with the friend.
 - **How often it can matter:** of the 757 planned quests, 222 have a person who stands only once in the game and whom the quest itself kills
   (177) or, at one of its stages, takes away (62) while one of its steps is to talk to them. This is an upper bound: the count does
   not look at whether the step comes before or after.

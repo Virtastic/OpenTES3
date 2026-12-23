@@ -3807,7 +3807,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const was = factsOf(from) ?? leftFacts.get(from)?.facts;
     const cells = new Set([...Object.keys(was ?? {}), ...Object.keys(factsOf(to) ?? {})]);
     for (const cellKey of cells) {
-      if (world.viewAs?.(p, cellKey)) continue; // a stronghold view wins
+      if (world.viewAs?.(p, cellKey) || strongholdAt(cellKey)) continue; // a stronghold view wins; indoors houseShifts tells it
       if (!cellsVisible(p.cellKey, cellKey)) { // finding 773: whom a quest brought from there to where they stand
         const here = (facts: CellFacts | undefined, refs: string[]) => (facts && refs.length ? Object.fromEntries(refs.flatMap((r) => (facts[r] ? [[r, facts[r]]] : []))) : undefined);
         const a = was?.[cellKey], b = factsOf(to)?.[cellKey];
@@ -3822,7 +3822,37 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     m7.weather.sendOverridesTo(p); // OT3-278: the sky overrides of the world they now see
     log('info', 'phase.party_shift', { id: p.id, name: p.name, reason: s.reason, viewing: s.to ? 'party' : 'own', anchorName: hint?.anchorName ?? null });
   };
+  // Finding 1566: A GUEST IN A STRONGHOLD AS THE PARTY ENDS OR BEGINS. Whose house they see (viewAs) is asked anew for
+  // every act, but follows nobody: with the guest leading, or the owner coming in from elsewhere, no shift was made and
+  // the room on the screen stayed the owner's, or their own. The chests and what was taken change with it: the whole cell.
+  const houseSeen = new Map<number, { cellKey: string; as: string }>();
+  const houseShifts = (compare: boolean): void => {
+    const inside = new Set<number>();
+    let changed = false;
+    for (const p of roster.inWorld()) {
+      if (p.system === true || p.bot || !p.cellKey || !strongholdAt(p.cellKey)) continue;
+      const cellKey = p.cellKey, as = `${partyPhase.worldOf(p, cellKey)} ${world.viewAs?.(p, cellKey)?.charId ?? p.charId}`;
+      inside.add(p.id);
+      const was = houseSeen.get(p.id);
+      if (was?.cellKey === cellKey && (!compare || was.as === as)) continue;
+      houseSeen.set(p.id, { cellKey, as });
+      if (was?.cellKey !== cellKey) continue; // they have just come in: their cell state is this view's
+      changed = true;
+      void world.sendView(p, cellKey);
+      roster.interest.rephase(cellKey);
+      peerOfRegion(regionMap.regionOf(cellKey))?.peer.sendEvent(...avatarPhaseEvent(p.id, world.avatarPhaseKey(p, cellKey)));
+      quests.worldChanged(p);
+      log('info', 'phase.house_shift', { id: p.id, cellKey, guest: world.viewAs?.(p, cellKey)?.readOnly === true });
+    }
+    for (const id of houseSeen.keys()) if (!inside.has(id)) houseSeen.delete(id);
+    if (changed) syncPhases();
+  };
   refreshParty = (mover?: Player): void => {
+    houseShifts(false);
+    moveParty(mover);
+    houseShifts(true);
+  };
+  const moveParty = (mover?: Player): void => {
     // OT3-525: a cell change re-derives the mover and its party only (partyphase.ts refreshFor).
     const shifts = mover ? partyPhase.refreshFor(mover) : partyPhase.refresh();
     if (shifts.length === 0) return;

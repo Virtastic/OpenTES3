@@ -2364,16 +2364,7 @@ export class WorldState {
       const corpse = this.corpseFor(p, doc, cellKey); // finding 1140: and for a body of their own fight
       const corpseGained = refs.some((r) => after?.[r]?.t === 'dead' && before?.[r]?.t !== 'dead' && (corpse(r) !== false || bodyHere(cellKey, after[r]) !== false));
       if (refs.length > cap || corpseGained) {
-        const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
-        // Finding 1484: a picture of the whole cell needs all that the world they see says of it; `after` may name one ref only
-        // (server.ts settle), and everybody else the leader's quests had hidden, moved or killed stood there again.
-        const whole = this.viewerFacts ? this.factsFor(p, cellKey) : after;
-        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, whole, undefined, corpse,
-          rows !== this.viewerOf(p, cellKey));
-        this.holdView(p, cellKey, doc, body); // finding 812
-        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, body))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
-        this.noteViewFrame(p, cellKey); // OT3-993
-        if (p.system !== true) this.notePetsShown(p, cellKey, doc);
+        this.sendViewNow(p, doc, cellKey, after);
         sent = 'snapshot';
         return;
       }
@@ -2393,6 +2384,27 @@ export class WorldState {
       this.noteViewFrame(p, cellKey); // finding 1486: a report of theirs already on its way is older than this, and is said again
       sent = 'deltas';
     }).then(() => sent);
+  }
+
+  /** One CellSnapshotReplace of `cellKey` for `p` alone, as they see it now. */
+  private sendViewNow(p: Player, doc: CellDoc, cellKey: string, after?: CellFacts): void {
+    const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
+    // Finding 1484: a picture of the whole cell needs all that the world they see says of it; `after` may name one ref only
+    // (server.ts settle), and everybody else the leader's quests had hidden, moved or killed stood there again.
+    const whole = this.viewerFacts ? this.factsFor(p, cellKey) : after;
+    const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, whole, undefined, this.corpseFor(p, doc, cellKey),
+      rows !== this.viewerOf(p, cellKey));
+    this.holdView(p, cellKey, doc, body); // finding 812
+    p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, body))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
+    this.noteViewFrame(p, cellKey); // OT3-993
+    if (p.system !== true) this.notePetsShown(p, cellKey, doc);
+  }
+  /** Finding 1566: the same for whoever's view of a whole cell changed, facts, chests and what was taken. */
+  sendView(p: Player, cellKey: string): Promise<void> {
+    return this.inCellQueue(cellKey, async () => {
+      const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      if (p.cellKey === cellKey) this.sendViewNow(p, doc, cellKey);
+    });
   }
 
   /** Finding 773: a quest of one of the two worlds has this NPC in another cell: `p`'s own object goes there, or comes back
