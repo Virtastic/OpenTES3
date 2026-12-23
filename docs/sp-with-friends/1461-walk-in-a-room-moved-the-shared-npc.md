@@ -19,6 +19,10 @@ was right; a walk ordered in talk was wrong in both. Never live: it came in with
 the fix. The other tests of the file show that walks ordered by a script work with classes off (Uryn in CO_6 and CO_6a, Urvel Dulni,
 the hunters of the Ristaag).
 
+**The same slip elsewhere:** the cause of a position claim (`positionCause`) took a room for map square 0,0, so an NPC put out of a room within
+two cells of the middle of the map needed no script that moves people. No player sees it: the check only logs on the live server, and it
+was too lenient, not too strict. Corrected, `positioncauseroom.test.ts`.
+
 **Needs:** server rebuild.
 
 **Plane:** OT3-2668

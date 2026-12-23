@@ -4343,7 +4343,7 @@ export class WorldState {
     const eff = this.moveEffects.get(`${player.id}|${refKey}`);
     const effect = eff && Date.now() - eff.at <= WorldState.MOVE_EFFECT_TTL_MS ? eff : undefined;
     if (!talking && !effect) return 'wait';
-    const interior = parseExterior(cellKey) === undefined;
+    const interior = parseExterior(cellKey) === null;
     const crossCell = cell !== '' && cell.toLowerCase() !== cellKey.toLowerCase();
     const home = parseExterior(cellKey) ?? { x: 0, y: 0 };
     const far = !interior && cell === ''
