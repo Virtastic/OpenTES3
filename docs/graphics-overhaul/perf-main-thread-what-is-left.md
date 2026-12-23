@@ -6,7 +6,7 @@ OT3-1065, notes only, 2026-12-22. Code read: `ot3-fan-hf15scen` at `4910c538c`. 
 
 ## In short
 
-1. **One small fix is worth taking now:** merged pieces of town share one table of kept draws and are drawn in full every frame (OT3-2645). About 1.5 ms on high (computed). It can also show a wrong shape for a while (possible, never seen).
+1. **One small fix is built and waits for a bake** (finding 1422, `66acd1393`): merged pieces of town shared one table of kept draws and were drawn in full every frame (OT3-2645). About 1.5 ms on high (computed). They could also show a wrong shape for as long as the view stayed the same (host test; never seen in the game).
 2. **On low, Lua is probably the largest single thing left,** and the rebuild does not touch it. Several savings are merged and none has been measured. The next build prints the answer.
 3. **Everything else is under 1 ms each.** None of it is worth a risk before Christmas.
 
@@ -46,13 +46,13 @@ Costs in ms of main thread a frame on an idle laptop. A small laptop takes two t
 | 1 | **Lua.** Four handlers for every person and creature near by, about 45 steps in `global.lua`, 17 in `player.lua` | 2 to 4 | 2 to 4 | **guess**: 5.2 measured before findings 710 to 713; the rest unknown | none before it is measured. Then OT3-2211 (one handle for one object), already written and taken out until after the release | real: these scripts carry the friends and the sync | **stays** |
 | 2 | **Solid things: cull and draw** | 2.1 to 2.8 | 2.4 to 3.2 | computed, pass 330 | none: this is the rebuild's step 1 | none | **step 1** |
 | 3 | **The picture under the water**, 119 parts drawn again on low and 132 on mid at Balmora's street (`water.cpp`, `Refraction`) | 0.8 to 1.2 | 0.8 to 1.3 | computed: parts from the cull model, times 6.4 to 10.2 µs; an upper bound | not to draw it when houses hide the water. Not designed, needs a test whether water is visible | none | step 2; cheap to add to step 1 |
-| 4 | **Merged pieces that are never kept** (OT3-2645, `osg_wgpu_bridge.cpp`) | not known, perhaps 0 | 0.3 to 1 | high: counted and computed, 1.5. Mid: guess. Low has no far merged pieces | about 20 lines, draft ready | none | steps 1 and 2 |
+| 4 | **Merged pieces that are never kept** (OT3-2645, `osg_wgpu_bridge.cpp`) | not known, perhaps 0 | 0.3 to 1 | high: counted and computed, 1.5. Mid: guess. Low has no far merged pieces | built, `66acd1393`, waits for a bake | none | steps 1 and 2 |
 | 5 | **Old GL buffers** (OT3-1505, `IncrementalCompileOperation.cpp`) | 0.4 | 0.4 | measured on high; grows with what is loaded, not with the tier | a few lines in OSG, draft ready; **OSG and the builder image must be rebuilt** | none | step 3 |
 | 6 | **Bones that carry nothing** (OT3-2646, `Skeleton::traverse`), see below | 0.1 to 0.3 | 0.3 to 0.5 | computed for high (0.4 to 0.7), guess for the others | one early return in each of the two cull visitors | none | step 3 |
 | 7 | **Mechanics** | up to 1 | up to 1 | measured on high; depends on people, not on the tier | nothing known | high | **stays** |
 | 8 | **Animations and nodes** | 0.4 to 0.7 | 0.7 | measured on high | nothing cheap | some | mostly step 3 |
 
-**What I would do.** Row 4 now if an engine bake is planned anyway. After the release: measure row 1 first. Rows 5 and 6 only if step 3 of the rebuild is more than two months away; each is a day with its proof.
+**What I would do.** Row 4 is built: take it with the next engine bake. After the release: measure row 1 first. Rows 5 and 6 only if step 3 of the rebuild is more than two months away; each is a day with its proof.
 
 **Balmora and Vivec.** Balmora has the river, so row 3 counts there, and the most people, so rows 1, 6 and 7 do. Vivec has the most merged stone: rows 2 and 4. Live, high tier on integrated graphics: Vivec 37 ms a frame, 36 of them on the main thread, Balmora 17, Seyda Neen 21 (hotfix 13).
 **Nobody has a figure for low in Vivec.** Low as a whole: about 480 draws a frame around Balmora; low in Seyda Neen takes 24 to 33 ms.

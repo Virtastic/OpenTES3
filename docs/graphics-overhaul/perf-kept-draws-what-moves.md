@@ -29,10 +29,10 @@ The numbers fit draws that make a record, lose it at the next look and wait 64 f
 A copy of a mesh takes the *pointer* to that callback with it (`osg::Drawable`'s copy constructor). Object paging builds its merged pieces from such copies (`objectpaging.cpp`, `CopyOp`). Once the original has been on the screen, all pieces that begin with a copy of it share one callback.
 The first of them in a frame sets the stamp, and all others are compared with the wrong one. **That the 340 are these pieces is a conclusion**; no log names a draw. It would also explain why the count differs by place: it depends on what was seen before.
 
-**It can show a wrong shape.** If the first piece leaves the view just after the second has made its record, the third can be kept with the second's record and is drawn with its shape until the order changes.
+**It can show a wrong shape.** If the first piece leaves the view just after the second has made its record, the third can be kept with the second's record and is drawn with its shape. That lasts as long as the view stays the same, not for one frame: the wrong record fits again every time (host test of finding 1422: frames 6 to 9, until the first mesh was back).
 A small host model (the real slot table and back-off, my model of the rest) did so in 0.7% of its frames, and never with a callback for each mesh. Nobody has seen it in the game. The code is live.
 
-**The fix:** the callback remembers its mesh, and a copy gets its own. Draft `kept-own-callback.diff` (about 20 lines, one file; syntax gate ok in g++ and clang; no test yet, not run in a browser). Worth about 1.5 ms on high at Hla Oad (340 x 4.3 µs, computed).
+**The fix:** the callback remembers its mesh, and a copy gets its own. **Built: finding 1422, `66acd1393`** on `ot3-fan-b4-wgdevice` (23 December), with a host test (`scenekeep.test.ts`, third story) that shows the wrong shape before and the right picture after. It needs an engine bake and has not run in the game. Until then the gain and "the 340 are the merged pieces" are unmeasured. Worth about 1.5 ms on high at Hla Oad (340 x 4.3 µs, computed).
 
 **What confirms it on the next build,** in a still outdoor view on high, 20 s or more after its load:
 
@@ -84,7 +84,7 @@ Times are for an idle machine, computed with 4.3 µs saved a draw (bench differe
 | | what | effort | gives | the line that proves it |
 |---|---|---|---|---|
 | 1 | **Nothing to build: findings 1320 to 1322**, in the release branch | - | 1321: in the canton, for 10 to 15 s after a load, 11 to 18 ms a frame less (measured difference, loaded machine; perhaps half when idle). 1320: at most 2.1 to 2.7 ms in a street (from its note). 1322: small | s2097: `graphMade` near 0; `held` above 0 and `refused` near 0 right after a journey. Perf line: `keepMiss` and `keepRecords` under 20 in the first window after the load |
-| 2 | **A callback for each mesh** (OT3-2645, pass 331) | small, engine, draft ready | about 1.5 ms outdoors on high (computed) | `moved` outdoors falls to bodies times cameras |
+| 2 | **A callback for each mesh** (OT3-2645, pass 331) | built, `66acd1393`, waits for a bake | about 1.5 ms outdoors on high (computed) | `moved` outdoors falls to bodies times cameras |
 | 3 | Keep a body's draw when only its corner points changed: write them, use the record | days, engine, delicate | 0.4 to 0.6 ms in a full room on high, under 0.1 ms on low | `moved` near 0 with `geometryUploads` unchanged |
 | 4 | Wait longer and longer only for draws whose geometry changes, not for ones refused by the scene | small, engine | up to 0.7 ms for some seconds after a load, and only without 1321 | `moved` equal to 2.3 times `geometryUploads` in the second window after a load |
 
@@ -96,4 +96,4 @@ Times are for an idle machine, computed with 4.3 µs saved a draw (bench differe
 - **Corrected by pass 330 ([`webgpu-step1-low-mid.md`](webgpu-step1-low-mid.md)): high about 21%, not 27 to 29; low about 34, mid about 24.** The sum below divides by a frame of 1,762 draws, and today's high tier draws over 2,000 outdoors.
 - **Step 1 takes mostly cheap draws.** Pass 329's sum, for Balmora on high, idle: 431 draws, about 6 µs of recording and 4.2 µs of cull each, 4.4 ms of the 15 to 16.5 ms the plan expects: 27 to 29%, where the gate asks for 25%. The cull figure is older
   than 1320 and may be too high. The gate judges low and mid, not high.
-- A review for correctness by another agent (OT3-2628) found no refusal that has to be added, so these costs stand. `[fx] off = ["wgkeep"]` turns keeping off for everybody.
+- A review for correctness by another agent (OT3-2628) found no refusal that has to be added. **Out of date (pass 331):** it missed the shared callback; finding 1422 adds that check, and a draw is no longer kept from another mesh's table. No other missing refusal is known. `[fx] off = ["wgkeep"]` turns keeping off for everybody.

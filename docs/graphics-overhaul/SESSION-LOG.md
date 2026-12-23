@@ -3405,3 +3405,4 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Corrected: the profile with 1,762 draws is Seyda Neen, not Balmora; the ship's grain is on in the next build; easing movements is not for Christmas.
 - Next: `lua` in `phases=` on low; `moved=` outdoors on high, with or without the fix; then the pictures of 23 December, and s2165.
 - Notes only; no bake, sweep, push or deploy. The syntax gate and the small host model ran through `ci/capped.sh`.
+- **Added on 23 December:** OT3-2645 is built (finding 1422, `66acd1393`, by the WebGPU agent), so the draft is done with. The wrong shape lasts as long as the view stays the same. The line that the review of OT3-2628 found nothing to add was out of date and is corrected.
