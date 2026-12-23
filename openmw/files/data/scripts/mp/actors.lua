@@ -500,10 +500,10 @@ function actors.readBody(obj)
     r.scan = actors.rowScan
     return r
 end
-local function actorsByCell(withRows)
+local function actorsByCell(withRows, page) -- `page`: the browser's probe asks (OT3-2763), no peer
     local out = {}
     local tagHomes = mp.isSystem() and deps.anyPhaseHomeFn and deps.anyPhaseHomeFn() -- OT3-1165
-    local read = withRows and mp.isSystem() and mp.streamBody and actors.readBody or nil
+    local read = withRows and (page or mp.isSystem()) and mp.streamBody and actors.readBody or nil
     if read then
         actors.rowScan = actors.rowScan + 1
         if actors.rowScan % 1200 == 0 then -- a minute: the rows of actors that are gone
@@ -4509,7 +4509,9 @@ function actors.tick(now)
         local holderId = holderOfCell[ownCell]
         mp.set('authorityHolder', holderId and string.format('%.0f', holderId) or 'none')
         mp.set('isHolder', tostring(held[ownCell] ~= nil))
-        local ownActors = cellActors(ownCell)
+        -- OT3-2763: one question to the engine per person here (readBody), where each cost some 25, twice a second.
+        local ownActors = ownCell and actorsByCell(true, true)[ownCell] or {}
+        local rows = ownActors.rows or {}
         mp.set('actorCount', tostring(#ownActors))
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
         -- Diagnostic: unfiltered active-actor census (distinguishes "filter too strict" from
@@ -4537,8 +4539,8 @@ function actors.tick(now)
         -- so the page's NPC path/facing/no-pose telemetry leaves it out.
         local me = world.players[1]
         local mePos = me and me:isValid() and me.position
-        for _, obj in ipairs(ownActors) do
-            local rec = obj.recordId
+        for i, obj in ipairs(ownActors) do
+            local rec, r = obj.recordId, rows[i]
             -- n: how many of this record stand in the cell. First-wins by record means two
             -- clients can be looking at DIFFERENT fish (s42 #117: slaughterfish_small 4859 u
             -- apart); a scenario compares records with n == 1 only.
@@ -4546,21 +4548,35 @@ function actors.tick(now)
             -- THE BODY THE HOLDER DRIVES, over a local-only twin of the same record: a twin
             -- stands still where the content placed it, and a scenario swung at it 150 u from
             -- the real NPC for a hundred swings (s157 #166: client 60 u, peer 153-213 u).
-            local puppeted = actors.isPuppetedActor(obj) == true
+            local puppeted = puppetActors[r and r.key or refKeyOf(obj)] ~= nil
             -- OT3-897: THE NEAREST OF TWO, not the engine's first. s401 on 358f964e: Seyda
             -- Neen's placed mudcrab stood 200 u from both players and bit B, while the row was a
             -- shore spawn from -3,-9 that had wandered onto the cell's west edge 1150 u off (n = 2);
             -- both players walked and snapped to that one, crossed into -3,-9 after it, and the
             -- fight ended with no swing. The one beside the player is the one a player fights.
             local d2
-            if mePos then local q = obj.position; d2 = (q.x - mePos.x) ^ 2 + (q.y - mePos.y) ^ 2 end
+            if mePos then local q = r or obj.position; d2 = (q.x - mePos.x) ^ 2 + (q.y - mePos.y) ^ 2 end
             if probe[rec] and actors.probePrefers(probe[rec].puppet == true, probeD2[rec], puppeted, d2) then
                 local n = probe[rec].n
                 probe[rec] = nil
                 probeN[rec] = n
             end
             if not probe[rec] then
-                local p = obj.position
+                local p = r or obj.position
+                local id = r and r.id or obj.id
+                local dead, yaw
+                if r then dead, yaw = r.dead, r.yaw else dead, yaw = types.Actor.isDead(obj), obj.rotation:getYaw() end
+                -- yaw: the drawn facing, which the page compares with the server's for the same
+                -- NPC (telemetry npcFacing) -- "they do 180s as they walk" was invisible in
+                -- every position metric (prod 2026-10-14).
+                -- id/net: WHICH stream is this body's -- the page matches it to its own poses
+                -- (telemetry npcPath), not to whichever actor happens to stand nearest.
+                probe[rec] = { x = p.x, y = p.y, yaw = yaw, dead = dead, n = probeN[rec] or 1, puppet = puppeted,
+                    id = id, net = deps.netIdOf and deps.netIdOf(obj, id) or nil,
+                    far = mePos and ((p.x - mePos.x) ^ 2 + (p.y - mePos.y) ^ 2) > 7168 * 7168 or nil }
+                probeD2[rec] = d2
+                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                -- z, guard and hp are read by scenarios alone.
                 -- `guard` so a scenario can find the actor that is supposed to REACT to a
                 -- bounty. Class is not otherwise visible from the harness, and "walks toward
                 -- you when you are wanted" is only meaningful about a guard.
@@ -4570,20 +4586,10 @@ function actors.tick(now)
                 -- reloaded alive reads dead here with hp climbing back up (s157).
                 local hp = -1
                 pcall(function() hp = types.Actor.stats.dynamic.health(obj).current end)
-                -- yaw: the drawn facing, which the page compares with the server's for the same
-                -- NPC (telemetry npcFacing) -- "they do 180s as they walk" was invisible in
-                -- every position metric (prod 2026-10-14).
-                -- id/net: WHICH stream is this body's -- the page matches it to its own poses
-                -- (telemetry npcPath), not to whichever actor happens to stand nearest.
-                probe[rec] = { x = p.x, y = p.y, z = p.z, yaw = obj.rotation:getYaw(), dead = types.Actor.isDead(obj),
-                    guard = isGuard, hp = hp, n = probeN[rec] or 1, puppet = puppeted,
-                    id = obj.id, net = deps.netIdOf and deps.netIdOf(obj) or nil,
-                    far = mePos and ((p.x - mePos.x) ^ 2 + (p.y - mePos.y) ^ 2) > 7168 * 7168 or nil }
-                probeD2[rec] = d2
-                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
                 -- OT3-278: enabled (true for every row: a disabled actor leaves activeActors, see
                 -- actorProbeOff below) and fight (the AI Fight setting, modified value).
                 local row = probe[rec]
+                row.z, row.guard, row.hp = p.z, isGuard, hp
                 row.enabled = obj.enabled
                 -- OT3-903: where the HOLDER has this body (z of the newest pose), for a puppet.
                 if puppeted then row.hz = (puppetActors[refKeyOf(obj)] or {}).hz end
