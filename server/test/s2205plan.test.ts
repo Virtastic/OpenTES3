@@ -65,6 +65,7 @@ test('s2205: greyer land is the world, grey or black without land is not, and a 
   assert.equal(see((x, y) => 90 + houses(x, y) * 0.4), 'OK', 'the same land through fog');
   assert.equal(see(() => 128), 'FAIL', 'one grey');
   assert.equal(see(() => 0), 'FAIL', 'black');
+  assert.equal(see((x, y) => 90 + (houses(x, y) - 60) * 0.5 + (640 - x) / 12), 'OK', 'the same land, lit from the other side');
   for (const weather of ['ash', 'blizzard']) assert.equal(see(() => 128, { weather }), 'FAIL', weather);
   assert.equal(see((x, y) => 128 + ((x * 31 + y * 17) % 11)), 'FAIL', 'rain before a grey: textured, and not this street');
   assert.equal(see(houses, { gl: { draws: 900, refused: 700, codes: { '0x502': 700 } } }), 'FAIL', 'refused draws');

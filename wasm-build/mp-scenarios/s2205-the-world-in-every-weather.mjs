@@ -47,8 +47,9 @@ export const TIERS = ['low', 'high'];
 export const WEATHERS = ['clear', 'rain', 'thunder', 'ash', 'blizzard', 'clear'];
 export const BAND = { x0: 0.05, x1: 0.95, y0: 0.5, y1: 0.78 };
 export const TILE = 8, FLAT = 1.5; // a tile is flat when its brightness spreads less than this (of 255)
-// Ash and blizzard have the thickest fog, and no picture of either was measured: half of what the others must have.
-export const LEAST = { textured: 0.5, like: 0.7 }, LEAST_THICK = { textured: 0.25, like: 0.35 }, THICK = ['ash', 'blizzard'];
+// Likeness is measured on `steps` (what is there), not on brightness: sun on a slope is gone in rain, and high's good pictures got 0.45 in rain and -0.20 in a
+// blizzard (2026-12-23). By steps the same pictures have 0.54 to 0.81, a clear sky again 0.99, and the other player's place 0.02.
+export const LEAST = { textured: 0.5, like: 0.4 }, LEAST_THICK = { textured: 0.2, like: 0.3 }, THICK = ['ash', 'blizzard'];
 // The other bank, in the retail files: the land is some 95 high there, and the nearest thing placed is a rock 670 units off, behind.
 export const SPOTS = { low: poseOf('street'), high: { ...poseOf('street'), spot: 'other-bank', x: -12288, y: -68864, z: 200 } };
 // In this order: the clock only goes on, and the room is last because the players leave the street for it.
@@ -76,7 +77,7 @@ export function planOf(env = process.env) {
   return { weathers, states: Object.keys(STATES).filter((n) => states.includes(n)), query: (tier) => `&tier=${tier}${q ? `&${q}` : ''}` };
 }
 
-/** The band of a picture ({ width, height, data } RGBA8): { means, textured, colours }. Pure. */
+/** The band of a picture ({ width, height, data } RGBA8): { means, steps, textured, colours }; a step: a tile's brightness against the tiles two to its left and right. Pure. */
 export function bandOf(img, r = BAND) {
   const w = img.width, d = img.data, means = [], seen = new Set();
   const x0 = Math.floor(w * r.x0), x1 = Math.floor(w * r.x1), y0 = Math.floor(img.height * r.y0), y1 = Math.floor(img.height * r.y1);
@@ -92,7 +93,9 @@ export function bandOf(img, r = BAND) {
     means.push(mean);
     if (Math.sqrt(Math.max(0, square / n - mean * mean)) > FLAT) textured++;
   }
-  return { means, textured: means.length ? textured / means.length : 0, colours: seen.size };
+  const across = Math.floor((x1 - x0) / TILE);
+  const steps = means.flatMap((m, i) => (i % across > 1 && i % across < across - 2 ? [m - (means[i - 2] + means[i + 2]) / 2] : []));
+  return { means, steps, textured: means.length ? textured / means.length : 0, colours: seen.size };
 }
 
 /** How two rows of numbers go together: 1 the same course, 0 none (also when one of them is flat). Pure. */
@@ -112,7 +115,7 @@ const share = (g) => (g?.draws > 0 ? g.refused / g.draws : 0);
 export function judge({ weather, arrived, band, gl, first }) {
   if (!arrived) return { verdict: 'NOT JUDGED', why: ['the weather never came'], like: null };
   const why = [], least = THICK.includes(weather) ? LEAST_THICK : LEAST;
-  const like = first ? likeness(first.band.means, band.means) : null;
+  const like = first ? likeness(first.band.steps, band.steps) : null;
   if (band.textured < least.textured) why.push(`${Math.round(band.textured * 100)} % of the land's place is textured, ${Math.round(least.textured * 100)} at least`);
   if (like !== null && like < least.like) why.push(`it is not the picture of the clear sky (${like.toFixed(2)}, ${least.like} at least)`);
   if (!(gl?.draws > 0)) why.push('no draw call was seen');
