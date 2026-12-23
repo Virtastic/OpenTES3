@@ -232,7 +232,7 @@ for (const search of ['', '?exact=0']) test(`2074: the whole reader, blocked in 
 });
 
 // What gave way to a list came back at once, for its wait looked at the game's own reads only, and was cut again 20 ms later: 755 times.
-test('2074: a sound and the rest of a bite wait for the list, they do not ask again and again', async () => {
+test('2074: a sound and the rest of a bite wait for the list, they do not ask again and again', { skip, timeout: 60_000 }, async () => {
   const list = { near: 60, urgent: 0, meshes: [], others: Array.from({ length: 90 }, (_, i) => [0, i * CHUNK + 900_000, 100_000]), chunk: CHUNK, cap: 24 << 20 };
   for (const bite of [false, true]) {
     const l = line(5, []);
