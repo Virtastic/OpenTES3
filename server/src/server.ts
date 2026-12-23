@@ -3156,7 +3156,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     );
   }
   const unhookGauge = metrics.sessionsInWorld.addCollector(() => roster.humansInWorld().length);
-  const backupStatus = join(opts.dataDir, 'backup-status.json');
+  const backupStatus = join(sharedDir, 'backup-status.json');
   const unhookBackupAge = metrics.backupAgeSec.addCollector(() =>
     existsSync(backupStatus) ? Math.round((Date.now() - statSync(backupStatus).mtimeMs) / 1000) : -1);
 
