@@ -428,7 +428,21 @@ end
 
 -- Equipment (setEquipment is Self-gated: companion.lua mpSetEquipment), bars and Fight/Flee/
 -- Alarm (mpSetStats, same), disposition (global-context call), and the fight it was forked for.
+-- Finding 2148: WHAT A SCRIPT GAVE HIM. The copy is made from his record, and a clan vampire's record knows nothing of
+-- it: his script adds the strength, the immunities and the blood disease to the one who stands there (Irarak,
+-- Raxle Berne to one of his own clan). The copy was an ordinary man whose blows infected nobody.
+local function copySpells(v)
+    pcall(function()
+        local has = {}
+        for _, sp in pairs(types.Actor.spells(v.obj)) do has[sp.id] = true end
+        for _, sp in pairs(types.Actor.spells(v.orig)) do
+            if sp.id and not has[sp.id] then types.Actor.spells(v.obj):add(sp.id) end
+        end
+    end)
+end
+
 local function copyState(v, now)
+    copySpells(v)
     local okEq, eq = pcall(function() return types.Actor.getEquipment(v.orig) end)
     if v.pack and mp.dressActor then
         pcall(mp.dressActor, v.obj) -- finding 905: his own pack (740), the armour he was given in it

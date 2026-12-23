@@ -19962,7 +19962,20 @@ do
     daggers == 1 and gold == 25 and inv[1].removedN == nil, daggers .. '/' .. gold)
   variants.tick(2.1)
   check('state copy waits a beat for the items to land', variants.dump('3,4') == '3,4: c:42:1|K=stocked', variants.dump('3,4'))
+  local spellsWas = env.types.Actor.spells
+  local function book(...)
+    local b = {}
+    for i, id in ipairs({ ... }) do b[i] = { id = id } end
+    return setmetatable(b, { __index = { add = function(self, id) self[#self + 1] = { id = id } end } })
+  end
+  local books = { orig = book('daedric bite', 'vampire blood berne', 'vampire attributes'), [vobj.id] = book('daedric bite') } -- his: from the record
+  env.types.Actor.spells = function(o) return books[o.id] or spellsWas(o) end
   variants.tick(2.5)
+  env.types.Actor.spells = spellsWas
+  local bookOf = {}
+  for i, sp in ipairs(books[vobj.id]) do bookOf[i] = sp.id end
+  check('finding 2148: the copy has what a script gave the original (a vampire\'s strength and blood), and nothing twice',
+    table.concat(bookOf, ',') == 'daedric bite,vampire blood berne,vampire attributes', table.concat(bookOf, ','))
   local got = {}
   for _, e in ipairs(sentTo) do if e.id == vobj.id then got[e.name] = e.data end end
   check('equipment copied via companion.lua', got.mpSetEquipment and got.mpSetEquipment[16] == 'iron_dagger')
