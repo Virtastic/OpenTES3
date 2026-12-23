@@ -5,6 +5,7 @@
 
 #include <apps/openmw/mwbase/environment.hpp>
 #include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmp/puppets.hpp>
 
 #include <components/esm/refid.hpp>
 
@@ -25,6 +26,12 @@ namespace MWGui
             const MWWorld::Ptr player = world.getPlayerPtr();
 
             world.breakInvisibility(player);
+
+            // Finding 1530: a thing taken out of the world keeps that reference's number in the pack, and a whole stack
+            // laid down again took it along: the page held it for the thing that had always lain there and told nobody.
+            // On a server what is laid down is a new object, as a part of a stack always was.
+            if (MWMP::isClient())
+                copy = true;
 
             const MWWorld::Ptr dropped = world.canPlaceObject(mCursorX, mCursorY)
                 ? world.placeObject(item.mBase, mCursorX, mCursorY, count, copy)

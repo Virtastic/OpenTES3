@@ -29668,6 +29668,43 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- Finding 1530: what a friend laid down and we took with a window open (a book's Take, a click with the inventory open) kept
+-- its mark "came from the net", so laying it down again was told to nobody.
+print('objects.lua -- finding 1530: a thing taken with a window open can be laid down again')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local mpm = package.loaded['openmw.mp']
+  package.loaded['openmw.types'].Item.objectIsInstance = function(o) return o.isItem == true end
+  package.loaded['openmw.util'].transform = package.loaded['openmw.util'].transform or { rotateZ = function() return {} end }
+  local near = setmetatable({ x = 1, y = 2, z = 3 }, { __sub = function() return { length = function() return 40 end } end })
+  local sword = { id = 'sw1530', recordId = 'steel longsword', isItem = true, count = 1, position = near }
+  sword.isValid = function() return true end
+  sword.teleport = function() end
+  sword.remove = function() end
+  env.world.createObject = function() return sword end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { position = near } end, ownCellKeyFn = function() return '0,0' end,
+    ownIdFn = function() return 1 end, placeholderItemFn = function() return 'mp_placeholder' end, noticeFn = function() end })
+  objects.handlers.MP_ObjectPlace({ netId = 77, recordId = 'steel longsword', cellKey = '0,0', x = 1, y = 2, z = 3, count = 1 })
+  local sentWas, asked = mpm.sendEvent, nil
+  mpm.sendEvent = function(name, body) if name == 'ObjectTakeRequest' then asked = body end end
+  mpm.takeWindowPickups = function() return { { ref = sword, recordId = 'steel longsword', count = 1, cellKey = '0,0' } } end
+  objects.pollWindowPickups(1)
+  mpm.takeWindowPickups = nil
+  local said = 0
+  objects.requestSpawn = function() said = said + 1 end
+  objects.onItemActive(sword)
+  check('finding 1530: control: before the server answered nothing is told', asked ~= nil and asked.net == 77 and said == 0, said)
+  if asked then objects.handlers.MP_ObjectTakeResult({ opId = asked.opId, ok = true }) end
+  objects.onItemActive(sword)
+  check('finding 1530: the sword of a friend, laid down again, is told', said == 1, said)
+  mpm.sendEvent = sentWas
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-611 (s426): a reconnect keeps the net objects it had. objects.reset() used to forget them while
 -- they stayed in the world, so the rejoin's cell state placed a second copy of each. An author's own
 -- chest of a dynamic record came back as a placeholder item, with the real chest orphaned beside it,

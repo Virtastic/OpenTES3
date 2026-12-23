@@ -2500,6 +2500,7 @@ handlers.MP_ObjectTakeResult = function(data)
             netToObj[netId] = nil
             objIdToNet[obj.id] = nil
         end
+        if obj then netSpawned[obj.id] = nil end -- finding 1530: ours to drop, as below
         return
     end
     if not player or not obj or not obj:isValid() then return end
