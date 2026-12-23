@@ -694,7 +694,8 @@ things that happen once, scripts, things to carry, talk; last what the same fold
 Plain talk fills up the bundles before it, because a browser start costs more than five such plans. It can be cut at
 any minute; `--tiers` still says which plans. While one plays a step the other waits: at its next speaker, or in
 Seyda Neen when that step begins with a fight, a stage or a greeting said once, and it is kept alive there. A body
-that is everybody's is waited for (245 s) unless the server's log says it died as the character's own. A leak has the
+that is everybody's stands up for the one a step behind, whose quest wants it (finding 1470: 8 s are given, then the
+step itself waits; `ROSE` on the second's row says the server did it); 245 s only where the death begins the quest. A leak has the
 server's lines in its file. `Journal entries to look at` in the report are entries nobody is known to have written.
 
 **Script classes** are on, as players have them, unless `HARNESS_SCRIPT_CLASSES=0`; a folder holds one setting.

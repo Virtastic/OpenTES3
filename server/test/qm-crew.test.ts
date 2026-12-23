@@ -206,6 +206,19 @@ test('OT3-2809: a shared body is waited for, out of its room; one that died as t
   assert.ok(fell.ms >= 400, `${fell.ms} ms`);
 });
 
+test('OT3-2809: the second goes to the body as soon as finding 1470 lets it stand up, and its row says that it did; a death that begins the quest is waited for in full', { skip }, async () => {
+  const kill = at('lair', { act: 'kill', npc: 'boss' }), foot = { p: { clash: {}, needs: ['boss'], kills: [{ npc: 'boss', shared: true }], sets: ['p'] } };
+  const m = await load('_qmcrew.mjs');
+  assert.ok(m.RISES_MS >= 6_000 && m.RISES_MS < 15_000, 'the 4 s and the 2 s pass of world.wanted_rises');
+  const l = logged();
+  let n = 0;
+  const first = await pairOf([three('p', kill)], foot, () => { if (n++) l.say({ event: 'world.wanted_rises', refId: 'Boss' }); }, { standsAgainMs: 9_000 }, l.ctx);
+  assert.ok(first.ms >= 9_000, `${first.ms} ms: nothing before it asked for the death`);
+  assert.match(first.file('p').row.b.seams.join(), /ROSE boss/);
+  const later = await pairOf([three('p', at('town'), kill)], foot, () => {}, { standsAgainMs: 60_000 });
+  assert.ok(later.ms >= 8_000 && later.ms < 20_000, `${later.ms} ms`);
+});
+
 test('OT3-2809: what is no leak: a purse after another line, a step an earlier line did, a stray entry each hears for itself, a late script of one\'s own', { skip }, async () => {
   let n = 0;
   const other = await pairOf([three('p', at('a', { says: ['OTHER LINE, same result: INFO 1 answered for 2'] }))], {}, (c) => { if (!n++) c.gold += 100; });

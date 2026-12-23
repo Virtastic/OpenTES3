@@ -57,7 +57,7 @@ export function priorityOf(plan, audit, ran) {
 /** What can go wrong only when a second character plays the same step, the riskiest first: a pair run
  *  plays the plans in this order and can be cut at any plan. A plan belongs to the first block it fits. */
 export const PAIR_BLOCKS = [
-  [1, 'one body for two: the victim is everybody\'s and stands again after 2 game hours'],
+  [1, 'one body for two: the victim is everybody\'s and must stand up for the second'],
   [2, 'somebody comes along: escorts, followers, a speaker who waits for them'],
   [3, 'a death of one\'s own: private fights, copies a quest set down, counted deaths'],
   [4, 'once only: greetings that open by themselves, chests, bodies, places that change'],
@@ -427,14 +427,14 @@ export function strays(before, now, mine, others) {
 // ---- HOW LONG -----------------------------------------------------------------------------------
 
 /** The hours of a selection. Before any fast run the numbers are the model's (talk 6 s, a seam 0.7 s,
- *  a kill 12 s, a script stage 14 s, a new shared body 245 s); a run writes its own
+ *  a kill 12 s, a script stage 14 s, a shared body that stands up for the second 20 s); a run writes its own
  *  seconds into the result files, and measuredPace makes the rest of the estimate from them. */
-export const STEP_S = { talk: 6, kill: 12, script: 14, hook: 2, seam: 0.7, dead: 10, boot: 35, body: 245 }; // boot: 837 attempts on fa9f1157 (WebGPU, solo, 2026-12-23) started about 225 browsers in 128 min, one after the other
+export const STEP_S = { talk: 6, kill: 12, script: 14, hook: 2, seam: 0.7, dead: 10, boot: 35, body: 20 }; // boot: 837 attempts on fa9f1157 (WebGPU, solo, 2026-12-23) started about 225 browsers in 128 min, one after the other
 export const planSeconds = (p, s = STEP_S) => (p.steps ?? []).reduce((a, x) => a + (s[x.act] ?? s.talk) + (x.seams ?? []).reduce((b, m) => b + (m.k === 'dead' ? s.dead : s.seam), 0), 0);
 export function estimateFast(bundles, { seats = 6, pair = false, s = STEP_S } = {}) {
   const teams = pair ? Math.max(1, Math.floor(seats / 2)) : seats;
   // Two characters with two plans under way: each step is played twice, by two people at once.
-  // A shared victim stands again after 2 game hours; the waits of a bundle overlap, so it has one of them.
+  // A shared victim stands up for whoever's quest wants it (finding 1470); the waits of a bundle overlap, so it has one of them.
   const work = bundles.map((b) => b.plans.reduce((a, p) => a + planSeconds(p, s), 0) * (pair ? 1.15 : 1) + (pair && b.shared?.size ? s.body ?? 0 : 0));
   const free = Array(teams).fill(0);
   for (const w of [...work].sort((a, b) => b - a)) { free.sort((a, b) => a - b); free[0] += w; }

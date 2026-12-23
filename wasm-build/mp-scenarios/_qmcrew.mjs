@@ -24,6 +24,10 @@ async function heal(c) {
 const valueIn = (j, quest) => Number(Object.entries(j ?? {}).find(([q]) => q.toLowerCase() === quest)?.[1] ?? NaN);
 /** A shared victim stands again after 2 game hours: 4 minutes at the game's 30-fold clock. */
 export const STANDS_AGAIN_MS = 245_000;
+/** ... and at once for somebody there whose own quest still asks for that death (finding 1470: 4 s after it, on a 2 s pass).
+ *  The one a step behind is that somebody, so nobody waits longer: if it lies there still, that is the finding, and the
+ *  step's own wait (s710 awaitSharedReset) goes on until the 2 hours are over and says so in its row. */
+export const RISES_MS = 8_000;
 /** What only a dead or stuck browser says: the character is given up, not the plan. */
 const GONE = /could not be moved from "|Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|no answer from the browser|tab was killed|net::ERR|Protocol error/i;
 // A page that lives and does not follow: a seam or a trip that timed out. Three plans went to one such character
@@ -272,7 +276,13 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       for (const n of killed) dead.set(n, Date.now() + standsAgainMs);
       const friendAt = party ? await stageOf(o, questOf(plan)).catch(() => null) : null, friendHasIt = party && friendAt !== null && Number(friendAt) >= step.stage;
       if (!leader && !broken) st.last = await stageOf(c, questOf(plan)).catch(() => null);
-      const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair && !friendHasIt && !row.stopped[1 - who] ? Date.now() + standsAgainMs : 0 });
+      // Whose quest has not begun is not known to want it: the whole time then.
+      const asked = plan.steps.slice(0, k).some((s) => s.stage !== undefined) || (step.seams ?? []).some((s) => s.k === 'journal');
+      const wait = asked ? Math.min(RISES_MS, standsAgainMs) : standsAgainMs;
+      if (leader && killed.length) (st.fell ??= {})[k] = logAt; // it may stand up before the second's step begins
+      const rose = !leader && died.length ? logFrom(st.fell?.[k] ?? logAt) : '';
+      if (rose) r.seams.push(...died.filter((n) => rose.split('\n').some((l) => l.includes('"world.wanted_rises"') && l.toLowerCase().includes(`"refid":"${n}"`))).map((n) => `ROSE ${n}: for this character's quest, after the other's kill (finding 1470)`));
+      const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair && !friendHasIt && !row.stopped[1 - who] ? Date.now() + wait : 0 });
       // Every other plan these characters have begun, also the one the pair's other half leads meanwhile (OT3-2186).
       st.before = seat.rows.filter((r) => r.lead !== null && r !== row).map((r) => r.plan.id);
       if (over && !broken) changed.clear();
