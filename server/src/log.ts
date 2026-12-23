@@ -13,6 +13,7 @@
 
 import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync, unlinkSync, readFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -141,30 +142,39 @@ export function logHistory(limit = 200, filter = ''): LogEntry[] {
  * whose event starts with `filter` and whose JSON contains `text` (a character key, a name, a
  * cell), oldest first, across the current file AND its rotations (8 MB x 5), capped at `limit`
  * (the newest kept). Read on demand from disk; nothing is indexed.
+ * Finding 2112: the search runs in the process that moves everybody (47 MB on the live server). So a few milliseconds at a
+ * time and then the game's turn, newest file first, and no longer than SEARCH_MS in all.
  */
-export function logWindow(o: { since?: number; until?: number; filter?: string; text?: string; limit?: number }): LogEntry[] {
+const SEARCH_MS = 10_000;
+export async function logWindow(o: { since?: number; until?: number; filter?: string; text?: string; limit?: number }): Promise<LogEntry[]> {
   const limit = Math.min(Math.max(1, o.limit ?? 2000), 20_000);
-  const text = (o.text ?? '').toLowerCase();
-  const keep = (e: LogEntry, raw?: string): boolean => {
+  const text = (o.text ?? '').toLowerCase(), began = performance.now();
+  let out: LogEntry[] = [];
+  const take = (raw: string): void => {
+    if (raw === '' || (text !== '' && !raw.toLowerCase().includes(text))) return; // before the parse: most lines end here
+    let e: LogEntry;
+    try { e = JSON.parse(raw) as LogEntry; } catch { return; } // torn line
     const t = Date.parse(e.ts);
-    if (o.since !== undefined && !(t >= o.since)) return false;
-    if (o.until !== undefined && !(t <= o.until)) return false;
-    if (o.filter && !e.event.startsWith(o.filter)) return false;
-    return text === '' || (raw ?? JSON.stringify(e)).toLowerCase().includes(text);
+    if ((o.since !== undefined && !(t >= o.since)) || (o.until !== undefined && !(t <= o.until))) return;
+    if (o.filter && !e.event.startsWith(o.filter)) return;
+    out.push(e);
+    if (out.length > 2 * limit) out = out.slice(-limit);
   };
-  const out: LogEntry[] = [];
-  const files = logPath ? [...Array.from({ length: KEEP }, (_, i) => `${logPath}.${KEEP - i}`), logPath] : [];
-  for (const f of files) {
-    if (!existsSync(f)) continue;
-    try {
-      for (const line of readFileSync(f, 'utf8').split('\n')) {
-        if (line === '') continue;
-        try { const e = JSON.parse(line) as LogEntry; if (keep(e, line)) out.push(e); } catch { /* torn line */ }
-      }
-    } catch { /* unreadable rotation: skip */ }
-  }
   // No file sink (tests, a read-only dir): the ring is all there is.
-  if (files.length === 0) for (const e of ring) if (keep(e)) out.push(e);
+  if (!logPath) for (const e of ring) take(JSON.stringify(e));
+  else for (const f of [logPath, ...Array.from({ length: KEEP }, (_, i) => `${logPath}.${i + 1}`)]) {
+    const newer = out;
+    if (newer.length >= limit || performance.now() - began > SEARCH_MS) break;
+    out = [];
+    const all = await readFile(f, 'utf8').catch(() => ''); // missing or unreadable: skip
+    for (let at = 0, since = performance.now(); at < all.length && since - began < SEARCH_MS;) {
+      const end = all.indexOf('\n', at), stop = end < 0 ? all.length : end;
+      take(all.slice(at, stop));
+      at = stop + 1;
+      if (performance.now() - since > 4) { await new Promise((r) => setImmediate(r)); since = performance.now(); }
+    }
+    out = [...out, ...newer];
+  }
   return out.slice(-limit);
 }
 

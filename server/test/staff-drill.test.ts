@@ -356,7 +356,7 @@ test('pvpoff: ends a duel and drops the flag, and the flag stays off for the coo
 import { log, enableFileLog, logWindow } from '../src/log';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
-test('logWindow: a time window and one character across the current file and its rotations', () => {
+test('logWindow: a time window and one character across the current file and its rotations', async () => {
   const dir = tmpDataDir();
   mkdirSync(join(dir, 'logs'), { recursive: true });
   const line = (ts: string, event: string, f: Record<string, unknown>) => JSON.stringify({ ts, level: 'info', event, ...f });
@@ -369,9 +369,9 @@ test('logWindow: a time window and one character across the current file and its
   // and 18:30 UTC on 2026-11-16 (a production image build did).
   enableFileLog(dir);
   log('info', 'test.after', { charId: 'ann#1' });
-  const win = logWindow({ since: Date.parse('2020-01-02T17:59:00Z'), until: Date.parse('2020-01-02T18:30:00Z'), text: 'ann#1' });
+  const win = await logWindow({ since: Date.parse('2020-01-02T17:59:00Z'), until: Date.parse('2020-01-02T18:30:00Z'), text: 'ann#1' });
   assert.deepEqual(win.map((e) => e.event), ['phase.fork', 'quest.peer_journal_unattributed'], 'oldest first, rotations included, the window and the text both apply');
-  assert.deepEqual(logWindow({ filter: 'phase.', limit: 1 }).map((e) => (e as unknown as { charId: string }).charId), ['bob#1'], 'the newest within the limit');
+  assert.deepEqual((await logWindow({ filter: 'phase.', limit: 1 })).map((e) => (e as unknown as { charId: string }).charId), ['bob#1'], 'the newest within the limit');
 });
 
 test('list: staff see account, character key, party, a down and a private fight per player', async () => {

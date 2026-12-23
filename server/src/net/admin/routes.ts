@@ -1124,7 +1124,7 @@ export function adminRoutes(deps: AdminDeps) {
       }
       if (since !== undefined || until !== undefined || q('text') !== '') {
         const max = Math.min(Math.max(1, Number(q('limit') || 5000)), 20_000);
-        json(res, 200, { entries: logWindow({ ...(since !== undefined ? { since } : {}), ...(until !== undefined ? { until } : {}),
+        json(res, 200, { entries: await logWindow({ ...(since !== undefined ? { since } : {}), ...(until !== undefined ? { until } : {}),
           filter: q('filter'), text: q('text').slice(0, 200), limit: max }) });
         return true;
       }

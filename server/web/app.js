@@ -4602,10 +4602,21 @@ async function pageAudit() {
   await draw();
 }
 
+// The front door and the world each keep a log and counters of their own. The world's are what an operator looks for: who
+// came, what happened to them, the simulator. Both pages showed the front door's only.
+// Owners only: the world's lines carry addresses.
+let logFrom = 'world';
+const fromSelect = () => !can('owner') ? '' : html`<select class="form-select form-select-sm me-2" id="logFrom" aria-label="Whose" style="width:auto">
+  <option value="world" ${raw(logFrom === 'world' ? 'selected' : '')}>the world</option>
+  <option value="door" ${raw(logFrom === 'door' ? 'selected' : '')}>the front door</option></select>`;
+const fromApi = (path) => (logFrom === 'world' && can('owner') ? worldApi : api)(path);
+
 async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity from this server.') {
   setTitle(title, lead);
-  const draw = async () => {
-    const { entries } = await api(`/logs?limit=500&filter=${encodeURIComponent(filter)}`);
+  let search = ''; // Enter: everything that is kept, not the last 500 lines
+  const draw = async (ev) => {
+    if (ev?.type === 'input') search = '';
+    const { entries } = await fromApi(`/logs?limit=500&filter=${encodeURIComponent(filter)}${search ? `&text=${encodeURIComponent(search)}` : ''}`);
     // #381b: a text box narrows the 500 lines in the browser; matched against the whole
     // rendered line (event and fields), case-insensitively.
     const needle = ($('#logFind')?.value ?? '').trim().toLowerCase();
@@ -4625,7 +4636,8 @@ async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity fro
       <div class="card-header">
         <h3 class="card-title"><i class="bi ${raw(filter ? 'bi-clipboard-check' : 'bi-journal-text')} me-2"></i>${title}</h3>
         <div class="card-tools d-flex align-items-center">
-          <input class="form-control form-control-sm me-2" id="logFind" placeholder="filter" style="width:12em">
+          ${raw(fromSelect())}
+          <input class="form-control form-control-sm me-2" id="logFind" placeholder="filter; Enter searches all" style="width:15em">
           <label class="me-2 small text-secondary">
             <input type="checkbox" class="form-check-input me-1" id="logAuto">auto-refresh</label>
           <button class="btn btn-tool" id="logRefresh" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
@@ -4634,6 +4646,8 @@ async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity fro
       <div class="card-body"><div class="vt-log vt-mono" id="logBox">Loading…</div></div></div>`;
   $('#logRefresh').onclick = draw;
   $('#logFind').oninput = draw;
+  $('#logFind').onkeydown = (e) => { if (e.key === 'Enter') { search = $('#logFind').value.trim(); void draw(); } };
+  if ($('#logFrom')) $('#logFrom').onchange = () => { logFrom = $('#logFrom').value; void draw(); };
   // A live tail without a websocket: poll while the box is ticked and the page is open.
   let timer = null;
   $('#logAuto').onchange = (e) => {
@@ -4645,9 +4659,9 @@ async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity fro
 
 async function pageMetrics() {
   setTitle('Metrics', 'Counters this server keeps about itself.');
-  const m = await api('/metrics');
+  const m = await fromApi('/metrics');
   const groups = Object.entries(m.groups || {});
-  view().innerHTML = groups.length ? html`
+  view().innerHTML = html`<div class="mb-2">${raw(fromSelect())}</div>${raw(groups.length ? html`
     <div class="row">${raw(groups.map(([name, rows]) => html`
       <div class="col-lg-6"><div class="card card-info card-outline mb-3">
         <div class="card-header"><h3 class="card-title">
@@ -4657,7 +4671,8 @@ async function pageMetrics() {
             <td class="vt-mono small">${r.name}</td>
             <td class="text-end">${r.value}</td></tr>`).join(''))}</tbody>
         </table></div></div></div>`).join(''))}</div>`
-    : html`<div class="vt-empty">No metrics recorded yet.</div>`;
+    : html`<div class="vt-empty">No metrics recorded yet.</div>`)}`;
+  if ($('#logFrom')) $('#logFrom').onchange = () => { logFrom = $('#logFrom').value; void pageMetrics(); };
 }
 
 // ---------------------------------------------------------------------------------------

@@ -1,9 +1,52 @@
+# Tonight, on one page: somebody reports X, do Y
+
+Dashboard, page **Players**. Lines in `this type` go into "Anything else" (bottom right), without a slash; a name with a space in double quotes.
+The answer appears under "Output", on top. Every press is in **Audit**. Each line was pressed on a test server or has a test; none in the real game.
+**(now)** = only until the Christmas release is live. **(new)** = only after it.
+
+| Somebody says | Do |
+|---|---|
+| "I am stuck" (wall, closed room, under the floor) | `send <name> @respawn stuck`, or `send <name> <friend> stuck`. They stay in the game. Did not arrive, or loads for ever: `unstick <name> stuck` sends them away, and they come back at the respawn point |
+| "I am dead and do not get up" | `respawn <name>`. Lies there and friends are near: `downed revive <name>` |
+| "My quest thing is gone" | `inventory <name>`, then `restoreitem <name> <thing> 1 live lost`. Theirs only |
+| "My quest does not go on" | `quest <name>` first and write the stage down. Then `quest set <name> <quest> <stage> live`. It changes their journal, nobody else's. No idea which stage: leave it and note it |
+| "Somebody is dead or gone who should be there" | `facts <name>`: gone for them alone, `facts <name> clear "<cell>" <ref> -- why`. Gone for everybody: `refstate "<cell>" <ref>` |
+| "He insults, blocks, follows us" | **Reports**: **(new)** place and the chat before it, find, take, close. **(now)** `reports` shows them, `triage <number> close` closes. More chat: `chatlog <name> 60`. Then, one after the other: **mute**, **kick**, **ban** |
+| "He is back with another account" | `logins <name>`: accounts from the same address. Ban that one too. IP-ban also shuts out the whole household |
+| "The world is full" | They wait in line with a number, and come in by themselves. More room: `live maxPlayers <n>`, until the next restart |
+| "It lags" | **Map**: `sim/real` 0.9 or more is good. Under it: `live maxPlayers <those here now>`. Nobody is sent away, newcomers wait. Then docs/RELEASE-2026-12-25.md 5.7 |
+| Somebody stands about for hours | Leave them; nobody is sent away for it. Is the world full: **kick**, they can come back |
+| Everybody must know something | **Broadcasts & maintenance**, Send to everyone. It stands in everybody's chat |
+| "What happened to me at nine?" | **(new)** **Logs**, "the world", the name, Enter. **(now)** the page shows only the front door; the world's log is on the server: `ssh ovh-vps`, then `sudo grep <name> /opt/opentes3-mp/data/worlds/vvardenfell/logs/server.log` |
+
+**The live desk until the release** (all mended in it):
+- The red **ban** button does nothing. Type `ban <name> 1d <reason>` (`1h`, `7d`, `perm`).
+- **Unban** only on the Players page, card "Bans", with the account's name. The button on the Accounts page says it worked and it did not.
+- **Your sign-in name is told to the player.** With **kick** and **mute** give a reason and it is not: `kick <name> <reason>`, `mute <name> 30 <reason>`.
+  With `send`, `unstick`, `restoreitem`, `quest set`, `handle` and `restart ... cancel` it goes out whatever you type; the last tells everybody.
+
+**What the player sees.** Kick: "The server ended your session." and your reason. Ban: that they are banned, and your reason. Mute: one line with the reason;
+after that they still see their own lines and nobody else does. A reason is shown as you typed it.
+
+**Their party** keeps its shape. Whoever is kicked, banned or moved is shown as away and is in it again when they come back; a leader too.
+
+| Wrong press | Way back |
+|---|---|
+| kick, unstick | none needed, they sign in again |
+| mute, ban | unmute; Bans, Unban. Both also hold over a restart of the server |
+| `send` | `send` them back to a friend |
+| `quest set` | `quest set` with the stage you wrote down |
+| `restoreitem`, `give` | `takeitem <name> <thing> 1 mistake` (sends them away once) |
+| `live maxPlayers` | the same with the old number |
+| `restart 5 -- why` | `restart cancel`, as long as it counts |
+| `facts ... clear`, Reset a cell, respawn here, `restore`, erase an account | **none. Not tonight, unless you are sure** |
+
 # Playtest incident card (staff)
 
 Written for the 2026-11-16 mixed-progress party session (PLAYTEST.md section 14). It came out
 of a dry run of each incident against the code (OT3-159).
 
-**Where commands go.** Admin dashboard, **Console** page: type the line exactly as shown. There
+**Where commands go.** Admin dashboard, **Players** page, "Anything else": type the line as shown, without the slash. There
 is no chat command path: `/x` typed in game chat is plain chat. The same line also works as
 `POST /admin/api/command {"line":"/list"}` with a dashboard session. A name or cell with
 spaces goes in double quotes (`"Seyda Neen, Arrille's Tradehouse"`). A dashboard
@@ -71,7 +114,7 @@ Too dark, too loud, too slow, or an option that does nothing: [The Options menu 
 | 9 | Broadcast | Dashboard broadcast action (`POST /admin/api/action {"kind":"broadcast","detail":"…"}`) (moderator), or `/motd <text>` (2, also sets the MOTD) | | | **R** |
 | 9 | Cap players, close registration, probation, mid-session | `/live` (show), `/live maxPlayers 40`, `/live registration closed`, `/live probationHours 0` (owner). Downed: the next row. | In memory until the next restart, so save it in Settings too. maxPlayers: players already in stay. Probation: each player's next login. Registration: sign-up inside the game connection. A gateway front door uses its own config. | | **T** |
 | 9 | `[rules] downed` on/off mid-session | `/live rules.downed off` / `/live rules.downed on` (owner) | **Off:** every downed player is stood up where they lie (as `/downed revive`: usual HP and protection window). Parked downs of offline characters and owed respawns are dropped, so their next login is ordinary. Later deaths are plain respawns. **On:** only when downed was on at boot **and** every player in the world joined while it was on. A client that joined while it was off has no revive screen, so the reply names those players: they rejoin first, or you restart. Nobody is downed by the switch; it applies from the next death. Also save it in Settings, or the restart puts config.toml's value back. | The reply lists who was stood up. Log `downed.resolved_all`. | **T** (staff-drill.test.ts) |
-| 10 | Logs for a bug report | `GET /admin/api/logs?since=2026-11-16T18:00Z&until=2026-11-16T18:30Z&text=<charKey or name or cell>[&filter=phase.]` (moderator) | Reads the current file and all 5 rotations (about 40 MB), oldest first, up to 20 000 lines. | | **T** |
+| 10 | Logs for a bug report | Dashboard Logs, "the world", a name, Enter (from the Christmas release; finding 2112), or `GET /admin/api/world/logs?since=2026-11-16T18:00Z&until=2026-11-16T18:30Z&text=<charKey or name or cell>[&filter=phase.]` (moderator). Without `/world` it is the front door's log, in which no player is named by the game. By hand: `ssh ovh-vps`, `sudo grep <name> /opt/opentes3-mp/data/worlds/vvardenfell/logs/server.log` | Reads the current file and all 5 rotations (about 40 MB), up to 20 000 lines, the newest, for at most 10 seconds. | | **T** |
 | 10 | Snapshot / backup now | `GET /admin/api/export` (owner): tar of the data dir, checkpointed | | Keep it with the session notes. | **R** |
 | 10 | Per-character state | `/inventory`, `/facts`, `/quest … globals` per character in the bug list. A full doc: the export above (`players.db`). | | | **R** |
 
