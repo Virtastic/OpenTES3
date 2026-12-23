@@ -164,3 +164,23 @@ test('finding 1351: a torn mesh over the sky and a page that went on in WebGL2 f
   assert.match(sc, /rendererLeft\(RENDERER, /);
   assert.match(sc, /skyCovered\(decodePng\(/);
 });
+
+test('the sea: a picture of water and sky alone is a scene, an empty one is not (2026-12-23)', opts, async () => {
+  const m = await plan();
+  for (const [colours, dominant, meanLum] of [[189, 0.22, 66.6], [187, 0.302, 91.1]]) assert.ok(m.seaDrawn({ colours, dominant, meanLum }));
+  for (const st of [null, { colours: 60, dominant: 0.3, meanLum: 60 }, { colours: 190, dominant: 0.7, meanLum: 60 }, { colours: 190, dominant: 0.3, meanLum: 4 }]) assert.ok(!m.seaDrawn(st));
+  assert.ok(m.seasAlike({ colours: 189 }, { colours: 187 }) && !m.seasAlike({ colours: 260 }, { colours: 130 }));
+  const sea = m.outdoorPlan({ looks: ['seastate'], tiers: ['mid', 'high'], scenes: ['sea-ashwind', 'sea-storm'] });
+  for (const b of sea) for (const g of b.groups) for (const s of g.scenes) assert.ok(s.sea, s.name);
+});
+
+test('OUTDOOR_COST: one look, one scene, one tier; on against off, whichever came first', opts, async () => {
+  const m = await plan(), p = m.outdoorPlan({ looks: ['wind'], tiers: ['low'], scenes: ['wind-isles-storm'] });
+  assert.deepEqual(p.map((b: Any) => [b.side, b.groups.length, b.groups[0].scenes.length]), [['before', 1, 1], ['after', 1, 1]]);
+  assert.deepEqual(m.partsPerFrame({ n: 10, ms: { lua: 20, rend: 50 } }, { n: 20, ms: { lua: 50, rend: 150 } }), { lua: 3, rend: 10 });
+  assert.equal(m.partsPerFrame({ n: 10, ms: {} }, { n: 10, ms: {} }), null);
+  const off = { turn: 'off', p50: 20, engine: 19, parts: { lua: 3, rend: 9 }, gpu: 2, draws: 520 }, on = { ...off, turn: 'on', p50: 22, engine: 21.5 };
+  assert.deepEqual(m.slowerBy(off, on), { p50: 2, engine: 2.5, lua: 0, rend: 0, gpu: 0, draws: 0 });
+  assert.deepEqual(m.slowerBy(on, off), m.slowerBy(off, on));
+  assert.equal(m.slowerBy(off, off), null);
+});

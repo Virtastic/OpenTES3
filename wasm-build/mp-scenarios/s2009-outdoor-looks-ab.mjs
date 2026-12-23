@@ -30,6 +30,7 @@
 //     bash ci/jenkins/run-harness.sh
 //   OUTDOOR_LOOKS=seastate,grasstint   only these; OUTDOOR_TIERS=high,mid,low (default high)
 //   OUTDOOR_SCENES=sea-storm,wind-fog  only these scenes, taken again: the page keeps the other rows it has
+//   OUTDOOR_COST=off,on,on,off         what one look costs in one scene on one tier: "COST RUN" and "COST PAIR" lines, no pictures (costRun)
 //   OUTDOOR_RENDERER=webgl2            the same pairs on WebGL2 (HARNESS_RENDERER=webgl2)
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -45,7 +46,7 @@ import { RENDERER_EXPR } from '../gpu-modes.mjs';
 import { decodePng } from '../image-diff.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { clipName, clipScript, HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, rendererLeft, shotName, skyCovered } from '../outdoor-looks.mjs';
+import { clipName, clipScript, HOP, LOOKS, SPAWN, SPAWN_REGION, mergeRows, outdoorExpected, outdoorMinutes, outdoorPlan, outdoorSheet, partsPerFrame, rendererLeft, seaDrawn, SEA_SLIP, seasAlike, shotName, slowerBy, skyCovered } from '../outdoor-looks.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'outdoor-looks');
@@ -190,13 +191,19 @@ async function shootBoot(ctx, b, n) {
             ctx.log(`  ${s.name}: ran ${went} units`);
             if (!(went > 300)) drift = `the player did not run (${went} units)`;
             await c.cmd('walk:0,1,1');
-          } else if (!s.npc) drift = await poseHolds(c, s);
+          } else if (!s.npc) {
+            drift = await poseHolds(c, s);
+            if (drift && s.sea) { // the rock at the point is steep: one slips a little, on both sides alike
+              const now = await poseNow(c);
+              if (Math.hypot(now.x - s.x, now.y - s.y) <= SEA_SLIP) drift = await poseHolds(c, { ...s, x: now.x, y: now.y });
+            }
+          }
           if (drift) out.problems.push(`${s.name}: ${drift}`);
           const held = await awaitSky(ctx, c, WEATHER[s.weather], { timeoutS: 0 });
           if (sky.arrived && !held.arrived) out.problems.push(`${s.name}: the sky did not hold for the picture: ${held.reason}`);
           // a night sky is dark and of few colours by itself: there the frame only must not be empty. One wall or floor that
           // fills the picture (`close`) has 18 to 79 colours by itself (counted on the retail textures): not empty, not black.
-          const drawn = s.sky ? scene.colours > 60 : s.close ? scene.colours > 12 && scene.dominant < 0.85 && scene.meanLum > 8 && scene.meanLum < 245 : scene.scene;
+          const drawn = s.sky ? scene.colours > 60 : s.close ? scene.colours > 12 && scene.dominant < 0.85 && scene.meanLum > 8 && scene.meanLum < 245 : s.sea ? seaDrawn(scene) : scene.scene;
           if (!drawn) out.problems.push(`${s.name}: not a rendered scene (${scene.colours} colours, ${Math.round(scene.dominant * 100)}% one colour)`);
           const left = rendererLeft(RENDERER, JSON.parse(String(await c.eval(RENDERER_EXPR).catch(() => 'null')) || 'null'),
             RENDERER === 'webgpu' ? c.logMatches(/\[gpu\] wgsl miss: \S*(objects|terrain|groundcover)\.(vert|frag)/) : []);
@@ -228,11 +235,53 @@ async function shootBoot(ctx, b, n) {
   return out;
 }
 
+/** OUTDOOR_COST=off,on,on,off: what one look costs. A client per word, the same place and weather, no pictures: frame time, the engine's own time by part,
+ *  draws and the GPU's time over MEASURE_SAMPLE_S (30 here). The first two are one pair, the next two the other, so either side goes first once. */
+async function costRun(ctx, turns) {
+  const runs = [], bad = [], sample = num('MEASURE_SAMPLE_S', 30);
+  for (const [i, turn] of turns.entries()) {
+    const b = PLAN[turn === 'on' ? 1 : 0], g = b.groups[0], s = g.scenes[0], say = (m) => { bad.push(`run ${i + 1} ${turn}: ${m}`); ctx.log(`  run ${i + 1} ${turn}: PROBLEM ${m}`); };
+    let c = null;
+    try {
+      c = await bootClient(ctx, RENDERER, `cost${i + 1}${turn}`, b.query, { chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
+      await c.eval(HIDE_PAGE_NOTES);
+      const cfg = String(await c.eval(READ_CFG).catch(() => '')).split('\n');
+      for (const l of b.lines) if (cfg.includes(l.line) !== l.wants) say(`settings.cfg ${l.wants ? 'lacks' : 'has'} "${l.line}"`);
+      for (const m of await enterGroup(ctx, c, g)) say(m);
+      await snapToSpot(ctx, c, s);
+      const sky = await awaitSky(ctx, c, WEATHER[s.weather]);
+      if (!sky.arrived) say(`${sky.reason} after ${sky.waitedS} s`);
+      await atPose(ctx, c, s, { snap: false });
+      await ctx.sleep(8000); // the longest stops of a new place are over
+      const phases = async () => JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwPhases||null)').catch(() => 'null')) || 'null');
+      const p0 = await phases(), f = frameSummary(JSON.parse(await c.evalAsync(sampleFrames(sample * 1000)))), parts = partsPerFrame(p0, await phases());
+      const perf = JSON.parse(String(await c.eval(RENDERER === 'webgpu' ? 'JSON.stringify(globalThis.__omwWgpuPerf||null)' : 'JSON.stringify(window.__omwGlPerf||null)').catch(() => 'null')) || 'null');
+      const one = { turn, p50: f.p50, p95: f.p95, frames: f.frames, engine: Number(await c.eval('window.__frameMs||0').catch(() => 0)) || null, parts, draws: Math.round(perf?.draws ?? 0) || null, gpu: perf?.gpuMs ?? null };
+      runs.push(one);
+      if (!parts) say('no window.__omwPhases: the time by part is not known');
+      const drift = await poseHolds(c, s);
+      if (drift) say(drift);
+      ctx.log(`COST RUN ${i + 1} ${s.look} ${turn} ${b.tier} ${s.name}: frame p50 ${f.p50} p95 ${f.p95} ms over ${f.frames} frames; engine ${one.engine} ms; by part ${Object.entries(parts ?? {}).map(([k, v]) => `${k} ${v}`).join(', ') || '?'}; `
+        + `draws ${one.draws ?? '?'}; GPU ${one.gpu?.toFixed?.(2) ?? '?'} ms`);
+    } catch (e) { say(errMsg(e)); runs.push(null); } finally { await c?.close?.(); }
+  }
+  for (let i = 0; i + 1 < runs.length; i += 2) {
+    const d = slowerBy(runs[i], runs[i + 1]);
+    ctx.log(`COST PAIR ${i / 2 + 1} (${turns[i]} first): ${d ? `on is ${d.p50 >= 0 ? 'slower' : 'faster'}: p50 ${d.p50} ms, engine ${d.engine} ms, lua ${d.lua} ms, drawing ${d.rend} ms, GPU ${d.gpu} ms, draws ${d.draws}` : 'NOT JUDGED, a run is missing'}`);
+  }
+  assert.equal(bad.length, 0, bad.join('; ').slice(0, 1500));
+}
+
 export default async function run(ctx) {
   if (!measuring()) { ctx.log('SKIP: a measurement scenario (set MEASURE_ON=1)'); return; }
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   assert.equal(PLAN_ERROR, null, `the plan: ${PLAN_ERROR}`);
+  const turns = list('OUTDOOR_COST');
+  if (turns.length) {
+    assert.ok(turns.length % 2 === 0 && turns.every((t) => /^(on|off)$/.test(t)) && PLAN.length === 2 && PLAN[0].groups.length === 1 && PLAN[0].groups[0].scenes.length === 1, 'OUTDOOR_COST=off,on,on,off wants one look, one tier and one scene');
+    return costRun(ctx, turns);
+  }
   mkdirSync(OUT, { recursive: true });
   ctx.log(`${PLAN.length} clients on ${RENDERER}: ${PLAN.map((b) => `${b.name} (${b.tier})`).join(', ')}; about ${outdoorExpected(PLAN)} min, stopped at ${outdoorMinutes(PLAN)}`);
   // only some scenes taken again: the rows of the last run stay on the page beside the new ones
@@ -247,6 +296,7 @@ export default async function run(ctx) {
         const l = LOOKS[s.look], before = a?.shots[s.name] ?? null, after = b.shots[s.name] ?? null, diff = shotName({ ...b, look: s.look }, s).replace(/-after\.png$/, '-diff.png');
         const cmp = before && after ? comparePngs(join(OUT, before.file), join(OUT, after.file), join(OUT, diff)) : { error: 'a picture is missing' };
         if (before && after && !(Math.abs(before.clock - after.clock) < 0.03)) cmp.error ??= `not one hour: ${before.clock} before, ${after.clock} after`;
+        if (s.sea && !cmp.error && !seasAlike(before.scene, after.scene)) cmp.error = `one of the two seas is hardly there (${before.scene.colours} colours before, ${after.scene.colours} after)`;
         if (s.differs && !cmp.error && !(cmp.diffShare >= s.differs)) cmp.error = `both pictures are alike (${cmp.diffShare} of the pixels differ, at least ${s.differs} expected): the look did not reach the walls`;
         rows.push({ look: s.look, ticket: l.ticket, decides: l.decides ?? false, lookWhat: l.what, scene: s.name, what: s.what, tier: b.tier, hour: s.hour, weather: s.weather,
           before, after, diff: existsSync(join(OUT, diff)) ? diff : null, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null, problem: cmp.error ?? null });
@@ -263,7 +313,7 @@ export default async function run(ctx) {
     if (b.side === 'after') rows = report(); // a run cut short keeps the pairs it has
   }
   for (const r of rows) ctx.log(`${r.look} ${r.tier} ${r.scene}: ${r.problem ?? `ssim ${r.ssim}, ${Math.round(r.diffShare * 1000) / 10}% differ; ${r.before.p50} -> ${r.after.p50} ms, draws ${r.before.draws ?? '?'} -> ${r.after.draws ?? '?'}`}`);
-  const failures = rows.filter((r) => /^both pictures are alike/.test(r.problem ?? '')).map((r) => `${r.look} ${r.scene}: ${r.problem}`).concat(boots.flatMap((b) => b.problems.map((p) => `${b.name} ${b.tier}: ${p}`)));
+  const failures = rows.filter((r) => /^(?:both pictures are alike|one of the two seas)/.test(r.problem ?? '')).map((r) => `${r.look} ${r.scene}: ${r.problem}`).concat(boots.flatMap((b) => b.problems.map((p) => `${b.name} ${b.tier}: ${p}`)));
   ctx.log(`the page to show: ${join(OUT, 'index.html')}`);
   assert.equal(failures.length, 0, failures.join('; ').slice(0, 2000));
 }

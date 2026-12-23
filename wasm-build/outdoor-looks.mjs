@@ -107,8 +107,8 @@ export const LOOKS = {
   rainlite: {
     ticket: 'OT3-2503', decides: true, only: 'low', line: 'rain ripple detail = 1', what: 'low only: fewer drop rings on the water in rain (OpenMW\'s own default), for about 7 ms less graphics time on a UHD 620 when half the screen is sea (computed)',
     scenes: [
-      { name: 'rain-shore', ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks in rain: down at the rings close by; three frames 0.7 s apart' },
-      { name: 'rain-sea', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'the same place out over the open sea in rain' },
+      { name: 'rain-shore', sea: true, ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks in rain: down at the rings close by; three frames 0.7 s apart' },
+      { name: 'rain-sea', sea: true, ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'the same place out over the open sea in rain' },
     ],
   },
   lowfog: {
@@ -143,11 +143,11 @@ export const LOOKS = {
     ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
     what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
     scenes: [
-      { name: 'sea-storm', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, clip: 6, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
-      { name: 'sea-ashwind', ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
-      { name: 'sea-clear', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
+      { name: 'sea-storm', sea: true, ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'thunder', region: BC, frames: 3, clip: 6, what: 'Seyda Neen, the point past the docks: open sea in a thunderstorm; three frames 0.7 s apart' },
+      { name: 'sea-ashwind', sea: true, ...POINT, yaw: 210, pitch: 12, hour: 12, weather: 'ash', region: BC, frames: 3, what: 'the same place looking a little down, in the wind of an ash storm (the strongest sea)' },
+      { name: 'sea-clear', sea: true, ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'clear', region: BC, what: 'the same place at noon under a clear sky: near today\'s sea close by, waves kept further out' },
       { name: 'sea-far', ...HEIGHT, yaw: 210, pitch: 6, hour: 12, weather: 'clear', region: BC, what: 'from the top of the coast hills west of Seyda Neen: the far sea' },
-      { name: 'sea-fog', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
+      { name: 'sea-fog', sea: true, ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'foggy', region: BC, what: 'the same place in fog, no wind: the flattest sea' },
     ],
   },
   stars: {
@@ -286,6 +286,25 @@ export function outdoorPlan({ looks = [], tiers = ['high'], scenes = [] } = {}) 
     }
   }
   return clients;
+}
+
+/** `sea` scenes: water and sky fill the picture, with 187 to 189 colours, 20 to 30 % in one (rain on low, 2026-12-23). Empty, black and white ones still fail. */
+export const seaDrawn = (st) => !!st && st.colours > 120 && st.dominant < 0.5 && st.meanLum > 8 && st.meanLum < 245;
+/** Nor may one side have lost most of what the other shows. */
+export const seasAlike = (a, b) => !!a && !!b && Math.min(a.colours, b.colours) >= 0.6 * Math.max(a.colours, b.colours);
+export const SEA_SLIP = 30; // units: POINT is a steep rock, where the player slipped 15 on both sides
+
+const r2 = (x) => Math.round(x * 100) / 100;
+/** Two readings of the engine's running totals (window.__omwPhases: { n: frames, ms: { lua, rend, ... } }) -> ms a frame by part, or null. */
+export function partsPerFrame(a, b) {
+  const n = (b?.n ?? 0) - (a?.n ?? 0);
+  return a?.ms && b?.ms && n > 0 ? Object.fromEntries(Object.keys(b.ms).map((k) => [k, r2((b.ms[k] - (a.ms[k] ?? 0)) / n)])) : null;
+}
+/** The `on` run of a pair against its `off` run, whichever came first; null when one is missing. */
+export function slowerBy(x, y) {
+  if (!x || !y || x.turn === y.turn) return null;
+  const on = x.turn === 'on' ? x : y, off = on === x ? y : x, d = (f) => (Number.isFinite(f(on)) && Number.isFinite(f(off)) ? r2(f(on) - f(off)) : null);
+  return { p50: d((v) => v.p50), engine: d((v) => v.engine), lua: d((v) => v.parts?.lua), rend: d((v) => v.parts?.rend), gpu: d((v) => v.gpu), draws: d((v) => v.draws) };
 }
 
 const minutes = (clients, boot, group, scene, made) => clients.reduce((t, c) => t + boot + c.groups.reduce((u, g) => u + group + g.scenes.length * scene + g.scenes.filter((s) => s.made).length * made, 0), 0);
