@@ -1391,6 +1391,112 @@ function omwBootResourceMarks(entries){
    setInterval(sample, 5000);
  })();
  /*END MEMWATCH*/
+ // Finding 1661 (OT3-2794): THE ENGINE'S FILE PACKAGE IS NOT KEPT WHOLE. openmw.data is one buffer (84 to 89 MB) and every
+ // file in it is a view of that buffer, so all of it stayed for as long as one of them was there. Most of it is of no more use:
+ //  - /icu (28.6 MB): ICU maps it once, before the first menu, and emscripten's mmap is a copy in the engine's heap,
+ //    which the file is a view of from then on;
+ //  - the WebGPU shader texts (50 MB, 3,200 files): never read on WebGL2; on WebGPU any of them may still be asked for, but
+ //    they are the same functions over and over, so their equal parts are kept once (about 14 MB).
+ // The small files get memory of their own at once (6 MB). The rest is done behind the game, a few ms at a time, once the
+ // loading screen is gone. ?packtrim=0 (QA) keeps the package whole.
+ /*PACKTRIM*/
+ function omwPackTrim(FS, renderer, heap, say){
+   var ICU = '/icu/icudt68l.dat', WGSL = /\/shaders\/wgsl\/.*\.(wgsl|reflect)$/;
+   var node = function(path){ try { return FS.lookupPath(path).node; } catch(e){ return null; } };
+   var icu = node(ICU), pack = icu && icu.contents && icu.contents.buffer, none = new Uint8Array(0);
+   if (!pack) return null;
+   var T = { packMb: Math.round(pack.byteLength / 1048576), keptMb: 0, files: 0, shaders: 0, done: false };
+   var kept = 0, shaders = [], paths = [];
+   (function walk(dir, at){
+     Object.keys(dir.contents).forEach(function(name){
+       var n = dir.contents[name], c = n.contents;
+       if (FS.isDir(n.mode)) { if (!n.mounted) walk(n, at + name + '/'); return; }
+       if (n === icu || !c || c.buffer !== pack) return;
+       if (WGSL.test(at + name)) { shaders.push(n); paths.push(at + name); return; }
+       n.contents = c.slice(0, n.usedBytes); kept += n.usedBytes; T.files++; // a copy: this file no longer holds the package
+     });
+   })(FS.lookupPath('/').node, '/');
+   pack = null; // the functions below live on, and with them whatever this one names
+   // ICU's own copy: emscripten's mmap puts the file into the engine's heap, where it stays for good.
+   var ops = icu.stream_ops, at = -1;
+   icu.stream_ops = Object.assign({}, ops, { mmap: function(stream, length, position){
+     var r = ops.mmap.apply(ops, arguments);
+     if (!position && length >= icu.usedBytes) at = Number(r.ptr);
+     return r;
+   } });
+   // At the end the ICU file becomes a view of that copy, so it can still be read, and nothing holds the package. A
+   // copy that is not the same any more (unmapped), or was never made: the file gets memory of its own.
+   function finish(){
+     var c = icu.contents, view = at >= 0 ? new Uint8Array(heap(), at, icu.usedBytes) : null;
+     for (var i = 0; view && i < c.length; i += 40009) if (view[i] !== c[i]) view = null;
+     icu.contents = view || c.slice(); icu.stream_ops = ops;
+     if (!view) kept += icu.usedBytes;
+     T.icu = view ? 'heap' : 'own'; T.kept = kept; T.keptMb = Math.round(kept / 1048576); T.done = true;
+     say('[mem] engine package: ' + T.packMb + ' MB let go, ' + T.keptMb + ' MB kept (' + T.files + ' files, ' + T.shaders + ' shader texts, ICU ' + T.icu + ')');
+   }
+   if (renderer === 'webgl2') {
+     paths.forEach(function(p){ FS.unlink(p); }); shaders = []; // as if they had never been in it
+   }
+   // One buffer of parts, each kept once, and for each text the numbers of its parts. A part ends before an empty line or
+   // a closing brace: a declaration, or a function's body.
+   var parts = new Uint8Array(shaders.length ? 4194304 : 0), used = 0, ends = [0], known = new Map(), word = new TextDecoder('latin1'), last = null, lastText = null;
+   function pack1(n){
+     var c = n.contents.subarray(0, n.usedBytes), ids = [], from = 0;
+     var put = function(to){
+       var key = word.decode(c.subarray(from, to)), id = known.get(key);
+       if (id === undefined) {
+         if (used + to - from > parts.length) { var g = new Uint8Array(Math.max(parts.length * 1.5 | 0, used + to - from)); g.set(parts.subarray(0, used)); parts = g; }
+         parts.set(c.subarray(from, to), used); used += to - from; ends.push(used); id = ends.length - 2; known.set(key, id);
+       }
+       ids.push(id); from = to;
+     };
+     for (var i = c.indexOf(10); i >= 0; i = c.indexOf(10, i + 1)) if (c[i + 1] === 10 || c[i + 1] === 125) put(i + 1);
+     if (from < c.length) put(c.length);
+     n.omwParts = Uint32Array.from(ids); kept += n.omwParts.byteLength; n.contents = none; n.stream_ops = shaderOps; T.shaders++;
+   }
+   function textOf(n){
+     if (last === n) return lastText;
+     var out = new Uint8Array(n.usedBytes), at = 0;
+     n.omwParts.forEach(function(id){ out.set(parts.subarray(ends[id], ends[id + 1]), at); at += ends[id + 1] - ends[id]; });
+     last = n; lastText = out; return out;
+   }
+   var shaderOps = shaders.length ? Object.assign({}, shaders[0].stream_ops, {
+     read: function(stream, buffer, offset, length, position){
+       var n = stream.node; if (position >= n.usedBytes) return 0;
+       var size = Math.min(n.usedBytes - position, length);
+       buffer.set(textOf(n).subarray(position, position + size), offset); return size;
+     },
+     mmap: undefined, write: undefined // nobody maps or writes one; a try is an error, not an empty file
+   }) : null;
+   T.pack = function(ms){ // true when there is nothing left to do
+     var t0 = performance.now();
+     var busy = (FS.streams || []).map(function(x){ return x && x.node; }), wait = [];
+     while (shaders.length) {
+       var n = shaders.pop();
+       if (busy.indexOf(n) >= 0) wait.push(n); else pack1(n); // a thread is reading it: later
+       if (performance.now() - t0 >= ms) break;
+     }
+     shaders = shaders.concat(wait);
+     if (shaders.length) return false;
+     if (!T.done) {
+       known = null; parts = parts.slice(0, used); ends = Uint32Array.from(ends); kept += used + ends.byteLength;
+       finish();
+     }
+     return true;
+   };
+   return T;
+ }
+ function omwPackTrimStart(FS){
+   if (/[?&]packtrim=0(?:&|#|$)/.test(location.search)) return;
+   try {
+     var T = window.__omwPack = omwPackTrim(FS, (window.__omwRenderer && window.__omwRenderer.chosen) || 'webgpu', function(){ return Module.wasmMemory.buffer; }, append);
+     if (T) (function step(){
+       if (!window.__omwBoot || window.__omwBoot.released === undefined) return setTimeout(step, 1000); // the loading screen is still up
+       try { if (!T.pack(3)) setTimeout(step, 100); } catch(e){ append('[mem] engine package kept: ' + e, 'err'); }
+     })();
+   } catch(e){ append('[mem] engine package kept: ' + e, 'err'); }
+ }
+ /*END PACKTRIM*/
  // Finding 1211: HOW THE LAST RUN ENDED, said once at the next start, online and in single player. A tab the browser kills
  // tells nobody, and its connection closes like that of a tab the player closed. While the page runs it keeps a mark in
  // its own storage (what it was doing, the longest stand-still, memory, cell; never who) and writes how it went when it goes.
@@ -7781,6 +7887,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    } },
    onRuntimeInitialized: function(){
      Module.__omwRuntimeUp = true; // finding 455: calls into the engine's exports are safe from here on
+     omwPackTrimStart(FS); // finding 1661: every file is in, and main() has not begun
      // wasm compiled, instantiated and the runtime is up. Everything before this is download +
      // WebAssembly.compile; everything after is game data, the ESM store and engine init.
      if (window.__omwMark) window.__omwMark('runtimeInit');
