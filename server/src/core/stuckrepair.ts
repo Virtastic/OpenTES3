@@ -331,6 +331,12 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     if (!answer) { hircine.set({ speech: 10 }); out.push({ finding: 1458, what: 'hircine asks again' }); }
     else if (fact?.t !== 'dead' && !layer(fact, 'enabled')) { hircine.set({ speech: 15, aspect: answer[0] }); out.push({ finding: 1458, what: `${answer[1]} comes` }); }
   }
+  // Finding 1618: Malacath's statue writes 10 as it sets its own `state`, and pays the Helm to nobody without it.
+  const malacath = stage('da_malacath') >= 10 && stage('da_malacath') < 70 ? memory('daedramalacath') : undefined;
+  if (malacath && malacath.get('state') !== 10) {
+    malacath.set({ state: 10 });
+    out.push({ finding: 1618, what: 'malacath remembers' });
+  }
   // Only this script gives the count its first 3. (Below 0: a friend's hunt before their own, finding 637; theirs has not begun.)
   const hunted = ci(doc.globals, 'trackercount');
   const trackers = stage('bm_bearhunt2') >= 10 && stage('bm_bearhunt2') < 30 && hunted !== undefined && hunted >= 0 ? memory('weretrackerscript') : undefined;

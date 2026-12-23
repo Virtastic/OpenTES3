@@ -92,7 +92,7 @@ export function carniusRoad(all: Plan[]): Plan[] {
 /** One quest of a line, or the part of it between two stages. */
 export type Leg = { id: string; from?: number; to?: number };
 export type Table = { lineAlone(line: Leg[]): Promise<string[]>; joinsLate(line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }>;
-  threeFriends(line: Leg[], how: 'drops' | 'leader leaves', at?: number): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }>; world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean): Promise<string[]>; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
+  threeFriends(line: Leg[], how: 'drops' | 'leader leaves', at?: number): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }>; world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean, got?: (lead: Record<string, number>, mate: Record<string, number>) => void): Promise<string[]>; tables: string; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
 
 /** `scriptClasses`: as the game ships (on), unless a test asks for the other setting. `startup`: the world's own rows of whom the start of the
  *  game hides are there (as on the live world), so a friend sees them exactly when somebody's story has brought them. */
@@ -111,7 +111,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   const world = await openWorld(built.plans, MW!, tables, { libs, ...(scriptClasses === undefined ? {} : { scriptClasses }) });
   if (startup) for (const id of world.data.hidden) for (const p of world.data.at.get(id) ?? []) if (p.refKey) world.server.world.setSharedEnabled(p.cell, p.refKey, false);
   const table = JSON.parse(readFileSync(join(tables, 'phase-quests.json'), 'utf8')) as Record<string, { globals?: Record<string, { set?: Record<string, number>; add?: Record<string, number> }> }>;
-  const kills = JSON.parse(readFileSync(join(tables, 'story-kills.json'), 'utf8')) as Record<string, { quest: string; index: number; from?: number; source?: string }[]>;
+  const kills = JSON.parse(readFileSync(join(tables, 'story-kills.json'), 'utf8')) as Record<string, { quest: string; index: number; from?: number; by?: string; source?: string }[]>;
   // Whom a script of their own switches on at a stage (Constans Atrius, Eno Romari).
   const comes = new Map(Object.values(JSON.parse(readFileSync(join(tables, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id?: string; ops?: string[]; stages?: string[] }>>)
     .flatMap((refs) => Object.values(refs)).filter((v) => v?.ops?.includes('enable') && (v.stages?.length ?? 0) > 0).map((v) => [lc(v.id), v.stages!.map(lc)]));
@@ -152,7 +152,9 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       }
       if (s.act === 'talk' && s.npc && s.cell && s.pos) await appear(c, lc(s.npc), s.cell, s.pos as [number, number, number]);
       // A thing they have is not given to them again: some lines ask for exactly one (Louis's journal and amulet).
-      const seams = (s.seams ?? []).filter((e) => e['k'] !== 'item' || (c.me.items[lc(e['id'])] ?? 0) < Number(e['n'] ?? 1));
+      // Nor is somebody killed again whose death is counted for them: the runner knows only the last count it was told.
+      const seams = (s.seams ?? []).filter((e) => (e['k'] !== 'item' || (c.me.items[lc(e['id'])] ?? 0) < Number(e['n'] ?? 1))
+        && (e['k'] !== 'dead' || !!e['counts'] || !!e['name'] || (c.me.dead[lc(e['npc'])] ?? 0) < Number(e['n'] ?? 1)));
       const rest = TALKS_ON[lc(plan.id)]?.[s.stage ?? -1];
       if (rest) {
         for (const e of seams) if (e['k'] === 'item') await c.cmd(`give:${lc(e['id'])}`);
@@ -233,7 +235,10 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     if (!((c.me.dead[fell] ?? 0) > had)) return;
     const at = (q: string): number => c.me.journal[lc(q)] ?? -1;
     // The plan's own quest may begin with the death; another one must be under way.
-    for (const k of kills[fell] ?? []) if (k.source?.startsWith('script:') && at(k.quest) >= (k.from ?? (k.quest === lc(plan.id) ? -1 : 0)) && at(k.quest) < k.index) await c.cmd(`quest:${k.quest}:${k.index}`);
+    // Finding 1619: a script on a thing they carry (the Fork of Horripilation): in the pack, or in the hand.
+    const mine = (kills[fell] ?? []).filter((k) => k.by && (c.me.items[lc(k.by)] ?? 0) > 0 && at(k.quest) >= (k.from ?? 0)).map((k) => k.index);
+    const heard = c.me.worn.some((w) => (kills[fell] ?? []).some((k) => lc(k.by) === w)) ? Math.max(...mine) : Math.min(...mine);
+    for (const k of kills[fell] ?? []) if (k.source?.startsWith('script:') && (!k.by || k.index === heard) && at(k.quest) >= (k.from ?? (k.quest === lc(plan.id) ? -1 : 0)) && at(k.quest) < k.index) await c.cmd(`quest:${k.quest}:${k.index}`);
     await taken(c, plan);
   };
 
@@ -264,8 +269,8 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     } finally { for (const { c } of pair) if (!c.closed) c.close(); }
   };
 
-  /** The leader's quest with a friend: gone over step `drop`, or (late) not there before it. */
-  const run = async (plan: Plan, drop: number | null, late = false): Promise<string[]> => {
+  /** The leader's quest with a friend: gone over step `drop`, or (late) not there before it. `got`: what was handed to each. */
+  const run = async (plan: Plan, drop: number | null, late = false, got?: (lead: Record<string, number>, mate: Record<string, number>) => void): Promise<string[]> => {
     const id = ++n, bad: string[] = [], beside: string[] = [];
     const lead = await joined(`lead${id}`);
     let mate = await joined(`mate${id}`);
@@ -301,6 +306,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
           const was = mate;
           mate = await joined(was.name, true);
           await mate.cameBack(was);
+          for (const [i, k] of Object.entries(was.me.gained)) mate.me.gained[i] = (mate.me.gained[i] ?? 0) + k;
           continue;
         }
         // The first line of a quest is each one's own, and so is whatever credit leaves to them. Beside the leader they see
@@ -326,6 +332,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       for (const [npc, n] of Object.entries(lead.me.liked)) mate.me.liked[npc] = Math.max(n, mate.me.liked[npc] ?? 0);
       const left = await finish(mate, plan);
       if (left) bad.push([left, ...beside].join(' '));
+      got?.(lead.me.gained, mate.me.gained);
       return bad;
     } finally { if (!lead.closed) lead.close(); if (!mate.closed) mate.close(); }
   };
@@ -500,7 +507,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     const c = await joined(`line${++n}`);
     try { return await wholeLine(c, line, 'alone'); } finally { c.close(); }
   };
-  return { world, lineAlone, joinsLate, threeFriends, plans, carnius: carniusRoad((built.plans as Plan[]).filter((p) => pick.test(p.id))), run, alone, afterStranger, across };
+  return { world, tables, lineAlone, joinsLate, threeFriends, plans, carnius: carniusRoad((built.plans as Plan[]).filter((p) => pick.test(p.id))), run, alone, afterStranger, across };
 }
 
 /** Every plan of the table: alone, together, and with the friend gone over each step in turn. The complaints, one line each. */
