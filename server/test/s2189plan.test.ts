@@ -12,7 +12,7 @@ import { ROOT, SCEN_DIR } from './esmfacts';
 const NAME = 's2189-a-friend-across-the-land.mjs', FILE = join(SCEN_DIR, NAME);
 const opts = { skip: !existsSync(FILE) };
 type At = { x: number; y: number }; type Img = { width: number; height: number; data: Uint8Array };
-interface Plan { median3: (i: Img[]) => Img; changed: (a: Img, b: Img) => number; judge: (s: { there: number; still: number }, w: boolean) => string | null;
+interface Plan { median3: (i: Img[]) => Img; changed: (a: Img, b: Img | Img[]) => number; judge: (s: { there: number; still: number }, w: boolean) => string | null;
   VIEWER: At; FRIEND: At; AWAY: At; RANGE: number; LAND: number; SIDE: number; BOX: { x: number; y: number; w: number; h: number }; BOTS: number }
 const plan = async () => await import(FILE) as Plan;
 const img = (paint: (x: number, y: number) => number): Img => {
@@ -26,6 +26,9 @@ test('s2189: a body where B stands counts, noise and the crosshair do not', opts
   assert.ok(p.changed(empty, at(150)) > 150, 'B, 50 pixels left of the middle');
   assert.equal(p.changed(empty, at(200)), 0, 'the crosshair');
   assert.equal(p.changed(empty, p.median3([empty, at(150), empty])), 0, 'one picture of three with somebody running by');
+  const post = img((x, y) => (x === 150 && Math.abs(y - 100) < 30 ? 60 : 90)); // the weather went on: a post's edge, no body
+  assert.equal(p.changed(at(150), [empty, empty]), p.changed(at(150), empty));
+  assert.equal(p.changed(post, [empty, post]), 0, 'what is there without B as well is not B');
   assert.equal(p.judge({ there: 150, still: 3 }, true), null);
   assert.throws(() => p.judge({ there: 4, still: 3 }, true), /is not drawn/);
   assert.equal(p.judge({ there: 4, still: 3 }, false), null);
@@ -39,7 +42,7 @@ test('s2189: B is past the range, before the land ends, in a cell A has, and in 
   const p = await plan(), off = (b: At) => Math.hypot(b.x - p.VIEWER.x, b.y - p.VIEWER.y), cell = (n: number) => Math.floor(n / 8192);
   assert.ok(off(p.FRIEND) > p.RANGE * 1.1 && off(p.FRIEND) * 1.12 < p.LAND, String(off(p.FRIEND)));
   for (const b of [p.FRIEND, p.AWAY]) assert.ok(Math.abs(cell(b.x) - cell(p.VIEWER.x)) <= 1 && Math.abs(cell(b.y) - cell(p.VIEWER.y)) <= 1);
-  for (const fov of [50, 60, 70]) { // vertical, of 1080 lines
+  for (const fov of [60]) { // vertical, of 1080 lines; seen at x -60 to -46 of 993 lines
     const px = -(p.SIDE / off(p.FRIEND)) * 540 / Math.tan((fov * Math.PI) / 360);
     assert.ok(px - 8 > p.BOX.x && px + 8 < p.BOX.x + p.BOX.w, `${fov}: ${px}`);
   }

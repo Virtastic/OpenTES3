@@ -38,8 +38,9 @@ export const RANGE = 3_584, LAND = 8_192; // low: where bodies end, and the land
 export const VIEWER = { x: -16_779, y: -67_673, z: 460 }, FRIEND = { x: -12_336, y: -68_864, z: 160 };
 export const AWAY = { x: -17_300, y: -67_500, z: 460 }; // behind A's back
 export const SIDE = 250; // A aims this far to the right of B: the crosshair is not on them
-/** Where B is in A's picture: left of its middle, 1.6 degrees high. Generous for a vertical field of view of 50 to 70. */
-export const BOX = { x: -120, y: -60, w: 105, h: 120 };
+/** Where B is in A's picture of 1920 x 993: x -60 to -46, y -37 to 22 on 60271e3a. The first box (105 x 120) took in the pier's
+ *  posts, whose edges changed with the last of the old weather: 91 pixels without B, not judged, though B was plainly drawn. */
+export const BOX = { x: -64, y: -42, w: 22, h: 68 };
 export const STEP_UP = 24; // of 255: a pixel that changed
 export const BODY_MIN = 40; // pixels; B covers about 150
 
@@ -49,14 +50,15 @@ export function median3([a, b, c]) {
   for (let i = 0; i < out.length; i++) { const p = a.data[i], q = b.data[i], r = c.data[i]; out[i] = Math.max(Math.min(p, q), Math.min(Math.max(p, q), r)); }
   return { width: a.width, height: a.height, data: out };
 }
-/** Pixels in BOX, measured from the picture's middle, that differ by more than STEP_UP in a colour. */
-export function changed(a, b, box = BOX) {
-  assert.ok(a.width === b.width && a.height === b.height, 'two sizes of picture');
+/** Pixels in BOX, measured from the picture's middle, that differ by more than STEP_UP in a colour from every picture of `others`. */
+export function changed(a, others, box = BOX) {
+  const list = [others].flat();
+  for (const b of list) assert.ok(a.width === b.width && a.height === b.height, 'two sizes of picture');
   const cx = a.width >> 1, cy = a.height >> 1;
   let n = 0;
   for (let y = cy + box.y; y < cy + box.y + box.h; y++) for (let x = cx + box.x; x < cx + box.x + box.w; x++) {
     const i = (y * a.width + x) * 4;
-    if ([0, 1, 2].some((k) => Math.abs(a.data[i + k] - b.data[i + k]) > STEP_UP)) n++;
+    if (list.every((b) => [0, 1, 2].some((k) => Math.abs(a.data[i + k] - b.data[i + k]) > STEP_UP))) n++;
   }
   return n;
 }
@@ -118,7 +120,7 @@ export default async function run(ctx) {
       assert.ok(off > RANGE * 1.1 && off < LAND * 0.88, `B is ${Math.round(off)} units from A: not between the range and the land's end`);
       await place(AWAY); const after = await shoot('after');
       await place(FRIEND);
-      const seen = { there: changed(before, there), still: changed(before, after) };
+      const seen = { there: changed(there, [before, after]), still: changed(before, after) };
       ctx.log(`${name}: B ${Math.round(off)} units off; ${seen.there} pixels differ with B there, ${seen.still} without`);
       return seen;
     };
