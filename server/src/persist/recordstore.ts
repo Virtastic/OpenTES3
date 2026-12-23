@@ -64,7 +64,9 @@ const MIGRATIONS = [
 ];
 
 // OT3-581: keyed by a digest, not the whole body (a 48 KiB book text was held twice per record).
-const contentKey = (kind: string, json: string): string => createHash('sha256').update(kind).update('\0').update(json).digest('base64');
+// Finding 1691: a made spell belongs to the account that made it (playerstate.ts handleSpellbook), so its key names the account.
+const contentKey = (kind: string, json: string, account?: string | null): string =>
+  createHash('sha256').update(kind === 'spell' ? `spell\0${account ?? ''}` : kind).update('\0').update(json).digest('base64');
 
 export class RecordStore {
   private readonly db: DatabaseSync;
@@ -113,7 +115,7 @@ export class RecordStore {
       };
       this.records.push(rec);
       this.byId.set(rec.recordNetId, rec);
-      this.byContent.set(contentKey(rec.kind, r.data), rec);
+      this.byContent.set(contentKey(rec.kind, r.data, r.byAccount), rec);
       if (rec.byAccount) this.perAccount.set(rec.byAccount, (this.perAccount.get(rec.byAccount) ?? 0) + 1);
     }
   }
@@ -132,10 +134,10 @@ export class RecordStore {
     return this.records;
   }
 
-  /** The record with exactly this kind and body (`json` = JSON.stringify of the data), if any. */
-  findByContent(kind: string, json: string): CustomRecord | undefined {
+  /** The record with exactly this kind and body (`json` = JSON.stringify of the data), if any. Of the spells, only this account's. */
+  findByContent(kind: string, json: string, account?: string): CustomRecord | undefined {
     this.sync();
-    return this.byContent.get(contentKey(kind, json));
+    return this.byContent.get(contentKey(kind, json, account));
   }
 
   /** How many records this account has authored. */
