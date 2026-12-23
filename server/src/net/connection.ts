@@ -230,6 +230,8 @@ import { closeTakes } from '../core/opentakes'; // OT3-1063 finding 915
 /** OT3-278: acks are batched this long (a replay of 100 events costs one Ack, not 100). */
 /** Finding 1445: how long after a join a refusal may be about something said again (400 events at 20 a second, and the join). */
 const REPLAY_NOTE_MS = 60_000;
+/** Finding 1877: what may wait for the simulator to read it. */
+const PEER_MAX_BUFFERED = 256 * 1024 * 1024;
 /** Finding 1443: how long, and how many, events wait for the page's cell. */
 const HELD_REPLAY_MS = 120_000;
 const MAX_HELD_REPLAY = 1_000;
@@ -786,6 +788,8 @@ export class Connection implements Peer {
     this.wsSend(packEnvelope(MSG_EVENT, ++this.outSeq, eventPayload(name, body)), undefined, MAY_WAIT.has(name));
   }
 
+  private behindSaidAt = 0;
+
   // Bytes `ws` is holding for this client because it has not read them yet. Read through a
   // seam: a real socket drains too fast to hold a backlog on demand, so tests substitute a
   // reader (returning undefined falls back to the socket). Never set in production.
@@ -853,8 +857,16 @@ export class Connection implements Peer {
     // and BACKLOG sent it through a reconnect for nothing: its lossy streams are already held
     // to one frame each, so what fills the buffer is reliable state it will read when shown.
     // ponytail: a fixed 4x memory backstop; a per-client byte cap if hidden tabs grow it.
-    const hard = this.hidden ? maxBufferedBytesHard * 4 : maxBufferedBytesHard;
+    // Finding 1877: NOR IS THE SIMULATOR. What every player is, carries and has done goes to it, all at once when it starts into
+    // a full world: more than the 1 MB of one reader's pictures. Cut, it dials again and gets the same again. One that has
+    // really stopped is found by its silence (the ping, the silent-peer restart); this is the last stop for our memory.
+    const sim = this.player?.system === true;
+    const hard = sim ? Math.max(maxBufferedBytesHard, PEER_MAX_BUFFERED) : this.hidden ? maxBufferedBytesHard * 4 : maxBufferedBytesHard;
     const hardBuffered = this.corked && buffered > 0 ? this.hardBufferedBytes : buffered;
+    if (sim && hardBuffered > maxBufferedBytesHard && Date.now() - this.behindSaidAt > 10_000) {
+      this.behindSaidAt = Date.now();
+      log('warn', 'simpeer.reading_behind', { buffered: hardBuffered, limit: hard });
+    }
     if (hardBuffered > hard && !entering) {
       log('info', 'conn.backpressure_drop', { ip: this.ip, player: this.player?.name, buffered: hardBuffered, hidden: this.hidden });
       this.disconnect('BACKLOG', 'outbound buffer overflow (client is not reading)');
