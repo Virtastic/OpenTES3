@@ -21586,6 +21586,10 @@ do
   local held = true
   variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return held end,
     playerObjOf = function(id) return id == 5 and { id = 'avatar5', isValid = function() return true end } or nil end,
+    giveWorn = function(o, slots) -- finding 2102: what the page does for its copies; no business of a private copy
+      for _, id in pairs(slots) do W.createObject(id, 1):moveInto(invs[o]) end
+      return true
+    end,
     aiSettings = function() return { fight = 90, flee = 0, alarm = 0 } end })
 
   variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', inv = { gift_key = 1, Gold_001 = -5, iron_dagger = -3 } } })
@@ -21601,6 +21605,13 @@ do
   local oc = {}
   for _, it in ipairs(invs[orig].items) do oc[it.recordId] = (oc[it.recordId] or 0) + it.count end
   check('the original keeps exactly its own inventory', oc.gift_key == nil and oc.gold_001 == 25 and oc.iron_dagger == 1)
+  -- Finding 2102, from the review: the original still wears the dagger the quest took: the copy is not given it back when it is dressed.
+  variants.tick(3)
+  local dressedK, daggers = 0, 0
+  for _, m in ipairs(sentTo) do if m.id == vobj.id and m.name == 'mpSetEquipment' then dressedK = dressedK + 1 end end
+  for _, it in ipairs(invs[vobj].items) do if it.recordId == 'iron_dagger' then daggers = daggers + it.count end end
+  check('finding 2102: a worn piece the quest took from a private copy does not come back when it is dressed', dressedK == 1 and daggers == 0,
+    dressedK .. '/' .. daggers)
 
   -- OT3-1063 (finding 740): a copy that walks with a character has that character's pack, and what is put in later.
   variants.toLocal = function(id) return id == 'net:blade' and 'dyn_blade' or id end
@@ -37803,6 +37814,64 @@ do
     check('finding 1146: the page tells its engine whose the summon is, and when it is nobody\'s any more',
       table.concat(told, ' ') == 'early=4 hw=4 hw=0 hw=0', table.concat(told, ' '))
     env.mp.setServedPlayer = nil
+  end
+  do -- finding 2102: the copy rolled another weapon out of the list than the holder's body
+    local wld, act, obs = package.loaded['openmw.world'], env.types.Actor, package.loaded['scripts.mp.objects']
+    local wasC, wasI, wasE, wasD = rawget(wld, 'createObject'), rawget(act, 'inventory'), rawget(act, 'getEquipment'), rawget(act, 'isDead')
+    act.isDead = nil
+    local reading, made = false, {}
+    package.loaded['scripts.mp.objects'] = { packWatched = function() return reading end }
+    local function body(id, pack, on)
+      local b = { id = id, recordId = 'imperial guard', isValid = npc.isValid, addScript = npc.addScript, sendEvent = npc.sendEvent, pack = {}, worn = {} }
+      local function put(rid)
+        local it = { recordId = rid }
+        it.remove = function() for i, x in ipairs(b.pack) do if x == it then table.remove(b.pack, i) end end end
+        b.pack[#b.pack + 1] = it
+        return it
+      end
+      for _, rid in ipairs(pack) do local it = put(rid); if on[rid] then b.worn[on[rid]] = it end end
+      b.inv = { put = put, find = function(_, rid) for _, x in ipairs(b.pack) do if x.recordId == rid then return x end end end }
+      b.has = function() local t = {}; for _, x in ipairs(b.pack) do t[#t + 1] = x.recordId end; table.sort(t); return table.concat(t, ' ') end
+      return b
+    end
+    wld.createObject = function(rid) made[#made + 1] = rid; return { moveInto = function(_, inv) inv.put(rid) end } end
+    act.inventory = function(o) return o.inv end
+    act.getEquipment = function(o) return o.worn end
+    local guardA = body('g1', { 'steel_cuirass', 'steel war axe' }, { ['steel_cuirass'] = 1, ['steel war axe'] = 16 })
+    actors.puppetNetActor(guardA, 'skaal')
+    actors.handlers.MP_ActorEquip({ ref = guardA, cellKey = 'skaal', slots = { [1] = 'steel_cuirass', [16] = 'steel longsword' } })
+    check('finding 2102: a copy is given the weapon the simulator\'s body holds, for the one it rolled itself',
+      guardA.has() == 'steel longsword steel_cuirass', guardA.has())
+    actors.handlers.MP_ActorEquip({ ref = guardA, cellKey = 'skaal', slots = { [1] = 'steel_cuirass', [16] = 'steel longsword' } })
+    check('finding 2102: said again it is given nothing more', #made <= 1 and guardA.has() == 'steel longsword steel_cuirass', guardA.has())
+    guardA.worn[16] = guardA.pack[2]
+    actors.handlers.MP_ActorEquip({ ref = guardA, cellKey = 'skaal', slots = { [1] = 'steel_cuirass', [16] = 'long bow' } })
+    check('finding 2102: another weapon later in the fight is added, and the first one stays', guardA.has() == 'long bow steel longsword steel_cuirass', guardA.has())
+    local guardB = body('g2', { 'iron mace' }, { ['iron mace'] = 16 })
+    actors.puppetNetActor(guardB, 'skaal')
+    reading = true
+    actors.handlers.MP_ActorEquip({ ref = guardB, cellKey = 'skaal', slots = { [16] = 'steel longsword' } })
+    check('finding 2102: control: nothing changes in a pack somebody is reading', guardB.has() == 'iron mace', guardB.has())
+    -- The body's loot is the server's list: whatever was given, the piece lies there once.
+    reading = false
+    local sentBefore = #env.calls.events
+    local guardC = body('g3', { 'iron mace', 'gold_001' }, { ['iron mace'] = 16 })
+    actors.puppetNetActor(guardC, 'skaal')
+    actors.handlers.MP_ActorEquip({ ref = guardC, cellKey = 'skaal', slots = { [16] = 'steel longsword' } })
+    check('finding 2102: a page says nothing about it to the server', #env.calls.events == sentBefore, #env.calls.events - sentBefore)
+    local n = 0
+    for _, it in ipairs(guardC.pack) do if it.recordId == 'steel longsword' then n = n + 1 end end
+    act.isDead = function(o) return o == guardC end
+    actors.handlers.MP_ActorEquip({ ref = guardC, cellKey = 'skaal', slots = { [16] = 'long bow' } })
+    check('finding 2102: the piece is in the pack once, and a dead body is given nothing', n == 1 and guardC.has() == 'gold_001 steel longsword', guardC.has())
+    -- A friend who arrives late, or a relog: another page with another roll ends with the same weapon.
+    act.isDead = nil
+    local late = body('g4', { 'long bow' }, { ['long bow'] = 16 })
+    actors.puppetNetActor(late, 'skaal')
+    actors.handlers.MP_ActorEquip({ ref = late, cellKey = 'skaal', slots = { [16] = 'steel longsword' } })
+    check('finding 2102: who comes later sees the same weapon, whatever their page rolled', late.has() == 'steel longsword', late.has())
+    package.loaded['scripts.mp.objects'] = obs
+    wld.createObject, act.inventory, act.getEquipment, act.isDead = wasC, wasI, wasE, wasD
   end
   do -- finding 905: the server's id of a player-made piece is this engine's own record here
     local got

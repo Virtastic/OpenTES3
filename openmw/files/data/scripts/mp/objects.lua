@@ -591,6 +591,8 @@ local function isLootable(obj)
     return lootStore(obj) ~= nil
 end
 objects.isLootable = isLootable -- OT3-592: the chest:open test hook adopts only a lootable body
+-- Finding 2102: is somebody reading this pack now (a theft, a trade)? What changes in it is then told as theirs.
+function objects.packWatched(obj) return containerWatch[obj.id] ~= nil or containerOpenPending[obj.id] ~= nil end
 
 -- OT3-972: `statesOut`, when given, gets each record's units by state (recordId -> stateKey ->
 -- { n, st }: reconcile.countState), so a diff can say WHICH stack moved, not only how many.

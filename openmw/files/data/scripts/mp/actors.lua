@@ -3575,6 +3575,36 @@ actors.handlers.MP_ActorAI = function(data)
     end
 end
 
+-- Finding 2102: GEAR OUT OF A RANDOM LIST IS ROLLED BY EVERY ENGINE FOR ITSELF. The holder names what its body wears; a copy that
+-- rolled something else does not own it, waited 30 s with the whole outfit (equipWhenReady) and then kept its own: a guard
+-- with an axe on one screen, a mace on the next, and a sword where the fight is. The copy is given what it lacks. (Pages only: a
+-- private copy on the simulator has its original's pack already, less what a quest took: variants.lua copyInventory.) At its first
+-- outfit it gives up its own piece of that slot for it, so that nobody can steal what the real one never had.
+actors.dressed = {} -- refKey -> { record id -> when it was given }
+function actors.giveWorn(obj, slots)
+    local objects = require('scripts.mp.objects')
+    if objects.packWatched and objects.packWatched(obj) then return end
+    local okD, dead = pcall(types.Actor.isDead, obj)
+    if okD and dead then return end -- a body's pack is loot: the server's list decides
+    local key, now = refKeyOf(obj), core.getRealTime()
+    local given, first = actors.dressed[key], false
+    if not given then given, first = {}, true; actors.dressed[key] = given end
+    local inv, worn, named = types.Actor.inventory(obj), types.Actor.getEquipment(obj), {}
+    for _, id in pairs(slots) do named[id] = true end
+    for slot, id in pairs(slots) do
+        if type(id) == 'string' and not inv:find(id) and now - (given[id] or -10) > 2
+            and not shared.isBoundRecord(core, id) then -- a conjured piece comes and goes with its effect
+            given[id] = now
+            local ok, err = pcall(function() world.createObject(id, 1):moveInto(inv) end)
+            local own = worn[tonumber(slot) or slot]
+            if not ok then print('[mp] ' .. guard.rid(obj) .. ' cannot be given ' .. tostring(id) .. ': ' .. tostring(err))
+            else
+                if first and own and not named[own.recordId] then own:remove() end
+            end
+        end
+    end
+end
+
 actors.handlers.MP_ActorEquip = function(data)
     local obj = actorOf(data)
     -- Finding 1146: before the puppet's own script is up as well. Absent: it serves nobody (any more).
@@ -3594,6 +3624,7 @@ actors.handlers.MP_ActorEquip = function(data)
         end
         local slots = {}
         for slot, id in pairs(data.slots or {}) do slots[slot] = deps.toLocal and deps.toLocal(id) or id end -- finding 905
+        if data.ww ~= true and not mp.isSystem() then guard.step('actors.giveWorn', actors.giveWorn, obj, slots) end -- finding 2102
         pcall(function() obj:sendEvent('MP_Equip', { slots = slots }) end)
     end
 end
