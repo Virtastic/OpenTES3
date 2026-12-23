@@ -17,6 +17,8 @@
   - Strangers' quests get him at once, as before. If he stands up for a stranger, the friends who wait keep seeing the body, or he would attack the killer again.
     That lent death ends after the two hours even if they have stood there all the time (every other lent death ends when they leave).
   - The wait also holds for a friend who still has to kill him (1470) and got no credit for this kill, away from the keyboard: two game hours, not at once.
+  - **Not for the friend to whom the leader's room has been lent since** (`[rules] partyTarget`, [1802](1802-the-leader-has-killed-them-already.md)): the room was lent for the very person, and the wait held him back for two hours. For them he
+    stands up at once, and once only: the death remembers whose lent room it was (`host`), and whoever falls in the friend's own room stays down the two hours, for a kill as for a talk. With the default, "leader", no room is lent and nothing changes.
 - **Left alone:** a friend who was not there when he fell and comes later gets him at once. If the killer strikes him down again beside them, the two hours begin.
 - **Proof:** `wantedrise1470.test.ts`, six new cases on the real server; five were red on a874bcad0, the sixth (strangers without a party) holds what must not change.
   Killed three times over: down each time until the two hours are over. Once by the real clock at time scale 30: up after 241 s, and not up again in the

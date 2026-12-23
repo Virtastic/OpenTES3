@@ -1736,6 +1736,8 @@ export class WorldState {
   stillToHear?: (charId: string, recordId: string) => boolean;
   /** Finding 2450: the friends of these characters, whose kill it is, who are here and to whom it does not count (finding 1180). */
   stoodBy?: (by: readonly string[], cellKey: string) => string[];
+  /** Finding 1802: is `p` the friend this room is lent to, so that everybody there sees their world (partyphase.ts lentTo)? */
+  ownRoom?: (p: Player) => boolean;
   /** ... and it rises for `wanters`: for the others who see it (but not who is in a party with one of them) it stays dead
    *  until they have left. Returns the characters who keep it dead. */
   lendDeath?: (cellKey: string, refKey: string, others: Player[], wanters: Player[], waits: readonly Player[]) => string[]; // `waits` (2450): he comes back to them after two hours, there or not
@@ -6578,6 +6580,8 @@ export class WorldState {
         // Finding 2450: not from `by`: who has him dead already (he stood up for the one they follow, and they killed him again) is not in it.
         const mates = this.stoodBy?.(storiedCredit.map((id) => this.roster.get(id)?.charId ?? ''), cellKey) ?? [];
         if (mates.length > 0) deaths[ref.key]!.mates = mates.slice(0, MAX_HITTERS);
+        const host = mates.find((c) => { const m = this.roster.activeForChar(c); return m !== undefined && this.ownRoom?.(m) === true; });
+        if (host !== undefined) deaths[ref.key]!.host = host;
         this.noteFellNow(cellKey, ref.key);
       }
       // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
@@ -10564,9 +10568,11 @@ export class WorldState {
   }
   /** Finding 2450: THEIR OWN FRIEND KILLED HIM BESIDE THEM, and the death is not theirs (finding 1180). Whoever follows them sees their
    *  world: he stood up before his killer too, attacked again, fell again with a full pack, every few seconds for as long as they stood
-   *  there. For them he comes after the ordinary two hours; strangers' quests still get him at once. */
+   *  there. For them he comes after the ordinary two hours; strangers' quests still get him at once.
+   *  And a friend to whom the room has been lent since (finding 1802): he is what it was lent for. Once: who falls in their room (`host`)
+   *  stays down as above. */
   private waitsForHim(p: Player, d: NonNullable<CellDoc['actorDeaths']>[string]): boolean {
-    return d.mates?.includes(p.charId) === true && absGameHours(this.cells.worldM7().time) - d.atH < UNIQUE_RESET_HOURS;
+    return d.mates?.includes(p.charId) === true && (d.host === p.charId || this.ownRoom?.(p) !== true) && absGameHours(this.cells.worldM7().time) - d.atH < UNIQUE_RESET_HOURS;
   }
   /** Finding 1720: nobody has looked at his killers' body yet, and nobody holds the cell who could say what is on it: he stays down
    *  until the sim peer has it (the next 2 s passes), but for seconds only: somebody may be waiting for him (finding 1470). */

@@ -257,6 +257,24 @@ test('1802: the first friend goes without searching him: the room is the second 
   assert.deepEqual(await open(one), GEAR, 'what they came for');
 });
 
+test('2450: he stands up for the friend whose room it has become, once: who is killed again in their room, and not by them, stays down for two hours', async (t) => {
+  const { w, one, two, all } = await twoWhoNeedHim(t), sim = simulator(t, w);
+  await open(one);
+  await until(() => all.every((f) => seen(w, f) === two.charId), 'the second one\'s');
+  await until(() => sim.stoodUp() === 1, 'he stands up for the second');
+  // He attacks, the second is still not at the keyboard, and the first one strikes him down again.
+  for (let i = 1; i < 3; i++) {
+    for (const f of all) w.awake(f);
+    w.awake(two, false);
+    await settle(300);
+    die(w, [one]);
+    await settle(8000);
+    assert.deepEqual([kills(w, two), kills(w, one), seen(w, one), sim.stoodUp()], [0, 1, two.charId, i], 'not every few seconds');
+    w.server.api.world.advanceTime(2.1);
+    await until(() => sim.stoodUp() === i + 1, 'after the two hours');
+  }
+});
+
 test('1802: killed again before the first friend had looked and before he was their own: that body is not emptied for them', async (t) => {
   const { w, lead, one, two, all } = await twoWhoNeedHim(t);
   await w.walk(one, FAR); // out of the door and in again: the room is the second one's now

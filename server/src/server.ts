@@ -4486,6 +4486,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const accounts = new Set(by.flatMap((c) => { const a = roster.activeForChar(c)?.accountKey; return a ? social.partyMembers(a) : []; }));
     return roster.inWorld().filter((p) => !!p.charId && !!p.accountKey && accounts.has(p.accountKey) && !by.includes(p.charId) && cellsVisible(p.cellKey, cellKey)).map((p) => p.charId);
   };
+  world.ownRoom = (p) => partyPhaseRef?.lentTo(p) === p.accountKey; // findings 1802, 2450; no room is lent under partyTarget = "leader"
   world.lendDeath = (cellKey, refKey, others, wanters, waits) => {
     const mates = new Set(wanters.flatMap((w) => (w.accountKey ? social.partyMembers(w.accountKey) : [])));
     return others.filter((p) => {
