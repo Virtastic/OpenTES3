@@ -18,6 +18,7 @@ const cut = (from: string, to: string) => {
 };
 const T = (c: string, a: Record<string, string> = {}) => (STRINGS.en[c] ?? c).replace(/\{(\w+)\}/g, (_, k: string) => a[k] ?? '');
 
+let focused: El | null = null;
 class El {
   kids: El[] = []; id = ''; className = ''; style: Record<string, string> = {}; onclick: (() => void) | null = null; own = '';
   constructor(public tag: string) {}
@@ -27,6 +28,7 @@ class El {
   querySelector(t: string): El | null { for (const k of this.kids) { if (k.tag === t) return k; const d = k.querySelector(t); if (d) return d; } return null; }
   all(t: string): El[] { return [...(this.tag === t ? [this] : []), ...this.kids.flatMap((k) => k.all(t))]; }
   appendChild(e: El) { this.kids.push(e); return e; }
+  setAttribute() {} focus() { focused = this; }
 }
 
 /** One page load of engine `ver`; `store` is the tab's sessionStorage, kept across reloads. */
@@ -108,4 +110,10 @@ test('585: a player who was in the world reads "Disconnected", not "can\'t join"
   const q = page('a', new Map());
   q.fail('UNREACHABLE', 'could not reach the server');
   assert.notEqual(q.title(), 'Disconnected');
+});
+
+test('1942: the box takes the focus, so a player without a mouse and a screen reader have the way on', opts, () => {
+  const p = page('a', new Map());
+  p.join(); p.fail('KICKED', 'idle');
+  assert.ok(focused && p.buttons()[0] === focused, 'its first button');
 });

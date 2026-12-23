@@ -88,7 +88,7 @@ test('the refusal panel is announced to screen readers and takes focus', opts, (
   srcMatch(html, /o\.setAttribute\('aria-labelledby', 'omw-fatal-t'\); o\.setAttribute\('aria-describedby', 'omw-fatal-d'\)/);
   srcMatch(html, /h\.id = 'omw-fatal-t'/);
   srcMatch(html, /d\.id = 'omw-fatal-d'/);
-  srcMatch(html, /if \(fb\) \{ try \{ fb\.focus\(\); \}/);
+  srcMatch(html, /if \(fb\) \{ try \{ fb\.focus\([^)]*\); \}/);
   srcMatch(html, /w\.id = 'omw-gl-warn'; w\.setAttribute\('role', 'status'\)/);
 });
 

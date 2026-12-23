@@ -2309,7 +2309,7 @@ function omwStateDump(s){
      // here fixes all of them rather than eleven call sites.
      if (document.getElementById('omw-fatal') || document.getElementById('mp-error-modal')) return;
      var o = document.createElement('div');
-     o.id = 'omw-fatal';
+     o.id = 'omw-fatal'; o.omwAt = Date.now();
      // Announced: a screen reader hears the title and the sentence the moment it appears.
      o.setAttribute('role', 'alertdialog'); o.setAttribute('aria-modal', 'true');
      o.setAttribute('aria-labelledby', 'omw-fatal-t'); o.setAttribute('aria-describedby', 'omw-fatal-d');
@@ -2347,7 +2347,7 @@ function omwStateDump(s){
      o.appendChild(box);
      document.body.appendChild(o);
      var fb = box.querySelector('button');
-     if (fb) { try { fb.focus(); } catch (e) {} }
+     if (fb) { try { fb.focus({ preventScroll: true }); } catch (e) {} }
    } catch(e){}
  }
  // OT3-159 PRE-FLIGHT. Every refusal before the engine download goes through here: the same
@@ -4621,6 +4621,36 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var t = el.tagName;
      return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || el.isContentEditable === true;
    }
+   /*BOXKEYS*/
+   // Finding 1942: the page's own full-screen boxes (a session's end, a failed start, the upload, the folder chooser, the
+   // handle) had no keyboard: the guards below take Tab and send every other key to the game, and Enter opened the chat
+   // behind them. While one is up its keys are the browser's: Tab stays in the box, Enter and Space press.
+   function omwBox(doc){
+     for (var i = 0, ids = ['mp-error-modal', 'omw-fatal', 'lkhelp', 'lkwiz', 'omw-uname', 'omw-local']; i < ids.length; i++){
+       var b = doc.getElementById(ids[i]);
+       if (b && (!/^lk/.test(ids[i]) || b.classList.contains('show'))) return b;
+     }
+     return null;
+   }
+   function omwBoxKey(e, box, now){
+     var t = e.target, inside = box.contains(t);
+     e.stopImmediatePropagation();
+     if (e.type !== 'keydown' || e.isComposing || e.keyCode === 229) return;
+     // A key the player was still using in the game does not answer a box they have not read.
+     if ((e.key === 'Enter' || e.key === ' ') && !isEditable(t) && (!inside || e.repeat || now - (box.omwAt || 0) < 1000)){ e.preventDefault(); return; }
+     if (e.key === 'Tab'){
+       var f = Array.prototype.filter.call(box.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]'), function(n){ return !n.disabled && n.offsetParent !== null; });
+       var at = f.indexOf(t), to = e.shiftKey ? (at <= 0 ? f.length - 1 : -1) : (at < 0 || at === f.length - 1 ? 0 : -1);
+       if (!f.length || to >= 0) e.preventDefault();
+       if (f.length && to >= 0) f[to].focus();
+     } else if (e.key === 'Escape' && box.id === 'lkhelp') box.querySelector('#lkhelp-close').click();
+     else if (e.key === '`' && !isEditable(t)) toggleLog();
+     else if (inside && typeof t.onkeydown === 'function') t.onkeydown(e); // the handle's Enter
+   }
+   /*END BOXKEYS*/
+   ['keydown', 'keypress', 'keyup'].forEach(function(type){
+     window.addEventListener(type, function(e){ var box = e.isTrusted && omwBox(document); if (box) omwBoxKey(e, box, Date.now()); }, true);
+   });
    /*MACKEYS*/
    if (/^Mac/.test(navigator.platform || '')) (function(){
      function send(type, k){
@@ -5548,7 +5578,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              function mpErrorModal(title, msg, opts){
                killEngine(); // top-level: stop the WASM render loop + audio so it stops eating CPU
                if (document.getElementById('mp-error-modal') || document.getElementById('omw-fatal')) return;
-               var wrap = document.createElement('div'); wrap.id = 'mp-error-modal';
+               var wrap = document.createElement('div'); wrap.id = 'mp-error-modal'; wrap.omwAt = Date.now();
+               wrap.setAttribute('role', 'alertdialog'); wrap.setAttribute('aria-modal', 'true');
+               wrap.setAttribute('aria-labelledby', 'mp-error-t'); wrap.setAttribute('aria-describedby', 'mp-error-d');
                // OT3-691: the theme's message box, the same as fatalOverlay's (.omw-modal rules).
                wrap.className = 'mw omw-modal';
                wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;'
@@ -5556,8 +5588,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                var box = document.createElement('div');
                box.className = 'mw-window omw-box';
                box.innerHTML = '<div class="omw-kick">' + T('page.mperr.kicker') + '</div>'
-                 + '<h2>' + title + '</h2>'
-                 + '<p></p>';
+                 + '<h2 id="mp-error-t">' + title + '</h2>'
+                 + '<p id="mp-error-d"></p>';
                box.querySelector('p').textContent = msg; // text, never markup: a ban's reason is typed by hand
                var btn = document.createElement('button');
                // The session is usually still good (a kick, a duplicate login, an expired
@@ -5578,6 +5610,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  btn.className = 'mw-button mw-button-large'; // second: Reload is the step that fixes it
                }
                box.appendChild(btn); wrap.appendChild(box); document.body.appendChild(wrap);
+               box.querySelector('button').focus({ preventScroll: true }); // the way on (finding 1942)
              }
              // OT3-1492 ENGINE WATCH: BEGIN
              // A tab open across a deploy resumes into the new server on its OLD engine and client

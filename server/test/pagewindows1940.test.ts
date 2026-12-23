@@ -35,3 +35,32 @@ test('1941: a message box taller than the screen can be scrolled to its buttons'
   const p = css('#omw-ask p');
   assert.ok(p['overflow-y'] === 'auto' && /100vh/.test(p['max-height'] ?? ''), 'a long list scrolls above Cancel and Accept');
 });
+
+type Ev = { key: string; type: string; target: unknown; shiftKey?: boolean; repeat?: boolean; stopped: number; prevented: number; stopImmediatePropagation(): void; preventDefault(): void };
+const ev = (key: string, target: unknown, more: Partial<Ev> = {}): Ev => ({ key, type: 'keydown', target, stopped: 0, prevented: 0,
+  stopImmediatePropagation() { this.stopped++; }, preventDefault() { this.prevented++; }, ...more });
+
+test('1942: a box that ends or holds up a session has the keyboard: Tab stays in it, Enter and Space press', opts, () => {
+  const make = new Function('isEditable', 'toggleLog', `${block('BOXKEYS')}; return { omwBox, omwBoxKey };`);
+  const { omwBox, omwBoxKey } = make((t: { tagName?: string }) => t.tagName === 'INPUT', () => {});
+  let focus: unknown = null;
+  const btn = (n: string) => ({ n, disabled: false, offsetParent: {}, focus() { focus = this; } });
+  const a = btn('Reload'), b = btn('Back to your characters'), canvas = {};
+  const box = { id: 'mp-error-modal', omwAt: 0, contains: (t: unknown) => t === a || t === b, querySelectorAll: () => [a, b], classList: { contains: () => false } };
+  const doc = (id: string, el: unknown) => ({ getElementById: (i: string) => (i === id ? el : null) });
+  assert.equal(omwBox(doc('mp-error-modal', box)), box);
+  assert.equal(omwBox(doc('omw-fatal', box)), box);
+  assert.equal(omwBox(doc('lkwiz', box)), null, 'the upload is in the page all the time and shown by a class');
+  const press = (key: string, t: unknown, now = 5000, more = {}) => { const e = ev(key, t, more); omwBoxKey(e, box, now); assert.equal(e.stopped, 1, `${key} never reaches the chat or the game`); return e; };
+  assert.equal(press('Enter', a).prevented, 0, 'the button is pressed');
+  assert.equal(press(' ', b).prevented, 0);
+  assert.equal(press(' ', a, 400).prevented, 1, 'a key still being used in the game does not answer it');
+  assert.equal(press('Enter', a, 5000, { repeat: true }).prevented, 1);
+  assert.equal(press('Enter', canvas).prevented, 1);
+  press('Tab', canvas); assert.equal(focus, a, 'Tab finds the box');
+  press('Tab', b); assert.equal(focus, a, 'and stays in it');
+  press('Tab', a, 5000, { shiftKey: true }); assert.equal(focus, b);
+  assert.equal(press('Tab', a).prevented, 0, 'between its buttons the browser goes by itself');
+  // Before the guards that take Tab and the engine's focus, on the same node.
+  assert.ok(html.indexOf('omwBoxKey(e, box, Date.now())') < html.indexOf("if (e.key === 'Tab'){ e.preventDefault(); return; }"));
+});
