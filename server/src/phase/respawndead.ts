@@ -15,8 +15,9 @@ import { without } from './layers';
 /** Vanilla's fCorpseRespawnDelay, in game hours. */
 export const RESPAWN_DEAD_HOURS = 72;
 
-/** `was` (finding 1956): a lent death only: what the character's own quests had left on the actor (a thing given or taken, a place). */
-export interface RespawnDue { cell: string; atH: number; was?: Fact }
+/** `was` (finding 1956): a lent death only: what the character's own quests had left on the actor (a thing given or taken, a place).
+ *  `home` (finding 2230): the same for the cell he lives in, when he died in another: he is dead there as well (finding 1468). */
+export interface RespawnDue { cell: string; atH: number; was?: Fact; home?: { cell: string; was: Fact } }
 
 export interface RespawnDeadDeps {
   respawns(recordId: string): boolean;
@@ -27,6 +28,7 @@ export interface RespawnDeadDeps {
   near(charId: string, cellKey: string): boolean;
   due(charId: string): Record<string, RespawnDue> | undefined;
   setDue(charId: string, refKey: string, d: RespawnDue | undefined): void;
+  homeOf?(refKey: string): string | undefined;
 }
 
 export class RespawnDead {
@@ -46,10 +48,19 @@ export class RespawnDead {
    *  Finding 1956: called BEFORE the `dead` fact is written, which ends every layer below it: what lay there comes back with him. */
   loan(charIds: string[], cellKey: string, refKey: string): void {
     for (const c of charIds) {
-      const now = this.deps.facts(c, cellKey)?.[refKey];
-      const was = now?.t === 'dead' ? this.deps.due(c)?.[refKey]?.was : without(now, 'forked');
-      this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH(), ...(was ? { was } : {}) });
+      const now = this.deps.facts(c, cellKey)?.[refKey], due = this.deps.due(c)?.[refKey];
+      const was = now?.t === 'dead' ? due?.was : without(now, 'forked');
+      const home = now?.t === 'dead' ? due?.home : this.atHome(c, cellKey, refKey, due !== undefined);
+      this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH(), ...(was ? { was } : {}), ...(home ? { home } : {}) });
     }
+  }
+
+  /** What lies on him at home, his own earlier death too (`passing`: one that would have ended by itself does not come back for good). */
+  private atHome(charId: string, cellKey: string, refKey: string, passing: boolean): RespawnDue['home'] {
+    const cell = this.deps.homeOf?.(refKey);
+    if (cell === undefined || cell === cellKey) return undefined;
+    const was = without(this.deps.facts(charId, cell)?.[refKey], 'forked');
+    return was && !(was.t === 'dead' && passing) ? { cell, was } : undefined;
   }
 
   /** The 2 s pass. Returns how many stood up. */
@@ -64,6 +75,7 @@ export class RespawnDead {
         this.deps.setDue(p.charId, refKey, undefined);
         if (!dead) continue; // a staff reset, or a quest's own fact since
         this.deps.writeFacts([p.charId], d.cell, refKey, d.was);
+        if (d.home && this.deps.facts(p.charId, d.home.cell)?.[refKey] === undefined) this.deps.writeFacts([p.charId], d.home.cell, refKey, d.home.was); // finding 2230
         log('info', 'phase.respawned', { charId: p.charId, cellKey: d.cell, refKey });
         n++;
       }

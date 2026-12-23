@@ -4170,6 +4170,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-1063 finding 497: a Respawn-flagged quest actor comes back in its killer's own world.
   const respawnDead = new RespawnDead({
     respawns: (id) => contentTable.respawnQuestActors.has(id.toLowerCase()),
+    homeOf: (refKey) => contentTable.actorHome(refKey), // finding 2230
     nowH: () => absGameHours(cellStore.worldM7().time),
     online: () => roster.inWorld(),
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],

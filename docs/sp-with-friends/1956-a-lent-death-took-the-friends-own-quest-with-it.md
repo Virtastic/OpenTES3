@@ -14,7 +14,7 @@
   death was written the same way, and when it ended the whole record of that person was cleared.
 - **Fix (OT3-3251):** the loan remembers what lay there (`was` in `respawnDue`) before the death is written, and puts it back when it ends. An
   older server reads the same file and leaves `was` alone.
-- **Not covered:** somebody lured over the border of their own outdoor cell and killed there: the record at home is still cleared (`deadAtHome`).
+- **Covered since:** somebody lured over the border of their own outdoor cell and killed there: finding [2230](2230-a-lent-death-over-the-border.md).
 - **Proof:** `server/test/lentdeath1956.test.ts` on the real server with made-up tables: moved, given a thing, moved and taken a thing from.
   All three failed before the fix. 135 neighbouring tests (1180, 1470, 1468, 1721, private fights) pass with it. No retail quest has been played for it, and nothing in a browser.
 - **Ships with:** a peer image build (server only). No engine rebake.

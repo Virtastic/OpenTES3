@@ -47,3 +47,31 @@ for (const [what, had] of Object.entries(DID)) {
     assert.equal(fact(w, a)?.t, 'dead', 'and he stays dead for Avis');
   });
 }
+
+// Finding 2230: THE SAME, WHERE HE LIVES. Lured over the border and killed there, he is dead at home as well (finding 1468): what the friend's
+// quest had done to him is filed at home, and that is where it was lost. Killed at home by Brannoc long ago, he stood there again.
+const HOME = '1,0';
+for (const [what, had] of Object.entries<Fact>({ 'moved within his home': { ...PLACE, cell: HOME }, 'given a thing': DID['given a thing']!, 'killed at home long ago': { t: 'dead' } })) {
+  test(`finding 2230: killed in the next cell: whom the friend's own story had ${what} is that at home again when the lent death ends`, async (t) => {
+    const w = await groupWorld(t, {}, { [HOME]: { 'c:50:0': { id: 'boss', ops: ['enable', 'disable'], stages: ['tg_job:10'] } } }, { ...TABLES, 'actor-homes.json': { [HOME]: { 'c:50:0': 1 } } });
+    const at = (f: Friend, cell: string) => w.server.world.viewerFacts?.(f.charId, cell)?.[X];
+    const a = await w.join('Avis'), b = await w.join('Brannoc');
+    w.party(a, b);
+    await journal(a, 'fg_kill', 10);
+    await journal(b, 'tg_job', 10);
+    w.server.phases.change(b.charId, HOME, () => setFact(w.server.playerStore, b.charId, HOME, X, had));
+    await settle(300);
+    w.blow(a, 50, 'boss');
+    await until(() => w.server.forks.size === 1, 'the fight started');
+    const sim = w.server.roster.inWorld().find((p) => p.system === true)!.id;
+    w.peer.sendEvent('ActorDeath', { cellKey: CELL, epoch: w.epoch, ref: contentRef(50), vphase: w.server.forks.all()[0]!.phase, deathNo: 1, killerPlayerId: sim, killedRecordId: 'boss', hitters: [a.id] });
+    await until(() => w.server.forks.size === 0, 'the fight is over');
+    await settle(200);
+    assert.deepEqual([at(a, CELL)?.t, at(b, CELL)?.t, at(a, HOME)?.t, at(b, HOME)?.t], ['dead', 'dead', 'dead', 'dead'], 'dead for both, there and at home');
+    await w.walk(b, FAR);
+    await until(() => at(b, CELL)?.t !== 'dead', 'the lent death ends');
+    assert.equal(at(b, CELL), undefined);
+    assert.deepEqual(at(b, HOME), had, 'at home as Brannoc\'s own story had left him');
+    assert.equal(at(a, HOME)?.t, 'dead', 'and he stays dead for Avis');
+  });
+}
