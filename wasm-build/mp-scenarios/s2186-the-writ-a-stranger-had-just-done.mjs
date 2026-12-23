@@ -31,8 +31,8 @@ export const SPOTS = { a: { x: 90, y: -50, z: -18 }, b: WRITS.yurt.at, c: { x: 8
 export const WRIT = WRITS.yurt;
 export const managedPeer = true;
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
-// The bots carry no content list and share one address (as s216).
-export const serverRules = '\n[content]\nenforce = "off"\n\n[limits]\nmaxConnsPerIp = 64\nloginPerMinPerIp = 100000\n';
+// The bots carry no content list (as s216).
+export const serverRules = '\n[content]\nenforce = "off"\n';
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 14 * 60_000; // three boots included; the play itself is about 5 minutes
 const tallyOf = (t) => (t?.rec === WRIT.npc ? t.n : 0); // killTally: the last count the page was told
