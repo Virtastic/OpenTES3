@@ -3521,3 +3521,9 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Sentences for "Looks" and a list of what may come back were sent to the author of the release notes (OT3-2127), who waits for a yes or no per line before 24 December, 09:00 UTC.
 - Next: the pictures of the release build, Arrille's candles first, then the sea on mid.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 350 (what moves that should not)
+
+- `what-moves.md` (new): twelve things that move on the screen, ranked. Found by reading: shadow edges shiver while one stands still, because every look scenario stops the clock (finding 2162, OT3-3264, merged `64f30c14c`); size of the step computed.
+- Next: tonight's pictures, Arrille's candles first, then the sea on mid; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
