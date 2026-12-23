@@ -3032,6 +3032,20 @@ function omwPinnedUserSettings(txt, webgpu){
   });
   return { txt: out.join('\n'), removed: removed };
 }
+function omwSavedChain(txt, off){
+  // Finding 2083: the F2 window saves the whole list of effects, and it won over the server's [fx] off list and over the
+  // lighter start after the graphics memory ran out. A saved list with an effect that is off goes: the page's own holds.
+  var name = { ssao: ['ssao'], godrays: ['godrays'], bloomlinear: ['bloom', 'hdr'] }, section = '', was = '';
+  var out = String(txt || '').split('\n').filter(function(line){
+    var h = /^\s*\[([^\]]+)\]/.exec(line), kv = /^\s*chain\s*=\s*(.*?)\s*$/.exec(line);
+    if (h) section = h[1].trim();
+    if (h || !kv || section !== 'Post Processing') return true;
+    var hit = kv[1].split(',').some(function(t){ return (name[t.trim()] || []).some(function(e){ return off.indexOf(e) >= 0; }); });
+    if (hit) was = kv[1];
+    return !hit;
+  });
+  return { txt: out.join('\n'), was: was };
+}
 function omwNoAutosave(txt){ // finding 2080: without the player's own [Saves] autosave, online
   var section = '';
   return String(txt || '').split('\n').filter(function(line){
@@ -7115,6 +7129,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    if (nS !== tS) { FS.writeFile(ucfgS, nS); append('[cfg] saved autosave dropped (online)'); }
                  }
                } catch(e){ append('[cfg autosave err] '+e,'err'); }
+               // Finding 2083: a saved list of effects with one in it that is switched off for this start.
+               try {
+                 var ucfgC = __userRoot + '/config/openmw/settings.cfg';
+                 if (__fxOff.length && FS.analyzePath(ucfgC).exists) {
+                   var ch = omwSavedChain(FS.readFile(ucfgC, {encoding:'utf8'}), __fxOff);
+                   if (ch.was) { FS.writeFile(ucfgC, ch.txt); append('[cfg] saved effects dropped (' + ch.was + '), off: ' + __fxOff.join(',')); }
+                 }
+               } catch(e){ append('[cfg chain err] '+e,'err'); }
                // Finding 2079: a saved viewing distance no tier has, or one the last run died with.
                try {
                  var ucfgV = __userRoot + '/config/openmw/settings.cfg';
