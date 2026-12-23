@@ -99,13 +99,17 @@ export function waitAt(step, next, { parked = false } = {}) {
   return stirs(next) ? 'home' : 'next';
 }
 
+/** Where a step is played. A script step names no place of its own: it is where the first one has to die for it, or the thing
+ *  or person is that its script waits for. One that only asks who comes near has none: the friend would set it off. */
+export const stepPlace = (step) => [step, (step?.seams ?? []).find((s) => s.k === 'dead'), step?.falls?.[0], step?.reach?.touch || step?.reach?.strike ? step.reach : null]
+  .find((x) => x?.cell && Array.isArray(x.pos)) ?? null;
 /** A friend in the party goes along to the step the other plays, and is credited there or plays it after: not
  *  where somebody speaks to whoever arrives, or waits at one of several places, and not to a death that begins the
  *  quest: the friend has no quest to be credited in, and stands before a body that is not theirs (finding 1180). */
-export const comesAlong = (step, begins = false) => !!step?.cell && Array.isArray(step.pos) && !(begins && deadly(step))
+export const comesAlong = (step, begins = false) => !!stepPlace(step) && !(begins && deadly(step))
   && !(step.forced || step.firstTalk || step.helloGreets || step.forceGreets || step.spots);
 /** Does somebody have to die for this step? */
-export const deadly = (step) => step?.act === 'kill' || (step?.seams ?? []).some((s) => s.k === 'dead');
+export const deadly = (step) => step?.act === 'kill' || !!step?.falls || !!step?.reach?.strike?.dead || (step?.seams ?? []).some((s) => s.k === 'dead');
 /** Did the server credit `name` with this stage (quests.ts creditParty)? Its line is there before the page knows. */
 export const creditedIn = (text, name, quest, stage) => String(text ?? '').split('\n').some((l) => l.includes('"quest.party_credit"')
   && l.includes(`"to":${JSON.stringify(name)}`) && l.includes(`"index":${stage},`) && lower(/"questId":"([^"]*)"/.exec(l)?.[1]) === lower(quest));

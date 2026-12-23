@@ -8,7 +8,7 @@
 // people, the clock and the files. QUESTBOT.md "The fast matrix".
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { DeathTally, SeatPlay, actorsOf, comesAlong, countedShort, creditedIn, deadly, diedPrivately, fell, logExcerpt, needs, nextBundle, pack, paidAlike, readResults, gpuNotes, keepGpu, saveAttempt, severalOf, sharedVictims, strays, waitAt, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
+import { DeathTally, SeatPlay, actorsOf, comesAlong, countedShort, creditedIn, deadly, diedPrivately, fell, logExcerpt, needs, nextBundle, pack, paidAlike, stepPlace, readResults, gpuNotes, keepGpu, saveAttempt, severalOf, sharedVictims, strays, waitAt, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
 import { keepAliveHp, questOf, splitWhy, stepPassed } from './_qmrun.mjs';
 import { Blocked, PACE, goTo, pageSays, playStep, verdictOf } from './s710-quest-matrix.mjs';
 import { closeAll, countOf, stageOf } from './_dialogue.mjs';
@@ -24,6 +24,18 @@ async function heal(c) {
 }
 const valueIn = (j, quest) => Number(Object.entries(j ?? {}).find(([q]) => q.toLowerCase() === quest)?.[1] ?? NaN);
 const whereIs = async (c) => { try { const d = JSON.parse(String(await c.eval('JSON.stringify({ c: String(window.omw.state.cell || "").toLowerCase(), p: window.omw.state.pose || "null" })'))), p = JSON.parse(d.p); return { cell: d.c, pos: p && [p.x, p.y, p.z].map(Math.round) }; } catch { return null; } };
+/** Are both in one room? Waits up to `ms` for it. Whoever is on the way out of it is not in it (`qmGoing`: bm_skaalattack 30, the friend's
+ *  page still named the hall they were leaving, and the first wolf counted for the leader alone); whoever has only just come in is given a
+ *  moment, for the page knows its new room before the server does. */
+async function inOneRoom(c, o, sleep, ms) {
+  for (let end = Date.now() + ms, looks = 0, waited = false; ; await sleep(100)) {
+    const same = !o.qmGoing && (await whereIs(o))?.cell === (await whereIs(c))?.cell && !o.qmGoing;
+    looks = same ? looks + 1 : 0;
+    if (same && (!waited || looks >= 8)) return true;
+    if (Date.now() > end) return same;
+    waited = true;
+  }
+}
 /** The leader does not strike or speak before the friend has come after them into the room: whoever is a door behind has no share
  *  in a death or a stage (finding 693: the server is right; fg_rathunt's rats are in two rooms). Returns what puts `c` back. */
 export function waitsFor(c, o, sleep, { ms = 25_000, say = () => {} } = {}) {
@@ -31,8 +43,7 @@ export function waitsFor(c, o, sleep, { ms = 25_000, say = () => {} } = {}) {
   let alone = false;
   c.cmd = async (line, ...rest) => {
     if (!alone && /^(?:hitn|hitnfat|castspellat|activate|bot:(?:talk|topic|choice)):/.test(String(line))) {
-      const end = Date.now() + ms, together = async () => (await whereIs(o))?.cell === (await whereIs(c))?.cell;
-      for (;;) { alone = !(await together()); if (!alone || Date.now() > end) break; await sleep(100); }
+      alone = !(await inOneRoom(c, o, sleep, ms));
       if (alone) say(`${o.name} did not come after ${c.name} in ${ms / 1000} s: this step goes on without them`);
     }
     return cmd.call(c, line, ...rest);
@@ -234,10 +245,10 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       if (party && leader) {
         (st.began ??= {})[k] = logAt;
         // Both stand at the first place of the step before anything is said or struck: who comes after a death has no share in it.
-        const spot = (step.seams ?? []).find((s) => s.k === 'dead' && s.cell && s.pos) ?? step;
+        const spot = (step.seams ?? []).find((s) => s.k === 'dead' && s.cell && s.pos) ?? stepPlace(step) ?? step;
         if (comesAlong(step, k === 0)) {
           await travel(my, c, cells, spot.cell, spot.pos, 0).catch(() => {});
-          for (const end = Date.now() + 25_000; Date.now() < end && (await whereIs(o))?.cell !== (await whereIs(c))?.cell;) await ctx.sleep(200);
+          await inOneRoom(c, o, ctx.sleep, 25_000);
         } else if (k === 0 && deadly(step)) { // nobody beside it: who is near holds the body, and would have to leave first
           for (const end = Date.now() + 25_000; Date.now() < end && (await whereIs(o))?.cell !== HOME.cell;) await ctx.sleep(200);
         }
@@ -262,7 +273,11 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         if (!credited && !leader) st.missed = [];
         const short = credited && st.purse[k] > 0 ? Math.min(10, Math.ceil(st.purse[k] / 100)) : 0;
         for (let i = 0; i < short; i++) await c.cmd('give:gold_100').catch(() => {}); // the stage is credited, the money is not: a player has some
-        const got = credited ? { seams: [`CREDITED ${step.stage} by ${o.name}'s step${short ? `; ${short * 100} gold given, as the step paid the other ${st.purse[k]}` : ''}`] } : await playOne(my, c, cells, plan, need.length || shared.length ? { ...step, seams: [...need, ...(step.seams ?? [])].filter((s) => !shared.includes(s) && !(s.k === 'dead' && (kills[who].get(String(s.npc).toLowerCase()) ?? 0) >= (s.n ?? 1))) } : step, who === 0 ? 0 : Math.PI);
+        const got = credited ? { seams: [`CREDITED ${step.stage} by ${o.name}'s step${short ? `; ${short * 100} gold given, as the step paid the other ${st.purse[k]}` : ''}`] } : await playOne(my, c, cells, plan, need.length || shared.length ? { ...step, seams: [...need, ...(step.seams ?? [])].filter((s) => !shared.includes(s) && !(s.k === 'dead' && (kills[who].get(String(s.npc).toLowerCase()) ?? 0) >= (s.n ?? 1))) } : step, who === 0 ? 0 : Math.PI).catch((e) => {
+          // The server's credit came a moment after this step was begun, and the speaker is a stage further on (bm_skaalattack 50).
+          if (e instanceof Blocked && party && !leader && creditedIn(logFrom(st.began?.[k] ?? logAt), c.name, questOf(plan), step.stage)) return { seams: [`CREDITED ${step.stage} by ${o.name}'s step, while it was being played`] };
+          throw e;
+        });
         r.seams.push(...got.seams);
         clean = paidAlike(got.seams);
         r.stage = step.stage ?? r.stage;
@@ -371,6 +386,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
     };
 
     const act = async (who) => {
+      const go = async (...to) => { const c = chars[who]; c.qmGoing = true; try { return await travel(my, c, cells, ...to, who ? Math.PI : 0); } finally { c.qmGoing = false; } };
       let ahead = null, with_ = '', healed = 0, stirred = 0;
       while (!seat.over && !broken && !halt) {
         const late = timeUp() && seat.rows.every((r) => r.lead === null || r.done);
@@ -391,18 +407,18 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
           // victim is dead by now, or the speaker gone (Bedal Alen, warned, has left). A companion is fetched again by the next step.
           const where = party && !withUs && !book.get(mineNext.plan.id)?.passing ? 'home' : waitAt(steps[mineNext.at[who] - 1], next, { parked: parked(mineNext) });
           const spot = where === 'next' ? next : where === 'home' ? HOME : null;
-          if (spot) await travel(my, chars[who], cells, spot.cell, spot.pos, who ? Math.PI : 0).catch(() => {});
+          if (spot) await go(spot.cell, spot.pos).catch(() => {});
         }
         // They go together: where the step is, and before that wherever the other goes for it (a victim in another cell).
         if (step && comesAlong(step, theirs.at[who] === 0)) {
-          const at = await whereIs(chars[1 - who]), place = at?.cell && at.pos ? at : { cell: String(step.cell).toLowerCase(), pos: step.pos };
+          const at = await whereIs(chars[1 - who]), its = stepPlace(step), place = at?.cell && at.pos ? at : { cell: String(its.cell).toLowerCase(), pos: its.pos };
           if (ahead !== step || (place.cell !== with_ && place.cell !== HOME.cell)) {
-            const first = ahead !== step && (step.seams ?? []).every((s) => !s.cell || !s.pos), to = first ? { cell: step.cell, pos: step.pos } : place;
+            const first = ahead !== step && (step.seams ?? []).every((s) => !s.cell || !s.pos), to = first ? { cell: its.cell, pos: its.pos } : place;
             ahead = step; with_ = String(to.cell).toLowerCase();
-            if ((await whereIs(chars[who]))?.cell !== with_) await travel(my, chars[who], cells, to.cell, to.pos, who ? Math.PI : 0).catch(() => {});
+            if ((await whereIs(chars[who]))?.cell !== with_) await go(to.cell, to.pos).catch((e) => log(`  (${theirs.plan.id} ${step.stage ?? step.act}: ${chars[who].name} could not come to "${to.cell}": ${String(e.message).slice(0, 300)})`));
           }
         }
-        if (step && theirs.at[who] === 0 && deadly(step) && ahead !== step) { ahead = step; if ((await whereIs(chars[who]))?.cell !== HOME.cell) await travel(my, chars[who], cells, HOME.cell, HOME.pos, who ? Math.PI : 0).catch(() => {}); }
+        if (step && theirs.at[who] === 0 && deadly(step) && ahead !== step) { ahead = step; if ((await whereIs(chars[who]))?.cell !== HOME.cell) await go(HOME.cell, HOME.pos).catch(() => {}); }
         // Party credit asks for a friend at the keyboard within 5 minutes (quests.ts PARTY_CREDIT_AFK_MS): a real key, now and then.
         if (party && Date.now() - stirred > 90_000) { stirred = Date.now(); await chars[who].keyHold?.(W, 250).catch(() => {}); }
         if (Date.now() - healed > 1_000) { healed = Date.now(); await heal(chars[who]); }

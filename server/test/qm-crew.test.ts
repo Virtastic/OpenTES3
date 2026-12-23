@@ -311,6 +311,13 @@ test('OT3-2809: a party: the leader neither strikes nor speaks in the next room 
   await a.cmd('hitn:rat:1000'); await a.cmd('hitn:rat:1000'); await a.cmd('topics');
   back();
   assert.equal(said.length, 1, 'one who never comes is waited for once, and it is said');
+  // On the way out the page still names the room they leave (bm_skaalattack 30): that is not "there".
+  b.cell = 'cellar'; (b as Any).qmGoing = true;
+  setTimeout(() => { b.cell = 'home'; }, 10); setTimeout(() => { b.cell = 'cellar'; (b as Any).qmGoing = false; }, 30);
+  const t0 = Date.now(), again = waitsFor(a, b, sleep, { ms: 2_000 });
+  await a.cmd('hitn:wolf:1000');
+  again();
+  assert.ok(Date.now() - t0 >= 28 && b.cell === 'cellar', `the blow waits for the friend who is just leaving (${Date.now() - t0} ms)`);
 });
 
 test('OT3-2809: a party of which nobody is ever credited stops after ten plans, and the server\'s line is waited for', { skip }, async () => {
@@ -326,6 +333,15 @@ test('OT3-2809: a death that begins the quest is each one\'s own: the friend doe
   const { comesAlong } = await load('_qmfast.mjs');
   const kill = { act: 'kill', stage: 1, npc: 'x', cell: 'c', pos: [0, 0, 0] };
   assert.deepEqual([comesAlong(kill), comesAlong(kill, true), comesAlong({ ...kill, act: 'talk' }, true), comesAlong({ ...kill, act: 'talk', firstTalk: true })], [true, false, true, false]);
+  // A script step has no place of its own (since 609236ef6): eb_pest 35 is where its rats are, co_10 30 where its spriggans are,
+  // a1_2 7 where the cube lies. Before, the leader killed eb_pest's ten rats 20 ms after the line, with the friend still upstairs.
+  const at = { cell: 'c', pos: [0, 0, 0] }, script = (x: object) => ({ act: 'script', stage: 35, script: 's', seams: [], ...x });
+  const steps = [script({ seams: [{ k: 'dead', npc: 'rat', n: 10, ...at }], reach: { npc: 'y', ...at } }), script({ falls: [{ npc: 'z', n: 3, ...at }] }), script({ reach: { npc: 'cube', touch: true, ...at } }),
+    script({ reach: { npc: 'w', strike: { dead: true }, ...at } })];
+  assert.deepEqual(steps.map((s) => comesAlong(s)), [true, true, true, true]);
+  assert.deepEqual(steps.map((s) => comesAlong(s, true)), [false, false, true, false], 'a death that begins the quest stays each one\'s own');
+  assert.equal(comesAlong(script({ reach: { npc: 'v', ...at } })), false, 'a script that runs on whoever comes near: the friend would set it off');
+  assert.equal(comesAlong(script({})), false);
 });
 
 test('another character\'s quest in this journal is named with who was playing it', { skip }, async () => {
@@ -519,4 +535,23 @@ test('OT3-2599: a character that has played another plan starts the next without
   const r = await crew([plan('a'), plan('b')], tmpDir('qmcrew-'), { seats: 1, launch: async (n: string) => { const c = new Toy(n), cmd = c.cmd.bind(c); c.cmd = async (x: string) => { sent.push(`${c.played.length} ${x}`); await cmd(x); }; return c; } });
   assert.equal(r.file('b').attempts.length, 1);
   assert.deepEqual(sent.filter((x) => x.endsWith('bounty:0')).length, 1, 'once, before the second plan\'s first step');
+});
+
+test('OT3-2809: a credit that comes while the friend has begun the step is a credit, not a stop (bm_skaalattack 50)', { skip }, async () => {
+  const { Blocked } = await load('s710-quest-matrix.mjs'), l = logged(), p = three('p', at('hall'), at('hall'));
+  const run = (late: boolean, led = '') => pairOf([p], {}, () => {}, { mode: 'party', together: async () => {}, travel: async (_: unknown, c: Toy, __: unknown, cell: string) => { c.cell = cell; },
+    playOne: async (_: unknown, c: Toy, __: unknown, q: Plan, s: Step) => {
+      if (s.stage === 20) led ||= c.name; // the leader is there first
+      if (s.stage === 20 && c.name !== led) {
+        if (late) l.say({ level: 'info', event: 'quest.party_credit', questId: q.id, index: 20, from: 'x', to: c.name });
+        c.journal[q.id] = 20;
+        throw new Blocked('"been infected" was answered by INFO 1, the plan wants 2');
+      }
+      c.journal[q.id] = s.stage;
+      return { seams: [] };
+    } }, l.ctx);
+  const friend = async (late: boolean) => (await run(late)).file('p', 'party').row.b;
+  const with_ = await friend(true);
+  assert.ok(!with_.blocked && with_.seams.some((x: string) => /^CREDITED 20 .* while it was being played$/.test(x)), JSON.stringify(with_));
+  assert.equal((await friend(false)).blockedAt, 20, 'without the server\'s line it stays a stop');
 });
