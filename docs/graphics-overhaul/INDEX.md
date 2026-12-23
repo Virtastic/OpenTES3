@@ -9,6 +9,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 **What most laptops really get (high with limits, not medium), who lands on which tier, and the numbers worth changing: [`what-most-laptops-get.md`](what-most-laptops-get.md)** (pass 359).
 
+**For the release notes, one page: what a player sees on low, a laptop, medium and high: [`what-a-player-sees.md`](what-a-player-sees.md).**
 **Solstheim and Mournhold, what is new (closed early for the release): [`expansions-solstheim-mournhold.md`](expansions-solstheim-mournhold.md)** (pass 361).
 **Rain, thunder, ash and blight on those laptops, with friends, and what to mend first in January: [`weather-on-most-laptops.md`](weather-on-most-laptops.md)** (pass 360).
 
