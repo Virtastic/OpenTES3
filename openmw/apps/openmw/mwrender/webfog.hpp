@@ -35,6 +35,17 @@ namespace MWRender::WebFog
         return r;
     }
 
+    // OT3-2729: how much nearer a room's fog has to stand, as a factor on its start and end. A room's fog ends at 7168 (OT3-1194)
+    // whatever is drawn, but the far plane may stand nearer: the dynamic view distance halves itself on a slow machine (4096 on
+    // low), and the slider goes lower still. Everything from `fadeStart` (0.9) of the view distance on is blended into the fog
+    // colour in the last tenth, so a far wall in thin fog got a flat patch with hard edges. The fog now ends where that blend
+    // starts, as the land's does, and as the original's rooms end theirs at the view distance. 1 whenever the fog ends before that.
+    inline float roomFogScale(float end, float viewDistance, float fadeStart)
+    {
+        const float reach = viewDistance * fadeStart;
+        return reach > 0.0f && end > reach ? reach / end : 1.0f;
+    }
+
     // OT3-1047: the view distance the land fog is clipped to GLIDES. The dynamic view distance
     // (viewdistctl.lua) steps by 1024 units and the culling distance steps with it, but the fog
     // clipped to the live distance moved its whole band in one frame, so the far land (and the far

@@ -1036,6 +1036,9 @@ namespace MWRender
 
         updateWaterLook(paused ? 0.f : dt, mCamera->getPosition());
 
+        // OT3-2729: the nearer of the two: a step down moves the far plane at once and the fog over 1.5 s.
+        mFog->setRoomReach(mFogViewDistance.mInit ? std::min(mFogViewDistance.mCur, mViewDistance) : mViewDistance,
+            mSkyBlending ? Settings::fog().mSkyBlendingStart.get() : 1.f);
         float fogStart = mFog->getFogStart(isUnderwater);
         float fogEnd = mFog->getFogEnd(isUnderwater);
 

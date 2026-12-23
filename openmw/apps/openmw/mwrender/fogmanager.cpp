@@ -143,14 +143,22 @@ namespace MWRender
         return isUnderwater ? osg::Vec4f(0.f, 0.f, 1800.f, 0.f) : mAerialHaze;
     }
 
+    void FogManager::setRoomReach(float viewDistance, float fadeStart)
+    {
+#ifdef __EMSCRIPTEN__
+        // Not where a weather's fog stands (outdoors, and Mournhold under its sky): distantLandFog clips that one.
+        mRoomScale = mExterior ? 1.f : WebFog::roomFogScale(mLandFogEnd, viewDistance, fadeStart);
+#endif
+    }
+
     float FogManager::getFogStart(bool isUnderwater) const
     {
-        return isUnderwater ? mUnderwaterFogStart : mLandFogStart;
+        return isUnderwater ? mUnderwaterFogStart : mLandFogStart * mRoomScale;
     }
 
     float FogManager::getFogEnd(bool isUnderwater) const
     {
-        return isUnderwater ? mUnderwaterFogEnd : mLandFogEnd;
+        return isUnderwater ? mUnderwaterFogEnd : mLandFogEnd * mRoomScale;
     }
 
     osg::Vec4f FogManager::getFogColor(bool isUnderwater) const

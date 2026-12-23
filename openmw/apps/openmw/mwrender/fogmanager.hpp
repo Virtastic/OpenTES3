@@ -42,7 +42,11 @@ namespace MWRender
         // (SceneUtil::WebClamps::interiorFogBoost); 1 for exteriors. Set before configure(viewDistance, cell).
         void setInteriorFogBoost(float boost) { mInteriorFogBoost = boost; }
 
+        /// OT3-2729: every frame: a room's fog ends before the far plane's blend begins (WebFog::roomFogScale).
+        void setRoomReach(float viewDistance, float fadeStart);
+
     private:
+        float mRoomScale = 1.f;
         float mLandFogStart;
         float mLandFogEnd;
         float mUnderwaterFogStart;

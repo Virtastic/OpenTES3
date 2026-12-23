@@ -75,3 +75,30 @@ test('the engine wires the glide: the Lua binding, the rendering manager and the
   srcMatch(rm, /mFog->configure\(mFogViewDistance\.mInit \? mFogViewDistance\.mCur : mViewDistance, fogDepth/);
   srcMatch(rm, /mProjection|updateProjectionMatrix\(\)/); // culling still steps through the projection
 });
+
+test('OT3-2729: a room fades into its fog before the far plane does it in the last tenth, and only where the far plane stands nearer', opt, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'roomfog-'));
+  writeFileSync(join(dir, 'r.cpp'), `#include "${hpp}"
+#include <cstdio>
+int main(){ const float all[] = {24576.f, 12288.f, 8192.f, 6144.f, 4096.f, 3600.f, 0.f}; for (float vd : all) std::printf("%.4f\\n", MWRender::WebFog::roomFogScale(7168.f, vd, 0.9f)); }\n`);
+  const cc = spawnSync(process.env['CXX'] || 'c++', ['-std=c++17', '-o', join(dir, 'r'), join(dir, 'r.cpp')], { encoding: 'utf8' });
+  if (cc.error) return;
+  assert.equal(cc.status, 0, `webfog.hpp compiles: ${cc.stderr}`);
+  const k = spawnSync(join(dir, 'r'), [], { encoding: 'utf8' }).stdout.trim().split('\n').map(Number);
+  assert.deepEqual(k.slice(0, 3), [1, 1, 1], 'no tier at its own view distance changes');
+  assert.equal(k[6], 1);
+  // fog.glsl: the room's fog, then the far plane's blend into the same colour. How much of a wall's own colour is left at d?
+  const left = (d: number, density: number, vd: number, scale: number) => {
+    const end = 7168 * scale, start = 7168 * (1 - density) * scale, blend = Math.min(1, Math.max(0, (vd - d) / (vd * 0.1)));
+    return (1 - Math.min(1, Math.max(0, (d - start) / (end - start)))) * blend * blend;
+  };
+  for (const [i, vd] of [[3, 6144], [4, 4096], [5, 3600]] as const) for (const density of [0.25, 0.5, 1]) {
+    const steep = (scale: number) => { let m = 0; for (let d = 100; d <= vd; d += 10) m = Math.max(m, left(d - 100, density, vd, scale) - left(d, density, vd, scale)); return m; };
+    assert.ok(steep(k[i]!) < steep(1), `${vd}, density ${density}: the steepest 100 units are softer (${steep(1).toFixed(2)} -> ${steep(k[i]!).toFixed(2)})`);
+    assert.ok(left(vd * 0.9, density, vd, k[i]!) < 1e-3, `${vd}, density ${density}: nothing is left for the hard blend`);
+  }
+  const fm = readFileSync(join(root, 'openmw/apps/openmw/mwrender/fogmanager.cpp'), 'utf8');
+  srcMatch(fm, /mRoomScale = mExterior \? 1\.f : WebFog::roomFogScale\(mLandFogEnd, viewDistance, fadeStart\);/);
+  srcMatch(fm, /mUnderwaterFogStart : mLandFogStart \* mRoomScale;[\s\S]*mUnderwaterFogEnd : mLandFogEnd \* mRoomScale;/);
+  srcMatch(readFileSync(join(root, 'openmw/apps/openmw/mwrender/renderingmanager.cpp'), 'utf8'), /mFog->setRoomReach\([\s\S]{0,220}?float fogStart = mFog->getFogStart/);
+});
