@@ -878,6 +878,8 @@ export const metrics = {
   // OT3-1793: WebGPU [telemetry] windows that carry the health fields (kind="all") and those with a miss.
   clientRenderHealthWindows: reg(new Counter('opentes3_client_render_health_windows_total', 'Per-client 5 s telemetry windows carrying the renderer health fields (kind=all), and those with missTextures>0, missModules>0, skippedDraws>0, texSkipped>0 or asyncFail>0, by renderer.', ['renderer', 'kind'])),
   clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
+  clientFileStops: reg(new Histogram('opentes3_client_file_stop_seconds', 'Finding 1769: times a client\'s game stood still 0.3 s or more for a file (the three longest of each 5 s), by moment (start, cell, place), kind of the longest file, whether it had been asked for early and whether it came over the line or from the device.', ['when', 'file', 'asked', 'from'], [0.3, 0.5, 1, 2, 5, 10, 30])),
+  clientFileWaits: reg(new Counter('opentes3_client_file_wait_seconds_total', 'Finding 1769: seconds clients\' games stood still for files, by part of the page\'s life (start, screen, play) and kind of file.', ['part', 'kind'])),
   // Finding 1211: how each page's last run ended, said at its next start (play/index.html LASTRUN).
   clientLastRuns: reg(new Counter('opentes3_client_last_runs_total', 'How a page\'s last run ended (end: killed, discarded, player, page, exit, gpu), what it was doing and whether it was hidden, told at the next start.', ['end', 'doing', 'hidden'])),
   // Finding 1393: starts that stood still, told by the page (play/index.html BOOTWATCH).

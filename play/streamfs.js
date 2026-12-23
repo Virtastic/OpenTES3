@@ -91,7 +91,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { parts: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
+  const S = { parts: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -631,8 +631,10 @@
       // ask the network too and take whichever arrives first. A network failure still waits for
       // the store. Returns { buf, net } -- net: the bytes came from the network (worth storing).
       const HEDGE_MS = 150;
+      // Finding 1769: ctrl[12] counts the reads the game stands still for that had to ask the network; the others were on the device.
+      const onLine = (wanted) => { if (wanted && ctrl && ctrl.length > 12) Atomics.add(ctrl, 12, 1); };
       async function readChunk(url, start, end, ckey, budget = BUDGET_MS, wanted = true, bite = null) {
-        const net = () => chunkFetch(ckey, url, start, end, ATTEMPTS, budget, bite ? bite.fetch() : { wanted });
+        const net = () => (onLine(wanted), chunkFetch(ckey, url, start, end, ATTEMPTS, budget, bite ? bite.fetch() : { wanted }));
         if (ckey) {
           let settled = false;
           const fromStore = Promise.resolve().then(() => cacheRead(ckey))
@@ -959,7 +961,7 @@
         // OT3-648: the cell prefetch is fetching exactly this chunk: wanted at once (before any
         // await, so it cannot yield meanwhile), and its bytes are taken below (it stores them).
         const joined = ckey ? pfFlight.get(ckey) : undefined;
-        if (joined) { if (bite) bite.join(joined); else if (wanted) joined.wanted = true; postMessage({ pfJoined: 1 }); }
+        if (joined) { if (bite) bite.join(joined); else if (wanted) joined.wanted = true; onLine(wanted); postMessage({ pfJoined: 1 }); }
         const t0 = Date.now();
         const fromPf = joined ? await joined.done : undefined;
         if (bite && !fromPf) bite.check(joined);
@@ -1250,7 +1252,7 @@
   // [7] the worker's count: it is up, and busy (findings 1340, 1343),
   // [8] frames, [9] is somebody looking, [10] the page's seconds, [11] cells entered (finding 1765)
   function startWorker() {
-    const ctrlBuf = new SharedArrayBuffer(48), dataBuf = new SharedArrayBuffer(CHUNK);
+    const ctrlBuf = new SharedArrayBuffer(64), dataBuf = new SharedArrayBuffer(CHUNK);
     S.ctrl = new Int32Array(ctrlBuf);
     S.data = new Uint8Array(dataBuf);
     const w = S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
@@ -1374,6 +1376,7 @@
     const waited = performance.now() - t0;
     ST.reading = null;
     ST.misses++; ST.stallMs += waited;
+    noteWait(waited, cacheKey, pos, own);
     // WHICH FILE THE GAME WAITED ON (telemetry sfsSlow): a read over 50 ms went to the network,
     // not the persistent store, and the file says whether the warm-up should have had it.
     // NAMED OR NOT (telemetry sfsSlowPf=named/unnamed): had the cell prefetch already asked for this
@@ -1404,6 +1407,47 @@
     if (!slot || chunk !== slot.buf) keepChunk(cacheKey, chunk); // a bite's when it is whole (slotsDone)
     if (!again) ST.bytes += n;
     return chunk;
+  }
+
+  // Finding 1769: WHAT THE GAME STOOD STILL FOR, HOW LONG AND WHEN. S.waited: every read, by part of the page's life and kind of
+  // file (waits). S.stops: all reads of one frame are one stop; those of STOP_MS and more since stops() was last asked,
+  // the longest STOPS_NAMED by name. A file of the player's own disk is only ever 'own'.
+  const STOP_MS = 300, STOPS_NAMED = 3;
+  const KINDS = [['archive', /\.bsa$/i], ['content', /\.(esm|esp|omwaddon|omwgame)$/i], ['sound', /\.(wav|mp3|ogg|flac)$/i], ['video', /\.(bik|webm|mp4)$/i]];
+  function noteWait(ms, cacheKey, pos, byPage) {
+    const asked = Atomics.load(S.ctrl, 12), net = !!byPage || asked !== S.netAsked;
+    S.netAsked = asked;
+    const key = cacheKey.slice(0, cacheKey.lastIndexOf(':')), path = (S.paths.get(key) || [''])[0], hit = KINDS.find((k) => k[1].test(path));
+    const boot = (typeof window !== 'undefined' && window.__omwBoot) || {};
+    const part = boot.released !== undefined ? 'play' : boot.firstFrame !== undefined ? 'screen' : 'start';
+    const w = S.waited[part] || (S.waited[part] = {}), sum = w[hit ? hit[0] : 'other'] || (w[hit ? hit[0] : 'other'] = [0, 0]);
+    sum[0]++; sum[1] += ms;
+    if (net) { const line = w.net || (w.net = [0, 0]); line[0]++; line[1] += ms; }
+    if (S.stop && S.stop.frame !== S.ctrl[8]) stopOver();
+    const s = S.stop || (S.stop = { frame: S.ctrl[8], n: 0, ms: 0, most: -1 });
+    s.n++; s.ms += ms;
+    if (ms > s.most) { s.most = ms; s.key = key; s.pos = pos; s.named = S.pfSeen.has(cacheKey) ? 1 : 0; s.from = net ? 'net' : 'dev'; }
+    if (!s.when && s.ms >= STOP_MS) {
+      const now = performance.now(), cell = window.__omwCellAt, up = boot.released === undefined ? 0 : now - boot.released, since = cell > boot.released ? now - cell : up;
+      s.when = up < 120000 ? 'start' + Math.round(up / 1000) : (since <= 10000 ? 'cell' : 'place') + Math.round(since / 1000);
+    }
+  }
+  function stopOver() {
+    const s = S.stop, all = S.stops;
+    S.stop = null;
+    if (!s || s.ms < STOP_MS) return;
+    all.n++; all.ms += s.ms;
+    all.top.push(s);
+    all.top.sort((a, b) => b.ms - a.ms).splice(STOPS_NAMED);
+  }
+  // The game's own path of what lies at `pos` of a mounted file; one word on the wire. An archive whose directory no
+  // prefetch has read yet is named itself: a read for this would be a stop of its own.
+  function gameName(key, pos) {
+    const [path, own] = S.paths.get(key) || ['', true];
+    if (own) return 'own';
+    let name = path.replace(/^\/mwdata\//i, '');
+    if (/\.bsa$/i.test(path)) for (const [file, e] of bsaDirs.get(path) || []) if (pos >= e[0] && pos < e[0] + e[1]) { name = file; break; }
+    return name.toLowerCase().replace(/[^a-z0-9_.\/()-]+/g, '_').slice(-64);
   }
 
   // Finding 1343: with no worker the page has the worker's four attempts, not one: a read that fails is a broken file.
@@ -1465,6 +1509,7 @@
     const part = new Uint8Array(n);
     part.set(S.data.subarray(0, n));
     ST.misses++; ST.stallMs += waited; ST.parts = (ST.parts || 0) + 1; ST.bytes += n;
+    noteWait(waited, whole, pos);
     missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, whole.slice(0, whole.lastIndexOf(':')), start, n, S.pfSeen.has(whole) ? 1 : 0]);
     if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
     S.lastMiss = null; // no walk through the file for the network's read-ahead to follow
@@ -1698,6 +1743,25 @@
       return out;
     },
 
+    /** Finding 1769: the stops since the last call, for the telemetry line: ' stops=<how many>/<ms>:<moment><s>,<ms>,<reads>,<asked for
+     *  early 0|1>,<net|dev: over the line or on the device>,<file>;...', the last three of the longest read; '' without one. docs/PLAYTEST-OPS.md says how to read it. */
+    stops() {
+      stopOver();
+      const all = S.stops;
+      S.stops = { n: 0, ms: 0, top: [] };
+      return all.n ? ' stops=' + all.n + '/' + Math.round(all.ms) + ':' + all.top.map((s) => [s.when, Math.round(s.ms), s.n, s.named, s.from, gameName(s.key, s.pos)].join(',')).join(';') : '';
+    },
+    /** Finding 1769: one line for a part of the page's life ('start' to the first picture, 'screen' to the end of the loading
+     *  screen, 'play'), each wait told once; '' when there was none. */
+    waits(part) {
+      const w = S.waited[part];
+      if (!w) return '';
+      delete S.waited[part];
+      const kinds = ['archive', 'content', 'sound', 'video', 'other'].map((k) => [k, ...(w[k] || [0, 0])]), sec = (ms) => (ms / 1000).toFixed(1);
+      return '[sfs] waits part=' + part + ' n=' + kinds.reduce((n, k) => n + k[1], 0) + ' s=' + sec(kinds.reduce((n, k) => n + k[2], 0))
+        + kinds.concat([['net', ...(w.net || [0, 0])]]).map((k) => ' ' + k[0] + '=' + k[1] + '/' + sec(k[2])).join('');
+    },
+
     // Live streaming cost: misses each blocked the main thread for a worker round-trip.
     // High misses + high evictions = the working set exceeds LRU_MAX and is thrashing.
     /** OT3-482: what the game is waiting on right now, read from the worker's shared counters (cheap, and
@@ -1759,6 +1823,7 @@
       // key stays `abs` (stable across renewals — the bytes are the same file), only src.url
       // changes, so a re-signed URL is used for future Range fetches without dropping the cache.
       S.urlSrcs.set(path, src);
+      S.paths.set(abs, [path, !pkey]);
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, abs, size, buffer, offset, length, position);
       });
@@ -2082,6 +2147,7 @@
       const id = S.nextId++;
       tell({ mountLocal: { id, handle } });
       const src = { id, size }; // size: the worker refuses a re-opened file that is not this one
+      S.paths.set('id' + id, [path, true]);
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, 'id' + id, size, buffer, offset, length, position);
       });
@@ -2094,6 +2160,7 @@
       const id = S.nextId++;
       tell({ mountBlob: { id, blob } });
       const src = { id };
+      S.paths.set('id' + id, [path, true]);
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, 'id' + id, size, buffer, offset, length, position);
       });

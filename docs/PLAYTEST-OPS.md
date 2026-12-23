@@ -219,6 +219,34 @@ other lines).
 - `cells=0`: still in the menu. `frames`: how many were drawn before.
 - The page came back if the same session writes more lines; the next `[telemetry]` has the length in `long=`.
 
+## Which file did the game stand still for? (finding 1769)
+
+Every `[telemetry]` line (online, each 5 s) names the times in its window that the game stood still for a file for 0.3 s or more in one frame:
+
+`stops=2/1830:place74,1240,3,0,net,textures/tx_rock.dds;cell2,590,11,1,dev,sound/cr/rat/moan.wav`
+
+- `2/1830`: two stops, 1,830 ms together. Then the three longest, each as moment and seconds, ms, reads, asked for early, where from, file.
+- Moment: `start` = the first two minutes after the loading screen; `cell` = up to 10 s after a cell load began; `place` = later than that.
+- Asked for early: `1` = the page had named the piece before (it was on its way, or already put out of memory again), `0` = nobody had named it.
+- `net` = the read had to ask the line; `dev` = the piece was on the device, so the disk or the file worker was slow, not the line.
+- File: the longest read of the stop, by its place in the game's own data. An archive's own name: its directory had not been read yet.
+  `own`: a file of the player's own disk, never named. A stop with many short reads names only one of them.
+
+A page that is left writes `[sfs] last stops=...` for its last window, and these sums (single player too):
+`[sfs] waits part=start n=41 s=63.2 archive=33/52.1 content=0/0.0 sound=2/0.4 video=0/0.0 other=6/10.7 net=30/60.1`
+
+- `part=start`: up to the first picture; `screen`: from there until the loading screen goes; `play`: all after it. `left=1`: the player left
+  before the loading screen went. Each kind is reads/seconds. `net` is the share that asked the line, not a kind of its own.
+- Metrics: `opentes3_client_file_stop_seconds{when,file,asked,from}` (kinds of file only, at most three stops a window) and
+  `opentes3_client_file_wait_seconds_total{part,kind}`.
+
+The files that cost players the most, from a log on standard input (seconds, stops, moment, asked early, net or dev, file):
+
+```
+grep -o ' stops=[^ "]*' | sed 's/^[^:]*://' | tr ';' '\n' | awk -F, '{w=$1; sub(/[0-9]+$/,"",w); k=w" asked="$4" "$5" "$6; n[k]++; ms[k]+=$2}
+  END{for(k in n) printf "%7.1f s %4d x %s\n",ms[k]/1000,n[k],k}' | sort -rn | head -40
+```
+
 ## Why is anybody on WebGL2? (finding 1397)
 
 Every page start and every step down from WebGPU writes one line: log event `client.log`, metric

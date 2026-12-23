@@ -613,6 +613,33 @@ export function observeClientUnderwater(text: string): boolean {
   return true;
 }
 
+// Finding 1769: what the game stood still for. ` stops=<n>/<ms>:<moment><s>,<ms>,<reads>,<0|1>,<net|dev>,<file>;...` in the telemetry line, or
+// in `[sfs] last` when the page is left (300 ms and more, the three longest of a window), and
+// `[sfs] waits part=<part> n=.. s=.. archive=<n>/<s> ...`, the sums of a part of the page's life (play/streamfs.js stops,
+// waits). The lines keep the file; the metrics only its kind, a closed set, with clamped values.
+const STOPS_RE = /^\[(?:telemetry|sfs)\] .*?\bstops=\d+\/\d+:(\S+)/;
+const STOP_RE = /^(start|cell|place)\d+,(\d+),\d+,([01]),(net|dev),([a-z0-9_.\/()-]{1,64})$/;
+const STOP_FILES = new Set(['textures', 'meshes', 'sound', 'music', 'icons', 'bookart', 'video', 'splash']);
+const WAITS_RE = /^\[sfs\] waits part=(start|screen|play) /;
+const WAIT_KIND_RE = / (archive|content|sound|video|other)=\d+\/(\d+(?:\.\d+)?)\b/g;
+export function observeClientFileWaits(text: string): number {
+  let seen = 0;
+  for (const one of STOPS_RE.exec(text)?.[1]!.split(';').slice(0, 3) ?? []) {
+    const m = STOP_RE.exec(one);
+    if (!m) continue;
+    const folder = m[5]!.split('/')[0]!;
+    const file = m[5] === 'own' ? 'own' : STOP_FILES.has(folder) ? folder : /\.es[mp]$/.test(m[5]!) ? 'content' : 'other';
+    metrics.clientFileStops.observe({ when: m[1]!, file, asked: m[3]!, from: m[4]! }, Math.min(Number(m[2]), 600_000) / 1000);
+    seen++;
+  }
+  const part = WAITS_RE.exec(text)?.[1];
+  if (part) for (const m of [...text.matchAll(WAIT_KIND_RE)].slice(0, 5)) {
+    metrics.clientFileWaits.inc({ part, kind: m[1]! }, Math.min(Number(m[2]), 3600));
+    seen++;
+  }
+  return seen;
+}
+
 // OT3-1499 IG4: the page's telemetry line carries ` gpu=<igpu|dgpu|apple|sw|->` (the adapter class
 // that capped the tier, play/index.html omwGpuClass); its frameMs= is filed by class and tier, so live
 // data says how many players are on integrated GPUs and how they run. An older page files nothing.
@@ -737,6 +764,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         observeClientActorDraws(text); // OT3-1108
         observeClientGpuClass(text); // OT3-1499 IG4
         observeClientUnderwater(text); // OT3-1340
+        observeClientFileWaits(text); // finding 1769
         observeClientRenderHealth(text); // OT3-1793
         if (clientLogRepeats(ip, session, text)) { metrics.clientLogThinned.inc(); continue; } // finding 1029
         if (!clientLogBytesAllowed(ip, text.length + session.length + 64, undefined, level)) { metrics.clientLogDropped.inc(); continue; } // OT3-586

@@ -1613,6 +1613,25 @@ function omwBootResourceMarks(entries){
    window.addEventListener('pagehide', function(){ asked = true; look(); });
  })();
  /*END STILL*/
+ /*WAITS*/
+ // Finding 1769: what the game stood still for (streamfs.js stops, waits). The stops of a window go with its telemetry line; the
+ // start's sums when the loading screen goes. A page that is left says what it has not said yet, a start given up included (left=1).
+ function omwStops(){ try { return window.StreamFS && StreamFS.stops ? StreamFS.stops() : ''; } catch (e) { return ''; } }
+ function omwWaits(tail, all){
+   try {
+     (all ? ['start', 'screen', 'play'] : ['start', 'screen']).forEach(function(part){
+       var l = window.StreamFS && StreamFS.waits ? StreamFS.waits(part) : '';
+       if (l) window.__omwShipLog(l + (part === 'play' ? '' : tail));
+     });
+   } catch (e) {}
+ }
+ // Capture: before the log's own pagehide listener, which sends the last batch.
+ window.addEventListener('pagehide', function(){
+   omwWaits(' left=1', true);
+   var s = omwStops();
+   if (s && window.__omwShipLog) window.__omwShipLog('[sfs] last' + s);
+ }, true);
+ /*END WAITS*/
  // MOVEMENT TELEMETRY, every 5 s while in a multiplayer world: what the player's screen is
  // doing, which the server otherwise never sees. Frame rate and the worst frame gap (browser
  // stalls), the self-correction distances (selfDivergence, sampled every 100 ms: p50/p95/max),
@@ -1857,6 +1876,7 @@ function omwBootResourceMarks(entries){
        + omwLongFrame(globalThis.__omwLong)
        + omwFxTelemetry(window.__omwFx, omwBrowserFamily(navigator.userAgent)) // OT3-1731: fx= fxOff= fam=
        + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + (sfs.parts ? ' sfsParts=' + sfs.parts : '') + (sfs.bites || sfs.biteFail ? ' sfsBites=' + (sfs.bites || 0) + '/' + (sfs.biteFail || 0) : '') + (sfs.workerStarts > 1 ? ' sfsWorkerStarts=' + sfs.workerStarts + ' sfsPageReads=' + (sfs.pageReads || 0) : '') + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.idleFetched ? ' sfsIdle=' + sfs.idleFetched : '') + (sfs.soon ? ' sfsSoon=' + sfs.soon + '/' + Math.round(sfs.soonMs / sfs.soon) + (sfs.soonLost ? '/' + sfs.soonLost : '') : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
+       + omwStops()
        + ' div p50=' + q(0.5) + ' p95=' + q(0.95) + ' max=' + q(0.999) + ' n=' + div.length
        + ' snaps=' + snaps + ' actorBatches/s=' + rate('a') + ' moves/s=' + rate('m')
        + (mouse ? ' mBig=' + mouse.big + ' mMax=' + mouse.max + ' mDrop=' + mouse.drop + ' mFree=' + mouse.free + ' mRaw=' + mouse.raw : '')
@@ -2038,6 +2058,7 @@ function omwBootResourceMarks(entries){
          // controller here. The marks above are per page and start at this page's navigation.
          if (window.__omwSwitchAt > 0) B.switchMs = Date.now() - window.__omwSwitchAt;
          append('[boot] ' + Object.keys(B).map(function(k){ return k + '=' + B[k]; }).join(' ')); } catch (e) {}
+       omwWaits(''); // finding 1769
      }
      // In the world: start filling the chunk cache from the game archives in the background, so
      // something new coming into view is a local read rather than a network stall (streamfs warm).
@@ -4949,6 +4970,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    },
    __omwPrefetch: function(text, mode, who){
      try {
+       if (mode === 1 || mode === 4) window.__omwCellAt = performance.now(); // a cell load begins (finding 1769)
        if (mode === 2 && /[?&]pfarea=0\b/.test(location.search)) return;
        // OT3-1697: mode 3 = where a trip may take the player: the rows of the Travel window, the Recall mark, the
        // place a party leader went to (Scene::prefetchDestination). ?pftravel=0 drops them (A/B).

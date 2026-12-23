@@ -108,7 +108,7 @@ function omwPrefetch(search: string) {
   assert.ok(m, 'index.html: __omwPrefetch(text, mode, who) not found');
   const calls: unknown[][] = [];
   const window = { StreamFS: { prefetchPaths: (...a: unknown[]) => { calls.push(a); return 1; } } };
-  const fn = vm.runInNewContext(`(${m[1]!})`, { window, StreamFS: window.StreamFS, location: { search }, String });
+  const fn = vm.runInNewContext(`(${m[1]!})`, { window, StreamFS: window.StreamFS, location: { search }, String, performance });
   return { fn: fn as (text: string, mode: number) => void, calls };
 }
 
