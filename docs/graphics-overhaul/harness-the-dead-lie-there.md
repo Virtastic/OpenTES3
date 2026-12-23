@@ -1,6 +1,6 @@
-# Proposal: a short run that shows the dead lying there (OT3-2679), and doors standing open (OT3-2695)
+# A short run that shows the dead lying there (OT3-2679), and doors standing open (OT3-2695)
 
-OT3-1065, pass 335, 2026-12-23. **A proposal; no scenario file is written.** Nothing here has been run. Whether it is played is the coordinator's decision.
+OT3-1065, pass 335, 2026-12-23. **Now scenario s2187** (`wasm-build/mp-scenarios/s2187-the-dead-lie-the-door-stands.mjs`), which has not been run yet. What follows is the proposal it was written from; where the two differ, the scenario is right.
 
 **The question.** Somebody was killed before you came. When you arrive, does the body lie there from the first picture, or does it stand, cry out and fall?
 
