@@ -21,6 +21,14 @@
 - The goal is not shortened: a point that is not met by the 25th stays open here, and the maintainer is told so.
 - The numbers in C and E were proposed by the coordinating agent; the maintainer has not confirmed them.
 
+- **The asset pack** (`openmw-web-assets.bsa`, 3,314 files, 3,199 of them models; the live site serves it, [2134](sp-with-friends/2134-a-start-without-the-asset-pack.md)).
+  **Every harness run from a pinned worktree between 2026-11-16 and 2026-12-23, about 16:25 UTC, played without it**, so with other models than the players see: all gate runs, sweeps
+  and measurements below, among them those on `8093645c` (hotfix 13), `fa9f1157`, `60271e3a` and `65b8c54f`. Until then the recipe linked only `play/mwdata`
+  (`58ca8bfcb`). Seen directly: `rc-next` (the last three heads) got the pack only then and `hf13b` (`8093645c`) has none; the server logs of `88b3e8a1` and of `fa9f1157`
+  say `[assets] pack unavailable`. For the older heads, whose worktrees are gone, it follows from the recipe. What these runs prove about quests and the server is not touched; what
+  they measured of frame time, draws, memory, loading and pictures holds for a client without the pack. From now on the log says `==> asset pack: ON` or `OFF`, and a run
+  without the pack does not start unless `HARNESS_PACK=off` says so.
+
 | The head | |
 |---|---|
 | Release commit | `____` |

@@ -139,6 +139,47 @@ test('finding 1930: the table fits the archives: their sizes, their directories,
   assert.deepEqual(out, [], 'things in the ship whose model the start does not hold');
 });
 
+const PACKED = '/mods/openmw-web-assets.bsa';
+test('finding 2134: the page takes the files the pack stands in for when the pack is not mounted, and only then', { skip }, () => {
+  for (const kind of ['new', 'room', 'menu']) {
+    const get = (size: (p: string) => number | undefined) => new Map<string, [number, number][]>(lib().omwStartBytes(kind, size, '').spans.map((s: Item) => [s.path, s.spans]));
+    const total = (m: Map<string, [number, number][]>, but = '') => [...m].filter(([p]) => p !== but).flatMap(([, l]) => l).reduce((n, [a, b]) => n + b - a, 0);
+    const on = get(sizeOf), off = get((p) => (p === PACKED ? undefined : sizeOf(p)));
+    assert.ok(on.has(PACKED) && !off.has(PACKED), kind);
+    assert.ok(total(off) > total(on, PACKED), `${kind}: more of the game's own archives`);
+    assert.equal(total(get((p) => (p === PACKED ? 5 : sizeOf(p)))), total(on, PACKED), `${kind}: another pack is a pack`);
+    for (const [p, l] of off) {
+      let at = -1;
+      for (const [a, b] of l) { assert.ok(a > at && b > a, `${kind}: ${p} ${a}-${b}: in order, apart`); at = b; }
+      for (const [a, b] of on.get(p)!) assert.ok(l.some(([x, y]) => x <= a && b <= y), `${kind}: ${p}: nothing lost`);
+    }
+  }
+});
+
+test('finding 2134: a start without the pack holds the original of every file it takes from the pack, and every model of the ship', { skip: noData }, async () => {
+  const { bsaHead, bsaFiles, ARCHIVES } = await import(pathToFileURL(join(ROOT, 'wasm-build', 'mp-scenarios', '_bootset.mjs')).href);
+  const { readRecords, zstr, sub } = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'esm-reader.mjs')).href);
+  const size = (p: string) => statSync(onDisk(p)).size, own = new Map<string, { arch: string; off: number; size: number }>();
+  for (const [arch] of ARCHIVES) if (arch !== PACKED) for (const [n, f] of bsaFiles(bsaHead(onDisk(arch)))) own.set(n, { arch, ...f });
+  const spans = (kind: string, pack: boolean) => new Map<string, [number, number][]>(lib().omwStartBytes(kind, (p: string) => (p === PACKED && !pack ? undefined : size(p)), '').spans.map((s: Item) => [s.path, s.spans]));
+  const lost = (names: Iterable<string>, s: Map<string, [number, number][]>) => [...names].filter((n) => { const f = own.get(n); return f && !s.get(f.arch)?.some(([a, b]) => a <= f.off && f.off + f.size <= b); });
+  for (const kind of ['new', 'room', 'menu']) {
+    const on = spans(kind, true), used = [...bsaFiles(bsaHead(onDisk(PACKED)))].filter(([, f]) => on.get(PACKED)!.some(([a, b]) => a < f.off + f.size && f.off < b)).map(([n]) => n as string);
+    assert.deepEqual(lost(used, spans(kind, false)).slice(0, 5), [], `${kind}: originals the start without the pack does not hold (wasm-build/start-bytes.mjs)`);
+    if (kind === 'new') assert.ok(lost(used, on).length > 50, 'with the pack they are not fetched');
+  }
+  const refs = new Set<string>(), models = new Map<string, string>();
+  for (const r of readRecords(join(DATA, 'Morrowind.esm'))) {
+    if (r.type === 'CELL') {
+      if (zstr(sub(r, 'NAME')).toLowerCase() !== 'imperial prison ship') continue;
+      let first = true;
+      for (const [k, v] of r.subs) if (k === 'NAME') { if (first) first = false; else refs.add(zstr(v).toLowerCase()); }
+    } else { const m = sub(r, 'MODL'), id = sub(r, 'NAME'); if (m && id) models.set(zstr(id).toLowerCase(), 'meshes\\' + zstr(m).toLowerCase().replace(/\//g, '\\')); }
+  }
+  refs.delete('northmarker');
+  assert.deepEqual(lost([...refs].map((id) => models.get(id) ?? ''), spans('new', false)), [], 'models of the ship');
+});
+
 const SPANS: [number, number][] = [[0, 8192], [CHUNK - 4096, CHUNK + 4096], [5 * CHUNK + 409600, 5 * CHUNK + 491520], [SIZE - 1000, SIZE]];
 const LEFT = SPANS.reduce((n, [a, b]) => n + b - a, 0);
 async function reader(f: (g: Awaited<ReturnType<typeof game>>, right: (at: number, len: number) => void, asked: () => number[]) => Promise<void>) {
