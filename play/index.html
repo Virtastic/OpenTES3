@@ -2969,6 +2969,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m },
      watercut: { q: /[?&]watercut=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web refraction sky = false$/m },
      rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^rain ripple detail = 1$/m },
+     lowfog: { q: /[?&]lowfog=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web early fog start = 0\.4$/m },
      animblend: { q: /[?&]animblend=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^smooth animation transitions = true$/m },
      idlegestures: { q: /[?&]idlegestures=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web idle gestures = true$/m }
    };
@@ -5388,7 +5389,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                 'sky blending start = 0.9\n' +
                 // OT3-1186: the height-aware aerial haze under this land fog (exteriors only; the
                 // engine turns it off indoors and underwater). TIER.volfog, ?volfog=0|1.
-                'web aerial haze = ' + (__volfog ? 'true' : 'false') + '\n')) +
+                'web aerial haze = ' + (__volfog ? 'true' : 'false') + '\n' +
+                // OT3-2742: low has no haze, so its fog came as a wall from 6144 to 8192; it starts at 0.4 of its end.
+                (__tier === 'low' && !__volfog && __outdoor('lowfog') ? 'web early fog start = 0.4\n' : ''))) +
            '[Shadows]\n' +
            // ?noshadow=1 (QA) disables shadows entirely for A/B — confirms whether the hard-edged
            // "swimming" patches on flat surfaces (esp. water) are the shadow cascade boundary.

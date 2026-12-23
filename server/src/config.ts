@@ -1060,7 +1060,7 @@ export const OUTDOOR_FX = [
   'smaa', // edges
   'distland', 'seastate', 'shore',
   'ghosts', // people at another stage of a quest
-  'stars', 'grasstint', 'wind', 'grain', 'relief', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume', 'watercut', 'rainlite', 'animblend',
+  'stars', 'grasstint', 'wind', 'grain', 'relief', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'plume', 'watercut', 'rainlite', 'lowfog', 'animblend',
   'idlegestures', // the gestures of people who stand about
 ] as const;
 /** Findings 827, 829, 830, 1420: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */

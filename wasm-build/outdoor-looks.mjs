@@ -103,6 +103,16 @@ export const LOOKS = {
       { name: 'rain-sea', ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'the same place out over the open sea in rain' },
     ],
   },
+  lowfog: {
+    ticket: 'OT3-2742', decides: true, only: 'low', line: 'web early fog start = 0.4', what: 'low only: the fog of clear and light weather starts at 3,277 units, not at 6,144, so hills and trees fade over a distance and do not stand in a white wall',
+    scenes: [
+      { name: 'lowfog-street', ...from('street'), hour: 12, weather: 'clear', region: BC, what: 'Seyda Neen down the street: the hills behind the huts and the mushroom trees' },
+      { name: 'lowfog-coast', ...from('hill-coast'), hour: 12, weather: 'clear', region: AI, what: 'from the hill, south-west over Seyda Neen and the Bitter Coast' },
+      { name: 'lowfog-balmora', ...from('balmora-street'), hour: 12, weather: 'clear', region: WG, what: 'Balmora down the street: the far roofs and the mountain behind them; the near walls must not look washed out' },
+      { name: 'lowfog-rain', ...from('street'), hour: 12, weather: 'rain', region: BC, what: 'the street in rain, no clearer than under a clear sky' },
+      { name: 'lowfog-fog', ...from('street'), hour: 12, weather: 'foggy', region: BC, what: 'the control: thick fog, which must stay alike' },
+    ],
+  },
   seastate: {
     ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
     what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',

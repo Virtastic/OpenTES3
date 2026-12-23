@@ -37,6 +37,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   plume: { key: 'Shaders/web plume light', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   watercut: { key: 'Water/web refraction sky', on: 'false', tiers: [], igpu: true }, // a saving; off until its pictures are alike
   rainlite: { key: 'Water/rain ripple detail', on: '1', tiers: [], igpu: true, only: 'low' }, // a saving on low; off until its picture is judged
+  lowfog: { key: 'Fog/web early fog start', on: '0.4', tiers: [], igpu: true, only: 'low' }, // off until the maintainer's yes (A/B first)
   animblend: { key: 'Game/smooth animation transitions', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (seen in motion first)
   idlegestures: { key: 'Game/web idle gestures', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true }, // the original's, lost in the shared world
 };

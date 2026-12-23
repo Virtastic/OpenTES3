@@ -85,7 +85,8 @@ namespace MWRender
             // distance drawn (the tier's, or the Options slider's), so the land always ends in fog.
             const WebFog::Range land = WebFog::distantLandFog(Settings::fog().mDistantLandFogStart,
                 Settings::fog().mDistantLandFogEnd, dlFactor, dlOffset, viewDistance);
-            mLandFogStart = land.mStart;
+            mLandFogStart = WebFog::earlyFogStart(
+                land, dlFactor * (1.0f - dlOffset) * Settings::fog().mDistantLandFogEnd, Settings::fog().mWebEarlyFogStart);
             mLandFogEnd = land.mEnd;
 #else
             mLandFogStart

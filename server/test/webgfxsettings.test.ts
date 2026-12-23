@@ -219,7 +219,7 @@ test('the web FogManager clips the weather\'s land fog through WebFog::distantLa
   const body = src.slice(src.indexOf('void FogManager::configure(float viewDistance, float fogDepth'), src.indexOf('float FogManager::getFogStart'));
   const web = body.slice(body.indexOf('#ifdef __EMSCRIPTEN__'), body.indexOf('#else'));
   srcMatch(web, /WebFog::distantLandFog\(Settings::fog\(\)\.mDistantLandFogStart,\s*Settings::fog\(\)\.mDistantLandFogEnd, dlFactor, dlOffset, viewDistance\)/);
-  srcMatch(web, /mLandFogStart = land\.mStart;\s*mLandFogEnd = land\.mEnd;/);
+  srcMatch(web, /mLandFogStart = WebFog::earlyFogStart\(\s*land, [^;]*;\s*mLandFogEnd = land\.mEnd;/);
   // The weather (weather.cpp) passes the fog's view distance: RenderingManager::mViewDistance as it
   // glides (OT3-1047), which the Options slider moves (snapping).
   const rm = readFileSync(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), 'utf8');

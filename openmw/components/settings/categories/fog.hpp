@@ -39,6 +39,8 @@ namespace Settings
         SettingValue<osg::Vec2f> mSkyRttResolution{ mIndex, "Fog", "sky rtt resolution" };
         // OT3-1186: the height-aware aerial haze under the land fog (exteriors, distant fog on).
         SettingValue<bool> mWebAerialHaze{ mIndex, "Fog", "web aerial haze" };
+        // OT3-2742: on low, which has no haze, a light weather's land fog starts at this fraction of its end; 0 = off.
+        SettingValue<float> mWebEarlyFogStart{ mIndex, "Fog", "web early fog start", makeClampSanitizerFloat(0, 1) };
     };
 }
 
