@@ -27,6 +27,7 @@ test('OT3-1231: the browser build reads no loading picture', { skip: existsSync(
 
 test('OT3-1231: the page does not fetch the 33 MB of them either', { skip: existsSync(PAGE) ? false : 'play/ is not here' }, () => {
   const p = readFileSync(PAGE, 'utf8');
-  srcNoMatch(p, /StreamFS\.mounted\([^)]*splash/);
-  srcMatch(p, /StreamFS\.prefetchPaths\(StreamFS\.mounted\([^)]*music\\\/explore/, 'the music that shared the line stays');
+  srcNoMatch(p, /StreamFS\.mounted\([^;]*splash/);
+  srcMatch(p, /var music = StreamFS\.mounted\(\/\^\\\/mwdata\\\/music\\\/explore/, 'the music that shared the line stays');
+  srcMatch(p, /StreamFS\.prefetchPaths\(music\.map\(/);
 });
