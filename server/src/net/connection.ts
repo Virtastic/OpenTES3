@@ -250,6 +250,7 @@ import { entersSealedPlace } from '../core/questplace';
 import sameCellDoorTable from '../core/same-cell-doors.json';
 import interiorEntryTable from '../core/interior-entries.json';
 import { guarded, guardedImmediate, guardedMicrotask, guardedTimeout } from '../core/beat';
+import { loginTurn } from '../core/loginturns';
 
 type SessionState = 'CONNECTED' | 'HELLO_OK' | 'AUTHED' | 'IN_WORLD' | 'CLOSED';
 
@@ -1202,6 +1203,13 @@ export class Connection implements Peer {
     }
   }
 
+  /** Finding 1634: a player's login waits for its turn (core/loginturns.ts), the simulator's never. Gone meanwhile: nothing
+   *  is looked at, so their ticket or token stays good for the next try. */
+  private async onTurn(login: () => Promise<void>): Promise<void> {
+    if (!this.isSystem) await loginTurn();
+    if (this.state === 'HELLO_OK') await login();
+  }
+
   private onText(text: string): void {
     const msg: ClientSessionMsg | null = parseSessionMessage(text);
     if (msg === null) return; // unknown "t": ignored for forward compat within M0
@@ -1224,12 +1232,11 @@ export class Connection implements Peer {
         this.authing = true;
         const op: AuthOp =
           msg.t === 'SessionRegister' ? 'register' : msg.t === 'SessionLoginRequest' ? 'login' : 'ticket';
-        const p =
-          msg.t === 'SessionRegister'
-            ? this.handleRegister(msg)
-            : msg.t === 'SessionLoginRequest'
-              ? this.handleLogin(msg)
-              : this.handleLoginTicket(msg);
+        const p = this.onTurn(() => (msg.t === 'SessionRegister'
+          ? this.handleRegister(msg)
+          : msg.t === 'SessionLoginRequest'
+            ? this.handleLogin(msg)
+            : this.handleLoginTicket(msg)));
         p.catch((err) => {
           log('error', 'conn.auth_error', { ip: this.ip, error: String(err) });
           this.authFail(op, 'AUTH_FAILED', 'internal auth error');
@@ -1240,7 +1247,7 @@ export class Connection implements Peer {
         this.requireState('HELLO_OK', msg.t);
         if (this.authing) return;
         this.authing = true;
-        this.handleResume(msg).catch((err) => {
+        this.onTurn(() => this.handleResume(msg)).catch((err) => {
           log('error', 'conn.resume_error', { ip: this.ip, error: String(err) });
           this.authFail('resume', 'AUTH_FAILED', 'internal resume error');
         });
