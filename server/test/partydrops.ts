@@ -94,8 +94,8 @@ export type Leg = { id: string; from?: number; to?: number };
 /** One of a party whose members are not at the same point: the lines this character plays, each played alone up to `at` quests and `steps`
  *  more steps before they meet. */
 export type Uneven = { name: string; level?: number; lines: { line: Leg[]; at: number; steps?: number }[] };
-export type Table = { withheld: Set<string>; lineAlone(line: Leg[]): Promise<string[]>; joinsLate(line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }>;
-  threeFriends(line: Leg[], how: 'drops' | 'leader leaves', at?: number, mid?: number): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }>; takingTurns(line: Leg[], at: number[], how: 'turns' | 'relay', say?: (line: string) => void): Promise<{ bad: string[]; lost: string[]; turns: number }>; uneven(seed: number, lines: Uneven[], turns: number, say?: (line: string) => void): Promise<string[]>; world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean, got?: (lead: Record<string, number>, mate: Record<string, number>) => void): Promise<string[]>; tables: string; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
+export type Table = { withheld: Set<string>; lineAlone(line: Leg[]): Promise<string[]>; joinsLate(line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string>; again: string[] }>;
+  threeFriends(line: Leg[], how: 'drops' | 'leader leaves', at?: number, mid?: number): Promise<{ bad: string[]; stood: Record<string, string>; drops: number; again: string[] }>; takingTurns(line: Leg[], at: number[], how: 'turns' | 'relay', say?: (line: string) => void): Promise<{ bad: string[]; lost: string[]; turns: number }>; uneven(seed: number, lines: Uneven[], turns: number, say?: (line: string) => void): Promise<string[]>; world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean, got?: (lead: Record<string, number>, mate: Record<string, number>) => void): Promise<string[]>; tables: string; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
 
 /** `scriptClasses`: as the game ships (on), unless a test asks for the other setting. `startup`: the world's own rows of whom the start of the
  *  game hides are there (as on the live world), so a friend sees them exactly when somebody's story has brought them. */
@@ -460,7 +460,9 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
         awake(mate);
         beside.push({ m, shut, was: stageOf(mate, plan), had: mate.me.dead[fell] ?? 0 });
       }
-      const why = await lineStep(lead, plan, inLine(lead, s));
+      let why = await lineStep(lead, plan, inLine(lead, s));
+      // Eight teams at once want the same two goblin chiefs: each waits for its turn, for minutes when it has to.
+      for (let turn = 0; why && turn < 3 && /did not die/.test(why); turn++) why = await lineStep(lead, plan, inLine(lead, s));
       if (why) { stuck ??= `the leader: ${l.id} cannot play ${s.act} ${s.stage ?? ''}: ${why}`; continue; } // somebody else may have the next line
       if (s.stage !== undefined) stuck = null;
       await taken(lead, plan);
@@ -486,36 +488,44 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   /** The quests in which `mate` is behind `lead`, theirs/the leader's. */
   const behind = (line: Leg[], lead: ModelClient, mate: ModelClient): Record<string, string> => Object.fromEntries([...new Set(line.map((l) => l.id))]
     .filter((q) => (mate.me.journal[q] ?? -1) < (lead.me.journal[q] ?? -1)).map((q) => [q, `${mate.me.journal[q] ?? '-'}/${lead.me.journal[q]}`]));
+  /** What they play of the line alone; `again` is told each quest they had to go back for, from where to where. */
+  const catchesUp = async (c: ModelClient, line: Leg[], name: string, again: string[]): Promise<string[]> => {
+    const had = { ...c.me.journal }, bad = await wholeLine(c, line, name);
+    for (const q of new Set(line.map((l) => l.id))) if ((c.me.journal[q] ?? -1) > (had[q] ?? -1)) again.push(`${q} ${had[q] ?? '-'}->${c.me.journal[q]}`);
+    return bad;
+  };
   /** The party is over for `mate`: they go back and play the whole line alone. */
-  const goesBack = async (mate: ModelClient, line: Leg[], name: string): Promise<string[]> => {
+  const goesBack = async (mate: ModelClient, line: Leg[], name: string, again: string[] = []): Promise<string[]> => {
     world.server.social.partyLeave(who(mate).accountKey);
     await mate.go(AWAY.cell, AWAY.pos);
     const lent = (): boolean => Object.values((world.server.playerStore.getCached(mate.charId) as { respawnDue?: Record<string, { atH: number }> } | undefined)?.respawnDue ?? {}).some((d) => d.atH <= world.hours());
     for (const until = Date.now() + 8_000; lent() && Date.now() < until;) await nap(50);
-    return wholeLine(mate, line, `${name}, afterwards`);
+    return catchesUp(mate, line, `${name}, afterwards`, again);
   };
   /** The leader has played `line` up to leg `join` when a friend who has played none of it joins the party. They go on together to the
    *  end. Then the friend goes back and plays the whole line alone. `stood`: where the friend was behind when they parted. */
-  const joinsLate = async (line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }> => {
+  const joinsLate = async (line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string>; again: string[] }> => {
     const id = ++n, lead = await joined(`ahead${id}`), mate = await joined(`later${id}`);
     inTheLine(line, lead, mate);
     try {
       const bad = await wholeLine(lead, line.slice(0, join), 'the leader, alone');
-      if (bad.length) return { bad, stood: {} };
+      if (bad.length) return { bad, stood: {}, again: [] };
       inParty(lead, mate);
       const team = [{ c: lead, late: false }, { c: mate, late: join > 0 }];
-      for (const l of line.slice(join)) { const stuck = await legTogether(team, l); if (stuck) return { bad: [stuck], stood: {} }; }
+      for (const l of line.slice(join)) { const stuck = await legTogether(team, l); if (stuck) return { bad: [stuck], stood: {}, again: [] }; }
       const stood = behind(line, lead, mate);
       world.server.social.partyLeave(who(mate).accountKey);
       lead.close();
       await lead.tc.closed;
-      return { bad: await goesBack(mate, line, 'the friend'), stood };
+      const again: string[] = [];
+      return { bad: await goesBack(mate, line, 'the friend', again), stood, again };
     } finally { if (!lead.closed) lead.close(); if (!mate.closed) mate.close(); }
   };
   /** Three friends from the first line on. 'drops': the third logs out in the middle of a quest and is back one or two steps later, over
    *  and over (each time at another point of a quest). 'leader leaves': the leader leaves the party for good before leg `at`, the second leads on.
+   *  Whoever leads now first plays alone what they are behind in: nobody gives it to them, and the next quests may ask for it.
    *  In the end each of those who stayed plays alone whatever is left of the line. */
-  const threeFriends = async (line: Leg[], how: 'drops' | 'leader leaves', at = 0, mid = 0): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }> => {
+  const threeFriends = async (line: Leg[], how: 'drops' | 'leader leaves', at = 0, mid = 0): Promise<{ bad: string[]; stood: Record<string, string>; drops: number; again: string[] }> => {
     const id = ++n, all = [await joined(`first${id}`), await joined(`second${id}`), await joined(`third${id}`)];
     inTheLine(line, ...all);
     const team: Mate[] = all.map((c) => ({ c, late: false }));
@@ -532,6 +542,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     };
     // For good, before step `mid` of leg `at` (0: before the leg).
     let leg = -1, left = false;
+    const again: string[] = [];
     const parted: Record<string, string> = {}; // where a friend stood behind the one who left, at that moment
     const leaves = async (): Promise<void> => {
       const was = team.shift()!.c;
@@ -541,6 +552,8 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       await was.go(AWAY.cell, AWAY.pos);
       was.close();
       await was.tc.closed;
+      for (const { c } of team) await c.go(AWAY.cell, AWAY.pos);
+      await catchesUp(team[0]!.c, line.slice(0, leg), 'the new leader', again); // what stays shut shows at the end
     };
     const before = async (): Promise<void> => {
       if (how !== 'drops') { if (leg === at && step++ === mid) await leaves(); return; }
@@ -558,14 +571,14 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
           if (!left) await leaves(); // the leg has fewer steps
           stuck = await legTogether(team, l); // the next one leads now, from where their own quest stands
         }
-        if (stuck) return { bad: [stuck], stood: parted, drops };
+        if (stuck) return { bad: [stuck], stood: parted, drops, again };
       }
       await comesBack();
       const lead = team[0]!.c, stood = Object.assign({}, ...team.slice(1).map(({ c }) => behind(line, lead, c))) as Record<string, string>;
       const bad: string[] = [];
       for (const { c } of team.slice(1)) world.server.social.partyLeave(who(c).accountKey);
-      for (const { c } of team.slice(1)) bad.push(...await goesBack(c, line, c.name));
-      return { bad, stood: how === 'drops' ? stood : { ...parted, ...stood }, drops };
+      for (const { c } of how === 'drops' ? team.slice(1) : team) bad.push(...await goesBack(c, line, c.name, again));
+      return { bad, stood: how === 'drops' ? stood : { ...parted, ...stood }, drops, again };
     } finally { for (const c of all) if (!c.closed) c.close(); }
   };
   /** AN EVENING OF FRIENDS WHO ARE NOT AT THE SAME POINT. Each has played some lines alone, one far, one not at all. They form a party; then,
