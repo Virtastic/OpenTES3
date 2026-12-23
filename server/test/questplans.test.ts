@@ -49,8 +49,9 @@ function info(o: { id: string; prev?: string; index?: number; disposition?: numb
   if (o.finished) subs.push(['QSTF', u8(1)]);
   return record('INFO', subs);
 }
-function npc(id: string, o: { faction?: string; rank?: number; script?: string; female?: boolean; race?: string; level?: number } = {}): Buffer {
-  const npdt = Buffer.alloc(12); npdt.writeInt16LE(o.level ?? 5, 0); npdt.writeUInt8(50, 2); npdt.writeUInt8(o.rank ?? 0, 4);
+function npc(id: string, o: { faction?: string; rank?: number; script?: string; female?: boolean; race?: string; level?: number; health?: number } = {}): Buffer {
+  let npdt = Buffer.alloc(12); npdt.writeInt16LE(o.level ?? 5, 0); npdt.writeUInt8(50, 2); npdt.writeUInt8(o.rank ?? 0, 4);
+  if (o.health !== undefined) { npdt = Buffer.alloc(52); npdt.writeInt16LE(o.level ?? 5, 0); npdt.writeUInt16LE(o.health, 38); npdt.writeUInt8(50, 44); npdt.writeUInt8(o.rank ?? 0, 46); }
   const subs: Sub[] = [['NAME', z(id)], ['RNAM', z(o.race ?? 'Dark Elf')], ['CNAM', z('Guard')], ['NPDT', npdt], ['FLAG', i32(o.female ? 1 : 0)]];
   if (o.faction) subs.push(['ANAM', z(o.faction)]);
   if (o.script) subs.push(['SCRI', z(o.script)]);
@@ -171,6 +172,15 @@ test('OT3-891: a cell\'s via is never a hidden marker (Pelagiad: prisonmarker, a
   // A cell holding nothing but a marker and an actor runs the line on the actor.
   const only = run([...world(), record('DOOR', [['NAME', z('divinemarker')]]), cell('', [['divinemarker', 9100, -8100, 400]], false, 1, -1)]);
   assert.equal(only.cells['1,-1'].via, 'debtor');
+});
+
+test('OT3-2599: a cell\'s via is something no script can switch off (Raven Rock: the mine door is off until the colony has a mine)', () => {
+  const door = (id: string, script?: string) => record('DOOR', [['NAME', z(id)], ...(script ? [['SCRI', z(script)] as [string, Buffer]] : [])]);
+  const base = [...world(), door('mine_door', 'minedoor'), door('broken_door'), record('CONT', [['NAME', z('barrel')]]), record('MISC', [['NAME', z('ring')]]),
+    scpt('minedoor', 'Begin minedoor\nif ( ColonyState < 1 )\n Disable\nendif\nEnd'), scpt('fixer', 'Begin fixer\n"broken_door"->Disable\nEnd')];
+  const at = (...ids: string[]) => run([...base, cell('', ids.map((id, i) => [id, 9100 + i, -8100, 400]), false, 1, -1)]).cells['1,-1'].via;
+  assert.equal(at('mine_door', 'broken_door', 'ring', 'barrel'), 'barrel');
+  assert.equal(at('mine_door', 'ring'), 'ring');
 });
 
 test('OT3-1035: the rank-up plays the advancement line a rank-1 member hears, not the first PCRaiseRank of the faction', () => {
@@ -425,7 +435,7 @@ test('OT3-871: s710\'s dead seam waits for the victim and holds only on this cli
   srcMatch(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1,/); // OT3-881: through the peer, held on GetDeadCount (qm-runner.test.ts)
   srcNoMatch(dead, /deadOrGoneExpr/, 'a victim merely out of the probe is not a kill');
   const talk = src.slice(src.indexOf('const ordered = seamOrder(step.seams);'));
-  assert.ok(talk.indexOf('bringNpc(') < talk.indexOf('ordered.slice(trips.length)'), 'the speaker is brought before the seams on it');
+  assert.ok(talk.indexOf('bringNpc(') < talk.indexOf("seamWhen(s) === 'speaker'"), 'the speaker is brought before the seams on it');
 });
 
 test('OT3-871: a played line or a journal-gated script that PositionCells an NPC sends the later steps there (Mehra Milo, Bolvyn Venim)', () => {
@@ -975,4 +985,69 @@ test('a journal never goes back: a stage that wants another quest at an earlier 
     for (const s of x.steps as P[]) for (const g of s.seams) if (g.k === 'journal' && g.quest === 'q_vote') { assert.ok(Number(g.value) >= at, `${x.id}@${s.stage}: q_vote ${at} -> ${g.value}`); at = Number(g.value); }
   }
   assert.ok(plans.some((x) => (x.steps as P[]).some((s) => s.stage === 10)) && plans.some((x) => (x.steps as P[]).some((s) => s.stage === 20)), plans.map((x) => `${x.id}: ${(x.steps as P[]).map((s) => s.stage).join(' ')}`).join(' | '));
+});
+
+// ---- what the first solo browser run of the fast matrix showed (fa9f1157, 2026-12-22): plans the model
+// played and the game could not, because the planner did not read the records to the end.
+
+test('nobody whose record has no health left speaks for a step (hh_retaliation 60: Ralen Hlaalo, the murder victim)', () => {
+  const p = run([...quest('q_murder', [60], 60), ...quest('q_named', [10], 10), dial('murderer', 0),
+    info({ id: 'anybody', result: 'Journal q_murder 60' }), dial('ghost', 0), info({ id: 'his', actor: 'aa victim', result: 'Journal q_named 10' }),
+    npc('aa victim', { health: 0 }), npc('bystander', { health: 40 }), ...hall('aa victim', 'bystander')]).byId;
+  assert.equal(p.q_murder.steps[0].npc, 'bystander');
+  assert.deepEqual(stepsOf(p.q_named).filter(([act]) => act === 'talk'), []);
+});
+
+test('a speaker whose script declares NoLore says no line marked "Not Local NoLore" (town_balmora 1: Ajira has no rumours)', () => {
+  const p = run([...quest('q_rumour', [1], 1), scpt('quietscript', 'begin quietscript\nshort NoLore\nend'), scpt('chattyscript', 'begin chattyscript\nshort other\nend'),
+    dial('latest rumors', 0), info({ id: 'r', conds: [['0CsX0nolore', 0]], result: 'Journal q_rumour 1' }),
+    npc('aa quiet', { script: 'quietscript' }), npc('chatty', { script: 'chattyscript' }), ...hall('aa quiet', 'chatty')]).byId;
+  assert.equal(p.q_rumour.steps[0].npc, 'chatty');
+});
+
+test('a death that writes a stage only under conditions gets them first (tr08_hlaalu_alen_a 1, co_13a 40, bm_skaalattack 30, ms_thief 60)', () => {
+  const p = run([...quest('q_writ', [1, 5], 5), ...quest('q_order', [70], 70), ...quest('q_gang', [40], 40), ...quest('q_pack', [30], 30), ...quest('q_body', [30, 60], 60),
+    scpt('writscript', 'begin writscript\nshort cl1\nshort cl2\nif ( MenuMode == 1 )\nreturn\nendif\nif ( OnDeath == 1 )\nif ( GetJournalIndex q_order >= 70 )\nif ( cl2 > cl1 )\nJournal q_writ 1\nelse\nJournal q_writ 5\nendif\nendif\nendif\nend'),
+    scpt('gangscript', 'begin gangscript\nif ( OnDeath == 1 )\nif ( GetDeadCount "helper" == 1 )\nJournal q_gang 40\nendif\nendif\nend'),
+    scpt('packscript', 'begin packscript\nif ( OnDeath == 1 )\nif ( GetDeadCount "wolf" >= 2 )\nJournal q_pack 30\nendif\nendif\nend'),
+    scpt('bodyscript', 'begin bodyscript\nif ( GetDeadCount "corpse" > 0 )\nif ( GetJournalIndex q_body >= 30 )\nif ( OnActivate == 1 )\nJournal q_body 60\nendif\nendif\nendif\nend'),
+    dial('order', 0), info({ id: 'o', actor: 'giver', result: 'Journal q_order 70' }), info({ id: 'b', actor: 'giver', result: 'Journal q_body 30' }),
+    npc('giver'), npc('target', { script: 'writscript' }), npc('boss', { script: 'gangscript' }), npc('helper'), npc('wolf', { script: 'packscript' }), npc('corpse', { script: 'bodyscript' }),
+    ...hall('giver', 'target', 'boss', 'helper', 'wolf', 'wolf', 'corpse')]).byId;
+  assert.deepEqual(p.q_writ.steps[0].seams, [{ k: 'journal', quest: 'q_order', value: 70 }]);
+  assert.deepEqual(p.q_writ.steps[1].seams, []); // once is enough
+  assert.deepEqual(p.q_gang.steps[0].seams.map((x: P['seams'][0]) => [x.k, x.npc]), [['dead', 'helper']]);
+  assert.deepEqual(p.q_pack.steps[0].seams.map((x: P['seams'][0]) => [x.k, x.npc, x.n]), [['dead', 'wolf', undefined]]);
+  assert.deepEqual([p.q_body.steps[1].act, p.q_body.steps[1].activate, p.q_pack.steps[0].activate], ['kill', true, undefined]);
+});
+
+test('a victim the game hides from the start is brought out by the line that does it, before the kill (hr_guardsarethi 50: Arsyn Salas and Gragus Lleran)', () => {
+  const p = run([...quest('q_guard', [10, 50], 50), ...quest('q_mark', [50], 50), scpt('startup', 'begin startup\n"thug"->Disable\n"stray"->Disable\nstopscript startup\nend'),
+    dial('greeting 1', 2), info({ id: 'thanks', actor: 'lord', conds: [['04JX3q_guard', 10], ['06DX3thug', 1]], result: 'Journal q_guard 50' }),
+    info({ id: 'help', actor: 'lord', conds: [['04JX3q_guard', 10]], result: '"thug"->Enable\n"thug"->StartCombat Player\nGoodbye' }),
+    dial('duty', 0), info({ id: 'd', actor: 'captain', result: 'Journal q_guard 10' }), dial('mark', 0), info({ id: 'm', actor: 'captain', conds: [['06DX3stray', 1]], result: 'Journal q_mark 50' }),
+    npc('lord'), npc('captain'), npc('thug'), npc('stray'), ...hall('lord', 'captain', 'thug', 'stray')]).byId;
+  const [meet, dead] = p.q_guard.steps[1].seams;
+  assert.deepEqual([meet.k, meet.npc, meet.topic, meet.expectInfo, meet.cell], ['talk', 'lord', null, 'help', 'hall']);
+  assert.deepEqual([dead.k, dead.npc, dead.hidden], ['dead', 'thug', undefined]);
+  assert.deepEqual(p.q_mark.steps[0].seams.map((x: P['seams'][0]) => [x.k, x.npc, x.hidden]), [['dead', 'stray', true]]); // no line brings it: the runner does
+});
+
+test('a local the speaker\'s own line counts from soul gems wants the gems (ht_stronghold 50: StrongSoulCheck; mg_soulgem2 100)', () => {
+  const p = run([...quest('q_strong', [50], 50), record('CREA', [['NAME', z('golden saint')], ['NPDT', Buffer.alloc(96)]]),
+    scpt('soulcheck', 'begin soulcheck\nshort counter\nset "lord".hassoul to 0\nif ( Player->HasSoulGem "golden saint" > 1 )\nset counter to ( counter + 2 )\nelseif ( Player->HasSoulGem "golden saint" > 0 )\nset counter to ( counter + 1 )\nendif\nif ( counter > 1 )\nset "lord".hassoul to 1\nendif\nstopscript soulcheck\nend'),
+    scpt('lordscript', 'begin lordscript\nshort hassoul\nend'), dial('greeting 5', 2), info({ id: 'hi', actor: 'lord', result: 'StartScript SoulCheck' }),
+    dial('stronghold', 0), info({ id: 's', actor: 'lord', conds: [['03sX0hassoul', 1]], result: 'Journal q_strong 50' }), npc('lord', { script: 'lordscript' }), ...hall('lord')]).byId;
+  assert.deepEqual(p.q_strong.steps[0].seams, [{ k: 'soul', id: 'golden saint', n: 2, npc: 'lord', name: 'hassoul', value: 1 }]);
+});
+
+test('a death that sets somebody else\'s local shuts the line that wants it unset (ms_bouncer 110: Denegor dead makes Hession say 130)', () => {
+  const p = run([...quest('q_brawl', [20, 40, 110, 130], 130), scpt('drunkscript', 'begin drunkscript\nshort death\nif ( OnDeath == 1 )\nif ( death == 0 )\nJournal q_brawl 40\nset death to 1\nset host.hostdeath to 1\nendif\nendif\nend'),
+    scpt('hostscript', 'begin hostscript\nshort hostdeath\nend'), dial('job', 0), info({ id: 'ask', actor: 'host', conds: [['04JX0q_brawl', 0]], result: 'Journal q_brawl 20' }),
+    dial('done', 0), info({ id: 'angry', actor: 'host', conds: [['01500', 1], ['03sX0hostdeath', 1]], result: 'Journal q_brawl 130' }), info({ id: 'paid', actor: 'host', conds: [['01500', 1]], result: 'Journal q_brawl 110' }),
+    info({ id: 'so', actor: 'host', conds: [['04JX3q_brawl', 20]], result: 'Choice "Done" 1' }),
+    npc('host', { script: 'hostscript' }), npc('drunk', { script: 'drunkscript' }), ...hall('host', 'drunk')]).byId;
+  const ways = (Object.values(p) as { id: string; quest?: string; steps: unknown }[]).filter((x) => x.id === 'q_brawl' || x.quest === 'q_brawl').map((x) => (x.steps as P[]).map((s) => s.stage).join(' '));
+  assert.ok(!ways.some((x) => /40 110/.test(x)), ways.join(' | '));
+  assert.ok(ways.some((x) => /20 110/.test(x)) && ways.some((x) => /40 130/.test(x)), ways.join(' | '));
 });

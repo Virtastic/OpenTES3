@@ -31,7 +31,8 @@
 // A test the records cannot answer (a script's own local, a random number) is taken as it was.
 // THE RUN IS THE JUDGE: a plan that blocks in company is played again alone (s2073), so a clash
 // missed here costs a minute and is reported as "blocked in company", never as a pass or a defect.
-import { ATTRIBUTES, SKILLS, choicesOffered, compare, decodeCond, declaresLocal, estimatedDisposition, loadExtras, speakerFits } from './quest-plans.mjs';
+import { ATTRIBUTES, SKILLS, choicesOffered, compare, decodeCond, declaresLocal, estimatedDisposition, loadExtras, speakerFits, statements } from './quest-plans.mjs';
+export { askedKey, statements } from './quest-plans.mjs';
 import { load } from './scan-quests.mjs';
 import { readRecords, sub, zstr } from './esm-reader.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -75,48 +76,6 @@ export function effectKey({ op, ref, args }, { self = null, faction = null, glob
   const st = /^(?:mod|set)([a-z]+)$/.exec(op)?.[1];
   if (onPlayer && st && (SKILLS.includes(st) || ATTRIBUTES.includes(st))) return [`s:${st}`, num(args[0]) ?? ANY];
   return null;
-}
-
-const CMP = { '==': 'eq', '=': 'eq', '>=': 'ge', '<=': 'le', '!=': 'ne', '>': 'gt', '<': 'lt' };
-const NOT = { eq: 'ne', ne: 'eq', ge: 'lt', lt: 'ge', gt: 'le', le: 'gt' };
-/** A script test ("( GetDeadCount "wolf" >= 3 )") as [key, cmp, value], or null when the records
- *  cannot answer it. */
-export function askedKey(text, globals = new Map()) {
-  const t = String(text ?? '').replace(/;.*$/, '').trim().replace(/^\((.*)\)$/, '$1').trim();
-  const m = /^(?:"?player"?\s*->\s*)?(?:(getjournalindex|getdeadcount|getitemcount|getpcrank)\s*,?\s*"?([^"()<>=!]+?)"?|([a-z_]\w*))\s*\)?\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$/i.exec(t);
-  if (!m) return null;
-  const fn = m[1]?.toLowerCase(), v = Number(m[5]);
-  if (!fn) return globals.has(m[3].toLowerCase()) ? [`g:${m[3].toLowerCase()}`, CMP[m[4]], v] : null;
-  const kind = { getjournalindex: 'j', getdeadcount: 'd', getitemcount: 'i', getpcrank: 'f' }[fn];
-  return [`${kind}:${m[2].trim().toLowerCase()}`, CMP[m[4]], v + (kind === 'f' ? 1 : 0)]; // GetPCRank counts from 0
-}
-
-/** Every statement of a script or result as { op, ref, args, asked }: the tests of the if-frames
- *  around it that the records can answer (an else, or an elseif, also asks that the ones before
- *  it failed). */
-export function statements(text, globals = new Map()) {
-  const out = [], stack = [];
-  for (const raw of String(text ?? '').split(/\r?\n/)) {
-    const line = raw.replace(/;.*$/, '').trim();
-    if (!line) continue;
-    const head = /^(if|elseif|else|endif|begin|end|return|short|long|float)\b(.*)$/i.exec(line);
-    if (head) {
-      const k = head[1].toLowerCase(), top = stack.at(-1);
-      if (k === 'if') { const c = askedKey(head[2], globals); stack.push({ now: [c], past: [c] }); }
-      else if ((k === 'elseif' || k === 'else') && top) {
-        const c = k === 'elseif' ? askedKey(head[2], globals) : null;
-        top.now = [...top.past.map((x) => x && [x[0], NOT[x[1]], x[2]]), c];
-        top.past.push(c);
-      } else if (k === 'endif') stack.pop();
-      continue;
-    }
-    const arrow = /^(?:"([^"]+)"|([^\s"]+?))\s*->\s*(.*)$/.exec(line);
-    const words = [...(arrow ? arrow[3] : line).matchAll(/"([^"]*)"|([^\s,"]+)/g)].map((x) => (x[1] ?? x[2]).toLowerCase());
-    if (!words.length) continue;
-    const args = words[0] === 'set' ? [words[1], ...words.slice(3)] : words.slice(1); // set x to v
-    out.push({ op: words[0], ref: arrow ? (arrow[1] ?? arrow[2]).toLowerCase() : null, args, asked: stack.flatMap((f) => f.now).filter(Boolean) });
-  }
-  return out;
 }
 
 /** What a fresh character reads for a key. */
@@ -228,7 +187,14 @@ export function footprints(plans, src) {
         else if (s.k === 'clothes') last ??= 'it changes what the character wears';
         else if (s.k === 'hour') last ??= 'it moves the character\'s clock';
         else if (s.k === 'dead') { kill(s.npc, Math.max(1, Number(s.n ?? 1))); for (const o of [s, ...(s.spots ?? [])]) if (o.cell) cells.add(o.cell); }
-
+        else if (s.k === 'soul') { add(dom, `l:${s.npc}:${s.name}`, s.value); add(dom, 'i:misc_soulgem_grand', s.n); }
+        else if (s.k === 'talk') { // the line that brings a victim out
+          const by = ex.npcs.get(s.npc);
+          needs.add(s.npc);
+          cells.add(s.cell);
+          add(dom, `t:${s.npc}`, 1);
+          if (by) for (const [k, v] of resultKeys(infoById.get(s.expectInfo), by)) add(dom, k, v);
+        }
       }
       if (step.act === 'kill') kill(step.npc);
       if (step.act !== 'talk') continue;

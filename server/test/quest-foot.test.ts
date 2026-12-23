@@ -100,7 +100,9 @@ test('the parts: an effect as key and value, a script test as key, comparison an
   assert.deepEqual(askedKey('( GetPCRank "Mages Guild" > 1 )'), ['f:mages guild', 'gt', 2]);
   assert.equal(askedKey('( OnActivate == 1 )'), null);
   const st = statements('if ( GetJournalIndex q >= 10 )\n bob->ModDisposition 5\nelseif ( OnActivate == 1 )\nelse\n set fuse to 2 ; why\nendif\nDisable');
-  assert.deepEqual(st, [{ op: 'moddisposition', ref: 'bob', args: ['5'], asked: [['j:q', 'ge', 10]] }, { op: 'set', ref: null, args: ['fuse', '2'], asked: [['j:q', 'lt', 10]] }, { op: 'disable', ref: null, args: [], asked: [] }]);
+  assert.deepEqual(st, [{ op: 'moddisposition', ref: 'bob', args: ['5'], asked: [['j:q', 'ge', 10]] }, { op: 'set', ref: null, args: ['fuse', '2'], asked: [['j:q', 'lt', 10]], unsure: ['not onactivate == 1'] }, { op: 'disable', ref: null, args: [], asked: [] }]);
+  // dreamer_talkerEnable (a1_sleeperdreamer02's victim): a local that is a journal index is asked as one.
+  assert.deepEqual(statements('short test\nset test to GetJournalIndex "A2"\nif ( test == 50 )\nEnable\nendif').at(-1).asked, [['j:a2', 'eq', 50]]);
   assert.deepEqual(canHold(['j:q', 'ge', 10], [new Map([['j:q', new Set([5, 20])]])], new Map()), { yes: true, no: true });
 });
 

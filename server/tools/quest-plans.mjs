@@ -165,6 +165,55 @@ export function journalPresence(text) {
   }
   return out.hide.length && out.show.length ? out : null;
 }
+const OP = { '==': 'eq', '=': 'eq', '>=': 'ge', '<=': 'le', '!=': 'ne', '>': 'gt', '<': 'lt' };
+const NOT = { eq: 'ne', ne: 'eq', ge: 'lt', lt: 'ge', gt: 'le', le: 'gt' };
+/** A script test ("( GetDeadCount "wolf" >= 3 )") as [key, cmp, value], or null when the records
+ *  cannot answer it. */
+export function askedKey(text, globals = new Map()) {
+  const t = String(text ?? '').replace(/;.*$/, '').trim().replace(/^\((.*)\)$/, '$1').trim();
+  const m = /^(?:"?player"?\s*->\s*)?(?:(getjournalindex|getdeadcount|getitemcount|getpcrank)\s*,?\s*"?([^"()<>=!]+?)"?|([a-z_]\w*))\s*\)?\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$/i.exec(t);
+  if (!m) return null;
+  const fn = m[1]?.toLowerCase(), v = Number(m[5]);
+  if (!fn) return globals.has(m[3].toLowerCase()) ? [`g:${m[3].toLowerCase()}`, OP[m[4]], v] : null;
+  const kind = { getjournalindex: 'j', getdeadcount: 'd', getitemcount: 'i', getpcrank: 'f' }[fn];
+  return [`${kind}:${m[2].trim().toLowerCase()}`, OP[m[4]], v + (kind === 'f' ? 1 : 0)]; // GetPCRank counts from 0
+}
+
+/** Every statement of a script or result as { op, ref, args, asked, unsure? }: the tests of the if-frames
+ *  around it that the records can answer (an else, or an elseif, also asks that the ones before
+ *  it failed), and the text of those they cannot. `returns`: a Return under one answerable test asks
+ *  of every later statement that it failed. */
+export function statements(text, globals = new Map(), { returns = false } = {}) {
+  const out = [], stack = [], after = [];
+  const named = new Map(); // a local that holds a journal index (dreamer_talkerEnable: Set test to GetJournalIndex A2_2_6thHouse)
+  const test = (t) => ({ c: askedKey(t.replace(/^(\(?\s*)(\w+)(?=\s*[=<>!])/, (m, pre, n) => (named.has(n.toLowerCase()) ? pre + named.get(n.toLowerCase()) : m)), globals), t: t.replace(/^\((.*)\)$/, '$1').trim().toLowerCase() });
+  const not = (x) => (x.c ? { c: [x.c[0], NOT[x.c[1]], x.c[2]], t: x.t } : { c: null, t: `not ${x.t}` });
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '').trim();
+    if (!line) continue;
+    const head = /^(if|elseif|else|endif|begin|end|return|short|long|float)\b(.*)$/i.exec(line);
+    if (head) {
+      const k = head[1].toLowerCase(), top = stack.at(-1);
+      if (k === 'if') { const c = test(head[2].trim()); stack.push({ now: [c], past: [c] }); }
+      else if ((k === 'elseif' || k === 'else') && top) {
+        const c = k === 'elseif' ? test(head[2].trim()) : null;
+        top.now = [...top.past.map(not), ...(c ? [c] : [])];
+        if (c) top.past.push(c);
+      } else if (k === 'endif') stack.pop();
+      else if (k === 'return' && returns) { const on = stack.flatMap((f) => f.now); if (on.length === 1 && on[0].c) after.push(not(on[0])); }
+      continue;
+    }
+    const arrow = /^(?:"([^"]+)"|([^\s"]+?))\s*->\s*(.*)$/.exec(line);
+    const words = [...(arrow ? arrow[3] : line).matchAll(/"([^"]*)"|([^\s,"]+)/g)].map((x) => (x[1] ?? x[2]).toLowerCase());
+    if (!words.length) continue;
+    const set = /^set\s+(?:"([^"]+)"|([^\s".]+))(\.\w+)?\s+to\s+(.*)$/i.exec(line); // set x to v, set "somebody".x to v
+    const args = set ? [((set[1] ?? set[2]) + (set[3] ?? '')).toLowerCase(), ...set[4].toLowerCase().match(/"[^"]*"|[^\s,"]+/g) ?? []] : words.slice(1);
+    if (set && !stack.length) { if (/^getjournalindex\b[^+*/-]*$/i.test(set[4]) && !set[3]) named.set((set[1] ?? set[2]).toLowerCase(), set[4].trim()); else named.delete((set[1] ?? set[2]).toLowerCase()); }
+    const on = [...after, ...stack.flatMap((f) => f.now)];
+    out.push({ op: words[0], ref: arrow ? (arrow[1] ?? arrow[2]).toLowerCase() : null, args, asked: on.map((x) => x.c).filter(Boolean), ...(on.some((x) => !x.c) ? { unsure: on.filter((x) => !x.c).map((x) => x.t) } : {}) });
+  }
+  return out;
+}
 /** The refs a script or result line enables (`"Ulyne Henim"->Enable`, `ghost_npc_peakstar->Enable`),
  *  lower case. */
 export function enabledRefs(text) {
@@ -292,7 +341,7 @@ export function choicesOffered(result) {
  *  and the file that first defined each journal. */
 export function loadExtras(files) {
   const npcs = new Map(), factions = new Map(), infos = new Map(), journalFile = new Map(), creatures = new Set();
-  const reactions = new Map(), gmst = {};
+  const reactions = new Map(), gmst = {}, scriptText = new Map(), startScripts = new Set(['startup']);
   // OT3-882: each dialogue's INFOs in the ENGINE's order (ESM::InfoOrder): a record goes right
   // after its PNAM (an empty PNAM: first; a PNAM not loaded: last), and a later file's copy of a
   // record moves only when its PNAM changed. A record with no PNAM subrecord at all is appended.
@@ -342,7 +391,14 @@ export function loadExtras(files) {
           faction: zstr(sub(rec, 'ANAM')).toLowerCase() || undefined, rank,
           female: flag && flag.length >= 4 ? (flag.readUInt32LE(0) & 1) === 1 : false,
           disposition: d ? (d.length >= 52 ? d.readUInt8(44) : d.length >= 12 ? d.readUInt8(2) : 50) : 50,
+          corpse: !!d && d.length >= 52 && d.readUInt16LE(38) === 0, // placed dead (Ralen Hlaalo)
+          script: zstr(sub(rec, 'SCRI')).toLowerCase() || undefined,
         });
+      } else if (t === 'SCPT') {
+        const h = sub(rec, 'SCHD'), x = sub(rec, 'SCTX');
+        if (h && x) scriptText.set(zstr(h.subarray(0, 32)).toLowerCase(), x.toString('latin1'));
+      } else if (t === 'SSCR') {
+        startScripts.add(zstr(sub(rec, 'NAME')).toLowerCase());
       } else if (t === 'GMST') {
         const id = zstr(sub(rec, 'NAME'));
         const v = sub(rec, 'FLTV');
@@ -369,7 +425,8 @@ export function loadExtras(files) {
       }
     }
   }
-  return { npcs, factions, infos, journalFile, creatures, reactions, gmst, order };
+  for (const n of npcs.values()) n.scriptText = scriptText.get(n.script);
+  return { npcs, factions, infos, journalFile, creatures, reactions, gmst, order, startScripts };
 }
 
 // ---------------------------------------------------------------- the simulated character
@@ -378,8 +435,14 @@ export function loadExtras(files) {
 // played lines added to its base disposition (OT3-882: a seam is the runner's ModDisposition by
 // its value, a line's ModDisposition/SetDisposition counts too; raised once, it stays). moved:
 // npc -> { cell, pos } where a played line or a journal-gated script moved it (OT3-871).
-const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), kills: new Map(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map(), moved: new Map(), talked: new Set(), able: new Map(), off: new Set(), open: new Map() });
-const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), kills: new Map(s.kills), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp), moved: new Map(s.moved), talked: new Set(s.talked), able: new Map(s.able), off: new Set(s.off), open: new Map(s.open), clothes: s.clothes, hour: s.hour });
+/** Whom a script of the start hides and only a line, or nothing, brings back. */
+export function hiddenAtStart(db, ex) {
+  const byScript = new Set([...db.scripts].flatMap(([sid, text]) => [...enabledRefs(text), ...(/^\s*enable\b/im.test(text) ? db.attached.get(sid) ?? [] : [])]));
+  return new Set([...ex.startScripts].flatMap((sid) => statements(db.scripts.get(sid), db.globals)).filter((x) => x.op === 'disable' && x.ref && !x.asked.length && !x.unsure && !byScript.has(x.ref)).map((x) => x.ref));
+}
+const FIXED = new Set(['CONT', 'ACTI']); // stands where it was placed; a book or a ring may have been taken
+const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), kills: new Map(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map(), moved: new Map(), talked: new Set(), able: new Map(), off: new Set(), hidden: new Set(db.hiddenAtStart ?? []), fixed: new Set(), open: new Map() });
+const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), kills: new Map(s.kills), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp), moved: new Map(s.moved), talked: new Set(s.talked), able: new Map(s.able), off: new Set(s.off), hidden: new Set(s.hidden), fixed: new Set(s.fixed), open: new Map(s.open), clothes: s.clothes, hour: s.hour });
 
 /** Apply what a result script does to the simulated character (journal, story globals, the
  *  player's items, faction membership). */
@@ -420,7 +483,7 @@ function applyResult(state, text, npc = null, npcs = null) {
 }
 
 export const speakerFits = (npc, info, extra) => {
-  if (!npc) return false;
+  if (!npc || npc.corpse) return false;
   if (info.actor && info.actor !== npc.id) return false;
   if (info.faction && (npc.faction !== info.faction || (info.rank ?? -1) > npc.rank)) return false;
   if (extra?.race && extra.race !== npc.race) return false;
@@ -435,6 +498,9 @@ export const speakerFits = (npc, info, extra) => {
     if (c.kind === 'notFaction' && npc.faction === c.name) return false;
     if (c.kind === 'notClass' && npc.cls === c.name) return false;
     if (c.kind === 'notRace' && npc.race === c.name) return false;
+    // "Not Local NoLore = 0" (2,641 lines) is false for whoever declares NoLore (790 people): the engine
+    // negates the whole local test (filter.cpp Function_NotLocal).
+    if (c.kind === 'notLocal' && npc.scriptText && declaresLocal(npc.scriptText, c.name) && compare(0, c.cmp, c.value)) return false;
   }
   return true;
 };
@@ -520,7 +586,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       if (own && (m = /^set\s+(\w+)\s+to\s+(-?[\d.]+)$/i.exec(line)) && !state.globals.has(m[1].toLowerCase()) && declaresLocal(own, m[1])) state.locals.set(`${npc.id}:${m[1].toLowerCase()}`, Number(m[2]));
       else if ((m = /^(?:(?:"([^"]+)"|([\w'-]+))\s*->\s*)?(enable|disable)$/i.exec(line))) {
         const who = (m[1] ?? m[2] ?? npc?.id ?? '').toLowerCase();
-        if (m[3].toLowerCase() === 'disable') state.off.add(who); else state.off.delete(who);
+        if (m[3].toLowerCase() === 'disable') state.off.add(who); else { state.off.delete(who); state.hidden.delete(who); }
       }
     }
     for (const mv of movesIn(text, cellKey)) if (placedAt.has(mv.npc) && !mv.conds.length) state.moved.set(mv.npc, { cell: mv.cell, pos: mv.pos });
@@ -552,6 +618,118 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     if (pc && /\bondeath\b/i.test(text)) out.pcCell = pc[1].toLowerCase();
     return out;
   }
+  /** The locals a script a line starts sets to 0 and counts again from the soul gems carried (Llunela
+   *  Hleran's greeting starts StrongSoulCheck, "ash ghoul" SkinkSoul1): a value written from outside is
+   *  gone before the line is asked, so the gems themselves are the seam. "npc:local" -> { id, n }. */
+  let gemLocals = null;
+  function gemsCounted() {
+    if (gemLocals) return gemLocals;
+    gemLocals = new Map();
+    for (const [sid, text] of db.scripts) {
+      if ((db.attached.get(sid) ?? []).length) continue;
+      const asks = [...String(text).replace(/;.*$/gm, '').matchAll(/hassoulgem\s*,?\s*"([^"]+)"\s*>\s*(\d+)/gi)];
+      if (!asks.length) continue;
+      for (const st of statements(text, db.globals)) {
+        const m = st.op === 'set' && !st.asked.length && !st.unsure && st.args[1] === '0' && /^"?([^".]+)"?\.(\w+)$/.exec(st.args[0]);
+        if (m) gemLocals.set(`${m[1]}:${m[2]}`, { id: asks[0][1].toLowerCase(), n: Number(asks[0][2]) + 1 });
+      }
+    }
+    return gemLocals;
+  }
+  /** What a death also sets, in the victim's own script: another person's local or a global (Denegor's
+   *  sets hession.HessDeath), where nothing but the death and its own unset locals is asked. */
+  function deathSets(state, id) {
+    const text = db.scripts.get(scriptOf.get(id));
+    if (!text || !/\bondeath\b/i.test(text)) return;
+    for (const st of statements(text, db.globals, { returns: true })) {
+      if (st.op !== 'set' || st.args.length !== 2 || !/^-?[\d.]+$/.test(st.args[1]) || !st.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t))) continue;
+      if (!st.unsure.every((t) => { const m = /^(\w+)\s*=+\s*([01])$/.exec(t); return m && (m[1] === 'ondeath' ? m[2] === '1' : m[2] === '0' && declaresLocal(text, m[1])); })) continue;
+      if (!st.asked.every(([key, cmp, v]) => compare(standing(state, key), cmp, v))) continue;
+      const m = /^"?([^".]+)"?\.(\w+)$/.exec(st.args[0]);
+      if (m) { state.locals.set(`${m[1]}:${m[2]}`, Number(st.args[1])); state.fixed.add(`${m[1]}:${m[2]}`); }
+      else if (db.globals.has(st.args[0])) state.globals.set(st.args[0], Number(st.args[1]));
+    }
+  }
+  /** What the character reads now for a key of askedKey. */
+  const standing = (s, key) => {
+    const name = key.slice(2);
+    return { j: () => s.journal.get(name) ?? 0, d: () => (s.dead.has(name) ? s.kills.get(name) ?? 1 : 0), i: () => s.items.get(name) ?? 0, f: () => s.faction.get(name) ?? 0, g: () => s.globals.get(name) ?? 0 }[key[0]]();
+  };
+  /** What the script that turns a death into stage `stage` of `quest` asks besides the death (WritAlen: the
+   *  writ, TR08_Hlaalu >= 70; colonyAlfbrand: the rest of the camp dead), as { seams, sim, activate }; null
+   *  when this quest stands where the script does not write it. */
+  function killGuards(kill, quest, stage, state) {
+    let best = null, seen = false;
+    const text = db.scripts.get(kill.script), all = statements(text, new Map([...db.globals, ['gamehour', 0]]), { returns: true });
+    // A local of the script's own stands for what sets it (dilbornScript's "control == 2": three other
+    // deaths), and what takes it away first must not hold (a book never asked about: another journal).
+    const behind = (st) => (st.unsure ?? []).flatMap((t) => {
+      const m = /^(\w+)\s*=+\s*([1-9]\d*)$/.exec(t);
+      if (!m || m[1] === 'ondeath' || !declaresLocal(text, m[1])) return [];
+      const sets = all.filter((x) => x.op === 'set' && x.args[0] === m[1]), by = sets.find((x) => x.args[1] === m[2]);
+      const first = all.slice(0, all.indexOf(st)).filter((x) => sets.includes(x) && x.args[1] !== m[2] && x.unsure?.includes(t) && x.asked.length === 1);
+      return [...(by?.asked ?? []), ...first.map(({ asked: [[k, c, v]] }) => [k, NOT[c], v])];
+    });
+    for (const st of all) {
+      if (st.op !== 'journal' || st.args[0] !== quest || Number(st.args[1]) !== stage) continue;
+      seen = true;
+      const sim = cloneState(state), seams = [];
+      const asked = [...st.asked, ...behind(st)], hours = asked.filter(([k]) => k === 'g:gamehour');
+      if (hours.length) { // anoScript: dead by night 60, by day 70
+        const h = [22, 12, 2, 8, 18].find((x) => hours.every(([, c, v]) => compare(x, c, v)));
+        if (h === undefined) continue;
+        seams.push({ k: 'hour', value: h });
+      }
+      const ok = asked.every(([key, cmp, v]) => {
+        if (key === 'g:gamehour') return true;
+        const name = key.slice(2), own = key === `d:${kill.actor}`, cur = standing(sim, key);
+        if (compare(own ? cur + 1 : cur, cmp, v)) return true;
+        const want = satisfying(cmp, v), n = own ? want - 1 : want;
+        if (want === null || n <= cur || key === `j:${quest}`) return false;
+        const spots = n > 1 ? victimSpots.get(name) ?? [] : [];
+        const seam = { j: { k: 'journal', quest: name, value: n }, g: { k: 'global', name, value: n }, i: { k: 'item', id: name, n: n - cur }, f: { k: 'faction', id: name, rank: n },
+          d: { k: 'dead', npc: name, ...(n > 1 ? { n } : {}), ...(victimAt.get(name) ?? { bring: true }), ...(sim.moved.get(name) ?? {}), ...(spots.length > 1 ? { spots } : {}), ...(enabled.has(name) ? { hidden: true } : {}) } }[key[0]];
+        seams.push(seam);
+        applySeam(sim, seam);
+        return true;
+      });
+      const led = (st.unsure ?? []).map((t) => /^(\w+)\s*=+\s*1$/.exec(t)?.[1]).find((n) => n && all.some((x) => x.op === 'set' && x.args[0] === n && x.args[1] === '1' && x.unsure?.some((t) => /^getcurrentaipackage\s*=+\s*3$/.test(t))));
+      if (ok && (!best || seams.length < best.seams.length)) best = { seams, sim, ...(led ? { led } : {}), ...(st.unsure?.some((t) => /^onactivate\s*=+\s*1$/.test(t)) ? { activate: true } : {}) };
+    }
+    return best ?? (seen ? null : { seams: [], sim: cloneState(state) });
+  }
+  /** True when `script` writes stage `stage` of `quest` only at a death: no waiting brings it. */
+  const deathOnly = (script, quest, stage) => {
+    const at = statements(db.scripts.get(script), db.globals).filter((x) => x.op === 'journal' && x.args[0] === quest && Number(x.args[1]) === stage);
+    return at.length > 0 && at.every((x) => x.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t)));
+  };
+  /** The victims of `seams` the game hides from the start (Startup: "Arsyn Salas"->Disable) come out by the
+   *  line that enables them, when this character can hear it now: a `talk` seam before the first of them.
+   *  Else the runner enables them (`hidden`). */
+  function bringOut(seams, state) {
+    const sim = cloneState(state), out = [];
+    for (const x of seams) {
+      if (x.k === 'dead' && sim.hidden.has(x.npc)) {
+        const met = meet(x.npc, sim);
+        if (met) { out.push(met); applyLine(sim, infoById.get(met.expectInfo).result, ex.npcs.get(met.npc)); }
+        else x.hidden = true;
+      }
+      out.push(x);
+      applySeam(sim, x);
+    }
+    return out;
+  }
+  function meet(id, sim) {
+    for (const x of enabledBy.get(id) ?? []) {
+      const dial = infoDial.get(x.id), npc = x.actor && ex.npcs.get(x.actor);
+      if (!npc || npc.corpse || !placedAt.has(npc.id) || sim.dead.has(npc.id) || sim.hidden.has(npc.id) || (dial.type !== 0 && dial.type !== 2)) continue;
+      if (x.conds.map(decodeCond).some((c) => c.kind === 'func' && c.fn === 50) || seamsFor(x, sim, npc)?.length !== 0) continue;
+      if (dial.type === 2 ? greetingFor(npc, sim)?.info !== x : shadows(dial, x, npc, sim).length) continue;
+      const at = whereIs(npc.id, sim);
+      return { k: 'talk', npc: npc.id, cell: at.cell, pos: at.pos, topic: dial.type === 2 ? null : dial.id, expectInfo: x.id };
+    }
+    return null;
+  }
   /** Where an actor stands for this character now: moved, else placed. */
   const whereIs = (id, state) => state?.moved.get(id) ?? victimAt.get(id);
   const cells = {};
@@ -561,7 +739,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     cells[key] = { name: c?.name ?? key, interior: db.interiors.has(key), via: null, viaPos: null };
     return cells[key];
   };
-  const viaRank = (id) => (ex.npcs.has(id) || ex.creatures.has(id) ? 3 : db.kinds.get(id) === 'DOOR' ? 0 : db.kinds.has(id) ? 1 : 2);
+// A thing a script can switch off comes last: the Raven Rock mine door (ColonyState) and the broken door of
+  // Thirsk were no ref at all for the characters that stood beside them (co_7, co_9, bm_meadhall: 90 s each).
+  const switched = new Set([...db.scripts.values(), ...[...ex.infos.values()].map((x) => x.result)].flatMap((t) => [...String(t ?? '').replace(/;.*$/gm, '').matchAll(/"?([^"\n]+?)"?\s*->\s*(?:disable|setdelete)\b/gi)].map((m) => m[1].trim().toLowerCase())));
+  const viaRank = (id) => (ex.npcs.has(id) || ex.creatures.has(id) ? 3 : db.kinds.get(id) === 'DOOR' ? 0 : FIXED.has(db.kinds.get(id)) ? 1 : db.kinds.has(id) ? 2 : 2.5) + (scriptOf.has(id) || switched.has(id) ? 4 : 0);
   const viaBest = new Map();
   for (const p of db.placed.values()) {
     // OT3-891: never a hidden marker. The engine leaves them out of every Lua object list
@@ -614,9 +795,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
   // Who some script or dialogue line Enables (OT3-865): such an NPC may be disabled until that
   // line runs (the Cavern of the Incarnate's ghosts: the Moon-and-Star's MoonAndStar script), so a
   // step that stands beside it says so and the runner may enable it as a seam when it is not seen.
-  const enabled = new Set();
+  const enabled = new Set(), enabledBy = new Map(); // who some line enables -> the lines
   for (const text of db.scripts.values()) for (const id of enabledRefs(text)) enabled.add(id);
-  for (const d of db.dials.values()) for (const inf of d.infos.values()) for (const id of enabledRefs(inf.result)) enabled.add(id);
+  for (const d of db.dials.values()) for (const inf of d.infos.values()) for (const id of enabledRefs(inf.result)) { enabled.add(id); if (!enabledBy.has(id)) enabledBy.set(id, []); enabledBy.get(id).push(inf); }
+  db.hiddenAtStart = hiddenAtStart(db, ex);
   const killSet = new Map(); // "q:i" -> { actor, script }
   for (const [id, text] of db.scripts) {
     for (const s of parseScript(text).stagesSet) addSetter(s.quest, s.index, { src: 'script', script: id });
@@ -665,6 +847,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       } else if (c.kind === 'local' || c.kind === 'notLocal') {
         if (c.kind === 'notLocal') continue; // "the speaker has no such local": a speaker filter
         const own = npc && scriptOf.get(npc.id);
+        const gems = npc && gemsCounted().get(`${npc.id}:${c.name}`);
+        if (gems && satisfying(c.cmp, c.value) >= 1 && !compare(state.locals.get(`${npc.id}:${c.name}`) ?? 0, c.cmp, c.value)) { seams.push({ k: 'soul', ...gems, npc: npc.id, name: c.name, value: satisfying(c.cmp, c.value) }); continue; }
         // A speaker whose script has no such local never passes the filter (the engine's Local
         // select fails without one): Drarayne Girith carries no script, so her sleeper greeting
         // is not hers to give (OT3-871).
@@ -675,6 +859,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
         const hourly = clocked && hourlyLocal(db.scripts.get(own), c.name);
         if (hourly && state.hour !== undefined && compare(clockValueAt(db.scripts.get(own), c.name, state.hour), c.cmp, c.value)) continue;
         if (!hourly && compare(state.locals.get(`${npc?.id}:${c.name}`) ?? 0, c.cmp, c.value)) continue; // a fresh local reads 0
+        if (npc && state.fixed.has(`${npc.id}:${c.name}`)) return null;
         const v = satisfying(c.cmp, c.value) ?? (c.cmp === 'lt' ? Math.ceil(c.value) - 1 : c.cmp === 'le' ? c.value : null);
         const hour = hourly ? clockHourFor(db.scripts.get(own), c.name, c.cmp, c.value) : null;
         if (hour !== null) {
@@ -904,6 +1089,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
   function journalNegation(x, chain, state, questId, npc = null) {
     const own = npc && scriptOf.get(npc.id);
     for (const c of x.conds.map(decodeCond)) {
+      if (c.kind === 'local' && state.fixed.has(`${npc?.id}:${c.name}`)) continue; // somebody's death wrote it: no line takes that back
       if (c.kind === 'local' && own && declaresLocal(db.scripts.get(own), c.name) && !recomputedByClock(db.scripts.get(own), c.name)) {
         const have = state.locals.get(`${npc.id}:${c.name}`) ?? 0;
         const v = have !== 0 && !compare(0, c.cmp, c.value) ? 0 : c.cmp === 'eq' ? (c.value === have + 1 ? have + 2 : have + 1) : c.cmp === 'lt' ? Math.max(have, Math.ceil(c.value)) : c.cmp === 'le' ? Math.max(have, Math.floor(c.value) + 1) : null;
@@ -1220,7 +1406,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
           : dominated ? `INFO ${dominated.info} always answers before INFO ${dominated.of} (the same filters or fewer, earlier in "${dial.id}")`
           : greetBlock ? `the greeting INFO ${greetBlock.info} ${greetBlock.what} before "${dial.id}" can be asked (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
     }
-    const { chain, seams, sim, npc, first, again, same } = best;
+    const { chain, sim, npc, first, again, same } = best;
+    const seams = bringOut(best.seams, state);
     // A victim another death brings comes after it.
     seams.sort((x, y) => (x.by && x.by === y.npc ? 1 : y.by && y.by === x.npc ? -1 : 0));
     for (const x of seams) delete x.by;
@@ -1275,7 +1462,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     else if (x.k === 'global') s.globals.set(x.name, x.value);
     else if (x.k === 'vampire') { s.globals.set('pcvampire', 1); s.globals.set('vampclan', CLANS.indexOf(x.clan) + 1); }
     else if (x.k === 'item') s.items.set(x.id, (s.items.get(x.id) ?? 0) + x.n);
-    else if (x.k === 'dead') { s.dead.add(x.npc); s.kills.set(x.npc, Math.max(x.n ?? 1, s.kills.get(x.npc) ?? 0)); }
+    else if (x.k === 'dead') { s.dead.add(x.npc); s.kills.set(x.npc, Math.max(x.n ?? 1, s.kills.get(x.npc) ?? 0)); deathSets(s, x.npc); }
+    else if (x.k === 'soul') s.locals.set(`${x.npc}:${x.name}`, x.value);
     else if (x.k === 'faction') s.faction.set(x.id, Math.max(s.faction.get(x.id) ?? 0, x.rank));
     else if (x.k === 'expel') s.expelled.add(x.faction);
     else if (x.k === 'local') s.locals.set(`${x.npc}:${x.name}`, x.value);
@@ -1476,12 +1664,17 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
         }
       }
       const kill = killSet.get(`${q.id}:${st.index}`);
+      let refused = false; // a death that writes this stage, but not for a quest that stands where this one does
       if ((!best || !best.step || best.cost > 5) && kill && placedAt.has(kill.actor)) {
-        const at = whereIs(kill.actor, state);
-        best = { cost: 5, step: { act: 'kill', stage: st.index, npc: kill.actor, cell: at.cell, pos: at.pos, script: kill.script, seams: [], ...killNeeds(kill) }, sim: cloneState(state) };
-        best.sim.dead.add(kill.actor);
+        const at = whereIs(kill.actor, state), g = killGuards(kill, q.id, st.index, state);
+        if (g) {
+          best = { cost: 5, step: { act: 'kill', stage: st.index, npc: kill.actor, cell: at.cell, pos: at.pos, script: kill.script, seams: g.seams, ...(g.activate ? { activate: true } : {}), ...(g.led && scriptOf.get(kill.actor) === kill.script ? { led: g.led } : {}), ...killNeeds(kill) }, sim: g.sim };
+          best.sim.kills.set(kill.actor, (best.sim.dead.has(kill.actor) ? best.sim.kills.get(kill.actor) ?? 1 : 0) + 1);
+          best.sim.dead.add(kill.actor);
+          deathSets(best.sim, kill.actor);
+        } else if ((refused = true) && !best?.step) best = { cost: 1000, why: `another branch (${kill.script} writes it at the death of ${kill.actor} only while the quest stands elsewhere)` };
       }
-      const script = cands.find((x) => x.src === 'script');
+      const script = cands.find((x) => x.src === 'script' && !(best && !best.step && x.script === kill?.script) && !(refused && deathOnly(x.script, q.id, st.index)));
       if ((!best || !best.step || best.cost > 10) && script) {
         best = { cost: 10, step: { act: 'script', stage: st.index, script: script.script, seams: [] }, sim: cloneState(state) };
       }
