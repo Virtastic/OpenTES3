@@ -15,6 +15,6 @@
 - **Who:** everyone, from the first hour. **Severity:** medium.
 - **Fix:** the lookup follows an item to its enchantment, and reads an ingredient's own list.
 - **Kept:** an eaten ingredient's effect that is not a restore is rolled again on the shared body (the engine computes it
-  at the meal); it ends when the player's own ends.
+  at the meal); it ends when the player's own ends. Corrected by finding 1521: the second roll mostly failed.
 - **Proof:** Lua runner "finding 1370": the three heals failed before and pass now, the visibility check passes. Not
   played (`s2157` is written and unrun). Engine rebake and peer rebuild (the same scripts run on both). OT3-2477.

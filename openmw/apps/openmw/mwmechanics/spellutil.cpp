@@ -1,5 +1,6 @@
 #include "spellutil.hpp"
 
+#include <algorithm>
 #include <limits>
 
 #include <components/esm3/loadalch.hpp>
@@ -9,6 +10,8 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
+
+#include "../mwmp/toldmeal.hpp"
 
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
@@ -211,6 +214,44 @@ namespace MWMechanics
 
         effect.mMagnMax = static_cast<int>(magnitude);
         effect.mMagnMin = static_cast<int>(magnitude);
+
+        ESM::EffectList effects;
+        effects.mList.push_back({ effect, index });
+        return effects;
+    }
+
+    std::optional<ESM::EffectList> toldIngredientEffect(const MWWorld::Ptr& caster, const ESM::Ingredient* ingredient,
+        uint32_t index, std::optional<float> magnitude)
+    {
+        if (index >= 4)
+            throw std::range_error("Index out of range");
+
+        ESM::ENAMstruct effect;
+        effect.mEffectID = ingredient->mData.mEffectID[index];
+        effect.mSkill = ingredient->mData.mSkills[index];
+        effect.mAttribute = ingredient->mData.mAttributes[index];
+        effect.mRange = ESM::RT_Self;
+        effect.mArea = 0;
+
+        if (effect.mEffectID.empty())
+            return std::nullopt;
+
+        const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+        const auto magicEffect = store.get<ESM::MagicEffect>().find(effect.mEffectID);
+        const MWMechanics::CreatureStats& creatureStats = caster.getClass().getCreatureStats(caster);
+        // The eater's fatigue at that moment is not known here: at its best.
+        static const float fFatigueBase = store.get<ESM::GameSetting>().find("fFatigueBase")->mValue.getFloat();
+        const float chance = (caster.getClass().getSkill(caster, ESM::Skill::Alchemy)
+                                 + 0.2f * creatureStats.getAttribute(ESM::Attribute::Intelligence).getModified()
+                                 + 0.1f * creatureStats.getAttribute(ESM::Attribute::Luck).getModified())
+            * std::max(1.f, fFatigueBase);
+
+        if (magicEffect->mData.mFlags & ESM::MagicEffect::NoMagnitude)
+            magnitude.reset();
+        const MWMP::ToldMeal meal = MWMP::toldMeal(chance, magicEffect->mData.mBaseCost,
+            !(magicEffect->mData.mFlags & ESM::MagicEffect::NoDuration), magnitude);
+        effect.mDuration = meal.duration;
+        effect.mMagnMin = effect.mMagnMax = meal.magnitude;
 
         ESM::EffectList effects;
         effects.mList.push_back({ effect, index });

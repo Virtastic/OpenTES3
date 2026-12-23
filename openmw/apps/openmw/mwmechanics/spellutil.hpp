@@ -42,6 +42,10 @@ namespace MWMechanics
     int getPotionValue(const ESM::Potion& potion);
     std::optional<ESM::EffectList> rollIngredientEffect(
         MWWorld::Ptr caster, const ESM::Ingredient* ingredient, uint32_t index = 0);
+    /// MP: the effect of an ingredient that worked on another engine of its eater, `magnitude` strong (nothing for an
+    /// effect without a strength). It is not rolled for again (mwmp/toldmeal.hpp).
+    std::optional<ESM::EffectList> toldIngredientEffect(const MWWorld::Ptr& caster, const ESM::Ingredient* ingredient,
+        uint32_t index, std::optional<float> magnitude);
 
     /**
      * @param spell spell to cast
