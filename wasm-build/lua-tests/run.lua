@@ -9011,6 +9011,33 @@ do
       n2 == 1 and inv2:countWhere('misc_soulgem_common', 'soul', 'scamp') == 3 and inv2:countOf('misc_soulgem_common') == 4)
   end
 
+  -- Finding 1524: one of two repaired or recharged; the body gets the new figure for that one and the other is named too.
+  do
+    local W, frame = world()
+    local function run(id, field, have, bucket, vs, want, what)
+      local inv, items = W.inventory(), {}
+      for i, v in ipairs(have) do inv:put(id, 1, { [field == 'charge' and 'enchantmentCharge' or field] = v }) end
+      for i, it in ipairs(inv:getAll()) do items[i] = it end
+      local b = R.itemStatesToApply(bucket, vs, 3)
+      if b then R.applyItemStates(inv, id, b, W.itemData, 'av') end
+      frame()
+      local got = {}
+      for i, it in ipairs(items) do got[i] = tostring(W.itemData(it)[field == 'charge' and 'enchantmentCharge' or field]) end
+      check('finding 1524: ' .. what, table.concat(got, ' ') == want, table.concat(got, ' '))
+    end
+    run('iron_longsword', 'condition', { 100, 700 }, { { n = 1, condition = 800 }, { n = 1, condition = 700 } }, { 5, 2 }, '800 700',
+      'the worn sword repaired is the worn one on the body, not the good one beside it')
+    run('iron_longsword', 'condition', { 100, 800 }, { { n = 1, condition = 800 }, { n = 1, condition = 800 } }, { 5, 2 }, '800 800',
+      '...also when the other one is as new: that one is not the repaired one')
+    run('ring_fire', 'charge', { 5, 60 }, { { n = 1, charge = 60 }, { n = 1, charge = 60 } }, { 5, 2 }, '60 60', 'the same for a charge')
+    run('iron_longsword', 'condition', { 80, 700 }, { { n = 1, condition = 100 }, { n = 1, condition = 800 } }, { 2, 5 }, '80 800',
+      'control: the good one repaired, and the wear of the other one since stays')
+    run('iron_longsword', 'condition', { 800, 780 }, { { n = 1, condition = 800 }, { n = 1, condition = 790 } }, { 5, 2 }, '800 780',
+      'control: said again it writes nothing')
+    run('iron_longsword', 'condition', { 100 }, { { n = 1, condition = 800 }, { n = 1, condition = 700 } }, { 5, 2 }, '100',
+      '...with the repaired one still on its way the other is not taken for it')
+  end
+
   -- #2 TWO DOCS IN ONE FRAME. The avatar must hold what the doc says once the frame is over.
   do
     local W, frame = world()

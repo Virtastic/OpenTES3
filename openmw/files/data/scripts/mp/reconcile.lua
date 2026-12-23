@@ -159,7 +159,29 @@ function R.applyItemStates(inventory, localId, bucket, itemData, key)
     }
     local need, done = {}, {}
     for e, st in ipairs(bucket or {}) do need[e] = isStateful(st) and math.max(0, st.n) or 0; done[e] = false end
-    for _, ok in ipairs(passes) do
+    -- Finding 1524: AN ENTRY THAT WRITES NOTHING STILL HAS ITS STACK (`was`, itemStatesToApply). One of two swords
+    -- repaired: the new figure went to the stack nearest to it, the good one beside it, and the worn one stayed worn.
+    -- First whoever is there exactly as named, the unchanged ones before the changed; then the unchanged take the nearest.
+    local function reserve(ok)
+        for _, st in ipairs(bucket or {}) do
+            local left = st.was and math.max(0, st.n) - (st.has or 0) or 0
+            while left > 0 do
+                local best, bestD
+                for i = 1, #stacks do
+                    if avail(i) > 0 and ok(st.was, cur[i]) then
+                        local d = dist(st.was, cur[i])
+                        if best == nil or d < bestD then best, bestD = i, d end
+                    end
+                end
+                if not best then break end
+                local k = math.min(left, avail(best))
+                used[best], left, st.has = used[best] + k, left - k, (st.has or 0) + k
+            end
+        end
+    end
+    reserve(holds)
+    for p, ok in ipairs(passes) do
+        if p == 2 then reserve(function(a, b) return soulOf(a) == soulOf(b) end) end
         for e, st in ipairs(bucket or {}) do
             while need[e] > 0 do
                 local best, bestD
@@ -643,7 +665,7 @@ end
 -- (appliedV nil) every entry seeds the body; afterwards only an entry whose client stamp `vs[i]`
 -- (AvatarState.itemStatesV, server playerstate.ts stampItemStates) is newer than the newest the
 -- body has applied -- a repair, a recharge, a cast from the item, a stack just acquired. The
--- others become bare {n} so the positional walk stays aligned and writes nothing.
+-- others become bare {n} and write nothing; `was` says which stack each one is (finding 1524).
 -- Returns the bucket to hand applyItemStates, or nil when nothing in it may be written.
 function R.itemStatesToApply(bucket, vs, appliedV)
     if appliedV == nil then return bucket end
@@ -651,7 +673,7 @@ function R.itemStatesToApply(bucket, vs, appliedV)
     for i, st in ipairs(bucket or {}) do
         local v = (vs and tonumber(vs[i])) or 0
         if v > appliedV then out[i] = st; any = true
-        else out[i] = { n = st.n } end
+        else out[i] = { n = st.n, was = isStateful(st) and st.n and st or nil } end -- finding 1524: which one it is
     end
     return any and out or nil
 end
