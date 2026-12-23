@@ -9,15 +9,19 @@
 //      goes back alone. Within 8 minutes he stands for C (a story's enemy is back after two game hours), C kills him,
 //      holds the kill and takes a Blood Ring too. A and B still have one ring each.
 //   4. No Lua error on any client.
+//   5. Last, a verdict of its own (finding 1720): A, who took only the ring, reloads and comes back after he stood again for C.
+//      His body still lies there for A, with the amulet nobody took. A opened that body in step 2: one nobody has looked into is
+//      proven by server/test/bossbody1720.test.ts only. NOT JUDGED when the fight was a private one (that is finding 1140).
 // SEAMS (logged): the trips by PositionCell, toughen, blows by hitn:, A and B kept alive by sethp:, C's health set to 1 beside him.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: s964's for the place; he strikes C within 3 minutes of standing beside C;
 // Fargoth is loaded where C wakes up. RETAIL DATA + managed peer + phase tables + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, acctName, factsOf, killUntil, ownerToken, partyUp, realTables, resolveRef, rowOf, srvEvents, standingExpr } from './_phase.mjs';
-import { STEP, barsOf, countOf, poseOf, reloadPage, toughen } from './_journey.mjs';
+import { BOOT, acctName, deadExpr, factsOf, killUntil, ownerToken, partyUp, realTables, resolveRef, rowOf, srvEvents, standingExpr } from './_phase.mjs';
+import { STEP, barsOf, countOf, countUntil, poseOf, reloadPage, toughen } from './_journey.mjs';
 import { closeWindows, snapTo } from './_dayone.mjs';
 import { PREP_CELL } from './_heart.mjs';
 import { findings, jump, seam, skipped } from './_trib.mjs';
+import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const serverRules = '\n[rules]\nrespawnCellKey = "-2,-9"\nrespawnX = -12288.0\nrespawnY = -69632.0\nrespawnZ = 87.0\n';
@@ -25,7 +29,7 @@ export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 45 * 60_000;
 
-export const FACILITY = 'Dagoth Ur, Lower Facility', BOSS = 'dagoth gilvoth', RING = 'blood ring';
+export const FACILITY = 'Dagoth Ur, Lower Facility', BOSS = 'dagoth gilvoth', RING = 'blood ring', LEFT = 'amulet of 6th house';
 const PREP_ANCHOR = 'in_c_door_arched', SEYDA_ANCHOR = 'fargoth', FACILITY_ANCHOR = 'in_dwrv_corr2_04', SOUTH = { x: 131, y: -2620, z: 230 }; // s964
 const lower = (s) => String(s ?? '').toLowerCase();
 
@@ -46,12 +50,12 @@ function keptAlive(ctx, c, max) {
   const loop = (async () => { while (on) { const b = await barsOf(c).catch(() => null); if (b && b.c < max) await c.cmd(`sethp:${max}`).catch(() => {}); await ctx.sleep(2_000); } })();
   return async () => { on = false; await loop; };
 }
-async function takeRing(ctx, c) {
+async function takeRing(ctx, c, item = RING) {
   const at = await rowOf(c, BOSS);
   if (at) await c.cmd(`snapto:${Math.round(at.x)},${Math.round(at.y - 70)},${Math.round(at.z + 8)}`);
   await ctx.sleep(1_500);
   await c.eval('window.omw.state.lootTest = ""; 1');
-  await c.cmd(`loot:${BOSS}:${RING}`);
+  await c.cmd(`loot:${BOSS}:${item}`);
   await c.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, `${c.name}: the loot: hook never answered`);
   await ctx.sleep(4_000); // a take the server refuses is put back
   await closeWindows(ctx, c).catch(() => {});
@@ -62,6 +66,7 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const ref = resolveRef(BOSS, FACILITY);
   assert.ok(ref, `${BOSS} is in no phase table for ${FACILITY}`);
+  const v = verdicts(ctx, { 1720: 'who left a thing on the body finds it there after he stood again for the next' });
   const f = findings(ctx), token = await ownerToken(ctx);
   const names = ['bo-a', 'bo-b', 'bo-c'], all = [];
   for (const n of names) all.push(await ctx.launchClient(n, '', { ...BOOT, startCell: PREP_CELL }));
@@ -120,8 +125,26 @@ export default async function run(ctx) {
     const end = await shares();
     ctx.log(`3: ${JSON.stringify(end)}`);
     for (const w of wrongShares(end, ['A', 'B', 'C'])) f.add(w);
-  } finally { for (const s of stop) await s(); }
+
+    // --- 5. A again, for what A left on him. Its own verdict: it changes nothing the steps before have judged.
+    const own = srvEvents(ctx, 'phase.fork').filter((e) => lower(e.refId) === BOSS);
+    if (own.length) v.skip(1720, `he was fought in a private fight (${own.length} phase.fork), not in the shared world`);
+    else await v.beat([1720], 'A comes back for the amulet', async () => {
+      assert.equal(await countOf(a, LEFT), 0, `SETUP, not a verdict: A has the ${LEFT} already`);
+      await reloadPage(a);
+      await closeWindows(ctx, a).catch(() => {});
+      await jump(ctx, a, PREP_ANCHOR, FACILITY, SOUTH, 'A comes back to the body');
+      await a.waitFor(deadExpr(BOSS), 90_000, `A sees ${BOSS} lying there`);
+      const said = await takeRing(ctx, a, LEFT);
+      const n = await countUntil(ctx, a, LEFT, (x) => x === 1, 10_000);
+      ctx.log(`5: A at the body: ${said}, ${n} ${LEFT}`);
+      assert.equal(n, 1, `the ${LEFT} A had left on ${BOSS} is not there for A (loot: ${said}, ${n} in the pack)`);
+      assert.equal(await countOf(a, RING), 1, 'A has the ring once');
+    }, { ms: 7 * 60_000 });
+  } finally { for (const s of stop) await s(); for (const l of v.lines()) ctx.log(l); }
   for (const x of all) { const errs = x.luaErrors(); if (errs.length) f.add(`${x.name}: Lua errors:\n${errs.join('\n')}`); }
   f.check('s1934 a boss for three friends');
   ctx.log('PASS: who fought to the end has the kill and a ring of their own, and who fell got both the second time');
+  const bad = v.lines().filter((l) => /^VERDICT \d+ FAIL/.test(l));
+  assert.equal(bad.length, 0, `steps 1 to 4 passed; ${bad.join(' | ')}`);
 }
