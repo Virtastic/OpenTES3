@@ -44,7 +44,7 @@ export const MAGES = 'mages guild';
  *  questRows) and these only as the fallback. */
 export const MQ_QUESTS = Object.freeze({
   [FIND]: { title: 'Report to Caius Cosades', stages: [1, 2, 5, 10, 11, 12, 14, 18, 20, 22], kind: 'main', branches: [18, 20, 22], unwritten: [20],
-    choices: [[12, 14]], chains: { 18: [22], 20: [22] }, standing: { 14: { join: [BLADES] } },
+    choices: [[12, 14]], standing: { 14: { join: [BLADES] } },
     items: { 1: { bk_a1_1_caiuspackage: 1, bk_a1_1_directionscaiuscosades: 1 }, 2: { bk_a1_1_elone_to_balmora: 1 } } },
   [ANTABOLIS]: { title: 'Antabolis Informant', stages: [1, 5, 7, 10, 15, 20, 25], kind: 'main', branches: [20, 25], chains: { 20: [25] }, journey: [1],
     items: { 15: { bk_a1_2_antabolistocosades: 1 }, 25: { misc_dwrv_ark_key00: 1 } } },
