@@ -22,7 +22,7 @@ const body = (s: string, head: string) => {
 test('1513: nothing comes into the scene without a place and a size', engine, () => {
   const s = read('mwworld', 'scene.cpp');
   const add = body(s, 'void addObject(const MWWorld::Ptr& ptr, const MWWorld::World& world, const std::vector<ESM::RefNum>& pagedRefs,');
-  const guard = add.search(/if \(!Misc::usable3\(ptr\.getRefData\(\)\.getPosition\(\)\.asVec3\(\)\) \|\| !Misc::usable\(ptr\.getCellRef\(\)\.getScale\(\)\)\)\s*throw /);
+  const guard = add.search(/if \(!Misc::usable3\(ptr\.getRefData\(\)\.getPosition\(\)\.asVec3\(\)\)\s*\|\| !Misc::usable3\(ptr\.getRefData\(\)\.getPosition\(\)\.asRotationVec3\(\)\)\s*\|\| !Misc::usable\(ptr\.getCellRef\(\)\.getScale\(\)\)\)\s*throw /);
   assert.ok(guard > 0 && guard < add.indexOf('insertObjectRendering'), 'before it is drawn');
   // Both callers go on with the next thing.
   srcMatch(body(s, 'void InsertVisitor::insert(AddObject&& addObject)'), /try\s*\{\s*addObject\(ptr\);\s*\}\s*catch \(const std::exception& e\)/);
