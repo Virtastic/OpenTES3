@@ -9374,6 +9374,15 @@ do
         op({ { key = 'c1', id = 'a_spell', effects = { 0 } } }); beat(1)
         op({ { key = 'c2', id = 'a_spell', effects = { 0 } } }, { { key = 'c1', id = 'a_spell' } }); beat(2)
         check('finding 1371: control: a spell cast again is still one', count('a_spell') == 1, tostring(count('a_spell')))
+        -- Finding 1522: cast again while it runs, the old and the new instance are both listed for one frame. When the owner's
+        -- half-second look fell on that frame, the new one was told now and the old one's end half a second later.
+        env.calls.events = {}
+        op({ { key = 'c3', id = 'a_spell', effects = { 0 } } }); beat(1)
+        op(nil, { { key = 'c2', id = 'a_spell' } }); beat(2)
+        check('finding 1522: the end of the old cast, told late, leaves the new one on the body', count('a_spell') == 1, tostring(count('a_spell')))
+        check('finding 1522: and the owner keeps it too', gone('a_spell') == 0, tostring(gone('a_spell')))
+        op(nil, { { key = 'c3', id = 'a_spell' } }); beat(2)
+        check('finding 1522: control: when the new one is over, it is over', count('a_spell') == 0, tostring(count('a_spell')))
         env.types.Potion = savedPotion
         -- Finding 1370: what a ring's or a scroll's magic shows on another player's screen.
         local savedCloth, mag = rawget(env.types, 'Clothing'), corem.magic

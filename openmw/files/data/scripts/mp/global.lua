@@ -2763,24 +2763,23 @@ local eventHandlers = {
                 -- -- the first expiring used to strip the second here, and the tick below then
                 -- told the owner theirs was gone too. Forget the instance from the owner-seen
                 -- set as well, so the tick does not report the owner's own expiry back to them.
-                -- Finding 1371: which of two identical potions is over: the one with the least time left,
-                -- and none when the body's own copy ran out first (it has no more than still run).
+                -- Findings 1371 and 1522: which of them is over: the one with the least time left, and none when the body
+                -- has no more of them than still run. Its own copy ran out first, or (a spell cast again) the new cast
+                -- already took the old one's place: the old one's end, told a moment later, took the new one off.
                 local over
-                if shared.stacksOnBody(types, localId) then
-                    local left, have, least = 0, 0, nil
-                    for _, v in pairs(av.observedActives[data.id] or {}) do if v.id == sp.id then left = left + 1 end end
-                    pcall(function()
-                        for _, active in pairs(spells) do
-                            if active.temporary and active.id == localId and active.activeSpellId then
-                                have = have + 1
-                                local e = (active.effects or {})[1]
-                                local t = e and tonumber(e.durationLeft) or 0
-                                if not least or t < least then least, over = t, active.activeSpellId end
-                            end
+                local left, have, least = 0, 0, nil
+                for _, v in pairs(av.observedActives[data.id] or {}) do if v.id == sp.id then left = left + 1 end end
+                pcall(function()
+                    for _, active in pairs(spells) do
+                        if active.temporary and active.id == localId and active.activeSpellId then
+                            have = have + 1
+                            local e = (active.effects or {})[1]
+                            local t = e and tonumber(e.durationLeft) or 0
+                            if not least or t < least then least, over = t, active.activeSpellId end
                         end
-                    end)
-                    if have <= left then over = false end
-                end
+                    end
+                end)
+                if have <= left then over = false end
                 if over ~= false then pcall(function()
                     for _, active in pairs(spells) do
                         if active.temporary and active.id == localId and active.activeSpellId and (over == nil or active.activeSpellId == over) then
