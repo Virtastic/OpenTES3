@@ -106,3 +106,11 @@ test('every scenario-spawned gateway gets the harness world\'s phase tables', co
     assert.ok(spawners.includes(f), `${f} spawns a gateway (the scan found it)`);
   }
 });
+
+test('the "no client applied a class table" guard asks only where a player joined, not for the sim peer or a single-player page', opts, async () => {
+  const { anyoneJoined } = await import(CONTENT) as { anyoneJoined(log: string): boolean };
+  const line = (name: string, system: boolean) => JSON.stringify({ ts: 'x', level: 'info', event: 'player.join_world', id: 1, name, system });
+  assert.equal(anyoneJoined(`${line('simpeer-world', true)}\n${JSON.stringify({ event: 'other', system: false })}`), false);
+  assert.equal(anyoneJoined(`${line('simpeer-world', true)}\n${line('a-1', false)}\n`), true);
+  assert.match(readFileSync(join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-harness.mjs'), 'utf8'), /includes\('scriptClasses'\) && anyoneJoined\(server\.logTail\(400_000\)\)\) \{/);
+});

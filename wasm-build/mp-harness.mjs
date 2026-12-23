@@ -33,7 +33,7 @@ import { writeFileSync } from 'node:fs';
 import { wantsFirefox, spawnFirefox, bidiUrl, bidiAsCdp } from './firefox-cdp.mjs';
 import { watchCensus } from './census-log.mjs';
 import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote, refusedDraws, pictureVerdict, flatRun, FLAT_PICTURES, PLAYER_POLICY, comesAsPlayer, DRAWN_EXPR, drawnWatch } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
-import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
+import { anyoneJoined, bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
 const SCENARIO_DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
@@ -1947,7 +1947,8 @@ for (const file of files) {
     // switch set for the whole run (HARNESS_SCRIPT_CLASSES / HARNESS_EXTRA_CONFIG), every client
     // that reached a world must have logged the table it applied ("[mp] script classes: ...").
     // A ?nomw scenario gets no tables on purpose (see startServer), so it has none to apply.
-    if (!err && server?.scriptClassesOn && server.retailWorld !== false && runExtraConfig().includes('scriptClasses')) {
+    // ...and where nobody ever joined (single player beside an idle server: s2148, 2026-12-23) there is no table to apply either.
+    if (!err && server?.scriptClassesOn && server.retailWorld !== false && runExtraConfig().includes('scriptClasses') && anyoneJoined(server.logTail(400_000))) {
       const blind = clients.filter((c) => c.logMatches && !c.logMatches(/\[mp\] script classes: \d+ world/).length);
       if (clients.length > 0 && blind.length === clients.length) {
         err = new Error(`scriptClasses is on for this run but no client applied a script-class table (${blind.map((c) => c.name).join(', ')}):`
