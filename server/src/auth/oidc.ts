@@ -284,7 +284,11 @@ export class OidcService {
     const addr = ip === undefined ? undefined : pendingAddrKey(ip);
     if (addr !== undefined && (this.perAddr.get(addr) ?? 0) >= MAX_PENDING_PER_ADDR) {
       this.sweep();
-      if ((this.perAddr.get(addr) ?? 0) >= MAX_PENDING_PER_ADDR) throw new OidcError('busy', 'too many authorization requests from this address');
+      // Finding 1633: its own oldest goes. Sixteen tries that nobody finished (a closed tab, "back" at the provider)
+      // refused everybody behind that address for up to ten minutes. The bound stays what it was.
+      if ((this.perAddr.get(addr) ?? 0) >= MAX_PENDING_PER_ADDR) {
+        for (const [state, was] of this.pending) if (was.addr === addr) { this.drop(state); break; }
+      }
     }
     if (this.pending.size >= MAX_PENDING) {
       this.sweep();

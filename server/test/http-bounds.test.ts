@@ -132,15 +132,19 @@ test('/clientlog: one address gets a byte budget, and the endpoint a shared one'
 });
 
 test('OIDC: one address (or IPv6 /64) holds only a few round trips; a full table drops its oldest, not everyone', async () => {
-  const { OidcService, OidcError, MAX_PENDING_PER_ADDR, pendingAddrKey } = await import('../src/auth/oidc');
+  const { OidcService, MAX_PENDING_PER_ADDR, pendingAddrKey } = await import('../src/auth/oidc');
   const provider = { enabled: true, clientId: 'c', clientSecret: 's', redirectUri: 'https://play.example/auth/discord/callback', issuer: '', scope: '' };
   const oidc = new OidcService({ requireSso: true, allowPasswordLogin: false, returnUrl: '', discord: provider, google: { ...provider, enabled: false } });
   try {
-    for (let i = 0; i < MAX_PENDING_PER_ADDR; i++) await oidc.start('discord', undefined, '', `2001:db8:1:2::${i + 1}`);
-    await assert.rejects(oidc.start('discord', undefined, '', '2001:db8:1:2:ffff::9'), (e) => e instanceof OidcError && e.code === 'busy',
-      'the same /64 under another address');
-    const real = await oidc.start('discord', undefined, '', '203.0.113.7');
-    assert.ok(oidc.peek(real.state), 'a real sign-in from elsewhere still starts');
+    const before = await oidc.start('discord', undefined, '', '203.0.113.7');
+    const mine: string[] = [];
+    for (let i = 0; i < MAX_PENDING_PER_ADDR; i++) mine.push((await oidc.start('discord', undefined, '', `2001:db8:1:2::${i + 1}`)).state);
+    // Finding 1633: one more, from the same /64 under another address, is let in and its own oldest goes.
+    const next = await oidc.start('discord', undefined, '', '2001:db8:1:2:ffff::9');
+    assert.ok(oidc.peek(next.state), 'the next sign-in behind a busy address starts');
+    assert.equal([...mine, next.state].filter((s) => oidc.peek(s)).length, MAX_PENDING_PER_ADDR, 'no more than the bound');
+    assert.equal(oidc.peek(mine[0]!), undefined, 'the oldest of that address went');
+    assert.ok(oidc.peek(before.state), 'an older one from elsewhere stays');
     assert.equal(pendingAddrKey('2001:DB8:1:2:0:0:0:1'), pendingAddrKey('2001:db8:1:2::77'));
     assert.equal(pendingAddrKey('198.51.100.4'), '198.51.100.4');
   } finally {

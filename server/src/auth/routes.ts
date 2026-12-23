@@ -148,11 +148,6 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     try {
       started = await oidc.start(provider, link, requestOrigin(req), ip, url.searchParams.get('pick') === '1'); // OT3-96: per-domain callback; OT3-586: per-address cap
     } catch (err) {
-      // OT3-586: too many round trips in flight from this address: a rate refusal, not an outage.
-      if (err instanceof OidcError && err.code === 'busy') {
-        metrics.rateLimited.inc({ budget: 'login' });
-        return fail(req, res, 'rate', String(err), ip);
-      }
       // Discovery/JWKS reachability problems are the operator's, not the player's.
       log('error', 'auth.start_failed', { provider, error: String(err) });
       return fail(req, res, 'provider_unreachable', String(err), ip);
