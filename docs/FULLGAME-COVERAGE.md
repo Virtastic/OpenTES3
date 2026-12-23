@@ -249,8 +249,9 @@ fast matrix has been made in a browser yet. State: the branch of about 05:45 UTC
 | Two strangers | 755 | 15 | 2 (b8_meetvivec 25, ht_monopoly 10) | 0 |
 
 - **The two defects** were the runner's. In fg_rathunt 100 the leader struck a rat in the second room 9 ms before the friend had come in, so it
-  was not the friend's; the friend then waited at a place whose rat lay dead already. co_13 20 stopped in the same way, a talk begun too early
-  by the look of it (not traced). The leader now waits for the friend. Replayed on the state of 23 December 07:05 UTC with finding 1648's fix
+  was not the friend's; the friend then waited at a place whose rat lay dead already. co_13 20 came and went: the leader spoke to Falco 36 ms before
+  the friend had come out of the mine, so the friend got no credit and stood before him without the count and the note. The leader now waits for the friend
+  before a blow and before a talk (co_13 passed three times in a row since). That both friends count all ten raiders is held by `raidersoftwo.test.ts`. Replayed on the state of 23 December 07:05 UTC with finding 1648's fix
   and the new runner: 60 plans for two friends (Fighters Guild, the Raven Rock colony, every fight stop above), 59 passed, 1 stops in the original too, 0 defects, 0 leaks,
   none needed a second try; both counted every rat and lich.
 - **Passed only when replayed alone:** two characters who had played other plans before stopped, and two fresh ones did not. For the friends

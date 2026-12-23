@@ -30,7 +30,7 @@ export function waitsFor(c, o, sleep, { ms = 25_000, say = () => {} } = {}) {
   const own = Object.hasOwn(c, 'cmd'), cmd = c.cmd;
   let alone = false;
   c.cmd = async (line, ...rest) => {
-    if (!alone && /^(?:hitn|hitnfat|castspellat|activate):/.test(String(line))) {
+    if (!alone && /^(?:hitn|hitnfat|castspellat|activate|bot:(?:talk|topic|choice)):/.test(String(line))) {
       const end = Date.now() + ms, together = async () => (await whereIs(o))?.cell === (await whereIs(c))?.cell;
       for (;;) { alone = !(await together()); if (!alone || Date.now() > end) break; await sleep(100); }
       if (alone) say(`${o.name} did not come after ${c.name} in ${ms / 1000} s: this step goes on without them`);

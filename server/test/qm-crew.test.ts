@@ -290,7 +290,7 @@ test('OT3-2809: a party: the leader neither strikes nor speaks in the next room 
   const go = async (_: unknown, c: Toy, __: unknown, cell: string) => { await new Promise((r) => setTimeout(r, 30)); c.cell = cell; };
   const play = async (_: unknown, c: Toy, __: unknown, q: Plan, s: Step, all: Toy[]) => {
     if (s.stage === 20 && seen.length === 0) {
-      for (const line of ['hitn:rat:1000', 'castspellat:spark:rat', 'activate:her']) { c.cell = 'cellar'; await c.cmd(line); seen.push(`${line.split(':')[0]} ${all.filter((o) => o.cell === 'cellar').length}`); }
+      for (const line of ['hitn:rat:1000', 'castspellat:spark:rat', 'activate:her', 'bot:talk:her']) { c.cell = 'cellar'; await c.cmd(line); seen.push(`${line.replace(/:[^:]*$/, '')} ${all.filter((o) => o.cell === 'cellar').length}`); }
     }
     c.journal[q.id] = s.stage;
     return { seams: [] };
@@ -302,7 +302,7 @@ test('OT3-2809: a party: the leader neither strikes nor speaks in the next room 
     return { r, all };
   };
   const { all } = await run();
-  assert.deepEqual(seen.slice(0, 3), ['hitn 2', 'castspellat 2', 'activate 2'], 'both were there');
+  assert.deepEqual(seen.slice(0, 4), ['hitn:rat 2', 'castspellat:spark 2', 'activate 2', 'bot:talk 2'], 'both were there');
   assert.ok(all.every((c) => !Object.hasOwn(c, 'cmd')), 'and the page is as it was');
   const { waitsFor } = await load('_qmcrew.mjs');
   const [a, b] = [new Toy('a'), new Toy('b')], said: string[] = [];
