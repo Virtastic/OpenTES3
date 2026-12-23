@@ -13,5 +13,10 @@
 - **Fix:** the server names A's copy even before it runs. The simulator already keeps what is asked of a copy it does not know yet for up to
   ten seconds, in order (findings 630 and 1474), and never gives it to the shared one. If A has no world of their own there, nothing is sent.
   A talk with the copy also no longer counts as busy because the one at home is in a fight.
+- **From the review:** where no copy comes at all (the cell is full, or this player's world has no place on the simulator), a walk was then lost
+  for good, and a script that waits for "he is there" waited for ever. A walk now waits in the line of finding [1400](1400-the-ninth-watcher.md) and
+  begins when the copy runs; after five minutes the script is told that he has arrived. "Come along" goes the way of every escort (finding 515):
+  a copy that follows, or a refusal and the copy later. The one at home still gets nothing. Left as it is: an order to walk out into the next
+  exterior cell is dropped while the player's world has no place.
 - **Proof:** `server/test/movedorders1992.test.ts` on a real server: all four reached the shared NPC before; now none does, the name is the one the
   copy then has, and a stranger's own order still reaches the one at home. That the simulator keeps them is read in `scriptorders.lua`, not run here. Not played. Server rebuild only.

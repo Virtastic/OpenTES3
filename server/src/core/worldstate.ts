@@ -5252,8 +5252,10 @@ export class WorldState {
         if (vphase !== undefined) { body.set(VARIANT_FIELD, vphase); this.engageGhost(player, 'fight', ck, r.key, { vphase }); }
         else {
           const coming = this.comingCopy(player, ck, r.key); // finding 1992
-          if (coming === null) { log('info', 'actor.dropped', { from: player.name, name, why: 'own copy not there yet' }); return; }
-          if (coming !== undefined) body.set(VARIANT_FIELD, coming);
+          const walks = coming !== undefined && name === 'ActorAI' && body.get('position') === undefined && body.get('travel') !== undefined; // waits in the line below (1400)
+          const comes = name === 'ActorAI' && ['position', 'travel', 'combat'].every((k) => body.get(k) === undefined); // "come along", "stay": their escort's, by any name
+          if (coming === null && !walks && !comes) { log('info', 'actor.dropped', { from: player.name, name, why: 'own copy not there yet' }); return; }
+          if (coming !== undefined) { if (!walks) body.set(VARIANT_FIELD, coming ?? BASE_PHASE); }
           else if (this.phaseRefused(player, name, ck, r.key)) return;
         }
       }
@@ -5351,6 +5353,11 @@ export class WorldState {
         const walk = (p: Player, own = true): void => {
           const phase = own && !body.has(VARIANT_FIELD) ? this.variantRouteFor(p, cellKey, ref.key) : undefined;
           if (phase !== undefined) body.set(VARIANT_FIELD, phase);
+          else if (!body.has(VARIANT_FIELD)) { // finding 1992: out of the cell, before their copy stands
+            const coming = this.comingCopy(p, cellKey, ref.key);
+            if (coming === null) return;
+            if (coming !== undefined) body.set(VARIANT_FIELD, coming);
+          }
           const copy = str(body.get(VARIANT_FIELD), 128);
           const holder = this.authority.holderOf(cellKey);
           const o: OrderInput = { kind: 'ai', cellKey, ref, args: { package: 'travel', x, y, z, ...(tt!.get('sneak') === true ? { sneak: true } : {}) } }; // finding 2062
@@ -8065,6 +8072,7 @@ export class WorldState {
 
   /** Finding 1360: does this character now have a copy of the NPC for a walk? Only where the original itself stands. */
   private walkCopy(p: Player, refKey: string, cellKey: string): WalkCopy {
+    if (this.comingCopy(p, cellKey, refKey) !== undefined) return 'full'; // moved here for them, and their copy does not run yet (1992)
     const got = (this.refHome(p, cellKey, refKey) ?? cellKey) === cellKey ? this.onWalkOrder?.(p, cellKey, refKey) : undefined;
     return got === 'forked' || got === 'already' ? 'copy' : got === 'capped' ? 'full' : 'none';
   }

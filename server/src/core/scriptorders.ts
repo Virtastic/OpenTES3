@@ -291,6 +291,10 @@ function exteriorCellOf(x: number, y: number): string {
   return `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
 }
 const EXTERIOR = /^-?\d+,-?\d+$/;
+/** An AiTravel out of the exterior cell the actor stands in. */
+function leavesCell(cellKey: string, args: Record<string, JsLike>): boolean {
+  return EXTERIOR.test(cellKey) && exteriorCellOf(args.x as number, args.y as number) !== cellKey;
+}
 
 export class ScriptOrders {
   static ORDER_REPEAT_MS = 10_000;
@@ -455,8 +459,13 @@ export class ScriptOrders {
     if (holder.id === player.id) return drop('own_holder');
     // OT3-271: their world's copy of the NPC (an escort, a relocated NPC) is what the order is about.
     let vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
-    if (vphase === undefined) {
-      const coming = this.deps.comingCopy?.(player, cellKey, ref.key);
+    const coming = vphase === undefined ? this.deps.comingCopy?.(player, cellKey, ref.key) : undefined;
+    // From the review of 1992: where no copy comes at all, a walk was gone and the script waited for good, and who was asked to come along
+    // stood there. A walk waits in the line (finding 1400), a follow makes its own copy or waits for one (515): neither needs a name.
+    const waits = coming !== undefined && kind === 'ai' && (args.package === 'travel' ? !leavesCell(cellKey, args)
+      : args.package === 'wander' ? this.deps.walkWaits?.(player, ref.key) === true
+        : (args.package === 'follow' || args.package === 'escort') && typeof args.target === 'string' && args.target.toLowerCase() === 'player');
+    if (coming !== undefined && !waits) {
       if (coming === null) return drop('absent_in_phase');
       vphase = coming;
     }
@@ -510,7 +519,7 @@ export class ScriptOrders {
     const mineKey = `c|${player.charId}|${ref.key}|${kind}|${argSig(args)}`;
     // Finding 1360: before the repeat checks: another character's same order moved another body.
     if (kind === 'ai' && args.package === 'travel' && this.deps.phaseRelevant?.(player, cellKey, ref.key) === true) {
-      const leaves = EXTERIOR.test(cellKey) && exteriorCellOf(args.x as number, args.y as number) !== cellKey;
+      const leaves = leavesCell(cellKey, args);
       if (leaves) {
         if (vphase !== undefined && this.deps.walkEnd?.(player, ref, cellKey) === true) vphase = undefined;
         this.deps.walkDrop?.(player, ref.key);
@@ -527,6 +536,10 @@ export class ScriptOrders {
       // between two legs. Neither is about the shared one, which never went anywhere for them.
       if (args.package !== 'wander' || Number(args.range) > 0) this.deps.walkDrop?.(player, ref.key);
       if (args.package === 'wander') return this.count(kind, 'private');
+    }
+    if (waits && vphase === undefined && !(args.package === 'follow' || args.package === 'escort')) { // said again while it waits
+      if (coming === null) return drop('absent_in_phase');
+      vphase = coming;
     }
 
     // Finding 054: an NPC ordered to fight another NPC fights for this character's quest (the
@@ -646,7 +659,7 @@ export class ScriptOrders {
         player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind, why: 'escort_capped' });
         return drop('escort_capped');
       }
-      if (forked === 'refused') return drop('escort_refused');
+      if (forked === 'refused' || coming !== undefined) return drop('escort_refused'); // never the one at home
       const claim = await this.deps.claimFollow(player, ref, cellKey, escort);
       if (claim !== 'ok') {
         player.peer.sendEvent('ScriptOrderRefused', {
