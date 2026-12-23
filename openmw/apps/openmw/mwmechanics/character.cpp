@@ -1169,10 +1169,21 @@ namespace MWMechanics
                 mReadyToHit = false;
             }
             else if (MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+            {
                 mAnimation->detachArrow(); // MP #137: a puppet whose hit was cancelled drops the glued arrow
+                if (mWeaponType == ESM::Weapon::MarksmanThrown)
+                {
+                    // OT3-2733: what flies is no longer in the hand (WeaponAnimation::releaseArrow does it for the thrower).
+                    mAnimation->showWeapons(false);
+                    mCopyThrew = true;
+                }
+            }
         }
         else if (action == "shoot follow attach")
+        {
             mAnimation->attachArrow();
+            mCopyThrew = false;
+        }
         // Make sure this key is actually for the RangeType we are casting. The flame atronach has
         // the same animation for all range types, so there are 3 "release" keys on the same time, one for each range
         // type.
@@ -1929,6 +1940,17 @@ namespace MWMechanics
         }
 
         mAnimation->setAccurateAiming(mUpperBodyState > UpperBodyState::WeaponEquipped);
+
+        // OT3-2733: the key that brings the next one may never come (a blow, a new throw, a group without it).
+        if (mCopyThrew
+            && (!mAnimation->getInfo(mCurrentWeapon)
+                || mAnimation->getCurrentTime(mCurrentWeapon)
+                    < mAnimation->getTextKeyTime(mCurrentWeapon + ": shoot release")))
+        {
+            mCopyThrew = false;
+            if (mUpperBodyState == UpperBodyState::WeaponEquipped && mWeaponType == ESM::Weapon::MarksmanThrown)
+                mAnimation->showWeapons(true);
+        }
 
         return forcestateupdate;
     }

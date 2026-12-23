@@ -178,6 +178,7 @@ namespace MWMechanics
         MWWorld::Ptr mAttackVictim;
         osg::Vec3f mAttackHitPos;
         bool mAttackSuccess{ false };
+        bool mCopyThrew{ false }; // OT3-2733: a copy's hand is empty between its throw and the next weapon
 
         bool mSkipAnim{ false };
 
