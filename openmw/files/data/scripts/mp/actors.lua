@@ -204,7 +204,7 @@ local function alarmedAbout(obj, fromEngine)
     local seen, out = {}, {}
     local function add(pid)
         pid = math.floor(tonumber(pid) or 0)
-        if pid > 0 and not seen[pid] and #out < 32 then seen[pid] = true; out[#out + 1] = pid end
+        if pid > 0 and not seen[pid] and #out < 512 then seen[pid] = true; out[#out + 1] = pid end
     end
     if type(fromEngine) == 'table' then for _, pid in ipairs(fromEngine) do add(pid) end end
     for pid, list in pairs(actors.crimeWitnesses) do if list[key] then add(pid) end end
@@ -2453,7 +2453,7 @@ function actors.noteCombat(obj, target, again, others)
     if target ~= nil and mp.isSystem() then
         for _, o in ipairs(others or {}) do
             local okO, id = pcall(function() return o:isValid() and deps.playerIdOf and deps.playerIdOf(o) or nil end)
-            if okO and id ~= nil and id ~= foeId and #(body.also or {}) < 32 then
+            if okO and id ~= nil and id ~= foeId and #(body.also or {}) < 512 then
                 body.also = body.also or {}
                 body.also[#body.also + 1] = id
             end
