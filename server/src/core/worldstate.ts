@@ -2293,7 +2293,16 @@ export class WorldState {
   private sendDelta(p: Player, doc: CellDoc, cellKey: string, refKey: string, name: string, body: JsLike): void {
     if (name === 'ObjectLock') this.noteLocks(p, cellKey, [refKey]);
     const own = name === 'ObjectEnabled' ? this.heldFor(p, doc, cellKey, refKey) : undefined;
-    p.peer.sendEvent(name, own === undefined ? body : { ...(body as Record<string, JsLike>), own });
+    // Finding 1485: alive in the world they see, dead in their own: their page may have the body, and showing it stands nobody up.
+    const up = name === 'ObjectEnabled' && (body as Record<string, JsLike>)['enabled'] === true && this.raisedFor(p, doc, cellKey, refKey);
+    p.peer.sendEvent(name, own === undefined && !up ? body : { ...(body as Record<string, JsLike>), ...(own === undefined ? {} : { own }), ...(up ? { revive: true } : {}) });
+  }
+
+  /** Has `p` killed `refKey` in a game of their own, while it lives in the world of whoever they are with? */
+  private raisedFor(p: Player, doc: CellDoc, cellKey: string, refKey: string): boolean {
+    const viewer = p.system === true ? undefined : this.viewerOf(p, cellKey);
+    return viewer !== undefined && viewer !== p.charId && this.viewerFacts?.(p.charId, cellKey)?.[refKey]?.t === 'dead'
+      && doc.actorDeaths?.[refKey] === undefined && this.viewerFacts?.(viewer, cellKey)?.[refKey]?.t !== 'dead';
   }
 
   /** `p`'s own script made a held ref `on` for their character alone (their fact is written): nothing
