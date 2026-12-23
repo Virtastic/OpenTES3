@@ -97,7 +97,8 @@ test('s1184 on the retail masters: the INFOs, their order, Banden\'s data, the h
   assert.deepEqual(step('hh_destroyindarysmanor', 10)?.seams?.map((x) => [x.quest, x.value]).sort(), [['hh_nordsmugglers', 100], ['hh_stronghold', 100]]);
   assert.equal(step('hh_destroyindarysmanor', 100)?.expectInfo, id('hhPaid'));
   assert.equal(step('ht_attackindarys', 10)?.expectInfo, id('htTake'));
-  assert.deepEqual(step('ht_attackindarys', 10)?.seams?.map((x) => [x.k, x.quest ?? x.id, x.value ?? x.rank]).sort(), [['faction', 'telvanni', 1], ['journal', 'ht_attackrethan', 100]]);
+  assert.deepEqual(step('ht_attackindarys', 10)?.seams?.map((x) => [x.k, x.quest ?? x.id, x.value ?? x.rank]).sort(), [['faction', 'telvanni', 7], ['journal', 'ht_attackrethan', 100]],
+    'the plan takes the rank at which Aryon first names the errand; the line itself asks for a member, which is what the scenario makes them');
   assert.equal(step('ht_attackindarys', 100)?.expectInfo, id('htPaid'));
   for (const q of ['hh_destroyindarysmanor', 'ht_attackindarys']) {
     assert.deepEqual(step(q, 100)?.seams?.map((x) => [x.k, x.npc]), [['dead', 'banden indarys']], `${q} 100 needs Banden dead: the scenario's kill`);
