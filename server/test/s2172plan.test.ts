@@ -17,6 +17,15 @@ test('s2172: on the managed peer, by the switch of the run, one client, with a J
   srcMatch(journeyText(), journeyRow('s2172'), 'JOURNEY.md has the s2172 row');
 });
 
+test('s2172: a rise counts as her script\'s own, unless the server\'s rescue of the same ref stands beside it', { skip: gone }, async () => {
+  const { whoRaised } = await scenarioExports(file!) as unknown as { whoRaised: (r: object[], l: object[], key: string) => { own: number; rescued: number } };
+  const at = (s: number) => new Date(1_800_000_000_000 + s * 1000).toISOString();
+  const risen = [{ ts: at(1), refKey: 'a' }, { ts: at(30), refKey: 'a' }, { ts: at(30), refKey: 'b' }];
+  assert.deepEqual(whoRaised(risen, [{ ts: at(30), key: 'a' }], 'a'), { own: 1, rescued: 1 });
+  assert.deepEqual(whoRaised(risen, [{ ts: at(30), key: 'a' }], 'b'), { own: 1, rescued: 0 });
+  assert.deepEqual(whoRaised(risen, [], 'c'), { own: 0, rescued: 0 });
+});
+
 test('s2172: each spriggan rises twice by her own script, the fourth writes 30, and Unel says 40', { skip: retailSkip(file) }, async () => {
   const { db, doors } = await retail();
   const m = await scenarioExports(file!) as unknown as { GROVE: string; VIA: string; SPRIGGANS: { id: string; at: P }[]; UNEL: { npc: string; cell: string; at: P; topic: string; info: string } };
