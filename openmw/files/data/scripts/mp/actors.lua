@@ -2128,7 +2128,9 @@ actors.handlers.MP_ActorDisposition = function(data)
     -- the door) kept a Combat package on their copy, which runs no AI and so never ended it: back in the
     -- shop the owner was "in combat" with them, sold nothing and kept them from resting. The holder says
     -- what the actor does to everybody who comes in; an ordinary package and no foe is no fight.
-    if actors.apIsCalm(data.ap) and not mp.isSystem() and not held[data.cellKey or ''] then
+    -- Finding 1509: not while we talk to it. A line that begins a fight and changes its Fight as well brought this very word
+    -- back, and the fight was off our copy before companion.lua had claimed it for us (noteCombat).
+    if actors.apIsCalm(data.ap) and not mp.isSystem() and not held[data.cellKey or ''] and not actors.talkingTo(obj) then
         pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightover' }) end)
     end
     local ownPlayer = world.players[1]
@@ -2321,6 +2323,7 @@ local function talkingTo(obj)
     local ok, quests = pcall(require, 'scripts.mp.quests')
     return ok and type(quests) == 'table' and quests.isTalkingTo ~= nil and quests.isTalkingTo(obj) == true
 end
+actors.talkingTo = talkingTo
 
 function actors.inCombat(obj)
     return inCombat[refKeyOf(obj)] == true

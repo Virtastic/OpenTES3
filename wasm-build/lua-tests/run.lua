@@ -6021,6 +6021,12 @@ do
   check('finding 1304: ...it has a foe and has not run the fight yet: kept', told({ t = 0, tp = 7 }) == false)
   check('finding 1304: ...a spell or a sidestep in the middle of a fight ends nothing', told({ t = 11 }) == false and told({ t = 7 }) == false)
   check('finding 1304: ...a holder that does not say: kept', told(nil) == false)
+  -- Finding 1509: "SetFight 90, StartCombat Player" in one line. The new Fight comes back from the holder with what the actor does
+  -- there: nothing yet. It took the fight off our copy before companion.lua had looked (once a second), so nobody ever claimed it.
+  package.loaded['scripts.mp.quests'].isTalkingTo = function() return true end
+  check('finding 1509: whom we are talking to, or were a moment ago: the fight our line began is kept', told({ t = 0 }) == false)
+  package.loaded['scripts.mp.quests'].isTalkingTo = function() return false end
+  check('finding 1509: ...and afterwards the holder is believed again', told({ t = 0 }) == true)
 end
 
 print('s171 a puppet never echoes the holder\'s fight or travel back as the player\'s own claim')
