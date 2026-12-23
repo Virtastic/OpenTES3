@@ -1903,6 +1903,36 @@ local function dispatch(cmd)
         local csWhere, csId = cmd:match('^contstates:(npc:[^:]+):(.+)$')
         if not csWhere then csWhere, csId = cmd:match('^contstates:([^:]+):(.+)$') end
         if csWhere then core.sendGlobalEvent('mpTestContStates', { where = csWhere, id = csId }) end
+        -- s2190 (findings 1523, 1524): several of one kind in the pack, told apart by condition.
+        -- wearone:<id>:<n>: the one whose condition is nearest to n goes into the right hand, as a click on it does.
+        -- wornis: what the right hand holds, '<id>/<condition>' or 'none', in the wornIs mirror.
+        -- mendone:<id>:<n>:<to>:<tool>: one use of the tool brings that one to `to` (global.lua mpTestMend).
+        do
+            local woId, woN = cmd:match('^wearone:(.+):([%d.]+)$')
+            if woId then
+                local okW, errW = pcall(function()
+                    local pick, off
+                    for _, it in ipairs(types.Actor.inventory(self):findAll(woId)) do
+                        local d = math.abs((types.Item.itemData(it).condition or 0) - tonumber(woN))
+                        if not off or d < off then pick, off = it, d end
+                    end
+                    local eq = {}
+                    for slot, it in pairs(types.Actor.getEquipment(self)) do eq[slot] = it end
+                    eq[16] = pick
+                    types.Actor.setEquipment(self, eq)
+                end)
+                if not okW then print('[mp] wearone: ' .. tostring(errW)) end
+            end
+            if cmd == 'wornis' then
+                local okW, w = pcall(function()
+                    local it = types.Actor.getEquipment(self)[16]
+                    return it and (it.recordId .. '/' .. tostring(types.Item.itemData(it).condition)) or 'none'
+                end)
+                mp.set('wornIs', okW and w or ('err:' .. tostring(w)))
+            end
+            local meId, meN, meTo, meTool = cmd:match('^mendone:([^:]+):([%d.]+):([%d.]+):([^:]+)$')
+            if meId then core.sendGlobalEvent('mpTestMend', { id = meId, from = tonumber(meN), to = tonumber(meTo), tool = meTool }) end
+        end
         -- @testhook end
         -- itemstate: the first stack; itemstates: every stack of the record, `;`-joined with
         -- its count first (s163: does a spent lockpick stay spent; #234: did a split land).

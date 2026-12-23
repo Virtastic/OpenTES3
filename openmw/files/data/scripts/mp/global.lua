@@ -3559,6 +3559,23 @@ local eventHandlers = {
             obj:activateBy(player)
         end
     end,
+    -- Test hook (mendone:, s2190): what the repair window writes for one use: the tool loses a point, and of several
+    -- of one kind the one whose condition is nearest to `from` gets `to`. Both in one frame, so one declaration has both.
+    mpTestMend = function(data)
+        local player = playerScript()
+        if not player then return end
+        local ok, err = pcall(function()
+            local inv = types.Actor.inventory(player)
+            local tool, pick, off = inv:find(data.tool), nil, nil
+            for _, it in ipairs(inv:findAll(data.id)) do
+                local d = math.abs(types.Item.itemData(it).condition - data.from)
+                if not off or d < off then pick, off = it, d end
+            end
+            types.Item.itemData(tool).condition = types.Item.itemData(tool).condition - 1
+            types.Item.itemData(pick).condition = data.to
+        end)
+        if not ok then print('[mp] mpTestMend: ' .. tostring(err)) end
+    end,
     -- Test hook (contstates:<where>:<id>, OT3-972/975 s1030): what THIS engine holds of a record
     -- inside a container or an actor, stack by stack: '<where>|<id>=<n>x<cond>/<charge>/<soul>;...'
     -- (itemstates:'s form), '...=none' when it holds none, '...=no-holder' when <where> names
