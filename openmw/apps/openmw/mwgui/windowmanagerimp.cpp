@@ -423,6 +423,9 @@ namespace MWGui
 
         auto travelWindow = std::make_unique<TravelWindow>();
         mGuiModeStates[GM_Travel] = GuiModeState(travelWindow.get());
+#ifdef __EMSCRIPTEN__
+        mTravelWindow = travelWindow.get();
+#endif
         mWindows.push_back(std::move(travelWindow));
 
         auto dialogueWindow = std::make_unique<DialogueWindow>();
@@ -2284,6 +2287,12 @@ namespace MWGui
         // new-game intro plays before that: a minute of "Loading" over a movie nobody saw (prod
         // 2026-10-21). The page steps aside while this is set (index.html __omwLoading).
         EM_ASM({ Module.__omwVideo = 1; });
+    }
+
+    void WindowManager::updateWaitingTrip()
+    {
+        if (mTravelWindow != nullptr)
+            mTravelWindow->updateWaitingTrip();
     }
 
     void WindowManager::startWaitingVideo()

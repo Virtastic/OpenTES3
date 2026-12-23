@@ -14,7 +14,9 @@
 //   cellLoad  the engine's T0 line '[cell] load to=... ms=... sfsStallMs=...' for the trip
 //             (none = T0 not in this build: FAIL 'T0 not in this build');
 //   misses    StreamFS.missLog since the click: reads over 50 ms (the telemetry's "slow"), named or not.
-// VERDICT (pass "pf"): zero unnamed slow reads in the trip, and the trip's ms under LOAD_MS_MAX
+//   screen    OT3-3175: the trip's longest frame, and whether the page's loading screen stood in the frame before it
+//             (before: never, the picture froze with the list on it). A trip under 300 ms needs none, as a door (s189).
+// VERDICT (pass "pf"): the screen stood before the freeze; zero unnamed slow reads in the trip, and the trip's ms under LOAD_MS_MAX
 // (default 15000). "nopf" is logged only (the before). Result JSON beside s905's.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: each launchClient is a fresh profile (cold store); the
 // click scan reaches Balmora or another strider port (any landing counts: the destination was named).
@@ -54,9 +56,17 @@ export function slowOf(rows) {
     unnamedFiles: [...new Set(slow.filter((m) => !m[5]).map((m) => String(m[2]).split('/').pop()))].slice(0, 12) };
 }
 
+/** On the page: the longest frame since, and whether the loading screen was up (still see-through counts: it fades in
+ *  while the page is held) at the end of the frame before it. */
+export const SCREEN_WATCH = `(function(){ var w = window.__s1612 = { gap: 0, up: null }, el = document.getElementById('loading'), up = false, t0 = 0;
+  (function f(t){ if (window.__s1612 !== w) return;
+    if (t && t0 && t - t0 > w.gap) { w.gap = t - t0; w.up = up; }
+    t0 = t; up = !!el && el.style.display !== 'none' && !el.classList.contains('hide'); requestAnimationFrame(f); })(0); return 1; })()`;
+
 /** null when the pass proves the trip landed warm, else why not. */
 export function verdict(p) {
   if (!p.cellLoad) return 'T0 not in this build (no [cell] load line for the trip)';
+  if (p.screen && p.screen.gap >= 300 && p.screen.up !== true) return `the page stood still ${Math.round(p.screen.gap)} ms with no loading screen (OT3-3175)`;
   if (p.misses.unnamed > 0) return `${p.misses.unnamed} unnamed slow reads in the trip: ${p.misses.unnamedFiles.join(', ')}`;
   if (p.cellLoad.ms > LOAD_MS_MAX) return `the trip's load took ${p.cellLoad.ms} ms (limit ${LOAD_MS_MAX})`;
   return null;
@@ -90,6 +100,7 @@ async function onePass(ctx, pass) {
         var top = (c.height - 250) / 2, y = top + 40 + ${attempt} * 5;
         return { x: r.left + (c.width / 2) * sx, y: r.top + y * sy }; })()`);
       await c.eval(`document.getElementById('canvas').focus()`);
+      await c.eval(SCREEN_WATCH);
       await c.clickAt(at.x, at.y);
       await ctx.sleep(2_500);
       const p = await poseOf(c);
@@ -98,10 +109,11 @@ async function onePass(ctx, pass) {
     assert.ok(travelled, `${pass}: no click on the destination list took the strider`);
     await ctx.sleep(8_000); // the landing's first seconds belong to this load
     const to = await cellOf(c);
+    const screen = JSON.parse(await c.eval('JSON.stringify(window.__s1612)'));
     const cellLoad = cellLoadsOf(c.logMatches(CELL_LOAD_RE).slice(loads0)).pop() ?? null;
     const misses = slowOf(JSON.parse(await c.eval(`JSON.stringify(StreamFS.missLog(${Number(t0)}))`)));
-    ctx.log(`${pass}: ${cell0} -> ${to}: [cell] load ${JSON.stringify(cellLoad)}; slow reads ${JSON.stringify(misses)}`);
-    return { pass, from: cell0, to, cellLoad, misses };
+    ctx.log(`${pass}: ${cell0} -> ${to}: [cell] load ${JSON.stringify(cellLoad)}; slow reads ${JSON.stringify(misses)}; longest frame and the screen before it ${JSON.stringify(screen)}`);
+    return { pass, from: cell0, to, cellLoad, misses, screen };
   } finally {
     try { c.close(); } catch { /* gone */ }
   }

@@ -157,6 +157,8 @@ namespace MWGui
         bool isPlayingVideo() const { return mVideoPlaying; }
         /// Starts the video playVideo noted, if there is one (finding 2107). Engine::frame calls it after the frame's work.
         void startWaitingVideo();
+        /// OT3-3175: the trip bought in the Travel window two frames ago. Engine::frame calls it after the input.
+        void updateWaitingTrip();
         /// One frame of cooperative video playback: input + video decode + teardown when done.
         void updateVideoPlayback(float dt);
 #endif
@@ -517,6 +519,7 @@ namespace MWGui
             bool mAllowSkipping;
             bool mOverrideSounds;
         };
+        TravelWindow* mTravelWindow = nullptr; // OT3-3175
         std::optional<WaitingVideo> mVideoWaiting;
         bool mVideoPlaying = false;
         MyGUI::Widget* mVideoOldKeyFocus = nullptr;

@@ -20,7 +20,8 @@ type Mod = {
   LOAD_MS_MAX: number;
   cellLoadsOf: (l: string[]) => Load[];
   slowOf: (rows: unknown[][]) => { slow: number; named: number; unnamed: number; unnamedFiles: string[] };
-  verdict: (p: { cellLoad: Load | null; misses: { unnamed: number; unnamedFiles: string[] } }) => string | null;
+  SCREEN_WATCH: string;
+  verdict: (p: { screen?: { gap: number; up: boolean | null }; cellLoad: Load | null; misses: { unnamed: number; unnamedFiles: string[] } }) => string | null;
 };
 
 test('s1612: one scenario of that id; window, dwell, click, T0 line, verdict on pf', { skip }, () => {
@@ -50,7 +51,22 @@ test('s1612: T0 parser, slow-read split and verdict', { skip }, async () => {
   assert.match(m.verdict({ cellLoad: null, misses: { unnamed: 0, unnamedFiles: [] } })!, /T0 not in this build/);
   assert.match(m.verdict({ cellLoad: loads[0]!, misses: s })!, /1 unnamed slow reads/);
   assert.match(m.verdict({ cellLoad: { ...loads[0]!, ms: m.LOAD_MS_MAX + 1 }, misses: { unnamed: 0, unnamedFiles: [] } })!, /limit/);
-  assert.equal(m.verdict({ cellLoad: loads[0]!, misses: { unnamed: 0, unnamedFiles: [] } }), null);
+  const clean = { cellLoad: loads[0]!, misses: { unnamed: 0, unnamedFiles: [] } };
+  assert.equal(m.verdict(clean), null);
+  // OT3-3175: a freeze that began without the page's loading screen; a short trip needs none.
+  assert.match(m.verdict({ ...clean, screen: { gap: 900, up: false } })!, /900 ms with no loading screen/);
+  assert.equal(m.verdict({ ...clean, screen: { gap: 900, up: true } }), null);
+  assert.equal(m.verdict({ ...clean, screen: { gap: 200, up: false } }), null);
+  // The watch itself: frames at 0, 16, 32, the screen raised in the third, then a load of 5 s.
+  let q: ((t: number) => void)[] = [];
+  const cls = new Set(['hide']), el = { style: { display: 'none' }, classList: { contains: (c: string) => cls.has(c) } };
+  const window: { __s1612?: unknown } = {};
+  new Function('window', 'document', 'requestAnimationFrame', m.SCREEN_WATCH)(window, { getElementById: () => el }, (f: (t: number) => void) => q.push(f));
+  for (const t of [16, 32, 48, 5048, 5064]) {
+    if (t === 48) { el.style.display = ''; cls.delete('hide'); }
+    const now = q; q = []; for (const f of now) f(t);
+  }
+  assert.deepEqual(window.__s1612, { gap: 5000, up: true });
 });
 
 test('s1612: the engine writes the line it reads', { skip: skip || (existsSync(join(ROOT, 'openmw')) ? false : 'openmw/ is not in this build context') }, () => {

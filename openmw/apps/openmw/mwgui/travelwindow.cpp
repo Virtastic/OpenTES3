@@ -1,5 +1,9 @@
 #include "travelwindow.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <MyGUI_Button.h>
 #include <MyGUI_Gui.h>
 #include <MyGUI_ScrollView.h>
@@ -121,6 +125,9 @@ namespace MWGui
 
         center();
         mPtr = actor;
+#ifdef __EMSCRIPTEN__
+        mTripDelay.stop(); // one chosen from another actor's list
+#endif
         clearDestinations();
 
         std::vector<ESM::Transport::Dest> transport;
@@ -180,7 +187,50 @@ namespace MWGui
 
     void TravelWindow::onTravelButtonClick(MyGUI::Widget* sender)
     {
-        const int price = Misc::StringUtils::toNumeric<int>(sender->getUserString("price"), 0);
+        Trip trip;
+        trip.mPrice = Misc::StringUtils::toNumeric<int>(sender->getUserString("price"), 0);
+        trip.mPosition = *sender->getUserData<ESM::Position>();
+        trip.mDestination = sender->getUserString("Destination");
+        trip.mInterior = sender->getUserString("interior") == "y";
+
+#ifdef __EMSCRIPTEN__
+        // OT3-3175: the load holds the page, so the picture stood still with this list on it. The page raises its loading
+        // screen first, as for a door (signalCellLoad in mp/global.lua; not its number, which counts on by itself).
+        // Nothing is paid and the window stays until the trip: a second click finds one waiting.
+        const MWWorld::Ptr buyer = MWMechanics::getPlayer();
+        if (mTripDelay.waits()
+            || buyer.getClass().getContainerStore(buyer).count(MWWorld::ContainerStore::sGoldId) < trip.mPrice)
+            return;
+        mWaitingTrip = std::move(trip);
+        mTripDelay.start();
+        // clang-format off
+        EM_ASM({
+            var w = typeof window !== 'undefined' ? window : null;
+            if (!w || !w.omw || !w.omw.state) return;
+            w.__omwTrips = (w.__omwTrips || 0) + 1;
+            w.omw.state.cellLoad = 'trip-' + w.__omwTrips;
+        });
+        // clang-format on
+#else
+        travel(trip);
+#endif
+    }
+
+#ifdef __EMSCRIPTEN__
+    void TravelWindow::updateWaitingTrip()
+    {
+        // Left with Escape or Cancel in these two frames, or the actor is gone: nothing was paid and nobody travels. The
+        // page takes its screen away by itself before it can be seen, as for a door that stays shut.
+        if (mTripDelay.waits() && MWBase::Environment::get().getWindowManager()->getMode() != GM_Travel)
+            mTripDelay.stop();
+        if (mTripDelay.due())
+            travel(mWaitingTrip);
+    }
+#endif
+
+    void TravelWindow::travel(const Trip& trip)
+    {
+        const int price = trip.mPrice;
 
         MWWorld::Ptr player = MWMechanics::getPlayer();
         int playerGold = player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId);
@@ -203,9 +253,9 @@ namespace MWGui
         npcStats.setGoldPool(npcStats.getGoldPool() + price);
 
         MWBase::Environment::get().getWindowManager()->fadeScreenOut(1);
-        ESM::Position pos = *sender->getUserData<ESM::Position>();
-        std::string_view cellname = sender->getUserString("Destination");
-        bool interior = sender->getUserString("interior") == "y";
+        const ESM::Position& pos = trip.mPosition;
+        const std::string_view cellname = trip.mDestination;
+        const bool interior = trip.mInterior;
         if (mPtr.getCell()->isExterior())
         {
             ESM::Position playerPos = player.getRefData().getPosition();

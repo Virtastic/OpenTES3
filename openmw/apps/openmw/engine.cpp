@@ -382,6 +382,12 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
             mInputManager->update(frametime, false);
         }
 
+#ifdef __EMSCRIPTEN__
+        // OT3-3175: here, because the click itself made the trip: scripts must see GetPCTraveling in this frame.
+        if (mGuiWindowManager != nullptr)
+            mGuiWindowManager->updateWaitingTrip();
+#endif
+
         // When the window is minimized, pause the game. Currently this *has* to be here to work around a MyGUI bug.
         // If we are not currently rendering, then RenderItems will not be reused resulting in a memory leak upon
         // changing widget textures (fixed in MyGUI 3.3.2), and destroyed widgets will not be deleted (not fixed yet,

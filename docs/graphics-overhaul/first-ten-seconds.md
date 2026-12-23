@@ -7,7 +7,7 @@ It starts where two others end: [`first-thirty-seconds-and-doors.md`](first-thir
 
 | # | what one sees | who | mend | cost | ticket |
 |---|---|---|---|---|---|
-| 1 | **After a click on the strider, boat or guide the picture stands still with the travel list on it.** No loading screen, no black | everybody, every trip | raise the page's screen, travel two frames later | 0 a frame; the trip 33 ms longer | OT3-3175, engine |
+| 1 | **After a click on the strider, boat or guide the picture stands still with the travel list on it.** No loading screen, no black | everybody, every trip | raise the page's screen, travel two frames later | 0 a frame; the trip 33 ms longer | OT3-3175, written, engine; Recall, Intervention and Follow are still without |
 | 2 | **The picture stands still at the door of a new house** | first visit | finding 2074: the house's own bytes first | 0 | in work, page |
 | 3 | **High keeps its full view although it is slow** | high with a slow processor | a larger step | 0, frames get faster | OT3-3177, merged `87e143453` |
 | 4 | **The land draws in after every shop:** for 5 to 14 s behind the door the fog comes closer, step by step | slow machines, mid and low most | remember the street's distance | 0 | mended for the final build (OT3-3220, client Lua), section 3; not seen yet |
@@ -28,7 +28,7 @@ Rows 1 and 3 are new. Row 3 comes with the release (24,576 units); row 1 is as o
 
 **How long:** of the 87 live stops whose cause is known (13 to 22 December, counted by the agent of finding 2074), 37 were doors, the longest 8.5 s, and 7 trips or teleports outdoors, the longest 14.9 s. All 87 were file reads. The next build fetches the landing while the travel list is open (OT3-1697), so trips get shorter; how much is not measured (s1612, `[cell] load to=` lines).
 
-**The mend for trips:** in the travel window alone, about 25 lines. On the click close the window, raise the signal, travel two frames later. Recall and the Interventions need the same delay in the spell: a second step.
+**The mend for trips (OT3-3175, written, not yet seen in a game):** the click raises the signal; two frames later the trip is paid and made (`mwgui/tripdelay.hpp`, `TravelWindow::updateWaitingTrip`). The window stays open for those two frames: the party's offer to follow counts 3 s from its close, and a load can take longer. Escape in between calls the trip off, nothing is paid. Tested with the page's own watcher at 7 to 120 ms a frame, engine before or after the page (`tripscreen.test.ts`): with one frame less the screen is not always drawn. Below about 4 frames a second the page takes the screen away too early (its rule for a door that stays shut, 250 ms) and it is as before. s1612 now says whether the screen stood before the freeze. Recall, the Interventions and Follow need the same delay in the spell and in the script: a second step.
 
 ## 2. After finding 2074
 
@@ -95,7 +95,7 @@ Computed from the shader's rates (light 2 a second, dark 0.5 a second), worst ca
 
 ## Order
 
-1. OT3-3175: in work for the final build (deadline 23 December, 20:00 UTC). (OT3-3177 is merged.)
+1. OT3-3175 is written (next engine bake); then the same for Recall, the Interventions and Follow. (OT3-3177 is merged.)
 2. Row 4: mended, OT3-3220.
 3. Rows 5 and 7 after Christmas; row 6 after s2198.
 
