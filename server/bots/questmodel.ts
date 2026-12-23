@@ -52,8 +52,8 @@ const nap = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const CONTENT = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'];
 /** As the engine numbers them: builtin.omwscripts is 0, so a table key c:<n>:<f> is c:<n>:<f+1> on the wire. */
 export const MANIFEST: ManifestEntry[] = ['builtin.omwscripts', ...CONTENT, 'mp.omwscripts'].map((name, idx) => ({ name, size: 1000 + idx, idx }));
-const refOf = (key: string) => { const m = /^c:(\d+):(\d+)$/.exec(key)!; return { __refnum: { index: Number(m[1]), contentFile: Number(m[2]) } }; };
-const keyOf = (ref: unknown): string | null => { const r = (ref as { __refnum?: { index: number; contentFile: number } } | undefined)?.__refnum; return r ? `c:${r.index}:${r.contentFile}` : null; };
+export const refOf = (key: string) => { const m = /^c:(\d+):(\d+)$/.exec(key)!; return { __refnum: { index: Number(m[1]), contentFile: Number(m[2]) } }; };
+export const keyOf = (ref: unknown): string | null => { const r = (ref as { __refnum?: { index: number; contentFile: number } } | undefined)?.__refnum; return r ? `c:${r.index}:${r.contentFile}` : null; };
 const cellAt = (x: number, y: number): string => `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
 const OUTDOOR = /^-?\d+,-?\d+$/;
 const START = { cell: '-2,-9', pos: [-12288, -69632, 77] };
@@ -270,6 +270,8 @@ export function selfShownOf(tables: string): Map<string, SelfShown[]> {
   return out;
 }
 export type World = { data: Data; server: RunningServer; peer: Peer; notes: Map<string, number>; hours: () => number; selfShown: Map<string, SelfShown[]>;
+  /** Where a thing a plan needs comes from, asked before the runner's own `give`: true, it is in the pack now (questthieves.ts takes it from the server). */
+  fetch?: (c: ModelClient, id: string) => Promise<boolean>;
   /** How long the players waited for the server, by what for, in ms (questcrowd.ts). */
   waits?: Record<string, number[]> };
 
@@ -419,7 +421,7 @@ export class ModelClient {
       case 'door': return this.go(this.cell === '-2,-9' ? '-1,-9' : '-2,-9', this.cell === '-2,-9' ? [-4000, -70000, 100] : [-12000, -70000, 100]); // out by the nearest door
       case 'quest': return this.setStage(head, Number(tail), null);
       case 'gvar': return this.setGlobal(head, Number(tail));
-      case 'give': return this.addItem(arg, 1);
+      case 'give': return (await this.w.fetch?.(this, lc(arg))) ? undefined : this.addItem(arg, 1);
       case 'chest': { // chest:adopt:/open/put:
         const [what, ...rest] = arg.split(':'), id = lc(rest.join(':')), s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'put');
         if (what === 'adopt') this.state['chestAdopted'] = id;
@@ -621,6 +623,11 @@ export class ModelClient {
     if (now === had) return;
     this.me.items[lc(id)] = now;
     if (n > 0) this.tc.sendEvent('ItemGain', { items: [{ id: lc(id), n, why: 'script' }] });
+    this.tc.sendEvent('PlayerInventory', { items: Object.entries(this.me.items).filter(([, k]) => k > 0).map(([i, k]) => ({ id: i, n: k })), itemStates: {}, isrc: 1 });
+  }
+  /** A thing the server has just answered for: in the pack, said as the pack is said after every take. */
+  took(id: string, n: number): void {
+    this.me.items[lc(id)] = Math.max(0, (this.me.items[lc(id)] ?? 0) + n);
     this.tc.sendEvent('PlayerInventory', { items: Object.entries(this.me.items).filter(([, k]) => k > 0).map(([i, k]) => ({ id: i, n: k })), itemStates: {}, isrc: 1 });
   }
   private learn(topics: string[]): void {
@@ -1000,7 +1007,7 @@ export async function loadLibs(): Promise<Any> {
 }
 
 /** Play `plans` in one mode; the result files are the fast matrix's own. */
-export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: Row; foot: Row; mode: string; dir: string; seats: number; size: number; minutes: number; log: (s: string) => void; label?: string; onStep?: (c: ModelClient, plan: Plan, step: Step) => void }): Promise<{ crew: Any; relogs: string[] }> {
+export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: Row; foot: Row; mode: string; dir: string; seats: number; size: number; minutes: number; log: (s: string) => void; label?: string; onStep?: (c: ModelClient, plan: Plan, step: Step) => void | Promise<void> }): Promise<{ crew: Any; relogs: string[] }> {
   Object.assign(libs.s710.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 10, poll: 10 });
   const text: string[] = [];
   const stop = onLog((e) => { const l = JSON.stringify(e); text.push(l); if (process.env.QM_TRACE && l.includes(process.env.QM_TRACE)) o.log(l); });
@@ -1020,7 +1027,7 @@ export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: R
     },
     playOne: async (cx: Any, c: ModelClient, cells: Any, plan: Plan, step: Step, side: number) => {
       c.playing = { plan, step };
-      o.onStep?.(c, plan, step);
+      await o.onStep?.(c, plan, step);
       if (step.act === 'script' && !step.reach) c.asScript(); // with a `reach` the script answers when the character has gone there
       if (step.spots) c.asPlaced();
       return libs.s710.playStep(cx, c, cells, plan, step, side);

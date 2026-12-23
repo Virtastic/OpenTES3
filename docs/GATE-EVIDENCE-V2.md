@@ -157,13 +157,37 @@ main quest, the first contracts. Rows with "no scenario" at the end can be prove
 | 30 spread out | `spread30`; only 12-23 18:15, on the noon build | `[peer] N=30 frameP99=... simReal=...` | 0.61 on 2026-11-16 | does not count here |
 | Quests of every faction still complete (the server's part) | `server/bots/questcrowd.ts`; written, **never run, no slot yet**. 100 and 200 bots, each solo and with two strangers on the same quest; up to 34 plans: the first ten of the main quest, two of each of 12 lines (three Houses, three guilds, Morag Tong, Temple, Cult, Legion, Blades, East Empire Company) | four lines `QUESTCROWD ... PASS`, and the printed list of plans. `NOT A RESULT` = the machine was too full | never run | `____` |
 | Strangers cannot block, kill or advance | the same run: four rivals hold the speaker in talk, write the same quest to its end for themselves, remove the speaker from their own world, or kill the step's victim | the same lines | never run | `____` |
-| Strangers cannot steal | **no run:** the quest model opens no containers, so nobody robs the same merchant or chest | PASS of a run in which bots try it | not at 100 or 200 | `____` |
+| Strangers cannot steal | `server/bots/questthieves.ts`, 12-23: four strangers, real server, **stand-in simulator**, not in a crowd; table below | `THIEVES` lines; a `BLOCKED` line is named and explained below | no quest that ends alone was stopped by strangers | not at 100 or 200, not in a game |
 | The player count measured | from the lines above | the highest N that kept 0.95 | 30 in one town (2026-11-16) | `____` |
 
 **What the crowd's quests are** (its author, 12-23). Each bot has a fixed target among the first four stages of one quest and
 *reports* the stages up to it to the server, again in every turn; some have not started. Nobody talks, fights, fetches, trades or steals.
 Proven by a pass: with 100 or 200 there, each character keeps its own stage, also after a new login, and nobody gets another's.
 **Not proven by these runs: that quests can be finished in a crowd, and that a stranger cannot block, steal or kill.**
+
+**What the run with thieves shows** (`questthieves.ts`, its author, 12-23). Every plan that asks for a thing to be had in that way; the player
+takes it from the real server by the client's own messages, and four strangers take, buy, lift, kill and loot there first, at the same moment,
+or after. Things had at once + things had later (the wait is on the game's clock, at most 72 hours = 2.4 real hours):
+
+| the thing comes from | quests | alone | strangers first | same moment | strangers after |
+|---|---|---|---|---|---|
+| somebody the quest has killed | 24 | 59 of 59 | 59 + 0 | 59 + 0 | 59 + 0 |
+| a chest | 57 | 108 of 112 | 104 + 4 | 105 + 3 | 108 + 0 |
+| the ground | 82 | 143 of 143 | 140 + 3 | 141 + 2 | 142 + 1 |
+| a trader | 31 | 63 of 65 | 15 + 48 | 40 + 23 | 50 + 13 |
+| a living pocket | 114 | 170 of 182 | 107 + 60 | 147 + 20 | 153 + 14 |
+| a dead body | 114 | 167 of 185 | 162 + 1 | 139 + 24 | 163 + 1 |
+
+- The waits at traders and pockets are the shared shelf (finding 1960). 23 of the 24 at a body are about 5 seconds: the first opening
+  is not answered when several kill at the same moment.
+- `BLOCKED`, two things: the book of `bm_brodirgrove` (the bot looked in the wrong place; in a run of its own it is had at once and the quest
+  ends in every order), and one Dwemer gear of `ms_battlebots1`: lifted by a stranger, it was not back in that pocket after 100
+  game hours. The cause was not looked for. The quest's gears also lie in chests, had there in every order, and the quest ended.
+- **176 quests in all, and each ended with the strangers first, at the same moment and after**, in at least one of these ways. Three
+  needed a run of their own for one way: `bm_brodirgrove`, `bm_ceremony1`, `bm_wildhunt` (the bot's limits, the same with nobody else there).
+- A source that gives nothing to somebody alone is not counted: 4 things in chests, 2 at traders, 12 in pockets, 18 on bodies.
+- **Not proven:** the real simulator (here one blow kills, nobody is caught at a pocket, levelled lists give nothing), windows, prices, walks, a
+  crowd of 100 or 200, more than four thieves. `server/test/questthieves.test.ts` plays one quest of each kind (needs the retail files).
 
 **What the run with the quest model shows** (its author, 12-23). It answers a click with the line the game's own rules give that character, and the
 real server judges every stage. A pass shows that the server takes, keeps and gives back each stage under load, and that the four rivals change nothing.
@@ -210,7 +234,7 @@ about 5 s and the worst frame, not p95: someone has to say what is accepted in i
 
 1. A full sweep before the release: it follows on the released commit from 12-26. 250 of the 795 scenarios have no verdict line in any log.
 2. 521 plans for two strangers (blocks 5 to 7).
-3. Strangers in a crowd who steal; quests finished in a crowd in a browser, with the real simulator. An hour for `questcrowd.ts`.
+3. Strangers who steal in a crowd or with the real simulator (four of them with a stand-in: done 12-23); quests finished in a crowd in a browser, with the real simulator. An hour for `questcrowd.ts`.
 4. Edge; Firefox beyond joining on this head; five of the eight scenarios of the WebGPU picture set.
 5. A machine with integrated graphics.
 6. The waiting tickets that no planned run closes: `docs/TICKETS-TO-RUNS.md`.

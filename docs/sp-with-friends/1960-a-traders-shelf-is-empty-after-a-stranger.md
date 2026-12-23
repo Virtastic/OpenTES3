@@ -15,6 +15,8 @@
 - **Seen:** `server/bots/questthieves.ts`, real server, stand-in simulator: four strangers buy or lift first, then the player
   gets the four ingredients of MG_Flowers from that same trader or pocket after 24 game hours; with the strangers at the same
   moment or after, three or all four at once.
+- **Counted over every quest with a trader's thing** (31 quests, 63 things that somebody alone can have): strangers first 15 at once, 33
+  after 24 game hours, 15 after 72; at the same moment 40 at once, 23 later; strangers after 50 at once, 13 later. No quest was stopped.
 - **Open, the maintainer's choice; nothing is changed.** (a) Leave it: goods stay scarce, 24 hours is this server's own rule. (b) A
   sale leaves restocking goods on the shelf, as in the original; what a thief lifts still comes back after 24 hours. (b) is a server
   change only. To check first with (b): goods bought and sold back for a gain, and what the anti-cheat counts at a shop.
