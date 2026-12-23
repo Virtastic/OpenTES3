@@ -4148,6 +4148,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     onDead: (charIds, cellKey, refKey, recordId, how) => {
       questLoot.onDead(charIds, cellKey, refKey, recordId, how);
       if (how === 'fork') respawnDead.note(charIds, cellKey, refKey, recordId); // OT3-1063 finding 497
+      else respawnDead.own(charIds, cellKey, refKey); // finding 2230
     },
     // OT3-816: a member who left while the fight ran: load, clear the fork's fact, write, release
     // (as factAdmin.persist; a character who came back in the meantime keeps their cached doc).

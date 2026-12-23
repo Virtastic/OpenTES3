@@ -16,8 +16,10 @@ import { without } from './layers';
 export const RESPAWN_DEAD_HOURS = 72;
 
 /** `was` (finding 1956): a lent death only: what the character's own quests had left on the actor (a thing given or taken, a place).
- *  `home` (finding 2230): the same for the cell he lives in, when he died in another: he is dead there as well (finding 1468). */
-export interface RespawnDue { cell: string; atH: number; was?: Fact; home?: { cell: string; was: Fact } }
+ *  `home` (finding 2230): the same for the cell he lives in, when he died in another: he is dead there as well (finding 1468).
+ *  `also` (finding 2230): cells of earlier such deaths that had not ended yet when he died again in this one. They all end together. */
+export interface RespawnDue extends DeadAt { atH: number; home?: { cell: string; was: Fact }; also?: DeadAt[] }
+interface DeadAt { cell: string; was?: Fact }
 
 export interface RespawnDeadDeps {
   respawns(recordId: string): boolean;
@@ -37,22 +39,45 @@ export class RespawnDead {
   /** These characters' copy of the actor died in a fight of their own. */
   note(charIds: string[], cellKey: string, refKey: string, recordId: string | undefined): void {
     if (recordId !== undefined && this.deps.respawns(recordId)) this.due(charIds, cellKey, refKey);
+    else this.own(charIds, cellKey, refKey);
   }
 
   /** Finding 985: these characters keep a Respawn-flagged actor dead for as long as vanilla would. */
   due(charIds: string[], cellKey: string, refKey: string): void {
-    for (const c of charIds) this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH() + RESPAWN_DEAD_HOURS });
+    for (const c of charIds) {
+      const r = this.running(c, refKey);
+      this.put(c, refKey, [{ cell: cellKey }, ...this.others(r, cellKey)], this.deps.nowH() + RESPAWN_DEAD_HOURS, r?.home);
+    }
   }
 
   /** Finding 1180: a death that is not theirs (fork.ts `spared`): due at once, so it goes when they have left the place.
    *  Finding 1956: called BEFORE the `dead` fact is written, which ends every layer below it: what lay there comes back with him. */
   loan(charIds: string[], cellKey: string, refKey: string): void {
     for (const c of charIds) {
-      const now = this.deps.facts(c, cellKey)?.[refKey], due = this.deps.due(c)?.[refKey];
-      const was = now?.t === 'dead' ? due?.was : without(now, 'forked');
-      const home = now?.t === 'dead' ? due?.home : this.atHome(c, cellKey, refKey, due !== undefined);
-      this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH(), ...(was ? { was } : {}), ...(home ? { home } : {}) });
+      const now = this.deps.facts(c, cellKey)?.[refKey], r = this.running(c, refKey), passing = this.deps.due(c)?.[refKey] !== undefined;
+      const was = now?.t === 'dead' ? r?.cells.find((x) => x.cell === cellKey)?.was : without(now, 'forked');
+      const home = r ? r.home : now?.t === 'dead' ? undefined : this.atHome(c, cellKey, refKey, passing);
+      this.put(c, refKey, [{ cell: cellKey, ...(was ? { was } : {}) }, ...this.others(r, cellKey)], Math.max(this.deps.nowH(), r?.atH ?? 0), home);
     }
+  }
+
+  /** Finding 2230: a death of their own, for good, while a lent one runs elsewhere: when that ends, he stays dead at home. */
+  own(charIds: string[], cellKey: string, refKey: string): void {
+    for (const c of charIds) {
+      const r = this.running(c, refKey), cell = this.deps.homeOf?.(refKey);
+      if (r) this.put(c, refKey, this.others(r, cellKey).map((x) => (x.cell === cell ? { cell } : x)), r.atH, cell === undefined ? undefined : { cell, was: { t: 'dead' } });
+    }
+  }
+
+  /** The passing deaths of him that this character still sees. */
+  private running(charId: string, refKey: string): (RespawnDue & { cells: DeadAt[] }) | undefined {
+    const d = this.deps.due(charId)?.[refKey];
+    const cells = d ? [{ cell: d.cell, ...(d.was ? { was: d.was } : {}) }, ...(d.also ?? [])].filter((x) => this.deps.facts(charId, x.cell)?.[refKey]?.t === 'dead') : [];
+    return d && cells.length > 0 ? { ...d, cells } : undefined;
+  }
+  private others(r: { cells: DeadAt[] } | undefined, cellKey: string): DeadAt[] { return r?.cells.filter((x) => x.cell !== cellKey) ?? []; }
+  private put(charId: string, refKey: string, [first, ...also]: DeadAt[], atH: number, home: RespawnDue['home']): void {
+    this.deps.setDue(charId, refKey, first && { ...first, atH, ...(home ? { home } : {}), ...(also.length > 0 ? { also } : {}) });
   }
 
   /** What lies on him at home, his own earlier death too (`passing`: one that would have ended by itself does not come back for good). */
@@ -70,11 +95,11 @@ export class RespawnDead {
     for (const p of this.deps.online()) {
       if (p.system === true || p.bot === true) continue;
       for (const [refKey, d] of Object.entries(this.deps.due(p.charId) ?? {})) {
-        const dead = this.deps.facts(p.charId, d.cell)?.[refKey]?.t === 'dead';
-        if (dead && (now < d.atH || this.deps.near(p.charId, d.cell))) continue;
+        const cells = this.running(p.charId, refKey)?.cells ?? []; // none: a staff reset, or a quest's own fact since
+        if (cells.length > 0 && (now < d.atH || cells.some((x) => this.deps.near(p.charId, x.cell)))) continue;
         this.deps.setDue(p.charId, refKey, undefined);
-        if (!dead) continue; // a staff reset, or a quest's own fact since
-        this.deps.writeFacts([p.charId], d.cell, refKey, d.was);
+        if (cells.length === 0) continue;
+        for (const x of cells) this.deps.writeFacts([p.charId], x.cell, refKey, x.was);
         if (d.home && this.deps.facts(p.charId, d.home.cell)?.[refKey] === undefined) this.deps.writeFacts([p.charId], d.home.cell, refKey, d.home.was); // finding 2230
         log('info', 'phase.respawned', { charId: p.charId, cellKey: d.cell, refKey });
         n++;

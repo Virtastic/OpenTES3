@@ -13,3 +13,19 @@
 - **Proof:** three tests in `server/test/lentdeath1956.test.ts` on the real server with made-up tables (moved, given a thing, killed at home before): red before the fix,
   green with it, with 141 neighbours (1956, 1468, 1180, 942, private fights). Not played on the retail tables or in a browser.
 - **Ships with:** a peer image build (server only). No engine rebake.
+
+## Second part: the same person killed twice, in two cells
+
+- **What:** three friends in a party. The first kills somebody at their home while you only look on: you see the body for as long as you stay. Then the
+  third, whose quest needs them too, lures the one who stands there again over the border and kills them beside you. The server remembered one such death
+  per person, and the second took the place of the first:
+  - what your own quest had done to them at home was lost, as in the first part;
+  - had you struck the second time, they were alive again at home for you, their killer;
+  - was the first cell not their home either, they stayed dead for you in that cell for good, though you had struck neither time.
+- **How it comes about:** who is drawn into a private fight is asked of the cell the fight is in. There the person was alive for you; dead only at home.
+  A stranger's kill does not bring it about: whoever is dead for you at home is not present for you in it. By reading.
+- **Fix (OT3-3314):** the loan remembers every cell with such a death (`also` in `respawnDue`), and they all end together, when you are near none of them.
+  What your own quest had done at home comes back as in the first part. Did you strike the second time, that death is yours and stays, at home too.
+- **Proof:** six tests in `server/test/lentdeath1956.test.ts` on the real server with made-up tables, five of them red before (with nothing to lose at home there was nothing wrong). Your own quest with them still has its end, played there
+  too: you leave the party (in it you see the leader's world, finding 680), find them at home, and that death stays. Not played on the retail tables or in
+  a browser.
