@@ -25,7 +25,8 @@ const LINES: Record<string, { before: Leg[]; after: Leg[] }> = {
       'mg_vampvol2', 'mg_wisewoman', 'mg_killnecro1', 'mg_soulgem2'),
   },
   tribunal: {
-    before: [...all('tr_dbattack', 'tr_missinghand_02', 'tr_killgoblins', 'tr_shrinedead', 'tr_mhattack', 'tr_bamz', 'tr_assassins'), { id: 'tr_champion', to: 100 }, ...all('tr_mazedband', 'tr_showpower', 'tr_blade')],
+    // Almalexia receives nobody before the Mazed Band is found, and Mournhold is attacked the day after she has it. She talks of the missing hand again after Bamz-Amschend.
+    before: [...all('tr_dbattack', 'tr_killgoblins', 'tr_shrinedead', 'tr_mazedband', 'tr_mhattack', 'tr_bamz', 'tr_missinghand_02', 'tr_assassins'), { id: 'tr_champion', to: 100 }, ...all('tr_showpower', 'tr_blade')],
     after: all('tr_sothasil', 'tr_champion'),
   },
   bloodmoon: {
