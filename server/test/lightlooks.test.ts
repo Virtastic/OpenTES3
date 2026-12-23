@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 import { srcMatch } from './srcassert';
 import { withPageFns } from './pagecut';
+import { MW } from './esmfacts';
 
 const ROOT = join(import.meta.dirname, '..', '..'), WB = join(ROOT, 'wasm-build');
 const opts = existsSync(join(WB, 'light-looks.mjs')) ? {} : { skip: 'wasm-build/ is not part of the server image' };
@@ -68,6 +69,31 @@ test('the repaired meshes: three single pictures in boots that go there anyway, 
   srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'), /v\.stand \? 500 : 3000[\s\S]*reachPose\(ctx, c, want, \{ snap: !!v\.stand \}\);\n\s*if \(!here && v\.stand\) await ctx\.sleep\(3000\);/);
   const html = m.lookSheet([{ look: 'meshes', view: 'mages-stairs', renderer: 'webgpu', a: null, b: 'm.png', diff: null, notes: [] }], 'T');
   assert.match(html, /Repaired meshes/); assert.match(html, /src="m\.png"/);
+});
+
+test('the spells: cast in a boot that stands there anyway, at noon and in a dark room, the room last (OT3-2749)', opts, async () => {
+  const m = await lib();
+  const night = ['daycolour', 'indoorshadow', 'suncap', 'grain', 'contact', 'meshes'], bare = m.lightPlan(night), p = m.lightPlan([...night, 'spells']);
+  assert.deepEqual(bare.spells, []);
+  assert.deepEqual(p.boots, bare.boots, 'no boot and no view more');
+  const views = p.boots.find((b: Any) => b.name === 'after').views;
+  assert.deepEqual(p.spells, [['after', 'docks-noon'], ['after', 'barrow-rock']]);
+  assert.equal(m.VIEWS['docks-noon'].hour, 12);
+  assert.equal(views.at(-1), 'barrow-rock', 'nothing there puts the camera back');
+  for (const s of m.SPELLS) assert.ok(s.at.every((ms: number, i: number) => ms > (s.at[i - 1] ?? 0)), s.name);
+  const html = m.lookSheet([{ look: 'spells', view: 'docks-noon', renderer: 'webgpu', what: 'w', files: ['s0.png', 's1.png'], notes: [] }], 'T');
+  assert.match(html, /src="s1\.png"/);
+});
+
+test('the spells are what the retail game has: a fire shield on oneself, fire over an area at a target', { skip: opts.skip || !MW }, async () => {
+  const m = await lib();
+  const { readRecords, zstr } = await import(join(ROOT, 'server', 'tools', 'esm-reader.mjs')) as Any;
+  const found: Record<string, number[][]> = {};
+  for (const r of readRecords(join(MW!, 'Morrowind.esm'))) if (r.type === 'SPEL')
+    found[zstr(r.subs.find((s: Any) => s[0] === 'NAME')[1]).toLowerCase()] = r.subs.filter((s: Any) => s[0] === 'ENAM').map((s: Any) => [s[1].readInt16LE(0), s[1].readInt32LE(4), s[1].readInt32LE(8), s[1].readInt32LE(12)]);
+  const [shield, area] = m.SPELLS;
+  assert.deepEqual(found[shield.spell], [[4, 0, 0, shield.lasts]]); // Fire Shield, self
+  assert.deepEqual(found[area.spell].map((e) => e.slice(0, 3)), [[14, 2, 10]]); // Fire Damage, target, 10 feet
 });
 
 test('an engine without this checkout\'s mesh fix list is a failure with its reason (OT3-2480)', opts, async () => {

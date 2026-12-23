@@ -15,6 +15,9 @@
 // THE REPAIRED MESHES (OT3-2480): S2005_LOOKS=...,meshes adds three single pictures to the boots `after` and `grainon` (light-looks.mjs
 // MESH_STOPS): a brace upstairs at Arrille's, the stair wall of the Balmora Mages Guild, the vault of Eddard Barrow. Every boot fails when
 // its engine refused the mesh fix list, has another one than this checkout, or an entry did not fit its file.
+// SPELLS (OT3-2749): S2005_LOOKS=...,spells has the boot `after` cast a fire shield (seen from behind) and Firebloom on the ground ahead at the
+// docks at noon and in the dark barrow, for real (_spell.mjs), several pictures each: spells-<renderer>-<view>-<shield|area>-<n>.png. Fire must
+// be orange, not yellow. FAILS when no magicka was spent.
 // And no jump: a 6 s walk in the waistworks with the lamp shadows on; the shadow light may not turn faster than its own
 // ease (light-looks.mjs turnAllowed). How good it looks is for the eye.
 //
@@ -45,7 +48,8 @@ import { wgslMisses } from './_wgproof.mjs';
 import { SERVER_RULES, snapCommand } from '../look-ab.mjs';
 import { CLEAR, placeNamed, settingsSections } from '../drawup.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { VIEWS, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, longestNote, lookSheet, meshListProblem, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
+import { castAt, prepareCast } from './_spell.mjs';
+import { SPELLS, VIEWS, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, longestNote, lookSheet, meshListProblem, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
 
 let PLAN = null, PLAN_ERROR = null;
 try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
@@ -75,7 +79,7 @@ export default async function run(ctx) {
   const pass = openPass(ctx, { dir: 's2005', title: 's2005 light looks: WebGL2 beside WebGPU', ticket: 'OT3-2060', sampleS: 5,
     intro: 'The same boot and view on both renderers. The before and after pairs are on light-looks.html.' });
   const { failures, out: OUT, renderer: R } = pass;
-  ctx.log(`pass ${R}: ${[...PLAN.looks.map((l) => l.name), ...(PLAN.stops.length ? ['meshes'] : [])].join(', ')}; ${PLAN.boots.length} boots; budget ${Math.round(timeoutMs / 60_000)} min${EXTRA ? `; every page with ${EXTRA_QUERY}` : ''}`);
+  ctx.log(`pass ${R}: ${[...PLAN.looks.map((l) => l.name), ...(PLAN.stops.length ? ['meshes'] : []), ...(PLAN.spells.length ? ['spells'] : [])].join(', ')}; ${PLAN.boots.length} boots; budget ${Math.round(timeoutMs / 60_000)} min${EXTRA ? `; every page with ${EXTRA_QUERY}` : ''}`);
   const MESH_LIST = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../openmw/files/data/meshfixes/meshfixes.yaml'), 'utf8');
   const got = {}; // got[boot][view] = { file, casts, stats }
 
@@ -84,6 +88,36 @@ export default async function run(ctx) {
     await c.cmd('door:enter');
     await c.waitFor(OUTDOORS, 60_000, `${c.name} back outdoors`);
     await ctx.sleep(1500);
+  }
+
+  /** The two spells, cast here (light-looks.mjs SPELLS), with pictures on the way. */
+  async function castHere(c, name, fail) {
+    const magicka = async () => Number(String(await c.eval('window.omw.state.selfMagicka||""')).split('/')[0]);
+    let until = 0;
+    for (const s of SPELLS) {
+      await prepareCast(c, ctx, s.spell, s.skill);
+      const p = await poseNow(c), files = [];
+      if (s.third) { await c.cmd('cam:3p'); await ctx.sleep(1500); }
+      const yaw = (VIEWS[name].pose?.yaw ?? VIEWS[name].yaw) * Math.PI / 180, far = s.ahead ?? 400; // the shield needs no mark: level ahead
+      const mark = { x: p.x + far * Math.sin(yaw), y: p.y + far * Math.cos(yaw), z: s.ahead ? p.z - 60 : p.z + 60 };
+      const cast = castAt(c, ctx, mark), t0 = Date.now() + 400; // castAt turns for 400 ms, then presses
+      let least = Infinity;
+      for (const [i, ms] of s.at.entries()) {
+        await ctx.sleep(Math.max(0, t0 + ms - Date.now()));
+        files.push(`spells-${R}-${name}-${s.name}-${i}.png`);
+        await c.screenshot(join(OUT, files[i]));
+        least = Math.min(least, await magicka());
+      }
+      await cast;
+      least = Math.min(least, await magicka());
+      if (s.lasts) until = Date.now() + s.lasts * 1000;
+      if (!(least < c.mpPool)) fail(`${name}: ${s.spell} was not cast (magicka ${least} of ${c.mpPool})`);
+      (got.spells ??= []).push({ look: 'spells', view: name, renderer: R, a: null, b: null, diff: null, notes: [], what: s.what, files });
+      ctx.log(`SPELL ${s.spell} at ${name} [${R}]: magicka ${least} of ${c.mpPool}, ${files.length} pictures from ${files[0]}`);
+      if (s.third && !VIEWS[name].interior) await setupCamera(ctx, c);
+    }
+    await c.cmd('stance:none');
+    if (!VIEWS[name].interior) await ctx.sleep(Math.max(0, until - Date.now()) + 1000); // the shield is off the next picture
   }
 
   async function bootOnce(boot) {
@@ -145,6 +179,7 @@ export default async function run(ctx) {
             if (seen.length < 10) fail(`the walk gave ${seen.length} readings of the shadow light`);
             for (const j of turns.jumps) fail(`the shadow light jumped ${j.deg.toFixed(1)} degrees in ${Math.round(j.ms)} ms while walking`);
           }
+          if (PLAN.spells.some(([n, w]) => n === boot.name && w === name)) await castHere(c, name, fail);
           if (v.interior) { await c.cmd(snapCommand(home)).catch(() => {}); await ctx.sleep(1500); } // back at the door
         } catch (e) { fail(`${name}: ${errMsg(e)}`); }
       }
@@ -177,6 +212,7 @@ export default async function run(ctx) {
     ctx.log(`MESH ${view} [${R}]: ${file ?? 'no picture'}`);
     if (!file) failures.push(`meshes at ${view}: no picture`);
   }
+  rows.push(...(got.spells ?? []));
   writeFileSync(join(OUT, `looks-${R}.json`), JSON.stringify(rows, null, 1) + '\n');
   const all = ['webgpu', 'webgl2'].flatMap((r) => { const f = join(OUT, `looks-${r}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : []; });
   writeFileSync(join(OUT, 'light-looks.html'), lookSheet(all, 'Lamps, moon and shadows: before and after'));

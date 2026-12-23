@@ -114,6 +114,15 @@ export const LOOKS = [
 /** OT3-2480: the repaired meshes, one picture each, taken by a boot that goes that way for its pairs (S2005_LOOKS=...,meshes). */
 export const MESH_STOPS = [['grainon', 'arrille-brace'], ['after', 'mages-stairs'], ['after', 'barrow-rock']];
 
+/** OT3-2749: a fire shield on the player's own body and a fire area spell on the ground in front, really cast, right after the view's own
+ *  picture in a boot that goes that way anyway (S2005_LOOKS=...,spells): at noon, and in a dark room. No "before": ?pclamp=0 is WebGL2 only.
+ *  The barrow comes last in its boot: nothing there can put the camera back into first person. */
+export const SPELL_STOPS = [['after', 'docks-noon'], ['after', 'barrow-rock']];
+export const SPELLS = [
+  { name: 'shield', spell: 'fire shield', skill: 'alteration', lasts: 30, third: true, at: [300, 500, 700, 900, 1200, 1600], what: 'a fire shield on oneself, from behind' },
+  { name: 'area', spell: 'firebloom', skill: 'destruction', lasts: 0, ahead: 380, at: [500, 700, 900, 1100, 1300, 1600, 2000], what: 'Firebloom on the ground 380 units ahead: the bolt, then the burst' },
+];
+
 /** What a client's lines say against the mesh fix list this checkout ships (its text), or null: refused, another one, or entries that did not fit. */
 export function meshListProblem(lines, yaml) {
   const refused = meshListErrors(lines)[0]; if (refused) return refused;
@@ -127,21 +136,21 @@ export function meshListProblem(lines, yaml) {
 /** The looks asked for (all by default) -> { looks, boots: [{ name, query, cfg, views }], stops }: each view once a boot, outdoors
  *  first and by the hour from 10:00 on, so the clock is only ever rested forward. Throws on an unknown look. */
 export function lightPlan(only = []) {
-  for (const n of only) if (n !== 'meshes' && !LOOKS.some((l) => l.name === n)) throw new Error(`unknown look ${n} (${[...LOOKS.map((l) => l.name), 'meshes'].join(', ')})`);
+  for (const n of only) if (n !== 'meshes' && n !== 'spells' && !LOOKS.some((l) => l.name === n)) throw new Error(`unknown look ${n} (${[...LOOKS.map((l) => l.name), 'meshes', 'spells'].join(', ')})`);
   const looks = LOOKS.filter((l) => !only.length || only.includes(l.name));
-  const stops = !only.length || only.includes('meshes') ? MESH_STOPS : [];
+  const stops = !only.length || only.includes('meshes') ? MESH_STOPS : [], spells = !only.length || only.includes('spells') ? SPELL_STOPS : [];
   const when = (v) => (VIEWS[v].interior ? 100 : (VIEWS[v].hour + 24 - 10) % 24);
   const boots = Object.keys(BOOTS).map((name) => ({ name, ...BOOTS[name],
-    views: Object.keys(VIEWS).filter((v) => looks.some((l) => (l.a === name || l.b === name) && l.views.includes(v)) || stops.some(([b, s]) => b === name && s === v)).sort((x, y) => when(x) - when(y)) }))
+    views: Object.keys(VIEWS).filter((v) => looks.some((l) => (l.a === name || l.b === name) && l.views.includes(v)) || [...stops, ...spells].some(([b, s]) => b === name && s === v)).sort((x, y) => when(x) - when(y)) }))
     .filter((b) => b.views.length);
-  return { looks, boots, stops };
+  return { looks, boots, stops, spells };
 }
 
 /** Minutes for one renderer: a boot, then per hour a rest and a sky, per view a walk in and a settle. */
 export function lightMinutes(plan) {
   return Math.ceil(plan.boots.reduce((m, b) => {
     const hours = new Set(b.views.filter((v) => !VIEWS[v].interior).map((v) => VIEWS[v].hour));
-    return m + 6 + hours.size * 4 + b.views.length * 2.5;
+    return m + 6 + hours.size * 4 + b.views.length * 2.5 + (plan.spells ?? []).filter(([n]) => n === b.name).length * 2;
   }, 10));
 }
 
@@ -230,7 +239,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 /** The page to show: per look and view, before | after | what changed, one block a renderer. rows: { look, view, renderer, a, b, diff, notes }; a row of look 'meshes' has one picture, b. */
 export function lookSheet(rows, title) {
-  const stops = rows.filter((r) => r.look === 'meshes');
+  const stops = rows.filter((r) => r.look === 'meshes'), cast = rows.filter((r) => r.look === 'spells');
   const block = (l) => {
     const mine = rows.filter((r) => r.look === l.name);
     if (!mine.length) return '';
@@ -244,6 +253,7 @@ export function lookSheet(rows, title) {
 small{font-weight:normal;opacity:.75}.r{display:grid;grid-template-columns:2fr 2fr 1fr;gap:8px}figure{margin:0}img{width:100%;height:auto;display:block}.n{font-size:13px;opacity:.85}</style>
 <h1>${esc(title)}</h1>
 ${LOOKS.map(block).join('\n')}
+${cast.length ? `<h2>Spells <small>OT3-2749, on in this build</small></h2><p>Fire has the orange of its texture (176, 81, 0), not yellow (255, 202, 0), and its shape can be seen.</p>${cast.map((r) => `<h3>${esc(r.view)} <small>${esc(r.renderer)}: ${esc(r.what)}</small></h3><div class="r">${r.files.map((f) => `<figure><a href="${esc(f)}"><img src="${esc(f)}" alt="${esc(f)}"></a></figure>`).join('')}</div>`).join('')}` : ''}
 ${stops.length ? `<h2>Repaired meshes <small>OT3-2480, on in this build</small></h2>${stops.map((r) => `<h3>${esc(r.view)} <small>${esc(r.renderer)}: ${esc(VIEWS[r.view].what)}</small></h3>${r.b ? `<a href="${esc(r.b)}"><img src="${esc(r.b)}" alt="${esc(r.view)}"></a>` : '<p>no picture</p>'}`).join('')}` : ''}
 `;
 }
