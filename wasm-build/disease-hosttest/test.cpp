@@ -20,10 +20,19 @@ namespace MWMechanics
     struct Spells
     {
         std::vector<const ESM::Spell*> mList;
+        std::vector<const ESM::Spell*> mRecord; // finding 2149: spelllist.cpp keeps the record's own list
         auto begin() const { return mList.begin(); }
         auto end() const { return mList.end(); }
         bool hasSpell(const std::string& id) const { for (auto s : mList) if (s->mId == id) return true; return false; }
-        void add(const ESM::Spell* s) { mList.push_back(s); }
+        void add(const ESM::Spell* s, bool modifyBase = true) // spells.cpp, SpellList::add
+        {
+            if (modifyBase)
+            {
+                for (auto r : mRecord) if (r == s) return;
+                mRecord.push_back(s);
+            }
+            mList.push_back(s);
+        }
         static bool hasCorprusEffect(const ESM::Spell* s) { return s->mCorprus; }
     };
     struct ActiveSpells { template <class P> void addSpell(const ESM::Spell*, const P&, bool) {} };
@@ -40,7 +49,7 @@ namespace MWWorld
     struct Body { bool avatar = false; MWMechanics::CreatureStats stats; };
     struct Ptr;
     struct Class { bool isActor() const { return true; } MWMechanics::CreatureStats& getCreatureStats(const Ptr&) const; };
-    struct Ptr { Body* b = nullptr; const Class& getClass() const { static Class c; return c; } bool operator==(const Ptr& o) const { return b == o.b; } };
+    struct Ptr { Body* b = nullptr; const Class& getClass() const { static Class c; return c; } bool operator==(const Ptr& o) const { return b == o.b; } bool operator!=(const Ptr& o) const { return b != o.b; } };
     inline MWMechanics::CreatureStats& Class::getCreatureStats(const Ptr& p) const { return p.b->stats; }
     struct Store { ESM::GameSetting mSetting; const ESM::GameSetting* find(const char*) const { return &mSetting; } };
     struct ESMStore { Store mStore; template <class T> const Store& get() const { return mStore; } };
@@ -91,6 +100,13 @@ int main()
     { MWWorld::Body npc; MWMechanics::gPlayer = sick(false); check("control: nor from the single player (vanilla)", caught(npc, MWMechanics::gPlayer) == 0); }
     { MWWorld::Body a, rat = sick(false); a.avatar = true; check("control: a player's avatar still catches from a sick creature", caught(a, rat) == 2); }
     { MWWorld::Body npc, rat = sick(false); check("control: an NPC still catches from a sick creature", caught(npc, rat) == 2); }
+    {
+        // Finding 2149: a shrine's cure is the page's; here only the body loses the disease (spells:remove, modifyBase false).
+        MWWorld::Body a, rat = sick(false); a.avatar = true;
+        const int first = caught(a, rat);
+        a.stats.mSpells.mList.clear();
+        check("finding 2149: cured at a shrine, a player can catch the same disease again", first == 2 && caught(a, rat) == 2);
+    }
     std::printf("%d failure(s)\n", failures);
     return failures != 0;
 }

@@ -69,7 +69,11 @@ namespace MWMechanics
             {
                 // Contracted disease!
                 MWMechanics::CreatureStats& creatureStats = actor.getClass().getCreatureStats(actor);
-                creatureStats.getSpells().add(spell);
+                // Finding 2149: NOT INTO THE RECORD OF A PLAYER'S AVATAR. The engine writes a caught disease into the record
+                // too. A cure that comes from the player's page (a shrine, a healer) takes it off the body alone, and add()
+                // gives nothing that the record has already: that disease was never caught again on this simulator.
+                const bool avatar = isPlayerOrAvatar(actor) && actor != getPlayer();
+                creatureStats.getSpells().add(spell, !avatar);
                 creatureStats.getActiveSpells().addSpell(spell, actor, false);
                 MWBase::Environment::get().getWorld()->applyLoopingParticles(actor);
 
