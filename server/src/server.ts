@@ -4272,7 +4272,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     online: () => roster.inWorld(), doc: (c) => playerStore.getCached(c), update: (c, fn) => playerStore.update(c, fn),
     reads: (script) => contentTable.scriptJournalRead.get(script),
     answersBlow: (script) => contentTable.answersBlow.has(script), // finding 1418
-    dead: (c, cellKey, refKey) => layer(factsOf(c)?.[cellKey]?.[refKey], 'dead') !== undefined,
+    // Whoever a script brought into the cell (Vivec's Arena) is dead where they live.
+    dead: (c, cellKey, refKey) => [cellKey, contentTable.actorHome(refKey)].some((at) => at !== undefined && layer(factsOf(c)?.[at]?.[refKey], 'dead') !== undefined),
+    foeRef: (cellKey, rec) => { const at = contentTable.phaseRefsOf(rec).filter((r) => r.cellKey.toLowerCase() === cellKey.toLowerCase()); return at.length === 1 ? at[0]!.refKey : undefined; },
+    fighting: (p, refKey, foe) => killEffects.noteOrderedFight(refKey, foe, p.id),
+    lies: (cellKey, refKey) => cellStore.getCached(cellKey)?.actorDeaths?.[refKey] !== undefined,
+    holder: (cellKey) => { const id = world.holderOf(cellKey); return id !== undefined && roster.get(id)?.system === true ? id : undefined; },
     order: (p, o) => world.orderAgain(p, o),
   });
   world.onQuestFight = calledOut;

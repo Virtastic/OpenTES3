@@ -371,7 +371,7 @@ export interface PlayerDoc {
   /** Finding 469: the record each of them was started on (script id -> record id), restored with them. */
   scriptTargets?: Record<string, string>;
   /** Finding 1378 (core/calledout.ts): ref key -> a quest script's StartCombat Player that still stands, bounded. */
-  calledOut?: Record<string, { cell: string; script: string; stages: Record<string, number> }>;
+  calledOut?: Record<string, { cell: string; script: string; stages: Record<string, number>; foe?: string }>; // foe (finding 1478): on whom, when not on the player
   /** Finding 1431 (core/handovers.ts): the actors another's line gave this character who did follow them (four in the retail data). */
   given?: string[];
   /** Finding 1430 (core/deathscene.ts): quest kills whose own script may not have read the death yet, and (`done`) those it has, bounded. */

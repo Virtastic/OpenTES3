@@ -16,7 +16,7 @@
   them, from 20). A robot a human fought is shared as every kill is (MS_BattleBots2).
 - **How wide:** a scan of the retail files finds Ignatius's eight robots and nothing else.
 - **Limit, not measured:** the order is remembered for two minutes (`ORDER_MS`). By the robots' health, damage and hit chance their
-  fight takes roughly 70 to 120 s. If a run shows it can last longer, every witness would own the death after all.
+  fight takes roughly 70 to 120 s. Finding 1478 keeps the memory fresh for as long as the one who ordered the fight stands by.
 - **Not repaired:** a character already stuck this way stays stuck.
 - **Proof:** `killeffects.test.ts` "finding 472" (fails without the fix), `questscan.test.ts` "finding 472" (fixture, with a
   look-alike that must not match), `questaudit-mq.test.ts` (the exact retail list). Found by reading; not seen in a run, no scenario.

@@ -42,6 +42,25 @@ test('finding 469: a script that runs without the NPC it was started on gets tha
   healthy('a script that needs none', { scripts: ['colonytimer'] });
 });
 
+test('finding 1478: the bet is placed, and the robots\' fight was lost: they begin it again', () => {
+  const at = (s: string) => (({ ignatiusscript: 'c:1:2', battlebot1script: 'c:2:2', battlebot2script: 'c:3:2' }) as Record<string, string>)[s];
+  const tab: StuckRepairTables = { ...T, scriptPlace: (s) => (at(s) ? { cellKey: 'house', refKey: at(s)! } : undefined) };
+  const fix = (doc: PlayerDoc): [number[], PlayerDoc] => { const d = structuredClone(doc); return [repairStuck(tab, d, NOW).map((r) => r.finding), d]; };
+  const lost = (host = {}, bots = {}, more: PlayerDoc = {}): PlayerDoc => ({ journal: { MS_BattleBots1: 20 }, ...more,
+    memberVars: { house: { 'c:1:2': { FightStart: 1, PCBotBet: 250, ...host }, 'c:2:2': { fight: 1, ...bots }, 'c:3:2': { fight: 1, ...bots } } } });
+  const [f, d] = fix(lost());
+  assert.deepEqual([f, d.memberVars!.house], [[1478], { 'c:1:2': { FightStart: 1, PCBotBet: 250 }, 'c:2:2': { fight: 0 }, 'c:3:2': { fight: 0 } }], 'the bet stands');
+  const fine = (why: string, doc: PlayerDoc) => { const [g, e] = fix(doc); assert.deepEqual(g, [], why); assert.deepEqual(e, doc, why); };
+  fine('repaired already', d);
+  fine('no bet yet', lost({ FightStart: 0 }));
+  fine('the result is known', lost({ BotDead: 2 }));
+  fine('not begun: their scripts will', lost({}, { fight: 0 }));
+  fine('the fight is on record', lost({}, {}, { calledOut: { 'c:2:2': { cell: 'house', script: 'battlebot1script', stages: {}, foe: 'centurion_steam_bbot2' } } }));
+  fine('a robot fell', lost({}, {}, { kills: { centurion_steam_bbot2: 1 } }));
+  fine('a robot is dead for them', lost({}, {}, { facts: { house: { 'c:3:2': { t: 'dead' } } } } as never));
+  fine('paid out', lost({}, {}, { journal: { MS_BattleBots1: 80 } }));
+});
+
 test('finding 1477: the court was on its way to the walls when a restart took the walk: Karrod\'s script sends them again', () => {
   const vars = { initialized: 1, moveOnce: 1, moveCounter: 2, tienMove: -1, helsMove: -1, evoMove: 0 };
   const at = (more: PlayerDoc): PlayerDoc => ({ journal: { TR_Champion: 70 }, globals: { KarrodFightStart: 3 }, scripts: ['KarrodMovement'],

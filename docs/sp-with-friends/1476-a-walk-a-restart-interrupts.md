@@ -69,7 +69,8 @@ simulator alone: the server tells the next one. When the server itself restarts,
 ## Not mended
 
 - A walk that began before this build is not in the record (finding 1477 has the one quest that stays stuck after a reload).
-- Only walks are kept over a restart of the server. A cast or a fight said in the seconds before it is not.
+- A cast said in the seconds before a restart of the server is lost. No quest hangs on one (read: 55 scripts cast; only two of them make a person cast).
+- A fight is not lost: one against the player is kept since finding 1378, one between two others since finding 1478.
 
 ## Proof
 

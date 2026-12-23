@@ -546,7 +546,10 @@ export class ScriptOrders {
     // fight is the shared originals', but its deaths are theirs, killeffects.ts). Noted before the
     // repeat checks: a friend on the same quest step whose copy of the order is the idempotent
     // repeat of this one ordered the same fight.
-    if (kind === 'combat' && args.on !== false && target !== undefined && !toPlayer) this.deps.orderedFight?.(player, ref.key, target);
+    if (kind === 'combat' && args.on !== false && target !== undefined && !toPlayer) {
+      this.deps.orderedFight?.(player, ref.key, target);
+      this.deps.fightBegun?.(player, { ...o, args }); // finding 1478: theirs too when a stranger's bet began the same fight
+    }
 
     // Repeats and rate. A player-relative order (it names or means the reporter) is per
     // character; any other is the same order whoever sends it.

@@ -44,6 +44,9 @@ export const SCRIPT_SPEAKER: Readonly<Record<string, string>> = {
 /** Finding 1477: whom KarrodMovement sends to the walls before the duel. */
 export const COURT = ['tienius delitian', 'king hlaalu helseth', 'ivulen irano', 'evo othreloth', 'drusus gratus', 'diradeni farano'] as const;
 
+/** Finding 1478: the script of each of Ignatius's two robots, and the robot. */
+export const BOTS = [['battlebot1script', 'centurion_sphere_bbot1'], ['battlebot2script', 'centurion_steam_bbot2']] as const;
+
 /** Finding 640: slave -> the local on Savile Imayn that the same line sets to 1 with the sale. */
 export const SLAVE_SALES: Readonly<Record<string, string>> = {
   'manilian scerius': 'manilianbought', 'jadier mannick': 'jadierbought', ciralinde: 'ciralindebought', menelras: 'menelrasbought',
@@ -318,6 +321,16 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
       for (const [n, v] of Object.entries(vals)) own[Object.keys(own).find((k) => k.toLowerCase() === n) ?? n] = v;
     } };
   };
+  // Finding 1478: the bet is placed, the robots were set on each other (`fight`), none has fallen, and no such fight is on record: it was
+  // lost, and nobody gets to them. At 0 their scripts begin it again: the fight that was paid for.
+  if (stage('ms_battlebots1') >= 20 && stage('ms_battlebots1') < 60 && BOTS.every(([, id]) => killed(id) === 0)) {
+    const host = memory('ignatiusscript'), bots = BOTS.map(([script]) => memory(script));
+    if (host && host.get('fightstart') === 1 && host.get('botdead') === 0 && bots.some((b) => b !== undefined && b.get('fight') !== 0)
+      && bots.every((b) => b !== undefined && !doc.calledOut?.[b.ref] && !layer(doc.facts?.[b.cell]?.[b.ref], 'dead'))) {
+      for (const b of bots) b!.set({ fight: 0 });
+      out.push({ finding: 1478, what: 'the robots fight again' });
+    }
+  }
   // Finding 1850: Mehrunes Dagon's statue writes 10 as it opens its question, 20 and 25 with the answer, and says nothing to who
   // stands at 10. No page is left at 10 but with the question open. Back to before it: state 10 is the question without the speech.
   if (stage('da_mehrunes') === 10) {

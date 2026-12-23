@@ -94,7 +94,7 @@ arrival is told back (`scriptwalksoff1461.test.ts`; the same road as Fargoth's l
 |---|---|---|---|---|---|---|
 | `attack_slave` | vorar helas | StartCombat rabinna | **only with ON** | 102 is written, but Vorar Helas does not set upon Rabinna | yes | model ON |
 | `avslavehunter` | anes hlaren, sadal doren, garyn girith | StartCombat j_saddha | **only with ON** | the three hunters leave J'Saddha alone | yes | model ON |
-| `battlebot1script` | centurion_spider_bbot1, centurion_sphere_bbot1 | StartCombat centurion_steam_bbot2; StartCombat player | works | by reading they fight: the bet's variable is told to the peer, whose own copy starts it. s2064 says they do not, and has not run. The player can strike one as well | yes | model ON/OFF |
+| `battlebot1script` | centurion_spider_bbot1, centurion_sphere_bbot1 | StartCombat centurion_steam_bbot2; StartCombat player | works | by reading they fight: the bet's variable is told to the peer, whose own copy starts it. s2064 says they do not, and has not run. The player cannot get to them (a force field that blocks, until MS_BattleBots2): a lost fight ended the quest, finding 1478 | yes | model ON/OFF |
 | `battlebot2script` | centurion_steam_bbot2 | StartCombat centurion_sphere_bbot1; StartCombat player | works | as the other robot | yes | model ON/OFF |
 | `beastriekscript` | bm_riekling_be_unique, bm_riekling_be_unique1, bm_riekling_be_unique2 and 3 more | StartCombat bm_bear_be_unique | **only with ON** | the rieklings do not set upon the bear; they fight the player | yes | model ON |
 | `bill_fg_hrelvesuu` | daedroth_fg_nchur | StartCombat larienna macrina | **only with ON** | the daedroth fights the player, not Larienna Macrina who came along | yes | model ON |
@@ -129,7 +129,7 @@ arrival is told back (`scriptwalksoff1461.test.ts`; the same road as Fargoth's l
 | `fighturesa` | uresa omoril | StartCombat gnaw tooth; StartCombat domba | works | runs on the peer in both settings | - | reading |
 | `plaguehallrat1a` | started script | StartCombat nerile andaren | works | the same in both: a scripted fight between a rat and Nerile Andaren | yes (seen: 170, OFF) | reading |
 | `plaguenerile` | started script | StartCombat rat_plague_hall1a | works | the same in both | yes (seen: 170, OFF) | reading |
-| `rigmorscript` | rigmor halfhand | StartCombat rigmor halfhand | **only with ON** | he walks into the ring; the three wolves do not set upon him | yes: the verdict (105) is written before | model ON |
+| `rigmorscript` | rigmor halfhand | StartCombat rigmor halfhand | **only with ON** | he walks into the ring; the three wolves do not set upon him | only if the player kills him: 105 is written before, but Tharsten says goodbye until Rigmor Halfhand (or all three wolves) are dead, and BM_Draugr begins with him | model ON |
 | `sapriusattack` | ordinator wander_ilpe_1, ordinator wander_ilpe_2 | StartCombat saprius entius | works | runs on the peer in both settings | - | reading |
 | `skaalwere1script` | bm_werewolf_skaal1a3, bm_werewolf_skaal1e3 | StartCombat skaal_guard_a1 | **only with ON** | the werewolf fights the player, not the guard, and has a man's body on the peer (finding 176) | yes | model ON |
 | `skaalwere2script` | bm_werewolf_skaal1b3 | StartCombat skaal_guard_a2 | **only with ON** | the werewolf fights the player, not the guard, and has a man's body on the peer (finding 176) | yes | model ON |
