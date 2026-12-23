@@ -439,8 +439,8 @@ namespace SceneUtil
 
     /// OT3-2871: [Shaders] web people cap: the lamps' light on a person or creature rolls off below 1 indoors too, so a held
     /// torch does not burn out its holder. For the node an actor stands on in the world (not a preview's); one uniform is
-    /// shared by all. Nothing with the setting off.
-    void capActorLight(osg::StateSet* stateset);
+    /// shared by all. Nothing with the setting off, not even an empty state set: bodies share branches of the draw graph.
+    void capActorLight(osg::Node& body);
 
     /// The scene root's webDayCap changed: gives the actors theirs (WebClamps::actorCapLevel).
     void setActorLightCap(float sceneLevel);

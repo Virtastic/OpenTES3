@@ -175,11 +175,11 @@ namespace SceneUtil
     }
 #endif
 
-    void capActorLight([[maybe_unused]] osg::StateSet* stateset)
+    void capActorLight([[maybe_unused]] osg::Node& body)
     {
 #ifdef __EMSCRIPTEN__
         if (Settings::shaders().mWebPeopleCap)
-            stateset->addUniform(actorLightCap());
+            body.getOrCreateStateSet()->addUniform(actorLightCap());
 #endif
     }
 

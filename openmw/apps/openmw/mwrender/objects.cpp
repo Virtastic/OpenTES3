@@ -180,7 +180,7 @@ namespace MWRender
     {
         insertBegin(ptr);
         ptr.getRefData().getBaseNode()->setNodeMask(Mask_Actor);
-        SceneUtil::capActorLight(ptr.getRefData().getBaseNode()->getOrCreateStateSet()); // OT3-2871
+        SceneUtil::capActorLight(*ptr.getRefData().getBaseNode()); // OT3-2871
 #ifdef __EMSCRIPTEN__
         countWebActorDraws(ptr.getRefData().getBaseNode()); // OT3-1108
 #endif
@@ -207,7 +207,7 @@ namespace MWRender
     {
         insertBegin(ptr);
         ptr.getRefData().getBaseNode()->setNodeMask(Mask_Actor);
-        SceneUtil::capActorLight(ptr.getRefData().getBaseNode()->getOrCreateStateSet()); // OT3-2871
+        SceneUtil::capActorLight(*ptr.getRefData().getBaseNode()); // OT3-2871
 #ifdef __EMSCRIPTEN__
         countWebActorDraws(ptr.getRefData().getBaseNode()); // OT3-1108
 #endif

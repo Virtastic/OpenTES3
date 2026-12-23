@@ -47,11 +47,12 @@ test('a torch in the hand: over full light without it, never above with it; a la
 test('one uniform on what each body stands on in the world, off by default, and it follows the scene\'s', opts, () => {
   const lm = read('components', 'sceneutil', 'lightmanager.cpp'), rm = read('apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
   srcMatch(lm, /new osg::Uniform\("webDayCap", WebClamps::actorCapLevel\(0\.f\)\)/);
-  srcMatch(lm, /if \(Settings::shaders\(\)\.mWebPeopleCap\)\s*stateset->addUniform\(actorLightCap\(\)\);/);
+  // Off: not even an empty state set. A body with one of its own no longer shares a branch of the draw graph with others in the same armour.
+  srcMatch(lm, /void capActorLight\(\[\[maybe_unused\]\] osg::Node& body\)\s*\{\s*#ifdef __EMSCRIPTEN__\s*if \(Settings::shaders\(\)\.mWebPeopleCap\)\s*body\.getOrCreateStateSet\(\)->addUniform\(actorLightCap\(\)\);/);
   srcMatch(rm, /void RenderingManager::setWebDayCap\(float level\)[\s\S]{0,260}SceneUtil::setActorLightCap\(level\);/);
-  srcMatch(rm, /mSceneRoot->addChild\(mPlayerNode\);\s*SceneUtil::capActorLight\(mPlayerNode->getOrCreateStateSet\(\)\);/);
+  srcMatch(rm, /mSceneRoot->addChild\(mPlayerNode\);\s*SceneUtil::capActorLight\(\*mPlayerNode\);/);
   const objects = read('apps', 'openmw', 'mwrender', 'objects.cpp');
   for (const fn of ['insertCreature', 'insertNPC'])
-    srcMatch(objects, new RegExp(`void Objects::${fn}\\([\\s\\S]{0,260}SceneUtil::capActorLight\\(ptr\\.getRefData\\(\\)\\.getBaseNode\\(\\)->getOrCreateStateSet\\(\\)\\);`));
+    srcMatch(objects, new RegExp(`void Objects::${fn}\\([\\s\\S]{0,260}SceneUtil::capActorLight\\(\\*ptr\\.getRefData\\(\\)\\.getBaseNode\\(\\)\\);`));
   srcMatch(read('files', 'settings-default.cfg'), /\nweb people cap = false\n/);
 });
