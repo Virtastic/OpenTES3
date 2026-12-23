@@ -27,5 +27,5 @@ test('a copy keeps the fade of its own record, and nothing else of its spell boo
 test('the seam lets it through to the ordinary path', engine, () => {
   const src = readFileSync(fx, 'utf8');
   srcMatch(src, /ownFade = MWMP::isOwnLastingFade\([\s\S]{0,120}?caster == target, spellParams\.hasFlag\(ESM::ActiveSpells::Flag_SpellStore\),\s*effect\.mEffectId == ESM::MagicEffect::Chameleon \|\| effect\.mEffectId == ESM::MagicEffect::Invisibility\)/);
-  srcMatch(src, /MWMP::isPuppet\(target\.getCellRef\(\)\.getRefNum\(\)\) && !ownFade && !ownerMirror\)/);
+  srcMatch(src, /MWMP::isPuppet\(target\.getCellRef\(\)\.getRefNum\(\)\)\)\s*&& !ownFade && !ownerMirror\)/); // since finding 1467 the puppet test has a pair of brackets of its own
 });
