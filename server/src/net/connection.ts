@@ -3656,8 +3656,9 @@ export class Connection implements Peer {
         // peer, so a resume with no stored pose must not send one.
         if (!pose) continue;
         if (p.id !== this.player.id && p.system !== true && !cellsVisible(p.cellKey, cellKey)) continue;
+        if (this.player.system !== true && this.ctx.crowdView?.isFull(p, this.player)) continue; // finding 2290: the tick introduces them when there is room
         p.peer.sendEvent('PlayerCellChange', { id: this.player.id, cellKey, x: pose.x, y: pose.y, z: pose.z });
-        if (this.player.system !== true) this.ctx.crowdView?.noteTold(p, this.player); // finding 2290
+        if (this.player.system !== true) this.ctx.crowdView?.noteTold(p, this.player);
       }
       this.ctx.world.sendCellStateAround(this.player, cellKey);
       this.ctx.world.authorityEnter(this.player, cellKey);

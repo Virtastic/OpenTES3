@@ -76,19 +76,21 @@ async function square(t: { after(fn: () => unknown): void }, n: number, cap: num
   const peer = await TestClient.simPeer(server.port, 'peer-secret-1');
   t.after(() => peer.close());
   peer.sendCellChange('0,0', 0, 0, 0);
-  const all: Screen[] = [];
+  const all: Screen[] = [], tokens: string[] = [];
   const at = (i: number) => ({ x: 1000 + i * 40, y: 1000 });
   for (let i = 0; i < n; i++) {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
     const screen = new Screen(c, '0,0');
-    c.playerId = (await c.joinAsNew(nameOf(i), 'hunter22'))['playerId'] as number;
+    const { playerId, welcome } = await c.joinAsNew(nameOf(i), 'hunter22');
+    c.playerId = playerId;
+    tokens.push(welcome['sessionToken'] as string);
     c.sendEvent('PlayerAppearance', look(i));
     c.sendCellChange('0,0', at(i).x, at(i).y, 0);
     all.push(screen);
   }
   await wait(500);
-  return { server, peer, all, at, id: (i: number) => all[i]!.c.playerId! };
+  return { server, peer, all, at, tokens, id: (i: number) => all[i]!.c.playerId! };
 }
 
 test('2290: a full square: nobody is left standing whom the server does not show', async (t) => {
@@ -217,4 +219,29 @@ test('2290: who steps to and fro at the edge of the shown does not come and go',
   me.read();
   assert.equal(me.gone, 0);
   assert.ok(me.bodies.has(id(4)) && !me.bodies.has(id(5)));
+});
+
+test('2290: who comes back after a dropped line gets no body for a moment on a full screen, and one when there is room', async (t) => {
+  const { server, all, id, tokens } = await square(t, 6, 3); // on my screen 1, 2, 3; 5 is the farthest
+  const me = all[0]!, far = all[5]!;
+  assert.ok(!me.read().bodies.has(id(5)));
+  far.c.close();
+  await far.c.closed;
+  await wait(200);
+  const from = me.c.inbox.events.length;
+  const back = await TestClient.connect(server.port);
+  t.after(() => back.close());
+  back.hello();
+  await back.waitJson('SessionHelloOk');
+  back.sendJson({ t: 'SessionResume', token: tokens[5]! });
+  const nid = (await back.waitJson('SessionWelcome'))['playerId'] as number;
+  back.sendJson({ t: 'SessionReady' });
+  await wait(400);
+  const told = me.c.inbox.events.slice(from).filter((e) => e.name === 'PlayerCellChange' && (e.value as J).id === nid);
+  assert.ok(server.roster.get(nid)?.inWorld && server.roster.get(nid)?.cellKey === '0,0', 'back in the square');
+  assert.equal(told.length, 0, 'no body ordered that the next tick takes away');
+  assert.ok(!me.read().bodies.has(nid));
+  for (const s of all.slice(1, 4)) s.c.sendCellChange('40,40', 0, 0, 0);
+  await wait(400);
+  assert.ok(me.read().bodies.has(nid), 'there is room now');
 });

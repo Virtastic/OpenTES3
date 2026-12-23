@@ -16,10 +16,11 @@
   3. Always shown, however many stand nearer: the party (as before), the partner of a trade or a duel, whoever is reviving or being revived, whom you have whispered to in the last ten minutes
      and whom you have struck or who has struck you in the last minute (`server/src/core/company.ts`, new). A whisper counts for its writer only: nobody writes themselves onto somebody
      else's screen. If they are more than the cap, all of them are shown and nobody else.
-  4. The simulator is told of everybody, as before. No new message; an older page works with it.
+  4. Who comes back after a dropped line or a restart follows the same rule: no body for one tick on a screen that is full.
+  5. The simulator is told of everybody, as before. No new message; an older page works with it.
 - **Everybody's look, gear, effects and bars** still go to all who can see the cell, shown or not, at the meeting and at each change. That is why a copy that is shown later is complete.
 - **At the edge:** whoever is shown counts a fifth nearer (OT3-2773), so two people at the edge do not change places at every step.
-- **Proof:** `server/test/crowdstatues2290.test.ts`: real server, every client keeping bodies by the rules of `global.lua`; six tests, five red before, all green after. `company2290.test.ts`.
+- **Proof:** `server/test/crowdstatues2290.test.ts`: real server, every client keeping bodies by the rules of `global.lua`; seven tests, six red before, all green after. `company2290.test.ts`.
   Counted with 100 players in one square, cap 50 (average of one client):
 
   | | before | after |
