@@ -16,6 +16,17 @@
 - **Not found by rule:** nothing in the files marks a failure. Findings [505](505-friend-credited-the-writers-failure.md) (a death)
   and [473](473-jump-to-the-writers-own-ending.md) (another answer) cover what can be told from the data; this list was picked by
   hand from the stages after which a quest's reward can no longer be had. The rest of those are deaths, answers or normal endings.
+- **And then?** Checked for each quest, one friend at the wrong stage and the other going on beside them:
+  - The friend can finish every one of them, as far as the journal, credit and rewards go (`slips1851.test.ts` walks each road to its end).
+  - Not known: the walks. When Taren Andoren (MS_Adulterer) or Uryn Maren (CO_6) has seen one friend, he stops for that friend. Whether he walks on for the
+    other can only be seen in a running game.
+  - Where the wrong stage does not end the quest (Sanctus, Azura, Mephala 55, Mehrunes, EB_Express, MS_Adulterer), the friend's next step takes the
+    other along, up to the reward if the reward's line gives a thing: Azura's Star, the ring, the Razor, the four books. This is the ordinary rule
+    for a member level with the writer. It is kinder than the original, where the mistake is final. Who has heard the bad end already
+    (Sanctus 110, Mephala 57) stays there.
+  - Where it does end the quest (the House quests, CO_6, CO_12a, HH_DisguisedArmor), each keeps their own ending.
+  - The next quest of the line is as in the original. HH_SunkenTreasure, HR_Shurinbaal and HT_Shishi ask for "100 or more", which 200 is. After CO_6 100
+    Falco has nothing more, for the one who was seen only. Nobody in the files asks after the others.
 - **Left as it is:** DA_Sheogorath 55 (the giant netch killed without the Fork) is still shared. If the netch is dead for the friend too,
   refusing the stage would leave them with nothing to do.
 - **Proof:** `server/test/slips1851.test.ts` on the retail files through the server's credit code (failed before): each stage above stays with

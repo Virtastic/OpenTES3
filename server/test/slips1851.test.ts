@@ -45,6 +45,21 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
     ['da_mephala', 40, 40, 50], ['da_mephala', 50, 50, 60], ['hh_disguisedarmor', 50, 50, 100], ['ms_adulterer', 20, 20, 30],
   ] as const) assert.equal(friend(q, have, from, to), to, `${q}: the writer goes ${from} -> ${to}, and so does the friend`);
 
+  // And the two go on together: the friend finishes, and who went wrong is taken along unless their own quest has ended.
+  for (const [q, from, slip, road, end] of [
+    ['tt_sanctusshrine', 20, 70, [50, 100], 100], ['da_azura', 20, 25, [30], 30], ['da_mephala', 40, 55, [50, 60], 60], ['da_mehrunes', 10, 25, [20, 30, 40], 40],
+    ['eb_express', 10, 30, [20, 40, 50], 50], ['ms_adulterer', 20, 110, [30, 150], 150],
+    ['hh_disguisedarmor', 10, 150, [50, 100], 150], ['hh_ashlanderebony', 30, 200, [50, 100], 200], ['hr_honorchallenge', 70, 200, [100], 200],
+    ['ht_monopoly', 32, 200, [100], 200], ['co_6', 40, 100, [50, 60, 65, 70, 80], 100], ['co_12a', 30, 150, [40, 50], 150],
+  ] as [string, number, number, number[], number][]) {
+    const s = creditServer(['bad', 'good'], tables);
+    s.setJournal('bad', q, from); s.setJournal('good', q, from);
+    assert.equal(s.write('bad', q, slip).good!.stage, from, `${q}: not the friend's`);
+    let last: number | undefined;
+    for (const i of road) last = s.write('good', q, i).bad!.stage;
+    assert.equal(last, end, `${q}: who went wrong ends at ${end}`);
+  }
+
   // Every one of the list is a stage of the game that something writes.
   const quests = new Map(Object.entries<any>(t.quests).map(([k, v]) => [low(k), v]));
   for (const [q, list] of Object.entries<number[]>(SLIP_STAGES)) {
