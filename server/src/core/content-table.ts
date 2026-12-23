@@ -1237,8 +1237,10 @@ export class ContentTable {
    *  Finding 1288: a death whose own script ends their quest badly (`fails`: Graring at CO_8 10, Falco at CO_12 10) is no wish of theirs.
    *  Finding 1008: a death that writes their stage only where they stand in one `place` (the duels of Vivec's arena) is no use to
    *  them anywhere else, `where` they are now: nothing brings a dead opponent into the pit.
+   *  Finding 2097: `keepNeeded` ([rules] partyKill = "needed"): also on a quest that wants this death and a fighter is on too, when ANOTHER quest
+   *  they have begun still needs the dead to speak. Not when nobody asked for the kill and the body carries a quest item.
    *  Journals keyed lower case. */
-  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted = false, where?: string): boolean {
+  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted = false, where?: string, keepNeeded = false): boolean {
     const id = actor.toLowerCase(), kills = this.storyKills.get(id) ?? [], endings = this.effectTables?.deathEndings;
     const at = (q: string): number => journal[q] ?? 0;
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
@@ -1253,6 +1255,8 @@ export class ContentTable {
     const tooSoon = kills.some((k) => (on(journal, k.quest) || (asked && journal[k.quest] === undefined && !asksLater(k.quest, k.index)))
       && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true) || orders(journal).some(elsewhere);
     if (lines.length === 0 && !tooSoon) return false;
+    const theKills = (q: string): boolean => kills.some((k) => k.quest === q) && fighters.some((f) => on(f, q));
+    if (keepNeeded && lines.some(([q]) => on(journal, q) && !theKills(q)) && (asked || this.questItemsCarriedBy(id).length === 0)) return true;
     if (orders(journal).some((k) => !elsewhere(k) && journal[k.quest]! >= (k.asks ?? 0) && (fighters.some((f) => on(f, k.quest))
       || (k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo))))) return false;
     if (asked) return true;

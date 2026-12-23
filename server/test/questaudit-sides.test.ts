@@ -108,6 +108,25 @@ test("finding 2094: Toralf and his men stay for a friend who has not armed them 
   assert.equal(t.storyKills['tadera andules'][0].from, undefined, 'a body that is found, not a death that is heard once');
 });
 
+// Finding 2097 ([rules] partyKill = "needed"): both have the order, the friend has begun another quest that needs the person's word.
+test('finding 2097: with the switch, nobody is taken from a friend whose other quest still needs them; without it, or without such a quest, as before', { skip }, async () => {
+  const { t, table } = await data(), taken: string[] = [], people = new Set<string>();
+  let shared = 0;
+  for (const [who, kills] of Object.entries<any>(t.storyKills)) for (const k of kills) for (const at of (t.quests[k.quest]?.stages ?? []).filter((s: number) => s > 0 && s < k.index && s >= (k.from ?? 0))) {
+    for (const [q, lo, hi] of t.talk[who] ?? []) if (!kills.some((x: any) => x.quest === q)) for (const f of (t.quests[q]?.stages ?? []).filter((s: number) => s > 0 && s >= lo && s <= hi && !table.effectTables?.questFinishing?.get(q)?.has(s))) {
+      const mine = { [q]: f, [k.quest]: at }, killer = [{ [k.quest]: at }];
+      if (table.storyGoesOnWith(who, mine, killer)) continue; // kept already
+      shared++; people.add(who);
+      if (!table.storyGoesOnWith(who, mine, killer, false, undefined, true)) taken.push(`${who}: ${k.quest} ${at}, ${q} ${f}`);
+    }
+  }
+  assert.ok(people.size > 40 && shared > 200, `the rule without the switch takes ${people.size} people in ${shared} cases`);
+  assert.deepEqual([...new Set(taken.map((x) => x.split(':')[0]))].filter((who) => table.questItemsCarriedBy(who!).length === 0), [], 'only a body with a quest item on it, killed without an order');
+  for (const [who, q] of [['eydis fire-eye', 'fg_killcronies'], ['baladas demnevanni', 'mt_writbaladas'], ['therana', 'mt_writtherana'], ['aryon', 'mg_killtelvanni']] as const) {
+    assert.equal(table.storyGoesOnWith(who, { [q]: 10 }, [{ [q]: 10 }], false, undefined, true), false, `${who}: a friend with only the order shares it`);
+  }
+});
+
 test('finding 1180: friends on the same quest still share its kill', { skip }, async () => {
   const { t, table } = await data();
   const bad: string[] = [];

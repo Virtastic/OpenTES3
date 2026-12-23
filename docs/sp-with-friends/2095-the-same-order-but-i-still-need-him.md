@@ -1,6 +1,6 @@
 # 2095: we both have the order to kill him, but I still need him, and my friend strikes
 
-**Open. A decision for the maintainer (with decision C on OT3-2380). Ticket OT3-3198, Backlog.** No code before the release.
+**Open. A decision for the maintainer (with decision C on OT3-2380). Ticket OT3-3198.** The cure is built and OFF: `[rules] partyKill`, finding [2097](2097-the-switch-that-keeps-them-for-me.md).
 
 - **Where:** `storyGoesOnWith` in `server/src/core/content-table.ts` (finding [1180](1180-friend-lost-the-giver-my-quest-killed.md)): two friends on the quest that wants the death share it.
 - **What:** the rule asks whether the friend is on the killing quest. It does not ask whether the dead is needed in another quest of theirs. Morag Tong writ for Baladas, both
@@ -41,8 +41,6 @@ For 1 the loss is pay and errands; Percius and others still have work. 2 and 4 c
 **Shops and trainers.** 61 of the 463 trade, train or repair. For 22 of them a friend beside the killer who has no quest with them loses them with the death: small traders and trainers of the camps, three
 Morag Tong targets, the Camonna Tong men of Balmora, and a few more. Nobody who sells travel is among them. Others sell and teach the same; left as it is.
 
-## The cure, if it is wanted
+## The cure
 
-In the branch that shares a death on the same quest: keep the person when another quest **the friend has begun** still has a line of theirs, and let party credit bring the friend the killing quest's stage as it does
-today. The price: the friend sees somebody alive whom the party has killed, and for a writ, whose script asks for the friend's own `OnDeath`, has to strike them later. Test: the table's rows 1 to 5 through
-`storyGoesOnWith`, and that Sjoring stays dead for both guilds. It changes the rule itself, so it is no work for the last days before a release.
+[2097](2097-the-switch-that-keeps-them-for-me.md): what the friend, the killer and the others then see, and what it does not cover.

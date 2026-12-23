@@ -163,6 +163,7 @@ scriptClasses = true
 # [rules]  playerCollision = "off"        strangers do not block doorways
 # [rules]  partyCredit = "adjacent"       party quest credit only one stage behind (OT3-409)
 # [rules]  partyTarget = "leader"         "needed": a friend whose quest wants somebody dead whom the leader killed before gets them alive, leader helping (finding 1802)
+# [rules]  partyKill = "shared"           "needed": two friends have the same order to kill; the one who struck no blow keeps the person while another quest of theirs needs them to speak (finding 2097)
 # [economy] merchantPurse = "character"   each character its own merchant purse
 # [economy] fixedStockRestockHours = 72   a merchant's sold one-of stock returns after 3 game days;
 #                                         quest and bound items never do (OT3-640)

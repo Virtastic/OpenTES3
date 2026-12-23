@@ -467,6 +467,9 @@ export interface Config {
     // Finding 1802 (phase/partyphase.ts): whose world a room shows a party when the leader has already killed the one a
     // friend's quest still wants dead: 'leader' = the leader's, a corpse; 'needed' = that friend's, while they are there.
     partyTarget?: 'leader' | 'needed';
+    // Finding 2097 (core/content-table.ts storyGoesOnWith): two friends have the same order to kill, one strikes. 'shared' = dead for both;
+    // 'needed' = the friend who struck no blow keeps the person while another quest they have begun still needs them to speak.
+    partyKill?: 'shared' | 'needed';
     // OT3-294: downed, not dead (core/downed.ts). false = OT3-174 exactly as before.
     downed?: boolean;
     downedWhenAlone?: boolean;
@@ -1411,6 +1414,7 @@ function validate(t: Tree): Config {
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
       partyTarget: optEnum(t, 'rules', 'partyTarget', ['leader', 'needed'] as const, 'leader'), // finding 1802
+      partyKill: optEnum(t, 'rules', 'partyKill', ['shared', 'needed'] as const, 'shared'), // finding 2097
       ...parseDowned(t),
       ...parseStuck(t),
       respawnDelaySeconds: parseRespawnDelay(t),
