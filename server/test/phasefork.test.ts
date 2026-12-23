@@ -967,7 +967,7 @@ test('finding 496 wired: an escort dies beside a friend who is not on its quest:
   const row = (c: string) => server.playerStore.getCached(c)?.facts?.[CELL]?.[X];
   assert.equal(server.world.onEscortOrder!(server.roster.get(a.id)!, CELL, CELL, X, undefined), 'forked');
   assert.equal(row(b.charId)?.t, 'forked', 'the friend walks along with the same copy');
-  assert.deepEqual(server.playerStore.getCached(b.charId)?.escortGuests, { [X]: { home: CELL } });
+  assert.equal(server.playerStore.getCached(b.charId)?.escortGuests?.[X]?.home, CELL);
   assert.equal(server.playerStore.getCached(a.charId)?.escortGuests, undefined, 'the quest holder is no guest');
   assert.equal(server.playerStore.getCached(b.charId)?.escortWaits, undefined, 'it does not wait for the guest');
   const K = server.phases.keyOf(a.charId, CELL)!;

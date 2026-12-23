@@ -262,7 +262,7 @@ export interface ForkDeps {
   /** OT3-271: a `forked` id another owner keeps alive (an escort, escort.ts): not stale. */
   ownsId?(id: string): boolean;
   /** Finding 1928: a `forked` fact without its fight is about to go: it may have been a walk. */
-  stale?(charId: string, cellKey: string, refKey: string): void;
+  stale?(charId: string, cellKey: string, refKey: string, id: string): void;
   /** OT3-553: do a victim's siders join its fork ([phases] forkAllies)? Absent = true, vanilla. */
   allies?(): boolean;
   /** Finding 567: does a quest of theirs under way still need this one dead? */
@@ -1015,7 +1015,7 @@ export class PhaseForks {
     for (const [cellKey, refKey] of this.deps.namedFacts?.(charId) ?? namedIn(this.deps.allFacts(charId))) {
       const fact = this.deps.facts(charId, cellKey)?.[refKey];
       if (fact?.t !== 'forked' || this.forks.has(fact.id) || this.deps.ownsId?.(fact.id) === true) continue;
-      if (!fact.fell) this.deps.stale?.(charId, cellKey, refKey);
+      if (!fact.fell) this.deps.stale?.(charId, cellKey, refKey, fact.id);
       this.deps.writeFacts([charId], cellKey, refKey, fact.fell ? { t: 'dead' } : undefined);
       if (fact.fell) this.deps.onDead?.([charId], cellKey, refKey, this.deps.recordOf?.(cellKey, refKey)?.toLowerCase(), 'fork');
       metrics.phaseForks.inc({ result: 'stale' });

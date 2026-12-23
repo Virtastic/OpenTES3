@@ -4033,7 +4033,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
     ownsId: (id) => escorts.owns(id), // OT3-271
-    stale: (charId, cellKey, refKey) => escorts.staleFork(charId, cellKey, refKey), // finding 1928
+    stale: (charId, cellKey, refKey, id) => escorts.staleFork(charId, cellKey, refKey, id), // finding 1928
     onLoan: (charIds, cellKey, refKey) => respawnDead.loan(charIds, cellKey, refKey), // finding 1180
     onDead: (charIds, cellKey, refKey, recordId, how) => {
       questLoot.onDead(charIds, cellKey, refKey, recordId, how);

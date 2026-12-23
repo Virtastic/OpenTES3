@@ -267,7 +267,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
   ava: {
     scriptTargets: { rh_timer: 'rh_fargoth' }, itemVars: { rh_ring: { state: 2 } },
     openMenus: { rh_fargoth: { topic: 'little secret', info: '123', quest: 'rh_qa', stage: 20, item: 'rh_gem', left: 0 } }, mapShown: ['rh shrine'],
-    escortWaits: { [K(9402, 1)]: { home: SN, at: { cell: XC, x: 1, y: 2, z: 3, rotZ: 0 } } },
+    escortWaits: { [K(9402, 1)]: { home: SN, at: { cell: XC, x: 1, y: 2, z: 3, rotZ: 0 }, walk: 'abcdefabcdef' } }, // walk: finding 1929
     escortGuests: { [K(9403, 1)]: { home: SN, joined: true } },
     followerPacks: { [K(9402, 1)]: { home: SN, items: [{ id: 'iron dagger', n: 1 }], stateSeq: 3, origin: [] } },
     respawnDue: { [K(100, 1)]: { cell: SN, atH: 4_000_000 } }, owedSpawns: { rh_boss: { cellKey: SN, x: 1, y: 2, z: 3 } }, calms: { rh_guard: 0 },
