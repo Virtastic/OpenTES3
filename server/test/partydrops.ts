@@ -27,8 +27,9 @@ export const skip = !MW ? 'no retail data' : !RUNNER ? 'no wasm-build/ beside se
 
 /** Which side of Raven Rock: the friend chose as the leader did (stagesides1272.test.ts has the two sides). */
 const SIDES = new Set(['colonyside']);
-/** What each picks up for themselves on the way, and nobody has lines for them without (the note at Tharsten's trial). */
-const OWN_COPY = new Set(['bk_bmtrial_unique']);
+/** What each picks up for themselves on the way, and nobody has lines for them without: the note at Tharsten's trial, and the band on
+ *  Barilzar's body, which is no step of the plan (the server owes it to everybody who holds the death: core/questloot.ts). */
+const OWN_COPY = new Set(['bk_bmtrial_unique', 'mazed_band']);
 const AWAY = { cell: 'balmora, council club', pos: [0, 0, 0] as [number, number, number] };
 
 /** What a script of the game does between two steps, or a quest played before, and no plan says: commands of the model,
