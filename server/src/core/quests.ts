@@ -2158,6 +2158,7 @@ export class Quests {
   seedBounty(player: Player): void {
     player.bounty = this.ctx.players.getCached(player.charId)?.bounty ?? 0;
     delete player.bountyClaimed;
+    delete player.bountyTold;
   }
 
   sendJournalSync(player: Player): void {
@@ -3226,9 +3227,12 @@ export class Quests {
     // theft of 35 made 105. What this client claimed and we took, it knows; only a raise it has not
     // heard of (the peer's) lies above that.
     const said = baseRaw !== undefined && baseRaw >= 0 ? baseRaw : undefined;
-    const base = said === undefined ? undefined : Math.max(said, player.bountyClaimed ?? 0);
+    // Finding 1702: ...unless it names the very figure we answered its last claim with: that one it has heard.
+    const base = said === undefined || said === player.bountyTold ? said : Math.max(said, player.bountyClaimed ?? 0);
     const claimed = bounty;
-    if (player.system !== true && base !== undefined && base < (player.bounty ?? 0)) {
+    // Finding 1702: a base ABOVE the record is a total from before we took its own fine (the report of a crime crossed
+    // the payment): only what it changed since is news. Taken whole, the paid fine was on the record again.
+    if (player.system !== true && base !== undefined && base !== (player.bounty ?? 0)) {
       bounty = Math.min(MAX_BOUNTY, Math.max(0, (player.bounty ?? 0) + (claimed - base))); // integration: the rebased figure keeps wire's bound
     }
     // ECONOMY FIX 8. (a) An ARREST is held open: the arrest window takes no lock and stamps
@@ -3256,6 +3260,7 @@ export class Quests {
       log('warn', 'quest.crime_drop_refused', { from: player.name, have, got: bounty });
       this.ctx.noteAnomaly?.(player.accountKey, 'crime_drop');
       // Not silent (backlog 386): the client would otherwise keep 0 while the peer keeps hunting.
+      player.bountyTold = have;
       player.peer.sendEvent('CrimeUpdate', { bounty: have });
       return;
     }
@@ -3284,7 +3289,7 @@ export class Quests {
     player.bountyClaimed = claimed;
     (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player), ...(typeof kind === 'string' ? { kind } : {}) });
     if (before > 0 && bounty === 0 && player.system !== true) this.crimeCleared(player);
-    if (bounty !== claimed) player.peer.sendEvent('CrimeUpdate', { bounty }); // converge the client
+    if (bounty !== claimed) { player.bountyTold = bounty; player.peer.sendEvent('CrimeUpdate', { bounty }); } // converge the client
     if (player.system !== true) this.thiefShout(player, bounty > before, kind);
   }
 

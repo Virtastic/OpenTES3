@@ -221,6 +221,8 @@ export interface Player {
   /** Finding 560: the last figure this client CLAIMED and we took (CrimeUpdate). It knows that much,
    *  whatever older `base` it still names (quests.ts crime). Unset at every join (seedBounty). */
   bountyClaimed?: number;
+  /** Finding 1702: the figure we last answered a claim with (CrimeUpdate to its owner). Unset at every join. */
+  bountyTold?: number;
   // PlayerActiveSpells budget (playerstate.ts handleActiveSpells).
   activeOpsWindowAt?: number;
   activeOpsInWindow?: number;
