@@ -54,8 +54,8 @@ for (const cell of ['1,0', '30,30', 'some cave']) test(`killed in ${cell}, away 
   assert.equal(evs(w.a.c, 'ActorOnDeath').length, 1, 'and reads it once');
   assert.equal(evs(w.a.c, 'ObjectEnabled').filter((v) => v['enabled'] === false).length, 0, 'the body is not taken from under their eyes');
   // The body is theirs to search where it fell.
-  w.a.c.sendEvent('ContainerOpen', { ref: R(N), cellKey: cell, contents: [{ id: 'iron dagger', n: 1 }] });
-  await w.east.waitEvent('ContainerSeedAsk', undefined, 2_000).then(() => w.east.sendEvent('ContainerOpen', { ref: R(N), cellKey: cell, contents: [{ id: 'iron dagger', n: 1 }] }), () => undefined);
+  w.a.c.sendEvent('ContainerOpen', { ref: R(N), cellKey: cell, contents: [{ id: 'iron dagger', n: 2 }] });
+  await w.east.waitEvent('ContainerSeedAsk', undefined, 2_000).then(() => w.east.sendEvent('ContainerOpen', { ref: R(N), cellKey: cell, contents: [{ id: 'iron dagger', n: 2 }] }), () => undefined);
   await settle(200);
   w.a.c.sendEvent('ContainerOpRequest', { ref: R(N), cellKey: cell, opId: 7, op: 'take', itemId: 'iron dagger', n: 1 });
   assert.equal(((await w.a.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === 7)).value as Body)['ok'], true, 'the killer searches the body');
@@ -66,6 +66,10 @@ for (const cell of ['1,0', '30,30', 'some cave']) test(`killed in ${cell}, away 
   w.east.sendEvent('ActorRevive', w.at);
   w.east.sendEvent('ActorCellChange', { ...w.at, toCellKey: CELL, x: 100, y: 100, z: 0, rotZ: 0 });
   await settle(300);
+  // Finding 1720: what the killer had left on it lies there for them, now that it lives again for the others.
+  await w.go(w.a, '60,60'); await w.go(w.a, cell);
+  w.a.c.sendEvent('ContainerOpRequest', { ref: R(N), cellKey: cell, opId: 8, op: 'take', itemId: 'iron dagger', n: 1 });
+  assert.equal(((await w.a.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === 8)).value as Body)['ok'], true, 'the rest is still on the body');
   assert.equal(await w.atHome(w.a), 'gone', 'the one they killed is not at home for its killer');
   assert.equal(await w.atHome(w.b), 'stands', 'who only looked on finds it there');
   assert.equal(w.factOf(w.b, CELL), undefined);
