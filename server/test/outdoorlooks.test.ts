@@ -41,7 +41,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   farhills: { key: 'Terrain/vertex lod mod', on: '0', tiers: [], igpu: false }, // off until the maintainer's yes (A/B first)
   plume: { key: 'Shaders/web plume light', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   watercut: { key: 'Water/web refraction sky', on: 'false', tiers: [], igpu: true }, // a saving; off until its pictures are alike
-  rainlite: { key: 'Water/rain ripple detail', on: '1', tiers: [], igpu: true, only: 'low' }, // a saving on low; off until its picture is judged
+  rainlite: { key: 'Water/rain ripple detail', on: '1', tiers: ['low'], igpu: true, only: 'low' }, // a saving on low (the maintainer, 2026-12-23)
   lowfog: { key: 'Fog/web early fog start', on: '0.4', tiers: [], igpu: true, only: 'low' }, // off until the maintainer's yes (A/B first)
   animblend: { key: 'Game/smooth animation transitions', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (seen in motion first)
   idlegestures: { key: 'Game/web idle gestures', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true }, // the original's, lost in the shared world
@@ -97,7 +97,7 @@ test('distland (OT3-2065): the three values move together, the QA switches win, 
 
 test('rainlite (OT3-2503): low only, as WebGPU has the water with two ring grids baked for low alone', opts, () => {
   const v = (q: string) => { const b = boot(`?stream&${q}`); return [b.cfg.get('Water/rain ripple detail'), b.fx.rainlite]; };
-  assert.deepEqual([v('tier=low'), v('tier=mid&rainlite=1'), v('tier=high&rainlite=1')], [['2', false], ['2', false], ['2', false]]);
+  assert.deepEqual([v('tier=low'), v('tier=low&rainlite=0'), v('tier=mid&rainlite=1'), v('tier=high&rainlite=1')], [['1', true], ['2', false], ['2', false], ['2', false]]);
 });
 
 test('shore on low (OT3-2489): the tint is part of the water colour, so ?shore=1 brings that too; ?uwcolor=0 and the kill list still win', opts, () => {

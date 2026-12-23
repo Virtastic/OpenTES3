@@ -67,7 +67,7 @@ test('what all looks cost together: only when asked for, high first; the release
     vm.runInNewContext(withPageFns(html, `${html.slice(at, end)}\nthis.__out = omwFxFromSettings(settingsCfg);`), ctx);
     return Object.keys(ctx.__out).filter((k) => ctx.__out[k]);
   };
-  const free = ['ghosts', 'idlegestures', 'lampcolour', 'ownstage']; // no pixels, or nothing without the filmic curve
+  const free = ['ghosts', 'idlegestures', 'lampcolour', 'ownstage', 'rainlite']; // no pixels, nothing without the filmic curve, or a saving
   for (const t of ['high', 'mid', 'low']) {
     assert.deepEqual(effects(m.BOOTS[`${t}live`].query).filter((k) => !free.includes(k)), [], `${t}: a look is still on beside the live build's`);
     assert.deepEqual(effects(m.BOOTS[`${t}all`].query), effects(`&tier=${t}`), `${t}: the release as it is`);

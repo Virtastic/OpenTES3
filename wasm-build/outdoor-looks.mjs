@@ -104,13 +104,6 @@ export const LOOKS = {
       { name: 'watercut-night', ...from('bay'), hour: 0, weather: 'clear', region: BC, frames: 2, what: 'the bay at midnight, when the sky is 10 to 12 draws' },
     ],
   },
-  rainlite: {
-    ticket: 'OT3-2503', decides: true, only: 'low', line: 'rain ripple detail = 1', what: 'low only: fewer drop rings on the water in rain (OpenMW\'s own default), for about 7 ms less graphics time on a UHD 620 when half the screen is sea (computed)',
-    scenes: [
-      { name: 'rain-shore', sea: true, ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks in rain: down at the rings close by; three frames 0.7 s apart' },
-      { name: 'rain-sea', sea: true, ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'the same place out over the open sea in rain' },
-    ],
-  },
   lowfog: {
     ticket: 'OT3-2742', decides: true, only: 'low', line: 'web early fog start = 0.4', what: 'low only: the fog of clear and light weather starts at 3,277 units, not at 6,144, so hills and trees fade over a distance and do not stand in a white wall',
     scenes: [
@@ -137,6 +130,13 @@ export const LOOKS = {
     scenes: [
       { name: 'cloudyday-clear', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'clear', region: BC, what: 'the hills north of Seyda Neen, north-west under a clear sky' },
       { name: 'cloudyday-cloudy', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'cloudy', region: BC, what: 'the same in cloudy weather, six of ten rolls there' },
+    ],
+  },
+  rainlite: {
+    ticket: 'OT3-2503', only: 'low', line: 'rain ripple detail = 1', what: 'low only: fewer drop rings on the water in rain (OpenMW\'s own default), for about 7 ms less graphics time on a UHD 620 when half the screen is sea (computed)',
+    scenes: [
+      { name: 'rain-shore', sea: true, ...POINT, yaw: 240, pitch: 24, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'Seyda Neen, the point past the docks in rain: down at the rings close by; three frames 0.7 s apart' },
+      { name: 'rain-sea', sea: true, ...POINT, yaw: 210, pitch: 5, hour: 12, weather: 'rain', region: BC, frames: 3, what: 'the same place out over the open sea in rain' },
     ],
   },
   seastate: {

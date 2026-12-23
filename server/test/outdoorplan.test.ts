@@ -132,7 +132,7 @@ test('OT3-1253: on low the wind is filmed in the clients of the lighter rain: no
 test('OT3-1065: the three open looks at once, on against off, in the run that films the wind anyway: one boot more, and last', opts, async () => {
   const m = await plan(), scenes = ['rain-shore', 'rain-sea', 'wind-isles-storm', 'wind-isles-clear'], all = [...scenes, 'together-clear', 'together-cloudy'];
   const without = m.outdoorPlan({ looks: ['rainlite', 'wind'], tiers: ['low'], scenes }), clients = m.outdoorPlan({ looks: ['rainlite', 'wind', 'together'], tiers: ['low'], scenes: all });
-  assert.deepEqual(clients.map((c: Any) => c.query), ['&tier=low&wind=0&rainlite=0&lowfog=0&daycolour=0', '&tier=low&wind=1&rainlite=1&lowfog=0&daycolour=0', '&tier=low&wind=1&rainlite=0&lowfog=1&daycolour=1']);
+  assert.deepEqual(clients.map((c: Any) => c.query), ['&tier=low&wind=0&lowfog=0&daycolour=0&rainlite=0', '&tier=low&wind=1&lowfog=0&daycolour=0&rainlite=1', '&tier=low&wind=1&lowfog=1&daycolour=1&rainlite=0']);
   assert.deepEqual(clients[2].groups.map((g: Any) => [g.weather, g.scenes.map((s: Any) => s.name)]), [['clear', ['together-clear']], ['cloudy', ['together-cloudy']]]);
   const [a, b] = m.LOOKS.together.scenes;
   assert.deepEqual([a.x, a.y, a.yaw, a.pitch, a.hour], [b.x, b.y, b.yaw, b.pitch, b.hour], 'one place in two weathers');

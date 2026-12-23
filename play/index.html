@@ -3605,7 +3605,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      farhills: { q: /[?&]farhills=([01])(?:&|#|$)/, tiers: '', igpu: false, cfg: /^vertex lod mod = 0$/m },
      plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m },
      watercut: { q: /[?&]watercut=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web refraction sky = false$/m },
-     rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^rain ripple detail = 1$/m },
+     rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: 'low', igpu: true, cfg: /^rain ripple detail = 1$/m },
      lowfog: { q: /[?&]lowfog=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web early fog start = 0\.4$/m },
      animblend: { q: /[?&]animblend=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^smooth animation transitions = true$/m },
      idlegestures: { q: /[?&]idlegestures=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web idle gestures = true$/m }
@@ -6325,8 +6325,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // sharper buffer reads sharper instead of over-blurring. ?rtt=N overrides (QA).
            'rtt size = ' + ((/[?&]rtt=(\d+)/.exec(location.search)||[])[1] || TIER.rtt) + '\n' +
            // Drop rings in the rain: five grids of them (2). OT3-2503: they are two thirds of a water pixel's work in rain
-           // (2028 of 2963 instructions), so low can take two grids (1, OpenMW's own default). Off until its picture is
-           // judged; low only, as WebGPU has no water baked with 1 for the other tiers. ?rainlite=1.
+           // (2028 of 2963 instructions), so low takes two grids (1, OpenMW's own default; the maintainer,
+           // 2026-12-23). Low only: WebGPU has no water baked with 1 for the other tiers. ?rainlite=0.
            'rain ripple detail = ' + (__tier === 'low' && __outdoor('rainlite') ? '1' : '2') + '\n' +
            // OT3-1315 / OT3-1306 / OT3-1335 / OT3-1356 / OT3-1147: the realistic water, per tier (TIER
            // caustics / waterColour / foam; the costs are measured by s990's OT3-1306 and OT3-1335 entries).
