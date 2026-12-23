@@ -1484,6 +1484,7 @@ return guard.script(waking({
                         priority = swingPriority(anim), startKey = how .. ' start', stopKey = how .. ' stop' })
                 end)
             end
+            friend.cast = { id = data and data.spellId, at = core.getRealTime() } -- OT3-2684
             -- The school's cast sound and the effect's casting glow, as the caster's own
             -- engine played them. Best effort: a spell this client has no record for is silent.
             pcall(function()
@@ -1511,6 +1512,10 @@ return guard.script(waking({
                 if type(id) == 'string' then playBurst(id); magicFxAt = core.getRealTime() end
             end
             local now = core.getRealTime()
+            local l = data.landed
+            if type(l) == 'table' and type(l.ids) == 'table' and EffectFx.landsHere(l, friend.cast or {}, now) then
+                for _, id in ipairs(l.ids) do if type(id) == 'string' then playBurst(id) end end
+            end
             local g = data.glow
             if type(g) == 'table' and type(g.key) == 'string' and type(g.ids) == 'table' then
                 local ids = {}

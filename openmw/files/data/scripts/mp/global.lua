@@ -2738,6 +2738,12 @@ local eventHandlers = {
                         })
                     end)
                 end
+                -- OT3-2684: and the landing of all the rest, if it is their own doing (puppet.lua decides).
+                if fx and #fx.landed > 0 and not data.resync then
+                    pcall(function()
+                        p.obj:sendEvent('MP_EffectFx', { landed = { key = localId, ids = fx.landed, potion = shared.stacksOnBody(types, localId) == true } })
+                    end)
+                end
             end
         end
         -- remove() takes the INSTANCE id (activeSpellId), not the record id, and the peer's

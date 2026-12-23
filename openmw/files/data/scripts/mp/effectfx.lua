@@ -87,6 +87,22 @@ function M.split(rec, indexes, appliedSet)
     return applied, glow
 end
 
+-- OT3-2684: the others, each id once: neither applied to a copy nor glowing on it, but a light and a sound where they
+-- land (Restore Health, Fortify Strength). A copy may show that only for what its owner did themselves, or it shows
+-- twice: what another cast on them already burst where it struck. A potion (or a thing eaten) is always their own doing; a
+-- spell is if the copy saw them cast it (landsHere: `cast` = the last one, { id, at }).
+M.CAST_LANDS_S = 5
+function M.landed(rec, indexes, appliedSet)
+    local out = {}
+    for _, id in ipairs(M.idsAt(rec, indexes)) do
+        if not M.GLOW_ONLY[id] and not (appliedSet and appliedSet[id]) then out[#out + 1] = id end
+    end
+    return out
+end
+function M.landsHere(landed, cast, now)
+    return landed.potion == true or (cast.id == landed.key and now - (cast.at or -M.CAST_LANDS_S) < M.CAST_LANDS_S)
+end
+
 -- The zero-based indexes of the GLOW_ONLY effects among `indexes` (what a holder sends as `glow`).
 function M.glowIndexes(rec, indexes)
     local out = {}

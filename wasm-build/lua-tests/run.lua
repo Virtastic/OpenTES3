@@ -9365,6 +9365,7 @@ do
         local vis, fx = av.visibleEffectIndexes('ring_unseen', { 0, 1, 2 }), av.effectFxOf('ring_unseen', { 0, 1, 2 }) or { burst = {}, glow = {} }
         check('finding 1370: a ring\'s Invisibility is put on the copy others see, its shield glows there',
           #vis == 1 and vis[1] == 0 and fx.burst[1] == 'invisibility' and fx.glow[1] == 'fireshield', #vis .. '/' .. #fx.glow)
+        check('OT3-2684: ...and its Fortify Luck, neither put on nor glowing, is said to land', table.concat(fx.landed or {}, ',') == 'fortifyluck', table.concat(fx.landed or {}, ','))
         mag.enchantments.records['unseen_en'], env.types.Clothing = nil, savedCloth
       end
       pcall(script.eventHandlers.MP_PlayerLeaveWorld, { id = 865 })
@@ -33220,6 +33221,9 @@ do
     and h:find("burst = (not data.resync and #effects > 0) and fx.burst or nil,", 1, true) ~= nil
     and h:find("glow = #fx.glow > 0 and { key = localId, ids = fx.glow, ttl = fx.ttl, sound = not data.resync } or nil,", 1, true) ~= nil
     and h:find("p.obj:sendEvent('MP_EffectFx', { unglow = localId })", 1, true) ~= nil)
+  check('OT3-2684: an observer hands the puppet what lands on its owner, never on a resync (it landed before we looked)',
+    h:find("if fx and #fx.landed > 0 and not data.resync then", 1, true) ~= nil
+    and h:find("landed = { key = localId, ids = fx.landed, potion = shared.stacksOnBody(types, localId) == true }", 1, true) ~= nil)
   check('avatars.lua splits an owner\'s record by the VISIBLE set it applies',
     av:find('local applied, glow = EffectFx.split(rec, indexes, VISIBLE_EFFECT)', 1, true) ~= nil and av:find('M.effectFxOf = effectFxOf', 1, true) ~= nil)
   check('the NPC holder sends glow and self beside the applied effects (an older client adds what it always did)',
@@ -35965,6 +35969,33 @@ do
   check('finding 534: a spell this client has no record of still shows a cast', got == 'self start', got)
   got = cast({ actorKey = 'o:mage' }, { spellId = 'ball', kind = 'spell' })
   check('finding 538: an enemy mage throws a fireball: the arms show it, once', got == 'target start', got)
+  -- OT3-2684: a friend's own heal lands on their copy with its light and its sound; another's spell on them does not twice.
+  do
+    local c, ty, an, sounds, lit = package.loaded['openmw.core'], package.loaded['openmw.types'], package.loaded['openmw.animation'], {}, {}
+    local magicWas, soundWas, recordWas, vfxWas = c.magic.effects, c.sound.playSound3d, ty.Static.record, an.addVfx
+    c.magic.effects = { records = { restorehealth = { id = 'restorehealth', hitStatic = 'hit_heal', hitSound = 'heal_hit', school = 'restoration', particle = '' } } }
+    c.sound.playSound3d = function(snd) sounds[#sounds + 1] = snd end
+    ty.Static.record = function(id) return { model = id } end
+    an.addVfx = function(_, model) if model == 'hit_heal' then lit[#lit + 1] = model end end
+    local function landing(casts, wait, key, potion)
+      package.loaded['scripts.mp.interp'], sounds, lit = nil, {}, {}
+      local pup = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+      pup.engineHandlers.onInit({ playerId = 7 })
+      if casts then pup.eventHandlers.MP_CastFx({ spellId = casts, kind = 'spell' }) end
+      now, sounds = now + wait, {}
+      pup.eventHandlers.MP_EffectFx({ landed = { key = key, ids = { 'restorehealth' }, potion = potion } })
+      return #lit .. ' ' .. table.concat(sounds, ',')
+    end
+    local got2 = landing('heal', 1, 'heal', false)
+    check('OT3-2684: a friend heals themselves: the light and the sound land on their copy', got2 == '1 heal_hit', got2)
+    got2 = landing(nil, 0, 'p_restore', true)
+    check('OT3-2684: ...a friend drinks a potion: the same, with no cast', got2 == '1 heal_hit', got2)
+    got2 = landing('ball', 1, 'heal', false)
+    check('OT3-2684: control: a heal another cast on them lights nothing here (it burst where it struck)', got2 == '0 ', got2)
+    got2 = landing('heal', 6, 'heal', false)
+    check('OT3-2684: control: nor does one long after their own cast', got2 == '0 ', got2)
+    c.magic.effects, c.sound.playSound3d, ty.Static.record, an.addVfx = magicWas, soundWas, recordWas, vfxWas
+  end
   -- A creature with no casting gesture (an atronach) casts with an attack, as in its own engine.
   local an, groupPlayed = package.loaded['openmw.animation'], {}
   local plain = an.playBlended

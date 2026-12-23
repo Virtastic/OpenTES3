@@ -1052,7 +1052,7 @@ local function effectFxOf(localId, indexes)
     local rec = magicRecordOf(localId)
     if not rec then return nil end
     local applied, glow = EffectFx.split(rec, indexes, VISIBLE_EFFECT)
-    return { burst = applied, glow = glow, ttl = EffectFx.ttlOf(rec, EffectFx.glowIndexes(rec, indexes)) }
+    return { burst = applied, glow = glow, landed = EffectFx.landed(rec, indexes, VISIBLE_EFFECT), ttl = EffectFx.ttlOf(rec, EffectFx.glowIndexes(rec, indexes)) }
 end
 -- The effects whose RESULT already travels on the bar channel: the engine that cast them
 -- applied them to its body once, and the bars carry the outcome (a raise claim to the avatar,
