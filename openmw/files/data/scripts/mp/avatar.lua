@@ -84,9 +84,11 @@ end
 -- untimed one, then the clock here). A press that finds the last blow still under way waits for its turn in
 -- `nxt`, one at most, and only when the owner began it NEXT_S after the one before: clicks faster than any
 -- weapon strikes are one blow, as in their own game.
--- `aim` = the input's { yaw, pitch }: a blow struck later than its release came goes where the owner aimed
--- then, not where they look by now (strike.aimFor).
-strike.NEXT_S, strike.AIM_S = 0.5, 0.25
+-- `aim` = the input's { yaw, pitch }: a blow the line SQUEEZED (its release came LATE_S or more too soon after its
+-- press) is struck that much later than its release, and goes where the owner aimed then, not where they look by
+-- now (strike.aimFor). Never judged by when the body lets go: that has this simulator's own frames in it (20 a
+-- second, 10 to 15 in a full world), and most blows on a good line went where the owner had looked before.
+strike.NEXT_S, strike.AIM_S, strike.LATE_S = 0.5, 0.25, 0.2
 function strike.input(useBit, now, sim, kind, aim)
     strike.clock = (strike.clock or 0) + (sim or 0)
     if not useBit then strike.spent = false end
@@ -103,8 +105,8 @@ function strike.input(useBit, now, sim, kind, aim)
     elseif not useBit and strike.down then
         strike.down = false
         local n = strike.nxt or strike
-        n.aim, n.upAt = aim, now
         n.holdS = math.min(strike.MAX_HOLD_S, sim and strike.clock - (n.pressSim or strike.clock) or now - n.pressAt)
+        n.aim = n.holdS - (now - n.pressAt) > strike.LATE_S and aim or nil
     end
     if useBit and kind then (strike.nxt or strike).kind = kind end -- the attack the button is held for
 end
@@ -130,10 +132,10 @@ function strike.hold(want, body, now)
         return true -- wind up as long as the owner did
     end
     -- the arrow leaves, and the blade meets its mark, a moment after the hand lets go
-    strike.shot = strike.aim and now - strike.upAt > 0.05 and { aim = strike.aim, till = now + strike.AIM_S } or nil
+    strike.shot = strike.aim and { aim = strike.aim, till = now + strike.AIM_S } or nil
     local n = strike.nxt
     if n then
-        strike.nxt, strike.gap, strike.aim, strike.upAt = nil, true, n.aim, n.upAt
+        strike.nxt, strike.gap, strike.aim = nil, true, n.aim
         strike.pressAt, strike.pressSim, strike.windupAt = n.pressAt, n.pressSim, nil
         strike.deadline, strike.holdS, strike.kind = n.deadline, n.holdS or 0, n.kind or strike.kind
         strike.pending = strike.down or now < n.deadline

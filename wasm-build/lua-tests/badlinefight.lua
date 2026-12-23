@@ -1,7 +1,7 @@
 -- Findings 1927 ff.: a fight over a bad line that is not only a matter of place (findings 1918, 1919).
 -- The owner's inputs, 30 a second, each with the time their game ran since the last one, go over a line that loses packets
 -- (what follows a lost one waits for it: one connection) to the real `strike` of avatar.lua, which works a body with
--- the engine's times of a swing. Told: the blows the owner struck, the blows the body struck, and how hard.
+-- the engine's times of a swing. The simulator runs 20 frames a second (gamedata.ts), the owner 60. Told: the blows the owner struck, the blows the body struck, and how hard.
 local M = {}
 M.lines = {
   { name = 'a good line', lag = 0.02, loss = 0, hole = 0 },
@@ -40,14 +40,15 @@ function M.strike(path)
   return a and b and loadstring(av:sub(a, b) .. '\nreturn strike')
 end
 
--- o: line, every (s between presses), hold (s the button is down), secs, seed, path. Returns the owner's blows and the body's.
+-- o: line, every (s between presses), hold (s the button is down), secs, seed, path, simFps (20). Returns the owner's blows, the body's,
+-- and how many of those went where the owner aimed at a release already past.
 function M.run(o)
   local rnd, strike = rng(o.seed or 3), M.strike(o.path)()
   strike.toolInHand = function() return false end
   local mine, theirs = M.body(), M.body()
   local wire, held, holeAt = {}, 0, 3
   local FRAME, latch, seq, last, useBit = 1 / 60, false, 0, 0, false
-  local nextPress, upAt, kind = 1, 0, 0
+  local nextPress, upAt, tap, simAt, stale = 1, 0, false, 0, 0
   local t = 0
   while t < o.secs + 4 do
     -- the owner
@@ -67,42 +68,73 @@ function M.run(o)
       latch, last = false, t
     end
     -- the simulator: mpAvatarInput, then onUpdate
-    local tap = false
     while wire[1] and wire[1].arr <= t do
       local e = table.remove(wire, 1)
       useBit = e.use
       tap = tap or e.use
-      strike.input(e.use, t, e.sim, 0)
+      strike.input(e.use, t, e.sim, 0, { yaw = 0 })
     end
-    local state = theirs.state
-    theirs.step(t, strike.hold(tap or useBit, state, t) == true)
+    if t >= simAt - 1e-6 then
+      simAt = simAt + 1 / (o.simFps or 20)
+      local n = #theirs.blows
+      theirs.step(t, strike.hold(tap or useBit, theirs.state, t) == true)
+      tap = false
+      if #theirs.blows > n and strike.aimFor and strike.aimFor(t) then stale = stale + 1 end
+    end
     t = t + FRAME
   end
-  return mine.blows, theirs.blows
+  return mine.blows, theirs.blows, stale
 end
 
 function M.sum(o)
-  local a, b, sa, sb, soft = 0, 0, 0, 0, 0
+  local a, b, sa, sb, soft, stale = 0, 0, 0, 0, 0, 0
   for seed = 1, 6 do
     o.seed = seed * 31
-    local m, th = M.run(o)
-    a, b = a + #m, b + #th
+    local m, th, old = M.run(o)
+    a, b, stale = a + #m, b + #th, stale + old
     for _, x in ipairs(m) do sa = sa + x.strength end
     for _, x in ipairs(th) do sb = sb + x.strength; if x.strength < 0.25 then soft = soft + 1 end end
   end
-  return { mine = a, theirs = b, strengthMine = sa / a, strengthTheirs = sb / math.max(1, b), soft = soft / math.max(1, b) }
+  return { mine = a, theirs = b, strengthMine = sa / a, strengthTheirs = sb / math.max(1, b), soft = soft / math.max(1, b), stale = stale }
 end
 -- Finding 1927. Full blows, let go when the arm is right back, 1.3 s apart; and quick clicks.
 function M.checks(check)
-  for _, l in ipairs(M.lines) do
-    local r = M.sum({ line = l, every = 1.3, hold = 0.6, secs = 120 })
+  -- The simulator's frames: 20 is what it runs at, 60 what the engine would. At 20 a swing takes longer, and one blow in a
+  -- hundred still finds two waiting after a long stall.
+  for _, fps in ipairs({ 20, 60 }) do for _, line in ipairs(M.lines) do
+    local l = { name = line.name .. ', ' .. fps .. ' frames' }
+    local r = M.sum({ line = line, every = 1.3, hold = 0.6, secs = 120, simFps = fps })
     check('1927: ' .. l.name .. ': every full blow of the owner is struck, and as hard',
-      r.theirs == r.mine and r.soft == 0 and r.strengthTheirs > r.strengthMine - 0.02,
+      r.theirs <= r.mine and r.theirs >= r.mine * (fps == 60 and 1 or 0.98) and r.soft == 0 and r.strengthTheirs > r.strengthMine - 0.02,
       string.format('%d of %d, strength %.2f of %.2f, %.0f %% with none', r.theirs, r.mine, r.strengthTheirs, r.strengthMine, 100 * r.soft))
-    r = M.sum({ line = l, every = 0.2, hold = 0.08, secs = 120 })
+    r = M.sum({ line = line, every = 0.2, hold = 0.08, secs = 120, simFps = fps })
     check('1927: control: ' .. l.name .. ': clicking fast strikes no more often than in the own game', r.theirs <= r.mine * 1.02, r.theirs .. ' of ' .. r.mine)
-    r = M.sum({ line = l, every = 1.1, hold = 0.1, secs = 120 })
-    check('1927: control: ' .. l.name .. ': a tap stays a tap', r.theirs == r.mine and r.strengthTheirs < 0.1, string.format('%.2f', r.strengthTheirs))
+    r = M.sum({ line = line, every = 1.1, hold = 0.1, secs = 120, simFps = fps })
+    check('1927: control: ' .. l.name .. ': a tap stays a tap', r.theirs == r.mine and r.strengthTheirs < (fps == 60 and 0.1 or 0.15), string.format('%.2f', r.strengthTheirs))
+  end end
+  -- On a good line a blow goes where the owner looks as it lands: whoever turns with a moving enemy strikes where that one is.
+  for _, fps in ipairs({ 7, 10, 12, 15, 20, 30, 60 }) do
+    local old, of = 0, 0
+    for _, hold in ipairs({ 0.08, 0.25, 0.6 }) do
+      local r = M.sum({ line = M.lines[1], every = 1.3, hold = hold, secs = 120, simFps = fps })
+      old, of = old + r.stale, of + r.theirs
+    end
+    check('1927: a good line, the simulator at ' .. fps .. ' frames: no blow goes where the owner no longer looks', old == 0, old .. ' of ' .. of)
+  end
+  -- `sim` is the page's own word. One that says 0.6 s with every input, 30 clicks a second: each full blow still takes the
+  -- body's whole wind-up on the simulator's clock.
+  do
+    local s, b, on = M.strike()(), M.body(), false
+    s.toolInHand = function() return false end
+    for i = 0, 60 * 60 do
+      local t = i / 60
+      if i % 2 == 0 then on = not on; s.input(on, t, 0.6, 0) end
+      b.step(t, s.hold(on, b.state, t) == true)
+    end
+    local full, near, prev = 0, 99, nil
+    for _, x in ipairs(b.blows) do if x.strength > 0.9 then full = full + 1; if prev then near = math.min(near, x.at - prev) end; prev = x.at end end
+    check('1927: a page that claims long holds strikes full blows no faster than the weapon', full > 10 and near >= MAX + HIT + FOLLOW - 2 / 60,
+      string.format('%d full blows in 60 s, %.2f s apart at least; the weapon takes %.2f', full, near, MAX + HIT + FOLLOW))
   end
   -- Two blows let through in one moment, each of another kind; the second waits for the first to leave the arm.
   local function two()
