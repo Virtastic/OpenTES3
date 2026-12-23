@@ -811,8 +811,25 @@ export class CellStore {
   /** Finding 1570: the refs of a cell whose own script hides them on a fresh journal (ContentTable.selfHiddenRefs).
    *  With [sharing] scriptClasses on no peer runs that script, so nobody else files the row. */
   private selfHidden?: (cellKey: string) => readonly string[];
-  setSelfHidden(fn: (cellKey: string) => readonly string[]): void { this.selfHidden = fn; }
+  setSelfHidden(fn: (cellKey: string) => readonly string[], elsewhere?: (cellKey: string, refKey: string) => boolean): void {
+    this.selfHidden = fn;
+    this.hiddenElsewhere = elsewhere;
+  }
+  /** Finding 1498: does this ref hide itself in ANOTHER cell, the one it is placed in? With the class table off its hide
+   *  walked along with whoever's quest had brought it in (finding 047) and was stored where it went: everybody whose quest
+   *  brings it in later lost it there, for good. Its own cell holds the hide now, so such a row goes. */
+  private hiddenElsewhere?: (cellKey: string, refKey: string) => boolean;
+  private dropWalkedHides(cellKey: string, rows: Record<string, boolean> | undefined): number {
+    const gone = this.hiddenElsewhere && rows ? Object.keys(rows).filter((k) => rows[k] === false && this.hiddenElsewhere!(cellKey, k)) : [];
+    for (const k of gone) delete rows![k];
+    return gone.length;
+  }
   private fillSelfHidden(cellKey: string, doc: CellDoc): void {
+    const walked = this.dropWalkedHides(cellKey, doc.enabled);
+    if (walked > 0) {
+      log('info', 'world.walked_hides_dropped', { cellKey, refs: walked });
+      this.markDirty(cellKey);
+    }
     for (const k of this.selfHidden?.(cellKey) ?? []) (doc.enabled ??= {})[k] ??= false;
   }
   /** Finding 1570: the tables have just been keyed to the world's content list: the cells loaded before that. */
@@ -930,6 +947,7 @@ export class CellStore {
       const json = this.gate ? this.gate.load(cellKey, own?.doc) : own?.doc;
       const en = json !== undefined ? (JSON.parse(json) as CellDoc).enabled : undefined;
       if (en && typeof en === 'object') rows = { ...en };
+      this.dropWalkedHides(cellKey, rows ?? undefined);
     } catch (err) {
       log('error', 'world.cell_peek_failed', { cellKey, error: String(err) });
       return undefined; // not kept: the next peek tries again

@@ -198,6 +198,35 @@ test('finding 1498: when hers walks into the next cell, the hide of its own cell
   assert.equal(cells.generation(FAR), keyed, 'the same list again');
 });
 
+test('finding 1498, from the review: a hide that walked into the next cell with the switch off hides nobody there once it is on', async (t) => {
+  const tab = tables(), dir = tmpDataDir();
+  let w = await start(t, tab, dir, false);
+  let peer = await w.peer(), a = await w.human('Ann');
+  toggle(peer, WOLF, false, 'wolfScript');
+  await settle();
+  a.sendEvent('JournalEntry', { questId: 'siege', index: 10 });
+  await settle();
+  toggle(a, WOLF, true, 'wolfscript');
+  await settle(400);
+  peer.sendEvent('ActorCellChange', { ref: refOf(WOLF), cellKey: CELL, toCellKey: FAR, epoch: 1, x: X + 9000, y: Y, z: 0, rotZ: 0 });
+  await settle(400);
+  const rows = async () => [(await w.server.world.staffRefState(CELL, WOLF)).enabled, (await w.server.world.staffRefState(FAR, WOLF)).enabled];
+  assert.deepEqual(await rows(), [undefined, false], 'the switch off, as live is: the hide went along (finding 047)');
+  await w.stop();
+  w = await start(t, tab, dir, true);
+  peer = await w.peer(true);
+  assert.deepEqual(await rows(), [false, undefined], 'on: it is hidden where it is placed, and nowhere else');
+  a = await w.human('Ann', true);
+  assert.ok(seen(a).on.includes(WOLF));
+  assert.deepEqual([seen(a, FAR).off, seen(peer, FAR).off], [[SPRIG], [SPRIG]], 'the next cell takes it from nobody (before: Ann had it on by one message and off by the other)');
+  const b = await w.human('Bea');
+  assert.deepEqual(seen(b).off, [WOLF, OTHER], 'the stranger does not meet it');
+  await w.stop();
+  w = await start(t, tab, dir, true);
+  await w.peer(true);
+  assert.deepEqual(await rows(), [false, undefined], 'and it stays so');
+});
+
 test('finding 1570: the world\'s new game (BMStartUpScript) runs on the simulator with the switch on, and only there as the world\'s', async (t) => {
   const w = await start(t, tables(), tmpDataDir(), true);
   const peer = await w.peer(), a = await w.human('Ann');

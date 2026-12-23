@@ -516,7 +516,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.acceptScriptOrders = config.sharing.scriptClasses === true; // OT3-561
   world.positionClaimCheck = config.limits.positionClaimCheck;
   // Finding 1570: with the class table on the peer runs no client-class script, so nobody reports these Disables (OT3-794).
-  if (config.sharing.scriptClasses) cellStore.setSelfHidden((cellKey) => contentTable.selfHiddenRefs(cellKey));
+  if (config.sharing.scriptClasses) cellStore.setSelfHidden((cellKey) => contentTable.selfHiddenRefs(cellKey), (cellKey, refKey) => contentTable.selfHiddenElsewhere(cellKey, refKey));
   cellStore.setLeftoverHide((cellKey, refKey) => contentTable.hidesAfterTalk(cellKey, refKey)); // finding 941
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => { if (contentTable.adoptContentList(names)) cellStore.selfHiddenKeyed(); };

@@ -675,6 +675,7 @@ export class ContentTable {
     this.phaseEnableRefs = new Map();
     this.phaseRiseRefs = new Set();
     this.phaseRefMovedIn = new Set();
+    this.phaseRefPlacedIn = new Map();
     for (const [cell, refs] of Object.entries(table)) {
       if (!refs || typeof refs !== 'object') continue;
       const lc = cell.toLowerCase();
@@ -689,6 +690,7 @@ export class ContentTable {
           set.add(r);
         }
         if (typeof (row as { home?: unknown })?.home === 'string') this.phaseRefMovedIn.add(`${lc}|${r}`);
+        else this.phaseRefPlacedIn.set(r, lc);
         if (typeof row?.id === 'string') this.phaseRefIds.set(`${lc}|${r}`, row.id.toLowerCase());
         // OT3-277: the stages that can change the ref ("quest:idx"), for the staff fact tools.
         if (Array.isArray(row?.stages)) {
@@ -713,6 +715,8 @@ export class ContentTable {
   private phaseRiseRefs = new Set<string>();
   /** Finding 1498: `<cell>|<ref>` rows of cells a quest moves the ref to; it is placed elsewhere (`home`). */
   private phaseRefMovedIn = new Set<string>();
+  /** Finding 1498: ref -> the cell (lower case) the content files place it in. */
+  private phaseRefPlacedIn = new Map<string, string>();
   /** Finding 630: does some script Resurrect this phase ref (phase-refs.json ops)? Retail: nine
    *  (two of Raven Rock's spriggans, the seed grove's five, the Rite's innocent, Karrod). */
   risesByScript(cellKey: string, refKey: string): boolean { return this.phaseRiseRefs.has(`${cellKey.toLowerCase()}|${refKey}`); }
@@ -1396,6 +1400,12 @@ export class ContentTable {
     const hidden = this.effectTables?.baseSelfDisabled;
     if (!hidden || hidden.size === 0 || !this.contentListAdopted) return []; // the scanner's own keys would name other objects
     return [...(this.phaseRefs.get(cellKey.toLowerCase()) ?? [])].filter((r) => hidden.has(this.phaseRefId(cellKey, r) ?? '') && !this.phaseRefMovedIn.has(`${cellKey.toLowerCase()}|${r}`));
+  }
+
+  /** Finding 1498: an object that hides itself (selfHiddenRefs), placed in another cell than this one. */
+  selfHiddenElsewhere(cellKey: string, refKey: string): boolean {
+    const home = this.contentListAdopted ? this.phaseRefPlacedIn.get(refKey) : undefined;
+    return home !== undefined && home !== cellKey.toLowerCase() && this.effectTables?.baseSelfDisabled.has(this.phaseRefId(home, refKey) ?? '') === true;
   }
 
   /** Finding 941: the objects whose own client-class script hides them once a conversation says so
