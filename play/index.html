@@ -4632,9 +4632,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      }
      return null;
    }
-   function omwBoxKey(e, box, now){
+   // taken: the keys that went down in the box. One the game was given before (W held while the box came up) comes up in
+   // the game as well, or it stays down there; its own repeats do not make it the box's.
+   function omwBoxKey(e, box, now, taken){
      var t = e.target, inside = box.contains(t);
+     if (e.type === 'keyup' && !taken[e.code]) return;
      e.stopImmediatePropagation();
+     if (e.type === 'keyup') delete taken[e.code]; else if (e.type === 'keydown' && !e.repeat) taken[e.code] = 1;
      if (e.type !== 'keydown' || e.isComposing || e.keyCode === 229) return;
      // A key the player was still using in the game does not answer a box they have not read.
      if ((e.key === 'Enter' || e.key === ' ') && !isEditable(t) && (!inside || e.repeat || now - (box.omwAt || 0) < 1000)){ e.preventDefault(); return; }
@@ -4648,8 +4652,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      else if (inside && typeof t.onkeydown === 'function') t.onkeydown(e); // the handle's Enter
    }
    /*END BOXKEYS*/
+   var boxKeys = {};
    ['keydown', 'keypress', 'keyup'].forEach(function(type){
-     window.addEventListener(type, function(e){ var box = e.isTrusted && omwBox(document); if (box) omwBoxKey(e, box, Date.now()); }, true);
+     window.addEventListener(type, function(e){
+       var box = e.isTrusted && omwBox(document);
+       if (box) omwBoxKey(e, box, Date.now(), boxKeys); else if (e.type !== 'keypress') delete boxKeys[e.code]; }, true);
    });
    /*MACKEYS*/
    if (/^Mac/.test(navigator.platform || '')) (function(){
@@ -12945,8 +12952,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   /*END KEYROUTE*/
   // Space presses a button when it comes up, and the engine prevents every key it gets: a key we kept is ours to its end.
-  // One that went down in the game comes up there, or the character would walk on.
+  // One that went down in the game comes up there, or the character would walk on; a held key's repeats do not make it ours.
+  /*OWNKEYS*/
+  function omwOwnKey(own, e){ if (!e.repeat) own[e.code] = 1; }
+  /*END OWNKEYS*/
   var ownKeys = {};
+  window.addEventListener('keydown', function(e){ if (!e.repeat) delete ownKeys[e.code]; }, true); // a new press is nobody's yet
   window.addEventListener('keyup', function(e){ if (ownKeys[e.code]){ delete ownKeys[e.code]; e.stopImmediatePropagation(); } }, true);
   function typing(e){
     var t = e.target;
@@ -12955,9 +12966,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   window.addEventListener('keydown', function(e){
     // OT3-929: a confirmation (askConfirm) is modal and on top of everything, Social included:
     // it takes Esc and Enter, Tab stays inside it, and no key reaches Social, chat or the engine.
-    delete ownKeys[e.code];
     if (window.__omwAsk){
-      ownKeys[e.code] = 1;
+      omwOwnKey(ownKeys, e);
       if (e.key === 'Tab'){ var askDlg = visibleDialog(); if (askDlg) trapTab(e, askDlg); }
       else window.__omwAsk(e);
       e.stopImmediatePropagation();
@@ -12980,7 +12990,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       else if (escTop === 'social'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeSocial(); }
       return;
     }
-    if (omwOwnButton(e)){ if (e.repeat) e.preventDefault(); ownKeys[e.code] = 1; e.stopImmediatePropagation(); return; }
+    if (omwOwnButton(e)){ if (e.repeat) e.preventDefault(); omwOwnKey(ownKeys, e); e.stopImmediatePropagation(); return; }
     // OT3-971: the chat's close has the focus: its Enter/Space closes (the route below would take
     // that Enter back into the field), and the key reaches neither the button's click nor SDL.
     if (chatOpen && e.target === chatCloseBtn && omwChatCloseKey(e)){

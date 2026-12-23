@@ -36,7 +36,7 @@ test('1941: a message box taller than the screen can be scrolled to its buttons'
   assert.ok(p['overflow-y'] === 'auto' && /100vh/.test(p['max-height'] ?? ''), 'a long list scrolls above Cancel and Accept');
 });
 
-type Ev = { key: string; type: string; target: unknown; shiftKey?: boolean; repeat?: boolean; stopped: number; prevented: number; stopImmediatePropagation(): void; preventDefault(): void };
+type Ev = { key: string; code?: string; type: string; target: unknown; shiftKey?: boolean; repeat?: boolean; stopped: number; prevented: number; stopImmediatePropagation(): void; preventDefault(): void };
 const ev = (key: string, target: unknown, more: Partial<Ev> = {}): Ev => ({ key, type: 'keydown', target, stopped: 0, prevented: 0,
   stopImmediatePropagation() { this.stopped++; }, preventDefault() { this.prevented++; }, ...more });
 
@@ -51,7 +51,7 @@ test('1942: a box that ends or holds up a session has the keyboard: Tab stays in
   assert.equal(omwBox(doc('mp-error-modal', box)), box);
   assert.equal(omwBox(doc('omw-fatal', box)), box);
   assert.equal(omwBox(doc('lkwiz', box)), null, 'the upload is in the page all the time and shown by a class');
-  const press = (key: string, t: unknown, now = 5000, more = {}) => { const e = ev(key, t, more); omwBoxKey(e, box, now); assert.equal(e.stopped, 1, `${key} never reaches the chat or the game`); return e; };
+  const press = (key: string, t: unknown, now = 5000, more = {}) => { const e = ev(key, t, more); omwBoxKey(e, box, now, {}); assert.equal(e.stopped, 1, `${key} never reaches the chat or the game`); return e; };
   assert.equal(press('Enter', a).prevented, 0, 'the button is pressed');
   assert.equal(press(' ', b).prevented, 0);
   assert.equal(press(' ', a, 400).prevented, 1, 'a key still being used in the game does not answer it');
@@ -62,7 +62,7 @@ test('1942: a box that ends or holds up a session has the keyboard: Tab stays in
   press('Tab', a, 5000, { shiftKey: true }); assert.equal(focus, b);
   assert.equal(press('Tab', a).prevented, 0, 'between its buttons the browser goes by itself');
   // Before the guards that take Tab and the engine's focus, on the same node.
-  assert.ok(html.indexOf('omwBoxKey(e, box, Date.now())') < html.indexOf("if (e.key === 'Tab'){ e.preventDefault(); return; }"));
+  assert.ok(html.indexOf('omwBoxKey(e, box, Date.now(), boxKeys)') < html.indexOf("if (e.key === 'Tab'){ e.preventDefault(); return; }"));
 });
 
 test('1943: Enter and Space press the button of Social that has the focus; Enter on Cancel is Cancel', opts, () => {
@@ -101,4 +101,19 @@ test('1945: Escape answers "Delete this character?" with no', opts, () => {
   open({ name: 'Bob', id: '2' });
   $('cd-bd').onclick!({ target: $('cd-bd') }); assert.ok(!$('cd-bd').classList.on, 'a click beside it too');
   assert.equal(keys.size, 0, 'and it stops listening');
+});
+
+test('1942, 1943: a key held in the game when a box takes the keyboard comes up in the game', opts, () => {
+  const omwBoxKey = new Function('isEditable', 'toggleLog', `${block('BOXKEYS')}; return omwBoxKey;`)(() => false, () => {});
+  const box = { id: 'omw-uname', contains: () => true, querySelectorAll: () => [] }, taken = {};
+  const go = (type: string, code: string, repeat = false) => { const e = ev(code, {}, { type, code, repeat }); omwBoxKey(e, box, 5000, taken); return e.stopped; };
+  assert.equal(go('keydown', 'KeyW', true), 1, 'the repeats of a held W are not the game\'s any more');
+  assert.equal(go('keyup', 'KeyW'), 0, 'but the game hears it come up');
+  assert.equal(go('keydown', 'KeyA'), 1); assert.equal(go('keydown', 'KeyA', true), 1);
+  assert.equal(go('keyup', 'KeyA'), 1, 'a key of the box is the box\'s to its end');
+  // The confirmation and Social's buttons: the same rule in the page's main handler.
+  const own: Record<string, number> = {}, mark = new Function(`${block('OWNKEYS')}; return omwOwnKey;`)() as (o: object, e: object) => void;
+  mark(own, { code: 'KeyW', repeat: true }); assert.deepEqual(own, {});
+  mark(own, { code: 'Space', repeat: false }); assert.deepEqual(own, { Space: 1 });
+  assert.ok(!html.includes('ownKeys[e.code] = 1'), 'nothing takes a key any other way');
 });

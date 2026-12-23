@@ -11,4 +11,7 @@
   focus when the window opens, Enter still opens the chat, as before.
 - **Proof:** `pagewindows1940.test.ts`; pressed in Chromium with a stand-in for the engine's key listener: Enter sends the
   trade, Tab and Enter sends nothing.
+- **Mended before it shipped:** as first merged (1942 and 1943), a W held while a confirmation came up stayed down in the game:
+  its repeats made it the box's key, so its release was kept from the game. A key belongs to the box only when it goes down
+  there; one that went down in the game comes up in the game. Pressed in Chromium with the stand-in: stuck before, released now.
 - **Ships with:** the page (engine image). The live build 8093645c has it.
