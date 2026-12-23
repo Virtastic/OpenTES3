@@ -1,0 +1,73 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// Finding 1715: PROVING OWNERSHIP BY UPLOAD, WHEN IT DOES NOT WORK. The game page's own upload wizard is run here
+// against a server that refuses a file, breaks off, asks to wait or has forgotten the sign-in: what is the last thing
+// the player reads, and does the next try work?
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+
+const url = new URL('../../play/index.html', import.meta.url);
+const opts = existsSync(url) ? {} : { skip: 'play/ is not part of the server image' };
+const html = existsSync(url) ? readFileSync(url, 'utf8') : '';
+const NEED = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((name) => ({ name, size: 1 << 20, required: true }));
+
+class El {
+  textContent = ''; className = ''; innerHTML = ''; checked = false; disabled = false; value = ''; files: unknown[] = []; style: Record<string, string> = {};
+  onclick: (() => unknown) | null = null; onchange: (() => unknown) | null = null; shown = false; private kids = new Map<string, El>();
+  classList = { add: () => { this.shown = true; }, remove: () => { this.shown = false; } };
+  querySelector(s: string): El { if (!this.kids.has(s)) this.kids.set(s, new El()); return this.kids.get(s)!; }
+  appendChild() {} click() {}
+}
+type Reply = { status?: number; body?: unknown } | 'broken';
+
+function wizard(reply: (what: string, name: string) => Reply) {
+  const from = html.indexOf('         function needs(f){'), to = html.indexOf('         (async function(){\n           var files;', from);
+  assert.ok(from > 0 && to > from, 'the wizard is found');
+  const els = new Map<string, El>(), $ = (id: string) => { if (!els.has(id)) els.set(id, new El()); return els.get(id)!; };
+  const sent: string[] = [], ended: string[] = [];
+  const answer = (what: string, name: string) => {
+    sent.push(`${what} ${name}`.trim());
+    const a = reply(what, name); if (a === 'broken') throw new TypeError('Failed to fetch');
+    const status = a.status ?? 200; return { ok: status < 400, status, json: async () => a.body ?? { ok: true, url: `https://up/${name}`, files: NEED } };
+  };
+  const api = async (path: string, o: { body?: string } = {}) => answer(path.replace('/locker/', ''), (JSON.parse(o.body ?? '{}') as { name?: string }).name ?? '');
+  const fetch = async (u: string) => answer('PUT', u.replace('https://up/', ''));
+  const run = new Function('document', 'api', 'fetch', 'window', 'hashFile', 'append', 'signedOut', 'MEDIA_EXT_RE', 'setTimeout',
+    `${html.slice(from, to)}; return runWizard;`)({ getElementById: $, createElement: () => new El() }, api, fetch, {}, async () => 'ab', () => {},
+    (w: string) => ended.push(w), /\.mp3$/, (f: () => void) => setImmediate(f)) as (n: unknown, h: string[]) => Promise<unknown>;
+  const out: { v?: unknown } = {};
+  void run(NEED, []).then((v) => { out.v = v; });
+  const settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r)); };
+  return { sent, ended, out, note: () => $('lkwiz-note').textContent, button: () => $('lkwiz-pick'), open: () => $('lkwiz').shown,
+    pick: async () => { sent.length = 0; $('lkwiz-dir').files = NEED.map((f) => ({ name: f.name, size: f.size, webkitRelativePath: `Data Files/${f.name}` })); $('lkwiz-dir').onchange!(); await settle(); } };
+}
+const DETAIL = 'Tribunal.esm: yours is the edition nobody knows; this server accepts the one it knows';
+
+test('1715: a refused file: what is wrong with it is what stays on the screen', opts, async () => {
+  for (const at of ['authorize-upload', 'uploaded']) {
+    const w = wizard((what, name) => (what === at && name === 'Tribunal.esm' ? { body: { ok: false, reason: 'not-recognized', detail: DETAIL } } : {}));
+    await w.pick();
+    assert.ok(w.note().includes(DETAIL), `${at}: ${w.note()}`);
+    assert.equal(w.button().disabled, false); assert.equal(w.button().textContent, 'Try again');
+  }
+});
+
+test('1715: a line that breaks off is not called a file that is not genuine, and the next try sends only what is missing', opts, async () => {
+  let up = false;
+  const w = wizard((what, name) => (!up && what === 'PUT' && name === 'Bloodmoon.esm' ? 'broken' : {}));
+  await w.pick();
+  assert.match(w.note(), /broken off.*Bloodmoon\.esm.*internet connection/); assert.doesNotMatch(w.note(), /genuine/);
+  up = true; await w.pick();
+  assert.deepEqual(w.sent.filter((s) => s.startsWith('PUT')), ['PUT Bloodmoon.esm']);
+  assert.ok(Array.isArray(w.out.v), 'and the game goes on');
+});
+
+test('1715: too many tries, and a sign-in that ran out, are said as such', opts, async () => {
+  const slow = wizard((what) => (what === 'authorize-upload' ? { status: 429, body: { error: 'slow_down' } } : {}));
+  await slow.pick(); assert.match(slow.note(), /Wait a minute/); assert.equal(slow.sent.filter((s) => s.startsWith('authorize-upload')).length, 1, 'and the rest is not tried as well');
+  for (const at of ['attest', 'uploaded']) {
+    const over = wizard((what) => (what === at ? { status: 401, body: { error: 'sign_in_first' } } : {}));
+    await over.pick(); assert.deepEqual(over.ended, ['HTTP 401'], at); assert.equal(over.open(), false);
+  }
+});

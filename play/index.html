@@ -7315,22 +7315,32 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                } catch(e){ append('[locker] could not re-open the world after the upload: '+(e&&e.message||e),'err'); }
              }
 
+             // Finding 1715: WHAT STOPPED AN UPLOAD. A refused file, a line that broke, a busy server and a
+             // sign-in that ran out are four things to put right, and all four said "genuine files".
+             var refusal='', broken=false, slow=false, over=false;
+             async function step(path, body){
+               var r=await api(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+               if (r.status===401) over=true; else if (r.status===429) slow=true;
+               if (!r.ok) throw new Error('HTTP '+r.status);
+               return r.json();
+             }
              // Upload one already-hashed record with live per-row status. Returns true on success.
              async function put(rec, file, row){
                try {
                  if (row) wiz.set(row,'busy','authorizing…');
-                 var au=await (await api('/locker/authorize-upload',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(rec)})).json();
+                 var au=await step('/locker/authorize-upload', rec);
                  // OT3-369: a refused master says which release the server accepts (au.detail).
-                 if(!au.ok){ if(row) wiz.set(row,'err',au.reason==='quota'?'over quota':'not accepted'); if(au.detail) wiz.note(au.detail,'err'); return false; }
+                 if(!au.ok){ if(row) wiz.set(row,'err',au.reason==='quota'?'over quota':'not accepted'); if(au.detail) refusal=refusal||au.detail; return false; }
                  if (row) wiz.set(row,'busy','uploading…');
                  var r=await fetch(au.url,{method:'PUT',body:file});
-                 if(!r.ok){ if(row) wiz.set(row,'err','upload failed'); return false; }
+                 if(!r.ok) throw new Error('upload HTTP '+r.status);
                  if (row) wiz.set(row,'busy','verifying…');
-                 var conf=await (await api('/locker/uploaded',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(rec)})).json();
-                 if(conf&&conf.ok===false){ if(row) wiz.set(row,'err','not a valid file'); if(conf.detail) wiz.note(conf.detail,'err'); return false; }
+                 var conf=await step('/locker/uploaded', rec);
+                 if(conf&&conf.ok===false){ if(row) wiz.set(row,'err','not a valid file'); if(conf.detail) refusal=refusal||conf.detail; return false; }
                  if (row) wiz.set(row,'done','uploaded');
                  return true;
-               } catch(e){ if(row) wiz.set(row,'err','failed'); return false; }
+               } catch(e){ if (!slow && !over) broken=true; append('[locker] upload of '+rec.name+' stopped: '+(e&&e.message||e),'err');
+                 if(row) wiz.set(row,'err','not sent'); return false; }
              }
 
              // The single entry point for both pickers: classify what was handed to us, then
@@ -7412,15 +7422,24 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  wiz.set(f.name,'busy','hashing…');
                  records.push({ name:f.name, size:file.size, sha256: await hashFile(file) });
                }
-               try { await api('/locker/attest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({files:records})}); }
-               catch(e){ return stop('Could not reach the server. Try again.'); }
+               refusal=''; broken=false; slow=false; over=false;
+               try { await step('/locker/attest',{files:records}); }
+               catch(e){ if (over) { wiz.hide(); return signedOut('HTTP 401'); } return stop('Could not reach the server. Try again.'); }
 
                wiz.note('Uploading to your private locker. Keep this page open.','');
                var failed=[];
                for (const rec of records){
                  if (!(await put(rec, core[rec.name.toLowerCase()], rec.name))) failed.push(rec.name);
+                 else have.push(rec.name.toLowerCase()); // the next try does not send it again
+                 if (over || slow) break; // the rest would only hear the same
                }
                var reqFailed = failed.filter(function(n){ return needs(fileNeeded.find(function(x){return x.name===n;})||{}); });
+               if (over) { wiz.hide(); return signedOut('HTTP 401'); }
+               if (slow) return stop('Too many tries in a short time. Wait a minute, then try again.');
+               if (reqFailed.length && refusal) return stop('This is not a file the server knows. '+refusal
+                 +'. Choose the Data Files folder of an unchanged copy, then try again.');
+               if (reqFailed.length && broken) return stop('The upload was broken off before it was complete ('+reqFailed.join(', ')
+                 +'). Check your internet connection, then try again. Files that arrived are not sent again.');
                if (reqFailed.length) return stop('Could not add: '+reqFailed.join(', ')+'. Make sure they are genuine Morrowind files, then try again.');
 
                // Loose media (Music/Video/Splash/Fonts): per-file uploads, but the CHECKLIST
