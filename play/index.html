@@ -7954,6 +7954,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  if(!r.ok) throw new Error('upload HTTP '+r.status);
                  if (row) wiz.set(row,'busy','checking…');
                  var conf=await step('/locker/uploaded', rec);
+                 if(conf&&conf.reason==='incomplete') throw new Error('the server has no whole file'); // finding 2160: not a wrong one
                  if(conf&&conf.ok===false){ if(row) wiz.set(row,'err','not a valid file'); if(conf.detail) refusal=refusal||conf.detail; return false; }
                  if (row) wiz.set(row,'done','uploaded');
                  return true;
@@ -8072,7 +8073,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                if (over) { wiz.hide(); return signedOut('HTTP 401'); }
                if (slow) return stop('Too many tries in a short time. Wait a minute, then try again.');
                if (reqFailed.length && refusal) return stop('This is not a file the server knows. '+refusal
-                 +'. Choose the Data Files folder of an unchanged copy, then try again.');
+                 +'. Choose the Data Files folder of an unchanged copy, then try again. Steam puts the original files back: right-click the game, '
+                 +'Properties, Installed Files, "Verify integrity of game files". GOG Galaxy: Manage installation, "Verify / Repair".');
                if (reqFailed.length && broken) return stop('The upload was broken off before it was complete ('+reqFailed.join(', ')
                  +'). Check your internet connection, then try again. Files that arrived are not sent again.');
                if (reqFailed.length) return stop('Could not add: '+reqFailed.join(', ')+'. Make sure they are genuine Morrowind files, then try again.');

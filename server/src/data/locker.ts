@@ -126,6 +126,7 @@ type UploadRefusal =
   | 'no-attestation'
   | 'not-recognized'
   | 'too-large'
+  | 'incomplete' // finding 2160: what was sent could not be read back; nothing is said about the file
   | 'quota';
 
 interface LockerSettings {
@@ -324,7 +325,7 @@ export class Locker {
     if (!(await this.attestationOf(accountKey))) return { ok: false, reason: 'no-attestation' };
     const name = ESM_NAMES.find((n) => n.toLowerCase() === file.name.toLowerCase());
     if (!name) return { ok: false, reason: 'not-recognized' };
-    if (file.size > ESM_MAX_BYTES) return { ok: false, reason: 'too-large' };
+    if (file.size > ESM_MAX_BYTES) return { ok: false, reason: 'too-large', detail: `${name}: yours is ${file.size} bytes, bigger than any edition of it` };
     if (!this.mayUpload(name.toLowerCase(), Number(file.size), String(file.sha256))) {
       log('warn', 'locker.refused_esm', { account: accountKey, name: file.name, size: file.size, sha256: file.sha256,
         edition: describeEdition(name, Number(file.size)), fix: 'a genuine release this server does not know: add its hash to [locker] esmHashes (docs/DATA-RELEASE.md)' });
@@ -370,6 +371,7 @@ export class Locker {
     let sha256 = '';
     let md5 = '';
     let size = 0;
+    let read = false;
     try {
       const r = await fetch(await storage.presignGet(key));
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
@@ -383,11 +385,13 @@ export class Locker {
       }
       sha256 = h.digest('hex');
       md5 = h5.digest('hex');
+      read = true;
     } catch (err) {
       log('error', 'locker.esm_read_failed', { account: accountKey, name, error: String(err) });
     }
     try { await storage.delete(key); } catch { /* already gone is fine */ }
     if (size > ESM_MAX_BYTES) return { ok: false, reason: 'too-large' };
+    if (!read) return { ok: false, reason: 'incomplete' };
     const by = this.acceptsBytes(name.toLowerCase(), size, sha256, md5);
     if (!by) {
       log('warn', 'locker.rejected_esm_content', { account: accountKey, name, size, sha256, edition: describeEdition(name, size) });

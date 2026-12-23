@@ -135,3 +135,12 @@ test('2059: Firefox hands over the whole folder; only the files in the list are 
   w.$('lkwiz-dir').onchange!(); await new Promise((r) => setTimeout(r, 100));
   assert.ok(Array.isArray(w.out.v)); assert.deepEqual(w.sent.filter((s) => /mp3|Other/.test(s)), []);
 });
+
+test('2160: what the server could not read back is a broken upload, not a file that is not genuine; the way to the original files is named', opts, async () => {
+  const cut = wizard((what, name) => (what === 'uploaded' && name === 'Morrowind.esm' ? { body: { ok: false, reason: 'incomplete' } } : {}));
+  await cut.pick();
+  assert.match(cut.note(), /broken off/); assert.doesNotMatch(cut.note(), /genuine|not a file the server knows/);
+  const changed = wizard((what, name) => (what === 'uploaded' && name === 'Tribunal.esm' ? { body: { ok: false, reason: 'not-recognized', detail: DETAIL } } : {}));
+  await changed.pick();
+  assert.match(changed.note(), /Verify integrity of game files/); assert.match(changed.note(), /GOG Galaxy/);
+});
