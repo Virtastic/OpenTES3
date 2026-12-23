@@ -30,7 +30,7 @@ export const ANCHORS = { [WOODS]: 'terrain_rock_bm_23', [DEN]: 'terrain_rock_bm_
 
 const shut = (S) => Promise.all(S.both.map((c) => closeAll(c).catch(() => {})));
 /** Both behind Rolf until he halts and speaks: his own line writes `stage`. */
-const leg = (stage) => async (S, c) => { await S.trail([c, S.other(c)], ROLF, () => S.at(c, Q, stage, 500)); await shut(S); };
+const leg = (stage) => async (S, c) => { await S.trail([c, S.other(c)], ROLF, () => S.at(c, Q, stage, 500), { beside: ['sattir the bold', 'grerid axe-wife'] }); await shut(S); };
 /** Both beside the body (their scripts look for it only when they are away from Rolf). */
 const body = (rec, at) => async (S) => {
   await S.stand(S.both, at);

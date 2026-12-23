@@ -140,17 +140,24 @@ class Story {
   }
   /** `cs` behind the walking `rec`, on ground it has passed, never nearer than `gap` and never much farther than `far`, until `done()`.
    *  Returns where it was seen on the way and the seconds that took. */
-  async trail(cs, rec, done, { gap = 200, far = gap + 230, ms = 600_000 } = {}) {
+  async trail(cs, rec, done, { gap = 200, far = gap + 230, ms = 600_000, beside = [] } = {}) {
     const who = [cs].flat(), path = [], t0 = Date.now(), d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
     let at = null, told = 0;
     for (; !(await done()); await this.ctx.sleep(700)) {
       const r = (await mirror(who[0], 'actorProbe'))[rec];
       if (r) { at = r; if (!path.length || d(path.at(-1), r) > 40) path.push({ x: r.x, y: r.y, z: r.z }); }
       if (Date.now() - t0 > ms) throw new Error(`${rec} walked ${path.length} steps in ${ms / 1000} s and stands at ${JSON.stringify(at && [at.x, at.y, at.z].map(Math.round))}`);
-      if (Date.now() - told > 30_000) { told = Date.now(); this.log(`   ${rec} at ${JSON.stringify(at && [at.x, at.y, at.z].map(Math.round))}`); await this.stir(); }
-      const back = at && [...path].reverse().find((p) => d(p, at) >= gap);
+      const poses = await Promise.all(who.map(async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'))));
+      if (Date.now() - told > 30_000) {
+        told = Date.now();
+        const probe = await mirror(who[0], 'actorProbe'), spotOf = (p) => (p ? JSON.stringify([p.x, p.y, p.z].map(Math.round)) : 'null');
+        this.log(`   ${rec} at ${spotOf(at)}, ${path.length} steps seen; the friends stand ${poses.map((m) => (at && m ? Math.round(d(m, at)) : '?')).join(' and ')} from him${beside.map((o) => `; ${o} ${probe[o]?.dead ? 'dead ' : ''}at ${spotOf(probe[o])}`).join('')}`);
+        await this.stir();
+      }
+      // No way behind him was seen (he had walked before the page showed him): beside him then, or nobody ever follows.
+      const back = at && ([...path].reverse().find((p) => d(p, at) >= gap) ?? at);
       for (const [i, c] of who.entries()) {
-        const me = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
+        const me = poses[i];
         if (back && me && d(me, at) > far) await c.cmd(`snapto:${Math.round(back.x + 45 * i)},${Math.round(back.y)},${Math.round(back.z + 10)}`);
       }
     }
