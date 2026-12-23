@@ -34,6 +34,18 @@ function shared.cellsVisible(a, b)
     return math.abs(tonumber(ax) - tonumber(bx)) <= 1 and math.abs(tonumber(ay) - tonumber(by)) <= 1
 end
 
+-- OT3-1063 finding 1883: CAN THE DISTANCE BETWEEN THESE TWO BE MEASURED? The sim peer holds every occupied room
+-- at once and each interior has its own coordinates round 0. The Lua twin of the engine's MWMP::roomsMeet: the same
+-- interior, or both in the open. A cell that cannot be read is no contradiction.
+function shared.oneSpace(a, b)
+    local function key(o)
+        local ok, k = pcall(function() return o.cell.isExterior and '' or shared.cellKeyOf(o.cell) end)
+        return ok and k or nil
+    end
+    local ka, kb = key(a), key(b)
+    return ka == nil or kb == nil or ka == kb
+end
+
 -- OT3-566: IS THIS OBJECT IN THE CELL A FORWARDED CLAIM NAMES? The wire resolves a RefNum to
 -- the object wherever this engine has it loaded, and the server reach-checks only the cell the
 -- client named, so a client naming its own cell and a far object's ref reached that object

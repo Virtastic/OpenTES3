@@ -36875,6 +36875,68 @@ do
     g:find('local fromCell = p.obj.cell', 1, true) ~= nil and g:find('canFollowThroughDoor(follower.obj, from, dest, fromCell)', 1, true) ~= nil)
 end
 
+-- OT3-1063 finding 1883: the simulator holds every occupied room at once and each interior has its own coordinates, so
+-- "the nearest" and "near" said by distance alone meant somebody in another room.
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  local shop, tomb = { isExterior = false, name = 'Shop' }, { isExterior = false, name = 'Tomb' }
+  local s1, s2 = { isExterior = true, gridX = 0, gridY = 0, name = '' }, { isExterior = true, gridX = 3, gridY = 0, name = '' }
+  local f = sh.oneSpace
+  check('finding 1883: one room is one space, two are not', type(f) == 'function' and f({ cell = shop }, { cell = shop })
+    and not f({ cell = shop }, { cell = tomb }) and not f({ cell = shop }, { cell = s1 }))
+  check('finding 1883: the open is one space, whatever the cells', type(f) == 'function' and f({ cell = s1 }, { cell = s2 }))
+  check('finding 1883: a cell that cannot be read is no contradiction', type(f) == 'function' and f({}, { cell = shop }) and f(nil, { cell = shop }))
+
+  -- Frenzy: the real rule (combat.lua).
+  local V = {}
+  V.__index = V
+  V.__sub = function(a, b) return setmetatable({ x = a.x - b.x }, V) end
+  function V:length() return math.abs(self.x) end
+  local function at(x) return setmetatable({ x = x }, V) end
+  local names = { 'openmw.world', 'openmw.types', 'scripts.mp.actors', 'scripts.mp.variants', 'scripts.mp.scriptorders', 'scripts.mp.combat' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local T = package.loaded['openmw.types']
+  local savedNpc, savedAi = T.NPC, T.Actor.stats.ai
+  T.NPC = setmetatable({ objectIsInstance = function() return false end }, { __index = savedNpc })
+  T.Actor.stats.ai = { fight = function() return { base = 90 } end }
+  package.loaded['scripts.mp.variants'] = { isVariant = function() return false end }
+  package.loaded['scripts.mp.actors'] = { combatFoeOf = function() end }
+  local me, other = { id = 'c3', position = at(0), cell = shop }, { id = 'c4', position = at(200), cell = shop }
+  local M = package.loaded['openmw.mp']
+  local savedSystem = M.isSystem
+  M.isSystem = function() return true end
+  package.loaded['openmw.world'] = setmetatable({ activeActors = { me, other } }, { __index = saved['openmw.world'] })
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({ puppetObjOf = function(id) return id == 3 and me or other end, ownIdFn = function() return nil end })
+  combat.noteAvatarBody(me, true, 3)
+  combat.noteAvatarBody(other, true, 4)
+  local rat = { recordId = 'rat', position = at(100), cell = shop }
+  check('finding 1883: Frenzy beside another player is still refused', combat.mindRefusal(rat, 3, 'frenzycreature') == 'another player is near')
+  other.cell = tomb
+  check('finding 1883: a player in another room does not stand in the way of a Frenzy', combat.mindRefusal(rat, 3, 'frenzycreature') == nil,
+    tostring(combat.mindRefusal(rat, 3, 'frenzycreature')))
+
+  -- An order that names an actor: the one in the same room, not the one whose numbers are closer.
+  package.loaded['scripts.mp.combat'] = combat
+  package.loaded['scripts.mp.scriptorders'] = nil
+  local so = require('scripts.mp.scriptorders')
+  local near, far = { recordId = 'ordinator', position = at(110), cell = tomb }, { recordId = 'ordinator', position = at(900), cell = shop }
+  package.loaded['openmw.world'].activeActors = { near, far }
+  local w = package.loaded['openmw.world']
+  check('finding 1883: an order names the actor in its own room', so.nearestByRecord('Ordinator', rat) == far)
+  w.activeActors = { near }
+  check('finding 1883: and nobody when the only one is elsewhere', so.nearestByRecord('Ordinator', rat) == nil)
+  M.isSystem = savedSystem
+  T.NPC, T.Actor.stats.ai = savedNpc, savedAi
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+
+  local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('finding 1883: a script\'s fight with the player looks for a player in the room',
+    cp:find('if avatars[a.id] and shared.oneSpace(self.object, a) and not types.Actor.isDead(a)', 1, true) ~= nil)
+end
+
 -- OT3-1063 finding 1881: a companion stayed under the hatch its leader climbed through: a load door that leads less than
 -- 256 u on in the same room was announced to nobody.
 do

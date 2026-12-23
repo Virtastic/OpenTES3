@@ -49,7 +49,7 @@ local function nearestByRecord(recordId, near, avatar)
     end
     for _, a in ipairs(world.activeActors) do
         local ok, rid = pcall(function() return a.recordId end)
-        if ok and rid and string.lower(rid) == want and a ~= near and seen(a) then
+        if ok and rid and string.lower(rid) == want and a ~= near and shared.oneSpace(a, near) and seen(a) then
             local okd, d = pcall(function() return (a.position - near.position):length() end)
             if okd and d < bestD then best, bestD = a, d end
         end

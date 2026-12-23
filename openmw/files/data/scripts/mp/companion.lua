@@ -525,7 +525,7 @@ return guard.script({
                             local okTheirs, theirs = pcall(mpapi.refPhases, a)
                             -- OT3-1063 (finding 525): a follower told to fight "the player" fights its
                             -- leader, never the leader's friend who stands nearer.
-                            if avatars[a.id] and not types.Actor.isDead(a)
+                            if avatars[a.id] and shared.oneSpace(self.object, a) and not types.Actor.isDead(a)
                                 and (mpapi.sidesMayFight == nil or mpapi.sidesMayFight(self.object, a))
                                 and shared.phasesMeet(okMine and mine or nil, okTheirs and theirs or nil) then
                                 local d = (a.position - self.position):length()

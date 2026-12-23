@@ -150,7 +150,7 @@ function combat.mindRefusal(victim, attackerId, effectId)
         local okN, near = pcall(function()
             for _, other in ipairs(require('openmw.world').activeActors) do
                 local pid = combat.avatarPlayerOf(other)
-                if pid and tostring(pid) ~= tostring(attackerId) and other ~= caster
+                if pid and tostring(pid) ~= tostring(attackerId) and other ~= caster and require('scripts.mp.shared').oneSpace(other, victim) -- finding 1883
                     and (other.position - victim.position):length() <= MIND_CLEAR_RANGE then return true end
             end
             return false
