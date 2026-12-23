@@ -3564,3 +3564,9 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Looked at, 17:41 to 17:50 UTC: high and low on WebGPU. Verdict for each line of `claims-sheet.md` in its section 6; `first-hour-look.md`, `release-look.md` and `own-figure-third-person.md` brought up to date.
 - Candle flames are golden again (254, 215, 85). Contact shadows and fine grain cannot be told apart in their pairs: not to be claimed.
 - `suncap`, `daycolour`, `peoplecap`: pairs seen, advice yes. Missing: tombs, ruin and lava pairs, mid, a moonless night.
+
+## Pass 355, 2026-12-23: a fight as one picture
+
+- New: [`a-fight-as-one-picture.md`](a-fight-as-one-picture.md). Code read; the times of the blows read out of `xbase_anim.kf`.
+- Filed OT3-3323: a copy winds up to `min attack`, the engine to `max attack`. The coordinator is making the change for the build of 23 December; not mended here, not proven yet.
+- Not done: how far the hand jumps in that frame; the time from a blow to its flinch.
