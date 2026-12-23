@@ -182,8 +182,11 @@
     try { sessionStorage.setItem('opentes3:prov', a.href); } catch { /* blocked */ }
   });
   // The code rides on every provider link as ?invite= (checked server-side, never stored there).
+  // Finding 2113: and on the link to a second account in a refusal: it went without the code typed after it was
+  // drawn, and the next page called the right code "not its invite code".
   const carry = (code) => {
-    for (const a of box.querySelectorAll('a.prov')) {
+    for (const a of [...box.querySelectorAll('a.prov'), $('#secondAccount')]) {
+      if (!a) continue;
       const u = new URL(a.href);
       if (code) u.searchParams.set('invite', code); else u.searchParams.delete('invite');
       a.href = u.href;
@@ -359,7 +362,7 @@
       account: 'The server could not set up your account. Try again; if it keeps happening, tell whoever runs this server.',
     }[code];
     const secondAccount = code === 'other_provider' && NICE[named('mpfor')]
-      ? ` <a href="/auth/${named('mpfor')}/start?pick=1&amp;second=1${esc(invited ? '&invite=' + encodeURIComponent(invited.trim()) : '')}">Make a second account with ${NICE[named('mpfor')]} instead.</a>` : '';
+      ? ` <a class="second" id="secondAccount" href="/auth/${named('mpfor')}/start?pick=1&amp;second=1${esc(invited ? '&invite=' + encodeURIComponent(invited.trim()) : '')}">Make a second account with ${NICE[named('mpfor')]} instead.</a>` : '';
     note(said ? esc(said) + (code === 'invite_required' ? helpLink : '') + secondAccount
       : `Sign-in did not finish (${esc(code.replace(/_/g, ' '))}). Try again.`, 'err');
   }

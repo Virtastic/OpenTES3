@@ -19,7 +19,7 @@ class El {
     for (const m of v.matchAll(/<(a|input|button)\b([^>]*)>/g)) {
       const e = new El(); const at = (n: string) => new RegExp(`\\b${n}="([^"]*)"`).exec(m[2]!)?.[1] ?? '';
       e.id = at('id'); e.className = at('class'); e.value = at('value').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-      if (at('href')) e.href = new URL(at('href'), 'https://play.example.test/').href;
+      if (at('href')) e.href = new URL(at('href').replace(/&amp;/g, '&'), 'https://play.example.test/').href;
       this.children.push(e);
     }
   }
@@ -62,7 +62,7 @@ export async function door(o: Opts = {}) {
   vm.runInNewContext(src.replace('(async () => {', 'globalThis.done = (async () => {'), g);
   await Promise.race([(g as { done?: Promise<void> }).done, new Promise((r) => setTimeout(r, 200))]); // a page that waits for good is looked at as it stands
   const by = (id: string) => top.all().find((e) => e.id === id);
-  const links = () => top.all().filter((e) => e.className.split(' ').includes('prov')).map((e) => e.href);
+  const links = (cls = 'prov') => top.all().filter((e) => e.className.split(' ').includes(cls)).map((e) => e.href);
   return {
     session: session.m, local: local.m, went, links, field: () => by('inviteCode'),
     note: () => (by('note')!.hidden ? '' : by('note')!.html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')),
@@ -124,6 +124,16 @@ test('1253: the other sign-in is named, with a way to a second account; a refusa
   assert.doesNotMatch((await refused('other_provider', undefined, '&mpwith=evil"><b>&mpfor=javascript:x')).html(), /evil|javascript/);
   assert.doesNotMatch((await refused('other_provider', undefined, '&mpwith=constructor&mpfor=constructor')).html(), /constructor|function/);
   assert.match((await refused('invite_required')).note(), /played here before/i);
+});
+
+test('2113: a code typed under "You already have an account here" goes with the link to a second account too', async () => {
+  const d = await refused('other_provider', undefined, '&mpwith=google&mpfor=discord'); // came back without a code
+  const link = () => new URL(d.links('second')[0]!).searchParams;
+  assert.equal(link().get('invite'), null);
+  d.type('ABCD-EFGH-JKMN');
+  assert.equal(link().get('invite'), 'ABCD-EFGH-JKMN', 'or the next page says that the right code is not the code');
+  assert.deepEqual([link().get('second'), link().get('pick')], ['1', '1']);
+  d.type(''); assert.equal(link().get('invite'), null);
 });
 
 test('1255: a browser that refuses cookies is told so, before the first try and after it', async () => {
