@@ -953,7 +953,13 @@ function kit.bodyHere(id, look, what)
 end
 
 function kit.bodyTick()
-    for _, w in ipairs(kit.bodywait.due(mp, core.getRealTime())) do
+    local me = playerScript()
+    local at = me and me.position
+    local function far(id)
+        local p = lastPose[id]
+        return at and p and (p.x - at.x) ^ 2 + (p.y - at.y) ^ 2 + (p.z - at.z) ^ 2 or math.huge
+    end
+    for _, w in ipairs(kit.bodywait.due(mp, core.getRealTime(), far)) do
         print(string.format('[mp] player #%s: %s read ahead for %.1f s', guard.int(w.id), w.what, w.waited))
         if puppets[w.id] then
             if w.what == 'gear' then pushEquipmentToPuppet(w.id) else rebuildPuppet(w.id) end

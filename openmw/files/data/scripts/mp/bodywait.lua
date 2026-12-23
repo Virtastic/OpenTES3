@@ -10,8 +10,13 @@
 local M = {}
 
 M.WAIT_S = 6
+-- Finding 1519: AND A FEW A FRAME. A door into a full room, or the end of WAIT_S on a slow line, brought everybody in
+-- one frame, 50 at most: each body is put together from its parts, and read first where its files are not here.
+-- The nearest come first (due's `far`).
+M.PER_FRAME = 2
 
-local waits = {} -- player id -> { sig, look, what, since, here }
+local waits = {} -- player id -> { sig, look, what, since, here, due, frame }
+local frame, left = 0, M.PER_FRAME
 
 -- May player `id` be shown as `look` (an NPC record), wearing `worn` (record ids)? `what`: 'spawn', 'look' or 'gear',
 -- handed back by due() when the wait is over.
@@ -33,21 +38,31 @@ function M.here(mp, now, id, look, worn, what)
         w.here = not ok or here ~= false or now - w.since >= M.WAIT_S
         if w.here then w.due = nil else w.due = true end
     end
+    -- A new look asks twice in its frame, as 'look' and then as 'spawn' once the old body is gone: that is one.
+    if w.here and what ~= 'gear' and w.frame ~= frame then
+        if left <= 0 then w.due = true; return false end
+        left, w.frame, w.due = left - 1, frame, nil
+    end
     return w.here
 end
 
--- Whose wait has ended since the last call: { { id = , what = , waited = seconds }, ... }. The caller shows them, through here() again.
-function M.due(mp, now)
+-- Whose turn it is, called once a frame: { { id = , what = , waited = seconds }, ... }, PER_FRAME at most and the
+-- nearest first (far(id): how far they are). The caller shows them, through here() again.
+function M.due(mp, now, far)
+    frame, left = frame + 1, M.PER_FRAME
     local out = {}
     for id, w in pairs(waits) do
         if w.due then
-            local ok, here = pcall(mp.bodyHere, tostring(id))
-            if not ok or here ~= false or now - w.since >= M.WAIT_S then
-                w.here, w.due = true, nil
-                out[#out + 1] = { id = id, what = w.what, waited = now - w.since }
+            if not w.here then
+                local ok, here = pcall(mp.bodyHere, tostring(id))
+                w.here = not ok or here ~= false or now - w.since >= M.WAIT_S
             end
+            if w.here then out[#out + 1] = { id = id, what = w.what, waited = now - w.since, far = far and far(id) or 0 } end
         end
     end
+    table.sort(out, function(a, b) return a.far < b.far end)
+    for i = #out, M.PER_FRAME + 1, -1 do out[i] = nil end
+    for _, o in ipairs(out) do waits[o.id].due = nil end
     return out
 end
 

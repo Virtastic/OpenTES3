@@ -36186,6 +36186,7 @@ do
         prefetchBody = function(key, look, worn) named[#named + 1] = { key = key, look = look, worn = table.concat(worn, ',') } end },
       spawnPuppet = function(id) did[#did + 1] = 'spawn' .. id end, rebuildPuppet = function(id) did[#did + 1] = 'look' .. id end,
       pushEquipmentToPuppet = function(id) did[#did + 1] = 'gear' .. id end,
+      playerScript = function() return { position = { x = 0, y = 0, z = 0 } } end,
     }, { __index = SANDBOX_G }))
     local kit = fn(bw)
     check('finding 927: not here: they wait', kit.bodyHere(7, 'rec1', 'spawn') == false)
@@ -36208,8 +36209,48 @@ do
     did = {}; pose[7] = nil; puppets[7] = nil
     kit.bodyHere(8, 'rec1', 'spawn'); bytes = true; kit.bodyTick()
     check('finding 927: somebody who left meanwhile does not come back', #did == 0)
+    -- Finding 1519: 50 people behind one door, in the order the server names them; 41 is the nearest.
+    local up, most, order1519, bodies = {}, 0, {}, 0
+    local env = getfenv(fn)
+    env.spawnPuppet = function(id)
+      if puppets[id] or not kit.bodyHere(id, 'rec1', 'spawn') then return end
+      puppets[id] = { rec = 'rec1' }; bodies = bodies + 1; order1519[#order1519 + 1] = id
+    end
+    env.rebuildPuppet = function(id) up[#up + 1] = id end
+    for id = 11, 60 do pose[id] = { x = 100 + math.abs(id - 41) * 10, y = 0, z = 0 } end
+    local frames = 0
+    while #order1519 < 50 and frames < 200 do
+      frames, now, bodies = frames + 1, now + 0.03, 0
+      for id = 11, 60 do env.spawnPuppet(id) end -- a batch of poses
+      kit.bodyTick()
+      most = math.max(most, bodies)
+    end
+    check('finding 1519: 50 people come a few a frame, not in one', #order1519 == 50 and most <= 2 * bw.PER_FRAME and frames <= 26, #order1519 .. ' in ' .. frames .. ' frames, at most ' .. most)
+    local early = false
+    for i = 1, 8 do early = early or order1519[i] == 41 end
+    check('finding 1519: the nearest are among the first', early, table.concat(order1519, ','))
+    -- Out of the door and in again: known files, the same limit.
+    order1519, bodies = {}, 0
+    for id = 11, 60 do puppets[id] = nil end
+    for id = 11, 60 do env.spawnPuppet(id) end
+    check('finding 1519: and the same when they are seen again', bodies <= bw.PER_FRAME, tostring(bodies))
+    for _ = 1, 30 do kit.bodyTick() end
+    check('finding 1519: without another pose they still all come', #order1519 == 50, tostring(#order1519))
+    -- The slow line: nobody's files are here when the wait ends.
+    bytes, order1519 = false, {}
+    for id = 11, 60 do puppets[id] = nil; identity[id] = { equipment = { slots = { [1] = 'other' } } }; env.spawnPuppet(id) end
+    check('finding 1519: (they wait)', #order1519 == 0)
+    now, bodies = now + bw.WAIT_S + 1, 0; kit.bodyTick()
+    check('finding 1519: the end of the wait does not bring all of them at once', bodies >= 1 and bodies <= bw.PER_FRAME, tostring(bodies))
+    -- A new look is one body, though it asks twice; and a limit that is used up leaves the old one standing.
+    bytes = true; for _ = 1, 40 do kit.bodyTick() end
+    check('finding 1519: a new look asks as a look and as a body', kit.bodyHere(11, 'new', 'look') and kit.bodyHere(11, 'new', 'spawn')
+      and kit.bodyHere(12, 'new', 'look') and kit.bodyHere(12, 'new', 'spawn') and not kit.bodyHere(13, 'new', 'look'))
+    kit.bodyTick()
+    check('finding 1519: and the next frame takes who was left', table.concat(up, ',') == '13', table.concat(up, ','))
+    local n = #named
     peer = true
-    check('finding 927: the simulator never waits', kit.bodyHere(9, 'rec1', 'spawn') == true and #named == 4)
+    check('finding 927: the simulator never waits', kit.bodyHere(9, 'rec1', 'spawn') == true and kit.bodyHere(9, 'rec1', 'spawn') == true and kit.bodyHere(10, 'rec1', 'spawn') == true and #named == n)
   end
   package.loaded['scripts.mp.bodywait'] = nil
 end
