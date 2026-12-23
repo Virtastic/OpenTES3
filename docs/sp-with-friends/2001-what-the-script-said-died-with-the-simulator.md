@@ -16,7 +16,12 @@
   - Both go through the same checks as at first, 3 s after the new simulator has the cell and once its character sees it.
   - The simulator keeps an order to somebody whose cell is still loading for up to 10 s, as it does for a copy (findings 630, 1474): until the body has
     its scripts and what the server had kept for it (finding 862), which would undo a mood or a health said before. At most 64 such, beside the 64 for copies.
-- **Proof:** `server/test/simorders2001.test.ts` (two of its first three cases failed before; the fourth is two friends who wait for one walk), Lua runner "finding 2001". Not run with a real simulator.
+- **From the review:** three things went wrong with this first form.
+  - Somebody sent on a walk who had joined the player before he arrived was told the old walk by the next simulator, and left them. Who goes with the character is not told one.
+  - An order from the gap was told although the script had said something newer to the new simulator in its first seconds: an NPC turned back to the first place, or a fight that had been
+    called off began again. What is said anew replaces it.
+  - A walk nobody took (the walker had died) was offered at every pass for good; after five tries it is not. Nor is anybody told who is dead for everybody.
+- **Proof:** `server/test/simorders2001.test.ts` (two of its first three cases failed before; the fourth is two friends who wait for one walk; five of the six from the review failed on the first form), Lua runner "finding 2001". Not run with a real simulator.
 - **Left:** the server itself restarting: walks and orders are in memory (finding 703 says why). The script then asks for an arrival nobody
   reports; its next order, or leaving the place, helps.
 - **Needs:** server and simulator image (its Lua).

@@ -2751,6 +2751,7 @@ export class WorldState {
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
     unheard: (p, o) => { if (this.simExpected()) this.unheard.add(p.charId, o); }, // finding 2001
+    heard: (p, o) => this.unheard.said(p.charId, o),
     aiOrdered: (p, ref, vphase, cellKey, home, sig, walk) => { // finding 703
       if (p.system || !p.charId) return;
       this.aiWaits.ordered(p.charId, ref, vphase, sig, walk);
@@ -2776,6 +2777,8 @@ export class WorldState {
   private readonly aiWaits = new AiWaits();
   /** Finding 2001: what scripts said while no simulator was up (core/unheard.ts). */
   private readonly unheard = new Unheard();
+  /** Finding 2001 (server.ts): does the actor go with this character (phase/escort.ts)? */
+  escorting?: (charId: string, refKey: string) => boolean;
   /** Finding 2001: cellKey -> its simulator's session, and when a pass first saw it there. */
   private readonly heldSince = new Map<string, { id: number; at: number }>();
   /** How long a simulator has a cell before it is told what the last one was, or nobody: it loads the cell first. */
@@ -2800,9 +2803,16 @@ export class WorldState {
     for (const p of this.roster.inWorld()) {
       if (p.system === true || !p.charId) continue;
       const can = (o: OrderInput): boolean => cellsVisible(p.cellKey, o.cellKey) && ready(o.cellKey);
-      const adrift = this.aiWaits.adrift(p.charId, (id) => this.roster.get(id) !== undefined).filter((o) => can(o) && !this.unheard.newer(p.charId, o));
-      for (const o of [...this.unheard.take(p.charId, can), ...adrift]) {
+      // Who goes with them by now was sent on that walk before: told of it again, he left them.
+      const adrift = this.aiWaits.adrift(p.charId, (id) => this.roster.get(id) !== undefined).filter(({ o }) => can(o) && !this.unheard.newer(p.charId, o)
+        && this.escorting?.(p.charId, o.ref.key) !== true && this.followedBy.get(o.ref.key)?.charId !== p.charId);
+      const walks = new Map(adrift.map((w) => [w.o, w]));
+      for (const o of [...this.unheard.take(p.charId, can), ...walks.keys()]) {
+        // Dead since, for everybody: there is nobody to tell.
+        if (o.kind !== 'resurrect' && this.cells.getCached(o.cellKey)?.actorDeaths?.[o.ref.key] !== undefined && this.variantRouteFor(p, o.cellKey, o.ref.key) === undefined) continue;
         void this.orderAgain(p, o).then((result) => {
+          const walk = walks.get(o);
+          if (walk && result !== 'no_holder') walk.tries = (walk.tries ?? 0) + 1; // told, it has a new entry
           if (result === 'no_holder' && !this.unheard.newer(p.charId, o)) this.unheard.add(p.charId, o); // it is gone again
           log('info', 'world.script_order_again', { from: p.name, kind: o.kind, cellKey: o.cellKey, key: o.ref.key, script: o.script ?? null, result });
         });
@@ -5238,7 +5248,7 @@ export class WorldState {
           const copy = str(body.get(VARIANT_FIELD), 128);
           const holder = this.authority.holderOf(cellKey);
           const o: OrderInput = { kind: 'ai', cellKey, ref, args: { package: 'travel', x, y, z } };
-          if (holder === undefined && p.system !== true && this.simExpected()) this.unheard.add(p.charId, o); // finding 2001
+          if (holder !== undefined) this.unheard.said(p.charId, o); else if (p.system !== true && this.simExpected()) this.unheard.add(p.charId, o); // finding 2001
           if (copy !== undefined && p.charId) { this.aiWaits.ordered(p.charId, ref, copy, undefined, holder === undefined ? undefined : { o, holder }); this.onCopyOrdered?.(cellKey, ref.key, copy); }
           this.relayActor(cellKey, p.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
         };

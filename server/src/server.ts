@@ -4140,6 +4140,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
   });
   // Finding 1360: it was on a walk of theirs and now follows them: from where it is, not from its post.
+  world.escorting = (charId, refKey) => escorts.of(charId, refKey) !== undefined; // finding 2001
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => {
     const pose = home === cellKey ? forks.endWalk(p.charId, home, refKey, 'follows')?.pose : undefined;
     const outcome = escorts.start(p.id, home, cellKey, refKey, escort, false, pose ? { cell: cellKey, ...pose } : undefined);

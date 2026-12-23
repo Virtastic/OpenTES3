@@ -276,6 +276,8 @@ export interface ScriptOrderDeps {
   aiRepeated?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, sig: string): void;
   /** Finding 2001: `p`'s script said this while nobody simulated the cell (core/unheard.ts). */
   unheard?(p: Player, o: OrderInput): void;
+  /** Finding 2001: `p`'s script says this and there is a simulator to hear it. */
+  heard?(p: Player, o: OrderInput): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -441,6 +443,7 @@ export class ScriptOrders {
     // No holder: nobody puppets the actor, so the client applied it itself (ordersPuppet is false
     // for a non-puppet) -- an order here raced a release. The reporter holding it: same.
     if (!holder) { if (!settledReturn) this.deps.unheard?.(player, { ...o, args }); return drop('no_holder'); } // finding 2001
+    if (!settledReturn) this.deps.heard?.(player, { ...o, args }); // finding 2001
     if (holder.id === player.id) return drop('own_holder');
     // OT3-271: their world's copy of the NPC (an escort, a relocated NPC) is what the order is about.
     let vphase = this.deps.variantRoute?.(player, cellKey, ref.key);

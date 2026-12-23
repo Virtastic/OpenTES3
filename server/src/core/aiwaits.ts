@@ -17,7 +17,7 @@ import type { ObjRef } from '../proto/ref';
 import type { OrderInput } from './scriptorders';
 
 /** Finding 2001: a walk as it was ordered, and the simulator (its session) that was told of it. */
-export interface Walk { o: OrderInput; holder: number }
+export interface Walk { o: OrderInput; holder: number; tries?: number }
 /** `sig`: the order they wait for; none: a walk that waits for a copy (walkqueue.ts), or a page's own claim (then `walk` is here). */
 interface Wait { ref: ObjRef; vphase: string | undefined; sig?: string; doneIn?: string; told?: number; toldAt?: number; walk?: Walk }
 
@@ -43,12 +43,14 @@ export class AiWaits {
     this.walks.set(k, { sig, before: last ? [last.sig, ...last.before].filter((x) => x !== sig).slice(0, 8) : [], ...(walk ? { walk } : {}) });
   }
 
+  /** So often a walk is offered to the simulator that does not take it (the copy is gone, somebody talks to it). */
+  static MAX_TRIES = 5;
   /** Finding 2001: the walks `charId` waits for whose simulator is gone (`alive` says whether a session is). */
-  adrift(charId: string, alive: (session: number) => boolean): OrderInput[] {
-    const out: OrderInput[] = [];
+  adrift(charId: string, alive: (session: number) => boolean): Walk[] {
+    const out: Walk[] = [];
     for (const [k, w] of this.byChar.get(charId) ?? []) {
       const body = this.walks.get(k), walk = w.walk ?? (body && body.sig === w.sig ? body.walk : undefined);
-      if (walk && w.doneIn === undefined && !alive(walk.holder)) out.push(walk.o);
+      if (walk && w.doneIn === undefined && !alive(walk.holder) && (walk.tries ?? 0) < AiWaits.MAX_TRIES) out.push(walk);
     }
     return out;
   }

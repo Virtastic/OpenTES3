@@ -101,3 +101,60 @@ test('finding 2001: two friends wait for the same walk: the next simulator is to
   h.arrive(peer, epoch, h.heard(peer, 'ai')[0]!);
   for (const p of [a, b]) await p.c.waitUntil(() => evs(p.c, 'ActorAI').some((e) => e['done'] === true), `${p.name} hears it`, 4000);
 });
+
+const ai = (h: Body[]) => h.map((o) => `${(o['args'] as Body)['package']}:${(o['args'] as Body)['x'] ?? ''}`);
+test('finding 2001, from the review: said anew to the next simulator, the word from the gap is out of date (a walk)', async (t) => {
+  const h = await town(t); const a = await h.join('Watcher');
+  await h.dies();
+  h.say(a, 'ai', { ...LEG, x: 4500 }); await settle(200); await h.pass();
+  const { peer } = await h.next();
+  h.say(a, 'ai', LEG);
+  await peer.waitUntil(() => h.heard(peer, 'ai').length === 1, 'B', 4000);
+  await h.pass();
+  assert.deepEqual(ai(h.heard(peer, 'ai')), ['travel:5000']);
+});
+test('finding 2001, from the review: a fight begun in the gap and called off since does not begin again', async (t) => {
+  const h = await town(t); const a = await h.join('Watcher');
+  await h.dies();
+  h.say(a, 'combat', { on: true, target: 'player' }, HUNTER); await settle(200); await h.pass();
+  const { peer } = await h.next();
+  h.say(a, 'combat', { on: false }, HUNTER);
+  await peer.waitUntil(() => h.heard(peer, 'combat').length === 1, 'off', 4000);
+  await h.pass();
+  assert.deepEqual(h.heard(peer, 'combat').map((o) => (o['args'] as Body)['on']), [false]);
+});
+for (const idx of [FARGOTH, HUNTER]) test(`finding 2001, from the review: who was sent on a walk and goes with the player by now stays with them (${idx})`, async (t) => {
+  const h = await town(t); const a = await h.join('Watcher');
+  h.say(a, 'ai', LEG, idx);
+  await h.peer.waitUntil(() => h.heard(h.peer, 'ai').length === 1, 'walks', 4000);
+  h.say(a, 'ai', { package: 'follow', target: 'player' }, idx);
+  await settle(400);
+  await h.dies();
+  const { peer } = await h.next();
+  await h.pass();
+  assert.deepEqual(ai(h.heard(peer, 'ai')).filter((x) => x.startsWith('travel')), []);
+});
+test('finding 2001, from the review: who died on the walk is not sent on it again, nor asked for at every pass', async (t) => {
+  const h = await town(t); const a = await h.join('Watcher');
+  h.say(a, 'ai', LEG, HUNTER);
+  await h.peer.waitUntil(() => h.heard(h.peer, 'ai').length === 1, 'walks', 4000);
+  const o = h.heard(h.peer, 'ai')[0]!;
+  h.peer.sendEvent('ActorDeath', { cellKey: CELL, epoch: h.epoch, ref: o['ref'] as never, deathNo: 1, killedRecordId: 'skaal_hunter', killerPlayerId: a.id, ...(o['vphase'] ? { vphase: o['vphase'] as string } : {}) });
+  await settle(300);
+  await h.dies();
+  const { peer } = await h.next();
+  for (let i = 0; i < 3; i++) await h.pass();
+  assert.deepEqual(ai(h.heard(peer, 'ai')), []);
+});
+test('finding 2001, from the review: who has died since he was told to attack is not told', async (t) => {
+  const h = await town(t); const a = await h.join('Watcher'), b = await h.join('Friend');
+  await h.dies();
+  h.say(a, 'combat', { on: true, target: 'player' }, HUNTER); await settle(200);
+  a.c.sendCellChange('40,40', 40 * 8192 + 100, 40 * 8192 + 100, 0); await settle(200);
+  const { peer, epoch } = await h.next(); await h.pass();
+  peer.sendEvent('ActorDeath', { cellKey: CELL, epoch, ref: R(HUNTER) as never, deathNo: 1, killedRecordId: 'skaal_hunter', killerPlayerId: b.id });
+  await settle(300);
+  a.c.sendCellChange(CELL, 4096, 4096, 0); await settle(200);
+  await h.pass(); await h.pass();
+  assert.deepEqual(h.heard(peer, 'combat'), []);
+});

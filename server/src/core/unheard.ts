@@ -23,6 +23,12 @@ export class Unheard {
     m.set(k, { o, at: now });
   }
 
+  /** The script says it to a simulator now: what it said into the gap about the same thing is out of date. */
+  said(charId: string, o: OrderInput): void {
+    const m = this.byChar.get(charId);
+    if (m?.delete(Unheard.key(o)) && m.size === 0) this.byChar.delete(charId);
+  }
+
   /** Is there a later word for what `o` sets? */
   newer(charId: string, o: OrderInput): boolean { return this.byChar.get(charId)?.has(Unheard.key(o)) === true; }
 
