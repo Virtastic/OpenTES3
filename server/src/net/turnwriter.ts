@@ -53,6 +53,12 @@ export class TurnWriter {
     return !deflate || (deflate.params?.server_no_context_takeover === true && length < (deflate._threshold ?? 0));
   }
 
+  /** Is an earlier message still being compressed? It goes to the socket when it is ready, in some later turn. */
+  get compressing(): boolean {
+    const s = (this.ws as unknown as Inner)._sender;
+    return !wsShapeKnown || !s || s._state !== 0 || s._queue!.length > 0;
+  }
+
   /** Takes the message for this turn's chunk; false = the caller must `flush()` and send it through `ws`.
    *  `done` runs when the chunk has been written, as the callback of `ws.send` does. */
   add(frame: Buffer, compress: boolean, done?: () => void): boolean {

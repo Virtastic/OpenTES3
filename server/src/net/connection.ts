@@ -740,7 +740,7 @@ export class Connection implements Peer {
     this.corked = true;
     this.corkBase = s.writableLength;
     const gather = this.ctx.config.limits.crowdWriteMs ?? 0;
-    if (gather > 0 && mayWait && this.ctx.roster.count >= CROWD_WRITE_FROM && this.calm()) {
+    if (gather > 0 && mayWait && this.ctx.roster.count >= CROWD_WRITE_FROM && this.calm() && !this.turn.compressing) { // what is being compressed may be one that cannot wait
       this.waits = true;
       crowdConns.push(this);
       if (crowdConns.length === 1) guardedTimeout('uncork_crowd', uncorkCrowd, gather);

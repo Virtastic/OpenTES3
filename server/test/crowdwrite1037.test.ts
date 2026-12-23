@@ -94,6 +94,14 @@ test('nothing a player waits for waits: their own blow, death, talk, cell change
   assert.equal(waiting(), false, 'the outbox acknowledgement waited');
   await settle();
 
+  // A long answer is compressed first and reaches the socket turns later: no pose may hold the socket for the crowd's timer meanwhile.
+  const sender = (conn as unknown as { ws: { _sender: { _state: number } } }).ws._sender, cork = conn as unknown as { corkTurn(mayWait: boolean): void };
+  sender._state = 1;
+  cork.corkTurn(true);
+  assert.equal(waiting(), false, 'an answer still being compressed would have waited');
+  sender._state = 0;
+  await settle();
+
   c.armedAt = Date.now(); // a weapon drawn (connection.ts handlePlayerInput)
   move(); conn.sendEvent('ActorStatsDynamic', { id: 2 });
   assert.equal(waiting(), false, 'the foe\'s health bar waited in a fight');
