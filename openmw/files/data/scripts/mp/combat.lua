@@ -183,6 +183,11 @@ end
 function combat.onSelfBlow(data, now)
     if type(data) ~= 'table' then return end
     now = now or core.getRealTime()
+    -- Finding 2061: the words of a critical blow belong to the blow that landed, not to our own engine's roll.
+    local crit = data.ok ~= false and tonumber(data.crit) or 0
+    if crit % 2 == 1 then
+        pcall(function() deps.playerFn():sendEvent('MP_ScriptMessage', { text = core.getGMST('sTargetCriticalStrike') }) end)
+    end
     local obj
     if data.ref ~= nil or data.net ~= nil or data.pid ~= nil then -- finding 1918
         obj = deps.struckBody and deps.struckBody(data) or nil
@@ -195,7 +200,7 @@ function combat.onSelfBlow(data, now)
     local okV, isValid = pcall(function() return obj:isValid() end)
     if not (okV and isValid) then return end
     if data.ok ~= false then -- OT3-1167: the peer's hit is the one HitOnMe follows
-        pcall(function() obj:sendEvent('mpBlowLanded', {}) end)
+        pcall(function() obj:sendEvent('mpBlowLanded', { critical = crit >= 2 or nil }) end)
         contact.hits = (contact.hits or 0) + 1
         return
     end

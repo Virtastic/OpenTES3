@@ -395,8 +395,9 @@ return guard.script({
                     if attack.attacker and okn and tostring(who):lower():sub(1, 10) == 'generated:'
                         and (attack.sourceType == 'melee' or attack.sourceType == 'ranged') then
                         local okW, arm = pcall(function() return attack.weapon and attack.weapon.recordId end)
+                        local okC, crit = pcall(function() return require('openmw.mp').takeCriticalBlow(attack.attacker, self.object) end) -- finding 2061
                         core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true, -- and (finding 1896):
-                            victim = self.object, with = { attack.ammo or false, okW and arm or false } })
+                            victim = self.object, with = { attack.ammo or false, okW and arm or false }, crit = okC and crit or nil })
                     end
                     -- OT3-164: a story actor takes no damage from a player's avatar without a
                     -- licence for it (the server's StoryLicense, mapped by combat.lua). Returning

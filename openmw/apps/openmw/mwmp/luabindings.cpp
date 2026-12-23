@@ -2151,6 +2151,12 @@ namespace MWMP
             const ESM::Position& pos = self.ptr().getRefData().getPosition();
             return pos.pos[0] == x && pos.pos[1] == y && pos.pos[2] == z && !hasMagicHitsFor(self.id());
         };
+        // Finding 2061 (peer): the cues of a critical blow of `by` on `victim` (1 the words, 2 the sound), once; 0 = none.
+        api["takeCriticalBlow"] = [](const sol::object& by, const sol::object& victim) -> int {
+            if (!by.is<MWLua::Object>() || !victim.is<MWLua::Object>())
+                return 0;
+            return takeCriticalBlow(by.as<MWLua::Object>().id(), victim.as<MWLua::Object>().id());
+        };
         // OT3-1063 finding 294: an avatar's arrows stuck in actors since the last call (peer):
         // { {victim = GObject, item = record id}, ... }.
         api["takeStuckArrows"] = [](sol::this_state state, const sol::object& obj) {

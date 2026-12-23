@@ -324,7 +324,11 @@ namespace MWMechanics
             {
                 static const float fCombatKODamageMult = gmst.find("fCombatKODamageMult")->mValue.getFloat();
                 damage *= fCombatKODamageMult;
-                if (!knockedDown)
+                // Finding 2061: an arrow has the sound without the words (Npc::hit).
+                if (!knockedDown && MWMP::isAvatar(attacker.getCellRef().getRefNum()))
+                    MWMP::noteCriticalBlow(attacker.getCellRef().getRefNum(), victim.getCellRef().getRefNum(),
+                        MWMP::Critical_Sound);
+                if (!knockedDown && !(attacker == getPlayer() && MWMP::isPuppet(victim.getCellRef().getRefNum())))
                     MWBase::Environment::get().getSoundManager()->playSound3D(
                         victim, ESM::RefId::stringRefId("critical damage"), 1.0f, 1.0f);
             }

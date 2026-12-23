@@ -463,6 +463,16 @@ namespace MWMP
         std::string mItem;
     };
     void recordStuckArrow(ESM::RefNum avatar, ESM::RefNum victim, std::string item);
+    /** Finding 2061 (peer): `avatar` struck `victim` before they had seen it, a critical blow. companion.lua takes it with
+     *  the roll of that blow and the owner's page gives the original's words and sound. takeCriticalBlow: the cues, 0 =
+     *  an ordinary blow; asked once per blow. */
+    enum CriticalCue
+    {
+        Critical_Words = 1,
+        Critical_Sound = 2,
+    };
+    void noteCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim, int cues);
+    int takeCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim);
     std::vector<StuckArrow> takeStuckArrowsFor(ESM::RefNum avatar);
     /** OT3-1063 finding 532 (peer): an avatar's on-strike enchantment on an actor whose blow may be
      *  withheld for a fork (mwmp/strikehold.hpp), not applied: avatars.lua hands it to combat.lua

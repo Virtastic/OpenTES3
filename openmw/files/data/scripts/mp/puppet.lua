@@ -1309,7 +1309,8 @@ return guard.script(waking({
         -- OT3-1167: THE PEER ROLLED OUR BLOW ON THIS BODY AS A HIT (SelfBlow ok=true, routed here by
         -- combat.lua). A client-class script on this puppet now sees HitOnMe <weapon>, the peer's
         -- verdict instead of this engine's own roll (landedOnly: OnPCHitMe was set at the swing).
-        mpBlowLanded = function()
+        mpBlowLanded = function(data)
+            if data and data.critical then pcall(function() core.sound.playSound3d('critical damage', self) end) end -- finding 2061
             if not swungObject or core.getRealTime() - swungAt > BLOW_VERDICT_S then return end
             local id = swungObject
             swungLeft = swungLeft - 1

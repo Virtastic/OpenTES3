@@ -4645,7 +4645,8 @@ local eventHandlers = {
                 for pid, q in pairs(puppets) do
                     if data.victim and q.obj and q.obj:isValid() and q.obj.id == data.victim.id then said = { pid = pid } break end
                 end
-                mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true, ref = said.ref, net = said.net, pid = said.pid })
+                mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true, ref = said.ref, net = said.net, pid = said.pid,
+                    crit = data.ok == true and (tonumber(data.crit) or 0) > 0 and data.crit or nil }) -- finding 2061
                 if data.ok == true then combat.noteStrike(data.victim, id, p.obj, data.with) end -- finding 1896
                 return
             end

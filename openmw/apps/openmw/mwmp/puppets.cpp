@@ -1374,6 +1374,43 @@ namespace MWMP
         stuckArrows().push_back({ avatar, { victim, std::move(item) } });
     }
 
+    namespace
+    {
+        struct CriticalBlow
+        {
+            ESM::RefNum mAvatar;
+            ESM::RefNum mVictim;
+            int mCues;
+        };
+        std::vector<CriticalBlow>& criticalBlows()
+        {
+            static std::vector<CriticalBlow> v;
+            return v;
+        }
+    }
+
+    void noteCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim, int cues)
+    {
+        auto& q = criticalBlows();
+        if (q.size() >= 64) // nobody took them: a victim without the script
+            q.erase(q.begin());
+        q.push_back({ avatar, victim, cues });
+    }
+
+    int takeCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim)
+    {
+        auto& q = criticalBlows();
+        for (auto it = q.begin(); it != q.end(); ++it)
+        {
+            if (it->mAvatar != avatar || it->mVictim != victim)
+                continue;
+            const int cues = it->mCues;
+            q.erase(it);
+            return cues;
+        }
+        return 0;
+    }
+
     std::vector<StuckArrow> takeStuckArrowsFor(ESM::RefNum avatar)
     {
         std::vector<StuckArrow> out;

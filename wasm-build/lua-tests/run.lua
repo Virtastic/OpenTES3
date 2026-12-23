@@ -18921,14 +18921,38 @@ do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua hands SelfBlow to combat.lua', gl:find('MP_SelfBlow = function(data)\n        combat.onSelfBlow(data)', 1, true) ~= nil)
   check('global.lua sends an avatar\'s rolled blow to its owner as AvatarBlow',
-    gl:find("mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true, ref = said.ref, net = said.net, pid = said.pid })", 1, true) ~= nil)
+    gl:find("mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true, ref = said.ref, net = said.net, pid = said.pid,", 1, true) ~= nil)
+  -- Finding 2061: "critical" was said and heard by our own engine's roll, though the blow that lands is the peer's.
+  do
+    local words, told = {}, {}
+    local coreWas = package.loaded['openmw.core'].getGMST
+    package.loaded['openmw.core'].getGMST = function(id) return id end
+    local bandit = { isValid = function() return true end, sendEvent = function(_, ev, d) told[#told + 1] = ev .. (d and d.critical and '!' or '') end }
+    combat.init({ playerFn = function() return { id = 'me', sendEvent = function(_, ev, d) words[#words + 1] = ev .. ':' .. tostring(d.text) end } end,
+      ownIdFn = function() return 1 end, struckBody = function() return bandit end })
+    combat.onSelfBlow({ ok = true, net = 1, crit = 3 }, 90)
+    check('finding 2061: a blade from behind: the words on our screen, the sound on the body',
+      words[1] == 'MP_ScriptMessage:sTargetCriticalStrike' and told[1] == 'mpBlowLanded!', table.concat(words, ',') .. ' ' .. table.concat(told, ','))
+    combat.onSelfBlow({ ok = true, net = 1, crit = 2 }, 91) -- an arrow
+    combat.onSelfBlow({ ok = true, net = 1 }, 92)
+    combat.onSelfBlow({ ok = false, net = 1, crit = 3 }, 93)
+    check('finding 2061: an arrow has the sound alone, an ordinary blow and a miss neither',
+      #words == 1 and table.concat(told, ',') == 'mpBlowLanded!,mpBlowLanded!,mpBlowLanded,mpBlowMissed', #words .. ' ' .. table.concat(told, ','))
+    package.loaded['openmw.core'].getGMST = coreWas
+  end
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   local at = cp:find("core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true,", 1, true)
-  check('finding 1896: ...whom it struck and with what', cp:find("victim = self.object, with = { attack.ammo or false, okW and arm or false } })", 1, true) ~= nil
+  check('finding 1896: ...whom it struck and with what', cp:find("victim = self.object, with = { attack.ammo or false, okW and arm or false }, crit = okC and crit or nil })", 1, true) ~= nil
     and gl:find('combat.noteStrike(data.victim, id, p.obj, data.with)', 1, true) ~= nil)
   local veto = cp:find("local verdict = fr.decide(info)", 1, true)
   check('companion.lua says every avatar blow it is hit by, before any story or fork veto', at ~= nil and veto ~= nil and at < veto)
   local cc = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
+  do
+    local np = io.open('./openmw/apps/openmw/mwclass/npc.cpp'):read('*a')
+    check('finding 2061: on a copy the engine says nothing of its own; the simulator notes the critical blow for the owner',
+      np:find('if (ptr == MWMechanics::getPlayer() && !cosmetic)', 1, true) ~= nil and np:find('if (healthdmg && !cosmetic)', 1, true) ~= nil
+      and np:find('MWMP::noteCriticalBlow(', 1, true) ~= nil and cc:find('MWMP::noteCriticalBlow(', 1, true) ~= nil)
+  end
   local h2h = cc:find('void getHandToHandDamage', 1, true)
   local skip = cc:find('if (attacker == getPlayer() && MWMP::isPuppet(victim.getCellRef().getRefNum()))\n            return;', h2h, true)
   local snd = cc:find('Hand To Hand Hit', h2h, true)
