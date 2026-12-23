@@ -1735,6 +1735,7 @@ function omwStateDump(s){
        if (!m || !(now - m.b < DAYS)) { localStorage.removeItem(k); return; }
        if (!m.end && (alive ? alive[k] : m.tab !== tab && now - m.b < 600000)) return; // it still runs
        localStorage.removeItem(k); gone.push(m);
+       if (!m.end && !m.h && m.w !== 'menu' && m.w !== 'stopped') window.__omwRunKilled = m.o ? 1 : 0; // finding 2079: with the game on the screen
      });
      gone.sort(function(a, b){ return b.b - a.b; }).slice(0, SAY).forEach(function(m){ say(m, now); });
    }
@@ -3030,6 +3031,23 @@ function omwPinnedUserSettings(txt, webgpu){
     out.push(line);
   });
   return { txt: out.join('\n'), removed: removed };
+}
+var OMW_VIEW_MAX = 24576; // the highest tier's viewing distance; the slider in Options ends there too (viewdistancecap2079.test.ts)
+function omwSavedView(txt, tierVd, killed){
+  // Finding 2079: the Options slider went to 81920 units, ten cells on every side: a load then reads 960 cells where the high
+  // tier reads 80, and the saved value was used at every later start, so a tab that died of it died again. A saved value ends
+  // at the highest tier's, and one above this tier's goes when the browser killed the last run. What the tier writes itself
+  // is not in this file and is never touched.
+  var was = 0, out = String(txt || '').split('\n').filter(function(line){
+    var m = /^\s*viewing distance\s*=\s*(\S+)\s*$/.exec(line), v = m ? parseFloat(m[1]) : 0;
+    if (!(v > OMW_VIEW_MAX || (killed && v > tierVd))) return true;
+    was = v; return false;
+  });
+  if (!was) return { txt: String(txt || ''), was: 0, now: 0 };
+  var now = killed ? 0 : OMW_VIEW_MAX, at = -1; // 0: the tier's own
+  if (now) out.forEach(function(line, i){ if (at < 0 && /^\s*\[Camera\]\s*$/.test(line)) at = i; });
+  if (at >= 0) out.splice(at + 1, 0, 'viewing distance = ' + now); else now = 0;
+  return { txt: out.join('\n'), was: was, now: now };
 }
 function omwCacheExpiryLine(search){
   var m = /[?&]cacheexpiry=(\d{1,3})(?:&|#|$)/.exec(String(search || ''));
@@ -7080,6 +7098,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    }
                  }
                } catch(e){ append('[cfg pin err] '+e,'err'); }
+               // Finding 2079: a saved viewing distance no tier has, or one the last run died with.
+               try {
+                 var ucfgV = __userRoot + '/config/openmw/settings.cfg';
+                 if (FS.analyzePath(ucfgV).exists) {
+                   var view = omwSavedView(FS.readFile(ucfgV, {encoding:'utf8'}), Number(TIER.vd), window.__omwRunKilled === (window.__omwMPEnabled ? 1 : 0));
+                   if (view.was) {
+                     FS.writeFile(ucfgV, view.txt);
+                     append('[cfg] saved viewing distance ' + view.was + ' -> ' + (view.now || 'the tier\'s ' + TIER.vd));
+                   }
+                 }
+               } catch(e){ append('[cfg view err] '+e,'err'); }
                // OT3-278: ONLINE, THE ACTORS PROCESSING RANGE HAS A FLOOR. The engine's rest check
                // (actors.cpp enemies nearby) and which peer-moved NPCs are drawn both read it, so a
                // player who lowered it in Options could rest beside a hostile just outside the
