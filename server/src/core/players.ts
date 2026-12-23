@@ -446,6 +446,8 @@ export interface Player {
   invLeft?: Map<string, { n: number; at: number }>;
   /** OT3-574: items whose stolen marks dropped lately (lowercase id -> ms), stolen.ts noteUnstolen. */
   unstolenAt?: Map<string, number>;
+  /** Finding 1957: when the list of stolen marks was last full: the pack may hold stolen things it does not name. */
+  stolenFullAt?: number;
   /** OT3-278: items the SERVER already put in the doc (a container take, a pickup), by record
    *  id: the client's own report of the same acquisition (PlayerItemAcquired) is absorbed here
    *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */

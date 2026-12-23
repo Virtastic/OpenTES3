@@ -57,7 +57,7 @@ import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
 import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, sendAvatarRefresh, setRepairTalkProbe, recentlyLeft, sendEffectsToPeer, spendLeft, stampItemStates, vampireChanged } from './core/playerstate';
-import { UNSTOLEN_GRACE_MS, type StolenEntry } from './core/stolen';
+import { MAX_STOLEN, UNSTOLEN_GRACE_MS, type StolenEntry } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState, absGameHours } from './core/worldstate';
 import { Combat } from './core/combat';
@@ -508,7 +508,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.evidenceChest = (cellKey, refKey) => contentTable.isEvidenceChest(cellKey, refKey); // OT3-574
   world.wasStolen = (player, itemId) => { // OT3-574: the registry (OT3-505), or a mark just dropped
     const lc = itemId.toLowerCase();
-    if (playerStore.getCached(player.charId)?.stolen?.some((e) => e.item.toLowerCase() === lc)) return true;
+    const marks = playerStore.getCached(player.charId)?.stolen;
+    if (marks?.some((e) => e.item.toLowerCase() === lc)) return true;
+    // Finding 1957: a full list names only some of it. What is filed still comes off the character's own pack into their own chest.
+    if ((marks?.length ?? 0) >= MAX_STOLEN || Date.now() - (player.stolenFullAt ?? -Infinity) <= UNSTOLEN_GRACE_MS) return true;
     const at = player.unstolenAt?.get(lc);
     return at !== undefined && Date.now() - at <= UNSTOLEN_GRACE_MS;
   };

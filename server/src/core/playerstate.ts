@@ -48,7 +48,7 @@ import { castCheck } from './castcheck';
 import { progressCheck, INCREASES_PER_LEVEL, PROGRESS_STEP } from './progresscheck';
 import { refusals } from './refusals';
 import { triageLevel } from './triage';
-import { noteUnstolen, parseStolen } from './stolen';
+import { MAX_STOLEN, noteUnstolen, parseStolen } from './stolen';
 import { guardedTimeout } from './beat';
 
 const MAX_RECORD_ID = 64;
@@ -1598,6 +1598,7 @@ function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (!list) return false;
   ctx.store.update(player.charId, (doc) => {
     noteUnstolen((player.unstolenAt ??= new Map()), doc.stolen, list); // OT3-574
+    if (Math.max(list.length, doc.stolen?.length ?? 0) >= MAX_STOLEN) player.stolenFullAt = Date.now(); // finding 1957
     if (list.length) doc.stolen = list; else delete doc.stolen;
   });
   return true;
@@ -2301,7 +2302,7 @@ export function settleHeldInventory(ctx: StateCtx, player: Player): boolean {
 // and a drop or put debits it first (server.ts), so it funds at most one transfer and only one
 // that lands within the window. A count that comes back in a later declaration is taken off it.
 export const LEFT_GRACE_MS = 5_000;
-const MAX_LEFT_IDS = 256;
+const MAX_LEFT_IDS = MAX_INVENTORY; // finding 1957: an arrest or a full bag set down takes off as many kinds as a pack holds
 
 function noteLeft(player: Player, before: ReadonlyMap<string, number>, out: readonly { id: string; n: number }[], nowMs: number,
   held: ReadonlyMap<string, number> = before): void {
