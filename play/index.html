@@ -11362,15 +11362,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     gb.addEventListener('click', function(e){ e.preventDefault(); });
     hb.addEventListener('click', function(){ dnHelp(); });
   })();
-  // G / H while down (physical keys, omwKeyRoute), in the capture phase like the Enter/O keys below (the engine never sees them).
+  // G / H while down (omwKeyRoute), in the capture phase like the Enter/O keys below (the engine never sees them).
   window.addEventListener('keydown', function(e){
     if (!dnSelf() || e.ctrlKey || e.metaKey || e.altKey) return;
     var t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     var k = omwKeyRoute(e, { downed: true });
-    if (k === 'giveup'){ e.preventDefault(); e.stopImmediatePropagation(); dn.keyG = true; dnHoldPress(dn.give, performance.now()); }
+    if (k === 'giveup'){ e.preventDefault(); e.stopImmediatePropagation(); dn.keyG = e.code || 'g'; dnHoldPress(dn.give, performance.now()); }
     else if (k === 'help' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); dnHelp(); }
   }, true);
-  window.addEventListener('keyup', function(e){ if (e.code ? e.code === 'KeyG' : (e.key || '').toLowerCase() === 'g'){ if (dn.keyG) dnGiveRelease(); dn.keyG = false; } }, true);
+  window.addEventListener('keyup', function(e){ if (dn.keyG && dn.keyG === (e.code || 'g')){ dnGiveRelease(); dn.keyG = false; } }, true);
   window.addEventListener('blur', function(){ dn.keyG = false; dn.btnG = false; dn.gPtr = null; });
 
   // ---- part 3: everyone else's view of a downed player ----
@@ -12180,7 +12180,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function omwKeyLabel(code){ return String(code || '').replace(/^(Key|Digit)/, ''); }
   function omwKeyRoute(e, s){
     var code = e.code || '', key = String(e.key || '').toLowerCase();
-    function is(c, ch){ return code ? code === c : key === ch; }
+    // Finding 1738: the texts name these keys by letter, so the printed letter counts: on a German keyboard Y is
+    // the key at KeyZ. The position counts only where the keyboard gives no Latin letter (Cyrillic, Greek).
+    function is(c, ch){ return !code || /^[a-z]$/.test(key) ? key === ch : code === c; }
     // The Social key (above). Without e.code only the default O can be told by its character.
     var socialCode = omwSdlKeyCode(s.socialKey);
     function isSocial(){ return !!socialCode && (code ? code === socialCode : (socialCode === 'KeyO' && key === 'o')); }
