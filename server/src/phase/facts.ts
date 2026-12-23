@@ -508,6 +508,11 @@ function layDelta(body: Record<string, unknown>, r: string, items: Record<string
 }
 type Body = Record<string, unknown>;
 
+/** Finding 1473: does this character have a copy of the ref to themselves, alive? */
+function ownCopy(cellKey: string, f: Fact | undefined): boolean {
+  return layersOf(f).some((l) => (l.t === 'forked' && !l.fell) || (l.t === 'moved' && (l.cell !== cellKey || l.id !== undefined || l.here === true)));
+}
+
 /** Lays `facts` over a cellStateBody-shaped body, in place. No facts: the body is untouched
  *  (byte-identical to the base frame). */
 export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined, arrivals?: readonly ArrivalRow[],
@@ -564,6 +569,9 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
       case 'forked': break; // OT3-269: the viewer sees their copy of the actor, puppeting the variant
     }
   }
+  // Finding 1473: who has a copy of their own (it walks with them, they fight it, a quest set it down) has it alive, whatever became
+  // of the one everybody shares. The page has one object for both: named among the dead, theirs fell dead beside them.
+  for (const r of refs) if (deaths.has(r) && ownCopy(cellKey, facts[r])) { deaths.delete(r); corpses = true; }
   // Finding 1460: hidden here because it is in another cell. The client has ONE object for it, and that one may walk
   // beside the player already: "not here" must not switch it off there (objects.lua).
   const away = refs.filter((r) => farCell(cellKey, facts[r]) !== undefined && disabled.has(r));
