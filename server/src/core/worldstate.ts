@@ -227,10 +227,23 @@ const MAX_MEMBER_VARS_PER_CELL = 2000;
 // trimmed, least essential first, and logged. 60k leaves the envelope and the rest of the
 // event some room under the ceiling.
 export const CELL_STATE_NODE_BUDGET = 60_000;
-function memberVarEntries(doc: CellDoc): number {
+/** Finding 2153: what of a place's script values goes out. One value over the cap (an actor who walked in with five into a place
+ *  that held 1,999) and NONE went, without a word: after a restart of the simulator every script there began from nothing.
+ *  Now the cap's worth goes, whole rows, the game's own people and things (`c:`) before creatures made on the way. */
+function memberVarsToSend(doc: CellDoc, cellKey: string): CellDoc['memberVars'] {
+  const rows = Object.entries(doc.memberVars ?? {});
   let n = 0;
-  for (const vars of Object.values(doc.memberVars ?? {})) n += Object.keys(vars).length;
-  return n;
+  for (const [, vars] of rows) n += Object.keys(vars).length;
+  if (n <= MAX_MEMBER_VARS_PER_CELL) return doc.memberVars;
+  const out: NonNullable<CellDoc['memberVars']> = {};
+  let sent = 0;
+  for (const own of [true, false]) for (const [ref, vars] of rows) {
+    const k = Object.keys(vars).length;
+    if (ref.startsWith('c:') !== own || sent + k > MAX_MEMBER_VARS_PER_CELL) continue;
+    out[ref] = vars; sent += k;
+  }
+  log('warn', 'world.cell_vars_trimmed', { cellKey, values: n, sent, cap: MAX_MEMBER_VARS_PER_CELL });
+  return out;
 }
 // A single barter window cannot move more gold than the richest vendor in the game holds many
 // times over. This does not stop a player selling honestly; it bounds GRIEFING -- a negative
@@ -737,10 +750,9 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
     ...(doc.awayActors && Object.keys(doc.awayActors).length > 0 ? { away: { ...doc.awayActors } } : {}),
     ...(doc.visitors && Object.keys(doc.visitors).length > 0 ? { visitors: { ...doc.visitors } } : {}),
   };
-  // Bounded like placed/deleted; past the cap the cell simply sends none.
   if (withMemberVars) {
     // Finding 818: without what is no longer filed (a skull's "already moved"): old rows would reach every new sim peer.
-    const saved = memberVarEntries(doc) <= MAX_MEMBER_VARS_PER_CELL ? doc.memberVars : undefined;
+    const saved = memberVarsToSend(doc, cellKey);
     const mv: Record<string, Record<string, number>> = { ...(waits ? waits(cellKey, saved) : saved) };
     // OT3-1063 (finding 185): a client-class script's locals in the SHARED record are the sim peer's
     // dummy run from before OT3-792 (live 2026-11-16..28; hircine2Script speech 11 polls a box that
@@ -6104,12 +6116,9 @@ export class WorldState {
     if (vars !== undefined) {
       const to = await this.cells.get(toCell);
       const there = (to.memberVars ??= {});
-      let total = 0;
-      for (const v of Object.values(there)) total += Object.keys(v).length;
-      if (!cellMapFull(there, refKey, toCell, 'memberVars', 'actor_cell_change', total)) {
-        there[refKey] = { ...(there[refKey] ?? {}), ...vars };
-        this.cells.markDirty(toCell);
-      }
+      // Finding 2153: whatever that cell holds already. They exist, so nothing grows, and with no room they were lost here.
+      there[refKey] = { ...(there[refKey] ?? {}), ...vars };
+      this.cells.markDirty(toCell);
       // Left behind either way: in the cell it left, the row only ever rewinds it.
       delete from.memberVars![refKey];
       this.cells.markDirty(fromCell);

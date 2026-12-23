@@ -936,6 +936,13 @@ export class CellStore {
     return this.cache.get(cellKey);
   }
 
+  /** Finding 2153: does any loaded cell have this runtime object? Its row can stay behind in the cell it left (a crossing report that
+   *  was refused, a full cell on the other side) while its values are filed where it is. */
+  placedInLoaded(refKey: string): boolean {
+    for (const d of this.cache.values()) if (d.placed[refKey] !== undefined) return true;
+    return false;
+  }
+
   /** OT3-723: a cell's `enabled` rows (the world's base: Startup, a world script) WITHOUT loading
    *  the cell into the cache: the cached doc's when it is loaded, else read from its row and kept
    *  (only the rows, never the doc) until the cell is next loaded or written. undefined = none.

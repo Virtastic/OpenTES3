@@ -22,7 +22,7 @@ import { INPUT_DRIVING_MS } from './players';
 const PEER_MEMBER_TTL_MS = 10 * 60_000; // backlog 196: how long a peer-written member var stays "peer-owned" in memory
 import { cellsAround, cellsVisible } from './movement';
 import { partyNear } from '../phase/partyphase';
-import { cellMapFull, type CellStore, type FactionState } from '../persist/cellstore';
+import { cellMapFull, MAX_KEYS_PER_CELL, type CellStore, type FactionState } from '../persist/cellstore';
 import type { OpenMenu, PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { calendarAfter, daysPassed } from './worldtime';
 import { guardedTimeout } from './beat';
@@ -3227,8 +3227,14 @@ export class Quests {
     const own = vars[ref.key] ?? {};
     // Capped on STORE, not only on send (worldstate.ts drops the whole map from the snapshot
     // past the cap): a doc that kept growing was still persisted and still too big to ship.
-    let total = 0;
-    for (const v of Object.values(vars)) total += Object.keys(v).length;
+    const count = (): number => Object.values(vars).reduce((n, v) => n + Object.keys(v).length, 0);
+    let total = count();
+    if (!(name in own) && total >= MAX_KEYS_PER_CELL) { // finding 2153: creatures that are gone (no loaded cell has their row) take no room from a quest
+      const gone = Object.keys(vars).filter((k) => k.startsWith('n:') && k !== ref.key && !this.ctx.cells.placedInLoaded(k));
+      for (const k of gone) delete vars[k];
+      if (gone.length > 0) { this.ctx.cells.markDirty(cellKey); log('info', 'world.cell_vars_swept', { cellKey, gone: gone.length, had: total }); }
+      total = count();
+    }
     // OT3-452: a refused store leaves the doc as it was (it used to leave an empty row for the
     // ref, unmarked, which the next cell-state send carried).
     if (cellMapFull(own, name, cellKey, 'memberVars', by, total)) return;
