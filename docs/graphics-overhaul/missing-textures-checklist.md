@@ -1,7 +1,8 @@
 # "Textures and meshes do not load": the causes, and how to read the live log on 26 December
 
 Counted on 2026-12-22 on the live log of build 8093645c, 2026-12-10 to 22: 1,033 page sessions, 310 of them drew on
-WebGPU. Totals only. Players = addresses. "Unrun" = the scenario has not been run on a build with the fix.
+WebGPU. Totals only. Players = addresses. "Unrun" = the scenario has not been run on a build with the fix
+(state of 23 December, 15:15 UTC).
 
 ## 1. After the release: is it over?
 
@@ -44,19 +45,19 @@ for k, v in sorted(c.items()): print(*k, v)'
 
 | what the player saw | live by default | log line | sessions (players) | fix | proof |
 |---|---|---|---|---|---|
-| explored cells missing on the world map | yes | `[gpu] wgsl miss:` without a name, `e99c0390334dd4ab`, `089591c421cc5b5a` | 272 (246) | OT3-2081 | webgpu-wgsl.test.ts; s2003 unrun |
-| things invisible all session: enchanted gear, items on the inventory figure | yes | `[gpu] wgsl miss: compatibility/objects.*` | 15 | OT3-1800, 1834; 1801 draws with the nearest shader; 1787 goes to WebGL2 | today's list has all 5 shaders they missed; s1711 unrun |
-| almost the whole world missing | on browsers without `EXT_clip_control` | the same, 8 at once | 4 (3) | OT3-1835 | 6 of the 8 are our shaders with reversed depth off; renderer-select.test.ts |
-| the world undrawn after a change under Options | after that change | the same, 6 to 22 at once, `sky.vert` among them | 3 (1) | OT3-1794 | 10 shaders match per-pixel lighting off; `sky.vert` changes only with clustered lighting; webgpupins.test.ts |
-| every texture black | on GPUs without S3TC | only `missing-feature:texture-compression-bc` | 45 (19) | OT3-1151 (663) | nos3tc.test.ts |
-| no ground, houses or people outdoors in rain, storm, overcast or a moonless night | on WebGL2 | none | not countable: 98 sessions had a picture on WebGL2 | OT3-2909 (1678) | shadowsamplerdepth1678.test.ts; s2205 unrun |
-| book pages and some mod textures missing on WebGL2 | yes | `Compressed osg::Image not a power of two` | 16 (16) | OT3-1983 (664) | nos3tc.test.ts |
+| explored cells missing on the world map | yes | `[gpu] wgsl miss:` without a name, `e99c0390334dd4ab`, `089591c421cc5b5a` | 272 (246) | OT3-2081 | webgpu-wgsl.test.ts; s2003 passed on 60271e3a |
+| things invisible all session: enchanted gear, items on the inventory figure | yes | `[gpu] wgsl miss: compatibility/objects.*` | 15 | OT3-1800, 1834; 1801 draws with the nearest shader; 1787 goes to WebGL2 | today's list has all 5 shaders they missed; s2224 (1681) puts one thing of each kind of material on, unrun |
+| almost the whole world missing | on browsers without `EXT_clip_control` | the same, 8 at once | 4 (3) | OT3-1835 | 6 of the 8 are our shaders with reversed depth off; renderer-select.test.ts; s1999 unrun |
+| the world undrawn after a change under Options | after that change | the same, 6 to 22 at once, `sky.vert` among them | 3 (1) | OT3-1794 | 10 shaders match per-pixel lighting off; `sky.vert` changes only with clustered lighting; webgpupins.test.ts; s1715 unrun |
+| every texture black | on GPUs without S3TC | only `missing-feature:texture-compression-bc` | 45 (19) | OT3-1151 (663) | nos3tc.test.ts; s2148 passed on 60271e3a (verdict 663; the run was red for its harness) |
+| no ground, houses or people outdoors in rain, storm, overcast or a moonless night | on WebGL2 | none | not countable: 98 sessions had a picture on WebGL2 | OT3-2909 (1678) | shadowsamplerdepth1678.test.ts; s2205 failed on the old build as it must, unrun with the fix |
+| book pages and some mod textures missing on WebGL2 | yes | `Compressed osg::Image not a power of two` | 16 (16) | OT3-1983 (664) | nos3tc.test.ts; s2224 (664), both renderers, unrun |
 | things arriving late, freezes | yes | `[sfs] slow read` | 53 (22) | OT3-1921, 1922, 1677, 2020, 2021 (660, 661, 666, 667, 668) | host tests |
-| the inventory figure on the wrong skeleton | returning players | `Can't find attachment node Tail` | 6 (3) | OT3-2042 (669) | restoredfigure.test.ts; s1911 unrun |
-| no picture, then WebGL2 | very large canvas | `exceeded maximum texture size` | 2 | OT3-1799, 1892, 1822 | canvasoneowner.test.ts; s1712 unrun |
-| the picture froze, then WebGL2 | rare | `[gpu] device lost reason=` | 5 | OT3-2254, 2437 to 2442 (1043, 1310 to 1315) | gpuloss, gpuladder tests; s2135 unrun |
-| the same at the start, Chrome on Linux with an NVIDIA card | rare | `Requested allocation size (..) is smaller than the image requires` | 1 | OT3-1823 (the browser's own canvas size; the page takes a height it can) | gpuloss.test.ts |
-| purple textures, error markers after a lost connection | rare | `Error loading`, `Failed to load` | 0 | OT3-2579 (1350), 1995 (665) | cutoffimages, skeletoncache tests |
+| the inventory figure on the wrong skeleton | returning players | `Can't find attachment node Tail` | 6 (3) | OT3-2042 (669) | restoredfigure.test.ts; s1911 passed on fa9f1157 |
+| no picture, then WebGL2 | very large canvas | `exceeded maximum texture size` | 2 | OT3-1799, 1892, 1822 | canvasoneowner.test.ts; s1712 passed on 60271e3a |
+| the picture froze, then WebGL2 | rare | `[gpu] device lost reason=` | 5 | OT3-2254, 2437 to 2442 (1043, 1310 to 1315) | gpuloss, gpuladder tests; s1997 and s2135 unrun |
+| the same at the start, Chrome on Linux with an NVIDIA card | rare | `Requested allocation size (..) is smaller than the image requires` | 1 | OT3-1823 (the browser's own canvas size; the page takes a height it can) | gpuloss.test.ts; no scenario: this machine has no such card |
+| purple textures, error markers after a lost connection | rare | `Error loading`, `Failed to load` | 0 | OT3-2579 (1350), 1995 (665) | cutoffimages, skeletoncache tests; no scenario, nobody live had it |
 | grass as huge shards | no | `[gpu] wgsl miss: compatibility/groundcover` | 0 | OT3-2494 (1351) | grassinstances.test.ts |
 | a flame's neighbour in the wrong material | yes | none | not countable | OT3-2367 | host test |
 

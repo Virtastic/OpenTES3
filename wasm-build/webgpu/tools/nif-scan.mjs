@@ -34,7 +34,7 @@ const TEST = [519, 513, 514, 515, 516, 517, 518, 512]; // nifloader.cpp getTestM
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d; };
 
 // meshfixes.yaml: hash -> null (every sorted blended shape) or a set of lower-case shape names
-function alphaFixes() {
+export function alphaFixes() {
   const out = new Map();
   let mesh = '', hash = '', shape = null;
   for (const l of readFileSync(join(ROOT, 'openmw', 'files', 'data', 'meshfixes', 'meshfixes.yaml'), 'utf8').split('\n')) {
