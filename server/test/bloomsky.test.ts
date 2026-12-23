@@ -40,3 +40,15 @@ test('OT3-2522: a dark trunk in front of a clear day or sunset sky stays brown; 
   assert.ok(Math.min(...low) > 5, `the setting sun: ${low.map((x) => x.toFixed(1))}`);
   assert.ok(Math.min(...moon) > 3, `the moon: ${moon.map((x) => x.toFixed(1))}`);
 });
+
+// Steps of one screen pixel read each texel of the quarter-size, unfiltered targets four times: about 100 million reads a frame at 1080p.
+test('the two blurs go one texel of the picture they read a step', opts, () => {
+  const src = readFileSync(A, 'utf8'), step = Number(/const float BLUR_STEP = ([\d.]+);/.exec(src)?.[1]);
+  for (const target of ['RT_NoMipmap', 'RT_Horizontal']) {
+    const block = new RegExp(`render_target ${target} \\{([^}]*)\\}`).exec(src)![1]!;
+    for (const side of ['width', 'height']) assert.equal(step * Number(new RegExp(`${side}_ratio = ([\\d.]+);`).exec(block)?.[1]), 1, `${target} ${side}`);
+  }
+  assert.equal(src.match(/ceil\(radius \/ BLUR_STEP\)/g)?.length, 2);
+  assert.equal(src.match(/\* BLUR_STEP \/ omw\.resolution\.xy/g)?.length, 2);
+  assert.equal(src.match(/gauss\(float\([xy]\)\*BLUR_STEP\/radius\*2\.0\)/g)?.length, 2);
+});
