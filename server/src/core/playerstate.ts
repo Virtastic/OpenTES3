@@ -3508,7 +3508,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     const kv = e?.get('key');
     const key = typeof kv === 'string' && kv.length <= 32 ? kv : undefined;
     const fx = [...(tbl(e?.get('effects'))?.values() ?? [])].map((i) => finite(i));
-    if (!key || fx.length > MAX_EFFECT_INDEXES || !fx.every((i): i is number => i !== undefined && Number.isInteger(i) && i >= 0 && i < MAX_EFFECT_INDEXES)) return false;
+    if (!key || fx.length === 0 || fx.length > MAX_EFFECT_INDEXES || !fx.every((i): i is number => i !== undefined && Number.isInteger(i) && i >= 0 && i < MAX_EFFECT_INDEXES)) return false;
     shown.push({ key, effects: fx });
   }
   // THE PEER PAYS FOR EVERY ADD. An honest client diffs ten times a second and a potion is one entry;

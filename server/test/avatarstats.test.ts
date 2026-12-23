@@ -590,6 +590,7 @@ test('finding 1860: seen again while the spell runs on: friends, the peer and a 
     assert.equal(got.id, a.playerId);
     assert.deepEqual(got.shown[0], { key: '7', effects: [1] });
   }
+  a.sendEvent('PlayerActiveSpells', { add: [], remove: [], shown: [{ key: '7', effects: [] }] }); // nothing left is a `remove`: refused
   const c = await join('Latecomer');
   const add = ((await c.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === a.playerId)).value as { add: { effects: number[]; mags: number[] }[] }).add;
   assert.deepEqual([add.length, add[0]!.effects, add[0]!.mags], [1, [1], [50]], 'the late joiner is told of the other half alone');
