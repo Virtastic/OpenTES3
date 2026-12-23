@@ -7,12 +7,14 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MW, SCEN_DIR, factsOf } from './esmfacts';
-import { doorAt, off, readEsm, type P, type Placed } from './esmrooms';
+// @ts-expect-error -- plain .mjs tool without types
+import { sub, zstr } from '../tools/esm-reader.mjs';
+import { doorAt, field, fightOf, off, readEsm, type P, type Placed } from './esmrooms';
 
 const NAME = 's2222-two-companions-on-the-road.mjs', FILE = join(SCEN_DIR, NAME);
 type Row = P & { dead?: boolean };
 interface Plan {
-  CLAIMS: Record<string, string>; HALL: string; PLATES: string; CALDERA: string; TEMPLE: string; STREET: string; GUIDES: Record<'balmora' | 'caldera', string>; ITERMEREL: string; ITERMEREL_REF: number; FOE: string;
+  CLAIMS: Record<string, string>; HALL: string; PLATES: string; CALDERA: string; TEMPLE: string; STREET: string; GUIDES: Record<'balmora' | 'caldera', string>; ITERMEREL: string; ITERMEREL_REF: number; FOES: string[];
   JOB: { npc: string; topic: string; info: string; before: [string, number] }; TRAVEL: { topic: string; ask: string[]; follow: { choice: number; info: string }; wait: { choice: number; info: string } };
   AT: Record<'hallDoor' | 'hallMid' | 'hallFar' | 'platesDoor' | 'streetPlates' | 'streetHall' | 'calderaDoor' | 'calderaFar' | 'depotFar' | 'courtHall' | 'templeGate', P> & { walk: P[] };
   VIA: Record<string, string>; NEAR: number; BESIDE: number; APART: number; STAYED: number; SOLO_MS: number; LAST_MS: number; timeoutMs: number;
@@ -38,7 +40,7 @@ test('s2222: what counts as coming along, as left behind and as a fight', { skip
   p.foundAgain({ before: me, row: { x: 900, y: 0, z: 0 }, me: far }); // on the way to their player
   assert.throws(() => p.foundAgain({ before: me, row: { x: -900, y: 0, z: 0 }, me: far }), /they stood at/);
   assert.throws(() => p.foundAgain({ before: me, row: null, me: far }), /gone/);
-  const hits = p.hitsOn(['L@0x1[x]:\t[mp] hit on peer: scamp by calvus horatius ok=true health=4', '[mp] hit on peer: Generated:0x10 by scamp ok=true'], 'scamp');
+  const hits = p.hitsOn(['L@0x1[x]:\t[mp] hit on peer: kwama forager by calvus horatius ok=true health=4', '[mp] hit on peer: Generated:0x10 by kwama forager ok=true'], p.FOES[0]!);
   assert.deepEqual(hits, ['calvus horatius']);
   const how = (s: Parameters<Plan['fought']>[0]) => p.fought(s)[0];
   assert.equal(how({ who: 'calvus horatius', end: 'dead', hits, others: ['itermerel'] }), 'ok');
@@ -46,7 +48,8 @@ test('s2222: what counts as coming along, as left behind and as a fight', { skip
   assert.equal(how({ who: 'itermerel', end: 'dead', hits: [], others: [] }), 'ok', 'his spells leave no line');
   assert.equal(how({ who: 'itermerel', end: 'dead', hits: ['ernand thierry'], others: [] }), 'skip', 'somebody else killed it');
   assert.equal(how({ who: 'itermerel', end: 'stands', hits: ['itermerel'], others: [] }), 'bad');
-  assert.equal(how({ who: 'itermerel', end: 'vanished', hits: [], others: [] }), 'skip', 'a scamp that vanished is nobody\'s kill');
+  assert.equal(how({ who: 'itermerel', end: 'vanished', hits: [], others: [] }), 'skip', 'an enemy that vanished is nobody\'s kill');
+  assert.equal(how({ who: 'itermerel', end: 'missing', hits: [], others: [] }), 'skip', 'an enemy that never came');
   const at = (t: number, hp: number | null, dead = false) => ({ t: t * 1000, row: hp === null ? null : { hp, dead } });
   assert.equal(p.endOf([at(0, 45), at(1, 45), at(2, 0, true)]), 'dead');
   assert.equal(p.endOf([at(0, 45), at(1, 20), at(2, null), at(3, null)]), 'stands', 'a gap of a second is no death');
@@ -116,4 +119,19 @@ test('s2222: the doors, the markers and the places', { skip: noData }, async () 
   for (const [at, door] of [[p.AT.calderaFar, p.AT.calderaDoor], [p.AT.depotFar, inn.depotDoor], [p.AT.hallMid, p.AT.hallDoor]] as [P, P][]) assert.ok(off(at, door) < p.NEAR - 50, 'told to wait near enough to be taken along by mistake');
   const steps = [p.AT.streetPlates, ...p.AT.walk];
   for (let i = 1; i < steps.length; i++) assert.ok(off(steps[i - 1]!, steps[i]!) > p.BESIDE && off(steps[i - 1]!, steps[i]!) < p.NEAR - 200, 'a step nobody is carried on');
+});
+
+test('s2222: the enemies attack on sight, and a companion\'s sword can hurt them', { skip: noData }, async () => {
+  const p = await plan(), { recs } = readEsm(join(MW!, 'Morrowind.esm'), [], ['CREA', 'SPEL']);
+  const spells = (id: string) => recs.get(`CREA:${id}`)!.subs.filter(([k]) => k === 'NPCS').map(([, v]) => String(zstr(v)).toLowerCase());
+  const shrugsOff = (id: string) => spells(id).some((sp) => recs.get(`SPEL:${sp}`)!.subs.some(([k, b]) => k === 'ENAM' && b.readInt16LE(0) === 98)); // 98: resist normal weapons
+  assert.ok(shrugsOff('scamp'), 'the check finds the immunity of a scamp');
+  assert.ok(p.FOES.length === 2 && p.FOES[0] !== p.FOES[1], 'two kinds: the body of the first must not be taken for the second');
+  for (const id of p.FOES) {
+    const foe = recs.get(`CREA:${id}`)!, stats = field(foe, 'NPDT');
+    assert.ok(fightOf(foe) >= 80 && !sub(foe, 'SCRI'), `the ${id} attacks on sight, and no script of its own steers it`);
+    assert.ok(!shrugsOff(id), `the combat AI rates every normal weapon 0 against the ${id}: he would use his fists, which only tire it`);
+    assert.ok(stats.readInt32LE(40) >= 20 && [0, 1, 2, 3, 4, 5].every((i) => stats.readInt32LE(68 + i * 4) <= 5), `the ${id} lasts a few blows and is no danger to a companion`);
+    assert.deepEqual(spells(id), [], `the ${id} casts nothing`);
+  }
 });

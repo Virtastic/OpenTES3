@@ -3,21 +3,21 @@
 // s2222 (findings 2104, 2105, 025, 414, 741, 745, 747): A QUEST'S ESCORT AND A HIRED SWORD GO WHERE THEIR PLAYER GOES. First two strangers, each alone
 // with theirs and at the same time (a place that only one player is in is where Calvus was lost, finding 2104):
 //   A in Balmora with Itermerel (MG_EscortScholar2): out of the Eight Plates; a Recall leaves him in the street, A comes back and he walks on; with the guild
-//     guide to Caldera; Almsivi Intervention leaves him there; "Wait here", out and in again, "Follow me"; a relog; a scamp that is A's alone.
+//     guide to Caldera; Almsivi Intervention leaves him there; "Wait here", out and in again, "Follow me"; a relog; an enemy that is A's alone.
 //   B in Mournhold with Calvus Horatius: into the Legion Depot; "Wait here for me", out and in again, "Follow me"; Recall; Almsivi Intervention; a relog.
 // Then as a party (A leads) in the guild hall of Caldera, both companions with them: the guide to Balmora; into the street; A's Recall, Itermerel left beside B;
-//   back in the hall Itermerel waits while B's Almsivi Intervention leaves Calvus; B logs in again beside A; a scamp that only the party meets.
+//   back in the hall Itermerel waits while B's Almsivi Intervention leaves Calvus; B logs in again beside A; an enemy that only the party meets, and a second one for whoever got no blow at it.
 // ONE VERDICT PER POINT (these are points, not findings; two digits after the scenario's number): 01 to 07 the escort alone, 11 to 15 the hired sword alone,
 // 21 to 25 the escort in the party, 31 to 35 the hired sword in the party.
 // "Comes along" = the server moved him (phase.escort_crossed) AND he stands near on the player's own screen. "Left behind" = neither, as in the original after
 // Recall and Intervention (finding 025), AND he is found where he was and comes along again.
 // NOT JUDGED: the door, the guide or the spell did not take the player anywhere; they were lost at an earlier point (which FAILS there); no time left; in the
-// party's fight, whoever did not get to the scamp before the other one had killed it; a scamp that vanished unhurt. A companion who is gone is never
+// party's fight, whoever did not get to the enemy before the other one had killed it; an enemy that vanished unhurt. A companion who is gone is never
 // "not judged": it FAILS the point it is found out in, also between two points (at the party, back into the hall).
 // NOT SHOWN: silt strider and boat (the guide is the same window and the same code); Itermerel's arrival (s1430); that they walk every yard: indoors a jump of
-// the player carries them, only the street of Balmora is walked. The party's scamp is the party's: a friend stands in the leader's world.
+// the player carries them, only the street of Balmora is walked. The party's enemy is the party's: a friend stands in the leader's world.
 // SEAMS (logged): guild rank, MG_StopCompetition 100, gold, health, spells and skill; PositionCell into the Eight Plates, back to Caldera, B's journey from
-// Mournhold; snapto: inside a cell; the scamps as a script's PlaceAtPC (scriptspawn:). REAL: every talk, the doors, the guide and the fares, the casts, the relogs.
+// Mournhold; snapto: inside a cell; the enemies as a script's PlaceAtPC (scriptspawn:). REAL: every talk, the doors, the guide and the fares, the casts, the relogs.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Itermerel fights (a mage, Fight 30); a script line finds Balmora's doors from the temple.
 // RETAIL DATA (with Tribunal) + managed peer + phase tables + TEST_HOOKS. Peer image with CL (OT3-3200, OT3-3201). Two clients. Stops by itself after 17 minutes.
 // Unrun at commit. server/test/s2222plan.test.ts holds the lines, doors, places and the marker to the retail data.
@@ -65,16 +65,18 @@ export const CLAIMS = {
 
 export const HALL = 'Balmora, Guild of Mages', PLATES = 'Balmora, Eight Plates', CALDERA = 'Caldera, Guild of Mages', TEMPLE = 'Mournhold, Temple Courtyard', STREET = '-3,-2';
 export const GUIDES = { balmora: 'masalinie merian', caldera: 'emelia duronia' };
-export const ITERMEREL = 'itermerel', ITERMEREL_REF = 377937, FOE = 'scamp';
+export const ITERMEREL = 'itermerel', ITERMEREL_REF = 377937;
+/** One after the other: the second comes only for whoever got no blow at the first. Small (62 and 120 long; it is put 120 from the player), and a normal weapon hurts them: a scamp shrugs those off. */
+export const FOES = ['kwama forager', 'rat'];
 export const JOB = { npc: 'ranis athrys', topic: "itermerel's notes", info: '12070206672109722296', before: ['MG_StopCompetition', 100] };
 export const TRAVEL = { topic: 'travel together', ask: ['3064612252858131527', '1439323809325864819'], follow: { choice: 1, info: '12984269792024714940' }, wait: { choice: 2, info: '3148917781602626876' } };
 /** Where players stand: where a door or a guide puts somebody down, or a knot of the cell's own path grid. */
 export const AT = {
-  hallDoor: { x: -506, y: -239, z: -128 }, hallMid: { x: 0, y: 0, z: -251 }, hallFar: { x: -256, y: -1024, z: -763 }, // the lower door, and beside the guide; +x of it is free for the scamp
+  hallDoor: { x: -506, y: -239, z: -128 }, hallMid: { x: 0, y: 0, z: -251 }, hallFar: { x: -256, y: -1024, z: -763 }, // the lower door, and beside the guide; +x of it is free for the enemy
   platesDoor: { x: -92, y: -290, z: -128 },
   streetPlates: { x: -21774, y: -12078, z: 620 }, streetHall: { x: -22067, y: -14040, z: 621 },
   walk: [{ x: -21815, y: -12455, z: 504 }, { x: -21935, y: -12844, z: 504 }], // from the Eight Plates' door, by steps that nobody is carried on
-  calderaDoor: { x: 924, y: 785, z: 240 }, calderaFar: { x: 470, y: 282, z: 144 }, // +x of it is free for the scamp
+  calderaDoor: { x: 924, y: 785, z: 240 }, calderaFar: { x: 470, y: 282, z: 144 }, // +x of it is free for the enemy
   depotFar: { x: 97, y: 224, z: -128 },
   courtHall: { x: 907, y: 217, z: 3780 }, templeGate: { x: 0, y: -4704, z: 220 },
 };
@@ -106,7 +108,7 @@ export function foundAgain({ before, row, me }) {
   // Out of doors they may be on their way to their player already.
   assert.ok(dist(before, row) <= STAYED || dist(row, me) < dist(before, me), `they stood at ${say(before)} and are at ${say(row)}`);
 }
-/** What became of the scamp. `seen`: [{ t, row }] in order. Dead only when a row said so, or when it was hurt and has been off the screen for 5 s: a missing row alone is no death. */
+/** What became of the enemy. `seen`: [{ t, row }] in order. Dead only when a row said so, or when it was hurt and has been off the screen for 5 s: a missing row alone is no death. */
 export function endOf(seen) {
   if (seen.some((x) => x.row?.dead === true)) return 'dead';
   const rows = seen.filter((x) => x.row), last = seen.at(-1);
@@ -117,12 +119,13 @@ export function endOf(seen) {
 /** The fight. `hits`: the simulator's lines about blows at the foe, by whom. ['ok' | 'bad' | 'skip', why] */
 export function fought({ who, end, hits, others }) {
   const his = hits.filter((h) => h === who).length, strangers = hits.some((h) => h !== who), said = `${his} blows by ${who}${others.map((o) => `, ${hits.filter((h) => h === o).length} by ${o}`).join('')}`;
-  if (end === 'vanished') return ['skip', `the scamp vanished without having been hurt (${said})`];
-  if (end !== 'dead') return ['bad', `the scamp still stands after ${FIGHT_MS / 1000} s (${said})`];
+  if (end === 'missing') return ['skip', 'the enemy never came'];
+  if (end === 'vanished') return ['skip', `the enemy vanished without having been hurt (${said})`];
+  if (end !== 'dead') return ['bad', `the enemy still stands after ${FIGHT_MS / 1000} s (${said})`];
   if (his > 0 || (others.length === 0 && !strangers)) return ['ok', said]; // alone: spells leave no such line, and nobody else was there
-  return ['skip', `the scamp was dead before ${who} struck it (${said})`];
+  return ['skip', `the enemy was dead before ${who} struck it (${said})`];
 }
-/** "hit on peer: scamp by calvus horatius ok=true ..." -> 'calvus horatius' */
+/** "hit on peer: rat by calvus horatius ok=true ..." -> 'calvus horatius' */
 export const hitsOn = (lines, foe) => lines.map((l) => new RegExp(`hit on peer: ${foe} by (.+?) ok=`).exec(l)?.[1]?.toLowerCase()).filter(Boolean);
 
 // ---------------------------------------------------------------- a player and their companion
@@ -287,20 +290,26 @@ class Pair {
   }
 }
 
-/** The scamp of `who[0]`; nobody but companions strikes it. Says for each of `who` how it went. */
-async function fight(ctx, v, who, nums) {
-  const c = who[0].c, since = Date.now();
-  await c.cmd(`scriptspawn:${FOE}`);
-  if (!await c.waitFor(standingExpr(FOE), 30_000, 'the scamp stands there').then(() => true, () => false)) { for (const n of nums) v.skip(n, 'the scamp never came'); return; }
-  const seen = [];
-  for (const until = Date.now() + FIGHT_MS + GONE_MS; Date.now() < until && endOf(seen.length ? seen : [{ t: 0, row: null }]) === 'stands'; await ctx.sleep(1_000)) seen.push({ t: Date.now(), row: await rowOf(c, FOE) });
-  const end = endOf(seen), hp = seen.filter((x) => x.row).map((x) => Math.round(x.row.hp));
-  ctx.log(`  ${FOE}: ${end} after ${Math.round((Date.now() - since) / 1000)} s, health ${hp.filter((h, i) => h !== hp[i - 1]).join(' ')}`);
-  const hits = hitsOn(srvEvents(ctx, 'simpeer.output', 1e9).filter((e) => Date.parse(e.ts) >= since).map((e) => String(e.text ?? '')), FOE);
-  who.forEach((p, i) => {
-    const [how, why] = fought({ who: p.rec, end, hits, others: who.filter((q) => q !== p).map((q) => q.rec) });
-    if (how === 'ok') v.ok(nums[i], why); else if (how === 'skip') v.skip(nums[i], why); else v.fail(nums[i], why);
-  });
+/** The enemy of `who[0]`; nobody but companions strikes it. Says for each of `who` how it went. No second enemy after `until`. */
+async function fight(ctx, v, who, nums, until) {
+  const c = who[0].c;
+  let open = who.map((p, i) => ({ p, n: nums[i] }));
+  for (const [k, foe] of FOES.entries()) {
+    const since = Date.now(), seen = [];
+    await c.cmd(`scriptspawn:${foe}`);
+    const came = await c.waitFor(standingExpr(foe), 30_000, `the ${foe} stands there`).then(() => true, () => false);
+    if (came) for (const stop = Date.now() + FIGHT_MS + GONE_MS; Date.now() < stop && endOf(seen.length ? seen : [{ t: 0, row: null }]) === 'stands'; await ctx.sleep(1_000)) seen.push({ t: Date.now(), row: await rowOf(c, foe) });
+    const end = came ? endOf(seen) : 'missing', hp = seen.filter((x) => x.row).map((x) => Math.round(x.row.hp));
+    ctx.log(`  ${foe}: ${end} after ${Math.round((Date.now() - since) / 1000)} s, health ${hp.filter((h, i) => h !== hp[i - 1]).join(' ')}`);
+    const hits = hitsOn(srvEvents(ctx, 'simpeer.output', 1e9).filter((e) => Date.parse(e.ts) >= since).map((e) => String(e.text ?? '')), foe);
+    const said = open.map((o) => [o, ...fought({ who: o.p.rec, end, hits, others: who.filter((q) => q !== o.p).map((q) => q.rec) })]);
+    const more = k + 1 < FOES.length && Date.now() < until;
+    open = [];
+    for (const [o, how, why] of said) {
+      if (how === 'ok') v.ok(o.n, `${foe}: ${why}`); else if (how === 'bad') v.fail(o.n, `${foe}: ${why}`); else if (more) open.push(o); else v.skip(o.n, `${foe}: ${why}`);
+    }
+    if (!open.length) return;
+  }
 }
 
 export default async function run(ctx) {
@@ -370,7 +379,7 @@ export default async function run(ctx) {
       await a.point(222205, 'told to wait in Caldera', () => waits(a, AT.calderaFar, AT.calderaDoor, '-2,2', CALDERA, TRAVEL), { ...solo });
       await a.point(222206, 'a relog in Caldera', () => relogs(a, AT.calderaFar), { ...solo });
       if (a.lost || Date.now() > solo.until) v.skip(222207, a.lost ?? 'no time left');
-      else { await a.goTo(); await a.snap(AT.calderaFar); await a.beside(10_000); await fight(ctx, v, [a], [222207]); }
+      else { await a.goTo(); await a.snap(AT.calderaFar); await a.beside(10_000); await fight(ctx, v, [a], [222207], solo.until); }
     };
 
     const withCalvus = async () => {
@@ -523,7 +532,7 @@ export default async function run(ctx) {
     if (Date.now() > last.until) for (const p of able) v.skip(nums.get(p), 'no time left');
     else if (able.length) {
       for (const p of able) { await p.goTo(); await p.snap(p === a ? AT.hallFar : { ...AT.hallFar, y: AT.hallFar.y - 70 }); await p.beside(15_000); }
-      await fight(ctx, v, able, able.map((p) => nums.get(p)));
+      await fight(ctx, v, able, able.map((p) => nums.get(p)), last.until);
     }
     ctx.log(`the whole of it took ${Math.round((Date.now() - t0) / 1000)} s`);
     const errs = a.c.luaErrors().concat(b.c.luaErrors());
