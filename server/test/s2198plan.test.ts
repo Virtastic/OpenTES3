@@ -15,6 +15,7 @@ test('s2198: low, then high; five films each; a row; one file', opts, async () =
   assert.deepEqual(p.TIERS, ['low', 'high']);
   assert.deepEqual(Object.keys(p.FILMS), ['entry', 'shop-in', 'shop-out', 'cave-in', 'storm-out']);
   assert.equal(p.FILMS.entry.ms, 30_000);
+  assert.deepEqual(p.TIERS.map((t: string) => p.STORM(t).id), [6, 4], 'ash on low, rain on high: only mid and high have wet ground');
   for (const [id, f] of Object.entries<{ ms: number; least: number }>(p.FILMS)) assert.ok(f.least <= f.ms / 200, `${id}: more pictures asked for than a film can hold`);
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => f.startsWith('s2198-')), [NAME]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2198 | ${NAME} |`), 'a row in JOURNEY.md');

@@ -7,7 +7,7 @@
 //   shop-in    into Arrille's Tradehouse, where a friend stands: 5 s (rows 2, 4, 6, 7 and 8)
 //   shop-out   out again into a clear day (row 6)
 //   cave-in    into Addamasartus (rows 2, 4 and 6)
-//   storm-out  out of the cave into an ash storm (row 5)
+//   storm-out  out of the cave into the storm: ash on low (its dust is there from the first picture), rain on high (row 5: the ground is wet at once; low has no wet ground)
 // JUDGED: every place was reached and filmed. HOW IT LOOKS is for the eye: harness-out/s2198/index.html; there and in the log also every second
 // or more in which the screen did not change. The zero of a door's film is the moment the page knows the new cell, a little before the screen clears.
 // SEAMS (logged): ?skipintro, the first-join card hidden, snapto: before a door (its first second is the snap's), ChangeWeather. The hour is the world's own.
@@ -30,13 +30,14 @@ export const timeoutMs = 25 * 60_000;
 export const windowSize = '1280,720';
 export const TIERS = (process.env.S2198_TIERS ?? 'low,high').split(',').map((t) => t.trim()).filter((t) => /^(low|mid|high)$/.test(t));
 export const SHOP = { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } };
-const REGION = 'Bitter Coast Region', CLEAR = 0, ASH = 6;
+const REGION = 'Bitter Coast Region', CLEAR = 0;
+export const STORM = (tier) => (tier === 'low' ? { id: 6, name: 'ash storm' } : { id: 4, name: 'rain' });
 export const FILMS = {
   entry: { what: 'the loading screen goes; 15 s standing, then a run', look: 'Things or ground that are missing and then there; the dead getting up; doors swinging; torches by day.', ms: 30_000, least: 40 },
   'shop-in': { what: "into Arrille's Tradehouse, a friend stands there", look: 'People jumping from one place to another; the friend with a strange body or without clothes; too dark at first; things missing.', ms: 5_000, least: 5 },
   'shop-out': { what: 'out into a clear day', look: 'Too bright at first; things missing.', ms: 5_000, least: 5 },
   'cave-in': { what: 'into the cave Addamasartus', look: 'Too dark at first; people jumping; things missing.', ms: 5_000, least: 5 },
-  'storm-out': { what: 'out of the cave into an ash storm', look: 'The storm starts empty and fills up over some seconds.', ms: 7_000, least: 5 },
+  'storm-out': { what: 'out of the cave into a storm (low: ash, high: rain)', look: 'Low: dust that is missing in the first pictures. High: ground that is dry at first and darkens over some seconds.', ms: 7_000, least: 5 },
 };
 const OUT = join(dirname(dirname(fileURLToPath(import.meta.url))), 'harness-out', 's2198');
 const CLEARED = "(function(){var el=document.getElementById('loading');return !el || el.classList.contains('hide') || el.style.display === 'none';})()";
@@ -88,7 +89,7 @@ export default async function run(ctx) {
       await shoot(a, 'shop-in', () => enterDoor(ctx, a, SHOP));
       await ctx.sleep(3_000);
       await shoot(a, 'shop-out', outside);
-      if (!(await forceWeather(ctx, a, [REGION], ASH)).length) failures.push(`${tier}: the ash storm was not set`);
+      if (!(await forceWeather(ctx, a, [REGION], STORM(tier).id)).length) failures.push(`${tier}: the ${STORM(tier).name} was not set`);
       await shoot(a, 'cave-in', () => enterDoor(ctx, a, CAVE));
       await ctx.sleep(3_000);
       await shoot(a, 'storm-out', outside);
