@@ -4237,8 +4237,9 @@ namespace
     class RecorderCallback final : public osg::Drawable::DrawCallback
     {
     public:
-        explicit RecorderCallback(osg::Drawable::DrawCallback* original)
+        RecorderCallback(osg::Drawable::DrawCallback* original, const osg::Drawable* owner)
             : mOriginal(original)
+            , mOwner(owner)
             , mReadback(original && isReadbackCallback(*original)) // OT3-983: once, not per draw
         {
         }
@@ -4289,6 +4290,10 @@ namespace
         }
 
         bool readback() const { return mReadback; }
+
+        // Finding 1422 (wg_keep.hpp ownCallback): the drawable it was made for, an address to compare and no more.
+        const osg::Drawable* owner() const { return mOwner; }
+        osg::Drawable::DrawCallback* original() const { return mOriginal.get(); }
 
         // OT3-1029 (round 11): the kept-draw record of this drawable's next leaf with this chain structure in
         // `camera`'s pass this frame (a drawable drawn under several states, by several cameras, or several
@@ -4358,22 +4363,18 @@ namespace
         // OT3-1029 (round 11): the drawable's geometry stamp, once a pass (its leaves in the pass share it).
         std::uint64_t keepStamp(const osg::Geometry& g) const
         {
-            if (mStampSerial != gKeepSerial)
-            {
-                mStamp = geometryStamp(g);
-                mStampSerial = gKeepSerial;
-            }
-            return mStamp;
+            return mStamp.of(gKeepSerial, [&] { return geometryStamp(g); });
         }
 
     private:
         osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
+        const osg::Drawable* const mOwner;
         const bool mReadback;
         osg::ref_ptr<const osg::StateSet> mLeaf;
         mutable omw::wg::keep::SlotTable<KeepSlot> mKeep;
         static constexpr std::size_t kNoOwner = ~std::size_t(0);
         mutable std::size_t mOwnerAt = kNoOwner; // in KeepOwners::list
-        mutable std::uint64_t mStampSerial = ~0ull, mStamp = 0;
+        mutable omw::wg::keep::PassStamp mStamp;
     };
 
     void sweepKeptDraws()
@@ -4387,6 +4388,13 @@ namespace
     RecorderCallback* recorderOf(osg::Drawable::DrawCallback* cb)
     {
         return cb && typeid(*cb) == typeid(RecorderCallback) ? static_cast<RecorderCallback*>(cb) : nullptr;
+    }
+
+    // Finding 1422: the drawable's own, not the one of the mesh it was copied from. At its cull, on the thread that draws.
+    void ownRecorder(osg::Drawable& drawable)
+    {
+        omw::wg::keep::ownCallback(drawable, recorderOf,
+            [](osg::Drawable::DrawCallback* original, const osg::Drawable* owner) { return new RecorderCallback(original, owner); });
     }
 
     // ---- OT3-1029: the WebGPU draw traversal's own leaf -------------------------------------------
@@ -4560,7 +4568,7 @@ namespace
         if (type != typeid(osg::Geometry) && type != typeid(Terrain::TerrainDrawable))
             return unkept(Unkept::Kind);
         const RecorderCallback* cb = recorderOf(const_cast<osg::Drawable*>(drawable)->getDrawCallback());
-        if (!cb || cb->readback())
+        if (!cb || cb->readback() || cb->owner() != drawable) // (1422: another's would be a copy no cull has seen)
             return unkept(Unkept::Kind);
         if (!keepableBins(info))
             return unkept(Unkept::Bin);
@@ -4840,8 +4848,8 @@ namespace
 
         void apply(osg::Drawable& drawable) override
         {
-            if (Scene::instance().ready() && !recorderOf(drawable.getDrawCallback()))
-                drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
+            if (Scene::instance().ready())
+                ownRecorder(drawable);
             osgUtil::CullVisitor::apply(drawable);
             // The leaf StateGraph's StateSet: the drawable's own, else the deepest one pushed on
             // the way down (the current StateGraph, back after the drawable's push/pop).
@@ -4897,8 +4905,8 @@ namespace Terrain::WebGpu
 {
     void onCull(osg::Drawable& drawable)
     {
-        if (Scene::instance().ready() && !recorderOf(drawable.getDrawCallback()))
-            drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
+        if (Scene::instance().ready())
+            ownRecorder(drawable);
     }
 }
 

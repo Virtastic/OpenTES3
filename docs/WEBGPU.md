@@ -1993,6 +1993,8 @@ How it holds:
   with the same modified counts, and kept draws read the previous frame's lights. Slots are keyed by the chain's
   structure, the camera and the order within the frame, not by StateGraph, which is another one whenever a
   StateSet of its chain is.
+- **One table for one drawable** (finding 1422, OT3-2645). The slots and the geometry stamp live in the drawable's draw
+  callback, and OSG copies that pointer with the drawable: `ownCallback` gives a copy its own at its first cull.
 - **OSG's state.** A kept leaf still makes OSG's stack moves (a bin inserts its StateSet by the previous leaf's
   depth), but applies nothing. OSG's State diffs lazily against what it last applied, so the next full leaf
   applies its StateSet even under the same StateGraph (`gOwedApply`), and the result is as if each leaf had

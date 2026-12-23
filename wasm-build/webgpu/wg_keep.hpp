@@ -803,6 +803,41 @@ namespace omw::wg::keep
         std::size_t mNext = 0;
     };
 
+    // The stamp of a drawable's geometry, worked out once a pass (its leaves in the pass share it).
+    class PassStamp
+    {
+    public:
+        template <class Stamp>
+        std::uint64_t of(std::uint64_t pass, Stamp&& stamp)
+        {
+            if (mPass != pass)
+            {
+                mStamp = stamp();
+                mPass = pass;
+            }
+            return mStamp;
+        }
+
+    private:
+        std::uint64_t mPass = ~0ull, mStamp = 0;
+    };
+
+    // Finding 1422: gives `drawable` a recorder's callback of its own before it is drawn: when it has none, or has the
+    // one of the mesh it is a copy of. The table and the stamp above are of one drawable, and live in its draw callback;
+    // osg::Drawable's copy constructor copies the pointer to that. Object paging merges copies of meshes, so once a mesh
+    // had been drawn every piece made from it later shared its records: all but one were refused in every frame, and
+    // when the first of them left the view the next could be drawn with another one's record, shape and all.
+    // `recorderOf(callback)`: it as the recorder's, or null; `make(original, &drawable)`: a new one that calls `original`.
+    template <class Drawable, class RecorderOf, class Make>
+    void ownCallback(Drawable& drawable, RecorderOf&& recorderOf, Make&& make)
+    {
+        const auto* cb = recorderOf(drawable.getDrawCallback());
+        if (!cb)
+            drawable.setDrawCallback(make(drawable.getDrawCallback(), &drawable));
+        else if (cb->owner() != &drawable) // (the address only, never read through: the owner may be long gone)
+            drawable.setDrawCallback(make(cb->original(), &drawable));
+    }
+
     // Whether the WebGPU leaf keeps unchanged draws (?wgkeep=0 / globalThis.__omwWgpuKeep = false turn
     // it off for an A/B): url and flag are -1 (unset), 0 or 1; the URL wins; on by default.
     // OT3-2413 (finding 1320): how much of the cull's state graph is another one than the frame before. OSG keys the

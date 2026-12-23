@@ -55,6 +55,7 @@ test('finding 1321: a mesh or texture streamed in or out refuses no draw that do
     }
     assert.equal(best, 'exact');
     second(dir);
+    copies(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -78,6 +79,32 @@ function second(dir: string): void {
     assert.equal(got[31]!.kept, 120);
   }
 }
+
+// Finding 1422: pieces merged from copies of a mesh that was drawn before came with its draw callback, and with it its table
+// of kept draws: one was drawn with another one's shape, and the others in full in every frame.
+function copies(dir: string): void {
+  const full = run(dir, 'full', ['copies']), got = run(dir, 'names', ['copies']);
+  assert.equal(full.length, 20);
+  assert.equal(new Set(full.map((x) => x.picture)).size, 5, 'the pictures tell the events apart');
+  const wrong = full.flatMap((f, i) => got[i]!.picture === f.picture ? [] : [`${i + 1} (${f.what})`]);
+  assert.deepEqual(wrong, [], 'frames in which a piece has the shape of another one');
+  // and from the second frame after each event on, all of them are kept
+  const first = [1, 4, 12, 15].flatMap((f) => [f, f + 1]);
+  for (const [i, f] of got.entries()) if (!first.includes(i + 1)) assert.equal(f.kept, f.draws, `frame ${i + 1}: ${f.what}`);
+}
+
+test('finding 1422: a mesh and its copy never share a draw callback of the recorder', { skip }, (t) => {
+  const bridge = readFileSync(join(TOOL, '..', '..', 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  assert.equal(bridge.match(/new RecorderCallback\(/g)?.length, 1, 'made in ownRecorder only');
+  assert.match(bridge, /void ownRecorder\(osg::Drawable& drawable\)\s*\{\s*omw::wg::keep::ownCallback\(/);
+  assert.equal(bridge.match(/if \(Scene::instance\(\)\.ready\(\)\)\s*ownRecorder\(drawable\);/g)?.length, 2,
+    'at every cull: objects and the ground; never on WebGL2');
+  assert.match(bridge, /cb->owner\(\) != drawable\)/, 'and no draw is kept from the table of another');
+  // the reason for all this, where OSG's source is at hand
+  const osg = join(TOOL, '..', '..', '..', '..', 'deps', 'src', 'osg', 'src', 'osg', 'Drawable.cpp');
+  if (existsSync(osg)) assert.match(readFileSync(osg, 'utf8'), /_drawCallback\(drawable\._drawCallback\)/);
+  else t.diagnostic('no OSG source here');
+});
 
 test('finding 1321: whatever moves an epoch says what moved, or a kept draw is stale', { skip }, () => {
   const src = readFileSync(join(TOOL, '..', '..', 'wgpu_scene.cpp'), 'utf8').split('\n');

@@ -9,9 +9,12 @@
 // A third argument "more": the second story (finding 1420's review), what else can change under a kept draw: a value, the
 // uniform ring and the arenas growing, a second target, a body drawn for its depth and then its colour, a render target
 // taken away, more bind groups than the cache holds.
+// "copies": the third story (finding 1422), merged copies of meshes that were drawn before, each piece with the slot table,
+// the stamp and the check of wg_keep.hpp behind a draw callback that is copied with it, as osg::Drawable's is.
 // Per frame: "frame N <what happened> kept=K/D picture=H". The picture is a hash over every draw's pipeline, buffers,
 // draw arguments, the bytes of its buffers and uniform blocks and the texels of its textures as they are at the submit, so the
 // three runs must print the same pictures (server/test/scenekeep.test.ts).
+#include "wg_keep.hpp"
 #include "wg_rtscope.hpp"
 #include "wgpu_scene.hpp"
 
@@ -369,6 +372,36 @@ namespace
         KeptDraw kept;
         std::map<int, KeptDraw> parts; // one for each other state it is drawn under, as the bridge's slots
     };
+    // A drawable as osg::Drawable is: its copy constructor copies the pointer to its draw callback.
+    struct Recorder
+    {
+        struct Slot
+        {
+            omw::wg::keep::Record record;
+            KeptDraw scene;
+            omw::wg::keep::Backoff backoff;
+        };
+        const void* mOwner = nullptr;
+        omw::wg::keep::SlotTable<Slot> slots;
+        omw::wg::keep::PassStamp stamp;
+        const void* owner() const { return mOwner; }
+        std::shared_ptr<Recorder> original() const { return nullptr; }
+    };
+    struct Piece
+    {
+        Mesh* mesh = nullptr; // its arrays: merging gave each copy others
+        std::shared_ptr<Recorder> callback;
+        const std::shared_ptr<Recorder>& getDrawCallback() const { return callback; }
+        void setDrawCallback(std::shared_ptr<Recorder> cb) { callback = std::move(cb); }
+    };
+    struct NoOps // the chain of this story holds nothing to look up
+    {
+        const void* uniformAt(const void*, const std::string&) const { return nullptr; }
+        std::uint32_t versionOf(const void*) const { return 0; }
+        bool textureCurrent(const omw::wg::keep::TextureUse&) const { return true; }
+        std::uint64_t pass() const { return 0; }
+        bool syncShared(omw::wg::keep::Shared&, const omw::wg::keep::Chain&) const { return true; }
+    };
     // What the bridge does before drawKept (keepDraw): the values that moved are handed to the record.
     void handMoved(KeptDraw& k)
     {
@@ -390,7 +423,8 @@ namespace
 int main(int argc, char** argv)
 {
     gMode = argc > 1 ? argv[1] : "names";
-    gShipped = argc > 3;
+    const std::string story = argc > 3 ? argv[3] : "";
+    gShipped = !story.empty();
     Scene& scene = Scene::instance();
     scene.setWgslRoot(argc > 2 ? argv[2] : "wgsl");
     constexpr int kMeshes = 120, kTextures = 12;
@@ -420,14 +454,8 @@ int main(int argc, char** argv)
     const char vs = 0, fs = 0;
     int kept = 0;
     enum Part { Whole, Depth, Colour, Late }; // Late + n: a state no draw had before
-    const auto draw = [&](Mesh& m, int part = Whole) {
-        KeptDraw& record = part == Whole ? m.kept : m.parts[part];
+    const auto inFull = [&](Mesh& m, int part, KeptDraw* record) {
         const Inputs inputs(uniforms, m.matrix, &textures[static_cast<std::size_t>(m.texture)]->src);
-        if (gMode != "full" && record.valid && (handMoved(record), scene.drawKept(record, inputs)))
-        {
-            ++kept;
-            return;
-        }
         DrawSource d;
         d.vertex = ShaderSource{ "compatibility/objects.vert", "a548e48db81138f0", nullptr, &vs, "vert" };
         d.fragment = ShaderSource{ "compatibility/objects.frag", "459766a1a98ef672", nullptr, &fs, "frag" };
@@ -462,14 +490,151 @@ int main(int argc, char** argv)
             d.gl.offsetUnits = static_cast<float>(part);
         }
         d.inputs = &inputs;
-        d.record = gMode == "full" ? nullptr : &record;
+        d.record = record;
         scene.draw(d);
+    };
+    const auto draw = [&](Mesh& m, int part = Whole) {
+        KeptDraw& record = part == Whole ? m.kept : m.parts[part];
+        const Inputs inputs(uniforms, m.matrix, &textures[static_cast<std::size_t>(m.texture)]->src);
+        if (gMode != "full" && record.valid && (handMoved(record), scene.drawKept(record, inputs)))
+        {
+            ++kept;
+            return;
+        }
+        inFull(m, part, gMode == "full" ? nullptr : &record);
     };
     PassTarget target;
     target.surface = true;
     target.clearColor = target.clearDepth = true;
     const auto streamed = [&](int n) -> Mesh& { return *meshes[static_cast<std::size_t>(kMeshes + n)]; };
-    if (argc > 3)
+    if (story == "copies")
+    {
+        // Ten meshes stand near and are drawn; then paging makes three merged pieces from copies of each.
+        constexpr int kFrom = 10, kOf = 3;
+        TextureSource map;
+        map.id = &map;
+        map.version = 1;
+        map.width = map.height = 64;
+        map.renderTarget = true;
+        map.internalFormat = 0x8058;
+        map.wantsMips = false;
+        map.sampler.mipmapped = false;
+        PassTarget second;
+        second.surface = false;
+        second.color = { &map };
+        second.width = second.height = 64;
+        second.clearColor = true;
+        std::vector<Piece> near(kFrom), pieces, unseen;
+        for (int i = 0; i < kFrom; ++i)
+            near[static_cast<std::size_t>(i)].mesh = meshes[static_cast<std::size_t>(i)].get();
+        std::uint64_t pass = 0;
+        std::vector<std::uint32_t> changed;
+        const auto drawPiece = [&](Piece& p, int f, const void* camera) {
+            omw::wg::keep::ownCallback(
+                p, [](const std::shared_ptr<Recorder>& cb) { return cb.get(); },
+                [](std::shared_ptr<Recorder>, const Piece* owner) {
+                    auto cb = std::make_shared<Recorder>();
+                    cb->mOwner = owner;
+                    return cb;
+                });
+            Mesh& m = *p.mesh;
+            if (gMode == "full")
+                return inFull(m, Whole, nullptr);
+            Recorder& cb = *p.callback;
+            const auto stampOf = [&] { return omw::wg::keep::mixPtr(0x9e01, m.pos.data()); };
+            omw::wg::keep::Chain chain;
+            chain.structure = 7;
+            Recorder::Slot* slot = cb.slots.take(
+                chain.structure, camera, static_cast<std::uint64_t>(f), [](Recorder::Slot& s) { s = Recorder::Slot(); });
+            NoOps ops;
+            std::uint64_t refound = 0;
+            const auto verdict = omw::wg::keep::check(slot->record, chain, cb.stamp.of(pass, stampOf), 1, ops, changed, refound);
+            const Inputs inputs(uniforms, m.matrix, &textures[static_cast<std::size_t>(m.texture)]->src);
+            if (verdict == omw::wg::keep::Verdict::Keep && (handMoved(slot->scene), scene.drawKept(slot->scene, inputs)))
+            {
+                ++kept;
+                slot->backoff.kept();
+                return;
+            }
+            if (verdict != omw::wg::keep::Verdict::None)
+            {
+                slot->record.valid = false;
+                slot->backoff.refused(static_cast<std::uint64_t>(f));
+            }
+            const bool again = slot->backoff.ready(static_cast<std::uint64_t>(f));
+            inFull(m, Whole, again ? &slot->scene : nullptr);
+            if (!again || !slot->scene.valid)
+                return;
+            slot->record.geometry = stampOf();
+            slot->record.epoch = 1;
+            slot->record.setChain(chain);
+            slot->record.valid = true;
+        };
+        for (int f = 1; f <= 20; ++f)
+        {
+            const char* what = "still";
+            if (f == 4)
+            {
+                what = "merged-pieces-come";
+                for (int i = 0; i < kFrom; ++i)
+                    for (int n = 1; n <= kOf; ++n)
+                    {
+                        pieces.push_back(near[static_cast<std::size_t>(i)]);
+                        pieces.back().mesh = meshes[static_cast<std::size_t>(i + n * kFrom)].get();
+                        unseen.push_back(pieces.back());
+                    }
+            }
+            else if (f == 6)
+                what = "the-first-meshes-leave-the-view";
+            else if (f == 10)
+                what = "they-are-back";
+            else if (f == 12)
+            {
+                // Their addresses come back as pieces made before, with the callback that names these addresses.
+                what = "a-piece-at-the-address-of-the-first";
+                for (int i = 0; i < kFrom; ++i)
+                {
+                    scene.forgetObject(near[static_cast<std::size_t>(i)].mesh);
+                    near[static_cast<std::size_t>(i)] = unseen[static_cast<std::size_t>(i * kOf)];
+                    near[static_cast<std::size_t>(i)].mesh = meshes[static_cast<std::size_t>(i + 4 * kFrom)].get();
+                }
+            }
+            else if (f == 15)
+                what = "a-second-camera-the-other-way-round";
+            kept = 0;
+            if (!scene.beginFrame(static_cast<std::uint64_t>(f)))
+            {
+                std::printf("FAIL: beginFrame\n");
+                return 1;
+            }
+            std::vector<Piece*> view;
+            for (int i = 0; i < kFrom; ++i)
+            {
+                if (f < 6 || f >= 10)
+                    view.push_back(&near[static_cast<std::size_t>(i)]);
+                for (std::size_t n = 0; n < kOf && !pieces.empty(); ++n)
+                    view.push_back(&pieces[static_cast<std::size_t>(i * kOf) + n]);
+            }
+            std::size_t draws = view.size();
+            if (f >= 15)
+            {
+                ++pass;
+                scene.beginPass(second);
+                for (std::size_t i = view.size(); i-- > 0; ++draws)
+                    drawPiece(*view[i], f, &second);
+            }
+            ++pass;
+            scene.beginPass(target);
+            gBound = Bound();
+            for (Piece* p : view)
+                drawPiece(*p, f, &target);
+            scene.endFrame();
+            std::printf("frame %d %s kept=%d/%zu picture=%016llx\n", f, what, kept, draws,
+                static_cast<unsigned long long>(gPicture));
+        }
+        return 0;
+    }
+    if (story == "more")
     {
         TextureSource shown, away; // a render target ten meshes show, and one drawn into
         for (TextureSource* t : { &shown, &away })

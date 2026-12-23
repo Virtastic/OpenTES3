@@ -1251,7 +1251,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
     'if (!Scene::instance().drawKept(slot->scene, matrices))', 'slot->record.pending = pcp;'].map((m) => kd.indexOf(m));
   assert.ok(steps.every((v, i) => v > 0 && (i === 0 || v > steps[i - 1]!)), 'keepDraw in that order');
   srcMatch(kd, /if \(type != typeid\(osg::Geometry\) && type != typeid\(Terrain::TerrainDrawable\)\)\s*return unkept\(Unkept::Kind\);/);
-  srcMatch(kd, /if \(!cb \|\| cb->readback\(\)\)\s*return unkept\(Unkept::Kind\);\s*if \(!keepableBins\(info\)\)\s*return unkept\(Unkept::Bin\);/);
+  srcMatch(kd, /if \(!cb \|\| cb->readback\(\) \|\| cb->owner\(\) != drawable\)[^\n]*\s*return unkept\(Unkept::Kind\);\s*if \(!keepableBins\(info\)\)\s*return unkept\(Unkept::Bin\);/);
   srcMatch(kd, /opaqueDepthFor\(gOpaqueDepth\.mark, tex,/);
   // the leaf: OSG's stack moves always, the StateSet applied unless kept, and owed to the next full leaf
   const render = body(bridge, 'void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override');

@@ -14,7 +14,9 @@ object in view (round 10's measurement, `wg_keep.hpp`).
 
 ## What can change under a kept draw
 
-No stale case was found. "Host" is run with the real scene (`tools/scene-keep`), the picture compared with drawing
+No stale case was found in this review. It missed one: it took for granted that every mesh has a draw callback, and with it
+a table of kept draws, of its own. Copies share it: [finding 1422](1422-merged-pieces-shared-one-table-of-kept-draws.md).
+"Host" is run with the real scene (`tools/scene-keep`), the picture compared with drawing
 everything in full; "read" is by reading only.
 
 | what changes | what the kept draw does | how known |
