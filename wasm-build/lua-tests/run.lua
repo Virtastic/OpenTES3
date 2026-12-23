@@ -17314,6 +17314,9 @@ do
   check('calm on an idle shared creature lands', combat.mindRefusal(rat, 3, 'CalmCreature') == nil)
   check('calm on a creature fighting ANOTHER player is refused', combat.mindRefusal(fought, 3, 'calmcreature') == 'fights another player')
   check('demoralize/rally on it too', combat.mindRefusal(fought, 3, 'demoralizecreature') ~= nil and combat.mindRefusal(fought, 3, 'rallyhumanoid') ~= nil)
+  check('finding 1794: Turn Undead on what another player fights is refused, as Demoralize is', combat.mindRefusal(fought, 3, 'turnundead') == 'fights another player')
+  check('finding 1794: it lands on an idle one, on the caster\'s own foe and on a private copy', combat.mindRefusal(rat, 3, 'turnundead') == nil
+    and combat.mindRefusal(mine, 3, 'turnundead') == nil and combat.mindRefusal(copy, 3, 'turnundead') == nil)
   check('calm on a creature fighting the CASTER lands', combat.mindRefusal(mine, 3, 'calmcreature') == nil)
   check('on a private copy everything lands', combat.mindRefusal(copy, 3, 'frenzycreature') == nil and combat.mindRefusal(copy, 3, 'calmcreature') == nil)
   check('frenzy/command never on a shared guard', combat.mindRefusal(guard, 3, 'frenzycreature') == 'a guard' and combat.mindRefusal(guard, 3, 'commandcreature') == 'a guard')
@@ -17331,6 +17334,7 @@ do
     get = function(_, k) if k == 'parties' then return parties end end } end }
   check('413: calm on a creature fighting a PARTY friend lands', combat.mindRefusal(fought, 3, 'calmcreature') == nil)
   check('413: demoralize on it lands too', combat.mindRefusal(fought, 3, 'demoralizehumanoid') == nil)
+  check('finding 1794: and a friend\'s Turn Undead', combat.mindRefusal(fought, 3, 'turnundead') == nil)
   check('413: rally on a party friend\'s foe is still refused', combat.mindRefusal(fought, 3, 'rallycreature') == 'fights another player')
   parties = { ['3'] = 7, ['4'] = 8 }
   check('413: another party\'s fight is still refused', combat.mindRefusal(fought, 3, 'calmcreature') == 'fights another player')

@@ -51,7 +51,8 @@ local lastHitTaken = nil -- diagnostic mirror for the scenarios
 -- game placed (finding 881). A private copy (a forked fight's variant) is the
 -- caster's own: everything lands there. Returns the refusal reason, or nil.
 local MIND_GATED = { calmhumanoid = true, calmcreature = true, demoralizehumanoid = true, demoralizecreature = true,
-    rallyhumanoid = true, rallycreature = true, frenzycreature = true, commandcreature = true }
+    rallyhumanoid = true, rallycreature = true, frenzycreature = true, commandcreature = true,
+    turnundead = true } -- finding 1794: it raises Flee, as Demoralize does
 local MIND_CLEAR_RANGE = 2048
 -- OT3-1063 findings 962 and 964: ANOTHER PLAYER'S SUMMON, COMPANION OR COMMANDED CREATURE, on the peer:
 -- the body stands on the side of a player `attackerId` may not fight (the engine's one pair rule,
@@ -118,7 +119,7 @@ function combat.mindRefusal(victim, attackerId, effectId)
         -- OT3-1063 (finding 413): a Calm or Demoralize on the actor fighting a PARTY friend is the
         -- caster helping that friend (vanilla: calming a companion's attacker), not taking a
         -- stranger's fight. Rally, Frenzy and Command stay refused: they turn the actor on the friend.
-        local helps = id == 'calmhumanoid' or id == 'calmcreature' or id == 'demoralizehumanoid' or id == 'demoralizecreature'
+        local helps = id == 'calmhumanoid' or id == 'calmcreature' or id == 'demoralizehumanoid' or id == 'demoralizecreature' or id == 'turnundead'
         if not (helps and sameParty(attackerId, foe)) then return 'fights another player' end
     end
     if id == 'frenzycreature' or id == 'commandcreature' then
