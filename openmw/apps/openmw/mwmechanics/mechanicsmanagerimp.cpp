@@ -2379,10 +2379,14 @@ namespace MWMechanics
             getActorsInRange(
                 actor.getRefData().getPosition().asVec3(), gmst.find("fAlarmRadius")->mValue.getFloat(), neighbors);
 
+            // Finding 2231: a friend's companion is one of us and tells nobody, as with a crime (finding 022).
+            std::set<MWWorld::Ptr> oneOfUs;
+            addPartyFollowers(actor, neighbors, oneOfUs);
+
             bool detected = false, reported = false;
             for (const MWWorld::Ptr& neighbor : neighbors)
             {
-                if (neighbor == actor || !neighbor.getClass().isNpc())
+                if (neighbor == actor || !neighbor.getClass().isNpc() || oneOfUs.contains(neighbor))
                     continue;
                 // OT3-796 (s724): another player's body is no witness of the transformation (the
                 // crime and sneak witnesses skip it the same way, above). B's puppet beside A

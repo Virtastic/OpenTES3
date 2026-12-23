@@ -45,3 +45,16 @@ test('finding 1781: a login as the wolf has no witnesses', { skip }, () => {
   srcMatch(readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwlua', 'types', 'npc.cpp'), 'utf8'), /const MWMP::WolfFormRestore quiet\(restored\);/);
   srcMatch(readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'identity.lua'), 'utf8'), /NPC\.setWerewolf\(self, true, true\)/);
 });
+
+// Finding 2231: a friend's companion stands beside the wolf in camp every night, and it was a witness like any townsperson: known for a
+// werewolf from then on, hunted by everybody. The friend's companions report no crime either (finding 022).
+test('finding 2231: a companion of somebody in the wolf\'s party is no witness', { skip }, () => {
+  const cpp = readFileSync(CPP, 'utf8');
+  const i = cpp.indexOf('// Witnesses of the player\'s transformation will make them a globally known werewolf');
+  const block = cpp.slice(i, cpp.indexOf('if (detected)', i));
+  const ours = block.indexOf('addPartyFollowers(actor, neighbors, oneOfUs);');
+  assert.ok(ours > block.indexOf('getActorsInRange('), 'asked of the ones in range');
+  assert.ok(ours >= 0 && ours < block.indexOf('for (const MWWorld::Ptr& neighbor'), 'before the witnesses are gone through');
+  srcMatch(block, /if \(neighbor == actor \|\| !neighbor\.getClass\(\)\.isNpc\(\) \|\| oneOfUs\.contains\(neighbor\)\)\s*continue;/);
+  assert.ok(cpp.indexOf('void addPartyFollowers(') < i, 'declared above');
+});
