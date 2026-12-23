@@ -70,11 +70,11 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 | Wide range of light, film curve, eyes that adapt | - | yes | yes | - | `hdr` | 0.2 to 0.5 ms | as part of mid, high |
 | Glow of bright things | - | yes | yes | - | `bloom` | about half of all effects after the scene, by count of texture reads; OT3-3167 (merged) should take most of it away | yes |
 | Soft shade in corners | - | yes | yes | - | `ssao` | 0.6 to 1.5 ms | as part of mid, high |
-| Short shadows where things touch | - | yes | yes | - | `contact` | 0.3 to 0.5 ms | not judged: only on wet ground |
+| Short shadows where things touch | - | yes | yes | - | `contact` | 0.3 to 0.5 ms | yes: no difference to be seen on dry ground, 0 ms measured |
 | Sun rays | - | - | yes | - | `godrays` | 0.3 to 0.6 ms | no judged picture found |
 | Materials that catch the light, wet in rain | - | yes | yes | - | `pbr` | 1 to 2 ms | metal in a room yes, wet no |
 | Relief made from the textures | - | half size | yes | - | `gennormals` | card about 0; more passes for ground (counted), 48 to 96 MB | its calmer version (OT3-2511) no |
-| Fine grain up close | - | yes | yes | - | `grain` | 0.3 to 0.5 ms (for a built-in chip) | no |
+| Fine grain up close | - | yes | yes | - | `grain` | 0.3 to 0.5 ms (for a built-in chip) | yes, hardly visible |
 | Smooth edges, better kind | - | - | yes | - | `smaa` | 0.3 ms, 17 MB | no |
 | Softer edges of shadows | - | yes | yes | yes | `shadowpcf`* | not found | as part of mid, high |
 | Shadows of what stands behind the viewer (OT3-2128) | people only | yes | yes | yes | none | 0 draws more | no |
@@ -87,6 +87,8 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 | Friends at another point of a quest: clean ghosts | yes | yes | yes | yes | `ghosts` | eight near ghosts drawn twice | no |
 | Strongholds far away show the own stage | yes | yes | yes | yes | `ownstage` | about 0 | not looked for |
 | 34 repaired meshes, spells no brighter than their picture | yes | yes | yes | yes | none | 0 | no |
+
+**Pictures of the release candidate** `65b8c54f` and what each shows: section 6 of [`claims-sheet.md`](claims-sheet.md).
 
 **Also visible, not looks:** archers who aim, the dead who lie still, doors that stay open, magic on friends, the figure in the inventory window on WebGPU, the land in bad weather on WebGL2 ([`differs-from-the-original.md`](differs-from-the-original.md)).
 

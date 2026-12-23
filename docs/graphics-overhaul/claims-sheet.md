@@ -1,12 +1,12 @@
 # What we may claim about the picture (pass 348)
 
-OT3-1065, notes only, 2026-12-23, 15:10 UTC. For the maintainer's comparison with the original. **It rests on builds up to `1152f3dc` (22 and 23 December). The release build has not been photographed yet**; its first pictures come about 18:00 UTC, and rows marked * must be looked at again there.
+OT3-1065, notes only, 2026-12-23, 15:10 UTC. For the maintainer's comparison with the original. It rests on builds up to `1152f3dc` (22 and 23 December) and, **since 17:50 UTC, on the first pictures of the release candidate `65b8c54f`** (s2005, WebGPU, high and low; section 6). Mid has not been photographed there.
 
 **In short**
 
 - **Eight things may be claimed** (table 1): each has a picture I looked at, or a measured number. Three of them can be seen on the low setting.
 - **Costs of single looks are all estimates.** Measured are only whole frames, the effects after the scene, and friends far away.
-- **The original still looks better in four points** (section 3). Better to know them before somebody else finds them. What each would cost: [`original-still-better.md`](original-still-better.md).
+- **The original still looks better in three points** (section 3). Better to know them before somebody else finds them. What each would cost: [`original-still-better.md`](original-still-better.md).
 - **About fifteen more changes are in the build without a picture** (section 4). Say nothing about them until there is one.
 
 "The original" in our pictures is **our engine imitating it**, not the original program: 7,168 units of view, plain water, no shadows. Only the comparison on the maintainer's own screen settles anything.
@@ -21,7 +21,7 @@ OT3-1065, notes only, 2026-12-23, 15:10 UTC. For the maintainer's comparison wit
 | 2 | **The view reaches farther** | high, card | seen: Balmora and the pier, s2145. On high there are hills behind the town and trees across the bay; the imitation has only sky there. Mid shows part of them | 1 to 2 ms, estimated | "On a fast graphics card you see the hills behind Balmora and the trees across the bay." |
 | 3 | **Haze instead of a white wall** | all mid and high | seen: s2145, `town` and `water`. Measured: the slope behind the first house 82, 84, 83 of 255; imitation 139, 151, 164 | 0.05 to 0.1 ms, estimated | "The land fades into haze, bit by bit." |
 | 4 | **Metal shines in lamplight** | mid and high, card | seen: the cup and the jug on Arrille's counter, s2145 `room`: clear lights on them on mid and high, dull on low and in the imitation | 1 to 2 ms for all materials, estimated | "Cups and jugs catch the candlelight." |
-| 5 | **Candles have a soft glow** * | mid and high, card; WebGPU only | seen, same picture. Measured beside the candles: 37 to 41 of 255, low 16 to 25, imitation 11 to 20 | about half of the effects after the scene before its mend (by count of reads), 0.4 to 0.7 ms less now; estimated | "A candle has a soft glow around it." |
+| 5 | **Candles have a soft glow** | mid and high, card; WebGPU only | seen, same picture. Measured beside the candles: 37 to 41 of 255, low 16 to 25, imitation 11 to 20 | about half of the effects after the scene before its mend (by count of reads), 0.4 to 0.7 ms less now; estimated | "A candle has a soft glow around it." |
 | 6 | **Moonlight that casts shadows, even dark without a moon** | all mid and high | seen: s2005, `docks-moon` and `balmora-moonless`, before and after | none or less, estimated | "By night, shadows fall away from the moon." |
 | 7 | **The sea follows the wind** | everybody; small on low | seen on high only: s2009, ash storm (clearly bigger waves) and thunderstorm (a little) | about 0, estimated | "In an ash storm the sea gets rough." |
 | 8 | **Friends far away can be seen on low** | low: 8 of them (mid 24, high 256) | measured: s2189 at 4,600 units, 80 picture points change with the friend and 5 without | **measured: 4.8 ms for eight** (34.5 to 39.3, one run each, busy machine) | "Also on a weak computer you see your friends across the bay." |
@@ -40,7 +40,7 @@ Already live, so no Christmas news, though it is what one sees first beside the 
 |---|---|---|
 | **Paler colours.** The ground's colour is 0.44 strong in the original, 0.37 in ours; the sky 0.40 against 0.35 | everybody | measured, 22 December; `?daycolour=1` is built and off, the maintainer decides |
 | **Leaves like punched sheet metal**, with hard edges. The original has soft, fine twigs | everybody, near trees | seen; a soft rim comes after Christmas |
-| **Candle flames pinkish white instead of yellow** *: 254, 222, 206 against 255, 255, 99. On low they are right (255, 252, 114) | mid and high, card | **new, measured today** on the picture of 22 December. The mend for pink lamplight (OT3-2898) is on the same curve and came later. By my calculation with its formula they become yellow again, about 254, 221, 110 to 160, if the flame has as much blue as on low; the new pictures must show it. Way back without a build: `[fx] off = ["hdr"]`, which also takes the glow and the eyes that adapt |
+| ~~Candle flames pinkish white~~ **Mended and seen** on `65b8c54f`: golden, 254, 215, 85 (it was 254, 222, 206; low 255, 255, 95; original 255, 255, 99) | - | a little more orange than on low, no pink left (OT3-2898) |
 | **The shadow under the bridge of Seyda Neen looks very dark** beside the sunny bank | mid, high | seen. Corrected in pass 349: 24, 24, 21 on `60271e3a`, about as bright as that ground in the original (23, 21, 10); it was darker only in the build of 22 December |
 
 Two traps in the comparison itself. **Water:** the creek changed twice since these pictures, so do not judge its colour from them. **Rain on WebGL2:** a build up to `60271e3a` shows no land at all (OT3-2909, mended since).
@@ -49,11 +49,11 @@ Two traps in the comparison itself. **Water:** the creek changed twice since the
 
 | what | what would carry it |
 |---|---|
-| Colour of the creek and harbour | the new pictures, step `snow` |
+| Colour of the creek and harbour | seen on high, `65b8c54f`, by day: grey-green harbour, creek murky with its banks showing through. Mid is missing |
 | Larger moons; more and smaller stars | a clear night with a moon in view; the stars are in the pictures, but nobody has set them beside the old sky |
 | Light on the bottom, foam in a storm, the view under water | light on the bottom was seen once (s2003 `webgpu-world`, `60271e3a`), in the turquoise creek that has since become murky again: a new picture of a shore in sun; then one in a storm and one from below |
-| Soft shade in corners, shadows at feet and posts | a pair with and without, dry ground |
-| Smoother edges, fine grain up close, calmer relief | step `light` |
+| Soft shade in corners | a pair with and without. **Shadows at feet and posts: judged, not to be claimed.** With and without look the same in two places on dry ground (0.1% of the picture changes) |
+| Smoother edges, calmer relief | a pair. **Fine grain: judged, not to be claimed.** Arrille's wall gets a fine tooth instead of a blur, but one has to know where to look |
 | Sun rays, wet ground in rain | a pose against the low sun; a street in rain |
 | People who stretch, look around and dance | s2571, not passed so far |
 | Chimney smoke, grey snow clouds, clearer clouds at the horizon | step `outdoor`, step `snow` |
@@ -74,3 +74,32 @@ The spots of s2145, noon, clear weather, on high. The pictures are in `~/opentes
 3. **Arrille's counter:** cup, jug, candles (rows 4, 5; and the pinkish flames).
 4. **The pier again at night**, with a moon and then without one (row 6).
 5. **A tree of the Bitter Coast from 28 m** (row 1): here the original's leaves are softer than ours.
+
+## 6. The first pictures of the release candidate (`65b8c54f`, 23 December, s2005)
+
+WebGPU, high unless it says low. The run counts as failed because some views were not reached (three tombs and ruins, both lava pools "before") and because of one line about a repaired mesh; the pictures named here are good.
+How trees and candles look also depends on the files that go live with the release: look at both once more on the live site.
+
+| row of table 1 | verdict | seen where |
+|---|---|---|
+| 1 shade no longer black | **holds**, high and low | trees, bridge and a passer-by at Seyda Neen, morning and noon |
+| 2 view reaches farther | **holds, with a condition** | trees and hills across the bay, hills behind Balmora. The view was pinned for the pictures. Left alone on this busy machine the game went back to 12,288 to 18,432 units to keep its pace. Say "on a fast computer" |
+| 3 haze | **holds** | the same pictures |
+| 4 metal | **holds** | cup, jug and the mugs on the shelf shine on high and are dull on low |
+| 5 glow of candles | **holds, small** | air left of the candles 46, 30, 11; low 23, 13, 5 |
+| 6 moonlight | **holds for a night with a moon** | Balmora at 1:00: hard, clear shadow of a house. The moonless night was not taken |
+| 7 sea, 8 friends far away | not in this step | steps `roughsea`, `outdoor` |
+
+**Seen for the first time:** the own figure in the inventory window on WebGPU, whole and of its own race (s1011). A fire shield is orange, no longer yellow-white (OT3-2749). Small stars; nobody has set them beside the old sky.
+
+**Measured on the test card, a whole frame of graphics time:** high outdoors 4.7 to 5.7 ms, rooms 3.5 to 4.2; low 1.6 to 1.9. `contact`, `daycolour` and `suncap` change it by less than the scatter.
+
+**Looks that are off and wait for a yes, now with pictures:**
+
+| switch | what the pair shows | advice |
+|---|---|---|
+| `suncap` (low) | snow at the Skaal village: 8% of it burnt to plain white today, none with the switch, and its texture is there. Seyda Neen the same with and without | **yes** |
+| `daycolour` | sky bluer (colour strength 0.32 to 0.37), ground richer (0.41 to 0.47, original 0.44), pale stone does not glare. The room gets 8% darker | **yes** |
+| `peoplecap` | the torch in the hand shows its wood and flames instead of one pale yellow patch. The wall beside it was a fifth darker, partly flicker | **yes** |
+| `indoorshadow=0` (low) | no difference to be seen in two rooms; 0.1 ms of graphics time | yes, for what it saves |
+| `roomshape`, `lavalight` | only one half of each pair exists | wait for step `lowrooms` or a new run |

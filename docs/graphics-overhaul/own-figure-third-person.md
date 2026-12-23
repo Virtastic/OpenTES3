@@ -3,15 +3,17 @@
 > **Rebuild (pass 328): mostly stays.** Light on people, the camera and what is worn are not replaced; only the shadow pass changes there (`SHADOW.md`).
 
 OT3-1065, pass 354, 2026-12-23, notes only. The second of the three gaps named in pass 353.
-**How sure.** *Computed*: worked out from the code's own numbers. *Read*: from the code. **Nothing here was seen: no picture of the own figure at the camera's usual distance exists**, on any tier.
+**How sure.** *Computed*: worked out from the code's own numbers. *Read*: from the code. **Seen:** four pictures of a Dark Elf in shirt and trousers from behind, high, WebGPU, `65b8c54f` (s2005 `spells-*-shield-1` by day and by night, `barrow-rock`, `dwemer-hall`; the last two by accident, after the character had died). Low, armour, robe, the face and the feet were not in them.
 What the original does is only stated where the game's data or an older note says so.
 
 ## In short
 
-- **No cheap, clear fault was found.** The figure is upstream's, part for part, and the light on it was compared with the original in [`people-up-close.md`](people-up-close.md).
+- **No cheap, clear fault was found**, in the code or in the four pictures there are. The figure is upstream's, part for part, and the light on it was compared with the original in [`people-up-close.md`](people-up-close.md).
 - **The worst thing a new player can see is known and has its switch:** a torch in the hand indoors burns out one's own face and hand, on every tier. `?peoplecap=1` (OT3-2871) is off until the maintainer says yes.
 - **New: on low your own shadow is cut short.** With the sun behind the camera its far end is gone for about a third of the day, and it is gone altogether when one zooms out to about 500 units.
 - **New: on low, in weather without sun, nothing at all ties the figure to the ground.**
+
+**What the four pictures show:** light on skin, hair and cloth is even, by day and by night; no shine like plastic, no dark rim round the figure. The sleeve is set off from the shirt by a hard edge at the shoulder, lighter than the back; by the code that is the original's own mesh and texture (section 3), not compared with the original here. Nothing to mend found.
 
 ## 1. Ranked
 

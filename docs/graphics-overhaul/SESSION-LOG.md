@@ -3558,3 +3558,9 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Checked and dropped: the camera inside the head with a wall behind (it stays about 24 units from the body's middle).
 - Next: a fight as one picture. Tonight's pictures go first when they are there; yes or no for each line of the release notes before 24 December, 09:00 UTC.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: the first pictures of the release candidate (`65b8c54f`, step `light`, s2005)
+
+- Looked at, 17:41 to 17:50 UTC: high and low on WebGPU. Verdict for each line of `claims-sheet.md` in its section 6; `first-hour-look.md`, `release-look.md` and `own-figure-third-person.md` brought up to date.
+- Candle flames are golden again (254, 215, 85). Contact shadows and fine grain cannot be told apart in their pairs: not to be claimed.
+- `suncap`, `daycolour`, `peoplecap`: pairs seen, advice yes. Missing: tombs, ruin and lava pairs, mid, a moonless night.

@@ -14,24 +14,24 @@ OT3-1065, notes only, 2026-12-23, 08:15 UTC. What is new against the live build,
 
 ## 1. Place by place
 
-Builds: `fa9f1157` and `60271e3a` (22 December), `1152f3dc` (night of 23 December). Nobody has seen the noon build yet.
+Builds: `fa9f1157` and `60271e3a` (22 December), `1152f3dc` (night of 23 December). Bold: the release candidate `65b8c54f`, 23 December, looked at 17:50 UTC.
 
 | place | newest picture | good | dated or wrong | what cures it |
 |---|---|---|---|---|
 | **Prison ship** | none. Computed, three views | brown wood, lanterns, depth; a little lighter than the original | dark and all one brown; people may not stand out (a guess) | nothing needed. `?roomshape=1` changes **nothing** here |
 | **Character creation** | none on WebGPU since November, when the figure was missing (OT3-3074, mended for the noon build) | - | - | s1011, 13:30 today |
 | **Census office** | none. Computed, two views | warm candles, clear shapes | nothing found | `roomshape`: hardly a difference |
-| **Dock, by day** | s2145 `water`, four columns, `fa9f1157` | high: a far shore with trees where the original has fog; shadows of ropes on the planks | the ship is not mirrored in the water on any tier (the original shows its hull); low: empty horizon, flat blue water | `?mirror=1` (off, dear); low: `lowfog`, `shore` |
+| **Dock, by day** | **s2005 `docks-noon`, `65b8c54f`, high**; low: s2145 `water`, `fa9f1157` | high: a far shore with trees where the original has fog; shadows of ropes on the planks | the ship is not mirrored in the water on any tier (the original shows its hull); low: empty horizon, flat blue water | `?mirror=1` (off, dear); low: `lowfog`, `shore` |
 | **Seyda Neen, by day** | s2145 `street`, `fa9f1157`; s2003 and s2189, `60271e3a` | houses, thatch, big trees; high and mid: shadows of the bridge and trees | leaves like punched sheets, every tier; blurred ground close by; low: no shadows, a tree half dark and half white, white wall behind | low: `lowfog`. Leaves: OT3-1126, after Christmas |
 | **Seyda Neen, low sun** | s1481, 20 to 25, `1152f3dc`, high, small | **the best pictures of all**: pink clouds, haze, silhouettes | tops of boulders pale (OT3-2885) | a look question, later |
 | **Seyda Neen, by night** | s2005 `docks-moon`, `fa9f1157`, high | lit ship's lantern, shadows of ropes, moonlight | dark (half the picture is below 24 of 255); no window is lit | lit windows, OT3-1245 |
-| **Arrille's shop** | s2145 `room`, s2005 `arrille`, all tiers | in order; metal and glass shine on high; corners a little brighter than the original | upright stripes on near walls (mended since, `9db1760be`) | - |
+| **Arrille's shop** | **s2005 `arrille`, release candidate `65b8c54f`, high and low** | in order: golden flames, a small glow, metal shines on high, even walls without stripes | nothing found | - |
 | **First cave, Addamasartus** (next to the village) | s1481, 01 to 14, `1152f3dc`, high, small | readable, torches give depth | rock evenly grey-brown; wood by the torch pink (mended, OT3-2898); far end one flat colour (mended, OT3-2729) | `roomshape`, slightly |
 | **First tomb, Andrano** (same corner of the map) | none. Computed, one view | readable where the original is nearly black | flat | `roomshape`: door frame and wall edges stand out, **mild** |
 | **Road, strider port** | none by day on a new build; at night 1 December | the lanterns of Balmora from the port are attractive | plants stand still; on low people appear at 43 m (counted) | `wind`; people: new engine |
-| **Balmora, by day** | s2005 `balmora-afternoon`, `fa9f1157`, high; river 30 November | the river view is a postcard | hills cut off by fog on mid; pale moss and sky | `daycolour` |
-| **Balmora, by night** | s2005 `balmora-moon`, `-moonless`, `fa9f1157`, high | with a moon: clear shadows of houses | without one: grey and flat, no lamp in view, no lit window | OT3-1245 |
-| **Guild of Mages** | s2005 `mages`, `fa9f1157`, high and low | in order; low looks the same as high | near walls blurred | grain, on for mid and high |
+| **Balmora, by day** | **s2005 `balmora-noon`, `-afternoon`, `65b8c54f`, high**; river 30 November | hills behind the town in haze; the river view is a postcard | hills cut off by fog on mid; pale moss and sky | `daycolour`: pair seen, better with it |
+| **Balmora, by night** | **s2005 `balmora-moon`, `65b8c54f`, high**; `-moonless`, `fa9f1157` | with a moon: clear shadows of houses | without one: grey and flat, no lamp in view, no lit window | OT3-1245 |
+| **Guild of Mages** | **s2005 `mages`, `65b8c54f`, high and low** | in order; low looks the same as high | near walls blurred | grain, on for mid and high |
 | **Guild of Fighters, South Wall, Caius's house** | none (Caius: 1 December). Computed, but two of three cameras hung under the ceiling and show nothing useful | South Wall: cool blue light as in the files | - | `roomshape` changes nothing: these rooms are above its limit |
 | **First rain or storm** | WebGPU: 30 November. Newer ones are WebGL2 and show no world (OT3-2909, mended for the noon build) | dark, wet, readable | white rings round everything in the creek (old build) | `rainlite` on low is about speed |
 
