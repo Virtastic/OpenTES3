@@ -625,7 +625,7 @@ hitOrFork = function(victim, data)
     -- OT3-550: only a cast that harms is an attack: a heal or a cure lands on the shared actor,
     -- as vanilla starts no fight over a spell with no harmful effect.
     local held, spared = false, false
-    if combat.castHarms(data) then held, spared = combat.forkGate(victim, data.attackerId) end
+    if combat.castHarms(data) then held, spared = combat.forkGate(victim, data.attackerId, data.indirect) end
     if held then
         print(string.format('[mp] %s: spell from player %s withheld, %s', tostring(victim.recordId), tostring(data.attackerId),
             spared and 'a friend\'s companion' or 'fight forks'))
@@ -941,7 +941,7 @@ local forkTokens, forkTokenN, forkTokenCount = {}, 0, 0
 -- OT3-553: `allyOf` = the victim this actor sides with: it joins that fork (never starts one).
 -- OT3-808: `attacker` (a withheld melee blow's avatar body) asks for an answer (the token).
 -- Finding 1615: `fought` = the actor was fighting already when it was struck, by the player ('self') or by a
--- creature of theirs ('creature', finding 1616). Vanilla (canCommitCrimeAgainst) calls
+-- creature of theirs ('creature', finding 1616; also their elemental shield and Reflect, 1617). Vanilla (canCommitCrimeAgainst) calls
 -- that no assault; the copy stands up fresh, fighting nobody, and the replayed blow was one: a bounty, and out of the
 -- guild, for striking back at a member who had attacked first.
 function combat.requestFork(actor, playerId, hp, allyOf, attacker, fought)
@@ -1190,10 +1190,16 @@ end
 -- blow (finding 673: withheld from a friend, held for the copy of the leader's own fork).
 -- `splash` (finding 966): the victim only stood in the blast of an enchantment with an area. No blow
 -- touched it, so none asks for its fork: the blast is an area spell of the player's.
-function combat.onHeldStrike(playerId, victim, item, indexes, splash)
+-- `indirect`: not by the player's own hand, so no assault of theirs (finding 1616). Without an item (finding 1617) their
+-- elemental shield or Reflect turned on him: nothing is left to land, it only asks for the private fight.
+function combat.onHeldStrike(playerId, victim, item, indexes, splash, indirect)
     local okv, valid = pcall(function() return victim:isValid() end)
     if not (okv and valid) or type(item) ~= 'string' then return end
-    local data = { attackerId = playerId, spellId = item, indexes = indexes, strike = true, target = {} }
+    if item == '' then
+        if story.open or combat.storyMayHurt(victim, playerId) then combat.forkGate(victim, playerId, true) end
+        return
+    end
+    local data = { attackerId = playerId, spellId = item, indexes = indexes, strike = true, target = {}, indirect = indirect }
     if splash then hitOrFork(victim, data); return end
     local info = forkInfo(victim, playerId)
     if not info then return end
@@ -1209,7 +1215,7 @@ end
 
 -- A player's spell on `victim`: true = withheld because the fight forks (the request is sent), or
 -- (finding 525: true, true) because it is a friend's 4th or later on a party member's companion.
-function combat.forkGate(victim, attackerId)
+function combat.forkGate(victim, attackerId, indirect)
     if attackerId == nil or variants.isVariant(victim) then return false end
     local info = forkInfo(victim, attackerId)
     if not info then return false end
@@ -1222,7 +1228,7 @@ function combat.forkGate(victim, attackerId)
     -- With the caster's body, so the server answers (OT3-808's token): a refused fork must not eat
     -- the spell, nor every one after it.
     local body = deps and deps.puppetObjOf and deps.puppetObjOf(attackerId) or nil
-    if combat.requestFork(victim, tonumber(attackerId), nil, nil, body) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553
+    if combat.requestFork(victim, tonumber(attackerId), nil, nil, body, indirect and 'creature' or nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553
     return true
 end
 

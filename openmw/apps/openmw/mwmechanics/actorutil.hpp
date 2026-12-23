@@ -128,6 +128,10 @@ namespace MWMechanics
      *  to `target`, whom it fights, belongs in that player's own fight with a private copy; else 0
      *  (mwmp/playersides.hpp creatureForks). */
     int creatureForksFor(const MWWorld::Ptr& caster, const MWWorld::Ptr& target);
+    /** Finding 1617 (sim peer): `attacker` struck or cast at `victim`, a player or a creature of theirs, whose elemental
+     *  shield or Reflect sends harm back. True: `attacker` is a peaceful person everybody shares, so the harm is not
+     *  done; that player's own fight with a private copy has been asked for, and the next ones land there. */
+    bool backfireForks(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim);
     /** SIM PEER ONLY: would a player's first blow on this actor open a private fight with a copy of it, as
      *  far as the engine can tell (mwmp/strikehold.hpp holdsStrike; scripts/mp/forkrule.lua decides)? */
     bool forksForStriker(const MWWorld::Ptr& target);

@@ -430,6 +430,8 @@ namespace MWMechanics
 
             if (!magnitude)
                 continue;
+            if (backfireForks(attacker, victim)) // finding 1617: he would have died of it for everybody
+                return;
 
             CreatureStats& attackerStats = attacker.getClass().getCreatureStats(attacker);
             float saveTerm = attacker.getClass().getSkill(attacker, ESM::Skill::Destruction)

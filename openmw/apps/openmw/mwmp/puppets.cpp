@@ -1321,7 +1321,8 @@ namespace MWMP
 
     void recordHeldStrike(ESM::RefNum avatar, HeldStrike strike)
     {
-        if (!avatar.isSet() || !strike.mVictim.isSet() || strike.mItem.empty() || strike.mIndexes.empty()
+        if (!avatar.isSet() || !strike.mVictim.isSet()
+            || (!strike.mIndirect && (strike.mItem.empty() || strike.mIndexes.empty()))
             || heldStrikes().size() >= sMaxPending)
             return;
         heldStrikes().emplace_back(avatar, std::move(strike));

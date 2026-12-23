@@ -265,6 +265,18 @@ namespace MWMechanics
         return MWMP::creatureForks(side, false, playerSide(target), true) && fightsSide(caster, target, side) ? side : 0;
     }
 
+    bool backfireForks(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim)
+    {
+        if (!MWMP::isSimPeer() || victim.isEmpty() || attacker == victim || !forksForStriker(attacker))
+            return false;
+        const int side = playerSide(victim);
+        if (!MWMP::creatureForks(side, false, playerSide(attacker), true))
+            return false;
+        MWMP::recordHeldStrike(
+            MWMP::avatarOfPlayer(side), MWMP::HeldStrike{ attacker.getCellRef().getRefNum(), {}, {}, true, true });
+        return true;
+    }
+
     bool forksForStriker(const MWWorld::Ptr& target)
     {
         if (target.isEmpty() || !target.getClass().isActor())

@@ -17646,7 +17646,7 @@ do
   end
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
   check('MP_CombatSpellHit asks forkGate after the licence check, for a harmful cast only (OT3-550)',
-    cb:find('if combat.castHarms(data) then held, spared = combat.forkGate(victim, data.attackerId) end', 1, true) ~= nil)
+    cb:find('if combat.castHarms(data) then held, spared = combat.forkGate(victim, data.attackerId, data.indirect) end', 1, true) ~= nil)
   -- OT3-550: a heal or a cure on a peaceful NPC is no attack: it never forks into a fight.
   env.core.magic = env.core.magic or {}
   env.core.magic.effects = { records = { restorehealth = { harmful = false }, curecommondisease = { harmful = false },
@@ -19186,13 +19186,24 @@ do
       combat.onForkHit({ actor = origs[42], attacker = { id = 'scamp' }, player = 5, damage = 3, successful = true, fought = 'creature' })
       local q1, d = last()
       check("finding 1616: a creature's blow asks for its master's private fight", q1 == q0 + 1 and d.playerId == 5 and d.fought == 'creature' and d.token ~= nil, q1 - q0)
+      -- By spell, and (finding 1617) by the elemental shield or the Reflect of a player he strikes.
+      clock = clock + 100
+      combat.onHeldStrike(5, origs[42], 'fire bite', { 0 }, true, true)
+      q1, d = last()
+      check("finding 1616: so does a creature's spell, and it is no assault", q1 == q0 + 2 and d.playerId == 5 and d.fought == 'creature', q1 - q0)
+      clock = clock + 100
+      local before = #cast
+      combat.onHeldStrike(5, origs[42], '', {}, true, true)
+      q1, d = last()
+      check('finding 1617: he struck a burning shield: the private fight is asked for, no assault', q1 == q0 + 3 and d.playerId == 5 and d.fought == 'creature', q1 - q0)
+      check('finding 1617: ...and nothing is cast at the one everybody shares', #cast == before)
       combat.onForkHit({ actor = origs[42], attacker = { id = 'scamp' }, damage = 3, successful = true })
       check('finding 1616: a creature nobody answers for asks for none', (last()) == q1)
       clock = clock + 100
       combat.noteAvatarBody(avatar, true, 5)
       combat.onForkHit({ actor = origs[42], attacker = avatar, damage = 3, successful = true })
       q1, d = last()
-      check('finding 1615: a blow at somebody in peace says nothing of a fight', q1 == q0 + 2 and d.fought == nil, q1 - q0)
+      check('finding 1615: a blow at somebody in peace says nothing of a fight', q1 == q0 + 4 and d.fought == nil, q1 - q0)
       clock = clock + 100
     end
     -- A story actor this player may not hurt: spared the blow, spared the enchantment.

@@ -435,7 +435,8 @@ namespace MWMechanics
                     = Misc::ResourceHelpers::correctMeshPath(reflectStatic->mModel.getNormalized());
                 animation->addEffect(reflectStaticModel, ESM::MagicEffect::Reflect.getValue(), false);
             }
-            caster.getClass().getCreatureStats(caster).getActiveSpells().addSpell(*reflected);
+            if (!backfireForks(caster, ptr)) // finding 1617
+                caster.getClass().getCreatureStats(caster).getActiveSpells().addSpell(*reflected);
         }
         if (removedSpell)
             return true;

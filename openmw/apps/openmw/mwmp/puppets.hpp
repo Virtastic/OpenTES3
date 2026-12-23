@@ -449,6 +449,9 @@ namespace MWMP
         std::string mItem;
         std::vector<int> mIndexes;
         bool mSplash = false;
+        /** Not done by the player's own hand: a creature of theirs did it (finding 1616), or the victim hit their
+         *  elemental shield or their Reflect (finding 1617: then mItem is empty, and this only asks for the fight). */
+        bool mIndirect = false;
     };
     void recordHeldStrike(ESM::RefNum avatar, HeldStrike strike);
     std::vector<HeldStrike> takeHeldStrikesFor(ESM::RefNum avatar);

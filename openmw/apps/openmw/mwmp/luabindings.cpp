@@ -2152,7 +2152,7 @@ namespace MWMP
             return out;
         };
         // OT3-1063 finding 532: the avatar's on-strike enchantments that wait for their blow's fork
-        // verdict (strikehold.hpp), since the last call: { { victim, item = record id, indexes, splash } }.
+        // verdict (strikehold.hpp), since the last call: { { victim, item = record id, indexes, splash, indirect } }.
         api["takeHeldStrikes"] = [](sol::this_state state, const sol::object& obj) {
             sol::table out(state, sol::create);
             if (!obj.is<MWLua::Object>())
@@ -2169,6 +2169,7 @@ namespace MWMP
                 e["item"] = s.mItem;
                 e["indexes"] = indexes;
                 e["splash"] = s.mSplash;
+                e["indirect"] = s.mIndirect;
                 out[i++] = e;
             }
             return out;

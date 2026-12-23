@@ -199,6 +199,17 @@ test('finding 972: the area spell of a summon or companion asks before it lands 
   srcMatch(fights, /getCombatTargets\(foes\)/, 'or they fight somebody of ours');
 });
 
+test('finding 1617: an elemental shield or a Reflect of a player does not burn the peaceful person everybody shares', srcOpts, () => {
+  const util = fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool backfireForks(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim)');
+  srcMatch(util, /!MWMP::isSimPeer\(\)/, 'clients and single player: vanilla');
+  srcMatch(util, /!forksForStriker\(attacker\)/, 'only where a blow of the player would open a private fight: a copy, a bandit and a creature burn');
+  srcMatch(util, /MWMP::creatureForks\(side, false, playerSide\(attacker\), true\)/, 'not between two players\' sides');
+  const shields = fnOf(read('mwmechanics', 'combat.cpp'), 'void applyElementalShields(');
+  assert.ok(shields.indexOf('backfireForks(attacker, victim)') > shields.indexOf('if (!magnitude)'), 'only with a shield up');
+  assert.ok(shields.indexOf('backfireForks(attacker, victim)') < shields.indexOf('health.setCurrent('), 'before it burns');
+  srcMatch(read('mwmechanics', 'activespells.cpp'), /if \(!backfireForks\(caster, ptr\)\)[^\n]*\n\s*caster\.getClass\(\)\.getCreatureStats\(caster\)\.getActiveSpells\(\)\.addSpell\(\*reflected\);/);
+});
+
 test('finding 1615: a blow at somebody who was fighting already is no assault, and their death a murder only if they saw a crime', srcOpts, () => {
   const src = read('mwmp', 'luabindings.cpp');
   const fn = src.slice(src.indexOf('api["forkFirstBlow"]'), src.indexOf('api["forkFirstBlow"]') + 4500);
@@ -218,6 +229,7 @@ test('finding 1616: a harmful spell of a player\'s creature at somebody peaceful
   assert.ok(gate > inflict.indexOf('explodeSpell(effects, target, range)'), 'the blast still reaches the others');
   assert.ok(gate > 0 && gate < inflict.indexOf('getActiveSpells().addSpell(params)'), 'before it lands');
   srcMatch(inflict, /ESM::MagicEffect::Harmful/, 'a heal lands');
+  srcMatch(inflict, /HeldStrike held\{ [^}]*\{\}, exploded \|\| !mStrike, true \};/, 'a struck enchantment waits for its blow, a spell and a blast ask themselves');
   srcMatch(inflict, /MWMP::recordHeldStrike\(MWMP::avatarOfPlayer\(player\), std::move\(held\)\);\s*return;/);
 });
 
@@ -247,7 +259,7 @@ test('finding 966: the blast of an enchanted strike goes the way of its blow, fo
     'a held strike still has its blast');
   srcMatch(read('mwmp', 'luabindings.cpp'), /e\["splash"\] = s\.mSplash;/);
   const lua = (f: string) => readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', f), 'utf8');
-  srcMatch(lua('avatars.lua'), /pcall\(land, id, s\.victim, s\.item, s\.indexes, s\.splash\)/);
+  srcMatch(lua('avatars.lua'), /pcall\(land, id, s\.victim, s\.item, s\.indexes, s\.splash, s\.indirect\)/);
 });
 
 // The sim peer's scripts judge what the engine's rule leaves to them. One row per way to act; the behaviour is in

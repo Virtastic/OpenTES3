@@ -12,6 +12,8 @@
   Not seen in a run.
 - **Fix:** a blow or a harmful spell of a player's creature at such a person asks for the private fight of its master. It is never the master's assault
   (as in the original), and `OnPCHitMe` is not set by it. If the server makes no copy, the blow lands as before.
+- **Mended with 1617, before any build:** an enchanted weapon of the creature asked for the fight a moment before its blow did, and the blow's damage was
+  lost. It now waits for the blow. Found by the reviewer of the first fix, by reading.
 - **As before:** creatures and enemies who attack on sight, people the game puts there anew, other players' companions (finding 963), creatures that serve nobody.
 - **Proof:** the Lua runner's "finding 1616" checks (fail without the fix), `server/test/friendlymatrix.test.ts` (the rule compiled and asked for every
   pair; where the engine asks it is read in the source only). Not played.

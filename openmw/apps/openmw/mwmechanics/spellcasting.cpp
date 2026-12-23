@@ -286,7 +286,9 @@ namespace MWMechanics
         if (targetIsActor && !targetIsDeadActor)
             if (const int player = creatureForksFor(mCaster, target); player > 0)
             {
-                MWMP::HeldStrike held{ target.getCellRef().getRefNum(), mId.serializeText(), {}, true };
+                // What its weapon does as it strikes waits for that blow, which asks for the fight: a request of its
+                // own came first, and the blow's, a moment later, was dropped with its damage.
+                MWMP::HeldStrike held{ target.getCellRef().getRefNum(), mId.serializeText(), {}, exploded || !mStrike, true };
                 bool harms = false;
                 for (const auto& effect : params.getEffects())
                 {
