@@ -764,6 +764,7 @@ local function despawnPuppet(id)
     av.avatarSpellsReported[id] = nil
     av.avatarDocAppliedGen[id] = nil
     av.avatarEffectsReported[id] = nil
+    av.leaving[id] = nil
     av.avatarOwnerEffectsSeen[id] = nil
     av.downedForget(id) -- OT3-294: no downed/protected flag outlives its body
     -- Guarded, and deliberately AFTER the bookkeeping above: remove() throws when the
@@ -2889,6 +2890,7 @@ local eventHandlers = {
                             spells:remove(active.activeSpellId)
                             if av.avatarOwnerEffectsSeen[data.id] then av.avatarOwnerEffectsSeen[data.id][active.activeSpellId] = nil end
                             if av.avatarEffectsReported[data.id] then av.avatarEffectsReported[data.id][active.activeSpellId] = nil end
+                            if not observer then av.leaving[data.id] = av.leaving[data.id] or {}; av.leaving[data.id][active.activeSpellId] = true end -- 1897
                             break
                         end
                     end

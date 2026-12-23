@@ -1116,6 +1116,10 @@ local avatarOwnerEffectsSeen = {} -- id -> { activeSpellId -> localRecordId } ow
 -- told the owner to remove its own restored effect (s428: the relog's brandy vanished).
 local avatarOwnerEffectsBody = {} -- id -> object id the owner-seen set belongs to
 
+-- Finding 1897: WHAT IS BEING TAKEN OFF IS NOT NEW. The engine takes a spell off after the frame; until it is gone it was
+-- nobody's here (its owner's word was forgotten at once) and went to the owner as something the world had put on them.
+M.leaving = {} -- id -> { activeSpellId -> true }, for as long as the body still lists it
+
 local function avatarEffectsTick(now)
     if not (mp.isSystem()) then return end
     local entries = {}
@@ -1166,6 +1170,7 @@ local function avatarEffectsTick(now)
             local known = ownerActive[id] or {}
             local seen = {}
             local reported = avatarEffectsReported[id] or {}
+            local leaving, still = M.leaving[id] or {}, {}
             -- Owner-applied records are tracked too, by instance, so a Dispel that strips
             -- the owner's Levitate from the avatar reaches the owner as a removal (else they
             -- keep flying while their body falls). They are never reported as ADDS: the
@@ -1179,6 +1184,8 @@ local function avatarEffectsTick(now)
                     -- OT3-1063 (finding 261): the owner's copy by its caster, not its record id.
                     local cid; pcall(function() cid = sp.caster and sp.caster.id end)
                     local own = reconcile.ownerInstance(known[sp.id], cid, p.obj.id)
+                    local goes = sp.activeSpellId ~= nil and leaving[sp.activeSpellId]
+                    if goes then still[sp.activeSpellId] = true end
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and own then
                         ownerSeen[sp.activeSpellId] = sp.id
                         if M.effectsSay[id] then
@@ -1187,7 +1194,7 @@ local function avatarEffectsTick(now)
                         end
                     end
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil
-                        and not own then
+                        and not own and not goes then
                         -- Same rolled-magnitude rule as identity.lua snapActive: the owner
                         -- gets this Burden's roll, and an instance not rolled yet waits a tick
                         -- (unseen, so the next tick reports it).
@@ -1218,6 +1225,7 @@ local function avatarEffectsTick(now)
                     end
                 end
                 avatarEffectsReported[id] = seen
+                M.leaving[id] = next(still) and still or nil
                 -- An owner record that was on the avatar and is gone before the owner said
                 -- so: dispelled (or absorbed) here. The owner's own expiry also lands here a
                 -- tick before its removal arrives; the client-side remove is idempotent.

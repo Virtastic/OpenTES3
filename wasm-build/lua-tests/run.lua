@@ -9880,6 +9880,35 @@ do
           op(nil, { { key = 'v1', id = 'khajiit' } }); beat(2)
           env.types.Actor.activeEffects = savedFx
         end
+        -- Finding 1897: WHAT IS NEW TO THE OWNER (finding 1893 shows and sounds it). The engine takes a spell off after the frame
+        -- (magicbindings.cpp addAction); a beat between the end's news and that saw an effect of nobody's and told it as new.
+        local function told(id) -- how often the owner was told that the world put `id` on them
+          local n = 0
+          for _, e in ipairs(env.calls.events) do if e.name == 'AvatarEffectsBatch' then
+            for _, entry in ipairs(e.body.entries) do for _, r in ipairs(entry.effectsAdd or {}) do if r.id == id then n = n + 1 end end end
+          end end
+          return n
+        end
+        local atOnce, late = acts.remove, {}
+        acts.remove = function(_, aid) late[#late + 1] = aid end
+        local function lateFrame() frame(); for _, aid in ipairs(late) do atOnce(nil, aid) end; late = {}; endFrame() end
+        env.calls.events = {}
+        for try = 1, 2 do -- the beat falls on every second frame
+          op({ { key = 'e' .. try, id = 'my_potion', effects = { 0 } } }); lateFrame(); lateFrame(); if try == 2 then lateFrame() end
+          op(nil, { { key = 'e' .. try, id = 'my_potion' } }); for _ = 1, 4 do lateFrame() end
+        end
+        check('finding 1897: (test setup) it is over on the body', count('my_potion') == 0, tostring(count('my_potion')))
+        check('finding 1897: the end of your own potion is never told as something the world put on you', told('my_potion') == 0, tostring(told('my_potion')))
+        -- After a login, a new body or a simulator's restart everything that still runs is handed over: none of it is new.
+        op({ { key = 'r1', id = 'old_poison', effects = { 0 }, elapsed = 20 } }); lateFrame(); lateFrame()
+        worldm.activeActors = {}; op({ { key = 'r2', id = 'a_draught', effects = { 0 } } }); lateFrame()
+        worldm.activeActors = { spawned }; for _ = 1, 4 do lateFrame() end
+        check('finding 1893: what is handed over to a new body or after a door is not told back as new (a quiet login)',
+          told('old_poison') == 0 and told('a_draught') == 0, told('old_poison') .. '/' .. told('a_draught'))
+        inst[#inst + 1] = { id = 'a_bite', caster = nil, activeSpellId = 'bite', temporary = true, effects = { { index = 0, durationLeft = 60 } } }
+        for _ = 1, 4 do lateFrame() end
+        check('finding 1893: control: what the world really does is told, once', told('a_bite') == 1, tostring(told('a_bite')))
+        acts.remove = atOnce
         env.types.Potion = savedPotion
         -- Finding 1370: what a ring's or a scroll's magic shows on another player's screen.
         local savedCloth, mag = rawget(env.types, 'Clothing'), corem.magic
