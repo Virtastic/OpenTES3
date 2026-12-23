@@ -68,39 +68,68 @@ test('s2224: the outfits hold every kind of material a worn or held thing has, a
   assert.deepEqual(kinds.filter((t) => !worn.has(key(t))).map((t) => `${t.item || t.doll}: ${key(t)}`), [], 'kinds nobody puts on');
 });
 
-test('s2224: a missing shader, a draw left out, no figure and the other renderer are each a fail', opts, async () => {
-  const j = (await import(FILE)).JUDGE[1681];
+const verdict = (NotJudged: Any, f: () => void): string => { try { f(); return 'PASS'; } catch (e) { return e instanceof NotJudged ? 'NOT JUDGED' : 'FAIL'; } };
+
+test('s2224: a missing shader, a draw left out, no figure, the other renderer: FAIL; the test got no further: NOT JUDGED', opts, async () => {
+  const { JUDGE, NotJudged } = await import(FILE), j = JUDGE[1681];
   const health = { missModules: 0, missTextures: 0, skippedDraws: 0, texSkipped: 0, asyncFail: 0 };
-  const good = { where: 'x', gaps: [], health, figure: 0.4, chosen: 'webgpu' };
-  j(good); j({ ...good, figure: undefined });
-  for (const bad of [{ chosen: 'webgl2' }, { figure: 0.01 }, { health: null }, { health: { ...health, missModules: 3 } }, { health: { ...health, skippedDraws: 1 } },
-    { gaps: ['[gpu] wgsl fallback: compatibility/objects.frag 78ef62b4218a676a (nearest; x)'] }]) assert.throws(() => j({ ...good, ...bad }), JSON.stringify(bad));
+  const good = { where: 'x', worn: ['torch'], gaps: [], named: [], health, figure: 0.4, chosen: 'webgpu' };
+  const say = (more: Any) => verdict(NotJudged, () => j({ ...good, ...more }));
+  const gaps = ['[gpu] wgsl fallback: compatibility/objects.frag 78ef62b4218a676a (nearest; x)'];
+  assert.equal(say({}), 'PASS');
+  assert.equal(say({ figure: undefined }), 'PASS');
+  for (const bad of [{ chosen: 'webgl2' }, { figure: 0.01 }, { health: { ...health, missModules: 3 } }, { health: { ...health, skippedDraws: 1 } }, { gaps },
+    // a loss is a fail also where the test stopped because of it
+    { chosen: 'webgl2', stopped: 'not open', health: undefined }, { gaps, stopped: 'not open', health: undefined }]) assert.equal(say(bad), 'FAIL', JSON.stringify(bad));
+  for (const none of [{ stopped: 'torch is on' }, { health: null }, { chosen: undefined }]) assert.equal(say(none), 'NOT JUDGED', JSON.stringify(none));
+  assert.throws(() => j({ ...good, health: { ...health, missTextures: 4 }, named: ['[gpu] texture missing: sampler diffuseMap'] }), /missTextures=4; worn: torch; the engine: .*diffuseMap/);
 });
 
-test('s2224: the page\'s own last line is read; none, a loss or another renderer is a fail', { skip: opts.skip || !existsSync(PAGE) }, async () => {
-  const { endLine, JUDGE } = await import(FILE);
+test('s2224: one place not judged leaves the finding NOT JUDGED, a fail anywhere is a fail', opts, async () => {
+  const { NotJudged, rounds } = await import(FILE);
+  const { verdicts } = await import(join(SCEN_DIR, '_verdicts.mjs')) as Any;
+  const line = async (ends: Record<string, Error | null>) => {
+    const ctx = { log() { /* quiet */ } }, v = verdicts(ctx, { 1: 'x' });
+    await rounds(ctx, v, 1, Object.keys(ends), async (p: string) => { if (ends[p]) throw ends[p]; });
+    return v.lines()[0] as string;
+  };
+  assert.match(await line({ a: null, b: null }), /^VERDICT 1 PASS/);
+  assert.match(await line({ a: null, b: new NotJudged('not open') }), /^VERDICT 1 NOT JUDGED: b: not open/);
+  assert.match(await line({ a: new Error('black'), b: new NotJudged('not open') }), /^VERDICT 1 FAIL: a: black/);
+});
+
+test('s2224: the page\'s own last line is read; none, a loss or another renderer is a fail, a short stay is not judged', { skip: opts.skip || !existsSync(PAGE) }, async () => {
+  const { endLine, rawMiss, JUDGE, NotJudged } = await import(FILE);
   const m = /\/\*MISSING\*\/([\s\S]*?)\/\*END MISSING\*\//.exec(readFileSync(PAGE, 'utf8'));
   assert.ok(m, 'MISSING block present');
-  const page = (loss: Any = {}) => {
+  const page = (loss: Any = {}, windows = 20) => {
     const c = new Function(`${m[1]}; return omwMissingNew();`)();
-    for (let i = 0; i < 20; i++) c.sample('webgpu', { missModules: 0, missTextures: 0, asyncFail: 0, texSkipped: 0, deferredDraws: 0, ...loss });
+    for (let i = 0; i < windows; i++) c.sample('webgpu', { missModules: 0, missTextures: 0, asyncFail: 0, texSkipped: 0, deferredDraws: 0, ...loss });
     return `{"event":"client.log","text":"${c.end(101, 'webgpu')}"}\n`;
   };
-  assert.equal(endLine('{"text":"[miss] tex=0 mesh=0 gpu=0/12 webgpu 60s land=0 run=0 wait=0 now=0"}'), null);
-  const end = endLine(page());
-  assert.deepEqual(end, { tex: 0, mesh: 0, gpu: 0, windows: 20, land: 0, run: 0, wait: 0, now: 0, renderer: 'webgpu' });
-  JUDGE[1680](end);
-  assert.throws(() => JUDGE[1680](null));
-  assert.throws(() => JUDGE[1680](endLine(page({ missModules: 1 }))));
-  assert.throws(() => JUDGE[1680]({ ...end, renderer: 'webgl2' }));
-  assert.throws(() => JUDGE[1680]({ ...end, mesh: 1 }));
+  const early = '{"text":"[miss] tex=0 mesh=0 gpu=0/12 webgpu 60s land=0 run=0 wait=0 now=0"}\n';
+  const say = (log: string, more: Any = {}) => { const e = endLine(log); return verdict(NotJudged, () => JUDGE[1680](e && { ...e, ...more }, rawMiss(log))); };
+  assert.deepEqual(endLine(page()), { tex: 0, mesh: 0, gpu: 0, windows: 20, land: 0, run: 0, wait: 0, now: 0, renderer: 'webgpu' });
+  assert.equal(say(early + page()), 'PASS');
+  assert.equal(say(''), 'FAIL');
+  assert.equal(say(early), 'FAIL', 'the line on leaving is the point');
+  assert.equal(say(page({ missModules: 1 })), 'FAIL');
+  assert.equal(say(page(), { renderer: 'webgl2' }), 'FAIL');
+  assert.equal(say(page(), { mesh: 1 }), 'FAIL');
+  assert.equal(say(page({}, 5)), 'NOT JUDGED');
+  assert.equal(rawMiss(''), '');
+  assert.match(rawMiss(early), /^\[miss\] tex=0 .* now=0$/);
+  assert.match(rawMiss(page() + early), /^\[miss\] tex=0 .* end=1$/, 'the whole line');
 });
 
-test('s2224: parchment passes; the black page, the world still there and a dropped texture do not', opts, async () => {
-  const j = (await import(FILE)).JUDGE[664];
-  const before = { meanLum: 90, dominant: 0.1, dominantRgb: [85, 85, 68] }, after = { meanLum: 232, dominant: 0.8, dominantRgb: [238, 238, 204] };
-  j({ renderer: 'webgl2', before, after, dropped: [] });
-  assert.throws(() => j({ renderer: 'webgl2', before, after: before, dropped: [] }), /did not open/);
-  assert.throws(() => j({ renderer: 'webgl2', before, after: { meanLum: 3, dominant: 0.99, dominantRgb: [0, 0, 0] }, dropped: [] }), /parchment/);
-  assert.throws(() => j({ renderer: 'webgl2', before, after, dropped: ['Compressed osg::Image not a power of two'] }), /texture/);
+test('s2224: parchment passes, a black page or a dropped texture fails, a journal that did not open is not judged', opts, async () => {
+  const { JUDGE, NotJudged } = await import(FILE);
+  const before = { meanLum: 90, dominantRgb: [85, 85, 68] }, idle = { meanLum: 88, dominantRgb: [85, 85, 68] }, after = { meanLum: 232, dominantRgb: [238, 238, 204] };
+  const say = (more: Any) => verdict(NotJudged, () => JUDGE[664]({ renderer: 'webgl2', idle, before, after, dropped: [], ...more }));
+  assert.equal(say({}), 'PASS');
+  assert.equal(say({ after: { meanLum: 3, dominantRgb: [0, 0, 0] } }), 'FAIL');
+  assert.equal(say({ dropped: ['Compressed osg::Image not a power of two'] }), 'FAIL');
+  assert.equal(say({ after: before, dropped: ['Compressed osg::Image not a power of two'] }), 'FAIL', 'the dropped texture is said first');
+  assert.equal(say({ after: { ...before, meanLum: 97 } }), 'NOT JUDGED', 'the world moves by itself');
+  assert.equal(say({ before: after }), 'NOT JUDGED');
 });

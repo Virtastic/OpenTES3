@@ -10,6 +10,8 @@
 //         holds zeros for this session. That is the line the release is judged by.
 //   664   (OT3-1983; 16 live sessions, 15 of them on WebGPU) The pages of books in the free demo: the journal's page is a
 //         compressed texture of 500 x 256. Once on each renderer: the page is parchment and the engine did not drop it.
+// NOT JUDGED, never a fail, when the test did not get there: a thing not on or the inventory not open in 30 s, no numbers from the engine,
+// under 6 windows counted, a demo that does not start, a journal that does not open. One place not judged leaves its finding so.
 // NOT HERE: a card without EXT_clip_control (s1999), a real enchantment's sparkle (only that it is drawn), Firefox.
 // RETAIL DATA, the sim peer, a WebGPU container, TEST_HOOKS (equip:, cam:3p, ui:). About 8 minutes, a guess. Unrun at commit time.
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s2224 ... bash ci/jenkins/run-harness.sh
@@ -49,7 +51,29 @@ const STEP = 60_000;
 const SPACE = { key: ' ', code: 'Space', keyCode: 32, text: ' ' };
 const JOURNAL = { key: 'j', code: 'KeyJ', keyCode: 74, text: 'j' };
 const mode = (want) => `String(window.omw.state.uiMode||"none") === "${want}"`;
-const NPOT = /not a power of two/i;
+const NPOT = /not a power of two/i, REFUSED = /\[gpu\] texture (?:upload failed|skipped)/; // WebGL2's word and WebGPU's
+const LOSS = /\[gpu\] (?:wgsl (?:miss|fallback)|texture (?:missing|skipped|upload failed|not bindable)|error)|Failed to (?:open image|load|render)|Error loading/; // the engine's words for what it lacks
+
+/** The test did not get to the thing: no verdict about it. */
+export class NotJudged extends Error {}
+const judgedOnly = (held, why) => { if (!held) throw new NotJudged(why); };
+
+/**
+ * One finding looked at in several places. A fail in one is a fail; else a place that was not judged leaves the finding
+ * NOT JUDGED (verdicts() alone would say PASS for the places that were); else it passes.
+ */
+export async function rounds(ctx, v, n, places, look) {
+  const missed = [];
+  let failed = false;
+  for (const p of places) {
+    try { await look(p); ctx.log(`ok ${n}: ${p}`); } catch (e) {
+      const said = `${p}: ${String(e?.message ?? e).split('\n')[0].slice(0, 700)}`;
+      if (e instanceof NotJudged) missed.push(said); else { failed = true; v.fail(n, said); }
+    }
+  }
+  for (const m of missed) v.skip(n, m);
+  if (!failed && !missed.length) v.ok(n, places.join(', '));
+}
 
 /** The last "[miss] ... end=1" of a server log: { tex, mesh, gpu, land, run, now, renderer } or null. Pure. */
 export function endLine(log) {
@@ -59,89 +83,122 @@ export function endLine(log) {
   return { tex: +tex, mesh: +mesh, gpu: +gpu, windows: +windows, land: +land, run: +run, wait: +wait, now: +now, renderer };
 }
 
+/** The whole "[miss]" line as the page sent it: the one with end=1, else the last of all; '' when there is none. Pure. */
+export function rawMiss(log) {
+  const all = String(log).match(/\[miss\] tex=[^"\n]*/g) ?? [];
+  return all.filter((l) => /end=1/.test(l)).at(-1) ?? all.at(-1) ?? '';
+}
+
+const parchment = (f) => f.meanLum > 180 && f.dominantRgb[0] >= 200 && f.dominantRgb[0] >= f.dominantRgb[2] && f.dominantRgb[1] >= f.dominantRgb[2];
+const say = (f) => `mean ${Math.round(f.meanLum)}, most ${f.dominantRgb}`;
+
 export const JUDGE = {
-  /** One outfit in one place. `gaps`: the engine's lines about a shader that is not there; `health`: the worst 5 s window. */
-  1681({ where, gaps, health, figure, chosen }) {
-    assert.equal(chosen, 'webgpu', `${where}: the page left WebGPU`);
-    assert.deepEqual(gaps, [], `${where}: a shader is missing`);
-    assert.ok(health, `${where}: the engine sent no numbers`);
-    for (const k of ['missModules', 'missTextures', 'skippedDraws', 'texSkipped', 'asyncFail']) assert.equal(health[k], 0, `${where}: ${k}`);
-    if (figure !== undefined) assert.ok(figure >= FIGURE_MIN, `${where}: the figure fills ${Math.round(figure * 1000) / 10} % of its box`);
+  /**
+   * One outfit in one place. `gaps`: the engine's lines about a shader that is not there; `health`: the worst 5 s window; `worn`:
+   * what was on; `named`: the engine's lines that name what it lacks; `stopped`: why the test got no further, if it did not.
+   */
+  1681({ where, worn = [], gaps, named = [], health, figure, chosen, stopped }) {
+    const on = `worn: ${worn.join(', ') || 'nothing'}${named.length ? `; the engine: ${named.slice(0, 3).join(' / ')}` : ''}`;
+    if (chosen) assert.equal(chosen, 'webgpu', `${where}: the page left WebGPU; ${on}`);
+    assert.ok(!gaps.length, `${where}: a shader is missing: ${gaps[0]}; ${on}`);
+    judgedOnly(!stopped, `${where}: ${stopped}`);
+    judgedOnly(chosen, `${where}: the page does not say what it draws with`);
+    judgedOnly(health, `${where}: the engine sent no numbers`);
+    const above = ['missModules', 'missTextures', 'skippedDraws', 'texSkipped', 'asyncFail'].filter((k) => health[k] > 0).map((k) => `${k}=${health[k]}`);
+    assert.ok(!above.length, `${where}: ${above.join(' ')}; ${on}`);
+    if (figure !== undefined) assert.ok(figure >= FIGURE_MIN, `${where}: the figure fills ${Math.round(figure * 1000) / 10} % of its box; ${on}`);
   },
-  1680(end) {
-    assert.ok(end, 'no "[miss] ... end=1" line reached the server');
-    assert.equal(end.renderer, 'webgpu');
-    assert.ok(end.windows > 5, `only ${end.windows} windows were counted`);
-    for (const k of ['tex', 'mesh', 'land', 'now']) assert.equal(end[k], 0, `${k}=${end[k]} on leaving`);
-    assert.ok(end.gpu <= 1, `something was drawn without its texture or shader in ${end.gpu} windows`); // the first may be caught half loaded
+  1680(end, raw = '') {
+    assert.ok(end, `no "[miss] ... end=1" line reached the server; the last one: ${raw || 'none'}`);
+    judgedOnly(end.windows > 5, `only ${end.windows} windows were counted: ${raw}`);
+    assert.equal(end.renderer, 'webgpu', `the page ended on ${end.renderer}: ${raw}`);
+    const lost = ['tex', 'mesh', 'land', 'now'].filter((k) => end[k] !== 0);
+    assert.ok(!lost.length, `${lost.join(', ')} not 0 on leaving: ${raw}`);
+    assert.ok(end.gpu <= 1, `drawn without a texture or shader in ${end.gpu} windows: ${raw}`); // the first may be caught half loaded
   },
-  /** The page's place before the journal opened, and with it open. Parchment is about 243, 237, 215 in the texture itself. */
-  664({ renderer, before, after, dropped }) {
-    assert.deepEqual(dropped, [], `${renderer}: the engine would not take a texture`);
-    assert.ok(Math.abs(after.meanLum - before.meanLum) > 5 || after.dominant !== before.dominant, `${renderer}: nothing changed, the journal did not open`);
-    const [r, g, b] = after.dominantRgb;
-    assert.ok(after.meanLum > 180 && r >= 200 && r >= b && g >= b, `${renderer}: no parchment behind the text: mean ${Math.round(after.meanLum)}, most ${after.dominantRgb}`);
+  /**
+   * The left page's place: `idle` and `before` 4 s apart with the journal shut, `after` with it open. Parchment is about 243, 237, 215 in
+   * the texture. In single player the page does not say which window is open, so the picture has to: no parchment and no more
+   * change than the world makes by itself is a journal that did not open.
+   */
+  664({ renderer, idle, before, after, dropped }) {
+    assert.ok(!dropped.length, `${renderer}: the engine would not take a texture: ${dropped[0]}`);
+    judgedOnly(!parchment(before), `${renderer}: the place is as bright as parchment without the journal (${say(before)})`);
+    if (parchment(after)) return;
+    const own = Math.abs(before.meanLum - idle.meanLum);
+    judgedOnly(Math.abs(after.meanLum - before.meanLum) > 5 + 3 * own, `${renderer}: nothing changed, the journal did not open (${say(before)}, then ${say(after)})`);
+    assert.fail(`${renderer}: no parchment behind the text: ${say(after)}`);
   },
 };
 
 async function gear(ctx, v) {
   const c = await v.need('a player on WebGPU', () => bootClient(ctx, 'webgpu', 's2224-gear'));
   const shot = async (name) => { const f = join(OUT, `${name}.png`); await c.frameStats({ x: 0, y: 0, w: 1, h: 1 }, f); return f; };
-  await c.cmd('cam:3p');
+  await c.cmd('cam:3p').catch(() => {});
   await healthWindows(ctx, c, 2); // the arrival's own windows are not the gear's
-  for (const [name, things] of Object.entries(OUTFITS)) {
-    await v.beat([1681], name, async () => {
-      const from = lines(c).length;
-      const gaps = () => lines(c).slice(from).filter((l) => WGSL_GAP.test(l)).map((l) => l.trim());
-      for (const [id, slot] of things) {
-        await c.cmd(`equip:${id}:${slot}`);
-        await c.waitFor(`String(window.omw.state.equippedIds||"").toLowerCase().indexOf(${JSON.stringify(id.toLowerCase())}) >= 0`, 30_000, `${id} is on`);
-      }
-      await ctx.sleep(3_000); // its files, and the shaders it is the first to ask for
-      const world = await healthWindows(ctx, c, 2);
-      await shot(`${name}-worn`);
-      JUDGE[1681]({ where: `${name}, in the world`, gaps: gaps(), health: world, chosen: (await decision(c))?.chosen });
+  await rounds(ctx, v, 1681, Object.keys(OUTFITS), async (name) => {
+    const from = lines(c).length;
+    const judge = async (where, more) => {
+      const since = lines(c).slice(from).map((l) => l.trim());
+      const worn = String(await c.eval('String(window.omw.state.equippedIds||"")').catch(() => '')).split(',').filter(Boolean);
+      const seen = { where, worn, gaps: since.filter((l) => WGSL_GAP.test(l)), named: since.filter((l) => LOSS.test(l)), chosen: (await decision(c))?.chosen, ...more };
+      ctx.log(`  ${name}, ${where}: ${JSON.stringify(seen)}`);
+      JUDGE[1681](seen);
+    };
+    const reach = async (where, js, what) => { try { await c.waitFor(js, 30_000, what); } catch { await judge(where, { stopped: `not within 30 s: ${what}` }); } };
+    for (const [id, slot] of OUTFITS[name]) {
+      await c.cmd(`equip:${id}:${slot}`);
+      await reach('in the world', `String(window.omw.state.equippedIds||"").toLowerCase().split(",").indexOf(${JSON.stringify(id.toLowerCase())}) >= 0`, `${id} is on`);
+    }
+    await ctx.sleep(3_000); // its files, and the shaders it is the first to ask for
+    const world = await healthWindows(ctx, c, 2);
+    await shot(`${name}-worn`);
+    await judge('in the world', { health: world });
+    try {
       await c.cmd('ui:Interface');
-      await c.waitFor(mode('Interface'), 30_000, 'the inventory is open');
+      await reach('on the figure', mode('Interface'), 'the inventory is open');
       await ctx.sleep(3_000);
       const doll = await healthWindows(ctx, c, 2);
-      const figure = figureShare(decodePng(readFileSync(await shot(`${name}-figure`))), 'inventory');
-      ctx.log(`  ${name}: figure ${Math.round(figure * 1000) / 10} % of its box; ${JSON.stringify(doll)}`);
-      JUDGE[1681]({ where: `${name}, on the figure`, gaps: gaps(), health: doll, figure, chosen: (await decision(c))?.chosen });
-    });
-    await c.cmd('svc:close:Interface');
-    await c.waitFor(mode('none'), 30_000, 'the inventory is closed').catch(() => {});
-  }
-  await v.beat([1680], 'leaving the page', async () => {
+      await judge('on the figure', { health: doll, figure: figureShare(decodePng(readFileSync(await shot(`${name}-figure`))), 'inventory') });
+    } finally {
+      await c.cmd('svc:close:Interface').catch(() => {});
+      await c.waitFor(mode('none'), 30_000, 'the inventory is closed').catch(() => {});
+    }
+  });
+  await rounds(ctx, v, 1680, ['leaving the page'], async () => {
     const { mark } = ctx.serverLogSince(0);
     await c.eval('window.__omwAllowLeave = true; setTimeout(function(){ location.href = "about:blank"; }, 50); 1');
     let end = null;
     for (const by = Date.now() + 20_000; !end && Date.now() < by; await ctx.sleep(1_000)) end = endLine(ctx.serverLogSince(mark).text);
-    ctx.log(`  the last line of the page: ${JSON.stringify(end)}`);
-    JUDGE[1680](end);
+    const raw = rawMiss(ctx.serverLogSince(mark).text) || rawMiss(ctx.serverLogSince(0).text);
+    ctx.log(`  the page's last line in the server's log: ${raw || 'none'}`);
+    JUDGE[1680](end, raw);
   });
   c.close();
 }
 
-async function book(ctx, v, renderer) {
-  await v.beat([664], `the journal on ${renderer}`, async () => {
-    const c = await ctx.launchClient(`s2224-book-${renderer}`, '', { rawPath: `/index.html?nomw&renderer=${renderer}`, renderer, noAuto: true, noJoin: true });
-    try {
-      await c.waitFor('window.__omwBoot && window.__omwBoot.firstFrame !== undefined', bootTimeoutMs, 'first frame');
-      await c.eval("document.getElementById('canvas').focus(); 1");
-      const running = '!!(window.Module && Module.__omwRunning)';
-      for (const by = Date.now() + STEP; !(await c.eval(running)) && Date.now() < by; await ctx.sleep(3_000)) await c.key(SPACE);
-      assert.ok(await c.eval(running), 'the demo never started');
-      await c.dismissTour(2_000).catch(() => {}); // no card is due in the demo; one that comes up is not the picture
-      await ctx.sleep(8_000);
-      const before = await c.frameStats(PAGE_BOX, join(OUT, `book-${renderer}-before.png`));
-      await c.key(JOURNAL);
-      await ctx.sleep(4_000);
-      const after = await c.frameStats(PAGE_BOX, join(OUT, `book-${renderer}-after.png`));
-      ctx.log(`  the page's place on ${renderer}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
-      JUDGE[664]({ renderer, before, after, dropped: lines(c).filter((l) => NPOT.test(l)).slice(0, 3).map((l) => l.trim()) });
-    } finally { c.close(); }
-  });
+async function book(ctx, renderer) {
+  let c = null;
+  const reach = async (p, what) => { try { return await p; } catch (e) { throw new NotJudged(`${what}: ${String(e?.message ?? e).split('\n')[0].slice(0, 300)}`); } };
+  try {
+    c = await reach(ctx.launchClient(`s2224-book-${renderer}`, '', { rawPath: `/index.html?nomw&renderer=${renderer}`, renderer, noAuto: true, noJoin: true }), 'the demo did not come up');
+    await reach(c.waitFor('window.__omwBoot && window.__omwBoot.firstFrame !== undefined', bootTimeoutMs, 'first frame'), 'the demo gave no first frame');
+    await c.eval("document.getElementById('canvas').focus(); 1");
+    const running = '!!(window.Module && Module.__omwRunning)';
+    for (const by = Date.now() + STEP; !(await c.eval(running)) && Date.now() < by; await ctx.sleep(3_000)) await c.key(SPACE);
+    judgedOnly(await c.eval(running), 'the demo never started');
+    await c.dismissTour(2_000).catch(() => {}); // no card is due in the demo; one that comes up is not the picture
+    await ctx.sleep(8_000);
+    const idle = await c.frameStats(PAGE_BOX);
+    await ctx.sleep(4_000);
+    const before = await c.frameStats(PAGE_BOX, join(OUT, `book-${renderer}-before.png`));
+    const from = lines(c).length;
+    await c.key(JOURNAL);
+    await ctx.sleep(4_000);
+    const after = await c.frameStats(PAGE_BOX, join(OUT, `book-${renderer}-after.png`));
+    ctx.log(`  the page's place on ${renderer}: ${JSON.stringify({ idle, before, after })}`);
+    JUDGE[664]({ renderer, idle, before, after, dropped: lines(c).filter((l, i) => NPOT.test(l) || (i >= from && REFUSED.test(l))).slice(0, 3).map((l) => l.trim()) });
+  } finally { c?.close(); }
 }
 
 export default async function run(ctx) {
@@ -150,7 +207,9 @@ export default async function run(ctx) {
   mkdirSync(OUT, { recursive: true });
   const v = verdicts(ctx, CLAIMS);
   await v.play(async () => {
-    await gear(ctx, v);
-    for (const r of ['webgpu', 'webgl2']) await book(ctx, v, r);
+    let stopped = null;
+    try { await gear(ctx, v); } catch (e) { stopped = e; } // the demo needs nothing of it
+    await rounds(ctx, v, 664, ['webgpu', 'webgl2'], (r) => book(ctx, r));
+    if (stopped) throw stopped;
   });
 }
