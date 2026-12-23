@@ -26313,6 +26313,25 @@ do
     mb()({ { o = A }, { o = B } })
     check('1406: the first pose of a copy just made goes the ordinary way, the next ones in the frame they come',
       #posed == 2 and table.concat(quick, ',') == 'a,b', table.concat(quick, ','))
+    -- OT3-2704: a town of 20 copies, 100 batches: the routing itself leaves nothing for the collector.
+    local crowd = {}
+    for i = 1, 20 do crowd[i] = { o = actor('n' .. i) } end
+    names.mp.sendPose = function() return true end
+    names.actors.isDisabled = function() return false end
+    local keys = {}
+    for i = 1, 20 do keys[crowd[i].o] = 'k:n' .. i end
+    local mb2 = excerpt(AC, 'function actors.sendPose(obj, e, known)\n', '\n-- The holder says an actor has LEFT', nil,
+      'return actors.handlers.MP_ActorMoveBatch', setmetatable({ refKeyOf = function(o) return keys[o] end }, { __index = names }))
+    local take = mb2 and mb2()
+    if take then
+      take(crowd); take(crowd)
+      collectgarbage('collect'); collectgarbage('stop')
+      local kb0 = collectgarbage('count')
+      for _ = 1, 100 do take(crowd) end
+      local kb = collectgarbage('count') - kb0
+      collectgarbage('restart')
+      check('OT3-2704: 100 batches of 20 poses leave under 1 KB behind (two functions a pose before)', kb < 1, string.format('%.1f KB', kb))
+    end
   end
   local ac = io.open(AC):read('*a')
   check('ActorAuthorityGrant applies each snapshot entry isolated and skips one missing a coordinate',

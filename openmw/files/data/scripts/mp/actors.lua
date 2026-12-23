@@ -416,6 +416,7 @@ local function killRecorded1(obj, key)
 end
 actors._killRecorded1 = killRecorded1
 local onDeathWatch = {} -- s214 diagnostics: granted bodies watched for a few seconds (MP_ActorOnDeath)
+function actors.refValid(ref) return ref and ref:isValid() end
 local function actorOf(data)
     -- OT3-268: the original's ref plus `vphase` means the variant in that phase -- never the original.
     if data.vphase ~= nil then return variants.resolve(data) end
@@ -425,7 +426,7 @@ local function actorOf(data)
         return nil
     end
     local ref = data.ref
-    local ok, valid = pcall(function() return ref and ref:isValid() end)
+    local ok, valid = pcall(actors.refValid, ref) -- OT3-2704: named, asked for every pose
     return (ok and valid) and ref or nil
 end
 
@@ -1721,12 +1722,10 @@ end
 
 -- ActorMoveBatch arrives decoded (like MP_MoveBatch) as an array of {ref,x,y,z,yaw,pitch,
 -- flags,animVel}; route each to its ref-keyed puppet.
-actors.handlers.MP_ActorMoveBatch = function(batch)
-    local now = core.getRealTime()
-    batchesIn = batchesIn + 1
-    -- OT3-278: each entry isolated (an unloaded handle threw in objectIsInstance and lost every
-    -- later actor's pose), and a puppet row whose body went stale is dropped and re-attached.
-    for _, e in ipairs(batch) do guard.entry('ActorMoveBatch', function()
+-- OT3-2704: one function for every entry of every batch, not two made anew for each (OT3-2537 did it for players).
+do
+    local function sameBody(row, obj) return row.obj:isValid() and row.obj.id == obj.id end
+    function actors.takePose(e, now)
         if type(e) ~= 'table' then return end
         local obj = nil
         if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end -- OT3-274: a ghost-addressed entry
@@ -1740,7 +1739,7 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
             local key = refKeyOf(obj)
             local row = puppetActors[key]
             if row then
-                local okV, same = pcall(function() return row.obj:isValid() and row.obj.id == obj.id end)
+                local okV, same = pcall(sameBody, row, obj)
                 if not (okV and same) then puppetActors[key] = nil end
             end
             if not puppetActors[key] then
@@ -1770,7 +1769,14 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
             if puppetActors[key] and type(e.z) == 'number' then puppetActors[key].hz = e.z end
             pcall(actors.sendPose, obj, e, row ~= nil and puppetActors[key] == row)
         end
-    end) end
+    end
+end
+actors.handlers.MP_ActorMoveBatch = function(batch)
+    local now = core.getRealTime()
+    batchesIn = batchesIn + 1
+    -- OT3-278: each entry isolated (an unloaded handle threw in objectIsInstance and lost every
+    -- later actor's pose), and a puppet row whose body went stale is dropped and re-attached.
+    for _, e in ipairs(batch) do guard.entry('ActorMoveBatch', actors.takePose, e, now) end
 end
 
 -- The holder says an actor has LEFT the cell it was being simulated in. Without this the
