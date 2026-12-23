@@ -15362,8 +15362,8 @@ do
     check('the weather and sky are updated at the sky\'s hour (DateTimeManager::getSkyTimeStamp)',
       w:find('const TimeStamp time = mTimeManager->getSkyTimeStamp();\n        mWeatherManager->update(duration, paused, time, isExterior);', 1, true) ~= nil)
     check('the torches and the sun percentage read the sky\'s hour too',
-      w:find('mWeatherManager->useTorches(hour)', 1, true) ~= nil
-      and w:find('float hour = mTimeManager->getSkyTimeStamp().getHour();', 1, true) ~= nil
+      w:find('mWeatherManager%->useTorches%(%s*mTimeManager%->getSkyTimeStamp%(%)%.getHour%(%)%)') ~= nil
+      and w:find('useTorchesIn%(%s*cell%.getCell%(%)%->getRegion%(%), mTimeManager%->getSkyTimeStamp%(%)%.getHour%(%)%)') ~= nil -- OT3-2669, the peer
       and w:find('getSunPercentage(mTimeManager->getSkyTimeStamp().getHour())', 1, true) ~= nil)
   end
 end
