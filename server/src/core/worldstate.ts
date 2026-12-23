@@ -29,7 +29,7 @@ import { levStockIds } from './organic-loot';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
 import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
-import { hintGold, notePursePaid } from './economy';
+import { hintGold, notePickup, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
 import { openTake, resumeTakes, type OpenTake } from './opentakes'; // OT3-1063 finding 915
@@ -7243,6 +7243,7 @@ export class WorldState {
       return;
     }
     itemSources.reportCredits(player, 'pickup', [{ id: itemId, n }], cellKey);
+    notePickup(player, itemId, n, known === itemId); // finding 2066
   }
 
   // OT3-314: A COMPLETED BARTER, reported once at the window's close: what came into the pack

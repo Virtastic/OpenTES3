@@ -20,7 +20,7 @@ import { sanitizeChatText, serverWhisper } from './chat';
 import { isPlaceholderCharacterName } from './accounts';
 import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
-import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './economy';
+import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell, spendPickup } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { owedArrived, settleOwedGives } from './owedgives';
 import { crossing, noteRose } from './stageraises'; // finding 736
@@ -2158,7 +2158,10 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
     const outB = id !== GOLD && unexplained - bought > 0 ? departures.outstanding(player, id, nowMs) : 0;
     const brewed = outB > 0 && itemSources.clientCredit(player, id, nowMs, 'alchemy')
       ? spendBrewFell(player, id, Math.min(unexplained - bought, outB), nowMs) : 0;
-    const refused = departures.judge(player, id, unexplained - bought - brewed, basis, nowMs, judged);
+    // Finding 2066: the part they picked up from the world, a thing the server gave them that once.
+    const outP = id !== GOLD && unexplained - bought - brewed > 0 ? departures.outstanding(player, id, nowMs) : 0;
+    const picked = outP > 0 ? spendPickup(player, id, Math.min(unexplained - bought - brewed, outP), ctx.itemValue?.(id), nowMs) : 0;
+    const refused = departures.judge(player, id, unexplained - bought - brewed - picked, basis, nowMs, judged);
     const want = n - refused - deferred;
     if (refused > 0) {
       unexplained -= refused;

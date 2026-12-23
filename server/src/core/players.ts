@@ -489,6 +489,8 @@ export interface Player {
   // OT3-1063 (finding 157): ingredients that left the pack lately (economy.ts noteBrewFell): what a
   // brewed potion of a departed id may be explained by.
   brewFell?: { fell: Map<string, number>; at: number };
+  /** Finding 2066: what they picked up from the world lately (economy.ts notePickup). */
+  pickedUp?: { id: string; n: number; sure: boolean; at: number }[];
   // OT3-314: this client reports its item sources itself (PlayerInventory `isrc`): the record id
   // of a pickup, BarterDone, ItemGain for script grants. Set, a journal entry no longer opens
   // the "any 4 items" quest wildcard (the reward comes as an ItemGain instead).

@@ -68,6 +68,30 @@ export function spendPursePaid(p: Player, want: number, value: number | undefine
   return n;
 }
 
+// OT3-1063 (finding 2066): ANOTHER ONE OF WHAT WAS SOLD, PICKED UP FROM THE WORLD WITHIN THE HOUR. A basket sold to Arrille, the
+// next one taken from a cave's floor: a gain of a departed id, counted as a redeclare (live: six of seven), refused under enforce.
+// The pickup IS server-seen: a content ref is granted once a character (worldstate.ts take()). Only its record is the page's word, so
+// one pickup explains PICKUP_WORTH of base value at most, unless the server knows the ref (`sure`). It lives PICKUP_MS.
+export const PICKUP_MS = 30_000;
+export const PICKUP_WORTH = 500;
+export function notePickup(p: Player, id: string, n: number, sure: boolean, now = Date.now()): void {
+  const at = (p.pickedUp ?? []).filter((e) => now - e.at <= PICKUP_MS);
+  at.push({ id, n, sure, at: now });
+  p.pickedUp = at.slice(-64);
+}
+/** Units of `id` (worth `value` each; undefined = not known) that recent pickups explain, at most `want`; spends them. */
+export function spendPickup(p: Player, id: string, want: number, value: number | undefined, now = Date.now()): number {
+  let left = want;
+  for (const e of p.pickedUp ?? []) {
+    if (left <= 0) break;
+    if (e.id !== id || now - e.at > PICKUP_MS) continue;
+    const most = e.sure ? e.n : value === undefined ? 0 : Math.min(e.n, Math.floor(PICKUP_WORTH / Math.max(1, value)));
+    const n = Math.min(left, most);
+    if (n > 0) { left -= n; e.n = e.sure ? e.n - n : 0; } // a claim is good for one gain
+  }
+  return want - left;
+}
+
 // OT3-1063 (finding 157): AN HONEST BREW OF A POTION ID THAT LEFT THE PACK WITHIN THE HOUR. A brew
 // reuses an existing potion record when one matches (OpenMW Alchemy::getRecord), so a potion handed
 // to a friend and then brewed again from the same recipe is a gain of a departed id: counted as a
