@@ -241,32 +241,96 @@ script and kill steps, so they may run slower.
 **This was not played.** The real server ran with the retail tables and script classes on. The game's own part (dialogue filters, scripts,
 deaths) was a stand-in, waits were shortened, and nobody walked, fought or drew anything. It finds faults of the server's rules and of the
 runner. It says nothing about the engine, the simulator's bodies, the picture or how long anything takes. No run of two players through the
-fast matrix has been made in a browser yet. Two full runs of 23 December: the one of the morning on the branch of about 05:45 UTC, and one after the
-runner was mended and with findings 1648 and 1856 in, on 451329f78 (09:17 and 09:29 UTC).
+fast matrix has been made in a browser yet. The newest run is of 23 December, 18:28 to 19:15 UTC, on efe7d312f, with quest plans and tables made
+new from that state, in eight pieces for each kind of pair:
 
-| Model, no browser, 451329f78 | passed | stops in the original too | passed only when replayed alone | defects |
-|---|---|---|---|---|
-| Two friends (party) | 750 | 15 | 7 (ms_hannat, ic30_imperial_veteran, ic9_argonian_not, ic10_buckmoth_not, ic_8_nord_alms_not, b6_curiohort, b8_meetvivec) | 0 |
-| Two strangers | 755 | 15 | 2 (b8_meetvivec 25, ht_monopoly 10) | 0 |
+| Model, no browser, efe7d312f | passed at the first try | stops in the original too (not played) | passed only when replayed alone | defects | leaks |
+|---|---|---|---|---|---|
+| Two strangers | 757 | 15 | 0 | 0 | 0 |
+| Two friends (party) | 757 | 15 | 0 | 0 | 0 |
 
-In the morning's run: friends 737, 15, 18 and 2 defects (fg_rathunt 100, co_13 20); strangers as above.
+The runs of the same day before it:
+
+| State | two friends: passed / original / alone only / defects | two strangers | plans |
+|---|---|---|---|
+| about 05:45 UTC | 737 / 15 / 18 / 2 (fg_rathunt 100, co_13 20) | 755 / 15 / 2 / 0 | of 04:03 |
+| 451329f78, 09:17 and 09:29 UTC | 750 / 15 / 7 / 0 | 755 / 15 / 2 / 0 (b8_meetvivec 25, ht_monopoly 10) | of 04:03: 285 of the 772 have changed since |
+| 65b8c54f, 16:20 UTC | 752 / 15 / 5 / 0 | one piece only: 97 of 97 | its own |
+
+- **Deaths inside a script step** (nine plans since 609236ef6: eb_pest 35, bm_draugr 80, bm_frostgiant2 70, bm_skaalattack 20, tr_assassins 90,
+  bm_smugglers 97, bm_beasts 30, co_9a 50, co_10 30): in the run on 65b8c54f the leader did not wait for the friend there, and in the first three each
+  killed their own. Mended in the runner (5f0ae3915). In the newest run both friends count every rat, atronach and troll of these three.
+- **Two friends, each their own:** the six rats of ms_badpets are bought in a menu, and a choice in a menu is not credited to a friend.
 
 - **The two defects of the morning** were the runner's. In fg_rathunt 100 the leader struck a rat in the second room 9 ms before the friend had come in, so it
   was not the friend's; the friend then waited at a place whose rat lay dead already. co_13 20 came and went: the leader spoke to Falco 36 ms before
   the friend had come out of the mine, so the friend got no credit and stood before him without the count and the note. The leader now waits for the friend
   before a blow and before a talk, and neither plan has stopped since. That both friends count all ten raiders is held by `raidersoftwo.test.ts`.
-- **Passed only when replayed alone:** two characters who had played other plans before stopped, two fresh ones did not. The nine stops of the later
-  run were traced one by one: finding 2090. Seven are the game's own lines for somebody with that record (gold in the pack, a faction, an open question).
+- **Passed only when replayed alone:** two characters who had played other plans before stopped, two fresh ones did not. The nine stops of the run on
+  451329f78 were traced one by one: finding 2090. Seven are the game's own lines for somebody with that record (gold in the pack, a faction, an open question);
+  the runner accepts those menus and wins a speaker over since 7683149e3, and none of them stops any more.
   Hannat and Wulf were hidden in the leader's world, because only the friend had been shown them: the known party rule. One of the morning, tr_shrinedead 50,
   was a fault of the server: finding 1648.
-- **Leaks between the strangers:** none found in journals, gold and the stored facts of people and objects (5069 comparisons in the later run, 5064 in the
-  morning). 121 and 56 facts changed while their owner did nothing; all of them are of a quest that character had taken a step of. In a second run of 303 plans six false facts were planted
+- **Leaks between the strangers:** none found in journals, gold and the stored facts of people and objects (5036 comparisons in the newest run, 5069 and 5064
+  before). 105, 121 and 56 facts changed while their owner did nothing; all of them are of a quest that character had taken a step of. In a second run of 303 plans six false facts were planted
   (two shown, two dead, two hidden), and all six were reported. In a third run (168 plans) six more were planted (two people moved, two changed chests or bodies, two copies of a
   fight), and all six were reported; the 149 real changes were each of the character's own quest. **Not covered by this model:** a real quest that moves a person or
   puts an item into a chest or on a body (see "Things and moved people, line by line" below). The comparison would show such a leak, but the model never makes one of its own (its run made 190 deaths, 18 hides
   and 517 shows, no move and no item). Server tests hold those two for single cases, not plan by plan: `relocate.test.ts` (who was moved stands in the new place for the mover, in the old one for
   others), `questinventory.test.ts` and `crowdquests.test.ts` (a quest's gift is the character's own), `guildhouseplans.test.ts`
   (everything a guild or house quest moves, shows or fills is listed as the character's own; it reads the tables and plays nothing).
+
+### Which journal stages are played (2026-12-23, OT3-3418)
+
+**In short: 772 quests have a plan to an end. 3,067 of the 3,359 journal stages are in a plan, 235 are written by nothing in the game, 20 cannot be reached in the
+original either.** Counted over the plan lists of 23 December, 19:40 UTC. A stage in a plan is not yet a stage played in a browser: see the sections around this one.
+
+| Stages with a journal entry | number |
+|---|---|
+| in the 772 plans | 2518 |
+| only in the 405 plans that `--endings` adds (other ways through a quest) | 472 |
+| only in the 72 further plans of `quest-plans.mjs --branches`, which `run-quest-matrix.sh` does not play | 77 |
+| no dialogue line and no script writes them | 235 |
+| cannot be reached in the original either (an earlier line always answers first, or the script stops before it) | 20 |
+| a player can reach them, no plan plays them | 30 |
+| not settled by reading | 7 |
+
+The last three rows were read from the game's lines and scripts, not played. The names are on OT3-3418. Of the 30, six are lines for a woman (the plans always
+play a man); most of the others want a menu answer, a bribe, somebody dead early or a second question. Two of them every player meets, and they were played apart
+from the plan list: Caius' answer from level 3 on (A1_4_MuzgobInformant 30) and Dagoth Ur's last menu (C3_DestroyDagoth 5).
+
+**Those two, inside the main quest** (model, no browser, the state of 19:27 UTC with script classes on): 14 main quest plans in three stretches, A1_4 to A2_2, A2_3 to A2_6, and
+B8 to the end at C3_DestroyDagoth 50. The journal between the stretches was set by the test, so this is not one unbroken run.
+
+- Alone: 14 of 14 passed.
+- Two friends: 13 passed at the first try, and the last (B8_MeetVivec) when it was played again. The test had put the friend at a stage of Redoran's Hortator quest that nobody can stand at.
+- The friend was given Caius' 30 although below level 3, and Caius then sent both on. Dagoth Ur's menu each had to answer for themselves; 20 and 50 followed for both.
+
+### The other ways through the quests, by two (2026-12-23, OT3-2809)
+
+The 477 further plans of `quest-plans.mjs --branches` (397 of the 405 of `--endings` are among them; the other 8 were played apart and passed, by friends and by strangers), each played by two friends and then by two strangers. Same model, same limits: nothing was
+played in a browser.
+
+| Model, no browser, 19:50 to 20:23 UTC | plans | passed at the first try | passed only when replayed alone | stopped | leaks |
+|---|---|---|---|---|---|
+| Two friends (party) | 477 | 464 | 2 | 11 | 0 |
+| Two strangers | 477 | 474 | 2 | 1 | 0 |
+
+The runner had called two steps of the friends leaks (MV_CultistVictim 45, MV_DeadTaxman 30). Both were the server's credit, and it no longer does.
+
+The stops, one by one:
+
+- **A fault of ours, mended:** finding 1649. The friend beside the one who frees Malexa (MV_CultistVictim) stood at 45 for good. No plan stopped on it: it showed in the server's log.
+- **The model's haste:** MV_VictimRomance 115, TG_SS_GreedySlaver 50, MV_ThiefTrader 105, HT_DwemerLaw 120 and 130 (and MV_DeadTaxman 30 at the first try). The friend spoke to the next person 0.1 s after
+  the credit; the server sends the item 1.5 s after it to somebody who is talking. With 2.5 s between the two, all of them passed.
+- **The count of the clan war stays each vampire's own** (finding 036): VA_VampCountess 70, VA_VampAmulet 50, VA_VampHunter 110. The friend who did not strike the last blow has fewer than the
+  twelve the clan's head asks for, and has to kill the rest.
+- **No player can play it:** MS_HolyElf 200 asks for Holmar's death after stage 100, where his own script takes him away.
+- **The runner's, mended:** TG_SS_Generosity1 110. The step credited to the friend had also put the Bal Molagmer glove on the leader; the friend now puts on their own, and it passes.
+- **The runner's:** BM_WolfGiver 120. The victim of the step had already died in the step before. Both characters had reached 120.
+- **After other plans only** (friends): A1_6_AddhiranirrInformant 60 asks for a purse below 300 gold, and an earlier plan had filled it.
+- **After other plans only** (strangers): CO_7 110 stopped for two who had both played CO_8 before it, an order the game does not allow, and MV_VictimRomance 115 for one of two.
+  Two fresh characters played both to the end.
 
 ### What a friend has to do again: whole lines as a party (2026-12-23, OT3-2757)
 
