@@ -3,7 +3,7 @@
 - **Where:** `play/index.html`, what is fetched behind the boot's data. Page only. **Ticket:** OT3-2934.
 - **Why a sound stopped the picture at all** (live build): `say` and the music open their file on the main thread, and a read of a file that is not
   in memory waits for the file worker. A voice is one file of 18 KB (half of them; the longest 0.6 MB), read whole. A track is read in pieces of
-  2 MB: the first, and the last too, because the decoder looks at the end of the file for its title.
+  2 MB: the first, and the last too, because the decoder looks at the end of the file for a title when the start has none.
 - **In the release build none does** ([920](920-voice-line-freezes-the-game.md), [921](921-battle-music-freezes-the-fight.md)). Followed from the engine's open to the read:
 
   | what is heard | how it starts | does the picture stop? |
