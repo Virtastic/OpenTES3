@@ -9,5 +9,7 @@
 - **Root cause:** a death was given to everybody who shares the kill. This one is about whom the assassin was sent to.
 - **Fix:** a death that writes a sleeper's own stage (`dreams` in `phase-quests.json`) goes to whoever's own script asked for the body: the one it was placed for, and a friend who slept at the same moment and was served by the same body (one body for a
   party whose scripts ask within five seconds). It no longer matters who struck him. The kill still counts for all of them.
-- **Proof:** `server/test/sleepersassassin2119.test.ts`, with script classes on and off; it failed before. Not played: `s458` has the sleeper and a friend awake, but not in one party.
+- **Second half:** the kill counts for the friend, the stage does not, and finding 481 asked only for the kill. So the friend's own assassin, once lost (15 minutes, a logout), was taken for dead and did not stand again, and every attack makes the
+  next one less likely (`attackonce`, ten points each). Such an assassin is now owed until his stage is written.
+- **Proof:** `server/test/sleepersassassin2119.test.ts`, with script classes on and off; each half failed before. Not played: `s458` has the sleeper and a friend awake, but not in one party.
 - **Needs:** server. **Ticket:** OT3-3211.

@@ -9,17 +9,18 @@ import { CELL, evs, questWorld, settle, type Body } from './questmpworld';
 
 const REC = 'db_assassin1', SCRIPT = 'db_assassinscript';
 let temp = 0;
+const tables = (classes: boolean) => ({
+  storyKills: { [REC]: [{ quest: 'tr_dbattack', index: 10, source: `script:${SCRIPT}` } as never], bandit: [{ quest: 'q', index: 10, source: 'script:banditscript' } as never] },
+  tables: {
+    'script-classes.json': {
+      [SCRIPT]: { run: 'client', attachedTo: [REC], analysis: { onDeath: true, globalsRead: [], globalsWritten: [] } },
+      banditscript: { run: 'client', attachedTo: ['bandit'], analysis: { onDeath: true, globalsRead: [], globalsWritten: [] } } },
+    'phase-ref-effects.json': {}, 'phase-quests.json': { tr_dbattack: { name: 'x', stages: [10, 20, 100], dreams: [10, 20] }, q: { name: 'q', stages: [10] } } },
+  config: { sharing: { scriptClasses: classes, killEffectCheck: 'observe' } },
+});
 
 for (const classes of [true, false]) test(`finding 2119: whose the assassin's death is, script classes ${classes ? 'on' : 'off'}`, async (t) => {
-  const w = await questWorld(t, {}, {
-    storyKills: { [REC]: [{ quest: 'tr_dbattack', index: 10, source: `script:${SCRIPT}` } as never], bandit: [{ quest: 'q', index: 10, source: 'script:banditscript' } as never] },
-    tables: {
-      'script-classes.json': {
-        [SCRIPT]: { run: 'client', attachedTo: [REC], analysis: { onDeath: true, globalsRead: [], globalsWritten: [] } },
-        banditscript: { run: 'client', attachedTo: ['bandit'], analysis: { onDeath: true, globalsRead: [], globalsWritten: [] } } },
-      'phase-ref-effects.json': {}, 'phase-quests.json': { tr_dbattack: { name: 'x', stages: [10, 20, 100], dreams: [10, 20] }, q: { name: 'q', stages: [10] } } },
-    config: { sharing: { scriptClasses: classes, killEffectCheck: 'observe' } },
-  });
+  const w = await questWorld(t, {}, tables(classes));
   const a = await w.join('Ada'), b = await w.join('Bo');
   await w.party(a, b);
   await settle(300);
@@ -65,4 +66,37 @@ for (const classes of [true, false]) test(`finding 2119: whose the assassin's de
   w.server.world['recentScriptSpawns'].clear();
   await ask(b, REC);
   assert.deepEqual(await kill(await named(b, REC), REC, [a, b]), [false, true], 'the leader was awake when he came for Bo');
+});
+
+test('finding 2119: who helped to kill a friend\'s assassin is still owed their own', async (t) => {
+  const w = await questWorld(t, {}, tables(true));
+  const a = await w.join('Ada');
+  let b = await w.join('Bo');
+  await w.party(a, b);
+  await settle(300);
+  const come = async (p: typeof a): Promise<number> => {
+    const at = { recordId: REC, cellKey: CELL, x: 4100, y: 4100, z: 0, rotZ: 0, count: 1, actor: true };
+    w.server.world['recentScriptSpawns'].clear();
+    p.c.sendEvent('ObjectSpawnRequest', { ...at, tempId: ++temp });
+    await settle(120);
+    const tempId = 1000 + ++temp;
+    w.peer.sendEvent('ObjectSpawnRequest', { ...at, tempId, forId: p.id });
+    return ((await w.peer.waitEvent('ObjectSpawnAck', (v) => (v as Body)['tempId'] === tempId)).value as { netId: number }).netId;
+  };
+  const again = (p: typeof a): number => evs(w.peer, 'QuestSpawn').filter((v) => v['forId'] === p.id).length;
+  const net = await come(a);
+  for (const p of [a, b]) w.server.roster.get(p.id)!.lastActivityAt = Date.now();
+  w.peer.sendEvent('ActorDeath', { net, cellKey: CELL, epoch: w.epoch, deathNo: 1, killedRecordId: REC, killerPlayerId: b.id, hitters: [a.id, b.id] });
+  await settle(300);
+  assert.equal(w.server.playerStore.getCached(b.charId)?.kills?.[REC], 1, 'the kill counts for Bo as well');
+  a.c.sendEvent('JournalEntry', { questId: 'TR_DBAttack', index: 10 });
+  w.server.social.partyLeave(w.server.roster.get(b.id)!.accountKey);
+  await settle(300);
+  await come(b); // Bo's own, whom he does not kill: he leaves the game
+  b.c.close();
+  await settle(500);
+  b = await w.join('Bo', true);
+  for (let i = 0; i < 3; i++) { w.server.world.sweepPrivateSpawns(); await settle(150); }
+  assert.equal(again(b), 1, 'he waits where he came');
+  assert.equal(again(a), 1, 'Ada\'s is over');
 });

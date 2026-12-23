@@ -563,7 +563,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.owedSpawns = { // OT3-1063 finding 481
     needed: (recordId) => contentTable.hasKillStage(recordId),
-    killed: (charId, recordId) => !deathScenes.spawnOpen(charId, recordId)
+    // Finding 2119: a friend's assassin, whom they helped to kill, is not the one sent to them: that one's death has written its stage.
+    killed: (charId, recordId) => !deathScenes.spawnOpen(charId, recordId) && (!dreamDeath(recordId) || dreamDeathRead(charId, recordId))
       && Object.entries(playerStore.getCached(charId)?.kills ?? {}).some(([k, n]) => n > 0 && k.toLowerCase() === recordId),
     unread: (charId, recordId) => deathScenes.spawnUnread(charId, recordId), // finding 1432
     all: (charId) => playerStore.getCached(charId)?.owedSpawns,
@@ -2238,6 +2239,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.stoodAgain = (refKey) => deathScenes.stoodAgain(refKey);
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
   const dreamDeath = (rec: string): boolean => [...contentTable.deathStagesOf(rec)?.quests ?? []].some(([q, at]) => [...at].some((i) => contentTable.effectTables?.dreamStages?.get(q)?.has(i) === true));
+  const dreamDeathRead = (charId: string, rec: string): boolean => Object.entries(playerStore.getCached(charId)?.journal ?? {})
+    .some(([q, at]) => at >= Math.min(...contentTable.deathStagesOf(rec)?.quests.get(q.toLowerCase()) ?? [Infinity]));
   const deathTakers = (ck: string, kill: Parameters<typeof killEffects.deathOwners>[0] & { took?: ReadonlySet<number> }, seen: Player[]) => {
     const { owners, bystanders } = killEffects.deathOwners(kill, seen);
     // Finding 066: a party member who fought an actor that stands only in the ANCHOR's world
