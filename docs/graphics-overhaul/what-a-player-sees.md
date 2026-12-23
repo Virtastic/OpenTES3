@@ -24,12 +24,12 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 | Waves grow in an ash storm | hardly | yes | yes | yes | seen on medium and high |
 | Moonlight with shadows | - | yes | yes | yes | seen |
 | Distant land fades into haze | - | yes | yes | yes | seen |
-| Water takes its colour from place and depth | - | yes | yes | yes | seen on high |
-| Metal catches the candlelight | - | - | yes | yes | seen on high |
-| Candles have a soft glow | - | - | yes, WebGPU only | yes, WebGPU only | seen on high |
-| Eyes get used to dark halls | - | - | yes, WebGPU only | yes, WebGPU only | measured on an older build; s2145 tonight |
+| Water takes its colour from place and depth | - | yes | yes | yes | seen on medium and high |
+| Metal catches the candlelight | - | - | yes | yes | seen on medium and high |
+| Candles have a soft glow | - | - | yes, WebGPU only | yes, WebGPU only | seen on medium and high; soft, not bright |
+| Eyes get used to dark halls | - | - | yes, WebGPU only | yes, WebGPU only | measured on an older build only; no picture shows it, so **not for the notes** |
 | Wet ground in rain | - | - | yes | yes | seen on high, WebGL 2 |
-| How far one sees, in units (was 16,384 on high) | 8,192 | **12,288, less than before** | 12,288 | **24,576, more than before** | seen on high |
+| How far one sees, in units (was 16,384 on high) | 8,192 | **12,288, less than before** | 12,288 | **24,576, more than before** | seen on low, medium and high |
 | Shadows of people | 7 m | 58 m | 44 m | 58 m | read |
 | Shadows of houses and trees | - | yes, coarser | yes | yes | seen |
 | Friends drawn far away, at most | 8 | 24 | 24 | 256 | measured on low |
