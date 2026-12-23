@@ -23,7 +23,7 @@ test('the outdoor looks have their pairs, and the ones waiting for a yes stand f
   for (const [name] of named) assert.ok(page[name], `${name} is a look of the page`); // the lamp and moon looks have pairs of their own
   const decides = Object.values(m.LOOKS).map((l: Any) => !!l.decides);
   assert.deepEqual(decides, [...decides].sort((a, b) => Number(b) - Number(a)), 'waiting ones first');
-  for (const [name, l] of named) if (l.decides) assert.equal(page[name]?.tiers, '', `${name} is off by default`);
+  for (const [name, l] of named) if (l.decides) assert.equal(page[name]?.tiers, l.onAt ?? '', `${name} is off by default${l.onAt ? `, but at ${l.onAt}` : ''}`);
 });
 
 test('each client\'s switches write the lines the scenario reads back: every look of the run off but its own', opts, async () => {

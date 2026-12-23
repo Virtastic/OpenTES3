@@ -3594,7 +3594,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      ghosts: { q: /[?&]ghosts=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^clean ghosts = true$/m },
      stars:    { q: /[?&]stars=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web star field = true$/m },
      grasstint: { q: /[?&]grasstint=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web ground tint = true$/m },
-     wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web wind sway = true$/m },
+     wind: { q: /[?&]wind=([01])(?:&|#|$)/, tiers: 'low', igpu: true, cfg: /^web wind sway = true$/m },
      grain: { q: /[?&]grain=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web self grain = true$/m },
      relief: { q: /[?&]relief=(1|0|old)(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web new relief = true$/m },
      ownstage: { q: /[?&]ownstage=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^object paging script state = true$/m },
@@ -6658,7 +6658,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
               ? 'actor skin = true\n' : '') +
            (__outdoor('ghosts') ? 'clean ghosts = true\n' : '') + // OT3-2475: somebody at another stage of a quest is one clear shape
            (__outdoor('stars') ? 'web star field = true\n' : '') + // OT3-2068: small stars and the Milky Way
-           (__outdoor('wind') ? 'web wind sway = true\n' : '') + // OT3-1253: plants bend in the wind (off until the maintainer's yes; ?wind=1)
+           (__outdoor('wind') ? 'web wind sway = true\n' : '') + // OT3-1253: plants bend in the wind (low: the maintainer, 2026-12-23, after a quiet measurement; medium and high: ?wind=1)
            // OT3-2511: ?relief=old: the generated relief and the material classes before 2026-12-22, to compare with.
            'web new relief = ' + __outdoor('relief') + '\n' +
            (__outdoor('grain') ? 'web self grain = true\n' : '') + // OT3-2213: grain up close (row 67, 2026-12-22: mid and high)

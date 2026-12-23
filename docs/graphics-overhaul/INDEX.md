@@ -53,7 +53,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 ### Merged and off, waiting for a yes
 
-**On since the maintainer's yes of 23 December:** `daycolour`, `suncap`, `roomshape`, `peoplecap`, and `rainlite` on low. **Still off:** `lavalight`, `lowfog`, `wind` (measured tonight), no shadows indoors on low. Each with its switch, picture pair and cost in [`christmas-look-review.md`](christmas-look-review.md), first table. **Not asked before Christmas:** `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass with `grasstint`, and on low `moonlight`, `stars`, `foam`, `volfog`.
+**On since the maintainer's yes of 23 December:** `daycolour`, `suncap`, `roomshape`, `peoplecap`, and `rainlite` on low. **Still off:** `lavalight`, `lowfog`, `wind` everywhere but on low, no shadows indoors on low. Each with its switch, picture pair and cost in [`christmas-look-review.md`](christmas-look-review.md), first table. **Not asked before Christmas:** `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass with `grasstint`, and on low `moonlight`, `stars`, `foam`, `volfog`.
 
 ### Open: not on the tip
 
@@ -798,7 +798,7 @@ Ranked by what a player sees for each millisecond it costs, **for each tier by i
 | A | **Files in play order** (OT3-2208) | the first loads in about a quarter of the time (bench, **before** OT3-3036; that one is on the tip and cut what a first start waits for from 251 to 74 MB, so count this gain again) | 0 | built, `ot3-fan-b6-playorder-pick`, note [`loading-archive-order.md`](loading-archive-order.md); the hosted Morrowind files wait for the maintainer's legal answer (row 66) |
 | B | **People ease from one movement into the next** (OT3-2570) | no more snapping | main under 0.1 ms (computed) | in code, off (`?animblend=1`). **First two engine faults (OT3-2571: still not written; the commit under that number mends the dancers of Suran, another thing)**, then the film s2570, then row 72 |
 | C | **Stronger colours by day** (OT3-2529) | sky and ground closer to the original | 0 or less (one power instead of three; read) | merged, off (`?daycolour=1`); pair on high today, on low worked out from a finished picture; then the maintainer |
-| D | **Wind in the plants** (OT3-1253) | the world moves; trees bend in a storm | GPU 0.1 to 0.15 ms (estimate) | merged, off (`?wind=1`); seen in stills, films today at 16:50; then the maintainer |
+| D | **Wind in the plants** (OT3-1253) | the world moves; trees bend in a storm | GPU 0.1 to 0.15 ms (estimate) | on for low since 23 December (quiet measurement: within the scatter); off elsewhere (`?wind=1`), the maintainer |
 | E | **Tombs and ruins keep their shape** (OT3-2791) | walls, steps and ledges stand out in the dark | 0 (two colours when a room loads; read) | merged, off (`?roomshape=1`); pairs today, on high about 15:15 and on low about 15:55; then the maintainer |
 
 #### Low (must not get slower)

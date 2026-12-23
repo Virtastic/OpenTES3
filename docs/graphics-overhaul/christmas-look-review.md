@@ -25,7 +25,7 @@ Judged from single pictures at full size, before beside after; motion was not ju
 | `roomshape` | low, high | mixed: walls and steps stand out, the dark side of two tombs is about a fifth darker | none |
 | `lavalight` | low, high | hardly a difference, stays off | |
 | `peoplecap` | high | less glare round the flame; no picture shows a face or hand beside a torch | at most 0.1 ms |
-| `wind` | low | better, no tearing in the stills | equal; the frame time is measured again on a quiet machine |
+| `wind` | low | better, no tearing in the stills | equal; on a quiet machine 0.82 ms faster and 0.45 ms slower, within the scatter of 1.25 ms: **on for low** |
 | `smaa` | high | no difference one can see, even enlarged; hair not pictured | about +0.2 ms |
 | `ghosts` | high, both renderers | better: one clean see-through person by day, in fog and by night; easier to notice | one: none; twenty: 5.8 to 6.6 ms |
 | `plume` | high | better: dark blue by night instead of glowing white, dimmer at sunset. A tree's moon shadow cuts steam off with a straight edge | no sure cost |
@@ -56,7 +56,7 @@ The questions themselves, with good and bad signs, are in `~/opentes3-work/pictu
 | 5c dark rooms keep their shape | `roomshape`, **on** (yes, 23 December) | all | high, about 15:15; **low, about 15:55 (was missing)** | 0: two colours when a room loads (read) |
 | 5d lava lights the rock | `lavalight`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | **cost unknown, 47 rooms**: a few more light sums in them, nothing anywhere else (read); the low pair prints a frame time |
 | 5e torch in the hand | `peoplecap`, **on** (yes, 23 December) | all | high, about 15:15; low only computed: half of the holder's skin is burnt out there as well | 0: one shared uniform (read) |
-| 5f wind | `wind`, off | all | **stills seen 18:15 on low, advice yes**; films not played | GPU 0.1 to 0.15 ms on mid and high (estimate); low is timed in the same run |
+| 5f wind | `wind`, **on for low** (23 December), off elsewhere | all | **stills seen 18:15 on low, advice yes**; films not played | GPU 0.1 to 0.15 ms on mid and high (estimate); low is timed in the same run |
 
 **Seen on 23 December (`65b8c54f`): in two tombs high came out exactly as bright as low** (middle 35 to 31 and 33 to 30 of 255 on both), so the lift named in the next lines did not show there.
 

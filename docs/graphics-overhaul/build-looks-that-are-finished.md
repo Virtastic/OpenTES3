@@ -45,7 +45,7 @@ Change them first, see them fail, then change the page.
 
 ## 4. The other two finished looks
 
-- **`wind`** (row 4): `tiers: 'mid high'`, low only after its frame time. **This one is a shader variant** (`mwrender/renderingmanager.cpp:225`, `setWindSway`), so the prepared list has to know it. The night's recording has `wind=1` in its second leg; record again if low gets it.
+- **`wind`** (row 4): on for low since 23 December; for the others `tiers: 'low mid high'`. **It makes pipelines of its own, though no shader** (a plant's vertex carries one number more; `sceneutil/windsway.cpp`), so the prepared list has to know it. The night's recording has `wind=1` in its second leg, and that of low has it in every leg.
 - **`shore`** (row 6): `tiers: 'low mid high'`, a uniform in the water (`renderingmanager.cpp:1229`). On low 0.6 ms of card (computed), paid by `aniso=8`; so on low both go in together or neither.
 
 ## 5. The WebGPU rebuild

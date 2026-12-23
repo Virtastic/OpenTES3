@@ -39,6 +39,7 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 | Snow on Solstheim no longer burns to plain white at noon | yes | yes | only without HDR | - | seen on low and on a laptop's settings |
 | Fewer drop rings on the sea in rain (it saves time, nobody misses them) | yes | - | - | - | seen |
 | No red flash when hit, if the computer asks for reduced motion | yes | yes | yes | yes | read and tested, no picture |
+| Trees, shrubs and reeds move in the wind | yes | - | - | - | seen on low, in stills |
 | Friends drawn far away, at most | 8 | 24 | 24 | 256 | measured on low |
 
 **In the build, no picture yet, so not for the notes:** larger moons (all), more small stars (all but low), sharper clouds at the horizon, chimney smoke in the light of the hour, light on the bottom, foam in a storm, sun rays (high), soft shade in corners (medium, high), people who stretch and look around, clean ghosts, sun on the water in Mournhold.
@@ -46,11 +47,11 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 
 ## What is off and waits for the maintainer
 
-The maintainer said yes to stronger colours, the torch, the tombs, the snow and the lighter rain on 23 December, 19:40 UTC: they are in the table above. Left:
+The maintainer said yes to stronger colours, the torch, the tombs, the snow and the lighter rain on 23 December, 19:40 UTC: they are in the table above. So is the wind on low, after the measurement of 22:56 UTC. Left:
 
 | switch | who would see it | in words for players |
 |---|---|---|
-| `wind` | low first, if tonight's measurement allows it | "Leaves and reeds move in the wind." |
+| `wind` | laptop, medium, high (it is on for low) | "Leaves and reeds move in the wind." |
 | no shadows of people indoors | low | nothing to tell: it only saves time |
 
 **Off and not asked for Christmas:** `lowfog` (judged no), `lavalight`, grass, ships mirrored in the water, lit windows, `shore`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`.

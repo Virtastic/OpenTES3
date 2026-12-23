@@ -120,11 +120,11 @@ export const VIEWS = {
  *  still differs in one switch. The boots that show a computer as a player has it (laptop, mid..., ...all) leave them alone. */
 const SINCE = ['daycolour', 'peoplecap', 'roomshape', 'suncap'];
 const since = (own) => SINCE.map((n) => `&${n}=${n === own ? 1 : 0}`).join('');
-const ROOM = `&lampamb=1&lampshadow=1&skin=1${since()}`;
+const ROOM = `&wind=0&lampamb=1&lampshadow=1&skin=1${since()}`;
 /** Every look of the release that costs time, off: what the live build 8093645c draws, on the new engine, and the colours and
  *  light limits of 2026-12-23. Not off: trees and faces lit in the shade, moons, repaired meshes, and the savings, so a pair shows the looks alone. */
 export const LIVE_LOOKS = {
-  low: `&seastate=0&lampamb=0&plume=0&skin=0&relief=0${since()}`,
+  low: `&wind=0&seastate=0&lampamb=0&plume=0&skin=0&relief=0${since()}`,
   mid: `&seastate=0&lampamb=0&plume=0&skin=0&relief=0&ssao=0&bloom=0&hdr=0&contact=0&pbr=0&gennormals=0&grain=0&volfog=0&caustics=0&foam=0&uwcolor=0&moonlight=0&stars=0&shadowpcf=0${since()}`,
 };
 LIVE_LOOKS.high = `${LIVE_LOOKS.mid}&godrays=0&smaa=0&distland=0&vd24k=0`;
@@ -143,16 +143,16 @@ export const BOOTS = {
   quada: { query: `&tier=high&wet=0${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   quadb: { query: `&tier=high&wet=0${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shaders/web sun cap': null, 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
-  lowcap: { query: `&tier=low&lampamb=1&lampshadow=1&skin=1${since('suncap')}&indoorshadow=1`, cfg: { 'Shaders/web sun cap': 'true' } },
+  lowcap: { query: `&tier=low&wind=0&lampamb=1&lampshadow=1&skin=1${since('suncap')}&indoorshadow=1`, cfg: { 'Shaders/web sun cap': 'true' } },
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },
   grainoff: { query: `&tier=high&wet=0${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
   grainon: { query: `&tier=high&wet=0${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
   // OT3-1142 on the low tier, where it is off: two boots of their own, everything else as low has it.
-  lownight: { query: `&tier=low&moonlight=0${since()}`, cfg: { 'Shaders/web moon light': null } },
-  lowmoon: { query: `&tier=low&moonlight=1${since()}`, cfg: { 'Shaders/web moon light': 'true' } },
+  lownight: { query: `&tier=low&wind=0&moonlight=0${since()}`, cfg: { 'Shaders/web moon light': null } },
+  lowmoon: { query: `&tier=low&wind=0&moonlight=1${since()}`, cfg: { 'Shaders/web moon light': 'true' } },
   // What players on low, and on an integrated card of any tier, see: no filmic curve and no eye adaptation, which on high lift a dark room.
-  lowshape: { query: `&tier=low&moonlight=0${since('roomshape')}`, cfg: { 'Shaders/web moon light': null, 'Shaders/web room shape': 'true' } },
-  lowlava: { query: `&tier=low&moonlight=0&lavalight=1${since()}`, cfg: { 'Shaders/web moon light': null, 'Shaders/web lava light': 'true' } },
+  lowshape: { query: `&tier=low&wind=0&moonlight=0${since('roomshape')}`, cfg: { 'Shaders/web moon light': null, 'Shaders/web room shape': 'true' } },
+  lowlava: { query: `&tier=low&wind=0&moonlight=0&lavalight=1${since()}`, cfg: { 'Shaders/web moon light': null, 'Shaders/web lava light': 'true' } },
   // What all looks cost together: the live build's looks against the release's defaults, a tier at a time.
   highlive: { query: `&tier=high&wet=0${LIVE_LOOKS.high}`, cfg: { 'Post Processing/chain': 'adjustments', 'Post Processing/web float scene': 'false', 'Post Processing/web contact shadows': null, 'Post Processing/web smaa': null, 'Camera/viewing distance': '16384.0' } },
   highall: { query: '&tier=high&wet=0', cfg: { 'Post Processing/chain': 'ssao,godrays,bloomlinear,adjustments', 'Post Processing/web float scene': 'true', 'Post Processing/web contact shadows': 'true', 'Post Processing/web smaa': 'true', 'Camera/viewing distance': '24576.0' } },
@@ -175,7 +175,7 @@ export const BOOTS = {
   // The asset pack (play/moddata: merged meshes and shared textures) left out: the other side is lowall or midall, the page as a player gets it.
   midraw: { query: '&tier=mid&wet=0&noassets=1', cfg: {} },
   lowraw: { query: '&tier=low&noassets=1', cfg: {} },
-  lowskin: { query: `&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1${since()}`, cfg: { 'Shaders/actor skin': null } },
+  lowskin: { query: `&tier=low&wind=0&lampamb=1&lampshadow=1&skin=0&indoorshadow=1${since()}`, cfg: { 'Shaders/actor skin': null } },
 };
 
 /** The pairs. First moonlight (on for mid and high since 2026-12-22), then the three that wait for a yes, then what else is on, then the falloff question.

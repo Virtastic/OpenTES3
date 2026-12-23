@@ -8,6 +8,7 @@
 // each other's scenes. The rest is as the page ships it. The poses come from the retail LAND, CELL and LTEX
 // records. server/test/outdoorplan.test.ts pins the plan and that every switch really writes its line.
 // The ones with `decides` wait for the maintainer's yes and are off by default: they stand first (`together` and `cloudyday` hold `daycolour`, which is on).
+// `onAt`: on there already, and still waiting for the other tiers.
 import { SPOTS, VIEWS, WEATHER } from './look-ab.mjs';
 
 const BC = 'Bitter Coast Region', AI = 'Ascadian Isles Region', GL = 'Grazelands Region', WG = 'West Gash Region', ASH = 'Ashlands Region', MM = 'Molag Mar Region', IP = 'Isinfier Plains Region';
@@ -32,7 +33,7 @@ export const LOOKS = {
     ],
   },
   wind: {
-    ticket: 'OT3-1253', decides: true, line: 'web wind sway = true', what: 'trees, shrubs, reeds and flowers bend in the wind of the weather (it moves: three frames 0.7 s apart, before they are alike, and a clip to judge how it looks)',
+    ticket: 'OT3-1253', decides: true, onAt: 'low', line: 'web wind sway = true', what: 'trees, shrubs, reeds and flowers bend in the wind of the weather (it moves: three frames 0.7 s apart, before they are alike, and a clip to judge how it looks)',
     scenes: [
       { name: 'wind-isles-storm', ...from('isles-paddy'), hour: 12, weather: 'thunder', region: AI, frames: 3, clip: 12, what: 'the Ascadian Isles saltrice paddy in a thunderstorm' },
       { name: 'wind-trees-storm', ...from('isles-trees'), hour: 12, weather: 'thunder', region: AI, frames: 3, clip: 6, what: 'up the hillside there: the tree crowns' },
@@ -339,7 +340,7 @@ export function outdoorSheet(rows, renderer) {
   const img = (f) => (f ? `<a href="${esc(f)}"><img src="${esc(f)}" alt="${esc(f)}"></a>` : '-');
   let last = '';
   const body = rows.map((r) => {
-    const head = r.look === last ? '' : `<tr><th colspan="4" class="h">${esc(r.look)} (${esc(r.ticket)})${r.decides ? ': off until you say yes' : ''}<div class="w">${esc(r.lookWhat)}</div></th></tr>`;
+    const head = r.look === last ? '' : `<tr><th colspan="4" class="h">${esc(r.look)} (${esc(r.ticket)})${r.decides ? `: off until you say yes${LOOKS[r.look]?.onAt ? `, but on at ${LOOKS[r.look].onAt}` : ''}` : ''}<div class="w">${esc(r.lookWhat)}</div></th></tr>`;
     last = r.look;
     const cost = (s) => (s ? `${s.p50} ms a frame${s.draws ? `, ${s.draws} draws` : ''}` : 'no measure');
     return `${head}<tr><th>${esc(r.scene)} (${esc(r.tier)})<div class="w">${esc(r.what)}</div><div class="w">${esc(clock(r.hour))}, ${esc(r.weather)}. Before ${cost(r.before)}; after ${cost(r.after)}.${r.problem ? ` <b>${esc(r.problem)}</b>` : ''}</div></th>`

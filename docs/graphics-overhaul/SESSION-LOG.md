@@ -3633,3 +3633,9 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Pictures that compare** (`light-looks.mjs`, the dives of s2215) name the new switches as off, so a pair still shows one change and the limits of `under-water.md` still hold.
 - **Still off:** `lowfog`, `lavalight`, and `wind`, which waits for tonight's measurement on low.
 - **Tested, 19:53 UTC:** the seven page commits, 59 test files, 467 pass, 0 fail, 16 skipped for tools that a copy does not have. Not seen in the game with the new defaults: the final build shows that.
+
+## 2026-12-23, 23:10 UTC: wind in the plants, on for low
+
+- **Rule of the maintainer:** on for low unless a quiet machine is slowed by it (limit: more than 1 ms in both pairs). Measured 22:56 to 23:02 UTC: 0.82 ms faster, 0.45 ms slower; the runs without wind differ by 1.25 ms, so a few tenths would not be seen.
+- **Who gets it:** everybody on low, so also built-in graphics with four processor threads or fewer, whatever their memory. Built-in graphics with more threads and 8 GB run high under its cap and stay without.
+- **Pipelines (read):** the shaders are the same, the vertex of a plant is not, so its pipelines are new. All of low share one part of the prepared list, and tonight's recording of low plays every leg with `rainlite` and `wind`.
