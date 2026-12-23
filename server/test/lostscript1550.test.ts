@@ -101,6 +101,15 @@ test('finding 1494: a werewolf who has been taken to the Wild Hunt is not taken 
   assert.deepEqual(wrong.slice(0, 10), []);
 });
 
+test('finding 1553: Aesliip\'s ten atronachs, whom the scan does not list, are known by where they stand', () => {
+  const cell = "solstheim, aesliip's lair, caverns", doc = (n: number): PlayerDoc => ({ journal: { BM_Draugr: 75 }, globals: { deaddaedra: 6 }, kills: { atronach_frost_bm: n },
+    facts: { [cell]: { 'c:33132:2': { t: 'dead' }, ...Object.fromEntries([...Array(n).keys()].map((i) => [`c:${33133 + i}:2`, { t: 'dead' as const }])) } } });
+  const d = doc(10);
+  assert.deepEqual(repairStuck(T, d, 1).map((r) => r.finding), [1553]);
+  assert.deepEqual([d.globals!['deaddaedra'], d.deathScenes], [9, [{ cell, ref: 'c:33142:2', rec: 'atronach_frost_bm', to: ['bm_draugr', 80] }]]);
+  assert.deepEqual(repairStuck(T, doc(9), 1), [], 'one still stands');
+});
+
 test('finding 1550 on the retail files: every line that writes the stage starts the script, and it does not stop while the stage stands', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, async () => {
   const scripts = new Map<string, string>(), lines: string[] = [], carries = new Map<string, string>();
   for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) {
@@ -137,7 +146,8 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
   assert.deepEqual([...new Set(wrong)], []);
   // Finding 1553: each of them carries a script that adds one at its death, and there are as many as are waited for.
   // @ts-ignore -- plain .mjs tools, no types
-  const db = (await import('../tools/scan-quests.mjs')).load(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(MW!, f)));
+  const scanner = await import('../tools/scan-quests.mjs'), files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(MW!, f));
+  const db = scanner.load(files), listed = JSON.stringify(scanner.scan(files).refs).toLowerCase();
   for (const c of SHARED_OUT) {
     let there = 0;
     for (const id of c.dead) {
@@ -146,6 +156,10 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
       there += Math.min(c.each, (db.refsById.get(id) ?? []).length);
     }
     assert.ok(there >= c.need, `${c.global}: ${there}`);
+    // The repair has to find them: in the scan's own table, or where `at` says.
+    if (c.at) assert.deepEqual(c.dead.flatMap((id) => (db.refsById.get(id) ?? []).map((r: { cell: string; refKey: string }) => `${r.cell.toLowerCase()} ${r.refKey.split(':')[1]}`)).sort(),
+      [...Array(c.at.last - c.at.first + 1).keys()].map((i) => `${c.at!.cellKey} ${c.at!.first + i}`), c.global);
+    else if (c.stage !== undefined) assert.deepEqual(c.dead.filter((id) => !listed.includes(`"${id}"`)), [], `${c.global}: not in phase-refs.json`);
     if (c.stage !== undefined) for (const id of c.dead) assert.match(scripts.get(carries.get(id)!)!.toLowerCase().replace(/;.*$/gm, ''),
       new RegExp(`set ${c.global} to[\\s\\S]*if \\( ${c.global} [>=]= ${c.need} \\)[\\s\\S]*journal ${c.quest} ${c.stage}\\b`), `${id} writes ${c.quest} ${c.stage} itself`);
   }

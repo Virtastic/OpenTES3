@@ -94,8 +94,9 @@ export const LAST_DREAM = ['bm_wildhunt', 25, 4] as const;
 const HUNT_BEGUN = 20; // BM_WildHunt: they stand in Mortrag Glacier
 
 /** Finding 1553: enemies a quest counts through a global, so many of whom it waits for while it stands in [from, below). Each one's own
- *  script adds one as it falls. `stage`: that script writes it too, on the last death; without it somebody else reads the global. */
-export interface CountedDead { global: string; need: number; quest: string; from: number; below: number; each: number; dead: readonly string[]; stage?: number }
+ *  script adds one as it falls. `stage`: that script writes it too, on the last death; without it somebody else reads the global.
+ *  `at`: where they stand (their refs' indices, first to last), for those the scan does not list among the quests' refs. */
+export interface CountedDead { global: string; need: number; quest: string; from: number; below: number; each: number; dead: readonly string[]; stage?: number; at?: { cellKey: string; first: number; last: number } }
 const numbered = (id: string, tails: string): string[] => [...tails].map((n) => id + n);
 export const SHARED_OUT: readonly CountedDead[] = [
   { global: 'trollsdead', need: 8, quest: 'bm_frostgiant1', from: 10, below: 80, each: 8, dead: ['bm_icetroll_fg_uni'] },
@@ -105,7 +106,8 @@ export const SHARED_OUT: readonly CountedDead[] = [
   { global: 'plaguestage', need: 7, quest: 'ms_crimsonplague', from: 30, below: 40, each: 5, dead: ['rat_plague_hall1', 'rat_plague_hall1a'] },
   { global: 'helsassdead', need: 3, quest: 'tr_assassins', from: 85, below: 90, each: 1, dead: numbered('hels_assassin', '123'), stage: 90 },
   { global: 'werewolfdead', need: 7, quest: 'bm_skaalattack', from: 10, below: 20, each: 1, dead: [...'abcdefg'].map((n) => `bm_werewolf_skaal1${n}3`), stage: 20 },
-  { global: 'deaddaedra', need: 10, quest: 'bm_draugr', from: 70, below: 80, each: 10, dead: ['atronach_frost_bm'], stage: 80 },
+  { global: 'deaddaedra', need: 10, quest: 'bm_draugr', from: 70, below: 80, each: 10, dead: ['atronach_frost_bm'], stage: 80,
+    at: { cellKey: "solstheim, aesliip's lair, caverns", first: 33133, last: 33142 } },
 ];
 
 /** Finding 987: what Vampire_<Clan>_PC gives (each beside `set PCVampire to 1`) and Vampire_Cure_PC takes (beside -1). */
@@ -239,7 +241,9 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
       out.push({ finding: 1553, what: `${c.global} ${had} -> ${c.need}` });
       continue;
     }
-    const lie = c.dead.flatMap((id) => t.phaseRefsOf(id).map((r) => ({ ...r, id }))).filter((r) => doc.facts?.[r.cellKey]?.[r.refKey]?.t === 'dead'), last = lie.at(-1);
+    const at = c.at, stand = at === undefined ? c.dead.flatMap((id) => t.phaseRefsOf(id).map((r) => ({ ...r, id })))
+      : Object.keys(doc.facts?.[at.cellKey] ?? {}).filter((r) => { const n = Number(/^c:(\d+):/.exec(r)?.[1]); return n >= at.first && n <= at.last; }).map((refKey) => ({ cellKey: at.cellKey, refKey, id: c.dead[0]! }));
+    const lie = stand.filter((r) => doc.facts?.[r.cellKey]?.[r.refKey]?.t === 'dead'), last = lie.at(-1);
     if (!last || lie.length < c.need || doc.deathScenes?.some((s) => s.to?.[0] === c.quest)) continue;
     putDocGlobal((doc.globals ??= {}), c.global, c.need - 1);
     doc.deathScenes = [...(doc.deathScenes ?? []).filter((s) => s.cell !== last.cellKey || s.ref !== last.refKey), { cell: last.cellKey, ref: last.refKey, rec: last.id, to: [c.quest, c.stage] }];

@@ -23,6 +23,7 @@
 - **The last three** write their stage in the dead ones' own script, so the full count alone helps nobody. The count is put one short and the last death is owed (finding 1430): when
   the player comes back to the place, that body stands up, falls and is hidden again, on their page only, and the script itself counts it and writes the stage, with
   all that belongs to it (Tharsten Heart-Fang goes, the guard falls).
+- The ten atronachs are known by where they stand (Aesliip's caverns): the data scan does not list them among the quests' own refs. Found in review; the first version never acted on them.
 - **Not repaired:** `krishcount` (a werewolf's side of the castle; Krish counts only at one stage, which the record does not show), the vampires of the clan war (they come back
   after 72 hours and can be killed again), 1552's list "not a count". Staff: `/quest set <player> BM_FrostGiant2 70`.
 - **Proof:** `server/test/lostscript1550.test.ts` (the rules; on the retail files: who carries which script, how many are placed, who writes the stage) and
