@@ -4398,6 +4398,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     return contentTable.killAhead(recordId, journal, have)
       || (carries && have === 0 && contentTable.thingAhead(recordId, journal, (item) => doc?.inventory?.some((i) => i.id.toLowerCase() === item && i.n > 0) === true));
   };
+  world.stillToHear = (charId, recordId) => contentTable.hasStoryTalk(recordId) && contentTable.talkAhead(recordId, lowerJournal(playerStore.getCached(charId)?.journal)); // finding 1605
   world.lendDeath = (cellKey, refKey, others, wanters) => {
     const mates = new Set(wanters.flatMap((w) => (w.accountKey ? social.partyMembers(w.accountKey) : [])));
     return others.filter((p) => {

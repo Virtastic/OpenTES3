@@ -251,3 +251,36 @@ test('finding 1849: one who carries what a quest asks for rises for whoever has 
   await until(() => s.revives(52) > had, 'two hours are over', 8000);
   assert.deepEqual([at(first), at(holder), at(next)], ['dead', 'dead', undefined]);
 });
+
+// Finding 1605: HE IS STRANGERS' KILL, AND YOUR QUEST HAS YOU TALK TO HIM. Krish the riekling attacks on sight like the rest of his
+// kind, so he dies in the shared world; Bloodmoon's main quest has you speak with him first.
+const TALKS = { ...TABLES, 'story-talk.json': { outlaw: [['parley', 30, 74]] } };
+test('finding 1605: somebody strangers killed stands up for whoever has to talk to them, who was there or came later', async (t) => {
+  const s = await scene(t, TALKS), { w } = s;
+  const killer = await w.join('Killer'), there = await w.join('There'), idle = await w.join('Idle');
+  await s.quest(there, 40, 'parley');
+  await s.kill([killer]);
+  s.answer();
+  await until(() => s.revives() > 0, 'they stand up', 8000);
+  s.answer();
+  await until(() => eventsOf(there.c, 'ActorRevive').length > 0, 'and the one who has to talk to them sees it');
+  await until(() => fact(w, idle) === 'dead', 'lent');
+  await settle(1000);
+  assert.deepEqual([fact(w, killer), fact(w, idle), fact(w, there)], ['dead', 'dead', undefined], 'the killer and the bystander keep the body');
+  await s.kill([await w.join('Second')]);
+  const late = await w.join('Late');
+  await s.quest(late, 30, 'parley');
+  const had = s.revives();
+  await until(() => s.revives() > had, 'once more', 8000);
+  assert.deepEqual([fact(w, there), fact(w, late)], [undefined, undefined]);
+});
+
+test('finding 1605: nobody stands up for a quest not begun, before its talk, past it, or for the killer', async (t) => {
+  const s = await scene(t, TALKS), { w } = s;
+  const killer = await w.join('Killer'), before = await w.join('Before'), past = await w.join('Past');
+  await w.join('Fresh');
+  await s.quest(killer, 40, 'parley'); await s.quest(before, 20, 'parley'); await s.quest(past, 80, 'parley');
+  await s.kill([killer]);
+  await settle(5000);
+  assert.equal(s.revives(), 0);
+});

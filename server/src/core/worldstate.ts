@@ -1729,6 +1729,8 @@ export class WorldState {
   onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string, respawns?: boolean) => string[] | void;
   /** Finding 1470: does a quest this character is on still need `recordId` dead, by a kill they have not made (server.ts)? */
   stillToKill?: (charId: string, recordId: string) => boolean;
+  /** Finding 1605: or has it a word to say in one, right now? */
+  stillToHear?: (charId: string, recordId: string) => boolean;
   /** ... and it rises for `wanters`: for the others who see it (but not who is in a party with one of them) it stays dead
    *  until they have left. Returns the characters who keep it dead. */
   lendDeath?: (cellKey: string, refKey: string, others: Player[], wanters: Player[]) => string[];
@@ -10357,7 +10359,8 @@ export class WorldState {
   // quest still needs that death (stillToKill). It is the shared actor that rises, so there is never a second one, however
   // many come for it. For its killers nothing changes: their `dead` fact keeps it dead, and the body goes on as their own
   // (forkCorpses, as findings 069 and 780). Whoever else stands there keeps seeing the body too, and is not attacked by
-  // somebody they saw die (lendDeath, as finding 1180). Judged on the 2 s pass only, never while a cell state is made.
+  // somebody they saw die (lendDeath, as finding 1180). Finding 1605: the same for whoever's quest has them TALK to the dead
+  // one now (Krish, Barilzar: they attack on sight and still have the next line). Judged on the 2 s pass only, never while a cell state is made.
   static WANTED_RISE_MS = 4_000; // long enough for everybody there to have seen it fall
   private readonly fellNow = new Map<string, number>(); // the last seconds' deaths; memory only
   private noteFellNow(cellKey: string, refKey: string): void {
@@ -10369,7 +10372,7 @@ export class WorldState {
     const rec = typeof d === 'object' && refKey.startsWith('c:') ? d.rec ?? this.contentRefId?.(cellKey, refKey) : undefined;
     if (!rec || !this.stillToKill || Date.now() - (this.fellNow.get(`${cellKey}|${refKey}`) ?? 0) < WorldState.WANTED_RISE_MS) return [];
     return this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !d.by?.includes(p.charId)
-      && this.stillToKill!(p.charId, rec) && this.refPresentFor(p, cellKey, refKey));
+      && (this.stillToKill!(p.charId, rec) || this.stillToHear?.(p.charId, rec) === true) && this.refPresentFor(p, cellKey, refKey));
   }
   /** Finding 1720: nobody has looked at his killers' body yet, and nobody holds the cell who could say what is on it: he stays down
    *  until the sim peer has it (the next 2 s passes), but for seconds only: somebody may be waiting for him (finding 1470). */

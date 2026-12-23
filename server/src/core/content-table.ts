@@ -1223,6 +1223,12 @@ export class ContentTable {
     this.storyTalkRows = out;
   }
   get storyTalkCount(): number { return this.storyTalkRows.size; }
+  hasStoryTalk(actor: string): boolean { return this.storyTalkRows.has(actor.toLowerCase()); }
+  /** Finding 1605: has `actor` a line that moves on a quest this character is in, at the stage it stands at now? Journal keyed lower case. */
+  talkAhead(actor: string, journal: Readonly<Record<string, number>>): boolean {
+    return (this.storyTalkRows.get(actor.toLowerCase()) ?? []).some(([q, lo, hi]) => journal[q] !== undefined && journal[q]! >= lo && journal[q]! <= hi
+      && this.effectTables?.questFinishing?.get(q)?.has(journal[q]!) !== true);
+  }
 
   /** Finding 1180: a party member stood by while a friend killed `actor`: does their own story with the dead go on? True when
    *  the actor still has a line that moves a quest of theirs on (begun or not: the guild boss a rival guild wants dead)
