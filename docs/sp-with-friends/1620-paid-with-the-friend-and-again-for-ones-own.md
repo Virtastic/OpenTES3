@@ -46,3 +46,21 @@ friend who stands at the credited stage with their own copy. Not run, but for th
 | Lines that give an item and write a stage | 445 pairs of stage and gift | none. One came up (`TT_GalomDeus` 100) and is right: that line is for who never had the quest, and a friend at 10 has the hammer and the ring already | run through the credit code |
 | Scripts (shrines, bodies, chests) | 34 | the dust of the clans' vampires, for everybody: [1621](1621-a-slain-vampire-left-no-dust.md), with its own table | see there |
 | Gold | every line that pays it | always: credit gives no gold, by rule | the rule |
+
+### Money that is only carried
+
+Credit gives no gold, also not the gold one person hands over for another. A friend who was credited with fetching it and is beside the leader at the
+hand-in pays nothing. One who is away then hands in alone, from their own purse: the giver has nothing more to say to them. Nobody is stuck for good. Read
+from the lines; `HH_RentCollector` and `MG_PayDues` were run on the server.
+
+| Quest | From, to | Gold in the pack | Taken |
+|---|---|---|---|
+| `MG_PayDues` | Manwe, Ranis Athrys (she also takes Manwe's death) | 2,000 | 1,000 |
+| `IC14_Ponius` | Canctunian Ponius, Iulus Truptor | 1,000 | 1,000 |
+| `EB_Invisible` | Lucretinaus Olcinius, Fevyn Ralen | 400 | 400 |
+| `FG_DeseleDebt` | Helviane Desele, Eydis Fire-Eye (who also takes Desele's death) | 200 | 200 |
+| `IC9_Argonian_alms` | Im-Kilaya, Iulus Truptor | 100 or 200 | the same |
+| `HH_RentCollector` | Rovone Arvel, Odral Helvi | 100 | 100 |
+| `HR_TaxCollector` | Hetman Abelmawia, Hlaren Ramoran | 50 or 60 | the same |
+
+Whether the errand's money should come with the credit is the maintainer's to say; nothing was changed.

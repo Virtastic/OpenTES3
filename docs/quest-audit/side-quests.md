@@ -20,7 +20,10 @@ of them passed when it last ran (2026-12-04, `bada13b8`; s1263 on `4af9ae17`). S
 - **stages**: every stage the journal has. All were read, with what sets them.
 - **needs**: "own kill" = a player's blow forks the fight, so each killer has their own body and their own death on record.
   "shared fight" = AI Fight 80 or more: one fight for all, the kill counts for everybody who fought, and it stands again later.
-- **party**: a member who did not do the step. **strangers**: another player on the same quest, in the same place, at the same time.
+- **party**: a member who did not do the step. "test" since 2026-12-23 also stands for: a leader and a friend played every
+  line on the server and the retail tables, the friend gone over each step in turn (`server/test/friendreward.test.ts`). Four of Tribunal's quests
+  ([main-tribunal-bloodmoon.md](main-tribunal-bloodmoon.md)) did not reach their end there, because the model runs no scripts or insists on the plan's own line (by reading, a player goes on): `ms_barbarianbook`,
+  `ms_barbarianbookc`, `ms_battlebots2`, `ms_bouncer`. **strangers**: another player on the same quest, in the same place, at the same time.
 - A relog or a server restart in the middle was read for every script that keeps a state of its own. Quest NPCs that wait for
   their player across a relog are finding 414.
 
@@ -76,27 +79,27 @@ of them passed when it last ran (2026-12-04, `bada13b8`; s1263 on `4af9ae17`). S
 | quest | stages | needs | solo | party | strangers | notes and open questions |
 |---|---|---|---|---|---|---|
 | fast_eddie | 1 | 1 speaker | read | read | test |  |
-| ms_apologies | 1, 5, 7, 10, 100, 110 | 2 speakers; own kill: trebonius artorius; 2 items | read | read | test |  |
-| ms_arenimtomb | 10, 50, 100, 110 | 1 speaker; 1 item; escort | run: s1269 | read | run: s1269; test | escort: 414, 496 |
+| ms_apologies | 1, 5, 7, 10, 100, 110 | 2 speakers; own kill: trebonius artorius; 2 items | read | test | test |  |
+| ms_arenimtomb | 10, 50, 100, 110 | 1 speaker; 1 item; escort | run: s1269 | test | run: s1269; test | escort: 414, 496 |
 | ms_barbarianbooks | none | none | not playable | not playable | not playable | no stage has a writer in the retail data |
-| ms_fargothring | 10, 100 | 1 speaker; 1 item | run: s440, s441, s433, s202 | read | run: s440, s441, s433, s202; test |  |
-| ms_gold_kanet_flower | 1, 5, 10, 100 | 1 speaker; 1 item | read | read | test |  |
-| ms_hannat | 1, 50, 60, 70, 110 | 2 speakers; escort | read | read | test | escort: 414, 496 |
-| ms_hatandskirt | 1, 50, 55, 60, 65 | 1 speaker; 5 items | read | read | test |  |
-| ms_hentuspants | 10, 50, 100 | 2 speakers; own kill: hainab lasamsi; 1 item | read | read | test | Hentus walks home for the player who gave the trousers back only |
-| ms_jobashaabolitionist | 10, 100 | 1 speaker | read | read | fixed 641 | fixed 641: more than 30 freed slaves are needed, and a slave freed by anybody was gone for all |
+| ms_fargothring | 10, 100 | 1 speaker; 1 item | run: s440, s441, s433, s202 | test | run: s440, s441, s433, s202; test |  |
+| ms_gold_kanet_flower | 1, 5, 10, 100 | 1 speaker; 1 item | read | test | test |  |
+| ms_hannat | 1, 50, 60, 70, 110 | 2 speakers; escort | read | test | test | escort: 414, 496 |
+| ms_hatandskirt | 1, 50, 55, 60, 65 | 1 speaker; 5 items | read | test | test |  |
+| ms_hentuspants | 10, 50, 100 | 2 speakers; own kill: hainab lasamsi; 1 item | read | test | test | Hentus walks home for the player who gave the trousers back only |
+| ms_jobashaabolitionist | 10, 100 | 1 speaker | read | test | fixed 641 | fixed 641: more than 30 freed slaves are needed, and a slave freed by anybody was gone for all |
 | ms_liar | none | none | not playable | not playable | not playable | no stage has a writer in the retail data |
-| ms_lookout | 10, 20, 30, 40, 100 | 1 speaker | run: s406, s184 | read | run: s406, s184; test |  |
-| ms_nord_burial | 1 | 1 speaker | read | read | test |  |
-| ms_nuccius | 1, 100 | 2 speakers | run: s242, s428 | read | run: s242, s428; test |  |
-| ms_piernette | 1, 10, 90, 100 | 2 speakers; 1 item | read | read | test |  |
-| ms_propylon | 1 | 1 speaker | read | read | test |  |
-| ms_ragruzgob | 10, 30 | 1 speaker; 1 item | read | read | test |  |
-| ms_trerayna_bounty | 1, 50 | 1 speaker; own kill: trerayna dalen | read | read | test |  |
-| ms_umbra | 10, 20, 30, 40, 50, 60 | 3 speakers | run: s1267 | read | run: s1267; test |  |
-| ms_vampirecure | 10, 20, 30, 40, 50 | 1 speaker; shared fight: atronach_frost_gwai_uni, winged twilight_grunda_ | read | read | test | the statue's two guards fight in the shared world, the kill counts for all who fought |
-| ms_vassirdidanat | 100, 110, 120 | 3 speakers | read | read | test |  |
-| ms_whiteguar | 10, 20, 30, 40, 50, 60, 65, 70, 80 | 1 speaker; 1 item | read | read | test | the guar leads each player as an own copy (414). At 70 the script hides and shows it every frame: such pairs are dropped before they are sent |
+| ms_lookout | 10, 20, 30, 40, 100 | 1 speaker | run: s406, s184 | test | run: s406, s184; test |  |
+| ms_nord_burial | 1 | 1 speaker | read | test | test |  |
+| ms_nuccius | 1, 100 | 2 speakers | run: s242, s428 | test | run: s242, s428; test |  |
+| ms_piernette | 1, 10, 90, 100 | 2 speakers; 1 item | read | test | test |  |
+| ms_propylon | 1 | 1 speaker | read | test | test |  |
+| ms_ragruzgob | 10, 30 | 1 speaker; 1 item | read | test | test |  |
+| ms_trerayna_bounty | 1, 50 | 1 speaker; own kill: trerayna dalen | read | test | test |  |
+| ms_umbra | 10, 20, 30, 40, 50, 60 | 3 speakers | run: s1267 | test | run: s1267; test |  |
+| ms_vampirecure | 10, 20, 30, 40, 50 | 1 speaker; shared fight: atronach_frost_gwai_uni, winged twilight_grunda_ | read | test | test | the statue's two guards fight in the shared world, the kill counts for all who fought |
+| ms_vassirdidanat | 100, 110, 120 | 3 speakers | read | test | test |  |
+| ms_whiteguar | 10, 20, 30, 40, 50, 60, 65, 70, 80 | 1 speaker; 1 item | read | test | test | the guar leads each player as an own copy (414). At 70 the script hides and shows it every frame: such pairs are dropped before they are sent |
 | romance_ahnassi | 1, 30, 32, 33, 37, 40, 42, 45, 50, 60, 65, 70, 75, 80, 81, 82, 83, 85, 87, 90, 95 | 3 speakers; own kill: daren adryn; 4 items | run: s1268 | fixed 642 | run: s1268; test | fixed 642: Daren Adryn and J'Dhannar, exactly 1 dead each. s1268 plays the first arc |
 | romance_ahnassi_a | 1 | 1 speaker | read | read | test |  |
 
@@ -123,15 +126,21 @@ of them passed when it last ran (2026-12-04, `bada13b8`; s1263 on `4af9ae17`). S
 
 ## Daedric shrines: da_ (7)
 
+**party** is "test" since 2026-12-23: a leader and a friend played every line of these seven on the server and the retail tables,
+with the friend gone over each step in turn, and the friend finished alone. It found 1619 (the netch of
+Sheogorath's quest); reading the scripts beside it found 1618 (Malacath) and 1850 (Mehrunes Dagon).
+**strangers**: `server/test/strangershrines.test.ts` sends ten people who do not know each other to each of 32 places (the shrines, the pilgrimages, the artifacts and what else there is one of), each on their own step, some leaving in the
+middle of the talk. Both are models of the browser's side: no page was open, and no script of the game ran in them.
+
 | quest | stages | needs | solo | party | strangers | notes and open questions |
 |---|---|---|---|---|---|---|
-| da_azura | 10, 20, 25, 30, 40 | 1 speaker; shared fight: golden saint_staada; 1 item | run: s1262 | read | run: s1262; test |  |
-| da_boethiah | 10, 20, 30, 40, 45, 50, 60, 61, 70 | 3 speakers; own kill: duma gro-lag; 1 item | run: s1265 | read | run: s1265; test |  |
-| da_malacath | 10, 20, 30, 40, 50, 60, 70 | 1 speaker; own kill: farvyn oreyn | run: s1263 | read | run: s1263; test | the statue's own count after a relog is in s1263 |
-| da_mehrunes | 10, 20, 30, 40 | 1 item | run: s1261 | read | run: s1261; test |  |
-| da_mephala | 10, 20, 30, 40, 50, 55, 57, 60 | 1 speaker; own kill: balyn omavel; 1 item | run: s1266 | read | run: s1266; test |  |
-| da_molagbal | 10, 20, 30 | shared fight: daedroth_menta_unique | run: s1260 | read | run: s1260; test |  |
-| da_sheogorath | 10, 20, 30, 40, 50, 55, 60, 70 | 1 speaker; shared fight: netch_giant_unique; 1 item | run: s1264 | read | run: s1264; test | one retail script (da_bullnetchscript) is attached to nothing and never runs |
+| da_azura | 10, 20, 25, 30, 40 | 1 speaker; shared fight: golden saint_staada; 1 item | run: s1262 | test | run: s1262; test |  |
+| da_boethiah | 10, 20, 30, 40, 45, 50, 60, 61, 70 | 3 speakers; own kill: duma gro-lag; 1 item | run: s1265 | test | run: s1265; test |  |
+| da_malacath | 10, 20, 30, 40, 50, 60, 70 | 1 speaker; own kill: farvyn oreyn | run: s1263 | test | run: s1263; test | the statue's own count after a relog is in s1263 |
+| da_mehrunes | 10, 20, 30, 40 | 1 item | run: s1261 | test | run: s1261; test |  |
+| da_mephala | 10, 20, 30, 40, 50, 55, 57, 60 | 1 speaker; own kill: balyn omavel; 1 item | run: s1266 | test | run: s1266; test |  |
+| da_molagbal | 10, 20, 30 | shared fight: daedroth_menta_unique | run: s1260 | test | run: s1260; test |  |
+| da_sheogorath | 10, 20, 30, 40, 50, 55, 60, 70 | 1 speaker; shared fight: netch_giant_unique; 1 item | run: s1264 | test | run: s1264; test | one retail script (da_bullnetchscript) is attached to nothing and never runs |
 
 ## Encounters without a journal
 

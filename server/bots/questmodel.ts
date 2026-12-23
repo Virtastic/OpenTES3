@@ -281,6 +281,13 @@ export type World = { data: Data; server: RunningServer; peer: Peer; notes: Map<
 export class ModelClient {
   readonly me = new Character();
   playing: { plan: Plan; step: Step } | null = null;
+  /** Whose death was played once more on this page, because they had left before its script could read it (finding 1430): stood up and dead in one moment. */
+  readonly scenes = new Set<string>();
+  private readonly stoodUp = new Map<string, number>();
+  /** What the script of such a death puts beside them (Ranes, after Navil). */
+  sceneBrings(rec: string, cell: string): void { this.brought.set(rec, cell); this.version++; }
+  /** Was this one seen killing the target of a writ (their bounty rose)? Unset: nobody asks. */
+  witness: 'seen' | 'unseen' | undefined;
   playerId = 0;
   charId = '';
   cell = START.cell;
@@ -359,9 +366,9 @@ export class ModelClient {
       case 'AdminGive': this.gain(String(v['recordId']), Number(v['count'] ?? 1)); break;
       case 'MemberVarUpdate': { const k = keyOf(v['ref']), rec = k && this.w.data.recOf(k); if (rec) this.ownLocal(rec, lc(v['name']), Number(v['value'])); break; }
       case 'WorldKillCount': me.dead[lc(v['refId'])] = Number(v['count']); this.state['killCountOf'] = `${lc(v['refId'])}=${Number(v['count'])}`; break;
-      case 'ActorDeath': { const k = keyOf(v['ref']); if (k) { if (!this.deadRefs.has(k)) this.fell.set(k, Date.now()); this.deadRefs.add(k); this.version++; } break; }
+      case 'ActorDeath': { const k = keyOf(v['ref']); if (k) { if (Date.now() - (this.stoodUp.get(k) ?? 0) < 250) this.scenes.add(this.w.data.recOf(k) ?? k); if (!this.deadRefs.has(k)) this.fell.set(k, Date.now()); this.deadRefs.add(k); this.version++; } break; }
       case 'ActorRevive': { const k = keyOf(v['ref']); if (k) { if (this.deadRefs.has(k) && this.fell.has(k)) this.waited('a body before it stood again', this.fell.get(k)!); this.deadRefs.delete(k); this.version++; } break; }
-      case 'ObjectEnabled': { const k = keyOf(v['ref']); if (k) { const s = this.offRefs.get(String(v['cellKey'])) ?? new Set(); if (v['enabled'] === false) s.add(k); else { s.delete(k); this.stands(k); } if (v['revive'] === true) this.deadRefs.delete(k); this.offRefs.set(String(v['cellKey']), s); this.version++; } break; }
+      case 'ObjectEnabled': { const k = keyOf(v['ref']); if (k) { const s = this.offRefs.get(String(v['cellKey'])) ?? new Set(); if (v['enabled'] === false) s.add(k); else { s.delete(k); this.stands(k); } if (v['revive'] === true) { this.deadRefs.delete(k); this.stoodUp.set(k, Date.now()); } this.offRefs.set(String(v['cellKey']), s); this.version++; } break; }
       case 'WorldCellState': case 'CellSnapshotReplace': {
         const cell = String(v['cellKey']);
         this.offRefs.set(cell, new Set([...((v['disabled'] ?? []) as string[]), ...((v['deleted'] ?? []) as string[])]));
@@ -420,7 +427,7 @@ export class ModelClient {
     switch (op) {
       case 'bot': return this.bot(text, arg);
       case 'snapto': { const p = arg.split(',').map(Number); await this.go(OUTDOOR.test(this.cell) ? cellAt(p[0]!, p[1]!) : this.cell, p); return; }
-      case 'mwscript': { const m = /^(.*?):((?:Player|"|[A-Z]).*)$/s.exec(arg); if (!m) throw new Error(`model: ${text}`); this.lines.push(`mpTestRunScript: ${lc(m[1])} id=model`); await this.exec(m[2]!, lc(m[1])); return; }
+      case 'mwscript': { const m = /^(.*?):((?:Player|"|[A-Z]).*)$/s.exec(arg); if (!m) throw new Error(`model: ${text}`); this.lines.push(`mpTestRunScript: ${lc(m[1])} id=model`); const was = { ...this.me.gained }; await this.exec(m[2]!, lc(m[1])); this.me.gained = was; return; } // what a runner puts in the pack is no gift
       case 'door': return this.go(this.cell === '-2,-9' ? '-1,-9' : '-2,-9', this.cell === '-2,-9' ? [-4000, -70000, 100] : [-12000, -70000, 100]); // out by the nearest door
       case 'quest': return this.setStage(head, Number(tail), null);
       case 'gvar': return this.setGlobal(head, Number(tail));
@@ -569,8 +576,9 @@ export class ModelClient {
     if (s?.act === 'kill' && s.then && lc(s.npc) === rec) { this.brought.set(lc(s.then), this.cell); this.version++; return; } // Navil calls Ranes in; the second death writes the stage
     if (s?.act === 'script' && s.reach?.strike?.dead && lc(s.reach.npc) === rec && (this.me.dead[rec] ?? 0) > 0) return this.asScript();
     if (s?.act !== 'kill' || lc(s.then ?? s.npc) !== rec || s.activate || !((this.me.dead[rec] ?? 0) > 0)) return;
-    // One death, two endings (a Morag Tong contract: 80 when it was seen, 90 when not): nobody saw it.
+    // One death, two endings (a Morag Tong contract: 80 when it was seen, 90 when not): nobody saw it, unless a test says who did.
     this.also();
+    if (this.witness && questOf(this.playing!.plan).toLowerCase().startsWith('mt_writ')) { this.setStage(questOf(this.playing!.plan), this.witness === 'seen' ? 80 : 90, null); return; }
     const ends = s.oneOf ?? this.playing!.plan.steps.filter((x) => x.act === 'kill' && lc(x.npc) === rec && x.script === s.script).map((x) => x.stage!);
     this.setStage(questOf(this.playing!.plan), Math.max(...ends), null);
   }
@@ -731,7 +739,7 @@ export class ModelClient {
         if (s) this.setLocal(lc(s['npc']), lc(s['name']), Number(s['value']));
         return;
       }
-      case 'removeitem': if (ref === 'player') { me.worn = me.worn.filter((x) => x !== lc(a[0])); this.addItem(a[0]!, -num(1)); } return;
+      case 'removeitem': if (ref === 'player') { if (me.gained[lc(a[0])]) me.gained[lc(a[0])] = Math.max(0, me.gained[lc(a[0])]! - num(1)); me.worn = me.worn.filter((x) => x !== lc(a[0])); this.addItem(a[0]!, -num(1)); } return;
       case 'placeatpc': this.brought.set(lc(a[0]), this.cell); this.version++; return;
       case 'addtopic': this.learn([lc(a[0])]); return;
       case 'goodbye': if (this.talk) this.talk.goodbye = true; return;

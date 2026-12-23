@@ -33,3 +33,17 @@ the rings that only show a burst of magic are not counted.
 | In a chest: Aryon's crate, Fargoth's stump, the chest of Claw and Fang | 3 | the same rule; each one's own script fills their own | read |
 | Clothes, arms and ebony on somebody who lives (Varvur, Sarandas, Goval, Golena Sadri, Baslod, Uryn) | 6 | no quest asks for these from them (Carnius takes the ebony of Maryn's chest) | read |
 | People a script brings: Ranes Ienith, Karrod's guard, Lucan Ostorius, Drarel Andus | 4 | Ranes: 481, 704, 1432. Drarel never comes in the original either (his ring counts a single frame, not a minute) | read |
+
+## What scripts take, and what they lock
+
+Counted from the scripts of the three games and from the class table. All of it is read; what was run belongs to the findings named.
+
+| What | Scripts | Who runs it | With a friend beside |
+|---|---|---|---|
+| Shrines take gold, a potion, a soul gem, muck, wax or hearts | 22 | the page of whoever clicks | each pays for themselves |
+| The Museum of Artifacts takes a sold piece out of the hand of whoever picks it up | 33 | the same | the same |
+| Quests take a thing: the Fork, the Rusty Dagger, Goldbrand, the glove left at Ald Daedroth, the bittergreen, Volar's amulet, the Coherer, the satchel charge, the flaming eye, the seeds, the Water of Life, the writs | 12 | the same | the one who does it loses theirs. A friend who was credited keeps their own, and no script pays for it a second time (786 for Goldbrand, 1850 for the Dagger, 394 for the Coherer, 1450 for the charge, 1538 for the writs) |
+| Trueflame puts its light out | 1 | the same | the same |
+| Fifteen rented rooms; the doors of Velas, Sadri and Uryn; the first door of the game | 19 | the same | the lock is a fact of that player, and of who follows them for as long as they do (1185, 1411) |
+
+Three more (two shrines and the Thieves Guild's discount) hang on nothing in the game.

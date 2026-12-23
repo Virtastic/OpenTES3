@@ -112,6 +112,39 @@ test('finding 1430: a friend in the party who has the death too gets it on their
   assert.notEqual(fact(w, s), 'dead');
 });
 
+// The writ on Navil in a whole career: the friend stands beside the kill, has no writ, and takes one only afterwards.
+for (const how of ['by a door', 'by closing the page'] as const) {
+  test(`finding 1430: a friend who had no writ at the kill, left ${how} and took it only then, is owed the death as well, once`, async (t) => {
+    quick(t);
+    const w = await groupWorld(t, {}, REFS, TABLES);
+    const a = await w.join('Avis');
+    let b = await w.join('Brannoc');
+    w.party(a, b);
+    await stage(w, a, 10);
+    await kill(w, a);
+    await until(() => row(w, b) !== undefined, 'noted on the friend');
+    assert.equal(doc(w, b).journal?.['mt_writ'], undefined, 'who has no writ');
+    if (how === 'by a door') await w.walk(b, FAR); else {
+      b.c.ws.terminate();
+      await until(() => !w.server.roster.inWorld().some((p) => p.charId === b.charId), 'gone');
+    }
+    await stage(w, a, 90);
+    await w.walk(a, FAR);
+    await settle(1800);
+    if (how === 'by closing the page') { b = await w.join('Brannoc', true); await w.walk(b, FAR); }
+    assert.equal(row(w, b)?.done, undefined, 'still owed: the friend was gone too soon');
+    await stage(w, b, 10);
+    clear(b);
+    await w.walk(b, CELL);
+    await replayed(b, 'it dies for the friend');
+    await stage(w, b, 90);
+    assert.equal(row(w, b)?.done, true);
+    await w.walk(b, FAR); clear(b); await w.walk(b, CELL);
+    await settle(1200);
+    assert.equal(deaths(b), 0, 'not twice');
+  });
+}
+
 test('finding 1430: back while a friend still fights the second one: played as soon as that fight is over', async (t) => {
   quick(t);
   const refs = { [CELL]: { ...REFS[CELL], 'c:51:0': { id: 'passerby', stages: ['mt_writ:5'] } } };
