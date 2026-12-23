@@ -2197,6 +2197,7 @@ export class WorldState {
         const was = to?.t === 'dead' ? laid(before?.[r], undefined) : before?.[r];
         for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, was, to, own)) this.sendDelta(p, doc, cellKey, r, name, body);
       }
+      this.noteViewFrame(p, cellKey); // finding 1486: a report of theirs already on its way is older than this, and is said again
       sent = 'deltas';
     }).then(() => sent);
   }
