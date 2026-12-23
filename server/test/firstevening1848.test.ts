@@ -127,6 +127,7 @@ test('finding 1848: twenty strangers one after another through the first dungeon
   for (let k = 1; k <= PEOPLE; k++) {
     const u = new Soul(world, `Walker ${String.fromCharCode(64 + k)}`), bad = (s: string): void => { wrong.push(`${k}: ${s}`); };
     await u.create(HOME); u.awake();
+    u.c.sendEvent('JournalEntry', { questId: 'A1_2_AntabolisInformant', index: 1 }); await fence(u.c); // sent for the puzzle box: its script hands a click on only from there (finding 2412)
     for (const [cell, things] of cells) {
       const early = before ?? u; // somebody is in the room when the simulator takes it
       { early.cell = cell; const d = things.find((t) => t.type === 'DOOR')!; early.c.sendCellChange(cell, d.at[0], d.at[1], d.at[2]); await fence(early.c); early.awake(); }

@@ -55,8 +55,8 @@ test('8 MB unread do not cut the simulator, and the poses reach it when it has r
 test('a simulator that has stopped for good is still cut by the ping, with megabytes unread', async (t) => {
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 16 } } });
-  const realNow = Date.now;
-  t.after(() => { Date.now = realNow; return server.close(); });
+  const realNow = performance.now.bind(performance);
+  t.after(() => { performance.now = realNow; return server.close(); });
   const peer = await TestClient.simPeer(server.port, PASS, 'Peer');
   t.after(() => peer.close());
   peer.sendCellChange('0,0', 0, 0, 0);
@@ -68,7 +68,7 @@ test('a simulator that has stopped for good is still cut by the ping, with megab
   await pause(500);
   const waiting = (there()!.peer as Connection).bufferedBytes;
   assert.ok(waiting > 4 * 1024 * 1024, `${waiting} bytes wait for it`);
-  Date.now = () => realNow() + 60_000;
+  performance.now = () => realNow() + 60_000; // the ping's clock since finding 2117
   for (let i = 0; i < 80 && there(); i++) await pause(100); // the ping goes every 5 s
-  assert.equal(there(), undefined, 'still kept');
+  assert.ok(there() === undefined, 'still kept'); // never the player object itself: printing it ended the run without a word
 });
