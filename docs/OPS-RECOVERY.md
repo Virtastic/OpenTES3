@@ -28,6 +28,7 @@ data is the peer image's job: docs/PLAYTEST-OPS.md "Backups and restore".
 ## 3. Restore after a host loss
 1. New host, same compose files and `config.toml`. Do not start the stack.
 2. Fetch the newest `sqlite-*.tar.gz` and `erasures.jsonl`; untar into `data/`.
+   Then `chown -R 1001:1001 data`: the archive's files belong to root, and the server (user 1001) cannot open a database of root's (finding 1815).
 3. `node dist/tools/replay-erasures.mjs --data data --log erasures.jsonl` (re-erases anyone
    erased after that archive).
 4. Start the stack; run `restore-drill.sh`-style checks (log in, load a character).

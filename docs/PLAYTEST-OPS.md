@@ -369,6 +369,8 @@ Only the owner, and only after deciding that everything since the archive may be
    archive's files in. `gamedata/`, `backups/` and `backup-status.json` stay where they are.
    Prints `restore ok: … the previous data (<k> entries) is in /data/pre-restore-<time>`.
    Nothing is deleted. **T** for the tool, **N** for the docker line.
+   With an image older than the Christmas release 2026 (the `:prev` image after a rollback too) the databases then belong to
+   root and the server cannot open them (finding 1815): `sudo chown -R 1001:1001 <DATA_DIR>/*.db <DATA_DIR>/*.sqlite <DATA_DIR>/worlds <DATA_DIR>/logs`.
 4. Start the container (`docker compose up -d`), sign in, check one known character. **N**
 5. Wrong archive: stop again, move the restored files out of `<DATA_DIR>` and the contents of
    `pre-restore-<time>/` back, start. Delete `pre-restore-<time>/` by hand once the restored
