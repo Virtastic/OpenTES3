@@ -181,7 +181,7 @@ scriptClasses = true
 # [limits] maxVisiblePlayers = 50         0 = no cap (WARN)
 # [limits] peerCrashQuarantine = true     a crash-the-peer input is cut off after two crashes
 # [phases] requireMatchingTables = true   refuse players while the tables do not fit the content list
-# [persist] stuckRepair = "apply"          at the login, gives a character stuck by an old fault back what it lost; "report" only logs, "off" does nothing (finding 942)
+# [persist] stuckRepair = "apply"          at the login, gives a character stuck by an old fault back what it lost; "off" does nothing; never "report" first and "apply" later (finding 942)
 # [persist] viewIdleDays = 60             idle characters' per-cell copies pruned after 60 days
 # Scale-out, OFF for the release (unproven; the checker WARNs when on):
 # [gateway.layers] enabled = false, hubCells = []   (hubCells without layers is an ERROR)
