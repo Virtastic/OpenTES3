@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const SFS = join(process.cwd(), '..', 'play', 'streamfs.js');
+const SFS = process.env.SFSRC ?? join(process.cwd(), '..', 'play', 'streamfs.js');
 export const skip = existsSync(SFS) ? false : 'play/ is not in this build context';
 export const CHUNK = 2048 * 1024;
 const PIECE = 32 * 1024, RTT = 60;
@@ -24,12 +24,14 @@ const bytes = (at: number, n: number) => { const b = new Uint8Array(n); for (let
 
 /** One hosted file of 800 MB. `stored`: the offsets the browser's file store already holds (undefined: no such store, the Cache API).
  *  `silent`: the store's files whose opening the browser never answers (finding 883).
+ *  `texts`: words that lie in the file, and where (a model's texture names).
  *  `disk`: what a flush costs the worker, and what the store was told, in order; `each`: the loading screen is still up (finding 1664). */
-export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { flushMs: number; log: string[]; each?: boolean }) {
+export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { flushMs: number; log: string[]; each?: boolean }, texts: [number, string][] = []) {
   const tpl = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(readFileSync(SFS, 'utf8'));
   assert.ok(tpl, 'workerSource() template not found');
   const FILE = { url: 'https://h/mwdata/m.bsa', pkey: 'm', key: 'm.bsa', size: 400 * CHUNK };
 
+  const piece = (at: number, n: number) => { const b = bytes(at, n); for (const [t, s] of texts) for (let i = 0; i < s.length; i++) if (t + i >= at && t + i < at + n) b[t + i - at] = s.charCodeAt(i); return b; };
   let now = 1_000_000, n = 0;
   const timers: Timer[] = [];
   const setT = (f: () => void, ms = 0): Timer => { const e = { t: now + ms, n: n++, f }; timers.push(e); return e; };
@@ -41,7 +43,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
   const pump = (f: Flow, r: Req) => {
     for (let p; f.left && f.credit >= (p = Math.min(PIECE, f.left)) - 1e-6;) { f.credit -= p; f.ready.push([r.end - f.left, p]); f.left -= p; r.got += p; }
     if (!f.left) flows.delete(f);
-    if (f.want && f.ready.length) { const w = f.want; f.want = null; w({ value: bytes(...f.ready.shift()!), done: false }); }
+    if (f.want && f.ready.length) { const w = f.want; f.want = null; w({ value: piece(...f.ready.shift()!), done: false }); }
   };
   const reqOf = new Map<Flow, Req>();
   const share = () => {
@@ -68,7 +70,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
         cancel: async () => {},
         read: () => new Promise((k, x) => {
           if (f.dead) return x(err);
-          if (f.ready.length) return k({ value: bytes(...f.ready.shift()!), done: false });
+          if (f.ready.length) return k({ value: piece(...f.ready.shift()!), done: false });
           if (!f.left) return k({ done: true });
           f.want = k; f.fail = x;
         }),
@@ -121,6 +123,9 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     /** What the next requests that do not begin with a chunk (bites) are answered with instead of their bytes: an HTTP status, one each. */
     faults,
     now: () => now,
+    file: FILE, run,
+    /** Any message of the page's. */
+    post: (data: Msg) => post({ data }),
     wait: (ms: number) => { const t = now + ms; setT(() => {}, ms); return run(() => now >= t); },
     prefetch: (offs: number[], urgent: boolean) => post({ data: { prefetch: 1, id: 1, urgent: urgent ? 1 : undefined, chunk: CHUNK, files: [{ ...FILE, offs }], meshes: [] } }),
     /** The background fill of the file's first `pieces` (StreamFS.warm). */

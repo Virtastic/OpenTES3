@@ -907,11 +907,21 @@
         }
         here.sort((a, b) => a.fi - b.fi || a.off - b.off); // neighbours share a chunk
         let next = 0, fetched = 0;
-        // Lane k may fetch: in the background never beside a read the game waits on; urgent, beside it, as
+        // One more may be fetched: in the background never beside a read the game waits on; urgent, beside it, as
         // far as the line has room for both (finding 668).
-        const may = (k) => k < (room(chunk) || 1) && (urgent ? fg === 0 || room(chunk) > 0 : fg === 0 && !hurry);
-        const one = async (j, k) => {
-          while (!may(k)) await nap(25);
+        // Finding 1932: HOW MANY ARE UNDER WAY COUNTS, NOT WHICH LANE ASKS. On a slow line only lane 0 was allowed; when it had
+        // run out of work and a model of another lane then named textures, nobody was, for good: this request never ended, and
+        // everything in the background waits for it (hurry).
+        let busy = 0;
+        const may = () => busy < (room(chunk) || 1) && (urgent ? fg === 0 || room(chunk) > 0 : fg === 0 && !hurry);
+        const one = async (j) => {
+          while (!may()) await nap(25);
+          busy++;
+          try { await get(j); } catch (err) { if (!err || !err.yielded) throw err; j.again = true; } finally { busy--; }
+          if (j.again) { j.again = false; return one(j); } // waits out the game's read, then this chunk again
+          for (const x of waits.get(j.k) || []) if (!--x.left) await scan(x);
+        };
+        const get = async (j) => {
           const end = Math.min(j.s + chunk, j.f.size);
           const ckey = 'https://sfs.chunk/' + encodeURIComponent(j.f.pkey) + '/' + j.s;
           let buf;
@@ -931,12 +941,11 @@
               }
             }
           } catch (err) {
-            if (err && err.yielded) return one(j, k); // waits out the game's read, then this chunk again
+            if (err && err.yielded) throw err;
             buf = undefined; /* the engine reads it itself on entry */
             lost.push(j.f.key + ':' + j.s); // the page may name it again
           }
           if (buf && uses.has(j.k)) keep.set(j.k, buf);
-          for (const x of waits.get(j.k) || []) if (!--x.left) await scan(x);
         };
         // Finding 660: A MODEL WHOSE CHUNK THIS REQUEST DID NOT FETCH IS SCANNED TOO. The page leaves out
         // a chunk it holds in memory (most of the boot's) or named before, and only the chunks fetched
@@ -988,11 +997,11 @@
             }
           }
         };
-        const lane = async (_, k) => {
+        const lane = async () => {
           for (;;) {
-            while (next < jobs.length && !may(k)) await nap(25);
+            while (next < jobs.length && !may()) await nap(25);
             if (next >= jobs.length) return;
-            await one(jobs[next++], k);
+            await one(jobs[next++]);
           }
         };
         const lanes = () => Promise.all(Array.from({ length: urgent ? LANES : 2 }, lane));
