@@ -14,5 +14,10 @@
   place is held for a rejoin (five minutes; after that the page asks for a new ticket), a trade is held for its grace, a body
   that was just hurt stays its 15 s (OT3-278). What was already sent still arrives, and the kept steps (finding 405) are sent at
   the rejoin. The server's `conn.close` line now names it: code 4001, "graphics card lost", "engine crashed" or "engine aborted".
-- **Proof:** `server/test/hangup1676.test.ts` (all four failed first). The server's side was read, not run.
+  Nothing dials again behind the panel: only the engine's Lua opens the socket, after 12 s without a word, and it runs in engine
+  frames, of which there are none after the hang-up. (An engine that aborted between two frames would have gone on running.) A
+  socket opened all the same is closed at once.
+- **Proof:** `server/test/hangup1676.test.ts` (all four failed first). The server's side was run against a real
+  server without a game: closed with 4001, the same tab resumes its character, whether the close or the resume arrives first and
+  also while the old connection is still open; a friend stays in. The code itself is only logged.
 - **Left:** with `?clientlog=0` the page does not know the socket, and nothing changes there.

@@ -1594,7 +1594,7 @@ function omwBootResourceMarks(entries){
    var sid = window.__omwLogSession, asked = false;
    if (!sid) return; // ?clientlog=0
    function on(){
-     if (document.hidden || asked || window.__omwParked || window.__omwStopped || window.__omwGpuGone || window.__omwAllowLeave) return 0;
+     if (document.hidden || asked || window.__omwParked || window.__omwStopped || window.__omwGpuGone || window.__omwHungUp || window.__omwAllowLeave) return 0;
      if (!(window.Module && Module.__omwRunning) || !(window.__omwBoot && window.__omwBoot.firstFrame !== undefined)) return 0;
      if (window.__omwLoading && window.__omwLoading.up()) return 0;
      return document.hasFocus && document.hasFocus() ? 2 : 1;
@@ -1640,7 +1640,7 @@ function omwBootResourceMarks(entries){
    if (NativeWS) {
      window.WebSocket = function(url, protocols){
        var ws = protocols === undefined ? new NativeWS(url) : new NativeWS(url, protocols);
-       window.__omwSock = ws; // omwHangUp
+       if (window.__omwHungUp) { try { ws.close(); } catch (e) {} } else window.__omwSock = ws; // omwHangUp
        lastSeq = 0; // the engine resets its cursor per connection too
        ws.addEventListener('message', function(e){
          var d = e.data;
@@ -2125,6 +2125,7 @@ function omwBootResourceMarks(entries){
  /*HANGUP*/
  function omwHangUp(why){
    var s = window.__omwSock; window.__omwSock = null;
+   window.__omwHungUp = true; // no engine frame from here on, so its Lua cannot dial again; and a socket opened all the same is closed
    if (!s || s.readyState > 1) return;
    try { s.onmessage = s.onclose = s.onerror = null; s.close(4001, why); } catch (e) {}
  }
@@ -8358,7 +8359,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        function pumpFrame(e){
          if (e.data !== gen) return; // a superseded chain's tick (see `gen`)
          scheduled = false;
-         if (window.__omwGpuGone) return; // finding 1317: the graphics card is lost and the page is about to reload
+         if (window.__omwGpuGone || window.__omwHungUp) return; // finding 1317: the graphics card is lost and the page is about to reload
          var a = performance.now();
          // OT3-1074: the GPU timer brackets the engine frame (WebGL2 only: a WebGPU boot's GL
          // context draws nothing the player sees).
