@@ -9,6 +9,7 @@
 // Finding 789: a traitor of House Hlaalu pays for Odral's land deed (HH_ReplaceDocs 50, 55) and sets their own local, and
 // the line above asks for that local. Finding 096 credited such a local only where the paying line itself asks for it, so a
 // friend credited with the stage and the reward handed over their own deed and was paid again.
+// Finding 2124: each of the six Skaal stones writes its ritual's 10 with its own `doOnce` 1, and takes the finished errand only from who has it.
 // Retail part skips without the masters.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,6 +18,8 @@ import { join } from 'node:path';
 import { MW } from './esmfacts';
 import { creditServer } from './creditserver';
 import { buildEffectTables } from '../src/phase/effectcheck';
+import { STONE_OF } from '../src/core/stuckrepair';
+import { frame, newWorld, parse } from './scriptplay';
 // @ts-ignore -- a plain .mjs tool, no types
 import * as sq from '../tools/scan-quests.mjs';
 
@@ -63,6 +66,31 @@ End`;
   assert.deepEqual(rowsOf(bear('doonce')), {}, 'any other local that pays nothing');
 });
 
+test('2124: the local a script asks for before its next stage, and gives nobody any more, is credited with the stage', () => {
+  const stone = (first: string, then = 'doOnce == 1', more = ''): string => `Begin Stone
+short doOnce
+if ( OnActivate == 1 )
+\tif ( GetJournalIndex DA_X ${first} )
+\t\tif ( doOnce == 0 )
+\t\t\tset doOnce to 1
+\t\t\tJournal DA_X 10
+\t\tendif
+\telseif ( GetJournalIndex DA_X = 50 )
+\t\tif ( ${then} )
+\t\t\tset doOnce to 2
+\t\t\tJournal DA_X 100
+\t\tendif
+\tendif
+endif
+${more}
+End`;
+  assert.deepEqual(rowsOf(stone('< 10')), { da_x: { 10: ['doonce@c:1:0'] } });
+  assert.deepEqual(rowsOf(stone('< 60')), {}, 'they can still get it themselves');
+  assert.deepEqual(rowsOf(stone('< 10', 'doOnce < 2')), {}, 'who has nothing is served too');
+  assert.deepEqual(rowsOf(stone('< 10', 'doOnce == 1', 'if ( GetDistance Player < 100 )\n\tset doOnce to 1\nendif')), {}, 'another way to it');
+  assert.deepEqual(rowsOf(stone('< 10').replace('Journal DA_X 10', 'Journal DA_X 10\n\t\t\tMessageBox "Will you?" "Yes" "No"')), {}, 'a question that is open on the writer\'s page alone');
+});
+
 test('789: the local that makes the line above answer is credited with the reward it ends', () => {
   const line = (id: string, conds: unknown[], result = '', actor = 'crassius') => ({ id, actor, conds, result });
   const is = (name: string, value: number) => ({ type: '3', fn: 'sX', cmp: '0', name, value });
@@ -91,7 +119,10 @@ test('786, 787, 789: on the retail data that is Boethiah\'s shrine and the bear,
     const { db, scanned } = await retail();
     assert.deepEqual(sq.scriptCreditLocals(db.scripts, scanned.scriptClasses, db.placed), {
       da_boethiah: { 70: ['state@c:320831:0'] },
-      bm_beasts: { 30: ['companion@c:19439:2'], 40: ['companion@c:19439:2'] },
+      bm_beasts: { 10: ['doonce@c:10509:2'], 30: ['companion@c:19439:2'], 40: ['companion@c:19439:2'] },
+      // Finding 2124: the stones, the horker that swims ahead, and Malacath, who pays only whom he sent (1618).
+      bm_earth: { 10: ['doonce@c:10916:2'] }, bm_sun: { 10: ['doonce@c:10510:2'] }, bm_trees: { 10: ['doonce@c:10512:2'] }, bm_wind: { 10: ['doonce@c:10511:2'] },
+      bm_water: { 10: ['doonce@c:10899:2'], 50: ['moving@c:32237:2'] }, da_malacath: { 10: ['state@c:331093:0'] },
     });
     const tables = buildEffectTables(scanned as never, scanned.quests as never);
     assert.deepEqual(tables.stageLocals?.get('da_boethiah:70'), ['state@c:320831:0']);
@@ -102,6 +133,25 @@ test('786, 787, 789: on the retail data that is Boethiah\'s shrine and the bear,
     const seen = s.write('first', 'da_boethiah', 70)['friend']!;
     assert.deepEqual([seen.stage, seen.items], [70, { katana_goldbrand_unique: 1 }]);
   });
+
+test('2124: a friend who was given the beginning of a ritual finishes it at their own stone', { skip }, async () => {
+  const { db, scanned } = await retail();
+  const credited = scanned.quests as Scanned['quests'];
+  for (const [quest, id] of Object.entries(STONE_OF)) {
+    const names = credited[quest]!.creditLocals?.[10] ?? [];
+    assert.ok(names.length === 1 && names[0]!.startsWith('doonce@'), `${quest} 10 names ${names.join()}`);
+    const s = parse(id, db.scripts.get(id)!);
+    const stone = (doOnce: number): number | undefined => {
+      const w = newWorld([['stones', 2]]), own = new Map(doOnce ? [['doonce', doOnce]] : []);
+      w.journal.set('bm_stones', 50); w.journal.set(quest, Math.max(...s.asks.get(`getjournalindex ${quest}`) ?? s.asks.get(`getjournalindex "${quest}`)!));
+      w.inputs.set('player -> getitemcount bm_waterlife_unique1', 1);
+      for (let i = 0; i < 6; i++) { if (i === 2) w.events.add('onactivate'); else w.events.delete('onactivate'); frame(s, own, w); }
+      return w.journal.get(quest);
+    };
+    assert.notEqual(stone(0), 100, `${quest}: without it the stone never answers`);
+    assert.equal(stone(1), 100, quest);
+  }
+});
 
 // The stages an NPC's line writes as it takes something from the player: a party of four stands at the stage before. One
 // of them hands in; then a friend does the same with their own copy. And the writer goes straight on to the next line of the

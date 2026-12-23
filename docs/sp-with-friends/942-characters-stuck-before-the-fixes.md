@@ -14,7 +14,7 @@
 
 | Finding | What proves it | What is written |
 |---|---|---|
-| 465 | `stones` is below the number of Skaal rituals at 100. Only the six stones write those, each with one count | the count; the next stone they stand by writes BM_Stones 80 |
+| 465 | `stones` is below the number of Skaal rituals at 100. Only the six stones write those, each with one count | the count; the next stone they stand by writes BM_Stones 80. BM_Beasts 105 (the bear died) is counted as well, which the original does not: with it a character whose bear is dead can still end the main quest. Left as it is; a choice for the maintainer |
 | 466 | the journal stands at CO_1 50 or 310, MS_MatchMaker 90/100/110 or MS_Warlords_a 30, and the script every line of that stage starts does not run. It never stops there by itself | the script |
 | 467 | TR_Champion 20 to 69 with KarrodFightStart 0: 70 needs it past 0, and only this script moves it | KarrodMovement, on the King |
 | 469 | a script that gives orders without a name runs, and the NPC it was started on is not stored. One speaker starts each | that NPC |

@@ -112,6 +112,21 @@ test('finding 465: the Skaal stones count as many as the rituals that are done',
   healthy('not begun', { journal: { bm_stones: 50 } });
 });
 
+test('2124: a stone whose ritual was begun for a friend remembers that it spoke', () => {
+  const T2 = { ...T, scriptPlace: (s: string) => (s === 'stonebeastsscript' ? { cellKey: '-20,24', refKey: 'c:10509:2' } : undefined) };
+  const at = (journal: Record<string, number>, vars?: Record<string, number>) => {
+    const d: PlayerDoc = { journal, globals: { stones: 1 }, ...(vars ? { memberVars: { '-20,24': { 'c:10509:2': vars } } } : {}) };
+    const found = repairStuck(T2, d, 0).map((r) => r.finding);
+    assert.deepEqual(repairStuck(T2, d, 0), [], 'once');
+    return [found, d.memberVars?.['-20,24']?.['c:10509:2']];
+  };
+  assert.deepEqual(at({ BM_Beasts: 50 }), [[2124], { doonce: 1 }]);
+  assert.deepEqual(at({ bm_beasts: 10 }, { doOnce: 0, play: 1 }), [[2124], { doOnce: 1, play: 1 }]);
+  assert.deepEqual(at({ bm_beasts: 50 }, { doOnce: 1 }), [[], { doOnce: 1 }]);
+  assert.deepEqual(at({ bm_beasts: 100 }), [[], undefined], 'over');
+  assert.deepEqual(at({ bm_stones: 50 }), [[], undefined], 'not begun');
+});
+
 test('finding 640: a slave who was paid for is the buyer\'s again', () => {
   const sold = { '15,5': { [SAVILE]: { ciralindebought: 1 } } };
   const [f, d] = run({ memberVars: sold });

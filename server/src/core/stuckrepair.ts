@@ -57,6 +57,10 @@ export const UNDERGROUND = 'tel aruhn, underground';
 /** Finding 465: the six Skaal rituals. Only its own stone writes a ritual's 100, and it adds one to `stones` beside it. */
 export const RITUALS = ['bm_water', 'bm_earth', 'bm_trees', 'bm_beasts', 'bm_sun', 'bm_wind'] as const;
 
+/** Finding 2124: a stone writes its ritual's 10 with `doOnce` 1, and takes the finished errand from who has it. */
+export const STONE_OF: Readonly<Record<string, string>> = { bm_water: 'stonewaterscript', bm_earth: 'stoneearthscript', bm_trees: 'stonetreesscript', bm_beasts: 'stonebeastsscript',
+  bm_sun: 'stonesunscript', bm_wind: 'stonewindscript' };
+
 /** Finding 481: where Navil Ienith stands (Morrowind.esm). His script places Ranes beside whoever hits him. */
 export const NAVIL = { cellKey: "dren plantation, dren's villa", index: 269206, x: 3807, y: 3409, z: 15448 } as const;
 
@@ -361,6 +365,13 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
   if (malacath && malacath.get('state') !== 10) {
     malacath.set({ state: 10 });
     out.push({ finding: 1618, what: 'malacath remembers' });
+  }
+  // Finding 2124: a friend was given the beginning of a ritual, and not that their stone had spoken.
+  for (const [quest, script] of Object.entries(STONE_OF)) {
+    const stone = stage(quest) >= 10 && stage(quest) < 100 ? memory(script) : undefined;
+    if (!stone || stone.get('doonce') !== 0) continue;
+    stone.set({ doonce: 1 });
+    out.push({ finding: 2124, what: `the stone of ${quest} remembers` });
   }
   // Only this script gives the count its first 3. (Below 0: a friend's hunt before their own, finding 637; theirs has not begun.)
   const hunted = ci(doc.globals, 'trackercount');

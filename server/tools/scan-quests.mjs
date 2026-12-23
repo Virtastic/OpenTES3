@@ -598,7 +598,9 @@ export function speakerCreditLocals(stages, infoActor, scripts, classes, placed,
  *  Goldbrand, writes DA_Boethiah 70 and sets `state` to 10; it asks for the quest at 60 OR LATER and for state 0. A friend
  *  who was credited 70, and Goldbrand with it, had state 0: one click on the shrine was a second Goldbrand. Every other
  *  shrine asks for a stage it has left. Finding 787: and `companion`, whatever is paid: it opens an actor's pack to the
- *  player (beastBearScript with BM_Beasts 30: the arrow is taken out of the bear). Returns { quest: { index: ["local@refKey"] } } for creditLocals (096's mirror). */
+ *  player (beastBearScript with BM_Beasts 30: the arrow is taken out of the bear). Finding 2124: and a local the same script asks
+ *  for before a later stage, when nothing sets it once the first stage is written: each of the six Skaal stones writes its ritual's
+ *  10 with `doOnce` 1, and takes the finished errand only from who has it. Returns { quest: { index: ["local@refKey"] } } for creditLocals (096's mirror). */
 export function scriptCreditLocals(scripts, classes, placed) {
   const refsOf = new Map(); // object id -> [refKey]
   for (const [refKey, p] of placed ?? []) {
@@ -618,14 +620,23 @@ export function scriptCreditLocals(scripts, classes, placed) {
     };
     const locals = new Set([...text.matchAll(/^\s*(?:short|long|float)\s+([a-z_]\w*)/gim)].map((m) => m[1].toLowerCase()));
     const open = []; // the blocks we are in: { cond, stages, sets, gives }
+    const blocks = []; // every block with a stage or a set, and what it asked for
+    const asked = (conds, name) => conds.map((c) => new RegExp(`(?:^|[\\s(])${name}\\s*(==|!=|<=|>=|<|>|=)\\s*(-?\\d+)`, 'i').exec(c)).filter(Boolean);
+    const needs = (conds, name, value) => asked(conds, name).some((m) => !holds(m[1], 0, Number(m[2])) && holds(m[1], value, Number(m[2])));
+    /** At this stage of the quest these conditions are past, and stay so. */
+    const past = (conds, quest, index) => conds.some((c) => {
+      const m = /getjournalindex[\s,]+"?([\w']+)"?[\s)]*(==|<=|<|=)\s*(\d+)/i.exec(c);
+      return m && m[1].toLowerCase() === quest && index >= Number(m[3]) && !holds(m[2], index, Number(m[3]));
+    });
     const close = () => {
       const b = open.pop();
       if (!b) return;
       const conds = [...open.map((o) => o.cond), b.cond];
+      if (b.stages.length > 0 || b.sets.length > 0) blocks.push({ ...b, conds });
       for (const [quest, index] of b.stages) {
         for (const [name, value] of b.sets) {
           if (name === 'companion') { row(quest, index, name); continue; } // finding 787: "Companion Share" in its talk
-          const own = conds.map((c) => new RegExp(`(?:^|[\\s(])${name}\\s*(==|!=|<=|>=|<|>|=)\\s*(-?\\d+)`, 'i').exec(c)).filter(Boolean);
+          const own = asked(conds, name);
           const spent = own.some((m) => holds(m[1], 0, Number(m[2])) && !holds(m[1], value, Number(m[2])));
           const stillAsked = conds.every((c) => {
             const m = /getjournalindex[\s,]+"?([\w']+)"?[\s)]*(==|!=|<=|>=|<|>|=)\s*(\d+)/i.exec(c);
@@ -646,6 +657,13 @@ export function scriptCreditLocals(scripts, classes, placed) {
       else if ((m = /^journal[\s,]+"?([\w']+)"?[\s,]+(\d+)/i.exec(line))) top.stages.push([m[1].toLowerCase(), Number(m[2])]);
       else if ((m = /^set\s+([a-z_]\w*)\s+to\s+\(?\s*(-?\d+)\s*\)?$/i.exec(line)) && locals.has(m[1].toLowerCase())) top.sets.push([m[1].toLowerCase(), Number(m[2])]);
       else if (/^"?player"?\s*->\s*additem\b/i.test(line)) top.gives = true;
+      else if (/^messagebox[\s,]*"[^"]*"[\s,]*"/i.test(line)) top.box = true;
+    }
+    // Not beside a question: its box is open on the writer's page alone (DaedraMehrunes).
+    for (const b of blocks) if (!b.box) for (const [quest, index] of b.stages) for (const [name, value] of b.sets) {
+      if (!blocks.some((o) => o !== b && o.stages.length > 0 && needs(o.conds, name, value))) continue;
+      const setters = blocks.filter((o) => o.sets.some(([n, v]) => n === name && v === value));
+      if (setters.every((o) => past(o.conds, quest, index))) row(quest, index, name);
     }
   }
   return out;

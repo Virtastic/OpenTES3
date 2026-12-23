@@ -78,7 +78,7 @@ export function frame(s: Script, own: Map<string, number>, w: World, self = 'sel
       case 'cellchanged': return w.entered ? 1 : 0;
       case 'getlocked': return (w.locks.get(on) ?? 0) > 0 ? 1 : 0;
       case 'getbuttonpressed': return w.inputs.get('getbuttonpressed') ?? -1;
-      case 'saydone': case 'getaipackagedone': return w.inputs.get(f) ?? 1;
+      case 'saydone': case 'getaipackagedone': return w.inputs.get(`${ref} -> ${f}`) ?? w.inputs.get(f) ?? 1;
       case 'getitemcount': return (w.items.get(`${on} ${nameOf(a[0])}`) ?? 0) + (w.inputs.get([ref && `${ref} ->`, f, ...a].filter(Boolean).join(' ').replace(/"/g, '')) ?? 0);
       default:
     }
