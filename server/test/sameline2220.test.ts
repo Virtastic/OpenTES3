@@ -6,7 +6,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { GOLD, LOOSE, Mover, RING, everywhere, play, start, sum, tables } from './everyplace';
 import { settle, until, contentRef, GROUP_CELL, type Friend } from './partygroup';
-import { LINE_HOLD_MS } from '../src/core/owedgives';
+import { LINE_HOLD_MS, foldOwedGives, giveItem, giveLineItem, settleOwedGives } from '../src/core/owedgives';
 import { Quests } from '../src/core/quests';
 
 Quests.MISSED_AFTER_MS = 50; // the first seconds after a join, in which a friend's steps wait
@@ -194,5 +194,21 @@ test('finding 2220: six friends before the one who says it: each has the ring on
     for (const f of all) { f.hear(); await play(t, f, 'declare; settle; declare'); const r = await rings(f); got.push(`${r.record}/${r.page}`); }
     assert.deepEqual(got, Array(6).fill('1/1'), `${speak} said it`);
     for (const f of all) f.c.close();
+  }
+});
+test('finding 2220, from its reading: a second ring sent while the first is not reported yet, and the line breaks: both are in the record', async () => {
+  for (const first of ['a line before', 'a give without the wait'] as const) for (const apart of [0, 100]) {
+    const sent: unknown[] = [], doc = { inventory: [] as { id: string; n: number }[] };
+    const p = { charId: 'c', name: 'x', peer: { sendEvent: (_: string, b: unknown) => sent.push(b), heardAt: 0 } } as never as Parameters<typeof giveItem>[0];
+    const store = { getCached: () => doc, update: () => undefined } as never;
+    if (first === 'a line before') giveLineItem(p, store, RING, 1, 'one', 50); else giveItem(p, store, RING, 1);
+    await settle(apart);
+    giveLineItem(p, store, RING, 1, 'two', 50);
+    await settle(TOLD);
+    assert.equal(sent.length, 2, 'both sent');
+    settleOwedGives(p, new Map([[RING, 1]])); // the page has the first and says so; the second is on the wire
+    doc.inventory = [{ id: RING, n: 1 }];
+    foldOwedGives(p, doc.inventory, 0); // the line breaks
+    assert.equal(doc.inventory.reduce((k, i) => k + i.n, 0), 2, `${first}, ${apart} ms apart`);
   }
 });

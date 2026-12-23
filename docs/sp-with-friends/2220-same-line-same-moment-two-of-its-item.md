@@ -20,6 +20,10 @@
   given one, put one down, leave through a door, die, lose the line, reload, the server stops or is killed; the pack's report
   before the stage; two lines with the same item; the next line takes it; six friends of whom one, three or six say the line. A server
   killed in that moment can leave one too many. Not played in a browser.
+- **From the reading:** when a second credited one was sent while the first was not reported yet, the page's report of the first settled both,
+  and a line that broke in that moment lost the second for good. What is sent and not reported counts now (red before, green after).
+- **The walk of `bloodmoondrops.test.ts`** went to the next person 95 ms after a credit, before the thing was there (the white helm, `BM_MoonSugar`
+  100); it waits now, as anybody's way there does. 66 quests, 591 runs, no complaint.
 - **Not covered:** see the ticket. By reading only: what such a line adds to reputation or a skill (`SelfRaise`, 154
   stages) has no such guard either and could be added twice in the same moment.
 - **Needs:** a server rebuild. Plane OT3-3328.

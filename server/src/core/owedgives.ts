@@ -95,7 +95,9 @@ export function giveLineItem(p: Player, store: GiveStore | undefined, id: string
     const left = due(g);
     delete g.held;
     if (left < n) log('info', 'quest.party_credit_own_line', { questId: q, index: i, to: p.name, item: id, count: n, left });
-    if (left > 0) { g.n = left; g.at = Date.now(); g.base = heldOf(p, store, id); } else { p.owedGives = p.owedGives.filter((x) => x !== g); if (p.owedGives.length === 0) delete p.owedGives; }
+    // What was sent before and is not reported yet counts too, as in oweGive: or its report would settle this one with it.
+    const open = p.owedGives.reduce((k, x) => (x !== g && !x.held && x.id.toLowerCase() === id.toLowerCase() ? k + x.n : k), 0);
+    if (left > 0) { g.n = left; g.at = Date.now(); g.base = heldOf(p, store, id) + open; } else { p.owedGives = p.owedGives.filter((x) => x !== g); if (p.owedGives.length === 0) delete p.owedGives; }
     store?.update(p.charId, () => undefined, 'now');
     if (left > 0) p.peer.sendEvent('AdminGive', { recordId: id, count: left, k: k! });
   }, LINE_HOLD_MS).unref();

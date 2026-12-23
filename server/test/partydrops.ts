@@ -157,6 +157,9 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   /** One step of the quest by `c`: null, or why it cannot be played. */
   const step = async (c: ModelClient, plan: Plan, s: Step): Promise<string | null> => {
     awake(c);
+    // A thing credited to them in a talk comes a moment later (finding 2220): nobody walks to the next person sooner than that.
+    const owed = (): boolean => ((world.server.roster.get(c.playerId)?.owedGives ?? []) as { held?: unknown }[]).some((g) => g.held !== undefined);
+    if (owed()) { for (const until = Date.now() + 3_000; owed() && Date.now() < until;) await nap(20); await nap(30); }
     c.playing = { plan, step: s };
     try {
       if (s.act === 'script' || s.act === 'kill') {
