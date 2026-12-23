@@ -599,6 +599,21 @@ function variants.building(data, now)
     return false
 end
 
+-- Finding 1474: an order names a copy this simulator has no row for: the server says the order at once and the row a
+-- moment later (its cell state waits its turn).
+function variants.unknown(data)
+    if type(data) ~= 'table' or type(data.vphase) ~= 'string' or data.ref == nil then return false end
+    local okId, origId = pcall(function() return data.ref.id end)
+    if not okId then return false end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            local orig = v.phase == data.vphase and (v.orig or resolveContentRef(v.refKey)) or nil
+            if orig and valid(orig) and orig.id == origId then return false end
+        end
+    end
+    return true
+end
+
 function variants.count()
     local n = 0
     for _, cell in pairs(byCell) do for _ in pairs(cell) do n = n + 1 end end

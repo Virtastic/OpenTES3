@@ -3338,6 +3338,7 @@ actors.handlers.MP_ActorAI = function(data)
         end
         return
     end
+    if mp.isSystem() and data.vphase ~= nil and type(data.travel) == 'table' and actors.holdWalk and actors.holdWalk(data) then return end -- finding 1474
     local obj = actorOf(data)
     if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true then
         -- Finding 862: not here yet; its last word of each kind is acted on when it is.
@@ -3345,7 +3346,10 @@ actors.handlers.MP_ActorAI = function(data)
             or data.hold ~= nil and 'hold' or 'follow'
         if actors.awaitActor(data.cellKey, data, what, data) then return end
     end
-    if not obj then return end
+    if not obj then
+        if mp.isSystem() and data.vphase ~= nil and data.travel ~= nil then print('[mp] walk dropped: no copy ' .. tostring(data.vphase) .. ' here') end
+        return
+    end
     if type(data.position) == 'table' and type(data.position.x) == 'number' then
         -- A scripted teleport from a non-holder (notePosition); the server sends it to the
         -- holder only. An empty cell name is the default exterior, resolved from x,y.

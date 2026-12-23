@@ -6148,6 +6148,30 @@ do
   check('finding 1509: ...and afterwards the holder is believed again', told({ t = 0 }) == true)
 end
 
+print('finding 1474: the simulator is told of a walk before it is told of the copy that walks')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = true })
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 0 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local asked, takes = {}, true
+  actors.holdWalk = function(d) asked[#asked + 1] = d; return takes end
+  local orig = { id = 'orig1474', isValid = function() return true end }
+  local walk = { ref = orig, vphase = 'K', cellKey = '0,0', travel = { x = 1, y = 2, z = 3 } }
+  actors.handlers.MP_ActorAI(walk)
+  check('finding 1474: a copy\'s walk that comes as a claim is offered to the queue', #asked == 1 and asked[1] == walk)
+  actors.handlers.MP_ActorAI({ ref = orig, cellKey = '0,0', travel = { x = 1, y = 2, z = 3 } })
+  check('finding 1474: ...the shared one\'s is not', #asked == 1)
+  local said, print0 = {}, print
+  takes, print = false, function(...) said[#said + 1] = tostring((...)) end
+  local ok = pcall(actors.handlers.MP_ActorAI, walk)
+  print = print0
+  local told = false
+  for _, l in ipairs(said) do if l:find('walk dropped: no copy K here', 1, true) then told = true end end
+  check('finding 1474: ...and one that is thrown away in the end is said in the log', ok and told)
+end
+
 print('s171 a puppet never echoes the holder\'s fight or travel back as the player\'s own claim')
 do
   -- The peer's creature engages us -> MP_ActorAI stacks Combat on our puppet -> companion.lua
@@ -19134,6 +19158,9 @@ do
   check('finding 630: that copy is still being built (its items and bars are to come)',
     variants.building({ ref = orig, vphase = 'K' }, 1) == true and variants.building({ ref = orig, vphase = 'J' }, 1) == false
     and variants.building({ ref = orig }, 1) == false)
+  check('finding 1474: a copy with no row here is unknown; one being built, and the original, are not',
+    variants.unknown({ ref = orig, vphase = 'J' }) == true and variants.unknown({ ref = orig, vphase = 'K' }) == false
+    and variants.unknown({ ref = orig }) == false)
   check('OT3-562: the body is registered with its original and the players whose fight it is (combat, struck)',
     readers[vobj.id] ~= nil and readers[vobj.id].orig == 'orig' and readers[vobj.id].players == '5,5',
     readers[vobj.id] and readers[vobj.id].players)
@@ -20399,7 +20426,7 @@ do
     local V630, building, now630, core630 = package.loaded['scripts.mp.variants'], true, 100, package.loaded['openmw.core']
     local rt0 = core630.getRealTime
     core630.getRealTime = function() return now630 end
-    package.loaded['scripts.mp.variants'] = { building = function(d) return building and d.vphase == 'K' end }
+    package.loaded['scripts.mp.variants'] = { building = function(d) return building and d.vphase == 'K' end, unknown = function() return false end }
     local copyRef = { id = 'orig630' }
     local copy = { id = 'copy630', recordId = 'wolfgiver_f_nord', position = { x = 0, y = 0, z = 0 },
       sendEvent = function(_, name, data) selfEv[#selfEv + 1] = { name = name, data = data, to = 'copy' } end }
@@ -20421,6 +20448,36 @@ do
     now630 = 111
     ac630.heldOrdersTick()
     check('finding 630: ...a copy that never stands keeps no order past 10 s', so.heldCount() == 0)
+    -- Finding 1474: the server sends the order at once and the copy's row a moment later: the simulator does not know that copy yet.
+    now630 = 200
+    local known, n1474 = false, #selfEv
+    package.loaded['scripts.mp.variants'] = { building = function(d) return known and building and d.vphase == 'K' end,
+      unknown = function(d) return not known and d.vphase == 'K' end }
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 9 }, by = 7 })
+    ac630.heldOrdersTick()
+    check('finding 1474: an order that comes before its copy\'s row waits', so.heldCount() == 1 and #selfEv == n1474)
+    known, now630 = true, 200.1
+    ac630.heldOrdersTick()
+    check('finding 1474: ...goes on waiting while that copy is built', so.heldCount() == 1 and #selfEv == n1474)
+    building = false
+    ac630.heldOrdersTick()
+    check('finding 1474: ...and is carried out when it stands', so.heldCount() == 0 and #selfEv == n1474 + 1
+      and selfEv[#selfEv].to == 'copy' and selfEv[#selfEv].data.args.value == 9)
+    known, building = false, true
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 9 }, by = 7 })
+    now630 = 211
+    ac630.heldOrdersTick()
+    check('finding 1474: ...one whose copy never comes is dropped after 10 s', so.heldCount() == 0 and #selfEv == n1474 + 1)
+    -- The same walk as the page's claim (script classes off, or a line of dialogue).
+    known, building, now630 = false, true, 300
+    local claim, nApplied = { ref = copyRef, vphase = 'K', cellKey = '0,0', travel = { x = 1, y = 2, z = 3 } }, #applied
+    local took = ac630.holdWalk(claim)
+    local waits = so.heldCount()
+    known, building = true, false
+    ac630.heldOrdersTick()
+    check('finding 1474: ...a walk that comes as a claim waits too, and is handed on once', took == true and waits == 1 and so.heldCount() == 0
+      and #applied == nApplied + 1 and applied[#applied].travel.x == 1 and applied[#applied].vphase == 'K'
+      and ac630.holdWalk(applied[#applied]) == false and claim.waited == nil, waits .. '/' .. #applied - nApplied)
     ac630.actorOf, core630.getRealTime, package.loaded['scripts.mp.variants'] = of0, rt0, V630
   end
   -- OT3-1652 (finding 176): the holder's own actor takes the werewolf form (mp.setWerewolf, which
@@ -22240,7 +22297,7 @@ do
   check('finding 687: and the one that stood there is gone', gone[v.id] == true and not variants.isVariant(v))
   variants.reset()
   local sl = io.open('./openmw/files/data/scripts/mp/scriptorders.lua'):read('*a')
-  check('scriptorders.lua: an order routed to a copy keeps its vphase', sl:find('vphase = data.vphase }', 1, true) ~= nil)
+  check('scriptorders.lua: an order routed to a copy keeps its vphase', sl:find('vphase = data.vphase, waited = true }', 1, true) ~= nil)
   local al = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('actors.lua: an escort copy joins its player\'s followers (carried through doors)',
     al:find('follow = followVariant, -- OT3-271', 1, true) ~= nil and al:find("followersOf[playerId][key] = { obj = obj, escort = escort }", 1, true) ~= nil)

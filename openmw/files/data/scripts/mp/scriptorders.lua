@@ -84,12 +84,18 @@ local function sameCopy(a, b)
     local ok, same = pcall(function() return a.vphase == b.vphase and a.ref.id == b.ref.id end)
     return ok and same
 end
+-- Finding 1474: ...and so does an order that comes before the simulator is told of the copy: the first leg of every walk
+-- that makes one (Uryn Maren, Fargoth) was dropped, and the script waited for good for him to arrive.
+function actors.copyToCome(data, now)
+    local variants = require('scripts.mp.variants')
+    return variants.building(data, now) or variants.unknown(data)
+end
 local function holdOrder(data)
     if type(data.vphase) ~= 'string' or #held >= HELD_MAX then return false end
     local wait = false
     for _, h in ipairs(held) do if sameCopy(h.data, data) then wait = true; break end end
     local now = core.getRealTime()
-    if not wait and not require('scripts.mp.variants').building(data, now) then return false end
+    if not wait and not actors.copyToCome(data, now) then return false end
     held[#held + 1] = { data = data, untilT = now + HELD_S }
     return true
 end
@@ -98,12 +104,21 @@ local applyOrder
 actors.heldOrdersTick = function()
     if not held[1] then return end
     local now, keep, go = core.getRealTime(), {}, {}
-    local variants = require('scripts.mp.variants')
     for _, h in ipairs(held) do
-        if now <= h.untilT and variants.building(h.data, now) then keep[#keep + 1] = h else go[#go + 1] = h end
+        if now <= h.untilT and actors.copyToCome(h.data, now) then keep[#keep + 1] = h else go[#go + 1] = h end
     end
     held = keep
-    for _, h in ipairs(go) do pcall(applyOrder, h.data) end
+    for _, h in ipairs(go) do
+        pcall(h.walk and actors.handlers.MP_ActorAI or applyOrder, h.data)
+    end
+end
+-- The same walk with script classes off, or from a line of dialogue: the page's claim, relayed as ActorAI (actors.lua).
+function actors.holdWalk(data)
+    if data.waited == true or not holdOrder(data) then return false end
+    local again = { waited = true }
+    for k, v in pairs(data) do again[k] = v end
+    held[#held].data, held[#held].walk = again, true
+    return true
 end
 
 scriptorders.handlers.MP_ScriptOrder = function(data)
@@ -114,9 +129,13 @@ end
 applyOrder = function(data)
     local obj = actors.actorOf(data)
     local kind, a, by = data.kind, type(data.args) == 'table' and data.args or {}, data.by
-    if not obj then mirror(tostring(kind) .. ':no-actor'); return end
+    if not obj then
+        mirror(tostring(kind) .. ':no-actor')
+        if data.vphase ~= nil then print(string.format('[mp] script order %s dropped: no copy %s here (%s)', tostring(kind), tostring(data.vphase), tostring(data.script))) end
+        return
+    end
     local avatar = by ~= nil and actors.playerObjOf(by) or nil
-    local addr = { ref = data.ref, net = data.net, cellKey = data.cellKey, vphase = data.vphase } -- OT3-271: a variant's
+    local addr = { ref = data.ref, net = data.net, cellKey = data.cellKey, vphase = data.vphase, waited = true } -- OT3-271: a variant's
     local function with(t) for k, v in pairs(addr) do t[k] = v end; return t end
     local rid = tostring(obj.recordId)
     print(string.format('[mp] script order %s on %s by player %s (%s)', tostring(kind), rid, tostring(by), tostring(data.script)))
