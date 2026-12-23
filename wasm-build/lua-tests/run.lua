@@ -9957,6 +9957,33 @@ do
     check('finding 1501: a take said again and refused leaves the pack', pack[1].count == 0, tostring(pack[1].count))
     objects.handlers.MP_ContainerOpResult({ opId = put, ok = false, reason = 'refused' })
     check('finding 1501: a put said again and refused comes back, its chest out of sight', made[1] == 'iron shield 2' and #made == 1, table.concat(made, ','))
+    -- Taken and put away again on the same dead line, both refused: it never left where it was taken from.
+    pack[1].count = 0
+    take, put = objects.sendContainerOpByNet(7, 'take', 'iron dagger', 1, '0,0'), objects.sendContainerOpByNet(8, 'put', 'iron dagger', 1, '0,0')
+    held = { [take] = {}, [put] = {} }
+    objects.reset()
+    objects.handlers.MP_ContainerOpResult({ opId = take, ok = false, reason = 'gone' })
+    objects.handlers.MP_ContainerOpResult({ opId = put, ok = false, reason = 'unowned' })
+    check('finding 1501: a thing taken and put away again, both refused, is not made a second time', #made == 1, table.concat(made, ','))
+    -- The line is found dead after 12 s of silence: what was taken in its first seconds is still waited for.
+    pack[1].count = 1
+    take = objects.sendContainerOpByNet(7, 'take', 'iron dagger', 1, '0,0')
+    held = { [take] = {} }
+    env.advance(10.5)
+    objects.tick(env.now())
+    env.advance(2)
+    objects.reset()
+    objects.handlers.MP_ContainerOpResult({ opId = take, ok = false, reason = 'refused' })
+    check('finding 1501: ...also one taken as the silence began', pack[1].count == 0, tostring(pack[1].count))
+    -- Heard after all (the Welcome says so): the chest's list has it already.
+    put = objects.sendContainerOpByNet(7, 'put', 'iron ring', 1, '0,0')
+    held = { [put] = {} }
+    objects.reset()
+    local list = objects.withPendingOps('n:7', { { id = 'iron ring', n = 1 } })
+    check('finding 1501: a put nobody has heard yet is added to the chest shown', list[1].n == 2, tostring(list[1].n))
+    held = {}
+    list = objects.withPendingOps('n:7', { { id = 'iron ring', n = 1 } })
+    check('finding 1501: ...and one that was heard is not there twice', list[1].n == 1, tostring(list[1].n))
     -- ...with the wear, the charge and the soul it was laid away with; never the server's own empty gem out of the same chest.
     local function thing(id, n, st) local o; o = { recordId = id, count = n, st = st or {}, moveInto = function(_, to) made[#made + 1] = { o = o, to = to } end } return o end
     local wasData = ty.Item and ty.Item.itemData
@@ -10041,6 +10068,13 @@ do
   objects.handlers.MP_ObjectSpawnRefused({ tempId = lastTemp(), reason = 'contained' })
   check('a refused drop still goes back into the pack and is said', dropped.moved == 1 and dropped.removed == 0 and #said == 1,
     'moveInto x' .. dropped.moved .. ', removed x' .. dropped.removed .. ', notices ' .. #said)
+  -- Finding 1501: taken and dropped on the same dead line, the take refused first: it lies where it was taken from.
+  local twice = item('dropped2')
+  objects.requestSpawn(twice, { x = 0, y = 0, z = 0 }, '0,0', true)
+  objects.undoOwes(twice.recordId, 1)
+  objects.handlers.MP_ObjectSpawnRefused({ tempId = lastTemp(), reason = 'unowned' })
+  check('finding 1501: a drop of what a refused take had brought does not come back', twice.moved == 0 and twice.removed == 1)
+  said = {}
   -- OT3-1063 finding 460: a PlaceAtPC the server refused (tempId 0: the engine never made a body) was said in chat
   -- as "That summons was refused" to a player who had summoned and dropped nothing (live: a sleep ambush).
   for _, reason in ipairs({ 'reach', 'rate', 'unsimulated' }) do
@@ -24792,6 +24826,35 @@ do
     wmod.createObject = realCreate
     ty.Miscellaneous.record = realRecord
     check('...and a refused one gives the player the gold back', w.settled == true and made == 60)
+  end
+  -- Finding 1501: a trade said again after a dead line. Its time is long up and the answers come one by one: settled at the first,
+  -- the thing the merchant refused came back and its price stayed too.
+  do
+    local ob, wmod, now = require('scripts.mp.outbox'), package.loaded['openmw.world'], env.now
+    local wasPending, realInv, realCreate, held = ob.pendingBy, ty.Actor.inventory, wmod.createObject, {}
+    ob.pendingBy = function(name) return name == 'ContainerOpRequest' and held or {} end
+    local purse = { recordId = 'gold_001', count = 100, remove = function(it, n) it.count = it.count - n end }
+    ty.Actor.inventory = function() return { getAll = function() return { purse } end } end
+    wmod.createObject = function() return { moveInto = function() end } end
+    ty.Miscellaneous = ty.Miscellaneous or {}
+    local realRecord = ty.Miscellaneous.record
+    ty.Miscellaneous.record = function(id) return { value = id == 'cup' and 30 or 20 } end
+    local w = { live = true, gold = 500, obj = merchant }
+    local cup, fork = objects.sendContainerOp(merchant, 'put', 'cup', 1, w), objects.sendContainerOp(merchant, 'put', 'fork', 1, w)
+    held[cup or 0], held[fork or 0] = {}, {}
+    w.closed, w.goldDelta, w.deadline = true, -50, now() + 10
+    objects.barterSettleCheck(w)
+    env.advance(11)
+    objects.tick(now())
+    check('finding 1501: a trade nobody has heard yet is not settled', w.settled ~= true)
+    objects.reset()
+    env.advance(9)
+    objects.handlers.MP_ContainerOpResult({ opId = cup, ok = true })
+    objects.tick(now())
+    objects.handlers.MP_ContainerOpResult({ opId = fork, ok = false, reason = 'full' })
+    check('finding 1501: a trade said again is settled at its last answer: the refused thing\'s price goes back', purse.count == 80 and w.settled == true,
+      tostring(purse.count))
+    ob.pendingBy, ty.Actor.inventory, wmod.createObject, ty.Miscellaneous.record = wasPending, realInv, realCreate, realRecord
   end
   check('the crates and shelves are said before the merchant\'s watch is let go',
     (bc:find("'barterClose.ownedSources'", 1, true) or 1e9) < (bc:find('for id, watch in pairs(containerWatch)', 1, true) or 0))

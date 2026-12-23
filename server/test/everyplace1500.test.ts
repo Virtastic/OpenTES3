@@ -23,6 +23,8 @@ const CASES: [string, string, number, string][] = [
   ['1501: finding 405: a reward dropped, the tab killed', GOLD, 220, 'left 0; quest; drop gold_001 4; lose; back new; declare; kill; back token; declare'],
   ['1501: dropped on a dead line, and out of the door', SHIELD, 1, 'left 0; drop ebony_shield 1; go house; lose; back token; declare'],
   ['1501: in a house between two doors', GOLD, 200, 'left 0; go house; take gold_001 2 302; put gold_001 1 302; go out; lose; back token; declare'],
+  ['1501: in a house between two doors, taken and put away again, no other in the pack', SHIELD, 1, 'go house; put ebony_shield 1 302; declare; go out; declare; left 0; go house; take ebony_shield 1 302; put ebony_shield 1 302; go out; lose; back token; declare'],
+  ['1501: in a house between two doors, taken and dropped', SHIELD, 1, 'go house; put ebony_shield 1 302; declare; go out; declare; left 0; go house; take ebony_shield 1 302; drop ebony_shield 1; go out; lose; back token; declare'],
 ];
 for (const [what, id, n, acts] of CASES) test(`1500: ${what}`, async (t) => {
   const m = await start(t, 'Mover', RULES, BEFORE);

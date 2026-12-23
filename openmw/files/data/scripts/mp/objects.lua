@@ -1939,7 +1939,11 @@ function objects.barterSettleCheck(w)
     if not w or not w.closed or w.settled then return end
     for _, id in ipairs(w.ops or {}) do
         local p = pendingOps[id]
-        if p and not p.resolved then barterOpen[w] = true return end
+        if p and not p.resolved then
+            if p.kept then w.deadline = core.getRealTime() + BARTER_SETTLE_S end -- finding 1501: said again, the answers come one by one
+            barterOpen[w] = true
+            return
+        end
     end
     -- OT3-1063 finding 114: a shelf purchase's take (ObjectTakeRequest) is waited for too.
     for _, id in ipairs(w.takes or {}) do
@@ -2225,10 +2229,20 @@ handlers.MP_ObjectSpawnRefused = function(data)
     end
     local player = deps.playerFn()
     if obj and obj:isValid() and player then
-        local okM, errM = pcall(function() obj:moveInto(types.Actor.inventory(player)) end)
-        if not okM then
-            print(string.format('[mp] refused drop of %s could not go back into the pack: %s',
-                guard.rid(obj), tostring(errM)))
+        -- Finding 1501: taken on the same dead line, and that was refused: it lies where it was, this one goes.
+        local gone = false
+        pcall(function()
+            local n = math.max(obj.count or 1, 1)
+            local owed = objects.undoPaid(obj.recordId, n)
+            if owed > 0 then obj:remove(owed) end
+            gone = owed >= n
+        end)
+        if not gone then
+            local okM, errM = pcall(function() obj:moveInto(types.Actor.inventory(player)) end)
+            if not okM then
+                print(string.format('[mp] refused drop of %s could not go back into the pack: %s',
+                    guard.rid(obj), tostring(errM)))
+            end
         end
     end
     if deps.noticeFn then
@@ -2723,9 +2737,10 @@ end
 -- consumed as our own echo. Applied raw, the state put the taken item (a harvested plant's
 -- yield) back into the store for good. (pure: key + items -> items)
 function objects.withPendingOps(key, items)
-    local adj = nil
-    for _, op in pairs(pendingOps) do
-        if not op.resolved and op.key == key and key ~= nil and type(op.itemId) == 'string' then
+    local adj, unheard = nil, nil
+    for opId, op in pairs(pendingOps) do
+        if op.kept then unheard = unheard or outbox.pendingBy('ContainerOpRequest', 'opId') end -- finding 1501: heard after all, it is in the list
+        if not op.resolved and op.key == key and key ~= nil and type(op.itemId) == 'string' and not (op.kept and not unheard[opId]) then
             adj = adj or {}
             adj[op.itemId] = (adj[op.itemId] or 0) + (op.op == 'take' and -(op.n or 0) or (op.n or 0))
         end
@@ -2880,10 +2895,26 @@ end
 -- again: the piece itself is gone, so it comes back as a new one, with the wear, charge and soul it was put away with. Answers how many.
 function objects.returnKept(op, player)
     local localId = worldmp.toLocal(op.itemId)
-    local back = reconcile.applyDelta(types.Actor.inventory(player), localId, op.n, op.stacks, types.Item.itemData, world.createObject)
-    if back < op.n then print('[mp] a refused put could not go back into the pack: ' .. tostring(back) .. ' of ' .. tostring(op.n) .. ' ' .. tostring(localId)) end
+    local n = op.n - objects.undoPaid(localId, op.n)
+    local back = reconcile.applyDelta(types.Actor.inventory(player), localId, n, op.stacks, types.Item.itemData, world.createObject)
+    if back < n then print('[mp] a refused put could not go back into the pack: ' .. tostring(back) .. ' of ' .. tostring(n) .. ' ' .. tostring(localId)) end
     local watch = op.obj and containerWatch[op.obj.id]
     if watch and watch.pack and back > 0 then watch.pack[localId] = (watch.pack[localId] or 0) + back end
+end
+-- ...and what a refused take could not find in the pack: it was put away or dropped again on the same dead line. That move is
+-- refused next, and then there is nothing to give back (the thing never left where it was taken from).
+objects.undoOwed = {}
+function objects.undoOwes(localId, n)
+    if n <= 0 then return end
+    local o, now = objects.undoOwed[localId], core.getRealTime()
+    objects.undoOwed[localId] = { n = n + (o and now - o.at <= 20 and o.n or 0), at = now }
+end
+function objects.undoPaid(localId, n) -- how many of `n` stay out of the pack
+    local o = objects.undoOwed[localId]
+    if not o or core.getRealTime() - o.at > 20 then return 0 end
+    local use = math.min(o.n, n)
+    o.n = o.n - use
+    return use
 end
 handlers.MP_ContainerOpResult = function(data)
     local op = pendingOps[data.opId]
@@ -2956,6 +2987,7 @@ handlers.MP_ContainerOpResult = function(data)
                     end
                 end
             end)
+            if op.kept then objects.undoOwes(localId, op.n - removed) end
             if not op.barter then objects.unmarkStolen(player, localId, removed, objects.ownerOf(op.obj)) end
             -- The pack's baseline still holds the +n this take was reported from, and a rebase
             -- keeps the pack's (OT3-529): without this the undo books p=-n, a retake inside
@@ -3977,7 +4009,12 @@ function objects.tick(now)
     guard.step('objects.flushScriptItemOps', objects.flushScriptItemOps, now)
     guard.step('objects.barterDeadline', function()
         for w in pairs(barterOpen) do
-            if now >= (w.deadline or 0) then settleBarter(w) end -- an op never answered: settle what we know
+            if now >= (w.deadline or 0) then
+                local unheard, waits = outbox.pendingBy('ContainerOpRequest', 'opId'), false
+                for _, id in ipairs(w.ops or {}) do waits = waits or (pendingOps[id] ~= nil and not pendingOps[id].resolved and unheard[id] ~= nil) end
+                if waits then w.deadline = now + BARTER_SETTLE_S -- finding 1501: nobody heard it yet
+                else settleBarter(w) end -- an op never answered: settle what we know
+            end
         end
     end)
 
@@ -4099,7 +4136,7 @@ function objects.tick(now)
 
     for opId, op in pairs(pendingOps) do
         if op.at and now - op.at > 10 then
-            if op.kept and not op.resolved and outbox.pendingBy('ContainerOpRequest', 'opId')[opId] then op.at = now -- finding 1501: not heard yet
+            if not op.resolved and outbox.pendingBy('ContainerOpRequest', 'opId')[opId] then op.at = now -- finding 1501: not heard yet (a line is found dead after 12 s)
             else pendingOps[opId] = nil end
         end
     end

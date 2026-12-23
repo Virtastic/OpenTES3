@@ -58,6 +58,8 @@ export class Mover {
   pendingOps = new Map<number, { op: string; id: string; n: number }>();
   chests = new Map<number, Map<string, number>>();
   loose = new Set(LOOSE.map(([i]) => i));
+  /** A refused take's things that were not in the pack any more: the move that took them out is refused next (objects.lua undoOwes). */
+  owes = new Map<string, number>();
   charId = '';
   log: string[] = [];
   constructor(public w: GroupWorld, readonly name: string, readonly rules: Rules) {}
@@ -131,6 +133,7 @@ export class Mover {
     if (this.line !== 'live' || this.left !== undefined) return; // the line is about to go: nothing comes back on it
     this.hear();
   }
+  private paid(id: string, n: number): number { const use = Math.min(n, this.owes.get(id) ?? 0); this.owes.set(id, (this.owes.get(id) ?? 0) - use); return use; }
   private hear(): void {
     const ev = this.c.inbox.events;
     let changed = false;
@@ -139,12 +142,12 @@ export class Mover {
       if (name === 'ContainerOpResult') {
         const o = this.pendingOps.get(v['opId'] as number);
         this.pendingOps.delete(v['opId'] as number);
-        if (o && v['ok'] !== true) { this.log.push(`refused ${o.op} ${o.id}: ${String(v['reason'])}`); this.add(o.id, o.op === 'take' ? -Math.min(o.n, this.have(o.id)) : o.n); changed = true; }
+        if (o && v['ok'] !== true) { this.log.push(`refused ${o.op} ${o.id}: ${String(v['reason'])}`); if (o.op === 'take') { const out = Math.min(o.n, this.have(o.id)); this.add(o.id, -out); this.owes.set(o.id, o.n - out); } else this.add(o.id, o.n - this.paid(o.id, o.n)); changed = true; }
       } else if (name === 'ObjectSpawnAck' || name === 'ObjectSpawnRefused') {
         const t = this.temp.get(v['tempId'] as number);
         this.temp.delete(v['tempId'] as number);
         if (t && name === 'ObjectSpawnAck') this.floor.set(v['netId'] as number, t);
-        else if (t) { this.log.push(`refused drop ${t[0]}: ${String(v['reason'])}`); this.add(t[0], t[1]); changed = true; }
+        else if (t) { this.log.push(`refused drop ${t[0]}: ${String(v['reason'])}`); this.add(t[0], t[1] - this.paid(t[0], t[1])); changed = true; }
       } else if (name === 'ObjectTakeResult') {
         const a = this.asks.get(v['opId'] as number);
         this.asks.delete(v['opId'] as number);
