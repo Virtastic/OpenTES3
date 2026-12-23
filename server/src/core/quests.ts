@@ -20,7 +20,7 @@ import type { Player, Roster } from './players';
 import { INPUT_DRIVING_MS } from './players';
 
 const PEER_MEMBER_TTL_MS = 10 * 60_000; // backlog 196: how long a peer-written member var stays "peer-owned" in memory
-import { cellsVisible } from './movement';
+import { cellsAround, cellsVisible } from './movement';
 import { partyNear } from '../phase/partyphase';
 import { cellMapFull, type CellStore, type FactionState } from '../persist/cellstore';
 import type { OpenMenu, PlayerDoc, PlayerStore } from '../persist/playerstore';
@@ -237,6 +237,10 @@ export interface QuestCtx {
   // OT3-269: the variant (its phase key) a human naming `refKey` is routed to (worldstate.ts
   // variantRouteFor); undefined = the original. A conversation parks the copy it is held with.
   variantRoute?(player: Player, cellKey: string, refKey: string): string | undefined;
+  /** Finding 1504: is the actor everybody shares, in `cellKey`, the one `player` sees (no copy of their own, not taken elsewhere)? */
+  seesShared?(player: Player, cellKey: string, refKey: string): boolean;
+  /** Finding 1504: the actors from other cells that stand in `cellKey` in the world `player` sees. */
+  arrivals?(player: Player, cellKey: string): readonly { refKey: string }[] | undefined;
   /** Finding 775: is this actor dead in the world `player` sees? */
   deadFor?(player: Player, cellKey: string, refKey: string): boolean;
   // OT3-274: a conversation started / an object was used (pulse) / a conversation ended: the
@@ -3785,7 +3789,8 @@ export class Quests {
       if (!cellsVisible(p.cellKey, cellKey)) continue;
       const e = this.ctx.players.getCached(p.charId)?.dispositions?.[ref.key];
       // Finding 1533: he has walked, or been moved, out of the cell they talked in: they are told here, and it is kept under this one.
-      if (e && e.cellKey !== cellKey) {
+      // Finding 1504: but not by one they do not see, while their own stands where a quest took it.
+      if (e && e.cellKey !== cellKey && this.ctx.seesShared?.(p, cellKey, ref.key) !== false) {
         this.tellOwnDisposition(p, ref, cellKey, e);
         this.ctx.players.update(p.charId, (doc) => { const kept = doc.dispositions?.[ref.key]; if (kept) kept.cellKey = cellKey; });
       }
@@ -3801,16 +3806,20 @@ export class Quests {
    *  `disposition` for clients older than OT3-278 (they overwrite, as they always did).
    *  Finding 1533: outdoors the cells around are loaded too, and who stands there can be talked to over the line.
    *  Told of the entered cell only, such an NPC met the character as a stranger after a login, and the next talk
-   *  was kept in place of all there had been. `from`: the cell left; what was in sight from there has been told. */
+   *  was kept in place of all there had been. `from`: the cell left; what was in sight from there has been told.
+   *  Finding 1504: whom a quest took elsewhere for this character alone stands there, wherever the two last talked. */
   sendPersonalDispositions(player: Player, cellKey: string, from?: string): void {
     const all = this.ctx.players.getCached(player.charId)?.dispositions;
     if (!all) return;
+    const came = new Map<string, string>();
+    for (const c of [cellKey, ...cellsAround(cellKey)]) for (const a of this.ctx.arrivals?.(player, c) ?? []) came.set(a.refKey, c);
     for (const [key, e] of Object.entries(all)) {
-      const near = e.cellKey === cellKey || (cellsVisible(cellKey, e.cellKey) && !cellsVisible(from, e.cellKey));
+      const at = came.get(key) ?? e.cellKey;
+      const near = at === cellKey || (cellsVisible(cellKey, at) && !cellsVisible(from, at));
       const ref = near ? parseRefKey(key) : null;
       if (!ref) continue;
-      const m = this.tellOwnDisposition(player, ref, e.cellKey, e);
-      if (m !== undefined) this.tellHolderPersonal(player, ref, e.cellKey, m);
+      const m = this.tellOwnDisposition(player, ref, at, e);
+      if (m !== undefined) this.tellHolderPersonal(player, ref, at, m);
     }
   }
 

@@ -1889,6 +1889,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
     deadFor: (p, cellKey, refKey) => factsOf(worldCharOf(p, cellKey))?.[cellKey]?.[refKey]?.t === 'dead', // finding 775
     variantRoute: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-269: the lock is per (ref, phase)
+    seesShared: (p, cellKey, refKey) => { // finding 1504
+      const f = factsOf(worldCharOf(p, cellKey))?.[cellKey]?.[refKey];
+      return !(f?.t === 'moved' && f.cell !== cellKey) && world.variantRouteFor(p, cellKey, refKey) === undefined && world.refPresentFor(p, cellKey, refKey);
+    },
+    arrivals: (p, cellKey) => world.viewerArrivals?.(worldCharOf(p, cellKey), cellKey),
     // OT3-274: ghosts for whoever's phase lacks what they talk to / use.
     ghostEngage: (p, kind, cellKey, refKey, vphase) =>
       world.engageGhost(p, kind, cellKey, refKey, { ...(vphase !== undefined ? { vphase } : {}), ...(kind === 'use' ? { pulse: true } : {}) }),
