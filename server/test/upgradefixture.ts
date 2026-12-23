@@ -275,6 +275,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
     wornRolls: [{ s: 12, e: 0, m: 20 }], // finding 916
     openTakes: [{ c: SN, r: K(9410, 1), id: 'rh_pearl', n: 1, b: 0 }], // finding 915: only a killed server leaves one
     calledOut: { [K(100, 1)]: { cell: EMPTY_CELL, script: 'rh_fight', stages: { rh_qa: 0 } } }, // finding 1378: a rollback only leaves the opponent calm
+    given: ['rh_mule'], // finding 1431
     movies: { 'mw_end.bik': { at: 0, n: 3 } }, // finding 1306
     gives: [{ k: 'rh_g1', id: 'rh_glove', n: 1 }], raises: [{ k: 'rh_r1', add: { reputation: 5 } }], spellsGone: ['rh_ataxia'], standings: [{ k: 'rh_s1', at: 1, factionId: 'rh_guild', rank: 2, add: { k: 'rh_s1', q: 'rh_q', i: 10, rank: 1, reputation: 5 } }], // finding 1381: counted in the pack and the numbers already
     lawTalk: { key: K(100, 1), at: 1, left: true }, // finding 1440: a rollback only refuses the fine, as before

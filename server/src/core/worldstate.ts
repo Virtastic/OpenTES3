@@ -1199,6 +1199,8 @@ export class WorldState {
   /** OT3-715: a HUMAN's state for `cellKey` was just sent: the fought actors there and whether
    *  their forced greetings are this player's (quests.ts replayForcedGreetings). */
   cellStateSent?: (player: Player, cellKey: string) => void;
+  /** Finding 1431 (core/handovers.ts): the one this player talks to has just given them this actor. */
+  handedOver?: (player: Player, home: string, refKey: string) => boolean;
 
   // Public-realm rules: unique NPCs respawn (the world is stateless) and therefore must
   // not be farmable. Off by default — a private or party campaign keeps vanilla loot.
@@ -4385,7 +4387,7 @@ export class WorldState {
       log('info', 'actor.variant_follow_end', { from: player.name, cellKey, key: ref.key, ended });
       return;
     }
-    if (!this.talkingTo?.(ref.key, player.id)) {
+    if (!this.talkingTo?.(ref.key, player.id) && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)) { // finding 1431
       // The copy's own report again (a door crossed, a reload): its escort already stands.
       log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'variant follow claim without the conversation', key: ref.key });
       return;
@@ -4437,7 +4439,9 @@ export class WorldState {
     // reporting its puppet's record follow was refused here (and noted for moderation), no claim
     // ever named the buyer, and finding 270's exemption never fired.
     const ownPet = ownPrivateSpawnClaim(this.privateSpawns.get(ref.key), player.charId);
-    if (follow !== undefined && !ownPet && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id) {
+    // Finding 1431: or somebody else's line gave it to them (Relam Arinith hands over Rabinna: core/handovers.ts).
+    if (follow !== undefined && !ownPet && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id
+      && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)) {
       // Named so a red like s123 says WHICH conversation was missing: the claim's key against
       // who the server thinks is (or just was) talking to it.
       log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follow claim without the conversation',

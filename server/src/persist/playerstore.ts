@@ -362,6 +362,8 @@ export interface PlayerDoc {
   scriptTargets?: Record<string, string>;
   /** Finding 1378 (core/calledout.ts): ref key -> a quest script's StartCombat Player that still stands, bounded. */
   calledOut?: Record<string, { cell: string; script: string; stages: Record<string, number> }>;
+  /** Finding 1431 (core/handovers.ts): the actors another's line gave this character who did follow them (four in the retail data). */
+  given?: string[];
   /** OT3-1982 (finding 594): the locals of the scripts on carried items (record id -> var -> value),
    *  bounded (quests.ts MAX_ITEM_VAR_ITEMS / MAX_SCRIPT_VARS); restored with GlobalScriptsSync. */
   itemVars?: Record<string, Record<string, number>>;

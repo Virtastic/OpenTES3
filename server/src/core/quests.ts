@@ -598,6 +598,13 @@ export class Quests {
     for (const [k, r] of this.recentlyHeld) if (k.endsWith(tail) && now - r.at <= (r.ttl ?? Quests.RECENT_LOCK_MS)) return true;
     return false;
   }
+  /** Finding 1431: everybody this player talks to, or let go of within RECENT_LOCK_MS. */
+  talkingWith(playerId: number, now = Date.now()): string[] {
+    const tail = `#${playerId}`;
+    const out = [...this.dialogueLocks].filter(([, talkers]) => talkers.has(playerId)).map(([key]) => key);
+    for (const [k, r] of this.recentlyHeld) if (k.endsWith(tail) && now - r.at <= (r.ttl ?? Quests.RECENT_LOCK_MS)) out.push(k.slice(0, -tail.length));
+    return out;
+  }
   // Relays exclude the sender: it already applied the change locally, and clients seed
   // their diff caches from applied state (the §M6 echo guard).
   private relayAll(exceptId: number, name: string, body: JsLike): void {

@@ -193,6 +193,7 @@ import { PartyPhase, SHIFT_DIFF_CAP, partyAround, type Shift } from './phase/par
 import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
 import { CalledOutFights } from './core/calledout';
+import { HandOvers } from './core/handovers';
 import { DeathWeakens, WEAKEN_SCRIPT, weakenCarriers } from './core/deathweakens';
 /** OT3-902: a blow this recent makes a character a fighter of the shared actor (the peer reports
  *  ActorFought at most once a minute per player and actor). */
@@ -2138,7 +2139,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.holderSeesNpc = (holder, ref, cellKey) => quests.tellHolderOfNpc(holder, ref, cellKey);
   world.moveCharMemberVars = (fromCell, toCell, refKey) => { quests.rehomeCharMemberVars(fromCell, toCell, refKey); }; // OT3-1063 (finding 046)
   world.conversationStart = (refKey, playerId) => quests.conversationStart(refKey, playerId); // OT3-446
-  world.cellStateSent = (p, cellKey) => quests.replayForcedGreetings(p, cellKey); // OT3-715
+  world.cellStateSent = (p, cellKey) => { quests.replayForcedGreetings(p, cellKey); handOvers.onArrive(p, cellKey); }; // OT3-715, finding 1431
   quests.sharedDispositionOf = (refKey) => world.sharedDispositionOf(refKey); // OT3-278
   world.talkerAiRaise = config.sharing.talkerAiRaise; // OT3-278 (dialogue F7)
 
@@ -3975,8 +3976,23 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Finding 1360: it was on a walk of theirs and now follows them: from where it is, not from its post.
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => {
     const pose = home === cellKey ? forks.endWalk(p.charId, home, refKey, 'follows')?.pose : undefined;
-    return escorts.start(p.id, home, cellKey, refKey, escort, false, pose ? { cell: cellKey, ...pose } : undefined);
+    const outcome = escorts.start(p.id, home, cellKey, refKey, escort, false, pose ? { cell: cellKey, ...pose } : undefined);
+    if (outcome === 'forked' || outcome === 'already') handOvers.taken(p, home, refKey); // finding 1431
+    return outcome;
   };
+  const handOvers = new HandOvers<Player>({ // finding 1431
+    gifts: () => contentTable.followGifts,
+    speaker: (refKey) => contentTable.giftSpeaker(refKey),
+    talkingWith: (id) => quests.talkingWith(id),
+    recordOf: (home, refKey) => contentTable.phaseRefId(home, refKey),
+    placed: (actor) => contentTable.phaseRefsOf(actor),
+    doc: (c) => playerStore.getCached(c),
+    update: (c, fn) => playerStore.update(c, fn),
+    sees: (p, cellKey) => p.inWorld && roster.get(p.id) === p && cellsVisible(p.cellKey, cellKey),
+    order: (p, home, cellKey, refKey) => world.onEscortOrder?.(p, home, cellKey, refKey, undefined) ?? 'not_relevant',
+    schedule: (fn, ms) => { guardedTimeout('hand_over', fn, ms).unref(); },
+  });
+  world.handedOver = (p, home, refKey) => handOvers.given(p, home, refKey);
   world.onWalkOrder = (p, cellKey, refKey) => forks.request({ cellKey, refKey, playerId: p.id, walk: true });
   world.onWalkEnd = (p, cellKey, refKey) => forks.endWalk(p.charId, cellKey, refKey, 'left_cell') !== undefined;
   world.onCopyOrdered = (cellKey, refKey, phase, home) => forks.walkOrdered(cellKey, refKey, phase, home);

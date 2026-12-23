@@ -21,6 +21,7 @@
 // (content_table.missing / sections_missing), and the table set's stamp is checked against the
 // world's content list (src/core/tables.ts).
 
+import type { FollowGift } from './handovers';
 import type { ContentLock } from '../phase/inventory';
 import type { CellFacts } from '../phase/facts';
 import { layer } from '../phase/layers';
@@ -1192,6 +1193,24 @@ export class ContentTable {
     }
     this.speakerRefs = out;
   }
+  /** Finding 1431: follow-gifts.json -- the lines that make somebody else than their speaker follow the player, and where
+   *  those speakers stand (tools/scan-quests.mjs followGifts). Unset = none: only who is talked to can be recruited. */
+  private rawFollowGifts: { gives?: unknown; speakers?: unknown } | undefined = undefined;
+  private giftSpeakers = new Map<string, string>();
+  followGifts: readonly FollowGift[] = [];
+  setFollowGifts(table: { gives?: unknown; speakers?: unknown }): void {
+    this.rawFollowGifts = table;
+    const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase()) : []);
+    this.followGifts = (Array.isArray(table.gives) ? table.gives as Record<string, unknown>[] : []).filter((g) => typeof g?.speaker === 'string' && typeof g.actor === 'string')
+      .map((g) => ({ speaker: String(g.speaker).toLowerCase(), actor: String(g.actor).toLowerCase(),
+        ...(typeof g.stage === 'string' && /:\d+$/.test(g.stage) ? { stage: g.stage.toLowerCase(), held: ids(g.held) } : {}) }));
+    const out = new Map<string, string>();
+    for (const refs of Object.values(remapTableKeys((table.speakers ?? {}) as Record<string, Record<string, unknown>>, this.scanIdxMap) ?? {})) {
+      for (const [r, id] of Object.entries(refs ?? {})) if (typeof id === 'string') out.set(r, id.toLowerCase());
+    }
+    this.giftSpeakers = out;
+  }
+  giftSpeaker(refKey: string): string | undefined { return this.giftSpeakers.get(refKey); }
   /** OT3-974: ref-souls.json -- cellKey -> refKey -> {id, soul} of every placed object the content
    *  files fill with a soul (tools/scan-quests.mjs refSouls), in the world's key space. A pickup of
    *  one hands its soul to the picker's record (worldstate.ts take). Unset = no table: a content
@@ -1306,6 +1325,7 @@ export class ContentTable {
     if (this.rawStatRaiseRefs) this.setStatRaiseRefs(this.rawStatRaiseRefs); // finding 192
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
+    if (this.rawFollowGifts) this.setFollowGifts(this.rawFollowGifts); // finding 1431
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
     // Finding 1002: the credited locals name their object too (`state@c:14127:1`, finding 395).
     if (this.effectTables?.stageLocals) {
@@ -1826,6 +1846,13 @@ export class ContentTable {
         log('info', 'content_table.story_talk', { actors: table.storyTalkCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_talk', { error: String(err) });
+      }
+      // finding 1431: whose line gives somebody else away. Missing = nobody's, as before.
+      try {
+        table.setFollowGifts(JSON.parse(await readFile(join(phaseDir, 'follow-gifts.json'), 'utf8')) as { gives?: unknown; speakers?: unknown });
+        log('info', 'content_table.follow_gifts', { lines: table.followGifts.length });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_follow_gifts', { error: String(err) });
       }
       // finding 192: the objects whose scripts raise a player stat by an amount. Missing = none.
       try {

@@ -2549,6 +2549,45 @@ export function speakerRefs(placed, dials) {
   return out;
 }
 
+/** OT3-1063 (finding 1431): follow-gifts.json -- the dialogue results that make somebody ELSE than their speaker follow
+ *  the player (Relam Arinith's `"Rabinna"->AiFollowCell Player`): `gives` [{speaker, actor, stage?, held?}] and `speakers`
+ *  cellKey -> refKey -> record id, where they stand. `stage` is the "quest:index" the result writes, when no other line or
+ *  script writes it without giving the actor away: who has it was given them. `held`: the later stages the actor's own lines
+ *  write without a new AI order, not an ending: given is still given (Rabinna's "too frightened to speak", 100). */
+const JOURNAL_LINE = /^\s*journal\s*,?\s*(?:"([^"]+)"|([\w'.-]+))\s*,?\s*(\d+)/i;
+const GIVES_FOLLOW = /^\s*(?:"([^"]+)"|([\w'.-]+))\s*->\s*ai(?:follow|escort)(?:cell)?\s*,?\s*"?player\b/i;
+export function followGifts(placed, dials, scripts = new Map()) {
+  const lines = (text) => String(text ?? '').split(/\r?\n/).map((l) => l.replace(/;.*$/, ''));
+  const stagesIn = (text) => lines(text).flatMap((l) => { const m = JOURNAL_LINE.exec(l); return m ? [`${(m[1] ?? m[2]).toLowerCase()}:${m[3]}`] : []; });
+  const infos = [], endings = new Set();
+  for (const d of dials.values()) {
+    for (const info of d.infos.values()) {
+      if (info.finished) endings.add(`${d.id}:${info.index}`);
+      if (!info.result) continue;
+      const gives = lines(info.result).flatMap((l) => { const m = GIVES_FOLLOW.exec(l); return m ? [(m[1] ?? m[2]).toLowerCase()] : []; })
+        .filter((a) => info.actor && a !== info.actor && a !== 'player');
+      infos.push({ actor: info.actor, conds: info.conds ?? [], gives, stages: stagesIn(info.result), orders: /\bai(?:wander|travel|follow|escort|activate)/i.test(info.result) });
+    }
+  }
+  const byScript = new Set([...scripts.values()].flatMap((s) => stagesIn(typeof s === 'string' ? s : s?.text)));
+  // The same line for when the actor is dead (Baladas has no centurion to lend then): nobody is given, nobody is missing.
+  const whenDead = (o, actor) => o.conds.some((c) => c.fn === 'DX' && c.name === actor && (c.cmp === '2' || (c.cmp !== '1' && c.value >= 1)));
+  const gives = [], speaking = new Set();
+  for (const i of infos) {
+    for (const actor of i.gives) {
+      speaking.add(i.actor);
+      const stage = i.stages.find((s) => !byScript.has(s) && infos.every((o) => !o.stages.includes(s) || o.gives.includes(actor) || whenDead(o, actor)));
+      const q = stage?.slice(0, stage.lastIndexOf(':') + 1);
+      const held = stage === undefined ? [] : [...new Set(infos.filter((o) => o.actor === actor && !o.orders).flatMap((o) => o.stages)
+        .filter((s) => s.startsWith(q) && s !== stage && !endings.has(s) && infos.every((o) => !o.stages.includes(s) || (o.actor === actor && !o.orders))))];
+      gives.push({ speaker: i.actor, actor, ...(stage !== undefined ? { stage } : {}), ...(held.length > 0 ? { held } : {}) });
+    }
+  }
+  const speakers = {};
+  for (const [refKey, p] of placed) if (p.cell && speaking.has(p.id)) (speakers[p.cell] ??= {})[refKey] = p.id;
+  return { gives, speakers };
+}
+
 /** OT3-1063 (finding 193): dialogue-sales.json -- item id -> the most gold one dialogue result pays
  *  for it: a result that takes the item from the player (`player->RemoveItem <id>, 1`) and gives gold
  *  (`player->AddItem gold_001, N`). Torasa Aram's Mournhold museum pays up to 30,000 per artifact,
@@ -4051,6 +4090,8 @@ export function scan(files, opts = {}) {
   const speakers = speakerRefs(db.placed, db.dials); // OT3-951
   const sales = dialogueSales(db.dials); // finding 193
   const talk = storyTalk(db.dials, quests); // finding 1180
+  const gifts = followGifts(db.placed, db.dials, db.scripts); // finding 1431
+  report.followGifts = gifts.gives.length;
   report.storyTalk = Object.keys(talk).length;
   report.dialogueSales = Object.keys(sales).length;
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
@@ -4068,7 +4109,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, gifts, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -4401,6 +4442,7 @@ export function writeTables(outDir, t) {
   w('stat-raise-refs.json', t.statRaises ?? {}); // finding 192 (OT3-1682; always written, optional for the server)
   w('dialogue-sales.json', t.sales ?? {}); // finding 193 (OT3-1686; always written, optional for the server)
   if (t.talk) w('story-talk.json', t.talk); // finding 1180 (OT3-2240; optional for the server)
+  if (t.gifts) w('follow-gifts.json', t.gifts); // finding 1431 (OT3-2648; optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
