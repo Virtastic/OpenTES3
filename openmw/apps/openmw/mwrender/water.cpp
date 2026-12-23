@@ -845,7 +845,7 @@ namespace MWRender
         void updateLamps(osg::StateSet* stateset, osgUtil::CullVisitor* cv)
         {
             using namespace SceneUtil::WaterLamps;
-            const bool interior = mWater->isInterior();
+            const bool interior = mWater->isUnderRoof();
             const bool enabled = Settings::water().mWebInteriorLampGlint;
             stateset->getUniform("waterInterior")->set(interior && enabled ? 1.f : 0.f);
             Picked picked;
@@ -1016,6 +1016,8 @@ namespace MWRender
     {
         bool isInterior = !store->getCell()->isExterior();
         bool wasInterior = mInterior;
+        // OT3-2699: Mournhold's open-air cells are interiors with a sky and the real sun: its glint stays on their water.
+        mUnderRoof = isInterior && !store->getCell()->isQuasiExterior();
         if (!isInterior)
         {
             mWaterNode->setPosition(

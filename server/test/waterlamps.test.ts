@@ -121,3 +121,10 @@ test('OT3-1517 IW1: water.frag drops the sun glint indoors and loops at most 4 l
   srcMatch(cpp, /getLightsInViewSpace\(cv, view, frame\)/);
   srcMatch(cpp, /stateset->getUniform\("waterLightCount"\)->set/);
 });
+
+test('OT3-2699: open-air Mournhold keeps the sun on its water (an interior with a sky is not under a roof)', engine, () => {
+  const cpp = readFileSync(waterCpp, 'utf8');
+  srcMatch(cpp, /mUnderRoof = isInterior && !store->getCell\(\)->isQuasiExterior\(\);/);
+  srcMatch(cpp, /const bool interior = mWater->isUnderRoof\(\);/);
+  srcNoMatch(cpp, /mWater->isInterior\(\)/);
+});
