@@ -1738,10 +1738,11 @@ for (const file of files) {
       // answered so the scenario's skip-guard sees a peer, and nothing is spawned twice.
       // OT3-482 / OT3-648: shape the STREAMED GAME DATA (every Range read under /mwdata/, which is
       // what the streaming worker reads) at play/server.py: latencyMs before each answer, the body
-      // at kbps (0 = unlimited), for forMs (0 = until changed). {} = off. Returns the shape now in
+      // at kbps (0 = unlimited), for forMs (0 = until changed). line: every file of the play server shares
+      // kbps, as on a player's one line; the answer's `sent` and `log` ([[epoch ms, bytes], ...]): what it carried since the last call. {} = off. Returns the shape now in
       // force; throws when the play server is one the harness did not start (no shaping there).
-      shapeStreamedData: async ({ latencyMs = 0, kbps = 0, forMs = 0 } = {}) => {
-        const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/shape?latencyMs=${latencyMs}&kbps=${kbps}&forMs=${forMs}`);
+      shapeStreamedData: async ({ latencyMs = 0, kbps = 0, forMs = 0, line = false } = {}) => {
+        const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/shape?latencyMs=${latencyMs}&kbps=${kbps}&forMs=${forMs}&line=${line ? 1 : 0}`);
         if (!r.ok) throw new Error(`play server has no /__test/shape (HTTP ${r.status}): reused a server the harness did not start with OPENMW_TEST_SHAPING=1`);
         return r.json();
       },

@@ -163,8 +163,12 @@ def _is_gateway_path(path):
 # &kbps=&forMs= makes every Range read under /mwdata/ wait latencyMs before its answer and send
 # its body at kbps (0 = unlimited), for forMs (0 = until changed). No parameters = off. Answers
 # the current shape as JSON. 404 without the env var.
+# &line=1: ONE LINE FOR EVERYTHING, as a player has: every file (engine, content files, archives, the pack) shares kbps, however many
+# requests are open. Without it each request has kbps of its own, so eight at once are eight times as fast (s2221, finding 1930).
+# The answer then says what the line carried since the last call: sent, and log [[epoch ms, bytes so far], ...] four times a second.
 TEST_SHAPING = os.environ.get('OPENMW_TEST_SHAPING', '').strip() == '1'
-_shape = {'latencyMs': 0, 'kbps': 0, 'until': 0}
+_shape = {'latencyMs': 0, 'kbps': 0, 'until': 0, 'line': 0}
+_line = {'free': 0.0, 'sent': 0, 'log': []}
 # Same switch: GET /__test/worlds?renderer=<JSON> makes GET /worlds answer with that [renderer] policy, as the live server
 # does, while no gateway is up: single player in the harness then finds its renderer the way a player's page does. No parameter = off.
 _test_renderer = [None]
@@ -174,8 +178,20 @@ def _shape_now():
     import time
     with _shape_lock:
         if _shape['until'] and time.time() * 1000 >= _shape['until']:
-            _shape.update(latencyMs=0, kbps=0, until=0)
+            _shape.update(latencyMs=0, kbps=0, until=0, line=0)
         return dict(_shape)
+
+def _line_wait(n, rate):
+    """n bytes go on the one line of `rate` bytes a second: wait until they are through."""
+    import time
+    with _shape_lock:
+        now = time.monotonic()
+        _line['free'] = max(_line['free'], now) + n / rate
+        _line['sent'] += n
+        ms = int(time.time() * 1000)
+        if not _line['log'] or ms - _line['log'][-1][0] >= 250: _line['log'].append([ms, _line['sent']])
+        wait = _line['free'] - now
+    time.sleep(wait)
 
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -274,10 +290,26 @@ class H(http.server.SimpleHTTPRequestHandler):
         import time
         q = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '')
         num = lambda k: max(0, int(float((q.get(k) or ['0'])[0] or 0)))
-        lat, kbps, for_ms = num('latencyMs'), num('kbps'), num('forMs')
+        lat, kbps, for_ms, line = num('latencyMs'), num('kbps'), num('forMs'), num('line')
         with _shape_lock:
-            _shape.update(latencyMs=lat, kbps=kbps, until=(time.time() * 1000 + for_ms) if for_ms and (lat or kbps) else 0)
-        self._test_json(_shape_now())
+            _shape.update(latencyMs=lat, kbps=kbps, until=(time.time() * 1000 + for_ms) if for_ms and (lat or kbps) else 0, line=1 if line and kbps else 0)
+            sent, log = _line['sent'], _line['log']
+            _line.update(free=0.0, sent=0, log=[])
+        self._test_json(dict(_shape_now(), sent=sent, log=log))
+
+    def copyfile(self, source, outputfile):
+        shape = _shape_now() if TEST_SHAPING else None
+        if not (shape and shape['line']):
+            return super().copyfile(source, outputfile)
+        import time
+        time.sleep(shape['latencyMs'] / 1000.0)
+        rate = shape['kbps'] * 1000 / 8
+        while True:
+            d = source.read(16384)
+            if not d:
+                return
+            _line_wait(len(d), rate)
+            outputfile.write(d)
 
     def _test_json(self, what):
         body = json.dumps(what).encode()
@@ -404,6 +436,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         rng = self.headers.get('Range')
         path = self.translate_path(self.path.split('?', 1)[0])
         shape = _shape_now() if TEST_SHAPING and rng and self.path.startswith('/mwdata/') else None
+        if shape and shape['line']: shape = None # copyfile does it, for every file
         if shape and shape['latencyMs']:
             import time
             time.sleep(shape['latencyMs'] / 1000.0)
