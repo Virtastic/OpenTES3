@@ -32,11 +32,13 @@ import { readFullCellDoc, type CellDoc } from '../src/persist/cellstore';
 // build runs this suite on a copy of server/ with no repository: skip everything there.
 const HAVE_HISTORY = spawnSync('git', ['rev-parse', '--verify', '--quiet', '250907dd^{commit}'], { cwd: import.meta.dirname }).status === 0;
 const test = (HAVE_HISTORY ? nodeTest : nodeTest.skip) as typeof nodeTest;
+import { RecordStore } from '../src/persist/recordstore';
+import { validateRecord } from '../src/core/recordschema';
 import { TestClient } from './helpers';
 import {
   generateOldDataDir, runOld, writeTables, OLD_COMMIT, OLDEST_COMMIT, SETUP_WEEK_COMMIT, WORLD_ID, PEER_PASS, PASSWORD,
   L0, L1, SN, MH, SO, XC, FIXTURE_TAKEN, type OldDataDir,
-  LIVE_COMMIT, LIVE_ACCOUNTS, NEW_SINCE_LIVE_PLAYERS, NEW_SINCE_LIVE_CELLS, NEW_SINCE_LIVE_FACTS, liveSpec, runLive,
+  LIVE_COMMIT, LIVE_ACCOUNTS, NEW_SINCE_LIVE_PLAYERS, NEW_SINCE_LIVE_CELLS, NEW_SINCE_LIVE_FACTS, MADE, liveSpec, runLive,
 } from './upgradefixture';
 
 const N = Number(process.env.UPGRADE_REHEARSAL_N ?? 300);
@@ -751,7 +753,7 @@ test('live build -> this one: the sessions parked by the stop come back as the s
   assert.deepEqual(r.resumed, live.chars);
 });
 
-test('live build put back on what this one wrote (images-only rollback): what it opens, what it cannot see, what it breaks', { timeout: 300_000 }, () => {
+test('live build put back on what this one wrote (images-only rollback): what it opens, what it cannot see, what it breaks', { timeout: 300_000 }, async () => {
   // The release starts, people log in and out, and it leaves every field the live build does not know.
   const root = copyDir(live.root);
   runLive('current', 'look', liveSpecOn(root));
@@ -759,6 +761,13 @@ test('live build put back on what this one wrote (images-only rollback): what it
   const written = players(root), writtenCells = cells(root);
   const sql = <T>(q: string, ...a: string[]): T => { const db = new DatabaseSync(join(root, 'players.db')); try { return db.prepare(q).get(...a) as T; } finally { db.close(); } };
   sql('INSERT INTO map_tiles (key, cell, px) VALUES (?, ?, ?)', liveChar('ava'), SN, 'px'); // finding 723: a table the live build has not
+  const store = new RecordStore(root), made: Record<string, string> = {}; // finding 1921
+  await store.ready();
+  for (const [k, [kind, data]] of Object.entries(MADE)) {
+    assert.equal(validateRecord(kind, data as never), undefined, `${k}: the release makes it`);
+    made[k] = (await store.create(kind, data as never, 'ava')).recordNetId;
+  }
+  await store.close();
   const ava = () => players(root).get(liveChar('ava'))! as unknown as Record<string, unknown>;
   for (const k of Object.keys(NEW_SINCE_LIVE_PLAYERS.ava)) assert.ok(ava()[k] !== undefined, `the release wrote ${k}`);
   assert.deepEqual(ava()['gains'], [{ id: 'rh_gem', n: 2 }], 'a killed release leaves the last pickups beside the pack');
@@ -812,6 +821,10 @@ test('live build put back on what this one wrote (images-only rollback): what it
   // ...and the bodies of those whom a quest's script killed (finding 1490): dead and hidden, as the live build has always had them.
   const hidden = old.seen['ava']!.cell['disabled'] as string[], planted = Object.entries(NEW_SINCE_LIVE_FACTS[SN]!);
   for (const [ref, f] of planted) assert.equal(hidden.includes(ref), f.t === 'dead' || f.t === 'disabled', `${ref} (${f.t}) on the live build`);
+  // NOT GIVEN TO ANYBODY (finding 1921): a potion or an enchantment past the old bounds. The page of the live build puts the pack back
+  // without it and says so, and then it is gone from the pack for good. Its record stays.
+  const recordsTold = (l: Look): string => JSON.stringify(l.seen['ava']!.told['RecordsSync'] ?? null);
+  assert.deepEqual(Object.keys(made).filter((k) => recordsTold(old).includes(`"${made[k]}"`)), ['plain']);
   // BREAKS, FOR GOOD: a base value past 110 is stored as 110 at the next declaration.
   const bram = players(root).get(liveChar('bram'))!;
   assert.equal(bram.stats!.attributes!['strength'], 110);
@@ -822,6 +835,8 @@ test('live build put back on what this one wrote (images-only rollback): what it
   assert.equal(sql<{ n: number }>('SELECT count(*) n FROM map_tiles').n, 1, 'the painted map waits');
   const sn = cells(root).get(SN)!, was = writtenCells.get(SN)!;
   assert.deepEqual(sn.stuckArrows, was.stuckArrows);
+  assert.deepEqual((sn as { leftOn?: unknown }).leftOn, (was as { leftOn?: unknown }).leftOn);
+  assert.ok((sn as { leftOn?: unknown }).leftOn);
   assert.deepEqual(sn.farBodies, was.farBodies); // finding 1143
   assert.deepEqual(sn.forkCorpses, was.forkCorpses);
   assert.deepEqual(sn.placed['n:5003'], was.placed['n:5003']);
@@ -830,6 +845,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
   const again = runLive<Look>('current', 'look', liveSpecOn(root));
   assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === 'rh_gem')?.n, 2);
   assert.equal(ava()['gains'], undefined);
+  assert.deepEqual(Object.keys(made).filter((k) => recordsTold(again).includes(`"${made[k]}"`)), Object.keys(MADE), 'the release gives all of them again');
   assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === 'rh_glove')?.n, 1);
   assert.equal(ava()['owed'], undefined);
   assert.ok((again.seen['ava']!.cell['deaths'] as string[]).includes('c:9421:1'), 'and the body lies there again');

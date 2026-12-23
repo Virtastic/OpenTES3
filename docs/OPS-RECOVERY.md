@@ -127,9 +127,12 @@ The rollback puts the old images on the data the new ones wrote. Rehearsed again
 (`server/test/upgraderehearsal.test.ts`, finding 940): everybody gets in with everything the old build knows.
 
 - **Lost for good:** base attributes and skills above 110 become 110 when their owner next logs in.
+  A brewed potion past the old bounds (magnitude 100, 1440 seconds) leaves the pack of whoever logs in; an enchanted thing with a charge above 400
+  stays without its magic until the release runs again; a map note is cut to 256 characters (finding 1921). The potions can be given
+  back afterwards: `players.db`, table `snapshots`, then `/restoreitem`.
 - **Unseen until the release runs again** (kept in the record, not deleted): items in a companion's pack, an open
   dialogue choice, a waiting escort, a quest target still owed, saved states of scripted items, places marked on the
-  world map. Whoever a quest's script killed is hidden instead of lying there as a body (finding 1490).
+  world map, what somebody had laid on a body that stood up again (1721). Whoever a quest's script killed is hidden instead of lying there as a body (finding 1490).
 - **Do not restore the pre-deploy backup** for any of this: that throws away everything played since the deploy.
 - **The engine pin goes back with the images** (`deploy-compose.sh --set-pin` does it, OT3-2126). If players get
   BAD_ENGINE after a rollback, this is why.

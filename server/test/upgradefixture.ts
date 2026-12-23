@@ -297,10 +297,18 @@ export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknow
   { cellKey: SN, doc: {
     placed: { 'n:5003': { netId: 5003, recordId: 'iron boots', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 2, byAccount: 'cleo', stolen: { from: '@cleo', marks: [{ item: 'iron boots', owner: 'arrille', count: 1 }] } } },
     stuckArrows: { [K(9407, 1)]: { '@bram': { 'iron arrow': 2 } } },
+    leftOn: { [K(9407, 1)]: { '@ava': [{ id: 'rh_heavy', n: 2 }] } }, // finding 1721: a rollback only leaves it waiting
     forkCorpses: { [K(100, 1)]: { gifts: { '@ava': ['rh_gift'] } } },
     farBodies: { [K(9408, 1)]: { '@ava': { from: EMPTY_CELL, x: 1, y: 2, z: 3, rotZ: 0, at: 1 } } }, // finding 1143: a rollback only stops showing the body
   } },
 ];
+
+/** What the release lets a player make and the live build refuses (findings 907, 1120), and one both take. */
+export const MADE = {
+  long: ['potion', { name: 'Long', weight: 1, value: 100, effects: [{ id: 'levitate', range: 0, area: 0, magnitudeMin: 20, magnitudeMax: 20, duration: 4000 }] }],
+  soul: ['enchantment', { type: 1, cost: 10, charge: 1000, isAutocalc: false, effects: [{ id: 'firedamage', range: 1, area: 0, magnitudeMin: 5, magnitudeMax: 10, duration: 1 }] }],
+  plain: ['potion', { name: 'Plain', weight: 1, value: 10, effects: [{ id: 'levitate', range: 0, area: 0, magnitudeMin: 5, magnitudeMax: 5, duration: 30 }] }],
+} as const;
 
 export interface LiveSpec extends Record<string, unknown> { root: string; tables: string }
 export function liveSpec(root: string, tables: string): LiveSpec {
