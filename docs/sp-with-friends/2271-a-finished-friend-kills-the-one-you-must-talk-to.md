@@ -23,3 +23,4 @@
 - **Proof:** `finishedkiller2271.test.ts` (real server, stand-in simulator): two of its four cases are red without the mend, all four green with it. Merged with the tip of 23 December, 77 of 77 tests of the neighbouring rules pass. The old rule
   against the new one on the retail tables: in 6,243 of 452,264 cases the friend newly keeps the person, in none do they newly lose them. The full suite was not run for it, and nobody has played it in a browser.
 - **Who:** every party with one friend further on, on the live build too. **Severity:** high when it happens: a quest that cannot be finished. **Ships with:** a server (peer image) rebuild. OT3-3420.
+- **What is left** of 1180's exception for people who carry something a quest wants is on OT3-3427 (January).

@@ -10,13 +10,26 @@
 
 ## How often
 
-It is being counted on this very code, 750 quests with the switch off and on; the table follows here. How: on the real server with the retail tables, model pages and a stand-in simulator, not in a browser. One hero played the game first.
-Then for each quest a beginner plays it alone, led by the hero, leading the hero, and leading while the hero strikes every blow.
+750 quest plans, each played by a beginner with the same recorded hero (who had finished 370 of 675 quests), on the real server with the retail tables, model pages and a stand-in simulator. Not in a browser.
+
+| How the beginner plays it | stops with `"leader"` (the default) | stops with `"story"` |
+|---|---|---|
+| alone | 0 | 0 |
+| the hero leads | 185 (179 finish after the parting) | 6 (5 finish after the parting) |
+| the beginner leads | 0 | 0 |
+| the beginner leads, the hero strikes every blow (186 plans with a fight) | 4 | the same 4 |
+
+With `"leader"`, by line: side quests 45, main quest 41, Thieves Guild 32, Telvanni 21, East Empire Company 20, Blades 7, Fighters Guild 6, Morag Tong 5, Redoran 3, Imperial Legion 2, Temple, Hlaalu and Imperial Cult 1 each.
+The six with `"story"` also stop with `"leader"`: B2_AhemmusaKill and B4_WarLoverKill (murders no quest asks for), MS_BattleBots2, BM_BearHunt2, CO_9a, CO_13a.
+CO_13a is the one that did not finish after the parting with `"story"`, and did with `"leader"`: the other five Nords never came for the beginner. By reading, that is the model's doing (it lets Toralf come by his talk;
+in the game all six come by their own scripts, at stage 10, between 20 and 22 o'clock). It has not been played.
+
+Code: `"leader"` on 2270's first commit, `"story"` on its last rule (8a6427979), both on the tip 720ed0a7a; 2206, 2212 and 2200 to 2204 came later and are not in the numbers.
 
 ## The mend, OFF by default: `[rules] partyTarget = "story"`
 
 It is a third value of 1802's switch. `"leader"` (the default) and `"needed"` are unchanged. With `"story"` the room is lent to a friend, as after a Sync Up, also while somebody stands there in their world, and not in the leader's,
-who has the next word of a quest of theirs, or could begin one with them in the very room they stand in. Turning it on is the maintainer's decision.
+who has the next word of a quest of theirs, or could begin one with them in the very room they stand in. Turning it on is the maintainer's decision; first it should be played in a real browser (OT3-3432).
 
 | Case | What happens with `"story"` |
 |---|---|
