@@ -30,6 +30,7 @@ export const VIEWS = {
   'skaal-noon': { ...outdoors('solstheim-skaal', HOURS.noon, 3), what: 'Solstheim, the Skaal village, 12:00: snow in full sun' },
   'docks-noon': { ...outdoors('seyda-docks', HOURS.noon, 4), what: 'Seyda Neen, along the pier, 12:00: the sky, the far shore, the ship and the planks' },
   'balmora-noon': { ...outdoors('balmora-street', HOURS.noon, 4), what: 'Balmora, down the street, 12:00: the sky, the moss and the walls' },
+  'canton-noon': { ...outdoors('vivec-canton', HOURS.noon, 3), pose: { x: 46320, y: -78727, z: 200, yaw: 195, pitch: 3 }, what: 'Vivec from open ground on the north shore, 12:00: a canton, the bridge and the water' },
   // The land, the sea and the haze as far as the tier draws them.
   'hill-noon': { place: 'hill', region: 'Ascadian Isles Region', hour: HOURS.noon, night: false, pose: { ...SPOTS.hill, yaw: LOOK_VIEWS['hill-coast'].yaw, pitch: LOOK_VIEWS['hill-coast'].pitch },
     what: 'from the hill, south-west over Seyda Neen and the Bitter Coast, 12:00: open country, the sea and the haze' },
@@ -60,6 +61,10 @@ export const VIEWS = {
   'mages-stairs': {
     interior: placeNamed('balmora-mages').interior, stand: { x: -256, y: 0, z: -248 }, yaw: 174, pitch: -18,
     what: 'Balmora Mages Guild, up at the wall of the stairs from behind: plaster to the edge; before, there was a hole and the next room showed in it',
+  },
+  'eight-plates': {
+    interior: { cell: 'Balmora, Eight Plates', outsideCell: '-3,-2', outside: { x: -21774, y: -12078, z: 620 } }, yaw: 90.0, pitch: 5,
+    what: 'Balmora, the Eight Plates, from where the street door puts one: tables, plates, bottles and the people in the room',
   },
   waistworks: {
     interior: placeNamed('vivec-waistworks').interior, yaw: 90, pitch: 5,
@@ -136,6 +141,9 @@ export const BOOTS = {
   midall: { query: '&tier=mid&wet=0', cfg: { 'Post Processing/chain': 'ssao,bloomlinear,adjustments', 'Post Processing/web float scene': 'true', 'Post Processing/web contact shadows': 'true' } },
   lowlive: { query: `&tier=low${LIVE_LOOKS.low}`, cfg: { 'Shaders/actor skin': null } },
   lowall: { query: '&tier=low', cfg: { 'Shaders/actor skin': 'true' } },
+  // The asset pack (play/moddata: merged meshes and shared textures) left out: the other side is lowall or midall, the page as a player gets it.
+  midraw: { query: '&tier=mid&wet=0&noassets=1', cfg: {} },
+  lowraw: { query: '&tier=low&noassets=1', cfg: {} },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
@@ -179,6 +187,9 @@ export const LOOKS = [
   // `cost`: every look at once, only when asked for by name; three windows of the GPU's clock a view (medianPerf).
   ...['high', 'mid', 'low'].map((t) => ({ name: `all-${t}`, ticket: 'OT3-1065', on: true, cost: true, a: `${t}live`, b: `${t}all`, views: ['hill-noon', 'balmora-noon', 'mages'],
     what: `${t}: every look of the release against the looks of the live build`, look: 'Read the times: the limit for all looks together is 2 ms a frame on high, 1 on mid, none on low.' })),
+  // What the asset pack is worth (main, 2026-12-23): without it -> with it, and per boot the loading time and the memory (the "BOOT NUMBERS" lines).
+  ...['mid', 'low'].map((t) => ({ name: `pack-${t}`, ticket: 'OT3-1065', on: true, cost: true, a: `${t}raw`, b: `${t}all`, views: ['balmora-noon', 'canton-noon', 'eight-plates'],
+    what: `${t}: without the asset pack (?noassets=1) and with it`, look: 'The two pictures should be the same. Read the times, the draws and the triangles.' })),
 ];
 
 /** OT3-2480: the repaired meshes, one picture each, taken by a boot that goes that way for its pairs (S2005_LOOKS=...,meshes). */
@@ -263,6 +274,21 @@ export function shadowProblem(kind, view, a, b) {
   if (!b.casts) return 'no shadow map on the after side';
   const turned = apartDeg(a.stats, b.stats);
   return turned >= 5 ? null : `the light turned ${turned === null ? '?' : turned.toFixed(1)} degrees: the lamps do not aim it`;
+}
+
+/** Counts what the page hands to the graphics card for `n` animation frames -> { frames, draws, tris } a frame. The two draw calls are only wrapped
+ *  while it counts: the frame times are read before. Every pass counts, shadows too; indirect draws do not. */
+export const countTriangles = (n = 40) => `new Promise(function(done){var P=self.GPURenderPassEncoder&&GPURenderPassEncoder.prototype;if(!P)return done('null');`
+  + 'var d=P.draw,x=P.drawIndexed,c=0,t=0,f=0;function add(count,inst){c++;t+=count/3*(inst===undefined?1:inst);}'
+  + 'P.draw=function(a,b){add(a,b);return d.apply(this,arguments);};P.drawIndexed=function(a,b){add(a,b);return x.apply(this,arguments);};'
+  + `requestAnimationFrame(function step(){if(f===0){c=0;t=0;}if(++f<=${n})return requestAnimationFrame(step);P.draw=d;P.drawIndexed=x;`
+  + `done(JSON.stringify({frames:${n},draws:Math.round(c/${n}),tris:Math.round(t/${n})}));});})`;
+
+/** Whether the engine was given the asset pack, from the openmw.cfg the page wrote, against the boot's query: a problem, or null. Without the pack
+ *  on the server both sides of a pair are the same page. */
+export function packProblem(cfg, query) {
+  const has = /^fallback-archive=openmw-web-assets\.bsa\s*$/m.test(cfg ?? ''), want = !/[?&]noassets\b/.test(query);
+  return has === want ? null : want ? 'the engine has no asset pack (is play/moddata missing in the checkout?)' : 'the engine has the asset pack though ?noassets was set';
 }
 
 /** One reading of several windows (5 s each) of the engine's clocks: the median of every number. The GPU's longest frame is taken out of its

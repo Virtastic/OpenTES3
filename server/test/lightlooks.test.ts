@@ -215,3 +215,32 @@ test('s2005 runs this plan: a measurement, both renderers, listed', opts, () => 
   srcMatch(s, /wgslMisses\(c\)/, 'a missing shader fails the run');
   srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s2005 \| s2005-light-looks-ab\.mjs \|/m);
 });
+
+test('the asset pack without and with: only when asked for, the two sides differ in ?noassets alone, and a boot says which it had', opts, async () => {
+  const m = await lib(), p = m.lightPlan(['pack-mid', 'pack-low']);
+  assert.deepEqual(p.boots.map((b: Any) => b.name), ['midraw', 'midall', 'lowraw', 'lowall'].sort((x, y) => Object.keys(m.BOOTS).indexOf(x) - Object.keys(m.BOOTS).indexOf(y)));
+  for (const b of p.boots) assert.deepEqual([...b.views].sort(), ['balmora-noon', 'canton-noon', 'eight-plates'], b.name);
+  for (const t of ['mid', 'low']) assert.equal(m.BOOTS[`${t}raw`].query, `${m.BOOTS[`${t}all`].query}&noassets=1`);
+  assert.ok(!m.lightPlan().looks.some((l: Any) => l.name.startsWith('pack-')));
+  const cfg = 'data=/mods\nfallback-archive=Morrowind.bsa\nfallback-archive=openmw-web-assets.bsa\ncontent=Morrowind.esm';
+  assert.equal(m.packProblem(cfg, '&tier=mid'), null); assert.equal(m.packProblem('fallback-archive=Morrowind.bsa', '&tier=mid&noassets=1'), null);
+  assert.match(m.packProblem('fallback-archive=Morrowind.bsa', '&tier=mid'), /no asset pack/); assert.match(m.packProblem(cfg, '&noassets=1'), /though/);
+});
+
+test('triangles: only what is drawn while it counts, copies too, and the two draw calls are handed back', opts, async () => {
+  const m = await lib(), seen: string[] = [];
+  class Pass { draw() { seen.push('d'); } drawIndexed() { seen.push('x'); } }
+  const own = [Pass.prototype.draw, Pass.prototype.drawIndexed], pass: Any = new Pass(), queue: (() => void)[] = [];
+  const raf = (f: () => void) => { queue.push(f); };
+  const out = vm.runInNewContext(m.countTriangles(2), { self: { GPURenderPassEncoder: Pass }, GPURenderPassEncoder: Pass, requestAnimationFrame: raf, Promise, Math, JSON }) as Promise<string>;
+  pass.draw(999); // before the first frame: not counted
+  for (let i = 0; queue.length; i++) { queue.shift()!(); if (queue.length) { pass.drawIndexed(300, 2); pass.draw(30); } }
+  assert.deepEqual(JSON.parse(await out), { frames: 2, draws: 2, tris: 210 });
+  assert.deepEqual([Pass.prototype.draw, Pass.prototype.drawIndexed], own); assert.equal(seen.length, 5);
+});
+
+test('the Eight Plates are entered by their street door (Morrowind.esm)', MW ? opts : { skip: 'no retail data' }, async () => {
+  const m = await lib(), v = m.VIEWS['eight-plates'].interior;
+  assert.ok([v.outside.x, v.outside.y, v.outside.z, m.VIEWS['eight-plates'].yaw].every(Number.isFinite));
+  assert.equal(v.outsideCell, `${Math.floor(v.outside.x / 8192)},${Math.floor(v.outside.y / 8192)}`);
+});

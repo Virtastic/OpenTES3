@@ -34,6 +34,8 @@
 //
 // WHAT ALL LOOKS COST TOGETHER: S2005_LOOKS=all-high,all-mid[,all-low] on an idle machine, the "COST" lines: the release's defaults against the
 // live build's looks on the same engine, at three places. About 3 min a boot, two boots a tier (a guess).
+// WHAT THE ASSET PACK IS WORTH: S2005_LOOKS=pack-mid,pack-low (WebGPU, idle machine, about 15 min): without it -> with it in Balmora, before Vivec and in
+// the Eight Plates: the COST lines (frame time, GPU, draws, triangles) and one BOOT NUMBERS line a boot (loading time, memory). Needs play/moddata.
 //
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine baked with this branch (contact shadows need its WGSL bake too).
 // Run on e737b718 and fa9f1157 (2026-12-22), WebGPU only, on a loaded machine.
@@ -52,7 +54,9 @@ import { SERVER_RULES, snapCommand } from '../look-ab.mjs';
 import { CLEAR, placeNamed, settingsSections } from '../drawup.mjs';
 import { HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
 import { castAt, prepareCast } from './_spell.mjs';
-import { SPELLS, VIEWS, castsNow, cfgProblems, costNote, lightMinutes, lightPlan, longestNote, lookSheet, medianPerf, meshListProblem, partsNote, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
+import { gpuProcessMemory } from '../gpu-memory.mjs';
+import { bootSummary } from '../renderer-ab.mjs';
+import { SPELLS, VIEWS, castsNow, cfgProblems, costNote, countTriangles, lightMinutes, lightPlan, longestNote, lookSheet, medianPerf, meshListProblem, packProblem, partsNote, shadowProblem, slowFrames, turnsOf } from '../light-looks.mjs';
 
 let PLAN = null, PLAN_ERROR = null;
 try { PLAN = lightPlan((process.env.S2005_LOOKS ?? '').split(',').map((s) => s.trim()).filter(Boolean)); } catch (e) { PLAN_ERROR = errMsg(e); }
@@ -138,7 +142,9 @@ export default async function run(ctx) {
 
   async function bootOnce(boot) {
     const fail = (m) => { failures.push(`${boot.name}: ${m}`); ctx.log(`  ${boot.name}: FAIL ${m}`); };
+    const t0 = Date.now(), priced = PLAN.looks.some((l) => l.cost && (l.a === boot.name || l.b === boot.name));
     const c = await ctx.launchClient(`look${boot.name}`, boot.query + EXTRA_QUERY, { ...BOOT, chromeArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
+    const joinS = (Date.now() - t0) / 1000;
     try {
       pass.client(c);
       await c.dismissTour().catch(() => {});
@@ -189,7 +195,12 @@ export default async function run(ctx) {
           (got[boot.name] ??= {})[name] = { file: shot.file, casts: castsNow(first, second), stats: second, frame: shot.frame.p50, p95: shot.frame.p95,
             perf: JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').catch(() => 'null')) || 'null') };
           ctx.log(`  ${boot.name} ${name}: shadow light ${castsNow(first, second) ? `from ${second.elev} degrees up, into (${second.dx}, ${second.dy}, ${second.dz})` : 'none'}`);
-          if (PLAN.looks.some((l) => l.cost && (l.a === boot.name || l.b === boot.name))) got[boot.name][name].cost = medianPerf(await perfWindows(c));
+          if (priced) {
+            got[boot.name][name].cost = medianPerf(await perfWindows(c));
+            const n = JSON.parse(String(await c.evalAsync(countTriangles()).catch(() => 'null')) || 'null');
+            ctx.log(`  ${boot.name} ${name}: ${n?.draws ? `${n.tris} triangles and ${n.draws} draws a frame, over ${n.frames} frames, every pass counted` : 'triangles not counted'}`);
+            got[boot.name][name].tris = n?.draws ? n.tris : null;
+          }
           const slow = slowFrames(shot.frame.times);
           ctx.log(`  ${boot.name} ${name}: ${slow.length} of ${shot.frame.frames} frames over twice p50${slow.length ? ` (${slow.map((f) => `${f.ms} ms at ${f.at} s`).join(', ')})` : ''}; `
             + longestNote(shot.frame.longest));
@@ -211,6 +222,13 @@ export default async function run(ctx) {
           await ctx.sleep(1000);
         }
       }
+      if (priced) {
+        const b = bootSummary(JSON.parse(await c.eval('JSON.stringify(window.__omwBoot || {})').catch(() => '{}')), joinS), g = gpuProcessMemory(c.chromePid);
+        const heap = await c.cdp('Runtime.getHeapUsage').catch(() => null), mem = JSON.parse(await c.eval('JSON.stringify(window.__omwMem||null)').catch(() => 'null'));
+        ctx.log(`BOOT NUMBERS ${boot.name}: engine ${b.runtimeInitS} s, first picture ${b.firstFrameS} s, joined ${b.joinedS} s, screen lifted ${b.releasedS} s; memory at the end: `
+          + `game ${mem?.heapMb ?? '?'} MB (most ${mem?.peakMb ?? '?'}), page ${heap ? Math.round(heap.usedSize / 1048576) : '?'} MB, card ${g?.drm ? `${g.drm.totalMb} MB` : 'not measured'}`);
+      }
+      if (PLAN.looks.some((l) => l.name.startsWith('pack-'))) { const p = packProblem(await c.eval(READ_CFG.replace('/settings.cfg', '/openmw.cfg')).catch(() => ''), boot.query); if (p) fail(p); }
       await pass.endClient(c);
       const list = meshListProblem(c.logMatches(/Mesh fix/), MESH_LIST);
       if (list) fail(`the repaired meshes: ${list.slice(0, 300)}`);
@@ -233,7 +251,7 @@ export default async function run(ctx) {
     const note = cmp.error ?? `${(cmp.diffShare * 100).toFixed(1)}% of the picture changed, brightness ${cmp.lumShift >= 0 ? '+' : ''}${cmp.lumShift}; frame p50 ${a.frame} -> ${b.frame} ms, p95 ${a.p95} -> ${b.p95}; ${costNote(a.perf, b.perf)}`;
     rows.push({ look: l.name, view, renderer: R, a: a?.file ?? null, b: b?.file ?? null, diff: cmp.error ? null : diff, notes: [note, ...(problem ? [problem] : [])] });
     ctx.log(`LOOK ${l.name} ${view} [${R}]: ${note}${problem ? `; ${problem}` : ''}`);
-    if (l.cost) ctx.log(`COST ${l.name} ${view} [${R}]: frame p50 ${a?.frame} -> ${b?.frame} ms, p95 ${a?.p95} -> ${b?.p95}; ${partsNote(a?.cost, b?.cost)}`);
+    if (l.cost) ctx.log(`COST ${l.name} ${view} [${R}]: frame p50 ${a?.frame} -> ${b?.frame} ms, p95 ${a?.p95} -> ${b?.p95}; ${partsNote(a?.cost, b?.cost)}; triangles ${a?.tris ?? '?'} -> ${b?.tris ?? '?'}`);
     if (l.cost && !(a?.cost && b?.cost)) failures.push(`${l.name} at ${view}: no GPU time on one of the two sides`);
   }
   for (const [boot, view] of PLAN.stops) {
