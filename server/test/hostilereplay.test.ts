@@ -73,9 +73,18 @@ before(async () => {
 });
 after(async () => { await world?.stop(); });
 
-test('the undisturbed character plays the plans', { skip }, () => {
-  const n = plans.filter((p) => path(p)).length;
-  assert.ok(n >= 660, `${n} of ${plans.length} plans play through (693 of 772 when this was written)`);
+/** Plans the replay cannot play, and why: they are left out of every test below. The game plays them; this model of a page does not. */
+const POINTS = 'which of two lines answers hangs on a few points of disposition (faction reactions, how a talk ended), which the replay only estimates';
+const VICTIM = "a line waits for a variable the victim's own script sets at the death, and the replay runs no object scripts";
+const LEFT_OUT: Record<string, string> = { hh_retaliation: POINTS, b7_gothrenhort: POINTS, a2_6_incarnate: POINTS, b8_meetvivec: POINTS, ms_bouncer: VICTIM, bm_skaalattack: VICTIM };
+const stuck = (p: HPlan): string | undefined => { const b = member(fresh(), p); for (const s of p.steps) { const r = play(tools, b, p, s); if (!r.ok) return `${s.stage ?? 'rank'}: ${r.why}`; } return undefined; };
+
+test('the undisturbed character plays the plans', { skip }, (t) => {
+  const out = plans.flatMap((p) => { const w = stuck(p); return w === undefined ? [] : [`${p.id} ${w} (${LEFT_OUT[p.id] ?? 'NEW: not looked at yet'})`]; });
+  const n = plans.length - out.length;
+  t.diagnostic(`${n} of ${plans.length} plans with steps are played; ${out.length} are left out of this whole file:`);
+  for (const o of out) t.diagnostic(o);
+  assert.ok(n >= 740, `${n} of ${plans.length} plans play through (749 of 755 when this was written):\n${out.join('\n')}`);
 });
 
 test('many quests at once with a reload, a login, a death, a party or a restart between any two steps: nothing differs from the undisturbed character', { skip }, async () => {

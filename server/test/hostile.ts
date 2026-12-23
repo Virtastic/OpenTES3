@@ -6,15 +6,18 @@
 // interpreted here, and which line answers is asked of the retail dialogue (tools/dialogue-filter.mjs).
 // Not a test file: hostilereplay.test.ts uses it.
 
-export type Seam = { k: string; id?: string; npc?: string; quest?: string; name?: string; faction?: string; value?: number; n?: number; rank?: number; what?: string };
+export type Seam = { k: string; id?: string; npc?: string; quest?: string; name?: string; faction?: string; value?: number; n?: number; rank?: number; what?: string; clan?: string; why?: string };
+/** `sameInfo`: other lines that do the same; `again`: a line by chance, asked until it comes; `before`: said in the same talk first; `expectRank`: the rank's
+ *  requirements are met by the step's seams. */
 export type PlanStep = { act: string; stage: number; npc?: string; cell?: string; topic?: string | null; script?: string; expectInfo?: string;
-  mayAnswerFirst?: string[]; choices?: { n: number; expectInfo: string }[]; seams?: Seam[] };
+  mayAnswerFirst?: string[]; choices?: { n: number; expectInfo: string }[]; seams?: Seam[];
+  sameInfo?: string[]; again?: boolean; expectRank?: number; before?: { topic: string | null; expectInfo: string; choices?: { n: number; expectInfo: string }[] }[] };
 export type HPlan = { id: string; kind: string; exp: string; line: string; stages?: number[]; finished?: number[]; steps: PlanStep[] };
 export type Npc = { id: string; faction?: string; rank?: number; disposition?: number; creature?: boolean; female?: boolean; race?: string };
 export type DDb = { npcs: Map<string, Npc>; creatures?: Map<string, unknown> | Set<string>; scripts: Map<string, string>; scriptOf: Map<string, string>; globals: Map<string, number>;
   dials: Map<string, { infos: Map<string, { id: string; result?: string }> }> };
 export type Answer = { info: string | null; result?: string; dial?: string; unsure: { id: string; why: string }[] };
-export type Tools = { db: DDb; answer: (db: DDb, q: { npc: string; topic: string; cell?: string; state: unknown }) => Answer };
+export type Tools = { db: DDb; judge?: (db: DDb, info: unknown, npc: unknown, cell: string, state: unknown) => boolean | string; answer: (db: DDb, q: { npc: string; topic: string; cell?: string; state: unknown }) => Answer };
 
 const lc = (s: unknown): string => String(s ?? '').toLowerCase();
 /** AddItem of any of these gives that many single coins (containerextensions.cpp): "Gold_100 1000" is 1000 gold. */
@@ -177,11 +180,11 @@ export function stateOf(tools: Tools, b: Body, npcId: string, choice?: number): 
   const f = npc?.faction ? b.factions.get(npc.faction) : undefined;
   const s = (k: string, d: number): number => b.stats.get(k) ?? d;
   return {
-    journal: o(b.journal), globals: o(b.globals), items: o(b.items), dead: o(b.dead), choice: choice ?? -1,
+    journal: o(b.journal), globals: { ...o(b.globals), ...(b.stats.has('hour') ? { gamehour: b.stats.get('hour')! } : {}) }, items: o(b.items), dead: o(b.dead), choice: choice ?? -1,
     factions: Object.fromEntries([...b.factions].filter(([, x]) => x.rank > 0).map(([k, x]) => [k, x.rank - 1])),
-    locals: Object.fromEntries([...b.locals].filter(([k]) => k.startsWith(`${npcId}|`)).map(([k, v]) => [k.slice(npcId.length + 1), v])),
-    disposition: { [npcId]: Math.min(100, Math.max(s('liked', 0), (npc?.disposition ?? 50) + (b.disp.get(npcId) ?? 0))) },
-    funcs: { ...Object.fromEntries([...b.stats].filter(([k]) => /^fn\d+$/.test(k)).map(([k, v]) => [k.slice(2), v])), 39: f?.out ? 1 : 0, 43: s('bounty', 0),
+    locals: Object.fromEntries([...b.locals].filter(([k]) => k.startsWith(`${npcId}|`) || k.startsWith('*|')).map(([k, v]) => [k.slice(k.indexOf('|') + 1), v])),
+    disposition: { [npcId]: Math.min(100, Math.max(s('liked', 0), (npc?.disposition ?? 50) + (npc?.race === 'dark elf' ? 5 : 0) - 10 + (b.disp.get(npcId) ?? 0))) },
+    funcs: { ...Object.fromEntries([...b.stats].filter(([k]) => /^fn\d+$/.test(k)).map(([k, v]) => [k.slice(2), v])), 39: f?.out ? 1 : 0, 60: b.globals.get('pcvampire') === 1 ? 1 : 0, 43: s('bounty', 0),
       44: npc && npc.female !== true ? 1 : 0, 45: npc?.race === 'dark elf' ? 1 : 0, 63: b.stats.get(`talked|${npcId}`) ?? 0 },
   };
 }
@@ -197,18 +200,41 @@ function menuOf(b: Body, npc: string, topic: string, a: Answer): void {
 /** One talk step on `b`: the topic, the answers to its choices, what they wrote. Fails when another line answers. */
 export function talk(tools: Tools, b: Body, step: PlanStep): Played {
   const npc = lc(step.npc), infos: string[] = [], did: Did[] = [];
-  const ask = (choice?: number): Answer => tools.answer(tools.db, { npc, topic: step.topic ?? 'greeting', cell: step.cell ?? '', state: stateOf(tools, b, npc, choice) });
-  const say = (a: Answer): void => { infos.push(a.info!); did.push(...run(tools, b, a.result, npc).did); menuOf(b, npc, lc(step.topic ?? 'greeting'), a); };
-  let a = ask();
-  for (let i = 0; i < 4 && a.info && a.info !== step.expectInfo && step.mayAnswerFirst?.includes(a.info); i++) { say(a); a = ask(); }
-  const menu = b.menus.get(npc), open = a.info !== step.expectInfo && !!step.choices?.length && menu?.info === step.expectInfo && b.journal.get(menu!.quest) === menu!.stage;
-  if (a.info !== step.expectInfo && !open) return { ok: false, why: `${npc} on "${step.topic ?? 'greeting'}": ${a.info ?? 'no line'}, not ${step.expectInfo}${a.unsure.length ? ` (${a.unsure.length} unsure)` : ''}`, infos, did };
-  if (!open) say(a);
-  for (const c of step.choices ?? []) {
+  const topic = (x: string | null | undefined): string => x ?? 'greeting', ok = (x: Answer, want?: string): boolean => !!x.info && (x.info === want || !!step.sameInfo?.includes(x.info));
+  const at = (what: string, choice?: number, dice?: number): Answer => {
+    const st = stateOf(tools, b, npc, choice) as { globals: Record<string, number>; funcs: Record<string, number> };
+    if (dice !== undefined) st.globals['random100'] = dice;
+    if (step.expectRank !== undefined) st.funcs['2'] = 3;
+    return tools.answer(tools.db, { npc, topic: what, cell: step.cell ?? '', state: st });
+  };
+  const ask = (choice?: number): Answer => {
+    let x = at(topic(step.topic), choice);
+    for (let d = 0; step.again && choice === undefined && !ok(x, step.expectInfo) && d < 100; d++) x = at(topic(step.topic), choice, d);
+    return x;
+  };
+  const say = (a: Answer, what = topic(step.topic)): void => { infos.push(a.info!); did.push(...run(tools, b, a.result, npc).did); menuOf(b, npc, lc(what), a); };
+  for (const p of step.before ?? []) {
+    let x = at(topic(p.topic));
+    if (x.info !== p.expectInfo) return { ok: false, why: `${npc} on "${topic(p.topic)}" before it: ${x.info ?? 'no line'}, not ${p.expectInfo}`, infos, did };
+    say(x, topic(p.topic));
+    for (const c of p.choices ?? []) { x = at(topic(p.topic), c.n); if (x.info !== c.expectInfo) return { ok: false, why: `${npc}, answer ${c.n} before it: ${x.info ?? 'no line'}, not ${c.expectInfo}`, infos, did }; say(x, topic(p.topic)); }
+  }
+  // A menu left open opens first (cutmenu.lua): the plan goes on from the line it stands at, the opener or an answer in the middle of the chain.
+  const menu = b.menus.get(npc), chain = [step.expectInfo, ...(step.choices ?? []).map((c) => c.expectInfo)];
+  const at0 = menu && b.journal.get(menu.quest) === menu.stage ? chain.lastIndexOf(menu.info) : -1, from = at0 >= 0 && at0 < chain.length - 1 ? at0 : -1;
+  let a: Answer;
+  if (from < 0) {
+    a = ask();
+    for (let i = 0; i < 4 && a.info && !ok(a, step.expectInfo) && step.mayAnswerFirst?.includes(a.info); i++) { say(a); a = ask(); }
+    if (!ok(a, step.expectInfo)) return { ok: false, why: `${npc} on "${topic(step.topic)}": ${a.info ?? 'no line'}, not ${step.expectInfo}${a.unsure.length ? ` (${a.unsure.length} unsure)` : ''}`, infos, did };
+    say(a);
+  }
+  for (const c of (step.choices ?? []).slice(Math.max(0, from))) {
     a = ask(c.n);
     if (a.info !== c.expectInfo) return { ok: false, why: `${npc}, answer ${c.n}: ${a.info ?? 'no line'}, not ${c.expectInfo}`, infos, did };
     say(a);
   }
+  b.stats.set(`talked|${npc}`, 1);
   return { ok: true, infos, did };
 }
 
@@ -218,7 +244,7 @@ const SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 
 const ATTRIBUTE_FN: Record<string, number> = { strength: 10, intelligence: 51, willpower: 52, agility: 53, speed: 54, endurance: 55, personality: 56, luck: 57 };
 /** What the filters ask of every character, for one who meets none of the special cases. */
 export const PLAIN_FN: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 100, 5: 0, 6: 1, 7: 100, 8: 50, 9: 100, 38: 0, 40: 0, 41: 0, 42: 5, 43: 0, 44: 1, 45: 0, 47: 0, 48: 0, 49: 0, 58: 0, 59: 0, 60: 0, 61: 0, 62: 0, 63: 0,
-  64: 0, 65: 0, 66: 0, 67: 0, 68: 0, 69: 0, 70: 0, 71: 0, 73: 0, ...Object.fromEntries(SKILLS.map((_, i) => [11 + i, 30])), ...Object.fromEntries(Object.values(ATTRIBUTE_FN).map((f) => [f, 40])) };
+  64: 0, 65: 0, 66: 0, 67: 0, 68: 0, 69: 0, 70: 0, 71: 0, 73: 0, ...Object.fromEntries(SKILLS.map((_, i) => [11 + i, 5])), ...Object.fromEntries(Object.values(ATTRIBUTE_FN).map((f) => [f, 40])) };
 
 /** `quest:stage` -> what every line that writes the stage gives beside it (phase-quests.json), and those lines. The server
  *  holds it for a character with the stage, once per line (findings 736, 737). So a stage met without its talk brings it. */
@@ -246,11 +272,21 @@ export function meet(b: Body, seams: readonly Seam[] | undefined): { items: [str
       case 'faction': { const f = fac(lc(s.id)); f.rank = Math.max(f.rank, s.rank ?? 1); break; }
       case 'reputation': { const f = fac(lc(s.faction)); f.rep = Math.max(f.rep, s.value!); break; }
       case 'expel': fac(lc(s.faction)).out = true; break;
-      case 'disposition': b.disp.set(lc(s.npc), 100); break;
+      case 'disposition': b.disp.set(lc(s.npc), (b.disp.get(lc(s.npc)) ?? 0) + s.value!); break; // below 0: a line for somebody disliked (HT_SpyBaladas 60)
       case 'level': fn(6, s.value!); break;
       case 'pcreputation': b.stats.set('reputation', s.value!); fn(5, s.value!); break;
       case 'skill': fn(11 + SKILLS.indexOf(lc(s.id)), s.value!); break;
-      case 'attribute': fn(ATTRIBUTE_FN[lc(s.id)]!, s.value!); break;
+      case 'attribute': fn(ATTRIBUTE_FN[lc(s.id)]!, s.value!); fn(2, 3); break; // asked only for a rank: its requirements are met now
+      case 'soul': b.locals.set(`${lc(s.npc)}|${lc(s.name)}`, s.value!); break; // the script counts the filled gem into it
+      case 'clothes': fn(42, s.value!); break;
+      case 'talk': b.stats.set(`talked|${lc(s.npc)}`, 1); fn(63, 1); break;
+      case 'hour': { // the clock, and what the speaker's script reads from it
+        b.stats.set('hour', s.value!);
+        const m = /^local (\S+) eq (-?\d+)/.exec(s.why ?? '');
+        if (m) b.locals.set(`*|${m[1]!}`, Number(m[2]));
+        break;
+      }
+      case 'vampire': b.globals.set('pcvampire', 1); b.globals.set('vampclan', ['aundae', 'berne', 'quarra'].indexOf(lc(s.clan)) + 1); break;
       default: {
         // What the plan's runner has no hook for (a vampire, a rank's requirements met): given here as asked.
         const m = /^function #(\d+) (eq|ge|gt|ne|le|lt) (-?\d+)$/.exec(s.what ?? '');
@@ -271,6 +307,7 @@ export function play(tools: Tools, b: Body, plan: HPlan, s: PlanStep): Played {
     if (t.ok && s.stage !== undefined && (b.journal.get(plan.id) ?? -1) < s.stage) return { ...t, ok: false, why: `stage ${b.journal.get(plan.id) ?? '-'}, not ${s.stage}` };
     return t;
   }
+  if (s.act === 'kill' && s.npc && !b.dead.get(lc(s.npc))) b.dead.set(lc(s.npc), 1);
   const had = b.journal.get(plan.id) ?? -1;
   if (had < s.stage) { b.journal.set(plan.id, s.stage); lineGave(b, plan.id, s.stage); }
   // An arena duel ends in its victim's own script (Trebonius, Varus Vatinius), which does not run here; the server ends it for whoever is not in the pit (697).
@@ -291,9 +328,16 @@ export function finish(tools: Tools, b: Body, plan: HPlan, end: number): { ok: b
     const before = plan.steps.slice(0, i);
     restore(b, was);
     for (const x of before) meet(b, x.seams?.filter((m) => m.k !== 'journal' || (b.journal.get(lc(m.quest)) ?? -1) < m.value!));
+    // The replay tells the server of no death, so the friend's page was told of none: partydrops.ts plays those on the server itself.
+    for (const x of before) if (x.act === 'kill' && x.npc && !b.dead.get(lc(x.npc))) b.dead.set(lc(x.npc), 1);
     const found = b.clone();
     t = play(tools, b, plan, s);
     if (t.ok) return;
+    // Or they flatter or taunt the speaker first: what is held against the friend here is only how much they are liked.
+    for (const liked of s.act === 'talk' ? [100, 40, 20, 0, -100] : []) {
+      restore(b, found); b.disp.set(lc(s.npc), liked);
+      if (play(tools, b, plan, { ...s, seams: s.seams?.filter((m) => m.k !== 'disposition') }).ok) return;
+    }
     restore(b, found);
     for (const x of before) {
       if (x.act !== 'talk') continue;

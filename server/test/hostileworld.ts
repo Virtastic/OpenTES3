@@ -311,7 +311,7 @@ export class Soul {
     this.ack = ((w['flags'] as Json)['oseq'] as number | undefined) ?? 0;
     this.oseq = Math.max(this.oseq, this.ack);
     this.queue = this.queue.filter((q) => q.seq > this.ack);
-    b.stats = new Map([...was.stats].filter(([k]) => k.startsWith('fn') || k.startsWith('talked')));
+    b.stats = new Map([...was.stats].filter(([k]) => k.startsWith('fn') || k.startsWith('talked') || k === 'hour'));
     b.lines = was.lines; b.disp = was.disp; b.locals = was.locals; b.dead = new Map(was.dead); // not modelled over a reload (see the report)
     for (const i of (rec['inventory'] ?? []) as { id: string; n: number }[]) b.items.set(i.id, i.n);
     for (const [k, f] of Object.entries((rec['factions'] ?? {}) as Record<string, { rank: number; reputation?: number; expelled?: boolean }>)) b.factions.set(k, { rank: f.rank, rep: f.reputation ?? 0, out: f.expelled === true });
