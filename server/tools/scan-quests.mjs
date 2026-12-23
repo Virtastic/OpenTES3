@@ -3490,6 +3490,81 @@ export function questionsOf(dial, line) {
   return [...dial.infos.values()].filter((q) => q.actor === line.actor
     && [...String(q.result ?? '').matchAll(/^\s*choice\b(.*)$/gim)].some((m) => m[1].replace(/;.*$/, '').replace(/"[^"]*"/g, ' ').split(/[\s,]+/).includes(String(n))));
 }
+/** Finding 1856: the stages of ANOTHER ROAD of the same quest (phase-quests.json `roads`: { "<have>": [stages] }). Party credit moves a
+ *  friend forward by number, but the numbers of one quest are often two roads side by side: Hannat brought home (50, 60, and his
+ *  father's thanks 70) or dead on the way (110); Hroldar beaten (50, 70, 90) or killed (60, 80, 100). A later stage `s` is of
+ *  another road for who stands at `have` when somebody further back can be written it, nothing in the game leads from `have` to
+ *  it, and it closes something `have` still leads to: a stage that gives the player something, or, for one of the answers of
+ *  a Choice, an ending. What a line or a script asks beyond this quest's own journal is not judged: it counts as open. */
+export function otherRoads(db, liveSources, quests) {
+  const holds = (cmp, v, want) => [v === want, v !== want, v > want, v >= want, v < want, v <= want][Number(cmp)] !== false;
+  const GIVES = /\bplayer"?\s*->\s*(?:additem|addspell)\b|\bpcraiserank\b|\bmod(?:pcfacrep|reputation)\s*,?\s*\+?\s*[1-9]/i;
+  const writes = new Map(); // quest -> stage -> [{ open(v), gives }]
+  const add = (quest, index, row) => {
+    const m = writes.get(quest) ?? writes.set(quest, new Map()).get(quest);
+    (m.get(index) ?? m.set(index, []).get(index)).push(row);
+  };
+  const lines = new Map(); // dial -> its lines that offer a menu
+  const menusOf = (dial, line) => {
+    const n = (line.conds ?? []).find((c) => c.type === '1' && c.fn === CHOICE_FN && c.cmp === '0')?.value;
+    if (!(n > 0)) return null;
+    if (!lines.has(dial)) lines.set(dial, [...dial.infos.values()].filter((q) => /\bchoice\b/i.test(q.result ?? '')));
+    return lines.get(dial).filter((q) => (!q.actor || !line.actor || q.actor === line.actor) && answerOffered({ infos: new Map([[0, q]]) }, line));
+  };
+  // Can `line` be heard at stage v? An answer: when its question can, or when the question itself has just written v.
+  const heard = (dial, line, quest, v, been = new Set()) => {
+    if (been.has(line)) return false;
+    been.add(line);
+    if (!(line.conds ?? []).every((c) => c.type !== '4' || c.name?.toLowerCase() !== quest || holds(c.cmp, v, c.value))) return false;
+    const menus = menusOf(dial, line);
+    return menus === null || menus.some((q) => parseScript(q.result).stagesSet.some((x) => x.quest === quest && x.index === v) || heard(dial, q, quest, v, been));
+  };
+  for (const src of liveSources) {
+    if (src.dial) {
+      const gives = GIVES.test(String(src.result ?? '').replace(/;[^\n]*/g, ''));
+      // A line that writes two stages goes from one to the other in the same breath (Malexa, MV_CultistVictim 45 and 50).
+      const both = (quest, v) => src.parsed.stagesSet.some((x) => x.quest === quest && x.index === v);
+      for (const x of src.parsed.stagesSet) if (quests[x.quest]) add(x.quest, x.index, { gives, open: (v) => both(x.quest, v) || heard(src.dial, src.info, x.quest, v) });
+      continue;
+    }
+    const nest = []; // the open ifs, each a list of [line, wanted]
+    for (const raw of String(db.scripts.get(src.from.slice(7)) ?? '').split(/\r?\n/)) {
+      const l = stripComment(raw).trim();
+      if (/^if\b/i.test(l)) nest.push([[l, true]]);
+      else if (/^elseif\b/i.test(l)) nest.push([...(nest.pop() ?? []).map(([t]) => [t, false]), [l, true]]);
+      else if (/^else\b/i.test(l)) nest.push((nest.pop() ?? []).map(([t]) => [t, false]));
+      else if (/^endif\b/i.test(l)) nest.pop();
+      const w = /^(?:journal|setjournalindex)\s*,?\s*"?([\w']+)"?\s*,?\s*(\d+)/i.exec(l);
+      if (!w || !quests[w[1].toLowerCase()]) continue;
+      const quest = w[1].toLowerCase();
+      const asks = nest.flat().flatMap(([t, wanted]) => {
+        const c = /getjournalindex\s*,?\s*"?([\w']+)"?\s*\)?\s*(==|!=|>=|<=|>|<)\s*(-?\d+)/i.exec(t);
+        return c && c[1].toLowerCase() === quest ? [[['==', '!=', '>', '>=', '<', '<='].indexOf(c[2]), Number(c[3]), wanted]] : [];
+      });
+      add(quest, Number(w[2]), { gives: false, open: (v) => asks.every(([cmp, want, wanted]) => holds(cmp, v, want) === wanted) });
+    }
+  }
+  const out = {};
+  for (const [quest, m] of writes) {
+    const row = quests[quest], all = [...m.keys()].filter((i) => i > 0).sort((a, b) => a - b);
+    if (all.length < 3) continue;
+    const next = new Map(all.map((v) => [v, all.filter((s) => s > v && m.get(s).some((w) => w.open(v)))]));
+    const reach = new Map(all.map((v) => {
+      const seen = new Set(), todo = [v];
+      while (todo.length) for (const s of next.get(todo.pop())) if (!seen.has(s)) { seen.add(s); todo.push(s); }
+      return [v, seen];
+    }));
+    const answers = new Set((row.choices ?? []).flat());
+    for (const have of all) {
+      if (SLIP_STAGES[quest]?.includes(have)) continue; // who went wrong is still taken along by a friend who did not (1851)
+      const list = all.filter((s) => s > have && !reach.get(have).has(s) && all.some((was) => was < have && next.get(was).includes(s))
+        && [...reach.get(have)].some((x) => !reach.get(s).has(x) && x !== s && (m.get(x).some((w) => w.gives) || (answers.has(have) && row.branches?.includes(x)))));
+      if (list.length) (out[quest] ??= {})[have] = list;
+    }
+  }
+  return out;
+}
+
 /** Finding 1854: can anybody give the answer `line` waits for? Only when some menu under the same topic offers its number
  *  (asked of any speaker: a menu may stand on a line said by everybody). A line that waits for no answer is always heard. */
 export function answerOffered(dial, line) {
@@ -4233,6 +4308,8 @@ export function scan(files, opts = {}) {
     if (row) row.journey = [...new Set([...(row.journey ?? []), ...list.filter((i) => row.stages?.includes(i))])].sort((a, b) => a - b);
   }
   // Finding 1851: and the ones that say the writer went wrong (`slips`).
+  // Finding 1856. After `choices` and `branches`, which it reads.
+  for (const [q, rows] of Object.entries(otherRoads(db, liveSources, quests))) quests[q].roads = rows;
   for (const [q, list] of Object.entries(SLIP_STAGES)) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     const has = list.filter((i) => row?.stages?.includes(i) || row?.unlisted?.includes(i));

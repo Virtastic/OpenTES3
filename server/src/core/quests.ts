@@ -297,6 +297,8 @@ export interface QuestCtx {
   journeyStage?(questId: string, idx: number): boolean;
   /** Finding 1851: does `idx` say that the writer alone went wrong (the vow broken, TT_SanctusShrine 70)? */
   slipStage?(questId: string, idx: number): boolean;
+  /** Finding 1856: is `idx` a stage of another road of the quest than the one a character at `have` is on (MS_Hannat 60 and 110)? */
+  otherRoad?(questId: string, have: number, idx: number): boolean;
   /** OT3-1063 (finding 503): is `idx` a journal stage nothing in the game ever writes (TT_Hassour 50)? */
   unwrittenStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 504): do the lines that write `idx` give different items or spells (IC29_Crusher 50)? */
@@ -2074,6 +2076,14 @@ export class Quests {
       if ((this.ctx.partyCreditRule?.() ?? 'any') === 'adjacent' && writerWas !== undefined && have >= writerWas
         && this.stagesBetween(ql, have, idx).some((s) => this.ctx.otherEnding?.(ql, s, idx) === true)) {
         log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        return;
+      }
+      // Finding 1856: two roads of one quest, numbered through each other. The friend who has brought Hannat home (MS_Hannat 60,
+      // his father's thanks still to come) was moved to 110, dead on the way, by a writer who set out later and lost him.
+      // A writer who stood where the friend stands is on the friend's own road, whatever the tables say.
+      if (have !== writerWas && this.ctx.otherRoad?.(ql, have, idx) === true) {
+        log('info', 'quest.party_credit_road', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         return;
       }

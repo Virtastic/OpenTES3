@@ -41,6 +41,7 @@ export function tableCtx(t: EffectTables): Partial<QuestCtx> {
     stageWriters: at(t.stageWriters), stageLocals: at(t.stageLocals), stageScripts: at(t.stageScripts), stageSpells: at(t.stageSpells), stageSky: at(t.stageSky), stageRaises: at(t.stageRaises),
     finishingStage: has(t.questFinishing), choiceStage: has(t.choiceStages), dreamStage: has(t.dreamStages), bodyStage: has(t.bodyStages),
     journeyStage: has(t.journeyStages), slipStage: has(t.slipStages), unwrittenStage: has(t.unwrittenStages), pickStage: has(t.pickStages), clockStage: at(t.clockStages),
+    otherRoad: (q, have, i) => t.roadStages?.get(`${q}:${have}`)?.has(i) === true,
     otherEnding: (q, a, b) => a !== b && together(t.endingGroups)(q, a, b), choiceBetween: together(t.choiceGroups),
     endingContinues: (q, a, b) => {
       const m = t.finishChains?.get(q), seen = new Set<number>(), todo = [a];

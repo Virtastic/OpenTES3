@@ -1,0 +1,34 @@
+# 1856: a friend's quest was moved onto the writer's other road, and their own ending was gone
+
+- **Where:** `server/src/core/quests.ts` (`creditParty`, rule 12a), `server/tools/scan-quests.mjs` (`otherRoads`; `phase-quests.json` `roads`),
+  `server/src/phase/effectcheck.ts`.
+- **What:** party credit moves a friend forward by number. Many quests have two roads whose numbers run through each other. A friend who was further along than
+  the writer was moved to the writer's later number, even when it belongs to the other road:
+
+| quest | the friend had | the writer, setting out later | what the friend lost |
+|---|---|---|---|
+| MS_Hannat | brought Hannat home (60) | lost him on the way (110) | his father's gifts (70) |
+| BM_Missionary | Mirisa safe at the shrine (100) | she died (120) | Jeleen's 300 gold |
+| CO_1, CO_9, CO_12 | the miners safe (30), the report in time (50), Falco safe (100) | dead, too late, dead | the pay and the standing of the Company |
+| MV_WanderingPilgrim, MV_RichPilgrim, MV_PoorPilgrim | arrived (90, 95, 90) | dead or too late | the pilgrim's thanks |
+| MV_RunawaySlave | at the mission (97) | at the slave market (103) | Im-Kilaya's thanks and 10 with the Twin Lamps |
+| CO_2 | killed Hroldar (60) | beat him (50), then 70 | Falco's and Carnius's words on what they did |
+| MV_InnocentAshlanders | refused the hides (80) | brought them back (105) | their own answer |
+
+- **How many:** 40 quests of the retail files have such pairs. In 19 of them a friend was really moved; in the others an older rule already refused it.
+- **How to reproduce:** two friends take Hannat's quest. One brings him home and has not yet been to his father. The other sets out, the first comes along, and
+  Hannat dies on that walk. Both journals say he died.
+- **In the original:** one player alone who has brought Hannat home cannot come to 110 from there.
+- **Who:** friends in a party on the same quest at different steps, or who chose differently. **Severity:** high (an ending and its reward, for good).
+- **Since when:** mostly since finding 471, which is not live. Before it, the end of the friend's own road, which lies between the two numbers, refused the jump.
+  Where nothing lies between (CO_2 60 and 70, MV_VictimRomance 100 and 105) the live build has it too, by reading.
+- **Fix (OT3-3130):** the scanner follows, for every stage, where the game can lead from there (dialogue filters, menus, the journal tests of scripts). A stage is
+  of another road when nothing leads to it from the friend's stage and it closes something the friend's road still leads to: a line that gives something, or, for who
+  has answered a choice, an ending. Credit leaves such a stage alone; the friend gets the helper's gold and takes their own road to its end.
+  Whatever a line or script asks beyond the quest's own journal counts as open, so the list is rather too short than too long.
+- **Not touched:** a friend at the writer's own stage is on the writer's road. A friend who went wrong (finding 1851) is still taken along by one who did not. Two roads
+  that end the same (EB_Bone 50, FG_CorprusStalker 1 and 10) are still shared.
+- **Proof:** `server/test/roads1856.test.ts` on the retail files, through the server's credit code: every row is moved without the table and stays with it; who goes
+  together still does. All 40 quests read against their journal texts. Not played.
+- **Not repaired:** a character already moved keeps the stage.
+- **Ships with:** a peer image build (server and tables). No engine rebake.

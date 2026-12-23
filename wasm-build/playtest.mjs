@@ -43,7 +43,7 @@ export const QUESTS = Object.freeze({
 });
 
 /** The fields of a phase-quests.json row the credit rule reads (creditRule, creditGives). */
-export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'slips', 'pick', 'clock', 'globals', 'items', 'found', 'standing']);
+export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'slips', 'roads', 'pick', 'clock', 'globals', 'items', 'found', 'standing']);
 
 /** `defs` (QUESTS, MQ_QUESTS) with the credit fields of the run's own tables, and what to say about it. */
 export function questRows(defs, table, from = 'the tables') {
@@ -218,6 +218,7 @@ export function creditRule(row, have, idx, writerWas, globals = {}) {
   const between = (row.stages ?? []).filter((s) => s > have && s < idx && !has('unwritten', s) && !together('alternatives', s, idx));
   const inStep = writerWas !== undefined && writerWas !== null && have >= writerWas;
   if (inStep && between.some((s) => together('endings', s, idx))) return { kind: 'own', skipped: [] };
+  if (have !== writerWas && row.roads?.[have]?.includes(idx)) return { kind: 'own', skipped: [] }; // finding 1856
   const skipped = inStep ? between.filter(own) : between;
   return { kind: skipped.length ? 'gap' : 'credit', skipped };
 }
