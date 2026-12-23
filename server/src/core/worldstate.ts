@@ -6978,13 +6978,17 @@ export class WorldState {
   // OT3-167: make room for one more human drop. Oldest = lowest netId (allocNetId is monotonic).
   private expireLitter(doc: CellDoc, cellKey: string, accountKey: string, dropper?: Player): void {
     let ownExpired = 0;
+    // Finding 2361: of one account's drops the CHEAPEST goes first, the oldest of those that are worth the same: a hundred
+    // bottles threw away the sword that was laid down first. What has no price or is worth nothing (papers, keys), and what there is one of, goes last.
+    const worth = new Map<string, number>();
     const litter = Object.entries(doc.placed)
-      .filter(([, p]) => p.byAccount !== undefined && (p as { actor?: boolean }).actor !== true)
-      .sort(([, a], [, b]) => a.netId - b.netId);
-    // OT3-1063 finding 653: a full CELL makes room from the account with the most drops there, oldest
-    // first (a tie: whose oldest is older). By age alone, a few players with a hundred bottles each
+      .filter(([, p]) => p.byAccount !== undefined && (p as { actor?: boolean }).actor !== true);
+    for (const [k, p] of litter) worth.set(k, this.isOnly({ id: p.recordId }) ? Infinity : (this.itemValue?.(p.recordId) || Infinity) * Math.max(1, p.count));
+    litter.sort(([i, a], [j, b]) => { const x = worth.get(i)!, y = worth.get(j)!; return x === y ? a.netId - b.netId : x < y ? -1 : 1; });
+    // OT3-1063 finding 653: a full CELL makes room from the account with the most drops there (a tie: whose
+    // first to go is older). By age alone, a few players with a hundred bottles each
     // threw away the one thing somebody else had laid down.
-    const piles = new Map<string, typeof litter>(); // in the order of each account's oldest drop
+    const piles = new Map<string, typeof litter>(); // each account's, in the order they go
     for (const e of litter) { const k = e[1].byAccount!; const l = piles.get(k); if (l) l.push(e); else piles.set(k, [e]); }
     const mine = piles.get(accountKey) ?? [];
     const expire = mine.splice(0, Math.max(0, mine.length - MAX_LITTER_PER_ACCOUNT + 1));
