@@ -42,7 +42,7 @@ Without Bloodmoon's file the game would use Morrowind's own picture, which is fa
 
 ## Proposals
 
-1. **The page asks the system (P2, OT3-3070).** When the browser reports `prefers-reduced-motion`, the page writes `hit fader = false` into its defaults. A blow is still heard and still seen in the health bar. Three lines, page only, no bake, no cost; what a player has chosen in Options wins. **Risk:** somebody who only wanted calm menus loses the flash without knowing why. That is why 2 belongs to it.
+1. **Done on 23 December (`70455c6b1`; not yet seen on a screen): the page asks the system (P2, OT3-3070).** When the browser reports `prefers-reduced-motion`, the page writes `hit fader = false` into its defaults. A blow is still heard and still seen in the health bar. Three lines, page only, no bake, no cost; what a player has chosen in Options wins. **Risk:** somebody who only wanted calm menus loses the flash without knowing why. That is why 2 belongs to it.
 2. **A checkbox in the game's Options, beside "Subtitles" (P2, OT3-3070).** The widget exists; it needs one new text in each language and an engine bake, so after Christmas. It is in the Options window, not on the HUD.
 3. **Calmer lamps and lightning for the same players (P3, idea).** One factor in `LightController` that narrows the swing, one on the strike. A bake; the original's look stays the default.
 4. **Not proposed:** a warning at the start, a weaker flash for everybody, or a flash at low health. The look is the original's, and the HUD stays as it is.
@@ -53,7 +53,7 @@ Without Bloodmoon's file the game would use Morrowind's own picture, which is fa
 
 - The slider "Gamma" in Options works in the browser: it goes from 0.1 to 3.0 and acts at once on every tier, in the last pass. Our default is 1.2, the original's is 1.0.
 - It changes the world, not the interface (read): maps, windows and the figure in the inventory keep their brightness. So a slider pulled to black can always be pulled back.
-- Nothing to do. "Stronger colours by day" (`?daycolour=1`) takes the paleness out of the 1.2, whatever the slider says.
+- Nothing to do. "Stronger colours by day" (`daycolour`, on since 23 December) takes the paleness out of the 1.2, whatever the slider says.
 
 ## To look at
 

@@ -15,9 +15,9 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 **What of it we may say to players, with a picture or a number behind each line, and where the original still looks better: [`claims-sheet.md`](claims-sheet.md)** (15:10 UTC, builds up to `1152f3dc`).
 
-**Faces and hands in a talk: [`faces-in-a-talk.md`](faces-in-a-talk.md).** Nowhere worse than the original, except a torch in the hand indoors: `?peoplecap=1` (OT3-2871), recommended for Christmas after one look.
+**Faces and hands in a talk: [`faces-in-a-talk.md`](faces-in-a-talk.md).** Nowhere worse than the original, except a torch in the hand indoors: mended by `peoplecap` (OT3-2871), on since 23 December.
 
-**What the original still does better, and the cost of each mend: [`original-still-better.md`](original-still-better.md).** Cheapest: stronger colours by day (`?daycolour=1`, OT3-2529), one line of the page, waits for a yes.
+**What the original still does better, and the cost of each mend: [`original-still-better.md`](original-still-better.md).** Cheapest: stronger colours by day (`daycolour`, OT3-2529), on since 23 December.
 
 **Live is hotfix 13** (`541aa95e601e`, WebGPU by default); none of what follows is live. "Seen" means: somebody looked at a picture of a build of 22 or 23 December. It does not mean the maintainer has approved it.
 
@@ -53,7 +53,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 ### Merged and off, waiting for a yes
 
-`daycolour`, `suncap`, `roomshape`, `lavalight`, `peoplecap`, `rainlite`, `lowfog`, `wind`, no shadows indoors on low: each with its switch, picture pair and cost in [`christmas-look-review.md`](christmas-look-review.md), first table. **Not asked before Christmas:** `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass with `grasstint`, and on low `moonlight`, `stars`, `foam`, `volfog`.
+**On since the maintainer's yes of 23 December:** `daycolour`, `suncap`, `roomshape`, `peoplecap`, and `rainlite` on low. **Still off:** `lavalight`, `lowfog`, `wind` (measured tonight), no shadows indoors on low. Each with its switch, picture pair and cost in [`christmas-look-review.md`](christmas-look-review.md), first table. **Not asked before Christmas:** `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass with `grasstint`, and on low `moonlight`, `stars`, `foam`, `volfog`.
 
 ### Open: not on the tip
 

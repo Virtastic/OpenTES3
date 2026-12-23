@@ -38,7 +38,7 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 |---|---|---|---|---|
 | 1 | **The land ends sooner.** High drew 16,384 units on every machine; now built-in graphics get 12,288, and shadows of half the resolution. With four processor threads or fewer they start on **low**: 8,192 units, no shadows of houses, townsfolk only within 43 m | built-in graphics: Intel UHD and Iris, AMD without a card, Snapdragon | read, and the page's functions run | 12,288 as approved on 2026-12-10 because of OT3-1499 (a chip that hung); open question to the maintainer, section 6. For one player `?vd=16384` does it; `?tier=high` and `?igpucap=0` also switch on every new look and the large shadows |
 | 2 | **Grey over the middle distance.** The haze begins a few houses away, so hills behind the village lose colour. Still clearer than the original | mid, high | seen, measured above | `?volfog=0`, server: `[fx] off volfog` |
-| 3 | **Noon slightly dimmer** (the sky at about 0.9). Colours paler than the original's are not new: every tier has them today | mid and high with a separate card | worked out from the code in pass 325 and in OT3-2529 | `?daycolour=1` is built; the maintainer is asked today |
+| 3 | **Noon slightly dimmer** (the sky at about 0.9). Colours paler than the original's are not new: every tier has them today | mid and high with a separate card | worked out from the code in pass 325 and in OT3-2529 | `daycolour` is on since 23 December (the maintainer): noon is dimmed less and colours keep their strength |
 | 4 | **Darker walls close by** in the shade | mid and high with a separate card | measured above | `?ssao=0` |
 | 5 | **Green, murky water** where it was blue | mid, high | seen | nearer the original; `?uwcolor=0` |
 | 6 | **Pale tops on rocks against a low sun** (OT3-2885) | mid and high with a separate card | seen | `?pbr=0` |
@@ -92,7 +92,7 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 
 **Also visible, not looks:** archers who aim, the dead who lie still, doors that stay open, magic on friends, the figure in the inventory window on WebGPU, the land in bad weather on WebGL2 ([`differs-from-the-original.md`](differs-from-the-original.md)).
 
-**In the build but off, so not to be promised:** `daycolour`, `wind`, `lowfog`, `roomshape`, `lavalight`, `peoplecap`, `suncap`, `rainlite` (answers due today); `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass.
+**In the build but off, so not to be promised:** `wind` (measured tonight), `lowfog`, `lavalight`; `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass. **On since the maintainer's yes of 23 December, 19:40 UTC:** `daycolour`, `peoplecap`, `roomshape`, `suncap` on every setting, `rainlite` on low.
 
 **Never tell players that these were mended.** They were faults of looks that no player has had yet: the white small map, surf on the creek, the grey veil before the sky, stripes on walls, shade counted twice, grey boxes round raindrops, pink lamps, the turquoise creek, leather that shone like steel.
 

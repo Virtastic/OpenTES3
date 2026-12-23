@@ -38,7 +38,7 @@ Already live, so no Christmas news, though it is what one sees first beside the 
 
 | what | who sees it | known since |
 |---|---|---|
-| **Paler colours.** The ground's colour is 0.44 strong in the original, 0.37 in ours; the sky 0.40 against 0.35 | everybody | measured, 22 December; `?daycolour=1` is built and off, the maintainer decides |
+| **Paler colours.** The ground's colour is 0.44 strong in the original, 0.37 in ours; the sky 0.40 against 0.35 | everybody | measured, 22 December; since the yes of 23 December `daycolour` is on for everybody: ground 0.47, sky 0.37 |
 | **Leaves like punched sheet metal**, with hard edges. The original has soft, fine twigs | everybody, near trees | seen; a soft rim comes after Christmas |
 | ~~Candle flames pinkish white~~ **Mended and seen** on `65b8c54f`: golden, 254, 215, 85 (it was 254, 222, 206; low 255, 255, 95; original 255, 255, 99) | - | a little more orange than on low, no pink left (OT3-2898) |
 | **The shadow under the bridge of Seyda Neen looks very dark** beside the sunny bank | mid, high | seen. Corrected in pass 349: 24, 24, 21 on `60271e3a`, about as bright as that ground in the original (23, 21, 10); it was darker only in the build of 22 December |
@@ -61,7 +61,7 @@ Two traps in the comparison itself. **Water:** the creek changed twice since the
 
 **Seen, but leave it out:** warmer faces and lamps that warm what faces away. Both are in the pictures and nobody will notice them.
 
-**Never say:** anything that is off (`daycolour`, `wind`, `lowfog`, grass, mirrored ships, lit windows, the list in [`release-look.md`](release-look.md) section 3), or that we mended faults which no player ever had.
+**Never say:** anything that is off (`wind`, `lowfog`, grass, mirrored ships, lit windows, the list in [`release-look.md`](release-look.md) section 3), or that we mended faults which no player ever had.
 
 **The release notes** ([`../RELEASE-NOTES-2026-12-25.md`](../RELEASE-NOTES-2026-12-25.md)) go beyond this in the section "Looks": "twice the view" is half as far again (16,384 to 24,576 units); "light on the bottom, foam at the shore", "sun rays, smooth edges" and "wood, plaster and stone that stay sharp" have no picture; leaves, moonlight and the glow are missing.
 
@@ -94,11 +94,11 @@ How trees and candles look also depends on the files that go live with the relea
 
 **Measured on the test card, a whole frame of graphics time:** high outdoors 4.7 to 5.7 ms, rooms 3.5 to 4.2; low 1.6 to 1.9. `contact`, `daycolour` and `suncap` change it by less than the scatter.
 
-**Looks that are off and wait for a yes, now with pictures:**
+**Looks with a switch, and what their pictures show.** On since the maintainer's yes of 23 December, 19:40 UTC: `suncap`, `daycolour`, `peoplecap`, `roomshape` (every setting), `rainlite` (low). Off: `lavalight`, `lowfog`; `wind` waits for tonight's measurement:
 
 | switch | what the pair shows | advice |
 |---|---|---|
-| `suncap` (low, medium, built-in graphics) | snow at the Skaal village at noon: 21% of the lower half of the picture burnt to plain white today, on low and on a laptop's settings alike, none with the switch, and the snow has its texture and shadows. Balmora slightly darker, Seyda Neen the same. Medium without HDR: read, no picture. With HDR on it does nothing | **yes**, waits for the maintainer |
+| `suncap` (low, medium, built-in graphics) | snow at the Skaal village at noon: 21% of the lower half of the picture burnt to plain white today, on low and on a laptop's settings alike, none with the switch, and the snow has its texture and shadows. Balmora slightly darker, Seyda Neen the same. Medium without HDR: read, no picture. With HDR on it does nothing | **yes** |
 | `daycolour` | sky bluer (colour strength 0.32 to 0.37), ground richer (0.41 to 0.47, original 0.44), pale stone does not glare. The room gets 8% darker | **yes** |
 | `peoplecap` | the torch in the hand shows its wood and flames instead of one pale yellow patch. The wall beside it was a fifth darker, partly flicker | **yes** |
 | `indoorshadow=0` (low) | no difference to be seen in two rooms; 0.1 ms of graphics time | yes, for what it saves |

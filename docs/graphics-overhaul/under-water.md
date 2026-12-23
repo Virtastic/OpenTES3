@@ -13,7 +13,7 @@ OT3-1065, notes only, 2026-12-23, 17:30 UTC. Code of `8357ca905`. Replaces the "
 
 ## 1. What one sees, in the order of the eye
 
-**Seen on 23 December** (`65b8c54f`, s2215, WebGPU, high, five pictures): rows 1 and 2 are true. Open water in the creek at noon 76, 49, 28 (computed below: 82, 48, 24). By the docks the whole picture is 71, 65, 62 at noon, 45, 41, 39 at 9:00 and 33, 32, 29 in rain. Both mends (`7a8a1c5ee`, `e806d2908`) go into the build of that night; the same five pictures play again on it. Expected in the creek: 33, 48, 24.
+**Seen on 23 December** (`65b8c54f`, s2215, WebGPU, high, five pictures): rows 1 and 2 are true. Open water in the creek at noon 76, 49, 28 (computed below: 82, 48, 24). By the docks the whole picture is 71, 65, 62 at noon, 45, 41, 39 at 9:00 and 33, 32, 29 in rain. Both mends (`7a8a1c5ee`, `e806d2908`) go into the build of that night; the same five pictures play again on it, without the stronger colours (`daycolour=0`), so that the figures here hold. Expected of open water in the creek at noon: 41, 56, 32 on the picture (33, 48, 24 below is the colour of the fog alone).
 
 | # | what | tiers | how sure | mend | cost a frame |
 |---|---|---|---|---|---|

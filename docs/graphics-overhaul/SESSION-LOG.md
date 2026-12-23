@@ -3624,3 +3624,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Not done, on purpose:** the cell reader and the count of pieces were taken out of the queue; the Clockwork City, the caves and the glacier wait for January.
 - **Pictures:** `roughsea` yes on high and medium in an ash storm; `laptopcap` yes; `shadowedge` (s2226) shows the edge jumping back, as before finding 2162, which this build does not have.
 - **From now on only the look of the release:** s2226 and the dives on the final build, `claims-sheet.md`, and one page of what a player sees on each setting.
+
+## 2026-12-23, 19:45 UTC: the maintainer's yes, carried out (page: branch ot3-fan-looks-on; notes: ot3-fan-gfx1065-p348)
+
+- **On for low, laptop, medium and high:** `daycolour`, `peoplecap`, `roomshape`, `suncap`. **On for low:** `rainlite`. One commit each, page only; no shader or prepared list changes except the water of low in rain, whose shaders are baked.
+- **`roomshape` on medium** has no picture. Read: `configureAmbient` has one path for every setting; what differs is only what metal mirrors, which medium does not draw.
+- **Also:** no red flash for whoever's computer asks for reduced motion (OT3-3070); Brave no longer lands on low by chance (OT3-3356).
+- **Pictures that compare** (`light-looks.mjs`, the dives of s2215) name the new switches as off, so a pair still shows one change and the limits of `under-water.md` still hold.
+- **Still off:** `lowfog`, `lavalight`, and `wind`, which waits for tonight's measurement on low.

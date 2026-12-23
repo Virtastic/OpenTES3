@@ -12,7 +12,7 @@ OT3-1065, for the release notes, 2026-12-23. One page: what is **on by default**
 | **Medium** | rare: Firefox on a machine with fewer than 8 threads and a separate card. Chrome never picks it |
 | **High** | a separate graphics card or an Apple computer, 8 GB or more (Firefox: 8 threads or more) |
 
-Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadows to 44 m. A browser that hides the name of the graphics gets high **without** glow and eyes that adapt; if it has no WebGPU either, it sees 16,384 units far and gets no haze, materials or soft shade. Brave may land on low or high by chance (OT3-3356).
+Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadows to 44 m. A browser that hides the name of the graphics gets high **without** glow and eyes that adapt; if it has no WebGPU either, it sees 16,384 units far and gets no haze, materials or soft shade. Brave hides its graphics card: it gets the view and the shadows of the live build, and no longer low by chance (OT3-3356).
 
 ## What is on
 
@@ -33,6 +33,12 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 | How far one sees, in units (was 16,384 on high) | 8,192 | **12,288, less than before** | 12,288 | **24,576, more than before** | seen on low, medium and high |
 | Shadows of people | 7 m | 58 m | 44 m | 58 m | read |
 | Shadows of houses and trees | - | yes, coarser | yes | yes | seen |
+| Skies are bluer, moss is greener | yes | yes | yes | yes | seen on low, medium and high |
+| A torch no longer bleaches whoever holds it, indoors | yes | yes | yes | yes | seen on high |
+| In tombs one can make out walls and corners | yes | yes | yes | yes | seen on low and high; medium runs the same lines of the engine (read) |
+| Snow on Solstheim no longer burns to plain white at noon | yes | yes | only without HDR | only without HDR | seen on low and on a laptop's settings |
+| Fewer drop rings on the sea in rain (it saves time, nobody misses them) | yes | - | - | - | seen |
+| No red flash when hit, if the computer asks for reduced motion | yes | yes | yes | yes | read and tested, no picture |
 | Friends drawn far away, at most | 8 | 24 | 24 | 256 | measured on low |
 
 **In the build, no picture yet, so not for the notes:** larger moons (all), more small stars (all but low), sharper clouds at the horizon, chimney smoke in the light of the hour, light on the bottom, foam in a storm, sun rays (high), smoother edges (high), soft shade in corners (medium, high), people who stretch and look around, clean ghosts, sun on the water in Mournhold.
@@ -40,16 +46,11 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 
 ## What is off and waits for the maintainer
 
-Not in the notes unless the answer is yes. Each is one word in the page.
+The maintainer said yes to stronger colours, the torch, the tombs, the snow and the lighter rain on 23 December, 19:40 UTC: they are in the table above. Left:
 
 | switch | who would see it | in words for players |
 |---|---|---|
-| `suncap` | low, laptop, medium without HDR | "Snow on Solstheim no longer burns to plain white at noon." |
-| `daycolour` | all | "Skies are bluer and moss is greener." |
-| `peoplecap` | all | "A torch no longer bleaches whoever holds it." |
-| `roomshape` | all (advice: high yes, low a matter of taste) | "In tombs you can make out walls and corners." |
-| `wind` | all | "Leaves and reeds move in the wind." |
-| `rainlite` | low | nothing to tell: it only saves time |
+| `wind` | low first, if tonight's measurement allows it | "Leaves and reeds move in the wind." |
 | no shadows of people indoors | low | nothing to tell: it only saves time |
 
 **Off and not asked for Christmas:** `lowfog` (judged no), `lavalight`, grass, ships mirrored in the water, lit windows, `shore`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`.
