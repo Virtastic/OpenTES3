@@ -23,7 +23,8 @@ import { HostileWorld, Soul, differ, fence, nap } from './hostileworld';
 
 const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
 const skip = MW ? false : 'no retail data (OMW_MWDATA)';
-const N = 10, HOME = 'balmora, guild of fighters';
+/** How many at once (firsthourfifty.test.ts plays fifty). */
+const N = (globalThis as { strangerCount?: number }).strangerCount ?? 10, HOME = 'balmora, guild of fighters';
 type J = Record<string, unknown>;
 type Ref = { index: number; file: number; key: string; cell: string };
 const lc = (s: string | undefined): string => (s ?? '').toLowerCase();
@@ -259,7 +260,7 @@ const bless = async (u: Soul, name: string): Promise<void> => {
 type Verdict = { place: string; quests: string[]; left: string[]; steps: number; talks: number; kills: number; takes: number; wait: number; slowest: number; wrong: string[] };
 const report: Verdict[] = [];
 
-for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each at another step, and everybody there killed by somebody else first`, { skip }, async () => {
+for (const [place, ids] of PLACES) test(`${place}: ${N === 10 ? 'ten' : N} strangers at once, each at another step, and everybody there killed by somebody else first`, { skip }, async () => {
   const on: { p: HPlan; at: Body[] }[] = [], left: string[] = [];
   for (const id of ids.split(' ')) { const p = plans.find((x) => x.id === id), x = p && path(p, left); if (x) on.push(x); else left.push(id); }
   assert.ok(on.length, `${ids}: no plan plays`);
@@ -269,7 +270,7 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
   const butcher = new Soul(world, `Butcher${letter}`);
   const us = Array.from({ length: N }, (_, i) => {
     const x = on[i % on.length]!, k = Math.floor(i / on.length) % x.p.steps.length;
-    return { u: new Soul(world, `Guest${letter}${String.fromCharCode(65 + i)}`), ...x, k, v: x.at[k]!.clone(), took: new Set<string>(), robbed: new Set<string>() };
+    return { u: new Soul(world, `Guest${letter}${N > 26 ? String.fromCharCode(65 + Math.floor(i / 26)) : ''}${String.fromCharCode(65 + i % 26)}`), ...x, k, v: x.at[k]!.clone(), took: new Set<string>(), robbed: new Set<string>() };
   });
   await butcher.create(HOME);
   for (const x of us) {
