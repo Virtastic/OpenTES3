@@ -11479,7 +11479,8 @@ do
     check('the stretch is capped at MAX_HOLD_S', s.holdS == 1.5)
   end
   check('onUpdate routes use through strike.hold', av:find('strike.hold(useLatch or strike.pressed(input), body, core.getRealTime())', 1, true) ~= nil)
-  check('mpAvatarInput feeds strike.input', av:find('strike.input(pressed, core.getRealTime())', 1, true) ~= nil)
+  check('mpAvatarInput feeds strike.input', av:find('strike.input(pressed, core.getRealTime(), timed and data.simMs / 1000 or nil, math.floor(data.flags / 64) % 4,', 1, true) ~= nil
+    and av:find('strike.aimFor(core.getRealTime()) or ctl', 1, true) ~= nil)
 end
 
 -- ====================================== a fall this engine measured reaches the claim
@@ -32689,6 +32690,7 @@ print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
 dofile('./wasm-build/lua-tests/slowview.lua').checks(check)
 dofile('./wasm-build/lua-tests/slowfriends.lua').checks(check)
+dofile('./wasm-build/lua-tests/badlinefight.lua').checks(check)
 dofile('./wasm-build/lua-tests/otherplayers.lua').checks(check)
 dofile('./wasm-build/lua-tests/framecost.lua').musicChecks(check)
 do

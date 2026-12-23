@@ -59,6 +59,7 @@ strike.MAX_HOLD_S, strike.START_WAIT_S = 1.5, 2.0
 -- next swing needs a new press.
 function strike.die(useBit)
     strike.pending, strike.windupAt, strike.down, strike.spent = false, nil, useBit == true, useBit == true
+    strike.nxt, strike.gap, strike.aim, strike.shot = nil, false, nil, nil
 end
 -- OT3-1063 finding 429: THE ATTACK IS THE ONE THE PLAYER CHOSE. Input bits 6-7: 1 chop, 2 slash, 3 thrust.
 -- controls.use is the engine's AttackType (Any 1, Chop 2, Slash 3, Thrust 4), and Any on a body without AI
@@ -77,26 +78,66 @@ function strike.toolInHand()
     end)
     return ok and tool == true
 end
-function strike.input(useBit, now)
+-- Finding 1927: HOW LONG IS THE OWNER'S TIME, NOT THE LINE'S. A press and its release that a stalled line lets
+-- through together were a full blow of no strength (an arrow that fell short), and of two blows let through
+-- together the first was lost. `sim` = the seconds the owner's game ran since their last input (nil: an
+-- untimed one, then the clock here). A press that finds the last blow still under way waits for its turn in
+-- `nxt`, one at most, and only when the owner began it NEXT_S after the one before: clicks faster than any
+-- weapon strikes are one blow, as in their own game.
+-- `aim` = the input's { yaw, pitch }: a blow struck later than its release came goes where the owner aimed
+-- then, not where they look by now (strike.aimFor).
+strike.NEXT_S, strike.AIM_S = 0.5, 0.25
+function strike.input(useBit, now, sim, kind, aim)
+    strike.clock = (strike.clock or 0) + (sim or 0)
     if not useBit then strike.spent = false end
     if useBit and not strike.down then
-        strike.down, strike.pressAt, strike.pending, strike.windupAt = true, now, not strike.toolInHand(), nil
-        strike.deadline = now + strike.START_WAIT_S
+        local tool = strike.toolInHand()
+        local apart = sim and strike.pressSim and strike.clock - strike.pressSim >= strike.NEXT_S
+        strike.down = true
+        if strike.pending and not tool and (apart or strike.nxt) then
+            strike.nxt = { pressAt = now, pressSim = strike.clock, deadline = now + strike.START_WAIT_S, kind = kind }
+        else
+            strike.pressAt, strike.pressSim, strike.pending, strike.windupAt = now, strike.clock, not tool, nil
+            strike.deadline, strike.nxt, strike.gap, strike.aim = now + strike.START_WAIT_S, nil, false, nil
+        end
     elseif not useBit and strike.down then
         strike.down = false
-        strike.holdS = math.min(strike.MAX_HOLD_S, now - strike.pressAt)
+        local n = strike.nxt or strike
+        n.aim, n.upAt = aim, now
+        n.holdS = math.min(strike.MAX_HOLD_S, sim and strike.clock - (n.pressSim or strike.clock) or now - n.pressAt)
     end
+    if useBit and kind then (strike.nxt or strike).kind = kind end -- the attack the button is held for
+end
+-- Where the body aims while it strikes a blow whose release is past; nil = where the owner looks now.
+function strike.aimFor(now)
+    if strike.shot and now < strike.shot.till then return strike.shot.aim end
+    if strike.pending and not strike.gap and (strike.nxt or not strike.down) then return strike.aim end
 end
 -- `want` is what the raw input says this frame; returns whether use stays held.
 function strike.hold(want, body, now)
     if strike.spent then return false end
     if not strike.pending then return want end
+    if strike.gap then -- finding 1927: the blow before this one has to leave the wind-up first
+        if body == 'windup' and now < strike.deadline then return false end
+        strike.gap = false
+        return false
+    end
     if body == 'windup' and not strike.windupAt then strike.windupAt = now end
-    if strike.down then return true end
+    if strike.down and not strike.nxt then return true end
     if not strike.windupAt then
         if now < strike.deadline then return true end -- not started yet: keep pressing
     elseif now - strike.windupAt < strike.holdS then
         return true -- wind up as long as the owner did
+    end
+    -- the arrow leaves, and the blade meets its mark, a moment after the hand lets go
+    strike.shot = strike.aim and now - strike.upAt > 0.05 and { aim = strike.aim, till = now + strike.AIM_S } or nil
+    local n = strike.nxt
+    if n then
+        strike.nxt, strike.gap, strike.aim, strike.upAt = nil, true, n.aim, n.upAt
+        strike.pressAt, strike.pressSim, strike.windupAt = n.pressAt, n.pressSim, nil
+        strike.deadline, strike.holdS, strike.kind = n.deadline, n.holdS or 0, n.kind or strike.kind
+        strike.pending = strike.down or now < n.deadline
+        return false
     end
     strike.pending = false
     return want
@@ -566,7 +607,7 @@ return guard.script({
                 else
                     dn.holdDowned()
                     segs, owed, jumpDue = {}, 0, nil
-                    useLatch, strike.pending = false, false -- finding 425: a tap while down is no swing at the revive
+                    useLatch, strike.pending, strike.nxt = false, false, nil -- finding 425: a tap while down is no swing at the revive
                     stop()
                     return
                 end
@@ -666,12 +707,13 @@ return guard.script({
             self.controls.movement = moveAxis
             self.controls.sideMovement = sideAxis
             local curYaw = self.rotation:getYaw()
-            self.controls.yawChange = shortestArc((ctl.yaw or curYaw) - curYaw)
+            local aim = strike.aimFor(core.getRealTime()) or ctl -- finding 1927
+            self.controls.yawChange = shortestArc((aim.yaw or curYaw) - curYaw)
             -- PITCH TOO. The input has always carried it (radians, same scale as the pose) and
             -- the avatar never applied it, so it aimed level: an arrow at a cliff-top archer, or
             -- a swing at a rat underfoot, went out flat no matter where the owner was looking.
             local curPitch = self.rotation:getPitch()
-            self.controls.pitchChange = (ctl.pitch or curPitch) - curPitch
+            self.controls.pitchChange = (aim.pitch or curPitch) - curPitch
             self.controls.run = bit(ctl.flags, 0)
             self.controls.sneak = bit(ctl.flags, 1)
             if placed then
@@ -1054,8 +1096,9 @@ return guard.script({
             if bit(data.flags, 2) and not timed then jumpLatch = true end
             local pressed = strike.pressed(data)
             if pressed and not strike.spent then useLatch = true end
-            strike.input(pressed, core.getRealTime())
-            if pressed then strike.kind = math.floor(data.flags / 64) % 4 end
+            if strike.nxt and not bit(data.flags, 4) then strike.nxt, strike.down = nil, false end -- the weapon is away: no blow waits (finding 431)
+            strike.input(pressed, core.getRealTime(), timed and data.simMs / 1000 or nil, math.floor(data.flags / 64) % 4,
+                { yaw = data.yaw, pitch = data.pitch })
         end,
     },
 })
