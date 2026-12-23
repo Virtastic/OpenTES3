@@ -9079,14 +9079,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 #omw-chat .feed .ln.c-server.gone{ opacity:0; }
 #omw-chat .feed .ln.c-server.shut{ display:none; }
 /* active (Enter): the feed becomes a real window with scrollback + the compose bar below it */
-#omw-chat.active{ pointer-events:auto; }
-#omw-chat.active .feed{ height:250px; overflow-y:auto; justify-content:flex-start;
+#omw-chat.active{ pointer-events:auto;
+  /* Finding 1940: never higher than the screen above it; the feed gives way, its lines scroll. */
+  max-height:calc(100vh - 22px - var(--omw-hud-reserve-b, 84px)); }
+#omw-chat.active .feed{ height:250px; min-height:0; overflow-y:auto; justify-content:flex-start;
   border-bottom:none; box-shadow:inset 0 0 0 1px var(--mw-frame-outer, #0d0a06), 0 8px 30px rgba(0,0,0,.6);
   scrollbar-width:thin; }
 #omw-chat.active .ln{ opacity:1; }
-#omw-chat .bar{ display:none; flex-direction:column; border-top:1px solid var(--mw-frame-lo, #2e2416); }
+#omw-chat .bar{ display:none; flex:none; flex-direction:column; border-top:1px solid var(--mw-frame-lo, #2e2416); }
 #omw-chat.active .bar{ display:flex; }
-#omw-chat .chans{ display:flex; gap:2px; padding:6px 8px 0; border-bottom:1px solid var(--mw-frame, #6e5a3a); margin:0 8px; padding-left:0; padding-right:0; }
+#omw-chat .chans{ display:flex; flex-wrap:wrap; gap:2px; padding:6px 8px 0; border-bottom:1px solid var(--mw-frame, #6e5a3a); margin:0 8px; padding-left:0; padding-right:0; }
 #omw-chat .chan{ padding:3px 12px 2px; cursor:pointer; font-size:15px; letter-spacing:.03em;
   text-transform:capitalize; color:var(--faint); }
 #omw-chat .chan:hover{ color:var(--ink); }
@@ -9108,7 +9110,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 #omw-chat .chan.on[data-c="fellowship"]{ color:var(--c-fellowship); }
 #omw-chat .chan.on[data-c^="f:"]{ color:var(--c-faction); }
 #omw-chat .r2{ display:flex; align-items:center; gap:7px; padding:7px 8px 8px; }
-#omw-chat .clab{ font-size:15px; white-space:nowrap; color:var(--muted); }
+#omw-chat .clab{ max-width:45%; overflow:hidden; text-overflow:ellipsis; font-size:15px; white-space:nowrap; color:var(--muted); }
 #omw-chat input.wto, #omw-chat input.tx, #omw-social .addrow input{ font:inherit; font-size:16px;
   background:var(--mw-fill-sunken, rgba(0,0,0,.55)); border:1px solid var(--mw-frame-lo, #2e2416); border-radius:0;
   border-right-color:rgba(163,138,92,.45); border-bottom-color:rgba(163,138,92,.45); }
