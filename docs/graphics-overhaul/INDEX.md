@@ -9,6 +9,8 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 **What most laptops really get (high with limits, not medium), who lands on which tier, and the numbers worth changing: [`what-most-laptops-get.md`](what-most-laptops-get.md)** (pass 359).
 
+**Rain, thunder, ash and blight on those laptops, with friends, and what to mend first in January: [`weather-on-most-laptops.md`](weather-on-most-laptops.md)** (pass 360).
+
 **What of it we may say to players, with a picture or a number behind each line, and where the original still looks better: [`claims-sheet.md`](claims-sheet.md)** (15:10 UTC, builds up to `1152f3dc`).
 
 **Faces and hands in a talk: [`faces-in-a-talk.md`](faces-in-a-talk.md).** Nowhere worse than the original, except a torch in the hand indoors: `?peoplecap=1` (OT3-2871), recommended for Christmas after one look.

@@ -56,7 +56,7 @@ Every picture pair so far was taken in clear weather, apart from the ones about 
 | 1 short shadows, 4 sunlight on low | no | the sun is as strong as in clear weather |
 | 3 people's shadows indoors, 5 rain rings | no | indoors; rain only |
 
-**`daycolour` has no cloudy pair.** I would still say yes to it if the clear pair pleases: the change is small and goes the same way. If one more picture is wanted: `docks-noon` once in cloudy weather.
+**Seen since (18:47 UTC, `cloudyday`, high and medium): it works in cloudy weather too, a yes.** Before that: `daycolour` has no cloudy pair. I would still say yes to it if the clear pair pleases: the change is small and goes the same way. If one more picture is wanted: `docks-noon` once in cloudy weather.
 
 **Corrected:** the strongest picture of the white wall (s2189, low) was itself taken with the sky about six tenths of the way to cloudy (measured from its colours). So that wall is what most newcomers on low see, not a rare case.
 
@@ -107,7 +107,7 @@ For the first two a draft is ready (`ot3-1065-s2009-cloudyday.diff` in `~/opente
 
 | # | change | tiers | cost a frame | risk | when |
 |---|---|---|---|---|---|
-| 1 | **Haze that begins earlier** (`?lowfog=1`, OT3-2742) | low | 0: a few additions (read) | milky in cloudy weather; near walls in Balmora washed out | **Christmas.** One line of the page after a yes this evening |
+| 1 | **Haze that begins earlier** (`?lowfog=1`, OT3-2742) | low | 0: a few additions (read) | milky in cloudy weather; near walls in Balmora washed out | **Seen at 18:39 UTC: not for Christmas.** The village turns milky under clouds. January, starting no nearer than 3,072 units |
 | 2 | **Wind in the plants** (`?wind=1`, OT3-1253) | all | graphics 0.1 to 0.15 ms on mid and high (estimate); low is timed today | rubber trees; whether shadows swing along is not in the film | **Christmas.** One line of the page after a yes to the films, about 16:50 |
 | 3 | **Stronger colours by day** (`?daycolour=1`, OT3-2529) | all | 0 or less (read) | pale walls and white haze glare a little more on mid and high | **Christmas.** One line of the page after a yes, about 15:10 |
 | 4 | **Lit windows at night** (OT3-1245) | all | a few operations on panes, at most 52 small draws (computed) | wrong panes glow; day must stay as it is | **After Christmas**, step 2 of the new engine. The list and the rules exist, nothing is built. A way on today's engine exists, but Balmora's amber panes stay dark in it ([`towns-at-night.md`](towns-at-night.md), section 3) |

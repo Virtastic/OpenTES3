@@ -3609,3 +3609,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Pictures `midnote`** (s2005, WebGPU): laptop settings in order; moonlight shadows clear on laptop and medium; haze faint on medium; OT3-3353 judged, not taken.
 - **Laptop nights** (`towns-at-night.md`): a quarter darker than medium's, but brighter than the original's except in the moon's shade (computed).
 - **Still open:** `roughsea`, `s2226`, `lowfog`, and the five dives on the final build against 33, 48, 24.
+
+## 2026-12-23, 18:55 UTC: pass 360, bad weather on laptops (branch ot3-fan-gfx1065-p348)
+
+- **New:** [`weather-on-most-laptops.md`](weather-on-most-laptops.md). Ten minutes in rain, thunder, ash and blight with friends; eight things ranked for January. Filed: OT3-3384 (storms are drawn to 12,288 units, the fog ends at 2,458 or less) and OT3-3385 (rain stops halfway to thunder).
+- **Answered:** the four refused draws of `weather2` on high under WebGL 2 are finding 1682, mended in `8eea80528`, not yet run in the game.
+- **Pictures `lowfog`:** no for Christmas, against my earlier yes. **`cloudyday`:** `daycolour` a yes in cloudy weather, high and medium.
+- **Corrected:** shared lightning (OT3-1693) was never merged; `476509f45` holds only the draft.
+- **Still open:** `roughsea`, `s2226`, and the five dives on the final build against 33, 48, 24.
