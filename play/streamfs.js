@@ -73,11 +73,25 @@
   const START_SPARE = 24, START_LIMIT = 96;
   let startMax = 0;
   const lruMax = () => Math.max(LRU_MAX, startMax);
-  const evict = () => { while (S.cache.size > lruMax()) { S.cache.delete(S.cache.keys().next().value); ST.evictions++; } }; // the oldest
+  // Finding 1663: ON A LOW-MEMORY DEVICE A PIECE THAT IS IN THE DEVICE'S STORE IS READ BY THE PART. The 48 pieces do not
+  // hold what one place reads: a cell border read up to 28 of them back from the disk, 2 MB each, with the game stopped,
+  // for files of 20 KB. A part is 512 KB: a quarter of the wait, and four times as many places in the same memory.
+  // Only once the game runs (started()): the start reads whole files. Not in the store: the whole piece, as ever.
+  // ?part=0 = off, ?part=128|256|1024 (KB) for one boot, on any tier. Parts lie in S.cache under their piece's key + '/n'.
+  const PART_SET = /[?&]part=(\d+)/.exec(_q), PART_KB = PART_SET ? +PART_SET[1] : 512;
+  const PART = [128, 256, 512, 1024].includes(PART_KB) && PART_KB * 1024 < CHUNK && CHUNK % (PART_KB * 1024) === 0 ? PART_KB * 1024 : 0;
+  const heldPieces = () => S.cache.size - S.parts * (1 - PART / CHUNK); // in pieces of CHUNK
+  const evict = () => { // the oldest
+    while (heldPieces() > lruMax()) {
+      const k = S.cache.keys().next().value;
+      S.cache.delete(k); if (/\/\d+$/.test(k)) S.parts--;
+      ST.evictions++;
+    }
+  };
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
+  const S = { parts: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -455,7 +469,7 @@
       }
       async function opfsGet(pkey, start, end, chunk) {
         const f = await opfsFile(pkey);
-        const i = start / chunk;
+        const i = Math.floor(start / chunk); // a part of it too (finding 1663)
         if (!f || i >= f.flags.length || !f.flags[i]) return undefined;
         const b = new Uint8Array(end - start);
         try { if (f.h.read(b, { at: start }) === b.length) return b; } catch (err) { /* a miss */ }
@@ -1068,6 +1082,22 @@
             + ' frames=' + f + ' cells=' + Atomics.load(ctrl, 11) + m.tail] }) }).catch(() => {});
         }, 1000);
       }
+      // Finding 1663: a part of a piece, from this device's store or not at all (0 bytes: the page reads the piece). One
+      // that is being fetched is not here, and must not give way to this: the page's next read joins it.
+      async function readPart(m) {
+        const gen = m.gen;
+        Atomics.store(ctrl, 5, gen); // picked up
+        let buf;
+        if (!pfFlight.has('https://sfs.chunk/' + encodeURIComponent(m.pkey) + '/' + Math.floor(m.start / m.chunk) * m.chunk)) {
+          wants(1);
+          try { buf = await opfsGetInTime(m.pkey, m.start, m.end, m.chunk); } finally { wants(-1); }
+        }
+        if (gen > Atomics.load(ctrl, 6)) {
+          if (buf) data.set(buf, 0);
+          ctrl[1] = buf ? buf.length : 0;
+          Atomics.store(ctrl, 0, gen);
+        }
+      }
       onmessage = async (e) => {
         const m = e.data;
         if (m.bite) {
@@ -1077,6 +1107,7 @@
           return;
         }
         if (m.own) { gameRead(m); return; }
+        if (m.part) { readPart(m); return; }
         if (m.prefetch) { prefetchFiles(m); return; }
         if (m.soon) { readSoon(m); return; }
         if (m.texDir) {
@@ -1403,14 +1434,53 @@
     return out;
   }
 
+  // Finding 1663: the part of a piece that holds pos, from memory or from the device's store; null: read the piece.
+  function partSync(src, whole, cs, ce, pos) {
+    if (S.slots.length) slotsDone();
+    if (S.cache.has(whole) || S.slots.some((s) => s.key === whole)) return null;
+    const i = Math.floor((pos - cs) / PART), start = cs + i * PART, end = Math.min(start + PART, ce), key = whole + '/' + i;
+    const hit = S.cache.get(key);
+    if (hit) {
+      S.cache.delete(key); S.cache.set(key, hit);
+      ST.hits++;
+      return hit;
+    }
+    if (S.stoppedAt !== null || S.noWorker || !isUp()) return null; // the piece's read knows what to do then
+    const t0 = performance.now(), gen = ++generation;
+    ST.reading = whole;
+    tell({ part: 1, pkey: src.pkey, start, end, chunk: CHUNK, gen });
+    while (Atomics.load(S.ctrl, 0) !== gen) {
+      const stopped = workerStopped(t0);
+      if (!stopped && !(Atomics.load(S.ctrl, 5) < gen && performance.now() - t0 > ACK_MS)) continue;
+      // As in fetchChunkSync: not waited for again until it counts again. The piece's read, next, does without it.
+      Atomics.store(S.ctrl, 6, gen);
+      S.stoppedAt = Atomics.load(S.ctrl, 7);
+      if (stopped && Atomics.load(S.ctrl, 5) >= gen) ST.stopped = (ST.stopped || 0) + 1; else ST.unacked = (ST.unacked || 0) + 1;
+      ST.stallMs += performance.now() - t0; ST.reading = null;
+      return null;
+    }
+    const n = S.ctrl[1], waited = performance.now() - t0;
+    ST.reading = null;
+    if (n !== end - start) { ST.stallMs += waited; return null; }
+    const part = new Uint8Array(n);
+    part.set(S.data.subarray(0, n));
+    ST.misses++; ST.stallMs += waited; ST.parts = (ST.parts || 0) + 1; ST.bytes += n;
+    missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, whole.slice(0, whole.lastIndexOf(':')), start, n, S.pfSeen.has(whole) ? 1 : 0]);
+    if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
+    S.lastMiss = null; // no walk through the file for the network's read-ahead to follow
+    S.cache.set(key, part); S.parts++; evict();
+    return part;
+  }
+
   function readSync(src, keyPrefix, size, buffer, offset, length, position) {
     let done = 0;
     while (done < length && position + done < size) {
       const pos = position + done;
       const cs = Math.floor(pos / CHUNK) * CHUNK;
       const ce = Math.min(cs + CHUNK, size);
-      const chunk = fetchChunkSync(src, keyPrefix + ':' + cs, cs, ce, size, pos, length - done);
-      const within = pos - cs;
+      const part = S.partsOn && src.pkey ? partSync(src, keyPrefix + ':' + cs, cs, ce, pos) : null;
+      const chunk = part || fetchChunkSync(src, keyPrefix + ':' + cs, cs, ce, size, pos, length - done);
+      const within = part ? (pos - cs) % PART : pos - cs;
       const n = Math.min(length - done, chunk.length - within);
       if (n <= 0) break;
       buffer.set(chunk.subarray(within, within + n), offset + done);
@@ -1648,7 +1718,7 @@
       if (on && !S.stillTold) { S.stillTold = true; tell({ still: line() }); }
     },
 
-    stats() { return Object.assign({ cached: S.cache.size, lruMax: LRU_MAX }, ST); },
+    stats() { return Object.assign({ cached: Math.ceil(heldPieces()), lruMax: LRU_MAX }, ST); },
     // OT3-648: the misses that ended at or after `since` (performance.now() ms), oldest first.
     missLog(since) { const t = +since || 0; return missLog.filter((m) => m[0] + m[1] >= t); },
 
@@ -1841,7 +1911,7 @@
         // Into the LRU in arrival order while it has room (the content files come first in `items`),
         // under the key readSync looks up. What does not fit stays in the store.
         S.preloads.set(id, (d) => {
-          if (d.buf && S.cache.size < lruMax() - 8) { S.cache.set(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
+          if (d.buf && heldPieces() < lruMax() - 8) { S.cache.set(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
           delete d.buf;
           if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { clearTimeout(timer); end(d); } });
         tell({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
@@ -1968,12 +2038,12 @@
     },
     record(on) { if (on) S.rec = S.rec || new Set(); else if (S.rec) { S.recDone = S.rec; S.rec = null; } },
     /** Finding 925: the game has started (index.html, the loading screen goes): the content files' room is given back. */
-    started() { startMax = 0; evict(); },
+    started() { startMax = 0; S.partsOn = PART > 0 && (LRU_MAX <= 48 || !!PART_SET); evict(); },
     /** Finding 1210: the page is going away (index.html, pagehide): the memory of every piece is given back now, not at
      *  the browser's next collection. A page the browser brings back reads what it needs again. */
     release() {
       const held = [...S.cache.values()];
-      S.cache.clear();
+      S.cache.clear(); S.parts = 0;
       for (const s of S.slots) if (s.key) tell({ bite: s.gen, drop: 1 });
       S.slots = [];
       if (S.worker) {
