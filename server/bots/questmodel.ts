@@ -309,10 +309,11 @@ export class ModelClient {
       case 'WorldKillCount': me.dead[lc(v['refId'])] = Number(v['count']); this.state['killCountOf'] = `${lc(v['refId'])}=${Number(v['count'])}`; break;
       case 'ActorDeath': { const k = keyOf(v['ref']); if (k) { this.deadRefs.add(k); this.version++; } break; }
       case 'ActorRevive': { const k = keyOf(v['ref']); if (k) { this.deadRefs.delete(k); this.version++; } break; }
-      case 'ObjectEnabled': { const k = keyOf(v['ref']); if (k) { const s = this.offRefs.get(String(v['cellKey'])) ?? new Set(); if (v['enabled'] === false) s.add(k); else s.delete(k); if (v['revive'] === true) this.deadRefs.delete(k); this.offRefs.set(String(v['cellKey']), s); this.version++; } break; }
+      case 'ObjectEnabled': { const k = keyOf(v['ref']); if (k) { const s = this.offRefs.get(String(v['cellKey'])) ?? new Set(); if (v['enabled'] === false) s.add(k); else { s.delete(k); this.stands(k); } if (v['revive'] === true) this.deadRefs.delete(k); this.offRefs.set(String(v['cellKey']), s); this.version++; } break; }
       case 'WorldCellState': case 'CellSnapshotReplace': {
         const cell = String(v['cellKey']);
         this.offRefs.set(cell, new Set([...((v['disabled'] ?? []) as string[]), ...((v['deleted'] ?? []) as string[])]));
+        for (const k of (v['enabled'] ?? []) as string[]) this.stands(k);
         const here = new Set((this.w.data.inCell.get(cell) ?? []).map((b) => b.refKey!));
         for (const k of here) this.deadRefs.delete(k);
         for (const k of (v['deaths'] ?? []) as string[]) this.deadRefs.add(k);
@@ -697,6 +698,8 @@ export class ModelClient {
       }
     }
   }
+  /** The server says so, whatever this page's own Startup hid. */
+  private stands(refKey: string): void { const rec = this.w.data.recOf(refKey); if (rec) this.offIds.delete(rec); }
   private show(id: string, on: boolean, self: string | null): void {
     if (on) this.offIds.delete(id); else this.offIds.add(id);
     this.version++;

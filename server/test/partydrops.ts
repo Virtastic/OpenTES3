@@ -30,6 +30,8 @@ const SIDES = new Set(['colonyside']);
 /** What each picks up for themselves on the way, and nobody has lines for them without: the note at Tharsten's trial, and the band on
  *  Barilzar's body, which is no step of the plan (the server owes it to everybody who holds the death: core/questloot.ts). */
 const OWN_COPY = new Set(['bk_bmtrial_unique', 'mazed_band']);
+/** Places only a script of the player's own quest leads into. */
+const SEALED = /^(solstheim, mortrag glacier|sotha sil,)/i;
 const AWAY = { cell: 'balmora, council club', pos: [0, 0, 0] as [number, number, number] };
 
 /** What a script of the game does between two steps, or a quest played before, and no plan says: commands of the model,
@@ -39,6 +41,8 @@ const BEFORE: Record<string, Record<number, string[]>> = {
   bm_skaalattack: { 40: ['gvar:skaalattack:4'] },
   // Falx Carius's officer is one or the other (the game rolls it).
   bm_smugglers: { 45: ['gvar:luciuschosen:0'] },
+  // luciusscript: he has walked up to them and had his say about the captain (each player's own page runs it).
+  bm_cariusgone: { 10: ['gvar:luciuschosen:2'] }, // his greeting ends in Goodbye from then on: Gaea has the next line
   // The trial comes after the stones: Tharsten speaks of nothing else before them.
   bm_trial: { 10: ['quest:bm_stones:100'] },
   // The bride's presents: whoever was credited past Savile Imayn's two questions buys their own for her, as she asks.
@@ -85,10 +89,14 @@ export function carniusRoad(all: Plan[]): Plan[] {
   });
 }
 
-export type Table = { world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean): Promise<string[]>; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
+/** One quest of a line, or the part of it between two stages. */
+export type Leg = { id: string; from?: number; to?: number };
+export type Table = { lineAlone(line: Leg[]): Promise<string[]>; joinsLate(line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }>;
+  threeFriends(line: Leg[], how: 'drops' | 'leader leaves', at?: number): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }>; world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean): Promise<string[]>; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
 
-/** `scriptClasses`: as the game ships (on), unless a test asks for the other setting. */
-export async function openTable(pick: RegExp, scriptClasses?: boolean): Promise<Table> {
+/** `scriptClasses`: as the game ships (on), unless a test asks for the other setting. `startup`: the world's own rows of whom the start of the
+ *  game hides are there (as on the live world), so a friend sees them exactly when somebody's story has brought them. */
+export async function openTable(pick: RegExp, scriptClasses?: boolean, startup = false): Promise<Table> {
   let tables = process.env.OMW_TEST_TABLES;
   const files = CONTENT.map((f) => join(MW!, f));
   if (!tables) {
@@ -101,23 +109,27 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean): Promise<
   const plans = (built.plans as Plan[]).filter((p) => pick.test(p.id) && p.steps.length > 0).map((p) => ({ ...p,
     steps: p.steps.filter((s) => !NOT_ONE_ROAD[lc(p.id)]?.includes(s.stage ?? -1)).map((s) => ({ ...s, ...REWORD[lc(p.id)]?.[s.stage ?? -1] })) }));
   const world = await openWorld(built.plans, MW!, tables, { libs, ...(scriptClasses === undefined ? {} : { scriptClasses }) });
+  if (startup) for (const id of world.data.hidden) for (const p of world.data.at.get(id) ?? []) if (p.refKey) world.server.world.setSharedEnabled(p.cell, p.refKey, false);
   const table = JSON.parse(readFileSync(join(tables, 'phase-quests.json'), 'utf8')) as Record<string, { globals?: Record<string, { set?: Record<string, number>; add?: Record<string, number> }> }>;
   const kills = JSON.parse(readFileSync(join(tables, 'story-kills.json'), 'utf8')) as Record<string, { quest: string; index: number; from?: number; source?: string }[]>;
   // Whom a script of their own switches on at a stage (Constans Atrius, Eno Romari).
-  const comes = new Set(Object.values(JSON.parse(readFileSync(join(tables, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id?: string; ops?: string[]; stages?: string[] }>>)
-    .flatMap((refs) => Object.values(refs)).filter((v) => v?.ops?.includes('enable') && (v.stages?.length ?? 0) > 0).map((v) => lc(v.id)));
+  const comes = new Map(Object.values(JSON.parse(readFileSync(join(tables, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id?: string; ops?: string[]; stages?: string[] }>>)
+    .flatMap((refs) => Object.values(refs)).filter((v) => v?.ops?.includes('enable') && (v.stages?.length ?? 0) > 0).map((v) => [lc(v.id), v.stages!.map(lc)]));
   const text: string[] = [];
   onLog((e) => { if (/player\.death|quest\.party/.test(String(e['event']))) text.push(JSON.stringify(e)); });
   const ctx = { log: () => {}, sleep: (ms: number) => nap(Math.min(ms, 10)), serverLogSince: (mark: number) => ({ text: text.slice(mark).join('\n'), mark: text.length }), deathsOf: () => 0 };
   let n = 0;
 
   const joined = async (name: string, again = false): Promise<ModelClient> => { const c = await ModelClient.join(world, name, again); c.keepsMenus = c.opensMenus = true; return c; };
+  const borrows = (c: ModelClient): boolean => { const p = world.server.roster.get(c.playerId); return p !== undefined && world.server.partyPhase.partyWorldOf(p, c.cell) !== undefined; };
   const awake = (c: ModelClient): void => { const p = world.server.roster.get(c.playerId); if (p) p.lastInputAt = Date.now(); };
   /** That script, on this player's own game: without its report the server, once somebody else has made it, holds the speaker for
    *  absent in this one's world, and rightly. Somebody they have a fact of their own about (dead, switched off) stays as they are. */
   const appear = async (c: ModelClient, npc: string, cell: string, pos: [number, number, number]): Promise<void> => {
     const fact = (): unknown => (world.data.at.get(npc) ?? []).map((p) => world.server.world.viewerFacts?.(c.charId, p.cell)?.[p.refKey!]).find(Boolean);
     if (!comes.has(npc) || fact()) return;
+    // Beside a leader they may see somebody their own story has not brought yet: no script of theirs has run (finding 1602).
+    if (borrows(c) && !comes.get(npc)!.some((s) => (c.me.journal[s.slice(0, s.lastIndexOf(':'))] ?? -1) >= Number(s.slice(s.lastIndexOf(':') + 1)))) return;
     await c.go(cell, pos);
     await c.cmd(`mwscript:${npc}:"${npc}"->enable`);
     for (const until = Date.now() + 2_000; !fact() && Date.now() < until;) await nap(5);
@@ -317,7 +329,178 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean): Promise<
       return bad;
     } finally { if (!lead.closed) lead.close(); if (!mate.closed) mate.close(); }
   };
-  return { world, plans, carnius: carniusRoad((built.plans as Plan[]).filter((p) => pick.test(p.id))), run, alone, afterStranger, across };
+  /** Every line of a topic (null: of the greetings). */
+  const linesOf = (topic: string | null): string[] => [...world.data.db.dials.values()].filter((d: Any) => (topic === null ? /^greeting \d/i.test(String(d.id)) : lc(d.id) === topic)).flatMap((d: Any) => [...d.infos.keys()].map(String));
+  /** A line of quests in the order the story has them. What a step takes for granted from another quest is not given to somebody
+   *  who has it already: a journal is never turned back to it. */
+  const inLine = (c: ModelClient, s: Step): Step => {
+    // After a whole story they have gold, rank and enemies the plan knows nothing of: another line that moves the quest as far is as good
+    // (Curio's with 500 gold in the purse).
+    const choices = ((s as Any).choices ?? []) as { n: number }[];
+    // Deaths that are theirs already are not died again; the dead one's script counted them on this player's page too.
+    const dead = (s.seams ?? []).filter((e) => e['k'] === 'dead' && (c.me.dead[lc(e['npc'])] ?? 0) >= Number(e['n'] ?? 1));
+    for (const e of dead) if (e['name']) c.me.globals[lc(e['name'])] = Math.max(c.me.globals[lc(e['name'])] ?? 0, Number(e['value'] ?? 0));
+    const sameInfo = s.act === 'talk' ? linesOf(s.topic ? lc(s.topic) : null) : [];
+    return { ...s, sameInfo, choices: choices.map((ch) => ({ ...ch, sameInfo })), seams: (s.seams ?? []).filter((e) => !dead.includes(e) && (e['k'] !== 'journal' || (c.me.journal[lc(e['quest'])] ?? -1) < Number(e['value']))) } as unknown as Step;
+  };
+  /** A step of a line; what an earlier talk left open is answered first (Yngling asks for his money at once). */
+  const lineStep = async (c: ModelClient, plan: Plan, s: Step): Promise<string | null> => {
+    if (s.npc && c.keptMenu(lc(s.npc))) await answer(c, plan);
+    if (s.stage !== undefined && stageOf(c, plan) >= s.stage) return null;
+    let why = await step(c, plan, s);
+    if (why && s.npc && c.keptMenu(lc(s.npc))) await answer(c, plan);
+    // Anybody can win somebody over, but only who must: some lines are for those who are not liked (Kaushad's first).
+    if (why && s.act === 'talk' && s.npc && (c.me.liked[lc(s.npc)] ?? 0) < 40 && !(s.stage !== undefined && stageOf(c, plan) >= s.stage)) {
+      c.me.liked[lc(s.npc)] = 40;
+      why = await step(c, plan, inLine(c, s));
+      if (why && c.keptMenu(lc(s.npc))) await answer(c, plan);
+    }
+    return s.stage !== undefined && stageOf(c, plan) >= s.stage ? null : why;
+  };
+  const leg = (l: Leg): Plan => {
+    const plan = plans.find((p) => lc(p.id) === l.id);
+    if (!plan) throw new Error(`no plan ${l.id}`);
+    return { ...plan, steps: plan.steps.filter((s) => (s.stage ?? 0) >= (l.from ?? -Infinity) && (s.stage ?? 0) <= (l.to ?? Infinity)) };
+  };
+  const wholeLine = async (c: ModelClient, line: Leg[], who: string): Promise<string[]> => {
+    const bad: string[] = [];
+    for (const l of line) {
+      const plan = leg(l);
+      let stuck: string | null = null;
+      await answer(c, plan);
+      for (const s of plan.steps) {
+        if (s.stage !== undefined && stageOf(c, plan) >= s.stage) continue;
+        if (stuck && s.act !== 'talk') continue;
+        const from = stageOf(c, plan), why = await lineStep(c, plan, inLine(c, s));
+        if (!why || (s.stage !== undefined && stageOf(c, plan) >= s.stage)) { if (s.stage !== undefined) stuck = null; } else stuck ??= `${who}: ${l.id} stands at ${from} and cannot play ${s.act} ${s.stage ?? ''} (${s.npc ?? s.script ?? ''}): ${why}`;
+      }
+      await taken(c, plan);
+      if (stuck) bad.push(stuck);
+    }
+    return bad;
+  };
+  const who = (c: ModelClient) => world.server.roster.get(c.playerId)!;
+  /** One quest of a line, played by a party: team[0] leads. The others are credited what they are credited, and say each line the game
+   *  lets them say. `late`: they have missed something, so no quest, rank, skill or topic is given to them for a line. `before`
+   *  runs ahead of each step and may change the team. */
+  type Mate = { c: ModelClient; late: boolean };
+  const legTogether = async (team: Mate[], l: Leg, before?: () => Promise<void>): Promise<string | null> => {
+    const plan = leg(l);
+    let stuck: string | null = null;
+    for (const s of plan.steps) {
+      await before?.();
+      const lead = team[0]!.c;
+      if (stageOf(lead, plan) >= (s.stage ?? Infinity) || (stuck && s.act !== 'talk')) continue;
+      const theirs = stageOf(lead, plan), fell = lc(s.npc);
+      const beside: { m: Mate; shut: boolean; was: number; had: number }[] = [];
+      for (const m of team.slice(1)) {
+        // Nobody walks into these: the player's own script takes them there (Hircine, Almalexia).
+        const mate = m.c, shut = SEALED.test(s.cell ?? lead.cell) && stageOf(mate, plan) < 0;
+        if (shut) { if (SEALED.test(mate.cell)) await mate.go(AWAY.cell, AWAY.pos); } else if (s.cell && s.pos) await mate.go(s.cell, s.pos); else if (mate.cell !== lead.cell) await mate.go(lead.cell, lead.pos);
+        for (const until = Date.now() + 3_000; lc(who(mate).cellKey) !== lc(mate.cell) && Date.now() < until;) await nap(5); // the server has them there
+        awake(mate);
+        beside.push({ m, shut, was: stageOf(mate, plan), had: mate.me.dead[fell] ?? 0 });
+      }
+      const why = await lineStep(lead, plan, inLine(lead, s));
+      if (why) { stuck ??= `the leader: ${l.id} cannot play ${s.act} ${s.stage ?? ''}: ${why}`; continue; } // somebody else may have the next line
+      if (s.stage !== undefined) stuck = null;
+      await taken(lead, plan);
+      for (const { m: { c: mate, late }, shut, was, had } of beside) {
+        if (s.act === 'kill') await diedBeside(mate, plan, fell, had);
+        if (s.stage === undefined || stageOf(mate, plan) >= s.stage || s.act === 'kill' || shut) continue;
+        // A script of the place writes it for them too when their quest stands where the leader's stood; a first line of a script asks for more.
+        if (s.act !== 'talk' && ((was < 0 && late) || was !== theirs)) continue;
+        mate.untaught = late;
+        const theirsToSay = inLine(mate, s);
+        await lineStep(mate, plan, !late ? theirsToSay : { ...theirsToSay, seams: (s.seams ?? []).filter((e) => e['k'] === 'item' || (e['k'] === 'global' && SIDES.has(lc(e['name'])))) });
+        mate.untaught = false;
+        await taken(mate, plan);
+      }
+    }
+    return stuck;
+  };
+  const inParty = (lead: ModelClient, mate: ModelClient): void => {
+    world.server.social.partyInvite(who(lead), who(mate).accountKey);
+    world.server.social.partyAccept(who(mate), who(lead).accountKey);
+  };
+  /** The quests in which `mate` is behind `lead`, theirs/the leader's. */
+  const behind = (line: Leg[], lead: ModelClient, mate: ModelClient): Record<string, string> => Object.fromEntries([...new Set(line.map((l) => l.id))]
+    .filter((q) => (mate.me.journal[q] ?? -1) < (lead.me.journal[q] ?? -1)).map((q) => [q, `${mate.me.journal[q] ?? '-'}/${lead.me.journal[q]}`]));
+  /** The party is over for `mate`: they go back and play the whole line alone. */
+  const goesBack = async (mate: ModelClient, line: Leg[], name: string): Promise<string[]> => {
+    world.server.social.partyLeave(who(mate).accountKey);
+    await mate.go(AWAY.cell, AWAY.pos);
+    const lent = (): boolean => Object.values((world.server.playerStore.getCached(mate.charId) as { respawnDue?: Record<string, { atH: number }> } | undefined)?.respawnDue ?? {}).some((d) => d.atH <= world.hours());
+    for (const until = Date.now() + 8_000; lent() && Date.now() < until;) await nap(50);
+    return wholeLine(mate, line, `${name}, afterwards`);
+  };
+  /** The leader has played `line` up to leg `join` when a friend who has played none of it joins the party. They go on together to the
+   *  end. Then the friend goes back and plays the whole line alone. `stood`: where the friend was behind when they parted. */
+  const joinsLate = async (line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }> => {
+    const id = ++n, lead = await joined(`ahead${id}`), mate = await joined(`later${id}`);
+    try {
+      const bad = await wholeLine(lead, line.slice(0, join), 'the leader, alone');
+      if (bad.length) return { bad, stood: {} };
+      inParty(lead, mate);
+      const team = [{ c: lead, late: false }, { c: mate, late: join > 0 }];
+      for (const l of line.slice(join)) { const stuck = await legTogether(team, l); if (stuck) return { bad: [stuck], stood: {} }; }
+      const stood = behind(line, lead, mate);
+      world.server.social.partyLeave(who(mate).accountKey);
+      lead.close();
+      await lead.tc.closed;
+      return { bad: await goesBack(mate, line, 'the friend'), stood };
+    } finally { if (!lead.closed) lead.close(); if (!mate.closed) mate.close(); }
+  };
+  /** Three friends from the first line on. 'drops': the third logs out in the middle of a quest and is back one or two steps later, over
+   *  and over (each time at another point of a quest). 'leader leaves': the leader leaves the party for good before leg `at`, the second leads on.
+   *  In the end each of those who stayed plays alone whatever is left of the line. */
+  const threeFriends = async (line: Leg[], how: 'drops' | 'leader leaves', at = 0): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }> => {
+    const id = ++n, all = [await joined(`first${id}`), await joined(`second${id}`), await joined(`third${id}`)];
+    const team: Mate[] = all.map((c) => ({ c, late: false }));
+    let step = 0, drops = 0, gone: ModelClient | null = null;
+    const comesBack = async (): Promise<void> => {
+      if (!gone) return;
+      const was = gone;
+      gone = null;
+      const c = await joined(was.name, true);
+      all.push(c);
+      await c.cameBack(was);
+      team.push({ c, late: true });
+    };
+    const before = async (): Promise<void> => {
+      const k = step++ % 11; // one step at 3; two at 7 and 8
+      if (how !== 'drops') return;
+      if ((k === 3 || k === 7) && !gone) { gone = team.pop()!.c; drops++; gone.close(); await gone.tc.closed; }
+      else if (k === 4 || k === 9) await comesBack();
+    };
+    try {
+      inParty(all[0]!, all[1]!);
+      inParty(all[0]!, all[2]!);
+      for (const [i, l] of line.entries()) {
+        if (how === 'leader leaves' && i === at) {
+          const was = team.shift()!.c;
+          world.server.social.partyLeave(who(was).accountKey);
+          await was.go(AWAY.cell, AWAY.pos);
+          was.close();
+          await was.tc.closed;
+        }
+        const stuck = await legTogether(team, l, before);
+        if (stuck) return { bad: [stuck], stood: {}, drops };
+      }
+      await comesBack();
+      const lead = team[0]!.c, stood = Object.assign({}, ...team.slice(1).map(({ c }) => behind(line, lead, c))) as Record<string, string>;
+      const bad: string[] = [];
+      for (const { c } of team.slice(1)) world.server.social.partyLeave(who(c).accountKey);
+      for (const { c } of team.slice(1)) bad.push(...await goesBack(c, line, c.name));
+      return { bad, stood, drops };
+    } finally { for (const c of all) if (!c.closed) c.close(); }
+  };
+  /** One character plays the line alone: what does not go here is not the party's doing. */
+  const lineAlone = async (line: Leg[]): Promise<string[]> => {
+    const c = await joined(`line${++n}`);
+    try { return await wholeLine(c, line, 'alone'); } finally { c.close(); }
+  };
+  return { world, lineAlone, joinsLate, threeFriends, plans, carnius: carniusRoad((built.plans as Plan[]).filter((p) => pick.test(p.id))), run, alone, afterStranger, across };
 }
 
 /** Every plan of the table: alone, together, and with the friend gone over each step in turn. The complaints, one line each. */
