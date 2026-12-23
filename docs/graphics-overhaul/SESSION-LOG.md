@@ -3452,3 +3452,10 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass342/` (the highlight model, the contact sheet). One draft: `ot3-2852-s2198-rain-on-high.diff` (scenario only): the film of the storm had no rain, so it could not show the wet ground.
 - Next: s2198 against the table in `first-thirty-seconds-and-doors.md` (rows 2, 4, 6, 7, 8; row 5 only with the draft). It stands in the last block of the night list, so not before the night of 23 to 24 December. Then `lowfog` and `lowmoon` (from 19:10), `shore` on low, and whatever nobody asked about in the noon build's pictures.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 343 (wow for each millisecond, leaves)
+
+- `wow-per-millisecond.md` (new): the ranking for the first ten minutes, and where we are behind a fresh desktop OpenMW. First is wind in the plants (OT3-1253), built, off and on no list; motion counted in its stills.
+- `leaves-black-cards-and-soft-rim.md` (new): black leaf cards by day explained (OT3-1542, mended in `02a30a9cb`, the live build has the fault); light through leaves drops in rank; a second, blended pass for the rim (modelled, OT3-1126).
+- Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass343/` (offline view of a place from the game's files; holds retail data, never commit).
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
