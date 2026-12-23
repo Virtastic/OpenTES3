@@ -72,6 +72,16 @@ export async function grantLockerSession(client, gwPort, account) {
     + `'granted';`);
 }
 
+/** An operator's config.toml with the script classes switched on: the key is changed or added in its own table, never named twice. */
+export function withScriptClasses(toml) {
+  const lines = toml.split('\n'), at = lines.findIndex((l) => /^\s*\[sharing\]\s*(#.*)?$/.test(l));
+  if (at < 0) return `${toml}${toml && !toml.endsWith('\n') ? '\n' : ''}[sharing]\nscriptClasses = true\n`;
+  const next = lines.findIndex((l, i) => i > at && /^\s*\[/.test(l)), end = next < 0 ? lines.length : next;
+  const key = lines.findIndex((l, i) => i > at && i < end && /^\s*scriptClasses\s*=/.test(l));
+  if (key >= 0) lines[key] = 'scriptClasses = true'; else lines.splice(at + 1, 0, 'scriptClasses = true');
+  return lines.join('\n');
+}
+
 /**
  * The dashboard's HTTP surface (/admin/api/*), exactly as server/web/app.js calls it: JSON
  * in and out with a Bearer session token, and the one exception -- a game-file upload is a

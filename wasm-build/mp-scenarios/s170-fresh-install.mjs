@@ -19,17 +19,20 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { adminApi } from './_gateway.mjs';
+import { adminApi, withScriptClasses } from './_gateway.mjs';
 import { drown } from './_death.mjs';
 import { focus, swingUntil } from './_realfight.mjs';
 import { avatarRules } from './_probe.mjs';
+import { waitClasses } from './_phase.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+/** The gate plays the game as it ships (HARNESS_SCRIPT_CLASSES=1). The harness never writes this scenario's config, so the switch is set here. */
+const CLASSES = /^(1|true|on|yes)$/i.test(process.env.HARNESS_SCRIPT_CLASSES ?? '');
 const GW_PORT = 18700; // below the 18860..19150 band the other gateway scenarios use
 const PLAY = 'http://127.0.0.1:8910';
 const STEP = 30_000;
@@ -258,6 +261,8 @@ async function awaitInWorld(ctx, client, what, joinBudgetMs = Number(process.env
   await client.waitFor("(function(){var el=document.getElementById('loading');return !el || el.classList.contains('hide') || el.style.display === 'none';})()",
     Number(process.env.LOADING_CLEAR_MS || 45_000), `${what}: the loading screen cleared`);
   await client.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${what}: the character settled (chargen done or record restored)`);
+  // The proof is the table the client applied, not our own line in the config.
+  ctx.log(`${client.name}: script classes ${CLASSES ? `ON: ${await waitClasses(client)}` : 'as shipped by default'}`);
   // THE QA AID LEAVES THE ADDRESS BAR. NEW_DOC_SCRIPT put ?novid&skipintro=1&start= on the first
   // boot to skip Morrowind's own character creation; the engine read it at boot and never again.
   // A player's game page has NO query string (launcher.html bootGame: "the address bar shows plain
@@ -409,6 +414,11 @@ export default async function run(ctx) {
   const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('hung'), 60_000))]);
   assert.equal(code, 0, `the gateway drains and exits cleanly on the restart request (exit ${code})`);
   assert.match(gwLog(), /gateway\.restart_requested/, 'the restart is in the log');
+  // What the release night does: one line in config.toml while the server is stopped.
+  if (CLASSES) {
+    const file = join(dataDir, 'config.toml');
+    writeFileSync(file, withScriptClasses(existsSync(file) ? readFileSync(file, 'utf8') : ''));
+  }
   gw = bootGateway(ctx, dataDir);
   assert.ok(await waitHttp(`${gwBase}/healthz`, 60_000), 'the gateway comes back');
   assert.equal((gwLog().match(/"event":"entrypoint.mode","mode":"gateway"/g) || []).length, 2, 'the second boot started the gateway again');
