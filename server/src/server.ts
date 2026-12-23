@@ -4147,8 +4147,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     onLoan: (charIds, cellKey, refKey) => respawnDead.loan(charIds, cellKey, refKey), // finding 1180
     onDead: (charIds, cellKey, refKey, recordId, how) => {
       questLoot.onDead(charIds, cellKey, refKey, recordId, how);
-      if (how === 'fork') respawnDead.note(charIds, cellKey, refKey, recordId); // OT3-1063 finding 497
-      else respawnDead.own(charIds, cellKey, refKey); // finding 2230
+      if (how === 'fork') respawnDead.note(charIds, cellKey, refKey, recordId); // OT3-1063 finding 497 (a shared death: onSharedUniqueDeath)
     },
     // OT3-816: a member who left while the fight ran: load, clear the fork's fact, write, release
     // (as factAdmin.persist; a character who came back in the meantime keeps their cached doc).
@@ -4389,6 +4388,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId, respawns) => { // OT3-270
     const chars = forks.sharedDeath(cellKey, refKey, credited, recordId);
     if (respawns) respawnDead.due(chars, cellKey, refKey); // finding 985
+    else respawnDead.own(chars, cellKey, refKey); // finding 2230
     return chars;
   };
   if (config.rules.partyTarget === 'needed') world.lentRoom = (p) => { const to = partyPhaseRef?.lentTo(p); return to !== undefined && to !== p.accountKey; }; // finding 1802

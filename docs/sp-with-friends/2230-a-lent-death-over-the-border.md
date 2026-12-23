@@ -29,3 +29,5 @@
 - **Proof:** six tests in `server/test/lentdeath1956.test.ts` on the real server with made-up tables, five of them red before (with nothing to lose at home there was nothing wrong). Your own quest with them still has its end, played there
   too: you leave the party (in it you see the leader's world, finding 680), find them at home, and that death stays. Not played on the retail tables or in
   a browser.
+- **From its reading:** somebody who respawns (the vampires a clan war counts, finding 985), killed by you in the open world of everybody while such a death
+  still ran, was first noted as dead for good at home and then for 72 hours. Now only the second. Red before in `clanwar-reset.test.ts`, on the real server.

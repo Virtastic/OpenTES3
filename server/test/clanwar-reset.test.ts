@@ -12,7 +12,7 @@ import { startServer } from '../src/server';
 import { ContentTable } from '../src/core/content-table';
 import { TestClient, tmpDataDir } from './helpers';
 
-const PEER_PASS = 'pw', CELL = '0,0', VAMPIRE = 'c:70:1', GUARD = 'c:71:1';
+const PEER_PASS = 'pw', CELL = '0,0', VAMPIRE = 'c:70:1', GUARD = 'c:71:1', SECOND = 'c:72:1', NEXT = '1,0';
 const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 const R = (i: number) => ({ __refnum: { index: i, contentFile: 1 } });
 
@@ -21,8 +21,9 @@ test('finding 985 wired: a counted vampire is back after 2 h for the next player
   writeFileSync(pathJoin(dir, 'content-table.json'), JSON.stringify({}));
   writeFileSync(pathJoin(dir, 'phase-refs.json'), JSON.stringify({}));
   writeFileSync(pathJoin(dir, 'script-classes.json'), JSON.stringify({
-    vampire_quarra: { run: 'client', attachedTo: ['quarra vampire 1'], analysis: { onDeath: true, globalsRead: ['vampclan'], globalsWritten: ['vampkills'] } },
+    vampire_quarra: { run: 'client', attachedTo: ['quarra vampire 1', 'quarra vampire 2'], analysis: { onDeath: true, globalsRead: ['vampclan'], globalsWritten: ['vampkills'] } },
   }));
+  writeFileSync(pathJoin(dir, 'actor-homes.json'), JSON.stringify({ [NEXT]: { 'c:72:0': 1 } }));
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;
   const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
@@ -57,14 +58,21 @@ test('finding 985 wired: a counted vampire is back after 2 h for the next player
     return (st.value as { deaths: string[] }).deaths;
   };
 
-  for (const [i, id] of [[70, 'quarra vampire 1'], [71, 'ordinator wander']] as const)
+  // Finding 2230: the second one lives next door. A friend killed it there, A only looked on (a lent death, still running), and had given it a thing.
+  const given = { t: 'invDelta', items: { key_boss: 1 } } as const, atHome = () => server.playerStore.getCached(a.charId)?.facts?.[NEXT]?.[SECOND];
+  server.playerStore.update(a.charId, (doc) => {
+    ((doc.facts ??= {})[NEXT] ??= {})[SECOND] = { t: 'dead' };
+    (doc.respawnDue ??= {})[SECOND] = { cell: NEXT, atH: 0, was: given };
+  });
+  for (const [i, id] of [[70, 'quarra vampire 1'], [71, 'ordinator wander'], [72, 'quarra vampire 2']] as const)
     peer.sendEvent('ActorDeath', { ref: R(i), cellKey: CELL, epoch, deathNo: 1, killedRecordId: id, killerPlayerId: a.id, hitters: [a.id], respawns: true });
-  await b.c.waitUntil(() => b.c.inbox.events.filter((e) => e.name === 'ActorDeath').length >= 2, 'B sees both shared deaths');
+  await b.c.waitUntil(() => b.c.inbox.events.filter((e) => e.name === 'ActorDeath').length >= 3, 'B sees the shared deaths');
   await settle(300);
   assert.equal((await deaths())[VAMPIRE]?.reset, true, 'a kill the clan war counts resets for the others');
   assert.equal((await deaths())[GUARD]?.reset, undefined, 'a guard\'s does not');
   assert.equal(fact(a.charId, VAMPIRE), 'dead', 'the killer keeps the vampire dead');
   assert.equal(fact(b.charId, VAMPIRE), undefined, 'the stranger does not');
+  assert.deepEqual([fact(a.charId, SECOND), atHome()?.t], ['dead', 'dead'], 'killed by A as well, here: dead in both cells');
   assert.equal(fact(a.charId, GUARD), undefined, 'no character keeps a guard dead');
 
   server.api.world.advanceTime(2.5);
@@ -77,6 +85,7 @@ test('finding 985 wired: a counted vampire is back after 2 h for the next player
   away(a);
   for (let i = 0; i < 40 && fact(a.charId, VAMPIRE) !== undefined; i++) await settle(200);
   assert.equal(fact(a.charId, VAMPIRE), undefined, 'after 72 h it is back for its killer too, as in single player');
+  assert.deepEqual([fact(a.charId, SECOND), atHome()], [undefined, given], 'finding 2230: the one killed in two cells too, and at home as A\'s quest had left it');
 });
 
 const mw = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))]
