@@ -50,6 +50,7 @@ export default async function run(ctx) {
       const [a, b] = await v.need('both in Seyda Neen', async () => {
         const two = await seydaPair(ctx, ['mv-a', 'mv-b']);
         await Promise.all(two.map((c) => toughen(ctx, c)));
+        for (const c of two) await c.dismissTour(5_000); // a new character's tour: it takes the first Escape for itself (60271e3a, 2026-12-23)
         await stageByHook(ctx, two[0], ...STAGE, 'the end of the main quest is not played');
         return two;
       });
@@ -108,7 +109,8 @@ export default async function run(ctx) {
       await b.cmd(`mwscript:${NPC}:Player->Position -11290 -70635 300 0`);
       const struckA = await a.waitFor(`/^-?[0-9.]+\\//.test(String(window.omw.state.selfStats||"")) && ${below(after)}`, 90_000, 'somebody in the cave strikes A').then(() => true, () => false);
       if (struckA) ctx.log('somebody in the cave (she, or another smuggler) strikes A once the movie is over');
-      if (!struckB || !struckA) v.skip(1306, `nobody struck ${[!struckB && 'B during the movie', !struckA && 'A after it'].filter(Boolean).join(', nor ')}: nothing says A would have been struck`);
+      // Thrown and not skipped: a skip after a beat that held would still read PASS.
+      if (!struckB || !struckA) throw new Error(`nobody struck ${[!struckB && 'B during the movie', !struckA && 'A after it'].filter(Boolean).join(', nor ')}: nothing says A would have been struck`);
 
       // 3. a movie B's story does not have.
       await v.beat([1306], 'a movie of nobody\'s story protects nobody', async () => {

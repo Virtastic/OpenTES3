@@ -7,12 +7,13 @@
 //     await v.need('into the chamber', async () => { ... });         // a throw ends the journey: the rest is NOT JUDGED
 //   });
 // play() always prints the lines, "VERDICT <n> PASS|FAIL|NOT JUDGED: ...", and then throws unless all are PASS. A
-// finding passes when at least one beat judged it and none failed. NOT JUDGED is no pass: nothing was proved.
+// finding passes when at least one beat judged it and none failed. NOT JUDGED is no pass: nothing was proved. PASS SO FAR: the journey
+// ended before its end, so a later beat of that finding may be missing (s2134 on 60271e3a: one of four was played, and the line said PASS).
 export function verdicts(ctx, claims) {
   const rows = new Map(Object.entries(claims).map(([n, what]) => [Number(n), { what, ok: 0, fails: [], skipped: [] }]));
   const row = (n) => { const r = rows.get(Number(n)); if (!r) throw new Error(`finding ${n} is not in this journey's claims`); return r; };
   const why = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
-  let ended = null;
+  let ended = null, cut = false; // cut: play() itself ended early, not a need() the scenario caught
   const v = {
     fail(n, msg) { row(n).fails.push(msg); ctx.log(`FINDING ${n}: ${msg}`); },
     ok(n, msg = '') { row(n).ok++; ctx.log(`ok ${n}${msg ? `: ${msg}` : ''}`); },
@@ -38,14 +39,14 @@ export function verdicts(ctx, claims) {
     },
     lines() {
       return [...rows].map(([n, r]) => {
-        const said = r.fails.length ? `FAIL: ${r.fails.join(' | ')}` : r.ok ? `PASS: ${r.what}`
+        const said = r.fails.length ? `FAIL: ${r.fails.join(' | ')}` : r.ok ? `PASS${cut ? ` SO FAR, the journey ended early (${ended})` : ''}: ${r.what}`
           : `NOT JUDGED: ${r.skipped.join(' | ') || (ended ? `the journey ended first (${ended})` : 'no beat judged it')}`;
         return `VERDICT ${n} ${said}`;
       });
     },
     async play(fn) {
       let thrown = null;
-      try { await fn(); } catch (e) { thrown = e; ended ??= why(e); }
+      try { await fn(); } catch (e) { thrown = e; cut = true; ended ??= why(e); }
       const lines = v.lines(), bad = lines.filter((l) => !/^VERDICT \d+ PASS/.test(l));
       for (const l of lines) ctx.log(l);
       ctx.log(`VERDICTS: ${lines.length - bad.length} of ${lines.length} pass`);

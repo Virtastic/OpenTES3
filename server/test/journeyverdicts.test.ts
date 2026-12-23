@@ -42,7 +42,16 @@ test('what the journey never reached is NOT JUDGED, and that is no pass', skip, 
     v.skip(2, 'he was dead first');
     await v.need('the door', () => { throw new Error('locked'); });
   }), /the journey ended early: the door: locked/);
-  assert.deepEqual(said(), ['VERDICT 1 PASS: one', 'VERDICT 2 NOT JUDGED: he was dead first', 'VERDICT 3 NOT JUDGED: the journey ended first (the door: locked)']);
+  assert.deepEqual(said(), ['VERDICT 1 PASS SO FAR, the journey ended early (the door: locked): one', 'VERDICT 2 NOT JUDGED: he was dead first', 'VERDICT 3 NOT JUDGED: the journey ended first (the door: locked)']);
+});
+
+test('a need() the scenario catches itself does not cut the journey short', skip, async () => {
+  const { v, said } = await make({ 1: 'one', 2: 'two' });
+  await assert.rejects(v.play(async () => {
+    await v.need('the first part', () => { throw new Error('no'); }).catch((e) => v.skip(1, String(e.message)));
+    v.ok(2);
+  }));
+  assert.deepEqual(said(), ['VERDICT 1 NOT JUDGED: no', 'VERDICT 2 PASS: two']);
 });
 
 test('a check that hangs is given up; all good is a pass; an unknown number is a mistake', skip, async () => {
