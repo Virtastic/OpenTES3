@@ -22,7 +22,7 @@ function asked(text: string, mode: number): string[][] {
   const m = /__omwPrefetch: (function\(text, mode, who\)\{[\s\S]*?\n   \}),\n/.exec(readFileSync(HTML, 'utf8'));
   assert.ok(m, 'index.html: __omwPrefetch not found');
   const calls: string[][] = [], StreamFS = { prefetchPaths: (p: string[]) => { calls.push([...p]); return 1; } };
-  vm.runInNewContext(`(${m[1]!})`, { window: { StreamFS }, StreamFS, location: { search: '' }, String })(text, mode);
+  vm.runInNewContext(`(${m[1]!})`, { window: { StreamFS }, StreamFS, location: { search: '' }, String, performance })(text, mode);
   return calls;
 }
 

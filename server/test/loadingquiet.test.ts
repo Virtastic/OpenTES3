@@ -94,7 +94,7 @@ function page(o: { skipMenu?: boolean; noScreen?: boolean; ctx?: typeof Ctx } = 
   const perf = { now: () => clock.now * 1000 };
   const every = (f: () => void) => { timers.push(f); return timers.length; };
   new Function('window', 'document', 'setInterval', 'clearInterval', 'performance', audioSrc)(window, document, every, () => {}, perf);
-  const ld = new Function('window', 'document', 'append', 'setInterval', 'setTimeout', 'performance', `return ${loadSrc};`)(
+  const ld = new Function('window', 'document', 'append', 'setInterval', 'setTimeout', 'performance', `function omwWaits() {} return ${loadSrc};`)(
     window, document, () => {}, every, () => 0, perf);
   window.__omwLoading = ld;
   const ctxs: Ctx[] = [];

@@ -29,7 +29,7 @@ test('OT3-2911: no key that carries a display name reaches the line, and what th
 });
 
 test('OT3-2911: the keys it does send are set from no name in the scripts', { skip: !(html && existsSync(LUA)) && 'openmw/ is not in this build context' }, () => {
-  const keys = (/OMW_STATE_DUMP = \(([\s\S]*?)\)\.split/.exec(html)![1]!.match(/[A-Za-z_]+/g) ?? []);
+  const keys: string[] = (/OMW_STATE_DUMP = \(([\s\S]*?)\)\.split/.exec(html)![1]!.match(/[A-Za-z_]+/g) ?? []);
   assert.ok(keys.length > 30);
   for (const f of readdirSync(LUA).filter((n) => n.endsWith('.lua')))
     for (const l of readFileSync(join(LUA, f), 'utf8').split('\n')) {
