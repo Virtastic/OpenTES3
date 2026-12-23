@@ -13,3 +13,9 @@
   joining and taken away on leaving, as in finding 774.
 - **Proof:** `server/test/questmpsummon777.test.ts` (real server, 3 cases; the first two failed for this reason before the fix, the third was
   corrected afterwards and not seen to fail for it), `phasespawn.test.ts`. Server rebuild only. Not run in a browser.
+
+## Later (OT3-3158, 2026-12-23)
+
+A summoned creature that followed the fight over a cell border lost the note of whose it is: its row went to the new cell, the note stayed at the old
+one and was swept away, and the server refused the fighter's blows again. The note goes with it now. Found by reading, not in play. Server only;
+`questmpsummon777.test.ts`, "crosses a border" (failed before).

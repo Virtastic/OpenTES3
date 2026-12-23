@@ -5724,6 +5724,8 @@ export class WorldState {
     if (taken !== undefined && to.taken?.[refKey] === undefined) { (to.taken ??= {})[refKey] = taken; delete from.taken![refKey]; }
     const priv = this.privateSpawns.get(refKey);
     if (priv) priv.cellKey = toCell;
+    const summon = this.summonWorlds.get(refKey); // finding 777: a note left at the old cell is swept away, and its fighter cannot strike it any more
+    if (summon) summon.cellKey = toCell;
     this.cells.markDirty(fromCell);
     this.cells.markDirty(toCell);
     metrics.netRehomed.inc();
@@ -5736,12 +5738,13 @@ export class WorldState {
 
   /** Finding 2057: A SPAWNED CREATURE IS TOLD TO WHO SEES THE CELL IT COMES INTO. Its ObjectPlace went to the hearers of the cell it was
    *  spawned in, and the cell states are for who enters: a friend who waited at the mouth of the cave was never told that what chased
-   *  the runner out exists, and every pose of it named nobody. A page that has it already ignores the row. A private one: syncPets. */
+   *  the runner out exists, and every pose of it named nobody. A page that has it already ignores the row. A private one goes to whom it was made for; its
+   *  other viewers are told by syncPets. */
   private placeForNewEyes(fromCell: string, toCell: string, refKey: string): void {
     const row = this.cells.getCached(toCell)?.placed[refKey];
-    if (!row || row.actor !== true || row.owner !== undefined) return;
-    const { netId, recordId, x, y, z, rotZ, count, phases } = row;
-    const seen = (p: Player) => !phases || phases.includes(this.avatarPhaseKey(p, toCell) ?? BASE_PHASE);
+    if (!row || row.actor !== true) return;
+    const { netId, recordId, x, y, z, rotZ, count, phases, owner } = row, asker = this.privateSpawnAsker(refKey) ?? owner?.charId;
+    const seen = (p: Player) => (owner ? p.charId === asker : !phases || phases.includes(this.avatarPhaseKey(p, toCell) ?? BASE_PHASE) || this.summonedIn(p, toCell, refKey));
     for (const p of this.roster.humansInWorld()) {
       if (!actorStreamed(p) || !this.hears(p, toCell) || this.hears(p, fromCell) || !seen(p)) continue;
       p.peer.sendEvent('ObjectPlace', { netId, recordId, cellKey: toCell, x, y, z, rotZ, count, byId: 0, actor: true, standing: true });

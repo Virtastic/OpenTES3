@@ -64,3 +64,16 @@ test('finding 777: who watched and leaves does not keep it', async (t) => {
   assert.equal(evs(b.c, 'ObjectDelete').some((v) => v['net'] === net), true);
   assert.equal(evs(a.c, 'ObjectDelete').some((v) => v['net'] === net), false);
 });
+
+// Read while 2057 was reviewed: its row went with it over the border, the note of whose it is did not and was swept away.
+test('finding 2057: a summoned one that crosses a border stays its fighter\'s, and is not lost with the next quest effect', async (t) => {
+  const { w, a, c, net } = await summoned(t);
+  const to = '1,0', at = (p: Who): boolean => w.server.world.refPresentFor(w.server.roster.get(p.id)!, to, `n:${net}`);
+  w.peer.sendEvent('ActorCellChange', { cellKey: CELL, epoch: w.epoch, net, toCellKey: to, x: 8300, y: 4100, z: 0 });
+  await settle(400);
+  a.c.sendEvent('ObjectEnabled', { ref: R(81), cellKey: CELL, enabled: false, script: '@dialogue:somebody' });
+  await settle(1500);
+  assert.equal(at(a), true, 'she can still strike it');
+  assert.equal(at(c), false, 'a stranger cannot');
+  assert.equal(evs(a.c, 'ObjectDelete').some((v) => v['net'] === net), false, 'and it was not taken from her');
+});

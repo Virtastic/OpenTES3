@@ -18,7 +18,7 @@ Creatures from a levelled list, which many of a cave's enemies are, had the same
 the pages that see the cell it was spawned in. When it crossed into another cell, those who saw only the new cell were not told. The same outdoors, for one
 that walks into a friend's nine cells from beyond them. Seen in the server test, not played.
 
-Not touched by it: whoever comes into the room later (finding 048), and private creatures such as pets, which have their own path.
+Not touched by it: whoever comes into the room later (finding 048).
 
 ## The other way round
 
@@ -30,6 +30,7 @@ the other room. Checked in the Lua runner.
 A page that does not know the creature loads the room it came from, once, and then carries it to where it stands. The server adds the creature's home when
 that is not the room it just left (out of a cave by way of a second one). A spawned creature is placed, where it stands now, for everybody who sees the cell
 it comes into and did not see the one it left.
+One made for a single player (OT3-3158) is placed for that player, whose page may be new; whoever else sees it is told in its own way (finding 744).
 
 ## What it costs the friend who waits
 

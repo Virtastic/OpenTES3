@@ -238,4 +238,18 @@ test('finding 2057: a spawned creature that comes through a door is placed for w
   assert.deepEqual(placed(waits).map((p) => [p.netId, p.recordId, p.cellKey, p.x, p.standing]), [[net, 'mudcrab', HOUSE, 10, true]], 'the friend at the door gets its body, where it stands now');
   assert.equal(placed(saw).length, 0, 'who saw it before has it');
   assert.equal(placed(far).length, 0, 'and who sees neither side hears nothing');
+
+  // One made for one player alone (a script's creature): their page may be new, and nobody else in the room is told.
+  const owner = server.roster.inWorld().find((p) => p.name === 'BesideIt')!, ask = { recordId: 'rat', cellKey: '0,0', x: 100, y: 100, z: 0, rotZ: 0, count: 1, actor: true };
+  saw.sendEvent('ObjectSpawnRequest', { ...ask, tempId: 7 });
+  await peer.waitEvent('QuestSpawn');
+  peer.sendEvent('ObjectSpawnRequest', { ...ask, tempId: 8, forId: owner.id });
+  const own = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 8)).value as { netId: number }).netId;
+  saw.sendCellChange(HOUSE, 0, 0, 0);
+  await new Promise((r) => setTimeout(r, 300));
+  for (const c of [waits, saw]) c.inbox.events.length = 0;
+  peer.sendEvent('ActorCellChange', { cellKey: '0,0', epoch, net: own, toCellKey: HOUSE, x: 11, y: 20, z: 30 });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual(placed(saw).filter((p) => p.netId === own).map((p) => [p.cellKey, p.x]), [[HOUSE, 11]], 'whose it is gets its body');
+  assert.deepEqual(placed(waits).filter((p) => p.netId === own), [], 'a stranger in the room does not');
 });
