@@ -35,4 +35,5 @@ night.
 **Proof.** Lua runner, "finding 986": three checks failed before (dreamcount 0, nothing told, 0 after a reload) and pass
 after. Not run in a browser.
 
-Needs an engine rebake (client Lua). Characters who are already stuck this way are not repaired.
+Needs an engine rebake (client Lua). Characters who are already stuck this way: finding
+[1551](1551-the-werewolf-who-lost-a-dream.md).

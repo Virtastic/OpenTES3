@@ -87,6 +87,9 @@ export const RUNS_WHILE: readonly { finding: number; script: string; quest: stri
   { finding: 1550, script: 'movemehra', quest: 'a2_4_milogone', at: (i, a) => i === 20 && a.takenTo('mehra milo') === 'ministry of truth, holding cells' },
 ];
 
+/** Finding 1551: a quest of Hircine's dreams -> WereChangeScript's `dreamcount` once its 10 is written. */
+export const DREAMS = [['bm_ceremony2', 1], ['bm_bearhunt2', 2], ['bm_frostgiant2', 3]] as const;
+
 /** Finding 987: what Vampire_<Clan>_PC gives (each beside `set PCVampire to 1`) and Vampire_Cure_PC takes (beside -1). */
 export const VAMPIRE_COMMON = ['vampire attributes', 'vampire skills', 'vampire immunities', 'vampire sun damage', 'vampire touch'] as const;
 /** VampClan -> the clan's own ability. */
@@ -172,6 +175,21 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     const npc = SCRIPT_SPEAKER[r.script];
     if (npc) (doc.scriptTargets ??= {})[r.script] = npc;
     out.push({ finding: r.finding, what: `started ${r.script}` });
+  }
+
+  // Finding 1551: WereChangeScript plays Hircine's dreams. It is started in the frame that makes a werewolf and never stops;
+  // it alone writes the 10 of these three quests, each beside the count it goes on from (986: the stage came, the count did not).
+  if (ci(doc.globals, 'pcwerewolf') === 1) {
+    if (!doc.scripts?.some((s) => s.toLowerCase() === 'werechangescript')) {
+      (doc.scripts ??= []).push('werechangescript');
+      out.push({ finding: 1551, what: 'started werechangescript' });
+    }
+    const dreams = Math.max(0, ...DREAMS.filter(([q]) => stage(q) >= 10).map(([, n]) => n)), vars = ci(doc.scriptVars, 'werechangescript'), had = ci(vars, 'dreamcount') ?? 0;
+    if (had < dreams) {
+      const mine = vars ?? ((doc.scriptVars ??= {})['werechangescript'] = { firstdream: 1 });
+      mine[Object.keys(mine).find((k) => k.toLowerCase() === 'dreamcount') ?? 'dreamcount'] = dreams;
+      out.push({ finding: 1551, what: `dreamcount ${had} -> ${dreams}` });
+    }
   }
 
   for (const s of doc.scripts ?? []) {

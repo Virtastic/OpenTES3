@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 1550: THE STAGE IS IN THE JOURNAL AND THE SCRIPT OF THE SAME LINE DOES NOT RUN (1156, 466). The stronghold is
 // never built, the estate never sold, Mehra Milo stays in the prison. The login repair starts a script only where the game's
-// files say that it runs for certain, and that is what the last test asks of them.
+// files say that it runs for certain, and that is what the last test asks of them. Finding 1551: the same for Hircine's dreams (986).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { RUNS_WHILE, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
+import { DREAMS, RUNS_WHILE, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { MW } from './esmfacts';
 import { newWorld, nextMove, parse, play, rng } from './scriptplay';
@@ -40,6 +40,20 @@ test('finding 1550: a stage whose script was lost gets it back, and nobody else 
   assert.deepEqual(started({ journal: { a2_4_milogone: 20 }, facts: at('holamayan monastery') }), []);
   assert.deepEqual(started({ journal: { a2_4_milogone: 20 }, facts: { [LIBRARY]: { [MEHRA]: { t: 'dead' } } } }), []);
   assert.deepEqual(started({ journal: { co_12: 10, co_12a: 0 } }), ['colonyassassin']);
+});
+
+test('finding 1551: a werewolf whose dream was lost dreams on', () => {
+  const run = (doc: PlayerDoc) => { const d = structuredClone(doc), f = repairStuck(T, d, 1).map((r) => r.finding); assert.deepEqual(repairStuck(T, structuredClone(d), 1), [], 'once'); return [f, d.scripts, d.scriptVars]; };
+  const wolf = { globals: { PCWerewolf: 1 }, scripts: ['werechangescript'] };
+  assert.deepEqual(run({ ...wolf, journal: { BM_Ceremony2: 10 }, scriptVars: { werechangescript: { firstdream: 1, dreamcount: 0, timer: 2 } } }), [[1551], ['werechangescript'], { werechangescript: { firstdream: 1, dreamcount: 1, timer: 2 } }]);
+  assert.deepEqual(run({ ...wolf, journal: { bm_ceremony2: 100, bm_bearhunt2: 50 }, scriptVars: { werechangescript: { firstdream: 1, dreamCount: 1 } } })[2], { werechangescript: { firstdream: 1, dreamCount: 2 } });
+  assert.deepEqual(run({ globals: { pcwerewolf: 1 }, scripts: [], journal: {} }), [[1551], ['werechangescript'], undefined], 'made a werewolf, and nothing ever changes them');
+  assert.deepEqual(run({ globals: { pcwerewolf: 1 }, journal: { bm_frostgiant2: 70, bm_bearhunt2: 100 } })[2], { werechangescript: { firstdream: 1, dreamcount: 3 } });
+  for (const [why, doc] of Object.entries<PlayerDoc>({
+    'dreams as it should': { ...wolf, journal: { bm_ceremony2: 10 }, scriptVars: { werechangescript: { firstdream: 1, dreamcount: 1 } } },
+    'the hunt has begun': { ...wolf, journal: { bm_frostgiant2: 100 }, scriptVars: { werechangescript: { dreamcount: 4 } } },
+    'no quest dream yet': wolf, 'cured': { globals: { pcwerewolf: -1 }, journal: { bm_ceremony2: 50 } }, 'under the ring': { globals: { pcwerewolf: -2 }, journal: { bm_ceremony2: 50 } },
+  })) { const d = structuredClone(doc); assert.deepEqual([repairStuck(T, d, 1), d], [[], doc], why); }
 });
 
 test('finding 1550 on the retail files: every line that writes the stage starts the script, and it does not stop while the stage stands', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
@@ -75,5 +89,16 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
     }
   }
   assert.deepEqual([...new Set(wrong)], []);
+  // Finding 1551: who starts the werewolf's script, that nobody stops it, and the count beside each dream's stage.
+  const all = [...[...scripts.values()].map((x) => x.toLowerCase().replace(/;.*$/gm, '')), ...lines];
+  assert.equal(all.filter((x) => /startscript[\s,]+"?werechangescript/.test(x)).length, 1);
+  assert.ok(!all.some((x) => /stopscript[\s,]+"?werechangescript/.test(x)));
+  assert.match(scripts.get('werecheckscript')!.toLowerCase(), /startscript werechangescript\s+set pcwerewolf to 1/);
+  const dream = scripts.get('werechangescript')!.toLowerCase().replace(/;.*$/gm, '');
+  for (const [q, n] of DREAMS) {
+    const after = [...dream.matchAll(new RegExp(`journal ${q} 10\\s+set dreamcount to (\\d)`, 'g'))].map((m) => Number(m[1]));
+    assert.ok(after.length > 0 && after.every((x) => x === n), q);
+    assert.equal(after.length, dream.match(new RegExp(`journal ${q} 10\\b`, 'g'))!.length);
+  }
   assert.match(scripts.get('movemehra')!.toLowerCase(), /== 20 \)[\s\S]*cellchanged == 1[\s\S]*"mehra milo"->positioncell[^\r\n]*"holamayan monastery"\s*stopscript movemehra/);
 });
