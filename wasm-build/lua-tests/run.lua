@@ -6658,6 +6658,13 @@ do
   st.q.tick(120)
   check('finding 1282: thrown out before it came: the guild gives nothing and is told so', st.rank.temple == 3 and st.rep.temple == 20
     and st.out.temple == true and #st.sent() == 1 and st.sent()[1].expelled == true)
+  -- Finding 1801: a friend's step gives points with a guild we are not in.
+  st = page()
+  st.q.tick(100)
+  st.q.handlers.MP_FactionUpdate(gift(0, 5, { rank = 0, reputation = 5 }))
+  st.q.tick(120)
+  check('finding 1801: the points are kept, nobody is made a member, no echo', st.rep.temple == 5 and st.rank.temple == nil and #st.sent() == 0,
+    tostring(st.rep.temple) .. '/' .. tostring(st.rank.temple) .. '/' .. #st.sent())
   -- Finding 1385: the friend's 10 went into a dead line. We were 3|20, earned 5 (and a rank) meanwhile, and the server has not
   -- heard: its record says 3|30, and what is waiting to be said (4|25) would be said over it.
   local function cutOff(o)

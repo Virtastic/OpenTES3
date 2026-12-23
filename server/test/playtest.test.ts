@@ -194,7 +194,7 @@ test('playtest: in step with the writer is credited, really behind is a gap, the
   assert.equal(at(18, 22, 18), 'credit', 'an ending that goes on; nothing in the game writes 20');
   assert.equal(at(18, 20, 18), 'own', 'one ending is never turned into another');
   assert.deepEqual(creditGives(row, 14, []), { items: { a: 1 }, join: ['blades'], rep: {} }, 'never gold');
-  assert.deepEqual([creditGives(row, 14, ['blades']).join, creditGives(row, 18, []).rep, creditGives(row, 18, ['blades']).rep], [[], {}, { blades: 5 }], 'reputation for members only');
+  assert.deepEqual([creditGives(row, 14, ['blades']).join, creditGives(row, 18, []).rep, creditGives(row, 18, ['blades']).rep], [[], { blades: 5 }, { blades: 5 }], 'reputation for a member or not (finding 1801)');
 });
 
 test('playtest: the test server wires every quest-table field of server.ts\'s Quests', () => {
