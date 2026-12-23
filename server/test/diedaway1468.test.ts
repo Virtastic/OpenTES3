@@ -47,7 +47,7 @@ async function lured(t: test.TestContext, cell: string, { broughtBy }: { brought
 for (const cell of ['1,0', '30,30', 'some cave']) test(`killed in ${cell}, away from home: dead for its killer at home as well, and for nobody else`, async (t) => {
   const w = await lured(t, cell);
   w.east.sendEvent('ActorHitBy', { ...w.at, by: w.a.id });
-  w.east.sendEvent('ActorDeath', { ...w.at, deathNo: 1, killedRecordId: ID, killerPlayerId: w.east.playerId, hitters: [w.a.id] });
+  w.east.sendEvent('ActorDeath', { ...w.at, deathNo: 1, killedRecordId: ID, killerPlayerId: w.east.playerId, hitters: [w.a.id], x: 8400, y: 120, z: 5, rotZ: 1 });
   await w.a.c.waitEvent('WorldKillCount', (v) => (v as Body)['refId'] === ID);
   await settle(300);
   assert.equal(evs(w.a.c, 'ActorDeath').length, 1, 'the killer sees one death');
@@ -67,9 +67,22 @@ for (const cell of ['1,0', '30,30', 'some cave']) test(`killed in ${cell}, away 
   w.east.sendEvent('ActorCellChange', { ...w.at, toCellKey: CELL, x: 100, y: 100, z: 0, rotZ: 0 });
   await settle(300);
   // Finding 1720: what the killer had left on it lies there for them, now that it lives again for the others.
-  await w.go(w.a, '60,60'); await w.go(w.a, cell);
+  const frame = async (p: Who, at: string): Promise<Body> => { // what `p` is told on coming there from far away
+    await w.go(p, '60,60');
+    p.c.inbox.events.length = 0;
+    await w.go(p, at);
+    return evs(p.c, 'WorldCellState').filter((v) => v['cellKey'] === at).at(-1)!;
+  };
+  const there = await frame(w.a, cell);
+  // Finding 1723: and the page is told so. It has ONE object for them, whose place is at home, often next door.
+  assert.deepEqual((there['foreign'] as Record<string, Body> | undefined)?.[K(N)], { from: CELL, x: 8400, y: 120, z: 5, rotZ: 1 }, 'the body is brought there from home');
+  assert.ok((there['deaths'] as string[]).includes(K(N)), 'as a body');
   w.a.c.sendEvent('ContainerOpRequest', { ref: R(N), cellKey: cell, opId: 8, op: 'take', itemId: 'iron dagger', n: 1 });
   assert.equal(((await w.a.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === 8)).value as Body)['ok'], true, 'the rest is still on the body');
+  assert.equal(((await frame(w.a, CELL))['elsewhere'] as Record<string, string> | undefined)?.[K(N)], cell, 'their home does not take the body off the screen');
+  const other = await frame(w.b, cell);
+  assert.deepEqual([(other['foreign'] as Body | undefined)?.[K(N)], (other['deaths'] as string[]).includes(K(N))], [undefined, false], 'who only looked on has no body there');
+  await w.go(w.a, cell);
   assert.equal(await w.atHome(w.a), 'gone', 'the one they killed is not at home for its killer');
   assert.equal(await w.atHome(w.b), 'stands', 'who only looked on finds it there');
   assert.equal(w.factOf(w.b, CELL), undefined);

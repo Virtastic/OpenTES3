@@ -154,3 +154,21 @@ test('finding 1720: a body nobody had looked at yet is read before he stands, an
   assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001']);
   assert.equal(await w.take(a, CRESCENT), true);
 });
+
+test('finding 1720: a death from before this version (nobody named on it): he stands up as ever, stays dead for his killer, and what they put on him is kept', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis');
+  await w.kill(1, [a]);
+  assert.equal(await w.take(a, 'gold_001', 30), true);
+  const opId = 900;
+  a.c.sendEvent('ContainerOpRequest', { ref: REF, cellKey: CELL, opId, op: 'put', itemId: 'silver spear', n: 1 });
+  await a.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId);
+  const doc = await w.server.world['cells'].get(CELL), d = doc.actorDeaths!['c:61:1']!;
+  delete d.by; delete d.fell; delete d.rec; // as the version before has it
+  await w.standsAgain();
+  assert.equal(await w.open(a), undefined, 'the body is gone, as it was with that version');
+  assert.deepEqual((await w.again(a)).disabled, ['c:61:1'], 'dead for its killer');
+  assert.deepEqual(doc.leftOn, { 'c:61:1': { [w.server.roster.inWorld().find((p) => p.name === 'Avis')!.charId]: [{ id: 'silver spear', n: 1 }] } });
+  const b = await w.join('Brannoc');
+  assert.deepEqual([b.state.deaths, b.state.disabled], [[], []], 'alive for the next one');
+});

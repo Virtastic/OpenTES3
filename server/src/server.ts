@@ -3647,6 +3647,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-266: the same write also reaches the character's own screen (and a stronghold guest's
   // who sees their world) as live object events: world.pushFactDelta, nobody else.
   world.viewerFacts = (charId, cellKey) => factsOf(charId)?.[cellKey];
+  world.diedAt = (charId, home, refKey) => Object.entries(factsOf(charId) ?? {}).find(([cell, f]) => cell !== home && f[refKey]?.t === 'dead')?.[0]; // finding 1723
   // OT3-445: a cell's fact cap grows by its phase-ref count (facts.ts MAX_FACTS_PER_CELL).
   const factCapOf = (cellKey: string): number => MAX_FACTS_PER_CELL + contentTable.phaseRefCountIn(cellKey);
   const changeFact = (charId: string, cellKey: string, refKey: string, write: () => boolean, skipPlayerId?: number, quiet = false): boolean => {

@@ -1655,8 +1655,15 @@ export class WorldState {
   private farBodiesOf(p: Player, doc: CellDoc, cellKey: string): Parameters<typeof layBodies>[1] {
     if (p.system === true || !p.charId) return [];
     const viewer = this.viewerOf(p, cellKey);
-    const laid = viewer === undefined ? [] : this.viewerBodies?.(viewer, cellKey) ?? []; // finding 1490
-    if (!doc.farBodies) return [...laid];
+    const laid = [...(viewer === undefined ? [] : this.viewerBodies?.(viewer, cellKey) ?? [])]; // finding 1490
+    // Finding 1723: whoever was lured here and killed, and has stood up again for the others: the body is a killer's own now
+    // (finding 1720). Without its home a page that was not here at the death does not have the actor to lay down.
+    for (const [refKey, fc] of Object.entries(doc.forkCorpses ?? {})) {
+      const home = fc.fell && this.contentActorCell?.(refKey);
+      if (!home || home === cellKey || viewer === undefined || laid.some((b) => b.refKey === refKey) || !this.bodyRow(p, doc, cellKey, refKey)) continue;
+      if (this.viewerFacts?.(viewer, cellKey)?.[refKey]?.t === 'dead') laid.push({ refKey, home, fell: { ...fc.fell! } });
+    }
+    if (!doc.farBodies) return laid;
     return [...laid, ...Object.entries(doc.farBodies).flatMap(([refKey, by]) => {
       const b = by[p.charId];
       if (!b || doc.containers[refKey] === undefined || Date.now() - b.at > WorldState.FORK_CORPSE_TTL_MS) return [];
@@ -1676,7 +1683,20 @@ export class WorldState {
   }
   /** A frame of `cellKey` for `p` with the bodies from other cells laid in it (findings 1142, 1143). */
   private withBodies<T extends Record<string, unknown>>(p: Player, doc: CellDoc, cellKey: string, body: T): T {
-    return layBodies(this.followerPacks?.withFallen(p, cellKey, body) ?? body, this.farBodiesOf(p, doc, cellKey));
+    return this.notHereButThere(p, cellKey, layBodies(this.followerPacks?.withFallen(p, cellKey, body) ?? body, this.farBodiesOf(p, doc, cellKey)));
+  }
+  /** Finding 1723: the cell besides `cellKey` where `charId` holds `refKey` dead (the one it fell in). Unset = none. */
+  diedAt?: (charId: string, cellKey: string, refKey: string) => string | undefined;
+  /** Finding 1723: hidden at home because they killed it next door: the page has ONE object for it, and that one is the body
+   *  (`elsewhere`, finding 1460: not switched off where it lies). */
+  private notHereButThere<T extends Record<string, unknown>>(p: Player, cellKey: string, body: T): T {
+    const viewer = p.system === true ? undefined : this.viewerOf(p, cellKey), facts = viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey);
+    if (!facts || !this.diedAt) return body;
+    const there = (body['disabled'] as string[] | undefined ?? []).flatMap((r) => {
+      const at = facts[r]?.t === 'dead' && this.contentActorCell?.(r) === cellKey ? this.diedAt!(viewer!, cellKey, r) : undefined;
+      return at === undefined ? [] : [[r, at] as const];
+    });
+    return there.length === 0 ? body : { ...body, elsewhere: { ...Object.fromEntries(there), ...(body['elsewhere'] as Record<string, string> | undefined) } };
   }
   /** Finding 1140: a quest's script cleared this body away (Disable, SetDelete): it is not shown to them again. */
   clearBody(charIds: string[], cellKey: string, refKey: string): void {
@@ -9522,7 +9542,7 @@ export class WorldState {
         body = this.withShownLocks(player, cellKey, body); // finding 1185
       }
       player.peer.sendEvent('WorldCellState', player.system ? body
-        : withoutPrivateSpawns(this.withFallenCopies(player, cellKey, layBodies(this.followerPacks?.inCellState(player, cellKey, body) ?? body, this.farBodiesOf(player, doc, cellKey))), doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
+        : withoutPrivateSpawns(this.withFallenCopies(player, cellKey, this.notHereButThere(player, cellKey, layBodies(this.followerPacks?.inCellState(player, cellKey, body) ?? body, this.farBodiesOf(player, doc, cellKey)))), doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
         this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed

@@ -18,11 +18,13 @@
   fell, at every visit, for six hours. The next one's kill leaves it alone. Quest items that were paid are not on it. A body nobody had
   looked at is read by the simulator first; when it does not hold the place yet, he waits up to ten seconds for it. It is the same step as
   finding 1470's, where he stands up at once for somebody whose quest needs him: one body each, once.
-- **Not covered:** one who was lured out of his home cell and killed elsewhere (with finding 1468 his body may be hidden again once the killer has
-  been to his home; not tested together). The body goes after six hours, with what its killer had put on it. When the simulator is
+- **Lured out of his home cell and killed elsewhere:** findings 1468 and 1723.
+- **Not covered:** The body goes after six hours, with what its killer had put on it. When the simulator is
   away for longer than those ten seconds, a body nobody had looked at is lost as before. A death from before this build has no list of
-  killers: it goes as before. The deaths of ordinary enemies keep their rule (12 to 72 hours of the game's time): they come back for their killer too.
+  killers: at the first visit after the change he stands up as ever, stays dead for his killer, and the body with what was left on it is gone, as
+  it would have been on the old one. Only what a player had put on it is kept (finding 1721). The deaths of ordinary enemies keep their rule (12 to 72 hours of the game's time): they come back for their killer too.
 - **Proof:** `server/test/bossbody1720.test.ts`, six cases: what is left, the return, the next one's kill, the paid quest item, a server
-  restart, a body nobody had looked at (all six fail on the code before it); `wantedrise1470.test.ts`, last case, with findings 1470
+  restart, a body nobody had looked at (all six fail on the code before it), and
+  a death stored by the version before; `wantedrise1470.test.ts`, last case, with findings 1470
   and 1721 together. Not played in a browser. Server rebuild only.
 - **Ticket:** OT3-2816.
