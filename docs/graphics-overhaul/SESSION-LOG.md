@@ -3592,3 +3592,9 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Counted:** far pieces on mid at 0.01, 0.005 and 0.003 in three towns, with the rebuild's `scene-count.mjs` on the retail meshes. Everything else in the four notes was read in the code; nothing has run.
 - **Plane:** OT3-2571 back to Ready (its two mends are not written), OT3-3339 new.
 - **Pictures `light2`** (s2005, `65b8c54f`, high, WebGPU): `roomshape` a yes on high in tombs, next to nothing in a Dwemer hall; `lavalight` no difference in Subdun, Assemanu spoiled by a fight a second time; fire shield and area spell orange by day and night. The step is marked FAIL only because its check of a repaired mesh found the barrow picture too dark to judge (the place is that dark). Still to come: `rainlite`, `roughsea`, `shadowedge/s2226`, the views on medium.
+
+## 2026-12-23, evening: pass 346 again (the three looks together, seen)
+
+- `first-hour-look.md` section 5: early haze, wind and stronger colours at once on low, clear and cloudy (`65b8c54f`, s2009 `together`): one picture, more depth, no fault. Stills and single frames of the films; not the motion.
+- Tools: `~/opentes3-work/gfx346/crop.py`, `film.py`.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
