@@ -6884,6 +6884,20 @@ do
   local cc = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
   check('puppet steering may exceed top speed to close a gap',
     pp:find('vx + gx / math.max(CATCHUP_S, interp.next)', 1, true) ~= nil and pp:find('local PUPPET_MAX_SPEED = 1.25', 1, true) ~= nil)
+  -- Finding 1784: MP_ActorAI puts the fight on the copy, so its swing has a victim; an attack animation without a hit key
+  -- (draugr, draugr lord, ice troll) strikes on its start key, which playBlended runs for a copy too.
+  do
+    local a = cc:find('bool hasHitKey = false;', 1, true)
+    local b = a and cc:find('prepareHit();', a, true)
+    local gate = b and cc:sub(a, b) or ''
+    check('finding 1784: a copy\'s attack without a hit key strikes nobody (character.cpp handleTextKey)',
+      gate:find('if (!hasHitKey && !MWMP::isPuppet(mPtr.getCellRef().getRefNum()))', 1, true) ~= nil)
+    check('finding 1784: and with one, only a swing the engine itself made ready',
+      cc:find('if (mReadyToHit)\n            {\n                charClass.hit(', 1, true) ~= nil)
+    check('finding 1784: showSwing never makes a hit ready (no controls.use on a creature\'s copy)',
+      pp:find("playFresh(anim, group, { priority = anim.PRIORITY.Weapon, startKey = 'start', stopKey = 'stop' })", 1, true) ~= nil
+        and not pp:find('controls%.use%s*=%s*[1-9]'))
+  end
   check('the engine honours it for puppets only',
     cc:find('MWMP::isPuppet(mPtr.getCellRef().getRefNum()) ? 1.25f : 1.f', 1, true) ~= nil)
   package.loaded['scripts.mp.interp'] = nil

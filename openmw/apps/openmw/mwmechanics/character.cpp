@@ -1141,7 +1141,9 @@ namespace MWMechanics
                 }
                 ++hitKey;
             }
-            if (!hasHitKey)
+            // OT3-1063 finding 1784: a copy only shows the swing (puppet.lua showSwing). With a hit key mReadyToHit stops it
+            // above; draugr and ice trolls have none, and their copies struck this page's player a second time.
+            if (!hasHitKey && !MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
             {
                 // State update doesn't expect the start key to be the hit key,
                 // so we have to do this early.
