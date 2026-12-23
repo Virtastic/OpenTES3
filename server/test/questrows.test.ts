@@ -15,17 +15,44 @@ import { retail } from './sideplan';
 import { menuOf, talkStep } from './plantalk';
 import { rig, storySkip } from './storyreplay';
 
-interface Seam { k: string; npc?: string; id?: string; n?: number; name?: string; value?: number; quest?: string; what?: string; items?: string[]; counts?: { npc?: string; name: string; value: number } }
+interface Seam { rank?: number; clan?: string; k: string; npc?: string; id?: string; n?: number; name?: string; value?: number; quest?: string; what?: string; items?: string[]; counts?: { npc?: string; name: string; value: number } }
 interface Step { act: string; stage: number; also?: { npc?: string; name: string; value: number }[]; again?: boolean; sameInfo?: string[]; npc?: string; cell?: string; topic?: string | null; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: Seam[]; script?: string; why?: string }
 interface Plan { id: string; steps: Step[]; stages: number[]; finished: number[] }
 type R = Awaited<ReturnType<typeof rig>>;
 
 const ROWS = (process.env['ROWS'] ?? '^(b2[abc]_|c2_sunder$|tr0[5-9]_|merc_calvus|ms_(armor_crafter|badpets|barbarianbook|battlebots|blackdart|bouncer|cluttercollector|crimsonplague|estatesale|holyelf|matchmaker|museum|natural|performers|scrollsales|summoner|thief|warlords))');
 
+/** ROWS=. ROWS_STAND=1: every plan of the game, and what a step asks of the character themselves (a rank, a level, an earlier quest) both
+ *  friends bring: 706 of 756 clean on 2026-12-23. Of the other 50 the
+ *  replay cannot play 27 for one alone; the 23 it can were read, and none is a fault of the credit (docs/sp-with-friends/SESSION-LOG.md, pass 211). */
+const STANDING = process.env['ROWS_STAND'] !== undefined;
+const { ATTRIBUTES, SKILLS } = await import('../tools/quest-plans.mjs' as string) as { ATTRIBUTES: string[]; SKILLS: string[] };
 /** `n` kills `npc`; a friend beside them shares it unless their own story still needs the dead (finding 1180). */
 function die(r: R, n: string, npc: string, count: number): void {
   const f = n === 'a' ? 'b' : 'a', shared = r.sharesDeath(f, npc);
   for (const x of shared ? [n, f] : [n]) r.st[x]!.dead[npc] = Math.max(r.st[x]!.dead[npc] ?? 0, count);
+}
+
+/** What each of the two has made of their character: level, skills, attributes, reputation (the numbers of the engine's dialogue functions). */
+const MADE = new WeakMap<R, Record<string, Record<string, number>>>();
+const NEW = { 2: 0, 5: 0, 6: 1, 10: 40, ...Object.fromEntries(SKILLS.map((_, i) => [11 + i, 5])), ...Object.fromEntries([51, 52, 53, 54, 55, 56, 57].map((f) => [f, 40])) };
+const made = (r: R, n: string): Record<string, number> => { let m = MADE.get(r); if (!m) MADE.set(r, m = { a: { ...NEW }, b: { ...NEW } }); return m[n]!; };
+/** What two friends who play together have both done before: the rank, the level, the quests the step asks for. */
+function stand(r: R, q: string, s: Step): void {
+  for (const n of ['a', 'b']) {
+    const f = made(r, n), up = (k: number, v: number): void => { f[k] = Math.max(f[k] ?? 0, v); };
+    f[2] = 0;
+    for (const x of s.seams ?? []) {
+      if (x.k === 'faction' && (r.doc(n).factions?.[x.id!]?.rank ?? 0) < x.rank!) r.member(n, x.id!, x.rank!);
+      else if (x.k === 'journal' && x.quest !== q && (r.stage(n, x.quest!) ?? -1) < x.value!) r.apply(n, `Journal ${x.quest} ${x.value}`, undefined, true);
+      else if (x.k === 'level') up(6, x.value!);
+      else if (x.k === 'pcreputation') up(5, x.value!);
+      else if (x.k === 'skill') up(11 + SKILLS.indexOf(x.id!), x.value!);
+      else if (x.k === 'attribute') up(x.id === 'strength' ? 10 : 50 + ATTRIBUTES.indexOf(x.id!), x.value!);
+      else if (x.k === 'reputation') f[2] = 3; // ready for the next rank
+      else if (x.k === 'vampire') { f[60] = 1; r.apply(n, 'set PCVampire to 1', undefined, true); r.member(n, `clan ${x.clan}`, 1); }
+    }
+  }
 }
 
 function bring(r: R, n: string, s: Step): void {
@@ -61,7 +88,9 @@ const SCRIPT_LOCALS: Record<string, [string, string, number][]> = { 'merc_calvus
 
 /** `n` plays the step; what they hear instead of the planned line is said back when that ends it. */
 function play(r: R, q: string, n: string, s: Step): string | null {
+  if (STANDING) stand(r, q, s);
   bring(r, n, s);
+  const f = STANDING ? made(r, n) : {};
   if (s.act !== 'talk') {
     if (s.act === 'kill') die(r, n, s.npc!, 1);
     const g = r.tables.stageGlobals.get(`${q}:${s.stage}`);
@@ -81,12 +110,12 @@ function play(r: R, q: string, n: string, s: Step): string | null {
   };
   let bye = '';
   if (s.topic && !r.openMenu(n, npc)) { // the greeting comes first, unless a menu left open takes its place
-    const hello = r.ask(n, npc, 'greeting', s.cell!);
+    const hello = r.ask(n, npc, 'greeting', s.cell!, undefined, f);
     if (hello.info !== null) say(hello, 'greeting');
     if (/^\s*goodbye/im.test(hello.result ?? '')) bye = `greeting ${hello.info} says goodbye; `;
   }
   // Any other line may come first: what it writes is written, and the topic is asked again.
-  const why = talkStep(s, { ask: (c) => r.ask(n, npc, topic, s.cell!, c), say: (a) => say(a, topic), left: () => r.openMenu(n, npc)?.info, drop: () => r.menu(n, npc),
+  const why = talkStep(s, { ask: (c) => r.ask(n, npc, topic, s.cell!, c, f), say: (a) => say(a, topic), left: () => r.openMenu(n, npc)?.info, drop: () => r.menu(n, npc),
     roll: (x) => { r.apply(n, `set random100 to ${x}`, undefined, true); }, through: () => true });
   return (r.stage(n, q) ?? -1) >= s.stage ? null : bye + (why ?? 'the line writes nothing');
 }

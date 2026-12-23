@@ -137,7 +137,9 @@ export async function rig() {
   };
   /** The menu the next talk with `npc` opens on: while the quest is still at its stage. */
   const openMenu = (n: string, npc: string): { topic: string; info: string; quest?: string; stage?: number } | undefined => { const m = doc(n).openMenus?.[npc]; return m && (!m.quest || (stage(n, m.quest) ?? 0) === m.stage) ? m : undefined; };
-  return { db, D, tables: t, storyKills, sharesDeath, menu, openMenu, st, doc, stage, write, apply, ask, setLocal, localsOf, away, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
+  /** `n` is in faction `f` at rank `rank` (1 = the lowest), as the record counts. */
+  const member = (n: string, f: string, rank: number): void => { players.update(n, (d) => { (d.factions ??= {})[f] = { reputation: 0, ...d.factions?.[f], rank } as never; }, 'debounced'); };
+  return { db, D, member, tables: t, storyKills, sharesDeath, menu, openMenu, st, doc, stage, write, apply, ask, setLocal, localsOf, away, close: async () => { await (players as any).close?.(); await (cells as any).close?.(); } };
 }
 
 const tagOf = (s: Beat): string => (s.set ? `set ${s.set.map((x) => x.join(' ')).join(', ')}` : `${s.q ?? ''} ${s.stage ?? ''} ${s.name ?? s.npc ?? ''} (${s.by ?? 'a'}, ${s.friend ?? 'credit'})`);
