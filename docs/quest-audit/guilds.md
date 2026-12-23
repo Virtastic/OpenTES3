@@ -14,7 +14,7 @@ Great Houses are in [houses-handover.md](houses-handover.md); the Legion, Cult a
 | Checked by the rule tests and by reading, never played | 127 |
 | Needs a run before it can be called working | 5 (all vampire clans) |
 | Cut in the retail game, nothing can start it | 4 |
-| Known defect still open | 1 (mt_db_carecalmo stage 50, OT3-1929; counted under "never played") |
+| Known defect still open | 0 (mt_db_carecalmo stage 50, OT3-1929, passed in the solo matrix on 1152f3dc) |
 
 Finding 480 (cures), 483 (bodies that did not stand again) and 484 (last copies) came out of this audit too. 480 and 484
 concern house quests; 483 concerns every shared kill below.
@@ -173,7 +173,7 @@ The rules behind "test", in words:
 |---|---|---|---|---|---|---|
 | mt_db_aldsotha (100) | 1 shared kill | read | test | test | read | Written, never run: s1753 |
 | mt_db_assernerairan (100) | 1 shared kill | read | test | test | read | Written, never run: s1753 |
-| mt_db_carecalmo (100) | talk only | read | read | test | read | **OT3-1929, open**: stage 50 (talk him down) cannot be reached, he attacks on sight; the end by the kill, with the same reward, works. Written, never run: s1753 |
+| mt_db_carecalmo (100) | talk only | read | read | test | read | Stage 50 (talk him down) could not be reached (OT3-1929); mended by 620 and 1433, and the solo matrix reached it on 1152f3dc. The two-player s1753 is written, never run |
 | mt_db_contact (100) | talk only | read | read | test | read | dialogue only. Written, never run: s1422 s1753 |
 | mt_db_darys (100, 110) | talk only | read | read | test | read | dialogue, then Movis Darys' death or talk. Written, never run: s1753 |
 | mt_grandmaster (100, 110) | talk only | played: s494, fixed 482 | read | test | read | s494 plays both ends, the hand-over and the duel. **Finding 482**: after the duel the Sanguine items and the amulet that Eno Hlaalu's script puts on the body were lost |
