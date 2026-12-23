@@ -19,5 +19,8 @@ test('s1630: one scenario of that id; party, escort, logout, return, the friend 
   const order = ['social:PartyAccept', 'escort:${rec}', "'phase.escort'", 'a.close()', 'rebound(t1, bId', 'leads(ctx, b,', 'joinFresh(', 'rebound(t2, aId', 'b.close()', 'leads(ctx, a,'].map((k) => s.indexOf(k));
   assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!)), `the beats run in order: ${order.join(', ')}`);
   srcMatch(s, /phase\.escort_rebound/);
+  // Finding 1186 comes last: B back, out of the party, indoors for longer than PARTED_MS, and home again.
+  const last = ["joinFresh(ctx, 'sc-b'", 'social:PartyLeave', 'PositionCell', 'ctx.sleep(14_000)', 'Player->Position ', 'dist2(seen, his) >= 400, `B'].map((k) => s.indexOf(k));
+  assert.ok(last.every((x, i) => x > (i === 0 ? order.at(-1)! : last[i - 1]!)), `the last beat runs in order: ${last.join(', ')}`);
   srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1630 \| s1630-escort-rebinds-after-relog\.mjs \|/m, 'JOURNEY.md has the s1630 row');
 });

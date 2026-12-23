@@ -8,22 +8,31 @@
 //   2. A LOGS IN AGAIN, a new session id. The escort is A's: the copy goes back to A, under the NEW
 //      session (finding 741: within a sweep or two of A being beside it, B still there).
 //   3. B LOGS OUT. The copy is still A's, not ended, and it leads A on.
+//   4. VERDICT 1186 (finding 1186, OT3-2540): WHO LEAVES THE PARTY IS OUT OF THE WALK. B, who only came along and has no quest of
+//      the walker's, logs in again, is in the walk again, leaves the party and goes indoors. B comes back to the walker's home
+//      spot: he stands there for B, while A's screen has him where A's walk is, and A's walk goes on. Before the fix B found
+//      nobody at home for as long as A walked. NOT JUDGED when the walk was over, or he was still near his home, before B left.
 // Before 502cad277 the copy kept following A's dead session id and stood frozen in every beat.
 // The guide walks up to 480 u ahead of its charge and waits there, so each beat costs about 400 u of
 // the 1500 u road: the walkers start behind it, or it arrives before the last beat.
 import assert from 'node:assert/strict';
 import { pickUntil } from './_probe.mjs';
 import { FARGOTH, VODUNIUS, srvEvents } from './_phase.mjs';
-import { joinFresh } from './_journey.mjs';
+import { STEP, joinFresh } from './_journey.mjs';
+import { scriptMove } from './_contract.mjs';
+import { verdicts } from './_verdicts.mjs';
 
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 15 * 60_000;
+export const timeoutMs = 20 * 60_000;
 const acct = (ctx, label) => `${label}-${ctx.runId}`;
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const dist2 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 const DEST = { x: -12288, y: -69632, z: 87 }; // s123/s340's dry spawn point
 const PICK = [VODUNIUS.id, FARGOTH.id]; // the phase-relevant walkers of Seyda Neen (phase-refs.json): any other NPC gets no private copy
+export const HOUSE = { cell: "Seyda Neen, Arrille's Tradehouse", at: '-257 -100 135', keeper: 'arrille' }; // s2133's landing
+/** The walk is this far from his home when B comes back, or the two places could be taken for one. */
+const APART = 500;
 
 /** c walks on with the guide, and the copy must get `want` u nearer DEST on c's screen within `ms`
  *  (or arrive). An AiEscort copy never comes to its charge: it walks to DEST while the charge is
@@ -125,5 +134,43 @@ export default async function run(ctx) {
   await ctx.sleep(6_000); // two sweeps
   notEnded(t2, "when A came back or B logged out");
   await leads(ctx, a, rec, 60_000, 'B logged out, A walks on under the new session');
+  ctx.log('ok: the three beats of finding 210');
+
+  // Beat 4: B is back, leaves the party and the walk, and finds him at home.
+  const v = verdicts(ctx, { 1186: 'who leaves the party in the middle of a walk finds the NPC at home, and the walk goes on' });
+  await v.play(async () => {
+    const t4 = Date.now();
+    b = await joinFresh(ctx, 'sc-b', BOOT);
+    let ready = false;
+    try {
+      const inWalk = () => since('phase.escort_rejoined', t4).concat(since('phase.escort_gathered', t4)).find((e) => e.id === escId);
+      for (const until = Date.now() + STEP; !inWalk() && Date.now() < until;) await ctx.sleep(1_000);
+      assert.ok(inWalk(), `B is back and not in the walk: ${lines(t4)}`);
+      const p = (await probeOf(a))[rec];
+      assert.ok(p && dist2(p, s) >= APART, `he is ${p ? Math.round(dist2(p, s)) : '?'} u from his home`);
+      notEnded(t4, 'before B left');
+      ready = true;
+    } catch (e) { v.skip(1186, String(e?.message ?? e).split('\n')[0].slice(0, 300)); }
+    if (ready) await v.beat([1186], `"${rec}" at home for B, and on A's walk for A`, async () => {
+      const t = Date.now();
+      await b.cmd('social:PartyLeave:');
+      await b.waitFor(`(JSON.parse(window.omw.state.party||'{}').members||[]).length === 0`, STEP, 'B is still in the party after PartyLeave');
+      const via = PICK.find((r) => r !== rec); // the other of the two: a townsman no walk has touched, for the console line
+      ctx.log(`SEAM (${b.name}): into the tradehouse and out again by the console on "${via}" and "${HOUSE.keeper}"`);
+      await scriptMove(ctx, b, via, `Player->PositionCell ${HOUSE.at} 0 "${HOUSE.cell}"`, /arrille/i, 'indoors, away from the walk');
+      await ctx.sleep(14_000); // PARTED_MS (escort.ts) and two sweeps
+      const parted = since('phase.escort_parted', t).find((e) => e.id === escId);
+      ctx.log(`the server: ${parted ? JSON.stringify(parted) : `no phase.escort_parted; ${lines(t)}`}`);
+      await scriptMove(ctx, b, HOUSE.keeper, `Player->Position ${Math.round(s.x + 150 * ux)} ${Math.round(s.y + 150 * uy)} ${Math.round(s.z + 8)} 0`, /^-2,-9$/, 'back at his home spot');
+      // In one walk both screens have him in one place; out of it B's stands where he lives (he may wander about there).
+      let seen = null, his = null;
+      for (const until = Date.now() + STEP; Date.now() < until && !(seen && his && dist2(seen, his) >= 400);) { await ctx.sleep(1_500); [seen, his] = [(await probeOf(b))[rec] ?? null, (await probeOf(a))[rec] ?? null]; }
+      ctx.log(`from his home: ${seen ? Math.round(dist2(seen, s)) : 'not there'} u on B's screen, ${his ? Math.round(dist2(his, s)) : 'not there'} u on A's`);
+      assert.ok(his && dist2(his, s) >= APART, `"${rec}" is not on A's walk any more on A's screen`);
+      assert.ok(seen, `"${rec}" is nowhere for B, who left the party`);
+      assert.ok(dist2(seen, his) >= 400, `B, who left the party, still has "${rec}" where A's walk is`);
+      notEnded(t, 'when B left the party');
+    });
+  });
   ctx.log(`PASS: escort ${escId} of "${rec}" went to B while A was away, back to A's new session when A returned, and stayed A's when B left`);
 }
