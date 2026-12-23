@@ -3527,3 +3527,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `what-moves.md` (new): twelve things that move on the screen, ranked. Found by reading: shadow edges shiver while one stands still, because every look scenario stops the clock (finding 2162, OT3-3264, merged `64f30c14c`); size of the step computed.
 - Next: tonight's pictures, Arrille's candles first, then the sea on mid; yes or no for each line of the release notes before 24 December, 09:00 UTC.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 351 (what appears late)
+
+- `what-appears-late.md` (new): twelve things that come late while one walks or arrives, ranked, with distances per tier, the cheapest mend and its cost. Most numbers come from older notes; new are the count of lamps that light up at once (OT3-3298) and friends who appear without a fade (OT3-3299, read).
+- For the release: `play/gpu-pipelines.txt` holds no entry; s2096 has to run on the build that ships (finding 830).
+- No scenario films a border on mid with today's values against the new ones; described in section 7.
+- Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
