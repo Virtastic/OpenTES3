@@ -2721,7 +2721,8 @@ local script = {
                 end)
             end
             -- Backlog 73: reports come at 4 Hz; hold a little past the next one.
-            if data.kd == true then knockedUntil = core.getRealTime() + 0.5 end
+            -- Finding 1925: ...and a report that no longer says it lets go at once.
+            knockedUntil = data.kd == true and core.getRealTime() + 0.5 or 0
             -- Backlog 312: the block happened on the peer; this is its sound.
             if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end
             if type(data.blk) == 'string' then pcall(useLatches.flinch.block) end -- finding 575: and the shield goes up

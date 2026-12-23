@@ -902,7 +902,8 @@ local function avatarStatsTick(now)
                 -- (the owner's input tier not warmed up yet, a teleport race), and a dropped
                 -- report the diff never retries is a player whose bars freeze forever.
                 -- A block is an event, not a state: it always goes out. So is a resisted spell.
-                if entry.blk or entry.rs or avatarStatsLast[id] ~= key
+                -- Finding 1925: so is "held down": the owner takes silence for "up again" after half a second.
+                if entry.blk or entry.rs or entry.kd or avatarStatsLast[id] ~= key
                     or now - (avatarStatsSentAt[id] or 0) >= AVATAR_STATS_REFRESH_S then
                     avatarStatsLast[id] = key
                     avatarStatsSentAt[id] = now

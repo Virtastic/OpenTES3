@@ -5182,7 +5182,7 @@ do
   -- #312: a block on the peer reaches the owner as a sound.
   check('the stats report drains mp.takeBlock and the owner plays it',
     g:find('local s = mp.takeBlock(p.obj)', 1, true) ~= nil
-    and g:find('if entry.blk or entry.rs or avatarStatsLast[id] ~= key', 1, true) ~= nil
+    and g:find('if entry.blk or entry.rs or entry.kd or avatarStatsLast[id] ~= key', 1, true) ~= nil
     and p:find("if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end", 1, true) ~= nil
     and lb:find('return takeBlockFor(ptr.getCellRef().getRefNum());', 1, true) ~= nil)
   -- #404: no MP_ChargenDone while a restore is still pending; the local is declared above it.
@@ -10326,6 +10326,20 @@ do
     check('finding 573: control: no blow, no stagger', #staggers == 0, table.concat(staggers, ', '))
     staggers = {}; hpBar.current = 40; script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 }, kd = true })
     check('finding 573: control: a knockdown is the engine\'s own', #staggers == 0, table.concat(staggers, ', '))
+    do -- Finding 1925: up again on the word that says so, not half a second later
+      local statusWas = rawget(mpm, 'status')
+      mpm.status = function() return { state = 'Joined' } end -- a frame ends early out of the game
+      local me = package.loaded['openmw.self']
+      local posWas, still = rawget(me, 'position'), { x = 0, y = 0, z = 0 }
+      still.length2 = function() return 0 end; setmetatable(still, { __sub = function() return still end })
+      me.position = still
+      selfC.movement = 1; pcall(script.engineHandlers.onFrame, 0.016)
+      local held = selfC.movement
+      script.eventHandlers.MP_SelfStats({ hp = { c = 30, b = 60 } })
+      selfC.movement = 1; pcall(script.engineHandlers.onFrame, 0.016)
+      mpm.status, me.position = statusWas, posWas
+      check('finding 1925: held while the simulator says down, free with its next word', held == 0 and selfC.movement == 1, held .. ' ' .. selfC.movement)
+    end
     staggers = {}; report(0)
     check('finding 573: control: nor does the killing blow', #staggers == 0, table.concat(staggers, ', '))
     -- Finding 575: a block the peer's body made raises the shield here too (it was a sound and nothing else).
@@ -38427,6 +38441,12 @@ do
     check('finding 427: control: paralysis stops the owner and lays nobody down', r.kd == true and r.kdb == nil)
     r = report({})
     check('finding 427: control: a standing body reports neither', r.kd == nil and r.kdb == nil and r.hp ~= nil)
+    -- Finding 1925: the owner's page lets go half a second after the last report that says it.
+    local function beats(state) body = state; now = now + 5; tick(now); sent = {}; for _ = 1, 8 do now = now + 0.25; tick(now) end return #sent end
+    r = beats({ paralysed = true })
+    check('finding 1925: held down with bars that do not move: said every quarter of a second', r == 8, r .. ' in 2 s')
+    r = beats({})
+    check('finding 1925: control: a standing body whose bars do not move is not', r == 0, r .. ' in 2 s')
     -- Finding 1373: a spell fully resisted here is known here only; its player is told, once, at once.
     env.mp.takeResisted = function() local w = body.resisted or ''; body.resisted = nil; return w end
     r = report({ resisted = 'target' })
