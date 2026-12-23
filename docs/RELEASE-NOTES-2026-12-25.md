@@ -45,6 +45,8 @@ this for you. <!-- NOT PROVEN YET: finding 584; unit tests only, no scenario -->
 - **Private story fights** stay whole when a friend walks in, leaves or joins your party in the middle. <!-- NOT PROVEN YET: findings 680, 682, 685; run s1604, s1931 -->
 - **Quest items on bodies can be taken** by the people who won the fight, including those carried by someone who walked
   with you, and the ones Almalexia holds. <!-- NOT PROVEN YET: findings 482, 645, 780; unit tests only, no scenario -->
+- **People your quest has calmed talk to you.** Some of them stayed "in combat" on your screen only, also after they had
+  beaten you once. <!-- NOT PROVEN YET: findings 1433, 1434; run s2171 and the plans hh_odirniran, mt_db_carecalmo, ms_umbra, va_vamphunter; leave out if the fix is not merged -->
 - **Companions no longer freeze** now and then when you leave a place, unable to walk or be hurt. <!-- NOT PROVEN YET: finding 1462; run the plan co_9a -->
 - **People you escort** follow you again after a disconnect, a long trip or a change of party leader. <!-- NOT PROVEN YET: findings 210, 296, 414, 683, 741; run s1630, s1682, s1708 -->
 - **Hired companions and pack animals** remember their contract and keep what you gave them, also behind the next door
