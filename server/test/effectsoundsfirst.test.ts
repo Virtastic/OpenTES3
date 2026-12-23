@@ -50,15 +50,22 @@ function addSounds(b: Buffer, out: Map<string, string>) {
   }
 }
 
+/** What the page asks for ahead of the explore music. Since finding 1930 the music is listed first and asked for by that name: for a new character
+ *  behind the start's pieces, for the others at once. */
+function beforeTheMusic(html: string): RegExp[] {
+  const music = /var music = StreamFS\.mounted\((\/\^.*?\/i)\);/.exec(html);
+  assert.ok(music && (vm.runInNewContext(music[1]!) as RegExp).test('/mwdata/Music/Explore/mx_explore_2.mp3'), 'the explore music is listed');
+  const asked = html.slice(music.index, music.index + 600);
+  assert.ok(/StreamFS\.fetchAhead\(startLater\.concat\(music\.map/.test(asked) && /StreamFS\.prefetchPaths\(music\.map/.test(asked), 'and fetched, for a new character and for the others');
+  return [...html.slice(0, music.index).matchAll(/StreamFS\.prefetchPaths\(StreamFS\.mounted\((\/\^.*?\/i)\)\.map/g)].map((m) => vm.runInNewContext(m[1]!) as RegExp);
+}
+
 // Morrowind.ini's weather sounds (openmw.cfg fallback=Weather_*_Sound_ID*).
 const WEATHER = ['rain', 'rain heavy', 'ashstorm', 'blight', 'bm blizzard', 'thunder0', 'thunder1', 'thunder2', 'thunder3'];
 
 test('finding 926: the sounds of every weather, of doors, spells and items are fetched after the boot data, before the music', { skip: noData }, () => {
   const html = readFileSync(join(PLAY, 'index.html'), 'utf8');
-  const calls = [...html.matchAll(/StreamFS\.prefetchPaths\(StreamFS\.mounted\((\/\^.*?\/i)\)\.map/g)].map((m) => vm.runInNewContext(m[1]!) as RegExp);
-  const music = calls.findIndex((re) => re.test('/mwdata/Music/Explore/mx_explore_2.mp3'));
-  assert.ok(music >= 0, 'the explore music is fetched');
-  const early = calls.slice(0, music), named = (p: string) => early.some((re) => re.test(p));
+  const early = beforeTheMusic(html), named = (p: string) => early.some((re) => re.test(p));
   const records = soundRecords();
   const asked = [...WEATHER, 'door heavy open', 'alteration hit', 'item potion up'];
   assert.deepEqual(asked.filter((id) => !records.has(id)), [], 'the game has these records');
@@ -70,8 +77,7 @@ test('finding 926: the sounds of every weather, of doors, spells and items are f
 // Finding 1768: the first blow of a session, and the first voice of a creature.
 test('finding 1768: what a blow is heard by comes with them, the voices of the creatures in idle time', { skip: noData }, () => {
   const html = readFileSync(join(PLAY, 'index.html'), 'utf8');
-  const calls = [...html.matchAll(/StreamFS\.prefetchPaths\(StreamFS\.mounted\((\/\^.*?\/i)\)\.map/g)].map((m) => vm.runInNewContext(m[1]!) as RegExp);
-  const early = calls.slice(0, calls.findIndex((re) => re.test('/mwdata/Music/Explore/mx_explore_2.mp3')));
+  const early = beforeTheMusic(html);
   const records = soundRecords();
   // By the names the engine plays them by (npc.cpp, creature.cpp, combat.cpp, player.cpp).
   const blow = ['miss', 'weapon swish', 'hand to hand hit', 'hand to hand hit 2', 'health damage', 'critical damage',
