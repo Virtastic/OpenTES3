@@ -146,6 +146,11 @@ const MAX_HUMAN_ACTOR_SPAWN_COUNT = 10; // backlog 338
 // #365: one stack in a first-open roll. No levelled list or merchant stocks more than a few
 // dozen of one thing; "64 stacks x 10,000 daedric" was legit for friends via server take.
 const MAX_FIRST_OPEN_STACK = 100;
+// Finding 1762: BUT THE GAME DOES. Missun Akin sells 200 bonemold arrows, two chests in the Vivec cantons hold 500 chitin
+// arrows, a closet in the Corprusarium 246 Dwemer coins: 19 records hold more than a hundred of one thing. A stack up to the
+// largest of those, and worth no more than a purse may hold, is a list, not a claim.
+const MAX_CONTENT_STACK = 500;
+const MAX_CONTENT_STACK_WORTH = 15_000; // the dearest, the 246 coins: 12,300
 // #364: how far a player may reach for a loose object whose position the server knows
 // (spawned or moved refs; content refs have no server-side pose). A little past activation
 // distance plus the pose stream's lag.
@@ -8802,11 +8807,13 @@ export class WorldState {
         // #365: no levelled list or merchant stocks more than a few dozen of one thing; a
         // stack past MAX_FIRST_OPEN_STACK is clamped, not trusted, and the gold is stripped
         // as before (#344 keeps the stack COUNT unbounded -- big containers become canonical).
-        const bigStack = contents.find((i) => i.id !== 'gold_001' && i.n > MAX_FIRST_OPEN_STACK);
+        const over = (i: { id: string; n: number }) => i.id !== GOLD && i.n > MAX_FIRST_OPEN_STACK
+          && !(i.n <= MAX_CONTENT_STACK && i.n * (this.itemValue?.(i.id) ?? Infinity) <= MAX_CONTENT_STACK_WORTH);
+        const bigStack = contents.find(over);
         if (goldIn > MAX_FIRST_OPEN_GOLD || (gold ?? 0) > MAX_FIRST_OPEN_GOLD || bigStack) {
           log('warn', 'world.container_first_open_implausible', { player: player.name, cellKey, key: ref.key, stacks: contents.length, gold: goldIn, purse: gold ?? 0, ...(bigStack ? { stack: bigStack.id, n: bigStack.n } : {}) });
           this.moderationNote?.(player.accountKey, 'container_first_open');
-          items = contents.filter((i) => i.id !== 'gold_001').map((i) => (i.n > MAX_FIRST_OPEN_STACK ? { ...i, n: MAX_FIRST_OPEN_STACK } : i));
+          items = contents.filter((i) => i.id !== 'gold_001').map((i) => (over(i) ? { ...i, n: MAX_FIRST_OPEN_STACK } : i));
           gold = undefined;
         }
       }
