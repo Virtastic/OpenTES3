@@ -17354,6 +17354,35 @@ do
   check('881: and the caster\'s own copy', combat.mindRefusal(mineCopy, 3, 'commandcreature') == nil)
   local questCopy = { recordId = 'bm_bear_be_unique', contentFile = 'bloodmoon.esm', fight = 30, tags = { 'kA' }, position = at(100) }
   check('881: and a copy only the caster\'s quest shows', combat.mindRefusal(questCopy, 3, 'commandcreature') == nil)
+  -- Finding 1790: KIND SPELLS IN SPITE. None of these is Harmful, so nothing asked whom they were cast on.
+  do
+    local MP, acts = package.loaded['openmw.mp'], package.loaded['scripts.mp.actors']
+    package.loaded['openmw.core'].magic.effects = { records = setmetatable({ firedamage = { harmful = true } }, { __index = function() return { harmful = false } end }) }
+    local kind = combat.kindRefusal or function() end
+    local caius = { id = 'caius', recordId = 'caius cosades', npc = true, contentFile = 'morrowind.esm', fight = 30, position = at(100) }
+    for _, id in ipairs({ 'Invisibility', 'chameleon', 'levitate' }) do
+      check('finding 1790: nobody makes a person everybody shares vanish or float: ' .. id, kind(caius, 3, id) ~= nil)
+    end
+    check('finding 1790: a heal, a cure or a light on him lands', kind(caius, 3, 'restorehealth') == nil and kind(caius, 3, 'cureblightdisease') == nil
+      and kind(caius, 3, 'light') == nil and kind(caius, 3, 'fortifyattribute') == nil)
+    local foe4 = { id = 'foe4', recordId = 'dreugh', contentFile = 'morrowind.esm', fight = 90, foe = 4, position = at(100) }
+    local foe3 = { id = 'foe3', recordId = 'dreugh', contentFile = 'morrowind.esm', fight = 90, foe = 3, position = at(100) }
+    check('finding 1790: a stranger does not heal or shield the enemy somebody else is fighting', kind(foe4, 3, 'restorehealth') ~= nil and kind(foe4, 3, 'reflect') ~= nil)
+    check('finding 1790: nor strengthen one before they come', kind(boss, 3, 'reflect') ~= nil and kind(boss, 3, 'fortifyhealth') ~= nil)
+    check('finding 1790: healing one that fights nobody else, or curing one, lands', kind(boss, 3, 'restorehealth') == nil and kind(foe3, 3, 'restorehealth') == nil
+      and kind(foe4, 3, 'curecommondisease') == nil)
+    check('finding 1790: harm and mind spells have their own rules', kind(foe4, 3, 'firedamage') == nil and kind(foe4, 3, 'calmcreature') == nil)
+    check('finding 1790: a private copy takes everything, and so does whatever no player cast', kind(copy, 3, 'invisibility') == nil and kind(caius, nil, 'invisibility') == nil)
+    acts.followersOf = function(pid) return pid == '3' and { { obj = { id = 'hired' } } } or {} end
+    check('finding 1790: your own companion may be hidden and shielded', kind({ id = 'hired', recordId = 'calvus', contentFile = 'morrowind.esm', fight = 30, position = at(100) }, 3, 'invisibility') == nil)
+    acts.followersOf = nil
+    check('finding 1790: the one person whose quest waits for such a spell may be hidden', kind({ id = 'eo', recordId = 'edras oril', npc = true,
+      contentFile = 'morrowind.esm', fight = 30, position = at(100) }, 3, 'invisibility') == nil)
+    local was = package.loaded['openmw.storage']
+    package.loaded['openmw.storage'] = { globalSection = function() return { getCopy = function(_, k) if k == 'parties' then return { ['3'] = 7, ['4'] = 7 } end end } end }
+    check('finding 1790: an area heal of a friend is as in the original', kind(foe4, 3, 'restorehealth') == nil)
+    package.loaded['openmw.storage'] = was
+  end
   -- OT3-1063 finding 964: ANOTHER PLAYER'S SUMMON OR COMPANION IS THEIRS. Command, Frenzy, Calm,
   -- Demoralize and Rally carry no Harmful flag, so no other rule stopped them: one Command Creature
   -- walked off with somebody else's Golden Saint or pack animal.
@@ -19173,6 +19202,14 @@ do
   clock = clock + 3
   hit(origs[43])
   check('...and the next spell lands at once, without asking again', #cast == 2 and #reqs() == 2, #cast .. '/' .. #reqs())
+  do -- Finding 1790: a stranger's Invisibility on somebody everybody shares
+    env.core.magic.spells.records['vanish'] = { id = 'vanish', effects = { { id = 'Invisibility' }, { id = 'restorehealth' } } }
+    env.core.magic.effects.records.Invisibility, env.core.magic.effects.records.restorehealth = { harmful = false }, { harmful = false }
+    cast = {}
+    combat.handlers.MP_CombatSpellHit({ attackerId = 5, spellId = 'vanish', target = { ref = origs[43], cellKey = '3,4' } })
+    check('finding 1790: of a spell that hides and heals, only the healing lands on somebody shared', #cast == 1 and cast[1].on == 'o43'
+      and #cast[1].a.effects == 1 and cast[1].a.effects[1] == 1, #cast .. ' cast, ' .. tostring(cast[1] and #cast[1].a.effects) .. ' effects')
+  end
   -- The budget is full (`capped`): the shared actor stays untouched, and nothing is kept for later.
   cast, clock = {}, clock + 100
   variants.applyCellState('3,4', nil)

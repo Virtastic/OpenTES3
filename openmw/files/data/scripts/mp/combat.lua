@@ -62,6 +62,44 @@ function combat.anothers(victim, attackerId)
     local ok, may = pcall(mp.sidesMayFight, body, victim)
     return ok and may == false
 end
+local function sameParty(a, b)
+    a, b = tonumber(a), tonumber(b)
+    local ok, parties = pcall(function() return forkrule.partiesFrom(require('openmw.storage').globalSection('mpStory')) end)
+    if not (a and b and ok and type(parties) == 'table') then return false end
+    local mine = parties[string.format('%.0f', a)]
+    return mine ~= nil and mine == parties[string.format('%.0f', b)]
+end
+-- Finding 1790: KIND SPELLS IN SPITE. Invisibility, Chameleon, Levitate, Restore, Reflect and the like carry no
+-- Harmful flag, so nothing asked whom they were cast on: a stranger's Invisibility took a merchant or a quest
+-- person off everybody's screen for as long as the spell ran, and one who stood by could heal and shield the
+-- enemy somebody was fighting. On an actor everybody shares: nobody hides or lifts it, nobody but the party of the
+-- one who fights it helps it, and nobody makes a hostile one stronger before the others come. Cures always land
+-- (quests ask for them), and so does all of it on a private copy and on a companion of one's own or the
+-- party's. Returns the reason, or nil.
+local HIDES = idSet({ 'invisibility', 'chameleon', 'levitate' })
+local SHIELDS = idSet({ 'shield', 'fireshield', 'frostshield', 'lightningshield', 'reflect', 'spellabsorption', 'sanctuary' })
+local WAITS_TO_BE_HIDDEN = { ['edras oril'] = true } -- the one person whose own script waits for such a spell
+function combat.kindRefusal(victim, attackerId, effectId)
+    local id = string.lower(tostring(effectId))
+    local heals = id:sub(1, 7) == 'restore'
+    local strengthens = SHIELDS[id] or id:sub(1, 7) == 'fortify' or id:sub(1, 6) == 'resist'
+    if attackerId == nil or not (HIDES[id] or heals or strengthens) then return nil end
+    if combat.friendlyLeaders(victim, attackerId) ~= nil then return nil end
+    if HIDES[id] and combat.anothers(victim, attackerId) then return 'another player\'s companion' end
+    if variants.isVariant(victim) then return nil end
+    local info = forkrule.actorInfo(victim, types)
+    if info.phaseOnly then return nil end
+    if HIDES[id] then
+        if WAITS_TO_BE_HIDDEN[string.lower(tostring(victim.recordId))] then return nil end
+        return 'everybody shares them'
+    end
+    local okA, actorsMod = pcall(require, 'scripts.mp.actors')
+    local foe = okA and actorsMod.combatFoeOf and actorsMod.combatFoeOf(victim) or nil
+    if foe ~= nil and tostring(foe) ~= tostring(attackerId) and not sameParty(foe, attackerId) then return 'fights another player' end
+    local okF, own = pcall(function() return types.Actor.stats.ai.fight(victim).base end)
+    if strengthens and (okF and tonumber(own) or 0) >= forkrule.HOSTILE_FIGHT then return 'an enemy of everybody' end
+    return nil
+end
 function combat.mindRefusal(victim, attackerId, effectId)
     local id = string.lower(tostring(effectId))
     if not MIND_GATED[id] or attackerId == nil then return nil end
@@ -81,13 +119,7 @@ function combat.mindRefusal(victim, attackerId, effectId)
         -- caster helping that friend (vanilla: calming a companion's attacker), not taking a
         -- stranger's fight. Rally, Frenzy and Command stay refused: they turn the actor on the friend.
         local helps = id == 'calmhumanoid' or id == 'calmcreature' or id == 'demoralizehumanoid' or id == 'demoralizecreature'
-        local okP, parties = pcall(function() return forkrule.partiesFrom(require('openmw.storage').globalSection('mpStory')) end)
-        local function partyOf(pid)
-            local n = tonumber(pid)
-            return n and okP and type(parties) == 'table' and parties[string.format('%.0f', n)] or nil
-        end
-        local mine = partyOf(attackerId)
-        if not (helps and mine ~= nil and partyOf(foe) == mine) then return 'fights another player' end
+        if not (helps and sameParty(attackerId, foe)) then return 'fights another player' end
     end
     if id == 'frenzycreature' or id == 'commandcreature' then
         local okG, guard = pcall(function()
@@ -678,7 +710,8 @@ landSpell = function(victim, data)
         local others = data.target and data.target.playerId == nil and combat.anothers(victim, data.attackerId)
         for _, i in ipairs(indexes) do
             local e = effects[i + 1]
-            local mindWhy = e and data.target and data.target.playerId == nil and combat.mindRefusal(victim, data.attackerId, e.id)
+            local mindWhy = e and data.target and data.target.playerId == nil and (combat.mindRefusal(victim, data.attackerId, e.id)
+                or combat.kindRefusal(victim, data.attackerId, e.id))
             if others and (combat.effectHarms(e) or (string.lower(tostring(e.id)) == 'dispel'
                 and combat.friendlyLeaders(victim, data.attackerId) ~= 'party')) then
                 -- Finding 962: the engine refuses the harmful ones too (spelleffects.cpp), and says nothing.
