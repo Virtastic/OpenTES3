@@ -164,6 +164,21 @@ optionally `--admin-token` (`auto` on a fresh data dir: it creates the first-run
 soak". Library and in-process runner: `bots/isolation.ts` (`runIsoSoak`), tested by
 `test/isolationsoak.test.ts`.
 
+## Quests in a crowd (`questcrowd.ts`, OT3-3050)
+
+The bots of `soak.ts` and `swarm.ts` report quest stages; they finish no quest. `questcrowd.ts` lets the quest model
+(`questmodel.ts`) play plans of every faction and the first ten of the main quest, first alone and then while 100 and 200 bots of
+`swarm.ts` are in the towns and where those plans lead, script classes on. Four rivals take the same quests: they hold the same
+speaker in talk, have them gone from their own world, or kill them.
+
+```
+bash tools/build-tables.sh <Data Files> /tmp/tables
+../ci/capped.sh 6 -- npx tsx bots/questcrowd.ts --data-dir <Data Files> --tables /tmp/tables --out /tmp/questcrowd
+```
+
+One line counts for each size and mode: `QUESTCROWD PASS|FAIL|NOT A RESULT`. The head of the file says what makes it fail and what
+it does not prove: the simulator is a stand-in, so no walk, no real fight, no script of the game and no container is in it.
+
 # Test companions
 
 `soak.ts` proves the server survives load. `companion-bots.ts` gives you players to

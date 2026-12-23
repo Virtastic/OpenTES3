@@ -967,7 +967,7 @@ export async function loadLibs(): Promise<Any> {
 }
 
 /** Play `plans` in one mode; the result files are the fast matrix's own. */
-export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: Row; foot: Row; mode: string; dir: string; seats: number; size: number; minutes: number; log: (s: string) => void; label?: string }): Promise<{ crew: Any; relogs: string[] }> {
+export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: Row; foot: Row; mode: string; dir: string; seats: number; size: number; minutes: number; log: (s: string) => void; label?: string; onStep?: (c: ModelClient, plan: Plan, step: Step) => void }): Promise<{ crew: Any; relogs: string[] }> {
   Object.assign(libs.s710.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 10, poll: 10 });
   const text: string[] = [];
   const stop = onLog((e) => { const l = JSON.stringify(e); text.push(l); if (process.env.QM_TRACE && l.includes(process.env.QM_TRACE)) o.log(l); });
@@ -987,6 +987,7 @@ export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: R
     },
     playOne: async (cx: Any, c: ModelClient, cells: Any, plan: Plan, step: Step, side: number) => {
       c.playing = { plan, step };
+      o.onStep?.(c, plan, step);
       if (step.act === 'script' && !step.reach) c.asScript(); // with a `reach` the script answers when the character has gone there
       if (step.spots) c.asPlaced();
       return libs.s710.playStep(cx, c, cells, plan, step, side);
