@@ -17417,6 +17417,18 @@ do
     local was = package.loaded['openmw.storage']
     package.loaded['openmw.storage'] = { globalSection = function() return { getCopy = function(_, k) if k == 'parties' then return { ['3'] = 7, ['4'] = 7 } end end } end }
     check('finding 1790: an area heal of a friend is as in the original', kind(foe4, 3, 'restorehealth') == nil)
+    -- Finding 1549: a summon and a commanded creature are in no list of followers; the engine knows whose they are.
+    local savedSide, sides = MP.playerSideOf, { scamp = 3, kagouti = 3, theirs = 5 }
+    MP.playerSideOf = function(o) return sides[o.id] or 0 end
+    local scamp = { id = 'scamp', recordId = 'scamp_summon', fight = 50, foe = 5, position = at(100) }
+    local tamed = { id = 'kagouti', recordId = 'kagouti', contentFile = 'morrowind.esm', fight = 90, position = at(100) }
+    local theirs = { id = 'theirs', recordId = 'scamp_summon', fight = 50, foe = 6, position = at(100) }
+    check('finding 1549: your own summon may be hidden, and healed in a duel', kind(scamp, 3, 'invisibility') == nil and kind(scamp, 3, 'restorehealth') == nil)
+    check('finding 1549: the creature you command may be shielded', kind(tamed, 3, 'shield') == nil and kind(tamed, 3, 'fortifyhealth') == nil)
+    check('finding 1549: and a party friend\'s', kind(scamp, 4, 'chameleon') == nil and kind(tamed, 4, 'resistfire') == nil)
+    check('finding 1549: a stranger\'s is not yours to hide, nor to heal against the one it fights', kind(theirs, 3, 'invisibility') ~= nil and kind(theirs, 3, 'restorehealth') ~= nil
+      and kind(tamed, 5, 'shield') ~= nil)
+    MP.playerSideOf = savedSide
     package.loaded['openmw.storage'] = was
   end
   -- OT3-1063 finding 964: ANOTHER PLAYER'S SUMMON OR COMPANION IS THEIRS. Command, Frenzy, Calm,

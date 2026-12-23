@@ -85,6 +85,9 @@ function combat.kindRefusal(victim, attackerId, effectId)
     local heals = id:sub(1, 7) == 'restore'
     local strengthens = SHIELDS[id] or id:sub(1, 7) == 'fortify' or id:sub(1, 6) == 'resist'
     if attackerId == nil or not (HIDES[id] or heals or strengthens) then return nil end
+    -- Finding 1549: a summon and a commanded creature are in no list of followers: the engine says whose they are.
+    local okS, side = pcall(function() return mp.playerSideOf and mp.playerSideOf(victim) end)
+    if okS and type(side) == 'number' and side > 0 and (side == tonumber(attackerId) or sameParty(side, attackerId)) then return nil end
     if combat.friendlyLeaders(victim, attackerId) ~= nil then return nil end
     if HIDES[id] and combat.anothers(victim, attackerId) then return 'another player\'s companion' end
     if variants.isVariant(victim) then return nil end
