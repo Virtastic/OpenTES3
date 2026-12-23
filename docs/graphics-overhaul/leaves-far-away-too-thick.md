@@ -1,6 +1,6 @@
 # Leaves far away stand too thick (pass 346)
 
-OT3-1065, notes only, 2026-12-23. It answers two questions about hard leaves: does correcting the alpha of small mip levels help, and can alpha to coverage? The edge close by is in [`leaves-black-cards-and-soft-rim.md`](leaves-black-cards-and-soft-rim.md), alpha to coverage in [`renderer-msaa-alpha-test-foliage.md`](renderer-msaa-alpha-test-foliage.md).
+OT3-1065, notes only, 2026-12-23. Ticket: OT3-3153. It answers two questions about hard leaves: does correcting the alpha of small mip levels help, and can alpha to coverage? The edge close by is in [`leaves-black-cards-and-soft-rim.md`](leaves-black-cards-and-soft-rim.md), alpha to coverage in [`renderer-msaa-alpha-test-foliage.md`](renderer-msaa-alpha-test-foliage.md).
 
 **In short:** the correction exists already, and it is too strong. The engine raises a leaf's alpha by 25% for every mip level, so that cut-out leaves do not thin out with distance. The game's own textures do not thin out. So distant crowns, moss and ferns stand thicker and darker than the original's. One number mends it, at no cost a frame. It is a small gain, and it does nothing for the hard edge close by.
 
