@@ -37,7 +37,7 @@ stands at another hour.
 | CO_Estate 50 | the timer's last step waits behind its own counter, which the scanner does not follow: a friend is credited "should be complete" before their own days are over; their timer still finishes the building. Looks only |
 | "Come back tomorrow": Caius, Nibani, Kaye, Iulus, Synnolian, Yagrum, Bols Indalen, Brynjolfr, Aenar, Hidar, Svenja, Narisa, Frald | each their own day (`[sharing] personalDayCounters`, OT3-777) |
 | Karrod's duel (`karrodMovement`) | each their own day; never credited (finding 467) |
-| Rented beds | the room is the one character's; over on their next day |
+| Rented beds | the room is the one character's; over on their next day. **Was wrong for a friend beside a leader: finding 1567**; the second one to rent: 1568 |
 
 ## By sleeping
 
@@ -61,5 +61,10 @@ stands at another hour.
 
 - **Interruptions:** a rest takes under a second once begun, so a drop, an invitation or a talk cannot fall into the middle of it
   in practice; an answer lost on the way is held and asked again (198, 199). Enemies: findings 1292 and 1293.
-- **Not checked:** two players renting the same bed at once; a level-up window open while an enemy attacks.
+- **Not checked:** a level-up window open while an enemy attacks.
+- **Looked at again on 2026-12-23** (pass 211): one sleeps thirty days or goes to jail for them while the other, leader or friend, leads somebody, has a
+  private fight and talks: the world's hour, the other's record, the walk, the fight and the talk stay as they were, and the fight can be won
+  (`server/test/companyrest1294.test.ts`, real server, model pages). Read only: no line of dialogue files a day that a friend could be
+  given (Helseth's duel is not handed on, 396); every counted day of a stage goes with the stage (`clock`); a creature that wakes a sleeper is
+  seen by whoever shares their world, who can help (774); used powers, recharging, Corprus and vampirism run on the page of the one who has them.
 - **Ticket:** OT3-1063.
