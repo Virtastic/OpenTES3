@@ -471,6 +471,17 @@ test('xmas (OT3-2245): the groups add up, the live cap and valve, a quest of eve
   assert.deepEqual([c['server']!['maxPlayers'], c['simPeer']!['admitHeldCellsPerPeer'], c['simPeer']!['admitMinSimReal']], [256, 72, 0.9]);
 });
 
+test('xmas: script classes on whatever the example config says, SCRIPT_CLASSES=0 for the other half of the pair, sim/real 0.95', () => {
+  const p = getProfile('xmas');
+  assert.equal(p.scale!.simRealAvgMin, 0.95);
+  assert.equal(SCALE_GATES.simRealAvgMin, 0.9, 'the other profiles keep their own mark');
+  const base = '[sharing]\nscriptClasses = false\nphases = true\n';
+  const classes = (o: object) => load(soakConfig(base, { token: 'tok', ...o }).toml).sharing.scriptClasses;
+  assert.deepEqual([classes({}), classes({ overrides: p.overrides }), classes({ scriptClasses: false, overrides: p.overrides }), classes({ scriptClasses: true })], [false, true, false, true]);
+  const run = readFileSync(join(import.meta.dirname, '../bots/run-playtest-soak.sh'), 'utf8');
+  assert.match(run, /CFGARGS\+=\(--script-classes "\$SCRIPT_CLASSES"\)/, 'the runner hands the switch on');
+});
+
 test('OT3-2245: the soak gives the world the heap the gateway gives it, which is no flag', () => {
   const at = (f: string) => readFileSync(join(import.meta.dirname, '..', f), 'utf8');
   assert.doesNotMatch(at('src/gateway/worlds.ts'), /max-old-space-size/);

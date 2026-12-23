@@ -120,8 +120,9 @@ export const PROFILES: Record<string, SoakProfile> = {
     minutes: 6,
     gates: GATES,
     isolation: false,
-    overrides: { server: { maxPlayers: 256 }, simPeer: { admitHeldCellsPerPeer: 72, admitMinSimReal: 0.9 } },
-    scale: SCALE_GATES,
+    // The Christmas release runs with the script classes on: pinned here, whatever the example config says that day.
+    overrides: { server: { maxPlayers: 256 }, sharing: { scriptClasses: true }, simPeer: { admitHeldCellsPerPeer: 72, admitMinSimReal: 0.9 } },
+    scale: { ...SCALE_GATES, simRealAvgMin: 0.95 },
     capacity: (m) => [
       ...[100, 200, 256].map((n) => factions(quests(`t${n}`, XMAS_TOWNS[n]!, n, m))),
       ...[100, 200, 256].map((n) => factions(quests(`e${n}`, XMAS_EVENING[n]!, n, m))),
@@ -315,7 +316,7 @@ export interface SoakConfig {
   dropped: string[];
 }
 
-export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean; farActorTick?: number; farAi?: boolean; overrides?: SoakProfile['overrides'] }): SoakConfig {
+export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean; farActorTick?: number; farAi?: boolean; scriptClasses?: boolean; overrides?: SoakProfile['overrides'] }): SoakConfig {
   if (!/^[A-Za-z0-9<>_-]+$/.test(o.token)) throw new Error('the metrics token must be letters, digits, - or _');
   const out: Record<string, Table> = {};
   const kept: string[] = [];
@@ -355,6 +356,8 @@ export function soakConfig(base: string | null, o: { token: string; osgStats?: b
   // The profile's own keys win over the base and the fleet (OT3-699: maxPlayers 100 is the cap
   // under test, not the fleet's 256).
   for (const [t, kv] of Object.entries(o.overrides ?? {})) out[t] = { ...(out[t] ?? {}), ...kv };
+  // The A/B switch of the script classes ([sharing] scriptClasses): last, over a profile that pins them.
+  if (o.scriptClasses !== undefined) out['sharing'] = { ...(out['sharing'] ?? {}), scriptClasses: o.scriptClasses };
   return { toml: stringify(out) + '\n', kept: kept.sort(), dropped: dropped.sort() };
 }
 
@@ -373,7 +376,7 @@ function cli(argv: string[]): number {
   const [cmd, ...rest] = argv;
   const flags = new Set<string>();
   const vals = new Map<string, string>();
-  const VALUE = ['profile', 'minutes', 'iso-bots', 'iso-minutes', 'iso-cellkeys', 'token', 'base', 'gates', 'far-actor-tick', 'far-ai'];
+  const VALUE = ['profile', 'minutes', 'iso-bots', 'iso-minutes', 'iso-cellkeys', 'token', 'base', 'gates', 'far-actor-tick', 'far-ai', 'script-classes'];
   const FLAG = ['capacity', 'isolation', 'osg-stats'];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!.replace(/^--/, '');
@@ -411,9 +414,11 @@ function cli(argv: string[]): number {
     const farActorTick = n('far-actor-tick');
     const fa = vals.get('far-ai');
     if (fa !== undefined && fa !== '0' && fa !== '1') throw new Error('--far-ai is 0 (off) or 1 (on)');
+    const sc = vals.get('script-classes');
+    if (sc !== undefined && sc !== '0' && sc !== '1') throw new Error('--script-classes is 0 (off) or 1 (on)');
     const overrides = vals.has('profile') ? getProfile(profile).overrides : undefined;
     const c = soakConfig(base ? readFileSync(base, 'utf8') : null, { token, osgStats: flags.has('osg-stats'), ...(farActorTick === undefined ? {} : { farActorTick }),
-      ...(fa === undefined ? {} : { farAi: fa === '1' }), overrides });
+      ...(fa === undefined ? {} : { farAi: fa === '1' }), ...(sc === undefined ? {} : { scriptClasses: sc === '1' }), overrides });
     process.stdout.write(c.toml);
     if (base) {
       console.error(`kept from ${base} (${c.kept.length} keys):`);
@@ -426,6 +431,8 @@ function cli(argv: string[]): number {
       console.error(`set by profile ${profile} (last, over the base and the fleet): `
         + Object.entries(overrides).map(([t, kv]) => `[${t}] ${Object.entries(kv).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(', ')}`).join('; '));
     }
+    const classes = (parse(c.toml) as { sharing?: { scriptClasses?: boolean } }).sharing?.scriptClasses;
+    console.error(`script classes: ${classes === undefined ? 'the server default' : classes ? 'ON' : 'OFF'}${sc === undefined ? '' : ' (SCRIPT_CLASSES)'}`);
     return 0;
   }
   if (cmd === 'meta') {

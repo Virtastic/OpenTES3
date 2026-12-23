@@ -99,6 +99,8 @@
 #           FAR_ACTOR_TICK ([simPeer] farActorTick for the run, OT3-656: 0 = the peer's actor tiering off, 2..20)
 #           FAR_AI ([simPeer] farAi for the run, OT3-698: 1 = far-actor AI decimation inside the processing range on,
 #                  0 = off; unset = the config's own, off by default)
+#           SCRIPT_CLASSES ([sharing] scriptClasses for the run: 1 = on, 0 = off; unset = the profile's or the config's own.
+#                  HARNESS_SCRIPT_CLASSES is the browser harness's and does nothing here). Every step prints which it was.
 #           READY_TIMEOUT (seconds to wait for the peer, default 600)  MIN_FREE_GB (default 10)
 #           SOAK_ENV  extra server environment, KEY=VALUE words, e.g. "OMWMP_NET_DELAY_MS=150 OMWMP_NET_STALL=200/3.3"
 #                     (src/net/netdelay.ts: an in-process delay and a stall that models TCP loss; no root needed)
@@ -438,6 +440,7 @@ for s in "${STEPS[@]}"; do
   [ -n "${FAR_ACTOR_TICK:-}" ] && CFGARGS+=(--far-actor-tick "$FAR_ACTOR_TICK")
   # OT3-698: FAR_AI=1 is the B side of the far-AI A/B (same image, same farActorTick).
   [ -n "${FAR_AI:-}" ] && CFGARGS+=(--far-ai "$FAR_AI")
+  [ -n "${SCRIPT_CLASSES:-}" ] && CFGARGS+=(--script-classes "$SCRIPT_CLASSES")
   REGIONS=1
   if [ -n "$SPROF" ]; then
     REGIONS="$(region_count "$(step_regions "$SPROF")")"; [ "$REGIONS" -ge 1 ] 2>/dev/null || REGIONS=1
@@ -451,6 +454,7 @@ for s in "${STEPS[@]}"; do
     profiles config "${CFGARGS[@]}" > "$CFG" 2> "$DIR/config.kept.txt" || { cat "$DIR/config.kept.txt" >&2; say "the step config could not be made"; exit 2; }
     if [ -n "$SPROF" ]; then stage1_config "$SPROF" < "$CFG" > "$CFG.s1" && mv "$CFG.s1" "$CFG"; fi
     sed "s/^token = .*/token = \"<redacted>\"/" "$CFG" > "$DIR/config.toml"
+    say "$NAME: $(grep '^script classes: ' "$DIR/config.kept.txt")"
   fi
 
   PT=()
@@ -470,6 +474,13 @@ for s in "${STEPS[@]}"; do
   WANT_UP=1; case "$SPROF" in cluster4*|clusterN) WANT_UP="$REGIONS" ;; esac # OT3-501: every cluster slot, before a bot attaches
   if [ "$DRY" = 1 ]; then echo "+ wait <= ${READY_TIMEOUT}s: log sim.state -> up, content.authoritative, omwmp_world_simulated 1$([ "$WANT_UP" -gt 1 ] && echo ", omwmp_peer_up 1 on all $WANT_UP cluster slots")"
   else wait_ready "$C" "$TOKEN" "$WANT_UP" || { docker logs "$C" > "$DIR/server.log" 2>&1 || true; echo '{"step":"'"$NAME"'","kind":"'"$KIND"'","bots":'"$BOTS"',"exitCode":-1,"startedAt":"","endedAt":""}' > "$DIR/meta.json"; teardown; continue; }; fi
+
+  # On, but the image or PHASE_TABLES has no class table: every engine then runs every script, and the step would measure OFF.
+  if [ "$DRY" = 0 ] && grep -q '^script classes: ON' "$DIR/config.kept.txt"; then
+    CT="$(docker logs "$C" 2>&1 | grep '"event":"content_table.script_classes"' | tail -1 || true)"
+    if [[ "$CT" == *'"client":'* ]]; then say "$NAME: class table: $(grep -oE '"(world|client|both)":[0-9]+' <<<"$CT" | paste -sd' ')"
+    else say "REFUSING $NAME: script classes are ON but the server loaded no class table (set PHASE_TABLES)"; teardown; exit 3; fi
+  fi
 
   if [ -n "${SOAK_CONTENT:-}" ]; then CONTENT="$SOAK_CONTENT"
   elif [ "$DRY" = 1 ]; then CONTENT='<content.authoritative files>'
