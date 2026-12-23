@@ -1879,10 +1879,21 @@ do
   check('...nor a shot from far off the shooter', #flown == 1)
   local fx = {}
   for _, o in ipairs({ archer, mage }) do o.sendEvent = function(_, n, d) fx[#fx + 1] = { o, n, d } end end
+  local ahead = {}
+  env.mp.prefetchBody = function(key, id, worn) ahead[#ahead + 1] = key .. ':' .. id .. ':' .. #worn end
   combat.handlers.MP_ActorCast({ ref = archer, spellId = 'fireball' })
   combat.handlers.MP_ActorCast({ ref = mage, spellId = 'fireball' })
   check('finding 538: the viewer\'s copy shows the cast (gesture, sound, glow), a body we run ourselves does not', #fx == 1 and fx[1][1] == archer
     and fx[1][2] == 'MP_CastFx' and fx[1][3].spellId == 'fireball' and fx[1][3].kind == 'spell', tostring(#fx))
+  -- Finding 1767: what a cast calls is fetched while the arms are up, whoever casts, also where no body of theirs stands yet.
+  combat.handlers.MP_CombatCast({ casterId = 7, spellId = 'summon scamp', kind = 'spell' })
+  check('finding 1767: another\'s cast names its creature to the page', table.concat(ahead, ' ') == 'cast:fireball:0 cast:summon scamp:0',
+    table.concat(ahead, ' '))
+  env.mp.isSystem = function() return true end
+  combat.handlers.MP_CombatCast({ casterId = 7, spellId = 'summon scamp', kind = 'spell' })
+  check('...not on the simulator', #ahead == 2, tostring(#ahead))
+  env.mp.isSystem, env.mp.prefetchBody = function() return false end, nil
+  check('...and an engine without it only shows the cast', pcall(combat.handlers.MP_CombatCast, { casterId = 7, spellId = 'summon scamp' }))
   for _, m in ipairs({ 'actors', 'world', 'variants', 'quests' }) do package.loaded['scripts.mp.' .. m] = nil end
 end
 

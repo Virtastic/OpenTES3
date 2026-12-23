@@ -57,7 +57,7 @@ test('finding 927: the page answers for each body by itself, and for the last th
 
 test('finding 927: the engine names a body with what it wears, and at the Rest window whoever may come', { skip }, () => {
   const s = read(`${CPP}/mwworld/scene.cpp`);
-  srcMatch(s, /void Scene::prefetchBodies\([\s\S]{0,900}collectRefModels\([\s\S]{0,700}addWornModels\([\s\S]{0,300}nameModels\(/);
+  srcMatch(s, /void Scene::prefetchBodies\([\s\S]{0,2200}collectRefModels\([\s\S]{0,700}addWornModels\([\s\S]{0,300}nameModels\(/);
   srcMatch(s, /cell\.forEachConst\([\s\S]{0,900}collectRefModels\(store, ptr, models\);/); // the same rule as a cell's own
   srcMatch(read(`${CPP}/mwmp/luabindings.cpp`), /api\["prefetchBody"\][\s\S]{0,900}api\["bodyHere"\]/);
   const w = read(`${CPP}/mwgui/waitdialog.cpp`);
@@ -69,4 +69,11 @@ test('finding 927: the assassins the attack script places are called so', { skip
   const ids = new Set([...readFileSync(ESM).toString('latin1').matchAll(/PlaceAtPC\s+"?(\w+)"?\s+1\s+128\s+1/gi)].map((m) => m[1]!.toLowerCase()).filter((id) => /assass/.test(id)));
   assert.ok(ids.size >= 3, `${[...ids]}`);
   for (const id of ids) assert.match(id, /^db_assassin/);
+});
+
+test('finding 1767: a spell, or a thing used for its magic, names the creatures it calls', { skip }, () => {
+  const s = read(`${CPP}/mwworld/scene.cpp`), at = s.indexOf('void Scene::prefetchBodies('), fn = s.slice(at, s.indexOf('\n    }\n', at));
+  srcMatch(fn, /isSummoningEffect\([\s\S]{0,250}getSummonedCreature\([\s\S]{0,150}creature->mModel/);
+  srcMatch(fn, /search\(id\)\)\s*\{\s*addCalled\(spell->mEffects\);\s*continue;/); // before ManualRef, which knows no spells
+  srcMatch(fn, /getEnchantment\(ptr\)[\s\S]{0,120}addCalled\(magic->mEffects\);\s*continue;/);
 });

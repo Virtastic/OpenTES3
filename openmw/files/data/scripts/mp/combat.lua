@@ -721,8 +721,16 @@ landSpell = function(victim, data)
     if not ok then print('[mp] combat: spell apply failed: ' .. tostring(err)) end
 end
 
+-- Finding 1767: SOMEBODY ELSE'S CAST NAMES WHAT IT CALLS. The creature is on its way from the simulator while the arms are still
+-- up, and its files (4 to 14 MB) were first asked for by the frame that showed it. The page fetches them now, and keeps
+-- them; any other spell names nothing (Scene::prefetchBodies). ?bodywait=0 drops it.
+local function castAhead(spellId)
+    if mp.prefetchBody and not mp.isSystem() and spellId then pcall(mp.prefetchBody, 'cast', spellId, {}) end
+end
+
 -- Cosmetic only: mirror the caster's animation on their puppet.
 combat.handlers.MP_CombatCast = function(data)
+    castAhead(worldmp.toLocal(data.spellId))
     local caster = data.casterId and deps.puppetObjOf(data.casterId)
     if caster and caster:isValid() then
         pcall(function() caster:sendEvent('MP_CastFx', { spellId = worldmp.toLocal(data.spellId), kind = data.kind }) end)
@@ -866,6 +874,7 @@ combat.handlers.MP_ActorCast = function(data)
     local actorsMod = require('scripts.mp.actors')
     local obj = actorsMod.actorOf(data)
     if not (obj and actorsMod.isPuppetedActor(obj)) then return end
+    castAhead(worldmp.toLocal(data.spellId))
     pcall(function() obj:sendEvent('MP_CastFx', { spellId = worldmp.toLocal(data.spellId), kind = 'spell' }) end)
 end
 

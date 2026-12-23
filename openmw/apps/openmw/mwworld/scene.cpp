@@ -2131,12 +2131,32 @@ namespace MWWorld
     {
         const MWWorld::ESMStore& store = mWorld.getStore();
         std::vector<std::string_view> models;
+        // Finding 1767: a spell, or a thing used for its magic, stands for the creatures it calls.
+        const auto addCalled = [&](const ESM::EffectList& effects) {
+            for (const ESM::IndexedENAMstruct& effect : effects.mList)
+                if (MWMechanics::isSummoningEffect(effect.mData.mEffectID))
+                    if (const ESM::Creature* creature = store.get<ESM::Creature>().search(
+                            MWMechanics::getSummonedCreature(effect.mData.mEffectID)))
+                        models.push_back(creature->mModel.getOriginal());
+        };
         for (const ESM::RefId& id : records)
         {
+            if (const ESM::Spell* spell = store.get<ESM::Spell>().search(id))
+            {
+                addCalled(spell->mEffects);
+                continue;
+            }
             try
             {
                 const ManualRef ref(store, id);
-                collectRefModels(store, ref.getPtr(), models);
+                const ConstPtr ptr = ref.getPtr();
+                if (const ESM::Enchantment* magic
+                    = store.get<ESM::Enchantment>().search(ptr.getClass().getEnchantment(ptr)))
+                {
+                    addCalled(magic->mEffects);
+                    continue;
+                }
+                collectRefModels(store, ptr, models);
             }
             catch (const std::exception&)
             {
