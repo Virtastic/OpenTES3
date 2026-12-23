@@ -13,7 +13,7 @@
 // The talks need findings 1433 and 1434 (the page's copies pick no fights): engine AND peer image with 45118c6b7.
 // SEAMS (logged): the clan by StartScript Vampire_<Clan>_PC, the way by Position(Cell), the Observatory's two centurions by
 // hitn: (they attack everybody), more health. The door, the talks and the login are played.
-// RETAIL DATA + managed peer + TEST_HOOKS. Script classes off or on. One client at a time. About 9 minutes. Unrun at commit.
+// RETAIL DATA + managed peer + TEST_HOOKS. Script classes off or on. One client at a time. About 12 minutes. Unrun at commit.
 import assert from 'node:assert/strict';
 import { converse, scriptMove } from './_contract.mjs';
 import { clearOf } from './_guildline.mjs';
@@ -25,12 +25,13 @@ export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 
-/** door: before the lair's door, where the game's own door out lets you down. beside: near the leader. */
+/** outside: before the lair's door, where the game's own door out lets you down. beside: near the leader. steps: more health,
+ *  against the sun (Ashmelech's door is outdoors, by day: 5 points a second for a new vampire) or the centurions. */
 export const HOMES = [
-  { clan: 'aundae', leader: 'dhaunayne aundae', lair: 'Ashmelech', outside: { cell: '2,19', x: 18378, y: 157904, z: 986 }, beside: { x: 3590, y: 4611, z: 3200 },
+  { clan: 'aundae', leader: 'dhaunayne aundae', lair: 'Ashmelech', outside: { cell: '2,19', x: 18378, y: 157904, z: 986 }, beside: { x: 3590, y: 4611, z: 3200 }, steps: 2,
     clansmen: ['dhaunayne aundae', 'mororurg', 'moranarg', 'tarerane', 'lorurmend', 'mirkrand', 'gladroon', 'jeanciele macile', 'iroroon', 'tragrim'] },
   { clan: 'berne', leader: 'raxle berne', lair: 'Galom Daeus, Observatory', outside: { cell: 'Galom Daeus, Entry', x: 2044, y: 4337, z: 11926 }, beside: { x: 5640, y: 4534, z: 12811 },
-    foes: 'centurion_steam',
+    foes: 'centurion_steam', steps: 4,
     clansmen: ['raxle berne', 'clasomo', 'fammana', 'reberio', 'gergio', 'leone', 'germia', 'arenara', 'eloe', 'ildogesto'] },
   { clan: 'quarra', leader: 'volrina quarra', lair: 'Druscashti, Lower Level', outside: { cell: 'Druscashti, Upper Level', x: 452, y: 912, z: -1508 }, beside: { x: -30, y: -1556, z: -1776 },
     clansmen: ['volrina quarra', 'siri', 'areas', 'igna', 'kjeld', 'pelf', 'knurguri'] },
@@ -59,7 +60,7 @@ async function comesHome(ctx, home) {
   try {
     await c.waitFor('window.omw.state.journalSynced === "true"', 60_000, 'the journal is there');
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'the character is settled');
-    if (home.foes) await toughen(ctx, c, 4);
+    if (home.steps) await toughen(ctx, c, home.steps);
     await turnInto(home.clan)(ctx, c);
     ctx.log(`SEAM (${c.name}): before the door in ${outside.cell} by Position`);
     await scriptMove(ctx, c, 'arrille', lineTo(outside, outside.cell), isCell(outside.cell), 'before the door');

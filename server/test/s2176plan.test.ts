@@ -11,7 +11,7 @@ import { MW, ROOT, SCEN_DIR, morrowind } from './esmfacts';
 const NAME = 's2176-a-vampire-comes-home.mjs', FILE = join(SCEN_DIR, NAME);
 const opts = { skip: !existsSync(FILE) };
 interface At { x: number; y: number; z: number }
-interface Home { clan: string; leader: string; lair: string; outside: At & { cell: string }; beside: At; clansmen: string[]; foes?: string }
+interface Home { clan: string; leader: string; lair: string; outside: At & { cell: string }; beside: At; clansmen: string[]; foes?: string; steps?: number }
 const plan = async () => await import(FILE) as { HOMES: Home[]; fightsOf: (who: string[], lines: string[]) => string[]; timeoutMs: number };
 
 test('s2176: a clansman who picks a fight or strikes is seen, others are not; one row in JOURNEY.md', opts, async () => {
@@ -41,6 +41,7 @@ test('s2176 on the retail master: the leaders, the spots and the whole clan', { 
     assert.ok(him, h.leader);
     const d = Math.hypot(him.pos[0]! - h.beside.x, him.pos[1]! - h.beside.y);
     assert.ok(d > 60 && d < 150 && Math.abs(him.pos[2]! - h.beside.z) < 20, `${h.leader}: ${Math.round(d)} units away`);
+    if (h.foes || /^-?\d+,/.test(h.outside.cell)) assert.ok((h.steps ?? 0) >= 2, `${h.clan}: more health for the sun or the centurions`);
     if (h.foes) assert.ok(inside.some((r) => r.id === h.foes), h.foes);
     for (const n of h.clansmen) {
       assert.ok(f.refs.some((r) => r.id === n && [h.lair, h.outside.cell].some((c) => r.cell.toLowerCase() === c.toLowerCase())), `${n} stands in the lair`);
