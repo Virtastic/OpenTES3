@@ -1023,6 +1023,10 @@ local function onItemActivate(object, actor)
     local player = deps.playerFn()
     if not player or actor.id ~= player.id then return nil end
     if not types.Item.isCarriable(object) then return nil end
+    -- Finding 2413: a werewolf picks nothing up (Class::defaultItemActivate refuses, with its own line and growl). Asked for
+    -- first, the thing was written down as taken, or gone for everybody if somebody had dropped it, and was in no pack.
+    local okW, wolf = pcall(function() return types.NPC.isWerewolf(player) end)
+    if okW and wolf == true then return nil end
     local ck = cellKeyOfObj(object)
     if isChargenCell(ck) then return nil end -- tutorial cells are local-only, by design
     local addr = addrOf(object)

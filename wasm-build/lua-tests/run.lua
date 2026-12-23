@@ -26647,6 +26647,16 @@ do
   check('a misc item: the native take is held', activate(bucket, me) == false)
   check('...and asked for', #takes() == 1 and takes()[1].itemId == 'misc_com_bucket_01')
 
+  -- finding 2413: a werewolf picks nothing up: the game says so itself, and the server is not asked
+  local wasWolf = ty.NPC.isWerewolf
+  ty.NPC.isWerewolf = function() return true end
+  local n2413 = #takes()
+  check('finding 2413: a werewolf\'s click goes to the game, which refuses it', activate(mk('b2413', 'misc_com_bucket_01', false), me) == nil)
+  check('finding 2413: and nothing is asked for', #takes() == n2413, tostring(#takes()))
+  ty.NPC.isWerewolf = wasWolf
+  local wc = io.open('./openmw/apps/openmw/mwworld/class.cpp'):read('*a'):match('Class::defaultItemActivate%(.-\n    }\n') or ''
+  check('finding 2413: the game still refuses it for every loose thing', wc:find('isWerewolf()', 1, true) ~= nil and wc:find('sWerewolfRefusal', 1, true) ~= nil)
+
   -- a book: read natively, nothing asked
   local log = mk('k1', 'bk_warehouse_log', true)
   check('a book: the activation runs natively (the read window)', activate(log, me) == nil)
