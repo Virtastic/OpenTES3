@@ -2005,7 +2005,6 @@ function M.forgetPlayer(id)
     -- Finding 2021: and these, the first of them a character's whole spell list.
     avatarSpellsPrev[id], avatarSpellsCured[id], avatarOwnerEffectsBody[id] = nil, nil, nil
     M.resurrectAt[id], latchSince[id], latchFixAt[id] = nil, nil, nil
-    M.ownerActive[id] = nil -- without a body despawnPuppet has nothing to clear
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)
