@@ -7,7 +7,8 @@
 //   node wasm-build/webgpu/pipeline-list.mjs check [file] [--wgsl dir]
 //
 // `write` reads wasm-build/harness-out/gpu-pipelines/*.txt. `check` says how much of the list this shader bake can use: it
-// never fails a build (exit 0) for an empty or old list, only for a file that is no list (exit 1).
+// never fails a build (exit 0) for an empty or old list, only for a file that is no list (exit 1). A variant without a record in
+// the recorded files keeps the part the list already has: recording one tier again does not throw the others away.
 //
 // The file: "omw-pipelines <format>", comment lines ("# ..."), then per variant "= maps=2 pbr=1 hdr=1" and its records, the
 // first drawn first: "<vertex module>\t<fragment module>\t<PipelineKey bytes, hex>\t<session>" (scene_logic.cpp
@@ -22,6 +23,8 @@ const ROOT = join(HERE, '..', '..');
 export const FORMAT = 2; // scene_logic.hpp kPrewarmFormat
 export const MAX_ENTRIES = 256; // scene_logic.hpp kPrewarmMaxEntries: more of one variant are never read
 export const VARIANT_RE = /^maps=\d pbr=[01] hdr=[01]$/;
+/** Every variant a player's settings can lead to (pipeline-tour.mjs VARIANTS records them): a part that is missing is said. */
+export const VARIANT_NAMES = ['maps=1 pbr=0 hdr=0', 'maps=2 pbr=0 hdr=0', 'maps=2 pbr=1 hdr=0', 'maps=2 pbr=1 hdr=1'];
 export const LIST = join(ROOT, 'play', 'gpu-pipelines.txt');
 
 export function fnv1a64(text) {
@@ -76,6 +79,14 @@ export function mergeRecorded(texts) {
   return { format: FORMAT, variants, bad };
 }
 
+/** The parts of `old` (the list as it is) for which `list` has no record, taken over. Returns their names. */
+export function keepParts(list, old) {
+  if (old.format !== FORMAT) return [];
+  const kept = [...old.variants].filter(([name, records]) => records.length && !list.variants.get(name)?.length);
+  for (const [name, records] of kept) list.variants.set(name, records);
+  return kept.map(([name]) => name);
+}
+
 export function formatList(list, notes = []) {
   const lines = [`omw-pipelines ${FORMAT}`, ...notes.map((n) => `# ${n}`)];
   for (const [name, records] of [...list.variants].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -102,7 +113,10 @@ export function report(list, wgslDir) {
     lines.push(`${name}: ${records.length} pipelines${bake ? `, ${ok} of them in this shader bake` : ''}${records.length >= MAX_ENTRIES ? ` (full: only ${MAX_ENTRIES} are read)` : ''}`);
     if (bake && ok < records.length * 0.9) warn = true;
   }
+  if (!bake) lines.push('not compared with a shader bake: there is none here');
   if (warn) lines.push('many of them name shaders this bake does not have: record the list again (s2096)');
+  const none = VARIANT_NAMES.filter((n) => !list.variants.get(n)?.length);
+  if (none.length) { warn = true; lines.push(`nothing for ${none.join(', ')}: there a first visit prepares nothing`); }
   if (list.bad) { warn = true; lines.push(`${list.bad} line(s) are no records and were left out`); }
   return { lines, warn };
 }
@@ -117,10 +131,13 @@ function main(argv) {
     if (!files.length) { console.error(`pipeline-list: nothing recorded in ${dir} (run s2096)`); return 1; }
     const list = mergeRecorded(files.map((f) => readFileSync(join(dir, f), 'utf8')));
     if (![...list.variants.values()].some((r) => r.length)) { console.error(`pipeline-list: no record in ${files.join(', ')}`); return 1; }
+    for (const name of existsSync(out) ? keepParts(list, parseList(readFileSync(out, 'utf8'))) : [])
+      console.log(`pipeline-list: ${name}: not recorded this time, kept as it was`);
     const text = formatList(list, ['The WebGPU pipelines a browser without a list of its own prepares (finding 830, docs/WEBGPU.md).',
       'Written by wasm-build/webgpu/pipeline-list.mjs from a run of s2096. Do not edit.']);
     writeFileSync(out, text);
-    for (const l of report(list, wgsl).lines) console.log(`pipeline-list: ${l}`);
+    const r = report(list, wgsl);
+    for (const l of r.lines) console.log(`pipeline-list: ${r.warn ? 'WARN ' : ''}${l}`);
     console.log(`pipeline-list: ${text.length} bytes -> ${relative(process.cwd(), out)}`);
     return 0;
   }

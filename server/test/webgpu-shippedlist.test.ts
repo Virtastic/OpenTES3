@@ -10,7 +10,9 @@ import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { boot, HW, indexUrl, rendererBlock, html } from './rendererboot';
+import vm from 'node:vm';
+import { adapter, boot, gpu, HW, indexUrl, rendererBlock, html } from './rendererboot';
+import { withPageFns } from './pagecut';
 import { tmpDir } from './tmpdirs';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -217,4 +219,165 @@ test('830: the recording tour: every part of the list, places and weathers that 
   assert.ok(t.MIN_RECORDS < MAX_ENTRIES);
   assert.equal(typeof (await import(join(ROOT, 'wasm-build', 'mp-scenarios', 's2096-pipeline-list-tour.mjs')) as Any).default, 'function');
   srcMatch(read('wasm-build', 'mp-scenarios', 's1714-prewarm-two-boots.mjs'), /launchClient\('prewarm', '&wgshipped=0'/);
+});
+
+/** The settings.cfg the page writes (edgeaa.test.ts's way) with this graphics card and this many GB. */
+function pageCfg(search: string, info: Any, gl: string, deviceMemory?: number, hardwareConcurrency = 16): string {
+  const at = html.indexOf('var rW = (typeof window!=='), end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
+  assert.ok(at > 0 && end > at, 'index.html has the settings block');
+  const ctx: Any = { window: { __omwRenderer: { chosen: 'webgpu', adapterInfo: info }, __omwGlRenderer: gl }, omwGl: { renderer: gl },
+    navigator: { deviceMemory, hardwareConcurrency }, location: { search }, ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' },
+    append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (t: string) => t } };
+  vm.runInNewContext(`${rendererBlock('RENDERER')}\n${rendererBlock('HDRTIER')}\n${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
+  return String(ctx.__out);
+}
+const ARC = [{ vendor: 'intel', architecture: 'gen-12hp' }, 'ANGLE (Intel, Mesa Intel(R) Arc(tm) A750 Graphics (DG2), OpenGL ES 3.2)'] as const;
+const UHD = [{ vendor: 'intel', architecture: 'gen-9' }, 'ANGLE (Intel, Intel(R) UHD Graphics 630, D3D11)'] as const;
+
+test('830: on the machine that records, each variant of the tour is the one its page works out, and every player finds a part', { ...page, ...tree }, async () => {
+  const t: Any = await import(join(ROOT, 'wasm-build', 'pipeline-tour.mjs')), tool: Any = await import(TOOL);
+  const { omwGpuListVariant: v } = new Function(`${rendererBlock('RENDERER')}; return { omwGpuListVariant };`)() as Any;
+  assert.deepEqual(tool.VARIANT_NAMES, t.VARIANTS.map((x: Any) => x.name).sort());
+  // s2096 asserts this at every boot: a wrong name there costs the whole leg.
+  for (const x of t.VARIANTS) for (const leg of t.LEGS)
+    assert.equal(v(pageCfg(`?mp=1${x.query}${leg.query ?? ''}&wgprewarm=0`, ...ARC, 8, 32)), x.name, `${x.id} ${leg.id}`);
+  const NV = [{ vendor: 'nvidia', architecture: 'ampere' }, 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060, D3D11)'] as const;
+  const FIREFOX = [{ vendor: '', architecture: '' }, 'NVIDIA GeForce GTX 980, or similar'] as const, MASKED = [null, ''] as const;
+  const seen = new Set<string>();
+  for (const card of [ARC, UHD, NV, FIREFOX, MASKED]) for (const gb of [8, 4, undefined]) for (const cores of [4, 16]) {
+    const name = v(pageCfg('?mp=1', card[0], card[1], gb, cores));
+    assert.ok(tool.VARIANT_NAMES.includes(name), `${card[1]} ${gb} GB: ${name}`); seen.add(name);
+  }
+  assert.deepEqual([...seen].sort(), tool.VARIANT_NAMES);
+  // The stand-in for an integrated card switches the same passes and looks as such a card does by itself.
+  const looks = (cfg: string) => cfg.split('\n').map((l) => l.trim()).filter((l) => /^(web |chain = |.* = (true|false)$)/.test(l)).sort();
+  assert.deepEqual(looks(pageCfg(`?mp=1${t.VARIANTS.find((x: Any) => x.id === 'igpu').query}`, ...ARC, 8)), looks(pageCfg('?mp=1', ...UHD, 8)));
+});
+
+test('830: one tier recorded again keeps the others, and what is missing is said', tree, async () => {
+  const tool: Any = await import(TOOL), t: Any = await import(join(ROOT, 'wasm-build', 'pipeline-tour.mjs'));
+  const A = rec(tool, 'a.vert.wgsl', 'a.frag.wgsl'), B = rec(tool, 'b.vert.wgsl', 'a.frag.wgsl'), C = rec(tool, 'c.vert.wgsl', 'a.frag.wgsl');
+  const dir = tmpDir('omw-list-'), out = join(dir, 'list.txt'), recorded = join(dir, 'rec'); mkdirSync(recorded);
+  const write = () => { const r = spawnSync(process.execPath, [TOOL, 'write', recorded, '--out', out, '--wgsl', join(dir, 'no-bake')], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+  writeFileSync(out, `omw-pipelines 2\n= maps=1 pbr=0 hdr=0\n${A}\n= maps=2 pbr=1 hdr=1\n${B}\n`);
+  writeFileSync(join(recorded, 'low-1-new.txt'), t.recordedFile('maps=1 pbr=0 hdr=0', `#1\n${C}\n`));
+  writeFileSync(join(recorded, 'high-hdr-1-new.txt'), t.recordedFile('maps=2 pbr=1 hdr=1', '')); // begun, nothing drawn
+  const said = write();
+  assert.deepEqual(readFileSync(out, 'utf8').split('\n').filter((l) => !l.startsWith('#')), ['omw-pipelines 2', '= maps=1 pbr=0 hdr=0', C, '= maps=2 pbr=1 hdr=1', B, '']);
+  srcMatch(said, /maps=2 pbr=1 hdr=1: not recorded this time, kept as it was/);
+  srcMatch(said, /WARN nothing for maps=2 pbr=0 hdr=0, maps=2 pbr=1 hdr=0:/); srcMatch(said, /not compared with a shader bake/);
+  // a list of another key format gives nothing to keep
+  writeFileSync(out, `omw-pipelines 1\n= maps=2 pbr=1 hdr=1\n${B}\n`); srcNoMatch(write(), /kept as it was/);
+  // a page that loaded again in the middle of a leg begins an empty list: the file keeps what was drawn before, in its place
+  const first = t.recordedFile('maps=1 pbr=0 hdr=0', `#1\n${A}\n${B}\n`);
+  assert.equal(t.recordedFile('maps=1 pbr=0 hdr=0', `#1\n${A}\n${B}\n${C}\n`, first), `= maps=1 pbr=0 hdr=0\n#1\n${A}\n${B}\n${C}\n`);
+  assert.equal(t.recordedFile('maps=1 pbr=0 hdr=0', `#1\n${C}\n${A}\n`, first), `= maps=1 pbr=0 hdr=0\n#1\n${A}\n${B}\n${C}\n`);
+  assert.equal(t.recordedFile('maps=1 pbr=0 hdr=0', '', first), first);
+});
+
+// The whole way on a made-up recording: what the engine's own code writes into the storage, s2096's file, the tool, the page's
+// fetch, and the engine's own code again as it reads what the page hands over (wgpu_scene.cpp shippedTick).
+const CXX = process.env.CXX || 'c++';
+const engine = !tree.skip && !page.skip && spawnSync(CXX, ['--version']).status === 0 ? {} : { skip: 'needs play/, wasm-build/ and a host C++ compiler' };
+const DRIVER = String.raw`
+#include "${join(ROOT, 'wasm-build', 'webgpu', 'scene_logic.cpp')}"
+#include <cstdio>
+#include <iostream>
+#include <iterator>
+using namespace OmwWgpu;
+int main(int argc, char** argv)
+{
+    if (argc == 2) // record <n>: the storage's text after a session that drew with n pipelines, some of them twice
+    {
+        PrewarmList l;
+        l.load("");
+        for (int i = 0; i < std::atoi(argv[1]); ++i)
+            for (int twice = 0; twice < 2; ++twice)
+            {
+                const bool clip = i % 5 == 2;
+                const std::string v = "v" + std::to_string(i / 4) + (clip ? ".vert.clip.wgsl" : ".vert.wgsl"),
+                                  f = i % 7 ? "f" + std::to_string(i % 3) + ".frag.wgsl" : "templates/quad.frag.wgsl";
+                PipelineKey k;
+                k.vertexModule = fnv1a64(v);
+                k.fragmentModule = fnv1a64(f);
+                k.attributes.resize(i % 9);
+                for (std::size_t a = 0; a < k.attributes.size(); ++a)
+                {
+                    k.attributes[a].location = std::uint8_t(a);
+                    k.attributes[a].buffer = std::uint8_t(a);
+                    k.attributes[a].stride = 9 + 256 * std::uint32_t(a); // bytes that are a tab and a line end too
+                    k.attributes[a].offset = 10;
+                }
+                k.state.blend = i % 2;
+                k.state.depthBias = -i;
+                k.colorFormats[0] = i % 2 ? TexFormat::RGBA16Float : TexFormat::BGRA8Unorm;
+                k.depthFormat = i % 3 ? TexFormat::Depth32Float : TexFormat::Undefined;
+                k.sampleCount = 1;
+                l.use(v, f, k.encode());
+            }
+        std::printf("%s", l.text().c_str());
+        return 0;
+    }
+    // take <clip distances 0|1> x: stdin is the page's variant, a line end, its text
+    const std::string in{ std::istreambuf_iterator<char>(std::cin), {} };
+    const std::size_t eol = in.find('\n');
+    for (const PrewarmEntry& e : shippedPrewarm(in.substr(eol + 1), in.substr(0, eol), argv[1][0] == '1', {}, kPrewarmMaxEntries))
+    {
+        PipelineKey k;
+        const bool ok = decodePipelineKey(e.key.data(), e.key.size(), k) && k.vertexModule == fnv1a64(e.vertexPath) && k.fragmentModule == fnv1a64(e.fragmentPath);
+        std::printf("%s%s", ok ? "" : "BAD ", formatPrewarmLine(e).c_str());
+    }
+}
+`;
+
+test('830: a made-up recording goes the whole way: storage, s2096, the tool, the page, the engine; in Firefox without clip distances', engine, async () => {
+  const t: Any = await import(join(ROOT, 'wasm-build', 'pipeline-tour.mjs')), tool: Any = await import(TOOL);
+  const dir = tmpDir('omw-list-'), recorded = join(dir, 'rec'), wgsl = join(dir, 'wgsl', 'out'), out = join(dir, 'list.txt'), exe = join(dir, 'driver');
+  mkdirSync(recorded); mkdirSync(wgsl, { recursive: true }); mkdirSync(join(dir, 'wgsl', 'templates'));
+  writeFileSync(join(dir, 'driver.cpp'), DRIVER);
+  const cc = spawnSync(CXX, ['-std=c++17', '-O1', '-o', exe, join(dir, 'driver.cpp')], { encoding: 'utf8' });
+  assert.equal(cc.status, 0, cc.stderr.slice(0, 2000));
+  const drive = (args: string[], input = '') => { const r = spawnSync(exe, args, { input, encoding: 'utf8', timeout: 60_000 }); assert.equal(r.status, 0); return r.stdout; };
+  const lines = (text: string) => text.split('\n').filter((l) => l.includes('\t'));
+
+  const stored = drive(['60']), drawn = lines(stored);
+  assert.equal(drawn.length, 60); srcMatch(stored, /^#1\n/);
+  assert.ok(drawn.every((l) => tool.parseRecord(l)), 'the tool takes every line the engine writes');
+  // the short form: two legs of one variant, the second meeting some of the first again; another variant beside it
+  const high = t.VARIANTS.find((x: Any) => x.id === 'high-hdr'), low = t.VARIANTS.find((x: Any) => x.id === 'low');
+  writeFileSync(join(recorded, 'high-hdr-1-new.txt'), t.recordedFile(high.name, `#1\n${drawn.slice(0, 20).join('\n')}\n`));
+  writeFileSync(join(recorded, 'high-hdr-2-tour.txt'), t.recordedFile(high.name, `#1\n${drawn.slice(10).join('\n')}\n`));
+  writeFileSync(join(recorded, 'low-1-new.txt'), t.recordedFile(low.name, `#1\n${drawn.slice(55).join('\n')}\n`));
+  for (const l of drawn) for (const m of l.split('\t').slice(0, 2)) { writeFileSync(join(wgsl, m.startsWith('templates/') ? join('..', m) : m), ''); }
+  const w = spawnSync(process.execPath, [TOOL, 'write', recorded, '--out', out, '--wgsl', wgsl], { encoding: 'utf8' });
+  assert.equal(w.status, 0, w.stderr); srcMatch(w.stdout, /maps=2 pbr=1 hdr=1: 60 pipelines, 60 of them in this shader bake/);
+  const file = readFileSync(out, 'utf8');
+
+  /** The page gets `text` for the file; what the engine then prepares. */
+  const prepares = async (text: string, clip: boolean, cfg = HIGH, features = ['texture-compression-bc']) => {
+    const p = await start({ cfg, gpu: gpu(adapter(features)) }); await p.answer(text);
+    return p.list.state === 'here' ? lines(drive([clip ? '1' : '0', 'x'], `${p.list.variant}\n${p.list.text}`)) : null;
+  };
+  assert.deepEqual(await prepares(file, true, HIGH, ['texture-compression-bc', 'clip-distances']), drawn, 'all of them, the first drawn first');
+  assert.deepEqual(await prepares(file, true, 'number of shadow maps = 1\n'), drawn.slice(55), 'low gets its own part');
+  assert.deepEqual(await prepares(file, true, HIGH.replace('pbr lite = true', 'pbr lite = false').replace('web float scene = true', '')), [], 'nobody recorded this one: nothing');
+  // Firefox has no clip distances: the plain twin, and no record is damaged by the change of name
+  const ff = (await prepares(file, false))!;
+  assert.equal(ff.length, 60);
+  assert.ok(ff.every((l) => !/\.clip\.|^BAD/.test(l) && tool.parseRecord(l)));
+  assert.deepEqual(ff.map((l) => l.split('\t')[0]), drawn.map((l) => l.split('\t')[0]!.replace('.vert.clip.', '.vert.')));
+  // a file cut off anywhere: what is whole is used, nothing is made up
+  for (let at = 0; at < file.length; at += 397) {
+    const got = await prepares(file.slice(0, at), true);
+    assert.ok(got === null || got.every((l) => drawn.includes(l.replace(/\t\d+$/, '\t1'))), `cut at ${at}`);
+  }
+  // Windows line ends, and a list with more than the engine reads
+  assert.deepEqual(await prepares(file.replaceAll('\n', '\r\n'), true), drawn);
+  assert.equal(lines(drive(['400'])).length, tool.MAX_ENTRIES);
+  // a list from another shader bake: the tool says so; the engine skips the names it has no module for (prewarmTick)
+  const old = join(dir, 'old', 'out'); mkdirSync(old, { recursive: true });
+  const c = spawnSync(process.execPath, [TOOL, 'check', out, '--wgsl', old], { encoding: 'utf8' });
+  assert.equal(c.status, 0); srcMatch(c.stdout, /WARN maps=2 pbr=1 hdr=1: 60 pipelines, 0 of them in this shader bake/); srcMatch(c.stdout, /record the list again \(s2096\)/);
+  const scene = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
+  srcMatch(scene, /if \(have \|\| !vs \|\| !fs \|\| !decodePipelineKey\(e\.key\.data\(\), e\.key\.size\(\), key\)\)\s*\{\s*st\.onSkipped\(\);\s*continue;/);
 });

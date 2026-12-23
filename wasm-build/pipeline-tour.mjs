@@ -13,7 +13,7 @@ export const VARIANTS = [
   { id: 'high-hdr', name: 'maps=2 pbr=1 hdr=1', query: '&tier=high&hdr=1' },
   { id: 'high', name: 'maps=2 pbr=1 hdr=0', query: '&tier=high&hdr=0' },
   // an integrated GPU on mid or high: the caps the page puts on it, asked for one by one
-  { id: 'igpu', name: 'maps=2 pbr=0 hdr=0', query: '&tier=high&pbr=0&hdr=0&gennormals=0&contact=0&distland=0&godrays=0&bloom=0&vd=12288&shadowres=2048&smaa=0' },
+  { id: 'igpu', name: 'maps=2 pbr=0 hdr=0', query: '&tier=high&pbr=0&hdr=0&gennormals=0&contact=0&distland=0&godrays=0&ssao=0&bloom=0&vd=12288&shadowres=2048&smaa=0&grain=0' },
   { id: 'low', name: 'maps=1 pbr=0 hdr=0', query: '&tier=low' },
 ];
 export function variantsOf(ids) {
@@ -103,6 +103,10 @@ export const LOOKS = [[0, 5], [90, 5], [180, 5], [270, 5], [270, -35]];
 /** Fewer than this from a whole tour: something was not drawn, or not on WebGPU. */
 export const MIN_RECORDS = 40;
 
-/** What the page has recorded, as the file pipeline-list.mjs reads. */
-export const recordedFile = (variant, stored) => `= ${variant}\n${stored}`;
+/** What the page has recorded, as the file pipeline-list.mjs reads. `before`: this leg's file so far. A page that had to load
+ *  again (a lost card) begins an empty list: what it drew with before stays, in its place. */
+export function recordedFile(variant, stored, before = '') {
+  const had = new Set(before.split('\n'));
+  return before + (before ? '' : `= ${variant}\n`) + String(stored ?? '').split('\n').filter((l) => l && !had.has(l)).map((l) => `${l}\n`).join('');
+}
 export const recordsIn = (stored) => String(stored ?? '').split('\n').filter((l) => l.includes('\t')).length;

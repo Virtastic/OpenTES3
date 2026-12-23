@@ -141,7 +141,7 @@ async function record(ctx, variant, dir, rows) {
         const before = count(), at = Date.now();
         try { await visit(ctx, c, stop); } catch (e) { missed.push(`${variant.id} ${stop.name}: ${errMsg(e)}`); }
         await ctx.sleep(3_000); // the engine saves what is new at most every 2 s
-        const text = recordedFile(variant.name, String(await c.eval(STORED)));
+        const text = recordedFile(variant.name, String(await c.eval(STORED)), texts.get(leg.id));
         texts.set(leg.id, text);
         writeFileSync(join(dir, `${variant.id}-${leg.id}.txt`), text);
         const row = { name: `${variant.id} ${stop.name}`, added: count() - before, s: Math.round((Date.now() - at) / 1000) };

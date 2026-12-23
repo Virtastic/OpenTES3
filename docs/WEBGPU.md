@@ -227,8 +227,8 @@ into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE
   made does not get it again on that engine version (`localStorage opentes3.gpuList`).
 - **No draw waits for ever:** a pipeline the browser has not answered in 600 frames is made by the draw (`PipelineWait`).
 - **Recording the shipped list:** s2096 walks `wasm-build/pipeline-tour.mjs` (`S2096_FORM=short|full`) on test images, then
-  `node wasm-build/webgpu/pipeline-list.mjs write`, then commit `play/gpu-pipelines.txt`. The entries go by shader content, not by
-  the engine hash: recording changes neither the engine nor the pin, and a list stays good until the shaders change.
+  `node wasm-build/webgpu/pipeline-list.mjs write`, then commit `play/gpu-pipelines.txt`. A tier not
+  recorded this time keeps the part it has. The entries go by shader content, not by the engine hash: recording changes neither the engine nor the pin, and a list stays good until the shaders change.
   `pipeline-list.mjs check` (in `deploy/build-prod.sh`) says how much of it the fresh shader bake has. An empty or old list
   is a warning: the game then works as it does without one.
 - **The first visit after a release that changes the shaders** is a first visit for everybody: the browser's own list goes by the

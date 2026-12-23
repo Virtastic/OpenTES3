@@ -26,4 +26,10 @@
   made five or more pipelines instead (0.5 to 1.0 s). That version made every pipeline on the spot. This one makes on the spot
   only the interface and pictures drawn once, and two a frame for the ground and for things already in the picture.
 - **Off switch:** `?wgshipped=0`, or `wgshipped` on the server's `[fx] off` list.
+- **The way from a recording to the engine** (checked 2026-12-23 on a made-up recording, with the engine's own reader and
+  writer on the host): a file cut off anywhere gives only whole records; a list of another shader bake gives nothing and is said;
+  a browser without clip distances (Firefox) gets the plain twins; a tier nobody recorded prepares nothing. Mended on the way:
+  `write` after recording one tier threw the other tiers' parts away; a page that loaded again in the middle of a leg replaced
+  what it had recorded before with the little it drew after; the stand-in for an integrated card drew the ambient shade pass, which
+  such a card does not have. `write` and `check` now name the tiers without a record.
 - **Proof:** `webgpu-shippedlist.test.ts` and the "830" checks of `scene_logic_test.cpp`. Not run in a browser.
