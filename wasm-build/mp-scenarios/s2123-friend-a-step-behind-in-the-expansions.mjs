@@ -12,6 +12,8 @@
 //   1851. A breaks the vow of silence (TT_SanctusShrine 70); B's vow holds (20).
 //   1854. A reports the guards to Falco (CO_11 60); B, who is Carnius's, has reported nobody (50).
 //   1853. somebody of the Dissapla mine died for A (FG_DissaplaMine 110); B's contract goes on (70).
+//   1857. A lies to Trebonius about Ranis (MG_SpyCatch 110); B has said nothing (80).
+//   1856. B has brought Hannat home (MS_Hannat 60); A set out later and lost him on the way (110). B's thanks from his father are still to come.
 //   1620. A hands Tarer's book in (MS_Apologies 10). B gets the stage, not the two potions: B still holds a book to be paid for.
 //         B's own way to Trebonius is not played.
 //   A step taken while a page is away:
@@ -43,11 +45,13 @@ export const SHRINE = 'Fort Frostmoth, Imperial Cult Shrine', FORT = '-22,17';
 /** What the trips are run on: Carnius in the shrine, the frame of the fort's gate outside. */
 export const VIA = { in: 'carnius magius', out: 'ex_imp_kdoorframe_01' };
 export const AT = { shrine: { x: 3504, y: 4553, z: 16407 }, a: { x: -174876, y: 143116, z: 960 }, b: { x: -175026, y: 143216, z: 960 } };
-/** What A does and B does not get: finding, quest, where both are, what A writes, the server's reason, what it is. */
+/** What A does and B does not get: finding, quest, where B is, what A writes, the server's reason, what it is; where A is, if not beside B. */
 export const HELD = [
   [1851, 'tt_sanctusshrine', 20, 70, 'quest.party_credit_slip', 'A broke the vow of silence'],
   [1854, 'co_11', 50, 60, 'quest.party_credit_side', 'A reported the guards to Falco'],
   [1853, 'fg_dissaplamine', 70, 110, 'quest.party_credit_choice', "somebody of the Dissapla mine died in A's story"],
+  [1857, 'mg_spycatch', 80, 110, 'quest.party_credit_slip', 'A told Trebonius that Ranis is the spy'],
+  [1856, 'ms_hannat', 60, 110, 'quest.party_credit_road', 'A lost Hannat on the way', 50],
 ];
 /** What A takes while a page is away and B gets: quest, where both are, A's steps. */
 export const TAKEN = { 1560: ['fg_rathunt', 10, [50, 100]], 1561: ['ms_lookout', 10, [20]], 1562: ['da_azura', 10, [20]] };
@@ -60,6 +64,8 @@ export const CLAIMS = {
   1851: "the leader's broken vow is not the friend's",
   1854: "the guards reported to one side's man are not reported by the friend on the other side",
   1853: "a death in the leader's story does not end the friend's contract",
+  1857: "the leader's lie about Ranis is not the friend's word",
+  1856: 'the friend who has brought Hannat home is not moved onto the road where he died',
   1620: 'the friend who still has a book to hand in is not paid with the credit as well',
   1560: 'the friend whose page was away has the two steps taken meanwhile',
   1561: 'a step the leader took on a dead line counts for the friend beside them once the page is back',
@@ -169,16 +175,16 @@ export default async function run(ctx) {
         if (e instanceof Unjudged) v.skip(n, why); else v.fail(n, why);
       }
     };
-    const bothAt = (q, stage) => setup(`both at ${q} ${stage}`, async () => {
-      for (const c of [b, a]) await stageByHook(ctx, c, q, stage, 'where the two are in it');
+    const bothAt = (q, stage, leader = stage) => setup(`the two at ${q} ${stage} and ${leader}`, async () => {
+      for (const [c, at] of [[b, stage], [a, leader]]) await stageByHook(ctx, c, q, at, 'where the two are in it');
       await ctx.sleep(3_000); // the server has both
     });
     const takes = (q, stage, why) => setup(`A's ${q} ${stage}`, () => stageByHook(ctx, a, q, stage, why));
     /** The server's lines `event` about B and `q` since `t0`. */
     const about = (event, q, t0) => (es) => { const l = es.filter((e) => Date.parse(e.ts) >= t0 && low(e.questId) === q && low(e.to) === low(b.name)); return l.length ? l : null; };
 
-    for (const [n, q, from, to, event, why] of HELD) await part(n, `${q} ${to} beside a friend at ${from}`, async () => {
-      await bothAt(q, from);
+    for (const [n, q, from, to, event, why, leader] of HELD) await part(n, `${q} ${to} beside a friend at ${from}`, async () => {
+      await bothAt(q, from, leader);
       const t0 = Date.now();
       await takes(q, to, why);
       assert.equal(await stageWithin(b, q, to, 8_000), false, `B was given A's ${q} ${to}`);

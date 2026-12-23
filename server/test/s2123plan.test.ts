@@ -20,7 +20,7 @@ test('s2123: on the managed peer, 25 minutes at most, with a JOURNEY.md row', { 
   const m = await scenarioExports(file!);
   assert.equal(m['managedPeer'], true);
   assert.ok(Number(m['timeoutMs']) <= 1_500_000);
-  assert.deepEqual(Object.keys(m['CLAIMS'] as object), ['1271', '1272', '1273', '1560', '1561', '1562', '1620', '1851', '1853', '1854']);
+  assert.deepEqual(Object.keys(m['CLAIMS'] as object), ['1271', '1272', '1273', '1560', '1561', '1562', '1620', '1851', '1853', '1854', '1856', '1857']);
   srcMatch(journeyText(), journeyRow('s2123'), 'JOURNEY.md has the s2123 row');
 });
 
@@ -41,7 +41,7 @@ test('s2123: Hroldar, his greeting, his death and the places', { skip }, async (
   assert.ok(placesOf(db, m.VIA.in).some((p) => p.cell === m.SHRINE.toLowerCase() && dist(p.pos!, m.AT.shrine) < 300));
 });
 
-type Beats = { HELD: [number, string, number, number, string, string][]; TAKEN: Record<string, [string, number, number[]]>; RATKEY: string;
+type Beats = { HELD: [number, string, number, number, string, string, number?][]; TAKEN: Record<string, [string, number, number[]]>; RATKEY: string;
   APOLOGIES: { quest: string; from: number; to: number; book: string; pay: string[] }; deadLineAt(w: unknown, name: string, ms: number): number };
 
 test("s2123: what is the leader's own stays theirs, and every other step it plays is credited", { skip }, async () => {
@@ -49,12 +49,12 @@ test("s2123: what is the leader's own stays theirs, and every other step it play
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
   const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { refEffects: never; quests: never } };
   const t = scan(defaultContentList(MW!)), tables = buildEffectTables(t.refEffects, t.quests);
-  const two = (q: string, at: number) => {
+  const two = (q: string, at: number, leader = at) => {
     const s = creditServer(['a', 'b'], tables);
-    for (const [l, side] of [['a', 1], ['b', 2]] as const) { s.setJournal(l, q, at); s.docOf(l)['globals'] = { colonyside: side }; }
+    for (const [l, side] of [['a', 1], ['b', 2]] as const) { s.setJournal(l, q, l === 'a' ? leader : at); s.docOf(l)['globals'] = { colonyside: side }; }
     return s;
   };
-  for (const [n, q, from, to] of m.HELD) assert.equal(two(q, from).write('a', q, to).b!.stage, from, `${n}: ${q} ${to}`);
+  for (const [n, q, from, to, , , leader] of m.HELD) assert.equal(two(q, from, leader).write('a', q, to).b!.stage, from, `${n}: ${q} ${to}`);
   for (const [n, [q, from, steps]] of Object.entries(m.TAKEN)) {
     const s = two(q, from), got: Record<string, number> = {};
     for (const to of steps) { const b = s.write('a', q, to).b!; assert.equal(b.stage, to, `${n}: ${q} ${to}`); Object.assign(got, b.items); }
