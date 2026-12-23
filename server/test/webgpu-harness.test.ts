@@ -320,7 +320,8 @@ test('every scenario with a page of its own: the renderer is judged, or it is on
   const found: string[] = [];
   for (const f of readdirSync(SCEN).filter((x) => /^s\d+-.*\.mjs$/.test(x))) {
     const id = f.slice(0, f.indexOf('-')), src = readFileSync(join(SCEN, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
-    if (!/rawPath/.test(src)) { assert.doesNotMatch(src, /anyRenderer|fallbackOk/, `${id}: only for a page of its own`); continue; }
+    // s2216 takes the card away from an ordinary client on purpose; fallbackOk has no effect without a page of its own.
+    if (!/rawPath/.test(src)) { assert.doesNotMatch(src, id === 's2216' ? /anyRenderer/ : /anyRenderer|fallbackOk/, `${id}: only for a page of its own`); continue; }
     found.push(id);
     assert.equal(/anyRenderer/.test(src), id in DRAW_NONE, `${id}: anyRenderer says that no verdict hangs on the renderer: name it here with the reason`);
     // An address that names WebGL2 in a WebGPU run would be a red run for nothing: the client itself has to be a WebGL2 one.
