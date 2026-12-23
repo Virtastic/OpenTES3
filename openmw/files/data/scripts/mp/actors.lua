@@ -3225,6 +3225,21 @@ function actors.summonsOf(master)
     return out
 end
 
+-- Finding 1898: WHAT A BODY SUMMONED GOES WITH THE BODY. When the engine takes an actor out it ends the effects that have a
+-- time to run (ActiveSpells::unloadActor) and their creatures with them; a worn thing with a constant summon is not one of
+-- those, so each logout left a Golden Saint without a master, and the next body's ring made another. Not what it commands.
+function actors.dismissSummons(master)
+    if not (mp.isSystem() and mp.summonerOf) then return end
+    local okI, mid = pcall(function() return master.id end)
+    if not okI or mid == nil then return end
+    local own = {}
+    for _, c in ipairs(world.activeActors) do
+        local ok, m = pcall(mp.summonerOf, c)
+        if ok and m and m.id == mid then own[#own + 1] = c end
+    end
+    for _, c in ipairs(own) do retry.remove(c) end
+end
+
 -- OT3-1063 (finding 591): A SLEEP HEALS WHO TRAVELS WITH THE SLEEPER. Vanilla restores every NPC near
 -- when the player sleeps, takes a strider or sits in jail; here the rest ran on the sleeper's client
 -- alone, on copies, and the wounded guar or escort stayed wounded for good. The server sends the slept

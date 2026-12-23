@@ -783,6 +783,7 @@ local function despawnPuppet(id)
     -- old body registered beside the new one ("avatar registry ... (now 2)"), and guard and
     -- crime checks treat every registered body as a player.
     pcall(mp.setAvatar, p.obj, false)
+    pcall(actors.dismissSummons, p.obj) -- finding 1898
     -- Disabled NOW if refused, removed later: a disabled object leaves the scene and its
     -- collision with it, so the retry can take as long as the teleport does.
     retry.remove(p.obj)

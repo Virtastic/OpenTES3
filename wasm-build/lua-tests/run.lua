@@ -36396,6 +36396,17 @@ do
   table.sort(names)
   check('finding 749: a creature under the avatar\'s Command comes along; not one too strong for it, another player\'s, or one only hit by it; a summon once',
     table.concat(names, ',') == 'scamp,wolf', table.concat(names, ','))
+  -- Finding 1898: what the body summoned goes with the body, wherever it stands: the engine ends only what has a time to run
+  -- (ActiveSpells::unloadActor), so the creature of a ring that summons for good stayed, one more at every login.
+  local function goer(id) local o = { id = id, recordId = id, count = 1 }
+    o.isValid = function() return true end; o.remove = function(self) self.count = 0 end; return o end
+  local saint, pet, theirsToo, far = goer('saint'), goer('wolf'), goer('atro'), goer('saint2')
+  local of = { saint = 'avatarA', saint2 = 'avatarA', atro = 'avatarB' }
+  mp.summonerOf = function(o) return of[o.id] and { id = of[o.id] } or nil end
+  package.loaded['openmw.world'].activeActors = { saint, pet, theirsToo, far }
+  if actors.dismissSummons then actors.dismissSummons(body) end
+  check('finding 1898: the creatures a body summoned go with it', saint.count == 0 and far.count == 0, saint.count .. '/' .. far.count)
+  check('finding 1898: control: not the one it commands, nor another player\'s', pet.count == 1 and theirsToo.count == 1)
   package.loaded['scripts.mp.actors'] = nil
   stubs.install({ system = false })
   package.loaded['openmw.mp'].summonerOf = mp.summonerOf
@@ -36404,6 +36415,8 @@ do
   check('a player client gathers nothing (the peer carries)', #cl.summonsOf(body) == 0)
   package.loaded['scripts.mp.actors'] = nil
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local gone, body0 = g:find('pcall(actors.dismissSummons, p.obj)', 1, true), g:find('retry.remove(p.obj)', 1, true)
+  check('finding 1898: global.lua sends them away before it removes the body', gone ~= nil and body0 ~= nil and gone < body0)
   local a = g:find('local summons = carry and actors.summonsOf(p.obj) or nil', 1, true)
   local c = g:find('local carryFollowers = carry and function()', 1, true)
   local m = g:find('local moved = tryTeleport(p.obj, dest, util.vector3(data.x, data.y, data.z), carryFollowers)', 1, true)
