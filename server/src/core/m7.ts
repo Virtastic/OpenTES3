@@ -545,7 +545,7 @@ export class WorldM7 {
     this.recordQueue = this.recordQueue
       .then(async () => {
         // #60/#323: an identical body (same kind, same data) is the SAME record -- two players
-        // brewing the same potion share one id instead of bloating the doc (a spell is its maker's: finding 1691). Looked up inside
+        // brewing the same potion share one id instead of bloating the doc (a spell or an enchantment is its maker's: findings 1691, 1696). Looked up inside
         // the queue so two identical creates in flight cannot both mint.
         // OT3-81: a hash lookup (RecordStore.byContent), not a scan of every record.
         const existing = this.ctx.records.findByContent(kind, json, accountKey);

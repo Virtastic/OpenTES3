@@ -65,8 +65,11 @@ const MIGRATIONS = [
 
 // OT3-581: keyed by a digest, not the whole body (a 48 KiB book text was held twice per record).
 // Finding 1691: a made spell belongs to the account that made it (playerstate.ts handleSpellbook), so its key names the account.
+// Finding 1696: an enchantment too. An item may name only an enchantment its maker owns or was sent (m7.ts recordCreate), and the
+// second maker of an equal one was sent it for one connection only.
+const OWN_KINDS = new Set(['spell', 'enchantment']);
 const contentKey = (kind: string, json: string, account?: string | null): string =>
-  createHash('sha256').update(kind === 'spell' ? `spell\0${account ?? ''}` : kind).update('\0').update(json).digest('base64');
+  createHash('sha256').update(OWN_KINDS.has(kind) ? `${kind}\0${account ?? ''}` : kind).update('\0').update(json).digest('base64');
 
 export class RecordStore {
   private readonly db: DatabaseSync;
