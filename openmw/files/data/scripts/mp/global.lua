@@ -2459,6 +2459,7 @@ local eventHandlers = {
 
     MP_AvatarResurrect = function(data)
         if not (mp.isSystem()) or not data or not data.id then return end
+        actors.fightsAgainFor(data.id) -- finding 1433
         -- The body stands back up in place (backlog 138): mp.resurrect(obj) is the engine's
         -- MechanicsManager::resurrect on THAT actor (#293), which un-deads it and refills
         -- health to base in the same step, so its next bar report is alive and cannot
@@ -3384,6 +3385,7 @@ local eventHandlers = {
     MP_PlayerResurrect = function(data)
         -- standUp: a death the peer never confirmed (playerstate.ts) -- up where we lie.
         if not data.standUp then kit.orderedMove('respawn'); teleportPlayerTo(data) end -- finding 800
+        if not data.standUp then actors.fightsWithUsOver() end -- finding 1433: our death ended them
         toPlayer('MP_DoResurrect', { restoreHp = data.restoreHp == true, standUp = data.standUp == true, hp = data.hp, weakened = data.weakened == true,
             fatigueFraction = data.fatigueFraction, protectMs = data.protectMs }) -- OT3-294: a hold revive's stand-up
     end,

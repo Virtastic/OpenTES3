@@ -6,6 +6,7 @@
 #include "playersides.hpp"
 #include "itemscript.hpp"
 #include "openeddoors.hpp" // finding 524
+#include "pagefight.hpp" // finding 1433
 #include "personaldisposition.hpp"
 #include "roomexit.hpp"
 #include "viewhold.hpp"
@@ -204,6 +205,36 @@ namespace MWMP
         return !puppets().empty() && puppets().find(ref) != puppets().end();
     }
 
+    namespace
+    {
+        OwnFights<ESM::RefNum, RefNumHash, RefNumEq>& ownFights()
+        {
+            static OwnFights<ESM::RefNum, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    bool judgesItsFights(ESM::RefNum ref)
+    {
+        return judgesOwnFights(isClient(), isPuppet(ref));
+    }
+
+    void noteOwnFight(ESM::RefNum ref)
+    {
+        if (isClient() && !isPuppet(ref))
+            ownFights().note(ref);
+    }
+
+    void forgetOwnFight(ESM::RefNum ref)
+    {
+        ownFights().forget(ref);
+    }
+
+    bool becomesCopy(ESM::RefNum ref)
+    {
+        return isClient() && !isPuppet(ref) && ownFights().take(ref);
+    }
+
     void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId)
     {
         if (on)
@@ -293,6 +324,7 @@ namespace MWMP
         playerPuppets().clear();
         puppetJumps().clear();
         puppetAi().clear();
+        ownFights().clear();
         pending().clear();
     }
 

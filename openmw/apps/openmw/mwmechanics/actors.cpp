@@ -2263,9 +2263,13 @@ namespace MWMechanics
                                 adjustCommandedActor(actor.getPtr());
                             // OT3-1063 (finding 525): after the Command check above.
                             const bool actorOnSide = playerSide(actor.getPtr()) > 0;
+                            // Finding 1433: a page's copy fights whom the simulator says (mwmp/pagefight.hpp).
+                            const bool judges = MWMP::judgesItsFights(actor.getPtr().getCellRef().getRefNum());
 
                             for (const Actor& otherActor : mActors)
                             {
+                                if (!judges)
+                                    break;
                                 if (otherActor.isInvalid())
                                     continue;
                                 if (otherActor.getPtr() == actor.getPtr() || isPlayer) // player is not AI-controlled

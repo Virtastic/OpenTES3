@@ -5555,6 +5555,19 @@ do
     actors.catchUpCell('9,9')
     actors.fightsAgain(t0 + 20)
     check('...nor for someone who cannot see it', #fightsSaid() == 0)
+    -- Finding 1433: the player gets up and their page takes every fight with them off its copies. Who still fights them
+    -- here has no change to report: said again. Somebody else getting up is no news of this fight.
+    actors.fightsAgainFor(4)
+    actors.fightsAgain(t0 + 21)
+    check('finding 1433: another player gets up: these fights are not said again', #fightsSaid() == 0)
+    actors.fightsAgainFor(3)
+    actors.fightsAgain(t0 + 0.1)
+    check('finding 1433: ...first the holder looks whom they fight now', #fightsSaid() == 0)
+    actors.fightsAgain(t0 + 22)
+    said = fightsSaid()
+    check('finding 1433: who still fights the player who got up is said again, a private copy too', #said == 2 and said[1].again == true
+      and said[2].again == true and said[1].combat == 3 and said[2].combat == 3, tostring(#said))
+    env.calls.events = {}
     actors.noteCombat(copy, nil)
     actors.noteCombat(shared, nil)
     env.calls.events = {}
@@ -8648,6 +8661,14 @@ do
     check('finding 536: a newcomer\'s copy takes up the fight', #stack == 1 and stack[1] == foe)
     comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = foe })
     check('finding 536: ...a copy that has it already does not stack it again', #stack == 1, tostring(#stack))
+    do -- finding 1433: one the page's engine had begun by itself is the simulator's from now on, and stays when the body becomes a copy
+      local mpC, said = package.loaded['openmw.mp'], {}
+      local was = mpC.fightSaid
+      mpC.fightSaid = function(o) said[#said + 1] = o end
+      comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = foe })
+      check('finding 1433: ...and the engine is told that the simulator said it', #said == 1 and said[1] ~= nil and #stack == 1, tostring(#said))
+      mpC.fightSaid = was
+    end
     comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'fightagain', target = other })
     check('finding 536: ...a fight with someone else is another fight', #stack == 2)
     local removed = {}
@@ -11464,6 +11485,27 @@ do
   -- OT3-827 (s716): the request says so, and the server then grants it even from an NPC fighting us.
   check('OT3-827: a ForceGreeting lock request carries forced=true; an activation\'s carries none',
     l[5].forced == true and l[1].forced == nil, tostring(l[5].forced) .. '/' .. tostring(l[1].forced))
+  -- Finding 1433: granted = the simulator's actor does not fight us. Whatever fight our copy still held goes
+  -- before the activation runs again, or Npc::activate answers "in combat" and no window opens.
+  do
+    local order, mpQ = {}, package.loaded['openmw.mp']
+    local was, run = mpQ.endFightWithUs, yagrum.activateBy
+    mpQ.endFightWithUs = function(o) order[#order + 1] = 'end ' .. o.id; return true end
+    yagrum.activateBy = function() order[#order + 1] = 'talk' end
+    q.releaseLock('windowclosed')
+    e.advance(10); q.tick(e.now())
+    creaH(yagrum, player)
+    check('nothing ends before the server has answered', #order == 0)
+    q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = true })
+    check('finding 1433: the copy\'s fight with us ends, then the talk opens', order[1] == 'end 0xya' and order[2] == 'talk' and #order == 2, table.concat(order, ','))
+    q.releaseLock('windowclosed')
+    e.advance(10); q.tick(e.now())
+    creaH(yagrum, player)
+    order = {}
+    q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = false, reason = 'busy_combat' })
+    check('refused: the fight is real and stays', #order == 0, table.concat(order, ','))
+    mpQ.endFightWithUs, yagrum.activateBy = was, run
+  end
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua reports a forced Dialogue window on a creature too',
     pl:find('types.Creature.objectIsInstance(data.arg)', 1, true) ~= nil)
@@ -16337,6 +16379,41 @@ do
   sent = {}
   actors.handlers.MP_ActorAI({ ref = guard, cellKey = '-2,-7', combat = false, foeRef = guard })
   check('an actor never fights itself', #sent == 1 and sent[1].name == 'RemoveAIPackages', #sent .. ' events')
+  -- Finding 1433: the page's own aggression check is off for a copy, so this is all a real fight shows by (battle
+  -- music, "enemies are near", "in combat"): the Combat package on us, on a friend, and its end.
+  do
+    local us, friend = { id = 'us' }, { id = 'friend' }
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      playerObjOf = function(id) return id == 7 and us or id == 8 and friend or nil end })
+    for id, body in pairs({ [7] = us, [8] = friend }) do
+      sent = {}
+      actors.handlers.MP_ActorAI({ ref = guard, cellKey = '-2,-7', combat = id })
+      check('finding 1433: the simulator\'s fight with ' .. body.id .. ' is on the copy',
+        #sent == 1 and sent[1].name == 'StartAIPackage' and sent[1].type == 'Combat' and sent[1].target == body, #sent .. ' events')
+    end
+    sent = {}
+    actors.handlers.MP_ActorAI({ ref = guard, cellKey = '-2,-7', combat = false })
+    check('finding 1433: ...and its end takes it off, whoever it was with', #sent == 1 and sent[1].name == 'RemoveAIPackages', #sent .. ' events')
+    -- Umbra (ms_umbra 40): the line's own StartCombat puts the fight on our copy, he kills us within a second, and the
+    -- simulator, which looks once a second, has said neither the fight nor its end. We get up, and he talks to us.
+    local mpA, fights = package.loaded['openmw.mp'], { umbra = true, stranger = true }
+    local was, wasSys = mpA.endFightWithUs, mpA.isSystem
+    mpA.isSystem = function() return false end
+    mpA.endFightWithUs = function(o) local had = fights[o.id] == true; fights[o.id] = nil; return had end
+    local umbra = actor('umbra')
+    umbra.recordId, umbra.contentFile, umbra.addScript = 'umbra', 'morrowind.esm', function() end
+    actors._puppets()['umbra'] = { obj = umbra, cellKey = '7,-7' }
+    actors.fightsWithUsOver()
+    check('finding 1433: up again after our death, the copy that a line had set on us is calm', fights.umbra == nil and fights.stranger == true)
+    actors._puppets()['umbra'] = nil
+    mpA.isSystem, mpA.endFightWithUs = wasSys, was
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    local up = gl:match('MP_AvatarResurrect = function%(data%)(.-)\n    end,') or ''
+    check('finding 1433: ...and the simulator then says again who still fights them, wherever the body stands',
+      (up:find('actors.fightsAgainFor(data.id)', 1, true) or 1e9) < (up:find('if not pose then return end', 1, true) or 0))
+    check('finding 1433: ...said when the server lets us up, not when it only takes back a death',
+      gl:find('if not data.standUp then actors.fightsWithUsOver() end', 1, true) ~= nil)
+  end
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('the holder puts a non-player foe\'s address beside combat=false',
     ac:find('body.foeRef = foeAddr.ref', 1, true) ~= nil and ac:find('body.foeNet = foeAddr.net', 1, true) ~= nil
@@ -36570,7 +36647,7 @@ do
   local ordered = cut('function kit.orderedMove(', '\nend\n')
   local beside = cut('function kit.landBeside(', '\nend\n')
   local stafffn = g:match('admin%.init%(.-teleportFn = (.-),[^\n]*\n        toLocalRecordFn')
-  local src = 'local kit, restoreTarget, pendingRestore = { amuletAgain = function() end }, nil, nil\nlocal RESTORE_EPSILON = 25\n'
+  local src = 'local kit, restoreTarget, pendingRestore = { amuletAgain = function() end }, nil, nil\nlocal RESTORE_EPSILON = 25\nlocal actors = { fightsWithUsOver = function() end }\n'
     .. fnOf('dist3') .. fnOf('teleportPlayerTo') .. fnOf('placeDone') .. fnOf('releaseRestoreHold') .. fnOf('restorePositionTick')
     .. (ordered ~= '' and ordered .. '\nend\n' or '') .. (beside ~= '' and beside .. '\nend\n' or '')
     .. 'local h = {\n' .. cut('    MP_InviteAccepted = function(data)', '\n    MP_ChatMessage = function(data)')

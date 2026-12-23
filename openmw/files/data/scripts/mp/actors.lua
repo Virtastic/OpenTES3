@@ -39,6 +39,7 @@ local held = {} -- cellKey -> { epoch, actors = { refKey -> tracked } }
 local holderOfCell = {} -- cellKey -> holderId (non-holder knowledge, from ActorAuthorityInfo)
 local infoEpoch = {} -- cellKey -> epoch learned as a NON-holder (M5 actor targeting)
 local puppetActors = {} -- refKey -> { obj, cellKey } (NPCs we puppet as a non-holder)
+function actors._puppets() return puppetActors end -- test handle
 
 local lastSnapshot = 0
 -- OT3-501 (peer cluster Stage 2): cells a cluster handover asked this peer to load (SimPrepare),
@@ -2274,6 +2275,20 @@ function actors.inCombat(obj)
     return inCombat[refKeyOf(obj)] == true
 end
 
+-- Finding 1433: WE DIED, SO NOBODY FIGHTS US ANY MORE. The holder looks once a second whom an actor fights and
+-- says a change: a fight over sooner (Umbra, asked for a warrior's death, needs two blows) is never said, nor its
+-- end, and the one our own StartCombat had put on the copy stayed for good. Called as we get up again; whoever
+-- goes for us after that is said anew.
+function actors.fightsWithUsOver()
+    if mp.isSystem() or not mp.endFightWithUs then return end
+    local n = 0
+    for _, p in pairs(puppetActors) do
+        local ok, had = pcall(mp.endFightWithUs, p.obj)
+        if ok and had == true then n = n + 1 end
+    end
+    if n > 0 then print('[mp] up again after our death: copies that still fought us, ended: ' .. n) end -- s2171 reads it
+end
+
 -- OT3-1063 (finding 536): THE FIGHTS WE HOLD, FOR WHOEVER COMES LATER. The report below goes out
 -- when the foe changes and never again, so a player who walked in, came through the door or logged
 -- back in during the fight had no Combat package on their copy: no battle music, and an enemy
@@ -2282,6 +2297,14 @@ end
 -- After a moment: said before the newcomer's copy is a puppet, their own engine would run the fight.
 local FIGHT_AGAIN_S = 1.5
 local fightsHeld = {} -- refKey -> { obj, target, at = when to say it again }
+-- Finding 1433: a player got up from their death, and their page took every fight with them off its copies
+-- (fightsWithUsOver). Who still fights them here has no change to report. By then companion.lua has looked again.
+function actors.fightsAgainFor(playerId)
+    for _, f in pairs(fightsHeld) do
+        local ok, id = pcall(function() return deps.playerIdOf and deps.playerIdOf(f.target) end)
+        if ok and id ~= nil and id == playerId then f.at = core.getRealTime() + FIGHT_AGAIN_S end
+    end
+end
 function actors.fightsAgain(now)
     for key, f in pairs(fightsHeld) do
         local ok, live = pcall(function() return f.obj:isValid() and f.target:isValid() end)

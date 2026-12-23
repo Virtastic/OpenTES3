@@ -48,6 +48,16 @@ namespace MWMP
     /** True when this actor's damage belongs to somebody else. Safe to call every effect tick. */
     bool isPuppet(ESM::RefNum ref);
 
+    /** Finding 1433 (pagefight.hpp): false for a page's copy of the simulator's actor, whose fights the
+     *  simulator decides. */
+    bool judgesItsFights(ESM::RefNum ref);
+    /** A fight this engine began by itself (MechanicsManager::startCombat): kept for a page's actor that
+     *  is no copy yet. */
+    void noteOwnFight(ESM::RefNum ref);
+    void forgetOwnFight(ESM::RefNum ref);
+    /** The actor is about to become a copy: true when it holds a fight only this page had begun. */
+    bool becomesCopy(ESM::RefNum ref);
+
     /** WHICH puppets are PLAYERS (backlog 342). A client's puppet of another player's body and
      *  its puppet of an NPC the holder simulates sit in the same registry; the crime, witness
      *  and sneak exemptions used to tell them apart by "no content file", which is also true

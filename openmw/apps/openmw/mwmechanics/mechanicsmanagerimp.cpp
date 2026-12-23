@@ -2075,6 +2075,8 @@ namespace MWMechanics
                 }
             }
         }
+        // Finding 1433: a page's own, until the actor is a copy (mwmp/pagefight.hpp).
+        MWMP::noteOwnFight(ptr.getCellRef().getRefNum());
         stats.getAiSequence().stack(MWMechanics::AiCombat(target), ptr);
         // An AVATAR is a player too (the sim peer's real players; getPlayer() there is its dummy):
         // a guard fighting one must not give up when it is out of reach, and guards pursuing that

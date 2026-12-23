@@ -967,7 +967,38 @@ namespace MWMP
         api["setPuppet"] = [](const sol::object& obj, bool on) {
             if (!obj.is<MWLua::Object>())
                 return;
-            setPuppet(obj.as<MWLua::Object>().id(), on);
+            const ESM::RefNum id = obj.as<MWLua::Object>().id();
+            // Finding 1433: what this page had begun by itself is no fight of the simulator's.
+            const bool picked = on && becomesCopy(id);
+            setPuppet(id, on);
+            if (!picked)
+                return;
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (!ptr.isEmpty() && ptr.getClass().isActor())
+                ptr.getClass().getCreatureStats(ptr).getAiSequence().removePackagesById(
+                    MWMechanics::AiPackageTypeId::Combat);
+        };
+        // Finding 1433: the simulator says a fight our copy already shows: it is no longer only ours.
+        api["fightSaid"] = [](const sol::object& obj) {
+            if (obj.is<MWLua::Object>())
+                forgetOwnFight(obj.as<MWLua::Object>().id());
+        };
+        // Finding 1433: the server has granted a talk, so the simulator's actor does not fight us; our copy
+        // stops too, or Npc::activate refuses ("in combat"). True when it held such a fight. A page's only.
+        api["endFightWithUs"] = [](const sol::object& obj) -> bool {
+            if (!isClient() || !obj.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor() || !isPuppet(obj.as<MWLua::Object>().id()))
+                return false;
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            MWMechanics::AiSequence& sequence = ptr.getClass().getCreatureStats(ptr).getAiSequence();
+            if (!sequence.isInCombat(player))
+                return false;
+            sequence.erasePackagesIf([&](const auto& package) {
+                return package->getTypeId() == MWMechanics::AiPackageTypeId::Combat && package->targetIs(player);
+            });
+            return true;
         };
         // OT3-1082: how much faster than its formula speed a creature's gait carries it (run: the run
         // animation's velocity over the walk's, for a non-flier; mwmp/puppetgait.hpp). puppet.lua

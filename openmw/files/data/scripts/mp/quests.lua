@@ -2454,6 +2454,12 @@ handlers.MP_DialogueLockResult = function(data)
         lockMc = deps.mercantileFn and deps.mercantileFn(obj) or nil
         armLockWatch(obj)
         mirrorLock({ ref = obj.recordId, granted = true })
+        -- Finding 1433: granted = the simulator's actor does not fight us. A fight our copy still holds
+        -- would have the engine answer "in combat", and no window opens.
+        if not forced and mp.endFightWithUs then
+            local okE, ended = pcall(mp.endFightWithUs, obj)
+            if okE and ended == true then print('[mp] dialogue granted: our copy of ' .. tostring(obj.recordId) .. ' still fought us, ended') end
+        end
         -- Re-run the activation we cancelled; this time the handler lets it through. A forced
         -- greeting's window is already open: nothing to re-run.
         if player and not forced then

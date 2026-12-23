@@ -1,0 +1,71 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// Finding 1433 (docs/sp-with-friends/1433-the-page-picks-a-fight-nobody-ends.md): the page's own aggression
+// check ran on its copies of the simulator's actors. A copy runs no AI, so the fight it picked never ended:
+// Remasa Othril (Fight 90, calm toward this character on the simulator) and Dhaunayne Aundae answered "in
+// combat" to a talk the server had granted, for as long as the page stood in the cell.
+// Finding 1434: and the page never heard which actors its character has calmed, so they kept them from resting.
+// mwmp/pagefight.hpp is compiled with the host c++; the wiring checks pin who asks it.
+import { tmpDir } from './tmpdirs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ENG = join(import.meta.dirname, '..', '..', 'openmw', 'apps', 'openmw');
+const CXX = process.env.CXX || 'c++';
+const haveCxx = spawnSync(CXX, ['--version'], { encoding: 'utf8' }).status === 0;
+const src = existsSync(ENG) ? {} : { skip: 'openmw/ is not part of the server image' };
+const opts = !existsSync(ENG) ? src : !haveCxx ? { skip: `no host C++ compiler (${CXX})` } : {};
+
+const DRIVER = `
+#include "pagefight.hpp"
+#include <cstdio>
+static int failed = 0;
+#define CHECK(c) do { if (!(c)) { ++failed; std::printf("FAIL line %d: %s\\n", __LINE__, #c); } } while (0)
+int main()
+{
+    using MWMP::judgesOwnFights;
+    CHECK(!judgesOwnFights(true, true)); // the page's copy of the simulator's actor
+    CHECK(judgesOwnFights(true, false)); // an actor the page runs itself (character creation, the simulator away)
+    CHECK(judgesOwnFights(false, false)); // single player; the simulator's own actors
+    CHECK(judgesOwnFights(false, true));
+
+    MWMP::OwnFights<int> own;
+    own.note(7);
+    own.note(8);
+    CHECK(own.take(7)); // it becomes a copy: the fight it had picked goes
+    CHECK(!own.take(7)); // once
+    own.forget(8); // the simulator said this fight since: it is real
+    CHECK(!own.take(8));
+    own.note(9);
+    own.clear();
+    CHECK(!own.take(9));
+    return failed == 0 ? 0 : 1;
+}
+`;
+test('finding 1433: a copy picks no fight, and one picked before it was a copy goes when it becomes one', opts, () => {
+  const dir = tmpDir('pagefight-');
+  try {
+    writeFileSync(join(dir, 'd.cpp'), DRIVER);
+    const cc = spawnSync(CXX, ['-std=c++20', '-Wall', '-Wextra', '-Werror', `-I${join(ENG, 'mwmp')}`, join(dir, 'd.cpp'), '-o', join(dir, 'd')], { encoding: 'utf8' });
+    assert.equal(cc.status, 0, cc.stderr.slice(0, 2000));
+    const run = spawnSync(join(dir, 'd'), [], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stdout);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('finding 1433: the engine asks the rule before every aggression check, and marks and drops the page\'s own fights', src, () => {
+  const read = (p: string) => readFileSync(join(ENG, p), 'utf8');
+  const actors = read('mwmechanics/actors.cpp');
+  srcMatch(actors, /const bool judges = MWMP::judgesItsFights\(actor\.getPtr\(\)\.getCellRef\(\)\.getRefNum\(\)\);\s*for \(const Actor& otherActor : mActors\)\s*\{\s*if \(!judges\)\s*break;/);
+  const mech = read('mwmechanics/mechanicsmanagerimp.cpp');
+  srcMatch(mech, /MWMP::noteOwnFight\(ptr\.getCellRef\(\)\.getRefNum\(\)\);\s*stats\.getAiSequence\(\)\.stack\(MWMechanics::AiCombat\(target\), ptr\);/);
+  srcMatch(read('mwlua/localscripts.cpp'), /MWMP::forgetOwnFight\(ptr\.getCellRef\(\)\.getRefNum\(\)\);\s*ai\.stack\(MWMechanics::AiCombat\(target\.ptr\(\)\), ptr, cancelOther\);/);
+  const lua = read('mwmp/luabindings.cpp');
+  srcMatch(lua, /const bool picked = on && becomesCopy\(id\);\s*setPuppet\(id, on\);/);
+  srcMatch(lua, /api\["endFightWithUs"\][\s\S]{0,900}?getTypeId\(\) == MWMechanics::AiPackageTypeId::Combat && package->targetIs\(player\);/); // a friend's fight stays
+  srcMatch(lua, /api\["fightSaid"\]/);
+});

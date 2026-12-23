@@ -687,7 +687,14 @@ return guard.script({
                 end)
             elseif data.kind == 'fightagain' then -- finding 536: said again for a newcomer
                 pcall(function()
-                    for _, t in ipairs(I.AI.getTargets('Combat')) do if t == data.target then return end end
+                    for _, t in ipairs(I.AI.getTargets('Combat')) do
+                        if t == data.target then
+                            -- Finding 1433: one our own engine had begun is the simulator's now.
+                            local mpapi = require('openmw.mp')
+                            if mpapi.fightSaid then mpapi.fightSaid(self.object) end
+                            return
+                        end
+                    end
                     I.AI.startPackage({ type = 'Combat', target = data.target })
                 end)
             elseif data.kind == 'fightover' then -- finding 1304: it ended while this player was away

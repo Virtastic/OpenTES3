@@ -182,6 +182,8 @@ namespace MWLua
                 return;
             }
             MWMechanics::AiSequence& ai = ptr.getClass().getCreatureStats(ptr).getAiSequence();
+            // Finding 1433: said by the simulator, so not only this page's.
+            MWMP::forgetOwnFight(ptr.getCellRef().getRefNum());
             ai.stack(MWMechanics::AiCombat(target.ptr()), ptr, cancelOther);
         };
         selfAPI["_startAiPursue"] = [](SelfObject& self, const LObject& target, bool cancelOther) {
