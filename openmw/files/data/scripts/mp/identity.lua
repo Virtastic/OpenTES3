@@ -2697,6 +2697,9 @@ local function applyPhase2(record)
         -- disagrees. A stuck `restoring` is not, so the reset below happens either way.
         print('[mp] restore: diff cache seeding failed: ' .. tostring(seedErr))
     end
+    -- Finding 1923: the bars above are the record's, no heal and no spend of ours. The tracker last looked at the
+    -- body from before the restore (the boot template) and claimed the difference: 18 of 30 magicka came back as 6.
+    identity.rebaseBars(2)
     restoring = false
     baselineReady = true -- the doc IS the character now; the diffs may speak again
     mp.set('baselineReady', '1')

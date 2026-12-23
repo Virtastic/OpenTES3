@@ -2783,6 +2783,66 @@ do
 end
 
 
+-- Finding 1923 (s2085 on 60271e3a: VERDICT 1121 and 1126): the page measures its own heals and spends from one
+-- frame to the next, and the frame before the restore is the boot template's. The restore's own writes were taken
+-- for a heal or a spend of the difference and claimed: 18 of 30 magicka came back as 6, 59.46 health as 67.3.
+print('A login is no heal and no spend: the bars come back as they were left (finding 1923)')
+do
+  -- `other`: the simulator's first report lands between the record and the pass that writes it.
+  local function login(hp, mpv, template, other)
+    fresh()
+    local e = stubs.install({})
+    local id = require('scripts.mp.identity')
+    local d = e.dyn
+    d.health.base, d.health.current = template.hp, template.hp
+    d.magicka.base, d.magicka.current = template.mp, template.mp
+    local doc = { hp = { c = hp.c, b = hp.b }, mp = { c = mpv.c, b = mpv.b } }
+    local taken = 0
+    local function frame(dt)
+      e.advance(dt); id.tick(e.now()); id.equipRetryTick(e.now())
+      for _, c in ipairs(e.calls.events) do
+        if c.name == 'PlayerStatsDynamic' then -- playerstate.ts raise() and spend(): the simulator rules there already, the change goes on the record
+          for k, v in pairs(doc) do
+            local g = c.body[k] and c.body[k].d or 0
+            if k == 'hp' then g = math.max(0, g) end
+            if g ~= 0 then taken = taken + 1; v.c = math.max(0, math.min(v.b, v.c + g)) end
+          end
+        end
+      end
+      e.calls.events = {}
+    end
+    local function report()
+      id.notePeerBars(doc.hp.c, doc.mp.c, 100, { hp = doc.hp.b, mp = doc.mp.b, ft = 180 })
+      d.health.current, d.magicka.current = doc.hp.c, doc.mp.c
+    end
+    for _ = 1, 4 do frame(0.1) end -- the template, before the welcome
+    id.applyRecord({ stats = { level = 3, dynamic = { hp = { c = hp.c, b = hp.b }, mp = { c = mpv.c, b = mpv.b }, ft = { c = 100, b = 180 } } } })
+    frame(0.1)
+    if other then report() end
+    frame(0.5) -- the pass that writes the record
+    for _ = 1, 8 do frame(0.1) end
+    report()
+    for _ = 1, 8 do frame(0.1) end
+    local settled = { hp = doc.hp.c, mp = doc.mp.c, taken = taken }
+    d.health.current = d.health.current + 5; d.magicka.current = d.magicka.current - 4 -- a potion and a cast, a second later
+    for _ = 1, 4 do frame(0.1) end
+    return settled, doc
+  end
+  local small, big = { hp = 47, mp = 30 }, { hp = 40, mp = 50 }
+  for _, other in ipairs({ false, true }) do
+    local how = other and ' (a report of the simulator in between)' or ''
+    local s, doc = login({ c = 59, b = 67 }, { c = 18, b = 30 }, small, other)
+    check('finding 1923: 59 of 67 health stay 59' .. how, s.hp == 59, tostring(s.hp))
+    check('finding 1923: 18 of 30 magicka stay 18' .. how, s.mp == 18, tostring(s.mp))
+    check('finding 1923: nothing is claimed for a login' .. how, s.taken == 0, tostring(s.taken))
+    check('finding 1923: a potion and a cast after it are claimed whole' .. how, doc.hp.c == 64 and doc.mp.c == 14, doc.hp.c .. ' / ' .. doc.mp.c)
+    s = login({ c = 90, b = 300 }, { c = 60, b = 250 }, big, other)
+    check('finding 1923: a mage with 60 of 250 magicka and 90 of 300 health is not healed by a login' .. how,
+      s.hp == 90 and s.mp == 60, tostring(s.hp) .. ' / ' .. tostring(s.mp))
+  end
+end
+
+
 -- Finding 1127: Almalexia's blessing is an ability with Fortify Health 10, and an ability's points are in
 -- the maximum. The login wrote the saved maximum and added the spell again: 10 more at every login.
 print('Almalexia\'s blessing is worth 10 health, however often you log in (finding 1127)')
