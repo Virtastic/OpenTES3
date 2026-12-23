@@ -3481,3 +3481,12 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Corrected: `first-five-minutes.md` row 9 (only leaves have stairs on mid and low), `pictures-2026-12-23-early-build.md` (the hair tuft hangs on the head), `christmas-look-review.md` (one paragraph on cloudy weather).
 - Next: the pictures of the noon build (s1011, s1481 picture 11, s2205, the creek, s2571, `lowrooms`, the wind films, `lowfog-cloudy`), then s2165; write what they show into section 1 of the new note.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 346 (three looks at once, towns at night, leaves)
+
+- The three open looks for low (early haze, wind, stronger colours) get one common pair and film (`ecab6e2a6`, step `rainlite` today). Computed: they do not disturb each other. Found on the way: the first-visit list of WebGPU pipelines was recorded without wind (`e7fd9be4b`, OT3-1253). `first-hour-look.md` section 5.
+- `leaves-far-away-too-thick.md` (new): today's distance correction of leaf alpha is too strong for the game's textures; alpha to coverage is no way for us. `leaves-black-cards-and-soft-rim.md`: its model lacked that correction.
+- `towns-at-night.md`: lamplight on walls against the original's rule, eight towns; what windows can do on today's engine; how many a newcomer sees by the hour.
+- Tools: `~/opentes3-work/gfx346/` (holds pictures from game files, never commit).
+- Next: the pictures of the noon build into section 1 of `first-hour-look.md`.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.

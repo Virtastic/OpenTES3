@@ -1,4 +1,4 @@
-# Towns at night (pass 341)
+# Towns at night (pass 341; walls and windows added in pass 346)
 
 OT3-1065, notes only, 2026-12-23. Seen: the four moonlight pictures of s2005 (WebGPU, high, 22 December). The rest is computed from the retail files or read. What the lamps do by day: [`archive/lights-exterior-lamps-day-night.md`](archive/lights-exterior-lamps-day-night.md). The moon: [`night-light-from-masser.md`](night-light-from-masser.md).
 
@@ -24,6 +24,21 @@ Ground within 500 units of a house, a point every 64 units; clear night, no moon
 **Vivec (118 lamps) cannot be judged this way:** its lamps hang over the cantons' walks, not over land. In none of these towns do lamps double the light on more than 2% of the ground.
 
 - **The placement is the original's.** Ours reach 1.75 times as far; in the original's rule Balmora's lamps did not reach the street at all. So this is no fault of ours.
+**Walls (pass 346, computed).** Points on the upright faces of houses, at most 400 units above the ground, no shade counted. "Original" is its rule: light worked out at the corners of the triangles and cut at the lamp's radius.
+
+| town | walls where lamps add half of the night's light: ours | original | walls where they double it: ours | original |
+|---|---|---|---|---|
+| Seyda Neen | 8.8% | 6.4% | 5.9% | 3.8% |
+| Balmora | 6.0% | 3.5% | 2.9% | 1.8% |
+| Pelagiad | 7.4% | 3.6% | 4.6% | 1.7% |
+| Caldera | 2.6% | 2.8% | 1.4% | 1.1% |
+| Suran | 7.2% | 4.1% | 3.9% | 2.0% |
+| Ald-ruhn | 0.2% | 0.1% | 0.1% | 0.1% |
+| Sadrith Mora | 5.1% | 3.6% | 3.7% | 2.9% |
+| Vivec (whole cantons) | 2.2% | 0.7% | 1.1% | 0.4% |
+
+So walls get a little more than the ground, and ours are lit as much as the original's or more (Caldera is even). **More than nine walls in ten have no lamplight in either.** The lamps are not the cure.
+
 - **Seen in Balmora without a moon:** ground and walls in nearly one grey, one orange patch at the edge of the picture. With Masser up: one clear house shadow, much better. Masser is up half of the night.
 
 ## 2. What changes while one walks
@@ -44,9 +59,24 @@ Ground within 500 units of a house, a point every 64 units; clear night, no moon
 | Lamps mirrored in water | the canals of Balmora and Vivec | the reflection picture must draw things: dear | not proposed. A cheap streak per lamp is an idea for the new engine |
 | Stronger or wider lamps | more lit ground | none | not proposed: moves away from the original |
 
+**Can windows glow sooner, on today's engine? (pass 346)** Yes, for three in five of them, and not in Balmora. Every material already has a light of its own (`emission`), which both renderers and all tiers read. The engine could raise it on the panes by the hour: C++ only, no shader change, no new texture.
+
+| pane | of the 247 that shine | with the material's own light (drawn outside the game) |
+|---|---|---|
+| woven reed (Seyda Neen's shacks, fishing villages) | 62 | good |
+| leaded glass (Pelagiad, Caldera, the Census office) | 47 | good, a little greener than the design |
+| Mournhold, Skaal | 43 | good; the stained palace window keeps its green |
+| **amber glass (Balmora, Ald-ruhn, Gnisis, Suran, Vivec)** | **95** | **poor**: the picture is nearly black, so it turns into dark green glass with yellow streaks, not a lit window |
+
+- **Cost:** each lit pane leaves its merged chunk: at most 52 small draws in 7x7 cells (counted), on the main thread, where low is short; graphics card 0. Effort: two to three days with the test (a guess), engine rebake. Windows in distant, merged houses stay dark.
+- **Risk:** by day a pane outside its chunk can be lit slightly differently.
+- **Advice:** wait for step 2 of the new engine, which does all panes for less. Take this way only if that step slips past spring, or if WebGL2 is to have lit windows. **P3.**
+- **What a newcomer would see in Seyda Neen, either way:** five lit windows at 21:00 (one at 18:30, none after midnight). From the ship's deck the nearest is the Census office, 2,400 units away; the reed shacks are over 5,000. In the village street four are within 2,100. Balmora has 19 at 21:00, Pelagiad 11, Caldera 23.
+- **The ticket's text is wrong in one place:** the 89 stronghold windows belong to Dunmer ruins and stay dark, not to Imperial forts. The list and rules are on `ot3-fan-b6-nightwindows`.
+
 **How dark is dark:** open ground in the four pictures is at 15 to 50 of 255. Dark, but it can be read. No change proposed.
 
 ## 4. Look at next
 
 No picture of Ald-ruhn, Sadrith Mora or a Vivec walk at night exists. s1280 has only a street of Balmora and a canton from the shore. Three more places are written, not run: `ot3-1065-night-town-places.diff` in `~/opentes3-work/gfx-diffs-combined/`, then `MEASURE_ON=1 SCENARIOS="s1280" DRAWUP_PLACES=aldruhn-street,sadrith-street,vivec-walk DRAWUP_HOURS=night`, once as it is and once with `DRAWUP_QUERY=&farlamps=1`.
-Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass341/townlight.mjs`, `lampwalk.mjs --models`.
+Tools: `~/opentes3-work/gfx346/tool/walls.mjs` (walls), `~/opentes3-work/gfx346/panes.py` and `panes.jpg` (windows; from game files, never commit), `~/opentes3-work/gfx-diffs-combined/tools-pass341/townlight.mjs`, `lampwalk.mjs --models`.

@@ -56,4 +56,6 @@ OT3-1065, notes only, 2026-12-23. Tickets: OT3-1542 (black cards, mended), OT3-1
 
 **Needs:** engine rebake; perhaps a shader bake. No assets, no licence question. Multiplayer: nothing.
 
+**Corrected in pass 346:** this model left out that the engine raises alpha by 25% for each mip level. Near the player that changes little; far away leaves stand too thick, see [`leaves-far-away-too-thick.md`](leaves-far-away-too-thick.md).
+
 **Order:** not for Christmas. Best in **rebuild 2**, which draws solid things anew: the second pass can use the first one's list. Prove it with one tree and one picture pair before anything else (view `bctree-near` of `wasm-build/look-ab.mjs`). **Priority P2.**

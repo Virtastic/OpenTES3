@@ -1,4 +1,4 @@
-# The first hour of a new player, as a picture (pass 345)
+# The first hour of a new player, as a picture (pass 345, kept up by pass 346)
 
 OT3-1065, notes only, 2026-12-23, 08:15 UTC. What a newcomer sees from the prison ship to Balmora, on WebGPU, on high, mid and low. Look decisions are the maintainer's; this page recommends.
 
@@ -99,12 +99,16 @@ The order is my judgement.
 | 1 | **Haze that begins earlier** (`?lowfog=1`, OT3-2742) | low | 0: a few additions (read) | milky in cloudy weather; near walls in Balmora washed out | **Christmas.** One line of the page after a yes this evening |
 | 2 | **Wind in the plants** (`?wind=1`, OT3-1253) | all | graphics 0.1 to 0.15 ms on mid and high (estimate); low is timed today | rubber trees; whether shadows swing along is not in the film | **Christmas.** One line of the page after a yes to the films, about 16:50 |
 | 3 | **Stronger colours by day** (`?daycolour=1`, OT3-2529) | all | 0 or less (read) | pale walls and white haze glare a little more on mid and high | **Christmas.** One line of the page after a yes, about 15:10 |
-| 4 | **Lit windows at night** (OT3-1245) | all | a few operations on panes, at most 52 small draws (computed) | wrong panes glow; day must stay as it is | **After Christmas**, step 2 of the new engine. The list and the rules exist, nothing is built |
+| 4 | **Lit windows at night** (OT3-1245) | all | a few operations on panes, at most 52 small draws (computed) | wrong panes glow; day must stay as it is | **After Christmas**, step 2 of the new engine. The list and the rules exist, nothing is built. A way on today's engine exists, but Balmora's amber panes stay dark in it ([`towns-at-night.md`](towns-at-night.md), section 3) |
 | 5 | **A soft shoreline with foam on low** (`?shore=1&foam=1`, OT3-2067, OT3-1147) | low | graphics 0.6 ms with half a picture of water (computed) | never seen on low; never timed on a small laptop | **After Christmas.** The code is in the build; it needs one pair of s2009 `shore` on low, about 15 minutes, and today's list is full |
 
 **1 to 3 need no new build**, only the maintainer's yes and a line of the page by 08:00 UTC on 24 December. Each can be turned off on the server without a build.
 
-**Nobody has seen the three together.** Each pair changes one thing. They act on different things (fog, vertices, the last pass), so I expect no surprise. Still, once the answers are in, take one picture with all of them on, best on low: s1280 with `DRAWUP_QUERY=&lowfog=1&wind=1&daycolour=1` (the WebGPU shader bake holds what that needs, checked with `_bakeswitch.mjs`).
+**Nobody has seen the three together yet; pictures are booked for this afternoon** (pass 346, `ecab6e2a6`): look `together` of s2009 on low, clear and cloudy, still and film, in step `rainlite`, about 9 minutes. New place for it: grass, ferns and trees at 700 to 1,700 units, ridges out to 8,100 (from land heights and placed things; nobody has stood there).
+
+- **Can they disturb each other? I expect not.** Haze is mixed in while the scene is drawn, the colour change comes after it, the wind only moves plants by a few units (read). With early haze the end of the zone where plants sway (4,500 to 6,500 units) lies in the haze, which hides it.
+- **Computed on low:** the colours of far land with all three differ from haze alone by at most 5 of 255, and by 7 in the red of the farthest, clear haze. So the colours do not undo what the haze wins.
+- **One thing was found on the way:** the list of WebGPU pipelines that a first visit gets ready was recorded without wind, so trees would have come a few frames late after a yes. Mended in the recording, `e7fd9be4b` (OT3-1253); not run yet.
 
 **Close behind, and also free:** `?peoplecap=1` (a newcomer with a torch in the first cave has a burnt-out hand otherwise) and `?roomshape=1`. **`roomshape` does less for the first hour than I thought:** computed, it does nothing on the ship and in Balmora's guilds, next to nothing in the office and the first cave, and a little in the first tomb. Its gain is in tombs and ruins later on.
 
