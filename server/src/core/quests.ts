@@ -1578,7 +1578,7 @@ export class Quests {
    *  keyboard. The quest part (on the quest and behind / at a stage the effect applies to) is
    *  the caller's: creditParty below, phase/partyphase.ts sharers for facts. */
   creditEligible(from: Player, m: Player, now = Date.now()): boolean {
-    if (m.system || !m.inWorld || !partyNear(from, m)) return false;
+    if (m.system || !m.inWorld || m.inChargen === true || !partyNear(from, m)) return false; // creation: finding 1586
     return presentForCredit(m, now, { busy: this.ctx.busyOf?.(m), talking: this.holdsDialogue(m.id) });
   }
 

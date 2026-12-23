@@ -172,10 +172,13 @@ export class PartyPhase {
   private wanted(p: Player, cur: Follow | undefined, now: number): { next?: Follow; reason: ShiftReason } {
     const party = this.deps.partyOf(p.accountKey);
     if (!party || party.members.length < 2 || !party.members.includes(p.accountKey)) return { reason: 'left_party' };
+    // Finding 1586: a party belongs to the account, and somebody in it may start a new character. The opening is theirs
+    // alone (worldstate.ts authorityEnter): in the leader's world its ship and its dock guard are long gone.
+    if (p.inChargen === true) return { reason: 'apart' };
     const anchorAcct = this.deps.anchorOf(party);
     if (anchorAcct === p.accountKey) return { reason: 'you_anchor' };
     const a = this.deps.online(anchorAcct);
-    if (!a || a.system === true || !a.inWorld || !a.charId) return { reason: 'anchor_offline' };
+    if (!a || a.system === true || !a.inWorld || !a.charId || a.inChargen === true) return { reason: 'anchor_offline' };
     if (partyNear(p, a)) return { next: { anchorId: a.id, anchorChar: a.charId }, reason: 'joined' };
     // Apart: keep following the same anchor for GRACE_MS (hysteresis), then let go.
     if (cur && cur.anchorChar === a.charId) {
