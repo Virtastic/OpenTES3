@@ -29,5 +29,4 @@
   (`emscripten_futex_wait.c`, `emscripten_yield.c`, read on emscripten's main branch, not in the 6.0.1 we build with). So a thread that
   writes to the log cannot lock the page up.
 - **No bound proposed for the physics thread:** the page cannot go on while the thread still writes to the same bodies.
-- **Proposed, not made:** the file worker lives while the page stands still. It could post one line to `/clientlog` when a visible page has not
-  finished a frame for 15 s (which file, how long), and one when it goes on. Today a page that never comes back leaves nothing.
+- **Made since:** the file worker says it when the page stands still for 15 s ([1765](1765-a-page-that-stands-still-says-nothing.md)).

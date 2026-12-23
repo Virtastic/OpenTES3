@@ -1046,6 +1046,28 @@
         Atomics.store(hd, 0, end);
         postMessage({ bite: m.gen });
       }
+      // Finding 1765: A PAGE THAT STANDS STILL FOR GOOD SAID NOTHING: what it could say needs the page. This worker goes on,
+      // so it posts one line to the server's log when a page somebody looks at has finished no frame for 15 s, once in the
+      // page's life. The page counts its frames in ctrl[8] and its own seconds in ctrl[10]; ctrl[9]: 0 nothing to
+      // watch, 1 the page is visible, 2 and has the focus; ctrl[11]: cells entered. page=held: it does nothing at all;
+      // page=alive: only the pictures have stopped (said for a page with the focus alone: a browser may stop
+      // drawing a window that lies behind another).
+      function still(m) {
+        let frames = -1, beats = 0, n = 0, at = Date.now();
+        const id = setInterval(() => {
+          const now = Date.now(), slept = now - at > 5000, f = Atomics.load(ctrl, 8), on = Atomics.load(ctrl, 9);
+          at = now;
+          if (slept || !on || f !== frames) { frames = f; beats = Atomics.load(ctrl, 10); n = 0; return; }
+          if (++n < 15) return;
+          const held = Atomics.load(ctrl, 10) - beats < 4, oldest = Atomics.load(ctrl, 3);
+          if (!held && on < 2) return;
+          clearInterval(id);
+          fetch(m.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: m.session, lines: [
+            '[freeze] warn: nothing drawn for ' + n + ' s page=' + (held ? 'held' : 'alive')
+            + ' read=' + (fg > 0 && oldest ? Math.round((now - pageT0 + 1 - oldest) / 1000) + 's' : 0) + ' retries=' + Atomics.load(ctrl, 4)
+            + ' frames=' + f + ' cells=' + Atomics.load(ctrl, 11) + m.tail] }) }).catch(() => {});
+        }, 1000);
+      }
       onmessage = async (e) => {
         const m = e.data;
         if (m.bite) {
@@ -1064,6 +1086,7 @@
         }
         if (m.texUrl) { if (texDir) for (const f of texDir.srcs) if (f.pkey === m.texUrl[0]) f.url = m.texUrl[1]; return; }
         if (m.preload) { preload(m.preload, m.chunk, m.id); return; }
+        if (m.still) { still(m.still); return; }
         if (m.init) { ctrl = new Int32Array(m.ctrl); Atomics.add(ctrl, 7, 1); data = new Uint8Array(m.data); pageT0 = m.t0; askSpare(); return; }
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
         if (m.giveRoom) { giveRoom(m.bytes, m.chunk).then((bytes) => postMessage({ gave: m.giveRoom, bytes })); return; }
@@ -1193,9 +1216,10 @@
   const fromWorker = (e) => { if (e.data && e.data.askRoom) { room(); return; } if (e.data && e.data.bite) { slotsDone(); return; } if (e.data && e.data.gave) { const p = S.preloads.get(e.data.gave); if (p) p(e.data); return; } if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && (e.data.preload !== undefined || e.data.soon !== undefined)) { const p = S.preloads.get(e.data.preload || e.data.soon); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.full) ST.full = 1; if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
   // [0] done gen, [1] bytes, [2] reads in flight, [3] oldest start, [4] failed attempts,
   // [5] last read gen the worker picked up, [6] last gen the page gave up on (OT3-683),
-  // [7] the worker's count: it is up, and busy (findings 1340, 1343)
+  // [7] the worker's count: it is up, and busy (findings 1340, 1343),
+  // [8] frames, [9] is somebody looking, [10] the page's seconds, [11] cells entered (finding 1765)
   function startWorker() {
-    const ctrlBuf = new SharedArrayBuffer(32), dataBuf = new SharedArrayBuffer(CHUNK);
+    const ctrlBuf = new SharedArrayBuffer(48), dataBuf = new SharedArrayBuffer(CHUNK);
     S.ctrl = new Int32Array(ctrlBuf);
     S.data = new Uint8Array(dataBuf);
     const w = S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
@@ -1613,6 +1637,15 @@
       if (!S.ctrl) return { n: 0, sinceMs: 0, retries: 0, readErrors: 0 };
       const n = Atomics.load(S.ctrl, 2), at = Atomics.load(S.ctrl, 3);
       return { n, sinceMs: n > 0 && at > 0 ? Math.max(0, Date.now() - S.t0 - at + 1) : 0, retries: Atomics.load(S.ctrl, 4), readErrors: ST.readErrors || 0 };
+    },
+
+    // Finding 1765 (still() in the worker). frame: one was finished. look, once a second: is the page watched (0, 1, 2), how
+    // many cells were entered; the first that is watched sends `line`: { url, session, tail }.
+    frame() { if (S.ctrl) S.ctrl[8]++; },
+    look(on, cells, line) {
+      if (!S.ctrl) return;
+      Atomics.store(S.ctrl, 9, on); Atomics.add(S.ctrl, 10, 1); Atomics.store(S.ctrl, 11, cells);
+      if (on && !S.stillTold) { S.stillTold = true; tell({ still: line() }); }
     },
 
     stats() { return Object.assign({ cached: S.cache.size, lruMax: LRU_MAX }, ST); },

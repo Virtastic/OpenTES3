@@ -1163,7 +1163,7 @@ function omwBootResourceMarks(entries){
    var queue = [], sending = false, dropped = 0;
    // A session id so one player's lines can be followed through a shared log. Random and
    // per-load: it identifies a SESSION, never a person, and nothing links it to an account.
-   var session = Math.random().toString(36).slice(2, 10);
+   var session = window.__omwLogSession = Math.random().toString(36).slice(2, 10);
    // Bounded: if the network is down the queue must not grow until the tab dies.
    var MAX_QUEUE = 400;
    function want(text, cls){
@@ -1586,6 +1586,33 @@ function omwBootResourceMarks(entries){
    setTimeout(look, 20000); // a page that was still being taken down when this one began
  })();
  /*END LASTRUN*/
+ // Finding 1765: IS SOMEBODY LOOKING AT A GAME THAT RUNS? Once a second for the file worker (streamfs.js still()), which says
+ // it when the frames stop. Not before the first frame, behind the loading picture, on a fatal panel, in a hidden or
+ // parked tab, or under the browser's own question whether to leave.
+ /*STILL*/
+ (function omwStill(){
+   var sid = window.__omwLogSession, asked = false;
+   if (!sid) return; // ?clientlog=0
+   function on(){
+     if (document.hidden || asked || window.__omwParked || window.__omwStopped || window.__omwGpuGone || window.__omwAllowLeave) return 0;
+     if (!(window.Module && Module.__omwRunning) || !(window.__omwBoot && window.__omwBoot.firstFrame !== undefined)) return 0;
+     if (window.__omwLoading && window.__omwLoading.up()) return 0;
+     return document.hasFocus && document.hasFocus() ? 2 : 1;
+   }
+   function line(){
+     var R = window.__omwRenderer;
+     return { url: location.origin + '/clientlog', session: sid, tail: ' online=' + (window.__omwMPEnabled ? 1 : 0) + ' renderer=' + ((R && R.chosen) || '-')
+       + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' engine=' + (typeof __ENGINE_VER === 'string' ? __ENGINE_VER.slice(0, 8) : '-') };
+   }
+   function look(){
+     try { var c = globalThis.__omwCross; if (window.StreamFS && window.StreamFS.look) window.StreamFS.look(on(), (c && +c.n) || 0, line); } catch (e) {}
+   }
+   setInterval(function(){ asked = false; look(); }, 1000);
+   document.addEventListener('visibilitychange', look);
+   window.addEventListener('beforeunload', function(){ asked = true; look(); });
+   window.addEventListener('pagehide', function(){ asked = true; look(); });
+ })();
+ /*END STILL*/
  // MOVEMENT TELEMETRY, every 5 s while in a multiplayer world: what the player's screen is
  // doing, which the server otherwise never sees. Frame rate and the worst frame gap (browser
  // stalls), the self-correction distances (selfDivergence, sampled every 100 ms: p50/p95/max),
@@ -8113,6 +8140,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var b = performance.now();
          if (glp) { var glw = glp.frameEnd(b); if (glw) window.__omwGlPerf = glw; }
          __frames++; __accum += (b - a);
+         if (window.StreamFS && window.StreamFS.frame) window.StreamFS.frame(); // finding 1765
          // ?glcount: exact GL calls THIS frame (cumulative delta bracketed by the pump).
          if (window.__glCalls){ var gc = window.__glCalls; window.__glPerFrame = { total: gc.total - (window.__glLast||0), draw: gc.draw - (window.__glLastDraw||0) }; window.__glLast = gc.total; window.__glLastDraw = gc.draw; }
          var dt = b - __t0;

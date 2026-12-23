@@ -208,6 +208,17 @@ A page says once, at its next start, how each of its runs ended, online and in s
   memory; `unresponsive`: it hung and was closed; `crash`: anything else. No memory figures: those are in the `last run` line.
 - Not told by the `last run` line: a player who never comes back, private windows, a browser whose storage was cleared, `?clientlog=0`.
 
+## A page that stands still (finding 1765)
+
+`[freeze] warn: nothing drawn for 15 s page=held read=12s retries=1 frames=8123 cells=22 online=1 renderer=webgpu tier=low engine=...`,
+once in a page's life, posted by its file worker while the page itself does nothing (log event `client.log`, same `session` as the page's
+other lines).
+
+- `page=held`: the page's main thread is stuck. `page=alive`: it runs, but no frame is finished.
+- `read`: how long it has waited for a piece of a game file, 0 when it waits for none. `retries`: failed requests since the start.
+- `cells=0`: still in the menu. `frames`: how many were drawn before.
+- The page came back if the same session writes more lines; the next `[telemetry]` has the length in `long=`.
+
 ## Why is anybody on WebGL2? (finding 1397)
 
 Every page start and every step down from WebGPU writes one line: log event `client.log`, metric
