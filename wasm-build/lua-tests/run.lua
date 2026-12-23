@@ -29638,6 +29638,36 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- Finding 1529: "drop" lets a thing fall straight down, however far (worldimp.cpp dropObjectOnGround). More than 600 units
+-- below the player it was told to nobody: from a tower or in the air what was dropped was gone at the next door.
+print('objects.lua -- finding 1529: a thing dropped from a height is told')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local V = {}
+  V.__index = V
+  V.__sub = function(a, b) return setmetatable({ x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, V) end
+  V.length = function(a) return math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z) end
+  local function at(x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { position = at(100, 100, 3000) } end, ownCellKeyFn = function() return '0,0' end,
+    noticeFn = function() end })
+  local said, n = {}, 0
+  objects.requestSpawn = function(it, _, _, fromPack) said[#said + 1] = { it = it, fromPack = fromPack } end
+  local function falls(x, y, z)
+    n = n + 1
+    objects.onItemActive({ id = 'fall' .. n, recordId = 'iron longsword', count = 1, position = at(x, y, z) })
+    return #said
+  end
+  check('finding 1529: a sword dropped from 2900 up is told, out of our pack', falls(110, 95, 100) == 1 and said[1].fromPack == true, #said)
+  check('finding 1529: control: beside us as before', falls(300, 100, 2990) == 2, #said)
+  check('finding 1529: control: far below but not under us is not ours', falls(900, 100, 100) == 2, #said)
+  check('finding 1529: control: nor is what lies far above', falls(100, 100, 5000) == 2, #said)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-611 (s426): a reconnect keeps the net objects it had. objects.reset() used to forget them while
 -- they stayed in the world, so the rejoin's cell state placed a second copy of each. An author's own
 -- chest of a dynamic record came back as a placeholder item, with the real chest orphaned beside it,

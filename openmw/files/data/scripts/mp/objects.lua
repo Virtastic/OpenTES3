@@ -2079,8 +2079,12 @@ function objects.onItemActive(item)
     end
     local player = deps.playerFn()
     if not player then return end
-    local ok, dist = pcall(function() return (item.position - player.position):length() end)
-    if not ok or dist > DROP_DETECT_RANGE then return end
+    local ok, dist, below = pcall(function()
+        local d = item.position - player.position
+        -- Finding 1529: a drop falls straight down, however far: from a tower or in the air it lies under us.
+        return d:length(), d.z ~= nil and d.z < 0 and d.x * d.x + d.y * d.y <= 100 * 100
+    end)
+    if not ok or (dist > DROP_DETECT_RANGE and not below) then return end
     -- Finding 1527: ammunition too. Backlog 109 deleted it here as our engine's copy of a missed shot, but no
     -- engine leaves a shot lying (projectilemanager.cpp): what lay here was laid down, and it was gone for good.
     -- SAID: this is the line that turned a corpse's crab meat into a 'drop' on prod (2026-10-15,
