@@ -34,7 +34,8 @@
   `steps:units:seconds walked:jumps` of the last window (10 s or a little more), and `lag=`. The page repeats a window in two or
   three lines, so compare units per second walked, not sums. In the model today's scripts give about 9 units back per
   second walked at 12 fps, with 1405 and 1406 about 1.5, and at 60 fps next to none.
-- **In a browser:** s2166 (one client slowed to about 10 fps). Not run yet.
+- **In a browser:** s2166 (one client slowed to about 10 fps) PASS on build 1152f3dc, WebGPU, Arc A750, 2026-12-23 05:43 UTC:
+  at 8.0 fps 10 NPCs walked 646 s and stepped back 117 u in all (0.18 u a second), at most 55 ms at a stop, 0 jumps.
 - **The price:** below 30 fps a moving copy is drawn a little further behind its NPC: 33 to 43 u in the middle at 12 fps
   walking, 69 to 91 u running. At 60 fps it is the same as before.
 - **Left:**
