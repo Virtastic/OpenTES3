@@ -1118,7 +1118,7 @@ export class Quests {
       witnesses.push(p);
     }
     const recordId = (str(body.get('recordId'), 64) ?? '').toLowerCase();
-    const kill = { recordId, cellKey, refKey: ref.key, ...(hitters.length ? { hitters } : {}) };
+    const kill = { recordId, cellKey, refKey: ref.key, all: true as const, ...(hitters.length ? { hitters } : {}) };
     const { owners, bystanders } = this.ctx.killEffects
       ? this.ctx.killEffects.deathOwners(kill, witnesses, now)
       : { owners: witnesses.filter((p) => hitters.length === 0 || hitters.includes(p.id)), bystanders: witnesses.filter((p) => hitters.length > 0 && !hitters.includes(p.id)) };

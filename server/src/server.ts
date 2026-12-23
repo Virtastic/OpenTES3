@@ -4562,6 +4562,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       || (carries && have === 0 && contentTable.thingAhead(recordId, journal, (item) => doc?.inventory?.some((i) => i.id.toLowerCase() === item && i.n > 0) === true));
   };
   world.stillToHear = (charId, recordId) => contentTable.hasStoryTalk(recordId) && contentTable.talkAhead(recordId, journalNow(charId)); // finding 1605
+  world.unfought = (kill) => killEffects.unfought(kill); // finding 2263
   world.stoodBy = (by, cellKey) => { // finding 2450
     const accounts = new Set(by.flatMap((c) => { const a = roster.activeForChar(c)?.accountKey; return a ? social.partyMembers(a) : []; }));
     return roster.inWorld().filter((p) => !!p.charId && !!p.accountKey && accounts.has(p.accountKey) && !by.includes(p.charId) && cellsVisible(p.cellKey, cellKey)).map((p) => p.charId);

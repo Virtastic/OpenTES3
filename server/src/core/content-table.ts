@@ -1267,6 +1267,7 @@ export class ContentTable {
    *  them anywhere else, `where` they are now: nothing brings a dead opponent into the pit.
    *  Finding 2097: `keepNeeded` ([rules] partyKill = "needed"): also on a quest that wants this death and a fighter is on too, when ANOTHER quest
    *  they have begun still needs the dead to speak. Not when nobody asked for the kill and the body carries a quest item.
+   *  Finding 2263: no `fighters`: nobody fought the dead. Whose quest under way asks for this death has it, whatever else they need them for.
    *  Journals keyed lower case. */
   storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted = false, where?: string, keepNeeded = false): boolean {
     const id = actor.toLowerCase(), kills = this.storyKills.get(id) ?? [], endings = this.effectTables?.deathEndings;
@@ -1274,10 +1275,11 @@ export class ContentTable {
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
     const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
     const asked = wanted || fighters.some((f) => orders(f).length > 0);
+    const elsewhere = (k: { place?: string }): boolean => k.place !== undefined && where !== undefined && !where.toLowerCase().startsWith(k.place); // GetPCCell compares the beginning
+    if (fighters.length === 0 && orders(journal).some((k) => !elsewhere(k) && journal[k.quest]! >= (k.asks ?? 0) && k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true)) return false;
     // Finding 1619: only the thing in the fighter's hand (the Fork of Horripilation) hears of this death. Whoever strikes no blow gets
     // nothing from it, or (55: the Fork was in the pack) the failure. In step with the fighter, party credit brings them the stage.
     if (kills.some((k) => k.by !== undefined && (journal[k.quest] === undefined || on(journal, k.quest)) && at(k.quest) < k.index)) return true;
-    const elsewhere = (k: { place?: string }): boolean => k.place !== undefined && where !== undefined && !where.toLowerCase().startsWith(k.place); // GetPCCell compares the beginning
     const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || ((asked || kills.length === 0) && journal[q] === undefined)));
     const asksLater = (q: string, i: number): boolean => kills.some((r) => r.quest === q && r.from === undefined && (r.asks ?? 0) < i);
     const tooSoon = kills.some((k) => (on(journal, k.quest) || (asked && journal[k.quest] === undefined && !asksLater(k.quest, k.index)))

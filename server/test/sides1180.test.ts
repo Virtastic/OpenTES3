@@ -118,14 +118,20 @@ test('finding 1180: an enemy who dies in the shared world is not the bystander\'
   assert.equal(counted(b), false);
 });
 
-test('finding 1180: a death nobody fought is still for everybody who saw it', async (t) => {
+// Finding 2263 changed this case on purpose. It used to say that a death nobody fought is for everybody who saw it, whatever their story:
+// so a creature or a fall took the giver from Brannoc for good, while Avis' own blow did not. Now the same is asked as at a friend's kill.
+test('findings 1180 and 2263: a death nobody fought is for everybody who saw it, but not for whoever still needs the dead alive', async (t) => {
   const w = await groupWorld(t, {}, { [CELL]: { [X]: { id: 'boss' } } }, TABLES);
-  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra'), d = await w.join('Dralas');
   w.party(a, b);
   await journal(a, 'fg_kill', 10); await journal(b, 'tg_job', 10);
+  await journal(c, 'tg_job', 10); await journal(c, 'fg_kill', 10); // another quest of Cyra's asks for this death
+  await journal(d, 'tg_job', 10); await journal(d, 'tg_job', 100); // done with him
   w.peer.sendEvent('ActorDeath', { cellKey: CELL, epoch: w.epoch, ref: contentRef(50), deathNo: 1, killedRecordId: 'boss' });
   await settle(400);
-  for (const f of [a, b]) assert.equal(counted(f), true, f.name);
+  assert.deepEqual([a, b, c, d].map((f) => counted(f)), [true, false, true, true]);
+  assert.deepEqual([a, c, d].map((f) => w.server.playerStore.getCached(f.charId)?.facts?.[CELL]?.[X]), Array(3).fill({ t: 'dead' }));
+  assert.equal(w.server.playerStore.getCached(b.charId)?.facts?.[CELL]?.[X], undefined);
 });
 
 test('finding 1180: a kill no quest asked for: a body with a quest item is shared by friends on a quest together, not by strangers to each other\'s', async (t) => {

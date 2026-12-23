@@ -1734,6 +1734,8 @@ export class WorldState {
   stillToKill?: (charId: string, recordId: string) => boolean;
   /** Finding 1605: or has it a word to say in one, right now? */
   stillToHear?: (charId: string, recordId: string) => boolean;
+  /** Finding 2263: no player is known to have fought this death (killeffects.ts unfought). */
+  unfought?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }) => boolean;
   /** Finding 2450: the friends of these characters, whose kill it is, who are here and to whom it does not count (finding 1180). */
   stoodBy?: (by: readonly string[], cellKey: string) => string[];
   /** Finding 1802: is `p` the friend this room is lent to, so that everybody there sees their world (partyphase.ts lentTo)? */
@@ -3698,7 +3700,7 @@ export class WorldState {
     const vhitters = this.hittersFor(player, body, ref.key, vphase);
     this.blows.forget(ref.key, vphase);
     const vkill = { recordId: (recordId ?? '').toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
-      refKey: ref.key, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) };
+      refKey: ref.key, all: true as const, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) };
     const spared: number[] = []; // finding 1180: they see it die as a guest does, and their story with the dead goes on
     if (recordId && this.variantSpared) for (const p of this.roster.inWorld()) {
       if (p.system !== true && !p.bot && (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === vphase && this.variantSpared(p, vphase, vkill)) spared.push(p.id);
@@ -6604,6 +6606,8 @@ export class WorldState {
         ? this.killOwnerIds(kill, credited.map((id) => this.roster.get(id)).filter((p): p is Player => p !== undefined))
         : undefined;
       const storiedCredit = owners ? credited.filter((id) => owners.has(id)) : credited;
+      // Finding 2263: nobody fought it, and these keep a storied dead for their own story. What killed him may stand there still: they wait as in 2450.
+      const kept = this.unfought?.(kill) === true ? witnesses.filter((id) => storied && !storiedCredit.includes(id)) : undefined;
       // OT3-292: before onKill, which forgets the actor's recent fights (the OnDeath credit reads them).
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, copyTook.size > 0 ? { ...kill, took: copyTook } : kill);
       this.onKill?.({ ...kill, witnesses });
@@ -6617,8 +6621,11 @@ export class WorldState {
           this.clearBody(by, cellKey, ref.key); // a body of his earlier life is not theirs any more
         }
         // Finding 2450: not from `by`: who has him dead already (he stood up for the one they follow, and they killed him again) is not in it.
-        const mates = this.stoodBy?.(storiedCredit.map((id) => this.roster.get(id)?.charId ?? ''), cellKey) ?? [];
+        const mates = kept?.flatMap((id) => this.roster.get(id)?.charId || []) ?? this.stoodBy?.(storiedCredit.map((id) => this.roster.get(id)?.charId ?? ''), cellKey) ?? [];
         if (mates.length > 0) deaths[ref.key]!.mates = mates.slice(0, MAX_HITTERS);
+        // ... and his quest things are not on his body for them: they are to be had from him alive, or once at a kill of their own.
+        const his = kept?.length ? this.questItemsCarriedBy?.(killedRecordId.toLowerCase()) ?? [] : [];
+        if (his.length > 0) for (const c of mates) ((deaths[ref.key]!.paid ??= {})[c] ??= []).push(...his);
         const host = mates.find((c) => { const m = this.roster.activeForChar(c); return m !== undefined && this.ownRoom?.(m) === true; });
         if (host !== undefined) deaths[ref.key]!.host = host;
         this.noteFellNow(cellKey, ref.key);
