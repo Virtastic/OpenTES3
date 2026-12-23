@@ -12,7 +12,7 @@
 
 | fault | first | again within 30 min |
 |---|---|---|
-| device lost | WebGPU again; lighter (R2, R4) after a hang, an early loss or a full card | WebGL2 for this visit; 14 days if a hang is named, or if it is the second such visit |
+| device lost | WebGPU again; lighter (R2, R4) after a hang, an early loss or a full card | WebGPU again, lighter, if that was not tried yet (finding 1515); then WebGL2 for this visit; 14 days if a hang is named, or if it is the second such visit |
 | texture or buffer did not fit | WebGPU again, lighter | WebGL2 for this visit |
 | render target did not fit | the next lighter step in place | the step after it; after the last one, WebGL2 for this visit |
 | pipeline refused, error burst | WebGPU again | WebGL2 for this visit; 14 days for a pipeline |

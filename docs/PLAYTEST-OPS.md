@@ -223,7 +223,7 @@ Every page start and every step down from WebGPU writes one line: log event `cli
 | `default`, `disabled-by-server` | the server does not offer WebGPU to this browser, or has it switched off |
 | `no-navigator-gpu` | the browser has no WebGPU |
 | `no-adapter`, `no-device`, `request-*`, `missing-*`, `software-adapter` | the browser has it, this card or driver does not |
-| `failed-this-tab:<fault>` | the fault came twice within 30 minutes; WebGPU again at a page load 30 minutes later |
+| `failed-this-tab:<fault>` | the fault came again within 30 minutes, for a lost device after a start with lighter graphics too; WebGPU again at a page load 30 minutes later |
 | `failed-this-browser:<fault>` | remembered for 14 days or until the next engine version |
 
 A page counts at every start. The faults and their order: `docs/sp-with-friends/1311-one-refused-pipeline-was-webgl2.md`.

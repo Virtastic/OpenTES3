@@ -155,7 +155,7 @@ test('decision, log line and telemetry', opts, async () => {
 });
 
 // This tab reloaded back into WebGPU a moment ago (OT3-1823): the next loss takes the WebGL2 path.
-const retried = () => new Map([['opentes3.gpuRetry', JSON.stringify({ n: 1, at: Date.now() - 60_000 })]]);
+const retried = () => new Map([['opentes3.gpuRetry', JSON.stringify({ n: 1, at: Date.now() - 60_000, lighter: true })]]);
 
 // The boot glue, run against stubs: what a default boot does, and what an opt-in one does.
 test('a default boot: synchronous WebGL2, navigator.gpu never touched, nothing logged', opts, () => {

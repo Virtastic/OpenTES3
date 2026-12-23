@@ -50,9 +50,13 @@ test('1310: a laptop that sleeps through its evening stays on WebGPU; a card tha
   // A load that keeps the page busy for 25 s is no sleep (seen with the engine: the line said "away").
   const b = await page(); b.start(); b.sleep(25); b.pass(3); b.g.omwWebGpuDeviceLost(1, LOST);
   assert.ok(b.logs.some(([t]) => /lost the device \(reason=1 GPU process/.test(t)), 'not called away');
-  // The same two losses with the player at the keyboard: WebGL2, and the log says so.
+  // The same with the player at the keyboard: as it was, then lighter (finding 1515), then WebGL2, and the log says so.
   const u = await page(); u.start(); u.pass(300); u.g.omwWebGpuDeviceLost(1, LOST);
-  const v = await next(u); v.start(); v.pass(300); v.g.omwWebGpuDeviceLost(1, LOST);
+  const w = await next(u); assert.equal(w.g.__omwRt.mask, 0); w.start(); w.pass(300); w.g.omwWebGpuDeviceLost(1, LOST);
+  assert.equal(w.ss.has('opentes3.gpuFallback'), false);
+  assert.ok(w.logs.some(([t]) => /^\[renderer\] webgpu lost the device \(.*-- reloading on webgpu, lighter \(R4\)$/.test(t)));
+  const v = await next(w); assert.equal(v.r.chosen, 'webgpu'); assert.ok(v.g.__omwRt.mask, 'lighter');
+  v.start(); v.pass(300); v.g.omwWebGpuDeviceLost(1, LOST);
   assert.equal(v.ss.get('opentes3.gpuFallback'), 'device-lost');
   assert.ok(v.logs.some(([t]) => /^\[renderer\] webgpu failed: device-lost \(.*-- reloading on webgl2$/.test(t)));
   assert.equal(v.ls.has('opentes3.gpuFailed'), false, 'this tab only');
@@ -96,7 +100,7 @@ test('1421: after a burst of refused frames WebGPU starts anew with every draw i
 });
 
 test('1312: the tab\'s mark is for this visit: WebGPU again at the next page load half an hour later', opts, async () => {
-  const a = await page({ ss: new Map([['opentes3.gpuRetry', JSON.stringify({ n: 1, at: T0 - MIN })]]) });
+  const a = await page({ ss: new Map([['opentes3.gpuRetry', JSON.stringify({ n: 1, at: T0 - MIN, lighter: true })]]) });
   a.start(); a.pass(60); a.g.omwWebGpuDeviceLost(1, LOST);
   assert.equal((await next(a, 29 * MIN)).r.reason, 'failed-this-tab:device-lost');
   const b = await next(a, 31 * MIN);
@@ -214,9 +218,11 @@ test('1397: every step down and every boot say where to and why, in one form the
   const said = (p: Any): Any => p.counted;
   const a = await page(); a.start(); a.pass(300); a.g.omwWebGpuDeviceLost(1, LOST);
   assert.deepEqual(said(a), ['[renderer] boot to=webgpu why=policy fam=chrome-desktop', '[renderer] step to=webgpu why=device-lost fam=chrome-desktop']);
-  const b = await next(a); b.start(); b.pass(300); b.g.omwWebGpuDeviceLost(1, LOST);
-  assert.equal(said(b)[1], '[renderer] step to=webgl2 why=device-lost fam=chrome-desktop');
-  const c = await next(b);
+  const b = await next(a); b.start(); b.pass(20); b.g.omwWebGpuDeviceLost(1, LOST);
+  assert.equal(said(b)[1], '[renderer] step to=webgpu why=device-lost fam=chrome-desktop');
+  const l = await next(b); l.start(); l.pass(300); l.g.omwWebGpuDeviceLost(1, LOST);
+  assert.equal(said(l)[1], '[renderer] step to=webgl2 why=device-lost fam=chrome-desktop');
+  const c = await next(l);
   assert.deepEqual(said(c), ['[renderer] boot to=webgl2 why=failed-this-tab:device-lost fam=chrome-desktop']);
   // The other steps.
   const one = async (f: (p: Any) => void) => { const p = await page(); p.start(); p.pass(60); f(p); return said(p)[1]; };

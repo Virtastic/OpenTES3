@@ -162,7 +162,7 @@ test('a GPU remembered as failing is tried again by a new version of the game', 
   assert.equal(b.r.chosen, 'webgpu');
   // ... nor does an old strike make the next single loss a verdict.
   b.g.__omwRenderer.at = Date.now() - 3600_000;
-  b.ss.set('opentes3.gpuRetry', JSON.stringify({ n: 1, at: Date.now() }));
+  b.ss.set('opentes3.gpuRetry', JSON.stringify({ n: 1, at: Date.now(), lighter: true }));
   b.g.omwWebGpuDeviceLost(1, 'GPU process was lost');
   assert.equal(JSON.parse(b.ls.get('opentes3.gpuFailed')!).at < Date.now() - 60_000, true, 'no new verdict');
   assert.equal(JSON.parse(b.ls.get('opentes3.gpuLostStrike')!).ver, 'bbbbbbbbbbbb');

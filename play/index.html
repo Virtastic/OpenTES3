@@ -2774,7 +2774,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // Finding 1310: losses further apart than that are separate events however many the tab has seen, and one
  // that came with the tab hidden or the computer just awake, after the game ran well, is not the card's
  // fault: it may come OMW_GPU_RETRY_MAX times within the gap.
- // ctx: { message, runMs, hidden (or just woken), rtMs (since the last rt-oom, -1 none), rec ({ n, at }:
+ // Finding 1515: WebGL2 comes after lighter graphics, not instead of them: when nothing lighter was tried yet (rec.lighter),
+ // the second loss within the gap starts WebGPU lighter. Not for a fault that lighter graphics cannot cure (light: false).
+ // ctx: { message, runMs, hidden (or just woken), rtMs (since the last rt-oom, -1 none), rec ({ n, at, lighter }:
  // this tab's retries, each within the gap of the one before), now }. snap: the driver could not import the canvas's texture (omwCanvasSnap).
  var OMW_GPU_RETRY_GAP_MS = 30 * 60 * 1000, OMW_GPU_RETRY_MAX = 3;
  var OMW_GPU_STUCK_S = [20, 60]; // finding 1319 (gpuWatch)
@@ -2783,9 +2785,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var msg = String(ctx.message || ''), rec = omwGpuRetryRec(ctx.rec, ctx.now);
    var early = typeof ctx.runMs === 'number' && ctx.runMs >= 0 && ctx.runMs < OMW_GPU_LOST_EARLY_MS;
    var full = ctx.rtMs >= 0 && ctx.rtMs < 10000;
+   var excused = !!rec && !!ctx.hidden && ctx.runMs >= OMW_GPU_LOST_EARLY_MS && rec.n < OMW_GPU_RETRY_MAX;
+   var untried = !!rec && !excused && !rec.lighter && ctx.light !== false && rec.n < OMW_GPU_RETRY_MAX;
    return {
-     retry: !rec || (!!ctx.hidden && ctx.runMs >= OMW_GPU_LOST_EARLY_MS && rec.n < OMW_GPU_RETRY_MAX),
-     lighter: !ctx.hidden && (/hung|hang\b|timeout detection/i.test(msg) || early || full),
+     retry: !rec || excused || untried,
+     lighter: untried || (!ctx.hidden && (/hung|hang\b|timeout detection/i.test(msg) || early || full)),
      snap: /allocation size \(\d+\) is smaller than the image requires/i.test(msg),
      why: full ? 'rt-oom-lost' : 'device-lost'
    };
@@ -3246,7 +3250,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var tellStep = function(what, to, why){ append('[renderer] ' + what + ' to=' + to + ' why=' + omwToken(why, 60) + ' fam=' + omwBrowserFamily(navigator.userAgent)); };
    var markTab = function(why){ sess('set', 'opentes3.gpuFallback', why); sess('set', 'opentes3.gpuFallbackAt', String(Date.now())); };
    var retryRead = function(){ try { return JSON.parse(sess('get', 'opentes3.gpuRetry') || 'null'); } catch (e) { return null; } };
-   var retryCount = function(now){ var r = omwGpuRetryRec(retryRead(), now); sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (r ? r.n : 0) + 1, at: now })); };
+   var retryCount = function(now, lighter){ var r = omwGpuRetryRec(retryRead(), now); sess('set', 'opentes3.gpuRetry', JSON.stringify({ n: (r ? r.n : 0) + 1, at: now, lighter: !!(lighter || (r && r.lighter)) })); };
    // Nobody was looking, or the computer slept until a moment ago: what is lost then is not the card's fault.
    // Not in the first two minutes of a start: a load keeps the page as busy as a sleep does.
   var beatAt = 0, wokeAt = 0, watchAt = 0;
@@ -3681,7 +3685,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var plan = omwGpuLostPlan({ message: message, runMs: typeof r.at === 'number' ? now - r.at : -1, hidden: away,
        rtMs: rt && rt.at ? now - rt.at : -1, rec: retryRead(), now: now });
      if (!plan.retry) return window.omwWebGpuFail(plan.why, detail, 'Graphics context lost');
-     retryCount(now);
+     retryCount(now, plan.lighter);
      if (plan.snap) store('set', 'opentes3.canvasSnap', String(now));
      var mask = (rt ? rt.mask : 0) | (plan.lighter ? OMW_RT_LIGHTER : 0);
      if (plan.lighter) rtKeep(mask);
@@ -3701,7 +3705,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var rt = window.__omwRt, now = Date.now();
      var plan = omwGpuLostPlan({ message: detail, runMs: -1, hidden: false, rtMs: 0, rec: retryRead(), now: now });
      if (!plan.retry) { window.omwWebGpuFail('gpu-oom', detail); return; }
-     retryCount(now);
+     retryCount(now, true);
      var mask = (rt ? rt.mask : 0) | OMW_RT_LIGHTER;
      rtKeep(mask);
      append('[renderer] webgpu out of memory (' + detail + ') -- reloading on webgpu, lighter (R' + omwRtRung(mask) + ')', 'err');
@@ -3717,8 +3721,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (failing) return;
      listLost();
      var now = Date.now();
-     if (!omwGpuLostPlan({ message: '', runMs: -1, hidden: false, rtMs: -1, rec: retryRead(), now: now }).retry) { window.omwWebGpuFail(why, detail); return; }
-     retryCount(now);
+     if (!omwGpuLostPlan({ message: '', runMs: -1, hidden: false, rtMs: -1, rec: retryRead(), now: now, light: !!lighter }).retry) { window.omwWebGpuFail(why, detail); return; }
+     retryCount(now, lighter);
      var mask = (window.__omwRt ? window.__omwRt.mask : 0) | OMW_RT_LIGHTER;
      if (lighter) rtKeep(mask); // a hang, as for a loss that names one (omwGpuLostPlan)
      var plain = why === 'gpu-errors';

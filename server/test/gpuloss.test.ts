@@ -28,7 +28,11 @@ test('the plan: once per half hour, and three times when nobody was looking; lig
   assert.equal(plan({ runMs: 3000, hidden: true }).lighter, false, 'a hidden tab\'s loss says nothing about the GPU');
   assert.equal(plan({ rtMs: 4000 }).lighter, true, 'right after a target that did not fit');
   assert.equal(plan({ message: MISMATCH, runMs: 900 }).snap, true);
-  assert.equal(plan({ rec: { n: 1, at: NOW - 2 * MIN } }).retry, false, 'it came back and was lost again');
+  assert.equal(plan({ rec: { n: 1, at: NOW - 2 * MIN, lighter: true } }).retry, false, 'it came back and was lost again');
+  // Finding 1515: lighter graphics before WebGL2, once, if they were not tried yet.
+  assert.deepEqual(plan({ rec: { n: 1, at: NOW - 2 * MIN } }), { retry: true, lighter: true, snap: false, why: 'device-lost' });
+  assert.equal(plan({ rec: { n: 1, at: NOW - 2 * MIN }, light: false }).retry, false, 'a fault they cannot cure');
+  assert.equal(plan({ rec: { n: 3, at: NOW - 2 * MIN } }).retry, false, 'never a fourth time');
   assert.equal(plan({ rec: { n: 1, at: NOW - l.OMW_GPU_RETRY_GAP_MS } }).retry, true, 'a loss an hour apart is another event');
   // Finding 1310: a tab open for days sees a fourth loss; it is as separate as the second was.
   assert.equal(plan({ rec: { n: 3, at: NOW - 60 * MIN } }).retry, true);
@@ -36,7 +40,8 @@ test('the plan: once per half hour, and three times when nobody was looking; lig
   const away = (o: Any) => plan({ hidden: true, rec: { n: 1, at: NOW - 5 * MIN }, ...o }).retry;
   assert.equal(away({}), true);
   assert.equal(away({ rec: { n: 3, at: NOW - 5 * MIN } }), false, 'three within the gap of one another');
-  assert.equal(away({ runMs: 3000 }), false, 'it dies as soon as it starts, seen or not');
+  assert.equal(plan({ hidden: true, rec: { n: 1, at: NOW - 5 * MIN } }).lighter, false, 'and as it was');
+  assert.equal(away({ runMs: 3000, rec: { n: 1, at: NOW - 5 * MIN, lighter: true } }), false, 'it dies as soon as it starts, seen or not');
   // A second loss straight after an out-of-memory is that, not a broken GPU: never kept.
   assert.equal(plan({ rec: { n: 1, at: NOW - MIN }, rtMs: 9000 }).why, 'rt-oom-lost');
   assert.equal(plan({ rec: { n: 1, at: NOW - MIN }, rtMs: 60_000 }).why, 'device-lost');
