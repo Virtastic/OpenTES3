@@ -464,6 +464,9 @@ export interface Config {
     // Party quest credit (core/quests.ts creditParty): 'adjacent' = only a member at the stage
     // just before, or where the writer stood (471), is moved up; 'any' = every member behind (pre-fix).
     partyCredit?: 'adjacent' | 'any';
+    // Finding 1802 (phase/partyphase.ts): whose world a room shows a party when the leader has already killed the one a
+    // friend's quest still wants dead: 'leader' = the leader's, a corpse; 'needed' = that friend's, while they are there.
+    partyTarget?: 'leader' | 'needed';
     // OT3-294: downed, not dead (core/downed.ts). false = OT3-174 exactly as before.
     downed?: boolean;
     downedWhenAlone?: boolean;
@@ -1407,6 +1410,7 @@ function validate(t: Tree): Config {
       hitPrediction: optBool(t, 'rules', 'hitPrediction', false), // OT3-1093: off by default
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
+      partyTarget: optEnum(t, 'rules', 'partyTarget', ['leader', 'needed'] as const, 'leader'), // finding 1802
       ...parseDowned(t),
       ...parseStuck(t),
       respawnDelaySeconds: parseRespawnDelay(t),

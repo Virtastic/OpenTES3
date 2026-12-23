@@ -920,6 +920,24 @@ export class ContentTable {
     }
     this.actorHomes = out;
   }
+  /** Finding 1802: victim-refs.json -- cellKey -> refKey -> record id of the placed actors whose death a quest asks for.
+   *  Empty without the table: no party ever changes its world for one. */
+  private rawVictimRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private victims = new Map<string, Map<string, string>>();
+  private victimIds = new Map<string, string>();
+  setVictimRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawVictimRefs = table;
+    this.victims = new Map(); this.victimIds = new Map();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      const row = new Map(Object.entries(refs).filter((e): e is [string, string] => typeof e[1] === 'string').map(([r, id]) => [r, id.toLowerCase()]));
+      this.victims.set(cell.toLowerCase(), row);
+      for (const [r, id] of row) this.victimIds.set(r, id);
+    }
+  }
+  victimsIn(cellKey: string): ReadonlyMap<string, string> | undefined { return this.victims.get(cellKey.toLowerCase()); }
+  victimId(refKey: string): string | undefined { return this.victimIds.get(refKey); }
+  get victimCount(): number { return this.victimIds.size; }
   /** The cell (lower-cased key) the content files load a placed actor in; undefined = not one. */
   actorHome(refKey: string): string | undefined { return this.actorHomes.get(refKey); }
   get actorHomeCount(): number { return this.actorHomes.size; }
@@ -1386,6 +1404,7 @@ export class ContentTable {
     if (this.rawContainerReads) this.setContainerReads(this.rawContainerReads); // finding 498 (OT3-1882)
     if (this.rawClientLocalRefs) this.setClientLocalRefs(this.rawClientLocalRefs); // finding 185
     if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
+    if (this.rawVictimRefs) this.setVictimRefs(this.rawVictimRefs); // finding 1802
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
     if (this.rawMenuLocals) this.setMenuLocals(this.rawMenuLocals); // finding 171
     if (this.rawStatRaiseRefs) this.setStatRaiseRefs(this.rawStatRaiseRefs); // finding 192
@@ -1913,6 +1932,12 @@ export class ContentTable {
         log('info', 'content_table.actor_homes', { refs: table.actorHomeCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_actor_homes', { error: String(err) });
+      }
+      try { // finding 1802
+        table.setVictimRefs(JSON.parse(await readFile(join(phaseDir, 'victim-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.victim_refs', { refs: table.victimCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_victim_refs', { error: String(err) });
       }
       // OT3-780: every placed guard. Missing = none: only arresting guards count, as before.
       try {

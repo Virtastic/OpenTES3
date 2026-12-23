@@ -292,6 +292,7 @@ maxBusyMin = 10
 # [rules]  restClock = "character"       a rest moves the rester's own script clock in full (OT3-1096)
 # [rules]  playerCollision = "off"       strangers do not block doorways
 # [rules]  partyCredit = "adjacent"      party quest credit only for a member one stage behind
+# [rules]  partyTarget = "leader"         "needed": a friend whose quest wants somebody dead whom the leader killed before gets them alive, leader helping (finding 1802)
 # [economy] merchantPurse = "character"  each character sees its own merchant gold
 # [economy] fixedStockRestockHours = 72  a merchant's sold one-of stock returns after 3 game days;
 #                                        quest and bound items never do (OT3-640)

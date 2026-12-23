@@ -263,6 +263,11 @@ downedWhenAlone = false
 # "any": every member behind gets the stage number (the old rule), but NOT what the stages in
 # between did (items, globals, NPC facts): the journal then disagrees with their world.
 partyCredit = "adjacent"
+# A PARTY WHOSE LEADER HAS ALREADY KILLED THE ONE A FRIEND'S QUEST STILL WANTS DEAD. A party shares its leader's world.
+# "leader": the friend finds a corpse; the leader leaves the room or presses Sync Up on them.
+# "needed": while that friend is beside the leader, everybody there is in the friend's world, as after a Sync Up, and
+# the leader can help. Nobody is credited with the same kill twice.
+partyTarget = "leader"
 # Who may revive: "anyone" or "party". Restore Health (spell/scroll) still revives instantly.
 reviveBy = "anyone"
 # Seconds the reviver holds the button, within reviveRange units (server poses).

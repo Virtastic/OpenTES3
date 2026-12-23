@@ -36,6 +36,14 @@
 // only, and a causer following someone else is corrected back to the world it sees
 // (server.ts writeFacts). Inventory deltas (additem/removeitem) are never shared: the causer's
 // accumulated counts are not anybody else's.
+//
+// WHO STILL HAS SOMEBODY TO KILL HERE (finding 1802, [rules] partyTarget = "needed"; "leader", the default, leaves all this
+// out). "I have done this one, I will help you": the leader killed the writ's target last week, and the friend who follows
+// them finds the leader's world in the room, and in it a corpse. So the room is lent: while a member stands beside the
+// leader whose own quest asks for the death of somebody who stands here in THEIR world and not in the leader's, everybody
+// there is in that member's world, the leader too, exactly as if the leader had synced to them (Sync Up), for as long as
+// that member stays. The fight, the body and the credit are then what they are after a Sync Up: one actor, the leader can
+// strike it, and whoever had killed it before is not credited again (642).
 import { cellsVisible } from '../core/movement';
 import type { Player } from '../core/players';
 import type { CaptureEvent } from './capture';
@@ -79,7 +87,15 @@ export interface PartyPhaseDeps {
   /** Does `ev` apply to this character's journal (effectcheck: staged / near)? */
   applies?: (ev: CaptureEvent, charId: string, causer: string) => boolean;
   now?: () => number;
+  /** Finding 1802: does a quest of `who` still ask for the death of somebody who stands where `who` is in their own world,
+   *  and not in the world of `than`? Unset = rooms are never lent. */
+  needsHere?: (who: Player, than: Player) => boolean;
+  /** Finding 1802: neither fighting nor talking: their world may change now. */
+  settled?: (p: Player) => boolean;
 }
+
+/** Finding 1802: the member the leader's place is lent to, where, and since when they are apart. */
+interface Lent { anchor: string; acct: string; charId: string; cell: string; lostAt?: number }
 
 interface Follow { anchorId: number; anchorChar: string; lostAt?: number }
 
@@ -89,6 +105,7 @@ export class PartyPhase {
   /** party id -> its anchor's account at the last refresh (an ex-anchor who now follows shifts
    *  with reason anchor_changed, not joined: their world changed because the anchor did). */
   private lastAnchor = new Map<number, string>();
+  private lent = new Map<number, Lent>();
   constructor(private deps: PartyPhaseDeps) {}
 
   private now(): number { return this.deps.now?.() ?? Date.now(); }
@@ -115,6 +132,7 @@ export class PartyPhase {
     const now = this.now();
     const shifts: Shift[] = [];
     const seen = new Set<number>();
+    if (this.deps.needsHere) this.lendAll(now);
     for (const p of this.deps.players()) {
       if (p.system === true || p.bot === true) continue;
       seen.add(p.id);
@@ -141,6 +159,7 @@ export class PartyPhase {
     const shifts: Shift[] = [];
     const party = this.deps.partyOf(mover.accountKey);
     const who: Player[] = [mover];
+    if (party && this.deps.needsHere) this.lend(party, now);
     if (party) {
       for (const acct of party.members) {
         if (acct === mover.accountKey) continue;
@@ -153,6 +172,53 @@ export class PartyPhase {
     return shifts;
   }
 
+  private lendAll(now: number): void {
+    const parties = new Map<number, PartyRef>();
+    for (const p of this.deps.players()) {
+      const party = p.system === true ? undefined : this.deps.partyOf(p.accountKey);
+      if (party) parties.set(party.id, party);
+    }
+    for (const id of [...this.lent.keys()]) if (!parties.has(id)) this.lent.delete(id);
+    for (const party of parties.values()) this.lend(party, now);
+  }
+
+  /** Finding 1802: whose world the leader's place shows now, see the header. */
+  private lend(party: PartyRef, now: number): void {
+    const needs = this.deps.needsHere!;
+    const here = (acct: string): Player | undefined => {
+      const p = this.deps.online(acct);
+      return p && p.system !== true && p.bot !== true && p.inWorld && p.charId && p.inChargen !== true ? p : undefined;
+    };
+    const anchor = this.deps.anchorOf(party), a = here(anchor);
+    const cur = this.lent.get(party.id);
+    const h = cur && cur.anchor === anchor && party.members.includes(cur.acct) ? here(cur.acct) : undefined;
+    if (!a || party.members.length < 2) { this.lent.delete(party.id); return; }
+    let keep = false;
+    if (cur && h && h.charId === cur.charId) {
+      if (!partyNear(h, a)) keep = now - (cur.lostAt ??= now) < GRACE_MS;
+      else {
+        delete cur.lostAt;
+        if (needs(h, a)) { cur.cell = h.cellKey!; return; }
+        keep = h.cellKey === cur.cell; // it is done: they may search the body before the room is the leader's again
+      }
+    }
+    const near = party.members.map(here).filter((m): m is Player => m !== undefined && partyNear(m, a));
+    const next = near.find((m) => m !== a && needs(m, a) && !needs(a, m)); // never at the cost of the leader's own quarry
+    if (next && near.every((m) => this.deps.settled?.(m) ?? true)) {
+      this.lent.set(party.id, { anchor, acct: next.accountKey, charId: next.charId, cell: next.cellKey! });
+    } else if (!keep) this.lent.delete(party.id);
+  }
+
+  /** Finding 1802: the account whose world `p` is shown because the leader's place is lent to it (`p` itself, for them). */
+  lentTo(p: Player): string | undefined {
+    if (this.lent.size === 0) return undefined;
+    const party = this.deps.partyOf(p.accountKey), l = party && this.lent.get(party.id);
+    if (!l) return undefined;
+    if (p.accountKey === l.acct || p.accountKey === l.anchor) return l.acct;
+    const h = this.deps.online(l.acct);
+    return h && partyNear(p, h) ? l.acct : undefined;
+  }
+
   /** One player's follow state, re-derived (refresh, refreshFor). */
   private step(p: Player, now: number, shifts: Shift[]): void {
     const cur = this.follows.get(p.id);
@@ -162,7 +228,7 @@ export class PartyPhase {
       this.follows.set(p.id, next);
       const party = this.deps.partyOf(p.accountKey);
       const wasAnchor = party !== undefined && this.lastAnchor.get(party.id) === p.accountKey;
-      shifts.push({ player: p, from: cur?.anchorChar, to: next.anchorChar, reason: cur || wasAnchor ? 'anchor_changed' : 'joined' });
+      shifts.push({ player: p, from: cur?.anchorChar, to: next.anchorChar, reason: (cur || wasAnchor) && !this.lentTo(p) ? 'anchor_changed' : 'joined' });
     } else if (cur) {
       this.follows.delete(p.id);
       shifts.push({ player: p, from: cur.anchorChar, to: undefined, reason });
@@ -175,7 +241,7 @@ export class PartyPhase {
     // Finding 1586: a party belongs to the account, and somebody in it may start a new character. The opening is theirs
     // alone (worldstate.ts authorityEnter): in the leader's world its ship and its dock guard are long gone.
     if (p.inChargen === true) return { reason: 'apart' };
-    const anchorAcct = this.deps.anchorOf(party);
+    const anchorAcct = this.lentTo(p) ?? this.deps.anchorOf(party);
     if (anchorAcct === p.accountKey) return { reason: 'you_anchor' };
     const a = this.deps.online(anchorAcct);
     if (!a || a.system === true || !a.inWorld || !a.charId || a.inChargen === true) return { reason: 'anchor_offline' };

@@ -181,7 +181,7 @@ import { memberReplay, withoutMenuWaits, mirrorDelta, mirrorFor, type ViewMirror
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
-import { MovedIndex, crossCell, hereRow, placedHere, placeOf, touchedDestinations } from './phase/relocate';
+import { MovedIndex, crossCell, hereRow, placedHere, placeOf, stands, touchedDestinations } from './phase/relocate';
 import { itemsOf, laid, layer, walked, withItems, without } from './phase/layers';
 import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
@@ -2455,6 +2455,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       cooldownMs: (config.social?.summonCooldownSec ?? 300) * 1000,
       denyCells: config.social?.summonDenyCells ?? [],
     },
+    lentAnchor: (p) => partyPhaseRef?.lentTo(p), // finding 1802
     inCombat: (p) => busy.inCombat(p.id),
     downed: (p) => (downed?.isDowned(p.id) ?? false) || deathWait.isWaiting(p.id), // finding 802: a corpse is down
     talking: (p): boolean => quests.holdsDialogue(p.id) || quests.arrestStands(p), // OT3-1063 findings 302, 1534
@@ -3624,7 +3625,29 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.phaseCapped = (cellKey, key) => phaseBudget.isCapped(cellKey, key); // OT3-400
   // OT3-273: whose world each player sees and acts in (a stronghold host, the party anchor,
   // else themselves). Following is state, moved only by refreshParty below.
+  /** Finding 1802 ([rules] partyTarget = "needed"): stands `rec` in this character's own world, in the cell it is placed in? `maybe`: or
+   *  may come out as soon as they see their own (its own script shows it, on the page of somebody who sees it: ProfaneScript's liches). */
+  const standsFor = (charId: string, cellKey: string, refKey: string, rec: string, maybe = false): boolean => {
+    const f = factsOf(charId)?.[cellKey]?.[refKey];
+    return (f?.t === 'forked' || stands(cellKey, f)) && (maybe || layer(f, 'enabled') !== undefined || contentTable.effectTables?.baseSelfDisabled.has(rec) !== true);
+  };
+  const cameTo = (charId: string, cellKey: string, refKey: string): boolean => movedIndex.into(charId, cellKey)?.some((r) => r.refKey === refKey) === true;
+  const cellsAround = (cellKey: string): string[] => {
+    const e = parseExterior(cellKey);
+    if (!e) return [cellKey];
+    return [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => `${e.x + dx},${e.y + dy}`));
+  };
+  const needsHere = (who: Player, than: Player): boolean => who.cellKey !== undefined && cellsAround(who.cellKey).some((ck) => {
+    for (const [r, rec] of contentTable.victimsIn(ck) ?? []) {
+      if (standsFor(who.charId, ck, r, rec, true) && !standsFor(than.charId, ck, r, rec) && world.stillToKill?.(who.charId, rec)) return true;
+    }
+    return movedIndex.into(who.charId, ck)?.some((r) => { // brought here by their quest
+      const rec = contentTable.victimId(r.refKey);
+      return rec !== undefined && !cameTo(than.charId, ck, r.refKey) && world.stillToKill?.(who.charId, rec) === true;
+    }) === true;
+  });
   const partyPhase = new PartyPhase({
+    ...(config.rules.partyTarget === 'needed' ? { needsHere, settled: (p: Player) => !busy.inCombat(p.id) && !quests.holdsDialogue(p.id) } : {}),
     players: () => roster.inWorld(),
     partyOf: (acct) => socialStore.partyOf(acct),
     anchorOf: (party) => social.phaseAnchorOf(party),
@@ -4294,6 +4317,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (respawns) respawnDead.due(chars, cellKey, refKey); // finding 985
     return chars;
   };
+  world.lentRoom = (p) => { const to = partyPhaseRef?.lentTo(p); return to !== undefined && to !== p.accountKey; }; // finding 1802
   world.stillToKill = (charId, recordId) => { // finding 1470
     if (!contentTable.hasKillStage(recordId)) return false;
     const doc = playerStore.getCached(charId);

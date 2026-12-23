@@ -1915,6 +1915,14 @@ export function actorHomes(placed, actorIds) {
   return out;
 }
 
+/** Finding 1802: victim-refs.json -- cellKey -> refKey -> record id of every placed actor whose death a quest asks for
+ *  (story-kills.json, which names records only). */
+export function victimRefs(placed, storyKills, actorIds) {
+  const out = {};
+  for (const [refKey, p] of placed) if (p.cell && actorIds.has(p.id) && storyKills[p.id]?.some((k) => k.quest)) (out[p.cell] ??= {})[refKey] = p.id;
+  return out;
+}
+
 /** OT3-574: evidence-chests.json -- cellKey -> refKey -> 1 for every placed `stolen_goods`
  *  container (the chest an arrest files confiscated goods into; the engine finds it by that id). */
 export function evidenceChests(placed) {
@@ -4335,6 +4343,8 @@ export function scan(files, opts = {}) {
     restockActors: Object.keys(loot.restock).length, restockRefs: Object.values(loot.restockRefs).reduce((n, c) => n + Object.keys(c).length, 0) };
   const actors = actorHomes(db.placed, db.actorIds); // OT3-1063 (finding 048)
   report.actorHomes = Object.values(actors).reduce((n, c) => n + Object.keys(c).length, 0);
+  const victims = victimRefs(db.placed, storyKills, db.actorIds); // finding 1802
+  report.victimRefs = Object.values(victims).reduce((n, c) => n + Object.keys(c).length, 0);
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
   // OT3-780, and the other NPCs whose dialogue lowers a bounty (OT3-1063 finding 052).
@@ -4376,7 +4386,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, gifts, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, victims, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, containerReads: contReads, clientLocals, blessings, menuWaits, statRaises, sales, talk, gifts, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -4714,6 +4724,7 @@ export function writeTables(outDir, t) {
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
   // OT3-1063 (finding 048): compact too (one line per set; ~10k actors in the retail data).
   if (t.actors) writeFileSync(join(outDir, 'actor-homes.json'), JSON.stringify(t.actors) + '\n');
+  if (t.victims) w('victim-refs.json', t.victims); // finding 1802 (optional for the server)
   if (t.organicLoot) writeFileSync(join(outDir, 'organic-loot.json'), JSON.stringify(t.organicLoot) + '\n'); // OT3-1607 (optional for the server)
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)

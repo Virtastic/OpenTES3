@@ -953,7 +953,7 @@ export async function relogDiff(w: World, was: ModelClient): Promise<string[]> {
 /** `[sharing] scriptClasses` of the worlds the walks play in: on, as the game ships from Christmas 2026 (OT3-2755); OMW_SCRIPT_CLASSES=off for the other. */
 export const CLASSES_ON = process.env.OMW_SCRIPT_CLASSES !== 'off';
 
-export async function openWorld(plans: Plan[], dataDir: string, tables: string, { realChecks = false, scale = 1800, scriptClasses = CLASSES_ON, libs }: { realChecks?: boolean; scale?: number; scriptClasses?: boolean; libs: Any }): Promise<World & { close(): Promise<void> }> {
+export async function openWorld(plans: Plan[], dataDir: string, tables: string, { realChecks = false, scale = 1800, scriptClasses = CLASSES_ON, rules = {}, libs }: { realChecks?: boolean; scale?: number; scriptClasses?: boolean; rules?: Record<string, unknown>; libs: Any }): Promise<World & { close(): Promise<void> }> {
   const { startServer } = await import('../src/server');
   const files = CONTENT.map((f) => join(dataDir, f)).filter((f) => existsSync(f));
   const db = libs.filter.loadDialogue(files);
@@ -961,7 +961,7 @@ export async function openWorld(plans: Plan[], dataDir: string, tables: string, 
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = tables;
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1', configOverride: {
-    server: { password: 'model-peer', maxPlayers: 4000 }, time: { scale }, rules: { restSky: 'personal' }, sharing: { scriptClasses },
+    server: { password: 'model-peer', maxPlayers: 4000 }, time: { scale }, rules: { restSky: 'personal', ...rules }, sharing: { scriptClasses },
     limits: { harness: !realChecks, maxConnsPerIp: 1000, loginPerMinPerIp: 1_000_000, probationHours: 0, cellLoadsPer10s: 0 },
     ...(realChecks ? { login: { allowHarnessAuth: true } } : {}),
   } as never });

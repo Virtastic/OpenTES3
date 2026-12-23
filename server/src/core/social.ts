@@ -211,6 +211,8 @@ interface SocialDeps {
   summon?: SummonRules;
   /** OT3-450: a player who may not be moved or move someone right now (summon). */
   inCombat?(player: Player): boolean;
+  /** Finding 1802: whose world this player is shown while the leader's place is lent (partyphase.ts). */
+  lentAnchor?(player: Player): AccountKey | undefined;
   downed?(player: Player): boolean;
   /** Finding 692: this player is in a place their open quest sent them into once (questplace.ts):
    *  a party teleport would leave them outside for good. Vanilla turns teleporting off there. */
@@ -1440,12 +1442,18 @@ export class Social {
     return a !== undefined && party.members.includes(a) ? a : party.leader;
   }
 
+  /** Finding 1802: the member whose world `acct` is shown while the leader's place is lent to them, else the anchor. */
+  private shownAnchor(acct: AccountKey, party: { id: number; leader: AccountKey; members: AccountKey[]; anchor?: AccountKey }): AccountKey {
+    const p = this.onlinePlayer(acct);
+    return (p && this.d.lentAnchor?.(p)) ?? this.phaseAnchorOf(party);
+  }
+
   /** OT3-273: whose world `acct` is lined up on and the quests where they differ, for the
    *  PhaseShift event (the same fields as PartyState.phase). Undefined when unpartied. */
   phaseHint(acct: AccountKey): { anchor: AccountKey; anchorName: string; youAnchor: boolean; offBy?: number; quests?: string[]; stages?: Record<string, [number, number]> } | undefined {
     const party = this.d.store.partyOf(acct);
     if (!party) return undefined;
-    const anchor = this.phaseAnchorOf(party);
+    const anchor = this.shownAnchor(acct, party);
     return {
       anchor: this.wireId(anchor), anchorName: this.nameOf(anchor), youAnchor: anchor === acct,
       ...this.phaseFields(acct, anchor),
@@ -2095,7 +2103,7 @@ export class Social {
       p.peer.sendEvent('PartyState', { id: 0, leader: '', members: [] });
       return;
     }
-    const anchor = this.phaseAnchorOf(party);
+    const anchor = this.shownAnchor(acct, party);
     p.peer.sendEvent('PartyState', {
       id: party.id,
       leader: this.wireId(party.leader),

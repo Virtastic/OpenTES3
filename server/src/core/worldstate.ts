@@ -1271,11 +1271,13 @@ export class WorldState {
    *  some 110 targets that stand once in the world: no line fitted any more, the quest could not end.
    *  The unchanged count still goes to their engine, whose own counter moved with the death it saw. A
    *  `dead` fact written within the capture window is THIS death (a script's kill arrives first). */
+  /** Finding 1802: is `p` in a room lent to a friend whose quest needs a kill there (partyphase.ts)? */
+  lentRoom?: (p: Player) => boolean;
   private tallyKill(p: Player, cellKey: string, refKey: string, recordId: string): number {
     const home = this.refHome(p, cellKey, refKey) ?? cellKey;
     if (this.viewerFacts?.(p.charId, home)?.[refKey]?.t === 'dead' && this.phaseCapture?.fresh(home, refKey, 'death', p.charId) !== true) {
       const have = this.charKills!.all(p.charId).find(([id]) => id === recordId)?.[1] ?? 0;
-      if (have > 0) return have;
+      if (have > 0) { if (this.lentRoom?.(p)) this.noShare(p.charId, cellKey, refKey); return have; }
     }
     return this.charKills!.bump(p.charId, recordId);
   }
@@ -9502,6 +9504,19 @@ export class WorldState {
       this.cells.markDirty(cellKey);
     }, cellKey);
   }
+  /** Finding 1802: they killed this one before and searched that body. This one is their friends': their own copy of it is empty. */
+  private noShare(charId: string, cellKey: string, refKey: string): void {
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey), d = doc.actorDeaths?.[refKey], cont = doc.containers[refKey];
+      if (typeof d !== 'object' || cont?.gold !== undefined) return;
+      if (cont) this.emptyCopy(cont, charId, cellKey, refKey); else (d.had ??= []).push(charId);
+      this.cells.markDirty(cellKey);
+    }, cellKey);
+  }
+  private emptyCopy(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): void {
+    const view = this.bodyCopy(cont, charId, cellKey, refKey);
+    view.items = []; view.stateSeq += 1;
+  }
   private lessPaid(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string, itemId: string): number | undefined {
     const view = this.bodyCopy(cont, charId, cellKey, refKey), at = view.items.findIndex((i) => i.id.toLowerCase() === itemId.toLowerCase());
     if (at < 0) return undefined;
@@ -9517,6 +9532,11 @@ export class WorldState {
       any = true;
     }
     any = this.applyGifts(d, cellKey, refKey, cont) || any;
+    if (typeof d === 'object' && d.had && cont.gold === undefined) {
+      for (const c of d.had) this.emptyCopy(cont, c, cellKey, refKey);
+      delete d.had;
+      any = true;
+    }
     return (!player.system && !!player.charId && this.withoutTaken(cont, player.charId, cellKey, refKey)) || any;
   }
 

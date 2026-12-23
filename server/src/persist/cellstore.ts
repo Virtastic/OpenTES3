@@ -317,7 +317,7 @@ export interface CellDoc {
   // becomes theirs (forkCorpses) when it is forgotten. `fell` (finding 1720): where it lies, for after a restart.
   actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true; rec?: string; by?: string[];
     fell?: { x: number; y: number; z: number; rotZ: number }; paid?: Record<string, string[]>; // `paid` (finding 1841): handed over before anybody had looked at the body
-    gifts?: Record<string, Record<string, number>> }>; // `gifts` (finding 1621): what its own death script puts on each killer's copy; 0 once it lies there
+    gifts?: Record<string, Record<string, number>>; had?: string[] }>; // `gifts` (finding 1621): what its own death script puts on each killer's copy; 0 once it lies there; `had` (1802): noShare
   // OT3-1063 (findings 294/295): arrows an avatar left in a peer actor, refKey -> charId -> item ->
   // count. The shooter's, waiting for its own copy of the corpse; saved, so a restart keeps them.
   stuckArrows?: Record<string, Record<string, Record<string, number>>>;
