@@ -2697,6 +2697,27 @@ namespace MWMP
                 return;
             muteOnDeath(obj.as<MWLua::Object>().id(), on);
         };
+        // OT3-2679: `obj` stands here alive and the server's record says it died before this player came. Dead
+        // and lying in one step: CharacterController::kill then plays no fall and nobody hears a cry. Only a body
+        // in the scene; any other dies by its bar as before (scripts/mp/actors.lua sends MP_Kill either way).
+        api["layDead"] = [luaManager = context.mLuaManager](const sol::object& who) {
+            if (!who.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr target = who.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isActor() || target == MWMechanics::getPlayer())
+                return;
+            luaManager->addAction(
+                [target] {
+                    MWMechanics::CreatureStats& stats = target.getClass().getCreatureStats(target);
+                    if (stats.isDead() || MWBase::Environment::get().getWorld()->getAnimation(target) == nullptr)
+                        return;
+                    MWMechanics::DynamicStat<float> health = stats.getHealth();
+                    health.setCurrent(0.f);
+                    stats.setHealth(health);
+                    stats.setDeathAnimationFinished(true);
+                },
+                "mp.layDead");
+        };
         // OT3-451: the server granted this character OnMurder on `obj` (ActorOnMurder): the
         // murderer's client reads OnMurder once on its copy (statsextensions.cpp OpOnMurder).
         api["grantOnMurder"] = [](const sol::object& obj) {

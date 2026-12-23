@@ -409,6 +409,9 @@ local function killRecorded1(obj, key)
     recordedDead[key] = true
     local okD, dead = pcall(types.Actor.isDead, obj)
     if okD and not dead and not sawDie[key] and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
+    -- OT3-2679: nor is it seen or heard: the body lies there. Before, everybody who had died in a place cried
+    -- out and fell once more at every page load, and in front of every friend who came later.
+    if okD and not dead and not sawDie[key] and mp.layDead then pcall(mp.layDead, obj) end
     pcall(function() obj:sendEvent('MP_Kill', {}) end)
 end
 actors._killRecorded1 = killRecorded1

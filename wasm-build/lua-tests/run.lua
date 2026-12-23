@@ -22982,6 +22982,26 @@ do
     pcall(actorsD.handlers.MP_ActorRevive, { ref = seen, cellKey = '0,0' })
     actorsD._killRecorded1(seen, 'o:0x1043122')
     check('after a resurrection the next recorded death is muted again', mutes(seen, true) == 1)
+    -- OT3-2679: who died before we came lies there: laid down before the kill that would play the fall and the
+    -- cry. Never one whose death was shown live, and never a body already dead here.
+    do
+      local order = {}
+      envD.mp.layDead = function(o) order[#order + 1] = 'laid ' .. o.id end
+      local old, live, down = body('0x1043131'), body('0x1043132'), body('0x1043133')
+      for _, b in ipairs({ old, live, down }) do b.sendEvent = function(_, name) order[#order + 1] = name .. ' ' .. b.id end end
+      actorsD._killRecorded1(old, 'o:0x1043131')
+      check('OT3-2679: a recorded death on arrival: the body is laid down, then told it is dead',
+        table.concat(order, ', ') == 'laid 0x1043131, MP_Kill 0x1043131', table.concat(order, ', '))
+      order = {}
+      pcall(actorsD.handlers.MP_ActorDeath, { ref = live, cellKey = '0,0' })
+      actorsD._killRecorded1(live, 'o:0x1043132')
+      check('OT3-2679: control: a death shown live still falls', table.concat(order, ', ') == 'MP_Kill 0x1043132', table.concat(order, ', '))
+      order = {}
+      deadHere[down] = true
+      actorsD._killRecorded1(down, 'o:0x1043133')
+      check('OT3-2679: control: a body dead here already is left as it lies', table.concat(order, ', ') == 'MP_Kill 0x1043133', table.concat(order, ', '))
+      envD.mp.layDead = nil
+    end
     -- An older engine without the binding: the kill still lands.
     envD.mp.muteOnDeath = nil
     local n0 = #kills

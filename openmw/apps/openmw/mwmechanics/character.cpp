@@ -2892,6 +2892,14 @@ namespace MWMechanics
     {
         if (mDeathState == CharState_None)
         {
+            // OT3-2679: it died before anybody here looked (mp.layDead): the body lies there. It does not fall
+            // now, and Actors::killDeadActors has it say nothing.
+            if (mPtr.getClass().getCreatureStats(mPtr).isDeathAnimationFinished())
+            {
+                playRandomDeath(1.f);
+                resetCurrentIdleState();
+                return Result_DeathAnimJustFinished;
+            }
             playRandomDeath();
             resetCurrentIdleState();
             return Result_DeathAnimStarted;
