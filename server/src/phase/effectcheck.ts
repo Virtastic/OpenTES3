@@ -36,7 +36,7 @@ export type EffectCheckMode = 'off' | 'observe' | 'enforce';
 export const EFFECT_CHECK_MODES: readonly EffectCheckMode[] = ['off', 'observe', 'enforce'];
 
 /** `said`: finding 1646, the journal conditions of a dialogue line that is no stage of any quest. */
-interface Listing { quest?: string; index?: number; said?: JournalCond[] }
+interface Listing { quest?: string; index?: number; said?: JournalCond[]; /** A move's place, where the line or script names it. */ to?: [number, number] }
 export interface EffectTables {
   /** "op|target" -> where the tables list it (no quest = unattributed). */
   byOpTarget: Map<string, Listing[]>;
@@ -391,7 +391,8 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const m = SITE_SCRIPT.exec(e.site);
       if (m) refToggles.add(`${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`);
     }
-    const k = `${op}|${e.target.toLowerCase()}`;
+    const k = `${op}|${e.target.toLowerCase()}`, to = op === 'move' && Array.isArray(e.args) && e.args.length >= 4 ? [Number(e.args[0]), Number(e.args[1])] as [number, number] : undefined;
+    if (to && to.every(Number.isFinite)) l = { ...l, to };
     let a = byOpTarget.get(k);
     if (!a) byOpTarget.set(k, (a = []));
     a.push(l);
@@ -721,13 +722,16 @@ export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target:
  *  - the step is still to be written: a member who stands just before it, unless it is one that party credit leaves to each
  *    character (an answer, a dream, a journey). Once it is written credit has spoken: who is still behind takes it later.
  *  Finding 1646: a line that stands somebody up and writes no stage (Athyn Sarethi's assassins) is a member's too when their own
- *  journal, with the quest begun, has it said as well. What such a line takes away is not shared: they may have to speak to them. */
-export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string, member: Record<string, number> | undefined, causer: Record<string, number> | undefined): boolean {
+ *  journal, with the quest begun, has it said as well. What such a line takes away is not shared: they may have to speak to them.
+ *  Finding 2310: two quests may move one person, each somewhere else (Raven Rock's smith: into his shop, into the mine). A move to a
+ *  place the tables know (`to`) is the business of the quests that move them there; to any other place, of all of them, as before. */
+export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string, member: Record<string, number> | undefined, causer: Record<string, number> | undefined, to?: { x?: number; y?: number }): boolean {
   const lower = (r: Record<string, number> | undefined) => new Map(Object.entries(r ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
   const m = lower(member), c = lower(causer);
   for (const op of KIND_OPS[kind] ?? []) {
     const byQuest = new Map<string, number[]>();
-    for (const l of t.byOpTarget.get(`${op}|${target.toLowerCase()}`) ?? []) {
+    const all = t.byOpTarget.get(`${op}|${target.toLowerCase()}`) ?? [], there = all.filter((l) => l.to && Math.abs(l.to[0] - (to?.x ?? NaN)) < 1 && Math.abs(l.to[1] - (to?.y ?? NaN)) < 1);
+    for (const l of there.length > 0 ? there : all) {
       if (l.said && op === 'enable' && l.said.some((s) => m.has(s.quest)) && journalHolds(l.said, Object.fromEntries(m))) return true;
       if (l.quest !== undefined) byQuest.set(l.quest, [...(byQuest.get(l.quest) ?? []), l.index!]);
     }
@@ -798,7 +802,7 @@ export class EffectCheck {
     const t = this.deps.tables();
     const target = this.deps.refId(ev.cellKey, ev.refKey)?.toLowerCase();
     if (!t || target === undefined || !KIND_OPS[ev.kind]) return false;
-    return sharedEffect(t, ev.kind, target, this.deps.journal(charId), this.deps.journal(causer));
+    return sharedEffect(t, ev.kind, target, this.deps.journal(charId), this.deps.journal(causer), ev.kind === 'move' ? ev.args : undefined);
   }
 
   /** Finding 1184: atWalk for the NPC at (`cellKey`, `refKey`). */
