@@ -12,9 +12,10 @@ import type { Player, Roster } from '../src/core/players';
 
 const HOME = '-2,-9', FAR = '2,-7';
 
-function trip() {
+function trip(summon: { enabled: boolean } = { enabled: false }) {
   const store = new SocialStore(':memory:');
   const players = new Map<string, Player>();
+  const offline = new Set<string>();
   const talking = new Set<string>(), fighting = new Set<string>();
   const sent: { to: string; name: string; body: Record<string, unknown> }[] = [];
   const clock = { now: 1_700_000_000_000 };
@@ -28,14 +29,14 @@ function trip() {
     return p;
   };
   const roster = {
-    activeForAccount: (a: string) => players.get(a),
-    inWorld: () => [...players.values()],
+    activeForAccount: (a: string) => (offline.has(a) ? undefined : players.get(a)),
+    inWorld: () => [...players.values()].filter((p) => !offline.has(p.accountKey)),
     findByName: (n: string) => players.get(n),
   } as unknown as Roster;
   const social = new Social({
     store, roster, displayName: (a) => a, resolveName: (n) => (players.has(n) ? n : undefined),
     now: () => clock.now,
-    summon: { enabled: false, fareGold: 0, cooldownMs: 0, denyCells: [] },
+    summon: { enabled: summon.enabled, fareGold: 0, cooldownMs: 0, denyCells: [] },
     talking: (p) => talking.has(p.accountKey), inCombat: (p) => fighting.has(p.accountKey),
     chargeGold: (_p, n) => (purse.gold >= n ? ((purse.gold -= n), true) : false),
   });
@@ -46,7 +47,7 @@ function trip() {
   social.partyTravel(lead, HOME, 14);
   const go = () => sent.filter((e) => e.to === 'friend' && e.name === 'PartyFollowGo').map((e) => e.body);
   const cards = () => sent.filter((e) => e.to === 'friend' && e.name === 'PartyFollowPrompt').map((e) => e.body);
-  return { social, lead, friend, talking, fighting, clock, purse, go, cards, done: () => { social.stop(); store.close(); } };
+  return { social, lead, friend, offline, talking, fighting, clock, purse, go, cards, done: () => { social.stop(); store.close(); } };
 }
 
 for (const what of ['talking', 'fighting'] as const) {
@@ -120,3 +121,22 @@ for (const [what, gone] of [
     w.done();
   });
 }
+
+// Finding 1884: the leader's own line drops at the far end (the load there), and the friends press Follow meanwhile.
+test('finding 1884: a leader whose line is gone for a moment does not cost the friend the ride', () => {
+  const w = trip();
+  w.offline.add('lead');
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+  const [g] = w.go();
+  assert.deepEqual([g?.cellKey, g?.x, g?.y, g?.z, g?.paid], [FAR, 10, 20, 30, 14], 'where the trip ended');
+  w.done();
+});
+
+test('finding 1884: a summon still needs the one who asked', () => {
+  const w = trip({ enabled: true });
+  assert.equal(w.social.summonRequest(w.lead, 'friend'), 'ok');
+  w.offline.add('lead');
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'not_online');
+  assert.equal(w.purse.gold, 1000);
+  w.done();
+});

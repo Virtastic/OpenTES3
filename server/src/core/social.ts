@@ -1697,8 +1697,11 @@ export class Social {
     this.follows.delete(me);
     const later = (why: SocialFailure): SocialFailure => { this.follows.set(me, offer); return why; };
     if (!this.d.store.partyOf(me)?.members.includes(leaderAcct)) return 'not_in_party';
-    const leader = this.onlinePlayer(leaderAcct);
-    if (!leader?.cellKey || !leader.pose) return 'not_online';
+    // Finding 1884: a leader whose line dropped at the far end (the load there) has still travelled: the trip's
+    // landing is on record, and a ticket of one's own does not ask who else is there. A summon needs its summoner.
+    const online = this.onlinePlayer(leaderAcct);
+    const leader = online?.cellKey && online.pose ? { p: online, cellKey: online.cellKey, pose: online.pose } : undefined;
+    if (!leader && !offer.dest) return 'not_online';
     // OT3-450: everything that held at the ask must still hold at the answer. OT3-579: a group
     // travel follow is the same teleport, so the same rules apply to it (both ends, and the
     // destination cell).
@@ -1710,10 +1713,10 @@ export class Social {
     // have put them, not wherever the leader went next for the first trip's fare.
     // Finding 461: the same when the leader is still there but talking, fighting or down. That refused the
     // member's ride because the leader had greeted somebody; their own ticket would have taken them.
-    const moved = offer.dest !== undefined && (leader.cellKey.toLowerCase() !== offer.dest.cellKey.toLowerCase()
-      || this.summonBlocked(leader) !== undefined);
-    const land = moved ? offer.dest! : { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z };
-    const why = (moved ? undefined : this.summonBlocked(leader)) ?? this.summonBlocked(player);
+    const moved = offer.dest !== undefined && (!leader || leader.cellKey.toLowerCase() !== offer.dest.cellKey.toLowerCase()
+      || this.summonBlocked(leader.p) !== undefined);
+    const land = moved ? offer.dest! : { cellKey: leader!.cellKey, x: leader!.pose.x, y: leader!.pose.y, z: leader!.pose.z };
+    const why = (moved ? undefined : this.summonBlocked(leader!.p)) ?? this.summonBlocked(player);
     if (why) return later(why);
     if (this.summonDenied(land.cellKey) || this.d.questHeld?.(player)) return 'no_teleport';
     let fare = offer.fare, paid = 0;
