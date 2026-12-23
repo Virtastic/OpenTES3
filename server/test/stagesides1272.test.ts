@@ -58,4 +58,15 @@ test('1272: on the retail data a friend on Falco\'s side is not moved along Carn
   assert.deepEqual(at(1, 'co_10', 90, 100), [90, 100], 'Carnius asks for 90, then for 110');
   assert.deepEqual(at(1, 'co_4', 20, 30), [20, 30], 'Carnius asks who shall come at exactly 20');
   assert.deepEqual(at(2, 'co_5', 60, 65), [60, 65], 'Falco pays at exactly 60');
+  // Finding 1854: the end of the last quest both sides play, which 1272 named and still handed across.
+  assert.deepEqual([of['co_11:60'], of['co_11:70']], [[1], [2]], 'the guards are reported to one\'s own man');
+  assert.deepEqual(at(2, 'co_11', 30, 70), [30, 70], 'Falco has not heard of the guards yet');
+  assert.deepEqual(at(1, 'co_11', 30, 60), [30, 60], 'nor has Carnius');
+});
+
+test('1854: an answer no menu of its topic offers is a line nobody hears', () => {
+  const heard = sq.answerOffered as (d: object, l: object) => boolean;
+  const dial = { infos: new Map([['a', { result: 'Choice: "Three." 3 "Nevermind." 2' }], ['b', { result: '; Choice "Old." 9' }]]) };
+  assert.deepEqual([2, 3, 9].map((n) => heard(dial, { conds: [answer(n)] })), [true, true, false]);
+  assert.equal(heard(dial, { conds: [side(1)] }), true, 'a line that waits for no answer');
 });

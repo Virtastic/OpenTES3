@@ -2195,8 +2195,9 @@ export function stageSides(sources, quests) {
     for (const i of q.branches ?? []) for (const [g, v] of Object.entries(q.globals?.[i]?.set ?? {})) (seen.get(g) ?? seen.set(g, new Set()).get(g)).add(v);
     for (const [g, vs] of seen) if (vs.size > 1) sides.set(g, new Set([...(sides.get(g) ?? []), ...vs]));
   }
+  // A menu met again says nothing new (finding 1854): two menus of Falco's offer answer 6 and both hang on one question.
   const asked = (g, line, dial, been = new Set()) => {
-    if (been.has(line)) return null;
+    if (been.has(line)) return [];
     been.add(line);
     const own = (line.conds ?? []).find((c) => c.type === '2' && c.cmp === '0' && c.name?.toLowerCase() === g);
     if (own) return [own.value];
@@ -2214,7 +2215,7 @@ export function stageSides(sources, quests) {
       const got = all.map((s) => asked(g, s.info ?? s, s.dial));
       if (!got.every(Boolean)) continue;
       const may = [...new Set(got.flat())].sort((a, b) => a - b);
-      if (![...vs].every((v) => may.includes(v))) side[g] = may;
+      if (may.length > 0 && ![...vs].every((v) => may.includes(v))) side[g] = may;
     }
     if (Object.keys(side).length > 0) out.push({ quest, index: key.slice(at + 1), side });
   }
@@ -3455,6 +3456,16 @@ export function questionsOf(dial, line) {
   return [...dial.infos.values()].filter((q) => q.actor === line.actor
     && [...String(q.result ?? '').matchAll(/^\s*choice\b(.*)$/gim)].some((m) => m[1].replace(/;.*$/, '').replace(/"[^"]*"/g, ' ').split(/[\s,]+/).includes(String(n))));
 }
+/** Finding 1854: can anybody give the answer `line` waits for? Only when some menu under the same topic offers its number
+ *  (asked of any speaker: a menu may stand on a line said by everybody). A line that waits for no answer is always heard. */
+export function answerOffered(dial, line) {
+  const n = (line.conds ?? []).find((c) => c.type === '1' && c.fn === CHOICE_FN && c.cmp === '0')?.value;
+  if (!(n > 0)) return true;
+  return [...dial.infos.values()].some((q) => String(q.result ?? '').split(/\r?\n/).some((l) => {
+    const t = stripComment(l), at = t.search(/\bchoice\b/i);
+    return at >= 0 && t.slice(at + 6).replace(/"[^"]*"/g, ' ').split(/[\s,:]+/).includes(String(n));
+  }));
+}
 /** Finding 470: what whoever hears `info` under `dial` knows by then: the topic it was asked by, the topics its text
  *  links, and those of the lines whose Choice led to it (the same speaker, up to the question). */
 export function topicsHeard(db, dial, info) {
@@ -3524,7 +3535,9 @@ export function scan(files, opts = {}) {
   // stage bare: each one made its quest's stage look as if it gave nothing.
   const abandoned = new Set(Object.keys(classes).filter((id) => classes[id].why?.includes('unreferenced')));
   const runs = (from) => !(from.startsWith('script:') && abandoned.has(from.slice(7).toLowerCase()));
-  const liveSources = sources.filter((s) => runs(s.from));
+  // Finding 1854: nor can an answer that no menu offers be heard. Falco's 9 and Carnius's 18 (CO_11 60, 70) are left over
+  // from an older numbering of their menus, and made those two stages look as if they were said to either side.
+  const liveSources = sources.filter((s) => runs(s.from) && (!s.dial || answerOffered(s.dial, s.info)));
 
   // Transitive effects of a started script: [{ op, ref, args, via: [...], line, self }].
   // An implicit-target effect of a script started as `x->StartScript S` acts on x; one started by

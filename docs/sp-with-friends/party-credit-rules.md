@@ -21,7 +21,7 @@ order" keeps the Log column and the order true.
 | 2 | Not behind | - | OT3-90/91 | member not on the quest, at the stage or past it | - |
 | 3 | Ending to ending | `choice` | 093, 094 | member already finished on one ending, stage is another ending; not when the scanner's `chains` say the first goes on to the second (BM_WolfGiver 110 -> 120) | 919 finishing, 146 chain links |
 | 4 | Ending choice, other answer, a death | `choice` | 093, 094, 505 | a finishing stage that is a choice (different story-global values, or an answer of a dialogue Choice), or that needs somebody dead whom a lower ending does not (TT_CuringTouch 200: the patient died in the writer's world); member on one answer of a Choice group, stage is another answer | 192, 69 of them listed by a death; 136 quests with groups |
-| 5 | The other side | `side` | 1272 | a stage every line of which is said to one side of a choice only (Raven Rock, `ColonySide`: CO_10 110 is Carnius's), to a member who is not on that side | 42 |
+| 5 | The other side | `side` | 1272, 1854 | a stage every line of which is said to one side of a choice only (Raven Rock, `ColonySide`: CO_10 110 is Carnius's), to a member who is not on that side | 44 |
 | 6 | Dream | `dream` | 108 | a stage written only by a sleep (GetPCSleep) script | 8 |
 | 7 | Body state | `body` | 110 | a stage written only behind the writer's own PCVampire/PCWerewolf | 58 |
 | 8 | Journey, vow, own engine | `journey` | 111, 501, 467 | a stage every writer of which moves the player; a vow the greeting of any NPC breaks (TT_SanctusShrine 20); one that starts a quest script credit cannot start for the friend (KarrodMovement) or waits on a local the writer's answer set (CO_Estate 40) | 23 |
