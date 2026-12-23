@@ -1451,6 +1451,10 @@ function quests.onNpcActivate(obj, actor)
     -- lock until the looter left the cell, and everyone else was told "talking to <them>".
     local okDead, dead = pcall(types.Actor.isDead, obj)
     if okDead and dead then return end
+    -- Finding 2414: a werewolf talks to nobody (Npc::activate, Creature::activate refuse with a growl). Asked for first, the
+    -- conversation was granted: no window came, and the one clicked stood still for three seconds, also in the middle of a flight.
+    local okW, wolf = pcall(function() return types.NPC.isWerewolf(player) end)
+    if okW and wolf == true then return end
     if lockAllowOnce == obj.id then
         lockAllowOnce = nil
         return -- granted: let the engine open the dialogue window

@@ -4292,6 +4292,39 @@ do
   local n = 0
   for _, line in ipairs(env.calls.prints) do if line:find('dialogue lock: @0x99 (almalexia) has no address', 1, true) then n = n + 1 end end
   check('the lockless pass is said once per object', n == 1, tostring(n))
+  -- finding 2414: a werewolf talks to nobody: the game says so itself, and no conversation is asked for
+  local wasWolf = env.types.NPC.isWerewolf
+  env.types.NPC.isWerewolf = function(o) return o == player end
+  local other = { id = '0x2003846', recordId = 'fedris hler', contentFile = 'tribunal.esm', isValid = function() return true end }
+  check("finding 2414: a werewolf's click on somebody goes to the game", quests.onNpcActivate(other, player) == nil)
+  check('finding 2414: and no conversation is asked for', #locks() == 1, tostring(#locks()))
+  -- a quest lets a werewolf talk by a script's ForceGreeting only (the Bloodmoon hunt): that conversation is asked for as before
+  local hunter = { id = '0x3001', recordId = 'carius', contentFile = 'bloodmoon.esm', isValid = function() return true end }
+  quests.onDialogueForced(hunter)
+  check('finding 2414: a werewolf whom a script makes somebody speak to has the conversation', #locks() == 2 and locks()[2].ref == hunter and locks()[2].want == true
+    and locks()[2].forced == true, tostring(#locks()))
+  quests.handlers.MP_DialogueLockResult({ ref = hunter, granted = false })
+  -- turned back this moment: the first click counts, and the grant opens the window
+  env.types.NPC.isWerewolf = function() return false end
+  local opened = 0
+  other.activateBy = function() if quests.onNpcActivate(other, player) == nil then opened = opened + 1 end end
+  check('finding 2414: turned back a moment ago, the first click asks', quests.onNpcActivate(other, player) == false and #locks() == 3 and locks()[3].ref == other, tostring(#locks()))
+  quests.handlers.MP_DialogueLockResult({ ref = other, granted = true })
+  check('finding 2414: and the grant opens the window', opened == 1, tostring(opened))
+  -- never a werewolf, and an engine that cannot say
+  for i, says in ipairs({ function() return false end, function() error('no such thing') end }) do
+    env.types.NPC.isWerewolf = says
+    local who = { id = '0x40' .. i, recordId = 'somebody', contentFile = 'morrowind.esm', isValid = function() return true end }
+    local before = #locks()
+    check('finding 2414: no werewolf: the first click asks (' .. i .. ')', quests.onNpcActivate(who, player) == false and #locks() == before + 1
+      and locks()[before + 1].ref == who, tostring(#locks()))
+    quests.handlers.MP_DialogueLockResult({ ref = who, granted = false })
+  end
+  env.types.NPC.isWerewolf = wasWolf
+  for _, c in ipairs({ 'npc', 'creature' }) do
+    local src = io.open('./openmw/apps/openmw/mwclass/' .. c .. '.cpp'):read('*a'):match('::activate%(.-\n    }\n') or ''
+    check('finding 2414: the game still refuses it: ' .. c, src:find('sWerewolfRefusal', 1, true) ~= nil)
+  end
 end
 package.loaded['scripts.mp.variants'] = nil
 
