@@ -48,7 +48,7 @@ They lie in `~/opentes3-work/gfx-diffs-combined/`. All need an engine build, non
 | **No glow on a caster's hands, and only the first casting picture of a spell with several effects** (left over from finding 538) | friends and enemies on your screen; your own cast is right | OT3-2681, `ot3-2681-cast-hands.diff` (client Lua) | a friend casts any spell |
 
 **How a summon is recognised.** The client is only told "a creature was placed" and "a creature is gone". *Counted* in the three ESMs: the Summon effects make 19 creatures with records of
-their own. None is placed in a cell or stands in a levelled list; three are named by scripts, which only look for them. So the record alone tells. Two of the 22 settings
+their own. None is placed in a cell or stands in a levelled list; no script and no line of dialogue creates one (two scripts ask for the souls of three of them in gems). So the record alone tells. Two of the 22 settings
 (`sMagicCreature04ID`, `05ID`) name no creature.
 
 **What the drafts leave.** One that was there before you came gets no flash. When two players' quest worlds meet or part, a summon that appears or goes for that reason does flash.
@@ -106,4 +106,4 @@ The water of Mournhold's five open-air cells; textures that repeat although they
 
 ## The tools
 
-`~/opentes3-work/gfx-diffs-combined/tools-pass333/`: readers for ESM, NIF and KF files, and one script for each count above. `tools-pass334/`: `summons.py` (who is a summon), `looks.py` (races, vampire heads, first-person hands, wolf parts, scripts that change the moon or the form).
+`~/opentes3-work/gfx-diffs-combined/tools-pass333/`: readers for ESM, NIF and KF files, and one script for each count above. `tools-pass334/`: `summons.py`, `summon_scripts.py` (who is a summon), `looks.py` (races, vampire heads, first-person hands, wolf parts, scripts that change the moon or the form).
