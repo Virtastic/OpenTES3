@@ -37,6 +37,8 @@
 //    an admitted entry counts against the budget the moment it is placed, and an entry into an
 //    area someone already stands in is "held" before the peer has claimed it.
 //
+// Finding 2152: the wait had no end and no name in the log (ValveWaiters below; [simPeer] admitMaxWaitMin, /live admit*).
+//
 // Both thresholds 0 (the default) = off: the world behaves exactly as before.
 
 import { isChargenCell, parseExterior } from './movement';
@@ -176,4 +178,65 @@ export class SimAdmission {
 
   /** Regions currently busy (for /status and the metrics gauge). */
   busyRegions(): string[] { return [...this.busy.keys()]; }
+}
+
+interface Waiter { name: string; cellKey: string | null; since: number; last: number }
+
+/**
+ * Finding 2152: WHO WAITS AT THE VALVE, AND SINCE WHEN. Nobody inside is ever sent away and everybody inside may walk on into a
+ * new area, so on a full evening the peer stays over its budget for hours. Whoever comes back to a character that stands in a
+ * lonely place was then refused every few seconds with "in a moment", with no end, while a new character always got in; and
+ * the log had one line a minute that named nobody.
+ *
+ * Each dial of the wait is a new session, so the row is the character's: made by the first refusal, gone when they are in or
+ * have not dialled for GONE_MS (a hidden tab dials once a minute).
+ *
+ * `letIn` is the end of the wait ([simPeer] admitMaxWaitMin, 0 = none): whoever has waited that long comes in although the peer
+ * is busy, the longest wait first and one every LET_IN_EVERY_MS, so the world never pays for all of them at once.
+ */
+export class ValveWaiters {
+  static readonly GONE_MS = 180_000;
+  static readonly LET_IN_EVERY_MS = 30_000;
+  /** Heard from this lately = still dialling (every 4 to 8 s): who has closed the page holds nobody up. */
+  static readonly DIALS_MS = 20_000;
+  private readonly rows = new Map<string, Waiter>();
+  private lastLetIn = -Infinity;
+
+  /** Refused at `now`. True = a new wait (worth a line in the log). */
+  refused(charId: string, name: string, cellKey: string | undefined, now: number): boolean {
+    this.prune(now);
+    const r = this.rows.get(charId);
+    if (r) { r.last = now; r.cellKey = cellKey ?? null; return false; }
+    this.rows.set(charId, { name, cellKey: cellKey ?? null, since: now, last: now });
+    return true;
+  }
+
+  /** They are in: how long they had waited (ms), undefined = they had not. */
+  entered(charId: string, now: number): number | undefined {
+    this.prune(now);
+    const r = this.rows.get(charId);
+    this.rows.delete(charId);
+    return r && now - r.since;
+  }
+
+  /** Has `charId` waited `maxWaitMs`, and is it their turn? True takes the turn. */
+  letIn(charId: string, maxWaitMs: number, now: number): boolean {
+    this.prune(now);
+    const r = this.rows.get(charId);
+    if (!r || maxWaitMs <= 0 || now - r.since < maxWaitMs || now - this.lastLetIn < ValveWaiters.LET_IN_EVERY_MS) return false;
+    for (const o of this.rows.values()) if (o.since < r.since && now - o.last <= ValveWaiters.DIALS_MS) return false;
+    this.lastLetIn = now;
+    return true;
+  }
+
+  /** Who waits now, the longest first. */
+  list(now: number): { name: string; cellKey: string | null; waitedSec: number }[] {
+    this.prune(now);
+    return [...this.rows.values()].sort((a, b) => a.since - b.since)
+      .map((r) => ({ name: r.name, cellKey: r.cellKey, waitedSec: Math.round((now - r.since) / 1000) }));
+  }
+
+  private prune(now: number): void {
+    for (const [k, r] of this.rows) if (now - r.last > ValveWaiters.GONE_MS) this.rows.delete(k);
+  }
 }

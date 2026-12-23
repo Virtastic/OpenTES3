@@ -1522,6 +1522,10 @@ ringMargin = 0
 # omwmp_sim_busy_refused_total{why}, log sim.busy_refused (at most once a minute).
 admitHeldCellsPerPeer = 0
 admitMinSimReal = 0
+# Finding 2152: people inside walk on into new areas, so a full evening can stay over the budget for hours, and whoever comes back
+# to a character in a lonely place waits just as long (log sim.valve_waits, sim.valve_in; the dashboard's /live shows who). With
+# this set, whoever has waited that many minutes comes in all the same, the longest wait first, one every 30 s. 0 = off (default).
+admitMaxWaitMin = 0
 idleReapMs = 120000               # shut down a peer whose region has had no players this long
 # A cold peer loading Tamriel Rebuilt takes minutes, and cold starts are serialised: at 120 s
 # the sweeper SIGKILLed it mid-load and left the cell unsimulated. Failure is still non-fatal.

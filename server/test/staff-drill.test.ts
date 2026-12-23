@@ -328,6 +328,20 @@ test('live: the owner changes max players, registration and probation hours in m
   assert.equal(row?.fields?.before, 30);
 });
 
+test('live: finding 2152: the owner sees who waits for a new area, and lets them in without a restart', async () => {
+  const cfg = { server: { maxPlayers: 256 }, login: { allowRegistration: true }, limits: { probationHours: 0 }, simPeer: { admitHeldCellsPerPeer: 72 } as { admitHeldCellsPerPeer?: number; admitMaxWaitMin?: number } };
+  const x = staffRig({ liveConfig: cfg, valve: { waiting: () => [{ name: 'Bo', cellKey: '20,20', waitedSec: 1_510 }, { name: 'Cy', cellKey: null, waitedSec: 5 }] } });
+  const owner = { ...x.staff, rank: 3 } as Player;
+  assert.equal((await x.admin.execRec(owner, 'live', [])).message, 'Live: maxPlayers 256, registration open, probationHours 0, admitCells 72, admitMaxWaitMin 0.'
+    + ' 2 waiting because their place would be a new area: Bo (20,20, 25 min), Cy (no place yet, 0 min).');
+  assert.equal((await x.admin.execRec(owner, 'live', ['admitMaxWaitMin', '15'])).outcome, 'ok');
+  assert.equal((await x.admin.execRec(owner, 'live', ['admitCells', '100'])).outcome, 'ok');
+  assert.deepEqual(cfg.simPeer, { admitHeldCellsPerPeer: 100, admitMaxWaitMin: 15 });
+  for (const bad of [undefined, '-1', 'x', '1.5']) assert.equal((await x.admin.execRec(owner, 'live', ['admitCells', ...(bad ? [bad] : [])])).outcome, 'error', String(bad));
+  const off = staffRig({ liveConfig: { ...cfg, simPeer: {} } });
+  assert.notEqual((await off.admin.execRec(owner, 'live', ['admitCells', '100'])).outcome, 'ok', 'off at boot: a restart');
+});
+
 // ----------------------------------------------------------------------------- 7. griefing
 
 import { PvpConsent } from '../src/core/pvp-consent';

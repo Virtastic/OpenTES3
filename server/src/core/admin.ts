@@ -155,7 +155,10 @@ interface AdminCtx {
   // OT3-159: consent PvP (pvp-consent.ts).
   pvp?: { staffEnd(p: Player): { duel: boolean; flag: boolean } };
   // OT3-159: the in-memory config every reader of these keys reads at use time (/live).
-  liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number }; rules?: { downed?: boolean } };
+  liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number }; rules?: { downed?: boolean };
+    simPeer?: { admitHeldCellsPerPeer?: number; admitMaxWaitMin?: number } };
+  // Finding 2152: who waits at the admission valve (core/simadmit.ts). Absent = it was off at boot.
+  valve?: { waiting(): { name: string; cellKey: string | null; waitedSec: number }[] };
   // OT3-323: `/live rules.downed`. Present only when the Downed module was built at boot.
   downedSwitch?: { resolveAll(byName: string): { revived: string[]; parked: number; owed: number } };
   // OT3-323: staff replace an account's public handle live (accounts.ts staffSetUsername, then
@@ -1471,16 +1474,19 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   // guarded, see below). Everything else needs the settings page and a restart.
   live: {
     minRank: 3,
-    usage: '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live rules.downed on|off',
-    help: 'show or change, until the next restart, the max players, in-world registration, probation hours and downed (owner)',
+    usage: '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live admitCells <n> | /live admitMaxWaitMin <min> | /live rules.downed on|off',
+    help: 'show or change, until the next restart, the max players, in-world registration, probation hours, who waits for a new area (admitCells, admitMaxWaitMin) and downed (owner)',
     run(ctx, actor, args, rec) {
       const c = ctx.liveConfig;
       if (!c) return rec.no('unavailable', 'Live settings are not available here.');
       const now = () => `maxPlayers ${c.server.maxPlayers}, registration ${c.login.allowRegistration ? 'open' : 'closed'}, probationHours ${c.limits.probationHours}`
+        + (ctx.valve ? `, admitCells ${c.simPeer?.admitHeldCellsPerPeer ?? 0}, admitMaxWaitMin ${c.simPeer?.admitMaxWaitMin ?? 0}` : '')
         + (c.rules ? `, rules.downed ${c.rules.downed === true ? 'on' : 'off'}` : '');
+      const wait = ctx.valve?.waiting() ?? []; // finding 2152: nobody could see who waits for a new area
       const [key, raw] = args;
-      if (key === undefined) return `Live: ${now()}.`;
-      const use = '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live rules.downed on|off';
+      if (key === undefined) return `Live: ${now()}.` + (wait.length === 0 ? '' : ` ${wait.length} waiting because their place would be a new area: `
+        + `${wait.slice(0, 10).map((w) => `${w.name} (${w.cellKey ?? 'no place yet'}, ${Math.floor(w.waitedSec / 60)} min)`).join(', ')}${wait.length > 10 ? ', ...' : ''}.`);
+      const use = '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live admitCells <n> | /live admitMaxWaitMin <min> | /live rules.downed on|off';
       let extra = '';
       rec.targetKey = `live:${key}`;
       let before: unknown;
@@ -1495,6 +1501,13 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         const h = Number(raw);
         if (!Number.isFinite(h) || h < 0 || h > 24 * 30) return usage(rec, use);
         before = c.limits.probationHours; c.limits.probationHours = h;
+      } else if ((key === 'admitCells' || key === 'admitMaxWaitMin') && c.simPeer) {
+        if (!ctx.valve) return rec.no('unavailable', 'The valve was off at boot: it needs the Settings page and a restart.');
+        const n = Number(raw), field = key === 'admitCells' ? 'admitHeldCellsPerPeer' : 'admitMaxWaitMin';
+        if (raw === undefined || !Number.isInteger(n) || n < 0 || n > 10_000) return usage(rec, use);
+        before = c.simPeer[field] ?? 0; c.simPeer[field] = n;
+        extra = key === 'admitCells' ? ' Each new area slows everybody a little: watch sim/real. 0 = no limit on areas (a slow world still makes them wait).'
+          : ' Who has waited that long comes in although the world is busy, one every 30 s. 0 = they wait until there is room.';
       } else if (key === 'rules.downed' && c.rules) {
         // OT3-323: OFF resolves every down now (all stood up, parked downs dropped) and later
         // deaths take the plain path (the plugins read the rule at use time). ON only when the
@@ -1524,7 +1537,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       audit(rec, actor, 'live', { key, before, after: raw });
       return `Changed ${key} from ${String(before)} to ${raw} until the next restart (save it in Settings to keep it). Now: ${now()}.`
         + (key === 'probationHours' ? ' Applies at each player\'s next login.' : key === 'maxPlayers' ? ' Players already in stay in.'
-          : key === 'rules.downed' ? extra : ' Covers sign-up inside the game connection; a gateway front door has its own [login] setting.');
+          : extra ? extra : ' Covers sign-up inside the game connection; a gateway front door has its own [login] setting.');
     },
   },
   // OT3-323: restart with a warning. Broadcast countdown, joins refused in the last 30 s, then the

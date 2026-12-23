@@ -14,6 +14,7 @@ The answer appears under "Output", on top. Every press is in **Audit**. Each lin
 | "He insults, blocks, follows us" | **Reports**: **(new)** place and the chat before it, find, take, close. **(now)** `reports` shows them, `triage <number> close` closes. More chat: `chatlog <name> 60`. Then, one after the other: **mute**, **kick**, **ban** |
 | "He is back with another account" | `logins <name>`: accounts from the same address. Ban that one too. IP-ban also shuts out the whole household |
 | "The world is full" | They wait in line with a number, and come in by themselves. More room: `live maxPlayers <n>`, until the next restart |
+| "It says the world is busy, for ages" | **(new)** `live` shows who waits, where and how long. `live admitMaxWaitMin 15` ends it: "When a limit bites", first line |
 | "It lags" | **Map**: `sim/real` 0.9 or more is good. Under it: `live maxPlayers <those here now>`. Nobody is sent away, newcomers wait. Then docs/RELEASE-2026-12-25.md 5.7 |
 | Somebody stands about for hours | Leave them; nobody is sent away for it. Is the world full: **kick**, they can come back |
 | Everybody must know something | **Broadcasts & maintenance**, Send to everyone. It stands in everybody's chat |
@@ -252,6 +253,42 @@ server without an engine) or "estimate". Where nothing else is said the count is
 | Unreadable message, or an error of the server on one message | the first one | none known. A connection comes back by itself |
 | Same address | 8 connections; 5 sign-ins by password a minute, tickets apart | more than eight people in one household or café: the ninth is refused |
 | Idle (`afkKickMin`) | off | none |
+
+## When a limit bites (2026-12-23)
+
+One line for each limit that a full world can reach. "Log" is the event's name in the world's log; `deploy/ops/night-watch.sh` counts most of them once a
+minute ("limits: 2 phase.fork_capped, 1 RATE"). How near a full night comes is counted or read from the code, not played, unless it says so.
+
+| Log | Limit, and how near | What it means for the one too many | Do |
+|---|---|---|---|
+| `sim.busy_refused` (once a minute), `sim.valve_waits` (**name, place**), `sim.valve_in` (how long) | 72 simulated cells, or speed under 0.9. **Reached on any full evening:** a player alone outdoors is 9 cells, so eight lonely places fill it | whoever comes back to a character where nobody stands waits before the world, "The world is busy right now", and dials again every 4 to 8 s. Nothing is lost. Who goes where somebody stands, a new character, staff: always in. People inside are never sent away, so it can last for hours (finding 2152) | `live` shows who waits, where and how long. Speed 0.95 or more: `live admitCells 100`. To end long waits at any speed: `live admitMaxWaitMin 15` (then one every 30 s comes in). Both until the next restart. `live admitCells 72`, `live admitMaxWaitMin 0` undo it. With several simulators (`[simPeer.cluster]`, not used here) `admitCells` changes only who is let in, not how places are shared out |
+| `world.minute` (`waiting`) | 256 players | a number in line, let in by themselves in the order they came; a dropped player's place is kept for two minutes | nothing, or `live maxPlayers <n>` |
+| `sim.joins_held` | only with `holdJoinsSimReal` or `holdJoinsLoopMs` on | newcomers get a number in line | nothing: it opens by itself |
+| `phase.capped` | 24 private worlds in a cell (12 for "somebody is dead for me", 18 for "my quest person stands here", 24 for fights and escorts). Seyda Neen with 256 people there and 40 of 100 killers: 9 wait; 100 people: 1. Balmora: nobody | their screen does not change. Somebody dead for them can be bumped into; a quest **enemy** only for them stands still. Ends when somebody leaves or logs out (about a second) | `phases` shows who waits. Ask them to wait or come back later. Not while they are in a fight |
+| `phase.capped` with `regionPhases` near 240 | 240 private worlds in all (160 / 200 / 240 by the same three kinds) | the same | the same |
+| `phase.fork_capped` (`cell_full`, `budget`) | 16 private copies of people in a cell, fights and quest people together. Counted at most: 14 in Raven Rock if all 256 stand there with long stories; 2 to 5 on a first evening | the first blow on a townsperson does nothing, "Too many stories are unfolding here; try again shortly." The person is untouched, nothing is on their record | nothing: free as soon as one of the sixteen fights is over |
+| `phase.escort_capped` | the same 24 and 16 | "come with me" does not start, or waits; tried again by itself when a place is free | nothing |
+| `phase.variant_refused`, `relocated` | the same 16 | a quest person moved for them alone stands still and does not answer until a place is free (finding 2154) | ask them to wait, or to come back when it is emptier |
+| `phase.facts_full` | 2048 cells a character; 256 and more things in a cell. The whole game fills 1,050 | **a quest step is lost** | must not happen. Note the name and the line, call the **MAINTAINER** |
+| `world.cell_map_full`, `memberVars` | 2000 script values in a place | the next new value there is not kept: after a restart of the simulator that script begins from its start. | note the place. If a quest there stops: `quest <name>` |
+| `world.cell_state_trimmed` | 60,000 parts in what is sent of a place | what does not fit is missing for whoever enters: loose things first | note the place; cleaning it up helps |
+| `quest.char_member_vars_full`, `quest.script_vars_full` | 4000 script values and 64 running scripts of one character | the next new value of theirs is not kept over a login | note the name; call the **MAINTAINER** |
+| `world.litter_expired` | 100 dropped things an account and 500 in all in a cell. 100 people in one place: five things each | **the oldest dropped thing goes**, first from whoever has the most there. The owner is told if it was theirs by their own drop | tell people to use a chest or their own house. `restoreitem` if it was a quest thing |
+| `world.cell_full`, `object.place_rate` | 2000 things in a cell; 120 drops a minute a player | the drop is refused and stays in the pack, with a line that says why | nothing |
+| `world.container_full` | 512 different things in one chest or at one merchant | the thing stays in the pack; a sale is not paid. Merchants throw out what players sold after one to two game days | another merchant |
+| `object.actor_spawn_refused` | 10 creatures a script places in a minute, a player | the enemy or helper does not come | come back to the place; else note the quest |
+| `world.script_order_dropped`, `rate` | see the table above | an actor does not do what a script says | note script and name |
+| `quest.dropped`, `rate` | 20 script values a second, 200 at once; 4 door scripts, 2 talks a second | that one is lost; our page stays under it | the same name again and again: a modified page, look at the account |
+| `conn.disconnect`, `RATE` (`conn.byte_budget_exceeded`, `conn.cell_load_flood`) | 60 messages a second for 3 s; 64 KB a second, 256 KB at once; 30 refused rooms in a minute | thrown out with "The game sent too much at once"; reload brings them back where they were | one name now and then: nothing. Many names in one minute: the server stood still, look at the speed |
+| `conn.disconnect`, `BACKLOG` | 1 MB waiting for one player | their line or tab is too slow; comes back by itself | nothing |
+| `conn.ip_cap_refused` | 8 connections from one address | the ninth person of a household waits and is let in when one leaves | `[limits] maxConnsPerIp`, needs a restart |
+| `conn.auth_failed`, `RATE` | 5 sign-ins with a password a minute from one address; with Google or Discord 60 | "wait" and try again | nothing |
+| `auth.invite_locked` | 20 invite codes an hour for the whole server, right ones too (only with `requireInvite`) | cannot make an account until the hour moves on | open sign-up, or let them wait |
+| `chat.rate_limited` | 5 lines a second, 20 at once | told so; the line is not sent | nothing |
+| `conn.move_refused` | 12,000 units a second | a step back | the same name all the time: look at the account |
+| `records.dropped` | 1,000 self-made things an account, 50,000 in all; unused ones make room | the new potion or enchantment is refused | note the name |
+
+Trades have no limit a crowd shares: 12 different things in one trade, three people who ask the same person at once, the fourth is told so.
 
 ## Metrics to save at the end (`GET /metrics`, bearer `[metrics] token`; or `GET /admin/api/metrics`)
 

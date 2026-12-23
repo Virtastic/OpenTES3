@@ -302,7 +302,7 @@ export interface ServerCtx {
   restartRefusal?(): string | undefined;
   /** OT3-308: the sim admission valve (core/simadmit.ts): the SERVER_FULL detail to refuse an entry
    *  into `cellKey` with (undefined = admit). Absent = valve off. */
-  simAdmit?(cellKey: string | undefined, rank: number): string | undefined;
+  simAdmit?(cellKey: string | undefined, rank: number, who?: { charId: string; name: string }): string | undefined;
   /** OT3-278 (tables): the table set does not fit the world: the SHUTDOWN detail for a joiner. */
   tablesRefusal?(): string | undefined;
   /** OT3-503 (layers, off by default): take this account's lease for this layer. undefined =
@@ -2364,7 +2364,7 @@ export class Connection implements Peer {
     // that placed themselves in far cells (the spread100 soak) was never judged at all.
     if (this.admitAtPlacement) {
       this.admitAtPlacement = false;
-      const busy = player.bot ? undefined : this.ctx.simAdmit?.(cellKey, player.rank);
+      const busy = player.bot ? undefined : this.ctx.simAdmit?.(cellKey, player.rank, player);
       if (busy !== undefined) { this.refundQueued(); this.disconnect('SERVER_FULL', busy); return; }
     }
     const oldCell = player.cellKey;
@@ -3562,7 +3562,7 @@ export class Connection implements Peer {
       // bot's or a lost position's can be anywhere), and it is judged when it comes.
       if (at === undefined && this.ctx.simAdmit) this.admitAtPlacement = true;
       else {
-        const busy = this.ctx.simAdmit?.(at, this.player.rank);
+        const busy = this.ctx.simAdmit?.(at, this.player.rank, this.player);
         if (busy !== undefined) { this.refuseEnterBusy(busy, at); return; }
       }
     }

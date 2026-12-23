@@ -10019,6 +10019,7 @@ export class WorldState {
         return;
       }
       if (!item && view.items.length >= MAX_CONTAINER_ENTRIES) {
+        log('info', 'world.container_full', { cellKey, key: ref.key, by: player.name, itemId, cap: MAX_CONTAINER_ENTRIES, merchant: cont.gold !== undefined });
         reply(false, 'full', view.stateSeq);
         return;
       }

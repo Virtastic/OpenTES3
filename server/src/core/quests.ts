@@ -1302,7 +1302,10 @@ export class Quests {
     if (Object.keys(clean).length === 0) return;
     this.ctx.players.update(player.charId, (d) => {
       const all = (d.scriptVars ??= {});
-      if (!all[id] && Object.keys(all).length >= MAX_SCRIPT_VAR_SCRIPTS) return;
+      if (!all[id] && Object.keys(all).length >= MAX_SCRIPT_VAR_SCRIPTS) {
+        log('warn', 'quest.script_vars_full', { from: player.name, script: id, cap: MAX_SCRIPT_VAR_SCRIPTS });
+        return;
+      }
       const mine = (all[id] ??= {});
       for (const [k, v] of Object.entries(clean)) {
         if (!(k in mine) && Object.keys(mine).length >= MAX_SCRIPT_VARS) continue;

@@ -139,3 +139,13 @@ test('OT3-3277: it only reads: no docker but `docker logs`, and no temporary fil
   assert.deepEqual([...code.matchAll(/\bdocker (?!does)(\S+)/g)].map((m) => m[1]), ['logs']);
   assert.doesNotMatch(code, /<<<|<<\s*\w|mktemp|\/tmp|\btee\b|>\s*["$/\w]/);
 });
+
+test('finding 2152: the limits that bit since the last look, and who waits before a quiet place', { skip }, () => {
+  const l = (event: string, rest = ''): string => `{"ts":"x","level":"warn","event":"${event}","player":"Nerevar"${rest}}`;
+  const valve = (n: number, min: number): string => minute(0.95).replace('"simReal"', `"atValve":${n},"valveMin":${min},"simReal"`);
+  const out = watch([[l('phase.fork_capped'), l('phase.fork_capped'), l('conn.disconnect', ',"code":"RATE","detail":"x"'), l('conn.disconnect', ',"code":"SHUTDOWN"'), chat, valve(2, 3)], [valve(3, 25)], [minute(1)]], [9000, 9000, 9000]);
+  assert.match(out[0]!, /backup \? min ago, 2 at the valve \(3 min\), limits: 2 phase\.fork_capped, 1 RATE \| ok$/);
+  assert.match(out[1]!, /3 at the valve \(25 min\) \| look again: 3 wait before a quiet place, one for 25 min: \/live$/);
+  assert.match(out[2]!, /min ago \| ok$/);
+  assert.doesNotMatch(out.join('\n'), /Nerevar/);
+});

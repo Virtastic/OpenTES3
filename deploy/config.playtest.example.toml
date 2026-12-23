@@ -148,6 +148,9 @@ maxPlayers = 256
 # reconnects always get in. One peer, no cluster (below).
 admitHeldCellsPerPeer = 72
 admitMinSimReal = 0.9
+# Finding 2152: how long somebody may be kept waiting there, in minutes; then they come in although it is busy, one every 30 s.
+# Off until the maintainer switches it on. At once, without a restart: /live admitMaxWaitMin 15 (and /live admitCells 100).
+# admitMaxWaitMin = 15
 # OT3-698 far-actor AI (off until a soak measures it): actors farther than farAiDistance from every
 # player body, doing only ambient AI (standing, wandering), run their AI every farAiEvery-th frame.
 # farAi = true

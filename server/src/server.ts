@@ -165,7 +165,7 @@ import { CombatStats } from './core/combatstats';
 import { parseCliffStand, packageLabel } from './core/cliffstands';
 import { SkyFall, SKYFALL_ACTOR, SKYFALL_CELL, SKYFALL_PLATFORM } from './core/skyfall';
 import { SimHealth } from './core/simhealth';
-import { SimAdmission, SIM_ADMIT_DEFAULTS, projectHeld, footprint } from './core/simadmit';
+import { SimAdmission, SIM_ADMIT_DEFAULTS, ValveWaiters, projectHeld, footprint } from './core/simadmit';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer, type CellOwnership } from './peers/regions';
@@ -639,6 +639,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     get escorts() { return escorts; }, // OT3-323
     refs: world,
     liveConfig: config,
+    get valve() { return ctx.simAdmit ? { waiting: () => valveWaiters.list(Date.now()) } : undefined; }, // finding 2152
     partyOf: (id) => api.partyOnline?.(id) ?? [],
     // OT3-503 slice 4: /layer (status, where, move, drain). Only with [gateway.layers] on.
     ...(layerGuard && layerLeases ? { layers: {
@@ -1613,6 +1614,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   (loopTick as { unref?: () => void }).unref?.();
   const loopHold = new LoopHold(config.server.holdJoinsLoopMs), stopLoopHold = loopHold.watch(() => roster.humanCount); // finding 1026
   const simHold = new SimHold(config.server.holdJoinsSimReal, HOLD_WINDOW_MS); // finding 1038
+  const valveWaiters = new ValveWaiters(); // finding 2152
   castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
   castCheck.isFree = (id) => contentTable.castsFree(id);
   progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
@@ -5139,9 +5141,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // admitMinSimReal is set). An entry that would make a busy peer load a new grid waits in the
   // client's SERVER_FULL redial loop; an entry into a cell already held always gets in.
   const simAdmission = new SimAdmission({
-    ...SIM_ADMIT_DEFAULTS,
-    heldCellsPerPeer: config.simPeer.admitHeldCellsPerPeer ?? 0,
-    minSimReal: config.simPeer.admitMinSimReal ?? 0,
+    windowMs: SIM_ADMIT_DEFAULTS.windowMs, // read at each entry: /live admitCells (finding 2152)
+    get heldCellsPerPeer() { return config.simPeer.admitHeldCellsPerPeer ?? 0; },
+    get minSimReal() { return config.simPeer.admitMinSimReal ?? 0; },
   });
   let lastAdmitLog = 0;
   // OT3-501: the valve admits an entry into an unheld cell because SOME slot has room, so the
@@ -5150,7 +5152,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-705: the scheduler places and relieves by the valve's own unit (held cells per slot).
   if (cluster) cluster.cellBudget = Math.max(0, config.simPeer.admitHeldCellsPerPeer ?? 0);
   if (simAdmission.enabled) {
-    ctx.simAdmit = (cellKey, rank) => {
+    ctx.simAdmit = (cellKey, rank, who) => {
       const now = Date.now();
       const live = regionMap.ids.filter((r) => regionHasPeer(r));
       // A static region map knows the cell's region without side effects, and so does a cluster
@@ -5187,16 +5189,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         cellKey, rank, loads, held,
         ...(!cluster && region !== undefined && live.includes(region) ? { region } : {}),
       });
-      if (v.ok) {
+      const late = !v.ok && who !== undefined && valveWaiters.letIn(who.charId, (config.simPeer.admitMaxWaitMin ?? 0) * 60_000, now);
+      if (v.ok || late) {
+        const waited = who === undefined ? undefined : valveWaiters.entered(who.charId, now);
+        if (waited !== undefined) log('info', 'sim.valve_in', { player: who!.name, cellKey: cellKey ?? null, waitedSec: Math.round(waited / 1000), why: late ? 'max_wait' : 'room' });
         // Counted at once, so the next entry of a burst (before any pass) sees this one.
         if (cluster && cellKey !== undefined) cluster.place(cellKey);
         return undefined;
       }
       metrics.simBusyRefused.inc({ why: v.why });
+      if (who !== undefined && valveWaiters.refused(who.charId, who.name, cellKey, now)) log('info', 'sim.valve_waits', { player: who.name, cellKey: cellKey ?? null, why: v.why });
       if (now - lastAdmitLog >= 60_000) {
         lastAdmitLog = now;
         log('warn', 'sim.busy_refused', { region: v.region, why: v.why, cellKey: cellKey ?? null,
-          busy: simAdmission.busyRegions(), loads: loads.map((l) => ({ r: l.region, cells: l.heldCells, sr: l.recent?.simReal ?? null })) });
+          waiting: valveWaiters.list(now).length, longestSec: valveWaiters.list(now)[0]?.waitedSec ?? 0, busy: simAdmission.busyRegions(), loads: loads.map((l) => ({ r: l.region, cells: l.heldCells, sr: l.recent?.simReal ?? null })) });
       }
       return v.detail;
     };
@@ -5212,7 +5218,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     return { region, ...(peer ? { peerId: peer.id } : {}), ...(recent && rtOf(region).claimed.size > 0 ? { recent } : {}) };
   });
   // Finding 1817: the world's speed, its players and this loop, once a minute in the log.
-  const stopMinuteLine = startMinuteLine(() => ({ players: roster.humanCount, waiting: ctx.worldLine.waiting(),
+  const stopMinuteLine = startMinuteLine(() => ({ players: roster.humanCount, waiting: ctx.worldLine.waiting(), valve: valveWaiters.list(Date.now()).map((w) => w.waitedSec),
     simReal: simSpeeds().flatMap((r) => (r.recent ? [r.recent.simReal] : [])) }));
   const simHoldTick = config.server.holdJoinsSimReal > 0
     ? guardedInterval('sim.hold', () => simHold.look(simSpeeds(), roster.humanCount, ctx.worldLine.waiting()), HOLD_WINDOW_MS) : undefined;

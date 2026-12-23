@@ -135,6 +135,9 @@ export interface Config {
     admitHeldCellsPerPeer?: number;
     /** OT3-308: a peer whose sim/real over the last 30 s is under this is BUSY (same refusal). 0 = off. */
     admitMinSimReal?: number;
+    /** Finding 2152: whoever has waited at the valve this many minutes comes in although the peer is busy, one every 30 s.
+     *  0 (default) = they wait until there is room. */
+    admitMaxWaitMin?: number;
     slowRestartFrameP99Ms?: number;
     slowRestartAfterSec?: number;
     slowRestartStartGraceSec?: number;
@@ -1292,6 +1295,7 @@ function validate(t: Tree): Config {
         : fail('[simPeer] admitHeldCellsPerPeer', 'a whole number of cells >= 0 (0 = off)')))(optNum(t, 'simPeer', 'admitHeldCellsPerPeer', 0)),
       admitMinSimReal: ((v: number) => (Number.isFinite(v) && v >= 0 && v < 1 ? v
         : fail('[simPeer] admitMinSimReal', 'a ratio 0 <= x < 1 (0 = off)')))(optNum(t, 'simPeer', 'admitMinSimReal', 0)),
+      admitMaxWaitMin: optNonNeg(t, 'simPeer', 'admitMaxWaitMin', 0),
       slowRestartFrameP99Ms: optNum(t, 'simPeer', 'slowRestartFrameP99Ms', 2000),
       slowRestartAfterSec: optNum(t, 'simPeer', 'slowRestartAfterSec', 180),
       slowRestartStartGraceSec: optNum(t, 'simPeer', 'slowRestartStartGraceSec', 300),
