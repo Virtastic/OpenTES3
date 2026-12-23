@@ -102,6 +102,7 @@
   // frame that never comes is what lets it finish. Not under the boot's own loading screen
   // (#loading), not in a hidden tab (no frames there), and paused, not running, while either holds.
   var STALL_MS = 3000;
+  var STALL_RESET_MS = 200;
   var STALL_TEXT = 'Still loading, please wait...';
   function stallArmed(doc) {
     if (doc.visibilityState === 'hidden') return false;
@@ -121,11 +122,17 @@
     el.textContent = STALL_TEXT;
     doc.body.appendChild(el);
     if (typeof el.animate !== 'function') return null; // no Web Animations: no blind notice
-    var anim = el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: STALL_MS, duration: 250, fill: 'both' });
+    // Finding 1329: started over five times a second, not with every frame: each start had the page's styles worked out again.
+    // The delay is longer by as much, so the notice still never comes before STALL_MS without a frame.
+    var anim = el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: STALL_MS + STALL_RESET_MS, duration: 250, fill: 'both' });
     anim.pause();
-    var frame = function () {
+    var resetAt = -Infinity, was = null;
+    var frame = function (t) {
+      var now = typeof t === 'number' ? t : performance.now(), armed = stallArmed(doc);
+      if (armed === was && now - resetAt < STALL_RESET_MS) { if (raf) raf(frame); return; }
+      resetAt = now; was = armed;
       try {
-        if (stallArmed(doc)) { anim.currentTime = 0; if (anim.playState !== 'running') anim.play(); }
+        if (armed) { anim.currentTime = 0; if (anim.playState !== 'running') anim.play(); }
         else { anim.pause(); anim.currentTime = 0; }
       } catch (e) { /* never let the notice break a frame */ }
       if (raf) raf(frame);
@@ -134,7 +141,7 @@
     return { el: el, anim: anim, frame: frame };
   }
 
-  var api = { decide: decide, install: install, installStall: installStall, stallArmed: stallArmed, STALL_MS: STALL_MS, STALL_TEXT: STALL_TEXT, WAIT_MS: WAIT_MS, FAIL_SHOW_MS: FAIL_SHOW_MS, OFFLINE_RELOAD_MS: OFFLINE_RELOAD_MS, HIDE_AFTER_MS: HIDE_AFTER_MS };
+  var api = { decide: decide, install: install, installStall: installStall, stallArmed: stallArmed, STALL_MS: STALL_MS, STALL_RESET_MS: STALL_RESET_MS, STALL_TEXT: STALL_TEXT, WAIT_MS: WAIT_MS, FAIL_SHOW_MS: FAIL_SHOW_MS, OFFLINE_RELOAD_MS: OFFLINE_RELOAD_MS, HIDE_AFTER_MS: HIDE_AFTER_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { g.OmwWait = api; install(); }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

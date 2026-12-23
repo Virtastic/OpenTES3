@@ -12079,7 +12079,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function dnPoll(){
     var m = mpState() || {}, raw = m.downed || '';
     if (raw === dn.raw) return;
-    dn.raw = raw; dn.snap = pj(raw); dn.seenAt = performance.now();
+    dn.raw = raw; dn.snap = pj(raw); dn.seenAt = performance.now(); dnWake();
     var s = dnSelf(), root = dnEl('omw-downed');
     if (!root) return;
     var was = root.classList.contains('on');
@@ -12114,9 +12114,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       hb.disabled = cd > 0;
       hb.querySelector('.lb').innerHTML = cd > 0 ? pageT('page.dn.help_wait', { s: Math.ceil(cd / 1000) }) : pageT('page.dn.help');
     } else dnGiveSend(false);
-    requestAnimationFrame(dnFrame);
+    dnRuns = !!s;
+    if (s) requestAnimationFrame(dnFrame);
   }
-  requestAnimationFrame(dnFrame);
+  // Finding 1329: both loops here run only while there is something to draw; dnPoll starts them when the snapshot changes.
+  var dnRuns = false, dnRuns3 = false;
+  function dnWake(){
+    if (!dnRuns && dnSelf()){ dnRuns = true; requestAnimationFrame(dnFrame); }
+    if (!dnRuns3){ dnRuns3 = true; requestAnimationFrame(dnFrame3); }
+  }
   // OT3-296: the give-up hold, for the engine's downed panel (reviveui.lua draws it as a bar; the
   // page's button, which fills too, is only on screen on a touch screen). On a change only.
   function dnGiveSend(on){ if (on !== !!dn.giveSent){ dn.giveSent = on; cmd('hud:giveup:' + (on ? 'on' : 'off')); } }
@@ -12190,9 +12196,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (txt.innerHTML !== t){ txt.innerHTML = t; if (t) dnSay(txt.textContent); }
       dnRvButton(rv, pr && !dnSelf() ? pr : null);
     }
-    requestAnimationFrame(dnFrame3);
+    dnRuns3 = !!(rv || pr || dnRv.sent); // the button can be pressed only while it is there
+    if (dnRuns3) requestAnimationFrame(dnFrame3);
   }
-  requestAnimationFrame(dnFrame3);
   // OT3-294 touch: the prompt is a button. Pressing it is the Activate key's edge on the page
   // ('revive:press'), letting go says why ('revive:release:<cause>'), both sent from the input
   // EVENTS (not from a frame), so a slow frame rate cannot shorten or lengthen the hold; the
@@ -12459,14 +12465,16 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     document.getElementById('omw-tc-no').onclick = function(){ answer('off'); };
     // Look at frame rate; the stick re-sent 4/s while held (touch.lua lets an unrefreshed one go).
     function frame(){
-      if (tc.mode === 'game'){ var l = tcLookFlush(tc.acc); if (l) cmd(l); }
+      if (tc.mode !== 'game'){ tcRuns = false; return; } // finding 1329: the look below starts it again
+      var l = tcLookFlush(tc.acc); if (l) cmd(l);
       requestAnimationFrame(frame);
     }
-    requestAnimationFrame(frame);
+    var tcRuns = false;
     setInterval(function(){
       var m = mpState() || {};
       var mode = tcMode({ on: tcOn(), ready: ready, uiMode: m.uiMode, uiHold: !!window.__omwUiHold, locked: !!document.pointerLockElement, mouse: tc.lastType === 'mouse' });
       if (mode !== tc.mode){ if (tc.mode === 'game') tcReleaseAll(); tc.mode = mode; root.setAttribute('data-mode', mode); }
+      if (mode === 'game' && !tcRuns){ tcRuns = true; requestAnimationFrame(frame); }
       tcMsgBoxDraw(mode === 'menu' ? tcMsgBoxView({ mirror: m.msgBox, uiMode: m.uiMode, actions: tcActions() }) : null);
       offer.classList.toggle('on', !!ready && tcPref(tcStored(), tcCoarse()) === 'offer' && !window.__omwUiHold);
       if (tc.stick && tc.last) cmd(tc.last);
