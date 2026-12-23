@@ -13,7 +13,8 @@
 //
 //   --bots N (100)          players
 //   --place towns|spread|<groups>   three crowded towns, or the scale profiles' towns + spread25,
-//                           or a --groups spec of soak-plan.ts (seyda:40,balmora:35)
+//                           or a --groups spec of soak-plan.ts (seyda:40,balmora:35); world = a third in the towns,
+//                           four in ten in pairs, the rest alone, each somewhere else (needs --tables)
 //   --seconds S (30) --warmup S (20)
 //   --tables DIR            phase tables (tools/build-tables.sh); absent = no phases
 //   --root DIR              measure another source tree's server (a `git archive` of server/)
@@ -27,9 +28,12 @@
 //   --minutes M             play on for M minutes, a line of memory and queues every minute (with --check: before it)
 //   --pages N (0)           what a real page sends for the scripts it runs: N script variables that change every second. The
 //                           retail census says 1 in Balmora, 0 to 2 in the other towns, 17 to 32 in the worst dungeons
-//                           (orders to NPCs are not in it: no recording says how many a page gives)
+//                           (orders to NPCs are not in it: no recording says how many a page gives). They go through the page's
+//                           outbox, numbered and acknowledged, as a real page's do; before 23 December 05:00 UTC they did not
 //   --talk S (45)           seconds between two talks of a player; each moves a quest on. 10 = everybody questing hard
 //   --classes 0|1           script classes off or on; absent = as the example config has it. The row says which
+//   --crowdwrite MS         [limits] crowdWriteMs: frames to one player wait so long for each other (150 or more online,
+//                           nobody who has a weapon out: the bots have one out while they fight)
 //   --spacing U (260)       how thick the crowd stands: 260 = 80 players in a circle of 33 m, 700 = of 88 m
 //   --slow K (1)            run the clock of the whole world K times slower than the wall (slowclock.ts):
 //                           the way to measure on a machine that others are using
@@ -46,7 +50,7 @@ import { packEvent, packEnvelope, unpackEnvelope, unpackEvent, MSG_EVENT, MSG_PL
 import { packInput, packAvatarMoveBatch, MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH } from '../src/proto/input';
 import { lserEncode, lserDecode, jsToL, lToJs, type JsLike } from '../src/proto/lser';
 import { packMove, packActorMoveBatch, type ActorEntry } from '../src/proto/movement';
-import { GROUP_PRESETS, assignGroups, parseGroups } from './soak-plan';
+import { GROUP_PRESETS, assignGroups, cellDistance, parseGroups, type PlacementGroup } from './soak-plan';
 import { PROFILES, soakConfig } from './soak-profiles';
 import { slowClock } from './slowclock';
 import { FOE_PREFIX, GLOBAL_PREFIX, Ledger, type Held } from './swarm-ledger';
@@ -77,6 +81,32 @@ export function placement(place: string, bots: number): string {
   if (!t) return place;
   if (!t[bots]) throw new Error(`--place ${place} is defined for ${Object.keys(t).join(', ')} bots; give a groups spec`);
   return t[bots]!;
+}
+
+/** Every exterior the tables have somebody standing in. */
+export function exteriorsWithPeople(tables: string): string[] {
+  const f = join(tables, 'actor-homes.json');
+  if (!tables || !existsSync(f)) throw new Error('--place world needs --tables');
+  return Object.entries(JSON.parse(readFileSync(f, 'utf8')) as Record<string, Record<string, number>>)
+    .filter(([k, v]) => /^-?\d+,-?\d+$/.test(k) && Object.keys(v).length > 0).map(([k]) => k);
+}
+
+/** --place world: a third of the players in the three towns (as the towns share them: 40, 35 and 25 of 100), four in ten in
+ *  pairs, the rest alone; every pair and loner in a place of their own, three cells apart while there is room, then two, then one. */
+export function worldGroups(bots: number, exteriors: string[]): PlacementGroup[] {
+  const seyda = Math.round(bots * 0.4 / 3), balmora = Math.round(bots * 0.35 / 3), vivecfq = Math.round(bots * 0.25 / 3);
+  const pairs = Math.round(bots * 0.2), alone = bots - seyda - balmora - vivecfq - 2 * pairs;
+  const r = rng(1063), pool = exteriors.map((k) => ({ k, r: r() })).sort((a, b) => a.r - b.r).map((e) => e.k);
+  const taken = Object.values(GROUP_PRESETS).flat().slice(0, 3), places: string[] = [];
+  for (const apart of [3, 2, 1]) for (const k of pool) {
+    if (places.length >= pairs + alone) break;
+    if (taken.some((t) => cellDistance(t, k) < apart)) continue;
+    taken.push(k); places.push(k);
+  }
+  if (places.length < pairs + alone) throw new Error(`--place world: only ${places.length} places for ${pairs + alone} pairs and loners`);
+  return [{ name: 'seyda', count: seyda, keys: GROUP_PRESETS['seyda']! }, { name: 'balmora', count: balmora, keys: GROUP_PRESETS['balmora']! },
+    { name: 'vivecfq', count: vivecfq, keys: GROUP_PRESETS['vivecfq']! },
+    { name: 'pairs', count: 2 * pairs, keys: places.slice(0, pairs) }, { name: 'alone', count: alone, keys: places.slice(pairs) }];
 }
 
 // ------------------------------------------------------------------ one connection
@@ -508,7 +538,7 @@ async function runBots(): Promise<void> {
     if (p.every('actives', MIX.actives, now)) p.link.event('PlayerActivesSave', { list: [{ id: POTION, effects: [0], elapsed: Math.floor(p.rand() * 30) }] });
     if (PAGES > 0 && p.every('page', 1, now)) {
       p.moving++;
-      for (let k = 0; k < PAGES; k++) p.link.event('MemberVarUpdate', { ref: talkRef(p), name: `moving${k}`, value: p.moving, cellKey: p.cellKey });
+      for (let k = 0; k < PAGES; k++) p.once('MemberVarUpdate', { ref: talkRef(p), name: `moving${k}`, value: p.moving, cellKey: p.cellKey });
       count('page_locals');
     }
     if (p.busy) return;
@@ -527,7 +557,7 @@ async function runBots(): Promise<void> {
   const frame = (p: Player): void => { // 30 Hz: the input always, the pose every other frame while walking
     if (!p.here) return;
     const s = ++p.inputSeq;
-    p.link.raw('PlayerInput', packEnvelope(MSG_PLAYER_INPUT, ++p.link.seq, packInput({ seq: s, move: p.walking ? 1 : 0, side: 0, yaw: (s * 200) & 0xffff, pitch: 128, flags: p.walking ? 1 : 0 })));
+    p.link.raw('PlayerInput', packEnvelope(MSG_PLAYER_INPUT, ++p.link.seq, packInput({ seq: s, move: p.walking ? 1 : 0, side: 0, yaw: (s * 200) & 0xffff, pitch: 128, flags: (p.walking ? 1 : 0) | (p.foe ? 16 : 0) })));
     if (p.walking && s % 2 === 0) {
       const a = s / 60;
       p.x = p.hx + Math.cos(a) * 200; p.y = p.hy + Math.sin(a) * 200;
@@ -754,8 +784,9 @@ async function main(): Promise<void> {
   const bots = num('bots', 100), seconds = num('seconds', 30), warmup = num('warmup', 20);
   const root = resolve(str('root', join(HERE, '..')));
   const tables = str('tables');
-  const spec = placement(str('place', 'towns'), bots);
-  const groups = parseGroups(spec);
+  const place = str('place', 'towns');
+  const groups = place === 'world' ? worldGroups(bots, exteriorsWithPeople(tables)) : parseGroups(placement(place, bots));
+  const spec = place === 'world' ? groups.map((g) => `${g.name}:${g.count}`).join(',') : placement(place, bots);
   const work = mkdtempSync(join(tmpdir(), 'omw-swarm-'));
   const dataDir = join(work, 'data');
   const children: ChildProcess[] = [];
@@ -767,6 +798,7 @@ async function main(): Promise<void> {
     writeFileSync(join(dataDir, 'config.toml'), soakConfig(existsSync(base) ? readFileSync(base, 'utf8') : null, { token: 'swarm', overrides: profile?.overrides, ...(has('classes') ? { scriptClasses: num('classes', 1) === 1 } : {}) }).toml);
     const hostOpts = { root, work, dataDir, tables, override: { server: { password: PEER_PASS, maxPlayers: 256 }, // The valve is off: it would queue the spread fleet behind one peer's 72 cells, and what one Node
       // process carries is the question here (with a cluster there are cells for all of them).
+      ...(has('crowdwrite') ? { limits: { crowdWriteMs: num('crowdwrite', 16) } } : {}),
       simPeer: { binary: process.execPath, admitHeldCellsPerPeer: 100_000, admitMinSimReal: 0 } } };
     const { host, port, pid } = await startHost({ ...hostOpts, port: 0 });
     children.push(host.p);

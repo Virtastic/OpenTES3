@@ -113,7 +113,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number }) => {
     const probed = probes.reduce((a, b) => a + b, 0) / 1000;
     process.send!({ t: m.t, probeUs: probes.length ? (probed * 1000) / probes.length : NaN, probedMs: probed, cpuMs: (c.user + c.system) / 1000, threadMs: t ? (t.user + t.system) / 1000 : NaN,
       wall: performance.now(), elu: performance.eventLoopUtilization(elu).utilization,
-      p50: loop.percentile(50) / 1e6, p99: loop.percentile(99) / 1e6, max: loop.max / 1e6, mem: process.memoryUsage(),
+      p50: loop.percentile(50) / 1e6, p95: loop.percentile(95) / 1e6, p99: loop.percentile(99) / 1e6, max: loop.max / 1e6, mem: process.memoryUsage(),
       writes: { ...writes }, humans: server.roster.humanCount, ...(m.t === 'age' ? { docs: journals() } : {}), ...(m.t === 'gc' ? { queues: queues() } : {}) });
   })();
 });
