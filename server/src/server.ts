@@ -765,6 +765,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     tell: serverWhisper,
     now: () => Date.now(),
     changed: () => pushPvpPairs(), // the peers refuse/allow avatar blows by this table
+    dead: (id) => (downed?.isDowned(id) ?? false) || deathWait.isWaiting(id), // finding 1707
     busy: (id) => busy.pvpShielded(id), // OT3-278: no duel asks to a player in a window / away / arriving
     blocked: (a, b) => socialStore.blockedEitherWay(a.accountKey, b.accountKey), // OT3-571
   });
@@ -2519,7 +2520,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     refuses: (from, to) => socialStore.blockedEitherWay(from, to) || socialStore.isMuted(to, from),
     send: (p, event, body) => p.peer.sendEvent(event, body as JsLike),
     now: () => Date.now(),
-    downed: (id) => downed?.isDowned(id) ?? false,
+    downed: (id) => (downed?.isDowned(id) ?? false) || deathWait.isWaiting(id), // finding 1707: a corpse is down
     inCombat: (id) => busy.inCombat(id),
   });
   const mailTick = guardedInterval('mail', () => {

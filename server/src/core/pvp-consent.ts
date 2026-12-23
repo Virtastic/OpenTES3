@@ -37,6 +37,8 @@ export interface ConsentDeps {
   changed?(): void;
   /** OT3-278: the player is busy (window, away, arriving): no duel can be asked of them. */
   busy?(id: number): boolean;
+  /** Finding 1707: down, or dead and waiting for the respawn. */
+  dead?(id: number): boolean;
   /** OT3-571: either has blocked the other (social.ts): no challenge is delivered. */
   blocked?(a: Player, b: Player): boolean;
 }
@@ -46,7 +48,8 @@ export class PvpConsent {
   private readonly duels = new Map<number, { with: number; until: number }>();
   private readonly flagged = new Set<number>();
   private readonly flagChangedAt = new Map<string, number>(); // character name, lowercase
-  private readonly duelDeaths = new Map<number, number>();
+  /** By character (finding 1708): the session a page reload ends is not the one that respawns. */
+  private readonly duelDeaths = new Map<string, number>();
   private readonly wonAt = new Map<number, number>(); // finding 975: id -> when their opponent fell
 
   constructor(private readonly d: ConsentDeps) {}
@@ -94,6 +97,12 @@ export class PvpConsent {
     return duel;
   }
 
+  private markDeath(id: number, now: number): void {
+    for (const [k, at] of this.duelDeaths) if (now - at >= DUEL_DEATH_MS) this.duelDeaths.delete(k); // finding 350: bounded
+    const charId = this.d.byId(id)?.charId;
+    if (charId) this.duelDeaths.set(charId, now);
+  }
+
   /** Idempotent: the pvp builtin calls it on PlayerDeath, respawn again when it resurrects. */
   diedInDuel(id: number): boolean {
     const now = this.d.now();
@@ -102,7 +111,7 @@ export class PvpConsent {
       const me = this.d.byId(id), them = this.d.byId(duel.with);
       this.d.changed?.();
       if (now < duel.until) {
-        this.duelDeaths.set(id, now);
+        this.markDeath(id, now);
         this.wonAt.set(duel.with, now);
         const text = msg('srv.pvp.duel_won', { winner: them?.name ?? msg('srv.who.someone'), loser: me?.name ?? msg('srv.who.someone_lc') });
         for (const p of [me, them]) if (p) this.d.tell(p, text);
@@ -114,10 +123,10 @@ export class PvpConsent {
     const won = this.wonAt.get(id);
     this.wonAt.delete(id);
     if (!duel && won !== undefined && now - won <= DUEL_DOUBLE_MS) {
-      this.duelDeaths.set(id, now);
+      this.markDeath(id, now);
       log('info', 'pvp.duel_both_fell', { name: this.d.byId(id)?.name });
     }
-    const at = this.duelDeaths.get(id);
+    const at = this.duelDeaths.get(this.d.byId(id)?.charId ?? '');
     if (at !== undefined && now - at < DUEL_DEATH_MS) return true;
     return ARENA.test(this.d.byId(id)?.cellKey ?? '');
   }
@@ -131,8 +140,7 @@ export class PvpConsent {
     }
     const was = duel !== undefined || this.flagged.has(p.id);
     this.flagged.delete(p.id);
-    this.duelDeaths.delete(p.id); // finding 350: the session id is recycled; the mark is not
-    this.wonAt.delete(p.id);
+    this.wonAt.delete(p.id); // finding 350: the session id is recycled
     if (was) this.d.changed?.();
     for (const k of this.asks.keys()) if (k.startsWith(`${p.id}>`) || k.endsWith(`>${p.id}`)) this.asks.delete(k);
   }
@@ -160,8 +168,15 @@ export class PvpConsent {
     const t = this.d.findByName(name);
     if (!t || t.id === p.id || !t.inWorld) return this.refuse(p, !t ? 'nobody' : t.id === p.id ? 'self' : 'offline', msg('srv.pvp.nobody'), t);
     if (!standTogether(p, t)) return this.refuse(p, 'too_far', msg('srv.pvp.too_far', { name: t.name }), t);
-    if (this.d.busy?.(t.id)) return this.refuse(p, 'busy', msg('srv.pvp.busy', { name: t.name }), t);
+    // Finding 1707: a body waiting for its respawn fights nobody, and a duel begun over it ended at the
+    // respawn: an ordinary death went into the books as one that was agreed to, without its penalty.
+    if (this.d.dead?.(p.id) || this.d.dead?.(t.id)) return this.refuse(p, 'dead', msg('srv.pvp.busy', { name: t.name }), t);
     const now = this.d.now();
+    // Finding 1706: an answer is not an ask. The challenger pressed Duel in the Social panel and still has it
+    // open, which is what "busy" means: every quick yes was refused. The shield holds until they close it.
+    const asked = this.asks.get(`${t.id}>${p.id}`);
+    const answer = asked !== undefined && now - asked < DUEL_ASK_MS;
+    if (!answer && this.d.busy?.(t.id)) return this.refuse(p, 'busy', msg('srv.pvp.busy', { name: t.name }), t);
     for (const x of [p, t]) {
       const busy = this.duels.get(x.id);
       if (busy && now < busy.until) {
@@ -175,8 +190,7 @@ export class PvpConsent {
     if (this.d.blocked?.(p, t)) return this.refuse(p, 'blocked', msg('srv.pvp.nobody'), t);
     const mine = this.asks.get(`${p.id}>${t.id}`);
     if (mine !== undefined && now - mine < DUEL_ASK_MS) return this.refuse(p, 'already_asked', msg('srv.pvp.already_asked', { name: t.name }), t);
-    const theirs = this.asks.get(`${t.id}>${p.id}`);
-    if (theirs !== undefined && now - theirs < DUEL_ASK_MS) {
+    if (answer) {
       this.asks.delete(`${t.id}>${p.id}`);
       const until = now + DUEL_MAX_MS;
       this.duels.set(p.id, { with: t.id, until });

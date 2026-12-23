@@ -34,15 +34,18 @@ test('finding 350: a leaving player takes its rate buckets with it', async () =>
   await cells.close();
 });
 
-test('finding 350: a duel death mark leaves with the session', async () => {
+test('finding 350: duel death marks do not pile up, and a recycled number inherits none (by character since 1708)', async () => {
   const { PvpConsent } = await import('../src/core/pvp-consent');
-  const mk = (id: number) => ({ id, name: `P${id}`, cellKey: '0,0', inWorld: true }) as unknown as Player;
-  const c = new PvpConsent({ findByName: () => undefined, byId: (id: number) => mk(id), tell: () => {}, now: () => 1_000, blocked: () => false, busy: () => false } as never);
-  const deaths = (c as unknown as { duelDeaths: Map<number, number>; duels: Map<number, unknown> });
-  deaths.duels.set(5, { with: 6, until: 9_999 });
-  deaths.duels.set(6, { with: 5, until: 9_999 });
-  assert.equal(c.diedInDuel(5), true);
-  assert.equal(deaths.duelDeaths.size, 1);
-  c.end(mk(5));
-  assert.equal(deaths.duelDeaths.size, 0, 'the mark is dropped when the player leaves');
+  let now = 1_000;
+  const mk = (id: number) => ({ id, name: `P${id}`, charId: `c${id}`, cellKey: '0,0', inWorld: true }) as unknown as Player;
+  const c = new PvpConsent({ findByName: () => undefined, byId: (id: number) => mk(id), tell: () => {}, now: () => now, blocked: () => false, busy: () => false } as never);
+  const deaths = (c as unknown as { duelDeaths: Map<string, number>; duels: Map<number, unknown> });
+  for (let id = 1; id <= 200; id += 2) {
+    deaths.duels.set(id, { with: id + 1, until: now + 9_999 });
+    deaths.duels.set(id + 1, { with: id, until: now + 9_999 });
+    assert.equal(c.diedInDuel(id), true);
+    c.end(mk(id));
+    now += 60_000;
+  }
+  assert.ok(deaths.duelDeaths.size <= 3, `${deaths.duelDeaths.size} marks kept`);
 });
