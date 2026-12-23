@@ -2994,6 +2994,20 @@ function actors.sendHome(obj, why)
     return retry.teleport(obj, cellArg, sp, nil, sr and { rotation = sr } or nil)
 end
 
+-- Finding 1472, sim peer: a runner drew it over a border and left it there, out of everybody's sight. The server has filed it at home.
+actors.handlers.MP_ActorGoHome = function(data)
+    if not mp.isSystem() or type(data) ~= 'table' or type(data.cellKey) ~= 'string' then return end
+    local obj = actorOf(data)
+    if not obj then variants.loadCellStore(data.cellKey); obj = actorOf(data) end
+    if not obj or actors.phaseMoved[refKeyOf(obj)] then return end
+    local ok, at, to = pcall(function()
+        if types.Actor.isDead(obj) or not obj.contentFile then return nil end
+        return shared.cellKeyOf(obj.cell), obj.startingPosition
+    end)
+    if not (ok and at and to) or string.lower(at) == string.lower(data.cellKey) then return end
+    if actors.sendHome(obj, 'left behind by who it ran after') and mp.setWanderHome then pcall(mp.setWanderHome, obj, to.x, to.y, to.z) end
+end
+
 -- Finding 773: the world we see has this NPC at home again (objects.lua takeHome). False: it stays where it is.
 function actors.homeFromQuest(obj)
     local own = deps and deps.ownIdFn and deps.ownIdFn() or nil

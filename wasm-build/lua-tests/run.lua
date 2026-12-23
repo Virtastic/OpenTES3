@@ -40013,6 +40013,29 @@ do
   check('...nor one a quest had moved across the land', #o.moves == 0, went(o))
   o = rise('addamasartus', cave, cave, { x = 900, y = 20, z = 30 }, { contentFile = false, net = 77 })
   check('a summon or a script\'s own actor has no place of its own', #o.moves == 0, went(o))
+  -- Finding 1472: an enemy a runner drew over the border and left there: nobody is near it, the server has it go home.
+  local function left(isDead, phased)
+    n = n + 1
+    local x = { id = 'q' .. n, recordId = 'bandit', contentFile = 'morrowind.esm', count = 1, cell = road, startingCell = field,
+      position = { x = 90000, y = 20, z = 30 }, startingPosition = { x = 10, y = 20, z = 30 }, startingRotation = { start = true }, moves = {} }
+    function x:isValid() return true end
+    function x:addScript() end
+    function x:sendEvent() end
+    function x:teleport(c, p, op) self.moves[#self.moves + 1] = { cell = c, pos = p, opts = op } end
+    dead[x] = isDead == true
+    W.activeActors = { x }
+    actors.handlers.MP_ActorCellChange({ ref = x, toCellKey = '-3,-8', x = 90000, y = 20, z = 30, phased = phased })
+    x.moves = {}
+    actors.handlers.MP_ActorGoHome({ ref = x, cellKey = '-3,-9' })
+    return x
+  end
+  o = left()
+  check('finding 1472: one left behind over the border goes home, however far, and wanders there', went(o) == '|10,20,30' and homes[o] == '10,20,30'
+    and o.moves[1].opts.rotation == o.startingRotation and actors._leftHome('o:' .. o.id) == false, went(o))
+  o = left(true)
+  check('finding 1472: not a dead one, whose body lies there', #o.moves == 0, went(o))
+  o = left(false, true)
+  check('finding 1472: nor somebody\'s own copy', #o.moves == 0, went(o))
   table.unpack = hadUnpack
 end
 

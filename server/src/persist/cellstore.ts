@@ -348,6 +348,8 @@ export interface CellDoc {
   // engine that loads the actor fresh (a restarted peer, a friend's client) carries it there.
   awayActors?: Record<string, { cell: string; x: number; y: number; z: number; rotZ: number }>;
   visitors?: Record<string, { from: string; x: number; y: number; z: number; rotZ: number }>;
+  /** Finding 1472: of `awayActors`, those a fight drew over the border, and when they last crossed one. Nobody took them along. */
+  drawnOff?: Record<string, number>;
   // OT3-1063 (finding 069): A PRIVATE FIGHT'S CORPSE, LOOTED BY ITS KILLERS. refKey -> what the
   // holder's copy carried at its death (minus the quest items questloot.ts already paid), the
   // fork's members (`chars`) and the wall clock it was seeded at (`at`). The original's own row
@@ -479,7 +481,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   rekey(doc.moved); rekey(doc.locks); rekey(doc.traps); rekey(doc.doors); rekey(doc.containers);
   rekey(doc.actorDeaths); rekey(doc.memberVars); rekey(doc.enabled); rekey(doc.follows);
   rekey(doc.taken); rekey(doc.unlocked); rekey(doc.disarmed);
-  rekey(doc.awayActors); rekey(doc.visitors); // OT3-1063 (finding 048)
+  rekey(doc.awayActors); rekey(doc.visitors); rekey(doc.drawnOff); // OT3-1063 (finding 048)
   rekey(doc.forkCorpses); // OT3-1063 (finding 069)
   rekey(doc.farBodies); // finding 1143
   rekey(doc.stuckArrows); // OT3-1063 (finding 295)
@@ -788,6 +790,7 @@ export class CellStore {
       [k, { charId: f.charId, ...(f.escort ? { escort: { ...f.escort } } : {}) }]));
     // OT3-1063 (finding 048): where an actor stands is not a delta of this cell's content either.
     if (before.awayActors) doc.awayActors = Object.fromEntries(Object.entries(before.awayActors).map(([k, a]) => [k, { ...a }]));
+    if (before.drawnOff) doc.drawnOff = { ...before.drawnOff };
     if (before.visitors) doc.visitors = Object.fromEntries(Object.entries(before.visitors).map(([k, v]) => [k, { ...v }]));
     this.cache.set(cellKey, doc);
     this.dirty.add(cellKey);

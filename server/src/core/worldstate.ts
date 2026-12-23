@@ -1886,6 +1886,7 @@ export class WorldState {
    *  body's alive copy on the peer (stood up at once) is not streamed to them meanwhile: their
    *  `dead` fact already makes the ref absent from their phase. */
   static DEATH_SHOW_MS = 8000;
+  static DRAWN_OFF_MS = 120_000; // finding 1472
   /** OT3-814: `${charId}|${cellKey}|${refKey}` -> Date.now() until which the `dead`-fact hide waits. */
   private readonly deathShown = new Map<string, number>();
   /** OT3-814: send `p` the events that hide `refKey` for `charId`'s new `dead` fact; held until the
@@ -5402,7 +5403,8 @@ export class WorldState {
       if (toCellKey !== cellKey) await this.rehomeEnabledRow(cellKey, toCellKey, ref.key); // OT3-1063 (finding 047)
       if (toCellKey !== cellKey && ref.kind === 'ref') { // OT3-1063 (finding 048)
         const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
-        if (x !== undefined && y !== undefined && z !== undefined) await this.noteActorAway(cellKey, toCellKey, ref.key, { x, y, z, rotZ: finite(body.get('rotZ')) ?? 0 });
+        if (x !== undefined && y !== undefined && z !== undefined) await this.noteActorAway(cellKey, toCellKey, ref.key, { x, y, z, rotZ: finite(body.get('rotZ')) ?? 0 },
+          this.combatOf.has(ref.key) || this.chaseOf.has(ref.key));
       }
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
       this.blows.moved(ref.key, toCellKey);
@@ -5645,7 +5647,7 @@ export class WorldState {
    * came from (`visitors`); a return home clears both. Both reach the cell states (cellStateBody).
    */
   private async noteActorAway(fromCell: string, toCell: string, refKey: string,
-    pose: { x: number; y: number; z: number; rotZ: number }): Promise<void> {
+    pose: { x: number; y: number; z: number; rotZ: number }, fighting = false): Promise<void> {
     const home = this.contentActorCell?.(refKey)?.toLowerCase(); // never contentRefCell: it knows no actor
     if (home === undefined) return;
     const from = fromCell.toLowerCase(), to = toCell.toLowerCase();
@@ -5658,6 +5660,10 @@ export class WorldState {
       }
     }
     const homeDoc = await this.cells.get(home);
+    // Finding 1472: drawn off by a fight, and by nobody who had it walk along or left it somewhere before.
+    const drawn = to !== home && !this.followedBy.has(refKey) && (homeDoc.drawnOff?.[refKey] !== undefined || (fighting && homeDoc.awayActors?.[refKey] === undefined));
+    if (drawn) (homeDoc.drawnOff ??= {})[refKey] = Date.now();
+    else if (homeDoc.drawnOff) { delete homeDoc.drawnOff[refKey]; if (Object.keys(homeDoc.drawnOff).length === 0) delete homeDoc.drawnOff; }
     if (to === home) {
       if (homeDoc.awayActors?.[refKey] !== undefined) {
         delete homeDoc.awayActors[refKey];
@@ -5680,6 +5686,46 @@ export class WorldState {
     }
     log('debug', 'world.actor_away', { refKey, home, from: fromCell, to: toCell });
   }
+
+  /** Finding 1472: THE ENEMY A RUNNER LEFT BEHIND GOES HOME. A fight had drawn it over a border and the runner is out of its sight. Nobody
+   *  loads that place, so it walks nowhere (and a new simulator has forgotten the way), and who comes to its home for it finds
+   *  nobody. As `p` comes into sight of either end, it is put back, unless somebody else sees it or `p` had it behind them. */
+  private async bringDrawnHome(p: Player, cellKey: string): Promise<void> {
+    const was = this.stoodIn.get(p);
+    this.stoodIn.set(p, cellKey);
+    const at = parseExterior(cellKey), ring = at ? [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => `${at.x + dx},${at.y + dy}`)) : [cellKey];
+    const cands = new Map<string, string>(); // refKey -> its home
+    for (const ck of ring) {
+      const doc = await this.cells.get(ck);
+      for (const r of Object.keys(doc.drawnOff ?? {})) cands.set(r, ck);
+      for (const [r, v] of Object.entries(doc.visitors ?? {})) cands.set(r, v.from);
+    }
+    for (const [refKey, home] of cands) {
+      const doc = await this.cells.get(home), row = doc.awayActors?.[refKey], since = doc.drawnOff?.[refKey];
+      if (!row || since === undefined || Date.now() - since < WorldState.DRAWN_OFF_MS || this.followedBy.has(refKey)) continue;
+      if (was !== undefined && cellsVisible(was, row.cell)) continue;
+      if (this.roster.humansInWorld().some((q) => q.id !== p.id && !!q.cellKey && cellsVisible(q.cellKey, row.cell))) continue;
+      const there = await this.cells.get(row.cell);
+      if (there.actorDeaths?.[refKey] !== undefined) continue; // it lies there: finding 529 has it rise at home
+      const ref = parseRefKey(refKey);
+      if (!ref || ref.kind !== 'ref') continue;
+      const from = row.cell;
+      this.combatOf.delete(refKey); this.chaseOf.delete(refKey);
+      await this.rehomeActorRow(from, home, refKey);
+      await this.forgetSnapshotActor(from, refKey);
+      await this.rehomeMemberVars(from, home, refKey);
+      await this.rehomeEnabledRow(from, home, refKey);
+      await this.noteActorAway(from, home, refKey, row);
+      this.actorRefMoved(from, home, refKey);
+      this.blows.moved(refKey, home);
+      for (const q of this.roster.inWorld()) {
+        if (q.system === true) q.peer.sendEvent('ActorGoHome', { ...objRefToJs(ref), cellKey: home });
+        else if (q.id !== p.id && !!q.cellKey && cellsVisible(q.cellKey, home)) void this.sendCellState(q, home); // their page has it away
+      }
+      log('info', 'world.drawn_off_home', { refKey, home, from, awaySec: Math.round((Date.now() - since) / 1000) });
+    }
+  }
+  private readonly stoodIn = new WeakMap<Player, string>();
 
   /** OT3-1063 (finding 048): an actor the grant names away from home with no row filed for it yet
    *  (it crossed before the rows existed, or the crossing was missed) is filed now, at its pose. */
@@ -9604,7 +9650,8 @@ export class WorldState {
     }
     // The entered cell first: it is the one the client waits on. Each cell now has its own lane
     // (OT3-98), so the burst is chained explicitly to keep its order on the wire.
-    let prev = this.sendCellState(player, cellKey);
+    const drawn = player.system === true ? undefined : this.bringDrawnHome(player, cellKey).catch((e: unknown) => log('warn', 'world.drawn_off_failed', { cellKey, err: String(e) })); // finding 1472
+    let prev = this.sendCellState(player, cellKey, drawn);
     const at = parseExterior(cellKey);
     if (!at) return;
     for (let dx = -1; dx <= 1; dx++) {

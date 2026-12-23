@@ -300,6 +300,8 @@ export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknow
     leftOn: { [K(9407, 1)]: { '@ava': [{ id: 'rh_heavy', n: 2 }] } }, // finding 1721: a rollback only leaves it waiting
     forkCorpses: { [K(100, 1)]: { gifts: { '@ava': ['rh_gift'] } } },
     farBodies: { [K(9408, 1)]: { '@ava': { from: EMPTY_CELL, x: 1, y: 2, z: 3, rotZ: 0, at: 1 } } }, // finding 1143: a rollback only stops showing the body
+    leftOn: { [K(9409, 1)]: { '@ava': [{ id: 'rh_glove', n: 1 }] } }, // finding 1721: a rollback only does not show what they had put on the body
+    drawnOff: { [K(9425, 1)]: 1 }, // finding 1472: a rollback only leaves them where a fight drew them
   } },
 ];
 

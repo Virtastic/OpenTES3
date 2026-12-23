@@ -838,6 +838,7 @@ test('live build put back on what this one wrote (images-only rollback): what it
   assert.deepEqual((sn as { leftOn?: unknown }).leftOn, (was as { leftOn?: unknown }).leftOn);
   assert.ok((sn as { leftOn?: unknown }).leftOn);
   assert.deepEqual(sn.farBodies, was.farBodies); // finding 1143
+  assert.deepEqual([sn.leftOn, sn.drawnOff], [was.leftOn, was.drawnOff]); // findings 1721, 1472
   assert.deepEqual(sn.forkCorpses, was.forkCorpses);
   assert.deepEqual(sn.placed['n:5003'], was.placed['n:5003']);
 
