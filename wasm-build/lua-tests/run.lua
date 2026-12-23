@@ -22024,6 +22024,31 @@ do
     book = { fireball = true, ['ancestor guardian'] = true }
     av.applyAvatarDoc(9)
     check('a NEW body for the same id gets the first-doc shed again', book['ancestor guardian'] == nil and book.fireball == true)
+    -- A CLAN MEMBER'S NEW BODY IS ONE FROM ITS FIRST FRAME (mwmp/clanlair.hpp; server half: ownlair.test.ts). The lair's
+    -- vampires judge a body once it is registered (avatar.lua onActive, after it stands in its cell), and a fight begun
+    -- does not end when the spell comes later: the spells are given in the spawn itself, whatever way the player came.
+    for i, clan in ipairs({ 'Aundae', 'Berne', 'Quarra' }) do
+      local special = 'Vampire ' .. clan .. ' Specials'
+      book = { ['ancestor guardian'] = true }
+      local home = { id = 'home' .. i, isValid = function() return true end, sendEvent = function() end }
+      av.init({ puppets = { [9] = { obj = home } }, remoteIdentity = {}, applyItemStates = function() end,
+        pushEquipmentToPuppet = function() end, kit = { idKey = tostring } })
+      av.avatarDocs[9] = { spells = { 'fireball', special }, stats = {} }
+      av.applyAvatarDoc(9)
+      check('clan ' .. clan .. ': a new body carries the Specials when its spawn ends', book[special] == true)
+      av.avatarDocs[9] = { spells = { special }, stats = { skills = { handtohand = 40 } } } -- the next change of the character
+      av.applyAvatarDoc(9)
+      check('clan ' .. clan .. ': ...and keeps them through the next doc', book[special] == true)
+    end
+    do
+      local f = io.open('openmw/files/data/scripts/mp/global.lua'); local g = f:read('*a'); f:close()
+      local h = io.open('openmw/files/data/scripts/mp/avatar.lua'); local w = h:read('*a'); h:close()
+      local body = g:match('local function spawnPuppet%(id, pose%)(.-)\nend\n') or ''
+      local active = w:match('onActive = function%(%)(.-)\n        end,') or ''
+      check('the spawn lays the doc itself, and only the body\'s own first active frame registers it as a player',
+        body:find('av.applyAvatarDoc(id)', 1, true) ~= nil and active:find('mp.setAvatar(self.object, true)', 1, true) ~= nil
+        and select(2, w:gsub('mp%.setAvatar%(', '')) == 1 and g:find('mp.setAvatar(', 1, true) == nil)
+    end
   end
   package.loaded['scripts.mp.avatars'] = nil
 end
