@@ -832,7 +832,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       for (const [sid, text] of db.scripts) {
         if (!left || !new RegExp(`\\bset\\s+${x.name}\\s+to\\b`, 'i').test(text)) continue;
         const all = statements(text, db.globals);
-        if (!all.some((s) => s.op === 'set' && s.args.join(' ') === `${x.name} ( ${x.name} + 1 )` && s.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t)))) continue;
+        if (!all.some((s) => s.op === 'set' && s.args.join(' ').replace(/[()]/g, '').replace(/ +/g, ' ').trim() === `${x.name} ${x.name} + 1` && s.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t)))) continue;
         const who = (db.attached.get(sid) ?? []).filter((o) => body(o).length);
         if (!who.length) continue;
         // They are out only at a value (ColonyNordAttack: ColonyState 22 on Factor Magius' side).
@@ -853,6 +853,9 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
   }
   /** A local the speaker's own script sets every frame by how near they stand to a placed thing (colonyAldam: the
    *  third torch, CO_Estate 40): written from outside it is gone the next frame, so they are led there. null: no such local. */
+  /** A local their script sets once they are worn out by the character's fists (hroldarScript: hroldarbeaten at 50
+   *  points of fatigue): `beat`, and the runner strikes them that long instead of writing the local. */
+  const beaten = (x) => x.k === 'local' && x.value === 1 && statements(db.scripts.get(scriptOf.get(x.npc)), db.globals).some((s) => s.op === 'set' && !s.ref && s.args[0] === x.name && s.args[1] === '1' && s.unsure?.some((t) => /^(?:getfatigue|fatigue\w*)\s*<=?\s*\d+$/.test(t)));
   function ledTo(x) {
     if (x.k !== 'local') return null;
     for (const s of statements(db.scripts.get(scriptOf.get(x.npc)), db.globals)) {
@@ -1789,7 +1792,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       : x.k === 'local' && x.value === 1 && wornSets(`${x.npc}.${x.name}`) ? { k: 'worn', id: wornItem(`${x.npc}.${x.name}`, state), npc: x.npc, name: x.name }
       : x.k === 'local' && x.value === 1 && drawnFor(x.npc, x.name) ? { k: 'worn', id: drawnFor(x.npc, x.name), npc: x.npc, name: x.name, drawn: true }
       : x.k === 'local' && x.value === 1 && spellOf(x.npc, x.name) ? { k: 'spell', id: spellOf(x.npc, x.name), npc: x.npc, name: x.name }
-      : x.k === 'local' && x.value === 1 && plantedIn(x.npc, x.name) ? { k: 'put', ...plantedIn(x.npc, x.name), npc: x.npc, name: x.name } : x)).flatMap((x) => ledTo(x) ?? fought(x, state)), state);
+      : x.k === 'local' && x.value === 1 && plantedIn(x.npc, x.name) ? { k: 'put', ...plantedIn(x.npc, x.name), npc: x.npc, name: x.name } : x)).flatMap((x) => ledTo(x) ?? (beaten(x) ? [{ ...x, beat: true }] : fought(x, state))), state);
     for (const x of seams) if (x.k === 'dead' || x.k === 'global') applySeam(sim, x);
     // A victim another death brings comes after it.
     seams.sort((x, y) => (x.by && x.by === y.npc ? 1 : y.by && y.by === x.npc ? -1 : 0));
@@ -2043,7 +2046,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     for (const st of endings ? [...main.stages].reverse() : []) { // a long search, for --endings alone
       const has = (p) => p.steps.some((x) => x.stage === st && !shut(x));
       const why = main.skipped.find((x) => x.stage === st)?.why ?? '';
-      if (main.steps.some((x) => x.stage === st) || others.some(has) || !setters_(st) || (/^(?:another branch|another way|no way|only with|no setter|no placed|a creature)/.test(why) && !/only while the quest stands elsewhere/.test(why))) continue;
+      if (main.steps.some((x) => x.stage === st) || others.some(has) || !setters_(st) || (/^(?:another branch|another way|no way|only with|no setter|no placed|a creature)/.test(why) && !/writes it (?:at the death of .+ )?only while /.test(why))) continue;
       let found = wayTo(q, st, exclude, 150);
       if (!found) { beyond = st; found = wayTo(q, st, exclude, 20); beyond = 0; }
       if (!found) { // said, not passed over: what stops it where every other end of the quest is left out
@@ -2098,6 +2101,83 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     const at = statements(db.scripts.get(script), db.globals, { returns: true }).filter((x) => x.op === 'journal' && x.args[0] === quest && Number(x.args[1]) === stage);
     const asks = at.map((x) => x.asked.filter(([k, c, v]) => k.startsWith('g:') && !compare(standing(state, k), c, v))).sort((a, b) => a.length - b.length)[0] ?? [];
     return asks.map(([k, c, v]) => ({ k: 'global', name: k.slice(2), value: satisfying(c, v) })).filter((x) => x.value !== null);
+  }
+  /** Where the quest must stand for `script` to write `stage`, when it does not stand there ('' when it does): the
+   *  hook would write what the game cannot (EB_Bone 50 is asked below 40, and the bone was laid down at 40). */
+  function past(script, quest, stage, state) {
+    const all = statements(db.scripts.get(script), db.globals, { returns: true }), at = all.filter((x) => x.op === 'journal' && x.args[0] === quest && Number(x.args[1]) === stage);
+    // A local it waits for, that it sets itself from some stage on (boneScript: `summon` 1 from 60, then the ghost's death is 90).
+    const from = (x) => (x.unsure ?? []).flatMap((t) => { const m = /^(\w+)\s*=+\s*([1-9]\d*)$/.exec(t), by = m ? all.filter((y) => y.op === 'set' && y.args[0] === m[1] && y.args[1] === m[2]) : []; return by.length === 1 ? by[0].asked.filter(([, c]) => c === 'ge' || c === 'gt') : []; });
+    // An index the journal has no page for is no branch: another script writes it on the way (ms_warlords_a: 30, a day later 35, then 40).
+    const cur = state.journal.get(quest) ?? 0, unnamed = [...setters.keys()].filter((k) => k.startsWith(`${quest}:`)).map((k) => Number(k.slice(quest.length + 1))).filter((n) => n > cur && n < stage && !stagesIn(db.dials.get(quest)).some((x) => x.index === n));
+    const no = at.map((x) => [...x.asked, ...from(x)].filter(([k, c, v]) => k === `j:${quest}` && ![cur, ...unnamed].some((n) => compare(n, c, v))));
+    return at.length && no.every((x) => x.length) ? `while ${quest} is ${no[0].map(([, c, v]) => `${c} ${v}`).join(' and ')}, and it stands at ${cur}` : '';
+  }
+  /** WHERE THE CHARACTER GOES FOR A SCRIPT TO RUN ON THEM, so that the script writes the stage and no hook does: to the
+   *  thing or the body it is attached to when it asks for no more than that they are near; `touch`: they activate it
+   *  (a note on a table); `strike`: they fight its owner, to `below` points of health (Ulfgar speaks at 50), to the
+   *  floor (`fatigue`: Denegor) or to the death; `carry`: it lies in the pack. null: it asks for more, or nobody
+   *  knows where it is. `seams`: what must be in the pack, or in a chest (Jeanne's bone). */
+  let objectAt = null;
+  const thingAt = (id) => {
+    if (!objectAt) { objectAt = new Map(); for (const [refKey, p] of db.placed) if (!objectAt.has(p.id)) objectAt.set(p.id, { cell: p.cell, pos: (p.pos ?? [0, 0, 0]).map((n) => Math.round(n)), refKey, ...(p.lock ? { lock: p.lock } : {}) }); }
+    return objectAt.get(id);
+  };
+  const CARRIED = new Set(['MISC', 'WEAP', 'ARMO', 'CLOT', 'INGR', 'BOOK', 'ALCH', 'APPA', 'LOCK', 'PROB', 'REPA', 'LIGH']);
+  function reachOf(script, quest, stage, state) {
+    const text = String(db.scripts.get(script) ?? ''), all = statements(text, db.globals, { returns: true }), owners = db.attached.get(script) ?? [];
+    const own = owners.find((o) => scriptOf.has(o) && victimAt.has(o)) ?? owners.find((o) => thingAt(o)) ?? owners[0] ?? null;
+    const body = own !== null && (ex.npcs.has(own) || ex.creatures.has(own));
+    const spot = (id) => { const at = victimAt.has(id) ? whereIs(id, state) : thingAt(id); return at?.cell && at.pos ? { npc: id, cell: at.cell, pos: at.pos, ...(at.refKey ? { refKey: at.refKey } : {}) } : null; };
+    for (const st of all) {
+      if (st.op !== 'journal' || st.args[0] !== quest || Number(st.args[1]) !== stage) continue;
+      const seams = [];
+      let touch = /^\s*if\s*\(?\s*onactivate\s*=+\s*0\s*\)?\s*[\r\n]+\s*return\b/im.test(text), strike = null, victim = null, fits = true, near = false;
+      for (const t of st.unsure ?? []) {
+        let m;
+        if (/^getdistance[ ,]+"?player"?\s*<=?\s*\d+$/.test(t)) near = true;
+        else if (/^onactivate\s*=+\s*1$/.test(t)) touch = true;
+        else if ((m = /^gethealth\s*(<=?)\s*(\d+)$/.exec(t)) && body) { victim = own; strike = Number(m[2]) <= 1 ? { dead: true } : { below: Number(m[2]) }; }
+        else if (/^gethealth\s*>=?\s*\d+$/.test(t) && body) continue;
+        else if ((m = /^"([^"]+)"\s*->\s*\(?\s*ondeath\s*=+\s*1\s*\)?$/.exec(t))) { victim = m[1]; strike = { dead: true }; }
+        else if ((m = /^"([^"]+)"\s*->\s*getitemcount[ ,]+"?([^"]+?)"?\s*(?:>\s*0|>=\s*1)$/.exec(t)) && m[1] !== 'player' && db.kinds.get(m[1]) === 'CONT' && thingAt(m[1])) { const at = thingAt(m[1]); seams.push({ k: 'put', container: m[1], items: [m[2]], cell: at.cell, pos: at.pos, refKey: at.refKey, ...(at.lock ? { lock: at.lock } : {}) }); }
+        else if (/^(?:not\s+)?gettarget[ ,]+"?player"?\s*=+\s*1$/.test(t) && strike) continue; // whom the dying looked at: either way
+        else if ((m = /^(\w+)\s*(==?|<|>=)\s*(\d+)$/.exec(t)) && declaresLocal(text, m[1])) {
+          if (compare(0, m[2] === '<' ? 'lt' : m[2] === '>=' ? 'ge' : 'eq', Number(m[3]))) continue;
+          const by = all.find((x) => x.op === 'set' && x.args[0] === m[1] && x.args[1] === m[3]);
+          if (by?.unsure?.some((u) => /^onknockout\s*=+\s*1$/.test(u)) && body) { victim = own; strike = { fatigue: true }; }
+          else if (by && /->\s*\(?\s*ondeath/.test((st.unsure ?? []).join(' '))) { // what brings the ghost: the bone in the chest
+            const box = (by.unsure ?? []).map((u) => /^"([^"]+)"\s*->\s*getitemcount[ ,]+"?([^"]+?)"?\s*(?:>\s*0|>=\s*1)$/.exec(u)).find(Boolean), at = box && box[1] !== 'player' ? thingAt(box[1]) : null;
+            if (at && !state.laid?.has(`${box[1]}:${box[2]}`)) seams.push({ k: 'put', container: box[1], items: [box[2]], cell: at.cell, pos: at.pos, refKey: at.refKey, ...(at.lock ? { lock: at.lock } : {}) });
+          } else { fits = false; break; } // the ghost of the dwarven bone: summoned once the bone lies there
+        } else { fits = false; break; }
+      }
+      for (const [k, c, v] of fits ? st.asked : []) {
+        if (compare(standing(state, k), c, v)) continue;
+        if (k === `j:${quest}`) { fits = false; break; } // it waits for an index somebody writes later (ms_warlords_a 35)
+        const want = satisfying(c, v);
+        if (k[0] === 'i' && want > 0) seams.push({ k: 'item', id: k.slice(2), n: want });
+        else if (k[0] === 'g' && want > 0) { // a count of deaths is fought for (riekkilled 5, trollsdead 8)
+          const fight = fought({ k: 'global', name: k.slice(2), value: want }, state);
+          if (fight.some((x) => x.k === 'dead')) seams.push(...fight); else { fits = false; break; }
+        }
+        else { fits = false; break; }
+      }
+      if (!fits) continue;
+      if (victim) {
+        const at = spot(victim);
+        if (at && !state.dead.has(victim) && !state.off.has(victim)) return { reach: { ...at, strike }, seams };
+        continue;
+      }
+      if (seams.some((x) => x.k === 'put') || (own === null && seams.some((x) => x.k === 'dead'))) return { seams };
+      if (own === null) continue;
+      if (body ? !state.dead.has(own) && !state.off.has(own) : !touch && !near && CARRIED.has(db.kinds.get(own))) {
+        if (!body) return { carry: own, seams };
+        const at = spot(own);
+        if (at) return { reach: { ...at, ...(touch ? { touch: true } : {}) }, seams };
+      } else if (!body) { const at = spot(own); if (at) return { reach: { ...at, ...(touch ? { touch: true } : {}) }, seams }; }
+    }
+    return null;
   }
   function itemOf(script, quest, stage) {
     const item = (db.attached.get(script) ?? []).find((o) => !ex.npcs.has(o) && !ex.creatures.has(o));
@@ -2229,7 +2309,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
           }
         } else if ((refused = true) && !best?.step) best = { cost: 1000, why: `another branch (${kill.script} writes it at the death of ${kill.actor} only while the quest stands elsewhere)` };
       }
-      const script = cands.find((x) => x.src === 'script' && !(best && !best.step && x.script === kill?.script) && !(refused && deathOnly(x.script, q.id, st.index)));
+      const byScript = cands.filter((x) => x.src === 'script' && !(best && !best.step && x.script === kill?.script) && !(refused && deathOnly(x.script, q.id, st.index)));
+      const open = byScript.filter((x) => !past(x.script, q.id, st.index, state));
+      const script = open.find((x) => (db.attached.get(x.script) ?? []).some((o) => victimAt.has(o) || thingAt(o))) ?? open[0]; // the copy somebody carries (weretrackerStatScript), not the one nobody does
+      if (!script && byScript.length && !best?.step) best = { cost: 1000, why: `another branch (${byScript[0].script} writes it only ${past(byScript[0].script, q.id, st.index, state)})` };
       if ((!best || !best.step || best.cost > 10) && script) {
         const sim = cloneState(state), own = (db.attached.get(script.script) ?? [])[0] ?? null, side = besideStage(script.script, q.id, st.index), days = daysOf(script.script, q.id, st.index);
         carryOut(sim, side, own);
@@ -2237,6 +2320,21 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
         const worn = itemOf(script.script, q.id, st.index), first = worn.use ? usedBy(script.script, q.id, st.index, state) : [];
         best = { cost: 10, step: { act: 'script', stage: st.index, script: script.script, seams: first, ...worn, ...(days ? { days } : {}), ...(also.length ? { also } : {}) }, sim };
         const falls = fallsOf(script.script, q.id, st.index);
+        // OT3-2308: the script writes it itself when the character goes there; what is left to a hook is what it asks beyond that.
+        const way = !falls.length && !days && !worn.item ? reachOf(script.script, q.id, st.index, state) : null;
+        if (way) {
+          best.step.seams = [...best.step.seams, ...way.seams];
+          for (const x of way.seams) if (x.k !== 'put') applySeam(best.sim, x); else best.sim.laid.add(`${x.container}:${x.items[0]}`);
+          if (way.carry) best.step.item = way.carry;
+          const got = way.carry ?? (way.reach?.touch && CARRIED.has(db.kinds.get(way.reach.npc)) && db.kinds.get(way.reach.npc) !== 'BOOK' ? way.reach.npc : null); // picked up
+          if (got) best.sim.items.set(got, Math.max(1, best.sim.items.get(got) ?? 0));
+          if (way.reach) best.step.reach = got === way.reach.npc ? { ...way.reach, takes: true } : way.reach;
+          if (way.reach?.strike?.dead) { // one death, two ends (Tirvel Balen: 60 when they looked at the character, else 50): the one or the other
+            const ends = stages.map((x) => x.index).filter((n) => n > st.index && (setters.get(`${q.id}:${n}`) ?? []).some((x) => x.script === script.script) && !past(script.script, q.id, n, state) && reachOf(script.script, q.id, n, state)?.reach?.strike?.dead);
+            if (ends.length) { best.step.oneOf = [st.index, ...ends]; best.sameDeath = ends; }
+          }
+          if (way.reach?.strike?.dead) { best.sim.dead.add(way.reach.npc); best.sim.kills.set(way.reach.npc, Math.max(1, best.sim.kills.get(way.reach.npc) ?? 0)); }
+        }
         if (falls.length) { best.step.falls = falls; for (const v of falls) { best.sim.dead.add(v.npc); best.sim.kills.set(v.npc, v.n); } }
       }
       return best ?? { why: 'no setter' };
@@ -2247,6 +2345,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
         const best = bestFor(st);
         if (!best.step) { skipped.set(st.index, best.why); continue; }
         skipped.delete(st.index);
+        for (const n of best.sameDeath ?? []) skipped.set(n, `the same death writes ${st.index} or this (${best.step.script}): step ${st.index} takes either`);
         // OT3-884: the greeting the previous step's script forces (forceGreets) is played by that
         // ForceGreeting, not by our talk: the runner passes it once the journal reads its stage.
         const prev = plan.steps[plan.steps.length - 1];
@@ -2356,6 +2455,13 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     // has two stages and no dialogue line, script or death sets either) is cut content, not a
     // path the game lost: `orphan`, which the runner reports apart from a no-path.
     if (plan.stages.every((i) => !(setters.get(`${q.id}:${i}`) ?? []).length && !killSet.has(`${q.id}:${i}`))) plan.orphan = true;
+    // A stage its script writes only while the quest stands where this path never puts it (Azura's 30 from 20, and
+    // the path went on to 25): the way that comes to it is taken when more of the quest is played on it.
+    const really = (p) => p.steps.filter((x) => x.act !== 'hook' && !shut(x)).length - 100 * p.steps.filter((x) => x.act === 'hook').length;
+    for (const x of plan.skipped.concat(plan.steps.filter((y) => y.act === 'hook')).filter((y) => / writes it only while /.test(y.why))) {
+      const way = wayTo(q, x.stage, exclude, 20);
+      if (way && really(way) > really(plan)) { plan = way; for (const y of way.skipped) if (/^not on the way/.test(y.why) && !exclude.has(y.stage)) exclude.set(y.stage, y.why); }
+    }
     const { main, others } = otherWays(q, plan, exclude);
     if (plan.orphan) main.orphan = true;
     main.class = classify(main);
@@ -2455,12 +2561,13 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
   const followers = new Set();
   for (const [sid, text] of db.scripts) if (followsPlayer(text)) for (const o of db.attached.get(sid) ?? []) followers.add(o);
   markEscorts(plans, { followers, resultOf: (id) => infoById.get(id)?.result });
-  for (const p of plans) for (const s of p.steps) if (s.cell) {
-    const row = cellRow(s.cell);
-    const v = viaBest.get(s.cell);
-    if (v && !row.via) { row.via = v.id; row.viaPos = (v.pos ?? [0, 0, 0]).map((n) => Math.round(n)); }
-    const seamCells = (s.seams ?? []).filter((x) => x.k === 'dead').flatMap((x) => [x.cell, ...(x.spots ?? []).map((o) => o.cell)]).filter(Boolean);
-    for (const key of new Set(seamCells)) { const r2 = cellRow(key); const v2 = viaBest.get(key); if (v2 && !r2.via) { r2.via = v2.id; r2.viaPos = (v2.pos ?? [0, 0, 0]).map((n) => Math.round(n)); } }
+  // Every cell a step goes to has a row with something fixed in it: what the runner's line out of there runs on.
+  for (const p of plans) for (const s of p.steps) {
+    const seamCells = (s.seams ?? []).filter((x) => x.k === 'dead' || x.k === 'put').flatMap((x) => [x.cell, ...(x.spots ?? []).map((o) => o.cell)]);
+    for (const key of new Set([s.cell, s.reach?.cell, ...seamCells].filter(Boolean))) {
+      const row = cellRow(key), v = viaBest.get(key);
+      if (v && !row.via) { row.via = v.id; row.viaPos = (v.pos ?? [0, 0, 0]).map((n) => Math.round(n)); }
+    }
   }
   return { generated: new Date().toISOString(), loadOrder, cells, plans, summary: summarize(plans) };
 }

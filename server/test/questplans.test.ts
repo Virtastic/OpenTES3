@@ -1348,6 +1348,43 @@ test('health is asked in points: raised to what the line wants, and a line for t
   assert.deepEqual([step(50)?.seams, step(60)?.seams, step(65)?.act], [[{ k: 'health', value: 230 }], [{ k: 'health', value: 200 }], 'hook'], JSON.stringify(p));
 });
 
+test('OT3-2308: the character goes where a script runs on them: to a body, to a note it activates, to a fight down to 50 points, to a chest that wants the bone; what asks for more stays with the hook', () => {
+  const at = (body: string) => `begin s\nshort once\n${body}\nend\n`;
+  const t = run([...quest('q_a', [10, 20, 30, 40, 50], 50), record('BOOK', [['NAME', z('note')], ['SCRI', z('notescript')]]), record('CONT', [['NAME', z('chest')]]), record('MISC', [['NAME', z('bone')]]), record('MISC', [['NAME', z('key')]]),
+    scpt('bearscript', at('if ( GetJournalIndex q_a < 10 )\nif ( once == 0 )\nif ( GetDistance Player <= 512 )\nJournal q_a 10\nendif\nendif\nendif')), npc('bear', { script: 'bearscript' }),
+    scpt('notescript', at('if ( OnActivate == 1 )\nif ( player->GetItemCount "key" > 0 )\nJournal q_a 20\nendif\nendif')),
+    scpt('ulfscript', at('if ( GetJournalIndex q_a >= 20 )\nif ( GetHealth <= 50 )\nif ( once == 0 )\nJournal q_a 30\nendif\nendif\nendif')), npc('ulf', { script: 'ulfscript' }),
+    scpt('bonescript', at('if ( "chest"->GetItemCount "bone" > 0 )\nJournal q_a 40\nendif')),
+    scpt('walkscript', at('if ( GetDistance "ulf" < 200 )\nJournal q_a 50\nendif')), npc('walker', { script: 'walkscript' }),
+    ...hall('bear', 'note', 'ulf', 'chest', 'walker')]), p = t.byId['q_a'];
+  const by = (n: number) => p.steps.find((x: { stage: number }) => x.stage === n);
+  assert.ok(t.cells['hall']?.via, 'the way out of a cell only such a step goes to');
+  assert.deepEqual([by(10).reach?.npc, by(10).reach?.cell, by(10).reach?.touch], ['bear', 'hall', undefined]);
+  assert.deepEqual([by(20).reach?.npc, by(20).reach?.touch, by(20).seams], ['note', true, [{ k: 'item', id: 'key', n: 1 }]]);
+  assert.deepEqual([by(30).reach?.npc, by(30).reach?.strike], ['ulf', { below: 50 }]);
+  assert.deepEqual([by(40).reach, by(40).seams.map((x: { k: string; container: string; items: string[] }) => [x.k, x.container, x.items])], [undefined, [['put', 'chest', ['bone']]]]);
+  assert.equal(by(50).reach, undefined);
+});
+
+test('OT3-2308: a script that returns until it is activated is activated, and what was picked up lies in the pack for the next talk (ms_piernette 1)', () => {
+  const p = run([...quest('q_bowl', [1, 90], 90), record('MISC', [['NAME', z('bowl')], ['SCRI', z('bowlscript')]]), npc('piernette'),
+    scpt('bowlscript', 'begin bowlscript\nshort once\nif ( OnActivate == 0 )\nReturn\nendif\nif ( once == 0 )\nJournal q_bowl 1\nset once to 1\nendif\nActivate\nend\n'),
+    dial('bowl', 0), info({ id: 'thanks', actor: 'piernette', conds: [['04JX3q_bowl', 1], ['05IX3bowl', 1]], result: 'Journal q_bowl 90' }), ...hall('bowl', 'piernette')]).byId['q_bowl'];
+  assert.deepEqual([p.steps[0].reach?.npc, p.steps[0].reach?.touch, p.steps[0].reach?.takes, p.steps[0].item, p.steps[1].seams], ['bowl', true, true, undefined, []]);
+});
+
+test('OT3-2308: a stage its script writes only while the quest stands elsewhere is not hooked there; the way that comes to it is taken when more is played on it (da_azura 30, eb_bone 50)', () => {
+  const s30 = scpt('starscript', 'begin s\nif ( GetJournalIndex q_star == 20 )\nif ( GetDistance Player < 300 )\nJournal q_star 30\nendif\nendif\nend\n');
+  const says = (id: string, was: number, now: number) => info({ id, actor: 'x', conds: [['04JX0q_star', was]], result: `Journal q_star ${now}` });
+  const p = run([...quest('q_star', [20, 25, 30], 30), s30, npc('star', { script: 'starscript' }), npc('x'), dial('ring', 0), says('a', 0, 20), says('b', 20, 25), ...hall('star', 'x')]).byId['q_star'];
+  assert.deepEqual(p.steps.map((x: { act: string; stage: number }) => `${x.act} ${x.stage}`), ['talk 20', 'script 30']);
+  // A day later a script writes an index the journal has no page for: on the way, no other branch (ms_warlords_a 40).
+  const w = run([...quest('q_war', [30, 40], 40), npc('oren', { script: 'orenscript' }), npc('x'), scpt('dayscript', 'begin dayscript\nif ( once == 0 )\nJournal q_war 35\nendif\nend\n'),
+    scpt('orenscript', 'begin orenscript\nif ( GetJournalIndex q_war == 35 )\nif ( OnActivate == 1 )\nJournal q_war 40\nendif\nendif\nend\n'), dial('war', 0), info({ id: 'a', actor: 'x', result: 'Journal q_war 30\nStartScript dayscript' }), ...hall('oren', 'x')]).byId['q_war'];
+  assert.deepEqual(w.steps.map((x: { act: string; stage: number }) => `${x.act} ${x.stage}`), ['talk 30', 'script 40'], JSON.stringify(w));
+  assert.equal(w.steps[1].reach, undefined, 'nobody writes 40 before the day has passed');
+});
+
 test('what is said after the end of a quest has a way of its own, past the finished stage (tt_mountkand 110 is asked at 100)', () => {
   const p = run([...quest('q_kand', [100, 110], 100), npc('tharer'), dial('kand', 0), info({ id: 'more', actor: 'tharer', conds: [['04JX0q_kand', 100]], result: 'Journal q_kand 110' }),
     info({ id: 'end', actor: 'tharer', conds: [['04JX0q_kand', 0]], result: 'Journal q_kand 100' }), ...hall('tharer')]).byId;
