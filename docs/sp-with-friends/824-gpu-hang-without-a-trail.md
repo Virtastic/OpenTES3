@@ -19,3 +19,10 @@
   the work must be split; much less means one of our commands. `[gpu]` lines reach the server's log.
 - **Proof:** `wasm-build/webgpu/test/wg_losttrail_test.cpp` (failed first). A real loss needs such a GPU.
 - **Next:** after the next bake is live, read the line of the next hang and fix that.
+- **What one submit holds (read 2026-12-23):** the whole frame. `endFrame` sends one command buffer with the shadow cascades,
+  composite maps, water cameras, scene and post passes, and Dawn runs each submit as one D3D12 command list, together with the
+  textures and buffers written since the submit before (Dawn's `QueueD3D12.cpp`). Windows judges its 2 s on that one piece. Most new pipelines are
+  already made off the main thread (at most two a frame on the spot), so they are not the likely long part.
+- **Proposal, not merged:** send the frame in pieces, between passes, on integrated GPUs and after any frame of 500 ms or more:
+  `submit-split-824.diff` with the graphics drafts, `?wgsplit=0|1` to compare. It helps only if the hang is too much work; if the
+  next loss line says far less than 2000 ms, one of our commands is at fault and this changes nothing.
