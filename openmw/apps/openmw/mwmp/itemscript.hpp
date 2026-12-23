@@ -20,28 +20,27 @@ namespace MWMP
 
     /** Finding 1451: the scripts that say "worn" or "not worn" anew every frame, whoever wears another
      *  one: the two Wraithguards (one global between them), the Bal Molagmer glove, the Redoran council
-     *  helm, Trueflame (takes its light away), Therana's skirt. Each number is one mark; 0 is none.
+     *  helm, Trueflame (takes its light away), Therana's skirt.
      *  Lower case. The uniforms' scripts remember that it was their piece and need no rule. */
-    constexpr int wornMark(std::string_view script)
+    struct WornMark
     {
-        if (script == "wraithguardscript" || script == "ouch_wraithguard")
-            return 1;
-        if (script == "glovescript")
-            return 2;
-        if (script == "disguisedarmor")
-            return 3;
-        if (script == "bladescript")
-            return 4;
-        if (script == "theranaskirtscript")
-            return 5;
-        return 0;
-    }
+        std::string_view mScript;
+        unsigned mMark; // one bit each
+    };
+    inline constexpr WornMark sWornMarks[] = {
+        { "wraithguardscript", 1 },
+        { "ouch_wraithguard", 1 },
+        { "glovescript", 2 },
+        { "disguisedarmor", 4 },
+        { "bladescript", 8 },
+        { "theranaskirtscript", 16 },
+    };
 
     /** ... and such a script on a thing the local player does not wear (on the ground, in a chest, a second
      *  one in the pack) keeps still while they wear one of the same mark: it would take the mark away. */
-    constexpr bool markIsHeldByWorn(int itemMark, bool itemWorn, int wornMarkOfPlayer)
+    constexpr bool markIsHeldByWorn(unsigned itemMark, bool itemWorn, unsigned wornMarks)
     {
-        return itemMark != 0 && !itemWorn && itemMark == wornMarkOfPlayer;
+        return (itemMark & wornMarks) != 0 && !itemWorn;
     }
 }
 

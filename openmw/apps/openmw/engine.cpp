@@ -273,6 +273,7 @@ void OMW::Engine::executeLocalScripts()
 {
     MWWorld::LocalScripts& localScripts = mWorld->getLocalScripts();
 
+    const unsigned wornMarks = MWMP::ownWornMarks(); // finding 1451
     localScripts.startIteration();
     std::pair<ESM::RefId, MWWorld::Ptr> script;
     while (localScripts.getNext(script))
@@ -311,7 +312,7 @@ void OMW::Engine::executeLocalScripts()
         if (MWMP::isOthersItem(script.second))
             continue;
         // Finding 1451, clients only: nor one that lies about while we wear another of its kind.
-        if (MWMP::clearsOwnWornMark(script.first, script.second))
+        if (wornMarks != 0 && MWMP::clearsOwnWornMark(wornMarks, script.first, script.second))
             continue;
         // OT3-278 diagnostic, clients only: the first time a PUPPET's own local script passes
         // every gate above and is handed to the interpreter, say so (once per ref and script,

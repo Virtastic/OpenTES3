@@ -47,6 +47,7 @@
 #include <unordered_set>
 #include <deque>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -303,27 +304,51 @@ namespace MWMP
         return !holder.isEmpty() && !itemScriptRunsHere(true, isPlayerPuppet(holder.getCellRef().getRefNum()));
     }
 
-    bool clearsOwnWornMark(const ESM::RefId& script, const MWWorld::Ptr& item)
+    namespace
     {
-        if (!isClient() || script.empty() || item.isEmpty())
-            return false;
-        const int mark = wornMark(Misc::StringUtils::lowerCase(script.getRefIdString()));
-        if (mark == 0)
-            return false;
+        unsigned wornMarkOf(const ESM::RefId& script)
+        {
+            // Compared as ids: no string is made, whatever the script is.
+            static const auto marks = [] {
+                std::vector<std::pair<ESM::RefId, unsigned>> v;
+                for (const WornMark& m : sWornMarks)
+                    v.emplace_back(ESM::RefId::stringRefId(m.mScript), m.mMark);
+                return v;
+            }();
+            for (const auto& [id, mark] : marks)
+                if (id == script)
+                    return mark;
+            return 0;
+        }
+    }
+
+    unsigned ownWornMarks()
+    {
+        if (!isClient())
+            return 0;
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
-        MWWorld::InventoryStore& worn = player.getClass().getInventoryStore(player);
-        const bool itemWorn = item.getContainerStore() == &worn && worn.isEquipped(item);
+        const MWWorld::InventoryStore& worn = player.getClass().getInventoryStore(player);
+        unsigned marks = 0;
         for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
         {
             const auto it = worn.getSlot(slot);
             if (it == worn.end())
                 continue;
-            const ESM::RefId& other = it->getClass().getScript(*it);
-            if (!other.empty()
-                && markIsHeldByWorn(mark, itemWorn, wornMark(Misc::StringUtils::lowerCase(other.getRefIdString()))))
-                return true;
+            const ESM::RefId& script = it->getClass().getScript(*it);
+            if (!script.empty())
+                marks |= wornMarkOf(script);
         }
-        return false;
+        return marks;
+    }
+
+    bool clearsOwnWornMark(unsigned wornMarks, const ESM::RefId& script, const MWWorld::Ptr& item)
+    {
+        const unsigned mark = wornMarkOf(script);
+        if ((mark & wornMarks) == 0)
+            return false;
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        MWWorld::InventoryStore& worn = player.getClass().getInventoryStore(player);
+        return markIsHeldByWorn(mark, item.getContainerStore() == &worn && worn.isEquipped(item), wornMarks);
     }
 
     bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded)

@@ -1,6 +1,6 @@
 # 1451: a glove a friend had laid down said that I was not wearing mine
 
-- **Where:** `openmw/apps/openmw/engine.cpp` (`executeLocalScripts`), `mwmp/itemscript.hpp` (`wornMark`). What finding 533 had left open.
+- **Where:** `openmw/apps/openmw/engine.cpp` (`executeLocalScripts`), `mwmp/itemscript.hpp` (`sWornMarks`). What finding 533 had left open.
 - **What the player notices:** two friends in the Thieves Guild do the Bal Molagmer jobs. One lays their glove on the ground, or into a chest in the
   same room. The other wears theirs, and people talk as if they did not. The same with the Redoran helm for the job in the
   council hall, and with a second one in one's own pack.
@@ -14,3 +14,4 @@
 - **Proof:** `frienditemscript.test.ts`: the rule compiled on the host, the fault without it, and that the retail scripts of this kind are exactly
   those. Not played.
 - **Needs:** an engine rebake (C++; the simulator is not touched).
+- **Cost:** once a frame the page looks at what the player wears; with nothing of that kind on, no script is asked anything more.

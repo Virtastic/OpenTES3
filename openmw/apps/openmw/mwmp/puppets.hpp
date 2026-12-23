@@ -76,9 +76,12 @@ namespace MWMP
      *  Its local script is not run here: OnPCEquip is ours alone, so the script would say "not
      *  worn" for our own copy too (itemscript.hpp). False on the peer. */
     bool isOthersItem(const MWWorld::Ptr& item);
-    /** Finding 1451, clients: `item` lies about, or is a second one in the pack, and its script would say
-     *  "not worn" over the one the local player wears (itemscript.hpp wornMark). */
-    bool clearsOwnWornMark(const ESM::RefId& script, const MWWorld::Ptr& item);
+    /** Finding 1451, clients: the marks (itemscript.hpp sWornMarks) the local player wears now. Asked once a
+     *  frame, before the local scripts run; 0 for nearly everybody, and on the peer and alone always. */
+    unsigned ownWornMarks();
+    /** ... and only when it is not 0: `item` lies about, or is a second one in the pack, and its script would
+     *  say "not worn" over the one the local player wears. */
+    bool clearsOwnWornMark(unsigned wornMarks, const ESM::RefId& script, const MWWorld::Ptr& item);
     /** OT3-1538: an effect on a puppet that is its OWNER's own active spell, mirrored so the body
      *  shows it (global.lua MP_AvatarActiveSpells on a player puppet, actors.lua MP_ActorEffects on
      *  an NPC puppet: added from Lua, the puppet itself as caster). spelleffects.cpp applies it like any local effect (its magnitude reaches the

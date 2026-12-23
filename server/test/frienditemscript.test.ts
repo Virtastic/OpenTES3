@@ -107,13 +107,19 @@ const LYING = `
 #include <cstdio>
 #include <vector>
 struct Item { const char* script; bool worn; };
+static unsigned wornMark(std::string_view s)
+{
+    for (const auto& m : MWMP::sWornMarks) if (m.mScript == s) return m.mMark;
+    return 0;
+}
 static int marked(const std::vector<Item>& list, bool rule)
 {
-    int mine = 0, global = 0;
-    for (const Item& i : list) if (i.worn) mine = MWMP::wornMark(i.script);
+    unsigned mine = 0;
+    int global = 0;
+    for (const Item& i : list) if (i.worn) mine |= wornMark(i.script);
     for (int frame = 0; frame < 3; ++frame)
         for (const Item& i : list)
-            if (!rule || !MWMP::markIsHeldByWorn(MWMP::wornMark(i.script), i.worn, mine))
+            if (!rule || !MWMP::markIsHeldByWorn(wornMark(i.script), i.worn, mine))
                 global = i.worn ? 1 : 0;
     return global;
 }
@@ -129,8 +135,8 @@ int main()
         is("nobody wears one", marked({ { s, false } }, true), 0);
     }
     is("the jury rig in a chest, the other Wraithguard worn", marked({ { "wraithguardscript", true }, { "ouch_wraithguard", false } }, true), 1);
-    is("another mark is not touched", MWMP::markIsHeldByWorn(MWMP::wornMark("glovescript"), false, MWMP::wornMark("disguisedarmor")), 0);
-    is("a script with no mark always runs", MWMP::markIsHeldByWorn(MWMP::wornMark("hircineringscript"), false, 0), 0);
+    is("another mark is not touched", MWMP::markIsHeldByWorn(wornMark("glovescript"), false, wornMark("disguisedarmor")), 0);
+    is("a script with no mark always runs", MWMP::markIsHeldByWorn(wornMark("hircineringscript"), false, 0), 0);
     return failed;
 }
 `;
@@ -149,7 +155,7 @@ test('finding 1451: a thing lying about never clears the mark of the one I wear 
   }
   const engine = readFileSync(join(APP, 'engine.cpp'), 'utf8');
   const loop = engine.slice(engine.indexOf('void OMW::Engine::executeLocalScripts()'), engine.indexOf('bool OMW::Engine::frame('));
-  const at = loop.search(/if \(MWMP::clearsOwnWornMark\(script\.first, script\.second\)\)\s+continue;/);
+  const at = loop.search(/if \(wornMarks != 0 && MWMP::clearsOwnWornMark\(wornMarks, script\.first, script\.second\)\)\s+continue;/);
   assert.ok(at > 0 && at < loop.indexOf('mScriptManager->run('), 'the loop asks before the script runs');
 });
 
@@ -162,6 +168,6 @@ test('finding 1451: the marks are exactly the retail scripts that say "not worn"
     if (/if \( ?onpcequip == 1 ?\) set ("?[\w']+"?(?:\.\w+)?) to 1 else set \1 to 0/.test(t)) found.push(id.toLowerCase());
   }
   const hdr = readFileSync(HDR, 'utf8');
-  const listed = [...hdr.matchAll(/script == "(\w+)"/g)].map((m) => m[1]!).filter((s) => s !== 'bladescript'); // its light is an item, not a variable
+  const listed = [...hdr.matchAll(/\{ "(\w+)", \d+ \}/g)].map((m) => m[1]!).filter((s) => s !== 'bladescript'); // its light is an item, not a variable
   assert.deepEqual(found.sort(), listed.sort());
 });
