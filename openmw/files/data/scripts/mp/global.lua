@@ -5118,28 +5118,39 @@ return guard.script({
                 local now = core.getRealTime()
                 tickStep('droppedInboundTick', function() droppedInboundTick(now) end)
                 tickStep('av.scriptNotesTick', av.scriptNotesTick) -- backlog 213/214/216: what player-gated scripts did here
-                tickStep('av.avatarMurderTick', av.avatarMurderTick) -- OT3-451: before actors.tick (PeerMurder ahead of ActorDeath)
-                tickStep('av.avatarCrimeTick', av.avatarCrimeTick) -- finding 398: PlayerCrime ahead of ActorDeath (OnDeath reads the bounty)
-                tickStep('av.stuckArrowTick', av.stuckArrowTick) -- OT3-1063 finding 294
+                local peer = mp.isSystem() -- OT3-2766: these steps are the sim peer's; a browser asked each of them every frame
+                if peer then
+                    tickStep('av.avatarMurderTick', av.avatarMurderTick) -- OT3-451: before actors.tick (PeerMurder ahead of ActorDeath)
+                    tickStep('av.avatarCrimeTick', av.avatarCrimeTick) -- finding 398: PlayerCrime ahead of ActorDeath (OnDeath reads the bounty)
+                    tickStep('av.stuckArrowTick', av.stuckArrowTick) -- OT3-1063 finding 294
+                end
                 tickStep('objects.tick', function() objects.tick(now) end)
                 tickStep('actors.tick', function() actors.tick(now) end)
                 if now - (av.duelTagsAt or 0) >= 1 then -- finding 976
                     av.duelTagsAt = now
                     tickStep('actors.tagDuelCompanions', function() actors.tagDuelCompanions(av.pvpAble) end)
                 end
-                tickStep('actors.knockoutTick', actors.knockoutTick) -- OT3-451: OnKnockout for the fighters only
+                if peer then
+                    tickStep('actors.knockoutTick', actors.knockoutTick) -- OT3-451: OnKnockout for the fighters only
+                end
                 tickStep('quests.tick', function() quests.tick(now) end)
                 tickStep('combat.pollLaunches', function() combat.pollLaunches(now) end) -- OT3-517: our shots, for the others' screens
-                tickStep('av.heldStrikeTick', function() av.heldStrikeTick(combat.onHeldStrike) end) -- finding 532: a weapon's enchantment goes where its blow went
+                if peer then
+                    tickStep('av.heldStrikeTick', function() av.heldStrikeTick(combat.onHeldStrike) end) -- finding 532: a weapon's enchantment goes where its blow went
+                end
                 tickStep('combat.tickHeldSpells', function() combat.tickHeldSpells(now) end) -- finding 530: a fork's first spell lands on the copy
-                tickStep('combat.tickStoryFights', function() combat.tickStoryFights(now) end) -- OT3-787: a story script's SetFight forks (peer only)
+                if peer then
+                    tickStep('combat.tickStoryFights', function() combat.tickStoryFights(now) end) -- OT3-787: a story script's SetFight forks (peer only)
+                end
                 tickStep('av.localSummonsTick', av.localSummonsTick) -- summons spawn on the peer while it holds our cell
                 tickStep('worldmp.tick', function() worldmp.tick(now) end)
                 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
                 tickStep('mirrorDoor', function() mirrorDoor(now) end)
                 -- @testhook end
                 tickStep('retry.tick', function() retry.tick(now) end) -- a teleport that threw last frame lands now; a refused remove too (480)
-                tickStep('av.avatarStreamTick', function() av.avatarStreamTick(now) end) -- Phase 3: peer streams authoritative avatar poses
+                if peer then
+                    tickStep('av.avatarStreamTick', function() av.avatarStreamTick(now) end) -- Phase 3: peer streams authoritative avatar poses
+                end
                 -- Re-pushed on a cadence, not only on change: the veto FAILS OPEN (an empty
                 -- avatar set vetoes nothing), so a single dropped event would silently permit
                 -- player-vs-player damage on a pvp-off world until the next spawn.
@@ -5148,11 +5159,13 @@ return guard.script({
                     av.pushAvatarPolicyAt = now
                     tickStep('av.pushAvatarPolicy', av.pushAvatarPolicy)
                 end
-                tickStep('av.avatarStatsTick', function() av.avatarStatsTick(now) end) -- Phase 4A: peer reports avatar bars to the server
-                tickStep('av.avatarItemStatesTick', function() av.avatarItemStatesTick(now) end) -- Phase 4D: peer reports avatar wear/charge/soul
-                tickStep('av.avatarArrestTick', av.avatarArrestTick) -- a guard reached a wanted avatar: tell its owner
-                tickStep('av.downedTick', function() av.downedTick(now) end) -- OT3-294: downed corpses, revive protection, the safety net
-                tickStep('av.avatarEffectsTick', function() av.avatarEffectsTick(now) end) -- disease, paralysis: what the world did to the avatar
+                if peer then
+                    tickStep('av.avatarStatsTick', function() av.avatarStatsTick(now) end) -- Phase 4A: peer reports avatar bars to the server
+                    tickStep('av.avatarItemStatesTick', function() av.avatarItemStatesTick(now) end) -- Phase 4D: peer reports avatar wear/charge/soul
+                    tickStep('av.avatarArrestTick', av.avatarArrestTick) -- a guard reached a wanted avatar: tell its owner
+                    tickStep('av.downedTick', function() av.downedTick(now) end) -- OT3-294: downed corpses, revive protection, the safety net
+                    tickStep('av.avatarEffectsTick', function() av.avatarEffectsTick(now) end) -- disease, paralysis: what the world did to the avatar
+                end
                 tickStep('av.avatarDocTick', av.avatarDocTick) -- one doc apply per avatar per frame (backlog 507)
             end
             tickStep('selfStatesTick', selfStatesTick) -- a restore's item states, once its grant has landed

@@ -2984,7 +2984,11 @@ namespace MWMP
         // Phase H: a headless simulation peer sets OPENMW_MP_SYSTEM=1. It declares system so
         // the server keeps it out of the player list / count / maxPlayers. A normal client
         // never sets it (getenv null), so this is false for every human.
-        api["isSystem"] = []() { return std::getenv("OPENMW_MP_SYSTEM") != nullptr; };
+        // Asked some 15 times a frame, and the answer cannot change (OT3-2766).
+        api["isSystem"] = []() {
+            static const bool system = std::getenv("OPENMW_MP_SYSTEM") != nullptr;
+            return system;
+        };
         // The engine's own rest verdict (MWBase::World::RestPermitted bits: 4 = enemies nearby).
         // Test evidence for the vanilla rule under MP: an NPC the PEER is fighting on our
         // behalf reaches this client as a puppet carrying a Combat package (actors.lua

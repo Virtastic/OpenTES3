@@ -204,4 +204,45 @@ return function(check, stubs, fresh)
     local was, is = work(before), work(json.encode)
     check('a list of 60 people: its texts are searched for escapes, its field names are not', is == 60 and was >= 600, is .. ' searches, before ' .. was)
   end
+
+  print('OT3-2766: a browser does not run the sim peer\'s steps')
+  do
+    local gl = rd(MP .. 'global.lua')
+    local from = assert(gl:find('        onUpdate = function()\n', 1, true))
+    local to = assert(gl:find('\n        end,\n', from, true))
+    local src = 'return ' .. gl:sub(from, to):gsub('^%s*onUpdate = ', '') .. '        end'
+    local function frame(peer)
+      local steps = {}
+      local any = setmetatable({}, { __index = function() return function() end end })
+      local env = setmetatable({
+        dialPending = false, net = { state = 'Joined', tick = function() end },
+        mp = { isSystem = function() return peer end }, core = { getRealTime = function() return 100 end },
+        kit = any, av = setmetatable({ AVATAR_POLICY_EVERY = 5, pushAvatarPolicyAt = 0, duelTagsAt = 0 }, { __index = function() return function() end end }),
+        tickStep = function(name) steps[#steps + 1] = name end,
+      }, { __index = function() return any end })
+      local f = setfenv and setfenv(assert(load(src)), env) or assert(_G.load(src, '=onUpdate', 't', env))
+      f()()
+      return steps
+    end
+    local sim, browser = frame(true), frame(false)
+    local has, skipped = {}, {}
+    for _, n in ipairs(browser) do has[n] = true end
+    local i = 1
+    for _, n in ipairs(sim) do
+      if browser[i] == n then i = i + 1 else skipped[#skipped + 1] = n end
+    end
+    check('the browser runs the others in the same order', i == #browser + 1 and #sim == #browser + #skipped, #sim .. ' and ' .. #browser)
+    check('twelve steps fewer in every frame', #skipped == 12, table.concat(skipped, ' '))
+    -- Each of them has nothing to do in a browser: its first line says so.
+    local sources = { av = rd(MP .. 'avatars.lua'), actors = rd(MP .. 'actors.lua'), combat = rd(MP .. 'combat.lua') }
+    local wrong = {}
+    for _, n in ipairs(skipped) do
+      local m, f = n:match('^(%w+)%.(%w+)$')
+      local first = sources[m]:match('function [%w%.]*%f[%w]' .. f .. '%([^\n]*%)\n([^\n]*)')
+      if not (first and first:match('^%s+if not %(?mp%.isSystem%(%)%)?[^\n]* then return ?0? end') and not first:find(' and ', 1, true)) then
+        wrong[#wrong + 1] = n .. ': ' .. tostring(first)
+      end
+    end
+    check('...and each of them returned at once there', #wrong == 0, table.concat(wrong, ' | '))
+  end
 end
