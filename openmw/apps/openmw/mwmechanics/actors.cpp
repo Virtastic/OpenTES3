@@ -1387,7 +1387,10 @@ namespace MWMechanics
             }
 
             // Both NPC and player lights extinguish in water.
-            if (world->isSwimming(ptr))
+            // Finding 2291: a mirrored body's goes out when its owner's does (their engine takes it away and the next
+            // equipment says so). A copy runs a little ahead of its owner and a flooded room's water can be another
+            // on each screen: the copy alone got its feet wet, and the torch was gone there for as long as it burned.
+            if (!mirrored && world->isSwimming(ptr))
             {
                 inventoryStore.remove(*heldIter, 1); // remove it
 
