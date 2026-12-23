@@ -9094,20 +9094,20 @@ do
   pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
   now = now + 0.05; pup.eventHandlers.MP_Pose(pose(24)); pup.engineHandlers.onUpdate(0.05)
   now = now + 0.5; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
-  check('a friend\'s swing: wind-up to min attack on the press, the strike to the hit on the release',
-    played[1] == 'handtohand:chop start>chop min attack' and played[2] == 'handtohand:chop max attack>chop hit', table.concat(played, ' '))
+  check('a friend\'s swing: wind-up to max attack, as the engine (OT3-3323), on the press, the strike to the hit on the release',
+    played[1] == 'handtohand:chop start>chop max attack' and played[2] == 'handtohand:chop max attack>chop hit', table.concat(played, ' '))
   -- THE FOLLOW IS ONE SECTION, after the strike: played as one range to Small Follow Stop the blow
   -- ran through the large, medium and small recoveries back to back (s194, Jenkins #254).
   now = now + 0.5; pup.engineHandlers.onUpdate(0.05)
   check('...then ONE follow section once the strike has run', played[3] == 'handtohand:chop small follow start>chop small follow stop' and #played == 3, table.concat(played, ' '))
   -- ...and the NEXT swing winds up again rather than finding its group still running.
   now = now + 0.5; pup.eventHandlers.MP_Pose(pose(24)); pup.engineHandlers.onUpdate(0.05)
-  check('a second swing winds up again', played[4] == 'handtohand:chop start>chop min attack', table.concat(played, ' '))
+  check('a second swing winds up again', played[4] == 'handtohand:chop start>chop max attack', table.concat(played, ' '))
   -- A new wind-up before the last blow's recovery: the recovery is dropped, not played over it.
   now = now + 0.5; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
   now = now + 0.05; pup.eventHandlers.MP_Pose(pose(24)); pup.engineHandlers.onUpdate(0.05)
   now = now + 1.0; pup.engineHandlers.onUpdate(0.05)
-  check('a wind-up drops a pending recovery', played[6] == 'handtohand:chop start>chop min attack' and #played == 6, table.concat(played, ' '))
+  check('a wind-up drops a pending recovery', played[6] == 'handtohand:chop start>chop max attack' and #played == 6, table.concat(played, ' '))
   -- Never the engine's own weapon priority (Weapon up, WeaponLowerBody legs): Animation::play erases
   -- an equal one, and the character's weapon idle went with it (frozen half-turn, 2026-10-21).
   local allAbove = #pris > 0
@@ -9132,7 +9132,7 @@ do
     now = now + 0.5; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
     now = now + 1; pup.engineHandlers.onUpdate(0.05)
     check('finding 570: a friend who ' .. (name == 'chop' and 'chops' or name == 'slash' and 'slashes' or 'thrusts') .. ' is seen to ' .. name .. ', wind-up, strike and recovery',
-      played[1] == 'handtohand:' .. name .. ' start>' .. name .. ' min attack'
+      played[1] == 'handtohand:' .. name .. ' start>' .. name .. ' max attack'
       and played[2] == 'handtohand:' .. name .. ' max attack>' .. name .. ' hit'
       and played[3] == 'handtohand:' .. name .. ' small follow start>' .. name .. ' small follow stop' and #played == 3, table.concat(played, ' '))
   end
@@ -9151,7 +9151,7 @@ do
     local heldAtRelease = held[w[2]]
     now = now + 1; pup.engineHandlers.onUpdate(0.05)
     check('OT3-2705: a copy\'s shot (' .. w[2] .. '): draw, release, then its follow section',
-      played[1] == w[2] .. ':shoot start>shoot min attack' and played[2] == w[2] .. ':shoot max attack>shoot release'
+      played[1] == w[2] .. ':shoot start>shoot max attack' and played[2] == w[2] .. ':shoot max attack>shoot release'
       and played[3] == w[2] .. ':shoot follow start>shoot follow stop' and #played == 3, table.concat(played, ' '))
     check('...held at the release until then, and let go after it (' .. w[2] .. ')', heldAtRelease and not held[w[2]])
   end

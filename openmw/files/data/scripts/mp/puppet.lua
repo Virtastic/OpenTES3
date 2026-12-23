@@ -348,7 +348,7 @@ local SWING_GROUP_OF_TYPE = {
     MarksmanBow = 'bowandarrow', MarksmanCrossbow = 'crossbow', MarksmanThrown = 'throwweapon',
 }
 -- Two halves, on the two edges of the owner's use bit: the wind-up on the PRESS (held at
--- 'min attack' until released), the blow on the RELEASE. Played as one clip on release the
+-- 'max attack' until released), the blow on the RELEASE. Played as one clip on release the
 -- wind-up began after the enemy had already taken the damage. In the spell stance the hands
 -- glow instead of a weapon swinging (MP_CastFx adds the sound and the casting vfx).
 -- `full`: press and release landed in one frame (a creature's bite always does): the whole blow.
@@ -379,7 +379,7 @@ local function probeSwing(label)
         local anim = require('openmw.animation')
         local active = anim.getActiveGroup(self, anim.BONE_GROUP.RightArm)
         local t = active and anim.getCurrentTime(self, active)
-        local stop = swingGroup and anim.getTextKeyTime(self, swingGroup .. ': ' .. swingKind .. ' min attack')
+        local stop = swingGroup and anim.getTextKeyTime(self, swingGroup .. ': ' .. swingKind .. ' max attack')
         print(string.format('[mp] swing probe %s group=%s active=%s time=%s windupStop=%s', label,
             tostring(swingGroup), tostring(active), t and string.format('%.3f', t) or 'nil',
             stop and string.format('%.3f', stop) or 'nil'))
@@ -523,7 +523,7 @@ local function showSwing(release, full)
             playFresh(anim, group, {
                 priority = pri,
                 startKey = kind .. ' start',
-                stopKey = kind .. ' min attack',
+                stopKey = kind .. ' max attack', -- OT3-3323: all the way back, as the engine; 'min attack' stopped halfway and the arm jumped
                 speed = speed,
                 autoDisable = false, -- hold the wind-up until the release plays the blow
             })
