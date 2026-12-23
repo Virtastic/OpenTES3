@@ -23,9 +23,10 @@
 // INVARIANT: THIS MODULE GRANTS NOTHING. It only answers whether a client's own active-spell add
 // has a source; the effect is still the engine's cast, bounded by the record (magicbindings.cpp).
 import type { Player } from './players';
-import { ACTIVATE_CURE_MS } from './curecheck';
 
-export const BLESSING_MS = ACTIVATE_CURE_MS;
+// Finding 1698: as long as somebody may sit in front of the two boxes. Past the old two minutes the page had the blessing and
+// the body that fights did not. It gives nothing away: an activation lets each spell in once, whenever that is.
+export const BLESSING_MS = 30 * 60_000;
 export const MAX_PER_SPELL = 2;
 const MAX_SPELLS = 64;
 

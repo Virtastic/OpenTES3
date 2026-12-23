@@ -73,6 +73,8 @@ test('OT3-945 unit: one activation lets each of its spells in once, within BLESS
     assert.equal(blessings.available(p, 'almsivi restoration'), 1, 'the other choice still waits');
     for (let i = 0; i < 5; i++) blessings.noteActivated(p, '0,0', 'c:500:0');
     assert.equal(blessings.available(p, "lady's grace shrine"), MAX_PER_SPELL, 'activating again and again banks no more');
+    now += 20 * 60_000;
+    assert.equal(blessings.available(p, "lady's grace shrine"), MAX_PER_SPELL, 'finding 1698: the question may stay open a while');
     now += BLESSING_MS;
     assert.equal(blessings.available(p, "lady's grace shrine"), 0, 'the menus are bounded');
   } finally { Object.assign(blessings, saved); }
