@@ -3688,6 +3688,25 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const partyPhase = new PartyPhase({
     ...(config.rules.partyTarget === 'needed' ? { needsHere, searching: (p: Player) => world.awaitsSearch(p, (r) => contentTable.victimId(r) !== undefined), settled: (p: Player) => !busy.inCombat(p.id) && !quests.holdsDialogue(p.id) } : {}),
     talking: (p) => quests.holdsDialogue(p.id), // finding 2098
+    beyondDoor: (p, a) => { // finding 2380
+      const at = a.cellKey, doors = contentTable.doorLinks;
+      if (!at || !p.cellKey || parseExterior(at) || strongholdAt(p.cellKey)) return false; // inside a stronghold the stronghold view decides
+      if (!cellsVisible(p.cellKey, a.lastDoor?.cellKey ?? doors?.exteriorOf(at)) && doors?.verdict(p.cellKey, at) !== 'linked') return false;
+      const mine = factsOf(p.charId), theirs = factsOf(a.charId);
+      let built = false, gone = false;
+      const on = (f: Fact | undefined): boolean | undefined => (layer(f, 'disabled') ? false : layer(f, 'enabled') ? true : undefined);
+      for (const cell of new Set([...Object.keys(mine ?? {}), ...Object.keys(theirs ?? {})])) {
+        if (!cellsVisible(p.cellKey, cell)) continue;
+        const x = mine?.[cell], y = theirs?.[cell];
+        for (const ref of new Set([...Object.keys(x ?? {}), ...Object.keys(y ?? {})])) {
+          const fight = layer(x?.[ref], 'forked');
+          if (fight && forks.fightIs(fight.id)) return 'home';
+          if (layer(x?.[ref], 'dead') && !layer(y?.[ref], 'dead')) gone = true;
+          built ||= on(x?.[ref]) !== on(y?.[ref]) && contentTable.actorHome(ref) === undefined; // a wall, a door; not a person
+        }
+      }
+      return built && !gone;
+    },
     players: () => roster.inWorld(),
     partyOf: (acct) => socialStore.partyOf(acct),
     anchorOf: (party) => social.phaseAnchorOf(party),
@@ -3806,6 +3825,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
     if (!r.ok) return false;
+    // Finding 2380: a fight begins, and the leader may be indoors: whose world it is fought in is asked now, not after the first kill.
+    if (layer(now, 'forked') && !layer(was, 'forked')) {
+      guardedImmediate('party_fight', () => { for (const p of roster.inWorld()) if (p.charId === charId && partyPhase.anchorCharOf(p)) refreshParty(p); });
+    }
     const changed = phases.reconcile();
     // Findings 342, 682, 765, 766: whom they walk with, fight or have set down goes with the new key, before the
     // peer is told of it. A walk's own bookkeeping (quiet) leaves that walk alone.

@@ -292,6 +292,8 @@ export class PhaseForks {
   private now(): number { return this.deps.now?.() ?? Date.now(); }
 
   get size(): number { return this.forks.size; }
+  /** Finding 2380: is this a fight of players (and no walk), under this id? */
+  fightIs(id: string): boolean { const f = this.forks.get(id); return f !== undefined && f.walk === undefined; }
   all(): Fork[] { return [...this.forks.values()]; }
   /** Is this `forked` id a fight that runs? */
   owns(id: string): boolean { return this.forks.has(id); }

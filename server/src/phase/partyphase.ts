@@ -15,6 +15,13 @@
 // (hysteresis), so walking along the edge of the 3x3 does not flap the world; anything else
 // (left the party, anchor changed, anchor offline) ends it at once.
 //
+// INDOORS (finding 2380). An interior is in sight of nothing, so the anchor who opened a door and went in was "apart", and 1.5 s
+// later the friend behind them stood in their own world: the manor, the Factor's Estate or the tomb the anchor's quest had
+// opened was gone, its door with it. While the anchor is indoors beyond a door of the place where P stands, and quests have built or
+// opened something in that place for one of the two only, P goes on following (`beyondDoor`). Elsewhere (a shop, a guild) nothing changes,
+// and credit and shared effects still ask for partyNear. So whom P kills there alone is dead for P only, and in the anchor's world he
+// would stand again: P's fight goes on in P's own world, as when the anchor walks off (finding 682), and P stays there after a kill.
+//
 // Following is STATE, recomputed by refresh() on events (a party change, a cell change, the
 // 2 s peer tick) and never per call: every reader (cell state, snapshots, fact deltas, the
 // avatar's peer tag, the stream's phase groups, refPresentFor, variant routing, the budget)
@@ -94,6 +101,10 @@ export interface PartyPhaseDeps {
   searching?: (p: Player) => boolean;
   /** Finding 1802: neither fighting nor talking: their world may change now. */
   settled?: (p: Player) => boolean;
+  /** Finding 2380: `a` is indoors, beyond a door of the place where `p` stands, and that place is built otherwise in their two worlds.
+   *  Not when somebody there is dead for `p` alone: in `a`'s world he would stand up again before them, kill after kill.
+   *  'home' = and `p` is in a fight there: it is theirs alone, so it goes on in their own world, now. */
+  beyondDoor?: (p: Player, a: Player) => boolean | 'home';
   /** Finding 2098: holds a talk with somebody now. Whoever does begins to follow when it is over. */
   talking?: (p: Player) => boolean;
 }
@@ -253,7 +264,9 @@ export class PartyPhase {
     if (anchorAcct === p.accountKey) return { reason: 'you_anchor' };
     const a = this.deps.online(anchorAcct);
     if (!a || a.system === true || !a.inWorld || !a.charId || a.inChargen === true) return { reason: 'anchor_offline' };
-    if (partyNear(p, a) || this.lentTo(p) === anchorAcct) return { next: { anchorId: a.id, anchorChar: a.charId }, reason: 'joined' }; // lent: `lend` says how long
+    const by = partyNear(p, a) || this.lentTo(p) === anchorAcct || this.deps.beyondDoor?.(p, a);
+    if (by === 'home') return { reason: 'apart' };
+    if (by) return { next: { anchorId: a.id, anchorChar: a.charId }, reason: 'joined' }; // lent: `lend` says how long
     // Apart: keep following the same anchor for GRACE_MS (hysteresis), then let go.
     if (cur && cur.anchorChar === a.charId) {
       const lostAt = cur.lostAt ?? now;
