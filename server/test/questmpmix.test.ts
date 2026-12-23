@@ -11,7 +11,7 @@
 // Between the rounds, in the second test, one of four scenes: a friend joins a fight in which one lies dead already (brawl); a
 // line dies in a shared fight and is back while the party changes; one friend's story calms somebody who attacks on sight
 // while the others fight him; a party is joined and left while a quest kill waits for its script to read the death.
-// QMP_CLASSES=off runs them without script classes; QMP_SEEDS=1,2,3 runs other seeds, QMP_ROUNDS=14 longer ones, QMP_ONLY=strangers|friends one of the two.
+// QMP_CLASSES=off runs them without script classes; QMP_SEEDS=1,2,3 runs other seeds, QMP_ROUNDS=14 longer ones, QMP_ONLY=strangers|friends|four some of the three.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CELL, K, R, evs, questWorld, settle, type Body } from './questmpworld';
@@ -46,7 +46,8 @@ const can = (s: Solo, op: Op): boolean => {
   return !s.walk || op === 'off'; // set down or struck on a walk: the walk's own tests
 };
 
-async function mix(t: test.TestContext, seed0: number, rounds: number, friends: boolean): Promise<void> {
+async function mix(t: test.TestContext, seed0: number, rounds: number, friends: boolean, four = false): Promise<void> {
+  const pals = four ? [0, 1, 2, 4] : [0, 1, 2]; // who may be in one party; number 3 is nobody's friend
   let seed = seed0;
   // As in the game files: the tables know that a script brings these two in, and then a body lies there for everybody in whose world
   // they are dead (finding 071). In every other run nobody but a character's own record knows it, and it is only the killers' (780).
@@ -99,7 +100,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
   // over: no body is theirs to keep until they are settled again, or strike anew.
   const back = new Set<number>(), dropped = new Set<string>();
 
-  const names = ['Ada', 'Bo', 'Cy', 'Dee']; // Dee is nobody's friend
+  const names = ['Ada', 'Bo', 'Cy', 'Dee', ...(four ? ['Eli'] : [])]; // Dee is nobody's friend
   const join = async (n: string, again = false): Promise<Who> => {
     const p = await w.join(n, again);
     w.server.roster.get(p.id)!.inChargen = false; // a test character is never through its creation
@@ -375,7 +376,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       scatter(...was);
       return async () => { assert.equal(w.server.social.partyLeave(of(n).accountKey), 'ok'); };
     }
-    const lead = party[0] ?? first ?? [0, 1, 2].find((m) => m !== n)!;
+    const lead = party[0] ?? first ?? pals.find((m) => m !== n)!;
     if (NPCS.some((i) => solo[n]!.get(i)!.walk)) return undefined; // their own walk in the leader's world: finding 683's tests
     log.push(`${names[n]}:joins:${names[lead]}`);
     if (!party.length) party.push(lead);
@@ -404,6 +405,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     }
   };
   let brawls = 0;
+  const sizes: Record<number, number> = {};
   const scenes = { line: 0, truce: 0, unread: 0 };
   let seed3 = seed0 ^ 0x2545f491;
   const rnd3 = (n: number): number => { seed3 = (seed3 * 1103515245 + 12345) & 0x7fffffff; return (seed3 >> 8) % n; };
@@ -411,7 +413,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
    *  comes after the fight (findings 771 and 779). */
   const brawl = async (): Promise<void> => {
     const n = rnd3(3), [b, c] = rnd3(2) ? [(n + 1) % 3, (n + 2) % 3] : [(n + 2) % 3, (n + 1) % 3];
-    if (party.length || [0, 1, 2].some((m) => afar.has(m) || NPCS.some((i) => solo[m]!.get(i)!.walk))) return;
+    if (party.length || pals.some((m) => afar.has(m) || NPCS.some((i) => solo[m]!.get(i)!.walk))) return;
     const two = NPCS.filter((i) => can(solo[n]!.get(i)!, 'hit')).slice(0, 2);
     if (two.length < 2) return;
     back.clear();
@@ -431,7 +433,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     await agree(30);
   };
   /** Nobody in a party, nobody away or walking with somebody. */
-  const quiet = (): boolean => !party.length && ![0, 1, 2].some((m) => afar.has(m) || NPCS.some((i) => solo[m]!.get(i)!.walk));
+  const quiet = (): boolean => !party.length && !pals.some((m) => afar.has(m) || NPCS.some((i) => solo[m]!.get(i)!.walk));
   const order = (): [number, number, number] => { const n = rnd3(3), up = rnd3(2); return [n, (n + 1 + up) % 3, (n + 2 - up) % 3]; };
   const change = async (f: (() => Promise<void>) | undefined): Promise<void> => { if (f) await f(); };
   /** Two friends fight; one's line dies, and the third joins or one leaves before it is back, on the old session or a new one. */
@@ -537,8 +539,9 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     const busy = new Set<number>(), gone = new Set<number>(); // whose party changes in this round; who comes or goes
     if (friends) {
       if (rnd(8) === 0) { log.push('RESTART'); await restart(); moved = true; }
-      if (rnd(3) === 0) {
-        const n = rnd(3), was = [...party], f = afar.has(n) ? undefined : meet(n);
+      if (rnd(four && party.length < 3 ? 2 : 3) === 0) {
+        // Of four, whoever is not in the party comes more often than somebody leaves it: they are three and four most of the time.
+        const out = pals.filter((m) => !party.includes(m)), n = four && out.length && rnd(4) ? out[rnd(out.length)]! : pals[rnd(pals.length)]!, was = [...party], f = afar.has(n) ? undefined : meet(n);
         if (f) { moved = true; todo.push(f); for (const m of new Set([...was, ...party])) busy.add(m); }
       }
     }
@@ -587,21 +590,24 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     await Promise.all(todo.map((f) => f()));
     await settle(slow ? 700 : 400);
     await agree(back.size || moved ? 30 : 16);
+    sizes[party.length] = (sizes[party.length] ?? 0) + 1;
     if (friends && rnd3(3) === 0) await [brawl, deadLine, truce, unreadDeath][rnd3(4)]!();
   }
   await settled();
-  if (friends) t.diagnostic(`scenes: brawl ${brawls} ${JSON.stringify(scenes)}`);
+  if (friends) t.diagnostic(`scenes: brawl ${brawls} ${JSON.stringify(scenes)}, rounds by size of the party ${JSON.stringify(sizes)}`);
 }
 
 const seeds = (process.env.QMP_SEEDS ?? '760').split(',').map(Number), only = process.env.QMP_ONLY;
-for (const s of seeds) for (const friends of [false, true]) {
-  if (only && only !== (friends ? 'friends' : 'strangers')) continue;
-  test(`${friends ? 'three friends and a stranger, parties, talks, walks away and a restart' : 'four strangers, one room'}, anything in any order: each has their own game (seed ${s})`, async (t) => {
+const KINDS = ['strangers', 'friends', 'four'];
+for (const s of seeds) for (const kind of KINDS) {
+  if (only ? !only.split(',').includes(kind) : kind === 'four') continue;
+  const friends = kind !== 'strangers', four = kind === 'four';
+  test(`${friends ? `${four ? 'four' : 'three'} friends and a stranger, parties, talks, walks away and a restart` : 'four strangers, one room'}, anything in any order: each has their own game (seed ${s})`, async (t) => {
     const was = WorldState.REST_RISE_MS;
     WorldState.REST_RISE_MS = 150;
     const shown = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
     [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [SHOW_MS, 150, 90];
     t.after(() => { WorldState.REST_RISE_MS = was; [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = shown; });
-    await mix(t, s, Number(process.env.QMP_ROUNDS ?? 10), friends);
+    await mix(t, s, Number(process.env.QMP_ROUNDS ?? 10), friends, four);
   });
 }
