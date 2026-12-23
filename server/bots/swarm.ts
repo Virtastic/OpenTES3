@@ -45,6 +45,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { build } from 'esbuild';
 import { WebSocket } from 'ws';
 import { packEvent, packEnvelope, unpackEnvelope, unpackEvent, MSG_EVENT, MSG_PLAYER_MOVE, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
@@ -452,6 +453,9 @@ async function runBots(): Promise<void> {
   const quiet = num('quiet-world', 0) === 1;
   let on = false, resting = false;
   const answers: { at: number; ms: number }[] = [];
+  const own = monitorEventLoopDelay({ resolution: 20 }); own.enable(); // this process may be the slow one, not the server
+  let ownCpu = process.cpuUsage(), ownAt = process.hrtime.bigint(), wire0 = 0;
+  const wire = (): number => players.reduce((n, p) => n + ((p.link.ws as unknown as { _socket?: { bytesRead: number } })._socket?.bytesRead ?? 0), 0); // what came over the line, compressed or not
   let asking: NodeJS.Timeout | undefined;
   const tally: Record<string, number> = {};
   const count = (k: string): void => { tally[k] = (tally[k] ?? 0) + 1; };
@@ -645,13 +649,13 @@ async function runBots(): Promise<void> {
       process.send!({ t: 'partied', made });
     }
     if (m['t'] === 'go') { on = true; process.send!({ t: 'going' }); }
-    if (m['t'] === 'count' && !asking) { // how long the server takes to answer, four times a second, as one player per process feels it
+    if (m['t'] === 'count' && !asking) { // how long the server takes to answer, twice a second, as one player per process feels it (ws hangs up at 60 unanswered pings: 30 s)
       const ws = players[0]!.link.ws;
       ws.on('pong', (d: Buffer) => { const a = answers[Number(d.toString())]; if (a) a.ms = Date.now() - a.at; });
-      asking = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(String(answers.push({ at: Date.now(), ms: -1 }) - 1)); }, 250);
+      asking = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(String(answers.push({ at: Date.now(), ms: -1 }) - 1)); }, 500);
     }
-    if (m['t'] === 'count') { answers.length = 0; Object.assign(totals, newTotals()); for (const k of Object.keys(tally)) delete tally[k]; }
-    if (m['t'] === 'totals') process.send!({ t: 'totals', totals, tally, answers: answers.map((a) => ({ at: a.at - answers[0]!.at, ms: a.ms < 0 ? Date.now() - a.at : a.ms })), alive: players.filter((p) => !p.link.closed).length,
+    if (m['t'] === 'count') { wire0 = wire(); own.reset(); ownCpu = process.cpuUsage(); ownAt = process.hrtime.bigint(); answers.length = 0; Object.assign(totals, newTotals()); for (const k of Object.keys(tally)) delete tally[k]; }
+    if (m['t'] === 'totals') process.send!({ t: 'totals', totals, tally, wire: wire() - wire0, lag95: own.percentile(95) / 1e6, busy: ((u) => (u.user + u.system) * 1000 / Number(process.hrtime.bigint() - ownAt))(process.cpuUsage(ownCpu)), answers: answers.map((a) => ({ at: a.at - answers[0]!.at, ms: a.ms < 0 ? Date.now() - a.at : a.ms })), alive: players.filter((p) => !p.link.closed).length,
       closed: players.filter((p) => p.link.closed).slice(0, 5).map((p) => `${p.name}: ${p.link.closeInfo}`) });
     if (m['t'] === 'exit') { on = false; for (const p of players) p.link.ws.terminate(); setTimeout(() => process.exit(0), 50); }
   })().catch((e) => { console.error('[swarm bots]', e); process.exit(1); }); });
@@ -698,7 +702,7 @@ export async function startHost(o: { root: string; work: string; dataDir: string
     env: { ...process.env, LOG_LEVEL: process.env['LOG_LEVEL'] ?? 'warn', OMW_NO_PROBATION: '1', ...(o.tables ? { OMW_PHASE_TABLES: resolve(o.tables) } : {}),
       SWARM_HOST: JSON.stringify({ dataDir: o.dataDir, port: o.port, password: PEER_PASS, override: o.override }) } });
   const log = join(o.work, 'server.log');
-  for (const s of [p.stdout, p.stderr]) s?.on('data', (d: Buffer) => appendFileSync(log, d));
+  for (const s of [p.stdout, p.stderr]) s?.on('data', (d: Buffer) => { appendFileSync(log, d); if (process.env['SWARM_LOG']) appendFileSync(process.env['SWARM_LOG'], d); });
   const host = child(p);
   const up = await host.ask({ t: '' }, 'up', 60_000).catch((e) => { throw new Error(`${String(e)}\n${existsSync(log) ? readFileSync(log, 'utf8').slice(-2000) : ''}`); });
   return { host, port: up['port'] as number, pid: up['pid'] as number };
@@ -838,10 +842,14 @@ async function main(): Promise<void> {
     for (const k of [...kids, ...(peer ? [peer] : [])]) k.p.send({ t: 'count' });
     const a = await host.ask({ t: 'mark', ...(has('prof') ? { file: resolve(str('prof')) } : {}) }, 'mark');
     const freeze = num('freeze', 0);
+    const web: number[] = []; // the same question from this idle process over HTTP: only the server can be slow here
+    const askWeb = setInterval(() => { const at = performance.now(), i = web.push(-at) - 1; fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.arrayBuffer()).then(() => { web[i] = performance.now() - at; }, () => undefined); }, 250);
     if (freeze > 0) { // the server does nothing for so long, a third into the window
       await sleep(seconds * 333); process.kill(pid, 'SIGSTOP'); await sleep(freeze * 1000); process.kill(pid, 'SIGCONT'); await sleep(Math.max(0, seconds * 667 - freeze * 1000));
     } else await sleep(seconds * 1000);
     const z = await host.ask({ t: 'unmark', ...(has('prof') ? { file: resolve(str('prof')) } : {}) }, 'unmark');
+    clearInterval(askWeb);
+    const webMs = web.map((v) => (v < 0 ? performance.now() + v : v)).sort((x, y) => x - y), webAt = (q: number): string => (webMs[Math.min(webMs.length - 1, Math.floor(q * webMs.length))] ?? NaN).toFixed(0);
     const got = await Promise.all(kids.map((k) => k.ask({ t: 'totals' }, 'totals')));
     const pt = peer ? await peer.ask({ t: 'totals' }, 'totals') : undefined;
 
@@ -872,6 +880,11 @@ async function main(): Promise<void> {
     console.log(`  loop           p50 ${row.loopP50} ms p95 ${(z['p95'] as number).toFixed(1)} ms p99 ${row.loopP99} ms max ${(z['max'] as number).toFixed(0)} ms; rss ${row.rssMb} MB heap ${row.heapMb} MB`);
     console.log(`  answers        p50 ${pct(0.5)} ms p95 ${pct(0.95)} ms max ${byMs.at(-1)} ms of game time, ${ans.length} asked; first third ${mean(early)} ms, last third ${mean(late)} ms on average; `
       + (slowOnes.length ? `over 0.5 s: ${slowOnes.length}, asked from second ${(Math.min(...slowOnes.map((a) => a.at)) / 1000).toFixed(1)} to ${(Math.max(...slowOnes.map((a) => a.at)) / 1000).toFixed(1)}` : 'none over 0.5 s'));
+    console.log(`  over HTTP      p50 ${webAt(0.5)} ms p95 ${webAt(0.95)} ms max ${webAt(1)} ms, asked from outside the bots, real time`);
+    const wireKib = got.reduce((n, r) => n + (r['wire'] as number), 0) / 1024 / wall;
+    console.log(`  on the wire    ${wireKib.toFixed(0)} KiB/s to the players, ${(wireKib / Math.max(1, alive)).toFixed(1)} each`);
+    const worst = Math.max(...got.map((r) => r['busy'] as number)), lag = Math.max(...got.map((r) => r['lag95'] as number));
+    console.log(`  bots           ${got.length} processes, the busiest at ${(worst * 100).toFixed(0)} % of a core, its loop p95 at most ${lag.toFixed(0)} ms${worst > 0.8 || lag > 200 ? ': THE BOTS WERE SLOW, "answers" is not the server\'s time' : ''}`);
     const wr = z['writes'] as { calls: number; bufs: number };
     console.log(`  write calls    ${Math.round(wr.calls / wall)}/s, ${(all.outFrames / wr.calls).toFixed(2)} frames each`);
     console.log(`  in  /s         ${row.inPerS}: ${top(all.sent, 12)}`);

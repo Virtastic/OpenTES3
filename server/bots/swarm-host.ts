@@ -11,7 +11,8 @@ import type { ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import { Socket } from 'node:net';
-import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { monitorEventLoopDelay, performance, PerformanceObserver } from 'node:perf_hooks';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { startServer } from '../src/server';
 
 interface HostOpts { dataDir: string; port: number; password: string; override: Record<string, unknown> }
@@ -36,6 +37,33 @@ const writes = { calls: 0, bufs: 0 };
 }
 
 const loop = monitorEventLoopDelay({ resolution: 2 });
+
+// WHAT A STOP OF THE LOOP WAS MADE OF (Linux). Ten times a second: was the main thread computing, waiting for a core, or waiting for
+// the disk or for memory (neither of the two), what the collector took of it, which SQLite call was long, how full the test budget is.
+{
+  const read = (f: string): string => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
+  const task = `/proc/self/task/${process.pid}`, slice = '/sys/fs/cgroup' + (/^0::(.*?omw-tests\.slice)/m.exec(read('/proc/self/cgroup'))?.[1] ?? '/none');
+  const some = (f: string): number => Number(/some .*total=(\d+)/.exec(read(f))?.[1] ?? 0) / 1000;
+  const look = () => { const [ran, waited] = read(task + '/schedstat').split(' ').map((n) => Number(n) / 1e6); const st = read(task + '/stat').split(') ')[1]?.split(' ') ?? [];
+    return { ran: ran ?? 0, waited: waited ?? 0, majorFaults: Number(st[9] ?? 0), diskMs: Number(st[39] ?? 0) * 10, memPress: some(slice + '/memory.pressure'), ioPress: some('/proc/pressure/io'), cpuPress: some('/proc/pressure/cpu') }; };
+  let gc = 0, sql = { ms: 0, what: '' };
+  new PerformanceObserver((l) => { for (const e of l.getEntries()) gc += e.duration; }).observe({ entryTypes: ['gc'] });
+  const long = (what: string, f: () => unknown): unknown => { const t = performance.now(); try { return f(); } finally { const ms = performance.now() - t; if (ms > sql.ms) sql = { ms, what }; } };
+  const db = DatabaseSync.prototype as unknown as Record<string, (...a: unknown[]) => unknown>, stm = StatementSync.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
+  const exec = db['exec']!; db['exec'] = function (q) { return long(String(q).slice(0, 60), () => exec.call(this, q)); };
+  for (const m of ['run', 'all', 'get']) { const f = stm[m]!; stm[m] = function (...a) { return long(m + ' ' + String((this as unknown as { sourceSQL: string }).sourceSQL).slice(0, 60), () => f.apply(this, a)); }; }
+  let was = look(), at = performance.now();
+  setInterval(() => {
+    const now = performance.now(), late = now - at - 100, is = look();
+    if (late > 400) setImmediate(() => { // the collector's report comes a turn later
+      const d = Object.fromEntries(Object.entries(is).map(([k, v]) => [k, Math.round(v - was0[k as keyof typeof is])]));
+      console.log(JSON.stringify({ ts: new Date().toISOString(), event: 'bench.stop', lateMs: Math.round(late), ...d, gcMs: Math.round(gc), sqlMs: Math.round(sql.ms), sql: sql.what,
+        sliceMb: Math.round(Number(read(slice + '/memory.current')) / 1e6), load: read('/proc/loadavg').split(' ').slice(0, 4).join(' ') }));
+      gc = 0; sql = { ms: 0, what: '' };
+    }); else { gc = 0; sql = { ms: 0, what: '' }; }
+    const was0 = was; was = is; at = now;
+  }, 100).unref();
+}
 const threadCpu = (process as unknown as { threadCpuUsage?: (since?: NodeJS.CpuUsage) => NodeJS.CpuUsage }).threadCpuUsage?.bind(process);
 // A CORE SHARED WITH OTHERS DOES LESS IN A SECOND OF CPU TIME (its twin thread, its caches, its clock), so the same work
 // costs up to twice as much on a busy machine. A fixed piece of work of the server's kind (small objects, a map, bytes),
@@ -79,19 +107,15 @@ const post = <T>(s: Session, m: string, p?: object): Promise<T> => new Promise((
 process.on('message', (m: { t: string; file?: string; hz?: number }) => {
   void (async () => {
     if (m.t === 'mark') { // the window opens
-      loop.reset(); loop.enable(); probes.length = 0; writes.calls = writes.bufs = 0;
-      elu = performance.eventLoopUtilization();
       if (m.file) {
         prof = new Session(); prof.connect();
         await post(prof, 'Profiler.enable');
         await post(prof, 'Profiler.setSamplingInterval', { interval: 500 });
         await post(prof, 'Profiler.start');
+        await new Promise((res) => setTimeout(res, 50));
       }
-    }
-    if (m.t === 'unmark' && prof) { // the window closes: only its samples are in the profile
-      const r = await post<{ profile: unknown }>(prof, 'Profiler.stop');
-      prof.disconnect(); prof = undefined;
-      if (m.file) writeFileSync(m.file, JSON.stringify(r.profile));
+      loop.reset(); loop.enable(); probes.length = 0; writes.calls = writes.bufs = 0;
+      elu = performance.eventLoopUtilization();
     }
     if (m.t === 'age') { // characters of some thirty hours, not new ones: what is scanned or saved per character is as long as it gets
       const quests = Object.entries(JSON.parse(readFileSync(m.file!, 'utf8')) as Record<string, { stages?: number[] }>).filter(([, q]) => (q.stages ?? []).some((s) => s > 0));
@@ -109,12 +133,20 @@ process.on('message', (m: { t: string; file?: string; hz?: number }) => {
     }
     if (m.t === 'gc') (globalThis as { gc?: () => void }).gc?.();
     if (m.t === 'close') { await server.close(); process.exit(0); }
+    if (m.t === 'mark' || m.t === 'unmark') console.log(JSON.stringify({ ts: new Date().toISOString(), event: `bench.${m.t}`, ...(prof ? { profiled: true } : {}) }));
     const c = process.cpuUsage(), t = threadCpu?.();
     const probed = probes.reduce((a, b) => a + b, 0) / 1000;
-    process.send!({ t: m.t, probeUs: probes.length ? (probed * 1000) / probes.length : NaN, probedMs: probed, cpuMs: (c.user + c.system) / 1000, threadMs: t ? (t.user + t.system) / 1000 : NaN,
+    const answer = { t: m.t, probeUs: probes.length ? (probed * 1000) / probes.length : NaN, probedMs: probed, cpuMs: (c.user + c.system) / 1000, threadMs: t ? (t.user + t.system) / 1000 : NaN,
       wall: performance.now(), elu: performance.eventLoopUtilization(elu).utilization,
       p50: loop.percentile(50) / 1e6, p95: loop.percentile(95) / 1e6, p99: loop.percentile(99) / 1e6, max: loop.max / 1e6, mem: process.memoryUsage(),
-      writes: { ...writes }, humans: server.roster.humanCount, ...(m.t === 'age' ? { docs: journals() } : {}), ...(m.t === 'gc' ? { queues: queues() } : {}) });
+      writes: { ...writes }, humans: server.roster.humanCount, ...(m.t === 'age' ? { docs: journals() } : {}), ...(m.t === 'gc' ? { queues: queues() } : {}) };
+    // The window is over and its numbers are taken: stopping the profiler and writing it out stops this loop for seconds, which is no stop of the server's.
+    if (m.t === 'unmark' && prof) {
+      const r = await post<{ profile: unknown }>(prof, 'Profiler.stop');
+      prof.disconnect(); prof = undefined;
+      if (m.file) writeFileSync(m.file, JSON.stringify(r.profile));
+    }
+    process.send!(answer);
   })();
 });
 process.send!({ t: 'up', port: server.port, pid: process.pid });
