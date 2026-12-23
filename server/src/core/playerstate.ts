@@ -1551,19 +1551,23 @@ function handlePowers(ctx: StateCtx, player: Player, body: LTable): boolean {
 // OT3-1598 (finding 134): the Corprus worsenings, a snapshot on change (mp.corprusState):
 // {w=count, next=absolute game hours}, or {} when no Corprus disease runs (clears). Only the owner's
 // engine reads it back; bounds only (a forged count can only change the sender's own disease).
+// Finding 1782: k = worsenings of a disease that ended, whose Strength and Endurance stay; with w and next, or alone.
 export const MAX_CORPRUS_WORSENINGS = 10000;
 function handleCorprus(ctx: StateCtx, player: Player, body: LTable): boolean {
   const wRaw = body.get('w');
   const nRaw = body.get('next');
+  const count = (v: number | undefined): v is number => v !== undefined && Number.isInteger(v) && v >= 0 && v <= MAX_CORPRUS_WORSENINGS;
+  const k = body.get('k') === undefined ? 0 : finite(body.get('k'));
+  if (!count(k)) return false;
+  const kept = k > 0 ? { k } : {};
   if (wRaw === undefined && nRaw === undefined) {
-    ctx.store.update(player.charId, (doc) => { delete doc.corprus; });
+    ctx.store.update(player.charId, (doc) => { if (k > 0) doc.corprus = kept; else delete doc.corprus; });
     return true;
   }
   const w = finite(wRaw);
   const next = finite(nRaw);
-  if (w === undefined || next === undefined || !Number.isInteger(w) || w < 0 || w > MAX_CORPRUS_WORSENINGS
-    || next < 0 || next > MAX_POWER_HOURS) return false;
-  ctx.store.update(player.charId, (doc) => { doc.corprus = { w, next }; });
+  if (!count(w) || next === undefined || next < 0 || next > MAX_POWER_HOURS) return false;
+  ctx.store.update(player.charId, (doc) => { doc.corprus = { w, next, ...kept }; });
   return true;
 }
 

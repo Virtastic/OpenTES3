@@ -2084,7 +2084,54 @@ end
 -- day after the login. The record's copy waits (pendingCorprus) until the engine has applied the
 -- disease again, then is put back once; until then nothing is reported, so the fresh 0 never
 -- overwrites the record. No disease (cured, or never had it) reports none, which clears it.
+-- Finding 1782: WHAT STAYS WHEN IT ENDS. The engine takes back the harm of every worsening and leaves their Fortify share
+-- on the character for good (spelleffects.cpp, Corprus). `kept` counts this character's worsenings that ended so (the
+-- record's k); `body` is this engine's body, which outlives a lost line: w = the running disease's, left = shares lying on it.
 local pendingCorprus = nil
+local corprus = { kept = 0, body = { w = 0, left = 0 } }
+local function corprusShares(effect) -- attribute -> points of one share
+    local out = {}
+    pcall(function()
+        for _, e in ipairs(core.magic.spells.records['corprus'].effects) do
+            local a = string.lower(tostring(e.id)) == effect and e.affectedAttribute
+            if type(a) == 'string' then out[string.lower(a)] = (out[string.lower(a)] or 0) + (e.magnitudeMin or 0) end
+        end
+    end)
+    return out
+end
+-- The rebuild ends the disease (or has ended it already): bring the shares on this body to the character's own.
+local function layCorprusKept(kept, st)
+    local body = corprus.body
+    local by = kept - body.left - (type(st) == 'table' and st.worsenings or body.w)
+    if by ~= 0 then
+        for a, points in pairs(corprusShares('fortifyattribute')) do
+            pcall(function()
+                local attr = Actor.stats.attributes[a](self)
+                attr.modifier = attr.modifier + by * points
+            end)
+        end
+    end
+    corprus.kept, body.left, body.w = kept, kept, 0
+end
+-- The record's disease is out of its spellbook (a cure this page never ran): its harm goes, its share stays.
+function identity.corprusEnded(record)
+    local c = record.corprus
+    if type(c) ~= 'table' or type(c.w) ~= 'number' or type(record.spells) ~= 'table' or next(record.spells) == nil then return end
+    for _, id in pairs(record.spells) do if string.lower(tostring(id)) == 'corprus' then return end end
+    local attrs = record.stats and record.stats.attributes or {}
+    for a, points in pairs(corprusShares('drainattribute')) do
+        local k = a .. '_damage'
+        if type(attrs[k]) == 'number' then attrs[k] = math.max(0, attrs[k] - c.w * points) end
+    end
+    record.corprus = { k = (tonumber(c.k) or 0) + c.w }
+end
+-- This engine's own count, in the record's shape (keepLiveExtras).
+function identity.corprusLive(st)
+    local running = type(st) == 'table'
+    local k = corprus.kept + (running and 0 or corprus.body.w)
+    if not running and k == 0 then return nil end
+    return { w = running and st.worsenings or nil, next = running and st.next or nil, k = k > 0 and k or nil }
+end
 function identity.corprusFromRecord(rec)
     if type(rec) ~= 'table' then return nil end
     local w, n = rec.w, rec.next
@@ -2094,6 +2141,9 @@ end
 function identity.applyCorprus(rec)
     pendingCorprus = identity.corprusFromRecord(rec)
     last.corprus = nil
+    local ok, st = pcall(function() return mp.corprusState() end)
+    local k = type(rec) == 'table' and tonumber(rec.k) or 0
+    layCorprusKept(math.max(0, math.floor(k)), ok and st) -- finding 1782
     return identity.corprusTick()
 end
 function identity.corprusTick()
@@ -2113,8 +2163,12 @@ function identity.corprusTick()
     local cur = nil
     if type(st) == 'table' and type(st.worsenings) == 'number' and type(st.next) == 'number' then
         cur = { w = st.worsenings, next = st.next }
+        corprus.body.w = st.worsenings
+    elseif corprus.body.w > 0 then -- finding 1782: cured
+        corprus.kept, corprus.body.left, corprus.body.w = corprus.kept + corprus.body.w, corprus.body.left + corprus.body.w, 0
     end
-    local fp = cur and (cur.w .. '@' .. cur.next) or 'none'
+    local fp = (cur and (cur.w .. '@' .. cur.next) or 'none') .. '+' .. corprus.kept
+    if corprus.kept > 0 then cur = cur or {}; cur.k = corprus.kept end
     if fp == last.corprus then return false end
     last.corprus = fp
     mp.sendEvent('PlayerCorprus', cur or {})
@@ -2275,7 +2329,7 @@ local function keepLiveSheet(record, live, late)
         local lid = string.lower(tostring(id))
         have[lid] = true
         local off = gone[lid] and not theirs[lid]
-        if not off then list[#list + 1] = id elseif lid == 'corprus' then record._cured = true end
+        if not off then list[#list + 1] = id end
         if theirs[lid] or off then told[id] = true end
     end
     for _, id in pairs(record.spells or {}) do
@@ -2318,8 +2372,7 @@ local function keepLiveExtras(record)
     end
     if mp.corprusState then
         local ok, st = pcall(mp.corprusState)
-        if ok then record.corprus = type(st) == 'table' and { w = st.worsenings, next = st.next } or nil end
-        if record._cured then record.corprus = nil end -- finding 1383: its count would wait for the disease for good
+        if ok then record.corprus = identity.corprusLive(st) end
     end
     -- Books are a union, as on the server: one it learned of from elsewhere counts too.
     local books, have = {}, {}
@@ -2420,6 +2473,7 @@ local function applyPhase2(record)
         alreadyWolf = okW and v == true
     end
     local ok, err = pcall(function()
+        identity.corprusEnded(record) -- finding 1782, before the damage is read; 1383: a count without its disease waits for good
         local stats = record.stats or {}
         if stats.level then Actor.stats.level(self).current = stats.level end
         if stats.reputation then pcall(function() NPC.stats.reputation(self).current = stats.reputation end) end

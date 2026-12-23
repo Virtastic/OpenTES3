@@ -182,7 +182,7 @@ test('finding 1260: a vampire without powers gets the clan\'s, with their points
 
 test('finding 1260: Corprus after the potion goes, and the potion\'s immunities come', () => {
   const [f, d] = run({ journal: { A2_3_CorprusCure: 50 }, spells: ['fireball', 'corprus', 'corprus immunity'], corprus: { w: 3, next: 900 }, stats: { ...structuredClone(MAN) } });
-  assert.deepEqual([f, sorted(d), d.corprus], [[987], ['fireball', ...CORPRUS_IMMUNITIES].sort(), undefined]);
+  assert.deepEqual([f, sorted(d), d.corprus], [[987], ['fireball', ...CORPRUS_IMMUNITIES].sort(), { w: 3, next: 900 }]);
   assert.deepEqual(numbers(d), MAN);
   once(d);
   healthy('before the potion', { journal: { a2_2_6thhouse: 50, a2_3_corpruscure: 25 }, spells: ['corprus'], corprus: { w: 3, next: 900 } });

@@ -35932,7 +35932,7 @@ do
       corprusState = function() return E.corprus end, setCorprusState = function(w, n) E.corprus = { worsenings = w, next = n } end }) do
       rawset(mpPkg, k, f)
     end
-    env.spellbook:add('fireball'); env.spellbook:add('shield')
+    env.spellbook:add('fireball'); env.spellbook:add('shield'); env.spellbook:add('corprus')
     local identity = require('scripts.mp.identity')
     identity.markBaselineReady()
     identity.tick(0)
@@ -35940,7 +35940,7 @@ do
   end
   local function record(same) -- the server's copy, some seconds old
     return { sameEngine = same, appearance = { race = 'dark elf', class = 'nightblade' }, stats = { level = 1, dynamic = { hp = { c = 40, b = 52 } } },
-      spells = { 'fireball', 'shield' }, equipment = { [16] = 'iron dagger' }, selection = { stance = 0 },
+      spells = { 'fireball', 'shield', 'corprus' }, equipment = { [16] = 'iron dagger' }, selection = { stance = 0 },
       quickKeys = { { type = 2, id = 'fireball' } }, mapNotes = { { cell = '0,0', x = 1, y = 2, note = 'old' } },
       powers = {}, usedBooks = { 'book a', 'book c' }, stolen = {}, actives = { { id = 'old potion', effects = { 0 }, mags = { 5 }, elapsed = 1 } } }
   end
@@ -36573,6 +36573,49 @@ do
   check('finding 134: a cure reports none', idn.corprusTick() == true and select(2, sent()).w == nil)
   check('finding 134: junk in the record is not put back', idn.corprusFromRecord({ w = -1, next = 1 }) == nil
     and idn.corprusFromRecord({ w = 1.5, next = 1 }) == nil and idn.corprusFromRecord('x') == nil)
+  -- Finding 1782: the engine as spelleffects.cpp has it. The end of the disease gives back the harm of every worsening and
+  -- leaves its Fortify share on the character for good.
+  local mods, magic = { strength = 4, endurance = 4 }, env.core.magic -- the four worsenings of the disease cured above
+  local attrs = env.types.Actor.stats.attributes
+  local was = { strength = attrs.strength, endurance = attrs.endurance }
+  for a in pairs(mods) do
+    attrs[a] = function() return setmetatable({}, { __index = function(_, k) return k == 'modifier' and mods[a] or 0 end,
+      __newindex = function(_, k, v) if k == 'modifier' then mods[a] = v end end }) end
+  end
+  env.core.magic = { spells = { records = { corprus = { effects = { { id = 'corprus' }, { id = 'drainattribute', affectedAttribute = 'speed', magnitudeMin = 1 },
+    { id = 'fortifyattribute', affectedAttribute = 'strength', magnitudeMin = 1 }, { id = 'fortifyattribute', affectedAttribute = 'endurance', magnitudeMin = 1 } } } } } }
+  local function add(n) for a in pairs(mods) do mods[a] = mods[a] + n end end
+  local function catch() state = { worsenings = 0, next = 24 }; add(1) end
+  local function over() if state then add(-1); state = nil end end -- the purge: one share off, the others stay
+  rawset(mpPkg, 'setCorprusState', function(w, n) add(w - state.worsenings); state = { worsenings = w, next = n }; return true end)
+  local function login(rec) over(); idn.applyCorprus(rec); if rec and rec.w then catch() end; idn.corprusTick() end
+  login(nil)
+  check('finding 1782: a character without the disease has no share of the last one on this engine', mods.strength == 0 and mods.endurance == 0, mods.strength)
+  login({ w = 3, next = 200 })
+  check('finding 1782: a login with three worsenings has four shares', mods.strength == 4 and mods.endurance == 4, mods.strength)
+  login({ w = 3, next = 200 })
+  check('finding 1782: a lost line in the same page adds none', mods.strength == 4 and mods.endurance == 4, mods.strength)
+  over(); idn.corprusTick()
+  local told = select(2, sent())
+  check('finding 1782: the cure leaves three, and the server is told', mods.strength == 3 and told.w == nil and told.k == 3, tostring(mods.strength) .. '/' .. tostring(told.k))
+  login({ k = 3 })
+  check('finding 1782: ...a lost line after the cure changes nothing', mods.strength == 3, mods.strength)
+  login({})
+  check('finding 1782: ...another character on this engine does not inherit them', mods.strength == 0, mods.strength)
+  login({ k = 3 })
+  check('finding 1782: ...and a login gives them back', mods.strength == 3 and mods.endurance == 3, mods.strength)
+  login({ w = 2, next = 300, k = 3 })
+  check('finding 1782: caught again: three kept, three of the new one', mods.strength == 6, mods.strength)
+  over(); idn.corprusTick()
+  check('finding 1782: ...and five kept', mods.strength == 5 and select(2, sent()).k == 5, mods.strength)
+  local rec = { spells = { 'fireball' }, corprus = { w = 4, next = 200, k = 1 }, stats = { attributes = { speed = 40, speed_damage = 6, luck_damage = 2 } } }
+  if idn.corprusEnded then idn.corprusEnded(rec) end
+  check('finding 1782: a disease taken from the record keeps its share and gives back its harm',
+    rec.corprus.k == 5 and rec.corprus.w == nil and rec.stats.attributes.speed_damage == 2 and rec.stats.attributes.luck_damage == 2, tostring(rec.corprus.k))
+  rec = { spells = { 'Corprus' }, corprus = { w = 4, next = 200 }, stats = { attributes = { speed_damage = 6 } } }
+  if idn.corprusEnded then idn.corprusEnded(rec) end
+  check('finding 1782: ...one that still runs is left alone', rec.corprus.w == 4 and rec.stats.attributes.speed_damage == 6)
+  attrs.strength, attrs.endurance, env.core.magic = was.strength, was.endurance, magic
   rawset(mpPkg, 'corprusState', false); rawset(mpPkg, 'setCorprusState', false)
   check('finding 134: an engine without the bindings does nothing', idn.corprusTick() == false)
   rawset(mpPkg, 'corprusState', nil); rawset(mpPkg, 'setCorprusState', nil)

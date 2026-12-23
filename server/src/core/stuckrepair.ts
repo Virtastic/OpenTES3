@@ -341,7 +341,7 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
   }
   if (stage('a2_3_corpruscure') >= 50 && book.has('corprus')) {
     editBook(doc, CORPRUS_IMMUNITIES.filter((s) => !book.has(s)), ['corprus']);
-    delete doc.corprus; // how far it had worsened
+    // doc.corprus stays: the page gives back its harm and keeps its share (identity.lua corprusEnded, finding 1782)
     out.push({ finding: 987, what: 'cured: corprus taken' });
   }
 

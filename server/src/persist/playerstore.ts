@@ -403,7 +403,8 @@ export interface PlayerDoc {
   powers?: Record<string, number>;
   // OT3-1598 (finding 134): the Corprus disease's worsenings and when the next comes (absolute game
   // hours). A save game kept them; without this a relog reset them. Restored with mp.setCorprusState.
-  corprus?: { w: number; next: number };
+  // Finding 1782: k = worsenings of a disease that ended; what they gave stays.
+  corprus?: { w?: number; next?: number; k?: number };
   // OT3-1063 (finding 096): the stage items party credit already gave this character, as
   // "<writer>|<item>" (writer: the stage's `info:`/`script:` source): one line's item is credited once,
   // whichever of the stages it writes credits it, and never again after a journal moved back. Capped.
