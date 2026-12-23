@@ -25,7 +25,7 @@ import { RecordStore, RECORD_KINDS, type RecordKind, type CustomRecord } from '.
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
-import { validateRecord, enchantPoints, type MagicCosts } from './recordschema';
+import { validateRecord, enchantPoints, MAX_NAME, type MagicCosts } from './recordschema';
 import { brewLimits } from './brewlimit';
 import { noteTimeSkip } from './stalestates';
 import { mapTilesOf, parseTiles, putMapTiles, TILES_PER_REPLY } from './maptiles';
@@ -146,6 +146,9 @@ export function clampRecordValue(data: unknown, kind?: string): void {
   const cap = kind === 'potion' ? MAX_POTION_VALUE : MAX_ITEM_VALUE;
   if (typeof d['value'] === 'number') d['value'] = Math.max(0, Math.min(cap, Math.floor(d['value'])));
   if (typeof d['weight'] === 'number' && d['weight'] < 0) d['weight'] = 0;
+  // Finding 1695: the name boxes take up to 2,048 characters. A longer name is cut, not refused: with the record went the
+  // item, the gem and the gold. Never through the middle of a character.
+  if (typeof d['name'] === 'string' && d['name'].length > MAX_NAME) d['name'] = d['name'].slice(0, MAX_NAME).replace(/[\ud800-\udbff]$/, '');
 }
 // (recordWithinCaps moved to recordschema.ts validateRecord; the value clamp above runs before it.)
 

@@ -41,7 +41,7 @@ const MAX_ENCHANT_CAPACITY = 3_000; // towershield_eleidon_unique (mEnchant 3000
 const MAX_CHARGE = 1_500;          // finding 907: the largest soul (Almalexia; Vivec 1000), not a Golden Saint's 400
 const MAX_SPEED = 3;               // glass dagger_symmachus_unique 2.7 (2 refused an honest enchant)
 const MAX_REACH = 2;
-const MAX_NAME = 128;
+export const MAX_NAME = 128;
 const MAX_PATH = 256;
 // The longest enchantable retail book (bk_RealBarenziah5, ~41 KiB) must still fit; storage is
 // bounded per account instead (m7.ts BOOK_TEXT_BUDGET).
