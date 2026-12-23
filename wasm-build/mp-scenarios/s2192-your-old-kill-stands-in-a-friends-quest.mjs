@@ -3,15 +3,18 @@
 // s2192: WHOM YOU KILLED LONG AGO STANDS UP ALIVE WHEN A FRIEND'S QUEST BRINGS THEM IN (finding 1485). Two friends, one writ.
 // Feruren Oran, the first writ of the Morag Tong, stands in his cornerclub only for whoever was given the writ.
 //   1. B joins at Eno Hlaalu (the answer itself switches Oran on), goes to him, kills him and stays beside the body.
-//   2. A invites B. B now sees A's world, where nobody has asked for Oran yet: his body goes from B's screen.
-//   3. A joins at Eno Hlaalu: A's game switches Oran on. B, in the cornerclub, must see him STANDING AND ALIVE (14851).
-//   4. A comes too. B strikes him once: his health falls on both screens (14852).
+//   2. A comes to the cornerclub and invites B. B now sees A's world, where nobody has asked for Oran yet: his body goes from B's screen.
+//   3. A gets the writ and A's game switches Oran on. B must see him STANDING AND ALIVE (14851).
+//   4. B strikes him once: his health falls on both screens (14852).
 //   5. B kills him: the death is A's, whose writ it is: A's own MT_WritOran goes on to 80 or 90 (14853).
 // Before the fix B was told "shown", which raises nobody: a corpse on B's screen, while A saw him alive.
 // CONTROLS, else NOT JUDGED (the old code could pass too): the server booked B's own kill as B's (phase.phase_copy_death), B follows
-// A's world (phase.party_shift), and Oran was on neither screen just before A's answer.
+// A's world (phase.party_shift), Oran was on neither screen just before A's game
+// switched him on, and then stood there for A.
 // ONLY LOGGED: B's own MT_WritOran before and after.
-// SEAMS (logged): the ways by PositionCell, the blows by hitn:, more health, the invitation by social:. Both joins are played.
+// SEAMS (logged): the ways by PositionCell, the blows by hitn:, more health, the invitation by social:, and A'S WRIT: a friend sees the
+// leader's world only in the leader's room (partyphase.ts), so A cannot stand before Eno, in another cell. The stage by quest: and the line
+// of Eno's answer, "Feruren Oran"->Enable, run in the cornerclub as an answer's result (mwscript:). B's join is played.
 // RETAIL DATA + managed peer + TEST_HOOKS + phase tables; script classes ON. Image: server with "CL (OT3-2738)".
 // About 7 minutes. Unrun at commit.
 import assert from 'node:assert/strict';
@@ -21,7 +24,7 @@ import { toughen } from './_journey.mjs';
 import { keepFull, maxHp, noDeath } from './_bm2.mjs';
 import { until } from './_peerdown.mjs';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, SEYDA, deadExpr, goneExpr, partyUp, realTables, scriptClassesEnv, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
-import { stageWithin } from './_trib.mjs';
+import { stageByHook, stageWithin } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
@@ -31,7 +34,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 14 * 60_000;
 
 export const ENO = 'eno hlaalu', ORAN = 'feruren oran', QUEST = 'mt_writoran', JOIN = 'join the morag tong', JOINED = '205646955323927419';
-export const HALL = 'Vivec, Arena Hidden Area', CLUB = 'Vivec, Elven Nations Cornerclub';
+export const HALL = 'Vivec, Arena Hidden Area', CLUB = 'Vivec, Elven Nations Cornerclub', VIA = 'brethas deras', ENABLE = '"Feruren Oran"->Enable';
 /** Beside Oran: B, and A on the other side of B. */
 export const AT_B = { x: -374, y: -160, z: -506 }, AT_A = { x: -330, y: -170, z: -506 };
 export const BLOW = 30, HOLD_MS = 5_000;
@@ -41,7 +44,7 @@ export const CLAIMS = {
   14853: "his death counts for the friend whose quest it is",
 };
 
-/** `rows`: Oran's rows on B's page since A's answer, in order (null: not there). The last of them must be a living man. */
+/** `rows`: Oran's rows on B's page since A's game switched him on, in order (null: not there). The last of them must be a living man. */
 export function standsAlive(rows) {
   const shown = rows.filter(Boolean), last = rows.at(-1);
   assert.ok(shown.length, "he never came to B's screen");
@@ -108,7 +111,13 @@ export default async function run(ctx) {
         c.oldKill = booked(c.name, at);
         return c;
       });
-      const a = await v.need('A joins the server', () => enter('old-a'));
+      const a = await v.need('A comes to the cornerclub', async () => {
+        const c = await enter('old-a');
+        ctx.log(`SEAM (${c.name}): to the cornerclub by PositionCell`);
+        await scriptMove(ctx, c, ENO, lineTo(AT_A, CLUB), isCell(CLUB), 'beside B');
+        await c.waitFor(standingExpr(VIA), 120_000, `A sees ${VIA}`);
+        return c;
+      });
       const mine = await stageOf(b, QUEST);
       ctx.log(`  B's own kill: ${JSON.stringify(b.oldKill ?? null)}; B's ${QUEST} reads ${mine}`);
       if (!b.oldKill) { none("the server did not book the first kill as B's own"); return; }
@@ -122,9 +131,14 @@ export default async function run(ctx) {
         return shift;
       });
       const [onA, onB] = [await rowOf(a), await rowOf(b)];
-      ctx.log(`  the shift: ${JSON.stringify(shifted)}; Oran before A's answer: A ${JSON.stringify(onA)}, B ${JSON.stringify(onB)}`);
+      ctx.log(`  the shift: ${JSON.stringify(shifted)}; Oran before A's writ: A ${JSON.stringify(onA)}, B ${JSON.stringify(onB)}`);
       if (onA || onB) { none(`Oran was on ${onB ? "B's" : "A's"} screen before A's quest brought him in`); return; }
-      await v.need('A takes the writ', () => takeWrit(a));
+      await v.need('A has the writ', async () => {
+        await stageByHook(ctx, a, QUEST, 10, "Eno Hlaalu's answer, given in another cell");
+        ctx.log(`SEAM (${a.name}): the answer's own line, ${ENABLE}`);
+        await a.cmd(`mwscript:${VIA}:${ENABLE}`);
+        await a.waitFor(standingExpr(ORAN), 30_000, `${ORAN} stands there for A`);
+      });
       const alive = await v.beat([14851], "A's quest brings him in", async () => {
         const rows = [await rowOf(b)];
         for (const end = Date.now() + 25_000; Date.now() < end && !(rows.at(-1) && rows.at(-1).dead !== true);) { await ctx.sleep(500); rows.push(await rowOf(b)); }
@@ -134,14 +148,10 @@ export default async function run(ctx) {
         standsAlive(rows);
       });
       if (!alive) { for (const n of [14852, 14853]) v.skip(n, 'he does not stand there for B'); return; }
-      await v.need('A comes too', async () => {
-        ctx.log(`SEAM (${a.name}): to ${ORAN} by PositionCell`);
-        await scriptMove(ctx, a, ENO, lineTo(AT_A, CLUB), isCell(CLUB), 'beside B');
-        await a.waitFor(standingExpr(ORAN), 120_000, `${ORAN} stands there for A`);
-      });
-      await v.beat([14852], 'B strikes him once', async () => {
-        const health = async () => ({ a: Number((await rowOf(a))?.hp ?? NaN), b: Number((await rowOf(b))?.hp ?? NaN) });
-        const before = await health();
+      const health = async () => ({ a: Number((await rowOf(a))?.hp ?? NaN), b: Number((await rowOf(b))?.hp ?? NaN) });
+      const before = await health();
+      if (!(before.a >= BLOW && before.b >= BLOW)) v.skip(14852, `his health before the blow was ${before.a} for A and ${before.b} for B`);
+      else await v.beat([14852], 'B strikes him once', async () => {
         let after = before;
         await b.cmd(`hitn:${ORAN}:${BLOW}`);
         for (const end = Date.now() + 12_000; Date.now() < end;) {

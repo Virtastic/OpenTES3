@@ -13,7 +13,7 @@ const opts = { skip: !existsSync(FILE) };
 type At = { x: number; y: number; z: number };
 type Hp = { a: number; b: number };
 interface Plan { standsAlive: (rows: (object | null)[]) => void; bothHurt: (x: Hp, y: Hp) => void; countsForA: (k: { before?: number; after?: number }) => void;
-  serverRules: string; timeoutMs: number; ENO: string; ORAN: string; JOIN: string; JOINED: string; HALL: string; CLUB: string; AT_A: At; AT_B: At }
+  serverRules: string; timeoutMs: number; ENO: string; ORAN: string; JOIN: string; JOINED: string; HALL: string; CLUB: string; VIA: string; ENABLE: string; AT_A: At; AT_B: At }
 const plan = async () => await import(FILE) as Plan;
 
 test('s2192: passes on a good run, fails on each fault', opts, async () => {
@@ -43,6 +43,7 @@ test('s2192 on the retail master', { skip: opts.skip || !MW }, async () => {
     return all[0]!.pos;
   };
   at(p.ENO, p.HALL);
+  at(p.VIA, p.CLUB); // the ref A's line runs on; A and B stand in the same cell (lineTo CLUB)
   const oran = at(p.ORAN, p.CLUB);
   for (const spot of [p.AT_A, p.AT_B]) {
     const d = Math.hypot(oran[0]! - spot.x, oran[1]! - spot.y);
@@ -51,7 +52,8 @@ test('s2192 on the retail master', { skip: opts.skip || !MW }, async () => {
   assert.ok(Math.hypot(p.AT_A.x - p.AT_B.x, p.AT_A.y - p.AT_B.y) > 40, 'A does not stand in B');
   const yes = f.infos.find((i) => i.id === p.JOINED);
   assert.deepEqual([yes?.topic, yes?.actor], [p.JOIN, p.ENO]);
-  assert.match(yes!.result, /Journal MT_WritOran 10[\s\S]*"Feruren Oran"->Enable/i, 'the answer brings him in');
+  assert.match(yes!.result, /Journal MT_WritOran 10/i);
+  assert.ok(yes!.result.toLowerCase().includes(p.ENABLE.toLowerCase()), "A's line is the answer's own");
   const said = readFileSync(join(MW!, 'Morrowind.esm')).toString('latin1');
   const script = said.slice(said.search(/begin bill_mt_writoran/i)).split('\0')[0]!;
   assert.match(script, /OnDeath == 1[\s\S]*Journal MT_WritOran 80[\s\S]*Journal MT_WritOran 90/i);
