@@ -79,7 +79,7 @@ export function effectKey({ op, ref, args }, { self = null, faction = null, glob
 }
 
 /** What a fresh character reads for a key. */
-const FRESH = (key, globals) => (key === 'level' ? 1 : key.startsWith('g:') ? globals.get(key.slice(2)) ?? 0
+const FRESH = (key, globals) => (key === 'level' ? 1 : key === 'health' ? 40 : key.startsWith('g:') ? globals.get(key.slice(2)) ?? 0
   : key.startsWith('s:') ? (key === 's:personality' ? 30 : ATTRIBUTES.includes(key.slice(2)) ? 40 : 5) : 0);
 const add = (dom, key, v) => { const s = dom.get(key) ?? dom.set(key, new Set()).get(key); const had = s.size; s.add(v); return s.size > had; };
 
@@ -94,7 +94,7 @@ export function canHold([key, cmp, value], doms, globals) {
 }
 
 const FN_KEY = (fn, npc) => (fn === 6 ? 'level' : fn === 5 ? 'reputation' : fn === 10 ? 's:strength' : fn >= 11 && fn <= 37 ? `s:${SKILLS[fn - 11]}`
-  : fn >= 51 && fn <= 57 ? `s:${ATTRIBUTES[fn - 50]}` : fn === 63 ? `t:${npc.id}` : fn === 39 && npc.faction ? `x:${npc.faction}` : fn === 43 ? 'crime' : null);
+  : fn === 64 ? 'health' : fn >= 51 && fn <= 57 ? `s:${ATTRIBUTES[fn - 50]}` : fn === 63 ? `t:${npc.id}` : fn === 39 && npc.faction ? `x:${npc.faction}` : fn === 43 ? 'crime' : null);
 
 /** The values by key, copied. */
 const copyOf = (dom) => new Map([...dom].map(([k, vs]) => [k, new Set(vs)]));
@@ -183,9 +183,11 @@ export function footprints(plans, src) {
         else if (s.k === 'expel') add(dom, `x:${s.faction}`, 1);
         else if (s.k === 'skill' || s.k === 'attribute') add(dom, `s:${s.id}`, s.value);
         else if (s.k === 'level') add(dom, 'level', s.value);
+        else if (s.k === 'health') add(dom, 'health', s.value);
         else if (s.k === 'pcreputation') add(dom, 'reputation', s.value);
         else if (s.k === 'disposition') add(dom, `o:${s.npc ?? step.npc}`, s.value);
         else if (s.k === 'local') add(dom, `l:${s.npc ?? step.npc}:${s.name}`, s.value);
+        else if (s.k === 'led') { add(dom, `l:${s.npc}:${s.name}`, s.value); cells.add(s.cell); }
         else if (s.k === 'put') { add(dom, `l:${s.npc}:${s.name}`, 1); cells.add(s.cell); }
         else if (s.k === 'worn') { if (s.name) add(dom, s.npc ? `l:${s.npc}:${s.name}` : `g:${s.name}`, 1); add(dom, `i:${s.id}`, 1); last ??= 'it changes what the character wears'; }
         else if (s.k === 'clothes') last ??= 'it changes what the character wears';
@@ -197,6 +199,7 @@ export function footprints(plans, src) {
           const by = ex.npcs.get(s.npc);
           needs.add(s.npc);
           cells.add(s.cell);
+          if (s.stands) add(dom, `j:${s.stands.quest}`, s.stands.value);
           add(dom, `t:${s.npc}`, 1);
           if (by) for (const [k, v] of resultKeys(infoById.get(s.expectInfo), by)) add(dom, k, v);
         }

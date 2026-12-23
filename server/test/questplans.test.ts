@@ -1281,6 +1281,79 @@ test('a death a script has read once is not there for its next read in the same 
   assert.equal(p['q_two'].steps[0].stage, 30);
 });
 
+test('a stage that asks for poison and blindness gets both, not blows (co_12a 40: Carnius\' arrows)', () => {
+  const p = run([...quest('q_arrow', [40], 40), scpt('falco', 'begin falco\nif ( GetEffect sEffectPoison == 1 )\nif ( GetEffect sEffectBlind == 1 )\nsethealth 0\nJournal q_arrow 40\nendif\nendif\nend'), npc('falco g', { script: 'falco' }), ...hall('falco g')]).byId;
+  assert.deepEqual([p['q_arrow'].steps[0].act, p['q_arrow'].steps[0].means], ['kill', ['kwama_poison', "alad's caliginy"]]);
+});
+
+test('a speaker whose own script measures how near a thing stands is led to it: a value from outside lasts one frame (co_estate 40)', () => {
+  const p = run([...quest('q_estate', [40], 40), scpt('aldamscript', 'begin aldamscript\nshort torch\nif ( GetDistance "torch_1" <= 1000 )\nset torch to 1\nelseif ( GetDistance "torch_3" <= 1000 )\nset torch to 3\nelse\nset torch to 0\nendif\nend'),
+    npc('aldam', { script: 'aldamscript' }), dial('estate', 0), info({ id: 'e', actor: 'aldam', conds: [['03sX0torch', 3]], result: 'Journal q_estate 40' }),
+    record('STAT', [['NAME', z('torch_1')]]), record('STAT', [['NAME', z('torch_3')]]), ...hall('aldam'), cell('Yard', [['torch_1', 1, 2, 3], ['torch_3', 500, 600, 7]])]).byId;
+  const s = p['q_estate'].steps[0];
+  assert.deepEqual(s.seams, [{ k: 'led', npc: 'aldam', name: 'torch', value: 3, cell: 'yard', pos: [500, 600, 7] }]);
+  assert.deepEqual([s.cell, s.pos], ['yard', [500, 600, 7]]);
+});
+
+test('somebody their own script hides below a stage waits for that stage, though another line lets them out (tr_missinghand_02 1: Almalexia, TR_MazedBand 90)', () => {
+  const p = run([...quest('q_hand', [1], 1), ...quest('q_band', [90], 90), scpt('almascript', 'begin almascript\nif ( GetDisabled == 0 )\nif ( GetJournalIndex q_band < 90 )\nDisable\nendif\nendif\nend'),
+    npc('alma', { script: 'almascript' }), npc('gavas'), dial('hand', 0), info({ id: 'h', actor: 'alma', result: 'Journal q_hand 1' }), dial('speak', 0), info({ id: 'g', actor: 'gavas', result: 'almalexia->enable\nalma->enable\nJournal q_band 90' }), ...hall('alma', 'gavas')]).byId;
+  assert.deepEqual(p['q_hand'].steps[0].seams, [{ k: 'journal', quest: 'q_band', value: 90 }]);
+});
+
+test('a script nobody has started moves nobody: a stage given by a seam starts none (co_13 40: Carnius Magius is in Fort Frostmoth)', () => {
+  const p = run([...quest('q_nine', [10], 10), ...quest('q_late', [40], 40), scpt('timerscript', 'begin timerscript\nif ( GetJournalIndex q_nine >= 10 )\n"carnius"->PositionCell 100 200 300 0 "Yard"\nendif\nend'),
+    npc('carnius'), npc('falco'), dial('nine', 0), info({ id: 'n', actor: 'falco', result: 'Journal q_nine 10\nStartScript timerscript' }),
+    dial('late', 0), info({ id: 'l', actor: 'carnius', conds: [['04JX0q_nine', 10]], result: 'Journal q_late 40' }), ...hall('carnius', 'falco'), cell('Yard', [])]).byId;
+  assert.deepEqual([p['q_late'].steps[0].cell, p['q_late'].steps[0].seams], ['hall', [{ k: 'journal', quest: 'q_nine', value: 10 }]]);
+});
+
+test('Position takes nobody out of the cell they are in: the line that sent them outdoors is heard first (bm_skaalattack 50: Korst Wind-Eye)', () => {
+  const p = run([...quest('q_siege', [30, 50], 50), scpt('wolfscript', 'begin wolfscript\nif ( OnDeath == 1 )\nJournal q_siege 30\n"korst"->Position 100 200 300 0\nendif\nend'),
+    npc('korst'), npc('tharsten'), npc('wolf', { script: 'wolfscript' }), dial('cure', 0), info({ id: 'c', actor: 'korst', conds: [['04JX0q_siege', 30]], result: 'Journal q_siege 50' }),
+    dial('prove', 0), info({ id: 'p', actor: 'tharsten', result: 'Journal q_draugr 20\n"korst"->PositionCell 100 200 300 0 "Lake Fjalding"' }), ...quest('q_draugr', [10, 20], 20), dial('greeting 1', 2), info({ id: 'gd', actor: 'tharsten', conds: [['04JX0q_draugr', 0]], result: 'Journal q_draugr 10' }), ...hall('korst', 'tharsten', 'wolf'), cell('', [], false, 0, 0)]).byId['q_siege'];
+  const t = p.steps[0].seams[0];
+  assert.deepEqual([t?.k, t?.npc, t?.topic, t?.expectInfo, t?.stands], ['talk', 'tharsten', 'prove', 'p', { k: 'journal', quest: 'q_draugr', value: 10 }]);
+  assert.equal(p.steps.at(-1).cell, '0,0');
+});
+
+test('a line only for somebody without a price on their head is asked with none, after the deaths it wants (town_balmora 35)', () => {
+  const p = (conds: [string, number][]) => run([...quest('q_town', [35], 35), npc('larrius'), npc('thug'), dial('work', 0), info({ id: 'w', actor: 'larrius', conds: [['06DX0thug', 1], ...conds], result: 'Journal q_town 35' }), ...hall('larrius', 'thug')]).byId['q_town'].steps[0];
+  assert.equal(p([['01430', 0]]).noBounty, true);
+  assert.equal(p([]).noBounty, undefined);
+});
+
+test('a script hides the last victim when the quest has not begun: it is begun first (ms_barbarianbookc 1: Thrud)', () => {
+  const p = run([...quest('q_book', [100], 100), ...quest('q_bookc', [1], 1), npc('thrud'), npc('dilborn', { script: 'dilbornscript' }), npc('thug'),
+    scpt('dilbornscript', 'begin dilbornscript\nshort control\nif ( GetJournalIndex q_book == 110 )\nreturn\nendif\nif ( GetDeadCount "thug" == 1 )\nif ( control < 2 )\nset control to 2\nendif\nendif\nif ( control == 2 )\nif ( GetJournalIndex q_book < 1 )\n"thrud"->disable\nset control to 3\nendif\nendif\nif ( control == 2 )\nif ( GetDeadCount "thrud" == 1 )\nif ( GetDeadCount "dilborn" == 1 )\nJournal q_bookc 1\nset control to 3\nendif\nendif\nendif\nend'),
+    dial('book', 0), info({ id: 'b', actor: 'thrud', result: 'Journal q_book 100' }), ...hall('thrud', 'dilborn', 'thug')]).byId['q_bookc'];
+  assert.ok(p.steps[0].seams.some((x: { k: string; quest?: string; value?: number }) => x.k === 'journal' && x.quest === 'q_book' && x.value === 1), JSON.stringify(p.steps[0].seams));
+  assert.equal(p.steps[0].npc, 'thug', 'the latch reads Thrud and Dilborn once: the thug falls last');
+});
+
+test('a thing that works only for some is used by such a one (bm_lycanthropycure 20: the scroll returns unless PCWerewolf is 1)', () => {
+  const p = run([...quest('q_cure', [20], 20), record('GLOB', [['NAME', z('pcwolf')], ['FNAM', raw('s')], ['FLTV', f32(0)]]), record('BOOK', [['NAME', z('scroll')], ['SCRI', z('scrollscript')]]),
+    scpt('scrollscript', 'begin scrollscript\nshort OnPCEquip\nif ( pcwolf != 1 )\nreturn\nendif\nif ( OnPCEquip == 1 )\nJournal q_cure 20\nset pcwolf to -1\nendif\nend')]).byId['q_cure'].steps[0];
+  assert.deepEqual([p.act, p.item, p.use, p.seams], ['script', 'scroll', true, [{ k: 'global', name: 'pcwolf', value: 1 }]]);
+});
+
+test('health is asked in points: raised to what the line wants, and a line for the weak does not shut it (cx_backpath 50 to 60: Yagrum Bagarn)', () => {
+  const p = run([...quest('q_back', [25, 50, 60, 65], 65), npc('yagrum'), dial('enchant', 0),
+    info({ id: 'weak', actor: 'yagrum', conds: [['04JX3q_back', 25], ['01644', 200]] }),
+    info({ id: 'strong', actor: 'yagrum', conds: [['04JX3q_back', 25], ['01643', 230]], result: 'Journal q_back 50' }),
+    info({ id: 'fair', actor: 'yagrum', conds: [['04JX3q_back', 25], ['01643', 200]], result: 'Journal q_back 60' }),
+    info({ id: 'late', actor: 'yagrum', conds: [['04JX3q_back', 25], ['01644', 200]], result: 'Journal q_back 65' }),
+    info({ id: 'begin', actor: 'yagrum', conds: [['04JX4q_back', 25]], result: 'Journal q_back 25' }), ...hall('yagrum')]).plans.filter((x: { id: string; quest?: string }) => x.id.startsWith('q_back'));
+  const step = (n: number) => p.flatMap((x: { steps: { stage: number; seams: unknown }[] }) => x.steps).find((x: { stage: number }) => x.stage === n);
+  assert.deepEqual([step(50)?.seams, step(60)?.seams, step(65)?.act], [[{ k: 'health', value: 230 }], [{ k: 'health', value: 200 }], 'hook'], JSON.stringify(p));
+});
+
+test('what is said after the end of a quest has a way of its own, past the finished stage (tt_mountkand 110 is asked at 100)', () => {
+  const p = run([...quest('q_kand', [100, 110], 100), npc('tharer'), dial('kand', 0), info({ id: 'more', actor: 'tharer', conds: [['04JX0q_kand', 100]], result: 'Journal q_kand 110' }),
+    info({ id: 'end', actor: 'tharer', conds: [['04JX0q_kand', 0]], result: 'Journal q_kand 100' }), ...hall('tharer')]).byId;
+  assert.deepEqual([p['q_kand'].steps.map((x: { stage: number }) => x.stage), p['q_kand+110']?.steps.map((x: { stage: number }) => x.stage)], [[100], [100, 110]], JSON.stringify(p['q_kand'].skipped));
+});
+
 test('creatures that rise again are felled as often as the script waits for (co_10 30: four spriggans, three deaths each)', () => {
   const rises = (wait: string) => `short deathvar\nif ( deathvar == 3 )\n${wait}\nendif\nif ( deathvar == 1 )\nResurrect\nendif`;
   const p = run([...quest('q_sprig', [30], 30), scpt('sprig1', `begin sprig1\n${rises('')}\nend`), scpt('sprig4', `begin sprig4\n${rises('if ( "s1".deathvar >= 3 )\nJournal q_sprig 30\nendif')}\nend`),
