@@ -485,6 +485,8 @@ return guard.script({
                             pcall(function() by = attack.ammo or (attack.weapon and attack.weapon.recordId) end)
                         end
                         core.sendGlobalEvent('mpActorHitPos', { actor = self.object, x = p.x, y = p.y, z = p.z, by = by })
+                    elseif attack.successful and (d.fatigue or 0) > 0 then -- finding 1979: a punch
+                        core.sendGlobalEvent('mpActorHitPos', { actor = self.object, punch = true })
                     end
                     -- KILL CREDIT (assists): who landed a blow, at most once a second per attacker.
                     -- global.lua resolves the attacker to a player (avatar, summon, follower).

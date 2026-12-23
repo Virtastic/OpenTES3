@@ -4538,6 +4538,7 @@ local eventHandlers = {
         if mp.isSystem() then actors.noteHitBy(data and data.actor, data and data.attacker) end
     end,
     mpActorHitPos = function(data) -- OT3-1220 (companion.lua, peer only)
+        if mp.isSystem() and data and data.punch then return actors.notePunch(data.actor) end -- finding 1979
         if mp.isSystem() and data then actors.noteHitPos(data.actor, data.x, data.y, data.z, data.by) end
     end,
     mpActorTravel = function(data)

@@ -4964,9 +4964,9 @@ do
     missAt ~= nil and missHandler ~= nil and missAt > missHandler and missAt - missHandler < 200
     and select(2, pp:gsub("playSound3d%('miss'", '')) == 1 and intercept ~= nil
     and pp:find('lastSwingAt = core.getRealTime()', 1, true) ~= nil)
-  check('puppet.lua plays Health Damage on an hp drop and a hand-to-hand hit on a fatigue-only drop after a swing',
+  check('puppet.lua plays Health Damage on an hp drop and a hand-to-hand hit on the fatigue a punch took',
     pp:find("if hpDrop then", 1, true) ~= nil and pp:find("core.sound.playSound3d('Health Damage', self)", 1, true) ~= nil
-    and pp:find("elseif ftDrop and recent then", 1, true) ~= nil
+    and pp:find("elseif ftDrop and (data.pn == true or playerId and recent) then", 1, true) ~= nil -- finding 1979
     and pp:find("'Hand To Hand Hit' or 'Hand To Hand Hit 2'", 1, true) ~= nil
     and pp:find('if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then', 1, true) ~= nil)
   -- #325: the peer rules follow the LAST SimReady, not the join-time flag.
@@ -18957,7 +18957,7 @@ do
   onHit({ attacker = player, successful = true, damage = { fatigue = 5 }, sourceType = 'melee' })
   check('OT3-1093: a punch the local roll landed plays nothing at swing time', #sounds == 0 and #flinches == 0)
   now = now + 0.25
-  pup.eventHandlers.MP_Stats({ hp = { c = hp.current, b = 100 }, ft = { c = 90, b = 100 } })
+  pup.eventHandlers.MP_Stats({ hp = { c = hp.current, b = 100 }, ft = { c = 90, b = 100 }, pn = true }) -- finding 1979
   check('OT3-1093: ...and the peer\'s landed punch (the fatigue drop) plays the punch sound once',
     count(sounds, 'Hand To Hand Hit') + count(sounds, 'Hand To Hand Hit 2') == 1 and #flinches == 1,
     table.concat(sounds, ','))
@@ -19058,6 +19058,22 @@ do
     foe.eventHandlers.MP_Stats({ hp = { c = 0, b = 100 }, ft = { c = 90, b = 100 }, kd = true })
     check('finding 1977: a blow that kills throws nobody down: the death plays', #laid == 1)
     mpp.setKnockedDown = was
+  end
+  -- Finding 1979: whose fatigue fell for what.
+  do
+    local function punches() return count(sounds, 'Hand To Hand Hit') + count(sounds, 'Hand To Hand Hit 2') end
+    reset(); now = now + 5; hp.current = 100; flag = false
+    local foe = load({ actorKey = 'puncher' })
+    foe.eventHandlers.MP_Stats({ hp = { c = 100, b = 100 }, ft = { c = 90, b = 100 } })
+    swing(player); now = now + 0.4; foe.eventHandlers.mpBlowMissed({}); reset()
+    foe.eventHandlers.MP_Stats({ hp = { c = 100, b = 100 }, ft = { c = 86, b = 100 } })
+    check('finding 1979: our miss, then the enemy\'s own swing: no thud and no stagger', punches() == 0 and #flinches == 0,
+      punches() .. ' thuds, ' .. #flinches .. ' flinches')
+    now = now + 5; reset()
+    foe.eventHandlers.MP_Stats({ hp = { c = 100, b = 100 }, ft = { c = 70, b = 100 }, pn = true })
+    check('finding 1979: a friend\'s punch is heard and seen by whoever stands beside', punches() == 1 and #flinches == 1,
+      punches() .. ' thuds, ' .. #flinches .. ' flinches')
+    flag = true
   end
   -- Finding 1511: a friend past the distance at which bodies are drawn loses health (drowning). A hidden body has no box: it
   -- came back as min = FLT_MAX, max = -FLT_MAX, and the blood 1.4e38 units down froze the page for good (finding 1398).
@@ -28723,6 +28739,14 @@ do
   check('finding 1977: a fall is told once, and the next one after the body stood up',
     a == nil and b == true and c == nil and d == nil and e == true,
     table.concat({ tostring(a), tostring(b), tostring(c), tostring(d), tostring(e) }, ' '))
+  if actors.notePunch then actors.notePunch(foe) end -- finding 1979
+  local p1 = news(foe, t).pn
+  local p2 = news(foe, t).pn
+  if actors.notePunch then actors.notePunch(foe) end
+  env.advance(0.7)
+  local p3 = news(foe, t).pn
+  check('finding 1979: a landed punch goes with the next report, once, and never late', p1 == true and p2 == nil and p3 == nil,
+    tostring(p1) .. ' ' .. tostring(p2) .. ' ' .. tostring(p3))
   env.mp.isFloored = nil
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('finding 1977: the bar report carries it, the pose loop watches for the standing up, the page hands it on',
@@ -28763,6 +28787,12 @@ do
   local byPlayer = hit('av1', 'Generated:0x7', 'iron dagger')
   local byBow = hit('n1', 'ingmar', 'long bow', 'iron arrow')
   local byFist = hit('n1', 'ingmar')
+  local n = #sent -- finding 1979
+  if handlers[1] then
+    handlers[1]({ attacker = { id = 'av1', recordId = 'Generated:0x7' }, damage = { fatigue = 6 }, successful = false, sourceType = 'melee' })
+    handlers[1]({ attacker = { id = 'av1', recordId = 'Generated:0x7' }, damage = { fatigue = 6 }, successful = true, sourceType = 'melee' })
+  end
+  local punched = #sent == n + 1 and sent[#sent].punch == true and sent[#sent].x == nil
   I.Combat = savedCombat; mpm.isSystem = savedSys; cr.sendGlobalEvent = savedSend; package.loaded['openmw.storage'] = nil
   package.loaded['scripts.mp.forkrule'] = savedRule
   rawset(me, 'object', savedObj)
@@ -28770,6 +28800,7 @@ do
     tostring(byIngmar and byIngmar.by))
   check('finding 633: a player\'s blow is noted without one', byPlayer ~= nil and byPlayer ~= byIngmar and byPlayer.by == nil)
   check('finding 633: an arrow is the object that hit, as the engine has it', byBow and byBow.by == 'iron arrow')
+  check('finding 1979: a punch that landed is told, a missed one is not', punched, #sent - n)
   check('finding 633: a bare fist names nothing', byFist and byFist ~= byBow and byFist.by == nil)
 end
 

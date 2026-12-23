@@ -1463,7 +1463,7 @@ return guard.script(waking({
             -- THE FEEL OF THE BLOW (backlog 310): the bar drop is what actually landed on the
             -- holder, so this is where the sound belongs. Health down = a hit (blood at the
             -- last local swing's position if it was recent; a drop from elsewhere has no
-            -- position, so no blood). Fatigue-only down after a recent local swing = a punch
+            -- position, so no blood). Fatigue-only down with the simulator's word for it = a punch
             -- (combat.cpp getHandToHandDamage's sounds). Nothing plays 'miss': no engine
             -- knows a miss for certain, and running drains fatigue too, hence the window.
             pcall(function()
@@ -1506,7 +1506,10 @@ return guard.script(waking({
                             -- @testhook end
                         end
                     end
-                elseif ftDrop and recent then
+                -- Finding 1979: an enemy's fatigue also falls for a swing of their own, a block, a run: a miss of ours beside
+                -- one of these was heard as a punch that landed, and a friend's punch not at all. The simulator says it (`pn`).
+                -- A friend's body (a duel) has no such word: there our own swing decides, as before.
+                elseif ftDrop and (data.pn == true or playerId and recent) then
                     if core.getRealTime() - lastPunchSoundAt > SWING_FEEL_WINDOW_S then
                         core.sound.playSound3d(math.random(2) == 1 and 'Hand To Hand Hit' or 'Hand To Hand Hit 2', self)
                     end

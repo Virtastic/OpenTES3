@@ -110,6 +110,12 @@ actors._takeHitPos = takeHitPos -- the Lua runner's handle (OT3-1220)
 -- Finding 1977: WHAT A BLOW DID BESIDES TAKING HEALTH, for the bar report that follows it. `kd`: it threw the body
 -- down (once a fall: `t.floored`, cleared by the pose loop when it stands again). Nothing in the bars says so
 -- unless the fatigue is gone, and the copy stayed on its feet on every screen.
+-- Finding 1979: a blow that took fatigue and no health (bare hands) landed. The fatigue bar alone cannot say it: a swing of
+-- their own, a block and running cost it too.
+actors.punched = {} -- refKey -> when
+function actors.notePunch(obj)
+    if obj then actors.punched[refKeyOf(obj)] = core.getRealTime() end
+end
 function actors.stoodUp(obj, t) -- asked only of a body that lay at its last report
     local ok, down = pcall(mp.isFloored, obj)
     if not (ok and down == true) then t.floored = nil end
@@ -119,6 +125,10 @@ function actors.blowNews(obj, t, body)
     down = ok and down == true
     if down and not t.floored then body.kd = true end
     t.floored = down or nil
+    local key = refKeyOf(obj)
+    local at = actors.punched[key]
+    actors.punched[key] = nil
+    if at and core.getRealTime() - at <= HIT_POS_S then body.pn = true end
     return body
 end
 -- Finding 639: what an NPC last wounded this actor with (nil: a player, or nobody). Every report of a wounded
@@ -1962,7 +1972,7 @@ actors.handlers.MP_ActorStatsDynamic = function(data)
                 actors.reviveLocal(obj)
             end
         end
-        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was, kd = data.kd }) end)
+        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was, kd = data.kd, pn = data.pn }) end)
     end
 end
 

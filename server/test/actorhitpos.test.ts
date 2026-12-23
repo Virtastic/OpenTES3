@@ -58,6 +58,11 @@ test('ActorStatsDynamic hit position: bounded, rounded, else stripped', async (t
   assert.equal(await was('solvistapp'), 'solvistapp');
   for (const v of ['x'.repeat(200), 7, '', { a: 1 }]) assert.equal(await was(v), undefined);
 
+  // Finding 1979: a punch landed.
+  const pn = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, pn: v } as never); return (await next())['pn']; };
+  assert.equal(await pn(true), true);
+  for (const v of [false, 1, 'x']) assert.equal(await pn(v), undefined);
+
   // Finding 1977: a blow that threw it down says so, and nothing else travels under that name.
   const kd = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, kd: v } as never); return (await next())['kd']; };
   assert.equal(await kd(true), true);
