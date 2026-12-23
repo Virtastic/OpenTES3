@@ -279,6 +279,19 @@ test('OT3-1651: the Solstheim poses -- opt-in, in their Bloodmoon cells, Moesrin
   assert.ok(sol.segments.some((s: Any) => s.key === 'solstheim-skaal-night'));
 });
 
+test('three towns at night: opt-in, each outside its house door, and naming them runs only them', opts, async () => {
+  const m = await lib();
+  const cells: Record<string, string> = { 'aldruhn-street': '-2,6', 'sadrith-street': '18,4', 'vivec-walk': '4,-11' };
+  assert.deepEqual(m.NIGHT_TOWN_PLACES, Object.keys(cells));
+  for (const n of m.NIGHT_TOWN_PLACES) {
+    const p = m.placeNamed(n);
+    assert.ok(p.optIn && !p.interior, n);
+    assert.equal(`${Math.floor(p.spot.x / 8192)},${Math.floor(p.spot.y / 8192)}`, cells[n], n);
+    assert.ok(!m.drawupPlan().places.includes(n), `${n} is not in the default pass`);
+  }
+  assert.deepEqual(m.drawupPlan({ places: m.NIGHT_TOWN_PLACES, hours: ['night'] }).places, m.NIGHT_TOWN_PLACES);
+});
+
 test('OT3-1106: DRAWUP_QUERY -- page switches pass, anything that could break the URL or set the tier is refused', opts, async () => {
   const m = await lib();
   for (const q of ['', '&noshadow=1', '&maxlights=8', '&gamma=1', '&noshadow=1&maxlights=8', '&ppchain=bloomlinear,adjustments', '&gamma=1.2', '&terraindiag=1'])
