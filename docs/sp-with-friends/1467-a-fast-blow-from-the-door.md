@@ -18,7 +18,8 @@ sweep once a second. Until then the page hurt the body itself, by weapon, by arr
 
 The page does not wait for the mark. It knows before the first cell loads whether somebody simulates this world (`peerRulesBody`), and then it
 hurts nobody but its own player. A page still runs its actors itself while a character is made, in the two rooms of the opening, and
-when no simulator is there. A weapon's blow is struck on the simulator anyway. A spell of ours is kept and goes out as soon as
+when no simulator is there. A weapon's blow is struck on the simulator anyway,
+by your character's body there (`combat.lua` `onPuppetHit`); only the feel of that first one on the page (the sound of a miss, `OnPCHitMe`) is missing. A spell of ours is kept and goes out as soon as
 `puppet.lua` is on the body. What an NPC wears or is (a ring, an ability) works on it as before.
 
 ## Proof
