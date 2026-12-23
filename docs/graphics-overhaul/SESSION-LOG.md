@@ -3490,3 +3490,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Tools: `~/opentes3-work/gfx346/` (holds pictures from game files, never commit).
 - Next: the pictures of the noon build into section 1 of `first-hour-look.md`.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 347 (the look of the release)
+
+- `release-look.md` (new): every visible change between live and tip, by tier, from the page's own functions of both versions; the five a player notices first; what could look worse; costs added up against the limit; five lines of the release notes that the code does not bear out. A picture of 30 November and s2145 show the same street before and after (measured).
+- Seven notes of the top 10 copied from side branches, each with a line on where its code is. Top 10 checked row by row: B (its two engine faults are not written, though Plane says otherwise), A (its gain must be counted again after OT3-3036), notes linked. `hotfix15-whats-new.md` marked as out of date. Page changes end on 24 December at 08:00, not 12:00.
+- Found on the way, not graphics: a damaged page of the laptop's memory made git misread old versions of the page. Reported at 08:36, dealt with by the coordinator.
+- Next: the pictures of the noon build (from 13:45) into section 1 of `first-hour-look.md` and the column "seen" of `release-look.md`.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.

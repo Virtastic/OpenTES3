@@ -1,5 +1,7 @@
 # Hotfix 15: what's new on screen (release note draft, pass 285, player half updated pass 298)
 
+> **Out of date (pass 347): do not publish.** The players' text is [`../RELEASE-NOTES-2026-12-25.md`](../RELEASE-NOTES-2026-12-25.md); what really changes, by tier, is in [`release-look.md`](release-look.md). Wrong below: the view on high grows by half, not to twice; built-in graphics see **less** far than today; there are no sun rays indoors (OT3-2146); "contact shadows" here means the soft shade in corners; low does change a little.
+
 Two halves. **Part 1** is for players: plain words, ready to post in Discord or on the landing page. **Part 2** is for the
 maintainer: tickets, commits, proof and rollback. Nothing here appears in the game itself: the HUD stays vanilla, with no
 in-game notice, banner or setting hint. Players hear about the switches from this note, from Discord, or from support.

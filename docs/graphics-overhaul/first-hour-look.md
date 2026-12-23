@@ -1,6 +1,6 @@
 # The first hour of a new player, as a picture (pass 345, kept up by pass 346)
 
-OT3-1065, notes only, 2026-12-23, 08:15 UTC. What a newcomer sees from the prison ship to Balmora, on WebGPU, on high, mid and low. Look decisions are the maintainer's; this page recommends.
+OT3-1065, notes only, 2026-12-23, 08:15 UTC. What is new against the live build, for every player and not only a newcomer: [`release-look.md`](release-look.md). What a newcomer sees from the prison ship to Balmora, on WebGPU, on high, mid and low. Look decisions are the maintainer's; this page recommends.
 
 **How sure.** *Seen*: I opened a picture of the game. *Computed*: drawn or worked out on the laptop's processor from the game's files, without people, shadows or relief. *Read*: from code or data only.
 **"The original"** in pictures is our engine imitating it (s2145, column `retail`). There is no picture of the original program.
