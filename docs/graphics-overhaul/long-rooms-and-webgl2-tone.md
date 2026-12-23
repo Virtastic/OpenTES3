@@ -29,7 +29,7 @@ OT3-1065, notes only, 2026-12-23. Pictures: s2003, build `fa9f1157`, Vivec, Aren
 The longest: the Forgotten Sewer under Mournhold 23,257, the Huntsman's Hall 16,567, Norenen-dur 14,808, Akulakhan's Chamber 12,475. Vivec's Underworks have about 9,400 each, Dagoth Ur's facilities 4,200 to 5,400, the Arena Pit 3,789.
 
 **The mend.** `ot3-room-fog-ends-at-the-far-plane.diff` (engine C++): the room's fog ends where the blend begins, and follows the view distance as it glides. In the Pit at 3,600 the wall fades over 810 units
-instead of 324. At a tier's full distance nothing changes. Cost: two multiplications a frame. On a slow machine the fog in long rooms stands nearer than before, as in the original with a short view distance.
+instead of 360. At a tier's full distance nothing changes. Cost: two multiplications a frame. On a slow machine the fog in long rooms stands nearer than before, as in the original with a short view distance.
 
 **The other way, not chosen:** never let the view distance shrink indoors. It would look best, but it costs frames where they are missing. Between 4,096 and 8,192 units there is something to draw in 422 rooms, and in 96 of them it is more than a quarter of the room.
 
