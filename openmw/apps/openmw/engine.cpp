@@ -498,6 +498,9 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         stats->setAttribute(frameNumber, "UnrefQueue", static_cast<double>(mUnrefQueue->getSize()));
 
     mUnrefQueue->flush(*mWorkQueue);
+#ifdef __EMSCRIPTEN__
+    SceneUtil::leftBehind().drain(); // finding 1660: a few at a time
+#endif
 
     if (reportResource)
     {
@@ -763,6 +766,9 @@ OMW::Engine::~Engine()
     mScriptContext = nullptr;
 
     mUnrefQueue = nullptr;
+#ifdef __EMSCRIPTEN__
+    SceneUtil::leftBehind().clear();
+#endif
     mWorkQueue = nullptr;
 
     mViewer = nullptr;

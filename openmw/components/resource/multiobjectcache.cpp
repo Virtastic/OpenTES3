@@ -4,6 +4,8 @@
 
 #include <osg/Object>
 
+#include <components/sceneutil/unrefqueue.hpp>
+
 namespace Resource
 {
     void MultiObjectCache::removeUnreferencedObjectsInCache()
@@ -30,7 +32,11 @@ namespace Resource
         }
 
         // note, actual unref happens outside of the lock
+#ifdef __EMSCRIPTEN__
+        SceneUtil::leftBehind().add(std::move(objectsToRemove)); // finding 1660
+#else
         objectsToRemove.clear();
+#endif
     }
 
     void MultiObjectCache::clear()

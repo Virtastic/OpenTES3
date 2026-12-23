@@ -26,6 +26,8 @@
 #include <osg/Referenced>
 #include <osg/ref_ptr>
 
+#include <components/sceneutil/unrefqueue.hpp>
+
 #include <algorithm>
 #include <map>
 #include <mutex>
@@ -96,7 +98,12 @@ namespace Resource
                 });
             }
             // remove expired items from cache
+#ifdef __EMSCRIPTEN__
+            // Finding 1660: this is the main thread, and a town's models expire together 5 s after it is left.
+            SceneUtil::leftBehind().add(std::move(objectsToRemove));
+#else
             objectsToRemove.clear();
+#endif
         }
 
         /** Remove all objects in the cache regardless of having external references or expiry times.*/

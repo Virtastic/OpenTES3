@@ -6,9 +6,15 @@
 
 #include <vector>
 
+#include "slowrelease.hpp"
+
 namespace SceneUtil
 {
     class WorkQueue;
+
+    /// Web build only: what a place left behind held, let go a few at a time by OMW::Engine::frame. The resource
+    /// caches put what expired here, and UnrefQueue::flush what it was given.
+    SlowRelease<osg::ref_ptr<osg::Referenced>>& leftBehind();
 
     /// @brief Handles unreferencing of objects through the WorkQueue. Typical use scenario
     /// would be the main thread pushing objects that are no longer needed, and the background thread deleting them.
