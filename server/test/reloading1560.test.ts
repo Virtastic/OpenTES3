@@ -69,6 +69,7 @@ test("1560: a step the friend took themselves on the dead line gives nothing twi
   assert.equal(rec(w, c).journal?.['fg_x'], 10, 'what their page has to say comes first');
   next.sendEvent('JournalEntry', { questId: 'fg_x', index: 20, oseq: 900 });
   await until(() => rec(w, c).journal?.['fg_x'] === 30, 'and then the step they lack');
+  await until(() => told(next).includes(30), 'their page hears of it');
   assert.deepEqual(told(next).filter((i) => i !== 20), [30]);
   assert.equal(eventsOf(next, 'AdminGive').filter((e) => e['recordId'] === 'ring_test_a').length, 0, 'one ring, the one of their own line');
 });
