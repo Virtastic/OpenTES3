@@ -25,8 +25,8 @@ async function boot(t: { after(fn: () => unknown): void }) {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  await fd.accounts.createSso('Alice');
-  return { base, auth: `Bearer ${fd.mintSession('alice')}` };
+  const alice = await fd.accounts.createSso('Alice'); assert.ok(typeof alice === 'object');
+  return { base, auth: `Bearer ${fd.mintSession('alice')}`, accounts: fd.accounts, alice };
 }
 
 const send = (url: string, method: string, auth = '', body?: unknown) => fetch(url, {
@@ -63,4 +63,17 @@ test('an unknown three-segment /auth path is still refused as unknown_provider',
   const r = await send(base + '/auth/nosuch/start', 'GET');
   assert.ok(r.status === 302 || r.status === 400, `answered ${r.status}`);
   if (r.status === 302) srcMatch(String(r.headers.get('location')), /unknown_provider/);
+});
+
+// Finding 2070: a newcomer may start the first character's creation, leave and start again, any number of times.
+test('2070: a half-made character is on no list and takes no place; a finished one is there once', async (t) => {
+  const { base, auth, accounts, alice } = await boot(t);
+  const list = async () => (await (await send(base + '/auth/characters', 'GET', auth)).json() as { characters: { id: string }[] }).characters.map((c) => c.id);
+  const make = async () => (await (await send(base + '/auth/characters', 'POST', auth, {})).json() as { ok: boolean; character: { id: string } });
+  let last = '';
+  for (let i = 0; i < 10; i++) { const m = await make(); assert.equal(m.ok, true, `start ${i + 1} (eight characters is the most)`); last = m.character.id; }
+  assert.deepEqual(await list(), []);
+  assert.ok(accounts.isProvisionalFor('alice', last), 'the one under way can be finished');
+  accounts.adoptCharacter(alice, last, 'Nerevar'); accounts.adoptCharacter(alice, last, 'Nerevar');
+  assert.deepEqual(await list(), [last]);
 });

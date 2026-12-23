@@ -197,7 +197,7 @@ test('2046: a code word of the server is never the reason a player reads; a sent
   const cases: [string, string, (p: ReturnType<typeof page>) => unknown, string][] = [
     ['Delete a character', 'DELETE /auth/characters', (p) => { p.trash(); return p.$('cd-confirm').click(); }, 'cd-note'],
     ['Delete my account', 'POST /auth/account/delete', (p) => p.$('cs-delacct').click(), 'cs-note'],
-    ['a new character', 'POST /auth/characters', () => undefined, 'cs-note'],
+    ['a new character', 'POST /auth/characters', (p) => p.$('cs-play').click(), 'cs-note'],
     ['the username', 'POST /auth/profile', (p) => { p.$('ob-username').value = 'Tester1'; return p.$('ob-continue').click(); }, 'ob-note']];
   for (const [what, key, press, note] of cases) for (const code of ['no_account', 'bad_body', 'method_not_allowed', 'internal', taken]) {
     const p = page(AGAIN, { [key]: { status: code === taken ? 200 : 404, body: { ok: false, error: code } },
@@ -244,4 +244,42 @@ test('2048: Tab stops at the selected character alone; Play stays theirs', opts,
   assert.equal(p.$('cs-play').textContent, 'Play');
   rows[3]!.onclick!(); assert.deepEqual(rows.map((r) => r.tabIndex), [-1, -1, -1, 0]);
   assert.equal(p.$('cs-play').textContent, 'Create character', 'only when the player chose that row');
+});
+
+// Finding 2070: a character is on the list once its creation is finished. Whoever came back before that was thrown into the game again.
+const NONE: Answer = { body: { max: 8, characters: [] } }, MADE: Answer = { body: { ok: true, character: { id: 'c9', name: 'New character', needsChargen: true } } };
+test('2070: a newcomer goes straight into the game after the sign-in, and nowhere by themselves on a way back', opts, async () => {
+  const fresh = page(SIGNED_IN, { 'GET /auth/characters': NONE, 'POST /auth/characters': MADE }); await fresh.settle();
+  assert.match(fresh.went.join(), /^index\.html#.*mpchar=c9.*mpnew=1/, 'without a press');
+  // Exit in creation, "Back to your characters" and "Morrowind Online" in a signed-in tab all come this way.
+  const p = page(AGAIN, { 'GET /auth/characters': NONE, 'POST /auth/characters': MADE }); await p.settle();
+  assert.deepEqual(p.went, []); assert.ok(!p.calls.includes('POST /auth/characters'), 'and no character is made');
+  assert.ok(p.open('cs-bd')); assert.equal(p.$('cs-play').disabled, false); assert.equal(p.$('cs-play').textContent, 'Create character');
+  const row = p.$('cs-grid').children[0]!; assert.match(row.textContent, /New character/); assert.equal(row.attrs['aria-selected'], 'true');
+  p.$('cs-play').click(); await p.settle();
+  assert.match(p.went.join(), /^index\.html#.*mpchar=c9.*mpnew=1/); assert.equal(p.calls.filter((c) => c === 'POST /auth/characters').length, 1);
+});
+test('2070: signing out works there', opts, async () => {
+  const p = page(AGAIN, { 'GET /auth/characters': NONE }); await p.settle();
+  p.$('cs-back').onclick!(); await p.settle();
+  assert.deepEqual(p.went, ['/play#pick=1']); assert.equal(p.session.has('opentes3-mp-session'), false);
+});
+test('2070: the three ways back lead to that page, and a reload in the middle of creation does not', opts, () => {
+  const game = readFileSync(join(path, '..', 'index.html'), 'utf8');
+  assert.ok(html.includes("if (s && s.lockerToken) { location.href = '/join#characters'; return; }"), 'Morrowind Online, signed in');
+  assert.ok(game.includes("window.__omwLeaveTo(dest || '/join#characters')"), 'Exit'); assert.ok(game.includes("window.__omwExitToLauncher(signedIn ? '/join#characters' : '/')"), 'the error panel');
+  const a = game.indexOf(" try {\n   if (!location.hash && (location.search"), b = game.indexOf('} catch (e) {}\n if (location.pathname.endsWith', a); assert.ok(a > 0 && b > a);
+  const reload = (frag: string) => {
+    const at: string[] = [], asked: string[] = [];
+    new Function('location', 'sessionStorage', 'history', 'fetch', 'window', game.slice(a, b) + '} catch (e) { throw e; }')(
+      { hash: '', search: '', pathname: '/index.html', replace: (u: string) => at.push(u) }, { getItem: () => frag, removeItem() {} },
+      { replaceState: (_a: unknown, _b: unknown, u: string) => at.push(u) }, (u: string) => { asked.push(u); return new Promise(() => {}); }, {});
+    return { at, asked };
+  };
+  const frag = 'mp=w&mplocker=tok&mpchar=c9&mpnew=1';
+  assert.deepEqual(reload(frag), { at: [`/index.html#${frag}`], asked: [] }, 'F5 goes on with the same creation, and nobody asks whether it is on the list');
+  // The upload ends in a reload of the game page with the same creation, not on the characters' page.
+  const c = game.indexOf("var hf = String(window.__omwBootFrag"), d = game.indexOf("hf = hf.join('&');", c);
+  const hf = new Function('window', 'location', 'TOKEN', game.slice(c, d) + "return hf.join('&');")({ __omwBootFrag: `${frag}&mpticket=t` }, {}, 'tok') as string;
+  assert.match(hf, /mpchar=c9&mpnew=1/); assert.match(hf, /mwdata=1/); assert.doesNotMatch(hf, /mpticket/);
 });

@@ -1027,11 +1027,13 @@
    }).catch(() => {});
  }
  /*END GAME AHEAD*/
- async function enterWorld(sess, ticket){
+ // back: on a way back, not from the sign-in: nothing starts by itself (finding 2070). A character is on the list once its creation
+ // is finished; whoever left before that was thrown into the game again, for ever when the game could not start.
+ async function enterWorld(sess, ticket, back){
    window.__omwShownFor = sess.lockerToken;
    try { gameAhead(); } catch (e) {} // never in the way of the sign-in
    let named = await ensureProfile(sess.gwHttp, sess.lockerToken, [8000]);
-   for (let again = false; ; again = true){
+   for (let again = !!back; ; again = true){
      if (named === false) return backToSignIn(); // closed without finishing
      const ch = await runCharacterSelect(sess.gwHttp, sess.lockerToken, again).catch(() => null);
      if (!ch) return backToSignIn();
@@ -1054,7 +1056,7 @@
    history.replaceState(null, '', location.pathname);
    const sess = mpSession();
    if (!sess || !sess.lockerToken) return leaveDoor(); // no session: sign in again
-   await enterWorld(sess, ''); // no spare ticket: bootGame mints the boot ticket itself
+   await enterWorld(sess, '', true); // no spare ticket: bootGame mints the boot ticket itself
  })();
 
  // We are back from SSO if the fragment carries a ticket (or an error). Turn it into the
