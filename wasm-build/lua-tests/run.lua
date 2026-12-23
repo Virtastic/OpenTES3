@@ -12187,6 +12187,79 @@ do
   check('a sign that the game itself does not save says nothing', sent('timer') == 0, tostring(sent('timer')) .. ' sent')
 end
 
+print("OT3-2781 quests.lua -- the objects of a cell are asked for their scripts when the cell changes, not every five seconds")
+do
+  -- One minute in a town of 650 objects, 20 of them with a script of ours. stamps: the engine has mp.cellWatch
+  -- (without it every scan asks every object, as before OT3-2781).
+  local function minute(stamps)
+    local e, q = questEnv()
+    local cell = { isExterior = false, name = 'Town' }
+    local player = { id = 'player', cell = cell }
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'town' end })
+    local asked, alive, walks, version, busiest = 0, 0, 0, 1, 0
+    local objs, scripts = {}, {}
+    local function add(id, script, vars)
+      local o = { id = id, recordId = id, contentFile = 'morrowind.esm', cell = cell, valid = true }
+      o.isValid = function(self) alive = alive + 1; return self.valid end
+      objs[#objs + 1] = o
+      if script then scripts[id] = { recordId = script, variables = vars } end
+      version = version + 1
+      return o
+    end
+    for i = 1, 630 do add('thing' .. i, i % 10 == 0 and 'worldScript' or nil, { n = 0 }) end
+    for i = 1, 20 do add('person' .. i, 'mineScript', { state = 0, timer = 0 }) end
+    cell.getAll = function()
+      walks = walks + 1
+      local out = {}
+      for _, o in ipairs(objs) do if o.valid then out[#out + 1] = o end end
+      return out
+    end
+    if stamps then e.mp.cellWatch = function(c, own) return c == cell and own and version or nil end else e.mp.cellWatch = nil end
+    -- The mirror for the scenarios (test builds only, stripped from a release) looks for scripts between these two: not counted.
+    local mirror, set = false, e.mp.set
+    e.mp.set = function(k, ...)
+      if k == 'memberVars' then mirror = true elseif k == 'cellScripted' then mirror = false end
+      return set(k, ...)
+    end
+    e.world.mwscript.getLocalScript = function(o) if not mirror then asked = asked + 1 end; return scripts[o.id] end
+    q.handlers.MP_ScriptClasses({ world = { 'worldscript' }, client = { 'minescript', 'latescript' }, both = {} })
+    q.cellStateHere('Town')
+    e.advance(2)
+    local quiet
+    for f = 1, 1200 do -- 20 frames a second
+      e.advance(0.05)
+      if f % 7 == 0 then local v = scripts['person' .. (f % 20 + 1)].variables; v.state = v.state + 1 end
+      if f == 610 then add('newcomer', 'lateScript', { state = 0 }) end -- somebody comes
+      if f == 700 then scripts.newcomer.variables.state = 7 end
+      if f == 800 then objs[640].valid = false; version = version + 1 end -- and somebody is gone
+      if f == 900 then q.handlers.MP_OwnScripts({ ids = { 'worldscript' } }) end -- more scripts are ours
+      if f == 1100 then scripts.thing10.variables.n = 3 end
+      local before = asked
+      q.tick(e.now())
+      if f > 200 and f < 600 then busiest = math.max(busiest, asked - before) end
+      if f == 200 then quiet = { asked = asked, alive = alive } end
+      if f == 600 then quiet = { asked = asked - quiet.asked, alive = alive - quiet.alive } end
+    end
+    local filed = {}
+    for _, c in ipairs(e.calls.events) do
+      if c.name == 'MemberVarUpdate' then filed[#filed + 1] = c.body.ref.id .. '.' .. c.body.name .. '=' .. c.body.value end
+    end
+    return { filed = filed, quiet = quiet, busiest = busiest }
+  end
+  local was, is = minute(false), minute(true)
+  local function has(list, want) for _, v in ipairs(list) do if v == want then return true end end return false end
+  local a, b = {}, {} -- what is filed within one frame has no order (pairs)
+  for i, v in ipairs(was.filed) do a[i] = v end
+  for i, v in ipairs(is.filed) do b[i] = v end
+  table.sort(a); table.sort(b)
+  check('the same is filed as when every scan asks everybody', #a > 100 and table.concat(a, ' ') == table.concat(b, ' '), #a .. ' and ' .. #b)
+  check('...with who came in later, and what became ours later', has(is.filed, 'newcomer.state=7') and has(is.filed, 'thing10.n=3'))
+  check('twenty quiet seconds: nobody is asked for a script', is.quiet.asked == 0 and was.quiet.asked >= 2600,
+    is.quiet.asked .. ', before ' .. was.quiet.asked .. ' (' .. was.busiest .. ' in one frame)')
+  check('...and each watched one is asked once a second whether it is there, not in every frame', is.quiet.alive <= 20 * 21,
+    is.quiet.alive .. ' in 400 frames of 20 watches')
+end
+
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
 do
   local e, q = questEnv()

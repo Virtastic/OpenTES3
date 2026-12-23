@@ -43,6 +43,7 @@ local worldScripts = {}
 -- (armOwnCellWatches). With the class table off the server names some anyway (OwnScripts).
 local clientScripts = {}
 local namedOwnScripts = {}
+local ownWalk = {} -- OT3-2781: what armOwnCellWatches found in our cell; empty = look again
 local function isOwnScript(rid)
     if type(rid) ~= 'string' then return false end
     local id = string.lower(rid)
@@ -50,7 +51,7 @@ local function isOwnScript(rid)
 end
 local function applyScriptClasses(classes)
     worldScripts = {}
-    clientScripts = {}
+    clientScripts, ownWalk = {}, {}
     for _, id in ipairs(type(classes.world) == 'table' and classes.world or {}) do
         if type(id) == 'string' then worldScripts[string.lower(id)] = true end
     end
@@ -1068,6 +1069,45 @@ local function hasNothingToFile(rid)
     end
     return fileless[id]
 end
+-- OT3-2781: which objects of our cell carry a script of ours. Every object of the cell is asked for its script (650 in
+-- Seyda Neen, in one frame, every five seconds), so the answer is kept for as long as the engine says that the cell
+-- holds the same objects (mp.cellWatch, as objects.lua's enablePoll). Not kept: an answer with an object that could not
+-- be read or has no address yet.
+local function ownScripted(cell, cellKey)
+    local okw, stamp = pcall(function() return mp.cellWatch and mp.cellWatch(cell, true) end)
+    if not okw or type(stamp) ~= 'number' then stamp = nil end
+    if stamp and ownWalk.stamp == stamp and ownWalk.cellKey == cellKey then return ownWalk.mine end
+    local okc, list = pcall(function() return cell:getAll() end)
+    local mine, carried, keep = {}, {}, okc
+    for _, obj in ipairs(okc and list or {}) do
+        local oks, script = pcall(world.mwscript.getLocalScript, obj)
+        if not oks then
+            keep = false
+        elseif script then
+            local okr, rid = pcall(function() return script.recordId end)
+            if not okr then
+                keep = false
+            elseif isOwnScript(rid) and not hasNothingToFile(rid) then
+                if npcAddr(obj) then
+                    carried[rid] = (carried[rid] or 0) + 1
+                    mine[#mine + 1] = { obj = obj, script = script, rid = rid, at = #mine }
+                else
+                    keep = false
+                end
+            end
+        end
+    end
+    -- Finding 1455: a cell with more of them than there are watches (94 live and 94 dead trees before the Temple in
+    -- Mournhold) watches the rarest scripts first: people and quest things stand there once, scenery by the dozen.
+    if #mine > OWN_WATCH_MAX then
+        table.sort(mine, function(a, b)
+            if carried[a.rid] ~= carried[b.rid] then return carried[a.rid] < carried[b.rid] end
+            return a.at < b.at
+        end)
+    end
+    ownWalk = keep and stamp and { stamp = stamp, cellKey = cellKey, mine = mine } or {}
+    return mine
+end
 local function armOwnCellWatches(now)
     if now < ownScanAt or mp.isSystem() or not (next(clientScripts) or next(namedOwnScripts)) then return end
     ownScanAt = now + SCRIPTED_SCAN_INTERVAL
@@ -1075,24 +1115,7 @@ local function armOwnCellWatches(now)
     local okp, cell = pcall(function() return player and player.cell end)
     if not (okp and cell) then return end
     local cellKey = cellKeyOf(cell)
-    local okc, list = pcall(function() return cell:getAll() end)
-    -- Finding 1455: a cell with more of them than there are watches (94 live and 94 dead trees before the Temple in
-    -- Mournhold) watches the rarest scripts first: people and quest things stand there once, scenery by the dozen.
-    local mine, carried = {}, {}
-    for _, obj in ipairs(okc and list or {}) do
-        local oks, script = pcall(world.mwscript.getLocalScript, obj)
-        local okr, rid = pcall(function() return script and script.recordId end)
-        if oks and script and okr and isOwnScript(rid) and not hasNothingToFile(rid) and npcAddr(obj) then
-            carried[rid] = (carried[rid] or 0) + 1
-            mine[#mine + 1] = { obj = obj, script = script, rid = rid, at = #mine }
-        end
-    end
-    if #mine > OWN_WATCH_MAX then
-        table.sort(mine, function(a, b)
-            if carried[a.rid] ~= carried[b.rid] then return carried[a.rid] < carried[b.rid] end
-            return a.at < b.at
-        end)
-    end
+    local mine = ownScripted(cell, cellKey)
     for i = 1, math.min(#mine, OWN_WATCH_MAX) do
         local obj, script = mine[i].obj, mine[i].script
         -- Finding 1280: an object the server's cell state named no locals for holds none there: every local
@@ -1205,13 +1228,14 @@ local function tickMemberVars(now)
         end
     end
     for id, watch in pairs(memberWatch) do
-        local okV, valid = pcall(function() return watch.obj:isValid() end)
-        if now > watch.until_ or not (okV and valid) then
+        if now > watch.until_ then
             memberWatch[id] = nil
-        elseif now >= watch.nextPoll then
+        elseif now >= watch.nextPoll then -- (OT3-2781: nothing is asked of one that is not due)
             watch.nextPoll = now + (watch.poll or MEMBER_POLL)
             watch.moved = nil
-            if not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil
+            local okV, valid = pcall(function() return watch.obj:isValid() end)
+            if not (okV and valid) then memberWatch[id] = nil
+            elseif not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil
             elseif watch.moved and watch.cap and watch.until_ ~= math.huge then
                 -- finding 174: still moving -- keep watching until it rests (or the cap)
                 watch.until_ = math.max(watch.until_, math.min(now + MEMBER_WATCH_SECONDS, watch.cap))
@@ -2043,7 +2067,7 @@ end
 -- OT3-153: the class table is off, so the engine runs everything; these client-class ids (the inn
 -- publicans' rent scripts, [sharing] ownLocalScripts) are still filed outside a conversation.
 handlers.MP_OwnScripts = function(data)
-    namedOwnScripts = {}
+    namedOwnScripts, ownWalk = {}, {}
     local n = 0
     for _, id in ipairs(type(data.ids) == 'table' and data.ids or {}) do
         if type(id) == 'string' and id ~= '' then
@@ -2899,7 +2923,7 @@ function quests.reset()
     cellStateAt = {}
     ownStage = {}
     ownReplayed = {}
-    namedOwnScripts = {}
+    namedOwnScripts, ownWalk = {}, {}
     ownScanAt = 0
     lockPending = nil
     lockHeld = nil
