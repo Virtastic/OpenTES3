@@ -319,7 +319,9 @@ place, talks to the same person, or strikes the same victim.
   Pieces 8 to 15 were played in the afternoon on the same state as the first seven.
 - **Command:** `bots/questcrowd.ts --all --part 1/10 --bots 0 --rivals 4 --modes solo` (`server/bots/README.md`), 1/10 to 10/10; `--part 1/15 --modes pair` to 15/15.
 - **What the stand-in left out then:** the server did not send it a cell again when somebody's quest changed that cell, and its connection was
-  compressed, which the real simulator's never is (`mwmp/websocket.cpp`). Both are mended since; the 750 plans have not been played again with it.
+  compressed, which the real simulator's never is (`mwmp/websocket.cpp`). Both are mended since. With the mended stand-in
+  one character has played all 750 again, on `65b8c54f5`: alone 750 of 750, with the four strangers 750 of 750, no leak, no fault. The two side by
+  side have not been played again.
 
 #### 94 of these plans among 100 players (2026-12-23, OT3-3050)
 
