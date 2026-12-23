@@ -436,6 +436,14 @@ namespace SceneUtil
     /// OT3-2749: a spell effect is never drawn brighter than its texture, as in the original. The web build does that for
     /// particles by itself (OT3-1188); this does it for the flat shapes of the same effects. Same switch.
     void capEffectLight(osg::StateSet* stateset);
+
+    /// OT3-2871: [Shaders] web people cap: the lamps' light on a person or creature rolls off below 1 indoors too, so a held
+    /// torch does not burn out its holder. For the node an actor stands on in the world (not a preview's); one uniform is
+    /// shared by all. Nothing with the setting off.
+    void capActorLight(osg::StateSet* stateset);
+
+    /// The scene root's webDayCap changed: gives the actors theirs (WebClamps::actorCapLevel).
+    void setActorLightCap(float sceneLevel);
 }
 
 #endif

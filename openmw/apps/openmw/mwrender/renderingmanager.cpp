@@ -973,6 +973,7 @@ namespace MWRender
     {
         if (osg::Uniform* u = mRootNode->getOrCreateStateSet()->getUniform("webDayCap"))
             u->set(level);
+        SceneUtil::setActorLightCap(level); // OT3-2871
     }
 #endif
 
@@ -1593,6 +1594,7 @@ namespace MWRender
             mPlayerNode->setNodeMask(Mask_Player);
             mPlayerNode->setName("Player Root");
             mSceneRoot->addChild(mPlayerNode);
+            SceneUtil::capActorLight(mPlayerNode->getOrCreateStateSet()); // OT3-2871: in first person the hand and the torch
 #ifdef __EMSCRIPTEN__
             countWebActorDraws(mPlayerNode); // OT3-1108: the player's body is an actor's draws too
 #endif

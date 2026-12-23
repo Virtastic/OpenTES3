@@ -4,7 +4,7 @@
 // mp-scenarios/s2005-light-looks-ab.mjs, the test server/test/lightlooks.test.ts.
 //
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
-// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and sixteen cover all.
+// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and seventeen cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
 import { meshListErrors } from './harness-loglines.mjs';
 
@@ -36,6 +36,11 @@ export const VIEWS = {
   mages: {
     interior: placeNamed('balmora-mages').interior, yaw: -16.8, pitch: 8,
     what: 'Balmora Mages Guild, Ranis Athrys 200 units ahead between a candle behind her and the lantern over the camera',
+  },
+  // OT3-2871: `holds` = lit in the left hand for this picture, put away after it.
+  'mages-torch': {
+    interior: placeNamed('balmora-mages').interior, yaw: -16.8, pitch: 8, holds: 'torch',
+    what: 'the same room with a torch in one\'s own hand, first person: the hand and the head of the torch',
   },
   // OT3-2213: the same room, in by the same door, turned to the wall in the south-west: from where the door puts one, plaster, a stone foot,
   // wooden posts and some of the shop are all in the picture.
@@ -98,6 +103,7 @@ export const BOOTS = {
   colour: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&daycolour=1', cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
   shape: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&roomshape=1', cfg: { 'Shaders/web wind sway': null, 'Shaders/web room shape': 'true' } },
   lava: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&lavalight=1', cfg: { 'Shaders/web wind sway': null, 'Shaders/web lava light': 'true' } },
+  people: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&peoplecap=1', cfg: { 'Shaders/web wind sway': null, 'Shaders/web people cap': 'true' } },
   room: { query: `&tier=high&wet=0${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
   quada: { query: `&tier=high&wet=0${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   quadb: { query: `&tier=high&wet=0${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
@@ -129,6 +135,8 @@ export const LOOKS = [
     what: 'tombs and ruins keep their shape (?roomshape=1)', look: 'Is a side turned from the light too dark to play in? That decides first. Then: corners, ledges and steps stand out, and the picture as a whole is as bright as before.' },
   { name: 'lavalight', ticket: 'OT3-2792', on: false, a: 'after', b: 'lava', views: ['lava-column', 'lava-wall'],
     what: 'lava lights the rock around it (?lavalight=1)', look: 'The walls beside the pool are red, as in the original. Is the crust of the lava itself too bright?' },
+  { name: 'peoplecap', ticket: 'OT3-2871', on: false, a: 'after', b: 'people', views: ['mages-torch', 'arrille'],
+    what: 'indoors a held torch does not burn out its holder (?peoplecap=1)', look: 'The hand keeps the colour of skin and the torch its iron, and it still looks lit by fire. The control is Arrille, who holds none: he must look the same.' },
   { name: 'lampshadow', ticket: 'OT3-1178', on: false, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',
     what: 'indoor shadows fall away from the lamps (?lampshadow=0|1)', look: 'The shadow lies on the far side of the lamp. Look for a hard line across a face turned from the lamp.' },
   { name: 'lampamb', ticket: 'OT3-2059', on: true, a: 'before', b: 'after', views: ['arrille', 'mages', 'waistworks'],

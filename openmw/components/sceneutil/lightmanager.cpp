@@ -2,6 +2,7 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "lightmanager.hpp"
 #include "lightcut.hpp"
+#include "webclamps.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -156,6 +157,36 @@ namespace SceneUtil
         // OT3-2749: 2 = the whole light sum stops at 1 (lib/light/clamp.glsl), whatever the cell's own value is.
         if (Settings::shaders().mWebParticleClamp)
             stateset->getOrCreateUniform("webDayCap", osg::Uniform::FLOAT)->set(2.f);
+#endif
+    }
+
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        osg::Uniform* actorLightCap()
+        {
+            static const osg::ref_ptr<osg::Uniform> sCap = [] {
+                osg::ref_ptr<osg::Uniform> cap = new osg::Uniform("webDayCap", WebClamps::actorCapLevel(0.f));
+                cap->setDataVariance(osg::Object::DYNAMIC);
+                return cap;
+            }();
+            return sCap;
+        }
+    }
+#endif
+
+    void capActorLight([[maybe_unused]] osg::StateSet* stateset)
+    {
+#ifdef __EMSCRIPTEN__
+        if (Settings::shaders().mWebPeopleCap)
+            stateset->addUniform(actorLightCap());
+#endif
+    }
+
+    void setActorLightCap([[maybe_unused]] float sceneLevel)
+    {
+#ifdef __EMSCRIPTEN__
+        actorLightCap()->set(WebClamps::actorCapLevel(sceneLevel));
 #endif
     }
 

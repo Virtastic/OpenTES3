@@ -92,6 +92,8 @@ namespace Settings
         SettingValue<bool> mWebLavaLight{ mIndex, "Shaders", "web lava light" };
         // OT3-2791: a dark room's lift goes to its directional light too (webclamps.hpp roomShape). Not a define.
         SettingValue<bool> mWebRoomShape{ mIndex, "Shaders", "web room shape" };
+        // OT3-2871: a lamp's light on people stops at full light indoors too (lightmanager.cpp capActorLight). Not a define.
+        SettingValue<bool> mWebPeopleCap{ mIndex, "Shaders", "web people cap" };
         // OT3-1142: by night the light comes from Masser (mwworld/nightlight.hpp). Read every frame; not a define.
         SettingValue<bool> mWebMoonLight{ mIndex, "Shaders", "web moon light" };
         // OT3-1296: chimney smoke outdoors takes the light of the hour (NifOsg::lightPlume). Not a define.

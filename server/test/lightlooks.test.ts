@@ -31,7 +31,7 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
     assert.notEqual(a.get(name), b.get(name), `${l.name}: the switch itself`);
     // What else differs acts elsewhere: moonlight outdoors by night, contact outdoors by day, the lamp looks indoors.
     const where = (v: string) => (m.VIEWS[v].interior ? 'in' : m.VIEWS[v].night ? 'night' : 'day');
-    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', suncap: 'day', lampamb: 'in', lampshadow: 'in', roomshape: 'in', lavalight: 'in', skin: 'in', grain: 'in', indoorshadow: 'in', lightquad: 'in' };
+    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', suncap: 'day', lampamb: 'in', lampshadow: 'in', roomshape: 'in', lavalight: 'in', peoplecap: 'in', skin: 'in', grain: 'in', indoorshadow: 'in', lightquad: 'in' };
     for (const k of new Set([...a.keys(), ...b.keys()])) {
       if (k === name || a.get(k) === b.get(k) || (k === 'skin' && !a.has('skin'))) continue; // skin is on by default on high
       for (const v of l.views) assert.notEqual(where(v), acts[k], `${l.name} at ${v}: ?${k}= differs too`);
@@ -40,10 +40,11 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   }
 });
 
-test('the plan: sixteen boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
+test('the plan: seventeen boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
   const m = await lib();
   const p = m.lightPlan();
-  assert.equal(p.boots.length, 16);
+  assert.equal(p.boots.length, 17);
+  assert.deepEqual(m.lightPlan(['peoplecap']).boots.map((b: Any) => [b.name, b.views]), [['after', ['arrille', 'mages-torch']], ['people', ['arrille', 'mages-torch']]]);
   assert.deepEqual(m.lightPlan(['lowmoonlight']).boots.map((b: Any) => [b.name, b.views.length]), [['lownight', 4], ['lowmoon', 4]]);
   assert.deepEqual(m.lightPlan(['grain']).boots.map((b: Any) => [b.name, b.views]), [['grainoff', ['arrille', 'arrille-wall']], ['grainon', ['arrille', 'arrille-wall']]]);
   assert.deepEqual(p.boots[0].views, ['seyda-morning', 'balmora-afternoon', 'balmora-moonless', 'balmora-moon', 'docks-moon', 'canton-moon', 'arrille', 'mages', 'waistworks']);

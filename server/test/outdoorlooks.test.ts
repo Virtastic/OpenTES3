@@ -17,6 +17,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: [], igpu: true }, // off for Christmas: next to nothing to see in s2005's rooms
   roomshape: { key: 'Shaders/web room shape', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   lavalight: { key: 'Shaders/web lava light', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  peoplecap: { key: 'Shaders/web people cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: ['mid', 'high'], igpu: true }, // the maintainer's yes, 2026-12-22
   suncap: { key: 'Shaders/web sun cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   daycolour: { key: 'Post Processing/web day colour', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)

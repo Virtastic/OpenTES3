@@ -98,6 +98,14 @@ namespace SceneUtil::WebClamps
         return sum && !floatScene ? 2.f : lamps ? 1.f : 0.f;
     }
 
+    // OT3-2871: the webDayCap uniform on people and creatures. Indoors the scene's is 0 (a wall beside a sconce may be lit
+    // above 1), but a torch is held 17 to 30 units from its holder's face, where its light is about 2 to 3 times full light: the
+    // face, the hand and the torch burnt out. The original stops the sum at 1. Theirs is at least 1 (dayCapPoint) everywhere.
+    inline float actorCapLevel(float scene)
+    {
+        return std::max(scene, 1.f);
+    }
+
     // OT3-1312 GL1: particle systems that are light sources in the fiction (fire, frost and storm
     // atronachs, ancestor ghosts, bonelords, Sleepers, specters, Dagoth Ur, the Heart, the portals,
     // Karstaag's fire, the Ghostfence sparkle, summon glows). Every particle system in these NIFs is

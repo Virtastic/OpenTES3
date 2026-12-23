@@ -21,6 +21,7 @@
   travels with the appearance (read).
 - **Our own addition:** a soft light on skin (`skin` on every tier). It takes the head and the bare parts alike, so it makes no seam at
   neck or wrist. It also treats a werewolf's fur and the scales and fur of the beast races as skin. Look at those first when there are pictures.
+  (Computed since, all ten races: no seam, and fur and scales are fine, [`people-up-close.md`](people-up-close.md). No werewolf yet.)
 - **The inventory figure** has the same parts and its own light; what differed there was mended in OT3-2450 and OT3-2527.
 
 **The pictures that are missing:** a friend at conversation distance in a robe over armour, with a helmet, an Argonian with feathers,

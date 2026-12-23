@@ -4,7 +4,7 @@
 // it SKIPS unless MEASURE_ON=1. The plan is wasm-build/light-looks.mjs (LOOKS: the pairs, the three that wait for a yes
 // first; VIEWS: exact place, camera, hour; BOOTS: the page switches); server/test/lightlooks.test.ts pins it.
 //
-// Per renderer pass, one retail client per boot (sixteen for everything): the settings it wrote read back; outdoors the
+// Per renderer pass, one retail client per boot (seventeen for everything): the settings it wrote read back; outdoors the
 // clock frozen and rested to the view's hour, Clear forced and arrived; indoors in through the shop's own door; first
 // person, view distance pinned, the scene settled, one shot. Then per look and view before | after | what changed on
 // harness-out/s2005/light-looks.html, both renderers under each other. `index.html` beside it pairs WebGL2 with WebGPU.
@@ -64,6 +64,7 @@ export const serverRules = SERVER_RULES; // frozen clock, personal rest sky
 const EXTRA = (process.env.S2005_QUERY ?? '').trim().replace(/^[?&]+/, '');
 const EXTRA_QUERY = EXTRA ? `&${EXTRA}` : ''; // more page switches for every boot
 const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
+const CARRIED_LEFT = 17; // MWWorld::InventoryStore::Slot_CarriedLeft
 const OUTDOORS = '/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))';
 const STATS = 'JSON.stringify(globalThis.__omwShadowStats||null)';
 const stats = async (c) => JSON.parse(await c.eval(STATS).catch(() => 'null') || 'null');
@@ -161,6 +162,11 @@ export default async function run(ctx) {
             const sky = await awaitSky(ctx, c, CLEAR, { timeoutS: 180 });
             if (sky.mirror && !sky.arrived) fail(`${name}: the sky is not Clear after ${sky.waitedS} s: ${sky.reason}`);
           }
+          if (v.holds) {
+            await c.cmd(`equip:${v.holds}:${CARRIED_LEFT}`);
+            await c.waitFor(`String(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(v.holds)}) >= 0`, 30_000, `the ${v.holds} in the hand`);
+            await ctx.sleep(2000); // the arm comes up
+          }
           const { shot } = await pass.shot(c, `${boot.name}-${name}`, { what: `${boot.query}: ${v.what}`, night: !!v.night, dim: !!v.interior });
           const first = await stats(c);
           await ctx.sleep(1500);
@@ -180,6 +186,7 @@ export default async function run(ctx) {
             for (const j of turns.jumps) fail(`the shadow light jumped ${j.deg.toFixed(1)} degrees in ${Math.round(j.ms)} ms while walking`);
           }
           if (PLAN.spells.some(([n, w]) => n === boot.name && w === name)) await castHere(c, name, fail);
+          if (v.holds) { await c.cmd(`unequip:${CARRIED_LEFT}`); await c.waitFor(`String(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(v.holds)}) < 0`, 30_000, `the ${v.holds} put away`); }
           if (v.interior) { await c.cmd(snapCommand(home)).catch(() => {}); await ctx.sleep(1500); } // back at the door
         } catch (e) { fail(`${name}: ${errMsg(e)}`); }
       }
