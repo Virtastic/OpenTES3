@@ -10063,6 +10063,26 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     document.body.appendChild(b);
   }
   function pj(s){ try { return JSON.parse(s); } catch(e){ return null; } }
+  /*KEPT*/
+  // Finding 1330: the polls ask seven times a second and more for what changes once a minute. The last answer is kept with
+  // its text and given again (the SAME object: read it, never write to it); a changed text is parsed.
+  function omwKept(parse){
+    var raw, val, asked = false;
+    return function(s){ if (!asked || s !== raw){ asked = true; raw = s; val = parse(s); } return val; };
+  }
+  // write(name, value), but only when the value is another one than last time.
+  function omwOnChange(write){
+    var was = {};
+    return function(k, v){ if (was[k] === v) return false; was[k] = v; write(k, v); return true; };
+  }
+  // Are two lists of strings the same, one by one? (Joining them first cost more than comparing them.)
+  function omwSameList(a, b){
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+    return true;
+  }
+  /*END KEPT*/
+  var pjFinder = omwKept(pj), pjFollow = omwKept(pj), pjTrade = omwKept(pj);
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
   function el(tag, cls, html){ var d = document.createElement(tag); if (cls) d.className = cls; if (html!=null) d.innerHTML = html; return d; }
 
@@ -11039,8 +11059,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // report. Measured before the fix: the input element was replaced 5 times in 2 seconds.
     // The status line is LOCAL state, but this render DRAWS it, so it belongs in the signature.
     var sig = [sTab, sStatusText, m.friends, m.players, m.friendRequests,
-      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq, m.inspectMode, m.summonFriend, m.mail, m.mailResult, m.fellowship].join(' ')
-    if (!force && sig === lastSocialSig) return;
+      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq, m.inspectMode, m.summonFriend, m.mail, m.mailResult, m.fellowship]
+    if (!force && omwSameList(sig, lastSocialSig)) return;
     lastSocialSig = sig;
     if (!force) hand.changing(buttonsNow(), Date.now()); // finding 1710
     var friends = pj(m.friends)||[], players = pj(m.players)||[];
@@ -11897,9 +11917,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return lines;
   }
   /*END PARTYLIVE*/
-  var partyLive = { facts: null, sig: null };
+  var partyLive = { facts: null, sig: null }, partyLiveNew = omwOnChange(function(){});
   function partyLiveTick(){
-    var m = mpState() || {}, d = pj(m.downed), live = document.getElementById('omw-party-live');
+    var m = mpState() || {}, live = document.getElementById('omw-party-live');
+    var a = partyLiveNew('downed', m.downed), b = partyLiveNew('frame', m.partyFrame);
+    if (!a && !b && partyLive.sig !== null) return; // finding 1330
+    var d = pj(m.downed);
     var facts = omwPartyFacts(pj(m.partyFrame), d && d.on ? d.others : []), sig = JSON.stringify(facts);
     if (!live || sig === partyLive.sig) return;
     var lines = omwPartySay(partyLive.facts, facts, pageT);
@@ -12343,7 +12366,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   var tc = { root: document.getElementById('omw-touch'), mode: 'none', stick: null, look: null, held: {}, acc: { x: 0, y: 0 }, last: '' };
   function tcStored(){ try { return localStorage.getItem('opentes3.touch'); } catch (x) { return null; } }
   function tcSetStored(v){ try { localStorage.setItem('opentes3.touch', v); } catch (x) {} }
-  function tcCoarse(){ try { return !!(window.matchMedia && matchMedia('(pointer: coarse)').matches); } catch (x) { return false; } }
+  var tcCoarseMq = null; // one live query, not a new one four times a second (finding 1330)
+  function tcCoarse(){ try { tcCoarseMq = tcCoarseMq || (window.matchMedia && matchMedia('(pointer: coarse)')); return !!(tcCoarseMq && tcCoarseMq.matches); } catch (x) { return false; } }
   function tcOn(){ return tcPref(tcStored(), tcCoarse()) === 'on'; }
   // Let go of everything held (a mode change, the tab hidden, the setting turned off).
   function tcReleaseAll(){
@@ -12556,7 +12580,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // the engine's blank template became the character. Kept, the reload is a creation again.
   window.__omwCreationRecorded = function(st){ return st.chargenDone === '1' && st.chargenReported === '1'; };
   // OT3-688 MPNEW-HASH: END
-  var recorded = false;
+  var recorded = false, compassBox = omwKept(pj), rootVar = omwOnChange(function(k, v){ document.documentElement.style.setProperty(k, v); });
   setInterval(function(){
     var m = mpState();
     // Chargen gate: no chat feed, no hotkeys, no panels until the character exists — there is
@@ -12620,10 +12644,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     try {
       var hl = omwHudLayout({ uiMode: m.uiMode, ourOverlay: socialOpen || chatOpen, guiScale: m.guiScale, pageScale: window.__guiScale });
       document.body.classList.toggle('omw-engine-window', hl.engineWindow);
-      var rs = document.documentElement.style;
-      rs.setProperty('--omw-ui-scale', String(hl.scale));
-      rs.setProperty('--omw-hud-reserve-b', hl.reserveBottom + 'px');
-      rs.setProperty('--omw-top-clear', omwTopClear({ box: m.hudCompassBox, scale: hl.scale }) + 'px'); // OT3-996
+      rootVar('--omw-ui-scale', String(hl.scale));
+      rootVar('--omw-hud-reserve-b', hl.reserveBottom + 'px');
+      rootVar('--omw-top-clear', omwTopClear({ box: compassBox(m.hudCompassBox || null), scale: hl.scale }) + 'px'); // OT3-996
     } catch (e) {}
     // OT3-278: the session reset (player.lua MP_SessionReset) closed every engine window, our
     // Interface hold included: drop the overlays that relied on it and any stale prompt.
@@ -12635,18 +12658,18 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (oc > seenOpenChat){ seenOpenChat = oc; chatOpen ? closeChat() : openChat(); }
       if (os > seenOpenSocial){ seenOpenSocial = os; socialOpen ? closeSocial() : openSocial(); }
       // OT3-73: leaving the census office as a solo sprout opens the party finder once.
-      var pfs = pj(m.partyFinder);
+      var pfs = pjFinder(m.partyFinder);
       // OT3-278: A SERVER PROMPT NEVER TAKES THE SCREEN. A trade ask, a follow prompt or a
       // party-finder nudge used to open the Social panel, which pushes the Interface mode: the
       // mouse and movement were taken mid-fight, and a dialogue/barter underneath lost its NPC
       // lock. Now each is a toast (omwPrompt): Y accepts a trade, N dismisses, O opens Social.
       if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', finder: true, text: omwFinderText(m) }); }
-      var pfw = pj(m.partyFollow);
+      var pfw = pjFollow(m.partyFollow);
       if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends';
         // Finding 461: a card back after a passing refusal is no news: no second toast.
         if (!pfw.again) omwPromptShow({ kind: 'info', text: pageT('page.prompt.follow') }); }
       // OT3-177: a trade ask is a toast; the trade OPENING (you accepted) brings the card up.
-      var tro = pj(m.trade);
+      var tro = pjTrade(m.trade);
       // OT3-952: the trade's end closes the panel the trade opened (omwTradeCardStep).
       if (tro && tro.seq > seenTradeSeq){ seenTradeSeq = tro.seq;
         var tstep = omwTradeCardStep(tro, socialOpen, tradeOpenedSocial); tradeOpenedSocial = tstep.byTrade;

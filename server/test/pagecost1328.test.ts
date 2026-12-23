@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// Findings 1328 and 1329: what play/index.html itself does on the main thread while one plays. The page's own code is cut
+// Findings 1328 to 1330: what play/index.html itself does on the main thread while one plays. The page's own code is cut
 // out and run; what it says must be what it said before, for less work.
 
 import test from 'node:test';
@@ -136,4 +136,26 @@ test('finding 1329: the notice for a blocked page is started over a few times a 
   assert.ok(starts >= 40 && starts <= 60, `ten seconds of frames: ${starts} starts`);
   const after = opt.delay - (599 - last) * 1000 / 60;
   assert.ok(after >= W.STALL_MS && after <= W.STALL_MS + 250, `${after} ms after the last frame`);
+});
+
+test('finding 1330: a poll reads a text again only when it is another one, and writes only what is new', opts, () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(block('KEPT') + ';this.out = { omwKept, omwOnChange, omwSameList };', ctx);
+  const { omwKept, omwOnChange, omwSameList } = (ctx as any).out;
+  let parsed = 0;
+  const read = omwKept((s: string) => { parsed++; return s === undefined ? null : JSON.parse(s); });
+  assert.equal(read(undefined), null);
+  for (let i = 0; i < 100; i++) assert.equal(read('{"seq":1}').seq, 1);
+  assert.equal(read('{"seq":2}').seq, 2);
+  assert.equal(parsed, 3);
+  const wrote: string[] = [], write = omwOnChange((k: string, v: string) => wrote.push(k + '=' + v));
+  for (let i = 0; i < 100; i++) { write('a', '1'); write('b', i < 50 ? 'x' : 'y'); }
+  assert.deepEqual(wrote, ['a=1', 'b=x', 'b=y']);
+  assert.equal(omwSameList(['a', undefined, 3], ['a', undefined, 3]), true);
+  assert.equal(omwSameList(['a', 'b'], ['a', 'c']), false);
+  assert.equal(omwSameList(['a'], null), false);
+  // The poll that runs seven times a second goes through them.
+  const poll = html.slice(html.indexOf('compassBox = omwKept(pj)'), html.indexOf("var seenPending = ''"));
+  assert.ok(poll.length > 1000 && !/\.style\.setProperty\('--omw/.test(poll), 'no style is written unasked');
+  for (const name of ['pjFinder', 'pjFollow', 'pjTrade', 'rootVar', 'compassBox']) assert.ok(poll.includes(name + '('), name);
 });
