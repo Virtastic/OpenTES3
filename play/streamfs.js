@@ -1773,6 +1773,13 @@
     }
     return null;
   }
+  // Finding 1349: THE START'S CONTENT FILES ARE THE LAST TO GO. They arrive first, so they were the oldest in memory, and
+  // the start reads the archives' directories and a film before them: one piece over the limit pushed out the first of
+  // Morrowind.esm, reading that back the second, and so through all of them. What arrived beside them goes before them now.
+  function contentLast(files) {
+    const own = new Set(files.filter((f) => f.content).map((f) => f.key));
+    for (const [k, v] of [...S.cache]) if (own.has(k.slice(0, k.lastIndexOf(':')))) { S.cache.delete(k); S.cache.set(k, v); }
+  }
   // Finding 1348: pieces wanted only perhaps (a new game, for somebody with a save): one at a time, behind everything.
   function laterNext() {
     if (ST.full) S.later.length = 0;
@@ -2034,7 +2041,7 @@
         // OT3-523: a content file asked for whole is downloaded whole, compressed (wholeFetch in the
         // worker). Same origin only: a data origin (OT3-44) is a bucket that sends raw bytes.
         if (src && src.pkey && src.size) files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: it.offs || null, key: src.key,
-          whole: whole && new URL(src.url).origin === location.origin });
+          content: whole, whole: whole && new URL(src.url).origin === location.origin });
       }
       if (!S.worker || !files.length || typeof caches === 'undefined' || (navigator.connection && navigator.connection.saveData)) return Promise.resolve(null);
       startMax = content + START_SPARE <= START_LIMIT ? content + START_SPARE : 0;
@@ -2049,7 +2056,7 @@
         S.preloads.set(id, (d) => {
           if (d.buf && heldPieces() < lruMax() - 8) { S.cache.set(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
           delete d.buf;
-          if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { clearTimeout(timer); end(d); } });
+          if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { contentLast(files); clearTimeout(timer); end(d); } });
         tell({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
       });
     },

@@ -30,6 +30,7 @@ The whole game has not been through our automatic test in Firefox yet. In Chrome
   site can stop that. Close that menu and click the game again. While you walk and look around, this does not happen. [tried]
 - **Your own Morrowind folder** has to be chosen again at every visit. Firefox cannot remember it for a site. It may speak of "uploading" the
   folder; for single player from your own files, nothing leaves your computer. [read]
+- **WebGL switched off** (some privacy settings do that) is no obstacle where Firefox has WebGPU. [tried]
 - **A private window works,** but when you close it, Firefox deletes the downloaded game files, your single-player saves and your settings.
   Characters in the shared world are kept on the server. [the downloads: tried; the rest: read]
 - **A first visit downloads a lot,** and the game can stand still for a second or more while it does, more so on a slow disk [tried]. Later

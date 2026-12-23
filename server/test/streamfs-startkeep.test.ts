@@ -62,7 +62,9 @@ function page(keep: number) {
       for (let i = 0; i < c; i++) node.stream_ops.read(stream, new Uint8Array(16), 0, 16, i * CHUNK);
     }
   };
-  return { SF, start, pass };
+  /** The engine reads the first piece of `n` files the start's download did not bring. */
+  const others = (n: number) => { for (let i = 0; i < n; i++) { SF.mount(`/mwdata/other${i}.bsa`, `mwdata/other${i}.bsa`, CHUNK); const node = nodes.get(`other${i}.bsa`); node.stream_ops.read({ node, position: 0 }, new Uint8Array(16), 0, 16, 0); } };
+  return { SF, start, pass, others };
 }
 
 test('finding 925: a low-memory start goes over the content files twice and reads none of them back', { skip }, async () => {
@@ -74,6 +76,16 @@ test('finding 925: a low-memory start goes over the content files twice and read
   assert.ok(p.SF.stats().cached <= 48, `${p.SF.stats().cached} pieces kept after the start: the room is given back`);
   p.pass(RETAIL);
   assert.ok(p.SF.stats().cached <= 48, 'and stays given back');
+});
+
+test('finding 1349: what the start reads before the content files does not push them out, one after the other', { skip }, async () => {
+  for (const n of [9, 20]) { // 9: counted in Firefox, the archives' directories and the first film
+    const p = page(48);
+    await p.start(RETAIL, 60);
+    p.others(n);
+    p.pass(RETAIL); p.pass(RETAIL);
+    assert.equal(p.SF.stats().misses, n, 'only those themselves: no piece of the content files is read back');
+  }
 });
 
 test('finding 925: the page ends it when the loading screen goes', { skip }, () => {
