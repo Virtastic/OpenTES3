@@ -1462,6 +1462,16 @@ function actors.scriptsUp(obj)
     local ok, up = pcall(function() return obj:hasScript('scripts/mp/companion.lua') end)
     return not ok or up ~= false
 end
+-- Finding 2001: is the body here, with its scripts and with what the server had kept for it? An order said earlier is not heard,
+-- or undone in the same tick by the bars and the mood of that snapshot (applyWaiting comes after heldOrdersTick).
+function actors.standsHere(data)
+    local obj = actorOf(data)
+    if not obj then return false end
+    local ok, on = pcall(actors.readEnabled, obj)
+    if ok and on == false then return true end -- disabled: nothing will be put on it
+    local cell = held[data.cellKey or '']
+    return actors.scriptsUp(obj) and not (cell and cell.waiting and cell.waiting[obj.id])
+end
 function actors.awaitActor(cellKey, addr, what, value)
     local cell = mp.isSystem() and held[cellKey or ''] or nil
     if not cell or addr.ref == nil or addr.vphase ~= nil then return false end

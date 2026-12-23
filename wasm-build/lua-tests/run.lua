@@ -2662,13 +2662,21 @@ do
   actors.handlers.MP_ActorAI({ ref = fresh1, cellKey = '0,0', epoch = 0, hold = true, by = 3, again = true })
   actors.handlers.MP_ActorAI({ ref = visitor, cellKey = '0,0', epoch = 0, hold = true, by = 3, again = true })
   actors.handlers.MP_ActorAI({ ref = visitor, cellKey = '0,0', epoch = 0, hold = false })
+  -- Finding 2001: a script's orders, said again by the server to the simulator that has just started.
+  package.loaded['scripts.mp.scriptorders'], package.loaded['scripts.mp.combat'] = nil, {}
+  local so = require('scripts.mp.scriptorders')
+  local function calm(o, v) so.handlers.MP_ScriptOrder({ ref = o, cellKey = '0,0', kind = 'aisetting', args = { op = 'set', setting = 'fight', value = v }, by = 3 }) end
   env.calls.events = {}
   tick(6)
   local s = lastSnap()
   check('a snapshot taken before the cell is loaded keeps what the server said',
     s ~= nil and #s == 3 and rowOf(s, hurt) ~= nil and rowOf(s, hurt).hp.c == 12 and rowOf(s, hurt).x == 500, s and tostring(#s) or 'none')
+  calm(hurt, 30); calm(fresh1, 31)
+  check('finding 2001: an order to somebody whose cell is not loaded waits', so.heldCount() == 2)
+  loaded = true; tick()
+  check('finding 2001: ...also while the body is there without its scripts, which would not hear it', so.heldCount() == 2)
   -- The cell loads: the actor is at its content spot, whole and peaceful.
-  loaded, active, W.activeActors = true, true, { hurt, comp, fresh1, slain }
+  active, W.activeActors = true, { hurt, comp, fresh1, slain }
   local lookup, files = W.getObjectByFormId, env.core.contentFiles.list
   env.core.contentFiles.list = { 'morrowind.esm' }
   env.core.getFormId = function(_, index) return index end
@@ -2679,6 +2687,17 @@ do
   check('...and once the actor is here it stands where it stood', hurt.moves[1] ~= nil and hurt.moves[1].pos.x == 500 and hurt.moves[1].pos.y == 600)
   local st = got(hurt, 'mpSetStats')
   check('...with the health and the mood it had', st ~= nil and st.hp.c == 12 and st.ai and st.ai.fight == 90)
+  tick()
+  local order2001 = {}
+  for i, e in ipairs(hurt.events) do
+    if e.n == 'mpSetStats' then order2001.stats = order2001.stats or i end
+    if e.n == 'MP_ScriptOrderSelf' and e.d.kind == 'aisetting' then order2001.said, order2001.n = i, (order2001.n or 0) + 1 end
+  end
+  check('finding 2001: ...the order comes once, and after the mood the server had kept, which would undo it',
+    order2001.n == 1 and order2001.stats ~= nil and order2001.said > order2001.stats and so.heldCount() == 0,
+    tostring(order2001.stats) .. '/' .. tostring(order2001.said) .. '/' .. so.heldCount())
+  check('finding 2001: ...and to one the server had said nothing about', (got(fresh1, 'MP_ScriptOrderSelf') or {}).kind == 'aisetting')
+  for _, o in ipairs({ hurt, fresh1 }) do for i = #o.events, 1, -1 do if o.events[i].n == 'MP_ScriptOrderSelf' then table.remove(o.events, i) end end end
   check('one that died after its last snapshot lies there, and is not given its health back', #slain.moves == 1 and slain.moves[1].pos.x == 800 and got(slain, 'mpSetStats') == nil)
   check('an actor the snapshot does not name is left alone', #fresh1.moves == 0 and got(fresh1, 'mpSetStats') == nil)
   check('finding 866: one that was in a conversation is parked again, and not moved for it', got(fresh1, 'MP_DialogueHold') ~= nil and got(fresh1, 'MP_DialogueHold').on == true)
@@ -20568,6 +20587,7 @@ do
   local avatars = { [7] = { id = 'av7', recordId = 'generated:0x7' }, [8] = { id = 'av8', recordId = 'generated:0x8' } }
   package.loaded['scripts.mp.actors'] = {
     actorOf = function(d) return d.ref == 'R' and actorObj or nil end,
+    standsHere = function(d) return package.loaded['scripts.mp.actors'].actorOf(d) ~= nil end,
     playerObjOf = function(id) return avatars[id] end,
     handlers = { MP_ActorAI = function(d) applied[#applied + 1] = d end },
   }
@@ -20663,6 +20683,30 @@ do
     now630 = 211
     ac630.heldOrdersTick()
     check('finding 1474: ...one whose copy never comes is dropped after 10 s', so.heldCount() == 0 and #selfEv == n1474 + 1)
+    -- Finding 2001: the simulator has just started: the server tells it again what was said, and the cell is still loading.
+    local here, of2001, n2001 = false, ac630.actorOf, #selfEv
+    local guard = { id = 'guard2001', recordId = 'guard', position = { x = 0, y = 0, z = 0 }, sendEvent = copy.sendEvent }
+    ac630.actorOf = function(d) if d.ref == guard then return here and guard or nil end return of2001(d) end
+    now630 = 250
+    H({ ref = guard, cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'health', value = 3 }, by = 7 })
+    ac630.heldOrdersTick()
+    check('finding 2001: an order to somebody whose cell is still loading waits', so.heldCount() == 1 and #selfEv == n2001)
+    here = true
+    ac630.heldOrdersTick(); ac630.heldOrdersTick()
+    check('finding 2001: ...and is carried out once when they stand there', so.heldCount() == 0 and #selfEv == n2001 + 1 and selfEv[#selfEv].data.args.value == 3)
+    here = false
+    H({ ref = guard, cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'health', value = 3 }, by = 7 })
+    now630 = 261
+    ac630.heldOrdersTick()
+    check('finding 2001: ...and dropped after 10 s if they never do', so.heldCount() == 0 and #selfEv == n2001 + 1)
+    now630 = 270
+    for i = 1, 70 do H({ ref = guard, cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'health', value = i }, by = 7 }) end
+    known, building = true, true
+    H({ ref = copyRef, vphase = 'K', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'fatigue', value = 9 }, by = 7 })
+    check('finding 2001: ...however many wait for who never comes, an order for a copy still has its place', so.heldCount() == 65)
+    building, now630 = false, 281
+    ac630.heldOrdersTick()
+    ac630.actorOf = of2001
     -- The same walk as the page's claim (script classes off, or a line of dialogue).
     known, building, now630 = false, true, 300
     local claim, nApplied = { ref = copyRef, vphase = 'K', cellKey = '0,0', travel = { x = 1, y = 2, z = 3 } }, #applied
@@ -34467,7 +34511,7 @@ do
   local env = stubs.install({ system = true })
   local selfEv = {}
   local ur = { id = 'ur2', recordId = 'dagoth_ur_2', sendEvent = function(_, name, data) selfEv[#selfEv + 1] = { name = name, data = data } end }
-  package.loaded['scripts.mp.actors'] = { actorOf = function(d) return d.ref == 'UR' and ur or nil end, playerObjOf = function() return nil end, handlers = {} }
+  package.loaded['scripts.mp.actors'] = { standsHere = function(d) return package.loaded['scripts.mp.actors'].actorOf(d) ~= nil end, actorOf = function(d) return d.ref == 'UR' and ur or nil end, playerObjOf = function() return nil end, handlers = {} }
   package.loaded['scripts.mp.combat'] = { storyMayHurt = function() return false end }
   package.loaded['scripts.mp.scriptorders'] = nil
   local so = require('scripts.mp.scriptorders')

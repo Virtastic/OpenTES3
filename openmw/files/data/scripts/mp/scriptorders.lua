@@ -81,19 +81,26 @@ local function mirror(s) pcall(function() mp.set('scriptOrder', s) end) end
 -- undone when the copy took its original's bars. In order, at most HELD_S, bounded.
 local held, HELD_S, HELD_MAX = {}, 10, 64
 local function sameCopy(a, b)
-    local ok, same = pcall(function() return a.vphase == b.vphase and a.ref.id == b.ref.id end)
+    local ok, same = pcall(function() return a.vphase == b.vphase and a.net == b.net and (a.ref and a.ref.id) == (b.ref and b.ref.id) end)
     return ok and same
 end
 -- Finding 1474: ...and so does an order that comes before the simulator is told of the copy: the first leg of every walk
 -- that makes one (Uryn Maren, Fargoth) was dropped, and the script waited for good for him to arrive.
 function actors.copyToCome(data, now)
+    -- Finding 2001: nor is anybody here while a simulator that has just started loads the cell.
+    if data.vphase == nil then return not actors.standsHere(data) end
     local variants = require('scripts.mp.variants')
     return variants.building(data, now) or variants.unknown(data)
 end
 local function holdOrder(data)
-    if type(data.vphase) ~= 'string' or #held >= HELD_MAX then return false end
-    local wait = false
-    for _, h in ipairs(held) do if sameCopy(h.data, data) then wait = true; break end end
+    if data.vphase ~= nil and type(data.vphase) ~= 'string' then return false end
+    -- Finding 2001: HELD_MAX for copies and as many for the rest, so that who never comes takes no copy's place.
+    local wait, n = false, 0
+    for _, h in ipairs(held) do
+        if (h.data.vphase == nil) == (data.vphase == nil) then n = n + 1 end
+        if sameCopy(h.data, data) then wait = true end
+    end
+    if n >= HELD_MAX then return false end
     local now = core.getRealTime()
     if not wait and not actors.copyToCome(data, now) then return false end
     held[#held + 1] = { data = data, untilT = now + HELD_S }

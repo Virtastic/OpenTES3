@@ -50,6 +50,7 @@ import { bodyHere, crossCell, stands, type ArrivalRow, type FarBody } from '../p
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { WalkQueue, type WalkCopy } from './walkqueue';
+import { Unheard } from './unheard';
 import { AiWaits } from './aiwaits';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk, type OrderInput, type OrderResult } from './scriptorders';
 import { PickpocketRolls } from './pickpocket';
@@ -2749,9 +2750,10 @@ export class WorldState {
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
-    aiOrdered: (p, ref, vphase, cellKey, home, sig) => { // finding 703
+    unheard: (p, o) => { if (this.simExpected()) this.unheard.add(p.charId, o); }, // finding 2001
+    aiOrdered: (p, ref, vphase, cellKey, home, sig, walk) => { // finding 703
       if (p.system || !p.charId) return;
-      this.aiWaits.ordered(p.charId, ref, vphase, sig);
+      this.aiWaits.ordered(p.charId, ref, vphase, sig, walk);
       if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase, home); // finding 1360
     },
     aiRepeated: (p, ref, vphase, cellKey, sig) => { // finding 1475
@@ -2772,6 +2774,42 @@ export class WorldState {
   });
   /** Finding 703: the walks characters' scripts wait for (core/aiwaits.ts). */
   private readonly aiWaits = new AiWaits();
+  /** Finding 2001: what scripts said while no simulator was up (core/unheard.ts). */
+  private readonly unheard = new Unheard();
+  /** Finding 2001: cellKey -> its simulator's session, and when a pass first saw it there. */
+  private readonly heldSince = new Map<string, { id: number; at: number }>();
+  /** How long a simulator has a cell before it is told what the last one was, or nobody: it loads the cell first. */
+  static TELL_AFTER_MS = 3_000;
+  /** Finding 2001, every sim-peer pass: what a quest script told an NPC and no simulator knows is told to the one there is
+   *  now. Through the same checks as at first, and never what the simulator that has it was told. */
+  sweepOrders(): void {
+    const now = Date.now(), settled = new Map<string, boolean>();
+    const ready = (cellKey: string): boolean => {
+      let r = settled.get(cellKey);
+      if (r !== undefined) return r;
+      const id = this.authority.holderOf(cellKey);
+      if (id === undefined || this.roster.get(id)?.system !== true) { this.heldSince.delete(cellKey); r = false; } else {
+        const s = this.heldSince.get(cellKey);
+        if (s?.id !== id) this.heldSince.set(cellKey, { id, at: now });
+        r = s?.id === id && now - s.at >= WorldState.TELL_AFTER_MS;
+      }
+      settled.set(cellKey, r);
+      return r;
+    };
+    this.unheard.sweep(now);
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || !p.charId) continue;
+      const can = (o: OrderInput): boolean => cellsVisible(p.cellKey, o.cellKey) && ready(o.cellKey);
+      const adrift = this.aiWaits.adrift(p.charId, (id) => this.roster.get(id) !== undefined).filter((o) => can(o) && !this.unheard.newer(p.charId, o));
+      for (const o of [...this.unheard.take(p.charId, can), ...adrift]) {
+        void this.orderAgain(p, o).then((result) => {
+          if (result === 'no_holder' && !this.unheard.newer(p.charId, o)) this.unheard.add(p.charId, o); // it is gone again
+          log('info', 'world.script_order_again', { from: p.name, kind: o.kind, cellKey: o.cellKey, key: o.ref.key, script: o.script ?? null, result });
+        });
+      }
+    }
+    for (const k of this.heldSince.keys()) if (!settled.has(k)) this.heldSince.delete(k);
+  }
   /** Finding 1378 (server.ts): the fights quest scripts ordered against their player (core/calledout.ts). */
   onQuestFight?: { begun(p: Player, o: OrderInput, quests?: string[]): void; over(p: Player, refKey: string): void };
   /** Finding 1378: one of them given again; past the repeat checks, it is not the script's own repeat. */
@@ -5198,7 +5236,10 @@ export class WorldState {
           const phase = own && !body.has(VARIANT_FIELD) ? this.variantRouteFor(p, cellKey, ref.key) : undefined;
           if (phase !== undefined) body.set(VARIANT_FIELD, phase);
           const copy = str(body.get(VARIANT_FIELD), 128);
-          if (copy !== undefined && p.charId) { this.aiWaits.ordered(p.charId, ref, copy); this.onCopyOrdered?.(cellKey, ref.key, copy); }
+          const holder = this.authority.holderOf(cellKey);
+          const o: OrderInput = { kind: 'ai', cellKey, ref, args: { package: 'travel', x, y, z } };
+          if (holder === undefined && p.system !== true && this.simExpected()) this.unheard.add(p.charId, o); // finding 2001
+          if (copy !== undefined && p.charId) { this.aiWaits.ordered(p.charId, ref, copy, undefined, holder === undefined ? undefined : { o, holder }); this.onCopyOrdered?.(cellKey, ref.key, copy); }
           this.relayActor(cellKey, p.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
         };
         const got = !body.has(VARIANT_FIELD) && ref.kind === 'ref' && !leaves

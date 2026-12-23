@@ -1554,7 +1554,11 @@ export class Social {
     if (ride && ride.charId === player.charId && this.rodeTo(ride.dest.cellKey, to)) this.rides.delete(player.accountKey);
     // OT3-667: the travel a PartyTravel announced a frame early has now really happened (see
     // partyTravel): the accepted change out of the cell it named, soon enough after the claim.
-    if (from !== undefined && !player.system) this.lastLeft.set(player.accountKey, { charId: player.charId, from, at: this.d.now() });
+    if (from !== undefined && !player.system) {
+      const at = this.d.now();
+      if (this.lastLeft.size >= 512) for (const [k, l] of this.lastLeft) if (at - l.at > TRIP_RETOLD_MS) this.lastLeft.delete(k);
+      this.lastLeft.set(player.accountKey, { charId: player.charId, from, at });
+    }
     const claim = player.travelClaim;
     if (claim) {
       delete player.travelClaim;

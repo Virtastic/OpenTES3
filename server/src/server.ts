@@ -4907,7 +4907,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     progress: () => { for (const p of roster.humansInWorld()) progressCheck.sweep(p); },
     awayLeads: () => { social.sweepAwayLeads(); }, mutes: () => { social.sweepMutes(); }, afk: () => afkSweep(), titles: () => { titles.tick(); }, factionChannels: () => { factionChannels.tick(); },
     busy: () => { busy.sweep((id) => roster.get(id)); }, variants: () => { forks.readHealth(); world.sweepVariants(); }, privateSpawns: () => { world.sweepPrivateSpawns(); },
-    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); world.walkQueue.sweep(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); if (config.sharing.scriptClasses) leftDead.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
+    escorts: () => { escorts.sweep(); }, forks: () => { forks.sweep(); world.walkQueue.sweep(); world.sweepOrders(); quests.settleGreetings(); }, calledOut: () => { calledOut.sweep(); if (config.sharing.scriptClasses) leftDead.sweep(); }, respawnDead: () => { respawnDead.sweep(); }, skyFall: () => skyFall.sweep(),
   }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.

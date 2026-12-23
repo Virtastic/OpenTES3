@@ -271,9 +271,11 @@ export interface ScriptOrderDeps {
   /** Finding 1453: is the script a person's own, not a clan's (43 vampires say it of themselves)? */
   onePerson?(script: string | undefined): boolean;
   /** Finding 703: `p`'s script gave the actor (or its phase copy) an AI package (core/aiwaits.ts). */
-  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, home: boolean, sig: string): void;
+  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, home: boolean, sig: string, walk?: { o: OrderInput; holder: number }): void;
   /** Finding 1475: an `ai` order of theirs was dropped as a repeat: their script waits for that walk all the same. */
   aiRepeated?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, sig: string): void;
+  /** Finding 2001: `p`'s script said this while nobody simulated the cell (core/unheard.ts). */
+  unheard?(p: Player, o: OrderInput): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -438,7 +440,7 @@ export class ScriptOrders {
     const holder = holderId === undefined ? undefined : this.deps.player(holderId);
     // No holder: nobody puppets the actor, so the client applied it itself (ordersPuppet is false
     // for a non-puppet) -- an order here raced a release. The reporter holding it: same.
-    if (!holder) return drop('no_holder');
+    if (!holder) { if (!settledReturn) this.deps.unheard?.(player, { ...o, args }); return drop('no_holder'); } // finding 2001
     if (holder.id === player.id) return drop('own_holder');
     // OT3-271: their world's copy of the NPC (an escort, a relocated NPC) is what the order is about.
     let vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
@@ -683,7 +685,8 @@ export class ScriptOrders {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
       ...(vphase !== undefined ? { vphase } : {}),
     });
-    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey, args.package === 'wander' && Number(args.range) > 0, argSig(args)); // findings 703 and 1400
+    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey, args.package === 'wander' && Number(args.range) > 0, argSig(args),
+      args.package === 'travel' ? { o, holder: holder.id } : undefined); // findings 703, 1400 and 2001
     const slot = stateSlot(kind, args);
     if (slot !== undefined) {
       if (this.applied.size >= ScriptOrders.MAX_REMEMBERED) this.applied.clear();
@@ -728,6 +731,7 @@ export class ScriptOrders {
       const holderId = next && this.deps.holderOf(next.order.cellKey);
       const holder = holderId === undefined ? undefined : this.deps.player(holderId);
       if (!next || !holder || holder.id === next.player.id) {
+        if (next && !holder) this.deps.unheard?.(next.player, next.order); // finding 2001
         this.count(o.kind, 'no_holder');
         return;
       }
@@ -762,7 +766,7 @@ export class ScriptOrders {
 }
 
 /** Finding 634: the state of the actor an order sets, undefined for a one-shot (a cast, a relative change). */
-function stateSlot(kind: string, args: Record<string, JsLike>): string | undefined {
+export function stateSlot(kind: string, args: Record<string, JsLike>): string | undefined {
   if (kind === 'ai' || kind === 'combat') return kind;
   return kind === 'aisetting' && args.op === 'set' ? `aisetting:${String(args.setting)}` : undefined;
 }

@@ -14,9 +14,12 @@
 // body itself was last told (`walks`), never by an answer to another order. And so is whoever left the cell soon after
 // (`left`): the word may have met a page that was already through the door, which keeps it for a minute only.
 import type { ObjRef } from '../proto/ref';
+import type { OrderInput } from './scriptorders';
 
-/** `sig`: the order they wait for; none: a walk that waits for a copy (walkqueue.ts), or a page's own claim. */
-interface Wait { ref: ObjRef; vphase: string | undefined; sig?: string; doneIn?: string; told?: number; toldAt?: number }
+/** Finding 2001: a walk as it was ordered, and the simulator (its session) that was told of it. */
+export interface Walk { o: OrderInput; holder: number }
+/** `sig`: the order they wait for; none: a walk that waits for a copy (walkqueue.ts), or a page's own claim (then `walk` is here). */
+interface Wait { ref: ObjRef; vphase: string | undefined; sig?: string; doneIn?: string; told?: number; toldAt?: number; walk?: Walk }
 
 export class AiWaits {
   static MAX_PER_CHAR = 64;
@@ -27,18 +30,29 @@ export class AiWaits {
   /** charId -> `${refKey}|${vphase}` -> the last order they gave that actor. */
   private readonly byChar = new Map<string, Map<string, Wait>>();
   /** `${refKey}|${vphase}` -> the last order that body was given, by whomever, where it carried it out, and the orders before. */
-  private readonly walks = new Map<string, { sig: string; doneIn?: string; before: string[] }>();
+  private readonly walks = new Map<string, { sig: string; doneIn?: string; before: string[]; walk?: Walk }>();
 
   /** `charId`'s script gave the actor an AI package: whatever it finished before is not this one. */
-  ordered(charId: string, ref: ObjRef, vphase: string | undefined, sig?: string): void {
-    this.wait(charId, { ref, vphase, ...(sig !== undefined ? { sig } : {}) });
+  ordered(charId: string, ref: ObjRef, vphase: string | undefined, sig?: string, walk?: Walk): void {
+    this.wait(charId, { ref, vphase, ...(sig !== undefined ? { sig } : walk ? { walk } : {}) });
     if (sig === undefined) return;
     const k = `${ref.key}|${vphase ?? ''}`;
     const last = this.walks.get(k);
     this.walks.delete(k);
     if (this.walks.size >= AiWaits.MAX_WALKS) this.walks.delete(this.walks.keys().next().value!);
-    this.walks.set(k, { sig, before: last ? [last.sig, ...last.before].filter((x) => x !== sig).slice(0, 8) : [] });
+    this.walks.set(k, { sig, before: last ? [last.sig, ...last.before].filter((x) => x !== sig).slice(0, 8) : [], ...(walk ? { walk } : {}) });
   }
+
+  /** Finding 2001: the walks `charId` waits for whose simulator is gone (`alive` says whether a session is). */
+  adrift(charId: string, alive: (session: number) => boolean): OrderInput[] {
+    const out: OrderInput[] = [];
+    for (const [k, w] of this.byChar.get(charId) ?? []) {
+      const body = this.walks.get(k), walk = w.walk ?? (body && body.sig === w.sig ? body.walk : undefined);
+      if (walk && w.doneIn === undefined && !alive(walk.holder)) out.push(walk.o);
+    }
+    return out;
+  }
+
   private wait(charId: string, w: Wait): void {
     const { ref, vphase } = w;
     let m = this.byChar.get(charId);
