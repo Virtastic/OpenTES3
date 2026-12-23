@@ -49,7 +49,7 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 
 | Finding | Severity | What there is instead | The cheapest line |
 |---|---|---|---|
-| 1875, 1877 (1876 medium) a crowd's packs, the simulator behind | high from 100 players | server tests; the server log of the 200-player step on 12-23 at 18:15 is searched | none in a browser |
+| 1875, 1877 (1876 medium) a crowd's packs, the simulator behind | high from 100 players | server tests; the server logs of the three crowd runs on 65b8c54f (night of 12-23, real simulator: `soak-peerperf/B-new/01_spread30`, `soak-xmas/s200-on/01_s200`, `soak-xmas/s200-off/01_s200`) hold no sign of them: no close code 1009, no warning of a pack near the limit or of a simulator behind. That shows that it did not happen with up to 200 bots, not that the limit was reached and held | none in a browser |
 | 1471 a body over the border | medium | server test | s2177, 30 s |
 | 1785 a blow told at a handover | medium | Lua runner; s1885 judges the double blow only | s2032, a few seconds |
 | 1903, 1916 sounds and arms at a restart of the simulator | low, medium | Lua runner | s2209, 2 min |
