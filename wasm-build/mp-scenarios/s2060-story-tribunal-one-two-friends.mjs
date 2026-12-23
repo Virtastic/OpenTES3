@@ -12,7 +12,7 @@
 // A stranger in the High Chapel sees no Almalexia. Strangers side by side stay with s712 to s716.
 import assert from 'node:assert/strict';
 import { SCRIPT_CLASSES_RULES, hitUntil } from './_phase.mjs';
-import { LONG, STEP, hasExpr, mirror } from './_journey.mjs';
+import { LONG, STEP, hasExpr, mirror, stageOf } from './_journey.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { takeFrom } from './_daedric.mjs';
 import { runLine } from './_trib.mjs';
@@ -47,6 +47,7 @@ export const ANCHORS = {
   'mournhold, plaza brindisi dorom': 'ex_mh_almalexia_statue',
 };
 
+const slept = new Set(); // who has had their own
 /** `c` sleeps hour after hour until dbattackScript (one chance in five an hour at level 1) puts an assassin in the room, kills it and takes its dart. */
 async function night(S, c) {
   const up = async () => Object.entries(await mirror(c, 'actorProbe')).filter(([k, r]) => /^db_assassin/.test(k) && r && r.dead !== true).map(([k]) => k)[0];
@@ -59,6 +60,10 @@ async function night(S, c) {
   assert.ok(rec, `${c.name} slept ${n} times and no assassin came (dbattackScript, GetPCSleep)`);
   S.log(`   ${c.name}: ${rec} came in hour ${n}`);
   await S.kill(c, rec, { item: 'ebony dart_db_unique' });
+  slept.add(c.name);
+  // Finding 2119: he dies on the friend's page too, and his script writes TR_DBAttack 10: not for who was awake.
+  const m = S.other(c), told = Number((await stageOf(m, 'tr_dbattack')) ?? 0);
+  if (!slept.has(m.name) && told > 0) S.find(`finding 2119: ${m.name}, who did not sleep, reads TR_DBAttack ${told} after ${c.name}'s assassin died`);
 }
 
 /** Blows until Dandras lies dying and his own greeting opens; its result kills him. */

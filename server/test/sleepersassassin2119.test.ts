@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063 finding 2119: "AN ATTEMPT WAS MADE ON MY LIFE AS I TRIED TO REST" IS THE SLEEPER'S. Findings 166 and 167 keep the party's
+// OT3-1063 finding 2119: THE STAGE "ATTACKED IN MY SLEEP" (TR_DBAttack 10) IS THE SLEEPER'S. Findings 166 and 167 keep the party's
 // credit from an awake friend; the assassin's own script (db_assassinScript, OnDeath: Journal TR_DBAttack 10) ran on the
 // friend's page all the same, because a party shares its kills. Real server, a scripted sim peer.
 import test from 'node:test';

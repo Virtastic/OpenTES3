@@ -2250,7 +2250,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // by that character alone: each friend's script added its own, so each death comes off one count.
     const asker = kill.refKey !== undefined && contentTable.countsForCharacter(kill.recordId) ? world.privateSpawnAsker(kill.refKey) : undefined;
     // Finding 890: whoever killed it, and also when they are no longer in one party. Not here: it is owed.
-    // Finding 2119: the assassin sent to a sleeper writes "as I tried to rest" when he dies: for whoever's own script asked for him,
+    // Finding 2119: the assassin sent to a sleeper writes TR_DBAttack 10 (attacked in one's sleep) when he dies: for whoever's own script asked for him,
     // not for a friend who was awake.
     if (kill.refKey !== undefined && asker === undefined && world.privateSpawnAsker(kill.refKey) !== undefined && dreamDeath(kill.recordId)) {
       return { owners, bystanders, asker, own: owners.filter((p) => world.askedForSpawn(p.charId, kill.refKey!)) };
