@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// s2147 judges findings 407, 582, 584, 883, 1084 and 1210 from what it saw. Good facts pass; each fault put back, and each
+// s2147 judges findings 407, 582, 584, 883, 1084, 1210 and 1393 from what it saw. Good facts pass; each fault put back, and each
 // "it never happened", fails under its own finding. And the link that dies (407) dies the way the scenario says.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import { SCEN_DIR } from './esmfacts';
 
 const FILE = join(SCEN_DIR, 's2147-getting-in-and-staying-in.mjs'), PLAY = join(process.cwd(), '..', 'play');
 const opts = { skip: !existsSync(FILE) || !existsSync(join(PLAY, 'index.html')) };
-interface Plan { JUDGE: Record<string, (seen: any) => void>; CLAIMS: Record<string, string>; WATCH(o?: { silent?: boolean; dies?: boolean }): string; IN_TIME_MS: number; CAP_MS: number; COVER_MS: number }
+interface Plan { JUDGE: Record<string, (seen: any) => void>; CLAIMS: Record<string, string>; WATCH(o?: { silent?: boolean; dies?: boolean }): string; DEAD_WORKER: string; IN_TIME_MS: number; CAP_MS: number; COVER_MS: number }
 const plan = async () => await import(FILE) as Plan;
 
 test('s2147: each finding passes on a good run and fails on its own fault', opts, async () => {
@@ -23,6 +23,7 @@ test('s2147: each finding passes on a good run and fails on its own fault', opts
     584: { refused: true, reloads: 1, joined: true, box: '' },
     1210: { left: true, history: ['about:blank', 'http://127.0.0.1/join#characters'], held: 40, kept: 0 },
     582: { skipped: true, watchedMs: 15_000, covered: [{ ms: 200, said: 'Loading Morrowind' }] },
+    1393: { failed: true, joined: true, starts: 1, ms: 40_000 },
   };
   assert.deepEqual(Object.keys(good).sort(), Object.keys(p.CLAIMS).sort(), 'every claim is judged');
   assert.ok(p.IN_TIME_MS < p.CAP_MS, 'a start that waited for the boot\'s own cap is never in time');
@@ -42,7 +43,10 @@ test('s2147: each finding passes on a good run and fails on its own fault', opts
   bad(1210, { history: ['http://127.0.0.1/index.html?stream', 'http://127.0.0.1/join#characters'] }, /still in the tab's history/);
   bad(1210, { kept: 40 }, /went with 40 of its 40/);
   bad(582, { covered: [{ ms: 1_400, said: 'Placing you where you left off' }] }, /came back for 1400 ms/);
+  bad(1393, { joined: false, ms: 240_000 }, /not in after 240 s/);
+  bad(1393, { starts: 2 }, /start the game 2 times/);
   // nothing was tested
+  bad(1393, { failed: false }, /nothing was tested/);
   bad(883, { silent: '' }, /nothing was tested/);
   bad(407, { swallowed: 0 }, /nothing was tested/);
   bad(407, { dials: 1 }, /nothing was tested/);
@@ -80,4 +84,30 @@ test('s2147: the names it takes hold of are still the page\'s', opts, async () =
   new vm.Script(p.WATCH({ silent: true, dies: true }));
   for (const [name, src] of Object.entries({ __omwBoot: page, videoEnd: page, 'mp-error-modal': page, 'ld-status': page, __streamfsStats: files, 'sfs-chunks-v1': files, '.map\'': files, 'card-online': door, 'online-st': door }))
     assert.ok(src.includes(name), `"${name}" is gone from the page`);
+});
+
+test('s2147, finding 1393: the first engine worker of the first start is dead, every other one and every other start is whole', opts, async () => {
+  const p = await plan(), kept: Record<string, string> = {}, made: string[] = [];
+  class Native extends EventTarget { constructor(public url: string, public o?: { name?: string }) { super(); made.push(url); } }
+  const start = () => {
+    const box: Record<string, any> = { Worker: Native, Blob, URL: { createObjectURL: () => 'blob:gone', revokeObjectURL: () => {} },
+      sessionStorage: { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; } } };
+    box.window = box;
+    vm.runInNewContext(p.DEAD_WORKER, box);
+    return box;
+  };
+  const one = start(), pool = { name: 'em-pthread' };
+  const store = new one.Worker('store.js'), first = new one.Worker('openmw.js', pool);
+  new one.Worker('openmw.js', pool);
+  assert.deepEqual(made, ['store.js', 'blob:gone', 'openmw.js']);
+  assert.ok(store instanceof Native && first instanceof one.Worker);
+  assert.equal(one.__s2147w.failed, false);
+  first.dispatchEvent(new Event('error'));
+  assert.deepEqual({ ...one.__s2147w }, { made: 2, failed: true, starts: 1 });
+  const two = start(); // the page started again by itself
+  new two.Worker('openmw.js', pool);
+  assert.equal(made.at(-1), 'openmw.js');
+  assert.equal(two.__s2147w.starts, 2);
+  const page = readFileSync(join(PLAY, 'index.html'), 'utf8');
+  assert.ok(page.includes("a[1].name === 'em-pthread'") && page.includes('Reflect.construct(T, a)'), 'the page still tells its engine workers by this name');
 });

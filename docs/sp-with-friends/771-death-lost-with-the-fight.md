@@ -20,3 +20,4 @@
   whole fight over they were told.) The cell state knew the mark, the live change of world (`factDelta`) did not. Now it counts as a
   death for everybody who was not in that fight; who was in it keeps the body where it fell. Same test file, two more tests; both fail
   without the fix.
+- **Played:** the last beat of s1604 closes the page in the middle of such a fight and comes back (not run yet).

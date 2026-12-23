@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s2147 (OT3-2375): THE WAYS A PLAYER WAS KEPT OUT, or thrown out, one after the other. Findings 407, 582, 584, 883, 1084
-// and 1210, one VERDICT line each (_verdicts.mjs). What the build before each fix shows:
+// s2147 (OT3-2375): THE WAYS A PLAYER WAS KEPT OUT, or thrown out, one after the other. Findings 407, 582, 584, 883, 1084,
+// 1210 and 1393, one VERDICT line each (_verdicts.mjs). What the build before each fix shows:
 //   1084  The server is away: "Morrowind Online" on the front page says so and the page stays; with the server back the
 //         next press opens the sign-in page. Before: the proxy's bare 502 page.
 //   883   The browser never answers for one stored file of the boot: the player is in within a minute or so all the
@@ -14,14 +14,16 @@
 //         the browser kept the whole game, a gigabyte, beside the next one.
 //   582   A new player skips the opening movie: the loading screen stays away. Before: it came back for 1.4 to 5.8 s, over
 //         Jiub's first words.
-// THE FAULTS: a file the store's worker asks for is never answered (883); the "logged in elsewhere" frame, and all after
+//   1393  One of the engine's workers never comes up: its script fails as it is made. The page makes it again and the player is in, in
+//         the same start. Before: the loading screen stood at 100% for ever.
+// THE FAULTS: the first worker of a start gets a script that is gone (1393); a file the store's worker asks for is never answered (883); the "logged in elsewhere" frame, and all after
 // it, never reaches the first page (407). Each says that it struck; one that did not is a FAIL ("nothing was tested").
 // SEAMS (logged): the harness's page server has no gateway behind it, which is the server away of 1084; "back" is a small
 // answerer in this process. The update of 584 is the server's setting turned on, and off again once the page has reloaded
 // itself: a harness page has no version, so the reload cannot bring a new one. No sim peer: nobody is met here.
 // NOT HERE: 668 (the harness shapes each request by itself, so nothing competes for the line), 821, and 660 and 661: no
 // scenario judges those two; s905 measures the way off the ship where they were seen.
-// NEEDS retail data, TEST_HOOKS not used; engine, page and server with OT3-1805. Window 640x360. About 6 minutes, 5 starts.
+// NEEDS retail data, TEST_HOOKS not used; engine, page and server with OT3-1805. Window 640x360. About 7 minutes, 6 starts.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -31,7 +33,7 @@ import { RETAIL } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 18 * 60_000;
+export const timeoutMs = 23 * 60_000;
 export const CLAIMS = {
   407: 'a page replaced on a dead link stays out and leaves the newer one alone',
   582: 'the loading screen does not come back over the first words of a new game',
@@ -39,6 +41,7 @@ export const CLAIMS = {
   883: 'one stored file the browser never answers for does not hold the start',
   1084: 'the front page says that the server is away, and lets the player in when it is back',
   1210: 'the game a player left is not kept beside the next one',
+  1393: 'an engine worker that never comes up is made again, and the player is in with the same start',
 };
 const STEP = 60_000, BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Warehouse' };
 export const CAP_MS = 180_000, IN_TIME_MS = 150_000, SILENT_NTH = 10, HOLD_MS = 45_000, COVER_MS = 700;
@@ -82,7 +85,29 @@ export const JUDGE = {
   },
 };
 
+JUDGE[1393] = ({ failed, joined, starts, ms }) => {
+  assert.ok(failed, 'nothing was tested: no worker of the engine failed');
+  assert.ok(joined, `the player was not in after ${Math.round(ms / 1000)} s`);
+  assert.equal(starts, 1, `the page had to start the game ${starts} times`);
+};
+
 // ---------------------------------------------------------------- in the page
+/** Before every page of the tab: the first engine worker of its first start is given a script that is gone. `starts` counts the pages that made one. */
+export const DEAD_WORKER = `(() => {
+  const S = window.__s2147w = { made: 0, failed: false, starts: 0 }, W = window.Worker, K = 's2147.starts';
+  window.Worker = function (url, o) {
+    if (!o || o.name !== 'em-pthread') return new W(url, o);
+    if (++S.made === 1) { S.starts = 1 + Number(sessionStorage.getItem(K) || 0); sessionStorage.setItem(K, String(S.starts)); }
+    if (S.made > 1 || S.starts > 1) return new W(url, o);
+    const gone = URL.createObjectURL(new Blob(['']));
+    URL.revokeObjectURL(gone);
+    const w = new W(gone, o);
+    w.addEventListener('error', () => { S.failed = true; });
+    return w;
+  };
+  window.Worker.prototype = W.prototype;
+})();`;
+
 /** Before every page of the tab. `silent`: the worker's nth new stored file is never answered for. `dies`: the link does, once. */
 export const WATCH = ({ silent = false, dies = false } = {}) => `(() => {
   const S = window.__s2147 = { silent: '', swallowed: 0, dials: 0, movie: 0, covered: [], watchedMs: 0 };
@@ -237,5 +262,20 @@ export default async function run(ctx) {
         JUDGE[582]({ skipped: await n.eval('window.__omwBoot.videoEnd !== undefined'), watchedMs: s.watchedMs, covered: s.covered });
       } finally { await n.close(); }
     });
+
+    // ---- 1393: a worker of the engine that never comes up
+    await v.beat([1393], 'the dead worker', async () => {
+      const at = Date.now();
+      let c = null, why = '';
+      try { c = await ctx.launchClient('mover', '', { ...BOOT, joinTimeoutMs: 240_000, newDocScript: DEAD_WORKER }); } catch (e) { why = String(e?.message ?? e).split('\n')[0]; }
+      const ms = Date.now() - at;
+      if (!c) throw new Error(`the player was not in after ${Math.round(ms / 1000)} s with one worker dead: ${why}`);
+      try {
+        const w = JSON.parse(await c.eval('JSON.stringify(window.__s2147w)'));
+        ctx.log(`in after ${ms} ms with one worker dead: ${JSON.stringify(w)}`);
+        JUDGE[1393]({ failed: w.failed, joined: await state(c, 'state') === 'Joined', starts: w.starts, ms });
+      } finally { await c.close(); }
+    });
+    clock('the dead worker is done');
   });
 }

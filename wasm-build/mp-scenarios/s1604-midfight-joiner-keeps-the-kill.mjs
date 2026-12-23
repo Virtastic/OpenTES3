@@ -18,25 +18,106 @@
 //   5. B leaves the party: within 60 s B draws no standing copy, and B's tally of it reads 1
 //      (the fact and the tally agree), A's tally reads 1.
 //   6. No Lua error on either client.
+//   7. (finding 771, OT3-2533; one VERDICT line, last of all.) A strikes two more of them, kills the first and closes the page while the
+//      second still fights. Back in, A sees no first one standing, and the server's record has the death and one kill. Before: he stood
+//      there again, with the kill counted. NOT JUDGED (and no fail of this scenario) when the scene was not reached: the two were not
+//      in one private fight, or it had ended before the page was closed.
 // SEAMS (logged): the blows are hitn: relay blows.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the first PEACEFUL both see stays within reach of both
 // clients for the fight; B's partied view moves into A's fork phase quickly enough for B's blows to
 // land on the copy (B is credited as a witness only if it sees the copy die).
 // RETAIL DATA + managed peer + TEST_HOOKS (hitn:, social:). Unrun at commit time (node --check only).
-import { PEACEFUL, STEP, hitUntil, killUntil, partyUp, pickShared, seydaPair, srvEvents, standingExpr } from './_phase.mjs';
+import assert from 'node:assert/strict';
+import { PEACEFUL, SEYDA, STEP, hitUntil, killUntil, partyUp, pickShared, relog, seydaPair, srvEvents, standingExpr } from './_phase.mjs';
 import { partySizeExpr, toughen } from './_journey.mjs';
 import { settledTallyOf } from './_dayone.mjs';
 import { findings, seam, skipped } from './_trib.mjs';
+import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 15 * 60_000;
+export const timeoutMs = 22 * 60_000;
 
 /** B was taken into the running fight `forkId`: phase.fork_gathered lines of it, from `from` on. */
 export const gatheredInto = (lines, forkId, from = 0) => lines.slice(from).filter((e) => forkId !== undefined && e.id === forkId);
 
 /** The fork-witness lines naming at least one witness, from `from` on. */
 export const witnessLines = (lines, from = 0) => lines.slice(from).filter((e) => Number(e.witnesses ?? 0) >= 1);
+
+export const CLAIMS = { 771: 'whoever you killed stays dead when you leave before the other opponent is down' };
+
+/** Finding 771: was the page closed in the middle of a fight against both? Null, or why nothing can be judged.
+ *  `began`: phase.fork and phase.fork_joined lines, `killed`: phase.fork_killed, `ended`: phase.fork_end, all since the first blow. */
+export function twoAgainstOne({ began, killed, ended }, first, second) {
+  const of = (rec) => began.find((e) => String(e.refId ?? '').toLowerCase() === rec);
+  const one = of(first), two = of(second), dead = killed.find((e) => String(e.refId ?? '').toLowerCase() === first);
+  if (!one || !two) return `no private fight began with ${one ? second : first}`;
+  if (one.id !== two.id) return 'the two were in two fights';
+  if (!dead) return `the server never counted ${first} as killed in the fight`;
+  if (ended.some((e) => e.id === two.id)) return `the fight had ended before the page was closed`;
+  return null;
+}
+/** After the return. `stood` = the first one was seen standing; `fact` = what the record says of them; `kills` = the record's count. */
+export function staysDead({ stood, fact, kills }) {
+  assert.ok(!stood, 'whoever A had killed stands there again');
+  assert.equal(fact, 'dead', `the server's record says "${fact}" of them, not that they are dead`);
+  assert.equal(kills, 1, `the record counts ${kills} kills, not 1`);
+}
+/** The record of the one character who has killed `rec`: what it says of `refKey` in `cellKey`, and the count. */
+async function recordOf(ctx, rec, cellKey, refKey) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { join } = await import('node:path');
+  const db = new DatabaseSync(join(ctx.serverDataDir, 'players.db'), { readOnly: true });
+  try {
+    for (const { key, doc } of db.prepare('SELECT key, doc FROM players').all()) {
+      const kills = Object.entries(JSON.parse(doc).kills ?? {}).find(([k]) => k.toLowerCase() === rec)?.[1];
+      if (!kills) continue;
+      const row = db.prepare('SELECT facts FROM player_facts WHERE key = ? AND cell = ?').get(key, cellKey);
+      return { kills, fact: JSON.parse(row?.facts ?? '{}')[refKey]?.t ?? 'nothing' };
+    }
+    return { kills: 0, fact: 'nothing' };
+  } finally { db.close(); }
+}
+/** Step 7. Never throws: a FAIL goes to the scenario's findings, a scene that was not reached only to the log. */
+async function leavesMidFight(ctx, f, a, gone) {
+  const v = verdicts(ctx, CLAIMS), others = PEACEFUL.filter((r) => r !== gone);
+  await v.play(async () => {
+    let first, second, a2, refKey, why = null;
+    try {
+      first = await pickShared(ctx, [a], others);
+      second = await pickShared(ctx, [a], others.filter((r) => r !== first));
+      const n = Object.fromEntries(['phase.fork', 'phase.fork_joined', 'phase.fork_killed', 'phase.fork_end'].map((e) => [e, srvEvents(ctx, e).length]));
+      const since = (e) => srvEvents(ctx, e).slice(n[e]);
+      seam(ctx, a, `strikes ${second} and ${first} by hitn: blows, and kills ${first}`);
+      await hitUntil(ctx, a, second, 'false', { dmg: 5, budgetMs: 3_000 });
+      await hitUntil(ctx, a, first, 'false', { dmg: 5, budgetMs: 3_000 });
+      const k = await killUntil(ctx, a, first, { dmg: 80, budgetMs: 60_000 });
+      assert.ok(k.n >= 0, `${a.name} never killed ${first} (${k.how}${k.why ? `: ${k.why}` : ''})`);
+      await ctx.sleep(1_500); // the server has the death
+      const seen = { began: [...since('phase.fork'), ...since('phase.fork_joined')], killed: since('phase.fork_killed'), ended: since('phase.fork_end') };
+      why = twoAgainstOne(seen, first, second);
+      refKey = seen.killed.find((e) => String(e.refId ?? '').toLowerCase() === first)?.refKey;
+      if (!why) {
+        ctx.log(`${a.name} closes the page: ${first} is dead, ${second} still fights`);
+        a2 = await relog(ctx, a, 'fj-a');
+      }
+    } catch (e) { why = `the scene was not reached: ${String(e?.message ?? e).split('\n')[0]}`; }
+    if (why) { v.skip(771, why); return; }
+    await v.beat([771], 'back after a page closed in mid-fight', async () => {
+      let stood = false, other = false;
+      for (const end = Date.now() + 40_000; Date.now() < end && !stood; await ctx.sleep(1_000)) {
+        stood = await a2.eval(standingExpr(first));
+        other ||= await a2.eval(standingExpr(second));
+      }
+      const seen = { stood, other, ...await recordOf(ctx, first, SEYDA, refKey) };
+      ctx.log(`  ${first} after the return: ${JSON.stringify(seen)}`);
+      if (!stood) assert.ok(other, `nothing was tested: ${second} was not seen either in 40 s`);
+      staysDead(seen);
+    });
+    for (const e of a2.luaErrors().slice(0, 5)) f.add(`${a2.name}: Lua error after the return: ${e}`);
+  }).catch(() => {});
+  for (const l of v.lines()) if (/ FAIL/.test(l)) f.add(l);
+}
 
 export default async function run(ctx) {
   if (skipped(ctx)) return;
@@ -87,6 +168,7 @@ export default async function run(ctx) {
     const errs = c.luaErrors();
     if (errs.length) f.add(`${c.name}: Lua errors:\n${errs.join('\n')}`);
   }
+  await leavesMidFight(ctx, f, a, rec);
   f.check('s1604 a mid-fight joiner keeps the fork kill');
   ctx.log(`PASS: ${b.name} joined mid-fight, the copy died, and ${rec} stays dead in ${b.name}'s world with tally 1`);
 }

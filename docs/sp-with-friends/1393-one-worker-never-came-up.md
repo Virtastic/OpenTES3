@@ -31,4 +31,4 @@
 - **Proof:** `bootwatch1393.test.ts` (failed before). In Chromium with the real game and faults made by the server: two worker
   requests refused: both replaced after 1 s, joined the world; one never answered: replaced after 25 s of standstill,
   joined; all refused: started again once, then the panel with the button. A quarter of one core and 40 Mbit/s: 421 s to
-  the engine's start, the watch did nothing. The browser's own cancellation has not been caught with the watch on. Page, and the server for the counter: no engine rebake.
+  the engine's start, the watch did nothing. The browser's own cancellation has not been caught with the watch on. The last beat of s2147 plays a dead worker (not run yet). Page, and the server for the counter: no engine rebake.

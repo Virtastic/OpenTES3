@@ -11,4 +11,4 @@
 - **Reproduce:** `wasm-build/lua-tests/run.lua` "finding 1505".
 - **Fix:** a later reset adds what was written since to what the first one kept. The return says it again, as it does with the others.
 - **On the live server (8093645c):** yes, by its source.
-- **Proof:** two checks failed before (the engine went from 20 back to 10, nothing was said) and pass now. Not played. Needs an engine rebake.
+- **Proof:** two checks failed before (the engine went from 20 back to 10, nothing was said) and pass now. The last beat of s2175 plays it (not run yet). Needs an engine rebake.
