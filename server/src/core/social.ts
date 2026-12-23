@@ -160,6 +160,8 @@ export const RIDE_LOOK_MS = 8_000;
 export const FOLLOW_TTL_MS = 60_000;
 /** OT3-579: a PartyTravel is believed only this soon after the leader's accepted cell change. */
 export const PARTY_TRAVEL_WINDOW_MS = 15_000;
+/** Finding 2000: how long after the move a trip may still be told, by a session that has just come back. */
+export const TRIP_RETOLD_MS = 120_000;
 /** Finding 082: the most game hours one trip takes. Vvardenfell's longest strider or boat leg is
  *  well under 12 h at the retail fTravelTimeMult (16000 u per hour); a claim beyond is clamped. */
 export const MAX_TRAVEL_HOURS = 24;
@@ -1188,7 +1190,7 @@ export class Social {
         // fTravelTimeMult; a guild guide: 0), which a member who follows spends as the leader did.
         const fare = body?.get('value');
         const hours = body?.get('hours');
-        this.partyTravel(player, str('state'), typeof fare === 'number' ? fare : 0, typeof hours === 'number' ? hours : 0);
+        this.partyTravel(player, str('state'), typeof fare === 'number' ? fare : 0, typeof hours === 'number' ? hours : 0, body?.get('stored') === true);
         return true;
       }
       case 'PartyFollow': {
@@ -1552,6 +1554,7 @@ export class Social {
     if (ride && ride.charId === player.charId && this.rodeTo(ride.dest.cellKey, to)) this.rides.delete(player.accountKey);
     // OT3-667: the travel a PartyTravel announced a frame early has now really happened (see
     // partyTravel): the accepted change out of the cell it named, soon enough after the claim.
+    if (from !== undefined && !player.system) this.lastLeft.set(player.accountKey, { charId: player.charId, from, at: this.d.now() });
     const claim = player.travelClaim;
     if (claim) {
       delete player.travelClaim;
@@ -1651,6 +1654,8 @@ export class Social {
    *  a line that dies there it never hears it, and the fare is gone with the ride. */
   private rides = new Map<AccountKey, { charId: string; leader: AccountKey; until: number; hours?: number;
     dest: { cellKey: string; x: number; y: number; z: number } }>();
+  /** Finding 2000: the cell each account's character last left, kept over a dropped line (Player is new then). */
+  private readonly lastLeft = new Map<AccountKey, { charId: string; from: string; at: number }>();
   private readonly rideTimers = new Map<AccountKey, ReturnType<typeof setTimeout>>();
 
   /** There, or set down just over the edge of that cell. */
@@ -1686,16 +1691,20 @@ export class Social {
   /** The leader took a travel service out of `from`. Members standing in that cell (or one
    *  visible from it) are offered to follow; each pays the fare the leader paid, out of
    *  their own purse, on their own client (a member who cannot pay stays). */
-  partyTravel(player: Player, from: string, fare: number, hours = 0): void {
+  partyTravel(player: Player, from: string, fare: number, hours = 0, stored = false): void {
     const me = player.accountKey;
     const party = this.d.store.partyOf(me);
     if (!party || party.leader !== me || !from) return;
     // OT3-579: the leader must really have left `from` a moment ago (the server's own record of
     // its last accepted cell change). Otherwise any leader could name a member's cell and pull
     // that member to wherever the leader stands, anywhere, any time.
-    const left = player.cellChangedAt;
-    if (player.prevCellKey?.toLowerCase() !== from.toLowerCase() || left === undefined
-        || this.d.now() - left > PARTY_TRAVEL_WINDOW_MS) {
+    const now = this.d.now(), left = player.cellChangedAt;
+    // Finding 2000: a trip told again after a dead line. This session never left `from`, the one before it did.
+    const last = this.lastLeft.get(me), back = player.replayFrom ?? player.joinedWorldAt;
+    const before = left === undefined && last !== undefined && last.charId === player.charId && last.from.toLowerCase() === from.toLowerCase()
+      && back !== undefined && Math.abs(now - back) <= PARTY_TRAVEL_WINDOW_MS && now - last.at <= TRIP_RETOLD_MS;
+    if (!before && (player.prevCellKey?.toLowerCase() !== from.toLowerCase() || left === undefined
+        || now - left > PARTY_TRAVEL_WINDOW_MS)) {
       // OT3-667: THE ENGINE'S TRAVEL SAYS IT FIRST. The Travel window moves the player during the
       // input update; player.lua's onFrame runs before the engine refreshes the player's cell
       // for Lua, so its first report is a same-cell jump (the old cell key, the new position),
@@ -1704,7 +1713,9 @@ export class Social {
       // party was ever offered a real strider, boat or guide trip (release sweep 5, s407). A
       // claim made while the leader still stands in `from` is kept for that cell change
       // (onCellChange): still only a real, accepted change out of that very cell is believed.
-      if (player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: this.d.now(), hours };
+      // Not from a page that did not make the trip (finding 2000: `stored`, a reload): it stands at the port again, and
+      // the change it would be kept for is a walk over the edge of the cell.
+      if (!stored && player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: now, hours };
       return;
     }
     this.offerFollow(player, party.members, from, fare, hours);

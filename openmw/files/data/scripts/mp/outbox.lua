@@ -87,6 +87,7 @@ local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = 
     FactionReactions = true, -- finding 1507
     TopicsLearned = true, WorldMapExplored = true, MapShown = true, ItemGain = true,
     GlobalScriptsUpdate = true, GlobalScriptVars = true, -- finding 1156: the scripts a stage's line started
+    PartyTravel = true, -- finding 2000: the friends' card hangs on it
     DialogueMenu = true, -- finding 436: kept with the stage it belongs to
     PlayerSpellbook = true } -- finding 987: the spells a stage or a transformation gives and takes
 
@@ -213,7 +214,7 @@ local function restore(character, ackSeq)
         if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and outlives(e.name, e.body)
             and type(e.body) == 'table' and (#queue == 0 or e.seq > queue[#queue].seq) then
             e.body.oseq = e.seq
-            if e.name == 'JournalEntry' then e.body.stored = true end -- finding 736: this page did not run the line
+            if e.name == 'JournalEntry' or e.name == 'PartyTravel' then e.body.stored = true end -- findings 736, 2000: this page did not run the line, or make the trip
             queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name, stored = true }
             bytes = bytes + queue[#queue].bytes
             if nextSeq <= e.seq then nextSeq = e.seq + 1 end

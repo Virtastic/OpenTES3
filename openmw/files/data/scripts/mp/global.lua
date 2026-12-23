@@ -4395,7 +4395,9 @@ local eventHandlers = {
             end)
             if okW then worn = w end
         end
-        mp.sendEvent(op, {
+        -- Finding 2000: the page says a trip by itself, once; everything else here is a click, and is clicked again.
+        local send = op == 'PartyTravel' and net.outbox.send or mp.sendEvent
+        send(op, {
             worn = worn,
             name = data.name, acct = data.acct, mode = data.mode, id = data.id,
             target = data.target, kind = data.kind, payload = data.payload,

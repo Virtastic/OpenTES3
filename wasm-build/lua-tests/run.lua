@@ -28940,6 +28940,27 @@ do
     check('finding 1162: confirmed, it is not told again', #s.events('MemberVarUpdate') == 0)
   end
 
+  -- Finding 2000: "I TRAVELLED", SAID ON A DEAD LINE. The friends' card hangs on it.
+  do
+    local store = {}
+    local function pre(e)
+      e.mp.setOutboxJournal = function(char, str) store[char] = (str ~= '' and str) or nil end
+      e.mp.getOutboxJournal = function(char) return store[char] or '' end
+    end
+    local s = session(5, { pre = pre })
+    s.net.onClose()
+    s.ob.send('PartyTravel', { state = '-2,-9', value = 14, hours = 5 })
+    s = session(5, { pre = pre }) -- F5
+    local got = s.events('PartyTravel')
+    check('finding 2000: the next page tells the trip, and that it did not make it itself', #got == 1 and got[1].state == '-2,-9'
+      and got[1].value == 14 and got[1].hours == 5 and got[1].stored == true and type(got[1].oseq) == 'number', tostring(#got))
+    if got[1] then s.ob.ack(got[1].oseq) end
+    s = session(5, { pre = pre })
+    check('finding 2000: heard, it is not told again', #s.events('PartyTravel') == 0)
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    check('finding 2000: the page tells it through the outbox', gl:find("local send = op == 'PartyTravel' and net.outbox.send or mp.sendEvent", 1, true) ~= nil)
+  end
+
   -- Finding 1446: "THEY FOLLOW ME NOW", SAID ON A DEAD LINE, AND THE PAGE CLOSED. The stage was stored and the claim was not.
   do
     local store = {}
