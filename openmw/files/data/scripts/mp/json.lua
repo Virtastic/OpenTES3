@@ -15,10 +15,21 @@ local escapeMap = {
 -- %c, not %z\1-\31: Lua 5.4 (the browser) has no %z -- it read as a literal 'z', so NUL went
 -- out raw (invalid JSON) and every 'z' as z. %c is every control byte, NUL included, on
 -- 5.4 and LuaJIT alike (DEL as well, a valid escape).
+local find, floor, format, HUGE = string.find, math.floor, string.format, math.huge
+local function escape(c) return escapeMap[c] or format('\\u%04x', c:byte()) end
 local function encodeString(s)
-    return '"' .. s:gsub('[%c"\\]', function(c)
-        return escapeMap[c] or string.format('\\u%04x', c:byte())
-    end) .. '"'
+    if not find(s, '[%c"\\]') then return '"' .. s .. '"' end
+    return '"' .. s:gsub('[%c"\\]', escape) .. '"'
+end
+
+-- OT3-2764: the names of the fields are few and come again in every row: `"name":`, made once. Ids are keys too, so the
+-- set is bounded.
+local keyText, keyN = {}, 0
+local function encodeKey(k)
+    local t = encodeString(k) .. ':'
+    if keyN >= 512 then keyText, keyN = {}, 0 end
+    keyText[k], keyN = t, keyN + 1
+    return t
 end
 
 local function isArray(t)
@@ -34,56 +45,62 @@ local function isArray(t)
     return true, n
 end
 
-local function encodeValue(v, out, depth)
-    if depth > 16 then error('json.encode: too deeply nested') end
-    local tv = type(v)
-    if v == json.null then
-        out[#out + 1] = 'null'
-    elseif tv == 'nil' then
-        out[#out + 1] = 'null'
-    elseif tv == 'boolean' then
-        out[#out + 1] = v and 'true' or 'false'
-    elseif tv == 'number' then
-        if v ~= v or v == math.huge or v == -math.huge then
+-- The text of anything but a table.
+local function encodeScalar(v, tv)
+    if tv == 'number' then
+        if v ~= v or v == HUGE or v == -HUGE then
             error('json.encode: cannot encode NaN/Inf')
         end
-        if v == math.floor(v) and math.abs(v) < 2^53 then
-            out[#out + 1] = string.format('%d', v)
-        else
-            out[#out + 1] = string.format('%.17g', v)
-        end
+        if v == floor(v) and v < 2^53 and v > -2^53 then return format('%d', v) end
+        return format('%.17g', v)
+    elseif tv == 'boolean' then
+        return v and 'true' or 'false'
     elseif tv == 'string' then
-        out[#out + 1] = encodeString(v)
-    elseif tv == 'table' then
-        local array, n = isArray(v)
-        if array then
-            out[#out + 1] = '['
-            for i = 1, n do
-                if i > 1 then out[#out + 1] = ',' end
-                encodeValue(v[i], out, depth + 1)
-            end
-            out[#out + 1] = ']'
-        else
-            out[#out + 1] = '{'
-            local first = true
-            for k, val in pairs(v) do
-                if type(k) ~= 'string' then error('json.encode: object keys must be strings') end
-                if not first then out[#out + 1] = ',' end
-                first = false
-                out[#out + 1] = encodeString(k)
-                out[#out + 1] = ':'
-                encodeValue(val, out, depth + 1)
-            end
-            out[#out + 1] = '}'
-        end
-    else
-        error('json.encode: unsupported type ' .. tv)
+        return encodeString(v)
+    elseif tv == 'nil' then
+        return 'null'
     end
+    error('json.encode: unsupported type ' .. tv)
+end
+
+-- Writes `v` behind out[at]; -> where it ended.
+local function encodeValue(v, out, at, depth)
+    if depth > 16 then error('json.encode: too deeply nested') end
+    local tv = type(v)
+    if tv ~= 'table' then out[at + 1] = encodeScalar(v, tv); return at + 1 end
+    if v == json.null then out[at + 1] = 'null'; return at + 1 end
+    local array, n = isArray(v)
+    if array then
+        at = at + 1
+        out[at] = '['
+        for i = 1, n do
+            if i > 1 then at = at + 1; out[at] = ',' end
+            at = encodeValue(v[i], out, at, depth + 1)
+        end
+        out[at + 1] = ']'
+        return at + 1
+    end
+    local before = '{'
+    for k, val in pairs(v) do
+        if type(k) ~= 'string' then error('json.encode: object keys must be strings') end
+        out[at + 1], out[at + 2] = before, keyText[k] or encodeKey(k)
+        before = ','
+        local t = type(val)
+        if t == 'table' then
+            at = encodeValue(val, out, at + 2, depth + 1)
+        else
+            if depth > 15 then error('json.encode: too deeply nested') end
+            at = at + 3
+            out[at] = encodeScalar(val, t)
+        end
+    end
+    out[at + 1] = '}'
+    return at + 1
 end
 
 function json.encode(v)
     local out = {}
-    encodeValue(v, out, 0)
+    encodeValue(v, out, 0, 0)
     return table.concat(out)
 end
 

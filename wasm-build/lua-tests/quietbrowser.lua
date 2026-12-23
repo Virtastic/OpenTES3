@@ -122,4 +122,86 @@ return function(check, stubs, fresh)
     if not row:find('%f[%w]' .. f .. ' = ') then missing[#missing + 1] = f end
   end
   check('a release\'s row has every field the page reads', #missing == 0 and asked >= 9, table.concat(missing, ' '))
+
+  print('OT3-2764: json.encode writes the same text with less work')
+  do
+    package.loaded['scripts.mp.json'] = nil
+    local json = require('scripts.mp.json')
+    -- As it was before.
+    local esc = { ['"'] = '\\"', ['\\'] = '\\\\', ['\b'] = '\\b', ['\f'] = '\\f', ['\n'] = '\\n', ['\r'] = '\\r', ['\t'] = '\\t' }
+    local function str(s) return '"' .. s:gsub('[%c"\\]', function(c) return esc[c] or string.format('\\u%04x', c:byte()) end) .. '"' end
+    local function isArray(t)
+      local n = 0
+      for k in pairs(t) do
+        if type(k) ~= 'number' or k ~= math.floor(k) or k < 1 then return false end
+        if k > n then n = k end
+      end
+      for i = 1, n do if t[i] == nil then return false end end
+      return true, n
+    end
+    local function old(v, out)
+      local tv = type(v)
+      if v == json.null then out[#out + 1] = 'null'
+      elseif tv == 'boolean' then out[#out + 1] = v and 'true' or 'false'
+      elseif tv == 'number' then
+        if v == math.floor(v) and math.abs(v) < 2^53 then out[#out + 1] = string.format('%d', v) else out[#out + 1] = string.format('%.17g', v) end
+      elseif tv == 'string' then out[#out + 1] = str(v)
+      else
+        local array, n = isArray(v)
+        if array then
+          out[#out + 1] = '['
+          for i = 1, n do if i > 1 then out[#out + 1] = ',' end old(v[i], out) end
+          out[#out + 1] = ']'
+        else
+          out[#out + 1] = '{'
+          local first = true
+          for k, val in pairs(v) do
+            if not first then out[#out + 1] = ',' end
+            first = false
+            out[#out + 1] = str(k); out[#out + 1] = ':'; old(val, out)
+          end
+          out[#out + 1] = '}'
+        end
+      end
+    end
+    local function before(v) local out = {}; old(v, out); return table.concat(out) end
+    local bits = { 'a', 'z', ' ', '"', '\\', '\n', '\0', '\127', '\195\169', '%', 'npc', '/', '1' }
+    local function word() local s = ''; for _ = 1, rand(6) - 1 do s = s .. bits[rand(#bits)] end return s end
+    local function doc(d)
+      local k = rand(d > 3 and 5 or 7)
+      if k == 1 then return rand(2) == 1 elseif k == 2 then return json.null elseif k == 3 then return word()
+      elseif k == 4 then return ({ 0, -0.0, -3, 1.5, 2^53, -2^53, 2^53 - 1, 1 - 2^53, 1e300, 0.1, -7168.25 })[rand(11)]
+      elseif k == 5 then return rand(100000) / 7 end
+      local t = {}
+      for i = 1, rand(6) - 1 do if k == 6 then t[i] = doc(d + 1) else t[word()] = doc(d + 1) end end
+      return t
+    end
+    rnd = 5
+    local bad, n = nil, 0
+    for _ = 1, 4000 do
+      local d = doc(1)
+      local x, y = before(d), json.encode(d)
+      n = n + 1
+      if x ~= y then bad = bad or ('\n    was: ' .. x:sub(1, 200) .. '\n    now: ' .. y:sub(1, 200)) end
+    end
+    check('4000 random documents: the same text, byte for byte', bad == nil and n == 4000, bad)
+    local ids = {}
+    for i = 1, 2000 do ids['id' .. i] = i end -- more names than are kept
+    check('...and one with 2000 names', before(ids) == json.encode(ids) and before(ids) == json.encode(ids))
+    local thrown = 0
+    for _, v in ipairs({ 0 / 0, math.huge, -math.huge }) do if not pcall(json.encode, { v }) then thrown = thrown + 1 end end
+    check('a NaN and an infinity are still refused', thrown == 3)
+    local people = {}
+    for i = 1, 60 do people['npc_' .. i] = { x = i / 7, y = i * 3.1, yaw = 1.25, dead = false, n = 1, puppet = true, id = '0x' .. i, net = i } end
+    local function work(f)
+      local c = 0
+      debug.sethook(function() local g = debug.getinfo(2, 'f').func; if g == string.gsub or g == string.find then c = c + 1 end end, 'c')
+      f(people)
+      debug.sethook()
+      return c
+    end
+    json.encode(people)
+    local was, is = work(before), work(json.encode)
+    check('a list of 60 people: its texts are searched for escapes, its field names are not', is == 60 and was >= 600, is .. ' searches, before ' .. was)
+  end
 end
