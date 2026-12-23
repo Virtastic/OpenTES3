@@ -2053,6 +2053,16 @@ export class Quests {
         this.ctx.helperReward?.(player, m, questId, idx);
         return;
       }
+      // Finding 2371: a writ's target is dead, and whose crime it was is each one's own. The killer somebody saw stands at 80 (75: one
+      // of two), and a guard asks for exactly 80, or the 100 that is paid on it, before he honours the writ. The friend who only stood
+      // there writes 90 (85) from the same script, and it was the killer's too: no pardon, 1000 gold or jail, and at 85 the 80 of
+      // the second death came too late. The friend's page may also be the first to say it: the simulator has told us of the crime by
+      // then (finding 398), and the killer's own page writes their stage. Both finish from where they stand (80 -> 100, 90 -> 110).
+      if (ql.startsWith('mt_writ') && (idx === 85 || idx === 90) && (have === 75 || have === 80 || (have < 75 && this.crimeJustSeen(m)))) {
+        log('info', 'quest.party_credit_crime', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        return;
+      }
       // OT3-1063 (finding 504): a stage whose lines give different things, by the answer or by the character
       // (Foe-Grinder or Foe-Quern for IC29_Crusher 50, the spell of IC2_Muck 15). Credit can hand on neither,
       // and past the stage the line is gone: the friend finished the quest with nothing. It stays theirs to take.
@@ -3360,6 +3370,10 @@ export class Quests {
   // never reports its own CrimeUpdate is still wanted. The record is the character's own (OT3-51).
   /** OT3-477: when the peer last raised this player's bounty itself (observe-mode corroboration). */
   private readonly peerCrimeAt = new Map<number, number>();
+  /** Finding 2371: the simulator saw a crime of theirs a moment ago (one fight long), and it is not paid. */
+  private crimeJustSeen(m: Player): boolean {
+    return (m.bounty ?? 0) > 0 && Date.now() - (this.peerCrimeAt.get(m.id) ?? 0) < 300_000;
+  }
   raiseBounty(player: Player, delta: number): void {
     if (delta <= 0) return;
     this.peerCrimeAt.set(player.id, Date.now());

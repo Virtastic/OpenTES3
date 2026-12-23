@@ -82,6 +82,8 @@ export function creditServer(labels: string[], tables: EffectTables, opts: { cel
     docOf: (l: string): Doc => docs.get(l)!,
     stageOf: (l: string, q: string): number | undefined => docs.get(l)!.journal[q],
     setJournal: (l: string, q: string, idx: number | undefined): void => { if (idx === undefined) delete docs.get(l)!.journal[q]; else docs.get(l)!.journal[q] = idx; },
+    /** The simulator saw a crime of theirs (PlayerCrime): it says so before the death. */
+    crime: (l: string, n: number): void => quests.raiseBounty(by(l), n),
     join: (l: string, f: string): void => { docs.get(l)!.factions[f] ??= { rank: 1, reputation: 0 }; },
     /** `writer`'s own client reports `idx`: what every member's client shows after it. */
     write(writer: string, q: string, idx: number): Record<string, Seen> {

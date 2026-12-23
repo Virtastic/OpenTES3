@@ -1027,7 +1027,7 @@ test("the rules table names every refusal in the code's order", { skip: existsSy
   const from = src.indexOf('private creditParty(');
   const body = src.slice(from, src.indexOf('const topics = this.ctx.stageTopics', from));
   const code = [...body.matchAll(/'quest\.party_credit_(\w+)'/g)].map((m) => m[1]!);
-  const doc = [...readFileSync(RULES, 'utf8').matchAll(/^\| \d+a? \|[^|]*\| `(\w+)` \|/gm)].map((m) => m[1]!).filter((r, i, all) => r !== all[i - 1]);
+  const doc = [...readFileSync(RULES, 'utf8').matchAll(/^\| \d+[ab]? \|[^|]*\| `(\w+)` \|/gm)].map((m) => m[1]!).filter((r, i, all) => r !== all[i - 1]);
   assert.ok(code.length >= 9, `only ${code.length} refusals found in creditParty`);
   assert.deepEqual(doc, code);
 });
