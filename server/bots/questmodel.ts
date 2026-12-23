@@ -39,7 +39,7 @@ import type { ManifestEntry } from '../src/proto/session';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 type Row = Record<string, unknown>;
-export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[] };
+export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; falls?: { npc: string; n: number }[]; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[] };
 type Place2 = { cell: string; pos: number[] };
 /** `quest`: the quest of a plan that is another way through it ("hh_bankfraud+100"). */
 export type Plan = { id: string; quest?: string; kind: string; steps: Step[] };
@@ -477,9 +477,9 @@ export class ModelClient {
       if ((this.me.dead[rec] ?? 0) > had) { this.deadRefs.add(b.refKey); this.version++; }
     }
     const s = this.playing?.step;
-    const falls = s?.falls as { npc: string; n: number }[] | undefined, one = falls?.find((v) => v.npc === rec);
+    const falls = s?.falls, one = falls?.find((v) => v.npc === rec);
     if (falls && one) { // its script raises it until the last death, and the last one's writes the stage
-      if ((this.me.dead[rec] ?? 0) < one.n) { this.deadRefs.delete(b.refKey); this.version++; } else if (falls.every((v) => (this.me.dead[v.npc] ?? 0) >= v.n)) this.asScript();
+      if ((this.me.dead[rec] ?? 0) < one.n) { this.deadRefs.delete(b.refKey!); this.version++; } else if (falls.every((v) => (this.me.dead[v.npc] ?? 0) >= v.n)) this.asScript();
       return;
     }
     if (s?.act === 'kill' && s.then && lc(s.npc) === rec) { this.brought.set(lc(s.then), this.cell); this.version++; return; } // Navil calls Ranes in; the second death writes the stage

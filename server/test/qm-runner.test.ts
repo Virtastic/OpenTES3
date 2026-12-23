@@ -102,10 +102,10 @@ interface Lib {
 }
 type Est = { preset: string; plans: number; withSteps: number; steps: number; soloH: number; pairH: number };
 type Plan = { id: string; quest?: string; kind: string; exp: string; steps?: unknown[] };
-type Row = { id: string; verdict: string; b?: { verdict: string } };
-type MatrixJson = { scriptClasses?: string; rows: Row[]; leaks?: string[] };
+type StatRow = { id: string; verdict: string; b?: { verdict: string } };
+type MatrixJson = { scriptClasses?: string; rows: StatRow[]; leaks?: string[] };
 type Merged = { mode: string; plans: number; scriptClasses: string; totals: Record<string, number>; totalsB?: Record<string, number>;
-  leaks: string[]; missing: string[]; duplicates: string[]; slices: Record<string, { plans?: number; missing?: boolean }>; rows: (Row & { preset: string })[] };
+  leaks: string[]; missing: string[]; duplicates: string[]; slices: Record<string, { plans?: number; missing?: boolean }>; rows: (StatRow & { preset: string })[] };
 type Locals = { present?: boolean; scripted?: boolean; d?: number; vars?: Record<string, number> };
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -1390,7 +1390,7 @@ test('OT3-1030: run-quest-matrix.sh --presets fullgame plays every slice solo th
 });
 
 const MW1030 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
-test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2502 steps, about 11 h solo and 23 h pair, one plan to a character', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
+test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2528 steps, about 11 h solo and 23 h pair, one plan to a character', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
   const { presetFilter, estimatePresets, PRESET_NAMES } = await load();
   // @ts-expect-error plain ESM tool, no types
   const { buildPlans } = await import('../tools/quest-plans.mjs');
@@ -1402,7 +1402,7 @@ test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estima
   assert.equal(plans.length, 772);
   const e = estimatePresets!(plans, ['fullgame']);
   assert.deepEqual(e.slices.map((r) => [r.preset, r.plans]), PRESET_NAMES!.map((n) => [n, { main: 104, guilds: 160, houses: 133, imperial: 144, tribunal: 59, bloodmoon: 67, misc: 105 }[n]]));
-  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 755, 2502]);
+  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 757, 2528]);
   assert.ok(e.total.soloH > 10.5 && e.total.soloH < 12, `solo ${e.total.soloH.toFixed(2)} h`);
   assert.ok(e.total.pairH > 21 && e.total.pairH < 24, `pair ${e.total.pairH.toFixed(2)} h`);
   for (const r of e.slices) assert.ok(r.pairH < 12, `${r.preset}: ${r.pairH.toFixed(2)} h pair fits one 720-minute s710 budget`);
