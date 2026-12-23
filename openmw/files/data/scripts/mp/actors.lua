@@ -405,9 +405,11 @@ local recordedDead = {} -- refKey -> true: killed here by the world's record (no
 local netDeadAt = {} -- refKey -> realtime this engine's copy was killed by the network
 -- Server-authoritative kill tallies, re-asserted every mirror tick (MP_WorldKillCount): record id -> count.
 local authKills = {}
--- Finding 1465: the server has spoken for this body's death; the end of its fall adds none to a record it counts.
+-- Finding 1465: the server has spoken for this body's death; the end of its fall adds none.
 function actors.deathCounted(obj)
-    if obj and mp.deathCounted and authKills[obj.recordId] then pcall(mp.deathCounted, obj) end
+    -- Finding 1537: also of a record without a number. No number means that this character has killed none of them, and
+    -- nothing took the engine's own one back (authKills): a stranger's kill of somebody named read as theirs until the next login.
+    if obj and mp.deathCounted then pcall(mp.deathCounted, obj) end
 end
 local lastRecord = {} -- cellKey -> { listed = refKey set, at = realtime }: the last state send (viewer cells)
 local function killRecorded1(obj, key)

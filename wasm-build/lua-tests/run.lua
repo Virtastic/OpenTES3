@@ -23927,7 +23927,12 @@ do
       local function said() local s = table.concat(order, ', '); order = {}; return s end
       local first, other, laid = body('0x1043141'), body('0x1043142'), body('0x1043143')
       actorsD.handlers.MP_KillNotCounted({ ref = other })
-      check('finding 1465: a record without a number is the engine\'s to count', said() == '')
+      -- Finding 1537: nobody named dies twice, so the first death of a record is the one that matters: a stranger's kill was counted here.
+      check('finding 1537: somebody else\'s kill adds none, also of a record the server has given no number for', said() == 'holds 0x1043142')
+      actorsD.handlers.MP_ActorDeath({ ref = body('0x1043144'), cellKey = '0,0', mute = true })
+      check('finding 1537: nor does a death that is not to be read here', said() == 'holds 0x1043144')
+      actorsD._killRecorded1(laid, 'o:0x1043143')
+      check('finding 1537: nor a stranger\'s victim who lay there already', said() == 'holds 0x1043143, laid 0x1043143')
       actorsD.handlers.MP_WorldKillCount({ refId = 'odaishah yasalmibaal', count = 3 })
       check('finding 1465: a number at join names no body', said() == 'odaishah yasalmibaal=3')
       actorsD.handlers.MP_WorldKillCount({ refId = 'odaishah yasalmibaal', count = 4, ref = first })
