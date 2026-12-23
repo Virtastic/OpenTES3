@@ -65,3 +65,10 @@ test('2107: a movie starts when the frame that asked for it is done: nothing of 
   assert.ok(from > frame.indexOf('mGuiWindowManager->update(frametime);') && from > frame.indexOf('"Error in frame: "'), 'after the frame\'s work, also when it failed');
   assert.ok(from < frame.indexOf('mStereoManager->updateSettings('), 'before anything is drawn');
 });
+
+test('2109: the game\'s clock stands still while a movie is up', { skip }, () => {
+  const engine = readFileSync(at('engine.cpp'), 'utf8');
+  const tick = engine.slice(engine.indexOf('static void tick(void* arg)'), engine.indexOf('auto* loop = new EmscriptenLoop'));
+  srcMatch(tick, /const bool movie = self->mGuiWindowManager != nullptr && self->mGuiWindowManager->isPlayingVideo\(\);\s*if \(!self->frame\(/, 'asked before the frame: its last tick is the movie\'s too');
+  srcMatch(tick, /if \(!timeManager\.isPaused\(\) && !movie\)\s*\{\s*timeManager\.setSimulationTime\(/);
+});

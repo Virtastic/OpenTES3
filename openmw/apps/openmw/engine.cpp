@@ -2004,12 +2004,14 @@ void OMW::Engine::go()
                 * timeManager.getSimulationTimeScale();
             self->mViewer->advance(timeManager.getRenderingSimulationTime());
             const unsigned frameNumber = self->mViewer->getFrameStamp()->getFrameNumber();
+            // Finding 2109: a tick of a movie is no time of the game. The desktop stops inside playVideo, and its clock with it.
+            const bool movie = self->mGuiWindowManager != nullptr && self->mGuiWindowManager->isPlayingVideo();
             if (!self->frame(frameNumber, static_cast<float>(dt)))
                 return;
             if (g_storageSaveAsked && g_saveLuaStorage)
                 g_saveLuaStorage(); // asked during this frame; its Lua update is over
             timeManager.updateIsPaused();
-            if (!timeManager.isPaused())
+            if (!timeManager.isPaused() && !movie)
             {
                 timeManager.setSimulationTime(timeManager.getSimulationTime() + dt);
                 timeManager.setRenderingSimulationTime(timeManager.getRenderingSimulationTime() + dt);

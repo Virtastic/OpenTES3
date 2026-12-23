@@ -5,6 +5,7 @@
 //   1. B stands by Tanisie Verethi (she attacks on sight). A arrives and the movie of Azura's ending starts for A at
 //      once. She strikes B, who watches nothing, and A loses no health while the movie plays.
 //   2. Escape: the server hears that the movie is over within seconds. B leaves, and she strikes A: she would have.
+//      Finding 2109 (OT3-3210): the game's clock on A's page stood still while the movie played.
 //   3. B, whose story has no such movie, starts the same one: the server protects nobody for it.
 // STAND-IN: play/mwdata/Video holds no story movie. For the run mw_end.bik is a hard link to the game's own intro
 // (mw_intro.bik), taken away again at the end. So this proves a movie that PLAYS, and its skip. The missing file (over
@@ -40,7 +41,8 @@ const IN_MOVIE = 'window.Module.__omwVideo === 1';
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
-  const v = verdicts(ctx, { 1306: 'nobody is hurt while a story movie plays for them, and nobody else is spared' });
+  const v = verdicts(ctx, { 1306: 'nobody is hurt while a story movie plays for them, and nobody else is spared',
+    2109: 'the game\'s clock stands still while a movie plays' });
   const file = join(VIDEO, MOVIE), intro = join(VIDEO, 'mw_intro.bik');
   // Ours also when a run that was killed left it behind: the same file as the intro.
   const ours = !existsSync(file) || (existsSync(intro) && statSync(file).ino === statSync(intro).ino);
@@ -74,11 +76,20 @@ export default async function run(ctx) {
         await into(b, SPOT.b);
         await b.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")["${NPC}"]`, STEP, `B sees ${NPC}`);
       });
+      const clock = async (c) => {
+        await c.eval("window.omw.state.bars = ''; 1");
+        await c.cmd('bars');
+        await c.waitFor('!!window.omw.state.bars', 20_000, `${c.name}'s own clock`);
+        return { game: Number(JSON.parse(String(await c.eval('window.omw.state.bars'))).t), real: Date.now() / 1000 };
+      };
       const hpA = await hp(a);
+      let before, began;
       await v.need('A in the movie', async () => {
         await into(a, SPOT.a);
+        before = await clock(a);
         await a.cmd(`mwscript:${NPC}:PlayBink "${MOVIE}" 1`);
         await a.waitFor(IN_MOVIE, 30_000, 'the movie plays for A');
+        began = Date.now() / 1000;
       });
       await ctx.sleep(1_500);
       const no = said('movie.unprotected', idA).at(-1);
@@ -96,6 +107,7 @@ export default async function run(ctx) {
       // and the first one written after the movie is the one the movie left. None in 5 s: it never changed.
       await a.eval("window.omw.state.selfStats = ''; 1");
       await skip(a);
+      const ended = Date.now() / 1000;
       const wrote = await a.waitFor('/^-?[0-9.]+\\//.test(String(window.omw.state.selfStats||""))', 5_000, 'A\'s bar after the movie').then(() => true, () => false);
       const after = wrote ? await hp(a) : hpA;
       const over = said('movie.over', idA).at(-1);
@@ -104,6 +116,12 @@ export default async function run(ctx) {
         assert.ok(after >= hpA, `A's health ${hpA} -> ${after} during the movie`);
         await ctx.sleep(1_300); // the log
         assert.equal(said('movie.over', idA).at(-1)?.why, 'over', 'the server did not hear the end');
+      });
+      await v.beat([2109], 'the clock of A\'s game left the movie out', async () => {
+        const now = await clock(a), game = now.game - before.game, real = now.real - before.real, movie = ended - began;
+        ctx.log(`A's clock: ${game.toFixed(1)} s of the game in ${real.toFixed(1)} s, ${movie.toFixed(1)} s of them a movie`);
+        assert.ok(movie > 8, `the movie was too short to tell (${movie.toFixed(1)} s)`);
+        assert.ok(game > 0 && game < real - movie * 0.8, `${game.toFixed(1)} s of the game went by in ${real.toFixed(1)} s`);
       });
       seam(ctx, b, 'out of the cave');
       await b.cmd(`mwscript:${NPC}:Player->Position -11290 -70635 300 0`);
