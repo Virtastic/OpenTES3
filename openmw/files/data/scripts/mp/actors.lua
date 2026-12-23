@@ -845,6 +845,16 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         local id = r and r.id
         local count, content, key
         if r then count, content, key = r.count, r.content, r.key else count, content, key = obj.count, obj.contentFile, refKeyOf(obj) end
+        -- Finding 1462: WHOEVER STANDS IN A CELL WE HOLD IS OURS TO SIMULATE. A revoke makes puppets of the
+        -- left cell's actors (AI off, every blow cancelled) and the next grant frees only those filed there:
+        -- a companion crosses a frame after the revoke, with its leader's body, and stood here so for good.
+        local frozen = puppetActors[key]
+        if frozen and not handedOff[key] then
+            actors.dropRelayedFx(key, frozen.obj)
+            puppetActors[key] = nil -- before the event: mpPuppetDetached keeps the script of a counted puppet
+            pcall(function() obj:sendEvent('MP_Detach', {}) end)
+            print(string.format('[mp] actor %s came into %s as a puppet: simulated here again', guard.rid(obj), tostring(cellKey)))
+        end
         -- OT3-805: before it is named or streamed, a summon takes its summoner's phases.
         local inherited = nil
         if count ~= 0 and not content then inherited = actors.inheritSpawnerPhases(obj, now) end

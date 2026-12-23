@@ -34066,6 +34066,61 @@ do
 end
 
 
+-- Finding 1462: the peer gives the actors of a cell it has just been revoked the puppet script (AI off,
+-- every blow cancelled), and a grant took it off only those filed under the granted cell. A companion
+-- crosses with its leader's body a frame after the revoke, so it kept the script in the next cell,
+-- which the peer holds: it stood still and no blow reached it (Hroldar, CO_9a: twelve blows, 40 of 40).
+print('finding 1462 -- a companion carried out of a revoked cell is simulated where it lands')
+for _, order in ipairs({ 'the next cell was held already', 'the next cell is granted after it landed' }) do
+  fresh()
+  for _, m in ipairs({ 'scripts.mp.actors', 'scripts.mp.retry' }) do package.loaded[m] = nil end
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC = env.types.NPC or {}
+  env.types.NPC.objectIsInstance = function() return true end
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  env.mp.sendActorMoveBatch = function() end
+  env.mp.refPhases = function() return {} end
+  local HOUSE = 'fort frostmoth, general quarters'
+  local house = { isExterior = false, name = 'Fort Frostmoth, General Quarters' }
+  local street = { isExterior = true, gridX = -22, gridY = 17 }
+  local W = package.loaded['openmw.world']
+  local function body(id)
+    local b = { id = id, recordId = id, contentFile = 'bloodmoon.esm', count = 1, index = 5, cell = house,
+      position = { x = 1, y = 2, z = 3 }, puppet = false,
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function b:isValid() return true end
+    function b:addScript(f) if f == 'scripts/mp/puppet.lua' then b.puppet = true end end
+    function b:sendEvent(n) if n == 'MP_Detach' then b.puppet = false end end -- puppet.lua: AI on, then removed
+    return b
+  end
+  local comp, stays = body('hroldar'), body('clerk')
+  W.activeActors = { comp, stays }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return HOUSE end })
+  local now = 10
+  env.core.getRealTime = function() return now end
+  local function tick(dt) now = now + dt; pcall(actors.tick, now) end
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = HOUSE, epoch = 11 })
+  if order == 'the next cell was held already' then actors.handlers.MP_ActorAuthorityGrant({ cellKey = '-22,17', epoch = 12 }) end
+  tick(0.1); tick(0.1)
+  check(order .. ': simulated in the house', comp.puppet == false and stays.puppet == false)
+  actors.handlers.MP_ActorAuthorityRevoke({ cellKey = HOUSE }) -- its leader's body walked out first
+  tick(0.05)
+  comp.cell, comp.position = street, { x = -174716, y = 142944, z = 913 }
+  tick(0.05); tick(0.05)
+  if order ~= 'the next cell was held already' then actors.handlers.MP_ActorAuthorityGrant({ cellKey = '-22,17', epoch = 12 }) end
+  tick(0.1); tick(0.1)
+  check(order .. ': it has its own AI and takes blows where it landed', comp.puppet == false)
+  check(order .. ': who stayed in the house nobody holds is still at rest', stays.puppet == true)
+  table.unpack = hadUnpack
+end
+
+
 -- OT3-1063 (finding 084): an avatar's summons cross a door with it on the peer.
 print('OT3-1063 finding 084 -- a player\'s summons come through the door with their avatar')
 do
