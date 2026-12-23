@@ -1471,6 +1471,7 @@ namespace
     bool g_inTick = false; // a frame is under way
     bool g_storageSaveAsked = false; // asked during a frame: written at its end
     void (*g_saveLuaStorage)() = nullptr;
+    void (*g_saveBindings)() = nullptr; // finding 2081: the key bindings, while Options is open
 }
 extern "C" EMSCRIPTEN_KEEPALIVE void omw_pump_frame()
 {
@@ -1525,6 +1526,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_save_settings()
         else
             g_saveLuaStorage();
     }
+    if (g_saveBindings && !g_inTick)
+        g_saveBindings();
 }
 
 // Finding 1086 (single player): the page calls this before it reloads for a lost graphics card. 1 = the game
@@ -2053,6 +2056,15 @@ void OMW::Engine::go()
             }
         };
     }
+    // Finding 2081: the bindings were written only when Options closes, so a page reloaded or closed with Options
+    // still open lost them. Written here while it is open, but never while it waits for the key of an action.
+    static OMW::Engine* bindingsOf = this;
+    g_saveBindings = [] {
+        MWBase::WindowManager* windows = MWBase::Environment::get().getWindowManager();
+        if (windows && windows->isSettingsWindowVisible() && bindingsOf->mInputManager
+            && !bindingsOf->mInputManager->isChoosingBinding())
+            bindingsOf->mInputManager->saveBindings();
+    };
     // SINGLE frame driver: the MessageChannel pump in index.html calls omw_pump_frame()
     // (-> this tick). The pump paces itself with requestAnimationFrame while the tab is
     // visible (vsync-aligned) and free-runs unthrottled when hidden. We deliberately do NOT
