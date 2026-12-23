@@ -2653,10 +2653,14 @@ local script = {
         end,
         -- Finding 1893: a spell somebody laid on us flashes and sounds, as playEffects does for one of this engine's own.
         MP_SelfLanded = function(data)
-            local show = require('scripts.mp.effectfx').playBurst
+            local fx = require('scripts.mp.effectfx')
             for _, e in ipairs(type(data) == 'table' and type(data.fx) == 'table' and data.fx or {}) do
-                if type(e.id) == 'string' then show(core, types, self, e.id, e.lasts == true) end
+                if type(e.id) == 'string' then
+                    fx.playBurst(core, types, self, e.id, e.lasts == true)
+                    fx.landedOnUs[e.id] = (fx.landedOnUs[e.id] or 0) + 1
+                end
             end
+            mp.set('selfLanded', json.encode(fx.landedOnUs)) -- s2212 counts them
         end,
         -- Finding 804: the server moves us (a Follow, an invite, a staff move, a respawn).
         MP_OrderedMove = function()

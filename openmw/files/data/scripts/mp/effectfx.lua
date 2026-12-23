@@ -127,6 +127,7 @@ function M.onSelf(rec, indexes, targetRange)
 end
 
 -- Vanilla's playEffects on `self` (a local script's own body). The caller hands in core and types.
+M.landedOnUs = {} -- how often each effect was shown on us (player.lua MP_SelfLanded)
 function M.effectRecord(core, id)
     local rec
     pcall(function() rec = core.magic.effects.records[id] end)
