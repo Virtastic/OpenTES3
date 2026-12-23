@@ -94,6 +94,8 @@ interface CombatCtx {
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-566: the holder streams this actor in another cell, not the claimed one (worldstate). */
   actorElsewhere?(cellKey: string, refKey: string, player?: Player): boolean;
+  /** The home cell of an actor a quest moved into `cellKey` in this player's world (worldstate). */
+  refHome?(p: Player, cellKey: string, refKey: string): string | undefined;
   // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
   // variantRouteFor); undefined = the original, phase-checked as before.
   variantRouteFor?(p: Player, cellKey: string, refKey: string): string | undefined;
@@ -439,6 +441,12 @@ export class Combat {
       // granted; `flushCell` does that, and anything still waiting after HOLD_MS is dropped for
       // real (with the same metric and log, so a peer that never comes back still shows up).
       this.hold(attacker, name, target.cellKey);
+      return null;
+    }
+    // Finding 1990: moved here in the attacker's world only, and the copy of their own does not run yet (or there is no room for
+    // it): the peer finds a body by its RefNum wherever it is loaded, so the blow would land on the one at home, beside a stranger.
+    if (routed === undefined && !attacker.system && this.ctx.refHome?.(attacker, target.cellKey, target.ref.key) !== undefined) {
+      this.drop(attacker, name, 'own copy not there yet');
       return null;
     }
     if (target.epoch !== undefined && this.ctx.epochOf(target.cellKey) !== target.epoch) {

@@ -80,7 +80,7 @@ async function world(t: test.TestContext) {
     return s.sets[row.phase]!;
   };
   const refusals = (): number => metrics.wireChecks.get({ check: 'ref_cell', result: 'refused' }) ?? 0;
-  return { server, peer, join, talk, walk, sentAway, copyIn, refusals };
+  return { server, peer, join, hold, talk, walk, sentAway, copyIn, refusals };
 }
 
 test('finding 1990: sent to the arena for A while B stands beside him at home: A talks to him there the moment they walk in', async (t) => {
@@ -114,4 +114,27 @@ test('finding 1990: only A has been seen with him lately, in the arena: B, who c
   assert.equal(await talk(b, OTHER), false);
   await a.go(OTHER);
   assert.equal(await talk(a, OTHER), false);
+});
+
+// The simulator finds a body by its number wherever it is loaded: a blow that does not say whose copy it is for lands on the one at home.
+for (const room of [true, false]) for (const event of ['CombatHit', 'CombatSpellHit']) test(`finding 1990: ${event} in the arena while ${room ? 'the copy is on its way' : 'there is no room for a copy'}: never on the one beside B`, async (t) => {
+  const { server, peer, join, hold, walk, sentAway } = await world(t);
+  if (!room) (server.world as unknown as { variants: { request: () => unknown } }).variants.request = () => ({ ok: false, reason: 'cell_full' });
+  const a = await join('Mover', HOME); await join('Stranger', HOME); await join('Third', DEST);
+  await walk(HOME);
+  a.c.sendEvent('PlayerInventory', { items: [{ id: 'sc_fireball', n: 2 }], isrc: 1 } as never);
+  await a.c.waitUntil(() => server.playerStore.getCached(a.charId)?.inventory?.[0]?.id === 'sc_fireball', 'the scroll');
+  await sentAway(a);
+  await hold(DEST);
+  peer.inbox.events.length = 0;
+  await a.go(DEST);
+  const strike = (): void => a.c.sendEvent(event, event === 'CombatHit'
+    ? { target: { ref: R, cellKey: DEST }, damage: { health: 5 }, attack: { type: 'chop' }, successful: true, strength: 1, sourceType: 'melee', weapon: 'iron_dagger' }
+    : { target: { ref: R, cellKey: DEST }, spellId: 'sc_fireball', casterId: 1, effects: [{ id: 'firedamage', magnitude: 5, duration: 1 }] });
+  strike();
+  await new Promise((r) => setTimeout(r, 150)); strike();
+  a.c.sendEvent('DialogueLock', { ref: R, cellKey: DEST, want: true }); // behind the blows on the same line
+  await a.c.waitEvent('DialogueLockResult');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(evs(peer, event).filter((h) => h['vphase'] === undefined), []);
 });

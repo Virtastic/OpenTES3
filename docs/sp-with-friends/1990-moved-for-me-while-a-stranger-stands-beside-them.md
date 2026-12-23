@@ -18,5 +18,7 @@
   **Severity:** high for a crowd. **In the live build (8093645c):** yes, the same lines.
 - **Fix (OT3-3143):** the claim is judged by the player's own world. An NPC that stands there in their world is there. A copy that was seen
   somewhere for another player's world says nothing about this player's; for them the game files say where the NPC lives. A made-up place is refused as before.
-- **Proof:** `server/test/movedreach1990.test.ts` on a real server, both ways round, with the false claims that must stay refused. `leaks1990.test.ts` (follows) goes through every line of
+  A blow or a spell in the new place counts only once the player's own copy runs there. Before that (or when there is no room for a copy) it is
+  dropped: the simulator finds a body by its number wherever it is loaded, so it would have hit the one at home, beside the stranger.
+- **Proof:** `server/test/movedreach1990.test.ts` on a real server, both ways round, with the false claims that must stay refused, and the blow and the spell. `leaks1990.test.ts` (follows) goes through every line of
   the retail tables that moves a person. Not played. Server rebuild only.
