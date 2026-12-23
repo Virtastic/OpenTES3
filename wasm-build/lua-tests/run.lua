@@ -16166,7 +16166,7 @@ end
 -- OT3-1047: a step moves the culling distance at once, the land fog glides (engine: webfog.hpp ViewGlide).
 print('viewdist.lua -- single player has the step-down too, and never moves a distance picked by hand (OT3-1887)')
 do
-  local savedMp, savedCam = package.loaded['openmw.mp'], package.loaded['openmw.camera']
+  local savedMp, savedCam, savedSelf = package.loaded['openmw.mp'], package.loaded['openmw.camera'], package.loaded['openmw.self']
   -- the script on a fake engine: `cam.picked` = the player's own settings file holds a viewing distance
   local function boot(online, picked, base)
     local w = { set = 0, cam = { vd = base, base = base, picked = picked } }
@@ -16175,7 +16175,9 @@ do
     package.loaded['openmw.camera'] = {
       getBaseViewDistance = function() return w.cam.base end, getViewDistance = function() return w.cam.vd end,
       isBaseViewDistancePicked = function() return w.cam.picked end,
-      setViewDistance = function(v) w.cam.vd = v end }
+      setViewDistance = function(v, snap) w.cam.vd, w.snap = v, snap end }
+    w.self = {} -- no cell yet
+    package.loaded['openmw.self'] = w.self
     package.loaded['scripts.mp.viewdistctl'] = nil
     local script = dofile('./openmw/files/data/scripts/mp/viewdist.lua')
     w.run = function(dt, secs) for _ = 1, math.floor(secs / dt) do script.engineHandlers.onFrame(dt) end end
@@ -16195,14 +16197,26 @@ do
   on.run(1 / 25, 6)
   check('online as before: the setting is the ceiling, the page is told', on.cam.vd < 16384 and on.set > 0,
     tostring(on.cam.vd) .. ' ' .. tostring(on.set))
-  package.loaded['openmw.mp'], package.loaded['openmw.camera'] = savedMp, savedCam
+  -- OT3-3220: through a shop and out again
+  local shop = boot(true, false, 12288)
+  shop.self.cell = { isExterior = true }
+  shop.run(1 / 25, 6) -- (30 s of the same frame time at any distance would be the futile verdict)
+  local had = shop.cam.vd
+  shop.self.cell = { isExterior = false, hasTag = function() return false end }
+  shop.run(1 / 90, 60)
+  local inside = shop.cam.vd
+  shop.self.cell = { isExterior = false, hasTag = function(_, t) return t == 'QuasiExterior' end } -- Mournhold's streets count as outdoors
+  shop.run(1 / 25, 0.04)
+  check('OT3-3220: out of a shop the street has its distance on the first frame, without a glide', had < inside and shop.cam.vd == had and shop.snap == true,
+    had .. ' ' .. inside .. ' ' .. shop.cam.vd)
+  package.loaded['openmw.mp'], package.loaded['openmw.camera'], package.loaded['openmw.self'] = savedMp, savedCam, savedSelf
   package.loaded['scripts.mp.viewdistctl'] = nil
 end
 print('viewdist.lua -- a view-distance step glides the land fog, a pin or a moved ceiling snaps it (OT3-1047)')
 do
   local src = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
-  check('viewdist.lua passes snap = pinned or ceiling to setViewDistance',
-    src:find("camera.setViewDistance(vd, state.pinned ~= nil or state.why == 'ceiling')", 1, true) ~= nil)
+  check('viewdist.lua passes snap = pinned, ceiling or a door to setViewDistance',
+    src:find("camera.setViewDistance(vd, state.pinned ~= nil or state.why == 'ceiling' or state.why == 'street')", 1, true) ~= nil)
   local cb = io.open('./openmw/apps/openmw/mwlua/camerabindings.cpp'):read('*a')
   check('the binding glides the fog unless snap',
     cb:find('setViewDistance(d, true, !snap.value_or(false))', 1, true) ~= nil)
@@ -16459,6 +16473,39 @@ do
     and ctl.stepDown(24576) == 2048)
   local s = settle(24576, function() return 0.030 end)
   check('frames bound by something else: back at the ceiling, within two steps of it while it tries', s.vd >= 24576 - 2 * 2048, s.vd .. ' ' .. s.why)
+end
+print('viewdistctl.lua -- the street has its own distance again after a stay in a room (OT3-3220)')
+do
+  package.loaded['scripts.mp.viewdistctl'] = nil
+  local ctl = require('scripts.mp.viewdistctl')
+  local C = 12288 -- mid
+  local function street(vd) return 0.028 * (0.6 + 0.4 * vd / C) end -- 28 ms at the full view
+  local function drive(s, secs, frame, outdoors)
+    local steps, t = {}, 0
+    while t < secs do
+      local dt = frame(s.vd)
+      t = t + dt
+      local v = ctl.place(s, outdoors) or ctl.update(s, dt, C)
+      if v then steps[#steps + 1] = v end
+    end
+    return steps
+  end
+  local s = ctl.new(C)
+  drive(s, 90, street, true)
+  local had = s.vd
+  drive(s, 60, function() return 0.012 end, false)
+  check('the room lets the view climb', had < C and s.vd == C, had .. ' ' .. s.vd)
+  local steps = drive(s, 20, street, true)
+  check('outside it is the distance of the street at once, and no steps down after it', steps[1] == had and s.vd <= had + ctl.STEP_UP
+    and (function() for i = 2, #steps do if steps[i] < had then return false end end return true end)(), table.concat(steps, ' '))
+  steps = drive(s, 90, function() return 0.012 end, true)
+  check('...and it still climbs where the frames allow it', s.vd == C, tostring(s.vd))
+  drive(s, 5, function() return 0.012 end, false)
+  check('a full view stays a full view over a door', ctl.place(s, true) == nil and s.vd == C, tostring(s.vd))
+  local p = ctl.new(C)
+  ctl.place(p, true); ctl.pin(p, 6144); ctl.update(p, 0.02, C); ctl.place(p, false); ctl.pin(p, C); ctl.update(p, 0.02, C)
+  check('a pin is not moved by a door', ctl.place(p, true) == nil and p.vd == C, tostring(p.vd))
+  check('no cell yet: nothing', ctl.place(ctl.new(C), nil) == nil)
 end
 print('viewdistctl.lua -- a renderer A/B pins the distance; free, the slower renderer sinks to the floor (OT3-1008)')
 do

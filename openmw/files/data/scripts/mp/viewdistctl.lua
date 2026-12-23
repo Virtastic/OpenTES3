@@ -200,6 +200,28 @@ function M.pin(s, vd)
     s.why = 'unpinned'
 end
 
+-- OT3-3220: A ROOM SAYS NOTHING ABOUT THE STREET. Its frames are quick, so the distance climbed to the ceiling in there, and
+-- outside it went down step by step once more, 5 to 14 s of land drawing in before the player's eyes after every shop. The
+-- distance the street had is kept while they are inside, and taken up again at the door if the room let it climb. From there
+-- it goes on as always, up too. `outdoors`: true, false, or nil (no cell yet). Returns the distance to apply, else nil.
+function M.place(s, outdoors)
+    if outdoors == nil or outdoors == s.outdoors then return nil end
+    local came = s.outdoors ~= nil
+    s.outdoors = outdoors
+    if not came or s.pinned then return nil end
+    if not outdoors then s.street = s.vd; return nil end
+    local street = s.street
+    s.street = nil
+    if not street or street >= s.vd then return nil end
+    s.vd = street
+    s.judging, s.probing, s.returning, s.descent = nil, nil, nil, nil
+    s.futile, s.futileFrom = 0, nil
+    forget(s)
+    s.settleFrom, s.lastStep = s.clock, s.clock
+    s.why = 'street'
+    return s.vd
+end
+
 -- One frame. `dt` real seconds (0 while paused), `ceiling` the tier's distance. Returns the
 -- distance to apply when it changes, else nil.
 function M.update(s, dt, ceiling)

@@ -10,6 +10,7 @@
 -- Options stays as picked. Online the setting is the ceiling, picked or not, as it always was.
 local camera = require('openmw.camera')
 local mp = require('openmw.mp')
+local self = require('openmw.self')
 local ctl = require('scripts.mp.viewdistctl')
 local guard = require('scripts.mp.guard') -- OT3-278
 
@@ -33,6 +34,16 @@ local pendingPin = false
 -- verdict (lowered on frames over target) by: a step down long before it samples is not missed.
 -- The f/r fields (OT3-986) are the futility verdict's backoff: "futile ... f3 r120s" = three futile
 -- runs in a row, the distance back at the top, and no lowering for 120 s (doubling to 300 s).
+-- OT3-3220: under the open sky, or in a room? nil: not standing anywhere yet.
+local function outdoors()
+    local ok, out = pcall(function()
+        local cell = self.cell
+        if not cell then return nil end
+        return cell.isExterior or cell:hasTag('QuasiExterior')
+    end)
+    if ok then return out end
+end
+
 local function mirror(ceiling)
     local s = state
     local why = string.format('%s %.1fms', s.why, (s.frame or 0) * 1000) .. ' c' .. tostring(math.floor(ceiling))
@@ -64,11 +75,11 @@ return guard.script({
                 tell('viewDistance', tostring(math.floor(state.vd)))
                 if pendingPin ~= false then ctl.pin(state, pendingPin); pendingPin = false end
             end
-            local vd = ctl.update(state, dt, ceiling)
+            local vd = ctl.place(state, outdoors()) or ctl.update(state, dt, ceiling)
             if vd then
                 -- OT3-1047: the culling distance steps; the land fog glides to it over ~1.5 s (webfog.hpp
-                -- ViewGlide). A pin (the A/B shots) and a moved ceiling (the settings menu) snap.
-                camera.setViewDistance(vd, state.pinned ~= nil or state.why == 'ceiling')
+                -- ViewGlide). A pin (the A/B shots), a moved ceiling (the settings menu) and a door (OT3-3220) snap.
+                camera.setViewDistance(vd, state.pinned ~= nil or state.why == 'ceiling' or state.why == 'street')
                 tell('viewDistance', tostring(math.floor(vd))) -- the page mirror (window.omw.state)
                 mirror(ceiling)
                 mirrorT = 0
