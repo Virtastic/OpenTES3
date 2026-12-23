@@ -7,7 +7,7 @@ import { restockLevelled, rollContainer, rollLevelled, parseOrganicLoot, type Le
 import { containerView, expireOrganicViews, ORGANIC_REFILL_HOURS } from '../src/core/worldstate.js';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
-import { CellStore, lowerRowIds, type CellDoc } from '../src/persist/cellstore.js';
+import { CellStore, emptyCellDoc, lowerRowIds, pruneIdleViews, type CellDoc } from '../src/persist/cellstore.js';
 
 const seq = (...v: number[]) => { let i = 0; return () => v[i++ % v.length]!; };
 const lists: Record<string, LevList> = {
@@ -164,4 +164,43 @@ test('finding 417: a row saved under the file\'s spelling is brought to the engi
   assert.deepEqual([got['c:9:0']!.items[0]!.id, got['c:9:0']!.origin![0]!.id, got['c:9:0']!.levStock![0]!.got[0]!.id], Array(3).fill('bk_bookofdaedra'));
   assert.equal(lowerRowIds(await b.get('0,0')), 0, 'and once is enough');
   await b.close();
+});
+
+test('finding 1843: a plant that grew empty in the shared world is picked once a month too, however often its picker walks away and comes back', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const PLANT = { __refnum: { index: 78, contentFile: 0 } };
+  server.world.contentOrganic = () => true;
+  let rolls = 0;
+  server.world.organicRoll = () => { rolls++; return [{ id: 'ingred_pearl_01', n: 1 }]; };
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Picker');
+  const pick = async (opId: number): Promise<boolean> => {
+    c.inbox.events.length = 0;
+    c.sendCellChange('0,0', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    c.sendEvent('ContainerOpen', { ref: PLANT, cellKey: '0,0', contents: [] });
+    await c.waitEvent('ContainerState');
+    c.sendEvent('ContainerOpRequest', { ref: PLANT, cellKey: '0,0', opId, op: 'take', itemId: 'ingred_pearl_01', n: 1 });
+    return ((await c.waitEvent('ContainerOpResult')).value as { ok: boolean }).ok;
+  };
+  assert.equal(await pick(1), true);
+  // Out of sight: the cell is written and leaves the server's memory (evictClean), as it does whenever nobody is there.
+  c.sendCellChange('elsewhere', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange', (v) => (v as { cellKey: string }).cellKey === 'elsewhere');
+  await server.flush();
+  const cells = (server.world as unknown as { cells: { evictClean(k: string): boolean } }).cells;
+  for (let i = 0; i < 50 && !cells.evictClean('0,0'); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await pick(2), false, 'it has not grown again');
+  assert.equal(rolls, 1);
+});
+
+test('finding 1843: a plant nobody finished picking goes with its long idle picker; what somebody put into it stays', () => {
+  const doc = emptyCellDoc(), roll = [{ id: 'ingred_pearl_01', n: 1 }];
+  doc.containers['c:78:0'] = { items: [], stateSeq: 1, organic: true, views: {
+    left: { items: [{ id: 'ingred_pearl_01', n: 1 }], stateSeq: 2, roll }, put: { items: [{ id: 'gold_001', n: 1 }], stateSeq: 2, roll } } };
+  assert.equal(pruneIdleViews(doc, () => true), 1);
+  assert.deepEqual(Object.keys(doc.containers['c:78:0']!.views!), ['put']);
 });

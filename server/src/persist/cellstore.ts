@@ -1278,7 +1278,7 @@ export function pruneIdleViews(doc: CellDoc, idle: (charId: string) => boolean):
   for (const [key, c] of Object.entries(doc.containers)) {
     if (!c.views || c.stash || key in doc.placed) continue;
     for (const [id, v] of Object.entries(c.views)) {
-      if (idle(id) && !heldBeyond(v.items, c.items)) { delete c.views[id]; n++; }
+      if (idle(id) && !heldBeyond(v.items, v.roll ?? c.items)) { delete c.views[id]; n++; }
     }
     if (Object.keys(c.views).length === 0) delete c.views;
   }
@@ -1356,7 +1356,9 @@ export function pruneRedundantViews(doc: CellDoc): number {
     if (!c.views) continue;
     const shared = key(c.items);
     if (shared === undefined) continue;
-    for (const [id, v] of Object.entries(c.views)) if (key(v.items) === shared) { delete c.views[id]; n++; }
+    // Finding 1843: a plant's copy comes from its owner's own roll (`roll`), not from this row. Picked bare beside a row that grew
+    // empty (one plant in six) it was "the same", went when the picker walked away, and stood there full again at once.
+    for (const [id, v] of Object.entries(c.views)) if (!v.roll && key(v.items) === shared) { delete c.views[id]; n++; }
     if (Object.keys(c.views).length === 0) delete c.views;
   }
   return n;
