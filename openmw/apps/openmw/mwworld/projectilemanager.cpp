@@ -26,6 +26,7 @@
 
 #include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/resourcehelpers.hpp>
 
 #include <components/resource/resourcesystem.hpp>
@@ -385,6 +386,20 @@ namespace MWWorld
         state.mEffectAnimationTime->addTime(duration);
     }
 
+    // Finding 1513: a shot from a place that is not a number, or on its way to one, is not made: it is an object of the
+    // scene like any other (finding 1511). `way`: its direction or its speed.
+    static bool canFly(const osg::Vec3f& pos, const osg::Vec3f& way, const Ptr& caster)
+    {
+        if (Misc::usable3(pos) && Misc::usable3(way))
+            return true;
+        static Misc::SayRarely say;
+        if (say.due(Misc::steadySeconds()))
+            Log(Debug::Error) << "Refused, not a number: a shot of " << caster.getCellRef().getRefId() << " from ("
+                              << pos.x() << " " << pos.y() << " " << pos.z() << ") along (" << way.x() << " " << way.y()
+                              << " " << way.z() << "); seen " << say.count() << " times.";
+        return false;
+    }
+
     void ProjectileManager::launchMagicBolt(
         const ESM::RefId& spellId, const Ptr& caster, const osg::Vec3f& fallbackDirection, ESM::RefNum item)
     {
@@ -395,6 +410,9 @@ namespace MWWorld
             // intended.
             pos.z() += mPhysics->getRenderingHalfExtents(caster).z() * 2 * Constants::TorsoHeight;
         }
+
+        if (!canFly(pos, fallbackDirection, caster))
+            return;
 
         // Actors can't cast target spells underwater
         if (caster.getClass().isActor() && MWBase::Environment::get().getWorld()->isUnderwater(caster.getCell(), pos))
@@ -498,7 +516,7 @@ namespace MWWorld
     void ProjectileManager::launchCosmeticMagicBolt(
         const ESM::RefId& spellId, const Ptr& caster, const osg::Vec3f& pos, const osg::Vec3f& direction)
     {
-        if (caster.isEmpty() || !caster.isInCell() || direction.length2() <= 0)
+        if (caster.isEmpty() || !caster.isInCell() || direction.length2() <= 0 || !canFly(pos, direction, caster))
             return;
         MagicBoltState state;
         VFS::Path::NormalizedView texture;
@@ -557,6 +575,9 @@ namespace MWWorld
     void ProjectileManager::launchProjectile(const Ptr& actor, const ConstPtr& projectile, const osg::Vec3f& pos,
         const osg::Quat& orient, const Ptr& bow, float speed, float attackStrength)
     {
+        if (!canFly(pos, orient * osg::Vec3f(0, 1, 0) * speed, actor))
+            return;
+
         ProjectileState state;
         state.mCaster = actor.getCellRef().getRefNum();
         state.mBowId = bow.getCellRef().getRefId();
@@ -585,7 +606,8 @@ namespace MWWorld
     {
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
         if (caster.isEmpty() || !caster.isInCell() || direction.length2() <= 0
-            || esmStore.get<ESM::Weapon>().search(projectileId) == nullptr)
+            || esmStore.get<ESM::Weapon>().search(projectileId) == nullptr
+            || !canFly(pos, direction * speed, caster))
             return;
 
         osg::Quat orient;

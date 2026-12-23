@@ -24,6 +24,7 @@
 #include <components/files/memorystream.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/hiddendraw.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -404,6 +405,18 @@ namespace MWRender
         // The operations in this function are only valid for finite bounds
         if (!bounds.valid() || bounds.radius2() == 0.0)
             return;
+
+        // Finding 1513: one thing far outside the room, and the map is thousands of pictures, all made at once. The
+        // widest room of the game is a few of them.
+        if (!Misc::usable3(bounds._min) || !Misc::usable3(bounds._max)
+            || (bounds.xMax() - bounds.xMin()) * (bounds.yMax() - bounds.yMin())
+                > 256.f * mMapWorldSize * mMapWorldSize)
+        {
+            Log(Debug::Error) << "No map of " << cell->getCell()->getDescription() << ": it would reach from ("
+                              << bounds.xMin() << " " << bounds.yMin() << ") to (" << bounds.xMax() << " "
+                              << bounds.yMax() << ")";
+            return;
+        }
 
         mInterior = true;
         mExteriorSegments.clear();

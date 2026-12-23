@@ -1258,6 +1258,8 @@ namespace MWWorld
     {
         if (!force && scale == ptr.getCellRef().getScale())
             return;
+        if (!usableFor(ptr, osg::Vec3f(scale, scale, scale), "size")) // finding 1513
+            return;
         if (mPhysics->getActor(ptr))
             mNavigator->removeAgent(getPathfindingAgentBounds(ptr));
 
@@ -2113,6 +2115,8 @@ namespace MWWorld
     {
         if (!cell)
             throw std::runtime_error("copyObjectToCell(): cannot copy object to null cell");
+        if (!Misc::usable3(pos.asVec3())) // finding 1513: before it is made, so nothing is lost
+            throw std::runtime_error("copyObjectToCell(): Refused, not a number: the place");
         if (cell->isExterior())
         {
             const ESM::ExteriorCellLocation index
@@ -2131,6 +2135,8 @@ namespace MWWorld
     {
         if (!cell)
             throw std::runtime_error("moveObjectToCell(): cannot move object to null cell");
+        if (!Misc::usable3(pos.asVec3())) // finding 1513: before it leaves its owner, so nothing is lost
+            throw std::runtime_error("moveObjectToCell(): Refused, not a number: the place");
         if (cell->isExterior())
         {
             const ESM::ExteriorCellLocation index

@@ -24,6 +24,7 @@
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/crosstiming.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -249,6 +250,11 @@ namespace
             Log(Debug::Warning) << "Warning: Tried to add " << ptr.getCellRef().getRefId() << " to the scene twice";
             return;
         }
+
+        // Finding 1513: whatever is put into the scene comes through here. One thing with a place or a size that is
+        // not a number makes the whole scene infinite (findings 1398, 1511). Both callers say it and go on without it.
+        if (!Misc::usable3(ptr.getRefData().getPosition().asVec3()) || !Misc::usable(ptr.getCellRef().getScale()))
+            throw std::runtime_error("Refused, not a number: its place or its size");
 
         const Misc::CrossTiming::Scope crossBody(
             ptr.getClass().isActor() ? Misc::CrossTiming::Act : Misc::CrossTiming::Obj); // OT3-2405

@@ -8,6 +8,7 @@
 #include <components/lua/utilpackage.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/mathutil.hpp>
+#include <components/misc/notanumber.hpp>
 
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
@@ -529,6 +530,9 @@ namespace MWLua
                 };
                 objectT["teleport"] = [removeFn, context](const GObject& object, const sol::object& cellOrName,
                                           const osg::Vec3f& pos, const sol::object& options) {
+                    // Finding 1513: said to the script that asks, before the thing is taken from where it is.
+                    if (!Misc::usable3(pos))
+                        throw std::runtime_error("teleport: Refused, not a number: the place");
                     MWWorld::CellStore* cell = findCell(cellOrName, pos);
                     MWWorld::Ptr ptr = object.ptr();
                     int count = ptr.getCellRef().getCount();
