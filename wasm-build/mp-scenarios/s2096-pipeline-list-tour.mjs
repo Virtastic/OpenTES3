@@ -64,9 +64,12 @@ const ACTS = {
     }
     await c.cmd('stance:none');
   },
-  spell: async (ctx, c) => {
-    await c.cmd('learnspell:fire bite'); await c.cmd('setskill:destruction:65'); await c.cmd('stance:spell'); await ctx.sleep(1_500);
-    for (let i = 0; i < 3; i++) { await c.cmd('press:500'); await ctx.sleep(2_000); }
+  spell: async (ctx, c) => { // a bolt; then an effect on oneself (additive, a moving texture): no mesh in the tour's places has that kind
+    await c.cmd('stance:spell');
+    for (const [id, school] of [['fire bite', 'destruction'], ['hearth heal', 'restoration']]) {
+      await c.cmd(`learnspell:${id}`); await c.cmd(`setskill:${school}:65`); await c.cmd('setmp:40'); await ctx.sleep(1_500);
+      for (let i = 0; i < 3; i++) { await c.cmd('press:500'); await ctx.sleep(2_000); }
+    }
     await c.cmd('stance:none');
   },
   // OT3-2475: ghosts have two states of their own near by (the first 8 in view), another for the ones after them.
