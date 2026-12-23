@@ -1494,9 +1494,15 @@ return guard.script(waking({
                 local skill = core.stats.Skill.records[eff.school]
                 local snd = skill and skill.school and skill.school.castSound
                 core.sound.playSound3d((snd and snd ~= '' and snd) or (eff.school .. ' cast'), self)
-                local static = types.Static.record(eff.castStatic ~= '' and eff.castStatic or 'VFX_DefaultCast')
-                if static and static.model then
-                    anim.addVfx(self, static.model, { vfxId = eff.id, particleTextureOverride = eff.particle })
+                -- OT3-2681: all of its pictures and the glow on both hands (a rat has none). Only the first
+                -- effect's picture was shown.
+                for _, p in ipairs(EffectFx.castPictures(spell.effects, function(id)
+                    local static = types.Static.record(id)
+                    return static and static.model
+                end)) do
+                    if not p.bone or anim.hasBone(self, p.bone) then
+                        anim.addVfx(self, p.model, { vfxId = p.id, boneName = p.bone, particleTextureOverride = p.particle })
+                    end
                 end
             end)
         end,

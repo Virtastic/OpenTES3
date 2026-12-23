@@ -123,6 +123,30 @@ function M.idsAt(rec, indexes)
     return out
 end
 
+-- OT3-2681: WHAT A CAST SHOWS ON ITS CASTER, as CastSpell::playSpellCastingEffects and character.cpp do: every
+-- casting picture among the spell's effects once, and on both hands a glow in the colour of the LAST effect.
+-- modelOf(id) is the model of a static. A list of { model, id, particle, bone }.
+M.HANDS = { 'Bip01 L Hand', 'Bip01 R Hand' }
+function M.castPictures(effects, modelOf)
+    local out, seen, last = {}, {}, nil
+    for _, e in ipairs(effects or {}) do
+        local eff = e.effect
+        if eff then
+            last = eff
+            local model = modelOf(eff.castStatic and eff.castStatic ~= '' and eff.castStatic or 'VFX_DefaultCast')
+            if model and not seen[model] then
+                seen[model] = true
+                out[#out + 1] = { model = model, id = eff.id, particle = eff.particle }
+            end
+        end
+    end
+    local hands = last and modelOf('VFX_Hands')
+    for _, bone in ipairs(hands and M.HANDS or {}) do
+        out[#out + 1] = { model = hands, id = '', particle = last.particle, bone = bone }
+    end
+    return out
+end
+
 -- How long a glow of the effects at `indexes` may show: the longest duration plus the margin,
 -- capped; TTL_MAX when no duration is known.
 function M.ttlOf(rec, indexes)

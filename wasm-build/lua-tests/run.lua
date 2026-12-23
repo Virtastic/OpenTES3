@@ -36005,6 +36005,27 @@ do
   cast({ actorKey = 'o:atronach' }, { spellId = 'ball', kind = 'spell' })
   check('finding 538: a creature with no casting gesture casts with an attack', table.concat(groupPlayed, ',') == 'attack2', table.concat(groupPlayed, ','))
   package.loaded['openmw.types'].Creature, an.playBlended = nil, plain
+  -- OT3-2681: every casting picture once, and both hands in the colour of the last effect.
+  do
+    local recs, ty = package.loaded['openmw.core'].magic.spells.records, package.loaded['openmw.types']
+    local eff = function(id, pic) return { range = 0, effect = { id = id, school = 'destruction', castStatic = pic, particle = id .. '.tga' } } end
+    recs.mixed = { effects = { eff('fire', 'cast_fire'), eff('burn', 'cast_fire'), eff('mend', 'cast_mend'), eff('plain', '') } }
+    local shown, bones, recordWas, vfxWas = {}, true, ty.Static.record, an.addVfx
+    ty.Static.record = function(id) return { model = id } end
+    an.hasBone = function() return bones end
+    an.addVfx = function(_, model, o) shown[#shown + 1] = (o.boneName and o.boneName .. ':' or '') .. model .. '/' .. o.particleTextureOverride end
+    cast({ playerId = 7 }, { spellId = 'mixed', kind = 'spell' })
+    local body = 'cast_fire/fire.tga, cast_mend/mend.tga, VFX_DefaultCast/plain.tga'
+    check('OT3-2681: a friend\'s cast: each picture once, and both hands glow in the last effect\'s colour', table.concat(shown, ', ')
+      == body .. ', Bip01 L Hand:VFX_Hands/plain.tga, Bip01 R Hand:VFX_Hands/plain.tga', table.concat(shown, ', '))
+    shown, bones = {}, false
+    cast({ actorKey = 'o:rat' }, { spellId = 'mixed', kind = 'spell' })
+    check('OT3-2681: ...a caster with no hands shows the pictures alone', table.concat(shown, ', ') == body, table.concat(shown, ', '))
+    shown = {}
+    cast({ playerId = 7 }, { spellId = 'a_scroll', kind = 'enchant' })
+    check('OT3-2681: control: a scroll shows none, as on their own screen', #shown == 0, table.concat(shown, ', '))
+    ty.Static.record, an.addVfx = recordWas, vfxWas
+  end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
   check('finding 534: the relay says whether it was a spell or an item', cb:find("kind = data.kind })", 1, true) ~= nil)
