@@ -130,6 +130,9 @@ test('medium for the release notes: haze by day and moonlight by night, two boot
   const near = m.lightPlan(['laptop', 'laptopshadow']);
   assert.deepEqual(near.boots.map((b: Any) => b.name), ['laptop', 'laptopnear', 'midnote']);
   assert.equal(near.boots[1].query, `${near.boots[0].query}&shadowdist=3072`, 'the shadow distance alone');
+  const both = m.lightPlan(['laptopboth']).boots;
+  assert.deepEqual(both.map((b: Any) => [b.query, [...b.views].sort()]), ['0', '1'].map((v) =>
+    [near.boots[0].query.replace('&suncap=1', '') + `&suncap=${v}&daycolour=${v}`, ['balmora-noon', 'skaal-noon']]), 'the sun cap and the colours, both off and both on, on the laptop of above');
   assert.deepEqual(three.boots[0].views, ['balmora-noon', 'balmora-moon', 'hill-morning', 'tomb-hall']);
 });
 

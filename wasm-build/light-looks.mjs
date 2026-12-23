@@ -164,6 +164,9 @@ export const BOOTS = {
     cfg: { 'Fog/web aerial haze': 'true', 'Shaders/web sun cap': 'true', 'Shaders/web moon light': 'true', 'Camera/viewing distance': '12288.0', 'Shadows/maximum shadow map distance': '4096' } },
   laptopnear: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0&suncap=1&shadowdist=3072',
     cfg: { 'Camera/viewing distance': '12288.0', 'Shadows/maximum shadow map distance': '3072' } },
+  // The sun cap AND the stronger colours, both in the release of 2026-12-25 (the maintainer, 12-23): the two were never in one picture.
+  laptopplain: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0&suncap=0&daycolour=0', cfg: { 'Shaders/web sun cap': null, 'Post Processing/web day colour': null } },
+  laptopboth: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0&suncap=1&daycolour=1', cfg: { 'Shaders/web sun cap': 'true', 'Post Processing/web day colour': 'true' } },
   // Medium as a player gets it, and without the haze and the moon's light (main, 2026-12-23: no picture of medium was there for the release notes).
   midbare: { query: '&tier=mid&wet=0&wind=0&volfog=0&moonlight=0', cfg: { 'Fog/web aerial haze': 'false', 'Shaders/web moon light': null } },
   midnote: { query: '&tier=mid&wet=0&wind=0', cfg: { 'Fog/web aerial haze': 'true', 'Shaders/web moon light': 'true' } },
@@ -223,6 +226,8 @@ export const LOOKS = [
     what: 'the same two at 1:00', look: 'On the laptop too the shadows point away from the moon one sees.' },
   { name: 'laptopshadow', ticket: 'OT3-3353', on: false, asked: true, a: 'laptop', b: 'laptopnear', views: ['balmora-afternoon', 'balmora-long', 'balmora-over'],
     what: 'laptop: shadows to 44 m, not 58 m (?shadowdist=3072)', look: 'Finer edges near by. What is lost: the shadows between 44 and 58 m. Does a line show where they end?' },
+  { name: 'laptopboth', ticket: 'OT3-2456', on: false, asked: true, a: 'laptopplain', b: 'laptopboth', views: ['balmora-noon', 'skaal-noon'],
+    what: 'laptop: the sun cap and the stronger colours together (?suncap=0|1&daycolour=0|1)', look: 'Snow and pale walls keep their texture, the sky is bluer, moss greener. Is anything too dark, or any colour too loud?' },
   // `cost`: every look at once, only when asked for by name; three windows of the GPU's clock a view (medianPerf).
   ...['high', 'mid', 'low'].map((t) => ({ name: `all-${t}`, ticket: 'OT3-1065', on: true, cost: true, a: `${t}live`, b: `${t}all`, views: ['hill-noon', 'balmora-noon', 'mages'],
     what: `${t}: every look of the release against the looks of the live build`, look: 'Read the times: the limit for all looks together is 2 ms a frame on high, 1 on mid, none on low.' })),
