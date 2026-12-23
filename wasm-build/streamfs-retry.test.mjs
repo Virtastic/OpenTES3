@@ -336,7 +336,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
 {
   const src3 = body.slice(0, body.indexOf('onmessage = async'));
   const mk = (caches, fetchImpl) => new Function('fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'caches', 'postMessage', 'Response',
-    src3 + '; return readChunk;')(fetchImpl, AbortController, setTimeout, clearTimeout, caches, () => {}, Response);
+    'let ctrl = null; ' + src3 + '; return readChunk;')(fetchImpl, AbortController, setTimeout, clearTimeout, caches, () => {}, Response);
   const bytes = (v) => ({ body: new Blob([new Uint8Array([v, v])]).stream() });
   const later = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
   let fetches = 0;

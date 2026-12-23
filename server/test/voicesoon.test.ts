@@ -52,7 +52,7 @@ const LINE = 'sound/vo/d/m/hlo_dm001.mp3';
 const offs = (m: Msg) => m.soon.map((r: Msg) => r.start);
 /** The worker's answer: each wanted chunk's bytes, then the end. */
 function give(p: ReturnType<typeof page>, m: Msg) {
-  for (const s of offs(m)) p.reply({ soon: m.id, s, buf: new Uint8Array(4) });
+  for (const r of m.soon) p.reply({ soon: m.id, s: r.start, buf: new Uint8Array(r.end - r.start) }); // their real size: the memory is counted in bytes
   p.reply({ soon: m.id, end: true, ok: true });
 }
 
@@ -172,4 +172,20 @@ test('the worker: a sound the prefetch is already fetching is not downloaded twi
   await l.wait(20_000);
   assert.equal(l.requests.length, 1);
   assert.equal(l.said.find((d) => d.soon === 3 && d.end)?.ok, true);
+});
+
+// Finding 1668: the memory was counted in pieces, so a voice of 17 KB took the room of 2 MB of the world.
+test('1668: new voices do not push the world out of a small memory, and the limit still holds', { skip }, () => {
+  const p = page('?lru=8');
+  const files: [string, number][] = [['music/world.mp3', 6 * CHUNK], ['music/more.mp3', 5 * CHUNK]]; // the first stands for six pieces of an archive
+  for (let i = 0; i < 12; i++) files.push([`sound/vo/d/m/hit_dm${100 + i}.mp3`, 17_000]);
+  for (const [path, size] of files) p.mount(path, size);
+  const hear = (path: string) => { assert.equal(p.SF.soon(path), 0); give(p, p.sent[p.sent.length - 1]!); assert.equal(p.SF.soon(path), 1); };
+  hear('music/world.mp3');
+  for (const [path] of files.slice(2)) hear(path);
+  assert.equal(p.SF.soon('music/world.mp3'), 1, 'all six pieces are still in memory');
+  assert.equal(p.SF.stats().cached, 7, 'six pieces and 0.2 MB of voices');
+  hear('music/more.mp3');
+  assert.ok(p.SF.stats().cached <= 8, `${p.SF.stats().cached} pieces held, 8 allowed`);
+  assert.equal(p.SF.soon('music/world.mp3'), 0, 'the oldest pieces went');
 });

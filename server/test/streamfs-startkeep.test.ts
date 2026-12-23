@@ -30,7 +30,7 @@ function page(keep: number) {
       else if (m.gen) {
         Atomics.store(ctrl, 5, m.gen);
         if (m.own) Atomics.store(new Int32Array(m.own, 0, 8), 0, 1); // into the read's own buffer (OT3-2209): whole
-        else { ctrl[1] = 16; Atomics.store(ctrl, 0, m.gen); }
+        else { ctrl[1] = m.end - m.start; Atomics.store(ctrl, 0, m.gen); }
       }
     }
   }
@@ -51,7 +51,7 @@ function page(keep: number) {
     for (const [n, c] of Object.entries(content)) { SF.mount('/mwdata/' + n, 'mwdata/' + n, c * CHUNK); items.push({ path: '/mwdata/' + n }); }
     for (let i = 0; i < loose; i++) { SF.mount(`/mwdata/step${i}.wav`, `mwdata/step${i}.wav`, 9000); items.push({ path: `/mwdata/step${i}.wav` }); }
     const done = SF.preload(items);
-    ask.preload.forEach((f: any, fi: number) => { for (let s = 0; s < f.size; s += CHUNK) worker.onmessage({ data: { preload: ask.id, fi, s, buf: new Uint8Array(16) } }); });
+    ask.preload.forEach((f: any, fi: number) => { for (let s = 0; s < f.size; s += CHUNK) worker.onmessage({ data: { preload: ask.id, fi, s, buf: new Uint8Array(Math.min(CHUNK, f.size - s)) } }); });
     worker.onmessage({ data: { preload: ask.id, end: true } });
     await done;
   };
@@ -98,7 +98,7 @@ test('finding 925: a device with room keeps what it kept, and content files too 
   roomy.pass(RETAIL); roomy.pass(RETAIL);
   assert.equal(roomy.SF.stats().misses, 0);
   roomy.SF.started();
-  assert.equal(roomy.SF.stats().cached, 110, 'nothing is thrown away');
+  assert.equal(roomy.SF.stats().cached, 51, 'nothing is thrown away: 50 pieces and 0.5 MB of steps (finding 1668: by their bytes)');
   const big = page(48);
   await big.start({ ...RETAIL, 'Rebuilt.esm': 120 }, 0);
   assert.ok(big.SF.stats().cached <= 48, `${big.SF.stats().cached} pieces: half of them kept would help neither pass`);

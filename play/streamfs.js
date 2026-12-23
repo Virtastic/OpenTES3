@@ -80,18 +80,21 @@
   // ?part=0 = off, ?part=128|256|1024 (KB) for one boot, on any tier. Parts lie in S.cache under their piece's key + '/n'.
   const PART_SET = /[?&]part=(\d+)/.exec(_q), PART_KB = PART_SET ? +PART_SET[1] : 512;
   const PART = [128, 256, 512, 1024].includes(PART_KB) && PART_KB * 1024 < CHUNK && CHUNK % (PART_KB * 1024) === 0 ? PART_KB * 1024 : 0;
-  const heldPieces = () => S.cache.size - S.parts * (1 - PART / CHUNK); // in pieces of CHUNK
+  // Finding 1668: by their bytes. A voice of 17 KB counted as a whole piece, so with 48 of them every new voice, step or
+  // blow threw 2 MB of the world out, and the game stood still to read them back.
+  const heldPieces = () => S.held / CHUNK; // in pieces of CHUNK
+  const hold = (k, buf) => { const was = S.cache.get(k); S.held += buf.byteLength - (was ? was.byteLength : 0); S.cache.set(k, buf); };
   const evict = () => { // the oldest
     while (heldPieces() > lruMax()) {
       const k = S.cache.keys().next().value;
-      S.cache.delete(k); if (/\/\d+$/.test(k)) S.parts--;
+      S.held -= S.cache.get(k).byteLength; S.cache.delete(k);
       ST.evictions++;
     }
   };
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { parts: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, later: [], idle: [], idleEnd: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
+  const S = { held: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, later: [], idle: [], idleEnd: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -1247,7 +1250,7 @@
     const from = Atomics.load(s.hd, 1);
     return hi <= Atomics.load(s.hd, 3) || (from > 0 && lo >= from && hi <= Atomics.load(s.hd, 2));
   };
-  function keepChunk(cacheKey, chunk) { S.cache.set(cacheKey, chunk); evict(); }
+  function keepChunk(cacheKey, chunk) { hold(cacheKey, chunk); evict(); }
   function biteFailed(s) {
     s.key = null;
     ST.biteFail = (ST.biteFail || 0) + 1;
@@ -1555,7 +1558,7 @@
     missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, whole.slice(0, whole.lastIndexOf(':')), start, n, S.pfSeen.has(whole) ? 1 : 0]);
     if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
     S.lastMiss = null; // no walk through the file for the network's read-ahead to follow
-    S.cache.set(key, part); S.parts++; evict();
+    hold(key, part); evict();
     return part;
   }
 
@@ -2054,7 +2057,7 @@
         // Into the LRU in arrival order while it has room (the content files come first in `items`),
         // under the key readSync looks up. What does not fit stays in the store.
         S.preloads.set(id, (d) => {
-          if (d.buf && heldPieces() < lruMax() - 8) { S.cache.set(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
+          if (d.buf && heldPieces() < lruMax() - 8) { hold(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
           delete d.buf;
           if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { contentLast(files); clearTimeout(timer); end(d); } });
         tell({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
@@ -2089,7 +2092,7 @@
       const id = ++S.nextId;
       S.preloads.set(id, (d) => {
         if (d.buf) {
-          S.cache.set(key + ':' + d.s, d.buf);
+          hold(key + ':' + d.s, d.buf);
           evict();
         }
         if (!d.end) return;
@@ -2190,7 +2193,7 @@
      *  the browser's next collection. A page the browser brings back reads what it needs again. */
     release() {
       const held = [...S.cache.values()];
-      S.cache.clear(); S.parts = 0;
+      S.cache.clear(); S.held = 0;
       for (const s of S.slots) if (s.key) tell({ bite: s.gen, drop: 1 });
       S.slots = [];
       if (S.worker) {
