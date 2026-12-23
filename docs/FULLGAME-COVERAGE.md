@@ -274,22 +274,27 @@ In the morning's run: friends 737, 15, 18 and 2 defects (fg_rathunt 100, co_13 2
 (the tip of 08:28 UTC with `questcrowd.ts` of `7ddf55ea0`), tables scanned from the same state, script classes on, no other players. The six rows
 finding 2094 changed later that morning (`44b30227c`) are not in it.
 
-One character plays each plan alone, and then again while four strangers are at it: at each step a stranger takes the same quest and goes to that
+One character plays each plan alone, and then again while four strangers are at it; then two characters who are no party play it side by side, both ways too: at each step a stranger takes the same quest and goes to that
 place, talks to the same person, or strikes the same victim.
 
 | | plans | ended |
 |---|---|---|
-| Alone | 750 | 750 |
-| With the four strangers | 750 | 750 |
+| One character alone | 750 | 750 |
+| One character with the four strangers | 750 | 750 |
+| Two strangers side by side on the same plan, nobody else | 750 | 750 (both of them) |
+| The same two with the four strangers | 750 | 750 (both of them) |
 
-- **Finished differently: 0. Leaks between characters: 0.** The strangers landed 777 blows that killed (788 more met nobody they could strike) and had
-  357 conversations (39 more did not come about).
-- **Time:** 1,293 s with the strangers, 1,272 s alone, added over all plans (shortened waits; no measure of the game's own pace).
-- **Played in ten pieces of 75. Nine are plain passes. The tool marks the tenth NOT A RESULT:** all its 75 plans ended, but the machine's test memory was
+- **Finished differently: 0. Leaks between characters: 0.** Around the one character the strangers landed 777 blows that killed (788 more met nobody they
+  could strike) and had 357 conversations (39 more did not come about); around the two, 862 (2212) and 726 (58).
+- **Time,** added over all plans, with the strangers and without them: one character 1,293 s and 1,272 s, two side by side 3,501 s and 3,390 s (shortened
+  waits; no measure of the game's own pace).
+- **One character: ten pieces of 75. Nine are plain passes. The tool marks the tenth NOT A RESULT:** all its 75 plans ended, but the machine's test memory was
   full and held the connections back (answers after 2 s while the server's loop was never held up for more than 0.27 s). That can stop a plan and
   cannot finish one, so its plans are counted here; its seconds say nothing.
-- **Command:** `bots/questcrowd.ts --all --part 1/10 --bots 0 --rivals 4 --modes solo` (`server/bots/README.md`), 1/10 to 10/10.
-- **Not covered:** 100 and 200 players around the plans, and two characters side by side among the strangers, for all plans.
+- **Two side by side: fifteen pieces of 50, all plain passes.** In the first the machine held the connections back for up to 1.9 s, so its seconds say nothing.
+  Pieces 8 to 15 were played in the afternoon on the same state as the first seven.
+- **Command:** `bots/questcrowd.ts --all --part 1/10 --bots 0 --rivals 4 --modes solo` (`server/bots/README.md`), 1/10 to 10/10; `--part 1/15 --modes pair` to 15/15.
+- **Not covered:** 100 and 200 players around the plans.
 
 ### The same in the original
 
