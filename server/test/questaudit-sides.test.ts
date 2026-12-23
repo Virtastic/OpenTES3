@@ -260,3 +260,21 @@ test('finding 1289: two of Carnius\'s people on the same job share Falco\'s deat
     assert.equal(table.storyGoesOnWith('falco galenus', his, [{ co_choice: 50, co_12a: 30 }]), true, `Falco's man at ${JSON.stringify(his)}`);
   }
 });
+
+// Finding 1164: the leader murders, by nobody's word, somebody the leader's quest had come to. The friend beside them has not begun it.
+// [who dies, the quest, the leader's stage]
+const NOT_YET: [string, string, number][] = [
+  ['hassour zainsubani', 'a1_11_zainsubaniinformant', 5], ['alvela saram', 'a2_4_milogone', 5], ['widow vabdas', 'il_widowland', 10], ['sottilde', 'fg_sottilde', 10],
+  ['jeanne', 'eb_bone', 50], ['balur salvu', 'ic1_marshmerrow', 5], ['alvan llarys', 'ms_thief', 10], ['dinara othrelas', 'tg_redorancookbook', 10],
+];
+test('finding 1164: a murder nobody asked for leaves the dead to a friend who has not begun the quest they are in, whether they open it or come later', { skip }, async () => {
+  const { t, table } = await data();
+  const rows = (who: string, q: string): string => JSON.stringify((t.talk[who] ?? []).filter((r: any) => r[0] === q));
+  const lost = NOT_YET.filter(([who, q, at]) => !table.storyGoesOnWith(who, {}, [{ [q]: at }])).map(([who, q]) => `${who}: lost to ${q} ${rows(who, q)}`);
+  assert.deepEqual(lost, []);
+  // Friends on that quest together still share it, and so does a friend who has finished it.
+  const kept = NOT_YET.filter(([who, q, at]) => table.storyGoesOnWith(who, { [q]: at }, [{ [q]: at }])).map(([who, q]) => `${who}: not shared at ${q}`);
+  assert.deepEqual(kept, []);
+  // Somebody whose death a quest has a use for is judged as before: Krish, above, and Brandr.
+  assert.equal(table.storyGoesOnWith('brandr', {}, [{ bm_missionary: 10 }]), false);
+});

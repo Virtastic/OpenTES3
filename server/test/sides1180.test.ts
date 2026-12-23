@@ -141,6 +141,16 @@ test('finding 1180: a kill no quest asked for: a body with a quest item is share
   assert.equal(counted(c), true, 'Cyra came for the same thing');
 });
 
+test('finding 1164: a murder nobody asked for: somebody a quest comes to later stays with a friend who has not begun it', async (t) => {
+  const w = await groupWorld(t, {}, {}, { ...TABLES, 'story-kills.json': {}, 'story-talk.json': { boss: [['tg_job', 10, 99]] } }); // another gives the job
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra');
+  w.party(a, b, c);
+  await journal(a, 'tg_job', 10);
+  await journal(c, 'tg_job', 10); // on it together with the murderer: shared, as before
+  await kill(w, a);
+  assert.deepEqual([a, b, c].map((f) => counted(f)), [true, false, true]);
+});
+
 // OT3-1063 finding 1240: findings 630, 693 and 1180 on one body. The thug's fight of the same fork runs on, so the first
 // death is only noted, not written; the boss's own script stands him up again and Brannoc strikes this time.
 test('finding 1240: who stood by at the first death and struck at the second has killed him for good', async (t) => {
