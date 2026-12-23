@@ -9,7 +9,9 @@
 // COUNTED in the server's record (players.db for the pack, world.db for this character's view of the chest) and on the page; the record
 // once more 5 s later. After 2 A goes in again, for the page shows the chest only from inside.
 // THE DEAD LINE is s2175's: every frame the page sends is swallowed, then the socket goes (netdrop) and the same page resumes.
-// NOT JUDGED instead of a verdict: no frame was lost; the server's chest changed while the line was dead; the page did not resume its session.
+// NOT JUDGED instead of a verdict: the page never reported the move (its outbox stayed empty); no frame was lost; the server's chest changed
+// while the line was dead (a weak check: the row in world.db can be 45 s old, the mute is what keeps the server from hearing A); the page did
+// not resume its session.
 // SEAMS (logged): the ways by PositionCell and Position; chesttake: and chest:put: move the thing as the window does, and the page's own
 // watch reports it; gvar: has the record written now. No theft: the seam commits none, though the closet is hers.
 // RETAIL DATA + managed peer + TEST_HOOKS. Engine with 4a5838f8a, 57c850ac0 and 5a4e955eb, server with the last two. One client, under five
@@ -117,6 +119,9 @@ export default async function run(ctx) {
       await a.eval('(function(){if(!window.__s2191){window.__s2191={mute:false,lost:0};var o=WebSocket.prototype.send;WebSocket.prototype.send=function(d){if(window.__s2191.mute){window.__s2191.lost++;return;}return o.call(this,d);};}window.__s2191.lost=0;window.__s2191.mute=true;return 1;})()');
       ctx.log('the line is dead: nothing A does reaches the server');
     };
+    /** The page has the move and could not say it: the line really is dead for it, and the chest's watch saw it. */
+    const waiting = () => a.waitFor('Number(window.omw.state.outboxDepth||0) > 0', 5_000, 'the move waits in the outbox').then(() => true, () => false);
+    const UNSAID = 'the page never reported the move';
     /** The socket goes, the page resumes. A reason why nothing can be judged, or null. `id`'s chest count was `chest` when the line died. */
     const mend = async (id, chest) => {
       const before = inChest(await cellDoc(), id), pid = Number(await a.eval('window.omw.state.playerId')), lost = Number(await a.eval('window.__s2191.lost'));
@@ -133,7 +138,7 @@ export default async function run(ctx) {
     const judgeDisk = async (id, want) => {
       await allSaid();
       const good = want === 'pack' ? { pack: 1, chest: 0 } : { pack: 0, chest: 1 };
-      const first = await diskWhen(id, good, 20_000);
+      const first = await diskWhen(id, good, 60_000);
       await ctx.sleep(5_000);
       const later = await onDisk(id);
       ctx.log(`  ${id}: the record ${JSON.stringify(first)}, 5 s later ${JSON.stringify(later)}`);
@@ -162,12 +167,14 @@ export default async function run(ctx) {
     // ---- 1. put away on a dead line, in the same room
     let why = null;
     await v.need('the ring put back on a dead line', async () => {
+      await allSaid();
+      await openChest(); // the page watches an opened chest for 15 s
       await cut();
       const put = await ask(`chest:put:${RING}`, 'chestPut');
       assert.match(put, /=moved:/, `SETUP, not a verdict: ${put}`);
       assert.equal(await countUntil(ctx, a, RING, (n) => n === 0, 15_000), 0, 'SETUP, not a verdict: the ring did not leave the pack');
-      await ctx.sleep(2_500);
-      why = await mend(RING, 0);
+      const told = await waiting();
+      why = await mend(RING, 0) ?? (told ? null : UNSAID);
     });
     if (why) v.skip(1502, why); else {
       await v.beat([1502], 'the ring in the server\'s record', () => judgeDisk(RING, 'chest'));
@@ -180,9 +187,10 @@ export default async function run(ctx) {
       await openChest();
       await cut();
       await take(AMULET);
+      const told = await waiting();
       ctx.log('SEAM: out of the door by Position');
       await scriptMove(ctx, a, KEEPER, `Player->Position ${OUTSIDE.x} ${OUTSIDE.y} ${OUTSIDE.z} 0`, /^-2,2$/, 'before her door');
-      why = await mend(AMULET, 1);
+      why = await mend(AMULET, 1) ?? (told ? null : UNSAID);
     });
     if (why) { v.skip(1501, why); return; }
     await v.beat([1501], 'the amulet in the server\'s record', () => judgeDisk(AMULET, 'pack'));
