@@ -219,6 +219,23 @@ test('2046: Play says what stopped it in a sentence, and what is closed for work
     assert.deepEqual(await play(error ? 500 : 400, { error }), ['Could not open the world', 'Something went wrong on the server. Try again in a minute.'], String(error));
 });
 
+// Finding 2049: a newcomer's first character is made by itself. When the server could not, nothing was selected and Play stayed grey.
+test('2049: when the first character could not be made, Play makes it at the next press', opts, async () => {
+  for (const bad of [{ status: 500, body: { ok: false, error: 'internal' } }, { status: 429, body: { ok: false, error: 'Too many changes; wait a minute and try again.' } }, 'hang'] as Answer[]) {
+    const p = page(SIGNED_IN, { 'GET /auth/characters': { body: { max: 8, characters: [] } }, 'POST /auth/characters': bad }); await p.settle();
+    assert.match(p.$('cs-note').textContent, /ry again/);
+    assert.equal(p.$('cs-play').disabled, false, 'there is a next press'); assert.equal(p.$('cs-play').textContent, 'Create character');
+    p.answers['POST /auth/characters'] = { body: { ok: true, character: { id: 'c9', name: 'New character', needsChargen: true } } };
+    p.$('cs-play').click(); await p.settle();
+    assert.match(p.went.join(), /^index\.html#.*mpchar=c9.*mpnew=1/);
+  }
+});
+test('2049: the first character is still made once, also when Play is pressed meanwhile', opts, async () => {
+  const p = page(SIGNED_IN, { 'GET /auth/characters': { body: { max: 8, characters: [] } }, 'POST /auth/characters': { body: { ok: true, character: { id: 'c9', needsChargen: true } } } });
+  for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); if (!p.$('cs-play').disabled) p.$('cs-play').click(); }
+  assert.equal(p.calls.filter((c) => c === 'POST /auth/characters').length, 1);
+});
+
 // Finding 2048: every row was a stop for Tab and a stop selects, so on the way to Play it ended on "New character", and Play made one.
 test('2048: Tab stops at the selected character alone; Play stays theirs', opts, async () => {
   const p = page(AGAIN, { 'GET /auth/characters': { body: { max: 8, characters: [1, 2, 3].map((i) => ({ id: `c${i}`, name: `N${i}`, level: i, lastPlayedAt: i === 2 ? 9 : 1 })) } } }); await p.settle();

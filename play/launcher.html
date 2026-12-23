@@ -835,7 +835,8 @@
        // Finding 2048: the keyboard starts on the selected row (Enter plays); it started nowhere, a page of Tabs away.
        if (first && (!document.activeElement || document.activeElement === document.body)) first.focus({ preventScroll: true });
        if (chars.length === 0) { if (again) { select(nt, showCreate, 'Create character'); nt.focus(); }
-         else showCreate(); }
+         // Finding 2049: selected first: when this one could not be made, nothing was, and Play stayed grey for good.
+         else { select(nt, showCreate, 'Create character'); showCreate(); } }
      }
      // OT3-395: the data-rights buttons. Export fetches with the Bearer header (a plain link
      // cannot carry it) and saves the JSON; delete is typed-confirm and permanent.
