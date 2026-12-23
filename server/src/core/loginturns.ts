@@ -5,18 +5,20 @@
 // arrived ran one behind the other before a single other message was read: 200 of them stopped the world for whoever was
 // inside for 4 to 16 s. They take turns now, in the order they came; between two of them the loop serves everybody else.
 // The whole crowd is in no later. A login on its own waits for nothing but the end of the current pass.
+import { guardedImmediate } from './beat';
+
 const waiting: (() => void)[] = [];
 let going = false;
 
 function next(): void {
   waiting.shift()?.();
-  if (waiting.length > 0) setImmediate(next); else going = false;
+  if (waiting.length > 0) guardedImmediate('loginTurn', next); else going = false;
 }
 
 /** Resolves when it is this login's turn. */
 export function loginTurn(): Promise<void> {
   return new Promise((ok) => {
     waiting.push(ok);
-    if (!going) { going = true; setImmediate(next); }
+    if (!going) { going = true; guardedImmediate('loginTurn', next); }
   });
 }

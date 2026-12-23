@@ -2639,7 +2639,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     doc: (p) => playerStore.getCached(p.charId),
     busy: (p) => (downed?.isDowned(p.id) ?? false) || deathWait.isWaiting(p.id) || quests.talkingOrJustTalked(p.id),
     move: (p, at) => sendTeleport(p, at.cellKey, at),
-    after: (fn) => { setTimeout(fn, 8_000).unref(); },
+    after: (fn) => { guardedTimeout('questReturn', fn, 8_000).unref(); },
   });
   const stuckTick = guardedInterval('stuck', () => stuck.sweep(), 1_000);
   stuckTick.unref?.();
