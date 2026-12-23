@@ -17,6 +17,7 @@
 
 #include "../mwmp/puppets.hpp"
 
+#include "interpretercontext.hpp"
 #include "ref.hpp"
 
 namespace MWScript
@@ -83,7 +84,8 @@ namespace MWScript
         public:
             void execute(Interpreter::Runtime& runtime) override
             {
-                runtime.push(MWBase::Environment::get().getWindowManager()->readPressedButton());
+                const auto& context = static_cast<const InterpreterContext&>(runtime.getContext());
+                runtime.push(MWBase::Environment::get().getWindowManager()->readScriptAnswer(context.getAsker()));
             }
         };
 

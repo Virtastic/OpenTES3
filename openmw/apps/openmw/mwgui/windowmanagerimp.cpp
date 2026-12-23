@@ -911,6 +911,18 @@ namespace MWGui
         return mMessageBoxManager->readPressedButton();
     }
 
+    void WindowManager::scriptQuestion(
+        std::string_view message, const std::vector<std::string>& buttons, std::string_view asker)
+    {
+        mMessageBoxManager->createInteractiveMessageBox(message, buttons, false, -1, asker);
+        updateVisible();
+    }
+
+    int WindowManager::readScriptAnswer(std::string_view asker)
+    {
+        return mMessageBoxManager->readPressedButton(asker);
+    }
+
     bool WindowManager::describeInteractiveMessageBox(std::string& text, std::vector<std::string>& buttons) const
     {
         const InteractiveMessageBox* box

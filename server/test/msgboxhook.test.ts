@@ -28,7 +28,7 @@ function testHookRegions(src: string): string {
 
 test('a script MessageBox with buttons is the non-blocking interactive box GetButtonPressed reads', opts, () => {
   const ctx = read(files.script);
-  srcMatch(ctx, /else\s+MWBase::Environment::get\(\)\.getWindowManager\(\)->interactiveMessageBox\(message, buttons\);/);
+  srcMatch(ctx, /else\s+MWBase::Environment::get\(\)\.getWindowManager\(\)->scriptQuestion\(message, buttons, getAsker\(\)\);/);
 });
 
 test('the accessors exist only in test builds', opts, () => {

@@ -288,6 +288,15 @@ namespace MWBase
         /// (->MessageBoxmanager->InteractiveMessageBox)
         virtual int readPressedButton() = 0;
 
+        /// Finding 2111: a script's MessageBox with buttons, and GetButtonPressed of that script. \a asker names the script
+        /// and its object (MWGui::ScriptQuestions), empty when the script never reads the answer.
+        virtual void scriptQuestion(
+            std::string_view message, const std::vector<std::string>& buttons, std::string_view /*asker*/)
+        {
+            interactiveMessageBox(message, buttons);
+        }
+        virtual int readScriptAnswer(std::string_view /*asker*/) { return readPressedButton(); }
+
         /// OT3-995: the interactive message box on screen (a script's MessageBox "..." "Ok"), for the
         /// touch overlay's answer buttons: its text and its buttons' captions, in the order
         /// GetButtonPressed numbers them. False when none is up or it is already answered.

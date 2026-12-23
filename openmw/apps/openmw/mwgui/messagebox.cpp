@@ -46,6 +46,7 @@ namespace MWGui
         mStaticMessageBox = nullptr;
 
         mLastButtonPressed = -1;
+        mQuestions.clear();
     }
 
     void MessageBoxManager::resetInteractiveMessageBox()
@@ -92,6 +93,12 @@ namespace MWGui
             MWBase::Environment::get().getInputManager()->changeInputMode(
                 MWBase::Environment::get().getWindowManager()->isGuiMode());
         }
+        else if (mInterMessageBoxe == nullptr && !MWBase::Environment::get().getWindowManager()->isGuiMode())
+        {
+            if (const std::optional<ScriptQuestions::Question> question = mQuestions.due())
+                MWBase::Environment::get().getWindowManager()->scriptQuestion(
+                    question->mText, question->mButtons, question->mAsker);
+        }
     }
 
     void MessageBoxManager::createMessageBox(std::string_view message, bool stat)
@@ -128,8 +135,13 @@ namespace MWGui
     }
 
     bool MessageBoxManager::createInteractiveMessageBox(
-        std::string_view message, const std::vector<std::string>& buttons, bool immediate, int defaultFocus)
+        std::string_view message, const std::vector<std::string>& buttons, bool immediate, int defaultFocus,
+        std::string_view asker)
     {
+        const bool open = mInterMessageBoxe != nullptr && !mInterMessageBoxe->mMarkedToDelete;
+        mQuestions.asked({ std::string(asker), std::string(message), buttons }, open,
+            mInterMessageBoxe != nullptr ? mInterMessageBoxe->readPressedButton() : mLastButtonPressed);
+
         if (mInterMessageBoxe != nullptr)
         {
             Log(Debug::Warning) << "Warning: replacing an interactive message box that was not answered yet";
@@ -172,6 +184,13 @@ namespace MWGui
         if (reset)
             mLastButtonPressed = -1;
         return pressed;
+    }
+
+    int MessageBoxManager::readPressedButton(std::string_view asker)
+    {
+        if (const std::optional<int> answer = mQuestions.answer(asker))
+            return *answer;
+        return readPressedButton();
     }
 
     void MessageBoxManager::setVisible(bool value)

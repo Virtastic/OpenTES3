@@ -6,6 +6,7 @@
 #include <components/compiler/locals.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm/records.hpp>
+#include <components/misc/strings/algorithm.hpp>
 
 #include "../mwworld/esmstore.hpp"
 
@@ -217,7 +218,21 @@ namespace MWScript
             }
         }
         else
-            MWBase::Environment::get().getWindowManager()->interactiveMessageBox(message, buttons);
+            MWBase::Environment::get().getWindowManager()->scriptQuestion(message, buttons, getAsker());
+    }
+
+    std::string InterpreterContext::getAsker() const
+    {
+        if (!mLocals || mLocals->getScriptId().empty())
+            return {};
+        const ESM::Script* script
+            = MWBase::Environment::get().getESMStore()->get<ESM::Script>().search(mLocals->getScriptId());
+        if (!script || Misc::StringUtils::ciFind(script->mScriptText, "getbuttonpressed") == std::string_view::npos)
+            return {};
+        std::string asker = mLocals->getScriptId().toDebugString();
+        if (!mReference.isEmpty() && mReference.getCellRef().getRefNum().hasContentFile())
+            asker += '\n' + mReference.getCellRef().getRefNum().toString();
+        return asker;
     }
 
     void InterpreterContext::report(const std::string& message) {}
