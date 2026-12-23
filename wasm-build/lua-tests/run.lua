@@ -23316,9 +23316,51 @@ do
       pcall(actorsD.handlers.MP_ActorMoveBatch, { { ref = p882, x = 0, y = 0, z = 0 } })
       check('finding 882: ...once', #resurrected == n882 + 1)
       types882.Player = player882
+      -- Finding 1493: a death kept for a copy that was no puppet that moment (OT3-1163) waited for the next pose alone.
+      do
+        local ownCell = { isExterior = true, gridX = 0, gridY = 0 }
+        local beside = { isExterior = true, gridX = 1, gridY = 0 }
+        local types1493 = package.loaded['openmw.types']
+        local player1493 = types1493.Player
+        types1493.Player = { objectIsInstance = function() return false end }
+        local function killsOf(o) local n = 0; for _, e in ipairs(revEvents) do if e.o == o and e.name == 'MP_Kill' then n = n + 1 end end; return n end
+        local core1493, world1493 = package.loaded['openmw.core'], package.loaded['openmw.world']
+        local cf, gf, gbf = core1493.contentFiles, core1493.getFormId, world1493.getObjectByFormId
+        core1493.contentFiles = { list = { 'Morrowind.esm' } }
+        core1493.getFormId = function(_, i) return i end
+        -- 1. The record lists the dead man of the next cell; we walk on before any pose of him; he comes back to life.
+        local back, still = pbody('0x1045170'), pbody('0x1045171')
+        back.cell, still.cell = beside, beside
+        world1493.getObjectByFormId = function(i) if i == 4170 then return back elseif i == 4171 then return still end end
+        actorsD.noteCellDeaths('1,0', { 'c:4170:0', 'c:4171:0' })
+        now = now + 600
+        actorsD.noteCellDeaths('1,0', { 'c:4171:0' })
+        pcall(actorsD.handlers.MP_ActorMoveBatch, { { ref = back, x = 0, y = 0, z = 0 }, { ref = still, x = 0, y = 0, z = 0 } })
+        check('finding 1493: a kept death the cell\'s record has forgotten since kills nobody at the next pose', killsOf(back) == 0, tostring(killsOf(back)))
+        check('finding 1493: ...one it still lists does', killsOf(still) == 1, tostring(killsOf(still)))
+        -- 2. Sent into the next cell by a script and killed there: the simulator's copy is taken away, no pose ever comes.
+        local sent, far, posed = pbody('0x1045172'), pbody('0x1045173'), pbody('0x1045174')
+        sent.cell, far.cell, posed.cell = ownCell, { isExterior = true, gridX = 5, gridY = 0 }, beside
+        for _, b in ipairs({ sent, far, posed }) do b.enabled = true; b.teleport = function(self) self.cell = beside end end
+        pcall(actorsD.handlers.MP_ActorAuthorityInfo, { cellKey = '1,0', holderId = 99, epoch = 1 })
+        pcall(actorsD.handlers.MP_ActorAuthorityInfo, { cellKey = '5,0', holderId = 99, epoch = 1 })
+        pcall(actorsD.handlers.MP_ActorCellChange, { ref = sent, cellKey = '0,0', toCellKey = '1,0', x = 9000, y = 0, z = 0 })
+        sent.cell = beside
+        for _, b in ipairs({ sent, far, posed }) do pcall(actorsD.handlers.MP_ActorDeath, { ref = b, cellKey = '1,0', mute = true }) end
+        now = now + 1
+        actorsD.tick(now)
+        check('finding 1493: a moment later its pose is still waited for', killsOf(sent) == 0)
+        pcall(actorsD.handlers.MP_ActorMoveBatch, { { ref = posed, x = 0, y = 0, z = 0 } })
+        for _ = 1, 6 do now = now + 1; actorsD.tick(now) end
+        check('finding 1493: with no pose for some seconds the body beside us dies all the same', killsOf(sent) == 1, tostring(killsOf(sent)))
+        check('finding 1493: ...one that got its pose died of that, once', killsOf(posed) == 1, tostring(killsOf(posed)))
+        check('finding 1493: ...and one out of our sight is left for when we come there', killsOf(far) == 0)
+        core1493.contentFiles, core1493.getFormId, world1493.getObjectByFormId = cf, gf, gbf
+        types1493.Player = player1493
+      end
       while #resurrected > 6 do resurrected[#resurrected] = nil end -- the checks below count from here
       local ac839 = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
-      local att839 = ac839:match('local function attachActorPuppets%(cellKey%)(.-)\nend') or ''
+      local att839 = ac839:match('local function attachActorPuppets%(cellKey, only%)(.-)\nend') or ''
       check('OT3-839: a puppet attached after the record (a cached cell walked back into) is checked too',
         att839:find('standIfForgotten(puppetActors[key].cellKey, key, obj)', 1, true) ~= nil)
       local sif = ac839:match('local function standIfForgotten%(cellKey, key, obj%)(.-)\nend') or ''
@@ -23367,7 +23409,7 @@ do
     local ncd = ac:match('function actors%.noteCellDeaths%(cellKey, keys%)(.-)\nend') or ''
     check('noteCellDeaths kills a puppet through the muted path', ncd:find('killRecorded1(obj, key)', 1, true) ~= nil
       and ncd:find("obj:sendEvent('MP_Kill'", 1, true) == nil)
-    local att = ac:match('local function attachActorPuppets%(cellKey%)(.-)\nend') or ''
+    local att = ac:match('local function attachActorPuppets%(cellKey, only%)(.-)\nend') or ''
     check('a body puppeted after the record (pendingDeaths) dies through the muted path too',
       att:find('killRecorded1(obj, key)', 1, true) ~= nil and att:find("obj:sendEvent('MP_Kill'", 1, true) == nil)
     local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')

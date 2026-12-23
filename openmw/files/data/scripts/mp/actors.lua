@@ -363,7 +363,7 @@ end
 variants.effectsBeat = actors.effectsBeat
 
 -- The actor a relayed body names, here: a content ref, or our copy of a net actor.
-local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet a puppet here
+local pendingDeaths = {} -- refKey -> { obj, at, cellKey }: dead by the world's word, not yet a puppet here (actors.keepDeath)
 -- OT3-616: A RECORDED DEATH IS NOT A DEATH SEEN. The cell state lists the actors already dead
 -- and their puppets are killed to match; that kill's death animation set the engine's died flag,
 -- so the corpse's script read OnDeath == 1 on EVERY arrival: a character who walked in later, or
@@ -1312,8 +1312,8 @@ local function standIfForgotten(cellKey, key, obj)
 end
 actors._standIfForgotten = standIfForgotten -- test handle
 
-local function attachActorPuppets(cellKey)
-    for _, obj in ipairs(cellActors(cellKey)) do
+local function attachActorPuppets(cellKey, only)
+    for _, obj in ipairs(only or cellActors(cellKey)) do
         local key = refKeyOf(obj)
         -- A stale row (the object it named was removed -- a named runtime actor deleted, a
         -- corpse disposed -- and the engine reused the slot) must not block the new actor.
@@ -1341,7 +1341,26 @@ local function attachActorPuppets(cellKey)
         end
         actors.premarked[key] = nil -- puppet.lua marks it now (or the attach failed: the next sweep retries)
     end
-    actors.premarkDisabled(cellKey)
+    if not only then actors.premarkDisabled(cellKey) end
+end
+
+-- Finding 1493: A KEPT DEATH IS NOT KEPT FOR EVER. It waited for the next pose of the body (or for us to stand in its cell):
+-- one a script had sent into the cell beside us and killed there gets none (its copy on the simulator is taken away), and
+-- stood there alive. After PENDING_DEATH_S without a pose it dies all the same. And a later record of its cell that leaves
+-- the death out has forgotten it (noteCellDeaths): kept, it struck somebody who had come back to life down at their next pose.
+actors.PENDING_DEATH_S = 3
+function actors.keepDeath(key, obj, cellKey)
+    pendingDeaths[key] = { obj = obj, at = core.getRealTime(), cellKey = cellKey }
+end
+function actors.keptDeathsTick(ownCell)
+    local now = core.getRealTime()
+    for key, d in pairs(pendingDeaths) do
+        local ok, at = pcall(function() return d.obj:isValid() and d.obj.enabled ~= false and cellKeyOf(d.obj.cell) or nil end)
+        local holder = ok and at and holderOfCell[at]
+        if holder and now - d.at > actors.PENDING_DEATH_S and holder ~= deps.ownIdFn() and not held[at] and shared.cellsVisible(ownCell, at) then
+            attachActorPuppets(at, { d.obj })
+        end
+    end
 end
 
 -- `degraded`: the peer is gone (holder lost), not a departure -- the puppet keeps its script
@@ -3444,7 +3463,7 @@ actors.handlers.MP_ActorDeath = function(data)
         -- ActorCellChange (which detaches its puppet) and its next pose, or a neighbour cell's
         -- actor that has had no pose yet, took nothing from its death and stood on, alive, while
         -- the holder streamed its corpse. It dies when it is puppeted (here or on its next pose).
-        pendingDeaths[refKeyOf(obj)] = true
+        actors.keepDeath(refKeyOf(obj), obj, data.cellKey)
     end
     -- The one we were talking to (quests.lua closes the window, backlog 228).
     if obj and deps.actorDeathFn then pcall(deps.actorDeathFn, obj) end
@@ -3880,6 +3899,9 @@ function actors.noteCellDeaths(cellKey, keys)
         lastRecord[cellKey] = { listed = listed, at = core.getRealTime() } -- OT3-839
         actors.drainDisposed() -- finding 158
         undisposeForgotten(cellKey, listed, lastRecord[cellKey].at)
+        for key, d in pairs(pendingDeaths) do -- finding 1493
+            if d.cellKey == cellKey and not listed[key] and lastRecord[cellKey].at - d.at > STATS_REVIVE_GUARD_S then pendingDeaths[key] = nil end
+        end
         for key, p in pairs(puppetActors) do
             if p.cellKey == cellKey and recordedDead[key] and not listed[key] then
                 recordedDead[key], killedAt[key] = nil, nil
@@ -3912,7 +3934,7 @@ function actors.noteCellDeaths(cellKey, keys)
             elseif puppetActors[key] then
                 killRecorded1(obj, key) -- OT3-616: no OnDeath for a death we were not shown
             else
-                pendingDeaths[key] = true
+                actors.keepDeath(key, obj, cellKey)
             end
         end
     end
@@ -4391,6 +4413,7 @@ function actors.tick(now)
         -- OT3-1478: the neighbouring exterior cells' disabled actors too (CO_12's assassins
         -- stand in -25,19 while the player may be in -24,19).
         if ownCell then guard.step('actors.premarkNeighbours', actors.premarkNeighbours, ownCell) end
+        if ownCell and next(pendingDeaths) ~= nil then guard.step('actors.keptDeathsTick', actors.keptDeathsTick, ownCell) end
     end
 
     -- Holder broadcast loop: EVERY frame. The rate is set by the peer's own framerate cap
