@@ -5,7 +5,10 @@
   quest cannot be finished.
 - **Why.** [1180](1180-friend-lost-the-giver-my-quest-killed.md) spares a friend who only stood by, when the dead still has something to say to them. Two friends on the *same* quest share the death on purpose. "On the same quest"
   was read from the journal alone, so somebody who is past everything that person had to say still counted.
-- **How often:** counted on the retail tables (1,256 lines that a quest waits for, the other friend at the last stage of the same quest): 62 people lost that way before, 14 after. The 14 are people whose last line stays open to the end.
+- **How often:** counted on the retail tables (1,256 lines that a quest waits for, the other friend at the last stage of the same quest): 62 lines lost that way before, 14 after. The 14 belong to ten people:
+  - four carry a quest item, and such a death is still shared between friends on one quest ([1180](1180-friend-lost-the-giver-my-quest-killed.md)): Eno Hlaalu, Baladas, Therana, Ienas Sarandas (6 lines);
+  - for five the quest itself has a stage for their death: Yngling, Rigmor, Salas Valor, Teris Raledran, Antonius Nuncius (7 lines);
+  - only Dinok's one line stays open to the end of the quest.
 - **The mend:** a friend counts as being on the same quest only while that person still has a line of it ahead for them, too.
 
 | Who | After the mend |
@@ -16,5 +19,6 @@
 | whoever struck a blow | has killed them, as before |
 | a stranger in the room | nothing changes |
 
-- **Proof:** `finishedkiller2271.test.ts` (real server, stand-in simulator): @PROOF71@
+- **Proof:** `finishedkiller2271.test.ts` (real server, stand-in simulator): two of its four cases are red without the mend, all four green with it. Merged with the tip of 23 December, 77 of 77 tests of the neighbouring rules pass. The old rule
+  against the new one on the retail tables: in 6,243 of 452,264 cases the friend newly keeps the person, in none do they newly lose them. The full suite was not run for it, and nobody has played it in a browser.
 - **Who:** every party with one friend further on, on the live build too. **Severity:** high when it happens: a quest that cannot be finished. **Ships with:** a server (peer image) rebuild. OT3-3420.
