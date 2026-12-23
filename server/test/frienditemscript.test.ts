@@ -159,7 +159,7 @@ test('finding 1451: a thing lying about never clears the mark of the one I wear 
   assert.ok(at > 0 && at < loop.indexOf('mScriptManager->run('), 'the loop asks before the script runs');
 });
 
-test('finding 1451: the marks are exactly the retail scripts that say "not worn" anew every frame', existsSync(ESM) ? {} : { skip: 'no retail data' }, async () => {
+test('finding 1451: the marks are exactly the retail scripts that say "not worn" anew every frame', !existsSync(HDR) ? { skip: 'openmw/ is not part of the server image' } : existsSync(ESM) ? {} : { skip: 'no retail data' }, async () => {
   const scan = await import('../tools/scan-quests.mjs' as string) as { load(f: string[]): { scripts: Map<string, string> }; loadOrderFrom(d: string): string[] };
   const found: string[] = [];
   for (const [id, raw] of scan.load(scan.loadOrderFrom(join(ESM, '..'))).scripts) {
