@@ -21,7 +21,7 @@ OT3-1065, notes only, 2026-12-23. The build of the night of 23 December. The onl
 | Twigs and leaves break into dots | all outside pictures | seen | known, OT3-1126; worse than in the game because the picture is small |
 | A wide brown blur at the edge | 05, 32, 33 | seen | a post right in front of the camera. The grain (OT3-2213) is made for this and is on for mid and high |
 | The far end of the tunnel is one flat colour | the Addamasartus pictures | seen | looks like OT3-2729 (merged); not checked further |
-| The hair tuft of a figure is not visible in 26 and stands apart in 27 | 26, 27 | a guess | the angle, I think; look again if a larger picture shows it |
+| The hair tuft of a figure is not visible in 26 | 26, 27 | a guess | **Corrected in pass 345, enlarged:** in 27 it hangs on the head by a thin dark stalk. In 26 the figure stands right under the stair, so the tuft is probably inside the stone. No fault |
 
 **The pale tops.** The face of the boulder is about (30, 33, 22), its top up to (138, 127, 109). At a flat angle the sun's highlight (`pbrSpecular`, `lib/light/pbrlite_brdf.glsl`) rises towards full reflection however rough the stone is. Computed for stone, sun 15 to 40 degrees up: 0.2 to 0.46 of the sun's light on a nearly flat top, against 0.02 to 0.07 of the stone's own colour. The original draws no highlight on rock, and low has none. A low sun does glance off real rock, so this is not a fault of the formula. **If it is found chalky:** let the reflection stop at 1 minus the roughness; about a third is left. **Decide with** one pair at sunset, today against `?pbr=0`. That the pictures were made on high is concluded from the machine, not read in the log.
 

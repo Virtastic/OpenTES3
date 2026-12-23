@@ -10,6 +10,8 @@ it shows *where* something changed, never whether it is better. Frame times on t
 
 ## Every open question in one row (pass 343, checked on `46ba4f8fb`)
 
+**All pairs are taken in clear weather, but Seyda Neen is cloudy in 60 of 100 rolls (pass 345).** The answer can differ in cloudy weather for `lowfog` (it has a cloudy pair, `lowfog-cloudy`) and a little for `daycolour` on mid and high (no cloudy pair). For the others it cannot, or hardly: [`first-hour-look.md`](first-hour-look.md), section 2.
+
 The questions themselves, with good and bad signs, are in `~/opentes3-work/picture-checklist.md`; this table only says whether each can be answered. **Every question has its switch in the build and its pair on today's card list.** "Read" = from the code, "computed" = from a model, "estimate" = a guess from similar passes. The pages also print frame times, but those of a fast desktop card.
 
 | question | switch, on today | asked for | pair | cost a frame |

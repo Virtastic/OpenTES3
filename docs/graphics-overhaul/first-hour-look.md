@@ -1,0 +1,115 @@
+# The first hour of a new player, as a picture (pass 345)
+
+OT3-1065, notes only, 2026-12-23, 08:15 UTC. What a newcomer sees from the prison ship to Balmora, on WebGPU, on high, mid and low. Look decisions are the maintainer's; this page recommends.
+
+**How sure.** *Seen*: I opened a picture of the game. *Computed*: drawn or worked out on the laptop's processor from the game's files, without people, shadows or relief. *Read*: from code or data only.
+**"The original"** in pictures is our engine imitating it (s2145, column `retail`). There is no picture of the original program.
+
+**In short**
+
+- **On high and mid the first hour looks good.** The weakest things are hard leaves, pale colours by day, plants that never move, and dark towns at night.
+- **On low one thing is wrong and not just plain:** the land ends in a white wall.
+- **No look has ever been judged in cloudy weather**, and that is the weather of six hours in ten at Seyda Neen (section 2).
+- **The ship, character creation and the census office have never been photographed.** s2165 takes the ship and the office tonight.
+
+## 1. Place by place
+
+Builds: `fa9f1157` and `60271e3a` (22 December), `1152f3dc` (night of 23 December). Nobody has seen the noon build yet.
+
+| place | newest picture | good | dated or wrong | what cures it |
+|---|---|---|---|---|
+| **Prison ship** | none. Computed, three views | brown wood, lanterns, depth; a little lighter than the original | dark and all one brown; people may not stand out (a guess) | nothing needed. `?roomshape=1` changes **nothing** here |
+| **Character creation** | none on WebGPU since November, when the figure was missing (OT3-3074, mended for the noon build) | - | - | s1011, 13:30 today |
+| **Census office** | none. Computed, two views | warm candles, clear shapes | nothing found | `roomshape`: hardly a difference |
+| **Dock, by day** | s2145 `water`, four columns, `fa9f1157` | high: a far shore with trees where the original has fog; shadows of ropes on the planks | the ship is not mirrored in the water on any tier (the original shows its hull); low: empty horizon, flat blue water | `?mirror=1` (off, dear); low: `lowfog`, `shore` |
+| **Seyda Neen, by day** | s2145 `street`, `fa9f1157`; s2003 and s2189, `60271e3a` | houses, thatch, big trees; high and mid: shadows of the bridge and trees | leaves like punched sheets, every tier; blurred ground close by; low: no shadows, a tree half dark and half white, white wall behind | low: `lowfog`. Leaves: OT3-1126, after Christmas |
+| **Seyda Neen, low sun** | s1481, 20 to 25, `1152f3dc`, high, small | **the best pictures of all**: pink clouds, haze, silhouettes | tops of boulders pale (OT3-2885) | a look question, later |
+| **Seyda Neen, by night** | s2005 `docks-moon`, `fa9f1157`, high | lit ship's lantern, shadows of ropes, moonlight | dark (half the picture is below 24 of 255); no window is lit | lit windows, OT3-1245 |
+| **Arrille's shop** | s2145 `room`, s2005 `arrille`, all tiers | in order; metal and glass shine on high; corners a little brighter than the original | upright stripes on near walls (mended since, `9db1760be`) | - |
+| **First cave, Addamasartus** (next to the village) | s1481, 01 to 14, `1152f3dc`, high, small | readable, torches give depth | rock evenly grey-brown; wood by the torch pink (mended, OT3-2898); far end one flat colour (mended, OT3-2729) | `roomshape`, slightly |
+| **First tomb, Andrano** (same corner of the map) | none. Computed, one view | readable where the original is nearly black | flat | `roomshape`: door frame and wall edges stand out, **mild** |
+| **Road, strider port** | none by day on a new build; at night 1 December | the lanterns of Balmora from the port are attractive | plants stand still; on low people appear at 43 m (counted) | `wind`; people: new engine |
+| **Balmora, by day** | s2005 `balmora-afternoon`, `fa9f1157`, high; river 30 November | the river view is a postcard | hills cut off by fog on mid; pale moss and sky | `daycolour` |
+| **Balmora, by night** | s2005 `balmora-moon`, `-moonless`, `fa9f1157`, high | with a moon: clear shadows of houses | without one: grey and flat, no lamp in view, no lit window | OT3-1245 |
+| **Guild of Mages** | s2005 `mages`, `fa9f1157`, high and low | in order; low looks the same as high | near walls blurred | grain, on for mid and high |
+| **Guild of Fighters, South Wall, Caius's house** | none (Caius: 1 December). Computed, but two of three cameras hung under the ceiling and show nothing useful | South Wall: cool blue light as in the files | - | `roomshape` changes nothing: these rooms are above its limit |
+| **First rain or storm** | WebGPU: 30 November. Newer ones are WebGL2 and show no world (OT3-2909, mended for the noon build) | dark, wet, readable | white rings round everything in the creek (old build) | `rainlite` on low is about speed |
+
+**Mended since these pictures, not yet seen:** white rim on the creek, turquoise creek, pink wood, stripes on walls, moons too small, the empty inventory figure, dry ground on arrival in rain.
+
+## 2. The weather nobody looked at
+
+**The Bitter Coast is cloudy in 60 of 100 rolls of the weather**, clear in 10, fog, rain and thunder 10 each. The opening script sets that region to cloudy before the first step (read from the game's files; online the script's weather belongs to the character, read, not seen). West Gash, where Balmora lies, is cloudy in 30, clear in 15.
+
+Every picture pair so far was taken in clear weather, apart from the ones about rain, fog and snow. What differs in cloudy weather (read from the weather table): the fog is cream-white (245,235,224) and not pale blue (206,227,255); the sky is paler; the wind is twice as strong. **Sunlight, ambient light and the distance of the fog are nearly the same.**
+
+**Could the answer be different in cloudy weather?**
+
+| question | different? | why |
+|---|---|---|
+| **5b** haze that begins earlier, low (`lowfog`) | **yes, this is the one** | the wall is whiter, so there is more to win. But the haze is cream-coloured and starts at 3,277 units, so it may lie over the village like milk. Judge it by the new pair `lowfog-cloudy` (step `lowfog`, tonight; `8fd8d9084`) |
+| **5c** dark rooms keep their shape (`roomshape`) | no | rooms have no weather |
+| **5d** lava lights the rock (`lavalight`) | no | rooms only |
+| **5e** torch in the hand (`peoplecap`) | no | the switch acts on lamps indoors |
+| **5f** wind (`wind`) | hardly | plants swing 1.7 times as far as in the clear film and 0.6 times as far as in the storm film. Both ends are filmed: if both please, cloudy does too. It is the motion a newcomer sees most. In fog nothing moves |
+| 2 stronger colours (`daycolour`) | **perhaps, on mid and high** | there is less colour to win (haze 7 to 9% strong, clear 16 to 19%), and the picture is dimmed less, so the white haze gets brighter: about 226 to 238 of 255 (computed). Low: the haze does not change |
+| 1 short shadows, 4 sunlight on low | no | the sun is as strong as in clear weather |
+| 3 people's shadows indoors, 5 rain rings | no | indoors; rain only |
+
+**`daycolour` has no cloudy pair.** I would still say yes to it if the clear pair pleases: the change is small and goes the same way. If one more picture is wanted: `docks-noon` once in cloudy weather.
+
+**Corrected:** the strongest picture of the white wall (s2189, low) was itself taken with the sky about six tenths of the way to cloudy (measured from its colours). So that wall is what most newcomers on low see, not a rare case.
+
+**The hour.** The world has one clock for everybody, a day lasts 48 minutes, and the opening does not set the hour. So about four in ten newcomers step off the ship in the dark (computed from the clock, not checked against the live log). Night pictures matter as much as noon.
+
+## 3. What a newcomer notices first
+
+1. **Low: the world ends in white** a short walk away (seen).
+2. **Nothing moves** except people and water: trees and reeds stand like photographs (seen in every still pair, read in the code).
+3. **Leaves cut out with scissors**, every tier (seen).
+4. **Pale sky and moss by day** (measured against the imitated original).
+5. **Night: a dark village without one lit window** (seen, high).
+6. **Low: water like a blue sheet with a hard edge** (seen).
+7. **Low: nothing stands on the ground**, no shadows of houses (seen). Not free.
+8. **Blurred ground and walls at arm's length** (seen).
+9. **Caves and tombs evenly grey** (seen in the cave, computed in the tomb).
+10. **The ship is not mirrored** in the harbour (seen).
+
+The order is my judgement.
+
+## 4. Pictures that are missing
+
+| what | who could take it | when |
+|---|---|---|
+| Ship, deck, dock, yard, office, captain | s2165, `S2165_BOOTS=high,low`, about 27 minutes (computed) | tonight, firm place, before 08:00 UTC. It never ran: first time it may stumble. Clear weather only |
+| Character creation | s1011 | 13:30 today |
+| Cloudy weather | step `lowfog`, one pair on low | 19:20 today. **Mid and high: none** |
+| Night on low | step `lowmoon` | this evening |
+| Night on mid | nothing booked | |
+| Rain, storm on high and mid | s2198, `storm-out`: out of a cave into rain, high only (low gets an ash storm) | tonight, near the end of the list. **Mid: none** |
+| Balmora from the strider port, by day | step `smaa`, `edge-roofs`, high | today |
+| The road by day | nothing booked | |
+| Andrano's tomb | nothing booked. `tomb-hall` and `tomb-stair` in step `light` are two other tombs lit much the same way | |
+| Guild of Fighters, South Wall, Caius | nothing booked | |
+
+## 5. The five changes that would do most
+
+| # | change | tiers | cost a frame | risk | when |
+|---|---|---|---|---|---|
+| 1 | **Haze that begins earlier** (`?lowfog=1`, OT3-2742) | low | 0: a few additions (read) | milky in cloudy weather; near walls in Balmora washed out | **Christmas.** One line of the page after a yes this evening |
+| 2 | **Wind in the plants** (`?wind=1`, OT3-1253) | all | graphics 0.1 to 0.15 ms on mid and high (estimate); low is timed today | rubber trees; whether shadows swing along is not in the film | **Christmas.** One line of the page after a yes to the films, about 16:50 |
+| 3 | **Stronger colours by day** (`?daycolour=1`, OT3-2529) | all | 0 or less (read) | pale walls and white haze glare a little more on mid and high | **Christmas.** One line of the page after a yes, about 15:10 |
+| 4 | **Lit windows at night** (OT3-1245) | all | a few operations on panes, at most 52 small draws (computed) | wrong panes glow; day must stay as it is | **After Christmas**, step 2 of the new engine. The list and the rules exist, nothing is built |
+| 5 | **A soft shoreline with foam on low** (`?shore=1&foam=1`, OT3-2067, OT3-1147) | low | graphics 0.6 ms with half a picture of water (computed) | never seen on low; never timed on a small laptop | **After Christmas.** The code is in the build; it needs one pair of s2009 `shore` on low, about 15 minutes, and today's list is full |
+
+**1 to 3 need no new build**, only the maintainer's yes and a line of the page by 08:00 UTC on 24 December. Each can be turned off on the server without a build.
+
+**Nobody has seen the three together.** Each pair changes one thing. They act on different things (fog, vertices, the last pass), so I expect no surprise. Still, once the answers are in, take one picture with all of them on, best on low: s1280 with `DRAWUP_QUERY=&lowfog=1&wind=1&daycolour=1` (the WebGPU shader bake holds what that needs, checked with `_bakeswitch.mjs`).
+
+**Close behind, and also free:** `?peoplecap=1` (a newcomer with a torch in the first cave has a burnt-out hand otherwise) and `?roomshape=1`. **`roomshape` does less for the first hour than I thought:** computed, it does nothing on the ship and in Balmora's guilds, next to nothing in the office and the first cave, and a little in the first tomb. Its gain is in tombs and ruins later on.
+
+**Not in the five:** softer leaves (OT3-1126) are third on the list of what one notices, but cost 53 to 60 draws a tree. They belong to the new engine.
+
+## 6. How the computed rooms were made
+
+The drawing program of `~/opentes3-work/b9-interiors/`, script `~/opentes3-work/gfx345/rooms.sh`, sheets `c-ship.png`, `c-cave.png`, `c-balmora.png` there. The pictures come from the game's files: never commit them. The first cave is drawn at 3.7 times and the first tomb at 3.9 times the original's average light: that is our minimum of light for dark rooms, decided long ago.

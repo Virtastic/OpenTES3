@@ -3472,3 +3472,12 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Missing: pairs for the race window, class, birth sign, books, barter, companion, tooltips, save list. s1011 on the next build gives the first three.
 - Next: the pictures of the noon build; then the list "What would catch the next one" in the new note.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 345 (the first hour of a new player, as a picture)
+
+- `first-hour-look.md` (new): ship to Balmora, place by place, high, mid and low; what a newcomer notices first; which pictures are missing; the five changes that would do most.
+- Found: no look had been judged in cloudy weather, which is 60 of 100 rolls at Seyda Neen and what the opening script sets. One scene `lowfog-cloudy` was added to the step `lowfog` (`8fd8d9084`, scenario only). s2165 (ship, office) gets a firm place tonight.
+- Computed on the processor, not pictures of the game: ship, census office, Addamasartus, Andrano's tomb, three rooms of Balmora (two of their cameras were useless). `?roomshape=1` does next to nothing in the first hour.
+- Corrected: `first-five-minutes.md` row 9 (only leaves have stairs on mid and low), `pictures-2026-12-23-early-build.md` (the hair tuft hangs on the head), `christmas-look-review.md` (one paragraph on cloudy weather).
+- Next: the pictures of the noon build (s1011, s1481 picture 11, s2205, the creek, s2571, `lowrooms`, the wind films, `lowfog-cloudy`), then s2165; write what they show into section 1 of the new note.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
