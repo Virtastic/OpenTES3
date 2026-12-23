@@ -24,13 +24,14 @@ async function heal(c) {
 }
 const valueIn = (j, quest) => Number(Object.entries(j ?? {}).find(([q]) => q.toLowerCase() === quest)?.[1] ?? NaN);
 const whereIs = async (c) => { try { const d = JSON.parse(String(await c.eval('JSON.stringify({ c: String(window.omw.state.cell || "").toLowerCase(), p: window.omw.state.pose || "null" })'))), p = JSON.parse(d.p); return { cell: d.c, pos: p && [p.x, p.y, p.z].map(Math.round) }; } catch { return null; } };
-/** Of the seams of steps a character was credited with, those they have not: each once. */
-async function lacking(c, seams) {
+/** Of the seams of steps a character was credited with, those they have not and the other, `o`, still has: each once. */
+async function lacking(c, o, seams) {
   if (!seams.length) return [];
   const read = async (key) => { try { return JSON.parse(String(await c.eval(`window.omw.state.${key}||"{}"`))) ?? {}; } catch { return {}; } };
   const j = await read('journalEngine'), g = await read('globalVars'), out = new Map();
   for (const s of seams) {
     if (s.k === 'item' && (s.id === 'gold_001' || (await countOf(c, s.id).catch(() => 0)) >= (s.total ?? s.n ?? 1))) continue;
+    if (s.k === 'item' && !(await countOf(o, s.id).catch(() => 0))) continue; // a line has taken it since (the airship captain's journal)
     if (s.k === 'journal' && valueIn(j, String(s.quest).toLowerCase()) >= s.value) continue;
     if (s.k === 'global' && valueIn(g, String(s.name).toLowerCase()) === s.value) continue;
     out.set(`${s.k} ${s.id ?? s.quest ?? s.name ?? s.npc}`, s);
@@ -222,6 +223,8 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         if (comesAlong(step, k === 0)) {
           await travel(my, c, cells, spot.cell, spot.pos, 0).catch(() => {});
           for (const end = Date.now() + 25_000; Date.now() < end && (await whereIs(o))?.cell !== (await whereIs(c))?.cell;) await ctx.sleep(200);
+        } else if (k === 0 && deadly(step)) { // nobody beside it: who is near holds the body, and would have to leave first
+          for (const end = Date.now() + 25_000; Date.now() < end && (await whereIs(o))?.cell !== HOME.cell;) await ctx.sleep(200);
         }
       }
       // In a party: the friend's step gave this one the stage as well since its own last step (creditParty). It is not played again.
@@ -238,7 +241,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         // The page shows the count of the last record that fell only; the friend had their share of an earlier one (Remasa Othril, then a rat).
         const shared = !credited && party && !leader ? (step.seams ?? []).filter((s) => s.k === 'dead' && (kills[who].get(String(s.npc).toLowerCase()) ?? 0) >= (s.n ?? 1)) : [];
         r.seams.push(...shared.map((s) => `SHARED ${s.npc}: died for this character too, with ${o.name}`));
-        const need = !credited && party && !leader ? await lacking(c, st.missed ?? []) : [];
+        const need = !credited && party && !leader ? await lacking(c, o, st.missed ?? []) : [];
         if (!credited && !leader) st.missed = [];
         const short = credited && st.purse[k] > 0 ? Math.min(10, Math.ceil(st.purse[k] / 100)) : 0;
         for (let i = 0; i < short; i++) await c.cmd('give:gold_100').catch(() => {}); // the stage is credited, the money is not: a player has some
@@ -356,9 +359,9 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         if (mineNext && party && book.get(mineNext.plan.id)?.passing === null) { await ctx.sleep(100); continue; }
         if (mineNext && ahead !== mineNext) {
           ahead = mineNext;
-          const { steps } = mineNext.plan, next = steps[mineNext.at[who]], their = steps[mineNext.at[1 - who]], withUs = [their, next].some((s) => s && (s.escort || s.follows || s.follower || s.beside || s.led));
+          const { steps } = mineNext.plan, next = steps[mineNext.at[who]], their = steps[mineNext.at[1 - who]], withUs = !deadly(their) && [their, next].some((s) => s && (s.escort || s.follows || s.follower || s.beside || s.led));
           // What was not credited the friend plays alone: together they see the world of the one who leads the party, where the
-          // victim is dead by now, or the speaker gone (Bedal Alen, warned, has left).
+          // victim is dead by now, or the speaker gone (Bedal Alen, warned, has left). A companion is fetched again by the next step.
           const where = party && !withUs && !book.get(mineNext.plan.id)?.passing ? 'home' : waitAt(steps[mineNext.at[who] - 1], next, { parked: parked(mineNext) });
           const spot = where === 'next' ? next : where === 'home' ? HOME : null;
           if (spot) await travel(my, chars[who], cells, spot.cell, spot.pos, who ? Math.PI : 0).catch(() => {});
@@ -373,6 +376,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
             if ((await whereIs(chars[who]))?.cell !== with_) await travel(my, chars[who], cells, to.cell, to.pos, who ? Math.PI : 0).catch(() => {});
           }
         }
+        if (step && theirs.at[who] === 0 && deadly(step) && ahead !== step) { ahead = step; if ((await whereIs(chars[who]))?.cell !== HOME.cell) await travel(my, chars[who], cells, HOME.cell, HOME.pos, who ? Math.PI : 0).catch(() => {}); }
         // Party credit asks for a friend at the keyboard within 5 minutes (quests.ts PARTY_CREDIT_AFK_MS): a real key, now and then.
         if (party && Date.now() - stirred > 90_000) { stirred = Date.now(); await chars[who].keyHold?.(W, 250).catch(() => {}); }
         if (Date.now() - healed > 1_000) { healed = Date.now(); await heal(chars[who]); }
