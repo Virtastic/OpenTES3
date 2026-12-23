@@ -170,7 +170,7 @@ function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string;
     } };
   return { c, sent, logs, ctx: { log: () => {}, sleep: () => new Promise((r) => setTimeout(r, 1)), serverLogTail: () => server.join('\n'), serverLogSince: () => ({ text: server.join('\n'), mark: 0 }) }, w };
 }
-const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 10 }); return m; };
+const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 60 }); return m; };
 
 test('OT3-2599: a script line whose door is switched off for this character goes to the next ref at once (co_9 20 stood 90 s at the Raven Rock mine)', { skip }, async () => {
   const { goTo } = await s710();
@@ -610,7 +610,7 @@ test('OT3-881: a kill is blows through the holder (hitn:), never a client-side k
   // never move a quest).
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   srcNoMatch(src, /c\.cmd\(`killnpc:/);
-  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 5); // and whom the first victim's script calls in
+  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 6); // and whom the first victim's script calls in, and one more when a death was counted twice
   srcMatch(src, /await c\.cmd\(killHit\(rec\)\)/);
   srcMatch(src, /afterHit\(\{ tally: await deadCount\(c, rec\), want/);
 });
