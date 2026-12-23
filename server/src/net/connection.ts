@@ -34,6 +34,7 @@ import type { PvpConsent } from '../core/pvp-consent';
 import type { BusyFlags } from '../core/busy';
 import type { Moderation } from '../core/moderation';
 import { TokenBucket, SustainedBucket, IpRateLimiter } from './ratelimit';
+import { inLast } from '../core/clock';
 import { socketRttMs, pongTimeoutSilenceMs, allowLargeMessages, PEER_MAX_MSG_BYTES } from './ws';
 import { TurnWriter } from './turnwriter';
 import { closeFields } from './closeinfo';
@@ -2064,6 +2065,8 @@ export class Connection implements Peer {
     // teleport by design (doors, travel, recall).
     const now = Date.now();
     const anchor = player.moveAnchor;
+    // Finding 2078: the clock was set back since: reckoned from now, or no time would have passed for as long as the step.
+    if (anchor !== undefined && anchor.at > now) { anchor.at = now; player.lastPoseAt = undefined; }
     // MEASURED OVER A WINDOW, NOT BETWEEN FRAMES.
     //
     // Frame spacing is ARRIVAL spacing, and a stalled connection delivers a burst: per-frame
@@ -2250,12 +2253,12 @@ export class Connection implements Peer {
     if (!(cap > 0)) return false;
     if (parseExterior(from) !== null && parseExterior(to) !== null && cellsVisible(from, to)) return false;
     const now = Date.now();
-    const loads = (player.cellLoads ?? []).filter((t) => now - t < 10_000);
+    const loads = (player.cellLoads ?? []).filter((t) => inLast(t, now, 10_000));
     player.cellLoads = loads;
-    const hops = (player.cellHops ?? []).filter((t) => now - t < 10_000);
+    const hops = (player.cellHops ?? []).filter((t) => inLast(t, now, 10_000));
     player.cellHops = hops;
     const seen = player.cellsSeen ??= new Map();
-    for (const [k, t] of seen) if (now - t >= 10_000) seen.delete(k);
+    for (const [k, t] of seen) if (!inLast(t, now, 10_000)) seen.delete(k);
     const revisit = seen.has(to);
     if (hops.length < cap * 2 && (revisit || loads.length < cap)) {
       if (!revisit) loads.push(now);
@@ -2264,7 +2267,7 @@ export class Connection implements Peer {
       seen.set(to, now);
       return false;
     }
-    const refusals = (player.cellLoadRefusals ?? []).filter((t) => now - t < 60_000);
+    const refusals = (player.cellLoadRefusals ?? []).filter((t) => inLast(t, now, 60_000));
     refusals.push(now);
     player.cellLoadRefusals = refusals;
     metrics.cellLoadRefused.inc();

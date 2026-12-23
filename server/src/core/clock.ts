@@ -4,3 +4,6 @@
 
 /** Milliseconds from `at` to `now`; a clock set back in between is no time passed, never a debt. */
 export const msSince = (at: number, now: number): number => Math.max(0, now - at);
+
+/** Finding 2078: does `at` lie in the last `ms` before `now`? Not one that is still to come: the clock was set back. */
+export const inLast = (at: number, now: number, ms: number): boolean => at <= now && now - at < ms;
