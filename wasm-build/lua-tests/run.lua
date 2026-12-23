@@ -7176,7 +7176,7 @@ do
         and not pp:find('controls%.use%s*=%s*[1-9]'))
     check('finding 1785: nor is a shot or a spell of a copy real here',
       cc:find('if (mReadyToHit && !copy)\n            {\n                mAnimation->releaseArrow(', 1, true) ~= nil
-        and cc:find('if (mCanCast && !copy)', 1, true) ~= nil)
+        and cc:find('if (mCanCast && (mCastingScriptedSpell ? !MWMP::isPuppet(mPtr.getCellRef().getRefNum()) : !copy))', 1, true) ~= nil)
     -- The engine's own two lines (actors.cpp updateLuaControls), played: what a flag left standing at the change does.
     local act = io.open('./openmw/apps/openmw/mwmechanics/actors.cpp'):read('*a')
     local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
