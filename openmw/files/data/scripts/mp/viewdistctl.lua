@@ -102,6 +102,12 @@ M.FUTILE_REST_S = 30.0
 M.FUTILE_REST_MAX_S = 300.0 -- OT3-986: the backoff's cap (the rest doubles per futile run in a row)
 M.MIN_FLOOR = 4096
 
+-- OT3-3177: one step down is about a twelfth of the ceiling, in whole 1024s. High went from 16384 to 24576, and there a step of
+-- 1024 is so small a share of the land that it gains under GAIN: two of them, "futile", and a slow box kept the whole distance.
+function M.stepDown(ceiling)
+    return math.max(M.STEP_DOWN, math.floor(ceiling / 12 / 1024 + 0.5) * 1024)
+end
+
 function M.floorOf(ceiling)
     return math.min(ceiling, math.max(M.MIN_FLOOR, ceiling * 0.5))
 end
@@ -285,7 +291,7 @@ function M.update(s, dt, ceiling)
             local paid = math.min(ceiling, s.futileFrom)
             local back = math.min(ceiling, math.max(paid, s.descent and s.descent.from or paid))
             if back > paid then
-                s.returning = { at = s.clock, frame = f, to = paid, steps = math.ceil((back - paid) / M.STEP_DOWN) }
+                s.returning = { at = s.clock, frame = f, to = paid, steps = math.ceil((back - paid) / M.stepDown(ceiling)) }
             end
             s.descent = nil
             s.futile, s.futileFrom = 0, nil
@@ -316,7 +322,7 @@ function M.update(s, dt, ceiling)
     if s.slowSince and s.clock - s.slowSince >= M.DOWN_HOLD_S and s.clock - s.settleFrom >= M.SETTLE_S
         and s.vd > floor and s.clock >= s.restUntil then
         local from = s.vd
-        s.vd = math.max(floor, s.vd - M.STEP_DOWN)
+        s.vd = math.max(floor, s.vd - M.stepDown(ceiling))
         s.lastStep = s.clock
         s.judging = { at = s.clock, frame = f, from = from }
         s.descent = s.descent or { from = from }

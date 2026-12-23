@@ -16373,6 +16373,26 @@ end
 -- renderers, the WebGPU shots fogged a few cells out. The controller gave each renderer its own
 -- distance: WebGPU's frames (40-53 ms, cost following the draws) sank it to the floor, WebGL2's flat
 -- ~25 ms were futile steps and it stayed near the ceiling. A pin holds one distance for both.
+print('viewdistctl.lua -- on high (24576) a slow processor still gets a shorter view (OT3-3177)')
+do
+  package.loaded['scripts.mp.viewdistctl'] = nil
+  local ctl = require('scripts.mp.viewdistctl')
+  local function settle(C, frame)
+    local s, t = ctl.new(C), 0
+    while t < 120 do local dt = frame(s.vd); t = t + dt; ctl.update(s, dt, C) end
+    return s
+  end
+  -- the frame is the processor's, and the land from 16384 to 24576 is 15 percent more of it (the least that was counted)
+  local function drawn(ms) return function(vd) return ms / 1000 * (1 + 0.15 * (vd - 16384) / 8192) end end
+  for _, ms in ipairs({ 29, 39 }) do
+    local s = settle(24576, drawn(ms))
+    check('a frame of ' .. ms .. ' ms at 16384: the view goes down to the floor and stays there', s.vd == ctl.floorOf(24576), s.vd .. ' ' .. s.why)
+  end
+  check('the other tiers step as before', ctl.stepDown(16384) == 1024 and ctl.stepDown(12288) == 1024 and ctl.stepDown(8192) == 1024
+    and ctl.stepDown(24576) == 2048)
+  local s = settle(24576, function() return 0.030 end)
+  check('frames bound by something else: back at the ceiling, within two steps of it while it tries', s.vd >= 24576 - 2 * 2048, s.vd .. ' ' .. s.why)
+end
 print('viewdistctl.lua -- a renderer A/B pins the distance; free, the slower renderer sinks to the floor (OT3-1008)')
 do
   package.loaded['scripts.mp.viewdistctl'] = nil
