@@ -192,7 +192,9 @@ export interface GatedEnable { target: string; stage: string; script: string; wh
    *  script of its own to do it. */
   hides?: string[];
   /** Finding 1001: hidden by their own script, shown again only by a dialogue line outside every stage. */
-  shownByLine?: true }
+  shownByLine?: true;
+  /** Finding 1648: the script shows the object it is on, so every placed copy of the record shows itself. */
+  own?: true }
 const CMPS = new Set<JournalCmp>(['ge', 'gt', 'eq', 'lt', 'le', 'ne']);
 /** OT3-794: a non-empty `when` of GetJournalIndex `lt` comparisons with positive values only: it
  *  holds on a fresh journal (every quest at 0). */
@@ -336,7 +338,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const also = own && journalAlso(e.also); // OT3-2004: only when the journal is all the script asks
       if (m && own && also) {
         const gate = [...own, ...also];
-        const g: GatedEnable = { target: e.target.toLowerCase(), stage: `${l.quest}:${l.index}`, script: m[1]!.toLowerCase(), when: gate };
+        const g: GatedEnable = { target: e.target.toLowerCase(), stage: `${l.quest}:${l.index}`, script: m[1]!.toLowerCase(), when: gate, ...(e.implicit === true ? { own: true as const } : {}) };
         const k = `${g.script}|${g.target}|${g.stage}|${JSON.stringify(gate)}`;
         if (!gatedSeen.has(k)) {
           gatedSeen.add(k);

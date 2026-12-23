@@ -131,10 +131,17 @@ export function gatedEnableRefs(tables: EffectTables | undefined, refsById: Refs
   const seen = new Set<string>();
   for (const g of tables?.gatedEnables.get(questId.toLowerCase()) ?? []) {
     if (!isLocal(g.script) || !journalHolds(g.when, journal)) continue;
-    const refs = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
-    if (refs.length !== 1 || seen.has(refs[0]!.refKey)) continue;
-    seen.add(refs[0]!.refKey);
-    out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}), ...hiddenBeside(g, refsById) });
+    // Finding 1648: a script that shows the object it is on runs on every placed copy of it (the five liches of the Shrine of the
+    // Dead, the plague rats), so each is the character's; what another script or a line shows is known only when there is one.
+    const all = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
+    const own = g.own === true || (g.selfBase === true && g.shownByLine !== true);
+    const refs = own ? all.filter((r) => r.home === undefined) : all;
+    if (refs.length !== 1 && !own) continue;
+    for (const r of refs) {
+      if (seen.has(r.refKey)) continue;
+      seen.add(r.refKey);
+      out.push({ cellKey: r.cellKey, refKey: r.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}), ...hiddenBeside(g, refsById) });
+    }
   }
   return out;
 }
