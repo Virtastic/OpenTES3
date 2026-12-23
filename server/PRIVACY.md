@@ -150,4 +150,5 @@ Logs outside the data dir (stdout, journald) are the operator's to rotate, as ab
 - Bans: kept until lifted with `/unban`.
 - Chat logs and reports: `[moderation] retentionDays`, default 14 days, pruned by the server.
 - Resume tokens: at most `[login] resumeWindowSec` (default 300 s), memory only.
+- Which character a used-up resume token stood for (a hash of the token): 7 days, memory only.
 - Logs: your retention policy; 14 days recommended above.

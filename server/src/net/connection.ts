@@ -3075,7 +3075,11 @@ export class Connection implements Peer {
         sitting.peer.disconnect('SUPERSEDED', 'this character reconnected');
       }
     }
-    if (!ticket && this.ctx.resume.wasSuperseded(msg.token)) {
+    // Finding 1719: the same after the window: a laptop opened again while its player is in the world on another
+    // computer. Only while they ARE there: otherwise the page fetches a ticket and comes back by itself, as ever.
+    const elsewhere = ticket ? undefined : this.ctx.resume.replacedOn(msg.token);
+    if (!ticket && (this.ctx.resume.wasSuperseded(msg.token)
+      || (elsewhere !== undefined && this.ctx.roster.activeForChar(elsewhere)?.inWorld === true))) {
       // OT3-1063 finding 407: this tab was replaced by a newer login of its character while its
       // link was dead. SUPERSEDED is terminal on the client; AUTH_FAILED made it fetch a fresh
       // ticket and log in again, kicking the newer tab (and replaying a stale outbox into it).
@@ -3320,7 +3324,7 @@ export class Connection implements Peer {
     }
     // ...and the PARKED session too: a stale tab whose drop parked a resume ticket would
     // otherwise resume inside the window and supersede this fresh boot (backlog 408).
-    if (char) this.ctx.resume.revokeChar(char.id);
+    if (char) this.ctx.resume.revokeChar(char.id, op !== 'resume');
     this.account = account;
     // Onboarding: the unique public handle is the display name everywhere once set; the
     // account name remains the private login identifier.

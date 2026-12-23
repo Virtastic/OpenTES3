@@ -12,6 +12,7 @@
 // a resumed session mints a fresh one — so a stolen token cannot be replayed after the owner
 // has used it, and never survives past the window it was minted with.
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { PlayerPose } from '../proto/movement';
 import { SEAT_HOLD_MS } from './worldline';
@@ -30,6 +31,9 @@ export interface ResumeTicket {
   seatUntil?: number;
 }
 
+const SPENT_MS = 7 * 24 * 3600_000, SPENT_MAX = 20_000;
+const hash = (token: string) => createHash('sha256').update(token).digest('base64');
+
 export class ResumeStore {
   private tickets = new Map<string, ResumeTicket>();
   // OT3-1063 finding 407: tokens whose character was opened afresh elsewhere (revokeChar), until
@@ -37,6 +41,14 @@ export class ResumeStore {
   // heard SUPERSEDED; when it redials on its token it must be told so, not AUTH_FAILED (which
   // the client answers with a fresh ticket and a login that kicks the newer tab).
   private superseded = new Map<string, number>();
+
+  // Finding 1719: the same for a computer that slept through that window. Which character a token that is no longer
+  // good for anything stood for (its hash: nothing here can be used to get in), and when each character was last
+  // opened by a login of its own. `turn` counts both, so a second try on the token of a session that was RESUMED since
+  // (the answer was lost on the way) is not taken for one that was replaced.
+  private spent = new Map<string, { charId: string; turn: number; until: number }>();
+  private opened = new Map<string, number>();
+  private turn = 0;
 
   constructor(private readonly windowSec: number) {}
 
@@ -53,6 +65,10 @@ export class ResumeStore {
   park(token: string, ticket: Omit<ResumeTicket, 'expiresAt'>): void {
     if (!this.enabled || !token) return;
     this.sweep();
+    if (ticket.charId !== undefined) {
+      if (this.spent.size >= SPENT_MAX) this.spent.delete(this.spent.keys().next().value!);
+      this.spent.set(hash(token), { charId: ticket.charId, turn: ++this.turn, until: Date.now() + SPENT_MS });
+    }
     this.tickets.set(token, { seatUntil: Date.now() + SEAT_HOLD_MS, ...ticket, expiresAt: Date.now() + this.windowSec * 1000 });
   }
 
@@ -88,7 +104,8 @@ export class ResumeStore {
   // The character authenticated afresh elsewhere: a ticket parked by its old tab would
   // otherwise resume later and supersede the new session (backlog 408). Per character, not
   // account -- #124 allows two characters per account.
-  revokeChar(charId: string): void {
+  revokeChar(charId: string, login = true): void {
+    if (login) this.opened.set(charId, ++this.turn);
     for (const [token, ticket] of [...this.tickets]) {
       if (ticket.charId === charId) {
         this.tickets.delete(token);
@@ -103,7 +120,15 @@ export class ResumeStore {
     return this.superseded.has(token);
   }
 
+  /** Finding 1719: the character this old token stood for, if a login of its own has opened it since. */
+  replacedOn(token: string): string | undefined {
+    const e = this.spent.get(hash(token));
+    return e && e.until > Date.now() && (this.opened.get(e.charId) ?? 0) > e.turn ? e.charId : undefined;
+  }
+
   clear(): void {
+    this.spent.clear();
+    this.opened.clear();
     this.tickets.clear();
     this.superseded.clear();
   }

@@ -10,6 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
+import { ResumeStore } from '../src/core/resume';
 import { TestClient, tmpDataDir } from './helpers';
 
 test('a resume on a superseded session token is answered SUPERSEDED and leaves the new tab alone', async (t) => {
@@ -48,4 +49,42 @@ test('an unknown resume token is still AUTH_FAILED', async (t) => {
   c.sendJson({ t: 'SessionResume', token: 'f'.repeat(32) });
   assert.equal((await c.waitJson('SessionDisconnect'))['code'], 'AUTH_FAILED');
   await c.closed;
+});
+
+/** The answer a redial on `token` gets: the code it is sent away with, or its new token. */
+async function redial(port: number, token: unknown): Promise<string> {
+  const c = await TestClient.connect(port);
+  c.hello(); await c.waitJson('SessionHelloOk');
+  c.sendJson({ t: 'SessionResume', token });
+  const m = await Promise.race([c.waitJson('SessionDisconnect').then((d) => String(d['code'])), c.waitJson('SessionWelcome').then((w) => `in:${String(w['sessionToken'])}`)]);
+  c.close(); await c.closed;
+  return m;
+}
+
+test('1719: a laptop opened again after ten minutes does not throw its player out on the other computer', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1', configOverride: { login: { resumeWindowSec: 1 } } });
+  t.after(() => server.close());
+  const laptop = await TestClient.connect(server.port);
+  const token = (await laptop.joinAsNew('Ada', 'correct horse')).welcome['sessionToken'];
+  await laptop.waitEvent('PlayerList');
+  laptop.close(); await laptop.closed; // the lid
+  await new Promise((r) => setTimeout(r, 1300)); // past the window
+  assert.equal(await redial(server.port, token), 'AUTH_FAILED', 'nobody else opened it: the page fetches a ticket and comes back');
+
+  const other = await TestClient.connect(server.port);
+  await other.joinExisting('Ada', 'correct horse');
+  await other.waitEvent('PlayerList');
+  assert.equal(await redial(server.port, token), 'SUPERSEDED');
+  assert.ok(!other.isClosed, 'the other computer plays on');
+  other.close(); await other.closed;
+  assert.equal(await redial(server.port, token), 'AUTH_FAILED', 'and once it is closed there, the laptop comes back by itself');
+});
+
+test('1719: a second try on a token whose answer was lost is not called another device', async () => {
+  const s = new ResumeStore(60), on = { accountKey: 'ada', accountName: 'Ada', charId: 'c1' };
+  s.revokeChar('c1'); s.park('T1', on);
+  assert.ok(s.claim('T1')); s.revokeChar('c1', false); // resumed; the Welcome with T2 never arrived
+  assert.equal(s.claim('T1'), undefined); assert.equal(s.replacedOn('T1'), undefined);
+  s.revokeChar('c1');
+  assert.equal(s.replacedOn('T1'), 'c1'); assert.equal(s.replacedOn('T9'), undefined);
 });
