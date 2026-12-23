@@ -606,6 +606,7 @@ end
 -- OT3-1167: what our own last swing at this body was made with (ammo, else weapon), kept until
 -- the peer's verdict on that blow arrives (mpBlowLanded).
 local swungObject, swungAt = nil, 0
+local swungLeft = 0 -- finding 1918: swings that met this body and wait for their verdict (more than one on a slow line)
 local BLOW_VERDICT_S = 3
 local function onHitIntercept(attack)
     if attack.mpTest then
@@ -625,7 +626,9 @@ local function onHitIntercept(attack)
         -- OT3-1167: OnPCHitMe only. HitOnMe follows the PEER's roll (SelfBlow ok -> mpBlowLanded
         -- below), not this engine's: the two rolls are independent and only the peer's lands.
         swungObject = attack.ammo or (weapon and weapon.recordId) or nil
-        swungAt = core.getRealTime()
+        local t = core.getRealTime()
+        swungLeft = (t - swungAt > BLOW_VERDICT_S and 0 or swungLeft) + 1
+        swungAt = t
         pcall(mp.notePcHit, self.object, swungObject, false)
     end
     core.sendGlobalEvent('mpCombatHit', {
@@ -1309,10 +1312,13 @@ return guard.script(waking({
         mpBlowLanded = function()
             if not swungObject or core.getRealTime() - swungAt > BLOW_VERDICT_S then return end
             local id = swungObject
-            swungObject = nil
+            swungLeft = swungLeft - 1
+            if swungLeft <= 0 then swungObject = nil end
             pcall(mp.notePcHit, self.object, id, true, true)
         end,
         mpBlowMissed = function()
+            swungLeft = swungLeft - 1
+            if swungLeft <= 0 then swungObject = nil end
             pcall(function() core.sound.playSound3d('miss', self) end)
             blowMissedCount = blowMissedCount + 1
             pcall(function() mp.set('blowMissed', tostring(blowMissedCount)) end)

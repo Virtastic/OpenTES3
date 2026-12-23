@@ -170,6 +170,10 @@ end
 -- went (AvatarBlow -> SelfBlow {ok}) and the body our swing met plays vanilla's miss cue on a miss
 -- (puppet.lua mpBlowMissed). The contact is the last puppet our own player's swing or arrow met;
 -- a verdict older than CONTACT_S after it answers nothing (that swing met nothing here).
+-- Finding 1918: that guess is for a verdict that does not say whom the blow struck. One contact is
+-- kept, so on a line slower than the blows follow each other the next swing took its place: the first
+-- verdict answered the second contact, the second none, and with two enemies the wrong body got it.
+-- The peer names the body (ref, net or pid) and the verdict goes there, whatever was met here since.
 combat.CONTACT_S = 1.5
 local contact = { obj = nil, at = 0, misses = 0 }
 function combat.noteContact(data, now)
@@ -179,9 +183,15 @@ end
 function combat.onSelfBlow(data, now)
     if type(data) ~= 'table' then return end
     now = now or core.getRealTime()
-    local obj = contact.obj
-    if not obj or now - contact.at > combat.CONTACT_S then contact.obj = nil; return end
-    contact.obj = nil -- one verdict answers one contact
+    local obj
+    if data.ref ~= nil or data.net ~= nil or data.pid ~= nil then -- finding 1918
+        obj = deps.struckBody and deps.struckBody(data) or nil
+        if not obj then return end -- not in view here: nobody else's body answers for it
+    else
+        obj = contact.obj
+        if not obj or now - contact.at > combat.CONTACT_S then contact.obj = nil; return end
+        contact.obj = nil -- one verdict answers one contact
+    end
     local okV, isValid = pcall(function() return obj:isValid() end)
     if not (okV and isValid) then return end
     if data.ok ~= false then -- OT3-1167: the peer's hit is the one HitOnMe follows

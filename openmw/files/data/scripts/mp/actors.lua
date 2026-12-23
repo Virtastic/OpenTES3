@@ -123,6 +123,13 @@ local function actorAddr(obj)
     return nil
 end
 actors.actorAddrOf = actorAddr -- OT3-1063 finding 294 (avatars.lua stuckArrowTick)
+-- Finding 1918: the body an avatar's blow met, as the owner's own client knows it. A private copy is
+-- its original there (its poses go out under that ref to the phase that sees it, variants.lua).
+function actors.struckAddrFor(obj)
+    local orig = variants.originalOf(obj)
+    if orig then return { ref = orig } end
+    return actorAddr(obj)
+end
 
 -- MAGIC THAT SHOWS ON AN NPC (#296). Everything else in an active effect is the holder's
 -- business (the puppet's bars are a mirror); these change what an observer SEES or how the

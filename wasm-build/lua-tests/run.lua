@@ -18408,6 +18408,11 @@ do
     #notes == 2 and notes[2].ok == true and notes[2].landedOnly == true and notes[2].id == 'iron dagger')
   pup.eventHandlers.mpBlowLanded({})
   check('OT3-1167: one verdict lands one hit', #notes == 2)
+  notes = {}; now = now + 5 -- finding 1918: two swings under way, then their two verdicts
+  swing(player); now = now + 0.5; swing(player); now = now + 0.2
+  pup.eventHandlers.mpBlowLanded({}); now = now + 0.5; pup.eventHandlers.mpBlowLanded({}); pup.eventHandlers.mpBlowLanded({})
+  check('finding 1918: two swings before the first verdict: both hits land for HitOnMe, and no third', #notes == 4
+    and notes[3].ok == true and notes[4].ok == true, #notes)
   notes = {}; now = now + 5
   onHit({ attacker = player, successful = false, damage = { health = 10 }, sourceType = 'melee', weapon = { recordId = 'iron dagger' } })
   check('OT3-1167: a local miss the peer rolled as a hit still lands it', (pup.eventHandlers.mpBlowLanded({}) or true) and #notes == 2 and notes[2].ok == true)
@@ -18542,11 +18547,28 @@ do
   combat.noteContact({ victim = rat, byMe = true, mpTest = true }, 50) -- a test hook, not a swing
   combat.onSelfBlow({ ok = false }, 50.1)
   check('a stale contact, an NPC\'s blow or a test hook gets no miss cue', #sent == 2, table.concat(sent, ','))
+  -- Finding 1918: a verdict that names the body goes there: a line slower than the blows follow each other.
+  sent = {}
+  local at = { [1] = guard, [2] = rat }
+  combat.init({ playerFn = function() return { id = 'me' } end, ownIdFn = function() return 1 end,
+    puppetObjOf = function() return nil end, epochOf = function() return nil end,
+    isHolderOf = function() return false end, cellKeyOfObj = function() return '0,0' end,
+    isPvpEnabled = function() return false end, struckBody = function(d) return at[d.net] end })
+  combat.noteContact({ victim = guard, byMe = true }, 60)
+  combat.noteContact({ victim = rat, byMe = true }, 60.5) -- the next blow, before the first one's verdict is here
+  combat.onSelfBlow({ ok = false, net = 1 }, 60.7)
+  combat.onSelfBlow({ ok = true, net = 2 }, 61.2)
+  combat.onSelfBlow({ ok = false, net = 1 }, 70) -- later than CONTACT_S: the peer knows whom it was
+  check('finding 1918: two blows under way: each verdict reaches the body it is about',
+    table.concat(sent, ',') == 'guard:mpBlowMissed,rat:mpBlowLanded,guard:mpBlowMissed', table.concat(sent, ','))
+  combat.noteContact({ victim = guard, byMe = true }, 80)
+  combat.onSelfBlow({ ok = false, net = 3 }, 80.1)
+  check('finding 1918: a body that is not here is not mistaken for the one we met', #sent == 3, table.concat(sent, ','))
   -- The wiring: the server's SelfBlow lands in global.lua, the peer's blow goes out as AvatarBlow.
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua hands SelfBlow to combat.lua', gl:find('MP_SelfBlow = function(data)\n        combat.onSelfBlow(data)', 1, true) ~= nil)
   check('global.lua sends an avatar\'s rolled blow to its owner as AvatarBlow',
-    gl:find("mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true })", 1, true) ~= nil)
+    gl:find("mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true, ref = said.ref, net = said.net, pid = said.pid })", 1, true) ~= nil)
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   local at = cp:find("core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true,", 1, true)
   check('finding 1896: ...whom it struck and with what', cp:find("victim = self.object, with = { attack.ammo or false, okW and arm or false } })", 1, true) ~= nil

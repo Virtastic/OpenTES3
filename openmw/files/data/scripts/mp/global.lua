@@ -1962,6 +1962,11 @@ local function start()
         isPvpEnabled = function() return net.flags and net.flags.pvp == true end,
         duelsEnabled = function() return net.flags and net.flags.duels ~= false end, -- absent (older server): on
         mayHurt = function(id) return av.ownMay[string.format('%.0f', id)] ~= nil end, -- finding 978
+        struckBody = function(d) -- finding 1918
+            if d.pid == nil then return actors.actorOf({ ref = d.ref, net = d.net }) end
+            local p = puppets[d.pid]
+            return p and p.obj and p.obj:isValid() and p.obj or nil
+        end,
     })
     -- M6 quest layer (see scripts/mp/quests.lua): journal, MWScript globals/locals,
     -- factions, crime, dialogue locks. Global context because every writable end of it is
@@ -4632,7 +4637,13 @@ local eventHandlers = {
         if not (data and data.obj) then return end
         for id, p in pairs(puppets) do
             if p.obj and p.obj:isValid() and p.obj.id == data.obj.id then
-                mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true })
+                -- Finding 1918: ...and whom it struck: a content ref, a net id, or a player's id.
+                local okA, said = pcall(actors.struckAddrFor, data.victim)
+                said = okA and said or {}
+                for pid, q in pairs(puppets) do
+                    if data.victim and q.obj and q.obj:isValid() and q.obj.id == data.victim.id then said = { pid = pid } break end
+                end
+                mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true, ref = said.ref, net = said.net, pid = said.pid })
                 if data.ok == true then combat.noteStrike(data.victim, id, p.obj, data.with) end -- finding 1896
                 return
             end

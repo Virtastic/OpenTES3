@@ -14,7 +14,7 @@ import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
 import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc, WornNth, WornRoll } from '../persist/playerstore';
 import { WEREWOLF_HEALTH_MULT, settledBar, settledBars } from '../persist/playerstore';
 import { cellsVisible } from './movement';
-import { parseObjRef } from '../proto/ref';
+import { objRefToJs, parseObjRef } from '../proto/ref';
 import { log } from '../log';
 import { sanitizeChatText, serverWhisper } from './chat';
 import { isPlaceholderCharacterName } from './accounts';
@@ -2823,7 +2823,7 @@ export function handleAvatarSkillUse(ctx: StateCtx, sender: Player, value: LValu
 // peer-held actor used to be rolled twice: the owner's engine against its puppet (cosmetic, and
 // with hit prediction on it played a connect) and the avatar on the peer (the one that lands).
 // The peer now says how its roll went for each of an avatar's blows that met a body
-// (companion.lua -> global.lua AvatarBlow {id, ok}); the owner's client plays vanilla's miss cue
+// (companion.lua -> global.lua AvatarBlow {id, ok, and whom: ref, net or pid}); the owner's client plays vanilla's miss cue
 // on a miss (SelfBlow {ok}). World peer only, the avatar's own owner only, bounded like the
 // skill uses: a blow a second or two is play, 10/s is the ceiling.
 const BLOW_WINDOW_MS = 1_000;
@@ -2843,7 +2843,11 @@ export function handleAvatarBlow(ctx: StateCtx, sender: Player, value: LValue | 
   const w = blowWindow.get(p);
   if (!w || now - w.at >= BLOW_WINDOW_MS) blowWindow.set(p, { at: now, n: 1 });
   else if (++w.n > BLOWS_PER_WINDOW) return;
-  p.peer.sendEvent('SelfBlow', { ok });
+  // Finding 1918: whom the blow struck, so that the cue goes to that body and not to whoever the
+  // owner's swing met last. A verdict without it (an actor nobody has named yet) is passed on as it is.
+  const struck = parseObjRef(e);
+  const pid = finite(e.get('pid'));
+  p.peer.sendEvent('SelfBlow', { ok, ...(pid !== undefined ? (ctx.roster.get(pid) ? { pid } : {}) : struck ? objRefToJs(struck) : {}) });
 }
 
 // Phase 4D: the peer's avatar item-state reports (wear, enchantment charge, soul) -- the
