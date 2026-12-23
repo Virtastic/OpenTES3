@@ -1786,6 +1786,28 @@ export class WorldState {
     timer.unref?.();
     this.hideTimers.set(tk, timer);
   }
+  /** Finding 1430: is `refKey` still dead for this character: their own fact, or (a script's spawn has none) the shared row? */
+  deadFor(charId: string, cellKey: string, refKey: string): boolean {
+    if (this.viewerFacts?.(charId, cellKey)?.[refKey]?.t === 'dead') return true;
+    return !refKey.startsWith('c:') && this.cells.getCached(cellKey)?.actorDeaths?.[refKey] !== undefined;
+  }
+  /** Finding 1430 (deathscene.ts): `p`'s own kill dies once more on their page, so that its script reads the death. The body is
+   *  shown and stood up, dies unmuted, and is hidden again after DEATH_SHOW_MS unless it lies there for them anyway.
+   *  false: they see somebody else's world here. */
+  replayDeath(p: Player, cellKey: string, refKey: string): boolean {
+    const ref = parseRefKey(refKey);
+    if (!ref || p.system === true || this.viewerOf(p, cellKey) !== p.charId) return false;
+    const doc = this.cells.getCached(cellKey) ?? emptyCellDoc();
+    const lies = !refKey.startsWith('c:') || this.corpseFor(p, doc, cellKey)(refKey) !== false;
+    const at = { ...objRefToJs(ref), cellKey };
+    p.peer.sendEvent('ObjectEnabled', { ...at, byId: 0, enabled: true, revive: true });
+    p.peer.sendEvent('ActorDeath', { ...at, epoch: this.authority.currentEpoch(cellKey) ?? 0, deathNo: doc.actorDeaths?.[refKey]?.deathNo ?? 1 });
+    if (!lies) {
+      this.deathShown.set(`${p.charId}|${cellKey}|${refKey}`, Date.now() + WorldState.DEATH_SHOW_MS);
+      this.sendDeadHide(p, p.charId, cellKey, refKey, [['ObjectEnabled', { ...at, byId: 0, enabled: false }]]);
+    }
+    return true;
+  }
   /** `${charId}|${cellKey}|${refKey}|${session}` -> the hide still waiting for that death. */
   private readonly hideTimers = new Map<string, NodeJS.Timeout>();
   /** Finding 630: a script stood `refKey` up again: the hides of the death it rose from are off.

@@ -1,0 +1,38 @@
+# 1430: a quest target killed, and the quest never heard of it, because the killer left within four seconds
+
+- **Where:** the engine (`mwmechanics/actors.cpp` `notifyDied`: a script's `OnDeath` answers only when the death ANIMATION has
+  ended), and here: `server/src/core/worldstate.ts` (the `dead` fact hides the body) and `actors.lua` `killRecorded1` (a later
+  page mutes a death it did not see). Fix: new `server/src/core/deathscene.ts`.
+- **What:** 225 actors carry a script that writes a journal stage at their death (every Morag Tong writ,
+  Dagoth Gares, Bolvyn Venim, the goblin warchiefs). Animations last 2 to 4 s. A player who had left by
+  then, by a door, a Recall, their own death or a closed page, never got the stage. The original keeps the death in the save and the
+  script reads it on return; here the body was hidden for them and the death muted. The target is dead for them for good, so the
+  quest could not be finished.
+- **Who:** anybody who leaves quickly, alone or with friends. Rare, but it does not mend itself. **Severity:** high for the one it hits.
+- **How it was found:** `tr_killgoblins` 57 in the solo quest matrix of build fa9f1157 (it passed on the replay).
+- **Fix:** the server notes such a death on each character who is credited with it (`PlayerDoc.deathScenes`), and strikes it off when
+  their page has had the body on screen for as long as a death is shown (8 s) or when a stage of that death arrives. What is left is played on
+  their page when they are back in the cell: the body stands up, dies unmuted, and is hidden again. **The script itself decides.** The server
+  writes no stage, so the journal conditions (`TR08_Hlaalu >= 70`), `hasfollowed`, items, globals, second journal lines and
+  AddTopic all come as the script has them, in its order.
+- **Seen or unseen:** a writ compares the crime level with the one it noted at `CellChanged`. On the return it notes it anew, so it
+  writes the "unseen" stage, as the original does for somebody who left and came back. Both stages count for the guild.
+- **Friends, summons, followers:** the note is made where the server already credits OnDeath (`onDeathCredit`), so whoever is credited has
+  it, whoever struck the blow. A bystander never.
+- **Characters stuck from before:** when they come to the cell, once, if the actor is dead by their own fact, the kill is counted for
+  them (`kills`), and the quest is begun and stands below every stage the script writes. Where the script only notes the deed in a log of
+  its own (Alen, Hloggar, Berano, the Ashlander war-lovers), the quest that sent them must be under way instead.
+- **Left alone, for characters from before only** (new deaths are noted for everybody who stands in the data):
+  - eight scripts whose actor stands in no cell of the data: `bill_mt_writnavil2` (Ranes Ienith), `colonynordaxe`, `cattlescript`,
+    `db_assassinscript`, `tribfabattackcheck`, `colonyassassin`, `ritualtransform`, `wolfinnocent`;
+  - the second of a pair, whose quest already stands on the first one's stage (Navil and Ranes Ienith, Vendu and Seloth);
+  - a quest never begun: nothing says whether the script had read the death.
+- **Scripts that do more than write a stage** (all of it comes with the replay): Baladas and Therana (`telvannidead`), Giras (gold on the
+  body), Heart-Fang (a ring), Dagoth Gares (corprus), Trebonius, Varus and Bolvyn (rank, duel), Gavis, Hroldar, Rabinna (moon sugar), Drerel
+  (a topic), Navil (places Ranes), and some fifteen that only count or start fights.
+- **Known limits:** the body can be opened during the seconds it lies there again, so somebody who had emptied it before leaving could
+  empty it once more, once per kill. A quest NPC who fell far from where they belong (a companion) is played at their own place.
+- **Proof:** `server/test/deathscene1430.test.ts`: a door, a dropped page, a server restart; a friend with the credit and a stranger; the
+  stage that arrived meanwhile; seen to the end; the stuck characters, those it must not touch, and once only; the retail writ of Bedal
+  Alen frame by frame. Seven of its nine tests fail without the fix. Not played in a browser yet: scenario s2167.
+- **Needs:** a server rebuild. **Ticket:** OT3-2647.

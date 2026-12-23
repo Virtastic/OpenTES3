@@ -22,6 +22,7 @@
 // world's content list (src/core/tables.ts).
 
 import type { FollowGift } from './handovers';
+import type { DeathStages } from './deathscene';
 import type { ContentLock } from '../phase/inventory';
 import type { CellFacts } from '../phase/facts';
 import { layer } from '../phase/layers';
@@ -1380,11 +1381,38 @@ export class ContentTable {
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
-  setStoryKills(table: Record<string, { quest?: string; index?: number; from?: number; asks?: number; fails?: boolean; reward?: string }[]>): void {
+  setStoryKills(table: Record<string, { quest?: string; index?: number; source?: string; from?: number; asks?: number; fails?: boolean; reward?: string }[]>): void {
     this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));
+    this.deathScripts = new Map();
+    this.deathScriptOf = new Map();
+    for (const [a, ks] of Object.entries(table)) for (const k of ks) { // finding 1430
+      if (typeof k?.quest !== 'string' || typeof k.index !== 'number' || typeof k.source !== 'string' || !k.source.startsWith('script:')) continue;
+      const id = a.toLowerCase(), s = k.source.slice(7).toLowerCase(), q = k.quest.toLowerCase();
+      const add = (m: Map<string, DeathStages>, key: string): void => {
+        const row = m.get(key) ?? { quests: new Map<string, Set<number>>(), recs: [] };
+        row.quests.set(q, (row.quests.get(q) ?? new Set<number>()).add(k.index!));
+        if (!row.recs.includes(id)) row.recs.push(id);
+        m.set(key, row);
+      };
+      add(this.deathScripts, s);
+      add(this.deathScriptOf, id);
+    }
+    for (const row of [...this.deathScripts.values(), ...this.deathScriptOf.values()]) {
+      const asked = row.recs.flatMap((a) => table[a] ?? []).filter((k) => typeof k?.quest === 'string' && typeof k.index === 'number' && k.source?.startsWith('info:') && !row.quests.has(k.quest.toLowerCase()));
+      if (asked.length > 0) row.asked = asked.map((k) => [k.quest!.toLowerCase(), k.index!]);
+    }
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
       [a.toLowerCase(), ks.flatMap((k) => (typeof k?.quest === 'string' && typeof k.index === 'number' && Number.isFinite(k.index)
         ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}), ...(typeof k.asks === 'number' ? { asks: k.asks } : {}), ...(k.fails === true ? { fails: true as const } : {}) }] : []))]));
+  }
+
+  /** Finding 1430: what a script writes to the journal when an actor dies, by script id and by actor. */
+  private deathScripts = new Map<string, DeathStages>();
+  private deathScriptOf = new Map<string, DeathStages>();
+  deathStagesOf(actor: string): DeathStages | undefined { return this.deathScriptOf.get(actor.toLowerCase()); }
+  /** The same for the script on a placed ref (client-local-refs.json); not one that has to show its object itself (1410). */
+  deathStagesAt(refKey: string): DeathStages | undefined {
+    return this.wakesByItself(refKey) ? undefined : this.deathScripts.get(this.clientLocalScripts.get(refKey) ?? '');
   }
 
   /** OT3-511: does the game data reach any quest stage through `actor`'s death (a Dead filter, a

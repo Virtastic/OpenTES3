@@ -1,0 +1,165 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 finding 1430: A QUEST KILL WHOSE SCRIPT NEVER READ THE DEATH.
+//
+// 225 actors write a journal stage from their own OnDeath block (every Morag Tong writ, Dagoth Gares, Bolvyn Venim, the
+// goblin warchiefs). The engine lets a script read OnDeath only when the death ANIMATION has ended, 2 to 4 s after the kill
+// (mwmechanics/actors.cpp notifyDied). Whoever had left by then (a door, a Recall, their own death, a closed page) never got
+// the stage: the original keeps the state in the save and the script reads it on return; here the character's own `dead`
+// fact hides the body, and a later page mutes the death it replays (actors.lua killRecorded1).
+//
+// So the death is written on the character (doc.deathScenes) when it is credited to them, and struck off once their page has
+// had it on screen for as long as a death is shown (WorldState.DEATH_SHOW_MS), or once a stage of that death has arrived.
+// What is left is played to them when they are back in the cell: the body stands up, dies as at first, and THE SCRIPT ITSELF
+// decides: its conditions (a writ asks its own journal, the crime level), its items, its globals. The server writes no stage.
+//
+// Characters from before: their record has the `dead` fact and the count of the kill, and a quest under way that stands below
+// every stage the death writes. For them it is played once. `done` keeps it from being played again.
+import { log } from '../log';
+
+export const MAX_DEATH_SCENES = 128;
+/** `at`: where the character stood. `had`: their stages of the quests this death writes to, at the death. */
+export interface DeathScene { cell: string; ref: string; rec: string; at?: { x: number; y: number }; had?: Record<string, number>; done?: true }
+export interface DeathSceneDoc { deathScenes?: DeathScene[]; journal?: Record<string, number>; kills?: Record<string, number> }
+export interface Who { id: number; charId: string }
+/** What a death's script writes: quest (lower case) -> its stages; and the records that carry the script. `asked`: the stages of
+ *  other quests that lines give for the same death (Bedal Alen: TR08_Hlaalu 170, while his script notes TR08_Hlaalu_Alen_A 1 or 5). */
+export interface DeathStages { quests: Map<string, Set<number>>; recs: string[]; asked?: [string, number][] }
+
+export interface DeathSceneDeps<P extends Who> {
+  doc(charId: string): DeathSceneDoc | undefined;
+  update(charId: string, fn: (doc: DeathSceneDoc) => void): void;
+  /** Is `p` (this very session) in the world, in sight of `cell`? */
+  sees(p: P, cell: string): boolean;
+  /** Is `p` in `cell` itself, near enough to `at` for the engine to play an animation there? */
+  near(p: P, cell: string, at?: { x: number; y: number }): boolean;
+  at(p: P): { x: number; y: number } | undefined;
+  stagesOf(rec: string): DeathStages | undefined;
+  /** The refs of `cell` that are dead for this character alone, and what the script on each of them writes at its death. */
+  deadIn(charId: string, cell: string): { ref: string; stages: DeathStages }[];
+  finished(quest: string, index: number): boolean;
+  /** Is it still dead for them? */
+  dead(charId: string, cell: string, ref: string): boolean;
+  /** Stand it up and let it die on `p`'s page. false: not now. */
+  play(p: P, cell: string, ref: string): boolean;
+  schedule(fn: () => void, ms: number): void;
+  showMs(): number;
+}
+
+const low = (j: Record<string, number> | undefined): Map<string, number> => new Map(Object.entries(j ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
+
+export class DeathScenes<P extends Who> {
+  /** After the cell state, before the first try: the page is still putting its actors in place. */
+  static ARRIVE_MS = 3_000;
+  static TICK_MS = 500;
+  /** `${charId}|${cell}|${ref}` -> the session watching it now. */
+  private readonly watched = new Map<string, number>();
+  private readonly waiting = new Set<string>();
+  constructor(private readonly d: DeathSceneDeps<P>) {}
+
+  private key(charId: string, cell: string, ref: string): string { return `${charId}|${cell}|${ref}`; }
+  private rows(charId: string): DeathScene[] { return this.d.doc(charId)?.deathScenes ?? []; }
+  private row(charId: string, cell: string, ref: string): DeathScene | undefined { return this.rows(charId).find((s) => s.cell === cell && s.ref === ref); }
+
+  /** This death is `p`'s own, and their page was just told of it. `cell`: where the actor belongs; `seenIn`: where it fell. */
+  onDeath(p: P, cell: string, ref: string, recordId: string, seenIn = cell): void {
+    const stages = p.charId ? this.d.stagesOf(recordId.toLowerCase()) : undefined;
+    if (!stages) return;
+    this.file(p.charId, this.scene(p.charId, cell, ref, recordId.toLowerCase(), stages, seenIn === cell ? this.d.at(p) : undefined));
+    this.watch(p, cell, ref, seenIn);
+  }
+
+  private scene(charId: string, cell: string, ref: string, rec: string, stages: DeathStages, at?: { x: number; y: number }): DeathScene {
+    const j = low(this.d.doc(charId)?.journal);
+    const had = Object.fromEntries([...stages.quests.keys()].flatMap((q) => (j.has(q) ? [[q, j.get(q)!]] : [])));
+    return { cell, ref, rec, ...(at ? { at: { x: Math.round(at.x), y: Math.round(at.y) } } : {}), ...(Object.keys(had).length ? { had } : {}) };
+  }
+
+  private file(charId: string, s: DeathScene): void {
+    this.d.update(charId, (doc) => {
+      const l = (doc.deathScenes ?? []).filter((x) => x.cell !== s.cell || x.ref !== s.ref);
+      l.push(s);
+      while (l.length > MAX_DEATH_SCENES) l.splice(Math.max(0, l.findIndex((x) => x.done)), 1);
+      doc.deathScenes = l;
+    });
+  }
+
+  /** The page keeps the body in sight until the script has read the death; else the scene stays owed. */
+  private watch(p: P, cell: string, ref: string, seenIn = cell): void {
+    const k = this.key(p.charId, cell, ref);
+    this.watched.set(k, p.id);
+    let left = Math.ceil(this.d.showMs() / DeathScenes.TICK_MS);
+    const tick = (): void => {
+      if (this.watched.get(k) !== p.id) return;
+      if (!this.d.sees(p, seenIn)) {
+        this.watched.delete(k);
+        if (this.row(p.charId, cell, ref)?.done === undefined) log('info', 'quest.death_scene_left', { charId: p.charId, cellKey: cell, refKey: ref });
+        return;
+      }
+      if (--left > 0) { this.d.schedule(tick, DeathScenes.TICK_MS); return; }
+      this.watched.delete(k);
+      const s = this.row(p.charId, cell, ref);
+      if (s && !s.done) this.file(p.charId, { cell, ref, rec: s.rec, done: true });
+    };
+    this.d.schedule(tick, DeathScenes.TICK_MS);
+  }
+
+  /** `p`'s page wrote this stage: the oldest death still open that writes it has been read. */
+  onJournal(charId: string, quest: string, index: number): void {
+    const s = this.rows(charId).find((x) => !x.done && this.d.stagesOf(x.rec)?.quests.get(quest.toLowerCase())?.has(index) === true);
+    if (s) this.file(charId, { cell: s.cell, ref: s.ref, rec: s.rec, done: true });
+  }
+
+  /** Did a stage of this death reach them by another way (a friend's page, party credit)? */
+  private reached(charId: string, s: DeathScene, stages: DeathStages): boolean {
+    const j = low(this.d.doc(charId)?.journal);
+    return [...stages.quests].some(([q, set]) => { const now = j.get(q); return now !== undefined && now !== s.had?.[q] && set.has(now); });
+  }
+
+  /** From before the record was kept: counted, dead for them, and a quest under way below every stage the death writes. */
+  private stuck(charId: string, stages: DeathStages): string | undefined {
+    const doc = this.d.doc(charId), j = low(doc?.journal), kills = low(doc?.kills);
+    const under = (q: string, below: number): boolean => { const now = j.get(q); return now !== undefined && now < below && !this.d.finished(q, now); };
+    const asks = [...stages.quests].some(([q, set]) => under(q, Math.min(...set))
+      // A mere note of the deed (a stage of 1 to 5 in a log of its own) is never begun before: the quest it serves is.
+      || (!j.has(q) && Math.min(...set) <= 5 && stages.asked?.some(([o, i]) => under(o, i)) === true));
+    return asks ? stages.recs.find((r) => (kills.get(r) ?? 0) > 0) : undefined;
+  }
+
+  /** `p` was just sent the state of `cell`. */
+  onArrive(p: P, cell: string): void {
+    if (!p.charId) return;
+    const mine = this.rows(p.charId).filter((s) => s.cell === cell);
+    const due = mine.filter((s) => !s.done).map((s) => s.ref);
+    for (const { ref, stages } of this.d.deadIn(p.charId, cell)) {
+      if (mine.some((s) => s.ref === ref)) continue;
+      const rec = this.stuck(p.charId, stages);
+      if (rec === undefined) continue;
+      this.file(p.charId, this.scene(p.charId, cell, ref, rec, stages));
+      due.push(ref);
+      log('info', 'quest.death_scene_old', { charId: p.charId, cellKey: cell, refKey: ref, recordId: rec });
+    }
+    for (const ref of due) {
+      const k = this.key(p.charId, cell, ref);
+      if (this.watched.get(k) === p.id || this.waiting.has(`${k}|${p.id}`)) continue;
+      this.watched.delete(k); // an earlier session's
+      this.waiting.add(`${k}|${p.id}`);
+      this.d.schedule(() => this.tryPlay(p, cell, ref), DeathScenes.ARRIVE_MS);
+    }
+  }
+
+  private tryPlay(p: P, cell: string, ref: string): void {
+    const w = `${this.key(p.charId, cell, ref)}|${p.id}`, s = this.row(p.charId, cell, ref);
+    if (!s || s.done || !this.d.sees(p, cell)) { this.waiting.delete(w); return; }
+    const stages = this.d.stagesOf(s.rec);
+    if (!stages || !this.d.dead(p.charId, cell, ref) || this.reached(p.charId, s, stages)) {
+      this.waiting.delete(w);
+      this.file(p.charId, { cell, ref, rec: s.rec, done: true });
+      return;
+    }
+    if (!this.d.near(p, cell, s.at) || !this.d.play(p, cell, ref)) { this.d.schedule(() => this.tryPlay(p, cell, ref), 4 * DeathScenes.TICK_MS); return; }
+    this.waiting.delete(w);
+    log('info', 'quest.death_scene_played', { charId: p.charId, cellKey: cell, refKey: ref, recordId: s.rec });
+    this.watch(p, cell, ref);
+  }
+}

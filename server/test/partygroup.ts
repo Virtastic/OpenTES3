@@ -31,7 +31,9 @@ export interface GroupWorld {
   server: RunningServer;
   peer: TestClient;
   epoch: number;
-  join: (name: string) => Promise<Friend>;
+  /** Stops the server (again: nothing); a groupWorld with its `dataDir` as `again` is the restart. */
+  stop: () => Promise<void>;
+  join: (name: string, existing?: boolean) => Promise<Friend>;
   /** Walks a friend to another cell (its centre when an exterior). */
   walk: (f: Friend, cellKey: string) => Promise<void>;
   /** The first friend leads; everyone else is invited and accepts. */
@@ -47,8 +49,8 @@ export interface GroupWorld {
 /** `phaseRefs`: a phase-refs.json (home cell -> refKey -> {id}), for quest NPCs. `tables`: any other phase
  *  table by file name (story-kills.json, story-talk.json, ...). */
 export async function groupWorld(t: TestContext, extraConfig: Record<string, unknown> = {}, phaseRefs?: Record<string, Record<string, { id: string; stages?: string[]; ops?: string[] }>>,
-  tables: Record<string, unknown> = {}): Promise<GroupWorld> {
-  const dataDir = tmpDataDir();
+  tables: Record<string, unknown> = {}, again?: string): Promise<GroupWorld> {
+  const dataDir = again ?? tmpDataDir();
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
   const saved = process.env.OMW_PHASE_TABLES;
   if (phaseRefs) writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify(phaseRefs));
@@ -59,8 +61,10 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
     configOverride: { server: { password: PEER_PASS }, limits: { harness: true, maxConnsPerIp: 32, loginPerMinPerIp: 60 }, time: { scale: 0 }, ...extraConfig },
   });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
-  t.after(async () => { await server.flush(); await server.close(); });
-  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-world');
+  let closed = false;
+  const stop = async (): Promise<void> => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
+  t.after(stop);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, again === undefined ? 'simpeer-world' : 'simpeer-again');
   t.after(() => peer.close());
   peer.sendCellChange(GROUP_CELL, 4096, 4096, 0);
   const grant = await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === GROUP_CELL);
@@ -71,11 +75,11 @@ export async function groupWorld(t: TestContext, extraConfig: Record<string, unk
   };
   let deaths = 0;
   return {
-    dataDir, server, peer, epoch, awake,
-    join: async (name) => {
+    dataDir, server, peer, epoch, awake, stop,
+    join: async (name, existing = false) => {
       const c = await TestClient.connect(server.port);
       t.after(() => c.close());
-      await c.joinAsNew(name);
+      if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
       c.sendCellChange(GROUP_CELL, 4096, 4096, 0);
       await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === GROUP_CELL), `${name} arrived`);
       const me = server.roster.inWorld().find((p) => p.name === name)!;

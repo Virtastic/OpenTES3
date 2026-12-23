@@ -364,6 +364,8 @@ export interface PlayerDoc {
   calledOut?: Record<string, { cell: string; script: string; stages: Record<string, number> }>;
   /** Finding 1431 (core/handovers.ts): the actors another's line gave this character who did follow them (four in the retail data). */
   given?: string[];
+  /** Finding 1430 (core/deathscene.ts): quest kills whose own script may not have read the death yet, and (`done`) those it has, bounded. */
+  deathScenes?: { cell: string; ref: string; rec: string; at?: { x: number; y: number }; had?: Record<string, number>; done?: true }[];
   /** OT3-1982 (finding 594): the locals of the scripts on carried items (record id -> var -> value),
    *  bounded (quests.ts MAX_ITEM_VAR_ITEMS / MAX_SCRIPT_VARS); restored with GlobalScriptsSync. */
   itemVars?: Record<string, Record<string, number>>;

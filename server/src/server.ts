@@ -65,6 +65,7 @@ import { beat, guardedImmediate, guardedInterval, guardedTimeout } from './core/
 import { RecentBlows } from './core/blows';
 import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
+import { DeathScenes } from './core/deathscene';
 import { WorldLine } from './core/worldline';
 import { LoopHold } from './core/loophold';
 import { PeerQuarantine } from './core/peerquarantine';
@@ -1953,6 +1954,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-676: the enables a stage's own writer makes are written by the server (stageenable.ts).
     // OT3-681: and a local script's enable under a journal-only gate that this journal now holds.
     // OT3-717: or a global script's that runs for the character (their doc's `scripts`).
+    stageReported: (p, q, i) => deathScenes.onJournal(p.charId, q, i), // finding 1430
     stageReached: (p, q, i, via) => {
       if (!config.sharing.stageEnables) return;
       const refsOf = (id: string) => contentTable.phaseRefsOf(id);
@@ -2110,6 +2112,30 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   quests.contentGuard = (refKey) => contentTable.isGuardRef(refKey); // OT3-780
   quests.setThiefShout(config.rules.thiefShout !== false); // OT3-510
   world.talkedBeforeDrop = (refKey, player, what) => quests.takeDroppedTalk(refKey, player.charId, Date.now(), what); // OT3-278 outbox
+  // Finding 1430: a quest kill whose own script has not read the death yet is played again when its killer is back.
+  const deathScenes = new DeathScenes<Player>({
+    doc: (c) => playerStore.getCached(c),
+    update: (c, fn) => playerStore.update(c, fn),
+    sees: (p, cellKey) => p.inWorld && roster.get(p.id) === p && cellsVisible(p.cellKey, cellKey),
+    // The engine moves no actor farther than 7168 from the player.
+    near: (p, cellKey, at) => p.cellKey?.toLowerCase() === cellKey.toLowerCase()
+      && (at === undefined || p.pose === undefined || parseExterior(cellKey) === undefined || Math.hypot(p.pose.x - at.x, p.pose.y - at.y) < 5000),
+    at: (p) => (p.pose ? { x: p.pose.x, y: p.pose.y } : undefined),
+    stagesOf: (rec) => contentTable.deathStagesOf(rec),
+    deadIn: (charId, cellKey) => Object.entries(playerStore.getCached(charId)?.facts?.[cellKey] ?? {}).flatMap(([ref, f]) => {
+      const stages = f.t === 'dead' ? contentTable.deathStagesAt(ref) : undefined;
+      return stages ? [{ ref, stages }] : [];
+    }),
+    finished: (q, i) => contentTable.effectTables?.questFinishing?.get(q)?.has(i) === true,
+    dead: (charId, cellKey, ref) => world.deadFor(charId, cellKey, ref),
+    play: (p, cellKey, refKey) => {
+      if (!world.replayDeath(p, cellKey, refKey)) return false;
+      quests.sendOnDeath(cellKey, objRefToJs(parseRefKey(refKey)!), [p.id]);
+      return true;
+    },
+    schedule: (fn, ms) => { guardedTimeout('death_scene', fn, ms).unref(); },
+    showMs: () => WorldState.DEATH_SHOW_MS,
+  });
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
   world.onDeathCredit = (ck, ref, witnesses, kill) => {
     const seen = witnesses.map((id) => roster.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);
@@ -2126,6 +2152,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (asker !== undefined && own.length === 0) world.oweCountedKill(ck, kill.refKey!);
     const borrowed = owners.filter((p) => !own.includes(p));
     if (borrowed.length) log('info', 'quest.ondeath_not_own_world', { cellKey: ck, refKey: kill.refKey, recordId: kill.recordId, members: borrowed.map((p) => p.name) });
+    if (kill.refKey !== undefined) for (const p of own) if (p.system !== true && !p.bot) deathScenes.onDeath(p, world.refHome(p, ck, kill.refKey) ?? ck, kill.refKey, kill.recordId, ck); // finding 1430
     quests.sendOnDeath(ck, ref, own.map((p) => p.id), bystanders.concat(borrowed).filter((p) => !own.includes(p)).map((p) => p.name));
   };
   // OT3-672: under enforce a bystander's engine never reads the death's OnDeath (ActorDeath `mute`).
@@ -2139,7 +2166,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.holderSeesNpc = (holder, ref, cellKey) => quests.tellHolderOfNpc(holder, ref, cellKey);
   world.moveCharMemberVars = (fromCell, toCell, refKey) => { quests.rehomeCharMemberVars(fromCell, toCell, refKey); }; // OT3-1063 (finding 046)
   world.conversationStart = (refKey, playerId) => quests.conversationStart(refKey, playerId); // OT3-446
-  world.cellStateSent = (p, cellKey) => { quests.replayForcedGreetings(p, cellKey); handOvers.onArrive(p, cellKey); }; // OT3-715, finding 1431
+  world.cellStateSent = (p, cellKey) => { quests.replayForcedGreetings(p, cellKey); handOvers.onArrive(p, cellKey); deathScenes.onArrive(p, cellKey); }; // OT3-715, findings 1430, 1431
   quests.sharedDispositionOf = (refKey) => world.sharedDispositionOf(refKey); // OT3-278
   world.talkerAiRaise = config.sharing.talkerAiRaise; // OT3-278 (dialogue F7)
 

@@ -1,0 +1,186 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-2647 (finding 1430): A QUEST KILL WHOSE SCRIPT NEVER READ THE DEATH. OnDeath answers only when the death animation has
+// ended, 2 to 4 s after the kill. Whoever had left by then never got the stage their victim's script writes. The death is now
+// played again on their page when they are back, and the script decides. The page is not here: the wire is asked for the death
+// (stood up, dies unmuted, hidden again), and the retail writ is played frame by frame at the end.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { join as pathJoin } from 'node:path';
+import { groupWorld, settle, until, contentRef, eventsOf, GROUP_CELL as CELL, type Friend, type GroupWorld, type Body } from './partygroup';
+import { DeathScenes } from '../src/core/deathscene';
+import { WorldState } from '../src/core/worldstate';
+import { MW, factsOf } from './esmfacts';
+import { frame, newWorld, parse } from './scriptplay';
+
+const FAR = '6,6', X = 'c:50:1', SCRIPT = 'bill_mt_writ';
+const REFS = { [CELL]: { 'c:50:0': { id: 'townsman', stages: ['mt_writ:90', 'mt_writ:100'] }, 'c:51:0': { id: 'passerby' } } };
+const TABLES = {
+  'story-kills.json': { townsman: [{ quest: 'mt_writ', index: 90, source: `script:${SCRIPT}` }, { quest: 'mt_writ', index: 100, source: `script:${SCRIPT}` }] },
+  'client-local-refs.json': { [CELL]: { 'c:50:0': SCRIPT } },
+};
+type T = Parameters<typeof groupWorld>[0];
+const quick = (t: T, show = 1500): void => {
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [show, 200, 100];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = was; });
+};
+const doc = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charId)!;
+const fact = (w: GroupWorld, f: Friend) => doc(w, f)?.facts?.[CELL]?.[X]?.t;
+const row = (w: GroupWorld, f: Friend) => doc(w, f)?.deathScenes?.find((s) => s.ref === X);
+const isX = (b: Body) => ((b['ref'] as Body | undefined)?.['__refnum'] ?? (b['__refnum'] as Body | undefined) as Body | undefined) !== undefined
+  ? JSON.stringify(b).includes('"index":50') : JSON.stringify(b).includes('50');
+const deaths = (f: Friend) => eventsOf(f.c, 'ActorDeath').filter((b) => isX(b) && b['mute'] !== true).length;
+const stage = async (w: GroupWorld, f: Friend, index: number, q = 'mt_writ'): Promise<void> => {
+  f.c.sendEvent('JournalEntry', { questId: q, index });
+  await until(() => doc(w, f).journal?.[q] === index, `${f.name} at ${index}`);
+};
+/** `who` fights the target alone and kills it; the server tells them of the death. */
+async function kill(w: GroupWorld, who: Friend): Promise<void> {
+  w.blow(who);
+  await until(() => w.server.world.variants.inCell(CELL).some((v) => v.refKey === X && v.state === 'live'), 'the fight');
+  await settle(200);
+  const n = deaths(who);
+  w.copyDies(w.server.world.variants.inCell(CELL).find((v) => v.refKey === X && v.state === 'live')!.phase, 50, who);
+  await until(() => deaths(who) > n && fact(w, who) === 'dead', `${who.name} sees it die`);
+}
+const clear = (f: Friend) => { f.c.inbox.events.length = 0; };
+async function replayed(f: Friend, what: string): Promise<void> {
+  await until(() => deaths(f) === 1, what, 6000);
+  const ev = f.c.inbox.events.filter((e) => (e.name === 'ObjectEnabled' || e.name === 'ActorDeath') && isX(e.value as Body));
+  const died = ev.findIndex((e) => e.name === 'ActorDeath');
+  assert.ok(ev.slice(0, died).some((e) => (e.value as Body)['enabled'] === true && (e.value as Body)['revive'] === true), 'stood up first');
+}
+
+for (const how of ['leaves by a door or Recall', 'closes the page', 'the server restarts'] as const) {
+  test(`finding 1430: the killer ${how} before the script has read the death: it dies for them once more on their return, once`, async (t) => {
+    quick(t);
+    let w = await groupWorld(t, {}, REFS, TABLES);
+    let a = await w.join('Avis');
+    await stage(w, a, 10);
+    await kill(w, a);
+    if (how === 'leaves by a door or Recall') { await w.walk(a, FAR); await settle(1800); clear(a); await w.walk(a, CELL); } else {
+      a.c.ws.terminate();
+      await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone');
+      if (how === 'the server restarts') { await w.stop(); w = await groupWorld(t, {}, REFS, TABLES, w.dataDir); } else await settle(1800);
+      a = await w.join('Avis', true);
+    }
+    await replayed(a, 'it dies again');
+    await stage(w, a, 90); // the script wrote what it would have written
+    assert.equal(row(w, a)?.done, true);
+    await settle(1800);
+    assert.ok(eventsOf(a.c, 'ObjectEnabled').some((b) => isX(b) && b['enabled'] === false), 'and the body goes again');
+    clear(a);
+    await w.walk(a, FAR); await w.walk(a, CELL);
+    await settle(1200);
+    assert.equal(deaths(a), 0, 'not a third time');
+    assert.equal(doc(w, a).kills?.['townsman'], 1, 'one kill');
+  });
+}
+
+test('finding 1430: a death watched to its end, or whose stage has arrived, is not played again', async (t) => {
+  quick(t, 600);
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await kill(w, a); // no writ: the script reads it and writes nothing
+  await until(() => row(w, a)?.done === true, 'seen');
+  WorldState.DEATH_SHOW_MS = 5000;
+  await stage(w, b, 10);
+  await kill(w, b);
+  await stage(w, b, 100);
+  assert.equal(row(w, b)?.done, true);
+  for (const f of [a, b]) { await w.walk(f, FAR); clear(f); await w.walk(f, CELL); }
+  await settle(1500);
+  assert.deepEqual([deaths(a), deaths(b)], [0, 0]);
+});
+
+test('finding 1430: a friend in the party who has the death too gets it on their own return; a stranger never', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), s = await w.join('Dorn');
+  w.party(a, b);
+  for (const f of [a, b, s]) await stage(w, f, 10);
+  await kill(w, a);
+  await until(() => row(w, b) !== undefined, 'the friend has it too');
+  assert.equal(row(w, s), undefined);
+  for (const f of [a, b, s]) await w.walk(f, FAR);
+  await settle(1800);
+  for (const f of [a, b, s]) clear(f);
+  for (const f of [b, s]) await w.walk(f, CELL);
+  await replayed(b, 'for the friend');
+  await settle(1000);
+  assert.equal(deaths(s), 0);
+  assert.notEqual(fact(w, s), 'dead');
+});
+
+test('finding 1430: a stage that came by a friend meanwhile ends it: nothing is played', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  const a = await w.join('Avis');
+  await stage(w, a, 10);
+  await kill(w, a);
+  await w.walk(a, FAR);
+  await settle(300);
+  w.server.playerStore.update(a.charId, (d) => { d.journal!['mt_writ'] = 100; });
+  clear(a);
+  await w.walk(a, CELL);
+  await settle(1500);
+  assert.equal(deaths(a), 0);
+  assert.equal(row(w, a)?.done, true);
+});
+
+test('finding 1430: characters stuck from before: their own counted kill, the quest under way below its stages, once', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  const names = ['Avis', 'Brannoc', 'Cyra', 'Dorn'];
+  const [a, uncounted, notBegun, past] = await Promise.all(names.map((n) => w.join(n))) as [Friend, Friend, Friend, Friend];
+  for (const f of [a, uncounted]) await stage(w, f, 10);
+  await stage(w, past, 100);
+  for (const f of [a, uncounted, notBegun, past]) {
+    w.server.playerStore.update(f.charId, (d) => {
+      ((d.facts ??= {})[CELL] ??= {})[X] = { t: 'dead' };
+      if (f !== uncounted) d.kills = { townsman: 1 };
+    });
+    await w.walk(f, FAR); clear(f); await w.walk(f, CELL);
+  }
+  await replayed(a, 'the stuck one');
+  await settle(2000);
+  assert.deepEqual([uncounted, notBegun, past].map(deaths), [0, 0, 0], 'somebody else\'s death, no quest, a quest that is past it');
+  clear(a);
+  await w.walk(a, FAR); await w.walk(a, CELL);
+  await settle(1500);
+  assert.equal(deaths(a), 0, 'once');
+});
+
+test('finding 1430: stuck from before, where the script only notes the deed (Bedal Alen): the quest it serves is under way', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, { ...TABLES, 'story-kills.json': { townsman: [{ quest: 'tr08', index: 170, source: 'info:conspiracy:1' },
+    { quest: 'tr08_alen_a', index: 1, source: `script:${SCRIPT}` }, { quest: 'tr08_alen_a', index: 5, source: `script:${SCRIPT}` }] } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await stage(w, a, 70, 'tr08');
+  for (const f of [a, b]) {
+    w.server.playerStore.update(f.charId, (d) => { ((d.facts ??= {})[CELL] ??= {})[X] = { t: 'dead' }; d.kills = { townsman: 1 }; });
+    await w.walk(f, FAR); clear(f); await w.walk(f, CELL);
+  }
+  await replayed(a, 'his script may note it now');
+  await settle(1000);
+  assert.equal(deaths(b), 0, 'who was never sent there');
+});
+
+test('finding 1430: the retail writ judges by itself: seen, unseen, no writ; read late it says what the original says late', { skip: MW === undefined && 'no retail data' }, async () => {
+  const scripts = (await factsOf(pathJoin(MW!, 'Tribunal.esm'))).scripts;
+  const writ = parse('writalen', scripts.get('writalen')!);
+  const run = (journal: number, crimeBefore: number, crimeAfter: number, away: boolean) => {
+    const w = newWorld(), own = new Map<string, number>();
+    w.journal.set('tr08_hlaalu', journal);
+    w.inputs.set('getpccrimelevel', crimeBefore); w.entered = true;
+    frame(writ, own, w);
+    w.entered = false; w.inputs.set('getpccrimelevel', crimeAfter);
+    if (away) { w.entered = true; frame(writ, own, w); w.entered = false; } // back in the cell, before the replayed death
+    w.events.add('ondeath');
+    frame(writ, own, w);
+    return w.journal.get('tr08_hlaalu_alen_a');
+  };
+  assert.deepEqual([run(70, 0, 1000, false), run(70, 0, 0, false), run(60, 0, 1000, false)], [1, 5, undefined]);
+  assert.deepEqual([run(70, 0, 1000, true), run(70, 0, 0, true), run(60, 0, 1000, true)], [5, 5, undefined], 'CellChanged takes the crime level anew: the original reads "unseen" on the return as well');
+});

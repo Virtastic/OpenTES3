@@ -333,6 +333,8 @@ export interface QuestCtx {
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
    *  script's. */
   stageReached?(player: Player, questId: string, idx: number, via?: 'dialogue' | 'script'): void;
+  /** Finding 1430: a human's page reports this stage, whatever becomes of it. */
+  stageReported?(player: Player, questId: string, idx: number): void;
   /** OT3-717: a human's engine reports these global scripts started (accepted onto their doc). */
   scriptsStarted?(player: Player, started: string[]): void;
   journalJoined?(player: Player): void;
@@ -1426,6 +1428,7 @@ export class Quests {
       this.drop(player, 'JournalEntry', 'invalid shape');
       return;
     }
+    if (player.system !== true) this.ctx.stageReported?.(player, questId, idx);
     if (this.newKeyOverCap(player, 'journal', questId, MAX_DOC_QUESTS, 'JournalEntry')) return;
     // ONE WORLD, ONE LOG PER CHARACTER (OT3-31/51): there is no world owner, host or guest, so
     // a journal entry is the character's own and writes to their charId.
