@@ -31,5 +31,5 @@
   Boxes whose script never reads an answer, and the game's own questions, go as before.
 - **What stays:** a page closed between the answer and the way back loses the answer; the object asks anew.
 - **Proof:** `ownanswer2111.test.ts`: the rule compiled and run in ten cases, the wiring, and the game's own wolf door and cave-in with and without
-  their answer. C++ syntax gate. s2225 (VERDICT 2111) plays it with the altar of Fort Frostmoth; not run yet.
+  their answer. C++ syntax gate. s2225 (VERDICT 2111) plays it with the altar of Fort Frostmoth: PASS on 65b8c54f (12-23), the release head still to come.
 - **Needs:** an engine rebake. The live build 8093645c has the fault.
