@@ -1515,7 +1515,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_set_resolution(int w, int h)
         return;
     SDL_Window* window = SDL_GL_GetCurrentWindow();
     if (window)
+    {
+        int oldW = 0, oldH = 0;
+        SDL_GetWindowSize(window, &oldW, &oldH);
         SDL_SetWindowSize(window, w, h);
+        // Finding 1517: the same pixels on a screen of another scaling (or a browser zoom) are another number of
+        // pixels per CSS pixel. SDL tells nothing for a size that stays; the GUI scale is made in windowResized().
+        if (oldW == w && oldH == h)
+        {
+            SDL_Event event{};
+            event.type = SDL_WINDOWEVENT;
+            event.window.windowID = SDL_GetWindowID(window);
+            event.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+            event.window.data1 = w;
+            event.window.data2 = h;
+            SDL_PushEvent(&event);
+        }
+    }
     // Keep the [Video] resolution setting in sync with the actual drawing-buffer size so the
     // Options resolution list highlights the real current size. On emscripten the normal
     // SDL_WINDOWEVENT_SIZE_CHANGED -> WindowManager::windowResized() -> mResolutionX/Y.set() path

@@ -3977,8 +3977,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        var snap = omwCanvasSnap(rs.w, rs.h, window.__canvasSnap), rw = snap.w, rh = snap.h;
        window.__renderW = rw; window.__renderH = rh;
        // Keep the GUI-scale ratio current for the new window (buffer px per CSS px).
-       window.__guiScale = rw / cssW;
-       if (rw === canvas.width && rh === canvas.height) return; // window unchanged -> nothing to do
+       // Finding 1517: it can change while the buffer does not (another screen's scaling, a browser zoom).
+       var gs = rw / cssW, sameGui = Math.abs(gs - window.__guiScale) < 0.001;
+       window.__guiScale = gs;
+       if (rw === canvas.width && rh === canvas.height && sameGui) return; // window unchanged -> nothing to do
        append('[resize] ' + rw + 'x' + rh + ' (native; scene tier applies engine-side)');
        try { Module._omw_set_resolution(rw, rh); } catch(e){ append('[resize err] '+e,'err'); }
      }, 300);
