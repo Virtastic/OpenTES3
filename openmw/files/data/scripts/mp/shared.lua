@@ -115,10 +115,24 @@ function shared.hopSpeed(code) return (tonumber(code) or 0) * HOP_UNIT end
 
 -- Is there anything to say of how we stand (`p`, against `was`, the last pose sent)? A step, a turn, a swing or a drawn
 -- weapon while standing still, and (OT3-1063 finding 1913) the look up or down: a bow is drawn along it, and an archer
--- who stood and raised it aimed at the ground on every other screen while the arrow flew upward.
-function shared.poseChanged(p, was)
+-- who stood and raised it aimed at the ground on every other screen while the arrow flew upward. Only then (`aims`,
+-- asked when the look did change): a copy shows it for nothing else, and everybody who looks around in a town would send
+-- a pose for each look. Two steps of the wire (a byte for half a turn: 0.0123).
+function shared.poseChanged(p, was, aims)
     return was == nil or (p.x - was.x) ^ 2 + (p.y - was.y) ^ 2 + (p.z - was.z) ^ 2 > 0.25
-        or math.abs(p.yaw - was.yaw) > 0.005 or math.abs((p.pitch or 0) - (was.pitch or 0)) > 0.01 or p.flags ~= was.flags
+        or math.abs(p.yaw - was.yaw) > 0.005 or p.flags ~= was.flags
+        or math.abs((p.pitch or 0) - (was.pitch or 0)) > 0.025 and aims ~= nil and aims() == true
+end
+-- A drawn bow, crossbow or throwing weapon: what the engine draws along the look (character.cpp setPitchFactor).
+function shared.aimsAlongLook(types, body)
+    local ok, yes = pcall(function()
+        if types.Actor.getStance(body) ~= types.Actor.STANCE.Weapon then return false end
+        local held = types.Actor.getEquipment(body, types.Actor.EQUIPMENT_SLOT.CarriedRight)
+        if not held or not types.Weapon.objectIsInstance(held) then return false end
+        local kind, T = types.Weapon.record(held).type, types.Weapon.TYPE
+        return kind == T.MarksmanBow or kind == T.MarksmanCrossbow or kind == T.MarksmanThrown
+    end)
+    return ok and yes == true
 end
 -- Finding 1913: does the jump key lift this body? Not in the air, and not with more than it can carry (its jump speed is
 -- 0 then): said as a jump all the same, the player's copy hopped on every other screen.

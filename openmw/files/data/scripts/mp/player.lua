@@ -917,7 +917,7 @@ local function movementTick()
         local pos = self.position
         local yaw = self.rotation:getYaw()
         local moving = shared.poseChanged({ x = pos.x, y = pos.y, z = pos.z, yaw = yaw, pitch = self.rotation:getPitch(),
-            flags = poseFlags() }, lastSentPose)
+            flags = poseFlags() }, lastSentPose, function() return shared.aimsAlongLook(types, self) end)
         if moving or wasMoving then -- 'wasMoving and not moving' = the stop-edge send
             sendPose(now)
         end

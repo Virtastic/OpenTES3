@@ -156,10 +156,26 @@ function M.checks(check)
     local function with(k, v) local p = {}; for a, b in pairs(was) do p[a] = b end; p[k] = v; return p end
     check('1913: standing as before: nothing to send', changed(with('x', 0.3), was) == false)
     check('1913: a step, a turn, a drawn weapon: sent', changed(with('y', 1), was) and changed(with('yaw', 1.1), was) and changed(with('flags', 0), was))
-    check('1913: the bow raised without a step or a turn: sent', changed(with('pitch', -0.4), was) == true)
+    local function yes() return true end
+    check('1913: the bow raised without a step or a turn: sent', changed(with('pitch', -0.4), was, yes) == true)
+    check('1913: ...not by less than two steps of the wire', changed(with('pitch', -0.02), was, yes) == false)
+    check('1913: ...looking up and down without a bow: not sent, as before', changed(with('pitch', -0.4), was, function() return false end) == false)
     check('1913: the first pose is always sent', changed(was, nil) == true)
   end
   check('1913: player.lua asks it', psrc:find('shared.poseChanged(', 1, true) ~= nil)
+  local aims = piece(read('./openmw/files/data/scripts/mp/shared.lua'), 'function shared.aimsAlongLook(')
+  check('1913: player.lua asks whether a bow is up', aims ~= nil and psrc:find('shared.aimsAlongLook(types, self)', 1, true) ~= nil)
+  if aims then
+    local f = run('local shared = {}\n' .. aims .. '\nreturn shared.aimsAlongLook')()
+    local function ask(stance, kind)
+      return f({ Actor = { STANCE = { Weapon = 1 }, EQUIPMENT_SLOT = { CarriedRight = 16 }, getStance = function() return stance end,
+          getEquipment = function(_, slot) return slot == 16 and kind and { kind = kind } or nil end },
+        Weapon = { TYPE = { MarksmanBow = 9, MarksmanCrossbow = 10, MarksmanThrown = 11 },
+          objectIsInstance = function(o) return o.kind ~= 'torch' end, record = function(o) return { type = o.kind } end } }, {})
+    end
+    check('1913: ...a bow, a crossbow, a throwing star, drawn', ask(1, 9) and ask(1, 10) and ask(1, 11))
+    check('1913: ...not put away, not a sword, not empty hands, not another thing', not ask(0, 9) and not ask(1, 2) and not ask(1, nil) and not ask(1, 'torch'))
+  end
   local leaves = piece(read('./openmw/files/data/scripts/mp/shared.lua'), 'function shared.leavesGround(')
   check('1913: a jump is said when it is one', leaves ~= nil and psrc:find('shared.leavesGround(types, self, mp)', 1, true) ~= nil)
   if leaves then
