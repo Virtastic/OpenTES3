@@ -1113,6 +1113,7 @@ export class Connection implements Peer {
           charId: this.player.charId,
           ...(this.player.cellKey ? { cellKey: this.player.cellKey } : {}),
           ...(this.player.pose ? { pose: this.player.pose } : {}),
+          activeAt: Math.max(this.player.lastInputAt ?? 0, this.player.lastActivityAt ?? 0), // finding 1562
           ...(this.serverCloseCode === 'SERVER_FULL' ? { seatUntil: this.seatHad() } : {}), // the valve, at the first placement
           ...(this.player.system || this.player.bot ? { seatUntil: 0 } : {}), // finding 1637: they never had a place
           ...(this.player.system ? { system: true as const } : {}),

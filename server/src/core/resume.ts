@@ -31,7 +31,11 @@ export interface ResumeTicket {
   seatUntil?: number;
   /** Finding 1540: a simulator's session, which showed the simulator's password at its login. */
   system?: true;
+  /** Finding 1562: their last key or action (0: none). The builds before 2026-12-25 do not write it. */
+  activeAt?: number;
 }
+
+const HERE_MS = 60 * 60_000; // finding 1562: a file older than that is not of the evening the server was started again
 
 const SPENT_MS = 7 * 24 * 3600_000, SPENT_MAX = 20_000;
 const hash = (token: string) => createHash('sha256').update(token).digest('base64');
@@ -52,7 +56,17 @@ export class ResumeStore {
   private opened = new Map<string, number>();
   private turn = 0;
 
+  // Finding 1562: who was playing when the last process stopped, and since when it has stopped.
+  private were: (ResumeTicket & { stoppedAt: number })[] = [];
+
   constructor(private readonly windowSec: number) {}
+
+  /** Once: also those whose ticket ran out while the server was away. */
+  whoWasHere(): (ResumeTicket & { stoppedAt: number })[] {
+    const were = this.were;
+    this.were = [];
+    return were;
+  }
 
   get enabled(): boolean {
     return this.windowSec > 0;
@@ -161,7 +175,10 @@ export class ResumeStore {
     for (const e of raw) {
       if (!Array.isArray(e) || typeof e[0] !== 'string' || !e[1] || typeof e[1] !== 'object') continue;
       const t = e[1] as ResumeTicket;
-      if (typeof t.accountKey !== 'string' || typeof t.expiresAt !== 'number' || t.expiresAt <= now) continue;
+      if (typeof t.accountKey !== 'string' || typeof t.expiresAt !== 'number') continue;
+      const stoppedAt = t.expiresAt - this.windowSec * 1000;
+      if (Math.abs(now - stoppedAt) <= HERE_MS) this.were.push({ ...t, stoppedAt });
+      if (t.expiresAt <= now) continue;
       this.tickets.set(e[0], { ...t, seatUntil: now + SEAT_HOLD_MS }); // the restart itself does not eat into the hold
       n++;
     }

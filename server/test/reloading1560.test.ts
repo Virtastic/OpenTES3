@@ -4,8 +4,11 @@
 // Nobody was there to be credited, and from then on every step of it was refused to Cael as a gap.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Quests } from '../src/core/quests';
 import { page, rec, stage, threeOnTheRoad } from './deadline';
-import { eventsOf, until } from './partygroup';
+import { eventsOf, groupWorld, settle, until } from './partygroup';
 import { MANIFEST, TestClient } from './helpers';
 
 const FG = 'fighters guild';
@@ -88,6 +91,35 @@ test("1561: a step the leader's closed page could not send any more counts for t
   await until(() => rec(w, a).journal?.['fg_x'] === 20, 'said again');
   await until(() => rec(w, c).journal?.['fg_x'] === 20, 'the friend has it');
   await until(() => w.server.world.viewerFacts?.(c.charId, 'cell a')?.['c:7:1'] !== undefined, 'and whom the line sent away is gone');
+});
+
+// Finding 1562: the server starts again and everybody comes back in a second of their own. Avis is there first and goes on.
+// `file`: what the old server left behind, as it is found.
+const restarted = async (t: T, file: (wrote: string) => string = (s) => s) => {
+  const { w, a, c } = await threeOnTheRoad(t, tables);
+  await stage(w, c, 'fg_x', 10); await stage(w, a, 'fg_x', 10);
+  await w.stop();
+  const path = join(w.dataDir, 'resume-tickets.json');
+  writeFileSync(path, file(readFileSync(path, 'utf8')));
+  const w2 = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 600 } }, undefined, tables, w.dataDir);
+  const a2 = await w2.join(a.name, true);
+  await stage(w2, a2, 'fg_x', 20);
+  return { w: w2, a: a2, c: await w2.join(c.name, true) };
+};
+type Ticket = [string, { accountKey: string; accountName: string; charId: string; cellKey: string; pose?: unknown; expiresAt: number }];
+
+test('1562: after a restart of the server a friend who is back later has the step the first one took meanwhile', async (t) => {
+  // As the build that is live on the evening of the release writes it (8093645c, core/resume.ts), ten minutes ago: the reconnects are over.
+  const { w, c } = await restarted(t, (s) => JSON.stringify((JSON.parse(s) as Ticket[]).map(([token, { accountKey, accountName, charId, cellKey, pose, expiresAt }]) =>
+    [token, { accountKey, accountName, charId, cellKey, ...(pose ? { pose } : {}), expiresAt: expiresAt - 600_000 }])));
+  await until(() => rec(w, c).journal?.['fg_x'] === 20, 'the step');
+  await until(() => eventsOf(c.c, 'AdminGive').some((e) => e['recordId'] === 'ring_test_a'), 'and what it gives');
+});
+
+test('1562: a file that is cut off changes nothing', async (t) => {
+  const { w, c } = await restarted(t, (s) => s.slice(0, s.length / 2));
+  await settle(Quests.MISSED_AFTER_MS + 1500);
+  assert.equal(rec(w, c).journal?.['fg_x'], 10);
 });
 
 // Whoever fell behind before this was mended: the record does not say whether they were there, so nothing is given to them. They

@@ -1922,6 +1922,19 @@ export class Quests {
   private gone = new Map<string, Gone>(); // by account
   static MISSED_AFTER_MS = 8_000; // the page has its journal and its pack by then
   static MISSED_KEPT_MS = 30 * 60_000; // a machine that had to be started again
+  static RESTART_LOAD_MS = 10 * 60_000; // finding 1562: a page that has to load a new engine, on top of the five minutes
+
+  /** Finding 1562: A SERVER THAT HAS JUST STARTED HAS SEEN NOBODY LEAVE, so the first friend back went on alone. Who was playing, and
+   *  where, is in the file the last one wrote for the reconnects (resume.ts); a crash leaves none. */
+  expectBack(were: readonly { accountKey: string; accountName?: unknown; charId?: unknown; cellKey?: unknown; activeAt?: unknown; stoppedAt: number }[]): number {
+    const now = Date.now();
+    for (const t of were) {
+      if (typeof t.charId !== 'string' || typeof t.cellKey !== 'string') continue;
+      if (typeof t.activeAt === 'number' && t.stoppedAt - t.activeAt > PARTY_CREDIT_AFK_MS) continue; // had left the keyboard before
+      this.gone.set(t.accountKey, { charId: t.charId, name: String(t.accountName ?? ''), cellKey: t.cellKey, lastActivityAt: now + Quests.RESTART_LOAD_MS, at: now, missed: [] });
+    }
+    return this.gone.size;
+  }
 
   private keepStep(g: Gone, by: Player, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, at: number): void {
     if (g.missed.length >= 32) return;
@@ -1948,8 +1961,10 @@ export class Quests {
   onCharacterBack(player: Player): void {
     const g = this.gone.get(player.accountKey);
     if (!g || player.system === true) return;
-    if (player.bot === true || player.inChargen === true || g.charId !== player.charId || Date.now() - g.at > (g.missed.length > 0 ? Quests.MISSED_KEPT_MS : PARTY_CREDIT_AFK_MS)) { this.gone.delete(player.accountKey); return; }
-    player.lastActivityAt ??= Math.max(g.lastInputAt ?? 0, g.lastActivityAt ?? 0); // at the keyboard as before, until the first key
+    const now = Date.now();
+    if (player.bot === true || player.inChargen === true || g.charId !== player.charId || now - g.at > Quests.MISSED_KEPT_MS
+      || (g.missed.length === 0 && now - g.at > PARTY_CREDIT_AFK_MS && !presentForCredit(g, now))) { this.gone.delete(player.accountKey); return; }
+    player.lastActivityAt ??= Math.min(now, Math.max(g.lastInputAt ?? 0, g.lastActivityAt ?? 0)); // at the keyboard as before, until the first key
     const land = (): void => void setTimeout(() => { if (player.inWorld && player.cellKey === undefined) land(); else this.creditMissed(player); }, Quests.MISSED_AFTER_MS).unref();
     land();
   }

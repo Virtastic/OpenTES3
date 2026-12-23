@@ -1228,6 +1228,40 @@ test('a friend whose page reloads while the leader takes a step has it when they
   } finally { Date.now = real; }
 });
 
+// Finding 1562: the same after a restart of the server, which has seen nobody leave: by the file of the one before.
+test('a server that has just started knows by the file of the last one whom to keep a step for (finding 1562)', async () => {
+  const start = 1_800_000_000_000;
+  let now = start;
+  const real = Date.now; Date.now = () => now;
+  try {
+    const play = async (o: { file?: object; stepAfter?: number; backAfter?: number }) => {
+      now = start;
+      const w = harness({ party: ['lead', 'mate'], rule: 'adjacent', stages: { mq: [10, 20, 30] } });
+      const lead = w.add('lead'), mate = w.add('mate') as Player & { inWorld: boolean };
+      w.setJournal('lead', 'mq', 10); w.setJournal('mate', 'mq', 10);
+      mate.inWorld = false;
+      w.quests.expectBack([{ accountKey: mate.accountKey, accountName: 'mate', charId: mate.charId, cellKey: '0,0', stoppedAt: now - 90_000, ...o.file }]);
+      now += o.stepAfter ?? 20_000;
+      w.quests.handleEvent(lead, 'JournalEntry', entry('mq', 20));
+      now += o.backAfter ?? 120_000;
+      mate.inWorld = true; w.quests.onCharacterBack(mate); w.quests.creditMissed(mate);
+      const at = w.journalOf('mate').mq;
+      assert.ok((mate.lastActivityAt ?? 0) <= now, 'nobody is at the keyboard in time to come');
+      await w.close();
+      return at;
+    };
+    assert.equal(await play({}), 20);
+    assert.equal(await play({ stepAfter: 12 * 60_000 }), 20, 'a page that loads a new engine on a slow line');
+    assert.equal(await play({ stepAfter: 16 * 60_000 }), 10, 'nobody waits for ever');
+    assert.equal(await play({ backAfter: 31 * 60_000 }), 10, 'nor do the steps');
+    assert.equal(await play({ file: { cellKey: '9,9' } }), 10, 'they were elsewhere');
+    assert.equal(await play({ file: { cellKey: undefined } }), 10, 'or nowhere yet');
+    assert.equal(await play({ file: { charId: 'another' } }), 10, "it was the account's other character");
+    assert.equal(await play({ file: { activeAt: start - 100_000 } }), 20, 'at the keyboard as it stopped');
+    assert.equal(await play({ file: { activeAt: start - 20 * 60_000 } }), 10, 'long gone from it');
+  } finally { Date.now = real; }
+});
+
 test('and has the menu the step opened and the local its line set, though the leader is long past both (finding 1560)', async () => {
   let now = 1_800_000_000_000;
   const real = Date.now; Date.now = () => now;

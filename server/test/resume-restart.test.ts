@@ -47,3 +47,25 @@ test('an expired or malformed ticket is not restored; a disabled store loads not
   assert.equal(new ResumeStore(120).save(join(dir, 'none.json')), 0, 'nothing parked, nothing written');
   assert.equal(existsSync(join(dir, 'none.json')), false);
 });
+
+// Finding 1562: who was playing as the last process stopped, for the steps their friends take before they are back.
+test('who was here is known from the file once, also past the reconnect, and from no file that is old, foreign or broken', (t) => {
+  const dir = tmpDir('resume-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'resume-tickets.json');
+  const who = (text: string | undefined): (string | undefined)[] => {
+    if (text !== undefined) writeFileSync(file, text);
+    const s = new ResumeStore(300);
+    s.load(file);
+    const names = s.whoWasHere().map((x) => x.charId);
+    assert.equal(s.whoWasHere().length, 0, 'once');
+    return names;
+  };
+  const at = (min: number, o: object = {}): string => JSON.stringify([['tok', { accountKey: 'a', accountName: 'A', charId: 'c1', cellKey: '0,0', expiresAt: Date.now() + 300_000 - min * 60_000, ...o }]]);
+  assert.deepEqual(who(at(0)), ['c1']);
+  assert.deepEqual(who(at(20)), ['c1'], 'twenty minutes: no ticket is good any more');
+  assert.deepEqual(who(at(24 * 60)), [], 'the file of a backup');
+  assert.deepEqual(who(at(-24 * 60)), [], 'or of a clock that was wrong');
+  assert.deepEqual(who(undefined), [], 'no file');
+  for (const bad of ['', '{', at(0).slice(0, 60), 'null', '7', '{"a":1}', '[null,3,["t"],["t",null],[1,{}],["t",{}]]', at(0, { accountKey: 5 }), at(0, { expiresAt: 'soon' })]) assert.deepEqual(who(bad), [], bad);
+});
