@@ -603,9 +603,11 @@ export class ModelClient {
     l[name] = value;
     this.me.locals.set(npc, l);
   }
+  farLocals = false; // off unless a test asks for it: a local written on somebody out of sight is told too
   private setLocal(npc: string, name: string, value: number): void {
     this.ownLocal(npc, name, value);
-    const b = this.living(npc);
+    // Somebody out of sight (the slaves in the pit under Savile Imayn): the page watches them where they are placed, by member-writes.json (findings 130, 640).
+    const b = this.living(npc) ?? (this.farLocals ? this.w.data.at.get(npc)?.map((p) => ({ cell: p.cell, refKey: this.w.data.inCell.get(p.cell)?.find((x) => x.rec === npc)?.refKey })).find((x) => x.refKey) : undefined);
     if (b?.refKey) this.tc.sendEvent('MemberVarUpdate', { ref: refOf(b.refKey), name, value, cellKey: b.cell, script: String(this.w.data.db.scriptOf.get(npc) ?? '') });
   }
   private setFaction(id: string, to: { rank?: number; reputation?: number; expelled?: boolean }): void {
