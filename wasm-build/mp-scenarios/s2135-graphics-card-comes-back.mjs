@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import { JOIN, KEEP_PAGE_LINES, decision, pageLines, webgpuRun } from './_wgproof.mjs';
 import { verdicts } from './_verdicts.mjs';
 
+export const allowGpuErrors = "the browser's GPU process is crashed on purpose";
 export const timeoutMs = 25 * 60_000; // five boots; one bad one may take its whole wait
 export const AGO = 31 * 60_000;
 export const PIPELINE_ERROR = '[Invalid RenderPipeline "s2135"] is invalid due to a previous error.';

@@ -850,6 +850,77 @@ function omwStateDump(s){
    return ' vd=' + vd + (w ? ' vdWhy=' + w[1] + (w[2] ? ' vdCeil=' + w[2] : '') : '');
  }
  /*END GLPERF*/
+ /*GLREFUSED*/
+ // Finding 1771: DRAWS THAT WEBGL2 REFUSES. The browser says so in its own log only: the page's console never has it, and after
+ // 256 messages the browser stops. The error itself stays set until somebody reads it, so ONE getError each 5 s, before a frame,
+ // hears of every refused draw in between. It waits until the browser's GPU process has done what is queued: 1 to 2 ms on an Arc,
+ // tens where that process is behind; after a look of over 8 ms the next one comes 30 s later, and still hears of all of them.
+ // The looks that found one are counted in gpuErr. The first find, and one more after 10 minutes, looks closer in the next frame:
+ // 24 draws of it, each asked by itself (some 20 to 60 ms, once), for the one line in the log.
+ function omwGlRefusedNew(say, now){
+   var EVERY = 5000, SLOW = 30000, SAMPLES = 24, AGAIN = 600000, DRAWS = ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements'];
+   var ctx = null, get = null, found = 0, looks = 0, next = 0, close = 0, closer = 0, engine = 0, draws = 0;
+   // INVALID_OPERATION, INVALID_FRAMEBUFFER_OPERATION, OUT_OF_MEMORY. INVALID_ENUM and INVALID_VALUE are calls that change nothing.
+   function bad(e){ return e === 0x502 || e === 0x506 || e === 0x505; }
+   function read(){
+     var worst = 0;
+     for (var i = 0, e; i < 6 && (e = get.call(ctx)) !== 0 && e !== 0x9242 /*CONTEXT_LOST*/; i++) if (bad(e) && !worst) worst = e;
+     return worst;
+   }
+   // What the refused draw was drawn with: does its program take a shadow map?
+   function program(){
+     try {
+       var p = ctx.getParameter(ctx.CURRENT_PROGRAM), n = p ? ctx.getProgramParameter(p, ctx.ACTIVE_UNIFORMS) : 0, shadow = 0;
+       for (var i = 0; i < n; i++) if ([0x8B62, 0x8DC4, 0x8DC5].indexOf(ctx.getActiveUniform(p, i).type) >= 0) shadow = 1;
+       return ' shadow=' + shadow;
+     } catch (e) { return ''; }
+   }
+   return {
+     install: function(c){
+       if (ctx || !c || typeof c.getError !== 'function') return;
+       ctx = c; get = c.getError;
+       // The engine asks too, now and then, and its question takes the answer away: keep it.
+       c.getError = function(){ var e = get.apply(c, arguments); if (bad(e)) engine = engine || e; return e; };
+     },
+     // Before the engine's frame. drawn: the page's count of draws so far. Returns what ends the frame, or null.
+     frame: function(drawn){
+       if (!ctx) return null;
+       var t = now(), per = drawn - draws;
+       draws = drawn;
+       if (closer) { var err = closer; closer = 0; return look(err, per); }
+       if (t < next) return null;
+       next = t + EVERY; looks++;
+       var e = read() || engine; engine = 0;
+       if (now() - t > 8) next = t + SLOW;
+       if (!e) return null;
+       found++;
+       if (!close || t >= close) { close = t + AGAIN; closer = e; }
+       return null;
+     },
+     count: function(){ return found; }
+   };
+   function look(err, per){
+     var step = Math.max(1, Math.floor(per / SAMPLES)), i = 0, asked = 0, refused = 0, first = '', own = {};
+     DRAWS.forEach(function(name){
+       var fn = ctx[name];
+       if (typeof fn !== 'function') return;
+       own[name] = fn;
+       ctx[name] = function(){
+         if (i++ % step || asked >= SAMPLES) return fn.apply(this, arguments);
+         read();
+         var r = fn.apply(this, arguments), e = read();
+         asked++;
+         if (e) { refused++; first = first || name + ' 0x' + e.toString(16) + program(); }
+         return r;
+       };
+     });
+     return function(){
+       Object.keys(own).forEach(function(name){ ctx[name] = own[name]; });
+       say('[gl] refused: 0x' + err.toString(16) + ', ' + refused + ' of ' + asked + ' draws looked at' + (first ? ', first ' + first : '') + ', ' + i + ' draws a frame, look ' + looks);
+     };
+   }
+ }
+ /*END GLREFUSED*/
  /*MISSING*/
  // Finding 1353: do textures and meshes load? Counted alike on both renderers, online and in single player. tex, mesh:
  // the files (and body parts) the engine wrote it could not use. gpu: the 5 s windows in which something was drawn
@@ -922,6 +993,7 @@ function omwStateDump(s){
    }, 5000);
  })();
  window.__omwGlCount = /[?&]glperf=0\b/.test(location.search) ? null : omwGlPerf(5000);
+ window.__omwGlRefused = omwGlRefusedNew(function(t){ append(t, 'err'); try { console.warn(t); } catch (e) {} }, function(){ return performance.now(); });
  // S3TC/DXT, enabled EXPLICITLY: an extension has to be fetched before the context will accept its
  // enums. Morrowind ships its textures as DXT-compressed DDS, so without this every compressed upload
  // fails and the mesh samples black -- which is what an opaque black tree canopy IS. Reported from
@@ -995,6 +1067,7 @@ function omwStateDump(s){
        // OT3-1074: count the GAME's context only (#canvas; the preflight's throwaway canvas and a
        // WebGPU boot's hidden GL canvas are not it).
        try { if (window.__omwGlCount && this.id === 'canvas') window.__omwGlCount.install(ctx); } catch (e) {}
+       try { if (this.id === 'canvas') window.__omwGlRefused.install(ctx); } catch (e) {} // finding 1771
        try { if (window.__omwGlCount && this.id === 'canvas-gl-bringup') window.__omwGlCount.installLinks(ctx); } catch (e) {}
        try { ctx.getExtension('EXT_texture_filter_anisotropic'); } catch (e) {}
        // EXT_color_buffer_float: makes RGBA16F/RGBA32F color-renderable so post-processing float
@@ -1194,7 +1267,7 @@ function omwStateDump(s){
      // land lines ("[terrain] on/off", "[terrain] land X,Y ... not read"): a live report of no land
      // at all came with nothing on the server to tell a driver, a stream or a state apart.
      // OT3-1151: and whether its GPU takes the game's textures as they are.
-     if (/^\[gl\] (renderer|compressed texture formats): |\[terrain\] /.test(text)) return true;
+     if (/^\[gl\] (renderer|compressed texture formats|refused): |\[terrain\] /.test(text)) return true;
      // HOW FAR THE JOIN GOT. Sessions that sat on the loading screen until the 5-minute settle
      // ceiling with no error shipped at all (prod 2026-10-18: 4 of 6) -- the game was running and
      // never joined, and nothing said where the session stopped. A handful of lines per boot.
@@ -3166,7 +3239,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // Telemetry fields for the 5 s [telemetry] line. Empty for a default boot, so the WebGL2 line
  // players send today is unchanged; anything opted in reports what it asked, got and why.
  function omwRendererTelemetry(r){
-   if (!r || r.source === 'default') return '';
+   if (!r) return '';
+   if (r.source === 'default') return r.gpuErr ? ' renderer=' + r.chosen + ' rAsk=default gpuErr=' + r.gpuErr : ''; // finding 1771
    var ai = r.adapterInfo;
    return ' renderer=' + r.chosen + ' rAsk=' + r.source
      + (r.adapter ? ' adapter=' + String(r.adapter).replace(/\s+/g, '_') : '')
@@ -8450,6 +8524,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // context draws nothing the player sees).
          var glp = window.__omwGlCount, glTimed = glp && !(window.__omwRenderer && window.__omwRenderer.chosen === 'webgpu');
          if (glp) glp.frameBegin(glTimed);
+         var glr = window.__omwGlRefused, glrEnd = null; // finding 1771
+         try { glrEnd = glr && glr.frame(glp ? glp.counters.draws : 0); if (glr && glr.count() && window.__omwRenderer && window.__omwRenderer.chosen !== 'webgpu') window.__omwRenderer.gpuErr = glr.count(); } catch (_) {}
          try { if (Module._omw_pump_frame) Module._omw_pump_frame(); }
          catch(e){
            // NEVER SILENT. A C++ exception is caught inside omw_pump_frame and logged there; what
@@ -8470,6 +8546,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                : 'Reload to keep playing. Your saves are kept in this browser.');
            }
          }
+         if (glrEnd) try { glrEnd(); } catch (_) {}
          // End of boot: the first frame the engine actually rendered. Stamped here rather than in
          // the 500ms status poller so it is exact to one frame. __omwRunning is set by the engine's
          // own loop, so this fires once the player can genuinely see something.

@@ -10,6 +10,7 @@
 // whole is proven by F9.
 import assert from 'node:assert/strict';
 
+export const allowGpuErrors = 'the graphics card is taken away on purpose';
 export const bootTimeoutMs = 300_000;
 const STEP = 60_000;
 const SPACE = { key: ' ', code: 'Space', keyCode: 32, text: ' ' };

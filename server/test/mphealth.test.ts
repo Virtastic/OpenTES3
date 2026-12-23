@@ -78,7 +78,7 @@ test('mp-health.py: renderer opt-in section only when a boot opted in', existsSy
   assert.ok(!/given up while running[^.]*gpu-stuck/.test(out3), 'WebGPU started anew: not given up');
   srcMatch(out3, /\n\s+1\s+step webgpu\s+gpu-stuck \(chrome-desktop\)\n/);
   srcMatch(out3, /\n\s+1\s+boot webgl2\s+no-adapter \(firefox\)\n/);
-  srcMatch(out3, /WebGPU windows with uncaptured GPU errors: 1/);
+  srcMatch(out3, /windows of a client whose graphics had errors \(WebGPU errors, or draws WebGL2 refused\): 1/);
   assert.ok(!/boots by choice:[^.]*webgpu failed/.test(out3), 'a failure is not a boot choice');
 });
 

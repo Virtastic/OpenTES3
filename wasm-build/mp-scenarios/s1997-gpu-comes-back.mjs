@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict';
 import { KEEP_PAGE_LINES, pageLines, webgpuRun } from './_wgproof.mjs';
 
+export const allowGpuErrors = 'devices are destroyed and refused on purpose';
 export const ANSWERS = ['null', 'dead', 'good', 'refused', 'good'];
 export const PAGE_WAITS = /^\[renderer\] the GPU is not back yet \((no-adapter|no-device)\): asking again in \d+ ms$/;
 export const ENGINE_WAITS = /^\[gpu\] start refused \(requestDevice: .*s1997 refused.*\), asking again in \d+ ms/;

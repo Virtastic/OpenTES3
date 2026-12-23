@@ -220,7 +220,7 @@ for e in lines():
             rn = f(t, 'renderer')  # every window, hidden or not: how many boots run on what
             if rn:
                 ge = f(t, 'gpuErr')  # cumulative per boot: count windows that have seen any (OT3-255)
-                if rn == 'webgpu' and ge and ge.isdigit() and int(ge) > 0: gpu_err += 1
+                if ge and ge.isdigit() and int(ge) > 0: gpu_err += 1
                 renderer_w[f"{rn} (asked by {f(t, 'rAsk') or '?'}" + (f", fell back: {f(t, 'rFallback')}" if f(t, 'rFallback') else '') + ')'] += 1
                 if f(t, 'adapter'):
                     renderer_adapter[f"{rn} on {f(t, 'adapter')}" + (f" ({f(t, 'adapterDesc')})" if f(t, 'adapterDesc') else '')
@@ -303,7 +303,7 @@ if renderer_steps:
 if renderer_w or renderer_choice or gpu_lost or renderer_failed or gpu_software:
     print(f"renderer opt-in (WebGPU rollout, OT3-258): boots by choice:\n{top(renderer_choice, 8)}")
     print(f"...telemetry windows by renderer:\n{top(renderer_w, 8)}\n...by adapter:\n{top(renderer_adapter, 8)}\n...WebGPU device losses: {gpu_lost}")
-    print(f"...WebGPU given up while running (tab reloaded onto WebGL2):\n{top(renderer_failed, 8)}\n...WebGPU windows with uncaptured GPU errors: {gpu_err}")
+    print(f"...WebGPU given up while running (tab reloaded onto WebGL2):\n{top(renderer_failed, 8)}\n...windows of a client whose graphics had errors (WebGPU errors, or draws WebGL2 refused): {gpu_err}")
     print(f"...WebGPU refused on a software adapter (would have drawn on the CPU; WebGL2 instead): {sum(gpu_software.values())}\n{top(gpu_software, 8)}")
     print('...frame time by renderer (visible play windows):\n' + ('\n'.join(
         f"  {k:6s} fps p50 {q(v[0], .5)} p10 {q(v[0], .1)} | frameMs p50 {q(v[1], .5)} p90 {q(v[1], .9)} ({len(v[0])} windows)"

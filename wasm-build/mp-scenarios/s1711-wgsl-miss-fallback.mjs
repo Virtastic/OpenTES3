@@ -28,6 +28,7 @@
 import assert from 'node:assert/strict';
 import { KEEP_PAGE_LINES, LOADING_CLEAR, RETAIL, decision, notScene, pageLines, webgpuRun } from './_wgproof.mjs';
 
+export const allowGpuErrors = 'a missing shader is faked on purpose';
 export const bootTimeoutMs = 420_000;
 export const windowSize = '1280,720';
 export const FATAL_MISS = '[gpu] wgsl miss: compatibility/objects.frag 0123456789abcdef';

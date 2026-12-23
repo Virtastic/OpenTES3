@@ -31,7 +31,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { wantsFirefox, spawnFirefox, bidiUrl, bidiAsCdp } from './firefox-cdp.mjs';
-import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote, PLAYER_POLICY, comesAsPlayer, DRAWN_EXPR, drawnWatch } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote, refusedDraws, pictureVerdict, flatRun, FLAT_PICTURES, PLAYER_POLICY, comesAsPlayer, DRAWN_EXPR, drawnWatch } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
 import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
@@ -974,7 +974,34 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     handle.screenshot = async (path) => {
       const shot = await bsend('Page.captureScreenshot', { format: 'png' }, sessionId);
       writeFileSync(path, Buffer.from(shot.data, 'base64'));
+      judgePicture(shot.data);
       return path;
+    };
+    // Finding 1771: is there a world in the picture (gpu-modes.mjs pictureVerdict)? Never throws and is not waited for here: the
+    // scenario's end judges (handle.judged).
+    handle.pictures = [];
+    handle.judged = Promise.resolve();
+    const judgePicture = (png) => {
+      const at = handle.pictures.push('loading') - 1, one = (async () => { try {
+        const v = await handle.evalAsync(`(async () => {
+          const s = (window.omw && window.omw.state) || {}, img = new Image();
+          img.src = 'data:image/png;base64,${png}';
+          await img.decode();
+          const w = Math.max(1, img.width >> 1), h = Math.max(1, img.height >> 1), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+          const g = cv.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, w, h);
+          const x = Math.floor(w * 0.3), y = Math.floor(h * 0.3), d = g.getImageData(x, y, Math.max(1, Math.floor(w * 0.4)), Math.max(1, Math.floor(h * 0.4))).data;
+          let range = 0, lum = 0;
+          for (let c = 0; c < 3; c++) {
+            const n = new Uint32Array(256); for (let i = c; i < d.length; i += 4) { n[d[i]]++; lum += d[i]; }
+            const at = (q) => { let k = 0, sum = 0; while (k < 255 && (sum += n[k]) <= q * (d.length / 4 - 1)) k++; return k; };
+            range = Math.max(range, at(0.98) - at(0.02));
+          }
+          return { range, lum: lum / (d.length / 4 * 3), up: !!(window.__omwBoot && window.__omwBoot.released !== undefined),
+            state: { cell: s.cell, uiMode: s.uiMode, skyWeather: s.skyWeather, pose: s.pose } };
+        })()`);
+        handle.pictures[at] = pictureVerdict(v);
+      } catch { /* no picture to judge */ } })();
+      handle.judged = Promise.all([handle.judged, one]);
     };
     // WHAT A FRAME HOLDS, so a visual scenario can assert instead of only capturing. The page
     // decodes its own screenshot (no PNG library here) and returns, for a region given as
@@ -984,6 +1011,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     handle.frameStats = async (region = { x: 0, y: 0, w: 1, h: 1 }, path = null) => {
       const shot = await bsend('Page.captureScreenshot', { format: 'png' }, sessionId);
       if (path) writeFileSync(path, Buffer.from(shot.data, 'base64'));
+      judgePicture(shot.data);
       return handle.evalAsync(`(async () => {
         const img = new Image();
         img.src = 'data:image/png;base64,${shot.data}';
@@ -1649,6 +1677,8 @@ for (const file of files) {
   // handler says so. Otherwise a Lua error on either engine FAILS the scenario (it used to be
   // printed and forgotten; the last sweep carried one, s125's mpPuppetDetached).
   let luaErrorsAllowed = false;
+  // `export const allowGpuErrors` / `allowFlatPictures` = the reason: the scenario breaks the graphics, or looks at nothing, on purpose.
+  let gpuErrorsAllowed = false, flatAllowed = false;
   let rulesText = ''; // the scenario's serverRules, for the finally (OT3-278)
   const childLogs = []; // scenario-spawned processes (gateways), dumped on failure
   const peerBufs = []; // every sim peer's full stdout (ctx.peerLogTail)
@@ -1658,11 +1688,12 @@ for (const file of files) {
   scenarioConsoles.length = 0;
   try {
     // Import first: a scenario may declare server rules it needs (e.g. pvp = true).
-    const { default: run, serverRules, serverEnv, critical, managedPeer, diagnostic, allowLuaErrors, windowSize } = await import(pathToFileURL(join(SCENARIO_DIR, file)));
+    const { default: run, serverRules, serverEnv, critical, managedPeer, diagnostic, allowLuaErrors, allowGpuErrors, allowFlatPictures, windowSize } = await import(pathToFileURL(join(SCENARIO_DIR, file)));
     currentWindowSize = typeof windowSize === 'string' ? windowSize : null;
     isCritical = !!critical;
     isDiagnostic = !!diagnostic;
     luaErrorsAllowed = !!allowLuaErrors;
+    gpuErrorsAllowed = !!allowGpuErrors; flatAllowed = !!allowFlatPictures;
     rulesText = typeof serverRules === 'string' ? serverRules : '';
     const envForRun = typeof serverEnv === 'function' ? serverEnv(RUN_ID) : (serverEnv ?? {});
     server = await startGameServer(serverRules, envForRun, { managedPeer: !!managedPeer,
@@ -1882,6 +1913,18 @@ for (const file of files) {
       err = new Error(`${luaErrs.length} client + ${peerLuaErrs.length} peer Lua error(s) during the scenario`
         + ` (export allowLuaErrors = true to tolerate them knowingly):\n`
         + [...luaErrs, ...peerLuaErrs].slice(0, 5).map((l) => '  ' + l.trim()).join('\n'));
+    }
+    // Finding 1771: A DRAW THE BROWSER REFUSED IS A FAILURE, on both renderers: WebGL2 drew no ground, house or person in sunless weather,
+    // the browser said so 256 times in every run, and it was read by nobody. HARNESS_GPU_ERRORS=note only prints it.
+    const refused = refusedDraws(scenarioConsoles.map(({ handle, logs }) => ({ name: handle.name, logs })));
+    await Promise.race([Promise.all(scenarioConsoles.map(({ handle }) => handle.judged)), sleep(5000)]);
+    const flat = scenarioConsoles.filter(({ handle }) => flatRun(handle.pictures ?? []) >= FLAT_PICTURES)
+      .map(({ handle }) => `${handle.name} ${flatRun(handle.pictures)} of ${handle.pictures.length}`).join(', ');
+    if (refused) console.error(`[harness] ${file}: DRAWS REFUSED: ${refused}`);
+    if (flat) console.error(`[harness] ${file}: FLAT PICTURES outdoors, one colour in the middle, in a row: ${flat}`);
+    if (!err && process.env.HARNESS_GPU_ERRORS !== 'note') {
+      if (refused && !gpuErrorsAllowed) err = new Error(`the graphics refused draws (export allowGpuErrors = '<why>' if that is meant): ${refused}`);
+      else if (flat && !flatAllowed) err = new Error(`${FLAT_PICTURES} or more outdoor pictures in a row show one flat colour (export allowFlatPictures = '<why>' if that is meant): ${flat}`);
     }
     // OT3-95: A SCRIPT THE CLASS TABLE DOES NOT NAME FAILS THE SCENARIO. Each engine prints
     // "[mp] UNCLASSIFIED SCRIPT <id>" once per id (quests.lua reportUnclassifiedScripts) as soon

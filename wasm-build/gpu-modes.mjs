@@ -273,3 +273,51 @@ export function drawnWatch({ mode, vendor = null, any = false, fallbackOk = fals
     end: () => bad ?? (!any && docs.size === 0 ? 'no page of this client ever drew a game: say anyRenderer: true in launchClient if none is meant to' : null),
   };
 }
+
+/**
+ * Finding 1771: what the graphics of a scenario's clients refused, a FAIL. The browser writes a refused WebGL2 draw into its
+ * own log ('[log] [.WebGL-0x..] GL_INVALID_OPERATION: glDrawElements: ...', 256 of any kind at most), the page counts what it
+ * hears (index.html GLREFUSED, '[gl] refused: ...'), the WebGPU engine prints '[gpu] error type=...'. '' when there is none, else
+ * '<client>: <text> (x<n>)' for the first two kinds of each. Errors with a ticket (KNOWN_GPU_ERRORS) and WebGL calls that are not
+ * draws do not count. clients as for gpuErrorNote.
+ */
+export function refusedDraws(clients) {
+  const out = [];
+  for (const { name, logs } of clients) {
+    const seen = new Map();
+    for (const l of logs) {
+      const m = /\bGL_INVALID(?:_FRAMEBUFFER)?_OPERATION: glDraw[^\r\n]*|\bINVALID_(?:FRAMEBUFFER_)?OPERATION: draw[^\r\n]*|\[gl\] refused: [^\r\n]*|\[gpu\] error type=\d+: [^\r\n]*/.exec(l);
+      if (!m || KNOWN_GPU_ERRORS.some((e) => e.re.test(m[0]))) continue;
+      const text = m[0].trim().slice(0, 200);
+      seen.set(text, (seen.get(text) ?? 0) + 1);
+    }
+    for (const [text, n] of [...seen].slice(0, 2)) out.push(`${name}: ${text} (x${n})`);
+  }
+  return out.join('; ');
+}
+
+/**
+ * Finding 1771: IS THE WORLD IN THE PICTURE? s1481 took six pictures of nothing and passed. For every picture of a client, of the
+ * middle of the frame (0.3 to 0.7 both ways): v = { range: the widest channel's 2nd to 98th percentile, lum: mean brightness,
+ * state: window.omw.state, up: the loading screen is gone }. 'flat', 'ok', or why it does not count: a flat middle is honest indoors,
+ * in a menu, in ash, blight and blizzard, in the water, and with the eye on the sky or the ground. A wall has a grain, so it is not flat.
+ */
+// Measured on s1481's own pictures: rain over nothing 2 to 20; honest outdoor views 69 and more by day, 27 and more on a moonless night.
+export const FLAT_RANGE = 24, FLAT_PICTURES = 3;
+export function pictureVerdict(v) {
+  const s = v.state || {}, json = (t) => { try { return JSON.parse(t || '{}') || {}; } catch { return {}; } };
+  if (!v.up) return 'loading';
+  if (!/^-?\d+,-?\d+$/.test(String(s.cell || ''))) return 'indoors';
+  if (s.uiMode && s.uiMode !== 'none') return 'menu';
+  const sky = json(s.skyWeather), pose = json(s.pose);
+  if ([6, 7, 9].some((w) => sky.current === w || sky.next === w)) return 'storm';
+  if (pose.z < 0) return 'water';
+  if (Math.abs(pose.cam?.pitch ?? pose.pitch ?? 0) > 0.35) return 'looks up or down';
+  return v.range <= (v.lum < 32 ? 4 : FLAT_RANGE) ? 'flat' : 'ok'; // a dark night has less range
+}
+/** The longest run of flat pictures. One that does not count neither ends a run nor makes it longer. */
+export function flatRun(verdicts) {
+  let run = 0, most = 0;
+  for (const v of verdicts) { if (v === 'flat') most = Math.max(most, ++run); else if (v === 'ok') run = 0; }
+  return most;
+}
