@@ -8,6 +8,7 @@
 - **Live** (13 to 22 December): none of these is among the 7 sound reads over 0.3 s. They are small (10 to 60 KB), so each costs about one round
   trip, 0.1 s on the usual line, several in one fight. Found by reading the lists, not by a complaint.
 - **Fix (OT3-2875, page only):** the 13 kinds of sound of a blow (0.4 MB) are fetched with 926's. The creatures' voices (13 MB) come in idle time,
-  one file at a time, behind everything the scene asks for; `?idleahead=0` drops them. A silt strider's were fetched already.
+  one file at a time, behind everything the scene asks for and behind the spell effects, summons and gear of [928](928-own-new-gear-stops-the-game.md) and 929
+  (mode 9; the first version put these 200 files in front of them, and a piece of theirs costs far more); `?idleahead=0` drops them. A silt strider's were fetched already.
 - **Not covered:** the werewolf's voices (2.6 MB) still come with the fill.
 - **Proof:** `effectsoundsfirst.test.ts` looks up the names the engine plays in the retail records. Not run in a browser.

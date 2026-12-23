@@ -91,7 +91,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { parts: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
+  const S = { parts: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleEnd: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -1704,20 +1704,20 @@
   // turn comes, so a piece the scene names meanwhile is the scene's. One file at a time, and none while a load
   // or a body is waited for: the scene never stands behind more than one of them.
   function idleNext() {
-    if (ST.full) S.idle.length = 0; // no room left (finding 1088): nothing fetched now would be kept
-    while (!S.urgentOut && S.idle.length) {
-      const path = S.idle.shift(), { files, scan, named } = piecesOf([path], undefined, false);
+    if (ST.full) S.idle.length = S.idleEnd.length = 0; // no room left (finding 1088): nothing fetched now would be kept
+    while (!S.urgentOut && (S.idle.length || S.idleEnd.length)) {
+      const path = (S.idle.length ? S.idle : S.idleEnd).shift(), { files, scan, named } = piecesOf([path], undefined, false);
       if (!named && !scan.length) continue;
       S.idleNamed.set(path, (S.idleNamed.get(path) || 0) + 1);
       return { prefetch: 1, files, chunk: CHUNK, meshes: scan, idle: path };
     }
     return null;
   }
-  function nameIdle(paths, first) {
+  function nameIdle(paths, first, last) {
     if (first) { const w = new Set(paths); S.idle = S.idle.filter((p) => !w.has(p)); }
     const fresh = [...new Set(paths)].filter((p) => !S.idleNamed.get(p));
     if (!first) for (const p of fresh) S.idleNamed.set(p, 0);
-    if (first) S.idle.unshift(...fresh); else S.idle.push(...fresh);
+    if (first) S.idle.unshift(...fresh); else (last ? S.idleEnd : S.idle).push(...fresh);
     return fresh.length;
   }
 
@@ -2076,10 +2076,10 @@
     },
 
     /** Findings 928, 929: files wanted sooner or later, the last in line (idleNext). `first`: they lie in an open window,
-     *  so before the others. Nothing on a Save-Data connection, or where the device keeps nothing. */
-    prefetchIdle(paths, first) {
+     *  so before the others. `last`: behind the others, also those named later (finding 1768). Nothing on a Save-Data connection, or where the device keeps nothing. */
+    prefetchIdle(paths, first, last) {
       if (!S.worker || (navigator.connection && navigator.connection.saveData) || ST.full || (ST.cacheSlow && ST.store !== 'file')) return 0;
-      const n = nameIdle(paths, first);
+      const n = nameIdle(paths, first, last);
       pfNext();
       return n;
     },

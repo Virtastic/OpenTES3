@@ -4980,9 +4980,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // cells around the player (rank 1, like a trip) and beside no read of the game. ?gearahead=0 drops it (A/B).
        if (mode === 8) { if (!/[?&]gearahead=0\b/.test(location.search) && window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, false, 'trip'); return; }
        // Findings 928, 929: mode 6 = what a player may need any moment and the scene does not ask for, in idle time; 7 =
-       // the same, lying in an open window. Off with ?idleahead=0, and so is the wait for the player's own gear.
+       // the same, lying in an open window; 9 = the same, behind all of those (finding 1768). Off with ?idleahead=0, and so is the wait for the player's own gear.
        if (/[?&]idleahead=0\b/.test(location.search) && (mode >= 6 || who === 'me')) return;
-       if (mode >= 6) { if (window.StreamFS && StreamFS.prefetchIdle) StreamFS.prefetchIdle(String(text).split(String.fromCharCode(10)).filter(Boolean), mode === 7); return; }
+       if (mode >= 6) { if (window.StreamFS && StreamFS.prefetchIdle) StreamFS.prefetchIdle(String(text).split(String.fromCharCode(10)).filter(Boolean), mode === 7, mode === 9); return; }
        if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1 || mode === 4 || mode === 5, mode === 2 ? 'area' : mode === 3 ? 'trip' : mode === 4 ? 'arrival' : mode === 5 ? 'body:' + who : undefined);
        // OT3-2654: the clouds of snow and blizzard (one 2 MB piece that no list names) with the first thing of Solstheim that
        // is asked for, on the way there or in the Travel window. Only Solstheim's cells hold a model with _bm_ in its name.
@@ -8179,13 +8179,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                      if (window.__omwNewGame) StreamFS.prefetchPaths(StreamFS.packed(/^(meshes\/(x?base_animkna\.(nif|kf)|b\/b_n_[^/]*\.nif)|textures\/(levelup|birthsigns)\/[^/]*\.dds)$/));
                    } catch (e) {}
                    // Finding 1768: and what the first blow is heard by (a miss, a swing, a fist, armour, a wound), diving and a torch
-                   // put out: 0.4 MB, in 926's list. The voices of the creatures (13 MB) in idle time, before what the engine names there.
+                   // put out: 0.4 MB, in 926's list. The voices of the creatures (13 MB) in idle time, behind what the engine names there (mode 9).
                    // Finding 926: what is heard without warning, before the music: the weather's own sounds, doors,
                    // spells, items (7 MB). The fill after the release got to the rain after 24 to 35 MB at a quarter
                    // of the line, so the first drop stopped the game (live 2026-12: rainHVY.wav 1.5 s).
                    try { StreamFS.prefetchPaths(StreamFS.mounted(/^\/mwdata\/sound\/fx\/((envrn\/(rain(hvy)?|wind_(lt|hvy)|blight|thndr_(cls3|far2)|undrwatr|trch_out)|_thunder[01]|miss|swoosh \d|punch \d|body hit|criticaldmg|(light|medium|heavy) armor hit|drown|disarm)\.wav$|(trans|item|magic(?!\/old))\/)/i).map(function(p){ return p.slice(8); }), false); } catch (e) {}
                    try { StreamFS.prefetchPaths(StreamFS.mounted(/^\/mwdata\/music\/explore\//i).map(function(p){ return p.slice(8); }), false); } catch (e) {}
-                   try { Module.__omwPrefetch(StreamFS.mounted(/^\/mwdata\/sound\/cr\/(?!_old\/|were\/|silt\/)/i).map(function(p){ return p.slice(8); }).join(String.fromCharCode(10)), 6); } catch (e) {}
+                   try { Module.__omwPrefetch(StreamFS.mounted(/^\/mwdata\/sound\/cr\/(?!_old\/|were\/|silt\/)/i).map(function(p){ return p.slice(8); }).join(String.fromCharCode(10)), 9); } catch (e) {}
                    release();
                  }, release);
                } catch (e) { release(); }

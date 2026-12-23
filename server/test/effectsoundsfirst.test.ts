@@ -77,8 +77,8 @@ test('finding 1768: what a blow is heard by comes with them, the voices of the c
   const blow = ['miss', 'weapon swish', 'hand to hand hit', 'hand to hand hit 2', 'health damage', 'critical damage',
     'light armor hit', 'medium armor hit', 'heavy armor hit', 'drown', 'disarm trap', 'underwater', 'torch out'];
   assert.deepEqual(blow.filter((id) => !early.some((re) => re.test(records.get(id) ?? ''))), []);
-  const m = /__omwPrefetch\(StreamFS\.mounted\((\/\^.*?\/i)\)\.map\(.{0,60}\)\.join\(String\.fromCharCode\(10\)\), 6\)/.exec(html);
-  assert.ok(m, 'asked for as idle files');
+  const m = /__omwPrefetch\(StreamFS\.mounted\((\/\^.*?\/i)\)\.map\(.{0,60}\)\.join\(String\.fromCharCode\(10\)\), 9\)/.exec(html);
+  assert.ok(m, 'asked for as idle files, behind the others');
   const idle = vm.runInNewContext(m[1]!) as RegExp, voices = [...sounds()].filter(([p]) => idle.test(p));
   for (const id of ['rat moan', 'mudcrab roar', 'cliff racer scream', 'skeleton moan']) assert.ok(idle.test(records.get(id) ?? ''), `${id}: ${records.get(id)}`);
   assert.ok(voices.length > 150 && voices.reduce((n, [, z]) => n + z, 0) < 14e6, `${voices.length} files`);

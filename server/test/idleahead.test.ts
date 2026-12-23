@@ -124,6 +124,18 @@ test('a browser that has no room left to keep files fetches nothing in idle time
   assert.equal(p.order(), 'bolt house');
 });
 
+test('finding 1768: the voices of the creatures, named at the start, come after everything the engine names in idle time', { skip }, () => {
+  const p = page();
+  p.M.__omwPrefetch(list('wolf', 'hit'), 9);
+  p.M.__omwPrefetch(list('bolt', 'helm'), 6);
+  p.M.__omwPrefetch(list('robe'), 7);
+  for (let i = 0; i < 4; i++) p.done(p.sent[i]!);
+  assert.equal(p.order(), 'wolf robe bolt helm hit', 'the first was on its way');
+  const off = page('?idleahead=0');
+  off.M.__omwPrefetch(list('wolf'), 9);
+  assert.equal(off.sent.length, 0);
+});
+
 test('finding 1766: rolled gear comes after the cells around the player, before a far area, never urgent; ?gearahead=0 drops it', { skip }, () => {
   const p = page();
   p.M.__omwPrefetch(list('bolt'), 0); // on its way
