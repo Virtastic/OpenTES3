@@ -29,6 +29,8 @@ export interface ResumeTicket {
   expiresAt: number;
   /** Finding 1257: until then the player's place in a full world is kept for them (core/worldline.ts). */
   seatUntil?: number;
+  /** Finding 1540: a simulator's session, which showed the simulator's password at its login. */
+  system?: true;
 }
 
 const SPENT_MS = 7 * 24 * 3600_000, SPENT_MAX = 20_000;

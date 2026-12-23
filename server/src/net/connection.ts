@@ -1115,6 +1115,7 @@ export class Connection implements Peer {
           ...(this.player.pose ? { pose: this.player.pose } : {}),
           ...(this.serverCloseCode === 'SERVER_FULL' ? { seatUntil: this.seatHad() } : {}), // the valve, at the first placement
           ...(this.player.system || this.player.bot ? { seatUntil: 0 } : {}), // finding 1637: they never had a place
+          ...(this.player.system ? { system: true as const } : {}),
         });
       }
       // Phase C: BEFORE roster.remove, so the grace-window timer is armed while the
@@ -3053,6 +3054,17 @@ export class Connection implements Peer {
     return true;
   }
 
+  /** Finding 1540: `system` is the hello's own word, and the password behind it is asked at a login only (checkAuthGate). A player's
+   *  own token, sent by a connection that called itself the simulator, made that player the authority over every NPC.
+   *  A session is taken up again as what it was. */
+  private refuseOtherKind(wasSystem: boolean): boolean {
+    if (wasSystem === this.isSystem) return false;
+    log('warn', 'conn.resume_other_kind', { ip: this.ip, system: this.isSystem });
+    metrics.wireChecks.inc({ check: 'system_claim', result: 'refused' });
+    this.authFail('resume', 'AUTH_FAILED', 'not this session');
+    return true;
+  }
+
   // M8 SessionResume {token}. Runs in HELLO_OK, so engine + content policy have ALREADY
   // been enforced by handleHello — a resume can never be used to slip past them. An
   // unknown or expired token is AUTH_FAILED: the client falls back to a normal login.
@@ -3083,6 +3095,7 @@ export class Connection implements Peer {
       // activeForAccount is the account's latest session — A's wifi blip must not kick B.
       const live = this.ctx.sessions.get(msg.token);
       const sitting = live?.charId !== undefined ? this.ctx.roster.activeForChar(live.charId) : undefined;
+      if (live && sitting && sitting.inWorld && this.refuseOtherKind(sitting.system === true)) return;
       if (live && sitting && sitting.inWorld) {
         ticket = {
           accountKey: sitting.accountKey, accountName: live.accountName, charId: sitting.charId, expiresAt: Date.now() + 1_000, seatUntil: Date.now() + 1_000,
@@ -3111,6 +3124,7 @@ export class Connection implements Peer {
       this.authFail('resume', 'AUTH_FAILED', 'resume token expired or unknown');
       return;
     }
+    if (this.refuseOtherKind(ticket.system === true)) return;
     // BY KEY, like the ticket path below. The parked ticket's accountName is the player's
     // display name -- the profile HANDLE once one is set (this.player.name = account.username)
     // -- and accounts are keyed by login name, so on any server where handles differ from

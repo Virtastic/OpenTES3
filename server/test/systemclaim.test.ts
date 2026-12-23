@@ -46,3 +46,46 @@ test('a loopback system claim that never logs in is closed at the deadline', { t
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(server.roster.inWorld().some((p) => p.id === peer.playerId), true);
 });
+
+// OT3-1063 finding 1540: the simulator's password is asked at its login. A resume asks for nothing but the token.
+test('finding 1540: a player\'s own session taken up again under the name of the simulator is not the simulator', { timeout: 60_000 }, async (t) => {
+  const server = await boot(t, { maxPlayers: 4 });
+  const welcomed = async (c: TestClient, system: boolean): Promise<string> => {
+    if (system) c.system = true;
+    c.hello();
+    await c.waitJson('SessionHelloOk');
+    c.sendJson({ t: 'SessionRegister', account: system ? 'simpeer-world' : `Player${server.port}`, password: system ? 'pw' : 'hunter22', ...(system ? { serverPassword: 'pw' } : {}) });
+    const token = (await c.waitJson('SessionWelcome'))['sessionToken'] as string;
+    c.sendJson({ t: 'SessionReady' });
+    c.sendCellChange('0,0', 100, 100, 0);
+    await c.waitEvent('WorldCellState');
+    return token;
+  };
+  const again = async (token: string, system: boolean): Promise<TestClient> => {
+    const c = await TestClient.connect(server.port); t.after(() => c.close());
+    c.system = system;
+    c.hello();
+    await c.waitJson('SessionHelloOk');
+    c.sendJson({ t: 'SessionResume', token });
+    return c;
+  };
+  const human = await TestClient.connect(server.port), peer = await TestClient.connect(server.port);
+  t.after(() => { human.close(); peer.close(); });
+  const mine = await welcomed(human, false), its = await welcomed(peer, true);
+
+  // The session still stands.
+  await (await again(mine, true)).waitDisconnect('AUTH_FAILED');
+  assert.equal(server.roster.inWorld().filter((p) => p.system !== true).length, 1, 'and nobody was put out for it');
+  // It has ended.
+  human.ws.terminate(); peer.ws.terminate();
+  await human.closed; await peer.closed;
+  await new Promise((r) => setTimeout(r, 200));
+  await (await again(mine, true)).waitDisconnect('AUTH_FAILED');
+  assert.deepEqual(server.roster.inWorld().filter((p) => p.system === true).map((p) => p.name), []);
+  // The simulator itself comes back on its token.
+  const back = await again(its, true);
+  await back.waitJson('SessionWelcome');
+  back.sendJson({ t: 'SessionReady' });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(server.roster.inWorld().filter((p) => p.system === true).length, 1);
+});
