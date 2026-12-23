@@ -273,6 +273,8 @@ export function play(tools: Tools, b: Body, plan: HPlan, s: PlanStep): Played {
   }
   const had = b.journal.get(plan.id) ?? -1;
   if (had < s.stage) { b.journal.set(plan.id, s.stage); lineGave(b, plan.id, s.stage); }
+  // An arena duel ends in its victim's own script (Trebonius, Varus Vatinius), which does not run here; the server ends it for whoever is not in the pit (697).
+  if (s.act === 'kill' && b.globals.get('duelactive')) b.globals.set('duelactive', 0);
   return { ok: true, infos: [], did: [{ op: 'journal', quest: plan.id, stage: s.stage, raised: had < s.stage }] };
 }
 /** The rest of the plan from where `b` stands, alone: ok when it reaches the stage the plan ends on. A step that
