@@ -129,9 +129,9 @@ function toast(message, kind = 'success') {
 /**
  * One confirmation path for every irreversible action. `typeToConfirm` demands the operator
  * retypes an exact string, reserved for things with no undo at all, where a mis-aimed
- * click on a phone would otherwise be enough.
+ * click on a phone would otherwise be enough. `needs` names a field of the body that must be filled in.
  */
-function confirmAction({ title, body, danger = 'Confirm', typeToConfirm = null }) {
+function confirmAction({ title, body, danger = 'Confirm', typeToConfirm = null, needs = null }) {
   return new Promise((resolve) => {
     $('#confirmTitle').textContent = title;
     $('#confirmBody').innerHTML = body;
@@ -142,9 +142,11 @@ function confirmAction({ title, body, danger = 'Confirm', typeToConfirm = null }
     if (typeToConfirm) $('#confirmTypeLabel').textContent = `Type “${typeToConfirm}” to confirm`;
     const go = $('#confirmGo');
     go.textContent = danger;
-    go.disabled = !!typeToConfirm;
-    const onInput = () => { go.disabled = input.value !== typeToConfirm; };
+    const field = needs ? $(needs) : null;
+    const onInput = () => { go.disabled = (!!typeToConfirm && input.value !== typeToConfirm) || (!!field && !field.value.trim()); };
+    onInput();
     input.addEventListener('input', onInput);
+    if (field) field.addEventListener('input', onInput); // it goes away with the body
 
     const modalEl = $('#confirmModal');
     const modal = new bootstrap.Modal(modalEl);
@@ -2451,6 +2453,8 @@ async function pageSignups() {
     </div></div>`;
 }
 
+const banDetail = (span, why) => `${span} ${why.trim()}`;
+
 async function pageConsole() {
   setTitle('Players', 'Who is here, and everything you can do about it.');
   const o = await worldApi('/overview');
@@ -2577,14 +2581,23 @@ async function pageConsole() {
   view().querySelectorAll('[data-act]').forEach((b) => {
     b.onclick = async () => {
       const kind = b.dataset.act, target = b.dataset.t, name = b.dataset.n || target;
+      let detail;
       if (kind === 'ban') {
         const ok = await confirmAction({
           title: `Ban ${name}?`,
-          body: html`<p>They are disconnected now and the account is refused from now on,
-            until someone lifts the ban here.</p>`,
+          body: html`<p>They are disconnected now and the account is refused until the ban ends
+            or someone lifts it here (Bans).</p>
+            <div class="row g-2">
+              <div class="col-4"><select class="form-select" id="banSpan" aria-label="For how long">
+                <option value="1h">1 hour</option><option value="1d" selected>1 day</option>
+                <option value="7d">7 days</option><option value="perm">for good</option></select></div>
+              <div class="col-8"><input class="form-control" id="banWhy" maxlength="200" placeholder="reason (the player reads it)"></div>
+            </div>`,
           danger: 'Ban',
+          needs: '#banWhy',
         });
         if (!ok) return;
+        detail = banDetail($('#banSpan').value, $('#banWhy').value); // finding 2038: /ban refuses a ban without a reason
       }
       if (kind === 'respawnHere') {
         // Confirmed, because it changes where EVERYONE wakes up and the person clicking it may
@@ -2598,7 +2611,7 @@ async function pageConsole() {
         if (!ok) return;
       }
       try {
-        const r = await worldApi('/action', { method: 'POST', body: { kind, target } });
+        const r = await worldApi('/action', { method: 'POST', body: { kind, target, ...(detail ? { detail } : {}) } });
         toast(r.message || `${kind} done.`, r.ok === false ? 'danger' : 'success');
         if (kind === 'kick' || kind === 'ban') route();
       } catch (e) { toast(e.message, 'danger'); }
