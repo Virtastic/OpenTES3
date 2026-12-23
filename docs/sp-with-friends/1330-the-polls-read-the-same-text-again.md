@@ -22,11 +22,13 @@ lists are compared one by one instead of joined; one media query is kept.
 `server/test/pagecost1328.test.ts`: a hundred asks for the same text parse once, a changed one is parsed, a value is written only
 when it is new, and the poll goes through these helpers. The page tests that quote the poll (`topclear`, `keyroute`) follow it.
 
-Measured in Chromium with the processor slowed six times, plain play, no engine: the poll 4.7 -> 2.9 ms per second of play, the
-touch check 2.7 -> 1.9.
+Measured in Chromium in processor time of the main thread (a busy computer hardly enters into it): the real page, a stand-in engine, 45
+people at 20 poses a second, about 55 frames a second, 20 s per run, old and new page in turn. Medians of three or four runs, in ms per
+second of play: before 55.2 (48.6 to 58.4), with 1328 54.1, with 1329 42.4, with 1330 40.4 (40.3 to 40.7). The numbers contain the
+stand-in and the browser's own work. This finding alone: about 2, near the spread between runs.
 
-**Left as it is:** with the social window open, a list of players that changes is drawn anew as a whole: 27 to 52 ms per second of
-play at a sixth of the speed, one piece up to 140 ms, and 42 to 67 ms per second of layout. Mending that means drawing only the
+**Left as it is:** with the social window open, a list of players that changes is drawn anew as a whole: on the clock at a sixth
+of the speed 27 to 52 ms per second of play, one piece up to 140 ms, and 35 to 67 ms per second of layout. Mending that means drawing only the
 rows that changed, in a window with buttons under the finger (finding 1710): not before a release.
 
 Page only: no change to the engine, the peer or the server.

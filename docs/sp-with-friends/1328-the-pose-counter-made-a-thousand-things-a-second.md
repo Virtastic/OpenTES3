@@ -23,7 +23,11 @@ it was.
 `server/test/pagecost1328.test.ts` cuts the code out of the page and runs it beside the old one: 300 batches of 12 actors, the same
 last poses, paths, edges and distances to the last bit; 3600 poses in at most 480 objects.
 
-Measured in Chromium with the processor slowed six times, 45 people at 20 Hz, no engine (a stand-in state), old and new page in
-turn: receiving 26.6 -> 12.9 ms per second of play; the scan 23.1 -> 7.1 ms per second, its usual run 13.2 -> 3.2 ms.
+Measured in Chromium in processor time of the main thread (a busy computer hardly enters into it): the real page, a stand-in engine, 45
+people at 20 poses a second, about 55 frames a second, 20 s per run, old and new page in turn. Medians of three or four runs, in ms per
+second of play: before 55.2 (48.6 to 58.4), with 1328 54.1, with 1329 42.4, with 1330 40.4 (40.3 to 40.7). The numbers contain the
+stand-in and the browser's own work. This finding alone: about 1, less than the spread between
+runs. Its own two pieces, on the clock with the processor slowed six times (one run each, the computer busy): receiving 26.6 -> 12.9 ms
+per second, the scan's usual run 13.2 -> 3.2 ms.
 
 Page only: no change to the engine, the peer or the server.

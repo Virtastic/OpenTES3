@@ -27,7 +27,10 @@ over 40 to 60 times instead of 600, and it comes 3.0 to 3.25 s after the last on
 `wasm-build/waitoverlay.test.mjs` as well (one line of it had been failing since the shared buffer grew to 64 bytes: mended).
 Scenario s866 now asks for a block at least 0.2 s longer; it has not run with this.
 
-Measured in Chromium with the processor slowed six times, plain play, no engine, old and new page in turn, in ms per second of
-play: the two downed loops 18.3 -> 0, the touch loop 2.8 -> 0, the notice 9.5 -> 4.0, styles 14.5 -> 4.1 (48 -> 5 times a second).
+Measured in Chromium in processor time of the main thread (a busy computer hardly enters into it): the real page, a stand-in engine, 45
+people at 20 poses a second, about 55 frames a second, 20 s per run, old and new page in turn. Medians of three or four runs, in ms per
+second of play: before 55.2 (48.6 to 58.4), with 1328 54.1, with 1329 42.4, with 1330 40.4 (40.3 to 40.7). The numbers contain the
+stand-in and the browser's own work. This finding alone: about 12, or 0.2 ms per frame: the
+largest of the three. The styles are worked out 5 times a second instead of 55.
 
 Page only: no change to the engine, the peer or the server.
