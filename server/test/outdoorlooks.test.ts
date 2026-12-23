@@ -5,8 +5,10 @@
 // named in fx= telemetry when it is on. The page's own settings block is run as it is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { FX_EFFECTS } from '../src/config';
 import { bootPage as boot, hasPage, pageLib as lib } from './outdoorpage';
+import { srcMatch } from './srcassert';
 
 const opts = hasPage ? {} : { skip: 'play/ is not part of the server image' };
 const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
@@ -112,4 +114,14 @@ test('shore on low (OT3-2489): the tint is part of the water colour, so ?shore=1
 test('aniso (OT3-2487): 16 on every tier; ?aniso=8 for a picture to judge, and nothing else', opts, () => {
   const v = (q: string) => boot(`?stream&${q}`).cfg.get('General/anisotropy');
   assert.deepEqual([v('tier=low'), v('tier=mid'), v('tier=high'), v('tier=low&aniso=8'), v('tier=low&aniso=4'), v('tier=low&aniso=99')], ['16', '16', '16', '8', '4', '16']);
+});
+
+test('the red flash of a blow (OT3-3070): off where the computer asks for reduced motion, as a default only; everybody else keeps it', opts, () => {
+  const v = (asks: boolean) => boot('?stream', { media: (q) => ({ matches: asks && q === '(prefers-reduced-motion: reduce)' }) });
+  assert.equal(v(true).cfg.get('GUI/hit fader'), 'false');
+  for (const b of [v(false), boot('?stream')]) assert.ok(!b.text.includes('hit fader')); // the second: a browser that cannot say
+  assert.equal(v(true).text.replace('[GUI]\nhit fader = false\n', ''), v(false).text, 'and nothing else changes');
+  // The engine still knows the setting, and it covers the flash of a blow that landed on the simulator too (mp.hitFlash).
+  const wm = new URL('../../openmw/apps/openmw/mwgui/windowmanagerimp.cpp', import.meta.url);
+  if (existsSync(wm)) srcMatch(readFileSync(wm, 'utf8'), /::activateHitOverlay\(bool interrupt\)\s*\{\s*if \(!Settings::gui\(\)\.mHitFader\)\s*return;/);
 });

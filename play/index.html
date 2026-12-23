@@ -3611,6 +3611,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      idlegestures: { q: /[?&]idlegestures=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web idle gestures = true$/m }
    };
  }
+ // OT3-3070 (the maintainer, 2026-12-23): the red flash when a blow lands is off where the computer asks for reduced motion
+ // (prefers-reduced-motion). Only the default: a [GUI] hit fader in the player's own settings wins. The sound and the health bar stay.
+ function omwFlashLine(w){
+   try { return w.matchMedia('(prefers-reduced-motion: reduce)').matches ? '[GUI]\nhit fader = false\n' : ''; } catch(e){ return ''; }
+ }
  function omwOutdoorLook(name, tier, igpuCapped, search){
    var l = omwOutdoorLooks()[name], m = l.q.exec(String(search || ''));
    return m ? m[1] === '1' : l.tiers.split(' ').indexOf(tier) >= 0 && (l.igpu || !igpuCapped);
@@ -6483,6 +6488,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              ('preload doors = false\n' +
               'preload exterior grid = false\n')) +
            omwCacheExpiryLine(location.search) + // OT3-1548: ?cacheexpiry=N, nothing by default
+           omwFlashLine(window) + // OT3-3070: no red flash of a blow for whoever asks their computer for less motion
            '[Game]\n' +
            // MP: 7168 so a friend stays drawn across a cell (backlog 348); solo keeps 4096 on mid/high.
            'actors processing range = ' + (ENV.OPENMW_MP_URL ? TIER.actors : (TIER.actors === '7168' ? '4096' : TIER.actors)) + '\n' +

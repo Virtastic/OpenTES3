@@ -21,11 +21,11 @@ export const pageLib = (): Any => new Function(`${block()}; return { omwOutdoorL
 export const outdoorLooksOf = (): Record<string, { tiers: string }> => pageLib().omwOutdoorLooks();
 
 /** The settings.cfg the page writes: its text, "Section/key" -> value, and fx = what telemetry would name. */
-export function bootPage(search: string, { gl = '', off = [] as string[] } = {}): { text: string; cfg: Map<string, string>; fx: Record<string, boolean> } {
+export function bootPage(search: string, { gl = '', off = [] as string[], media = undefined as undefined | ((q: string) => { matches: boolean }) } = {}): { text: string; cfg: Map<string, string>; fx: Record<string, boolean> } {
   const at = html.indexOf('var rW = (typeof window!=='), end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
   assert.ok(at > 0 && end > at, 'index.html has the settings block');
   const ctx: Record<string, unknown> = {
-    window: { __omwGlRenderer: gl, __omwFxOff: off }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search },
+    window: { __omwGlRenderer: gl, __omwFxOff: off, matchMedia: media }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search },
     ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { applySetting: (c: string) => c, engineOpts: () => [] },
   };
   vm.runInNewContext(`${block()}\n${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx); // the block: OMW_FX_EFFECTS, which the [fx] off list needs
