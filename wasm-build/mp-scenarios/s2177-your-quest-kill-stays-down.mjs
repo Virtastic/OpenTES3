@@ -36,7 +36,7 @@ export const HALL = 'Vivec, Arena Hidden Area', CLUB = 'Vivec, Elven Nations Cor
 /** Beside Eno, and beside Oran. */
 export const AT_ENO = { x: 540, y: 298, z: 25 }, AT_ORAN = { x: -374, y: -160, z: -506 };
 /** Finding 1468: the cow, her place, and where A waits for her over the border (y 32768) and B and A look for her at home. */
-export const COW = 'netch_betty_ilgn', BULL = 'netch_bull_ilgn', COW_REF = 'c:287783:0', COW_QUEST = 'il_giantnetch', BORDER_Y = 32768;
+export const COW = 'netch_betty_ilgn', BULL = 'netch_bull_ilgn', COW_REF = 'c:287783:1', COW_QUEST = 'il_giantnetch', BORDER_Y = 32768;
 export const COW_HOME = '-8,3', COW_FELL = '-8,4', AT_OVER = { x: -58703, y: 33250, z: 0 }, AT_COW = { x: -58703, y: 32250, z: 170 };
 const RESET_H = 2.1; // worldstate.ts UNIQUE_RESET_HOURS, and a little
 export const WATCH_MS = 13_000, BLIP_MS = 1_000;

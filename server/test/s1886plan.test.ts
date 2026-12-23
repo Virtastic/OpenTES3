@@ -32,6 +32,8 @@ test('s1886: the raid sends both away, Ragash follows by the clicked line, and e
     srcMatch(raid, new RegExp(`"?${g.npc}"?\\s*->\\s*Disable`, 'i'), g.npc);
     assert.deepEqual(placesOf(db, g.npc).map((p) => p.cell), [m.PLACES['mages']!.name.toLowerCase()]);
   }
+  // The server's key of a placed one of Morrowind.esm: file 1, where the scanner says 0. Under the scanner's, no fact is ever found.
+  for (const { npc, ref } of [...m.GONE, m.RAGASH]) assert.deepEqual([...db.placed].filter(([, p]) => p.id === npc).map(([key]) => key.replace(/:0$/, ':1')), [ref], npc);
   const { INFO, AENGOTH, MANIS } = await scenarioExports(scenarioFile('s1124')!) as unknown as { INFO: Record<string, string>; AENGOTH: string; MANIS: string };
   assert.deepEqual(placesOf(db, MANIS).map((p) => p.cell), [m.PLACES['mages']!.name.toLowerCase()]);
   assert.doesNotMatch(raid, new RegExp(MANIS, 'i'), 'Manis stays in the hall during the raid: A is asked about the two once he is there');

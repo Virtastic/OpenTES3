@@ -16,7 +16,8 @@
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Ragash's forced greeting (ragashscript, below 50) opens on B's screen or on nobody's; the window is
 // closed first. A's blows land on Ragash while she follows A.
 // About 8 minutes with the two boots. Pinned to the retail masters by server/test/s1886plan.test.ts. RETAIL DATA + managed peer + TEST_HOOKS.
-// Unrun at commit time.
+// Run once, on 60271e3a (2026-12-23, WebGPU, classes on): everything on the screens was right; it asked the server for the facts under the
+// scanner's refs, found none, and said so for A. Mended since, not run again.
 import assert from 'node:assert/strict';
 import { toughen } from './_journey.mjs';
 import { clearWindows } from './_dialogue.mjs';
@@ -30,9 +31,10 @@ export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 15 * 60_000; // the play is about 8 minutes, the two boots in pair() included
 export const PLACES = { rat: S1124.rat, mages: S1124.mages, arvs: { name: 'Gnisis, Arvs-Drelen', at: [2270, 6330, 10], via: 'in_velothismall_dome_01' } };
-/** Two of the nine, with their refs: who a mage needs most, and who sells the scrolls. */
-export const GONE = [{ npc: 'edwinna elbert', ref: 'c:84443:0' }, { npc: 'erranil', ref: 'c:8206:0' }];
-export const RAGASH = { npc: 'ragash gra-shuzgub', ref: 'c:11956:0', quest: 'il_rescueragash', behind: 10, ready: 40, walks: 50, topic: 'get me out', menu: '6157729145474456', choice: 3, follow: '1910828842270183680' };
+/** Two of the nine, with their refs: who a mage needs most, and who sells the scrolls. The refs are the server's (its content list begins
+ *  with builtin.omwscripts, so Morrowind.esm is file 1; the scanner's tables call it 0). */
+export const GONE = [{ npc: 'edwinna elbert', ref: 'c:84443:1' }, { npc: 'erranil', ref: 'c:8206:1' }];
+export const RAGASH = { npc: 'ragash gra-shuzgub', ref: 'c:11956:1', quest: 'il_rescueragash', behind: 10, ready: 40, walks: 50, topic: 'get me out', menu: '6157729145474456', choice: 3, follow: '1910828842270183680' };
 
 const partySizeExpr = (n) => `(JSON.parse(window.omw.state.party||'{}').members||[]).length === ${n}`;
 const cellRe = (h) => new RegExp(`^${h.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
