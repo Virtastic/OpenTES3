@@ -3050,19 +3050,7 @@ namespace MWMP
             // He has just reached them and the pursuit is over, but the arrest still travels to their page (OT3-1083, actorAttacked).
             if (arrestPromptPending(by.getCellRef().getRefNum(), ptr.getCellRef().getRefNum()))
                 return true;
-            const int side = MWMechanics::playerSide(by);
-            const int party = partyOfPlayer(side);
-            for (const auto& package : seq)
-            {
-                if (package->getTypeId() != MWMechanics::AiPackageTypeId::Combat)
-                    continue;
-                const MWWorld::Ptr foe = package->getTarget();
-                const int foeSide = foe.isEmpty() ? 0 : MWMechanics::playerSide(foe);
-                if (!foe.isEmpty()
-                    && fightExcusesBlow(side, foeSide, foe.getClass().isNpc(), party > 0 && partyOfPlayer(foeSide) == party))
-                    return true;
-            }
-            return false;
+            return MWMechanics::foughtBySideOf(ptr, by);
         };
         api["partyLevel"] = []() { return partyLevel(); };
         api["setLocalSpawns"] = [](bool enabled) { setLocalSpawns(enabled); };

@@ -221,9 +221,15 @@ test('finding 1615: a blow at somebody who was fighting already is no assault, a
   const at = src.indexOf('api["foughtAlready"]'), ask = src.slice(at, at + 2200);
   srcMatch(ask, /if \(seq\.isPursuing\(by\)\)\s*return true;/, 'on the way to arrest them');
   srcMatch(ask, /if \(arrestPromptPending\(by\.getCellRef\(\)\.getRefNum\(\), ptr\.getCellRef\(\)\.getRefNum\(\)\)\)\s*return true;/, 'and in the seconds after he reached them (OT3-1083)');
-  srcMatch(ask, /&& fightExcusesBlow\(side, foeSide, foe\.getClass\(\)\.isNpc\(\), party > 0 && partyOfPlayer\(foeSide\) == party\)/, 'a fight, but not a stranger\'s');
-  srcMatch(fnOf(read('mwmechanics', 'mechanicsmanagerimp.cpp'), 'bool MechanicsManager::canCommitCrimeAgainst('),
-    /!seq\.isEngagedWithActor\(\)\s*&& !seq\.isPursuing\(attacker\)/, 'the same two');
+  srcMatch(ask, /return MWMechanics::foughtBySideOf\(ptr, by\);/, 'a fight, but not a stranger\'s');
+  srcMatch(fnOf(read('mwmechanics', 'actorutil.cpp'), 'bool foughtBySideOf(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker)'),
+    /MWMP::fightExcusesBlow\(side, playerSide\(foe\), foe\.getClass\(\)\.isNpc\(\), sameParty\(attacker, foe\)\)/, 'playersides.hpp decides');
+  // Finding 1862: and the engine's own question about the shared body: the guards who fought somebody wanted could be killed by
+  // any stranger for free.
+  const crime = fnOf(read('mwmechanics', 'mechanicsmanagerimp.cpp'), 'bool MechanicsManager::canCommitCrimeAgainst(');
+  srcMatch(crime, /const bool engaged = MWMP::isAvatar\(attacker\.getCellRef\(\)\.getRefNum\(\)\) \? foughtBySideOf\(target, attacker\)\s*: seq\.isEngagedWithActor\(\);/,
+    'a player: by the same rule; pages and single player: vanilla');
+  srcMatch(crime, /&& !engaged\s*&& !seq\.isPursuing\(attacker\)/, 'the same two');
 });
 
 test('finding 1616: a harmful spell of a player\'s creature at somebody peaceful who fights them waits for the private fight', srcOpts, () => {
@@ -486,7 +492,8 @@ namespace MWMP { bool isAvatar(int r) { return r == 1; } bool isPlayerPuppet(int
 namespace MWWorld { struct Class; struct CellRef { int r; int getRefNum() const { return r; } };
   struct Ptr { int r; CellRef getCellRef() const { return { r }; } bool isEmpty() const { return r == 0; } const Class& getClass() const; }; }
 namespace MWMechanics {
-  struct AiSequence { bool isEngagedWithActor() const { return false; } bool isPursuing(const MWWorld::Ptr&) const { return false; } };
+  static bool fights = false, ours = false; // is the victim in a fight with a person, and is that the attacker's side (finding 1862)
+  struct AiSequence { bool isEngagedWithActor() const { return fights; } bool isPursuing(const MWWorld::Ptr&) const { return false; } };
   struct Mag { float getMagnitude() const { return 0; } };
   struct MagicEffects { Mag getOrDefault(ESM::MagicEffect::E) const { return {}; } };
   struct CreatureStats { AiSequence s; MagicEffects m; const AiSequence& getAiSequence() const { return s; } const MagicEffects& getMagicEffects() const { return m; } bool isWerewolf() const { return false; } };
@@ -497,15 +504,18 @@ namespace MWWorld { struct Class { MWMechanics::CreatureStats st; bool isNpc() c
   static Class cls; const Class& Ptr::getClass() const { return cls; } }
 namespace MWMechanics { struct MechanicsManager { bool isAggressive(const MWWorld::Ptr&, const MWWorld::Ptr&) { return false; }
   bool canCommitCrimeAgainst(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker); };
+bool foughtBySideOf(const MWWorld::Ptr&, const MWWorld::Ptr&) { return ours; }
 ${body}
 }
 }
-int main() { MWMechanics::MechanicsManager m; for (int r : { 1, 2, 3 }) std::printf("%d", m.canCommitCrimeAgainst({ r }, { 4 }) ? 1 : 0); }
+int main() { MWMechanics::MechanicsManager m; for (int r : { 1, 2, 3 }) std::printf("%d", m.canCommitCrimeAgainst({ r }, { 4 }) ? 1 : 0);
+  MWMechanics::fights = true; for (bool o : { false, true }) { MWMechanics::ours = o; for (int by : { 1, 4 }) std::printf("%d", m.canCommitCrimeAgainst({ 3 }, { by }) ? 1 : 0); } }
 `);
     const bin = join(dir, 'a.out');
     const cc = spawnSync(CXX, ['-std=c++17', join(dir, 'main.cpp'), '-o', bin], { encoding: 'utf8' });
     assert.equal(cc.status, 0, cc.stderr.slice(0, 800));
-    assert.equal(spawnSync(bin, [], { encoding: 'utf8' }).stdout, '001', 'avatar, puppet, townsman');
+    assert.equal(spawnSync(bin, [], { encoding: 'utf8' }).stdout, '0011000',
+      'avatar, puppet, townsman; then a townsman in a fight: another player\'s (an avatar\'s blow is a crime, the player\'s own page as the original), and the attacker\'s own');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

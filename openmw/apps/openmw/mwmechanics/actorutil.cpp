@@ -228,6 +228,17 @@ namespace MWMechanics
         }
     }
 
+    bool foughtBySideOf(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker)
+    {
+        const int side = playerSide(attacker);
+        std::vector<MWWorld::Ptr> foes;
+        target.getClass().getCreatureStats(target).getAiSequence().getCombatTargets(foes);
+        return std::any_of(foes.begin(), foes.end(), [&](const MWWorld::Ptr& foe) {
+            return !foe.isEmpty()
+                && MWMP::fightExcusesBlow(side, playerSide(foe), foe.getClass().isNpc(), sameParty(attacker, foe));
+        });
+    }
+
     bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)
     {
         if (!MWMP::isSimPeer() || attacker.isEmpty() || target.isEmpty())

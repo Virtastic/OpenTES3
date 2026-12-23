@@ -1903,7 +1903,13 @@ namespace MWMechanics
         // runtime-spawned NPC puppet, which was then no crime to assault).
         if (MWMP::isAvatar(target.getCellRef().getRefNum()) || MWMP::isPlayerPuppet(target.getCellRef().getRefNum()))
             return false;
-        return cls.isNpc() && !attacker.isEmpty() && !isAggressive(target, attacker) && !seq.isEngagedWithActor()
+        if (attacker.isEmpty() || !cls.isNpc())
+            return false;
+        // Finding 1862: a fight with a person excuses the blow, but on the sim peer that person may be another player. The
+        // guards who fight somebody wanted were free for every stranger to kill.
+        const bool engaged = MWMP::isAvatar(attacker.getCellRef().getRefNum()) ? foughtBySideOf(target, attacker)
+                                                                             : seq.isEngagedWithActor();
+        return !isAggressive(target, attacker) && !engaged
             && !seq.isPursuing(attacker) && !cls.getNpcStats(target).isWerewolf()
             && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Vampirism).getMagnitude() <= 0;
     }
