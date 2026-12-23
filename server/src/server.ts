@@ -519,7 +519,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   if (config.sharing.scriptClasses) cellStore.setSelfHidden((cellKey) => contentTable.selfHiddenRefs(cellKey));
   cellStore.setLeftoverHide((cellKey, refKey) => contentTable.hidesAfterTalk(cellKey, refKey)); // finding 941
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
-  world.onContentList = (names) => { contentTable.adoptContentList(names); cellStore.selfHiddenKeyed(); };
+  world.onContentList = (names) => { if (contentTable.adoptContentList(names)) cellStore.selfHiddenKeyed(); };
   // OT3-322 (M5): a player's list may re-key the tables only if it is the scan's own plugin order.
   const PLUGIN = /\.(esm|esp|omwgame|omwaddon)$/i;
   const plugins = (names: readonly string[]) => names.filter((n) => PLUGIN.test(n)).map((n) => n.toLowerCase());

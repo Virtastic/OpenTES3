@@ -5662,7 +5662,9 @@ export class WorldState {
   private async rehomeEnabledRow(fromCell: string, toCell: string, refKey: string): Promise<void> {
     const from = await this.cells.get(fromCell);
     const on = from.enabled?.[refKey];
-    if (on === undefined) return;
+    // Finding 1498: the hide of an object that hides itself belongs to the place it is put in: who walks here is the copy
+    // of somebody whose quest has brought it in, and everybody else's stays hidden at home.
+    if (on === undefined || (!on && this.cells.hiddenByOwnScript(fromCell, refKey))) return;
     const to = await this.cells.get(toCell);
     const there = (to.enabled ??= {});
     if (!cellMapFull(there, refKey, toCell, 'enabled', 'actor_cell_change')) {

@@ -674,6 +674,7 @@ export class ContentTable {
     this.phaseRefsById = new Map();
     this.phaseEnableRefs = new Map();
     this.phaseRiseRefs = new Set();
+    this.phaseRefMovedIn = new Set();
     for (const [cell, refs] of Object.entries(table)) {
       if (!refs || typeof refs !== 'object') continue;
       const lc = cell.toLowerCase();
@@ -687,6 +688,7 @@ export class ContentTable {
           if (!set) this.phaseEnableRefs.set(cell, (set = new Set()));
           set.add(r);
         }
+        if (typeof (row as { home?: unknown })?.home === 'string') this.phaseRefMovedIn.add(`${lc}|${r}`);
         if (typeof row?.id === 'string') this.phaseRefIds.set(`${lc}|${r}`, row.id.toLowerCase());
         // OT3-277: the stages that can change the ref ("quest:idx"), for the staff fact tools.
         if (Array.isArray(row?.stages)) {
@@ -709,6 +711,8 @@ export class ContentTable {
   /** OT3-723: cellKey (as written) -> the phase refs some script Enables (phase-refs.json ops). */
   private phaseEnableRefs = new Map<string, Set<string>>();
   private phaseRiseRefs = new Set<string>();
+  /** Finding 1498: `<cell>|<ref>` rows of cells a quest moves the ref to; it is placed elsewhere (`home`). */
+  private phaseRefMovedIn = new Set<string>();
   /** Finding 630: does some script Resurrect this phase ref (phase-refs.json ops)? Retail: nine
    *  (two of Raven Rock's spriggans, the seed grove's five, the Rite's innocent, Karrod). */
   risesByScript(cellKey: string, refKey: string): boolean { return this.phaseRiseRefs.has(`${cellKey.toLowerCase()}|${refKey}`); }
@@ -1337,13 +1341,13 @@ export class ContentTable {
   /** scanner file index -> the world's contentFile index; undefined = no list yet (keys as scanned). */
   private scanIdxMap: Map<number, number> | undefined = undefined;
 
-  /** The world's content list (names in contentFile order): re-key the phase tables into it. */
-  adoptContentList(names: readonly string[]): void {
+  /** The world's content list (names in contentFile order): re-key the phase tables into it. True = the keys changed. */
+  adoptContentList(names: readonly string[]): boolean {
     this.verifyStamp(names, 'content_list');
     const map = scanIndexMap(this.scanOrder, names);
     const same = this.scanIdxMap !== undefined && map.size === this.scanIdxMap.size
       && [...map].every(([k, v]) => this.scanIdxMap!.get(k) === v);
-    if (same) return;
+    if (same) return false;
     this.scanIdxMap = map;
     this.setPhaseRefs(this.rawPhaseRefs);
     this.setPhaseLocks(this.rawPhaseLocks);
@@ -1371,6 +1375,7 @@ export class ContentTable {
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
     }
+    return true;
   }
 
   /** OT3-265: can some quest change this ref? (false for everything without a table) */
@@ -1384,11 +1389,13 @@ export class ContentTable {
   }
 
   /** Finding 1570: the refs of this cell whose own script hides them on a fresh journal (OT3-794:
-   *  EffectTables.baseSelfDisabled, read from the scripts' own conditions), in the server's index space. */
+   *  EffectTables.baseSelfDisabled, read from the scripts' own conditions), in the server's index space.
+   *  Finding 1498: in the cell they are placed in only. A cell a quest moves one to lists it too (`home`), and hidden
+   *  by that cell's record it was gone for the one whose quest had moved it there. */
   selfHiddenRefs(cellKey: string): readonly string[] {
     const hidden = this.effectTables?.baseSelfDisabled;
     if (!hidden || hidden.size === 0 || !this.contentListAdopted) return []; // the scanner's own keys would name other objects
-    return [...(this.phaseRefs.get(cellKey.toLowerCase()) ?? [])].filter((r) => hidden.has(this.phaseRefId(cellKey, r) ?? ''));
+    return [...(this.phaseRefs.get(cellKey.toLowerCase()) ?? [])].filter((r) => hidden.has(this.phaseRefId(cellKey, r) ?? '') && !this.phaseRefMovedIn.has(`${cellKey.toLowerCase()}|${r}`));
   }
 
   /** Finding 941: the objects whose own client-class script hides them once a conversation says so

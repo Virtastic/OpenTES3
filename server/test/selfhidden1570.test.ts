@@ -5,7 +5,7 @@
 // the class table on the peer runs no client-class script: the row is the server's own now, read from the same script condition.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { peerOnlyScriptClasses } from '../src/core/content-table';
@@ -159,6 +159,45 @@ test('finding 1570: one whose quest has begun has them, before and after the swi
   }
 });
 
+test('finding 1498: whom her quest moved into another cell stands there for her, and is in nobody else\'s way', async (t) => {
+  const tab = tables(), at = join(tab, 'phase-refs.json'), refs = JSON.parse(readFileSync(at, 'utf8'));
+  refs[FAR]['c:1:0'] = { id: 'wolf1', ops: ['move'], stages: ['siege:20'], home: CELL }; // as the scanner lists Aldam Berendus at Raven Rock
+  writeFileSync(at, JSON.stringify(refs));
+  const w = await start(t, tab, tmpDataDir(), true);
+  await w.peer();
+  const a = await w.human('Ann');
+  a.sendEvent('JournalEntry', { questId: 'siege', index: 20 });
+  await settle();
+  toggle(a, WOLF, true, 'wolfscript');
+  a.sendEvent('ScriptEffect', { ref: refOf(WOLF), cellKey: CELL, kind: 'move', args: { x: X + 9000, y: Y, z: 0, rotZ: 0, destCellKey: FAR }, script: 'wolfscript' });
+  await settle(400);
+  a.sendEvent('ResyncRequest', { cellKey: FAR });
+  await settle();
+  const far = evs(a, 'WorldCellState').filter((b) => b['cellKey'] === FAR).at(-1)!;
+  assert.ok(WOLF in (far['foreign'] as Body), 'moved in for her');
+  assert.deepEqual(seen(a, FAR).off, [SPRIG], 'and not hidden again by the same message');
+  assert.deepEqual(seen(await w.human('Bea')).off, [WOLF, OTHER], 'at home he is hidden for the others');
+});
+
+test('finding 1498: when hers walks into the next cell, the hide of its own cell stays there; a login with the same files touches no cell', async (t) => {
+  const w = await start(t, tables(), tmpDataDir(), true);
+  const peer = await w.peer(), a = await w.human('Ann');
+  a.sendEvent('JournalEntry', { questId: 'siege', index: 10 });
+  await settle();
+  toggle(a, WOLF, true, 'wolfscript');
+  await settle(400);
+  peer.sendEvent('ActorCellChange', { ref: refOf(WOLF), cellKey: CELL, toCellKey: FAR, epoch: 1, x: X + 9000, y: Y, z: 0, rotZ: 0 });
+  await settle(400);
+  assert.equal((await w.server.world.staffRefState(CELL, WOLF)).enabled, false, 'hidden at home for whoever comes next');
+  assert.equal((await w.server.world.staffRefState(FAR, WOLF)).enabled, undefined, 'and no row where hers went: it would hide hers there');
+  const cells = (w.server.world as unknown as { cells: { generation(k: string): number; getCached(k: string): unknown } }).cells;
+  w.server.world.adoptContentList(RETAIL);
+  const keyed = cells.generation(FAR);
+  assert.ok(cells.getCached(FAR) !== undefined && keyed > 0);
+  w.server.world.adoptContentList(RETAIL);
+  assert.equal(cells.generation(FAR), keyed, 'the same list again');
+});
+
 test('finding 1570: the world\'s new game (BMStartUpScript) runs on the simulator with the switch on, and only there as the world\'s', async (t) => {
   const w = await start(t, tables(), tmpDataDir(), true);
   const peer = await w.peer(), a = await w.human('Ann');
@@ -247,9 +286,9 @@ test('finding 1570: retail, record by record: what the simulator hides in a new 
   const wrong: string[] = [], met = new Set<string>();
   let refs = 0;
   for (const [cell, rows] of Object.entries(s.refs)) for (const [key, row] of Object.entries(rows) as [string, { id: string; home?: string }][]) {
-    if (row.home) continue;
     const id = row.id.toLowerCase(), [, index, file] = key.split(':');
     const on = (await w.server.world.staffRefState(cell, `c:${index}:${Number(file) + 1}`)).enabled === false;
+    if (row.home) { if (on) wrong.push(`${id} hidden in ${cell}, where a quest moves it from ${row.home}`); continue; } // finding 1498
     if (on) { refs++; met.add(id); }
     if (on !== hiddenOff.has(id) && !HIDDEN_BY_EVERY_PAGE.has(id)) wrong.push(`${id} in ${cell}: off ${hiddenOff.has(id) ? 'hidden' : 'stands'}, on ${on ? 'hidden' : 'stands'}`);
   }
@@ -258,4 +297,60 @@ test('finding 1570: retail, record by record: what the simulator hides in a new 
   assert.ok(met.size >= 130, `${met.size} records`);
   for (const id of ['bm_werewolf_skaal1a3', 'hels_assassin1', 'rat_plague', 'almalexia']) assert.ok(met.has(id), id);
   assert.ok(!met.has('dilborn') && !met.has('centurion_shock_baladas'), 'a hide that waits for more is no new game\'s');
+});
+
+test('finding 1498: retail, all of them: begun before the switch or after it, they stand for that player, also after a login and for a friend who joins later', { skip }, async (t) => {
+  const tab = await retailTables(), dir = tmpDataDir(), { s } = await retail();
+  const { buildEffectTables } = await import('../src/phase/effectcheck');
+  const hidden = buildEffectTables(s.refEffects as never, s.quests as never).baseSelfDisabled;
+  const cells = Object.entries(s.refs).map(([cell, rows]) => [cell, (Object.entries(rows) as [string, { id: string; home?: string }][]).filter(([, r]) => !r.home && hidden.has(r.id.toLowerCase()))
+    .map(([k]) => k.replace(/:(\d)$/, (_m, f: string) => `:${Number(f) + 1}`))] as const).filter(([, keys]) => keys.length > 0);
+  const total = cells.reduce((n, [, keys]) => n + keys.length, 0);
+  assert.ok(total > 300, `${total}`);
+  const visit = async (c: TestClient, cell: string): Promise<ReturnType<typeof seen>> => {
+    c.inbox.events.length = 0;
+    const at = /^(-?\d+),(-?\d+)$/.exec(cell);
+    c.sendCellChange(cell, at ? Number(at[1]) * 8192 + 4096 : 0, at ? Number(at[2]) * 8192 + 4096 : 0, 0);
+    await c.waitUntil(() => evs(c, 'WorldCellState').some((v) => v['cellKey'] === cell), cell);
+    return seen(c, cell);
+  };
+  /** The page of somebody at the stage: each object's script shows it. */
+  const begin = async (c: TestClient) => {
+    for (const [cell, keys] of cells) {
+      await visit(c, cell);
+      for (const k of keys) c.sendEvent('ObjectEnabled', { ref: { __refnum: { index: Number(k.split(':')[1]), contentFile: Number(k.split(':')[2]) } }, cellKey: cell, enabled: true, script: 'its own' });
+      await settle(30);
+    }
+    await settle(500);
+  };
+  const wrong: string[] = [];
+  const check = async (c: TestClient, who: string, on: boolean) => {
+    for (const [cell, keys] of cells) {
+      const now = await visit(c, cell);
+      for (const k of keys) if (now.off.includes(k) === on || now.on.includes(k) !== on) wrong.push(`${who}: ${k} in ${cell} ${on ? 'is hidden' : 'stands'}`);
+    }
+  };
+  let w = await start(t, tab, dir, false, RETAIL);
+  await w.peer();
+  await begin(await w.human('Ann')); // live's players: the switch was off
+  await w.stop();
+  w = await start(t, tab, dir, true, RETAIL);
+  await w.peer(true);
+  await check(await w.human('Ann', true), 'Ann, begun before the switch', true);
+  const cyr = await w.human('Cyr');
+  await check(cyr, 'Cyr, who has begun nothing', false);
+  await begin(cyr);
+  await check(cyr, 'Cyr, begun after it', true);
+  cyr.close();
+  await settle(400);
+  await check(await w.human('Cyr', true), 'Cyr, after a login', true);
+  const bea = await w.human('Bea');
+  bea.sendEvent('ChargenComplete', {}); // nobody still in creation is in a leader's world (finding 1586)
+  await check(bea, 'Bea, alone', false);
+  const me = (name: string) => w.server.roster.inWorld().find((p) => p.name === name)!;
+  assert.equal(w.server.social.partyInvite(me('Ann'), me('Bea').accountKey), 'ok');
+  assert.equal(w.server.social.partyAccept(me('Bea'), me('Ann').accountKey), 'ok');
+  await settle(400);
+  await check(bea, 'Bea, who has joined Ann', true);
+  assert.equal(wrong.length, 0, `${wrong.length}: ${wrong.slice(0, 15).join('\n')}`);
 });
