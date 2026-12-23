@@ -15,15 +15,19 @@
 // teleported on the good line too: then it is not the line.
 // LOGGED for each line, to compare builds: teleports a minute, how far the copy is behind (B's drift lines, p50 and p95),
 // its steps back, what the line held back and for how long, B's frames a second.
+// THEN FINDING 1924, about a minute, whatever 1915 said: B spends magicka four times (setmp: does to the bar what a cast does) with the
+// line still bad, and the bar must not go up again: a report from before the spend put it back, and it paid for another spell.
 // Not covered: a hole of 1 s and more still ends in a teleport; finding 1917 (NPCs) is counted in s2166.
-// Two clients, managed peer, retail data, TEST_HOOKS. About 7 to 9 minutes. Unrun at commit time.
+// Two clients, managed peer, retail data, TEST_HOOKS. About 8 to 10 minutes. Unrun at commit time.
 import { setStat } from './_contract.mjs';
 import { snapTo } from './_dayone.mjs';
+import { CATCH, judgeMagicka, spendMagicka } from './_heldline.mjs';
 import { poseOf } from './_journey.mjs';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
 import { FROM, TO, WATCH } from './s2020-friends-copy-keeps-up.mjs';
 
+export { CATCH };
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
@@ -32,12 +36,6 @@ export const RUN_MS = 4_000, GOOD_LEGS = 4, BAD_LEGS = 8;
 export const FAST_U = 1_700; // of A in one leg: 425 u/s with the start and the stop in it
 export const MAX = 2;        // teleports on the bad line
 const DROP_Z = 400, REST_MS = 3_500, SPEED = 90;
-
-/** Runs in B's page before its own scripts: the newest socket it opens stays in window.__s2217Sock. */
-export const CATCH = `(function(){
-  if (!window.WebSocket) return;
-  window.WebSocket = new Proxy(window.WebSocket, { construct: function(N, a){ return window.__s2217Sock = Reflect.construct(N, a); } });
-})();`;
 
 /** Runs in B's page. `w`: its window. From now on the game's socket hands each message on `lag` ms late, and those that come
  *  in a hole when it is over; never out of order. Answers 'ok', or why not. w.__s2217 counts; `.on = false` ends it. */
@@ -99,7 +97,7 @@ export function judge(good, bad, line) {
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
-  const v = verdicts(ctx, { 1915: 'over a bad line the copy of a fast friend runs on and is not teleported' });
+  const v = verdicts(ctx, { 1915: 'over a bad line the copy of a fast friend runs on and is not teleported', 1924: 'over a bad line spent magicka does not come back on the bar' });
   await v.play(async () => {
     const [a, b] = await v.need('two clients on the ground', async () => {
       const both = await Promise.all([ctx.launchClient('fast-a', '', BOOT), ctx.launchClient('line-b', '', { ...BOOT, newDocScript: CATCH })]);
@@ -113,6 +111,10 @@ export default async function run(ctx) {
     });
     const id = String(await a.eval('window.omw.state.playerId'));
 
+    // What 1915 needs may fail; 1924 is judged all the same.
+    const shape = async () => String(await b.eval(`(${shapeLine.toString()})(window, ${LAG_MS}, ${HOLE_MS}, ${EVERY_MS})`));
+    let made = '';
+    const fast = async () => {
     // The server takes +10 at once, then +5 every 11 s (_heart.mjs).
     await v.need('A is fast', async () => {
       await setStat(ctx, a, 'skill', 'athletics', 100, 'a trained runner');
@@ -156,15 +158,29 @@ export default async function run(ctx) {
     };
 
     const good = await v.need('the good line', () => stretch('good line', GOOD_LEGS));
-    const made = await b.eval(`(${shapeLine.toString()})(window, ${LAG_MS}, ${HOLE_MS}, ${EVERY_MS})`);
+    made = await shape();
     if (made !== 'ok') { v.skip(1915, `B's line could not be made bad: ${made}`); return; }
-    let bad, line;
-    try {
-      bad = await v.need('the bad line', () => stretch('bad line', BAD_LEGS));
-      line = JSON.parse(await b.eval('(function(){var L=window.__s2217;return JSON.stringify({holes:L.holes,held:L.held,frames:L.frames,worst:Math.round(L.worst),same:L.same()});})()'));
-    } finally { await b.eval('window.__s2217 && (window.__s2217.on = false); 1').catch(() => {}); }
+    const bad = await v.need('the bad line', () => stretch('bad line', BAD_LEGS));
+    const line = JSON.parse(await b.eval('(function(){var L=window.__s2217;return JSON.stringify({holes:L.holes,held:L.held,frames:L.frames,worst:Math.round(L.worst),same:L.same()});})()'));
     ctx.log(`B's line: ${line.frames} messages ${LAG_MS} ms late, ${line.held} of them held in ${line.holes} holes, ${line.worst} ms at most`);
     const [how, why] = judge(good, bad, line);
     if (how === 'ok') v.ok(1915, why); else if (how === 'bad') v.fail(1915, `the copy was teleported after its friend: ${why}`); else v.skip(1915, why);
+    };
+    await fast().catch((e) => v.skip(1915, String(e?.message ?? e).split('\n')[0]));
+
+    try {
+      made ||= await shape();
+      if (made !== 'ok') { v.skip(1924, `B's line could not be made bad: ${made}`); return; }
+      await b.cmd('bars');
+      await ctx.sleep(500);
+      const full = JSON.parse(await b.eval('window.omw.state.bars||"{}"')).mp;
+      if (!full || !(full.c >= 20)) { v.skip(1924, `B has too little magicka to spend: ${JSON.stringify(full)}`); return; }
+      const spends = [1, 2, 3, 4].map((i) => Math.round(full.c * (1 - i / 5)));
+      await b.eval(`(${spendMagicka.toString()})(window, ${JSON.stringify(spends)}, 6000)`);
+      await b.waitFor('window.__spent.done === true', 60_000, 'the four spends');
+      const casts = JSON.parse(await b.eval('JSON.stringify(window.__spent.casts)'));
+      const [how, why] = judgeMagicka(casts, parseFloat(await b.eval('String(window.omw.state.selfMagicka||"-1")')));
+      if (how === 'ok') v.ok(1924, why); else if (how === 'bad') v.fail(1924, `spent magicka came back: ${why}`); else v.skip(1924, why);
+    } finally { await b.eval('window.__s2217 && (window.__s2217.on = false); 1').catch(() => {}); }
   });
 }
