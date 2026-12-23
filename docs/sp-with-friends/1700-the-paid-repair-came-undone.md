@@ -18,6 +18,6 @@
   word, which threw out a recharge declared at the same moment.
 - **Proof:** `undeclared1700.test.ts` on a running server with a played simulator (fails before). The race itself was seen in a running game: s1030's note
   OT3-1606 (a recharge written back before it was declared; there a forged one, so it was welcome). The fix has not been played.
-- **Left:** a report that does bring news of the same item (it was hit in the last two seconds) still wins over a repair not yet
+- **Left:** a report that does bring news of any item of the same kind (it was hit in the last two seconds) still wins over a repair not yet
   declared.
 - **Needs:** server only. Related: 1697 (the same with Azura's Star), 720, 1524.
