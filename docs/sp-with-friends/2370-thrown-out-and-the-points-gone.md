@@ -22,6 +22,7 @@
   out or in, so a message that crosses your amends does not throw you out again.
 - **Proof:** `server/test/expelled2370.test.ts` (the real server, three friends, amends, a new login), `points1801.test.ts`, `questcredit.test.ts`; the page's side in the Lua
   runner. Not played in a browser.
-- **Left as it is:** a page that knows of the expulsion before the server does (within a second) still refuses the points, and amends reported in the same moment as a credit can
-  overwrite it. Points already lost are not given back.
+- **Left as it is:** a page that knows of the expulsion before the server does (within a second) still refuses the points. If your amends cross a credit on the way, the record falls back to
+  the old points while your page shows the new ones: they are gone at the next login, unless another change with that guild is reported before. Points already lost are not given back.
+- **What to do until this is live:** make amends before your friends hand the errand in, or stay away while they do.
 - **Ships with:** a server rebuild. No engine rebake.
