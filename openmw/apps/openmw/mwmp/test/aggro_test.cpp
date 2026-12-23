@@ -412,8 +412,100 @@ static void testReach()
     }
 }
 
+// Finding 2250: the player is invisible, a creature of theirs fights on.
+static Presence near0()
+{
+    Presence p;
+    p.distance = 100.f;
+    return p;
+}
+static void testPetGoesOn()
+{
+    const Tunables t;
+    // A blow of the creature every `blowEvery` seconds (0: none falls); the creature `petFar` off.
+    const auto run = [&](Presence owner, bool petFights, float seconds, float blowEvery = 2.f, float petFar = 150.f) {
+        Table tab;
+        tab.hit(A, 100.f, t);
+        tab.damage(A, 20.f, false, t);
+        tab.setCurrent(A);
+        float held = 0.f, next = blowEvery;
+        for (float at = 0.f; at < seconds && !tab.empty(); at += 0.1f)
+        {
+            if (blowEvery > 0.f && at >= next)
+            {
+                tab.hit(A, petFar, t);
+                next += blowEvery;
+            }
+            tab.tick(0.1f, [&](Key) { return withPet(owner, petFights, petFar); }, t);
+            if (tab.pick([](Key) { return true; }, t) == A)
+                held += 0.1f;
+        }
+        return std::make_pair(tab.empty(), held);
+    };
+    Presence dead, gone, hidden, off;
+    dead.alive = false;
+    gone.sameSpace = false;
+    gone.distance = 9000.f;
+    hidden.visible = false;
+    off.exists = false;
+    // Unseen, with a creature that strikes: no reset, no healing, and the creature is fought back.
+    const auto with = run(hidden, true, 30.f);
+    CHECK(!with.first);
+    CHECK(with.second > 29.f);
+    CHECK(run(hidden, false, 30.f).first); // alone: dropped as ever
+    // Dead, in another room, out of the game: dropped at once as ever, whatever the creature does (it may be a quest's).
+    for (const Presence& p : { dead, gone, off })
+    {
+        CHECK(run(p, true, 0.05f).first);
+        CHECK(run(p, false, 0.05f).first);
+    }
+    // Stuck behind a wall, nobody strikes: the actor forgets and resets, it is not held for ever.
+    const auto stuck = run(hidden, true, 30.f, 0.f);
+    CHECK(stuck.first);
+    CHECK(stuck.second > 9.f && stuck.second < 10.5f);
+    CHECK(run(hidden, true, 30.f, 0.f, 5000.f).first); // nor farther off than the leash
+    // The actor's own blows count as well (it shoots at a creature that cannot get at it).
+    {
+        Table tab;
+        tab.hit(A, 100.f, t);
+        for (int i = 0; i < 300; ++i)
+        {
+            if (i % 30 == 0)
+                tab.noteActs();
+            tab.tick(0.1f, [&](Key) { return withPet(hidden, true, 150.f); }, t);
+        }
+        CHECK(tab.has(A));
+        // The creature falls: ten seconds more, as a player alone.
+        for (int i = 0; i < 105; ++i)
+            tab.tick(0.1f, [&](Key) { return withPet(hidden, false, 0.f); }, t);
+        CHECK(tab.empty());
+    }
+    // Another player who comes while it goes on is fought as ever, and stays when the first side is dropped.
+    {
+        Table tab;
+        tab.hit(A, 100.f, t);
+        tab.hit(B, 100.f, t);
+        for (int i = 0; i < 150; ++i)
+            tab.tick(0.1f, [&](Key k) { return k == A ? withPet(hidden, true, 150.f) : near0(); }, t);
+        CHECK(!tab.has(A));
+        CHECK(tab.pick([](Key) { return true; }, t) == B);
+    }
+    // The player and the creature both here: the nearer one keeps the side in range.
+    Presence here;
+    here.distance = 5000.f;
+    CHECK(withPet(here, true, 150.f).distance == 150.f);
+    here.distance = 50.f;
+    CHECK(withPet(here, true, 150.f).distance == 50.f);
+    // Which of the two: the one that can be fought, then the nearer.
+    CHECK(betterBody(true, 300.f, false, 50.f));
+    CHECK(!betterBody(false, 50.f, true, 300.f));
+    CHECK(betterBody(true, 50.f, true, 300.f));
+    CHECK(!betterBody(false, 300.f, false, 50.f));
+}
+
 int main()
 {
+    testPetGoesOn();
     testPullAndSwitch();
     testHysteresisRangeMatters();
     testOnlyEligible();

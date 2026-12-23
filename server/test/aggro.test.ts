@@ -77,6 +77,11 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     // Finding 1144: vanilla's canFight and the weapon's reach are asked of the body it would fight; a wound-up blow or a knockdown is no standstill.
     srcMatch(glue, /own\.getAttackingOrSpell\(\) \|\| own\.getKnockedDown\(\) \|\| own\.isParalyzed\(\)\)\s+table\.noteActs\(\);/);
     srcMatch(glue, /foe = side != sides\.end\(\) \? targets\[side->second\.index\] : body;[\s\S]{0,300}?p\.fightable = isTargetMagicallyHidden\(foe\) \|\| canFight\(actor, foe\);\s+p\.inReach = getMaxAttackDistance\(actor\) > getDistanceMinusHalfExtents\(actor, foe\);/);
+    // Finding 2250: a player's creature that still fights keeps the side in the table, and is struck when the player cannot be.
+    srcMatch(glue, /p = MWMP::Aggro::withPet\(p, side->second\.pet < std::numeric_limits<float>::max\(\), side->second\.pet\);\s+\}\s+if \(probe && p\.alive/);
+    srcMatch(glue, /keyOf\(targets\[i\]\) != owner && d < s\.pet && fights\(targets\[i\]\)\s+&& targets\[i\]\.getClass\(\)\.getCreatureStats\(targets\[i\]\)\.getAiSequence\(\)\.isInCombat\(actor\)\)/, 'a creature that does not fight holds nobody');
+    srcMatch(glue, /fights\(body\) && !isTargetMagicallyHidden\(body\) && canFight\(actor, body\)/, 'no roll of the dice in the order of the bodies');
+    srcMatch(glue, /betterBody\(can == 1, d, s\.fightable == 1, s\.dist\)/);
     const cmake = read('CMakeLists.txt');
     srcMatch(cmake, /inbounddecode aggro/);
     srcMatch(cmake, /summoning\s+threat/);

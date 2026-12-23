@@ -28,6 +28,7 @@
 // The table only ranks the targets the actor already fights (a Combat package): it never starts
 // a fight, so vanilla's own rules about who fights back (OnPCHitMe peace, friendly hits) stand.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -89,7 +90,31 @@ namespace MWMP::Aggro
         bool probed = false; // the two below were asked this time (Table::probeDue)
         bool fightable = true; // vanilla's canFight: not out of its element (water, air, straight overhead)
         bool inReach = true; // its weapon reaches them from where it stands
+        bool byPet = false; // finding 2250: the player is invisible, a creature of theirs fights on
     };
+
+    /** Finding 2250: AN INVISIBLE PLAYER WHOSE CREATURE FIGHTS ON. After `forget` seconds unseen the player's side was
+     *  dropped and the actor stopped fighting the companion or summon that was still striking it, healed to full and
+     *  forgave, again every time: a conjurer could not win. The side stands while one of its creatures fights the actor
+     *  (`petFights`: each has the other for a target, both alive in one place) and blows fall; with none for `forget`
+     *  seconds (a creature stuck behind a wall) it is dropped as before. Only being unseen is overruled: a player who is
+     *  dead or in another room is dropped at once, creature or not, or the actor would go on to kill the person they
+     *  escort for a quest, who is dead for good (phase/escort.ts). */
+    inline Presence withPet(Presence owner, bool petFights, float petDistance)
+    {
+        if (!owner.exists || !owner.alive || !owner.sameSpace || !petFights)
+            return owner;
+        owner.byPet = !owner.visible;
+        owner.distance = owner.byPet ? petDistance : std::min(owner.distance, petDistance);
+        return owner;
+    }
+
+    /** Finding 2250: which body of one side to strike: vanilla's order, one it can fight before one it cannot, then the
+     *  nearest. The nearest alone was the invisible or flying player, not the companion in front of it. */
+    inline bool betterBody(bool fightable, float distance, bool bestFightable, float bestDistance)
+    {
+        return fightable != bestFightable ? fightable : distance < bestDistance;
+    }
 
     enum class Drop
     {
@@ -109,6 +134,7 @@ namespace MWMP::Aggro
         bool pickable = true; // in range and visible
         bool supportOnly = false; // entered by healing or buffing an ally, never hit the actor
         bool fightable = true, inReach = true; // the last probe's
+        float petFor = 0.f; // seconds without a blow while only a creature of theirs is seen (finding 2250)
         float heldOff = 0.f; // seconds it is passed over: the actor could not get at it
     };
 
@@ -133,7 +159,12 @@ namespace MWMP::Aggro
         /** Finding 1144: more than one player fights the actor, and it is time to ask whom it can fight. */
         bool probeDue(float dt);
         /** It swings, shoots or casts, or cannot act at all (knocked down, paralysed): it is not stuck. */
-        void noteActs() { mIdleFor = 0.f; }
+        void noteActs()
+        {
+            mIdleFor = 0.f;
+            for (auto& [k, e] : mEntries)
+                e.petFor = 0.f;
+        }
 
         /** Decay and removal. Returns the dropped keys and why. */
         std::vector<std::pair<Key, Drop>> tick(float dt, const std::function<Presence(Key)>& presenceOf, const Tunables& t);

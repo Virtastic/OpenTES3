@@ -161,6 +161,7 @@ namespace MWMP::Aggro
             return;
         Entry& e = enter(who, distance, t);
         e.threat += t.pull;
+        e.petFor = 0.f;
         e.supportOnly = false;
     }
 
@@ -178,6 +179,7 @@ namespace MWMP::Aggro
             return;
         }
         it->second.threat += amount * (magic ? t.magic : t.damage);
+        it->second.petFor = 0.f;
         it->second.supportOnly = false;
     }
 
@@ -244,6 +246,11 @@ namespace MWMP::Aggro
                 drop = true, why = Drop::Death;
             else if (!p.sameSpace)
                 drop = true, why = Drop::LeftSpace;
+            else if (p.byPet && p.distance <= t.leash && e.petFor < t.forget)
+            {
+                e.pickable = true;
+                e.outFor = e.petFor += dt; // no blow for too long: unseen counts again, below
+            }
             else if (!p.visible || p.distance > t.leash)
             {
                 e.pickable = false;
@@ -255,7 +262,7 @@ namespace MWMP::Aggro
             else
             {
                 e.pickable = true;
-                e.outFor = 0.f;
+                e.outFor = e.petFor = 0.f;
             }
             if (drop)
             {

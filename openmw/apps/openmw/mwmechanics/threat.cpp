@@ -290,11 +290,23 @@ namespace MWMechanics::Threat
             return out;
         }
 
-        // Each player side the actor fights: its nearest body (the player, or its pet in reach).
+        // Each player side the actor fights: the body of it to strike (the player, or its pet: finding 2250).
         struct Side
         {
             int index = -1;
-            float dist = std::numeric_limits<float>::max();
+            float dist = std::numeric_limits<float>::max(); // the body `index`
+            int fightable = -1; // asked only when the side has a second body: canFight casts a ray
+            float nearest = std::numeric_limits<float>::max(); // any body
+            float pet = std::numeric_limits<float>::max(); // its nearest creature that fights here
+        };
+        const auto fights = [&](const MWWorld::Ptr& body) {
+            const ESM::RefNum ref = body.getCellRef().getRefNum();
+            return !body.getClass().getCreatureStats(body).isDead() && !MWMP::isAvatarUnharmed(ref)
+                && MWMP::phasesMeet(actor.getCellRef().getRefNum(), ref) && MWMP::roomsMeet(actor, body);
+        };
+        // Somebody hidden is asked after no further: canFight rolls their Chameleon anew at every call.
+        const auto fightable = [&](const MWWorld::Ptr& body) {
+            return fights(body) && !isTargetMagicallyHidden(body) && canFight(actor, body) ? 1 : 0;
         };
         std::map<Key, Side> sides;
         for (int i = 0; i < static_cast<int>(targets.size()); ++i)
@@ -304,10 +316,23 @@ namespace MWMechanics::Threat
                 continue;
             const float d = distance(actor, targets[i]);
             Side& s = sides[owner];
-            if (d < s.dist)
+            s.nearest = std::min(s.nearest, d);
+            // Not one that only stands there (an escort that never fights): it must have the actor for a target itself.
+            if (keyOf(targets[i]) != owner && d < s.pet && fights(targets[i])
+                && targets[i].getClass().getCreatureStats(targets[i]).getAiSequence().isInCombat(actor))
+                s.pet = d;
+            int can = -1;
+            if (s.index >= 0)
+            {
+                if (s.fightable < 0)
+                    s.fightable = fightable(targets[s.index]);
+                can = fightable(targets[i]);
+            }
+            if (s.index < 0 || MWMP::Aggro::betterBody(can == 1, d, s.fightable == 1, s.dist))
             {
                 s.dist = d;
                 s.index = i;
+                s.fightable = can;
             }
         }
         MWMP::Aggro::Table* found = reg.find(self);
@@ -317,7 +342,7 @@ namespace MWMechanics::Threat
         const auto& t = tunables();
         // It attacked on sight: those players are engaged without a hit.
         for (const auto& [owner, s] : sides)
-            table.engage(owner, s.dist, t);
+            table.engage(owner, s.nearest, t);
         if (!sides.empty())
             table.noteFight(); // finding 531: this fight can end, and reset the actor
 
@@ -348,8 +373,11 @@ namespace MWMechanics::Threat
                 // A pet in reach keeps its player's side in range.
                 const auto side = sides.find(k);
                 if (side != sides.end())
-                    p.distance = std::min(p.distance, side->second.dist);
-                if (probe && p.alive && p.sameSpace && p.visible)
+                {
+                    p.distance = std::min(p.distance, side->second.nearest);
+                    p = MWMP::Aggro::withPet(p, side->second.pet < std::numeric_limits<float>::max(), side->second.pet);
+                }
+                if (probe && p.alive && p.sameSpace && (p.visible || p.byPet))
                 {
                     const MWWorld::Ptr foe = side != sides.end() ? targets[side->second.index] : body;
                     p.probed = true;
