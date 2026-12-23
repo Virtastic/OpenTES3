@@ -262,8 +262,8 @@ In the morning's run: friends 737, 15, 18 and 2 defects (fg_rathunt 100, co_13 2
 - **Leaks between the strangers:** none found in journals, gold and the stored facts of people and objects (5069 comparisons in the later run, 5064 in the
   morning). 121 and 56 facts changed while their owner did nothing; all of them are of a quest that character had taken a step of. In a second run of 303 plans six false facts were planted
   (two shown, two dead, two hidden), and all six were reported. In a third run (168 plans) six more were planted (two people moved, two changed chests or bodies, two copies of a
-  fight), and all six were reported; the 149 real changes were each of the character's own quest. **Not covered:** a real quest that moves a person or
-  puts an item into a chest or on a body. The comparison would show such a leak, but the model never makes one of its own (its run made 190 deaths, 18 hides
+  fight), and all six were reported; the 149 real changes were each of the character's own quest. **Not covered by this model:** a real quest that moves a person or
+  puts an item into a chest or on a body (see "Things and moved people, line by line" below). The comparison would show such a leak, but the model never makes one of its own (its run made 190 deaths, 18 hides
   and 517 shows, no move and no item). Server tests hold those two for single cases, not plan by plan: `relocate.test.ts` (who was moved stands in the new place for the mover, in the old one for
   others), `questinventory.test.ts` and `crowdquests.test.ts` (a quest's gift is the character's own), `guildhouseplans.test.ts`
   (everything a guild or house quest moves, shows or fills is listed as the character's own; it reads the tables and plays nothing).
@@ -295,6 +295,41 @@ place, talks to the same person, or strikes the same victim.
   Pieces 8 to 15 were played in the afternoon on the same state as the first seven.
 - **Command:** `bots/questcrowd.ts --all --part 1/10 --bots 0 --rivals 4 --modes solo` (`server/bots/README.md`), 1/10 to 10/10; `--part 1/15 --modes pair` to 15/15.
 - **Not covered:** 100 and 200 players around the plans.
+
+### Things and moved people, line by line: does a stranger notice (2026-12-23)
+
+**This was not played either.** `server/test/leaks1990.test.ts` runs the real server with the retail tables and script classes on; the pages and the
+simulator are stand-ins that send what the game would send. Character A sets off every line, one by one. Three strangers watch: one stands in the room, one stands
+where the person or thing goes, one comes in at that moment. What each is told, what each can take or talk to, and the whole record of each is compared
+with before. A leak of each kind is planted first (a person moved for a stranger, the move told to a stranger, a gift in the shared row, a gift in a stranger's record), and the test sees all four.
+
+| What a quest does | lines | quests | leaks |
+|---|---|---|---|
+| gives into A's own pack or takes from it (rewards, things handed in) | 974 stages | 531 | 0 |
+| puts a thing on somebody or into a chest, or takes it away | 480 | 194 | 0 |
+| brings or takes away a thing that lies in the world | 186 | 22 | 0 |
+| moves a person (54 to another cell) | 85 | 36 | 0, but finding [1990](sp-with-friends/1990-moved-for-me-while-a-stranger-stands-beside-them.md) |
+| shows, hides, kills, locks, opens | 3370 (415 change nothing for A either) | 162 | 0 |
+| the same lines from the simulator, without a name | 3862 | 315 | 0 (400 hide what a new game hides for everybody, 208 the simulator holds back itself) |
+| things and people with a friend in A's party, the leader's line and the friend's | 565 each | 212 | 0 for strangers |
+| all of it by one of a party of two, whose friend has not begun the quest: is anything of it the friend's (once the leader does it, once the follower) | 3862 each | 315 | 0 |
+| all of it on one character, an hour of game time later, after a crash, and then B does it too | 3826 | 314 | 0 |
+
+- **Moved people:** in all 54 cases B still finds them at home and can talk to them, and A finds them in the new place and can talk to them there, also while
+  B stands beside them. Before finding 1990 was mended, A was refused in 5 of the 54.
+- **The friend:** standing at the same step, the friend has a moved person in the new place too (72 of the 85 lines), else at home; never in both and never in neither.
+  A thing a quest lays somewhere stays the one's who did it.
+- **A friend who has not begun the quest** stood beside 2688 changes: their record stays as it was, and after the party their world is the one from before in all 479
+  cells. Meant to be so: while they follow, they see the leader's world, and whoever stands beside a death gets a share of the quest's thing on the
+  body (three lines: Dandras Vules, the draugr Aesliip, Dagoth Vemyn).
+- **Not covered, and why:**
+  - bm_morale's drink for the soldiers names nobody in the tables; it was tried on 3 soldiers and 11 publicans instead (14 cases, no leak).
+  - Lines in the rooms of character creation: everybody is alone there, with no simulator.
+  - A person who walks to the new place (AiTravel) keeps no fact on the server. The walk is the simulator's and needs a running game.
+  - Things placed at the player's feet by a script: only four rings that cast a light (finding 1761).
+  - B's own next step was asked as "is the talk granted", not as the line the game then chooses. An hour of real time was not waited for.
+  - The crash came after everything had been written to disk. What a kill between two writes does is not in this test.
+- With `OMW_MWDATA` set to a retail folder the test takes about 7 minutes; without it, it is skipped.
 
 ### The same in the original
 

@@ -24,5 +24,5 @@
   person of their own; the rest is kept for private fights and walks. While it is full, such a blow stays dropped, until somebody leaves. The largest runs so far
   (five with 256 bots, at most 102 round one town, two with 40) never refused a world and never asked for more than 12 in a cell. That says little: nearly
   all those bots stood at the first step of their quests, so they shared one world. What a crowd with different records needs is being counted (finding 1763).
-- **Proof:** `server/test/movedreach1990.test.ts` on a real server, both ways round, with the false claims that must stay refused, and the blow and the spell. `leaks1990.test.ts` (follows) goes through every line of
+- **Proof:** `server/test/movedreach1990.test.ts` on a real server, both ways round, with the false claims that must stay refused, and the blow and the spell. `leaks1990.test.ts` goes through every line of
   the retail tables that moves a person. Not played. Server rebuild only.
