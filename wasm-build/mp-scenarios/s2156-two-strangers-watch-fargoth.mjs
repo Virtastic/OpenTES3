@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { hasExpr } from './_journey.mjs';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, scriptClassesEnv, waitClasses } from './_phase.mjs';
-import { ARRIVED, LEGS, climb, d2, probeOf } from './_lookout.mjs';
+import { ARRIVED, LEGS, climb, d2, fargothFrom } from './_lookout.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
@@ -32,7 +32,7 @@ export default async function run(ctx) {
     /** Where each one's Fargoth has been, in order: indices of LEGS. */
     const been = new Map([[a, []], [b, []]]);
     const look = async (c) => {
-      const f = (await probeOf(c)).fargoth, was = been.get(c);
+      const f = await fargothFrom(c), was = been.get(c);
       if (!f) return;
       const at = LEGS.findIndex(([, p], i) => i === was.length && d2(f, p) < ARRIVED);
       if (at >= 0) { was.push(at); ctx.log(`${c.name}: at the ${LEGS[at][0]}`); }

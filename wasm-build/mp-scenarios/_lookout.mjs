@@ -19,6 +19,15 @@ export const ARRIVED = 200; // AiTravel stops within ~64 u; a puppet trails its 
 const STEP = 30_000;
 export const d2 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 export const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
+/** Where `c`'s own Fargoth stands, or null. For whoever is on the gallery: that is the next cell (-2,-10) and actorProbe lists the
+ *  player's own cell only, so s184 never saw him there (12-23). objpose: looks through the nine cells around the player. */
+export async function fargothFrom(c) {
+  await c.eval("window.omw.state.objPose = null; ''");
+  await c.cmd('objpose:fargoth');
+  await c.waitFor('typeof window.omw.state.objPose === "string"', 10_000, `${c.name}: objpose answered`);
+  const p = String(await c.eval('window.omw.state.objPose')).split('|').map(Number);
+  return p.length === 7 && Number.isFinite(p[4]) ? { x: p[4], y: p[5] } : null;
+}
 
 /** Night on `a`, MS_Lookout at 20, and `a` on the gallery: from here lookoutScript walks Fargoth on its own.
  *  `errand` false: the caller gives MS_Lookout 20 itself, later. */

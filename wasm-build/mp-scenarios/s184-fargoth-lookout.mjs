@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ARRIVED, LEGS as ROUTE, climb, d2, probeOf } from './_lookout.mjs';
+import { ARRIVED, LEGS as ROUTE, climb, d2, fargothFrom, probeOf } from './_lookout.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -65,7 +65,7 @@ export default async function run(ctx) {
       throw new Error(`Fargoth never reached the ${name} on A: last seen (${last ? `${Math.round(last.x)},${Math.round(last.y)}` : 'never'}), `
         + `${last ? Math.round(d2(last, target)) : '?'} u off, after ${legIdx} leg(s)`);
     }
-    const f = (await probeOf(a)).fargoth, other = (await probeOf(b)).fargoth;
+    const f = await fargothFrom(a), other = (await probeOf(b)).fargoth;
     if (other) strayed = Math.max(strayed, d2(other, f0));
     if (f) {
       samples.push({ t: Date.now(), x: f.x, y: f.y });
