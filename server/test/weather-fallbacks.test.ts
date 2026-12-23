@@ -126,3 +126,12 @@ test('the three cfgs carry the same weather fallbacks', opts, () => {
     assert.deepEqual([onlyA.slice(0, 5), onlyB.slice(0, 5)], [[], []], `${CFGS[0]} vs ${CFGS[i + 1]}`);
   }
 });
+
+// OT3-1065 pass 332: OpenMW's template says 55 and 20; Morrowind.ini, which its launcher imports over that, says 94 and 40.
+// We have no such import, so our moons were 41% and 50% too small in width.
+test('the moons have the size of the original Morrowind.ini', opts, () => {
+  for (const cfg of CFGS) {
+    const fb = fallbacks(readFileSync(join(ROOT, cfg), 'utf8'));
+    assert.deepEqual([fb.get('Moons_Masser_Size'), fb.get('Moons_Secunda_Size')], ['94', '40'], cfg);
+  }
+});
