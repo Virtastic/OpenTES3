@@ -295,6 +295,8 @@ export class ScriptOrders {
   static MAX_PER_CHAR_PER_MIN = 60;
   /** Finding 1326: a clan vampire is given seven spells in one frame, and Ashmelech has ten vampires. */
   static MAX_SPELLS_PER_CHAR_PER_MIN = 120;
+  /** Finding 1760: what the actor was last told, said again: a script's standing line, six times a minute an actor. */
+  static MAX_SAME_PER_CHAR_PER_MIN = 120;
   static ORDER_DEFER_STEP_MS = 2_000;
   static ORDER_DEFER_MAX_MS = 120_000;
   static RETURN_SETTLE_MS = 500;
@@ -304,8 +306,8 @@ export class ScriptOrders {
   private seq = 0;
   /** Finding 634: (character, actor, state slot) -> the last order asked, and the number of the last different one before it. */
   private readonly asked = new Map<string, { sig: string; n: number; turnedAt: number }>();
-  /** Finding 634: (holder session, phase copy, actor, state slot) -> the order last sent. */
-  private readonly applied = new Map<string, string>();
+  /** Finding 634: (holder session, phase copy, actor, state slot) -> the order last sent, and who has said it (finding 1760). */
+  private readonly applied = new Map<string, { sig: string; by: Set<number> }>();
   /** Finding 634: (character, actor, state slot) -> the order it went back to, waiting to settle. */
   private readonly returning = new Map<string, NodeJS.Timeout>();
   /** Finding 124: one-shot relative stat orders, key -> { net, first } (see the header). */
@@ -562,7 +564,7 @@ export class ScriptOrders {
         this.settle(player.id, o, askKey, rate);
         return this.count(kind, 'deferred');
       }
-    } else if (kind !== 'combat' && appliedKey !== undefined && this.applied.get(appliedKey) === sig) {
+    } else if (kind !== 'combat' && appliedKey !== undefined && this.applied.get(appliedKey)?.sig === sig) {
       return repeat('idempotent'); // it is what the actor was last told: the flicker ended where it began
     }
     if (anyKey !== undefined) this.remember(anyKey, at);
@@ -570,7 +572,15 @@ export class ScriptOrders {
     // Karrod in one frame (Short Blade, Block, Medium Armor, Strength, Speed, Health, Fatigue) and
     // the duel's end seven more: one bucket of six for the kind dropped the seventh (`rate`), so the
     // paid-for Karrod kept his Fatigue and the restore lost a stat. The per-character bound stands.
-    if (!this.withinRate(rate.ref, ScriptOrders.perRef(kind), at) || !this.withinRate(rate.char, rate.charMax, at)) return drop('rate');
+    // Finding 1760: AN ORDER THAT CHANGES NOTHING ASKS FOR NOTHING. A script's line without a condition of its own (a follower's
+    // `SetHello 0`, `SetFight 100` on the ten vampires of Ashmelech) is said again every ten seconds. Six of those were the
+    // actor's whole minute, and sixty the player's: the next order that did change something (`SetHello 30` at the walk's end,
+    // said once) was dropped. A repeat of what the actor was last told, by the same character where it is about them, has an
+    // allowance of its own; the actor may be a new one (the simulator restarted), so it still goes out.
+    const told = appliedKey === undefined ? undefined : this.applied.get(appliedKey);
+    if (told !== undefined && told.sig === sig && (!playerRelative || told.by.has(player.id))) {
+      if (!this.withinRate(`g|${player.charId}`, ScriptOrders.MAX_SAME_PER_CHAR_PER_MIN, at)) return drop('rate');
+    } else if (!this.withinRate(rate.ref, ScriptOrders.perRef(kind), at) || !this.withinRate(rate.char, rate.charMax, at)) return drop('rate');
     if (wkey !== undefined) {
       if (this.werewolf.size >= ScriptOrders.MAX_REMEMBERED && !this.werewolf.has(wkey)) this.werewolf.clear();
       this.werewolf.set(wkey, args.on === true);
@@ -693,7 +703,9 @@ export class ScriptOrders {
     const slot = stateSlot(kind, args);
     if (slot !== undefined) {
       if (this.applied.size >= ScriptOrders.MAX_REMEMBERED) this.applied.clear();
-      this.applied.set(`${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`, argSig(args));
+      const key = `${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`, sig = argSig(args), told = this.applied.get(key);
+      if (told?.sig === sig) told.by.add(player.id); // friends whose pages say the same line, each about themselves
+      else this.applied.set(key, { sig, by: new Set([player.id]) });
     }
     log(kind === 'ai' || kind === 'combat' ? 'debug' : 'info', 'world.script_order', {
       from: player.name, to: holder.name, kind, cellKey, key: ref.key, script: script ?? null,

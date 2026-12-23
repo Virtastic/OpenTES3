@@ -148,6 +148,62 @@ only after the session data below says so.
 Hit damage stays capped by `[limits] maxHitDamage`; skill and attribute claims are shape-checked
 only. Both are recorded as follow-ups under OT3-389.
 
+## Every check that can mark, refuse or disconnect, and the honest scene closest to it (OT3-3080, 2026-12-23)
+
+For the release with script classes on and up to 256 people. A **mark** is a line on the account's page for staff; nothing happens by itself, except after
+`level_jump` (quarantine for a day). Scenes are counted from the scripts, dialogue and placements of the three game files unless it says "played" (on a real
+server without an engine) or "estimate". Where nothing else is said the count is per player, so friends on the same screen and a crowd change nothing.
+"The page" is our own client: where it holds itself back below the limit, only a modified one gets there.
+
+### 1. What refuses and can cost something
+
+| Check | Limit | What a refusal costs | The closest honest scene |
+|---|---|---|---|
+| Merchant's purse (`merchantGoldCheck`, enforce) | 30 a minute; only in a talk with them; a fall only for a sale | nothing to the player: the merchant keeps the money. Mark (not for the rate) | one per closed window: selling one thing at a time, about 15 to 20 a minute (estimate). Played 2026-12-23: 100 players at one merchant, three sales, three purchases and three fees each: no mark, nobody thrown out, nothing refused but what was sold out |
+| Selling or handing over what the server does not see in the pack (`refuseUnownedPuts`) | none | the sale; the thing comes back. Mark | a reward sold in the same talk. Played, one player and four: sold every time, while a sword nobody had was refused. The page tells the server of a gain within a quarter of a second (read). A chest of one's own only counts |
+| Trade, drop and shared chest of an account in quarantine (`containTrade`) | only after a level jump of two or more | the trade | none: no retail script changes the player's level, and a rest gives one |
+| More in the pack than the server can explain | 40,000 gold, 9,000 of one thing, 250 new kinds at once, all full again after a minute | nothing: the rest is held and paid later. Mark for much more | the museum of Mournhold, 30,000 for one artifact (the server knows those sales, finding 193); 20 of one thing |
+| What a script orders an actor (classes on) | 6 a minute per actor and kind, 30 for walks; 60 a minute in all, spells 120 | the order: an actor who does not greet, walk or calm down. Log only | **over it until finding 1760**: a follower's `SetHello` (7 of 6), Ashmelech (60 of 60, and one more); both played for 75 s, one player and four. Next: the 28 orders at Ald Daedroth, once |
+| First open of a container while the simulator is silent | 100 of one thing, 50,000 gold | the stock is cut, the purse lost, for everybody. Mark | **over it until finding 1762**: 19 records, up to 500 arrows |
+| Moving a person / sending one on a walk without a talk (`ActorAI`) | 5 / 12 a minute | a person stands in the wrong place | seven at once in Raven Rock, mended in finding 1758, table there |
+| "This one follows me" without a talk | 16 followers | the follower. Mark | the horker of `BM_Water`, mended in finding 1759 |
+| Actors a script places | 10 a minute, 10 at once | the enemy or helper | 4 to 5 at once (the assassins, the wild hunt), 6 for all lines of Rerlas Mon |
+| Things put on the ground | 120 a minute; 100 an account and 500 all together in a cell, then the oldest goes | the oldest thing | crowd of 100 in one place: five things each |
+| Far doors and people switched by a script | 128 cells a session; 256 switched off, then 12 a minute. Mark for the second | a quest person who does not appear | Bloodmoon's start: 37 in 17 cells. All page scripts and dialogue together: 95 cells |
+| Bounty lowered (`crime_drop`) | only in a talk or an arrest | the bounty stands. Mark | the Thieves Guild's people, seen as a talk (`crime_drop_nonguard` is a mark only) |
+| Confiscated goods | 64 messages a minute, 128 stacks each | the evidence chest lacks some | one message an arrest (finding 1536) |
+| Cell changes | 8 new rooms in 10 s | a moment: it is taken as soon as there is room. Mark. More than 30 refused in a minute: disconnected | a chain of doors with cached rooms, about one in two seconds (estimate) |
+| Speed of a move | 12,000 units a second, 25,000 up or down | a step back. Mark for three in 10 s | Icarian Flight, 8,000 (measured 2026-10-20) |
+| Attributes and skills | 15 at once, then one in 2 s | nothing: the rest follows | the Bittercup, +20 (known to the server, finding 192) |
+| Reputation | 10 in 10 s | nothing: the rest follows. Mark past it | the end of the main quest, exactly 10 |
+| Level | one in 10 s | nothing: it is said again. Mark | two rests in a row with 20 increases in store |
+| Effects on oneself | 8 a second, 128 at once; strength 4,000 in 10 s | the effect on the body that fights. Mark | three scrolls of Icarian Flight, 3,000 |
+| Hits, casts and spell hits | 8 a second, 20 at once; 64 targets of one cast count once | the blow. No mark | 22 people in the arena of Rotheran, the fullest room |
+| Disposition changed by a script | 20 a minute | the change | ten vampires of Ashmelech, once each |
+
+### 2. What only marks or counts
+
+| Mark | Limit | The closest honest scene |
+|---|---|---|
+| `unowned_drop` | placing what one does not hold | **over it until finding 1761**: the light rings of four Bloodmoon quests; with friends one mark for each |
+| `quest_event_rate` | a script's memory 20 a second, 200 at once; doors by script 4, talks 2 a second (over it the message is lost) | Old Mournhold, Forgotten Sewer with the water up: 54 values change every second on nine crates, 14 more on the mines. The page sends 20 a second, 30 at once: never over it (played: 20 a second for 75 s, one player and four: no mark). Everything else that page has to say waits up to about 3 s behind them (read, not played) |
+| `far_travel` | 6 a minute | silt striders and a Recall, outdoors to outdoors only: about 4 (estimate) |
+| `new_account_sales` | 50,000 gold of sales in the first day | selling to Creeper through a dozen rests; a note, nothing is refused |
+| `barter_over_value`, `merchant_gold_delta`, unpaid fee | a price no haggle without magic gives; a fee the pack never paid | a strongly fortified Mercantile |
+| `object_reach`, `ref_cell`, `actor_ref`, `not_owner` | reach | `reachCheck` observes; finding 1860 |
+| `faction_*`, item states, cures, `trade_short`, `death_unconfirmed`, `doc_size` | see the table above | nothing counted closer than the findings named there |
+
+### 3. What ends a connection
+
+| Reason | Limit | The closest honest scene |
+|---|---|---|
+| Messages (`msgsPerSec`) | 60 a second, 300 at once, and then for 3 s. Moves are left out, not counted | the page holds itself to 20 a second for what it must not lose, 20 for what scripts did, 10 for spell hits, 4 for shots. All of them full at once come to 54 |
+| Bytes (`bytesPerSec`) | 65,536 a second, 262,144 at once | not counted |
+| Reads too slowly (`BACKLOG`) | the outgoing buffer is full | a crowd makes more to read: only a running game can show it. Not looked at here |
+| Unreadable message, or an error of the server on one message | the first one | none known. A connection comes back by itself |
+| Same address | 8 connections; 5 sign-ins by password a minute, tickets apart | more than eight people in one household or café: the ninth is refused |
+| Idle (`afkKickMin`) | off | none |
+
 ## Metrics to save at the end (`GET /metrics`, bearer `[metrics] token`; or `GET /admin/api/metrics`)
 
 | Metric | Trouble when |
