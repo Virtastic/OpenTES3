@@ -252,6 +252,9 @@ import interiorEntryTable from '../core/interior-entries.json';
 import { guarded, guardedImmediate, guardedMicrotask, guardedTimeout } from '../core/beat';
 import { loginTurn } from '../core/loginturns';
 
+/** Finding 1636: how long after the entry a player's messages still go out uncompressed. */
+export const LOGIN_PLAIN_MS = 10_000;
+const PLAIN = { compress: false };
 type SessionState = 'CONNECTED' | 'HELLO_OK' | 'AUTHED' | 'IN_WORLD' | 'CLOSED';
 
 // omwmp_auth_total{op,...}. Kept apart from the message name so the label space is closed.
@@ -682,7 +685,13 @@ export class Connection implements Peer {
 
   // Every outbound frame leaves through here: the harness delay FIFO sits in front of the
   // socket, and the socket may have closed while a frame waited.
+  // Finding 1636: what a login sends goes out uncompressed. A compressed message is ready one or more loop turns
+  // later and the next one of that player waits for it; when many arrive at once every turn is somebody else's
+  // login, so everybody got the last part of their own only when the last of them was through.
+  private plainUntil = Infinity;
+
   private wsSend(frame: string | Buffer, opts?: { compress: boolean }): void {
+    if (opts === undefined && Date.now() < this.plainUntil) opts = PLAIN;
     if (peerFrameCapture && this.player?.system === true) peerFrameCapture.record(frame); // OT3-745: harness only
     const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn();
       if (this.corked && typeof frame !== 'string' && this.turn.add(frame, opts?.compress !== false)) return; // finding 1021
@@ -3477,6 +3486,7 @@ export class Connection implements Peer {
       }
     }
     this.state = 'IN_WORLD';
+    this.plainUntil = Date.now() + LOGIN_PLAIN_MS;
     // OT3-282: the script-class table goes FIRST, ahead of every sync below that can start a
     // script (GlobalScriptsSync) or feed one (JournalSync, GlobalVarSync). See PROTOCOL.md.
     this.ctx.quests.sendScriptClasses(this.player);
