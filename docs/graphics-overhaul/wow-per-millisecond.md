@@ -40,6 +40,20 @@ OT3-1065, notes only, 2026-12-23. The first ten minutes on a mid-range machine, 
 
 **Recommendation:** one minute of watching with `?wind=1` on the release build, in clear weather and in a storm. If it swings and does not twitch, turn it on for mid and high. That is one line in the page's table (`omwOutdoorLooks` in `play/index.html`), no bake; page changes end on 24 December, 08:00 UTC. Low after a timing. Without that minute it stays off.
 
+**How it is being answered (23 December):** two films of 12 seconds, clear and storm, from the noon build on low, in the step that takes the lighter rain's pictures (`f4cc8c4a4`); question 5f of `~/opentes3-work/picture-checklist.md`. After a yes the shadows on mid and high are looked at before it is switched on.
+
+## 2a. What else is built, off, and on no list
+
+Every switch of the page held against the notes and the checklist. Besides the wind, three were on no list of things to decide:
+
+| what | what a player gets | cost | what it needs |
+|---|---|---|---|
+| **Gentler dawn and dusk** (`?todease=1`, OT3-1515) | the same colours at the same hours, without the moments where the change starts or stops at once. **Small:** at most 24 of 255 in the haze, 16 to 18 in the sky, 9 or 10 in the shade (computed, clear and cloudy) | none on any tier | its five pictures in s2009, never taken. No risk to speak of |
+| **Snow that stays in its place in a blizzard** (`?blizzard=1`, OT3-1651) | one walks through the flakes; today they travel with the player. Solstheim only | none | three scenes in s2009, one with a clip, never taken |
+| **No sky drawn under the water's surface** (`?watercut=1`, OT3-2486) | nothing to see: that is the point | **saves** 0.1 ms, 3 or 4 draws by day and 10 to 12 at night (computed) | four pairs in s2009 that must be alike |
+
+None is worth card time before Christmas. After it, one run: `OUTDOOR_LOOKS=todease,blizzard,watercut`, three boots, about 25 minutes (an estimate: half of the plan's 46).
+
 ## 3. Against desktop OpenMW
 
 A fresh desktop install has post-processing off, the water shader off, distant land off, no smoothing of edges and a view of 7,168 units (read, `openmw/files/settings-default.cfg`). **Mid and high are ahead of it in nearly everything.** Where we are behind:
