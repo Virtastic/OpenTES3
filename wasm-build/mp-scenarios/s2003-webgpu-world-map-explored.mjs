@@ -15,10 +15,12 @@
 // west gate, 3500 units away with ?vd=3600. fog.glsl fades what is beyond 0.9 of the viewing distance into the
 // sky's picture, which has nothing in it indoors: GL clears it to the room's fog colour, WebGPU kept the noon sky,
 // so the far wall was sky blue. FAILS when the far wall's mean colour differs by more than WALL_TOL between the
-// renderers (WALL_TOL is not measured yet). The world map's clear() has the same cause and no hook: by hand, in the
-// single-player game, a new game after another one must start with a world map without explored cells.
+// renderers, each measured against the floor of its own picture: on fa9f1157 the whole WebGPU picture was a quarter
+// brighter (floor 45,30,9 against 37,24,7) and the wall with it (99,78,56 against 77,61,44), the same brown.
+// The world map's clear() has the same cause and no hook: by hand, in the single-player game, a new game after
+// another one must start with a world map without explored cells.
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2003 ... bash ci/jenkins/run-harness.sh
-// WRITTEN, NOT RUN (2026-12-22): the pure half is server/test/webgpu-oncescenarios.test.ts.
+// Run on fa9f1157 (2026-12-23): the map was right, the wall's check was not. The pure half is server/test/webgpu-oncescenarios.test.ts.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -43,6 +45,7 @@ export const DEFAULT_PROGRAM = ['e99c0390334dd4ab', '089591c421cc5b5a'];
 export const PIT = { cell: 'Vivec, Arena Pit', x: 1751, y: 2, z: -14, yaw: 270, pitch: 0 };
 export const VIEW_DISTANCE = 3600;
 export const WALL = { fx: 0.45, fy: 0.44, fw: 0.1, fh: 0.08 };
+export const FLOOR = { fx: 0.3, fy: 0.8, fw: 0.4, fh: 0.15 };
 export const WALL_TOL = 16;
 
 /** The mean [r, g, b] of a picture. Pure. */
@@ -52,10 +55,12 @@ export function meanColour(img) {
   return sum.map((v) => Math.round(v / n));
 }
 
-/** What is wrong with the far wall: '' when both renderers fade it into the same colour. Pure. */
-export function wallProblem(gl, gpu) {
-  const off = Math.max(...gl.map((v, i) => Math.abs(v - gpu[i])));
-  return off > WALL_TOL ? `the far wall of the Arena Pit is rgb(${gpu}) on WebGPU and rgb(${gl}) on WebGL2: it fades into something else than the room's fog` : '';
+/** What is wrong with the far wall: '' when both renderers fade it into the same colour. `floors`: the floor of the two
+ *  pictures; how much brighter WebGPU's whole picture is does not count, a wall of another colour does. Pure. */
+export function wallProblem(gl, gpu, floors) {
+  const sum = (c) => c[0] + c[1] + c[2], k = sum(floors.webgpu) / Math.max(1, sum(floors.webgl2));
+  const off = Math.max(...gl.map((v, i) => Math.abs(v - gpu[i] / k)));
+  return off > WALL_TOL ? `the far wall of the Arena Pit is rgb(${gpu}) on WebGPU and rgb(${gl}) on WebGL2 (the floor ${k.toFixed(2)} times as bright): it fades into something else than the room's fog` : '';
 }
 
 /** The most draws a 'GlobalMap' pass of the client's log had, or null when it reports none. Pure. */
@@ -77,7 +82,7 @@ export default async function run(ctx) {
   const why = acceptSkip(ctx);
   if (why) { ctx.log(`SKIP: ${why}`); return; }
   mkdirSync(OUT, { recursive: true });
-  const failures = [], cells = {}, walls = {};
+  const failures = [], cells = {}, walls = {}, floors = {};
   for (const renderer of RENDERERS) {
     const c = await bootClient(ctx, renderer, `map-${renderer}`, `&vd=${VIEW_DISTANCE}`);
     failures.push(...await sameWorld(ctx, c, { hour: 12, regions: REGIONS.slice(0, 1), weather: WEATHER.clear }));
@@ -112,15 +117,16 @@ export default async function run(ctx) {
     await scriptMove(ctx, c, 'fargoth', `Player->PositionCell ${PIT.x} ${PIT.y} ${PIT.z} ${PIT.yaw} "${PIT.cell}"`, /^vivec, arena pit$/i, 'at the east gate of the Arena Pit');
     await atPose(ctx, c, PIT, { rec: 'vilyn rervam' });
     const pit = await shot('pit');
-    walls[renderer] = meanColour(cropImage(pit, { x: WALL.fx * pit.width, y: WALL.fy * pit.height, w: WALL.fw * pit.width, h: WALL.fh * pit.height }));
-    ctx.log(`INDOORS ${renderer}: the far wall is rgb(${walls[renderer]}), viewing distance ${await c.eval('String(window.omw.state.viewDistance||"")')}`);
+    const mean = (b) => meanColour(cropImage(pit, { x: b.fx * pit.width, y: b.fy * pit.height, w: b.fw * pit.width, h: b.fh * pit.height }));
+    walls[renderer] = mean(WALL); floors[renderer] = mean(FLOOR);
+    ctx.log(`INDOORS ${renderer}: the far wall is rgb(${walls[renderer]}), the floor rgb(${floors[renderer]}), viewing distance ${await c.eval('String(window.omw.state.viewDistance||"")')}`);
     c.close();
   }
   if (cells.webgl2 && cells.webgpu) {
     const cmp = compareImages(cells.webgl2, cells.webgpu);
     ctx.log(`NOTE: NOT ASSERTED: the player's part of the world map, WebGL2 against WebGPU: ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ (cell-webgl2.png, cell-webgpu.png)`);
   }
-  const wall = walls.webgl2 && walls.webgpu ? wallProblem(walls.webgl2, walls.webgpu) : 'no shot of the Arena Pit from both renderers';
+  const wall = walls.webgl2 && walls.webgpu ? wallProblem(walls.webgl2, walls.webgpu, floors) : 'no shot of the Arena Pit from both renderers';
   if (wall) failures.push(wall);
   if (failures.length) assert.fail(failures.join('\n'));
   ctx.log('PASS: the explored cell is copied into the world map on WebGPU, and a far wall indoors fades into the fog');

@@ -88,14 +88,18 @@ test('s2001: only the doll is compared, and a missing pair of boots is over the 
 
 test('s2003: a far wall that fades into the noon sky fails, one in the fog colour of its room passes', opts, async () => {
   const m = await import(join(DIR, 's2003-webgpu-world-map-explored.mjs')) as {
-    meanColour: (i: Img) => number[]; wallProblem: (gl: number[], gpu: number[]) => string;
+    meanColour: (i: Img) => number[]; wallProblem: (gl: number[], gpu: number[], floors: { webgl2: number[]; webgpu: number[] }) => string;
     PIT: { cell: string; x: number }; VIEW_DISTANCE: number;
   };
   const flat = (r: number, g: number, b: number): Img => ({ width: 4, height: 2, data: Uint8Array.from(Array.from({ length: 8 }, () => [r, g, b, 255]).flat()) });
   assert.deepEqual(m.meanColour(flat(66, 50, 34)), [66, 50, 34]);
-  assert.equal(m.wallProblem([66, 50, 34], [70, 52, 36]), '');
-  assert.match(m.wallProblem([66, 50, 34], [120, 150, 190]), /Arena Pit/);
-  assert.match(m.wallProblem([66, 50, 34], [0, 0, 0]), /Arena Pit/); // a session that never saw the sky
+  const even = { webgl2: [37, 24, 7], webgpu: [37, 24, 7] }, seen = { webgl2: [37, 24, 7], webgpu: [45, 30, 9] };
+  assert.equal(m.wallProblem([66, 50, 34], [70, 52, 36], even), '');
+  assert.equal(m.wallProblem([77, 61, 44], [99, 78, 56], seen), '', 'fa9f1157: the whole picture was brighter, the wall as brown');
+  assert.match(m.wallProblem([77, 61, 44], [99, 78, 56], even), /Arena Pit/, 'the wall alone brighter');
+  assert.match(m.wallProblem([66, 50, 34], [120, 150, 190], seen), /Arena Pit/);
+  assert.match(m.wallProblem([66, 50, 34], [120, 150, 190], even), /Arena Pit/);
+  assert.match(m.wallProblem([66, 50, 34], [0, 0, 0], even), /Arena Pit/); // a session that never saw the sky
   // The west gate (x -1848 in Morrowind.esm) lies in the fade (fog.glsl: from 0.9 of the viewing distance on).
   const wall = m.PIT.x + 1848;
   assert.ok(wall > 0.97 * m.VIEW_DISTANCE && wall <= m.VIEW_DISTANCE + 1, `${wall} units of ${m.VIEW_DISTANCE}`);
