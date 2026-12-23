@@ -16,7 +16,7 @@
   both.
 - **What their own page still has to say comes first.** A step they took too, on a line that was dead already, waits in their page with its reward. So a step the party takes in those 8 seconds waits as well: handed out at once,
   the step before it came with a second ring.
-- **Not for:** somebody who was elsewhere or had left the keyboard, the account's other character, or who is back only after 30 minutes. The list is in memory only: a restart of the server in those minutes loses it.
+- **Not for:** somebody who was elsewhere or had left the keyboard, the account's other character, or who is back only after 30 minutes. A look in with the other character drops what waits. The list is in memory only: a restart of the server in those minutes loses it.
 - **Left:** the death itself is not shared with somebody who was away as the enemy fell: they have the step, and in their own world the enemy stands there still and can be killed once more.
 - **Who is behind already** (live build 8093645c) is not moved: their record does not say whether they were there or somewhere else, and the rule "adjacent" refuses the second on purpose. They take the steps they
   lack in their own world, where whoever has to be met or killed still stands, and are credited again from there.

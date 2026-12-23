@@ -25,6 +25,7 @@ import { partyNear } from '../phase/partyphase';
 import { cellMapFull, type CellStore, type FactionState } from '../persist/cellstore';
 import type { OpenMenu, PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { calendarAfter, daysPassed } from './worldtime';
+import { guardedTimeout } from './beat';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { blessings } from './blessings';
@@ -1965,7 +1966,7 @@ export class Quests {
     if (player.bot === true || player.inChargen === true || g.charId !== player.charId || now - g.at > Quests.MISSED_KEPT_MS
       || (g.missed.length === 0 && now - g.at > PARTY_CREDIT_AFK_MS && !presentForCredit(g, now))) { this.gone.delete(player.accountKey); return; }
     player.lastActivityAt ??= Math.min(now, Math.max(g.lastInputAt ?? 0, g.lastActivityAt ?? 0)); // at the keyboard as before, until the first key
-    const land = (): void => void setTimeout(() => { if (player.inWorld && player.cellKey === undefined) land(); else this.creditMissed(player); }, Quests.MISSED_AFTER_MS).unref();
+    const land = (): void => void guardedTimeout('missed_steps', () => { if (player.inWorld && player.cellKey === undefined) land(); else this.creditMissed(player); }, Quests.MISSED_AFTER_MS).unref();
     land();
   }
 
