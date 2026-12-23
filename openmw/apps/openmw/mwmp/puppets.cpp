@@ -440,6 +440,7 @@ namespace MWMP
         playerPuppets().clear();
         puppetJumps().clear();
         puppetAi().clear();
+        standsReady().clear(); // finding 1902: or the next body with this number has a weapon in hand without drawing it
         servedPlayers().clear(); // finding 1146
         ownFights().clear();
         pending().clear();
