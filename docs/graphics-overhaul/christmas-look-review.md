@@ -2,13 +2,42 @@
 
 > The order of work since pass 357: [`plan-january.md`](plan-january.md).
 
-OT3-1065, pass 330, written 2026-12-22 before the build exists. **Nothing here has been seen yet.** Pictures: WebGPU, high tier unless a row says otherwise.
+OT3-1065, pass 330, written 2026-12-22 before the build exists. The verdicts on the pictures of 23 December are in the next section; the rest of the page is as written before. Pictures: WebGPU, high tier unless a row says otherwise.
 They lie in `~/opentes3-work/logs/rc-<sha>/pictures/<step>/`; `<sha>` is the new build. **Answers are due on 23 December, 18:00 UTC.** Times are estimates.
 
 **How to look.** Open the page named in the row, look at "before" and "after" at full size (100%, not fitted to the window), and only then at the difference picture:
 it shows *where* something changed, never whether it is better. Frame times on these pages come from a desktop card and say nothing about a small laptop.
 
 **If a run is marked FAILED,** read the reason first: many failures are about one view, and the other pictures are still good. A page can also hold rows of an earlier run: go by the date and the build.
+
+## What the pictures of `65b8c54f` showed (23 December, pass 334)
+
+Judged from single pictures at full size, before beside after; motion was not judged. High and WebGPU unless a row says otherwise. Graphics time is of a fast desktop card. The full text with every pair is in
+`~/opentes3-work/picture-checklist.md`; the pairs lie in `~/opentes3-work/picture-pairs/`.
+
+| look | seen on | verdict | measured graphics time |
+|---|---|---|---|
+| `contact` | high | no difference one can see | |
+| `daycolour` | high, medium, clear and cloudy | a little better: bluer sky, greener ground, no glare | at most +0.3 ms |
+| `suncap` | low, a laptop's settings | better: a fifth of the snow picture at Skaal was plain white, now none | none |
+| `rainlite` | low | hardly a difference, the sea still looks rained on | 2.18 to 1.90 ms, 1.66 to 1.51 ms |
+| `lowfog` | low | **no for Christmas**: a cloudy village turns milky, trees stand half in the haze | |
+| `roomshape` | low, high | mixed: walls and steps stand out, the dark side of two tombs is about a fifth darker | none |
+| `lavalight` | low, high | hardly a difference, stays off | |
+| `peoplecap` | high | less glare round the flame; no picture shows a face or hand beside a torch | at most 0.1 ms |
+| `wind` | low | better, no tearing in the stills | equal; the frame time is measured again on a quiet machine |
+| `smaa` | high | no difference one can see, even enlarged; hair not pictured | about +0.2 ms |
+| `ghosts` | high, both renderers | better: one clean see-through person by day, in fog and by night; easier to notice | one: none; twenty: 5.8 to 6.6 ms |
+| `plume` | high | better: dark blue by night instead of glowing white, dimmer at sunset. A tree's moon shadow cuts steam off with a straight edge | no sure cost |
+| shadows to 44 m instead of 58 m (OT3-3353) | a laptop's settings | slightly worse, leave at 58 m | |
+| snowfall, blizzard | high, Solstheim | grey clouds, no pink. The blizzard closes at 1,180 units, so a view out from a mountain edge is an even grey: the view, not a fault. Hardly a flake in the blizzard on either renderer | |
+| trees in fog (OT3-2495) | high, both renderers | even grey, no dark bands | |
+
+**One fault found, cause open:** a pure black, jagged band across Seyda Neen, from the hip of a walking townsman to the edge of the picture (WebGPU, high, `black-band-seyda-neen.png`). One picture of 1,941 searched with
+`~/opentes3-work/bin/find-black-bands.py`; few of them show anybody walking close by.
+
+**Not seen:** `relief`; `ghosts`, `plume` and `smaa` below high; dark rooms on medium; hair up close. **For after the release:** on high, where the page does not know the graphics card or the light curve is off, noon snow can still burn
+to white (read, not seen).
 
 ## Every open question in one row (pass 343, checked on `46ba4f8fb`)
 
