@@ -34,13 +34,14 @@ export class Body {
   locals = new Map<string, number>(); // `npc|name`
   stats = new Map<string, number>(); // reputation, bounty, level, skills
   shown = new Map<string, boolean>(); // record id -> enabled or disabled by a line
-  lines = new Set<string>(); // the lines that gave what they give (`lineGives`)
+  lines = new Set<string>(); // `line|item` and `line|raise`: what each line has given (`lineGives`), as the server's ledger counts it
+  menus = new Map<string, OpenMenu>(); // speaker -> a question still to be answered, as cutmenu.lua keeps it (finding 436)
   got = new Map<string, number>(); // what the quests' lines (or a friend's credit) handed over, ever
   clone(): Body {
     const b = new Body();
     b.journal = new Map(this.journal); b.globals = new Map(this.globals); b.items = new Map(this.items); b.dead = new Map(this.dead);
     b.factions = new Map([...this.factions].map(([k, f]) => [k, { ...f }])); b.topics = new Set(this.topics); b.scripts = new Set(this.scripts);
-    b.spells = new Set(this.spells); b.disp = new Map(this.disp); b.locals = new Map(this.locals); b.stats = new Map(this.stats); b.got = new Map(this.got); b.lines = new Set(this.lines); b.shown = new Map(this.shown);
+    b.spells = new Set(this.spells); b.disp = new Map(this.disp); b.locals = new Map(this.locals); b.stats = new Map(this.stats); b.got = new Map(this.got); b.lines = new Set(this.lines); b.menus = new Map(this.menus); b.shown = new Map(this.shown);
     return b;
   }
   item(id: string, n: number): void {
@@ -186,15 +187,23 @@ export function stateOf(tools: Tools, b: Body, npcId: string, choice?: number): 
 }
 
 export type Played = { ok: boolean; why?: string; infos: string[]; did: Did[] };
+export type OpenMenu = { topic: string; info: string; quest: string; stage: number };
+/** cutmenu.lua: a line that writes a stage and asks is kept until any other line of that speaker, the answer, is said. */
+function menuOf(b: Body, npc: string, topic: string, a: Answer): void {
+  const text = (a.result ?? '').replace(/;.*$/gm, ''), cur = b.menus.get(npc), j = /^\s*journal[\s,]+"?([^",\r\n]+?)"?[\s,]+(\d+)/im.exec(text);
+  const asks = /^\s*choice[\s,"]/im.test(text) && !/^\s*goodbye\s*$/im.test(text), at = j ? { quest: lc(j[1]), stage: Number(j[2]) } : cur;
+  if (asks && at) b.menus.set(npc, { topic, info: a.info!, quest: at.quest, stage: at.stage }); else b.menus.delete(npc);
+}
 /** One talk step on `b`: the topic, the answers to its choices, what they wrote. Fails when another line answers. */
 export function talk(tools: Tools, b: Body, step: PlanStep): Played {
   const npc = lc(step.npc), infos: string[] = [], did: Did[] = [];
   const ask = (choice?: number): Answer => tools.answer(tools.db, { npc, topic: step.topic ?? 'greeting', cell: step.cell ?? '', state: stateOf(tools, b, npc, choice) });
-  const say = (a: Answer): void => { infos.push(a.info!); did.push(...run(tools, b, a.result, npc).did); };
+  const say = (a: Answer): void => { infos.push(a.info!); did.push(...run(tools, b, a.result, npc).did); menuOf(b, npc, lc(step.topic ?? 'greeting'), a); };
   let a = ask();
   for (let i = 0; i < 4 && a.info && a.info !== step.expectInfo && step.mayAnswerFirst?.includes(a.info); i++) { say(a); a = ask(); }
-  if (a.info !== step.expectInfo) return { ok: false, why: `${npc} on "${step.topic ?? 'greeting'}": ${a.info ?? 'no line'}, not ${step.expectInfo}${a.unsure.length ? ` (${a.unsure.length} unsure)` : ''}`, infos, did };
-  say(a);
+  const menu = b.menus.get(npc), open = a.info !== step.expectInfo && !!step.choices?.length && menu?.info === step.expectInfo && b.journal.get(menu!.quest) === menu!.stage;
+  if (a.info !== step.expectInfo && !open) return { ok: false, why: `${npc} on "${step.topic ?? 'greeting'}": ${a.info ?? 'no line'}, not ${step.expectInfo}${a.unsure.length ? ` (${a.unsure.length} unsure)` : ''}`, infos, did };
+  if (!open) say(a);
   for (const c of step.choices ?? []) {
     a = ask(c.n);
     if (a.info !== c.expectInfo) return { ok: false, why: `${npc}, answer ${c.n}: ${a.info ?? 'no line'}, not ${c.expectInfo}`, infos, did };
@@ -217,8 +226,9 @@ export const lineGives = new Map<string, { lines: string[]; items: [string, numb
 function lineGave(b: Body, quest: string, stage: number, said = false): void {
   const g = lineGives.get(`${quest}:${stage}`);
   if (!g) return;
-  if (!said && !g.lines.some((l) => b.lines.has(l))) { for (const [id, n] of g.items) b.give(id, n); if (g.reputation) b.stats.set('reputation', (b.stats.get('reputation') ?? 0) + g.reputation); }
-  for (const l of g.lines) b.lines.add(l);
+  const first = (what: string): boolean => { const had = g.lines.some((l) => b.lines.has(`${l}|${what}`)); for (const l of g.lines) b.lines.add(`${l}|${what}`); return !had && !said; };
+  for (const [id, n] of g.items) if (first(id)) b.give(id, n);
+  if (g.reputation && first('raise')) b.stats.set('reputation', (b.stats.get('reputation') ?? 0) + g.reputation);
 }
 
 /** Meets a step's seams on `b`: what the player does between two talks (finds the item, kills the target, joins). */

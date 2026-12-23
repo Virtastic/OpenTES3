@@ -9,7 +9,7 @@ import { startServer, type RunningServer } from '../src/server';
 import type { Player } from '../src/core/players';
 import type { JsLike } from '../src/proto/lser';
 import { TestClient, tmpDataDir } from './helpers';
-import { Body, PLAIN_FN, lineGives, run, stateOf, type Did, type HPlan, type PlanStep, type Seam, type Tools } from './hostile';
+import { Body, PLAIN_FN, lineGives, run, stateOf, type Did, type HPlan, type OpenMenu, type PlanStep, type Seam, type Tools } from './hostile';
 
 type Json = Record<string, unknown>;
 const PEER_PASS = 'peer-secret-1';
@@ -226,6 +226,10 @@ export class Soul {
   tick(first = false): void {
     const b = this.body, s = this.said;
     for (const [k, v] of b.journal) if (s.journal.get(k) !== v) this.wrote(k, v);
+    for (const npc of new Set([...b.menus.keys(), ...s.menus.keys()])) {
+      const m = b.menus.get(npc);
+      if (JSON.stringify(m) !== JSON.stringify(s.menus.get(npc))) this.one('DialogueMenu', { npc, ...(m ? { menu: { ...m } } : {}) });
+    }
     const gains: JsLike[] = [];
     let moved = first;
     for (const k of new Set([...b.items.keys(), ...s.items.keys()])) {
@@ -264,6 +268,7 @@ export class Soul {
           const f = { rank: v['rank'] as number, rep: (v['reputation'] as number) ?? 0, out: v['expelled'] === true };
           b.factions.set(v['factionId'] as string, f); s.factions.set(v['factionId'] as string, { ...f }); break;
         }
+        case 'DialogueMenus': for (const { npc, ...m } of v['menus'] as ({ npc: string } & OpenMenu)[]) { b.menus.set(npc, m); s.menus.set(npc, m); } break;
         case 'WorldKillCount': b.dead.set(String(v['refId']).toLowerCase(), v['count'] as number); break;
         default: this.unknown.set(e.name, (this.unknown.get(e.name) ?? 0) + 1);
       }
@@ -281,8 +286,8 @@ export class Soul {
       d['inventory'] = [...b.items].map(([id, n]) => ({ id, n }));
       d['factions'] = Object.fromEntries([...b.factions].filter(([, f]) => f.rank > 0 || f.rep !== 0 || f.out).map(([k, f]) => [k, { rank: f.rank, reputation: f.rep, expelled: f.out }]));
       d['stats'] = { ...((d['stats'] ?? {}) as Json), reputation: b.stats.get('reputation') ?? 0 };
-      delete d['openMenus'];
-      d['creditedItems'] = [...new Set([...lineGives.values()].flatMap((g) => g.lines.filter((l) => b.lines.has(l)).flatMap((l) => [...g.items.map(([id]) => `${l}|${id}`), ...(g.reputation ? [`${l}|raise`] : [])])))].slice(-2000);
+      d['openMenus'] = Object.fromEntries(b.menus);
+      d['creditedItems'] = [...b.lines].slice(-2000);
     });
     const facts = this.w.server.phaseFacts;
     for (const [cell, m] of Object.entries((this.w.server.playerStore.getCached(this.charId) as unknown as { facts?: Record<string, Record<string, unknown>> }).facts ?? {})) for (const k of Object.keys(m)) facts.clear(this.charId, cell, k);
@@ -341,6 +346,8 @@ export function differ(a: Body, b: Body, tools: Tools): string[] {
   maps('item', a.items, b.items);
   maps('global', a.globals, b.globals, (k) => tools.db.globals.get(k) ?? 0);
   maps('dead', a.dead, b.dead);
+  const asked = (x: Body): Set<string> => new Set([...x.menus].filter(([, m]) => x.journal.get(m.quest) === m.stage).map(([npc, m]) => `${npc} ${m.info}`));
+  sets('open question', asked(a), asked(b));
   sets('topic', a.topics, b.topics); sets('script', a.scripts, b.scripts); sets('spell', a.spells, b.spells);
   for (const k of new Set([...a.factions.keys(), ...b.factions.keys()])) {
     const x = a.factions.get(k), y = b.factions.get(k), z = '0|0|false';

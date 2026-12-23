@@ -12,9 +12,11 @@
 - **Root cause:** a quest the friend had not begun counted at a later step only when a quest had asked for the kill.
 - **Fix:** it counts too when no quest has a use for the death (`story-kills.json` does not know the dead).
 - **Proof:** `questaudit-sides.test.ts` (eight people of the retail files) and `sides1180.test.ts` (three clients on the real
-  server); the retail case failed before. Not seen on a real peer.
+  server); the retail case failed before. Murdering
+  the next speaker of every quest plan beside a friend who had not begun: 17 lost somebody with lines of their own before, 2 after
+  (Brandr and Brerama Selas, see below). Not seen on a real peer.
 - **Not changed:**
   - friends on that quest together still share the murder, whoever struck: the rule of 1180. In the original a murdered quest giver
     ends the quest as well, for the one player there is;
-  - 42 people whose death some quest has a use for (Krish, Brandr) are judged as before: such a kill may be the job.
+  - 42 people whose death some quest has a use for (Krish, Brandr, Brerama Selas) are judged as before: such a kill may be the job.
 - **Needs:** a peer image build (server only). No engine rebake.

@@ -5,6 +5,7 @@
 // No engine runs here: who can be reached, what a script does by itself over time, and what a page holds beyond the
 // journal, pack, ranks, topics, globals, scripts and spells is not judged. A sample by default; all of it with
 //   OMW_HOSTILE=all OMW_MWDATA=<Data Files> ../ci/capped.sh 4 -- npx tsx --test test/hostilereplay.test.ts
+// one test at a time (--test-name-pattern), the crash one in parts (OMW_HOSTILE_PART=1/6 to 6/6).
 // Needs the retail files (OMW_MWDATA, or the repo's play/mwdata); skipped without.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,6 +20,8 @@ import { HostileWorld, Soul, differ, fence, nap } from './hostileworld';
 const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
 const skip = MW ? false : 'no retail data (OMW_MWDATA)';
 const ALL = process.env.OMW_HOSTILE === 'all';
+/** The crash test over every plan leaves hundreds of dead servers in one process, more than its memory: OMW_HOSTILE_PART=2/6 plays the second sixth. */
+const [PART = 1, PARTS = 1] = (process.env.OMW_HOSTILE_PART ?? '').split('/').filter(Boolean).map(Number);
 const HOME = 'balmora, guild of fighters';
 const lc = (s: string | undefined): string => (s ?? '').toLowerCase();
 
@@ -40,10 +43,10 @@ function taught(b: Body, d: string): boolean {
     const r = (i.result ?? '').toLowerCase();
     if (gives(r) && stage(r)) return true;
   }
-  // A plan's step done by a script writes its stage only; the wolf's dreams teach theirs on the very next line.
+  // A plan's step done by a script writes its stage only; the wolf's dreams teach theirs on the very next line, Molag Bal's statue two before it.
   for (const text of tools.db.scripts.values()) {
     const lines = text.toLowerCase().split(/\r?\n/).filter((l) => l.trim() !== '' && !l.trim().startsWith(';'));
-    if (lines.some((l, i) => gives(l) && stage(lines.slice(Math.max(0, i - 1), i + 2).join('\n')))) return true;
+    if (lines.some((l, i) => gives(l) && stage(lines.slice(Math.max(0, i - 1), i + 3).join('\n')))) return true;
   }
   return false;
 }
@@ -156,7 +159,9 @@ test('a friend credited at any step who goes on alone finishes the quest, also w
           w.tick(); await fence(w.c);
           if ((j + k) % 3 === 0) { await f.gone(); await f.back(true); f.resend(); }
           await f.settle(); await s.settle();
-          const r = finish(tools, f.body.clone(), p, end);
+          let r = finish(tools, f.body.clone(), p, end);
+          // Money a quest collects (a debt, the rent, guild dues) is in the purse of the one who asked for it; the friend pays from their own.
+          if (!r.ok) { const rich = f.body.clone(); rich.give('gold_001', 5000); r = finish(tools, rich, p, end); }
           if (!r.ok) wrong.push(`${p.id}: joined at ${p.steps[j - 1]!.stage}, the friend went on to ${step.stage}, now at ${f.body.journal.get(p.id)}: ${r.why[0]}`);
         }
         for (const d of differ(was, s.body, tools)) if (!d.startsWith('dead')) wrong.push(`${p.id}: the stranger: ${d}`);
@@ -169,7 +174,7 @@ test('a friend credited at any step who goes on alone finishes the quest, also w
 });
 
 test('the server crashes right after a line was read, before its Ack: the page says it again, and nothing is lost or given twice', { skip }, async () => {
-  const some = plans.filter((p) => ALL || FIRST.test(p.id)).map((p) => ({ p, at: path(p) })).filter((x): x is { p: HPlan; at: Body[] } => !!x.at).slice(0, ALL ? undefined : 40), wrong: string[] = [];
+  const some = plans.filter((p) => ALL || FIRST.test(p.id)).map((p) => ({ p, at: path(p) })).filter((x): x is { p: HPlan; at: Body[] } => !!x.at).filter((_, i) => i % PARTS === PART - 1).slice(0, ALL ? undefined : 40), wrong: string[] = [];
   let n = 0;
   for (let g = 0; g < some.length; g += 130) {
     const us = some.slice(g, g + 130).map((x) => ({ ...x, u: new Soul(world, `C${n++}q`) }));
