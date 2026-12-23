@@ -38,6 +38,6 @@
 - **Proof:** `storymovie1306.test.ts`: hit during the movie, already in combat, longer than two minutes, skipped, page closed in the
   middle, false claims, friend beside; the list against the three ESMs; one test over the wire, which fails with the
   page's word left out. `movieheld734.test.ts` reads the page's side. Lua runner, the `1306` checks (failed first). `s2134`
-  plays it with a stand-in movie file beside a hostile smuggler (unrun). Needs an engine rebake and rebuilds of the
+  plays it with a stand-in movie file beside a hostile smuggler: VERDICT 1306 PASS on 65b8c54f (12-23, `n0movie-on.out`), the release head still to come. Needs an engine rebake and rebuilds of the
   peer image and the server. The three may go live
   in any order: until all are there, NPCs can hurt the character as before. Plane OT3-2560.

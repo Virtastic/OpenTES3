@@ -10,5 +10,5 @@
 - **Root cause:** the desktop stops inside `playVideo`, and its clock with it. The browser plays a movie in frames of its own, and the loop
   counted each as time of the game (the simulation clock: Lua's timers, particles, effects). The hour of the day was never touched.
 - **Fix (OT3-3210):** a tick that began with a movie up is not counted.
-- **Proof:** `movieheld734.test.ts`, 2109 (the wiring; fails on the old source); C++ syntax gate. s2134 VERDICT 2109, not played.
+- **Proof:** `movieheld734.test.ts`, 2109 (the wiring; fails on the old source); C++ syntax gate. s2134 VERDICT 2109: PASS on 65b8c54f (12-23, `n0movie-on.out`), the release head still to come.
 - **Needs:** an engine rebake.
