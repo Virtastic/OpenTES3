@@ -43,6 +43,8 @@ From the six emitters of `ashcloud.nif` (size, speed, lifetime, spread), by simu
 **What to do.** First look; it needs no code: `sea-ashwind` (s2009's scene) as it is, with `?eyefade=0`, and with `?nosoft=1`, which is nearest to the original's rule. The near fade must stay: without it a puff fills the screen and vanishes in one frame.
 If it should be thicker, raise the alpha of the storm's systems only. Whether alpha above 1 survives to the shader has not been checked. Engine rebake. **A look decision, so it is not made here.** The same 0.845 dims every soft flame and smoke by 15% on every tier.
 
+**Added in pass 341:** the fog of a storm is also thicker than by the original's rule ([`distant-land-and-horizon.md`](distant-land-and-horizon.md), section 3), so judge both together: add `?fogend=40960` to the three pictures.
+
 ## 3. Next
 
 1. Pictures nobody has: snow, blizzard, blight, under water by day and night, dawn and dusk at the docks, a moon in the sky.

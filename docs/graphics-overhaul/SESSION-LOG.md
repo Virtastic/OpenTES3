@@ -3430,3 +3430,14 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Removed: the stray file `docs/graphics-overhaul/0` (numbers, committed by accident in pass 160).
 - Next: the verdicts of s2571 and s2170, the pictures of 23 December; then the list "Not looked at yet" in the new note, first person and beast races first.
 - Notes only by this ticket; the three drafts were handed over as diffs. No bake, sweep, push or deploy.
+
+
+## 2026-12-23: research pass 341 (the first 30 seconds, distant land, towns at night)
+
+- `first-thirty-seconds-and-doors.md`, `weather-against-the-original.md`: corrected, storms do not start empty; the meshes carry their particles. New: the ground is wet on arrival (OT3-2850, `a0b47bed2`).
+- `distant-land-and-horizon.md` (new): what begins and ends where; the hills jump on mid and high (OT3-1128, `?farhills=1` alone, `7dc63298f`, off); fog against the original's rule by weather.
+- `towns-at-night.md` (new): how much ground the lamps light; lamp light that appears at once is rare and not worth a mend.
+- Pictures of `1152f3dc`: all 38 of s1481 looked at (Addamasartus, Seyda Neen outside, the lighthouse). No fault. No GPU error in any verdict line up to 04:25 UTC.
+- Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass341/`.
+- Next: the pictures of s2009 `farhills`; three night places for s1280; the ash storm with `?fogend=40960`; the first frame of the water's pictures and of the shadows after a door.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
