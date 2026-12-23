@@ -262,6 +262,7 @@ function M.checks(check)
 
   print('OT3-1063 finding 1916: an arm that stays raised')
   -- o: what happens to the friend, by frame; gear(f): the kind of weapon in the hand. Returns the groups still held at the end.
+  local blows = 0 -- shown in the last of these lives
   local function held(script, gear)
     local hold, frame = {}, 0
     local r = FC.run({ init = { playerId = 7 }, placeOnly = true, frames = 240, script = function(f, now, api)
@@ -277,6 +278,8 @@ function M.checks(check)
       script(f, api)
     end })
     local names = {}
+    blows = 0
+    for _, l in ipairs(r.log) do if l:find('Weapon Swish', 1, true) then blows = blows + 1 end end
     for g in pairs(hold) do names[#names + 1] = g end
     return r.ok and table.concat(names, ' ') or tostring(r.err)
   end
@@ -300,6 +303,23 @@ function M.checks(check)
     if f == 90 then api.pose(0, 0, 0, 0, 16) end -- the release comes while it lies
   end)
   check('1916: ...and a copy that was told so', held(told) == '', held(told))
+  -- The simulator goes away, or hands the actor over, in the middle of a wind-up: from then on the body is its own.
+  for _, degraded in ipairs({ true, false }) do
+    local left = all(press, function(f, api) if f == 80 then api.tell('MP_Detach', { degraded = degraded }) end end)
+    check('1916: let go of with the arm up (' .. (degraded and 'the simulator is away' or 'handed over') .. '): the arm comes down', held(left) == '', held(left))
+  end
+  -- Out of view with the arm up, and in view again when the blow is long over: nobody strikes now.
+  local away = all(press, function(f, api)
+    if f == 80 then api.engine.onInactive() end
+    if f == 140 then api.engine.onActive(); api.pose(0, 0, 0, 0, 16) end
+  end)
+  local arm = held(away)
+  check('1916: gone from view with the arm up and back: the arm is down and no blow is shown', arm == '' and blows == 0, arm .. ' ' .. blows)
+  local back = held(all(press, function(f, api)
+    if f == 80 then api.tell('MP_Detach', { degraded = true }) end
+    if f == 140 then api.pose(0, 0, 0, 0, 16, { actorKey = 'o:one' }) end
+  end))
+  check('1916: ...and so for one the simulator takes up again', back == '' and blows == 0, back .. ' ' .. blows)
 end
 
 if arg and arg[0] and arg[0]:find('slowfriends') then

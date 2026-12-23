@@ -1294,6 +1294,8 @@ return guard.script(waking({
         onInactive = function()
             interp:clear()
             followAt = nil -- OT3-2705: the body left the scene, and the held shot with it
+            friend.letGo() -- finding 1916: the raised arm too, and the key that held it: the next pose is no blow
+            rxUse, pressLatch, releaseLatch = false, false, false
         end,
     },
     eventHandlers = {
@@ -1631,6 +1633,9 @@ return guard.script(waking({
             actorKey = nil
             playerId = nil
             dead = false
+            followAt = nil -- finding 1916: nobody ends this blow any more, and the pose that takes the body up again is none
+            friend.letGo()
+            rxUse, pressLatch, releaseLatch = false, false, false
             zeroControls()
             self:enableAI(true)
             -- No longer somebody else's actor: the engine may apply magic damage to it again.
