@@ -251,7 +251,11 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
   WEBGPU_OBJS=()
   for src in "$ROOT"/wasm-build/webgpu/*.cpp; do
     obj="$BUILD/$(basename "${src%.cpp}").o"
-    "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++17 \
+    # A test build's "out of memory" answer (?rtoomtest=, s1999) is in this one file. Not for all of them: wgpu_scene.cpp
+    # would time every draw and log each second, and a measurement would no longer be of what players get.
+    hooks=""
+    if [ "${OMW_TEST_HOOKS:-0}" = 1 ] && [ "$(basename "$src")" = wg_rtguard.cpp ]; then hooks="-DOMW_TEST_HOOKS"; fi
+    "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++17 $hooks \
       -c "$src" -o "$obj"
     WEBGPU_OBJS+=("$obj")
   done
