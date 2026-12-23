@@ -6,6 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { journeyRow, journeyText, scenarioExports, scenarioFile, skipWithout } from './sideplan';
 import { replayStory, storySkip, type Spec } from './storyreplay';
 
@@ -17,6 +19,17 @@ for (const id of IDS) {
     const m = await scenarioExports(scenarioFile(id)!) as { SPEC: Spec };
     const bad = await replayStory(m.SPEC);
     assert.equal(bad.length, 0, `${bad.length}:\n${bad.slice(0, 40).join('\n')}`);
+  });
+  // Rolf Long-Tooth stands 44 units from his cell's edge, so whoever is put beside him stands in the next one, and s2066 waited for the wrong cell.
+  test(`${id}: outside, both friends are put into the beat's own cell, or into a neighbour the story has an anchor for`, { skip: gone }, async () => {
+    const { SPEC } = await scenarioExports(scenarioFile(id)!) as { SPEC: { anchors: Record<string, string>; steps: { cell?: string; at?: number[]; q?: string; stage?: number }[] } };
+    const { placeCell, spot } = await import(pathToFileURL(join(dirname(scenarioFile(id)!), '_story.mjs')).href) as { placeCell: (c: string, p: object) => string; spot: (at: number[], i: number) => object };
+    if (!Array.isArray(SPEC.steps)) return;
+    for (const st of SPEC.steps) for (const i of [0, 1]) {
+      if (!st.cell || !Array.isArray(st.at)) continue;
+      const real = placeCell(st.cell, spot(st.at, i));
+      assert.ok(real === st.cell || SPEC.anchors[real] !== undefined, `${st.q} ${st.stage}: friend ${i} lands in ${real}, the beat names ${st.cell}`);
+    }
   });
   test(`${id}: runs on the managed peer with the shipped party rule, and is documented in JOURNEY.md`, { skip: gone }, () => {
     const s = readFileSync(scenarioFile(id)!, 'utf8');

@@ -51,7 +51,10 @@ const first = (e) => String(e?.message ?? e).split('\n').slice(0, 2).join(' / ')
 const spellsOf = (d) => (d?.spells ?? []).map((s) => low(typeof s === 'string' ? s : s?.id ?? ''));
 const talkSteps = (talk) => talk.map(([k, info]) => (typeof k === 'number' ? { choice: k, expectInfo: info } : k === 'greets' ? { greets: info } : { topic: k, expectInfo: info }));
 const isExt = (cell) => /^-?\d+,-?\d+$/.test(cell);
-const spot = (at, i) => ({ x: Math.round(at[0] + 60 + 45 * i), y: Math.round(at[1]), z: Math.round(at[2] + 10) }); // _mq.mjs besideNpc
+export const spot = (at, i) => ({ x: Math.round(at[0] + 60 + 45 * i), y: Math.round(at[1]), z: Math.round(at[2] + 10) }); // _mq.mjs besideNpc
+
+/** Outside, the cell the spot really lies in: Rolf stands 44 units from the edge of -22,23, so whoever is put beside him stands in -21,23 (s2066 on 65b8c54f). */
+export const placeCell = (cell, { x, y }) => (isExt(cell) ? `${Math.floor(x / 8192)},${Math.floor(y / 8192)}` : cell);
 
 /** The two friends and everything a beat's `run` uses. */
 class Story {
@@ -71,8 +74,8 @@ class Story {
   }
 
   /** `c` into `cell` (an interior, or "x,y") at `at` ([x,y,z] or {x,y,z}): PositionCell on the cell's anchor, or on whoever stands here. */
-  async move(c, cell, at, why = 'the walk is not played') {
-    const here = await this.cell(c), to = Array.isArray(at) ? { x: at[0], y: at[1], z: at[2] } : at;
+  async move(c, asked, at, why = 'the walk is not played') {
+    const here = await this.cell(c), to = Array.isArray(at) ? { x: at[0], y: at[1], z: at[2] } : at, cell = placeCell(asked, to);
     if (here === low(cell)) return;
     const [x, y, z] = [to.x, to.y, to.z].map(Math.round);
     const line = isExt(cell) ? `Player->Position ${x} ${y} ${z} 0` : `Player->PositionCell ${x} ${y} ${z} 0 ${JSON.stringify(cell)}`;
