@@ -34,6 +34,15 @@ export const VIEWS = {
   // The land, the sea and the haze as far as the tier draws them.
   'hill-noon': { place: 'hill', region: 'Ascadian Isles Region', hour: HOURS.noon, night: false, pose: { ...SPOTS.hill, yaw: LOOK_VIEWS['hill-coast'].yaw, pitch: LOOK_VIEWS['hill-coast'].pitch },
     what: 'from the hill, south-west over Seyda Neen and the Bitter Coast, 12:00: open country, the sea and the haze' },
+  // OT3-3353: where shadows between 44 and 58 m (3,072 and 4,096 units) can be seen: along the shops from the door of the Eight Plates past the
+  // Mages Guild (1,980 units off), and from the strider's landing down on the town, whose middle lies 3,000 to 5,000 units away.
+  'balmora-long': { place: 'balmora-long', region: 'West Gash Region', hour: 16, night: false, pose: { x: -21774, y: -12078, z: 620, yaw: 188.5, pitch: 3 },
+    what: 'Balmora, along the street of the shops from the Eight Plates, 16:00: do the far houses still throw shadows' },
+  'balmora-over': { place: 'balmora-over', region: 'West Gash Region', hour: 16, night: false, pose: { x: -21319, y: -18232, z: 1300, yaw: -5, pitch: 14 },
+    what: 'Balmora from the strider\'s landing, 16:00: where on the ground the shadows end' },
+  // The low sun of 8:00 behind the hill: what is far fades into the haze.
+  'hill-morning': { place: 'hill', region: 'Ascadian Isles Region', hour: 8, night: false, pose: { ...SPOTS.hill, yaw: LOOK_VIEWS['hill-coast'].yaw, pitch: LOOK_VIEWS['hill-coast'].pitch },
+    what: 'from the hill, south-west over Seyda Neen and the Bitter Coast, 8:00: near land clear, far land in the haze' },
   arrille: {
     interior: { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } }, yaw: -176.6, pitch: 8,
     what: "Arrille behind his counter, 250 units ahead, a candle beside him and a chandelier above: the wall behind him, his face, his shadow",
@@ -145,6 +154,15 @@ export const BOOTS = {
   highall: { query: '&tier=high&wet=0', cfg: { 'Post Processing/chain': 'ssao,godrays,bloomlinear,adjustments', 'Post Processing/web float scene': 'true', 'Post Processing/web contact shadows': 'true', 'Post Processing/web smaa': 'true', 'Camera/viewing distance': '24576.0' } },
   midlive: { query: `&tier=mid&wet=0${LIVE_LOOKS.mid}`, cfg: { 'Post Processing/chain': 'adjustments', 'Post Processing/web float scene': 'false', 'Post Processing/web contact shadows': null } },
   midall: { query: '&tier=mid&wet=0', cfg: { 'Post Processing/chain': 'ssao,bloomlinear,adjustments', 'Post Processing/web float scene': 'true', 'Post Processing/web contact shadows': 'true' } },
+  // What a laptop with built-in graphics, 8 GB and more than four threads runs: tier high under the built-in cap. a88801509b9586efd compared the settings.cfg this
+  // query writes on a card of its own with an Iris Xe boot's (2026-12-23). Chrome never picks mid: deviceMemory is 2, 4 or 8 there.
+  laptop: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0',
+    cfg: { 'Fog/web aerial haze': 'true', 'Shaders/web moon light': 'true', 'Camera/viewing distance': '12288.0', 'Shadows/maximum shadow map distance': '4096' } },
+  laptopnear: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0&shadowdist=3072',
+    cfg: { 'Camera/viewing distance': '12288.0', 'Shadows/maximum shadow map distance': '3072' } },
+  // Medium as a player gets it, and without the haze and the moon's light (main, 2026-12-23: no picture of medium was there for the release notes).
+  midbare: { query: '&tier=mid&wet=0&wind=0&volfog=0&moonlight=0', cfg: { 'Fog/web aerial haze': 'false', 'Shaders/web moon light': null } },
+  midnote: { query: '&tier=mid&wet=0&wind=0', cfg: { 'Fog/web aerial haze': 'true', 'Shaders/web moon light': 'true' } },
   lowlive: { query: `&tier=low${LIVE_LOOKS.low}`, cfg: { 'Shaders/actor skin': null } },
   lowall: { query: '&tier=low', cfg: { 'Shaders/actor skin': 'true' } },
   // The asset pack (play/moddata: merged meshes and shared textures) left out: the other side is lowall or midall, the page as a player gets it.
@@ -190,6 +208,17 @@ export const LOOKS = [
     what: 'lamp falloff 1/(1 + 3 (d/r)^2) (?lightquad=A)', look: 'Less glare close to a lamp, a slightly darker room.' },
   { name: 'lightquad-b', ticket: 'OT3-1169', on: false, a: 'room', b: 'quadb', views: ['arrille', 'mages', 'waistworks'],
     what: 'lamp falloff 1/(1 + 8 (d/r)^2) (?lightquad=B)', look: 'The same, further: small pools of light.' },
+  // `asked`: only when asked for by name.
+  { name: 'midmoon', ticket: 'OT3-1142', on: true, asked: true, a: 'midbare', b: 'midnote', views: ['balmora-moon'], shadow: 'moon',
+    what: 'medium: night light from Masser (?tier=mid&moonlight=0|1)', look: 'Shadows point away from the moon one sees. The night must not be darker.' },
+  { name: 'midhaze', ticket: 'OT3-1186', on: true, asked: true, a: 'midbare', b: 'midnote', views: ['hill-morning'],
+    what: 'medium: the land fades into haze (?tier=mid&volfog=0|1)', look: 'Far hills are paler than near ones, step by step, and no edge shows where the land ends.' },
+  { name: 'laptop', ticket: 'OT3-1065', on: true, asked: true, a: 'midnote', b: 'laptop', views: ['balmora-noon', 'balmora-moon', 'hill-morning', 'tomb-hall'],
+    what: 'medium, and what a laptop with built-in graphics gets (high under its cap)', look: 'Two different computers, no before and after. Haze by day and moon shadows by night must be in both.' },
+  { name: 'laptopmoon', ticket: 'OT3-1142', on: true, asked: true, a: 'midnote', b: 'laptop', views: ['balmora-moon'], shadow: 'moon',
+    what: 'the same two at 1:00', look: 'On the laptop too the shadows point away from the moon one sees.' },
+  { name: 'laptopshadow', ticket: 'OT3-3353', on: false, asked: true, a: 'laptop', b: 'laptopnear', views: ['balmora-afternoon', 'balmora-long', 'balmora-over'],
+    what: 'laptop: shadows to 44 m, not 58 m (?shadowdist=3072)', look: 'Finer edges near by. What is lost: the shadows between 44 and 58 m. Does a line show where they end?' },
   // `cost`: every look at once, only when asked for by name; three windows of the GPU's clock a view (medianPerf).
   ...['high', 'mid', 'low'].map((t) => ({ name: `all-${t}`, ticket: 'OT3-1065', on: true, cost: true, a: `${t}live`, b: `${t}all`, views: ['hill-noon', 'balmora-noon', 'mages'],
     what: `${t}: every look of the release against the looks of the live build`, look: 'Read the times: the limit for all looks together is 2 ms a frame on high, 1 on mid, none on low.' })),
@@ -225,7 +254,7 @@ export function meshListProblem(lines, yaml, packed = false) {
  *  first and by the hour from 10:00 on, so the clock is only ever rested forward. Throws on an unknown look. */
 export function lightPlan(only = []) {
   for (const n of only) if (n !== 'meshes' && n !== 'spells' && !LOOKS.some((l) => l.name === n)) throw new Error(`unknown look ${n} (${[...LOOKS.map((l) => l.name), 'meshes', 'spells'].join(', ')})`);
-  const looks = LOOKS.filter((l) => (only.length ? only.includes(l.name) : !l.cost));
+  const looks = LOOKS.filter((l) => (only.length ? only.includes(l.name) : !l.cost && !l.asked));
   const stops = !only.length || only.includes('meshes') ? MESH_STOPS : [], spells = !only.length || only.includes('spells') ? SPELL_STOPS : [];
   // A spell cast in a room leaves the camera behind the player, and indoors nothing puts it back: that room comes last (2026-12-23: five rooms after it had no picture).
   const stays = (name, v) => !!VIEWS[v].interior && spells.some(([b, s]) => b === name && s === v);

@@ -24,7 +24,8 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   assert.deepEqual(m.LOOKS.slice(0, 4).map((l: Any) => l.name), ['moonlight', 'indoorshadow', 'suncap', 'daycolour']);
   const params = (b: string) => new URLSearchParams(m.BOOTS[b].query.slice(1));
   const own: Record<string, string> = { 'lightquad-a': 'lightquad', 'lightquad-b': 'lightquad', lowmoonlight: 'moonlight', lowroomshape: 'roomshape', lowlavalight: 'lavalight' };
-  for (const l of m.LOOKS.filter((x: Any) => !x.cost)) { // a `cost` pair differs in every look: its own test below
+  for (const l of m.LOOKS.filter((x: Any) => x.asked)) assert.equal(params(l.a).get('wet'), params(l.b).get('wet'), `${l.name}: the same ground`); // two computers, or two switches at once
+  for (const l of m.LOOKS.filter((x: Any) => !x.cost && !x.asked)) { // a `cost` pair differs in every look: its own test below
     const a = params(l.a), b = params(l.b), name = own[l.name] ?? l.name;
     assert.equal(a.get('tier'), b.get('tier'), l.name);
     for (const p of [a, b]) assert.equal(p.get('wet'), p.get('tier') === 'high' ? '0' : null, `${l.name}: no rain left on one side's ground`);
@@ -117,6 +118,19 @@ test('rooms with foes: every tomb, ruin and lava room is marked, and a view whos
   const src = readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8');
   srcMatch(src, /VIEWS\[n\]\.foes\) \? await toughen\(/);
   srcMatch(src, /shot\.cell\.toLowerCase\(\) !== v\.interior\.cell\.toLowerCase\(\)\) throw/);
+});
+
+test('medium for the release notes: haze by day and moonlight by night, two boots, only when asked for (OT3-1186, OT3-1142)', opts, async () => {
+  const m = await lib(), p = m.lightPlan(['midmoon', 'midhaze']);
+  assert.deepEqual(p.boots.map((b: Any) => [b.name, b.views]), [['midbare', ['balmora-moon', 'hill-morning']], ['midnote', ['balmora-moon', 'hill-morning']]]);
+  for (const b of p.boots) assert.match(b.query, /tier=mid/);
+  assert.ok(!m.lightPlan().looks.some((l: Any) => l.asked));
+  const three = m.lightPlan(['midmoon', 'midhaze', 'laptop', 'laptopmoon']);
+  assert.deepEqual(three.boots.map((b: Any) => b.name), ['laptop', 'midbare', 'midnote'], 'one boot more, and first: most players have it');
+  const near = m.lightPlan(['laptop', 'laptopshadow']);
+  assert.deepEqual(near.boots.map((b: Any) => b.name), ['laptop', 'laptopnear', 'midnote']);
+  assert.equal(near.boots[1].query, `${near.boots[0].query}&shadowdist=3072`, 'the shadow distance alone');
+  assert.deepEqual(three.boots[0].views, ['balmora-noon', 'balmora-moon', 'hill-morning', 'tomb-hall']);
 });
 
 test('the spells: cast in a boot that stands there anyway, at noon and in a dark room, the room last (OT3-2749)', opts, async () => {
