@@ -13,8 +13,8 @@ import { metrics } from '../metrics';
 // so the old raw-header spelling is no longer accepted (CL15): it gets the same refusal as
 // any other unknown subprotocol.
 export const SUBPROTOCOL = 'omw-mp.2';
-// Keepalive deadline, unchanged in effect: a socket that has not ponged for this long is
-// dead. Expressed as a deadline rather than a missed-pong count because the probe interval
+// Keepalive deadline, unchanged in effect: a socket that has not ponged or said anything for this long is
+// dead. (Chromium does not pong for a page that is stuck while data keeps coming, Firefox does: 75 s, measured.) Expressed as a deadline rather than a missed-pong count because the probe interval
 // below is now independent of it.
 const PONG_DEADLINE_MS = 25_000 * 2;
 // Every ping carries a monotonic stamp the client echoes in its pong, so the RTT is the
@@ -68,6 +68,7 @@ export function attachWss(
   maxMsgBytes: number,
   onSocket: (ws: WebSocket, ip: string) => void,
   probeIntervalMs = DEFAULT_PROBE_MS,
+  deadlineMs = PONG_DEADLINE_MS,
 ): WebSocketServer {
   const probeMs =
     Number.isFinite(probeIntervalMs) && probeIntervalMs >= 1_000 ? probeIntervalMs : DEFAULT_PROBE_MS;
@@ -88,7 +89,7 @@ export function attachWss(
     const now = Date.now();
     for (const ws of wss.clients) {
       const st = rttState.get(ws);
-      if (st && now - st.lastPongAt > PONG_DEADLINE_MS) {
+      if (st && now - st.lastPongAt > deadlineMs) {
         pongDropped.set(ws, now - st.lastPongAt);
         log('info', 'ws.pong_timeout_drop', { silentMs: now - st.lastPongAt });
         metrics.pongTimeouts.inc();
@@ -116,6 +117,9 @@ export function attachWss(
       return;
     }
     rttState.set(ws, { lastPongAt: Date.now() });
+    // Whatever they say is a sign of life: our ping waits behind a message that is being compressed (ws keeps the order of
+    // control frames too), so in a full world the pong of somebody who was playing came too late, and they were dropped.
+    ws.on('message', () => { const st = rttState.get(ws); if (st) st.lastPongAt = Date.now(); });
     ws.on('pong', (data: Buffer) => {
       const st = rttState.get(ws);
       if (!st) return;
