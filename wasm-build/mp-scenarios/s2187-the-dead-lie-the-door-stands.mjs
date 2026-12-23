@@ -19,7 +19,7 @@
 // drawn bow. All are red.
 // WHAT THE LINES CANNOT SAY: how it looks, and whether a cry was heard. Pictures for the eye: harness-out/s2187/live.png (A's screen, just
 // killed), back.png and reload.png (B's).
-// SEAMS (logged): PositionCell, snapto:, equip: and give:, face:, door:toggle, more health, the blow by hitn:. The draw is a held mouse button.
+// SEAMS (logged): PositionCell, snapto:, equip: and give:, face:, door:toggle, more health, the blow by hitn:, A's death by a script's line. The draw is a held mouse button.
 // IMAGES: engine with "CL (OT3-2695)", "CL (OT3-2705)", "CL (OT3-2718)", "CL (OT3-2733)" and this commit, TEST_HOOKS=1. Retail data, managed peer. About 11 minutes. Unrun at
 // commit. Pinned to the retail master by server/test/s2187plan.test.ts.
 import assert from 'node:assert/strict';
@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { scriptMove } from './_contract.mjs';
 import { countOf, reloadPage, toughen } from './_journey.mjs';
 import { keepFull, maxHp } from './_bm2.mjs';
+import { runLine } from './_trib.mjs';
 import { BOOT, RETAIL, SEYDA, partyUp } from './_phase.mjs';
 import { focus } from './_realfight.mjs';
 import { verdicts } from './_verdicts.mjs';
@@ -45,6 +46,8 @@ export const HOUSE = 'Balmora, Lucky Lockup', AWAY = 'Balmora, Eight Plates', IN
 export const AT_DOOR = { x: 42, y: 250, z: -507 }, PASSAGE = { x: -174, y: 272, z: -507 }, BODY_A = { x: 10, y: 946, z: -507 },
   BODY_B = { x: 213, y: 990, z: -507 }, ELSEWHERE = { x: 7, y: 488, z: -251 };
 export const LOOKS_MS = 8_000;
+/** The engine hands such a loss to the simulator, whose body of A dies of it (OT3-622). */
+export const DEADLY = 'Player->ModCurrentHealth -1000';
 export const CLAIMS = {
   2679: 'whoever died before you came lies there, and does not fall again',
   2695: 'a door left open stands open, and does not swing before you',
@@ -256,11 +259,11 @@ export default async function run(ctx) {
         await b.cmd(`snapto:${spot(BODY_B)}`);
         await stop();
         const n = b.logMatches(FRIEND).length;
-        ctx.log('SEAM: A dies by sethp:0');
+        ctx.log(`SEAM: A dies by a script's line, ${DEADLY}`); // not sethp:0: the simulator rules the bars, and the first two runs' A lived on
         const waits = 'JSON.parse(window.omw.state.deathWait||"{}").waiting === true';
-        for (let i = 0; i < 4 && !await a.eval(waits); i++) { // the body on the peer may still say its old health once
-          await a.cmd('sethp:0');
-          await a.waitFor(waits, 8_000, 'A is dead and waits').catch(() => {});
+        for (let i = 0; i < 3 && !await a.eval(waits); i++) {
+          await runLine(ctx, a, IN_HOUSE, DEADLY);
+          await a.waitFor(waits, 15_000, 'A is dead and waits').catch(() => {});
         }
         assert.ok(await a.eval(waits), 'A did not die');
         await b.waitFor(friendDead, 20_000, 'A is dead for B');

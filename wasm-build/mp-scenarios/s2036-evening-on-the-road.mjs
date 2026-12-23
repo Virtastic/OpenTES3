@@ -25,7 +25,7 @@
 //          Old build: the server's dreamcount 0 is written over the script's 1 and no later night brings it.
 //
 // SEAMS (logged): the recruit by follow: in a real conversation (s1337), B's quest by setenabled: (s206), the way between
-// the places by PositionCell/Position, the death by sethp:0 (s20), Rasha's half of the errand (stage 30, the shirts), the
+// the places by PositionCell/Position, the death by a script's ModCurrentHealth (OT3-622), Rasha's half of the errand (stage 30, the shirts), the
 // disease (PCWerewolf 1, StartScript WereChangeScript, firstdream 1), the siege (BM_SkaalAttack 30) and the ritual (50).
 // NOT PROVEN HERE: 767 needs B's quest to fall between A's leaving and coming back with no 2 s look of the server in
 // between; the scenario drops the link until the server's log says so (six tries), else the finding is NOT JUDGED.
@@ -222,9 +222,9 @@ async function teleporter(ctx, v, a) {
   const bound = await stride(ctx, a);
   ctx.log(`the keys took A ${free} u before the script and ${bound} u under it`);
   const n = srvEvents(ctx, 'respawn.sent').length, id = await playerId(a);
-  seam(ctx, a, 'the killing blow by sethp:0');
+  seam(ctx, a, 'the killing blow by Player->ModCurrentHealth -1000');
   await v.need('A dies and stands up', async () => {
-    await a.cmd('sethp:0');
+    await runLine(ctx, a, HALL.via, 'Player->ModCurrentHealth -1000'); // not sethp:0: the simulator rules the bars (s2187 on 60271e3a)
     await a.waitFor('JSON.parse(window.omw.state.deathWait||"{}").waiting === true', STEP, 'A is dead and waits');
     await waitSrv(ctx, 'respawn.sent', (ev) => ev.slice(n).find((e) => Number(e.id) === id), LONG, 'the server stood A up');
     await a.waitFor('JSON.parse(window.omw.state.deathWait||"{}").waiting !== true && Number(window.omw.state.hp||"0") > 0', STEP, 'A stands again');

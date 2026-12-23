@@ -8,6 +8,8 @@
 //   peerlog  ctx.peerLogTail/peerLogFull are empty when the SERVER starts the peer (managedPeer): its lines are the
 //            server's simpeer.output events, _phase.mjs peerLines(ctx) (s1580's contact check never ran);
 //   pagelog  the page's append() writes #log and the server log, never the console: logMatches cannot see it (s1711);
+//   death    sethp:0 kills nobody under a simulator: it rules the bars and the server takes no page's word for a death (s2187, twice).
+//            Damage, or the line `Player->ModCurrentHealth -1000` (OT3-622), does;
 //   limits   the test server pins [limits] loginPerMinPerIp and maxConnsPerIp over a scenario's rules (s1720);
 //   command  a cmd() head no Lua script handles is dropped without a word;
 //   relog    relogFresh() with a label no client was launched with signs in ANOTHER account: nothing to restore (s1609);
@@ -49,6 +51,11 @@ export function peerLogBugsOf(src: string): string[] {
   if (!/export const managedPeer = true/.test(s)) return [];
   return [...s.matchAll(/ctx\.peerLog(?:Tail|Full)/g)].map((m) => lineAt(s, m.index));
 }
+/** A player killed by the page's own zero under a server-managed peer. */
+export const deathBugsOf = (src: string): string[] => {
+  const s = codeOf(src);
+  return /export const managedPeer = true/.test(s) ? [...s.matchAll(/['"`]sethp:0['"`]/g)].map((m) => lineAt(s, m.index)) : [];
+};
 /** A console read of a tag only the page's append() prints: lines(c) (_wgproof.mjs) on one line with the tag, or
  *  logMatches() in a file that never reads #log. */
 export function pageLogBugsOf(src: string, pageOnly: string[]): string[] {
@@ -150,6 +157,13 @@ test('frame: a judged frame is taken after the first-join card is closed', { ski
 
 test('peerlog: a server-managed peer is read through peerLines(ctx)', { skip }, () => {
   assert.deepEqual(flagged(peerLogBugsOf, { s172: 'reads the server log beside it', s710: 'an extra line, never judged' }), []);
+});
+
+test('death: nobody dies by sethp:0 where a simulator rules the bars', { skip }, () => {
+  assert.equal(deathBugsOf("export const managedPeer = true;\nawait a.cmd('sethp:0');").length, 1);
+  assert.equal(deathBugsOf("export const managedPeer = true;\nawait a.cmd('sethp:0.5'); // 'sethp:0'").length, 0);
+  assert.equal(deathBugsOf("await a.cmd('sethp:0');").length, 0);
+  assert.deepEqual(flagged(deathBugsOf, {}), []);
 });
 
 test('pagelog: a line only the page\'s append() prints is read from #log', { skip: skip || !existsSync(join(ROOT, 'play', 'index.html')) }, () => {
