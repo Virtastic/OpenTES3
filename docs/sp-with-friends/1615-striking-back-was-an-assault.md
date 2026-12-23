@@ -13,9 +13,22 @@
 - **How it was found:** by reading, for "one of ten strangers angers the steward". Not seen in a run.
 - **Fix:** the simulator says with the request that the actor was fighting already. The copy keeps that for as long as it lives: no assault, and
   their death is a murder only if the original had seen a crime of this player's. They fight on whatever their script says.
-- **Left as it is:** the simulator notes once a second who is in a fight. A spell that strikes back within that first second still counts as
-  the player's. A blow or an arrow asks the actor itself and is right at once. A witness's copy that has to be built a second time in one fight
+- **Second step (23 December):** the simulator now asks the engine at the moment of the blow, the arrow or the spell (`mp.foughtAlready`),
+  by the original's rule (`canCommitCrimeAgainst`). Three cases were wrong:
+  - a guard on the way to arrest the player was struck: an assault here, none in the original. He has no fight yet, and only fights were
+    asked for. It concerns the guards who do not respawn (49 of the 82 guard records); the others never had a private fight;
+  - a spell that struck back within the first second, because the simulator's own note came once a second;
+  - somebody who only fought off an animal could be struck for free. The original calls that an assault.
+  Also, a story actor whose own script turned them hostile (script classes off) counted as struck by the player. Nobody had struck them.
+- **Another player's fight excuses nothing.** The original excuses a blow at anybody who is fighting a person. Taken word for word, a stranger
+  could beat up a merchant whom somebody else had angered. So it must be the striker's own fight, their party's, or one with somebody of
+  the world (`playersides.hpp`, `fightExcusesBlow`).
+- **After a death:** whoever is killed by a witness, stands up beside them and strikes begins a new fight, and it is an assault. The death ended
+  the old one (OT3-788).
+- **Left as it is:** a witness's copy that has to be built a second time in one fight
   (the place was unloaded) forgets the crime it saw, and its death is no murder then.
 - **Proof:** the Lua runner's "finding 1615" checks, `server/test/phasefork.test.ts`, `stewardcrowd.test.ts` (all fail without the fix),
-  `friendlymatrix.test.ts` (the engine half, read in the source only). Not played.
+  `playersides.test.ts` (whose fight counts), `friendlymatrix.test.ts` (the engine half, read in the source only). Not proven in a game: s2200
+  ran on 60271e3a and said FAIL, but its thief had died 1.6 s before the blow. It now strikes only in a live fight and does not judge a
+  blow after a death.
 - **Needs:** peer rebuild (Lua and C++), server; the same Lua is in the engine image. **Ticket:** OT3-2810.

@@ -72,6 +72,12 @@ int main()
     masters[31] = { 40, 1 }; // follows an NPC in its record, and 101 now
     masters[50] = { 51 };
     masters[51] = { 50 }; // two NPCs following each other
+    // Finding 1615: whose fight makes a blow of player 101's at somebody no assault.
+    CHECK(MWMP::fightExcusesBlow(101, 101, true, false)); // he had gone for 101
+    CHECK(MWMP::fightExcusesBlow(101, 102, true, true)); // for a friend in 101's party
+    CHECK(!MWMP::fightExcusesBlow(101, 103, true, false)); // for a stranger: he is not free to beat up
+    CHECK(MWMP::fightExcusesBlow(101, 0, true, false)); // for somebody of the world, as in the original
+    CHECK(!MWMP::fightExcusesBlow(101, 0, false, false)); // he fights off a rat
 
     // Whose side a body is on.
     CHECK(side(1) == 101);

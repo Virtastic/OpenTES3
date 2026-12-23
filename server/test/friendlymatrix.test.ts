@@ -217,6 +217,12 @@ test('finding 1615: a blow at somebody who was fighting already is no assault, a
   srcMatch(fn, /if \(fought \? witnessCrimeId\(original\.as<MWLua::Object>\(\)\.id\(\), aRef\) != -1\s*: mechanics->canCommitCrimeAgainst\(v, a\)\)\s*noteForkAssault\(vRef, aRef\);/, 'vanilla actorKilled');
   srcMatch(fn, /bool setOnPcHitMe = !\(byCreature\.is<bool>\(\) && byCreature\.as<bool>\(\)\);/, 'a creature of the player is not the player (1616)');
   srcMatch(fn, /const bool peaceful = !fought && /, 'they fight on');
+  // What the request says is the engine's own rule, the package half of canCommitCrimeAgainst: a guard on the way to arrest them too.
+  const at = src.indexOf('api["foughtAlready"]'), ask = src.slice(at, at + 2200);
+  srcMatch(ask, /if \(seq\.isPursuing\(by\)\)\s*return true;/, 'on the way to arrest them');
+  srcMatch(ask, /&& fightExcusesBlow\(side, foeSide, foe\.getClass\(\)\.isNpc\(\), party > 0 && partyOfPlayer\(foeSide\) == party\)/, 'a fight, but not a stranger\'s');
+  srcMatch(fnOf(read('mwmechanics', 'mechanicsmanagerimp.cpp'), 'bool MechanicsManager::canCommitCrimeAgainst('),
+    /!seq\.isEngagedWithActor\(\)\s*&& !seq\.isPursuing\(attacker\)/, 'the same two');
 });
 
 test('finding 1616: a harmful spell of a player\'s creature at somebody peaceful who fights them waits for the private fight', srcOpts, () => {

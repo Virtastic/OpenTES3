@@ -90,8 +90,14 @@ local function fightsAnother(aid)
     end
     return any
 end
--- Finding 1615: is there a fight already, with anybody (vanilla isEngagedWithActor)?
-local function inAnyFight()
+-- Finding 1615: is there a fight already, so that a blow of `by` begins none? The engine's rule (canCommitCrimeAgainst): we fight
+-- a person, or are on the way to arrest `by`. A guard who comes for a thief has a Pursue package and no Combat.
+local function foughtAlready(by)
+    local ask = require('openmw.mp').foughtAlready
+    if ask then
+        local okA, yes = pcall(ask, self.object, by)
+        if okA then return yes == true end
+    end
     local ok, foes = pcall(function() return I.AI.getTargets('Combat') end)
     return ok and foes ~= nil and #foes > 0
 end
@@ -448,7 +454,7 @@ return guard.script({
                             print(string.format('[mp] %s: blow from %s withheld, fight forks', rid, tostring(who)))
                             holdBlow(hand, attack, nowR) -- OT3-808: replayed if the fork is refused
                             core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker, player = owner,
-                                fought = owner and 'creature' or inAnyFight() and 'self' or nil, -- findings 1615, 1616: no assault
+                                fought = owner and 'creature' or foughtAlready(attack.attacker) and 'self' or nil, -- findings 1615, 1616: no assault
                                 damage = d.health, successful = attack.successful == true, leaders = npcLeaders(avatars) })
                             return false
                         end

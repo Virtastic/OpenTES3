@@ -13311,7 +13311,8 @@ do
     package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function(h) handler = h end },
       AI = { getTargets = function(k) return k == 'Combat' and o.foes or {} end, getActivePackage = function() return nil end } }
     package.loaded['openmw.mp'] = { isSystem = function() return true end, refPhases = function() return {} end, sidesMayFight = function() return true end,
-      playerSideOf = function(x) return ({ bodyA = 1, scamp = 1, guide = o.side or 0 })[x.id] or 0 end }
+      playerSideOf = function(x) return ({ bodyA = 1, scamp = 1, guide = o.side or 0 })[x.id] or 0 end,
+      foughtAlready = o.engine }
     package.loaded['openmw.storage'] = { globalSection = function() return { get = function(_, k) return values[k] end, getCopy = function(_, k) return values[k] end } end }
     comp = dofile('./openmw/files/data/scripts/mp/companion.lua')
     pcall(comp.engineHandlers.onUpdate)
@@ -13350,6 +13351,14 @@ do
   hit = guide({ foes = {} })
   got, fork = hit(A)
   check('finding 1615: she stood in peace: an assault, as ever', got == 'forks' and fork.fought == nil, got)
+  -- The engine's own rule is asked, about the one who struck: a guard on the way to arrest A has no Combat package.
+  local asked
+  hit = guide({ foes = {}, engine = function(o, by) asked = o.id .. '<' .. by.id; return true end })
+  got, fork = hit(A)
+  check('finding 1615: a guard who comes to arrest A is struck: no assault, as in the original', got == 'forks' and fork.fought == 'self' and asked == 'guide<bodyA', asked)
+  hit = guide({ foes = { rat }, engine = function() return false end })
+  got, fork = hit(A)
+  check('finding 1615: she fights off a rat, no person: an assault, as in the original', got == 'forks' and fork.fought == nil, got)
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
@@ -17896,6 +17905,7 @@ do
   local f = forks()
   check('the fight is asked as a fork for the nearest avatar\'s player (A, not the bystander B), with no blow',
     #f == 1 and f[1].playerId == 5 and f[1].ref == alma and f[1].hp == nil and f[1].recordId == 'almalexia_warrior', tostring(#f))
+  check('finding 1615: she began it, so it is no assault of A\'s', f[1] ~= nil and f[1].fought == 'self', f[1] and f[1].fought)
   check('the poll is throttled', combat.tickStoryFights(11.2, actors) == 0)
   -- A copy a character's phase already holds apart (an `enabled` fact: tagged) fights only there: left alone.
   fights.alma = 100
@@ -19342,6 +19352,14 @@ do
       combat.onForkHit({ actor = origs[42], attacker = avatar, damage = 3, successful = true })
       q1, d = last()
       check('finding 1615: a blow at somebody in peace says nothing of a fight', q1 == q0 + 4 and d.fought == nil, q1 - q0)
+      clock = clock + 100
+      -- A spell has no script of the actor's to ask: the engine is asked, and not what was noted up to a second ago.
+      local mpm, seen = package.loaded['openmw.mp'], nil
+      mpm.foughtAlready = function(o, by) seen = o == origs[42] and by == avatar; return true end
+      combat.requestFork(origs[42], 5, nil, nil, avatar)
+      q1, d = last()
+      check('finding 1615: a spell at somebody who has just gone for the player is no assault', q1 == q0 + 5 and d.fought == 'self' and seen == true, q1 - q0)
+      mpm.foughtAlready = nil
       clock = clock + 100
     end
     -- A story actor this player may not hurt: spared the blow, spared the enchantment.

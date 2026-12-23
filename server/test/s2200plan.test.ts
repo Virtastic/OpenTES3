@@ -23,6 +23,8 @@ test('s2200: passes on a good run, fails on each old fault', { skip: !existsSync
   assert.equal(p.judgeSelf({ forks: 1, bounty: [9, 9] }).pass, true);
   assert.equal(p.judgeSelf({ forks: 0, bounty: [9, 9] }).judged, false);
   assert.match(p.judgeSelf({ forks: 1, bounty: [9, 49] }).why, /from 9 to 49/);
+  // The run on 60271e3a: A died, stood up, and then struck somebody at peace.
+  assert.equal(p.judgeSelf({ forks: 1, bounty: [1, 41], died: true }).judged, false);
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => f.startsWith('s2200-')), [NAME]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2200 | ${NAME} |`), 'a row in JOURNEY.md');
 });

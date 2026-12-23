@@ -80,6 +80,7 @@
 #include "../mwmechanics/threat.hpp"
 #include "../mwphysics/collisiontype.hpp" // mp.footing
 #include "../mwphysics/raycasting.hpp"
+#include "playersides.hpp" // finding 1615: fightExcusesBlow
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwworld/actionteleport.hpp"
 #include "../mwmechanics/mechanicsmanagerimp.hpp" // OT3-451: mp.noteForkAssault
@@ -2996,6 +2997,33 @@ namespace MWMP
         // Finding 1616 (sim peer): the player whose avatar, summon, companion or commanded creature this is; 0 = nobody's.
         api["playerSideOf"] = [](const sol::object& actor) {
             return actor.is<MWLua::Object>() ? MWMechanics::playerSide(actor.as<MWLua::Object>().ptrOrEmpty()) : 0;
+        };
+        // Finding 1615: a blow of `attacker` at `actor` begins no fight, for there is one: what canCommitCrimeAgainst asks of the
+        // actor's packages (a fight with a person, or on the way to arrest this attacker), but not another player's fight
+        // (playersides.hpp fightExcusesBlow). companion.lua, combat.lua requestFork.
+        api["foughtAlready"] = [](const sol::object& actor, const sol::object& attacker) -> bool {
+            const MWWorld::Ptr ptr = actor.is<MWLua::Object>() ? actor.as<MWLua::Object>().ptrOrEmpty() : MWWorld::Ptr();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return false;
+            const MWMechanics::AiSequence& seq = ptr.getClass().getCreatureStats(ptr).getAiSequence();
+            const MWWorld::Ptr by = attacker.is<MWLua::Object>() ? attacker.as<MWLua::Object>().ptrOrEmpty() : MWWorld::Ptr();
+            if (by.isEmpty())
+                return false;
+            if (seq.isPursuing(by))
+                return true;
+            const int side = MWMechanics::playerSide(by);
+            const int party = partyOfPlayer(side);
+            for (const auto& package : seq)
+            {
+                if (package->getTypeId() != MWMechanics::AiPackageTypeId::Combat)
+                    continue;
+                const MWWorld::Ptr foe = package->getTarget();
+                const int foeSide = foe.isEmpty() ? 0 : MWMechanics::playerSide(foe);
+                if (!foe.isEmpty()
+                    && fightExcusesBlow(side, foeSide, foe.getClass().isNpc(), party > 0 && partyOfPlayer(foeSide) == party))
+                    return true;
+            }
+            return false;
         };
         api["partyLevel"] = []() { return partyLevel(); };
         api["setLocalSpawns"] = [](bool enabled) { setLocalSpawns(enabled); };

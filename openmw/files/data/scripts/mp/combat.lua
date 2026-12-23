@@ -1006,9 +1006,14 @@ function combat.requestFork(actor, playerId, hp, allyOf, attacker, fought)
         token = forkTokenN
         forkTokens[token] = { actor = actor, attacker = attacker, playerId = playerId }
     end
-    if not fought and allyOf == nil then -- a spell's: as the actor's own script last said (once a second)
-        local okA, acts = pcall(require, 'scripts.mp.actors')
-        if okA and acts.inCombat ~= nil and acts.inCombat(actor) then fought = 'self' end
+    if not fought and allyOf == nil then -- a spell's: the engine knows it now, the actor's own script says it once a second
+        local okE, yes = false, nil
+        if mp.foughtAlready then okE, yes = pcall(mp.foughtAlready, actor, attacker) end
+        if not okE then
+            local okA, acts = pcall(require, 'scripts.mp.actors')
+            yes = okA and acts.inCombat ~= nil and acts.inCombat(actor)
+        end
+        if yes == true then fought = 'self' end
     end
     mp.sendEvent('ActorForkRequest', { cellKey = cellKey, epoch = deps.epochOf and deps.epochOf(cellKey) or 0,
         ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf, token = token, fought = fought })
@@ -1334,7 +1339,7 @@ function combat.tickStoryFights(now, actors)
                         pcall(function() a:sendEvent('MP_ScriptOrderSelf', { kind = 'aisetting', args = { op = 'set', setting = 'fight', value = calm } }) end)
                         pcall(function() a:sendEvent('RemoveAIPackages', 'Combat') end)
                         local pid = nearestAvatarPid(a, actors)
-                        local asked = pid ~= nil and combat.requestFork(a, pid) or false
+                        local asked = pid ~= nil and combat.requestFork(a, pid, nil, nil, nil, 'self') or false -- nobody struck (finding 1615)
                         print(string.format('[mp] story fight: %s turned hostile on the shared copy (Fight %s): calmed, fork %s for player %s',
                             rid, tostring(fight), asked and 'asked' or 'not asked', tostring(pid)))
                         n = n + 1

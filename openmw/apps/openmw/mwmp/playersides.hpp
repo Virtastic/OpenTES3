@@ -112,6 +112,15 @@ namespace MWMP
         return true;
     }
 
+    // Finding 1615: does a fight the struck one is in already make this blow no assault? In the original any fight with a person
+    // does (isEngagedWithActor), and every person but the player is one of the world. Here the foe may be another player: whoever
+    // that player has angered is not free for a stranger to beat up. So: the striker's own fight, their party's, or one with a
+    // person of the world. `foeSide`: whose side the foe is on, 0 = nobody's.
+    inline bool fightExcusesBlow(int strikerSide, int foeSide, bool foeIsPerson, bool sameParty)
+    {
+        return foeIsPerson && (foeSide <= 0 || foeSide == strikerSide || sameParty);
+    }
+
     // The server's PvpPairs {victim: attackers who may hurt them}, a whole table each time. Default
     // deny: until the first one arrives nobody may hurt another player, as in scripts/mp/avatar.lua.
     class PvpPairTable

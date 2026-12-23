@@ -39,16 +39,19 @@ export function judgeCreature({ seen, forks, sharedDeaths, bounty }) {
   return { judged: true, pass: !bad.length, why: bad.join('; ') };
 }
 
-/** Finding 1615: one blow at somebody who fights A already. */
-export function judgeSelf({ forks, bounty }) {
+/** Finding 1615: one blow at somebody who fights A already. `died`: A's death between the attack and the blow. It ends every fight with A
+ *  (OT3-788), so a blow after it is an assault and says nothing of 1615 (the run on 60271e3a: dead at 06:06:59.2, the blow at 06:07:00.8). */
+export function judgeSelf({ forks, bounty, died = false }) {
+  if (died) return { judged: false, why: 'A died before the blow, which ended the fight' };
   if (!forks) return { judged: false, why: 'A\'s blow opened no private fight' };
   return { judged: true, pass: bounty[1] === bounty[0], why: bounty[1] === bounty[0] ? '' : `A's bounty went from ${bounty[0]} to ${bounty[1]} for striking back` };
 }
 
 const bountyOf = async (c) => Number(await c.eval('window.omw.state.bounty||"0"') || 0);
 
-/** `c` steals the nearest owned thing and is attacked: { who, bounty }. */
-async function stealAndBeAttacked(ctx, c) {
+/** `c` steals the nearest owned thing and is attacked: { who, bounty, deaths }. */
+async function stealAndBeAttacked(ctx, c, deathsOf = () => 0) {
+  const deaths = deathsOf();
   await c.eval('window.omw.state.takeOwned = ""; 1');
   await c.cmd('takeowned');
   await c.waitFor('String(window.omw.state.takeOwned||"") !== ""', STEP, `${c.name} picked something to steal`);
@@ -58,10 +61,9 @@ async function stealAndBeAttacked(ctx, c) {
   for (const until = Date.now() + 60_000; Date.now() < until; await ctx.sleep(1_000)) {
     for (const who of WITNESSES) {
       if (/pkg:combat/i.test(await aiProbe(c, who).catch(() => ''))) {
-        await ctx.sleep(3_000); // the simulator notes once a second who fights
         const bounty = await bountyOf(c);
         ctx.log(`${c.name} stole ${what}: bounty ${bounty}, attacked by ${who}`);
-        return { who, bounty };
+        return { who, bounty, deaths };
       }
     }
   }
@@ -115,11 +117,19 @@ export default async function run(ctx) {
     verdicts.push(['1616', one]);
 
     // --- 2. A strikes back.
-    const back = await stealAndBeAttacked(ctx, a);
-    await a.cmd(`hitn:${back.who}:1`);
-    for (const until = Date.now() + STEP; Date.now() < until && !forksOf(aId).length;) await ctx.sleep(500);
+    const deathsOf = () => srvEvents(ctx, 'player.death').filter((e) => Number(e.id) === aId);
+    let back, died = true;
+    for (let n = 1; n <= 3 && died; n++) { // a death on the way ends the fight: another theft, another try
+      back = await stealAndBeAttacked(ctx, a, () => deathsOf().length);
+      if (deathsOf().length > back.deaths) { ctx.log(`A died before the blow (try ${n})`); continue; }
+      await a.cmd(`hitn:${back.who}:1`);
+      for (const until = Date.now() + STEP; Date.now() < until && !forksOf(aId).length;) await ctx.sleep(500);
+      const fork = forksOf(aId)[0];
+      died = deathsOf().slice(back.deaths).some((e) => !fork || Date.parse(e.ts) <= Date.parse(fork.ts));
+      if (fork) break; // a second blow would strike the copy
+    }
     await ctx.sleep(SETTLE_MS);
-    verdicts.push(['1615', judgeSelf({ forks: forksOf(aId).length, bounty: [back.bounty, await bountyOf(a)] })]);
+    verdicts.push(['1615', judgeSelf({ forks: forksOf(aId).length, bounty: [back.bounty, await bountyOf(a)], died })]);
   } finally {
     for (const stop of stops) { const kept = await stop(); if (kept) ctx.log(kept); }
     for (const [n, v] of verdicts) ctx.log(`FINDING ${n}: ${!v.judged ? 'NOT JUDGED' : v.pass ? 'PASS' : 'FAIL'}${v.why ? `: ${v.why}` : ''}`);
