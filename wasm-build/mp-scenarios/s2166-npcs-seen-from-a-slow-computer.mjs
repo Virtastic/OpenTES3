@@ -15,6 +15,10 @@
 // at that rate, gives 69 to 593 ms on the engine before the fixes and 3 to 45 ms with them (5 to 13 fps; walking,
 // running, a companion). So an engine without the fixes FAILS here. It reads the drawn places, not the new counter,
 // and so can be run on any engine.
+// A NUMBER WITHOUT A VERDICT, for finding 1917 (OT3-3064): the page's own count of the steps back, every frame of every
+// NPC, added up over the slow minutes: units a minute walked, and a stop. A build with 1405 alone passes the check above;
+// this is where 1917 shows. Model, at 10, 12 and 15 fps: 105, 77 and 52 u a minute walked before it (7, 5 and 3.5 a stop), 40, 31
+// and 21 with it (2.7, 2.1 and 1.4). Townspeople who stop less often walk back less a minute: compare the number a stop.
 // Second check: the engine reports its lag and the page's puppetDrift line carries the counted steps (npcBack=).
 //
 // NOT JUDGED is no pass: a page that did not run at 5 to 13 fps, too few stops, or a server stream with holes leaves
@@ -106,6 +110,13 @@ export function told(line) {
   return n && l ? { lag: +l[1], back: +n[1], units: +n[2], walk: +n[3], jumps: +n[4] } : null;
 }
 
+/** All of a stretch's puppetDrift lines added up: { back, units, walk }. */
+export function toldAll(lines) {
+  const out = { back: 0, units: 0, walk: 0 };
+  for (const l of lines) { const t = told(l); if (t) { out.back += t.back; out.units += t.units; out.walk += t.walk; } }
+  return out;
+}
+
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   const v = verdicts(ctx, { 1405: 'on a slow computer NPCs walk on and stop where they stop' });
@@ -139,6 +150,7 @@ export default async function run(ctx) {
       await ctx.sleep(4_000); await drain();
       const rows = [], rates = [fps], t0 = Date.now();
       let slow = stepsBack(rows), report = null;
+      await c.eval(`(function(){window.__s2166d=[];var was=window.omw.state.puppetDrift;window.__s2166t=setInterval(function(){var l=window.omw.state.puppetDrift;if(l&&l!==was){was=l;window.__s2166d.push(l);}},1000);return 1;})()`);
       while (Date.now() - t0 < SLOW_MAX_MS && (Date.now() - t0 < SLOW_MIN_MS || slow.stops < MIN_STOPS * 2)) {
         await ctx.sleep(15_000);
         rows.push(...await drain());
@@ -153,6 +165,8 @@ export default async function run(ctx) {
       ctx.log(`slow: ${why}`);
       if (how === 'ok') v.ok(1405, why); else if (how === 'bad') v.fail(1405, `NPCs walk past their place and back: ${why}`); else v.skip(1405, why);
       ctx.log(`the page's own count: ${report ?? 'none'}`);
+      const all = toldAll(JSON.parse(await c.eval('clearInterval(window.__s2166t);JSON.stringify(window.__s2166d)')));
+      ctx.log(all.walk > 0 ? `1917, for comparing builds: ${(60 * all.units / all.walk).toFixed(0)} u walked back a minute of walking, ${(all.units / Math.max(1, slow.stops)).toFixed(1)} u a stop (${all.units} u in ${all.back} steps, ${all.walk} s walked, ${slow.stops} stops seen, ${med.toFixed(1)} fps)` : '1917: no count from the page');
       if (how !== 'skip') await v.beat([1405], 'the page counts its NPCs\' steps back and says the engine\'s lag', async () => {
         if (!report) throw new Error('no npcBack= in the puppetDrift line: the engine is older than the fix');
       });

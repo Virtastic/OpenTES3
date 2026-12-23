@@ -13,6 +13,7 @@ type Row = [number, string, number, number, number, number, number];
 type Seen = { walkS: number; way: number; stops: number; back: number; backs: number; jumps: number; stale: number; bodies: number };
 type Mod = {
   stepsBack(rows: Row[]): Seen; judge(s: Seen, fps: number): [string, string]; BAR: number; MIN_STOPS: number;
+  toldAll(lines: string[]): { back: number; units: number; walk: number };
   told(line: string): { lag: number; back: number; units: number; walk: number; jumps: number } | null;
 };
 const load = async () => await import(FILE) as Mod;
@@ -55,4 +56,5 @@ test('s2166: it reads the line drift.lua writes', opts, async () => {
   assert.deepEqual(m.told('p50=0 p95=0 max=0 n=0 delayMs=0 late=0 resets=0 puppets=0 npcBack=3:35:13:1 lag=1'),
     { lag: 1, back: 3, units: 35, walk: 13, jumps: 1 });
   assert.equal(m.told('p50=3 p95=100 max=100 n=5 delayMs=150 late=3 resets=1 puppets=2'), null);
+  assert.deepEqual(m.toldAll(['npcBack=3:35:13:1 lag=1', 'p50=3 puppets=2', 'npcBack=1:5:10:0 lag=1']), { back: 4, units: 40, walk: 23 });
 });
