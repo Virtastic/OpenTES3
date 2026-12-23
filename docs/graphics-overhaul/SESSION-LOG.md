@@ -3464,3 +3464,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `leaves-black-cards-and-soft-rim.md` (new): black leaf cards by day explained (OT3-1542, mended in `02a30a9cb`, the live build has the fault); light through leaves drops in rank; a second, blended pass for the rim (modelled, OT3-1126).
 - Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass343/` (offline view of a place from the game's files; holds retail data, never commit).
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 344 (WebGPU held against WebGL2)
+
+- `webgpu-against-gl-by-reading.md` (new): every state the engine sets for OpenGL against what the WebGPU bridge takes over, and every small picture in a window. No second fault like OT3-3074 found. A state that is not taken over is silent in the log; an idea for one log line is in the note.
+- Pictures looked at: the pairs of 30 November (s1000, s1001, s1002, s1010, s1011, s1013, s989) and of 22 and 23 December (s2003, s2145, s2205, 16 pairs of s1481). The dotted shore in the old ones is OT3-1014 and gone in the new ones.
+- Missing: pairs for the race window, class, birth sign, books, barter, companion, tooltips, save list. s1011 on the next build gives the first three.
+- Next: the pictures of the noon build; then the list "What would catch the next one" in the new note.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
