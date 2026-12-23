@@ -208,6 +208,22 @@ test('2290: party, trade, duel, a whisper and a fight: always shown, however man
   assert.ok(!shown(10) && shown(8) && shown(9) && shown(11), 'the trade is over: the place goes to somebody else');
 });
 
+test('2290: a party friend far off in the open keeps their body, however many strangers stand nearer', async (t) => {
+  const { all, id, server } = await square(t, 16, 50); // 0 and 15 are friends; 1 to 14 stand beside 0, more than the 12 who are shown at any distance
+  const me = all[0]!, friend = all[15]!;
+  const walk = async (i: number) => { all[i]!.c.sendCellChange('1,0', 16_300, 1000, 0); await wait(400); }; // the next cell, 15,300 away: past the radius, also for whoever was in view
+  await walk(14);
+  assert.ok(!me.read().bodies.has(id(14)), 'a stranger at that distance is not shown');
+  me.c.sendEvent('PartyInvite', { acct: server.roster.get(id(15))!.accountKey });
+  await wait(250);
+  friend.c.sendEvent('PartyAccept', { acct: server.roster.get(id(0))!.accountKey });
+  await wait(250);
+  await walk(15);
+  assert.ok(me.read().bodies.has(id(15)), 'the friend is');
+  assert.ok(friend.read().bodies.has(id(0)), 'and I for them');
+  assert.ok(!me.bodies.has(id(14)));
+});
+
 test('2290: who steps to and fro at the edge of the shown does not come and go', async (t) => {
   const { all, at, id } = await square(t, 8, 4); // 4 is the last shown, 5 the first who is not, 40 units farther
   const me = all[0]!;

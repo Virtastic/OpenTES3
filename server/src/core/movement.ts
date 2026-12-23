@@ -528,6 +528,19 @@ export class MoveBroadcaster {
       this.inD2.push(d2);
     }
 
+    // Finding 2290: the radius is not for the party and the others one has to do with: in a crowd a friend one cell on was gone.
+    if (this.outSet.length > 0 && this.inSet.length + this.outSet.length > s.minPeers) {
+      const company = this.partyOf?.(recipient);
+      if (company !== undefined && company.size > 0) {
+        let kept = 0;
+        for (let i = 0; i < this.outSet.length; i++) {
+          const p = this.outSet[i]!, d2 = this.outD2[i]!;
+          if (company.has(p.accountKey)) { this.inSet.push(p); this.inD2.push(d2); } else { this.outSet[kept] = p; this.outD2[kept++] = d2; }
+        }
+        this.outSet.length = this.outD2.length = kept;
+      }
+    }
+
     // Nearest-K floor: culling must never make someone feel alone in a crowd, so the K
     // closest peers are in view whatever the radius says. Only sorts when the floor
     // actually bites, which in a crowded cell is never.
