@@ -59,7 +59,7 @@ import { UNSTOLEN_GRACE_MS, type StolenEntry } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState, absGameHours } from './core/worldstate';
 import { Combat } from './core/combat';
-import { Quests, presentForCredit } from './core/quests';
+import { PARTY_CREDIT_AFK_MS, Quests, presentForCredit } from './core/quests';
 import { clockOffsetHours } from './core/worldtime';
 import { KillEffects } from './core/killeffects';
 import { beat, guardedImmediate, guardedInterval, guardedTimeout } from './core/beat';
@@ -213,6 +213,7 @@ const TIME_SKIP_RANK = 2;
 // OT3-1063 (sp-with-friends 007): how long an item that left the pack (a scroll read, the last of
 // its kind) still sources the spell hits it cast: a bolt's flight plus a slow declaration.
 const RECENT_USE_SOURCE_MS = 10_000;
+const CRASH_BACK_MS = 15 * 60_000; // finding 1564: started again within that time, it is still the same evening
 /** OT3-1063 finding 410: how long a graceful stop waits for the sim peers' fresh snapshots. */
 const SIM_FREEZE_AT_STOP_MS = 1_500;
 
@@ -2119,7 +2120,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // admitted once, quests.takeDroppedTalk), read once.
   const droppedTalksFile = join(opts.dataDir, 'dropped-talks.json');
   { const n = quests.loadDroppedTalks(droppedTalksFile); if (n > 0) log('info', 'quests.dropped_talks_restored', { talks: n }); }
-  const wereHere = resume.whoWasHere();
+  let wereHere: Parameters<Quests['expectBack']>[0] = resume.whoWasHere();
+  if (wereHere.length === 0) { // finding 1564: a crash, or a stop that was cut short
+    wereHere = playerStore.lastHere(PARTY_CREDIT_AFK_MS, CRASH_BACK_MS).flatMap((h) => {
+      const o = accounts.characterOwner(h.charId);
+      return o ? [{ accountKey: o.key, accountName: o.name, charId: h.charId, cellKey: h.cellKey, stoppedAt: h.at }] : [];
+    });
+  }
   { const n = quests.expectBack(wereHere); if (n > 0) log('info', 'quests.expected_back', { characters: n }); } // finding 1562
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.farContainerRefs = () => contentTable.containerReadList; // finding 498 (OT3-1882)
@@ -2459,7 +2466,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }),
   }, { ...socialTuning, partyLeadGraceMs: config.limits.partyLeadGraceSec * 1000 });
   socialRef = social;
-  social.expectBack(wereHere.map((x) => x.accountKey), Quests.RESTART_LOAD_MS); // finding 1563
+  // Finding 1563: the leaders among them. Who had been gone for two minutes at the end was away already; a character who does anything is written every 45 s.
+  const ended = Math.max(...wereHere.map((x) => x.stoppedAt));
+  social.expectBack(wereHere.filter((x) => ended - x.stoppedAt < 2 * 60_000).map((x) => x.accountKey), Quests.RESTART_LOAD_MS);
 
   // OT3-503 slice 4 (layers on only): CROSS-LAYER WHISPER AND PARTY CHAT through the shared
   // dir's mailbox (persist/layerrelay.ts). A whisper to someone the account lease places in

@@ -8,8 +8,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Quests } from '../src/core/quests';
 import { page, rec, stage, threeOnTheRoad } from './deadline';
-import { eventsOf, groupWorld, settle, until } from './partygroup';
-import { MANIFEST, TestClient } from './helpers';
+import { eventsOf, groupWorld, lastPlayed, settle, until } from './partygroup';
+import { MANIFEST, TestClient, tmpDataDir } from './helpers';
+import type { DatabaseSync } from 'node:sqlite';
+import { PlayerStore } from '../src/persist/playerstore';
 
 const FG = 'fighters guild';
 const tables = {
@@ -96,12 +98,13 @@ test("1561: a step the leader's closed page could not send any more counts for t
 
 // Finding 1562: the server starts again and everybody comes back in a second of their own. Avis is there first and goes on.
 // `file`: what the old server left behind, as it is found.
-const restarted = async (t: T, file: (wrote: string) => string = (s) => s) => {
+const restarted = async (t: T, file: (wrote: string) => string, records?: (dir: string, charId: string) => void) => {
   const { w, a, c } = await threeOnTheRoad(t, tables);
   await stage(w, c, 'fg_x', 10); await stage(w, a, 'fg_x', 10);
   await w.stop();
   const path = join(w.dataDir, 'resume-tickets.json');
   writeFileSync(path, file(readFileSync(path, 'utf8')));
+  records?.(w.dataDir, c.charId);
   const w2 = await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 600 } }, undefined, tables, w.dataDir);
   const a2 = await w2.join(a.name, true);
   await stage(w2, a2, 'fg_x', 20);
@@ -117,8 +120,26 @@ test('1562: after a restart of the server a friend who is back later has the ste
   await until(() => eventsOf(c.c, 'AdminGive').some((e) => e['recordId'] === 'ring_test_a'), 'and what it gives');
 });
 
-test('1562: a file that is cut off changes nothing', async (t) => {
+// Finding 1564: a server that crashed or was ended by force has written no list, or half of one.
+test('1564: after a crash of the server the same, by where the records say they last stood', async (t) => {
   const { w, c } = await restarted(t, (s) => s.slice(0, s.length / 2));
+  await until(() => rec(w, c).journal?.['fg_x'] === 20, 'the step');
+});
+
+test('1564: of two characters of one account the one played last is waited for, whichever stands first in the table', async () => {
+  for (const [first, second] of [[1, 3], [3, 1]] as const) {
+    const store = new PlayerStore(tmpDataDir(), 'w1'), ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
+    try {
+      const db = (store as unknown as { db: DatabaseSync }).db;
+      for (const [key, min] of [['c_a', first], ['c_b', second], ['c_c', 0]] as const)
+        db.prepare('INSERT INTO players (key, doc) VALUES (?, ?)').run(key, JSON.stringify({ positions: { w1: { cellKey: '0,0', at: ago(min) } } }));
+      assert.equal(store.lastHere(5 * 60_000, 15 * 60_000).map((x) => x.charId).join(' '), first > second ? 'c_a c_b c_c' : 'c_b c_a c_c'); // the last one written wins (Quests.expectBack)
+    } finally { await store.close(); }
+  }
+});
+
+test('1564: but not for a friend whose record was last written long before that', async (t) => {
+  const { w, c } = await restarted(t, () => '', (dir, charId) => lastPlayed(dir, charId, 6));
   await settle(Quests.MISSED_AFTER_MS + 1500);
   assert.equal(rec(w, c).journal?.['fg_x'], 10);
 });

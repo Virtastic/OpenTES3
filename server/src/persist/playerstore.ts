@@ -895,6 +895,21 @@ export class PlayerStore {
     this.activeCache.set(key, { at: now, seen });
     return seen;
   }
+  /** Finding 1564: who was playing when this world last wrote anything: the characters whose place was stamped within `span` before the
+   *  newest stamp of all, if that one is no older than `maxAge`. A server that crashed or was killed leaves no other list of them. */
+  lastHere(span: number, maxAge: number, now = Date.now()): { charId: string; cellKey: string; at: number }[] {
+    try {
+      const rows = (this.db.prepare(`SELECT p.key AS charId, json_extract(j.value, '$.cellKey') AS cellKey, json_extract(j.value, '$.at') AS at
+        FROM players p, json_each(p.doc, '$.positions') j WHERE json_extract(j.value, '$.at') >= ?`).all(new Date(now - maxAge - span).toISOString()) as { charId: string; cellKey: unknown; at: unknown }[])
+        .flatMap((r) => (typeof r.cellKey === 'string' && typeof r.at === 'string' && Date.parse(r.at) <= now + 60_000 ? [{ charId: r.charId, cellKey: r.cellKey, at: Date.parse(r.at) }] : []));
+      const last = Math.max(...rows.map((r) => r.at));
+      return now - last <= maxAge ? rows.filter((r) => r.at >= last - span).sort((a, b) => a.at - b.at) : []; // of two characters of one account the last one played wins
+    } catch (err) {
+      log('warn', 'players.last_here_failed', { error: String(err) });
+      return [];
+    }
+  }
+
   /** OT3-399: away for more than `days` days (false when unknown or when days <= 0). */
   idleSince(key: string, days: number, now = Date.now()): boolean {
     if (!(days > 0)) return false;

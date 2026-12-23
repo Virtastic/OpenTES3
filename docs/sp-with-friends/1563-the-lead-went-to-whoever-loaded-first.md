@@ -7,7 +7,7 @@
   while everybody else does the same.
 - **Who:** every party whose leader has the slower line, on the evening of a release. **Severity:** low to medium: no progress is lost, and the lead can be handed back.
 - **Fix (OT3-3138, server):** whoever was playing as the server stopped (the file of [1562](1562-the-first-one-back-went-on-alone.md)) has ten minutes from the start to load their page; the two minutes begin after them. The same for a member the
-  party had synced to. Once they have been back they are away like anybody. A leader who had left before the stop hands over after two minutes as before, and so does everybody after a crash, which leaves no file.
+  party had synced to. Once they have been back they are away like anybody. A leader who had left before the stop hands over after two minutes as before. So does a leader whose line had been gone for more than two minutes when the server stopped (since 1564). After a crash: [1564](1564-after-a-crash-nobody-was-waited-for.md).
 - **What it costs:** if such a leader does not come back at all, nobody can invite, remove or Sync Up for up to twelve minutes instead of two, and the others are each in their own world meanwhile.
 - **Proof:** `server/test/leadback1563.test.ts` (a real server stopped and started; two tests, the first red before the fix). Not played.
 - **Needs:** server rebuild only. It is of use from the opening itself.

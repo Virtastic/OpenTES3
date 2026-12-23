@@ -7,6 +7,7 @@
 import type { TestContext } from 'node:test';
 import { writeFileSync } from 'node:fs';
 import { join as pathJoin } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { startServer, type RunningServer } from '../src/server';
 import type { Player } from '../src/core/players';
 import { TestClient, tmpDataDir } from './helpers';
@@ -26,6 +27,16 @@ export const until = async (pred: () => boolean, what: string, ms = 15_000): Pro
   while (!pred()) { if (Date.now() > end) throw new Error(`timed out: ${what}`); await settle(50); }
 };
 export const eventsOf = (c: TestClient, name: string): Body[] => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
+
+/** With the server stopped: the character's record says it was last written `min` minutes ago. */
+export function lastPlayed(dataDir: string, charId: string, min: number): void {
+  const db = new DatabaseSync(pathJoin(dataDir, 'players.db'));
+  const row = db.prepare('SELECT doc FROM players WHERE key = ?').get(charId) as { doc: string };
+  const doc = JSON.parse(row.doc) as { positions: Record<string, { at?: string }> };
+  for (const p of Object.values(doc.positions)) p.at = new Date(Date.now() - min * 60_000).toISOString();
+  db.prepare('UPDATE players SET doc = ? WHERE key = ?').run(JSON.stringify(doc), charId);
+  db.close();
+}
 
 export interface GroupWorld {
   dataDir: string;
