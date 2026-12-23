@@ -14,6 +14,10 @@
 - Give file and line number, as in the older sections. A fix after a run empties the slots of every run it can touch.
 - The release ships WebGPU and script classes ON. Each run must say so in its own log: `==> renderer: WebGPU ...` and
   `scriptClasses = true` (harness), `script classes: ON` (crowd).
+- **A unit test alone does not close what a player can see:** that stays "unproven" until a run on this head shows it (the coordinator, 12-23).
+- One class is different, **"proven on the server"**: a fault that only a forged or an untimely message can cause. A test that sends that very message to the
+  real server, green on the release commit, proves it. In it: findings 650, 651, 652, 655, 656 (OT3-1913, 1914, 1915, 2001, 2002); the tests are named in
+  [TICKETS-TO-RUNS.md](TICKETS-TO-RUNS.md), section 7.
 - The goal is not shortened: a point that is not met by the 25th stays open here, and the maintainer is told so.
 - The numbers in C and E were proposed by the coordinating agent; the maintainer has not confirmed them.
 
@@ -43,6 +47,7 @@
 | s1246, stolen goods keep their owner | 12-24 14:15, alone, 5 min | `PASS  s1246-` | never run | `____` |
 | Full sweep | on the released commit from 12-26 (the coordinator, 12-23); one lane needs days | `==> n passed, m failed over ...`, and a reason beside every FAIL | `2cdbf4ea` (12-02): 392 passed, 75 failed, from 40 scenarios | `____` |
 | No urgent or high defect open under OT3-1063 | Plane count on the day | open = every state but Merged, Shipped, Cancelled | 12-23 06:35: 358 awaiting a run, 6 in progress, 3 waiting for a decision | `____` |
+| Urgent defects that need a run of their own | s1719 (OT3-1842), s2033 (OT3-1908), s723 (OT3-2776), party rows eb_pest co_10 tr_shrinedead (OT3-2872), `swarm.ts` with 100 bots (OT3-2244); asked for on the release list, hours open | their PASS; `KILLS <plan> <record> A <a> B <b> of <n>` for the rows (being written; without it a green row does not show it); `swarm.ts`: main thread at most 110 % of a core with the fixed probe at most 2,000 us, `onRivalBusiness` under 5 % | s1719 PASS `2e333f58`; s2033 FAIL `60271e3a` (one of six verdicts not judged); s723 FAIL with classes on, PASS off, `1152f3dc` | `____` |
 | Loading in is quiet: no fight | s1713, 2 min; 12-25 08:30, first in `rc-final-goal.txt` | `PASS  s1713-quiet-join` | `2e333f58` (12-22) | `____` |
 | Loading in is quiet: no sound | s1831, 2 min; the same slot | `PASS  s1831-` | `0bc4bf81` (12-22) | `____` |
 
@@ -77,8 +82,8 @@ Two proofs by two players, both wanted (the coordinator, 12-23): **"pair" in the
 
 | Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
 |---|---|---|---|---|
-| Every stopped row explained | nobody named | for each row: the fix and its PASS, or why the original game stops there too | 17 plans have no step the game data sets | `____` |
-| No "not covered" row in FULLGAME-COVERAGE | the party matrix fills some; nobody named to go through them | the row names a scenario or plan with a PASS on this head | 30 of 81 rows not covered | `____` |
+| Every stopped row explained | agent a7fe290b9635e9133, as the results come in | for each row: the fix and its PASS, or why the original game stops there too | 17 plans have no step the game data sets | `____` |
+| No "not covered" row in FULLGAME-COVERAGE | the party matrix fills some; agent ad0558f420e3eebcf goes through the 30, as the results come in | the row names a scenario or plan with a PASS on this head | 30 of 81 rows not covered | `____` |
 | Main quest and each faction line, start, middle and end for a party | party matrix; by written scenario see the table below | PASS on this head | see below | `____` |
 
 All matrix runs need `S2073_PARAMS='&tier=low'`; classes are on by default. `"open"` counts what the clock cut off: anything but 0
@@ -145,10 +150,10 @@ game script writes is written as the plan says. Tribunal, Bloodmoon's own story 
 | Default in Firefox | s98 and s80, `HARNESS_BROWSER=firefox`, both renderers; 12-25 02:40; 20 min: joins and resumes, no more | PASS, and the client's renderer line says webgpu | first run on the card planned 12-23 15:10 | `____` |
 | Default in Edge | **no run before the release: unproven.** 12-26, runbook 7.3: a person opens the game in their own Edge (its terms for Linux do not clearly allow it in an image), and the live log is counted | `[renderer] boot to=webgpu why=... fam=edge` | none. Our own half, choosing WebGPU for Edge's name, has a unit test (`edgedefault.test.ts`). The live build writes no browser family, so 12-10 to 12-23 cannot be counted |  `____` |
 | Zero wgsl misses, no GPU error | count over all WebGPU logs of this head | 0 lines `[gpu] wgsl miss`, and `[WebGPU errors: <client> 0; ...]` behind every verdict | `fa9f1157`: 0 misses in its kept logs | `____` |
-| Nothing missing, nothing black: the picture set | **not planned** (`b3gpu`, 76 min): s2002 s1716 s1001 s1002 s1012 s1000 s1010 s1013 | 8 PASS | s1001 s1012 s1000 `bada13b8`, s1002 `16cdd7c5`, s1013 `b7c67860`; s2002 s1716 never run; s1010 never passed | `____` |
+| Nothing missing, nothing black: the picture set | asked for: s1716 s2002 s1010, 34 min, the three no build has ever judged. The other five (s1001 s1002 s1012 s1000 s1013, 42 min) only with the sweep. None of the eight has a verdict on a build after `8093645c` | 8 PASS | s1001 s1012 s1000 `bada13b8`, s1002 `16cdd7c5`, s1013 `b7c67860`; s2002 s1716 never run; s1010 never passed | `____` |
 | No freeze over 1 s after loading | s2093 (it fails on a frame over 1 s) and s2094 (doors), about 10 min; 12-25 08:30 | `PASS: no freeze and no lasting hole on a first visit` | never run | `____` |
 | Prepared shaders | `pipeline-list.mjs check`; 12-24 14:15 | no WARN | not looked up | `____` |
-| WebGL2 only as the last step | **not planned:** s1613 (the step down, 4 min) and s1997 (the GPU comes back, 2 min). s118 s206 s207 s425 show only that WebGL2 plays | 2 PASS | s1613 never run; s1997 FAIL on `2e333f58` | `____` |
+| WebGL2 only as the last step | ordered for the release list (12-25 08:30), hour open: s1613 (the step down, 4 min) and s1997 (the GPU comes back, 2 min). s118 s206 s207 s425 show only that WebGL2 plays | 2 PASS | s1613 never run; s1997 FAIL on `2e333f58`, the script's own reading, mended since (`f91e860bf`) | `____` |
 
 ### E. Low-end machines
 
@@ -178,10 +183,9 @@ about 5 s and the worst frame, not p95: someone has to say what is accepted in i
 1. A full sweep before the release: it follows on the released commit from 12-26. 250 of the 795 scenarios have no verdict line in any log.
 2. 521 plans for two strangers (blocks 5 to 7).
 3. Strangers in a crowd who steal; quests finished in a crowd in a browser, with the real simulator. An hour for `questcrowd.ts`.
-4. Edge; Firefox beyond joining on this head; the WebGPU picture set; s1613 and s1997.
+4. Edge; Firefox beyond joining on this head; five of the eight scenarios of the WebGPU picture set.
 5. A machine with integrated graphics.
-6. Somebody to go through the stopped matrix rows and the 30 "not covered" rows once the runs are in.
-7. The waiting tickets that no planned run closes: `docs/TICKETS-TO-RUNS.md`.
+6. The waiting tickets that no planned run closes: `docs/TICKETS-TO-RUNS.md`.
 
 ## Module gates (status of 2026-11-30)
 
