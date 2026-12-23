@@ -4,10 +4,11 @@
 // Ashmelech asks after her son Vilandon: "plan to serve me" 16276279542531830053 (10), "about my family"
 // 2539043763107130609 (20) and choice 1 = 9108954969393860 (30, her ring); in Sadrith Mora Iniel's "family crest"
 // 2806096322446914728 (50) and Tusamircil's 1318722250291721515 (60), choice 1 = 174063592164725394 (66, the potion);
-// Sinyaramen in the Gateway Inn: his greeting's choice 305311403560112764 -> 6827178201292127974 (70), "killed by your
-// kind" 2749711022211083083 (80) and "vilandon" 2763725737200808910 (90) IN ONE CONVERSATION: once the potion is handed
-// over he answers every later greeting with Goodbye (23288195233207216141), so a talk cut short at 70 ends the quest, as
-// in vanilla. Back to Dhaunayne: "about my family" 2176719954260629742 (100), Kjeld killed in Druscashti, "kjeld"
+// Sinyaramen in the Gateway Inn: his greeting's choice 305311403560112764 -> 6827178201292127974 (70), "family crest"
+// 29849179521312713522 (the ring; the only line in the game that names the next topic), "killed by your kind"
+// 2749711022211083083 (80) and "vilandon" 2763725737200808910 (90) IN ONE CONVERSATION: once the potion is
+// handed over he answers every later greeting with Goodbye (23288195233207216141), so a talk cut short at 70 ends the
+// quest, as in vanilla. Back to Dhaunayne: "about my family" 2176719954260629742 (100), Kjeld killed in Druscashti, "kjeld"
 // 17482286171379830385 (120), the clan's services.
 // What it proves, per character: a town that shuns vampires still answers this one; the ring and the potion are each
 // character's own; Sinyaramen, who will not speak to A again, still opens to B; Kjeld is a hostile quest victim (Fight
@@ -29,7 +30,7 @@ export const STEPS = [
   { quest: 'va_vampchild', act: 'talk', stage: 50, npc: 'iniel', cell: HALL, pos: [-70, 435, 66], topic: 'family crest', expectInfo: '2806096322446914728', choices: [], seams: [] },
   { quest: 'va_vampchild', act: 'talk', stage: 66, npc: 'tusamircil', cell: HALL, pos: [-76, 621, 81], topic: 'family crest', expectInfo: '1318722250291721515', choices: [{ n: 1, expectInfo: '174063592164725394' }], seams: [] },
   { quest: 'va_vampchild', act: 'talk', stage: 90, npc: 'sinyaramen', cell: 'sadrith mora, gateway inn', pos: [4018, 4650, 775], topic: null, expectInfo: '305311403560112764', choices: [{ n: 1, expectInfo: '6827178201292127974' }],
-    more: [{ topic: 'killed by your kind', expectInfo: '2749711022211083083' }, { topic: 'vilandon', expectInfo: '2763725737200808910' }], seams: [] },
+    more: [{ topic: 'family crest', expectInfo: '29849179521312713522' }, { topic: 'killed by your kind', expectInfo: '2749711022211083083' }, { topic: 'vilandon', expectInfo: '2763725737200808910' }], seams: [] },
   { quest: 'va_vampchild', act: 'talk', stage: 100, npc: 'dhaunayne aundae', cell: 'ashmelech', pos: [3697, 4611, 3200], topic: 'about my family', expectInfo: '2176719954260629742', choices: [], seams: [] },
   { quest: 'va_vampchild', act: 'talk', stage: 120, npc: 'dhaunayne aundae', cell: 'ashmelech', pos: [3697, 4611, 3200], topic: 'kjeld', expectInfo: '17482286171379830385', choices: [], seams: [{ k: 'dead', npc: 'kjeld', cell: 'druscashti, upper level', pos: [-150, -309, -1399], refKey: 'c:196603:0' }] },
 ];

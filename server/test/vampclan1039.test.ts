@@ -60,6 +60,7 @@ for (const [file, clan, last] of FILES) {
     const db = loadDialogue(defaultContentList(MW!));
     const state: State = { journal: {}, globals: { pcvampire: 1, vampclan: clan }, items: {}, dead: {}, funcs: { PCVampire: 1 }, disposition: 50 };
     const ask = (s: Step, topic: string, choice?: number) => answer(db, { npc: s.npc, topic, cell: s.cell, state: { ...state, choice } });
+    let heard = ''; // every line said to the player so far: a topic is known, and offered, once a line has named it
     for (const s of STEPS) {
       const at = `${s.quest} ${s.stage}`;
       for (const x of s.seams) {
@@ -74,6 +75,7 @@ for (const [file, clan, last] of FILES) {
         continue;
       }
       const hello = ask(s, 'greeting');
+      heard += `\n${hello.text ?? ''}`.toLowerCase();
       if (s.topic === null) assert.equal(hello.info, s.expectInfo, `${at}: the greeting`);
       else {
         assert.ok(hello.info, `${at}: ${s.npc} greets a vampire of the clan`);
@@ -84,17 +86,22 @@ for (const [file, clan, last] of FILES) {
       assert.equal(r.info, s.expectInfo, `${at}: "${s.topic}"`);
       assert.deepEqual(r.unsure, [], `${at}: every filter before it was judged`);
       apply(state, r.result ?? '');
+      heard += `\n${r.text ?? ''}`.toLowerCase();
       for (const c of s.choices ?? []) {
         assert.match(r.result ?? '', /choice/i, `${at}: a menu opens`);
         r = s.topic === null ? ask(s, 'greeting', c.n) : ask(s, s.topic!, c.n);
         assert.equal(r.info, c.expectInfo, `${at}: choice ${c.n}`);
         apply(state, r.result ?? '');
+        heard += `\n${r.text ?? ''}`.toLowerCase();
       }
       for (const m of s.more ?? []) {
         assert.doesNotMatch(r.result ?? '', /goodbye/i, `${at}: still talking before "${m.topic}"`);
+        // converse() closes the talk to teach a topic nobody named, and a speaker who talks once (Sinyaramen) then only says goodbye.
+        assert.ok(heard.includes(m.topic), `${at}: no line named "${m.topic}" before it is asked`);
         r = ask(s, m.topic);
         assert.equal(r.info, m.expectInfo, `${at}: "${m.topic}"`);
         apply(state, r.result ?? '');
+        heard += `\n${r.text ?? ''}`.toLowerCase();
       }
       assert.equal(state.journal[s.quest], s.stage, `${at}: the journal the lines leave`);
     }
