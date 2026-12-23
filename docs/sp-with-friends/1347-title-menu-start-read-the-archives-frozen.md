@@ -16,5 +16,6 @@
 - **Fix (OT3-2857, page only):** such a start has a list of its own, 43 pieces, recorded with `StreamFS.bootSet()` from a
   real one (Firefox 162, retail data and asset pack). Nothing is fetched that the start would not read.
 - **Proof:** `titlemenustart.test.ts`: only that start gets the list, and every archive piece the live start waited for is
-  in it, with the archives' directories. The gain is not measured on a slow line.
-- **Left:** "New Game" from the menu reads the prison ship's pieces (about 80) the same way when they are not stored.
+  in it, with the archives' directories. In Firefox 162 the time stood still before
+  the menu fell from 11.8 to 2.2 s on a line of 100 Mbit/s and from 40.0 to 2.2 s on one of 20 (one run each; table in finding 1348).
+- **"New Game"** from the menu read the prison ship the same way: finding 1348.

@@ -29,8 +29,11 @@ const NOT = ['meshes/base_anim.nif', 'meshes/base_animkna.1st.nif', 'meshes/x/ex
 
 test('finding 662: a new character\'s menus are fetched ahead: every race\'s body, the beast skeleton, the class and birthsign pictures', { skip }, async () => {
   const page = readFileSync(join(PLAY, 'index.html'), 'utf8');
-  const list = /if \(window\.__omwNewGame\) (StreamFS\.prefetchPaths\(StreamFS\.packed\([^\n]*\)\));/.exec(page);
-  assert.ok(list, 'the page names them for a new character only');
+  const list = /var newGameMenus = function\(\)\{ (StreamFS\.prefetchPaths\(StreamFS\.packed\([^\n]*\)\)); \};/.exec(page);
+  assert.ok(list, 'the page names them for a new character, and at the title menu without a save (finding 1348)');
+  assert.equal(page.match(/newGameMenus\(\)/g)!.length, 2);
+  assert.match(page, /if \(window\.__omwNewGame\) newGameMenus\(\)/);
+  assert.match(page, /if \(!played\) newGameMenus\(\)/);
   assert.ok(page.indexOf(list[1]!) < page.indexOf('/^\\/mwdata\\/music\\/explore\\//i'), 'before the music and the splash screens');
   const SF = await streamfs({ 'Morrowind.bsa': bsa(Object.fromEntries([...WANTED, ...NOT].map((f) => [f, B]))) });
   const named: string[] = [];

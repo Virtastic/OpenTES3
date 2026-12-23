@@ -33,7 +33,7 @@ test('OT3-1683: the boot list carries a stamp and parses', { skip }, async () =>
   const src = html();
   srcMatch(src, /\/\/ OT3-1683 bootset-stamp: recorded=\S+ dirs=\S+/);
   const l = parseBootList(src);
-  assert.ok(l, 'the stamp and the __omwNewGame list are found');
+  assert.ok(l, 'the stamp and the new-game list are found');
   assert.ok(l.entries.some(([p]: [string]) => p === '/mwdata/Morrowind.bsa'), 'the list names Morrowind.bsa');
   for (const [p, c] of l.entries) assert.ok(c.length > 0 && c.every((i: number) => Number.isInteger(i) && i >= 0), `${p}: chunk indices`);
 });

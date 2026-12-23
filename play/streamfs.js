@@ -91,7 +91,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { parts: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleEnd: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
+  const S = { parts: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, later: [], idle: [], idleEnd: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -1720,7 +1720,7 @@
   }
   function pfNext() {
     if (S.pfBusy) return;
-    const m = S.pfQueue.shift() || idleNext();
+    const m = S.pfQueue.shift() || idleNext() || laterNext();
     if (!m) return;
     S.pfBusy = true;
     m.id = ++S.nextId;
@@ -1741,6 +1741,24 @@
     });
     tell(m);
   }
+  /** A request that goes out at once, beside the queue. `tag`: arrived(tag) says when it is answered. */
+  function sendUrgent(files, scan, tag) {
+    const m = { prefetch: 1, urgent: 1, files, chunk: CHUNK, meshes: scan, id: ++S.nextId };
+    ST.pfUrgent = (ST.pfUrgent || 0) + 1;
+    if (tag !== undefined) S.waits.set(tag, m.id);
+    S.urgentOut++;
+    S.preloads.set(m.id, (d) => {
+      S.preloads.delete(m.id);
+      S.urgentOut--;
+      if (tag !== undefined && S.waits.get(tag) === m.id) S.waits.delete(tag);
+      ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
+      for (const k of d.named || []) S.pfSeen.add(k);
+      for (const k of d.lost || []) S.pfSeen.delete(k);
+      pfNext();
+    });
+    if (scan.length) sendTexDir();
+    tell(m);
+  }
   // Findings 928, 929: WHAT THE SCENE DOES NOT ASK FOR AND A PLAYER MAY NEED ANY MOMENT (the gear they carry, spell
   // effects, what they can summon). S.idle holds files, not requests: which pieces one needs is looked up when its
   // turn comes, so a piece the scene names meanwhile is the scene's. One file at a time, and none while a load
@@ -1752,6 +1770,17 @@
       if (!named && !scan.length) continue;
       S.idleNamed.set(path, (S.idleNamed.get(path) || 0) + 1);
       return { prefetch: 1, files, chunk: CHUNK, meshes: scan, idle: path };
+    }
+    return null;
+  }
+  // Finding 1348: pieces wanted only perhaps (a new game, for somebody with a save): one at a time, behind everything.
+  function laterNext() {
+    if (ST.full) S.later.length = 0;
+    while (!S.urgentOut && S.later.length) {
+      const { f, s } = S.later.shift(), k = f.key + ':' + s;
+      if (S.cache.has(k) || S.pfSeen.has(k)) continue;
+      S.pfSeen.add(k);
+      return { prefetch: 1, files: [{ ...f, offs: [s] }], chunk: CHUNK, meshes: [] };
     }
     return null;
   }
@@ -2092,21 +2121,7 @@
       ST.pfFiles = (ST.pfFiles || 0) + paths.length;
       if (tag === 'area') ST.pfArea = (ST.pfArea || 0) + live.reduce((n, f) => n + f.offs.length, 0);
       if (urgent) {
-        const m = { prefetch: 1, urgent: 1, files, chunk: CHUNK, meshes: scan, id: ++S.nextId };
-        ST.pfUrgent = (ST.pfUrgent || 0) + 1;
-        if (waited) S.waits.set(tag, m.id);
-        S.urgentOut++;
-        S.preloads.set(m.id, (d) => {
-          S.preloads.delete(m.id);
-          S.urgentOut--;
-          if (S.waits.get(tag) === m.id) S.waits.delete(tag);
-          ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
-          for (const k of d.named || []) S.pfSeen.add(k);
-          for (const k of d.lost || []) S.pfSeen.delete(k);
-          pfNext();
-        });
-        if (scan.length) sendTexDir();
-        tell(m);
+        sendUrgent(files, scan, waited ? tag : undefined);
       } else {
         // Finding 668: the cells around the player before the area behind a door (up to 84 cells of it).
         // OT3-1697: and between the two, where a trip may take them (a Travel window is open, or a Follow card).
@@ -2123,6 +2138,24 @@
       if (!S.worker || (navigator.connection && navigator.connection.saveData) || ST.full || (ST.cacheSlow && ST.store !== 'file')) return 0;
       const n = nameIdle(paths, first, last);
       pfNext();
+      return n;
+    },
+
+    /** Finding 1348: pieces of mounted files, [{path, offs?}] as preload() takes them, for a game that may begin soon.
+     *  `now`: at once, several at a time beside the game's own reads; else after all other fetching. How many are asked for. */
+    fetchAhead(items, now) {
+      if (!S.worker || (navigator.connection && navigator.connection.saveData) || ST.full || (ST.cacheSlow && ST.store !== 'file')) return 0;
+      const files = [];
+      for (const it of items) {
+        const src = S.urlSrcs.get(it.path);
+        if (!src || !src.pkey || !src.size) continue;
+        const f = { url: src.url, pkey: src.pkey, key: src.key, size: src.size, offs: [] };
+        for (const s of it.offs || Array.from({ length: Math.ceil(src.size / CHUNK) }, (_, i) => i * CHUNK)) if (s < src.size && !S.cache.has(f.key + ':' + s) && !S.pfSeen.has(f.key + ':' + s)) f.offs.push(s);
+        if (f.offs.length) files.push(f);
+      }
+      const n = files.reduce((a, f) => a + f.offs.length, 0);
+      if (now && n) { for (const f of files) for (const s of f.offs) S.pfSeen.add(f.key + ':' + s); sendUrgent(files, []); }
+      else { for (const f of files) for (const s of f.offs) S.later.push({ f, s }); pfNext(); }
       return n;
     },
 

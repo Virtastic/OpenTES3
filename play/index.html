@@ -6293,6 +6293,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        // key bindings and settings run against IndexedDB directly; a failure there never holds
        // the boot (the player plays with what is there and the move retries next time).
        var __userRoot = '/userdata';
+       var __savesRead; window.__omwSavesRead = new Promise(function(ok){ __savesRead = ok; }); // true: the player's saves are there to be seen; false: not all could be read
        /*SPTAB*/
        // Finding 1080: a second tab of the same single-player game waits for the first (two running
        // copies would write over each other's saves). The loading screen says so, over the download
@@ -6676,6 +6677,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            FS.mount(IDBFS, {}, __userRoot);
            addRunDependency('idbfs-load');
            __loadUserStore(__userRoot, function(stored){
+             __savesRead(!stored.failed && !stored.unread.length);
              if (!stored.failed) append('[idbfs] loaded persistent /userdata');
              if (window.__omwSpSource) __spTellUnread(stored);
              try {
@@ -8154,14 +8156,15 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  // Chunk indices; a list gone stale with a new asset pack only fetches a few extra.
                  // Re-record with s1683 (first-boot.md F1); server/test/bootsetstale.test.ts checks the stamp.
                  // OT3-1683 bootset-stamp: recorded=jenkins-245 dirs=unknown
-                 if (window.__omwNewGame) [
+                 var NEW_GAME_SET = [
                    ['/mwdata/Morrowind.bsa', [0,2,3,4,5,7,11,12,13,52,53,54,90,91,94,96,98,100,101,103,105,106,107,109,112,113,114,115,117,118,119,120,121,122,123,124,127,128,129,130,132,134,136,141,143,144,146,147,148]],
                    ['/mwdata/Tribunal.bsa', [0,25,26,30]],
                    ['/mwdata/Bloodmoon.bsa', [0,41,46,49,53,56]],
                    ['/mods/openmw-web-assets.bsa', [0,2,4,5,7,8,9,11,12,13,14,24,39,40,43,48,53,55]],
                    ['/mwdata/Sound/Fx/envrn/boat_waves.wav', [0]],
                    ['/mwdata/Sound/Vo/Misc/chargenname1.mp3', [0]]
-                 ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
+                 ].map(function(f){ return { path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }; });
+                 if (window.__omwNewGame) pre = pre.concat(NEW_GAME_SET);
                  // Finding 924: A RETURNING PLAYER'S START, TOO. These pieces were fetched ahead for a new character
                  // only; on a device that did not hold them the start read each one with the page frozen (first
                  // frame after 32 to 75 s, live 2026-12). The archives' directories, the sky, water, weather,
@@ -8215,14 +8218,23 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                      // OT3-2654: and the clouds of the ash storm and the blight, read the moment such a storm begins. A new
                      // character has them already; a returning one fetches one 2 MB piece more, after the start.
                      'tx_sky_ashstorm', 'tx_sky_blight'].map(function(n){ return 'textures/' + n + '.dds'; }), false); } catch (e) {}
+                   // Finding 1348: "NEW GAME" FROM THE TITLE MENU. The engine loads the ship in one call and plays the intro
+                   // after it, so every piece not here is a wait with the page frozen. Somebody without a save will press
+                   // it: the ship, the intro and the guide's lines come at once, while the logos and the menu are up. With
+                   // a save (or saves that could not be read) it is the last thing in line, behind all a loaded game may need.
+                   if (window.__omwTitleMenu) window.__omwSavesRead.then(function(read){
+                     var saves = window.OmwSpSaves.spPaths(window.__omwSpSource).root + '/saves', played = !read || FS.analyzePath(saves).exists && FS.readdir(saves).some(function(n){
+                       return n !== '.' && n !== '..' && FS.isDir(FS.stat(saves + '/' + n).mode) && FS.readdir(saves + '/' + n).some(function(f){ return /\.omwsave$/i.test(f); }); });
+                     StreamFS.fetchAhead(NEW_GAME_SET.concat(StreamFS.mounted(window.__noMovies ? /\/sound\/vo\/misc\/chargen/i : /\/(sound\/vo\/misc\/chargen|video\/mw_intro\.bik$)/i).map(function(p){ return { path: p }; })), !played);
+                     if (!played) newGameMenus();
+                   }).catch(function(e){ append('[sfs] the new game is not fetched ahead: ' + e, 'err'); });
                    // Finding 662: WHAT A NEW CHARACTER'S MENUS SHOW, before the music: the race menu on the
                    // dock draws every race, sex, head and hair the player tries, the beast races on a skeleton
                    // of their own, and the class and birthsign menus a picture each. The boot set holds one
                    // race; the others froze the game at each click (prod 2026-12: Morrowind.bsa@16-20, @204,
                    // @232MB). About 24 MB beyond it, fetched while the ship is played.
-                   try {
-                     if (window.__omwNewGame) StreamFS.prefetchPaths(StreamFS.packed(/^(meshes\/(x?base_animkna\.(nif|kf)|b\/b_n_[^/]*\.nif)|textures\/(levelup|birthsigns)\/[^/]*\.dds)$/));
-                   } catch (e) {}
+                   var newGameMenus = function(){ StreamFS.prefetchPaths(StreamFS.packed(/^(meshes\/(x?base_animkna\.(nif|kf)|b\/b_n_[^/]*\.nif)|textures\/(levelup|birthsigns)\/[^/]*\.dds)$/)); };
+                   try { if (window.__omwNewGame) newGameMenus(); } catch (e) {}
                    // Finding 1768: and what the first blow is heard by (a miss, a swing, a fist, armour, a wound), diving and a torch
                    // put out: 0.4 MB, in 926's list. The voices of the creatures (13 MB) in idle time, behind what the engine names there (mode 9).
                    // Finding 926: what is heard without warning, before the music: the weather's own sounds, doors,

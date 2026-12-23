@@ -67,9 +67,9 @@ export function currentStamp(root) {
 /** The list in play/index.html: { recorded, dirs, entries: [[path, [chunk...]]] } or null. */
 export function parseBootList(html) {
   const s = STAMP_RE.exec(html);
-  const at = html.indexOf('if (window.__omwNewGame) [', s ? s.index : 0);
+  const at = html.indexOf('var NEW_GAME_SET = [', s ? s.index : 0);
   if (!s || at < 0) return null;
-  const end = html.indexOf('].forEach(', at);
+  const end = html.indexOf('].map(', at);
   const entries = [];
   for (const m of html.slice(at, end).matchAll(/\['([^']+)',\s*\[([\d,\s]*)\]\]/g))
     entries.push([m[1], m[2].split(',').map((x) => x.trim()).filter(Boolean).map(Number)]);
@@ -89,7 +89,7 @@ export function mergeSets(...sets) {
 /** The lines to paste into play/index.html in place of the old stamp + list. */
 export function formatList(entries, recorded, dirs) {
   return [`// OT3-1683 bootset-stamp: recorded=${recorded} dirs=${dirs}`,
-    'if (window.__omwNewGame) [',
+    'var NEW_GAME_SET = [',
     entries.map(([p, c]) => `  ['${p}', [${c.join(',')}]]`).join(',\n'),
     ']'].join('\n');
 }
