@@ -21284,6 +21284,14 @@ do
     check('the holder answers PickpocketVerdict with its roll and the chance',
       #env.calls.events == n0 + 1 and ev.name == 'PickpocketVerdict' and ev.body.rollId == 5
       and type(ev.body.detected) == 'boolean' and ev.body.chance == 13)
+    env.mp.isFloored = function(o) return o == victim end
+    local caught = 0
+    for i = 1, 60 do -- 13 in 100 for somebody on their feet
+      pp.handlers.MP_PickpocketRoll({ ref = 'R', cellKey = '0,0', by = 7, itemId = 'ring_x', n = 1, rollId = 100 + i })
+      if env.calls.events[#env.calls.events].body.detected then caught = caught + 1 end
+    end
+    check('finding 2063: whoever lies knocked out notices no hand in the pocket', caught == 0 and env.calls.events[#env.calls.events].body.chance == 100, caught)
+    env.mp.isFloored = function() return false end
     pp.handlers.MP_PickpocketRoll({ ref = 'R', cellKey = '0,0', by = 8, itemId = 'ring_x', n = 1, rollId = 6 })
     ev = env.calls.events[#env.calls.events]
     check('no avatar for the thief: unrolled, said why', ev.body.rollId == 6 and ev.body.unrolled == true and ev.body.why == 'no-avatar')
