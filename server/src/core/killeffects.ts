@@ -91,7 +91,9 @@ export interface KillEffectsCtx {
 /** A death as noteKill / tallyCredit hear it (worldstate.ts actorDeath / variantDeath). */
 export interface KillInfo { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[];
   /** OT3-616: the humans who saw it die (worldstate onKill): the party sharing it is among them. */
-  witnesses?: number[] }
+  witnesses?: number[];
+  /** Finding 1469: they keep this death for good whatever the rules of party credit say (a private fight's partners): it is theirs. */
+  holders?: number[] }
 // `fighters`: the humans who fought it (OT3-319): a human killerId, the actor's last combat
 // target, and anyone who hit it or was its target within ASSIST_MS. Empty = no human killer
 // known (a guard, a fall, and -- ActorDeath names the HOLDER -- most peer-held deaths).
@@ -252,7 +254,7 @@ export class KillEffects {
     const fighters = this.fightersOf(kill, now);
     const solo = this.soloOf(kill, fighters, now);
     const wanted = this.wantedBy(kill, fighters, now);
-    const owners = this.ownersOf(kill.recordId, fighters, kill.witnesses ?? [], solo, wanted);
+    const owners = this.ownersOf(kill.recordId, fighters, kill.witnesses ?? [], solo, wanted, solo.length === 0 ? kill.holders : undefined);
     const d: Death = { recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters, ...(solo.length > 0 ? { solo } : {}), ...(wanted ? { wanted } : {}), at: now, ...(owners ? { owners } : {}) };
     this.deaths.push(d);
     if (owners) {
@@ -273,13 +275,13 @@ export class KillEffects {
 
   /** OT3-616: the characters a fought death belongs to: its fighters and the witnesses sharing
    *  their kill now. undefined = nobody fought it, or the players cannot be resolved. */
-  private ownersOf(recordId: string, fighters: number[], witnesses: number[], solo: readonly number[], wanted: readonly number[] | undefined): Set<string> | undefined {
+  private ownersOf(recordId: string, fighters: number[], witnesses: number[], solo: readonly number[], wanted: readonly number[] | undefined, holders?: readonly number[]): Set<string> | undefined {
     const playerOf = this.ctx.playerOf;
     if (fighters.length === 0 || !playerOf) return undefined;
     const out = new Set<string>();
     for (const id of new Set([...fighters, ...witnesses])) {
       const p = playerOf(id);
-      if (p && p.system !== true && this.owns(recordId, fighters, p, solo, wanted)) out.add(p.charId);
+      if (p && p.system !== true && (this.owns(recordId, fighters, p, solo, wanted) || holders?.includes(id) === true)) out.add(p.charId);
     }
     return out.size > 0 ? out : undefined;
   }
@@ -420,7 +422,7 @@ export class KillEffects {
     const fighters = this.fightersOf(kill, now);
     const solo = this.soloOf(kill, fighters, now), wanted = this.wantedBy(kill, fighters, now);
     const owners: Player[] = [], bystanders: Player[] = [];
-    for (const p of witnesses) (this.owns(kill.recordId, fighters, p, solo, wanted) ? owners : bystanders).push(p);
+    for (const p of witnesses) (this.owns(kill.recordId, fighters, p, solo, wanted) || (solo.length === 0 && kill.holders?.includes(p.id) === true) ? owners : bystanders).push(p);
     return { owners, bystanders };
   }
 

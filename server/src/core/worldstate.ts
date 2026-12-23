@@ -1572,13 +1572,13 @@ export class WorldState {
   onActorSnapshot?: (p: Player, cellKey: string) => void;
   /** OT3-199/200: an actor of `recordId` died in `cellKey`. `killerId` when a player was
    *  named; `witnesses` are the humans credited with it (the killer and everyone who saw it). */
-  onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[]; refKey?: string; foe?: number; hitters?: number[] }) => void;
+  onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[]; refKey?: string; foe?: number; hitters?: number[]; holders?: number[] }) => void;
   /** OT3-292: the same death and its witnesses, with the actor's address and who fought it, for
    *  OnDeath delivery (server.ts narrows the witnesses to the killer and the party sharing it).
    *  Called BEFORE onKill: onKill forgets the actor's recent fights (killeffects noteKill). `took` (finding 1006): who has
    *  just taken this death as a fact of their own, so it is theirs, whatever the world they look at says by now. */
   onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[],
-    kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[]; took?: ReadonlySet<number> }) => void;
+    kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[]; took?: ReadonlySet<number>; holders?: number[] }) => void;
   /** OT3-672: [sharing] killEffectCheck = "enforce" only: the player ids among `viewers` that are
    *  bystanders of this death (killeffects.deathOwners). Their ActorDeath carries `mute`, so their
    *  engine's OnDeath reads 0 and the dead actor's script runs its consequences on the owners'
@@ -3370,8 +3370,9 @@ export class WorldState {
       if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.tallyKill(p, cellKey, ref.key, recordId), ...objRefToJs(ref) });
     }
     // OT3-269/292: OnDeath for the phase's credited only; before onKill, which forgets the fights.
-    this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, vkill);
-    if (recordId) this.onKill?.({ ...vkill, witnesses });
+    // Finding 1469: these are the ones who keep the death for good, so each of them reads its OnDeath.
+    this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, { ...vkill, holders: witnesses });
+    if (recordId) this.onKill?.({ ...vkill, witnesses, holders: witnesses });
     const from = v?.from; // OT3-678: a relocated copy's home cell
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
       ...(killer !== undefined ? { killerId: killer } : {}), witnesses, ...(spared.length > 0 ? { spared } : {}), deathNo, ...(from !== undefined ? { from } : {}) });
