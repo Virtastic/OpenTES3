@@ -91,6 +91,21 @@ test('a browser that dies gives back what it had not finished; the plan it died 
   assert.equal(r.file('a').attempts.length, 1, 'what was finished stays finished');
 });
 
+test('a page that was stuck: its plan keeps what the page was doing, and the browser plays nothing more', { skip }, async () => {
+  const dir = tmpDir('qm-crew-'), plans = ['a', 'b', 'c'].map((i) => plan(i));
+  let stuck = false;
+  const r = await crew(plans, dir, { seats: 1 }, (c, p) => {
+    if (p.id !== 'a' || stuck) return;
+    stuck = true;
+    Object.assign(c, { stuck: 'threads over 1 s (cores): renderer/CrRendererMain 1.00\nits script was ended and it answered: {"sfs":{"reading":"x.bsa:0"}}' });
+    throw new Error('Runtime.evaluate: no answer from the browser in 300s (page navigating or dead)');
+  });
+  const first = r.file('a').attempts[0];
+  assert.match(first.clientLog, /CrRendererMain 1\.00[\s\S]*x\.bsa:0/);
+  assert.equal(r.file('a').attempts.length, 2, 'the browser\'s fault: played again');
+  assert.equal(r.all[0]!.played.filter((x) => x.startsWith('b') || x.startsWith('c')).length, 0, 'nobody plays on in a stuck browser');
+});
+
 test('OT3-2599: a character that cannot be moved plays nothing more, and its plan was not played', { skip }, async () => {
   const { classOf } = await load('_qmfast.mjs');
   const dir = tmpDir('qm-crew-'), plans = ['a', 'b', 'c'].map((i) => plan(i));

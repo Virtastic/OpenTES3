@@ -17,7 +17,7 @@ const IO = { ...fs, join };
 /** A shared victim stands again after 2 game hours: 4 minutes at the game's 30-fold clock. */
 export const STANDS_AGAIN_MS = 245_000;
 /** What only a dead or stuck browser says: the character is given up, not the plan. */
-const GONE = /could not be moved from "|Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|tab was killed|net::ERR|Protocol error/i;
+const GONE = /could not be moved from "|Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|no answer from the browser|tab was killed|net::ERR|Protocol error/i;
 // A page that lives and does not follow: a seam or a trip that timed out. Three plans went to one such character
 // (qm-s132 on fa9f1157): the next plan gets a new one.
 const STUCK = /timeout.*(?:\bseam\b|\bmoved from ")/is;
@@ -186,6 +186,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         // The page's own last lines; the renderer's reports, some kilobytes every five seconds, pushed them out.
         const said = c.logMatches(/^/).filter((l) => !/\[gpu\]/.test(l)).slice(-40).map((l) => String(l).slice(0, 300)), stuck = !(e instanceof Blocked) && STUCK.test(e.message);
         if (said.length || w.tail) st.tail = said.length ? said.join('\n') : w.tail;
+        if (c.stuck) st.tail = `${c.stuck.split('\n').slice(0, 3).join('\n')}\n${st.tail ?? ''}`; // what the page was doing (stall-evidence.mjs)
         if (!(e instanceof Blocked) && !/\bwindow \w+, conversation/.test(w.why)) w.why += `; the page: ${await pageSays(c)}`;
         // The world stood still for seconds while this step waited for an answer (tt_rilmsshoes 100: 13 s): the plan is played again.
         const still = stalledMs(logFrom(logAt));

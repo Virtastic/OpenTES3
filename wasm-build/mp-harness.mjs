@@ -20,6 +20,7 @@
 import { spawn, execSync, spawnSync } from 'node:child_process';
 import { meshListErrors, moveLines, tellRefused } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
+import { stallEvidence } from './stall-evidence.mjs';
 import { imeStep, tabletEmulation, touchTracker } from './harness-input.mjs'; // OT3-326: a real IME composition; OT3-321: a tablet's fingers
 import { walkFailure, parseWalkReport, flatDist, WALK_MIRRORS_EXPR, nextHeading, headingText } from './harness-walk.mjs'; // OT3-997: a walk that went nowhere says who, where and why
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
@@ -993,6 +994,8 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       })()`);
     };
     handle.eval = async (expr) => {
+      // A tab this harness killed never answers: each later question waited 300 s and hid why (2026-12-23).
+      if (handle.stuck) throw new Error(`[${name}] eval(${String(expr).slice(0, 80)}): the tab was killed, its main thread was blocked\n--- last logs ---\n${handle.stuck}`);
       const r = await bsend('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId);
       if (r.exceptionDetails) throw new Error(`eval(${expr}): ` + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
       return r.result.value;
@@ -1004,18 +1007,23 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // mainThreadBlocked for waitFor.
     const HARD_EVAL_SLACK_MS = 15_000;
     const evalBounded = (expr, ms) => {
-      let timer;
+      let timer, expired = false;
       const t0 = Date.now();
       const expiry = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          bsend('Runtime.terminateExecution', {}, sessionId).catch(() => {});
+        timer = setTimeout(async () => {
+          expired = true;
+          const waitedMs = Date.now() - t0;
+          // What it was doing, before the tab goes: this ends its script (Runtime.terminateExecution).
+          const why = await stallEvidence({ chromePid: chrome.pid, send: (m, params) => bsend(m, params, sessionId) });
+          handle.stuck = `${why}\n${handle.logTail()}`;
           bsend('Target.closeTarget', { targetId: t.targetId }).catch(() => {});
-          const err = new Error(`[${name}] eval(${String(expr).slice(0, 80)}): no answer in ${ms} ms (main thread blocked); tab killed`);
-          err.mainThreadBlocked = true; err.waitedMs = Date.now() - t0;
+          const err = new Error(`[${name}] eval(${String(expr).slice(0, 80)}): no answer in ${ms} ms (main thread blocked); tab killed\n${why}`);
+          err.mainThreadBlocked = true; err.waitedMs = waitedMs; err.why = why;
           reject(err);
         }, ms);
       });
-      const p = handle.eval(expr);
+      // An answer that comes once the wait is over (the script was ended) is not one: the tab goes.
+      const p = handle.eval(expr).then((v) => (expired ? expiry : v));
       p.catch(() => {});
       return Promise.race([p, expiry]).finally(() => clearTimeout(timer));
     };
@@ -1384,6 +1392,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
           lastErr = e;
           if (e && e.mainThreadBlocked) throw new Error(`[${name}] timeout (${timeoutMs}ms) waiting for: ${what}`
             + `\n--- THE PAGE'S MAIN THREAD IS BLOCKED: one evaluate went unanswered for ${e.waitedMs} ms; the tab was killed (Runtime.terminateExecution + Target.closeTarget) ---`
+            + `\n${e.why ?? ''}`
             + `\n--- last logs ---\n${handle.logTail()}`);
           // OT3-774: Chrome's own error page (the play server did not answer) never recovers by
           // itself: say so now instead of waiting out a 420 s join timeout.

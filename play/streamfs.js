@@ -1262,6 +1262,7 @@
     let slot = S.slots.find((s) => s.key === cacheKey);
     if (slot && slotHas(slot, lo, hi)) { ST.hits++; return slot.buf; } // copied by readSync before anything else runs
     const t0 = performance.now(), again = !!slot;
+    ST.reading = cacheKey; // until it is here: a page stopped in a read says in which (wasm-build/stall-evidence.mjs)
     // Backlog 389: a miss right after the previous chunk of the same file is a sequential
     // walk; tell the worker which chunk comes next so it can prefetch it (URL sources only).
     const seq = S.lastMiss && S.lastMiss.key === cacheKey.slice(0, cacheKey.lastIndexOf(':')) && S.lastMiss.end === start;
@@ -1314,6 +1315,7 @@
       }
     }
     const waited = performance.now() - t0;
+    ST.reading = null;
     ST.misses++; ST.stallMs += waited;
     // WHICH FILE THE GAME WAITED ON (telemetry sfsSlow): a read over 50 ms went to the network,
     // not the persistent store, and the file says whether the warm-up should have had it.
