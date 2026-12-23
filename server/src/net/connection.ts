@@ -21,7 +21,7 @@ import type { Config } from '../config';
 import { isLoopback } from './http';
 import { remotePinDecision, type RemotePeers } from '../peers/remotepeer';
 import { validEmail, DEFAULT_CHARACTER_NAME, MAX_CHARACTERS, type AccountStore, type Account, type CharacterSummary } from '../core/accounts';
-import type { ContentGate, EngineGate } from '../core/manifest';
+import { EngineGate, type ContentGate } from '../core/manifest';
 import type { Player, Peer, Roster } from '../core/players';
 import { INPUT_DRIVING_MS, PEER_POSE_FRESH_MS } from '../core/players';
 import type { HookBus } from '../plugins/loader';
@@ -2589,7 +2589,9 @@ export class Connection implements Peer {
       ? { ok: true as const }
       : this.ctx.engine.check(msg.engineHash);
     if (!engineCheck.ok) {
-      this.refuseSetup('BAD_ENGINE', engineCheck.detail);
+      const no = EngineGate.refusal(msg.engineHash, engineCheck.detail);
+      if (no.code !== 'BAD_ENGINE') log('info', 'engine.old_tab_reloads', { got: msg.engineHash }); // finding 1497
+      this.refuseSetup(no.code, no.detail);
       return;
     }
     this.engineHeld = true;
