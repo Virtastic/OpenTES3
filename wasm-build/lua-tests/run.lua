@@ -3706,6 +3706,20 @@ do
   check('same journal: the engine keeps the stage the server never heard', engine.a == 20, 'engine a=' .. tostring(engine.a))
   check('...and it is sent again, with the quest the server lacks entirely', resent.a == 20 and resent.b == 5,
     'a=' .. tostring(resent.a) .. ' b=' .. tostring(resent.b))
+  -- Finding 1505: a stage written after the line had dropped, with the redial still to go through its states (each one resets).
+  q, e, engine = rig()
+  q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {}, epoch = 'c1:' })
+  q.reset() -- Reconnecting
+  q.onQuestUpdate('a', 20)
+  q.onQuestUpdate('c', 5)
+  engine.a, engine.c = 20, 5
+  q.reset(); q.reset(); q.reset() -- Connecting, HelloSent, Authing
+  from = #e.calls.events
+  q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {}, epoch = 'c1:' })
+  resent = {}
+  for _, b in ipairs(sent(e, from, 'JournalEntry')) do resent[b.questId] = b.index end
+  check('finding 1505: a stage written while the line was away is kept', engine.a == 20, 'engine a=' .. tostring(engine.a))
+  check('finding 1505: ...and said', resent.a == 20 and resent.c == 5, 'a=' .. tostring(resent.a) .. ' c=' .. tostring(resent.c))
   -- a new epoch is authoritative
   q, e, engine = rig()
   q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {}, epoch = 'c1:' })

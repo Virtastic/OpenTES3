@@ -2913,6 +2913,11 @@ function quests.reset()
         carry = { journal = journal, topics = knownTopics, epoch = syncEpoch, globals = globalsSeeded and globals or nil,
             unsent = globalQueued, scripts = reportedScripts, own = ownStage }
         globalQueue, globalQueued = {}, {}
+    elseif carry then
+        -- Finding 1505: a redial goes through several states and each of them resets. A stage written after the line had
+        -- dropped (a script's timer, the last click before the page paused) was forgotten at the next one, and the sync walked the engine back.
+        for q, i in pairs(pendingJournal) do carry.journal[q] = i end
+        for q, i in pairs(ownStage) do carry.own[q] = i end
     end
     syncEpoch = nil
     knownTopics = nil -- re-baseline on the next world; never replay a set across a switch
