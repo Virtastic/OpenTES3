@@ -35,6 +35,17 @@ test('s2205: always WebGL2, low and high, clear first and last, the weathers wit
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2205 | ${NAME} |`), 'a row in JOURNEY.md');
 });
 
+test('s2205: the two players stand apart, neither in the other\'s view', opts, async () => {
+  const { SPOTS, TIERS } = await import(FILE);
+  assert.deepEqual(Object.keys(SPOTS), TIERS);
+  const { low, high } = SPOTS;
+  assert.ok(Math.hypot(low.x - high.x, low.y - high.y) >= 100);
+  for (const [me, other] of [[low, high], [high, low]]) {
+    const off = (((Math.atan2(other.x - me.x, other.y - me.y) * 180) / Math.PI - me.yaw + 540) % 360) - 180;
+    assert.ok(Math.abs(off) > 65, `${off} degrees off the middle of the picture`);
+  }
+});
+
 test('s2205: greyer land is the world, grey or black without land is not, and a sky that never came is not judged', opts, async () => {
   const p = await import(FILE), fine = { draws: 900, refused: 0, codes: {} };
   const first = { band: p.bandOf(picture(houses)), gl: fine };
@@ -43,6 +54,7 @@ test('s2205: greyer land is the world, grey or black without land is not, and a 
   assert.equal(see((x, y) => 90 + houses(x, y) * 0.4), 'OK', 'the same land through fog');
   assert.equal(see(() => 128), 'FAIL', 'one grey');
   assert.equal(see(() => 0), 'FAIL', 'black');
+  for (const weather of ['ash', 'blizzard']) assert.equal(see(() => 128, { weather }), 'FAIL', weather);
   assert.equal(see((x, y) => 128 + ((x * 31 + y * 17) % 11)), 'FAIL', 'rain before a grey: textured, and not this street');
   assert.equal(see(houses, { gl: { draws: 900, refused: 700, codes: { '0x502': 700 } } }), 'FAIL', 'refused draws');
   assert.equal(see(houses, { gl: null }), 'FAIL', 'no draw seen');

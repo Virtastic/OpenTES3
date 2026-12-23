@@ -5,12 +5,13 @@
 // texture, and WebGL refuses such a draw.
 //
 // Two retail clients, tier low and tier high, ALWAYS on WebGL2 (launchClient renderer: 'webgl2', and the boot fails on another),
-// whatever HARNESS_RENDERER says. Both stand in Seyda Neen's street at noon (look-ab.mjs 'street') and get clear, rain, thunder,
-// ash, blizzard and clear again, each waited for (skyWeather). In each, for both:
+// whatever HARNESS_RENDERER says. At noon in Seyda Neen, low in look-ab.mjs 'street', high on the other bank of the stream (SPOTS),
+// both looking the same way: two players on one spot stand in each other's picture. They get clear, rain, thunder, ash, blizzard
+// and clear again, each waited for (skyWeather). In each, for both:
 //   the picture   wasm-build/harness-out/s2205/<tier>-<n>-<weather>.png; the band under the horizon and over the HUD (BAND) is
 //                 cut into tiles of 8 x 8: TEXTURED is the share that is not flat, LIKE how well the tiles' brightness follows
-//                 the first clear picture from the same spot. On older right pictures 0.81 to 0.86 and 0.96 to 0.97; on the
-//                 broken ones of s1481 0.02 to 0.40 and at most 0.42 (its other places, so LIKE is only a hint there);
+//                 the first clear picture from the same spot. Measured at 'street' on older right pictures: 0.86 clear, 0.84 and
+//                 0.97 rain, 0.82 and 0.96 thunder; none of ash or blizzard. TEXTURED on the broken ones of s1481: 0.02 to 0.40;
 //   the draws     for PROBE_MS every draw call is followed by gl.getError(): how many the browser refused, with which code, and
 //                 the fog (start, end, colour) of the programs that ran.
 // One line per tier and weather: OK, FAIL or NOT JUDGED (the weather never came). FAILS on any FAIL and on any NOT JUDGED.
@@ -40,8 +41,10 @@ export const TIERS = ['low', 'high'];
 export const WEATHERS = ['clear', 'rain', 'thunder', 'ash', 'blizzard', 'clear'];
 export const BAND = { x0: 0.05, x1: 0.95, y0: 0.5, y1: 0.78 };
 export const TILE = 8, FLAT = 1.5; // a tile is flat when its brightness spreads less than this (of 255)
-// A blizzard's fog is the thickest and no picture of it was measured: half of what the others must have.
-export const LEAST = { textured: 0.5, like: 0.7 }, LEAST_BLIZZARD = { textured: 0.25, like: 0.35 };
+// Ash and blizzard have the thickest fog, and no picture of either was measured: half of what the others must have.
+export const LEAST = { textured: 0.5, like: 0.7 }, LEAST_THICK = { textured: 0.25, like: 0.35 }, THICK = ['ash', 'blizzard'];
+// The other bank, in the retail files: the land is some 95 high there, and the nearest thing placed is a rock 670 units off, behind.
+export const SPOTS = { low: poseOf('street'), high: { ...poseOf('street'), spot: 'other-bank', x: -12288, y: -68864, z: 200 } };
 export const REFUSED_MAX = 0.02; // of the draws, over what the first clear sky had
 const PROBE_MS = 1000, ARRIVE_S = 150;
 
@@ -89,7 +92,7 @@ const share = (g) => (g?.draws > 0 ? g.refused / g.draws : 0);
  */
 export function judge({ weather, arrived, band, gl, first }) {
   if (!arrived) return { verdict: 'NOT JUDGED', why: ['the weather never came'], like: null };
-  const why = [], least = weather === 'blizzard' ? LEAST_BLIZZARD : LEAST;
+  const why = [], least = THICK.includes(weather) ? LEAST_THICK : LEAST;
   const like = first ? likeness(first.band.means, band.means) : null;
   if (band.textured < least.textured) why.push(`${Math.round(band.textured * 100)} % of the land's place is textured, ${Math.round(least.textured * 100)} at least`);
   if (like !== null && like < least.like) why.push(`it is not the picture of the clear sky (${like.toFixed(2)}, ${least.like} at least)`);
@@ -136,7 +139,6 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const out = join(ROOT, 'wasm-build', 'harness-out', 's2205'), plan = planOf(), failures = [], lines = [];
   mkdirSync(out, { recursive: true });
-  const street = poseOf('street');
   const clients = await Promise.all(TIERS.map(async (tier) => {
     const c = await bootClient(ctx, RENDERER, `weather-${tier}`, plan.query(tier), { newDocScript: `(${drawProbe})()` });
     const is = await c.eval('String((window.__omwTier||{}).tier||"")');
@@ -146,7 +148,7 @@ export default async function run(ctx) {
     await setupCamera(ctx, c);
     const pin = await pinViewDistance(ctx, c, { to: 'max' });
     if (!pin.ok) ctx.log(`  ${c.name}: ${pin.problem}`);
-    await reachPose(ctx, c, street);
+    await reachPose(ctx, c, SPOTS[tier]);
     return { tier, c, first: null };
   }));
   for (const [n, weather] of plan.weathers.entries()) {
@@ -156,7 +158,7 @@ export default async function run(ctx) {
       try {
         await force(c);
         const sky = await awaitSky(ctx, c, WEATHER[weather], { timeoutS: ARRIVE_S, reforce: () => force(c) });
-        await reachPose(ctx, c, street, { snap: false });
+        await reachPose(ctx, c, SPOTS[tier], { snap: false });
         await ctx.sleep(3000); // the particles and what the turn brought in
         const png = join(out, `${tier}-${n + 1}-${weather}.png`);
         await c.screenshot(png);
