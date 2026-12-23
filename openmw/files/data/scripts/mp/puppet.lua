@@ -1447,6 +1447,17 @@ return guard.script(waking({
             pcall(flinch.block)
             if type(data.snd) == 'string' then pcall(core.sound.playSound3d, data.snd, self) end
         end,
+        -- OT3-2680: a summoned creature came: the light around it, as summoning.cpp shows it. A body has no
+        -- animation to hang it on until it is in the scene (addVfx would throw later, unseen): asked again.
+        MP_Summoned = function(data)
+            local anim, n = require('openmw.animation'), type(data) == 'table' and data.n or 0
+            if anim.hasAnimation(self) then
+                local static = types.Static.record('VFX_Summon_Start')
+                if static then anim.addVfx(self, static.model) end
+            elseif n < 30 then
+                self:sendEvent('MP_Summoned', { n = n + 1 })
+            end
+        end,
         MP_CastFx = function(data)
             local anim = require('openmw.animation')
             -- Finding 534: the gesture the caster makes: on self, touch or target, by the first effect

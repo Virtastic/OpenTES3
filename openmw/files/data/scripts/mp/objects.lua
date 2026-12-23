@@ -2332,6 +2332,13 @@ local function dropStalePrev(cellKey)
     prevKept, prevDropped = 0, 0
 end
 
+-- OT3-2680: is this body a summoned creature on a player's screen? (effectfx.lua summonSet)
+function objects.isSummon(obj)
+    if mp.isSystem() then return false end
+    objects.summons = objects.summons or require('scripts.mp.effectfx').summonSet(core.getGMST)
+    return objects.summons[guard.rid(obj):lower()] == true
+end
+
 handlers.MP_ObjectPlace = function(data)
     if not data.netId or netToObj[data.netId] then return end -- own echo: already mapped
     if readopt(data) then return end -- OT3-611: the object we had before a reconnect
@@ -2363,6 +2370,8 @@ handlers.MP_ObjectPlace = function(data)
         netSpawned[obj.id] = true
         -- OT3-1477: puppeted now, not by the next attach sweep: a blow in between landed here.
         if deps.netActorPlacedFn then pcall(deps.netActorPlacedFn, obj, data.cellKey) end
+        -- OT3-2680: its flash of light, on its own body (puppet.lua), for who sees it come.
+        if not data.standing then pcall(function() if objects.isSummon(obj) then obj:sendEvent('MP_Summoned', {}) end end) end
         netActorCount = netActorCount + 1
         pcall(function() mp.set('netActors', tostring(netActorCount)) end) -- scenario mirror
         return
@@ -2412,6 +2421,14 @@ handlers.MP_ObjectDelete = function(data)
     if netId then
         netToObj[netId] = nil
         objIdToNet[obj.id] = nil
+    end
+    -- OT3-2680: ...and the flash where a summoned creature stood.
+    if netId and netSpawned[obj.id] then
+        pcall(function()
+            if not objects.isSummon(obj) then return end
+            local static = types.Static.record('VFX_Summon_End')
+            if static then world.vfx.spawn(static.model, obj.position) end
+        end)
     end
     retry.remove(obj) -- refused mid-teleport: disabled now (no pickup), removed next frames
 end
@@ -3141,6 +3158,7 @@ handlers.MP_WorldCellState = function(data)
         guard.entry('WorldCellState.placed', function()
             -- Finding 445: the peer's own named body, in a cell it takes again.
             local had = place.actor and place.netId and mp.isSystem() and netToObj[place.netId]
+            place.standing = true -- OT3-2680: it was here before us
             handlers.MP_ObjectPlace(place)
             if place.actor and place.netId then named[place.netId] = true end
             if had and deps.netActorHeldFn then deps.netActorHeldFn(had, place.netId, data.cellKey) end

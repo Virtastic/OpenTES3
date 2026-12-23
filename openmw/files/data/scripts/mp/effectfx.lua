@@ -195,4 +195,20 @@ function M.plan(relayed, onCopy, named, full, removed)
     return add, drop
 end
 
+-- OT3-2680: WHO IS A SUMMON. The engine flashes a light where a summoned creature comes and where it goes
+-- (summoning.cpp, Actors::cleanupSummonedCreature), and it does so on the peer, which has no screen; a client is
+-- only told of a creature placed and a creature gone. The creatures of the Summon effects have records of their own
+-- (the settings summoning.cpp reads): retail places them nowhere, in no levelled list and by no script.
+M.SUMMON_SETTINGS = { 'AncestralGhost', 'Bonelord', 'LeastBonewalker', 'CenturionSphere', 'Clannfear', 'Daedroth',
+    'Dremora', 'Fabricant', 'FlameAtronach', 'FrostAtronach', 'GoldenSaint', 'GreaterBonewalker', 'Hunger', 'Scamp',
+    'SkeletalMinion', 'StormAtronach', 'WingedTwilight', 'Creature01', 'Creature02', 'Creature03', 'Creature04', 'Creature05' }
+function M.summonSet(getGMST)
+    local set = {}
+    for _, name in ipairs(M.SUMMON_SETTINGS) do
+        local ok, id = pcall(getGMST, 'sMagic' .. name .. 'ID')
+        if ok and type(id) == 'string' and id ~= '' then set[id:lower()] = true end
+    end
+    return set
+end
+
 return M

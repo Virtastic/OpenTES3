@@ -37665,6 +37665,74 @@ do
   check('the engine has both calls', lb:find('api["takeLoadedCells"]', 1, true) ~= nil and lb:find('api["cellRecorded"]', 1, true) ~= nil)
 end
 
+-- ============================================================ OT3-2680: a summon's flash of light
+print('objects.lua / puppet.lua -- a summoned creature comes and goes in a flash of light (OT3-2680)')
+do
+  local function run(system)
+    package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.retry'] = nil, nil
+    stubs.install({ system = system })
+    local ty, W, core = package.loaded['openmw.types'], package.loaded['openmw.world'], package.loaded['openmw.core']
+    ty.Weapon = ty.Weapon or {}
+    ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    ty.Player.objectIsInstance = function() return false end
+    ty.Actor.objectIsInstance = function() return true end
+    ty.Static = { record = function(id) return { model = 'meshes/' .. id .. '.nif' } end }
+    local gmstWas, createWas, vfxWas = core.getGMST, W.createObject, W.vfx
+    core.getGMST = function(n) return ({ sMagicScampID = 'Scamp_Summon' })[n] end
+    local told, lights = {}, {}
+    W.vfx = { spawn = function(model, pos) lights[#lights + 1] = model .. '@' .. pos.x end }
+    W.createObject = function(rid)
+      local o = { id = 'b' .. rid .. #told, recordId = rid, enabled = true, count = 1, position = { x = 5, y = 0, z = 0 },
+        rotation = { getYaw = function() return 0 end } }
+      function o:isValid() return true end
+      function o:sendEvent(name) told[#told + 1] = name .. ' ' .. rid end
+      function o:teleport() end
+      function o:remove() end
+      return o
+    end
+    local cell = { isExterior = true, gridX = -3, gridY = -9, getAll = function() return {} end }
+    local objects = require('scripts.mp.objects')
+    objects.init({ playerFn = function() return { cell = cell, isValid = function() return true end } end,
+      ownCellKeyFn = function() return '-3,-9' end, noticeFn = function() end, ownIdFn = function() return 7 end,
+      placeholderItemFn = function() return nil end })
+    local function place(net, rid) return { netId = net, actor = true, recordId = rid, cellKey = '-3,-9', x = 5, y = 0, z = 0 } end
+    objects.handlers.MP_ObjectPlace(place(1, 'scamp_summon'))
+    objects.handlers.MP_ObjectPlace(place(2, 'mudcrab'))
+    objects.handlers.MP_WorldCellState({ cellKey = '-3,-9', placed = { place(3, 'scamp_summon') } })
+    objects.handlers.MP_ObjectDelete({ net = 1, cellKey = '-3,-9', byId = 9 })
+    objects.handlers.MP_ObjectDelete({ net = 2, cellKey = '-3,-9', byId = 9 })
+    core.getGMST, W.createObject, W.vfx = gmstWas, createWas, vfxWas
+    package.loaded['scripts.mp.objects'] = nil
+    return table.concat(told, ', '), table.concat(lights, ', ')
+  end
+  local came, went = run(false)
+  check('OT3-2680: a summon that comes is lit, a mudcrab and a summon that stood here before us are not', came == 'MP_Summoned scamp_summon', came)
+  check('OT3-2680: ...and one light where it stood when it goes', went == 'meshes/VFX_Summon_End.nif@5', went)
+  came, went = run(true)
+  check('OT3-2680: control: the peer, which shows nothing, does neither', came == '' and went == '', came .. ' / ' .. went)
+  -- The body's own half.
+  local src = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+  local a = src:find('\n        MP_Summoned = function(data)', 1, true)
+  local b = a and src:find('\n        end,\n', a, true)
+  local chunk = b and loadstring('return { ' .. src:sub(a, b) .. '\n        end }')
+  check('OT3-2680: the handler is where this test expects it', chunk ~= nil)
+  if chunk then
+    local ready, lit, again = false, {}, {}
+    setfenv(chunk, setmetatable({ self = { sendEvent = function(_, _, d) again[#again + 1] = d end },
+      types = { Static = { record = function(id) return { model = id } end } },
+      require = function() return { hasAnimation = function() return ready end, addVfx = function(_, m) lit[#lit + 1] = m end } end }, { __index = _G }))
+    local h = chunk()
+    h.MP_Summoned({})
+    check('OT3-2680: a body not in the scene yet asks again', #lit == 0 and #again == 1 and again[1].n == 1)
+    ready = true
+    h.MP_Summoned(again[1])
+    check('OT3-2680: ...and is lit once it is', table.concat(lit, ',') == 'VFX_Summon_Start' and #again == 1, table.concat(lit, ','))
+    ready = false
+    h.MP_Summoned({ n = 30 })
+    check('OT3-2680: ...and gives up after 30 frames', #again == 1)
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
