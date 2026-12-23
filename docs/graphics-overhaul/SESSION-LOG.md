@@ -3617,3 +3617,10 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Pictures `lowfog`:** no for Christmas, against my earlier yes. **`cloudyday`:** `daycolour` a yes in cloudy weather, high and medium.
 - **Corrected:** shared lightning (OT3-1693) was never merged; `476509f45` holds only the draft.
 - **Still open:** `roughsea`, `s2226`, and the five dives on the final build against 33, 48, 24.
+
+## 2026-12-23, 19:25 UTC: pass 361, the expansions, closed early for the release (branch ot3-fan-gfx1065-p348)
+
+- **New:** [`expansions-solstheim-mournhold.md`](expansions-solstheim-mournhold.md). Snow at noon burns to white on low and on laptops (seen), its mend `suncap` is ready as a page diff. Mournhold's five open places run the whole outdoors except haze, the sky in the water and the merging of buildings (read; there is no picture).
+- **Not done, on purpose:** the cell reader and the count of pieces were taken out of the queue; the Clockwork City, the caves and the glacier wait for January.
+- **Pictures:** `roughsea` yes on high and medium in an ash storm; `laptopcap` yes; `shadowedge` (s2226) shows the edge jumping back, as before finding 2162, which this build does not have.
+- **From now on only the look of the release:** s2226 and the dives on the final build, `claims-sheet.md`, and one page of what a player sees on each setting.

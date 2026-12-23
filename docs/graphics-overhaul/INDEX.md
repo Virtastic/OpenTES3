@@ -9,6 +9,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 **What most laptops really get (high with limits, not medium), who lands on which tier, and the numbers worth changing: [`what-most-laptops-get.md`](what-most-laptops-get.md)** (pass 359).
 
+**Solstheim and Mournhold, what is new (closed early for the release): [`expansions-solstheim-mournhold.md`](expansions-solstheim-mournhold.md)** (pass 361).
 **Rain, thunder, ash and blight on those laptops, with friends, and what to mend first in January: [`weather-on-most-laptops.md`](weather-on-most-laptops.md)** (pass 360).
 
 **What of it we may say to players, with a picture or a number behind each line, and where the original still looks better: [`claims-sheet.md`](claims-sheet.md)** (15:10 UTC, builds up to `1152f3dc`).
