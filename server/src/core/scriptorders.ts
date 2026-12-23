@@ -287,6 +287,8 @@ export class ScriptOrders {
    *  seventh in a minute was dropped, and the script waited for an arrival nobody had been sent to. */
   static MAX_AI_PER_REF_PER_MIN = 30;
   static MAX_PER_CHAR_PER_MIN = 60;
+  /** Finding 1326: a clan vampire is given seven spells in one frame, and Ashmelech has ten vampires. */
+  static MAX_SPELLS_PER_CHAR_PER_MIN = 120;
   static ORDER_DEFER_STEP_MS = 2_000;
   static ORDER_DEFER_MAX_MS = 120_000;
   static RETURN_SETTLE_MS = 500;
@@ -344,6 +346,17 @@ export class ScriptOrders {
     return true;
   }
 
+  /** What one order counts against: per actor and kind, and per character. Finding 1326: a spell counts per SPELL and in an
+   *  allowance of its own. The seventh of a clan vampire's seven was dropped, and in a full lair the spells used up the
+   *  player's minute, so the last vampires got none, nor the SetFight that sets them on an intruder. */
+  private static buckets(charId: string, refKey: string, kind: string, args: Record<string, unknown>): { ref: string; char: string; charMax: number } {
+    const own = kind === 'stat' && typeof args.stat === 'string' ? `stat:${args.stat}`
+      : kind === 'spell' ? `spell:${String(args.spell).toLowerCase()}` : kind;
+    return { ref: `k|${charId}|${refKey}|${own}`,
+      // Finding 1572: four spriggans rising twice are 50 resistance orders in a minute; they never cost a Resurrect its place.
+      char: `${kind === 'spell' ? 's' : isResist(kind, args.stat) ? 'r' : 'p'}|${charId}`,
+      charMax: kind === 'spell' ? ScriptOrders.MAX_SPELLS_PER_CHAR_PER_MIN : ScriptOrders.MAX_PER_CHAR_PER_MIN };
+  }
   private static perRef(kind: string): number { return kind === 'ai' ? ScriptOrders.MAX_AI_PER_REF_PER_MIN : ScriptOrders.MAX_PER_REF_KIND_PER_MIN; }
 
   /** The number of the same order inside the window, or undefined. */
@@ -378,7 +391,7 @@ export class ScriptOrders {
   }
 
   /** Finding 634: send the order `playerId` went back to, once it has settled and the minute allows. */
-  private settle(playerId: number, o: OrderInput, key: string, rateKey: string): void {
+  private settle(playerId: number, o: OrderInput, key: string, rate: { ref: string; char: string; charMax: number }): void {
     this.stopReturning(key);
     const since = this.now();
     const step = (): void => {
@@ -387,7 +400,7 @@ export class ScriptOrders {
       if (!player) return;
       const at = this.now();
       const full = (k: string, max: number) => (this.rates.get(k) ?? []).filter((t) => at - t < 60_000).length >= max;
-      if ((full(rateKey, ScriptOrders.perRef(o.kind)) || full(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN))
+      if ((full(rate.ref, ScriptOrders.perRef(o.kind)) || full(rate.char, rate.charMax))
         && at - since < ScriptOrders.ORDER_DEFER_MAX_MS) { arm(); return; }
       this.handle(player, o, true).catch((err) => log('error', 'world.script_order_settle_failed', { from: player.name, key: o.ref.key, error: String(err) }));
     };
@@ -509,7 +522,7 @@ export class ScriptOrders {
     // holder session, so a restarted peer's fresh actor takes it again).
     const wkey = kind === 'werewolf' ? `${holder.id}|${vphase ?? ''}|${ref.key}` : undefined;
     if (wkey !== undefined && this.werewolf.get(wkey) === args.on) return drop('idempotent');
-    const at = this.now();
+    const at = this.now(), rate = ScriptOrders.buckets(String(player.charId), ref.key, kind, args);
     // Finding 625: hostile to the reporter, so it is an order about them too.
     const turnsHostile = kind === 'aisetting' && args.setting === 'fight' && args.op === 'set' && vphase === undefined
       && (args.value as number) >= HOSTILE_FIGHT && (this.deps.sharedFight?.(ref.key) ?? 0) < HOSTILE_FIGHT;
@@ -535,7 +548,7 @@ export class ScriptOrders {
       }
       if (mine !== undefined || anyone !== undefined) {
         this.remember(mineKey, at);
-        this.settle(player.id, o, askKey, `k|${player.charId}|${ref.key}|${kind}`);
+        this.settle(player.id, o, askKey, rate);
         return this.count(kind, 'deferred');
       }
     } else if (kind !== 'combat' && appliedKey !== undefined && this.applied.get(appliedKey) === sig) {
@@ -546,10 +559,7 @@ export class ScriptOrders {
     // Karrod in one frame (Short Blade, Block, Medium Armor, Strength, Speed, Health, Fatigue) and
     // the duel's end seven more: one bucket of six for the kind dropped the seventh (`rate`), so the
     // paid-for Karrod kept his Fatigue and the restore lost a stat. The per-character bound stands.
-    const rateKind = kind === 'stat' && typeof args.stat === 'string' ? `stat:${args.stat}` : kind;
-    if (!this.withinRate(`k|${player.charId}|${ref.key}|${rateKind}`, ScriptOrders.perRef(kind), at)
-      // Finding 1572: four spriggans rising twice are 50 of these in a minute; they never cost a Resurrect its place.
-      || !this.withinRate(`${isResist(kind, args.stat) ? 'r' : 'p'}|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
+    if (!this.withinRate(rate.ref, ScriptOrders.perRef(kind), at) || !this.withinRate(rate.char, rate.charMax, at)) return drop('rate');
     if (wkey !== undefined) {
       if (this.werewolf.size >= ScriptOrders.MAX_REMEMBERED && !this.werewolf.has(wkey)) this.werewolf.clear();
       this.werewolf.set(wkey, args.on === true);
