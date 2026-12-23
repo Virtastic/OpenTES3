@@ -41,6 +41,8 @@ const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 export default async function run(ctx) {
   const [f, w] = await Promise.all([ctx.launchClient('s2987f', '', BOOT), ctx.launchClient('s2987w', '', BOOT)]);
   for (const c of [f, w]) await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 300_000, `${c.name} is settled`);
+  // The welcome panel of a fresh character lies over the game, and W's screen is judged by eye.
+  for (const c of [f, w]) await c.dismissTour(15_000).catch((e) => ctx.log(`${c.name}: the welcome panel may cover the pictures: ${e.message}`));
   const idF = String(await f.eval('window.omw.state.playerId'));
   const row = `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(idF)}]||{})`;
 
