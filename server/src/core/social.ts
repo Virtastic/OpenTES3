@@ -148,6 +148,10 @@ const ARREST_HOLD_MS = 120_000;
 export const PARTY_MAX = 6;
 /** OT3-73: how many looking-for-group players the party finder lists. */
 const FINDER_MAX = 10;
+/** Finding 1885: how long a paid ride that never arrived is kept, and how long after a join its place is looked at
+ *  (a page that made the trip on a dead line says so in its first seconds, finding 1441). */
+export const RIDE_KEPT_MS = 10 * 60_000;
+export const RIDE_LOOK_MS = 8_000;
 /** OT3-79: how long a "follow the leader?" prompt stays answerable. */
 export const FOLLOW_TTL_MS = 60_000;
 /** OT3-579: a PartyTravel is believed only this soon after the leader's accepted cell change. */
@@ -662,6 +666,7 @@ export class Social {
       this.sendFriendList(player);
       this.drainInvites(player);
       this.offerAgain(player);
+      this.lookForRide(player);
       this.pushParty(acct);
       this.sendFellowshipState(acct); // OT3-650
       return; // no PresenceUpdate at all — they were never shown offline
@@ -670,6 +675,7 @@ export class Social {
     // Anything sent to them while they were in another world (or offline) arrives now.
     this.drainInvites(player);
     this.offerAgain(player);
+    this.lookForRide(player);
     // The party is persisted, so a reconnect lands straight back in it; the rest of the
     // party is re-pushed too so they see this member come online.
     this.pushParty(acct);
@@ -712,6 +718,8 @@ export class Social {
     this.stopped = true;
     for (const t of this.offlineTimers.values()) clearTimeout(t);
     this.offlineTimers.clear();
+    for (const t of this.rideTimers.values()) clearTimeout(t);
+    this.rideTimers.clear();
   }
 
   // ------------------------------------------------------------------- friends
@@ -1532,6 +1540,8 @@ export class Social {
    *  chargen cells with no party gets the finder pushed once, flagged as a nudge so the
    *  overlay opens it; it is the "you are free now, go find people" moment. */
   onCellChange(player: Player, from: string | undefined, to: string): void {
+    const ride = this.rides.get(player.accountKey); // finding 1885: they arrived
+    if (ride && ride.charId === player.charId && this.rodeTo(ride.dest.cellKey, to)) this.rides.delete(player.accountKey);
     // OT3-667: the travel a PartyTravel announced a frame early has now really happened (see
     // partyTravel): the accepted change out of the cell it named, soon enough after the claim.
     const claim = player.travelClaim;
@@ -1629,6 +1639,40 @@ export class Social {
   /** `dest`: where the leader's trip set them down (finding 151); absent for a summon. */
   private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true; hours?: number;
     dest?: { cellKey: string; x: number; y: number; z: number } }>();
+  /** Finding 1885: rides said yes to (and paid) whose arrival has not been seen. The page is told once where to go: on
+   *  a line that dies there it never hears it, and the fare is gone with the ride. */
+  private rides = new Map<AccountKey, { charId: string; leader: AccountKey; until: number; hours?: number;
+    dest: { cellKey: string; x: number; y: number; z: number } }>();
+  private readonly rideTimers = new Map<AccountKey, ReturnType<typeof setTimeout>>();
+
+  /** There, or set down just over the edge of that cell. */
+  private rodeTo(dest: string, cellKey: string | undefined): boolean {
+    return cellKey !== undefined && (cellKey.toLowerCase() === dest.toLowerCase() || cellsVisible(cellKey, dest));
+  }
+
+  /** Finding 1885: back on the line, and a moment later still not where the ride went: it is offered again, for
+   *  nothing. Not made at once: a page that did ride says so in its first seconds (finding 1441). */
+  private lookForRide(player: Player): void {
+    const acct = player.accountKey;
+    clearTimeout(this.rideTimers.get(acct));
+    this.rideTimers.delete(acct);
+    if (!this.rides.has(acct)) return;
+    const timer = guardedTimeout('ride_lost', () => {
+      this.rideTimers.delete(acct);
+      const ride = this.rides.get(acct), p = this.onlinePlayer(acct);
+      if (!ride || !p) return; // arrived, or gone again: the next join looks
+      if (ride.until < this.d.now()) { this.rides.delete(acct); return; }
+      if (p.charId !== ride.charId || this.follows.has(acct)) return;
+      this.rides.delete(acct);
+      if (this.rodeTo(ride.dest.cellKey, p.cellKey)) return;
+      this.follows.set(acct, { leader: ride.leader, fare: 0, expires: this.d.now() + FOLLOW_TTL_MS, dest: ride.dest,
+        ...(ride.hours ? { hours: ride.hours } : {}) });
+      log('info', 'social.ride_again', { acct, cellKey: ride.dest.cellKey });
+      this.offerAgain(p);
+    }, RIDE_LOOK_MS);
+    timer.unref?.();
+    this.rideTimers.set(acct, timer);
+  }
   private readonly lastSummonAt = new Map<AccountKey, number>();
 
   /** The leader took a travel service out of `from`. Members standing in that cell (or one
@@ -1723,6 +1767,11 @@ export class Social {
     if (fare > 0 && this.d.chargeGold) {
       if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return later('cannot_afford');
       paid = fare; fare = 0;
+    }
+    // Finding 1885: kept until they are seen to arrive (onCellChange). A free summon is asked for again instead.
+    if (offer.dest || paid > 0) {
+      this.rides.set(me, { charId: player.charId, leader: leaderAcct, until: this.d.now() + RIDE_KEPT_MS, dest: land,
+        ...(offer.hours && !offer.summon ? { hours: offer.hours } : {}) });
     }
     // The teleport this asks for is explained (#361), only as a landing on that spot.
     player.serverMove = { ...land, at: Date.now() };

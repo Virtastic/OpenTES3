@@ -6,7 +6,7 @@
 import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FOLLOW_TTL_MS, Social } from '../src/core/social';
+import { FOLLOW_TTL_MS, RIDE_KEPT_MS, RIDE_LOOK_MS, Social } from '../src/core/social';
 import { SocialStore } from '../src/core/socialstore';
 import type { Player, Roster } from '../src/core/players';
 
@@ -22,7 +22,7 @@ function trip(summon: { enabled: boolean } = { enabled: false }) {
   const purse = { gold: 1000 };
   const add = (acct: string): Player => {
     const p = {
-      id: players.size + 1, name: acct, accountKey: acct, inWorld: true, cellKey: HOME, pose: { x: 0, y: 0, z: 0 },
+      id: players.size + 1, charId: `c-${acct}`, name: acct, accountKey: acct, inWorld: true, cellKey: HOME, pose: { x: 0, y: 0, z: 0 },
       peer: { sendEvent: (name: string, b: Record<string, unknown>) => { sent.push({ to: acct, name, body: unwire(social, b) as Record<string, unknown> }); } },
     } as unknown as Player;
     players.set(acct, p);
@@ -139,4 +139,64 @@ test('finding 1884: a summon still needs the one who asked', () => {
   assert.equal(w.social.partyFollow(w.friend, 'lead'), 'not_online');
   assert.equal(w.purse.gold, 1000);
   w.done();
+});
+
+// Finding 1885: the server took the fare and sent the ride once; a line that died before the arrival lost both.
+const lineBack = (t: { mock: { timers: { tick(ms: number): void } } }, w: ReturnType<typeof trip>) => {
+  w.social.onLeave(w.friend);
+  w.clock.now += 20_000;
+  w.social.onJoin(w.friend);
+  w.clock.now += RIDE_LOOK_MS;
+  t.mock.timers.tick(RIDE_LOOK_MS);
+};
+const arrive = (w: ReturnType<typeof trip>) => {
+  Object.assign(w.friend, { prevCellKey: HOME, cellKey: FAR });
+  w.social.onCellChange(w.friend, HOME, FAR);
+};
+
+test('finding 1885: a ride paid for and lost with the line is offered again, for nothing, and once', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = trip();
+  w.clock.now += FOLLOW_TTL_MS - 1000; // a late yes: the first card is long out when the line is back
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+  lineBack(t, w);
+  assert.equal(w.cards().length, 2, 'the card is back');
+  assert.equal(w.cards()[1]?.fare, 0);
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+  assert.deepEqual([w.go().length, w.go()[1]?.cellKey, w.go()[1]?.x, w.purse.gold], [2, FAR, 10, 986], 'the same landing, paid once');
+  lineBack(t, w);
+  assert.equal(w.cards().length, 3, 'lost a second time: still theirs');
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+  arrive(w);
+  lineBack(t, w);
+  assert.equal(w.cards().length, 3, 'taken: over');
+  w.done();
+});
+
+test('finding 1885: whoever arrived after all is offered nothing', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = trip();
+  assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+  w.social.onLeave(w.friend);
+  w.social.onJoin(w.friend);
+  arrive(w); // the page had taken them there already and says so now (finding 1441)
+  t.mock.timers.tick(RIDE_LOOK_MS);
+  assert.equal(w.cards().length, 1);
+  w.done();
+});
+
+test('finding 1885: not after a while, not for another character, not after leaving the party', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const [what, undo] of [
+    ['a while', (w: ReturnType<typeof trip>) => { w.clock.now += RIDE_KEPT_MS; }],
+    ['another character', (w: ReturnType<typeof trip>) => { w.friend.charId = 'other'; }],
+    ['another party', (w: ReturnType<typeof trip>) => { w.social.partyLeave('friend'); }],
+  ] as const) {
+    const w = trip();
+    assert.equal(w.social.partyFollow(w.friend, 'lead'), 'ok');
+    undo(w);
+    lineBack(t, w);
+    assert.equal(w.cards().length, 1, what);
+    w.done();
+  }
 });
