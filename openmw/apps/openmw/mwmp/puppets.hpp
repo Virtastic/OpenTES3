@@ -267,6 +267,10 @@ namespace MWMP
     void setAvatarKey(ESM::RefNum avatar, const std::string& character);
     /** Finding 1131, client: the server's id of the character played here (empty: none). */
     void setOwnCharacter(const std::string& character);
+    /** Finding 1525: the server's clock now, in ms (each pong; the page and the sim peer). */
+    void setServerClock(double ms);
+    /** The five-second roll of an observer of this record (steadyroll.hpp), -1 while no server told its clock. */
+    int sharedAwarenessRoll(std::string_view observerRecord);
     /** The server's id of the character this body is: an avatar's on the sim peer, our own for the
      *  local player; empty for everybody else, and before the server named one. */
     std::string characterOf(ESM::RefNum actor, bool localPlayer);

@@ -4,6 +4,7 @@
 #define OPENMW_MWMP_STEADYROLL_H
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 // Finding 1131: ONE ROLL FOR TWO ENGINES, pure (no engine headers), so the host compiler tests it
@@ -49,6 +50,16 @@ namespace MWMP
     inline bool keepsRoll(bool player, bool applied, float last)
     {
         return player && applied && last > 0.f;
+    }
+
+    /// Finding 1525: whether somebody notices a sneaking player hangs on a roll they keep for five seconds. The page rolled
+    /// for its sneak sign, the sim peer for the blow and for who attacks: the sign said hidden and the blow from behind was
+    /// an ordinary one. The roll (0 to 99) is taken from who looks and the server's clock instead, the same on every engine;
+    /// the five seconds begin at another moment for each kind of observer.
+    inline int awarenessRoll(std::string_view observer, std::int64_t serverMs)
+    {
+        const auto phase = static_cast<std::int64_t>(steadyRoll("phase", observer, 0, 0.f, 4999.f));
+        return static_cast<int>(steadyRoll(std::to_string((serverMs + phase) / 5000), observer, 1, 0.f, 99.f));
     }
 }
 

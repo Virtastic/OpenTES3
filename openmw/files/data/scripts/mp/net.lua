@@ -905,6 +905,9 @@ dispatch.SessionPong = function(msg)
     net.rttMs = math.max(0, math.floor(endMs - sentMs + 0.5))
     net.rttSeq = (net.rttSeq or 0) + 1 -- counts the samples taken (OT3-764's tests read it)
     mp.set('rttMs', tostring(net.rttMs))
+    -- Finding 1525: the server's clock now: what it said, half the way back, and the wait since the pong arrived.
+    local at = tonumber(msg.serverTime)
+    if at and mp.setServerClock then pcall(mp.setServerClock, at + net.rttMs / 2 + math.max(0, core.getRealTime() * 1000 - endMs)) end
 end
 
 -- Disconnect codes that describe the SERVER's situation rather than a verdict on this client.

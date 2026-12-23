@@ -30386,6 +30386,17 @@ do
   pongNow(sent)
   check('OT3-764: with the arrival stamp the sample is the network time (42 ms), not 342', net.rttMs == 42 and net.rttSeq == seqA + 1, tostring(net.rttMs))
   check('OT3-764: ...mirrored for the harness as omw.state.rttMs (what s932 reads)', e.calls.testSet['rttMs'] == '42')
+  do -- Finding 1525: the server's clock, for the roll the page and the sim peer share.
+    local told
+    e.mp.setServerClock = function(ms) told = ms end
+    e.advance(3); net.tick(); local at = lastPingAt()
+    stamps[1] = { arrivalMs = at + 42, waitMs = 8 }
+    e.advance(0.3)
+    net.onJson(json.encode({ t = 'SessionPong', clientTime = at, serverTime = 1700000000000 }))
+    -- 21 ms back, and the 258 ms the pong lay there before this frame.
+    check('finding 1525: a pong tells the engine what the server\'s clock says now', told and math.abs(told - (1700000000000 + 21 + 258)) < 2, tostring(told))
+    seqA = seqA + 1
+  end
   -- A pong stamped after a long frame (its callback waited up to 200 ms) is dropped...
   e.advance(3); net.tick(); sent = lastPingAt()
   stamps[1] = { arrivalMs = sent + 260, waitMs = 200 }

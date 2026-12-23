@@ -2024,7 +2024,11 @@ namespace MWMechanics
 
         float target = x - y;
         if (useCache)
-            return observerStats.getAwarenessRoll() >= target;
+        {
+            // Finding 1525: in a multiplayer session the page and the sim peer use one roll.
+            const int shared = MWMP::sharedAwarenessRoll(observer.getCellRef().getRefId().toString());
+            return (shared >= 0 ? shared : observerStats.getAwarenessRoll()) >= target;
+        }
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         return Misc::Rng::roll0to99(prng) >= target;
     }

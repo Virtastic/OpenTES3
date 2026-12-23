@@ -9,6 +9,7 @@
 #include "pagefight.hpp" // finding 1433
 #include "personaldisposition.hpp"
 #include "roomexit.hpp"
+#include "steadyroll.hpp" // finding 1525
 #include "viewhold.hpp"
 
 #include <algorithm>
@@ -786,6 +787,36 @@ namespace MWMP
     void setOwnCharacter(const std::string& character)
     {
         ownCharacter() = character;
+    }
+
+    namespace
+    {
+        struct ServerClock // finding 1525
+        {
+            bool mKnown = false;
+            double mMs = 0;
+            std::chrono::steady_clock::time_point mAt;
+        };
+
+        ServerClock& serverClock()
+        {
+            static ServerClock sClock;
+            return sClock;
+        }
+    }
+
+    void setServerClock(double ms)
+    {
+        serverClock() = { true, ms, std::chrono::steady_clock::now() };
+    }
+
+    int sharedAwarenessRoll(std::string_view observerRecord)
+    {
+        const ServerClock& clock = serverClock();
+        if (!clock.mKnown)
+            return -1;
+        const std::chrono::duration<double, std::milli> since = std::chrono::steady_clock::now() - clock.mAt;
+        return awarenessRoll(observerRecord, static_cast<std::int64_t>(clock.mMs + since.count()));
     }
 
     std::string characterOf(ESM::RefNum actor, bool localPlayer)
