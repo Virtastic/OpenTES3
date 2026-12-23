@@ -48,3 +48,20 @@ test('2106: the movie has the keys on every tick, before the input is read: Esca
   const tick = wm.slice(wm.indexOf('void WindowManager::updateVideoPlayback('), wm.indexOf('void WindowManager::sizeVideo('));
   srcMatch(tick, /if \(MyGUI::InputManager::getInstance\(\)\.getKeyFocusWidget\(\) != mVideoWidget\)\s*setKeyFocusWidget\(mVideoWidget\);\s*MWBase::Environment::get\(\)\.getInputManager\(\)->update\(dt, true, false\);/);
 });
+
+test('2107: a movie starts when the frame that asked for it is done: nothing of that frame runs over it', { skip }, () => {
+  const wm = readFileSync(at('mwgui/windowmanagerimp.cpp'), 'utf8');
+  const ask = wm.slice(wm.indexOf('void WindowManager::playVideo('), wm.indexOf('void WindowManager::startWaitingVideo()'));
+  assert.ok(ask.length > 100 && ask.length < 3_000, 'the asking and the starting are two functions');
+  srcMatch(ask, /#ifdef __EMSCRIPTEN__[\s\S]*mVideoWaiting = WaitingVideo\{/);
+  for (const early of ['enableScene(', 'pauseSounds(', 'setKeyFocusWidget(', 'mVideoWidget->playVideo(']) assert.ok(!ask.includes(early), `${early} must wait for the end of the frame`);
+  const start = wm.slice(wm.indexOf('void WindowManager::startWaitingVideo()'), wm.indexOf('void WindowManager::updateVideoPlayback('));
+  srcMatch(start, /if \(!mVideoWaiting\)\s*return;[\s\S]*mVideoWaiting\.reset\(\);[\s\S]*mVideoWidget->playVideo\([\s\S]*enableScene\(false\);[\s\S]*pauseSounds\(/);
+  const tick = wm.slice(wm.indexOf('void WindowManager::updateVideoPlayback('), wm.indexOf('void WindowManager::sizeVideo('));
+  assert.ok(tick.indexOf('startWaitingVideo();') > 0 && tick.indexOf('startWaitingVideo();') < tick.indexOf('mVideoWidget->update()'), 'a movie asked for outside a frame starts on its first tick');
+  const engine = readFileSync(at('engine.cpp'), 'utf8');
+  const frame = engine.slice(engine.indexOf('bool OMW::Engine::frame('));
+  const from = frame.indexOf('mGuiWindowManager->startWaitingVideo();');
+  assert.ok(from > frame.indexOf('mGuiWindowManager->update(frametime);') && from > frame.indexOf('"Error in frame: "'), 'after the frame\'s work, also when it failed');
+  assert.ok(from < frame.indexOf('mStereoManager->updateSettings('), 'before anything is drawn');
+});

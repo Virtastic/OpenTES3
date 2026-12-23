@@ -2273,6 +2273,29 @@ namespace MWGui
 
     void WindowManager::playVideo(std::string_view name, bool allowSkipping, bool overrideSounds)
     {
+#ifdef __EMSCRIPTEN__
+        // Finding 2107: the desktop stops here until the movie is over. The browser cannot, so whatever the frame still does
+        // came on top of a movie already running: a teleport loaded behind a black screen, the werewolf's change
+        // switched the world behind it on again, and a sound begun after it was heard over it. The movie is only
+        // noted here. Engine::frame starts it when the rest of the frame is done, before anything is drawn.
+        mVideoWaiting = WaitingVideo{ std::string{ name }, allowSkipping, overrideSounds };
+        mVideoPlaying = true;
+        // The page's loading screen covers the canvas until the multiplayer join settles, and the
+        // new-game intro plays before that: a minute of "Loading" over a movie nobody saw (prod
+        // 2026-10-21). The page steps aside while this is set (index.html __omwLoading).
+        EM_ASM({ Module.__omwVideo = 1; });
+    }
+
+    void WindowManager::startWaitingVideo()
+    {
+        if (!mVideoWaiting)
+            return;
+        const WaitingVideo waiting = std::move(*mVideoWaiting);
+        mVideoWaiting.reset();
+        const std::string& name = waiting.mName;
+        const bool allowSkipping = waiting.mAllowSkipping;
+        const bool overrideSounds = waiting.mOverrideSounds;
+#endif
         mVideoWidget->playVideo("video\\" + std::string{ name });
 
         mVideoWidget->eventKeyButtonPressed.clear();
@@ -2322,11 +2345,6 @@ namespace MWGui
         // thread (the render loop is driven externally by the JS frame pump). Save the
         // restore-state and return; Engine::frame() calls updateVideoPlayback() every tick
         // until the video finishes, then teardown runs there.
-        mVideoPlaying = true;
-        // The page's loading screen covers the canvas until the multiplayer join settles, and the
-        // new-game intro plays before that: a minute of "Loading" over a movie nobody saw (prod
-        // 2026-10-21). The page steps aside while this is set (index.html __omwLoading).
-        EM_ASM({ Module.__omwVideo = 1; });
         mVideoOldKeyFocus = oldKeyFocus;
         mVideoCursorWasVisible = cursorWasVisible;
         return;
@@ -2382,6 +2400,8 @@ namespace MWGui
     {
         if (!mVideoPlaying)
             return;
+
+        startWaitingVideo(); // one asked for outside a frame (the boot's logos, a new game at the start)
 
         // Finding 2106: a script starts its movie in the middle of a frame, and the rest of that frame still runs here:
         // KeyboardNavigation::onFrame took the keys away again (or gave them back to a button of the window behind), so

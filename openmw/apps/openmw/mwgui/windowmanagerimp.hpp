@@ -41,6 +41,8 @@
 #include <MyGUI_KeyCode.h>
 #include <MyGUI_Types.h>
 #include <filesystem>
+#include <optional>
+#include <string>
 
 namespace MyGUI
 {
@@ -146,13 +148,15 @@ namespace MWGui
 
         /// @note This method will block until the video finishes playing
         /// (and will continually update the window while doing so).
-        /// Under emscripten it instead starts playback and returns immediately;
-        /// the engine frame loop drives updateVideoPlayback() until the video ends.
+        /// Under emscripten it only notes the video and returns: startWaitingVideo() starts it
+        /// at the end of the frame, and the frame loop drives updateVideoPlayback() until it ends.
         void playVideo(std::string_view name, bool allowSkipping, bool overrideSounds = true) override;
 
 #ifdef __EMSCRIPTEN__
-        /// Cooperative video playback (see playVideo): is a video currently up?
+        /// Cooperative video playback (see playVideo): is a video up, or about to start?
         bool isPlayingVideo() const { return mVideoPlaying; }
+        /// Starts the video playVideo noted, if there is one (finding 2107). Engine::frame calls it after the frame's work.
+        void startWaitingVideo();
         /// One frame of cooperative video playback: input + video decode + teardown when done.
         void updateVideoPlayback(float dt);
 #endif
@@ -507,6 +511,13 @@ namespace MWGui
         VideoWidget* mVideoWidget;
 #ifdef __EMSCRIPTEN__
         // Cooperative-playback state saved by playVideo for the teardown in updateVideoPlayback.
+        struct WaitingVideo
+        {
+            std::string mName;
+            bool mAllowSkipping;
+            bool mOverrideSounds;
+        };
+        std::optional<WaitingVideo> mVideoWaiting;
         bool mVideoPlaying = false;
         MyGUI::Widget* mVideoOldKeyFocus = nullptr;
         bool mVideoCursorWasVisible = false;

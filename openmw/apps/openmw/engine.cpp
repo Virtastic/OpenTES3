@@ -501,6 +501,12 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         Log(Debug::Error) << "Error in frame: " << e.what();
     }
 
+#ifdef __EMSCRIPTEN__
+    // Finding 2107: a movie asked for in this frame starts now, after everything the frame did beside it.
+    if (mGuiWindowManager != nullptr)
+        mGuiWindowManager->startWaitingVideo();
+#endif
+
     const bool reportResource = stats->collectStats("resource");
 
     if (reportResource)
