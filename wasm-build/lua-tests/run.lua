@@ -4041,7 +4041,7 @@ do
   local g = globalSrc()
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('player.lua reports a Dialogue window that opened without an activation (mpDialogueForced)',
-    pl:find("data.newMode == 'Dialogue' and not talking(data.oldMode) and data.arg", 1, true) ~= nil
+    pl:find("data.newMode == 'Dialogue' and (another or not talking(data.oldMode)) and data.arg", 1, true) ~= nil
     and pl:find("core.sendGlobalEvent('mpDialogueForced', { target = data.arg })", 1, true) ~= nil)
   check('global.lua routes mpDialogueForced to quests.onDialogueForced',
     g:find('mpDialogueForced = function(data)', 1, true) ~= nil and g:find('quests.onDialogueForced(data.target)', 1, true) ~= nil)
@@ -8618,6 +8618,47 @@ do
       check('finding 804: moved with ' .. table.concat(c[1], '+') .. ' open: ' .. (c[2] == '' and 'nothing' or c[2]) .. ' stays',
         table.concat(engine, '+') == c[2], table.concat(engine, '+'))
     end
+  end
+end
+
+print('finding 2142: somebody speaks up while we talk or trade with somebody else')
+do
+  -- The REAL UiModeChanged handler. `ev(old, new, who)`: the engine names an owner only for a window that opens.
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local fn = pl:match('UiModeChanged = (function%(data%).-\n        end),')
+  local chunk = fn and loadstring('return ' .. fn)
+  check('finding 2142: the UiModeChanged handler is where this test expects it', chunk ~= nil)
+  if chunk then
+    local sent, env, h
+    local function start()
+      sent = {}
+      env = setmetatable({ core = { sendGlobalEvent = function(n, d)
+          if n ~= 'mpItemSourceMode' and n ~= 'mpLockWindowOpened' then sent[#sent + 1] = n .. (d and d.target and ':' .. d.target.id or '') end end,
+          getRealTime = function() return 100 end },
+        mp = { set = function() end }, isGuard = function() return false end, arrestDialoguePending = false, tookControlsSaid = true,
+        types = { NPC = { objectIsInstance = function() return true end }, Actor = { objectIsInstance = function() return true end, isDead = function() return false end } },
+        GOLD_SERVICE_MODES = { Barter = true, Training = true, Travel = true } }, { __index = _G })
+      setfenv(chunk, env)
+      h = chunk()
+    end
+    local A, B = { id = 'smith' }, { id = 'pilgrim' }
+    local function ev(old, new, who) sent = {}; h({ oldMode = old, newMode = new, arg = who }); return table.concat(sent, ' ') end
+    start(); ev(nil, 'Dialogue', A)
+    check('finding 2142: spoken to in the middle of a talk: the old one ends first, then the new one is asked for',
+      ev('Dialogue', 'Dialogue', B) == 'mpDialogueClosed mpDialogueForced:pilgrim', table.concat(sent, ' '))
+    start(); ev(nil, 'Dialogue', A); ev('Dialogue', 'Barter', A)
+    check('...in the middle of a trade: the same, and the trade is over',
+      ev('Barter', 'Dialogue', B) == 'mpDialogueClosed mpDialogueForced:pilgrim mpBarterClose', table.concat(sent, ' '))
+    start(); ev(nil, 'Dialogue', A); ev('Dialogue', 'Barter', A)
+    check('...back from the trade to the same talk: nothing ends', ev('Barter', 'Dialogue', nil) == 'mpBarterClose', table.concat(sent, ' '))
+    start(); ev(nil, 'Dialogue', A)
+    check('...the one we talk to speaks up again: the talk goes on', ev('Dialogue', 'Dialogue', A) == '', table.concat(sent, ' '))
+    start(); ev(nil, 'Container', A)
+    check('...in the middle of a pocket: that ends too', ev('Container', 'Dialogue', B):find('^mpDialogueClosed mpDialogueForced:pilgrim') ~= nil, table.concat(sent, ' '))
+    start(); ev(nil, 'Dialogue', A); env.arrestDialoguePending = 99
+    check('...a guard\'s arrest is no talk to ask for, but ours is over', ev('Dialogue', 'Dialogue', B) == 'mpDialogueClosed', table.concat(sent, ' '))
+    start()
+    check('...with nothing open it is as before', ev(nil, 'Dialogue', B) == 'mpDialogueForced:pilgrim', table.concat(sent, ' '))
   end
 end
 

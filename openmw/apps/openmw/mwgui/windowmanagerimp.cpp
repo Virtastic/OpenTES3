@@ -133,6 +133,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_skip_video()
 #include "loadingscreen.hpp"
 #include "mainmenu.hpp"
 #include "merchantrepair.hpp"
+#include "ownedwindows.hpp"
 #include "postprocessorhud.hpp"
 #include "quickkeysmenu.hpp"
 #include "recharge.hpp"
@@ -1517,6 +1518,9 @@ namespace MWGui
         {
             withdrawQuestions();
 
+            if (mode == GM_Dialogue && !arg.isEmpty() && MWMP::isClient())
+                endOwnedWindows();
+
             // If this mode already exists somewhere in the stack, just bring it to the front.
             if (std::find(mGuiModes.begin(), mGuiModes.end(), mode) != mGuiModes.end())
             {
@@ -1581,6 +1585,27 @@ namespace MWGui
     uint32_t WindowManager::getCullMask()
     {
         return mViewer->getCamera()->getCullMask();
+    }
+
+    // Finding 2142 (ownedwindows.hpp). Each one is left as popGuiMode(true) leaves it, but no mode change is told: the talk that opens
+    // now is told, and Lua reads the whole stack then. A companion's window asks its question on exit(), so it only closes.
+    void WindowManager::endOwnedWindows()
+    {
+        if (std::none_of(mGuiModes.begin(), mGuiModes.end(), endsWhenAnotherSpeaks))
+            return;
+        if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
+            mDragAndDrop->finish();
+        for (size_t i = mGuiModes.size(); i-- > 0;)
+        {
+            const GuiMode mode = mGuiModes[i];
+            if (!endsWhenAnotherSpeaks(mode))
+                continue;
+            if (mode != GM_Companion)
+                for (WindowBase* window : mGuiModeStates[mode].mWindows)
+                    window->exit();
+            mGuiModes.erase(mGuiModes.begin() + i);
+            mGuiModeStates[mode].update(false);
+        }
     }
 
     void WindowManager::popGuiMode(bool forceExit)

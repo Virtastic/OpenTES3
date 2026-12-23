@@ -483,6 +483,7 @@ namespace MWGui
 
         std::vector<WindowModal*> mCurrentModals;
         void withdrawQuestions();
+        void endOwnedWindows(); // finding 2142
 
         // Markers placed manually by the player. Must be shared between both map views (the HUD map and the map
         // window).

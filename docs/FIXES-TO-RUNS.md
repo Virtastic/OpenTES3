@@ -79,6 +79,8 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 | 2107 the rest of the frame over a movie | medium | none for the fault itself. That the new way of starting a movie broke nothing: s2134 (a movie of a script plays and Escape ends it) and s2147 VERDICT 582 (the opening movie of a new player plays and Escape ends it) and s2221 (the opening movie plays to its end and the world comes: a `START new` line), all on an engine with OT3-3208 | the loading screen before `bm_wereend`, the sounds held back: the files are not there |
 | 2108 Options, Lights, Reset | low | none; two clicks by hand | |
 | 2111 the answer to a question given elsewhere | medium | s2225 VERDICT 2111 (final build, 5 min by estimate). Needs an engine with OT3-3235 | the wolf door, the cave-ins and the others: the same rule, not played |
+| 2142 somebody else speaks up over a talk or a trade | medium | none. By hand: trade with somebody while a person you lead arrives | that the talk's results hold on the server |
+| 2143 taken away in the middle of a speech | medium | none. By hand: type `/stuck` during Almalexia's speech | |
 
 **1928 (an escort begun on the live build): only with a real character after the release.** No run can play it: a character of a run is new, and the fault is in a record
 that the live build wrote. What there is: `escortold1928.test.ts`. After the opening, look for `phase.escort_unkept` in the server's log and for

@@ -2939,6 +2939,7 @@ local script = {
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
+            local talkedTo = dialogueWith -- finding 2142: whom we talked to until now
             if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id; dialogueGuard = isGuard(data.arg); mp.set('talkWith', tostring(dialogueWith)) -- findings 563, 1305
             elseif data.newMode ~= 'Dialogue' and not GOLD_SERVICE_MODES[data.newMode or ''] then dialogueWith = nil end
             -- OT3-1435: A CONVERSATION IS THE PLAYER'S OWN ACT. The post-login restore hold
@@ -2984,7 +2985,14 @@ local script = {
             -- guard's arrest): the global script takes the lock after the fact, or the results
             -- of this conversation are dropped as nobody's (backlog 226). A normal click
             -- already holds it; quests.lua tells the two apart.
-            if data.newMode == 'Dialogue' and not talking(data.oldMode) and data.arg then
+            -- Finding 2142: ...or that opened over a talk or a trade with SOMEBODY ELSE. Only a script opens one there
+            -- (a guard's arrest closes ours first); coming back from a trade names nobody. The old talk is
+            -- let go, as that person stands now, and the new one is asked for: its results were dropped as nobody's.
+            local another = data.newMode == 'Dialogue' and data.arg and talking(data.oldMode)
+                and talkedTo ~= nil and talkedTo ~= data.arg.id
+            local pocket = data.newMode == 'Dialogue' and data.arg and data.oldMode == 'Container' -- a pocket's lock ends too
+            if another or pocket then core.sendGlobalEvent('mpDialogueClosed', {}) end
+            if data.newMode == 'Dialogue' and (another or not talking(data.oldMode)) and data.arg then
                 local arrest = arrestDialoguePending ~= false and core.getRealTime() - arrestDialoguePending < 5
                 arrestDialoguePending = false
                 -- OT3-765: a talking creature's ForceGreeting (Dagoth Ur, Vivec) too: its window
