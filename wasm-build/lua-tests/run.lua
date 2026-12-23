@@ -18469,6 +18469,17 @@ do
       hp.current == 40 and #sounds == 0 and #flinches == 0 and #bloods == 0, table.concat(sounds, ','))
     met.eventHandlers.MP_Stats({ hp = { c = 30, b = 100 }, ft = { c = 90, b = 100 } })
     check('finding 1900: ...the next loss of health is heard as ever', count(sounds, 'Health Damage') == 1 and #flinches == 1)
+    -- Finding 1903: the simulator went and came back: the page fought here meanwhile, and what the body lost there is no blow now.
+    reset(); now = now + 5; hp.current = 100
+    local back = load({ actorKey = 'back' })
+    back.eventHandlers.MP_Stats({ hp = { c = 100, b = 100 }, ft = { c = 90, b = 100 } })
+    back.eventHandlers.MP_Detach({ degraded = true })
+    back.eventHandlers.MP_Pose({ x = 0, y = 0, z = 0, yaw = 0, pitch = 0, flags = 0, t = now + 1 })
+    back.eventHandlers.MP_Stats({ hp = { c = 40, b = 100 }, ft = { c = 90, b = 100 } })
+    check('finding 1903: what a body lost while the simulator was away makes no sound at its return',
+      hp.current == 40 and #sounds == 0 and #flinches == 0 and #bloods == 0, table.concat(sounds, ','))
+    back.eventHandlers.MP_Stats({ hp = { c = 30, b = 100 }, ft = { c = 90, b = 100 } })
+    check('finding 1903: ...the next blow is heard as ever', count(sounds, 'Health Damage') == 1 and #flinches == 1)
     reset(); now = now + 5; hp.current = 100
     load({ actorKey = 'struck' }).eventHandlers.MP_Stats({ hp = { c = 90, b = 100 }, ft = { c = 90, b = 100 }, hit = { x = 1, y = 2, z = 3 } })
     check('finding 1900: a blow that lands now is heard, though it is the first we hear of them',

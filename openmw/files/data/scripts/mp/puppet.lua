@@ -1346,6 +1346,8 @@ return guard.script(waking({
             -- ...or a cell-border detach whose new cell's first pose came before the script was
             -- removed (global.lua mpPuppetDetached then keeps it): drive it again.
             if degraded or (actorKey == nil and playerId == nil and e.actorKey ~= nil) then
+                -- Finding 1903: the page fought here itself meanwhile. What the bars and the arms say next is what came of it.
+                if degraded then friend.barsOwed = true; friend.armsSeen = nil end
                 degraded = false
                 actorKey = actorKey or degradedKey or e.actorKey
                 placed = false
@@ -1432,8 +1434,9 @@ return guard.script(waking({
             local wasHp = wasStat and wasStat.current or -1
             -- @testhook end
             local hpDrop = apply(d.health(self), data.hp)
-            local resync = not statsSeen
+            local resync = not statsSeen or friend.barsOwed == true
             statsSeen = true
+            friend.barsOwed = nil
             -- OT3-2718, finding 1900: the first bars after we came: an old wound is no blow, no thud and no flinch. For an
             -- NPC it is one when the holder names the contact (`hit`: this moment's), when we struck just now ourselves, or
             -- when it is their death (who was dead before we came is in the cell's record).
