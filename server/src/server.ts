@@ -1041,6 +1041,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     hooks.actorKilled({ recordId: kill.recordId, cellKey: kill.cellKey, ...(kill.killerId !== undefined ? { killerId: kill.killerId } : {}), witnesses: kill.witnesses });
   };
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
+  let clientScripts: { table: ScriptClassLists | undefined; set: ReadonlySet<string> } | undefined;
+  const clientScriptSet = (): ReadonlySet<string> => {
+    const table = contentTable.scriptClasses;
+    if (!clientScripts || clientScripts.table !== table) clientScripts = { table, set: new Set((table?.client ?? []).map((x) => x.toLowerCase())) };
+    return clientScripts.set;
+  };
   world.baseSelfDisable = (script) => contentTable.effectTables?.baseSelfDisablers.has(script) === true; // OT3-794
   world.onVariantRenamed = (from, refKey, phase, to, toPhase) => quests.copyRenamed(from, refKey, phase, to, toPhase); // finding 770
   world.onPhaseCopyDeath = (cellKey, refKey) => { quests.greetOwners.forget(cellKey, refKey); }; // OT3-803
@@ -1054,8 +1060,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.scriptEnableTarget = (cellKey, refKey) => contentTable.enableTargets().get(cellKey)?.has(refKey) === true; // OT3-817 (s718)
   world.onCapturedDeath = (chars, cellKey, refKey, recordId, hide) => questLoot.onDead(chars, cellKey, refKey, recordId, 'fork', { hide }); // OT3-799, OT3-807
   world.baseSelfDisabledRecord = (recordId) => contentTable.effectTables?.baseSelfDisabled.has(recordId) === true; // OT3-794 (s717)
-  world.peerPlayerScoped = (script) => (!config.sharing.scriptClasses && contentTable.censusClassOf(script) === 'client'
-    && contentTable.storyGlobalScript(script) ? config.sharing.peerClientLocals : undefined); // OT3-792 (s719)
+  world.peerPlayerScoped = (script) => {
+    // Finding 1587: with script classes on the peer skips every script the table gives the clients, but only once it HAS
+    // the table: it boots in Seyda Neen and runs them all until it has joined.
+    if (config.sharing.scriptClasses) return clientScriptSet().has(script) ? 'drop' : undefined;
+    return contentTable.censusClassOf(script) === 'client' && contentTable.storyGlobalScript(script) ? config.sharing.peerClientLocals : undefined; // OT3-792 (s719)
+  };
+  world.staleSharedToggle = (refKey) => contentTable.clientLocalScriptOf(refKey) === 'chargendisable'; // finding 1587
   world.onFight = (refKey, playerId) => killEffects.noteTarget(refKey, playerId); // OT3-616: it targeted them (weak; killeffects fightersOf)
   world.onTalkFight = (refKey, playerId) => killEffects.noteTalkFight(refKey, playerId); // finding 1284
   world.onOrderedFight = (refKey, target, playerId) => killEffects.noteOrderedFight(refKey, target, playerId); // finding 054

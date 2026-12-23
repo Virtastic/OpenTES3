@@ -1700,8 +1700,22 @@ export class WorldState {
   }
   /** OT3-792 (s719): with script classes off, a script whose outcome is one character's (client-class,
    *  reads a story global): the [sharing] peerClientLocals mode for the peer's toggles it makes;
-   *  undefined = not such a script (or classes on). */
+   *  undefined = not such a script. With classes on, every client-class script: 'drop' (finding 1587). */
   peerPlayerScoped?: (script: string) => 'drop' | 'observe' | undefined;
+  /** Finding 1587: the invisible walls round the prison ship (CharGenDisable). They stand while a character is being made and
+   *  go when that is over: every engine's own business. The sim peer's "gone" was filed as everybody's (live 2026-11-16 to
+   *  -28, before OT3-792), and nothing would ever have put them back. */
+  staleSharedToggle?: (refKey: string) => boolean;
+  private readonly togglesChecked = new WeakSet<CellDoc>();
+  private dropStaleToggles(doc: CellDoc, cellKey: string): void {
+    if (!doc.enabled || !this.staleSharedToggle || this.togglesChecked.has(doc)) return;
+    this.togglesChecked.add(doc);
+    const stale = Object.keys(doc.enabled).filter((k) => this.staleSharedToggle!(k));
+    if (stale.length === 0) return;
+    for (const k of stale) delete doc.enabled[k];
+    this.cells.markDirty(cellKey);
+    log('info', 'world.stale_toggles_dropped', { cellKey, refs: stale.length });
+  }
   /** OT3-794 (s717): is this record hidden by such a Disable (EffectTables.baseSelfDisabled)? */
   baseSelfDisabledRecord?: (recordId: string) => boolean;
 
@@ -9308,6 +9322,7 @@ export class WorldState {
     {
       if (after) await after;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      this.dropStaleToggles(doc, cellKey);
       const deaths = this.liveDeaths(doc, cellKey); // before placed is read: an expired corpse takes its spawn entry with it
       // The body carries: placed/deleted/moved/locks/doors/containers; Phase 4 disabled and
       // (backlog 218) enabled refKeys -- an absent key means whatever the content files say;
