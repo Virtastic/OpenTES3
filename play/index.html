@@ -4437,6 +4437,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        if (/[?&]idleahead=0\b/.test(location.search) && (mode >= 6 || who === 'me')) return;
        if (mode >= 6) { if (window.StreamFS && StreamFS.prefetchIdle) StreamFS.prefetchIdle(String(text).split(String.fromCharCode(10)).filter(Boolean), mode === 7); return; }
        if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1 || mode === 4 || mode === 5, mode === 2 ? 'area' : mode === 3 ? 'trip' : mode === 4 ? 'arrival' : mode === 5 ? 'body:' + who : undefined);
+       // OT3-2654: the clouds of snow and blizzard (one 2 MB piece that no list names) with the first thing of Solstheim that
+       // is asked for, on the way there or in the Travel window. Only Solstheim's cells hold a model with _bm_ in its name.
+       if (/_bm_/i.test(text) && window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(['textures/tx_bm_sky_snow.dds', 'textures/tx_bm_sky_blizzard.dds'], false);
      } catch (e) {}
    },
    // Finding 924: mode 4 = the place a returning character is put in next; the engine waits for this (bootroom.lua).
@@ -7566,7 +7569,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    // (mx_explore_2). The splash pictures (33 MB) used to follow it; nobody ever sees one (OT3-1231).
                    // The HUD and sky textures ahead of it: every session reads them, few chunks (prod
                    // 2026-10-24: scroll, sun and stormy-sky .dds among the slow reads no prefetch named).
-                   try { StreamFS.prefetchPaths(['scroll', 'compass', 'door_icon', 'tx_cursor', 'target', 'tx_sun_05', 'tx_sun_flash_grey_05', 'tx_sky_stormy', 'tx_stars'].map(function(n){ return 'textures/' + n + '.dds'; }), false); } catch (e) {}
+                   try { StreamFS.prefetchPaths(['scroll', 'compass', 'door_icon', 'tx_cursor', 'target', 'tx_sun_05', 'tx_sun_flash_grey_05', 'tx_sky_stormy', 'tx_stars',
+                     // OT3-2654: and the clouds of the ash storm and the blight, read the moment such a storm begins. A new
+                     // character has them already; a returning one fetches one 2 MB piece more, after the start.
+                     'tx_sky_ashstorm', 'tx_sky_blight'].map(function(n){ return 'textures/' + n + '.dds'; }), false); } catch (e) {}
                    // Finding 662: WHAT A NEW CHARACTER'S MENUS SHOW, before the music: the race menu on the
                    // dock draws every race, sex, head and hair the player tries, the beast races on a skeleton
                    // of their own, and the class and birthsign menus a picture each. The boot set holds one
