@@ -10091,6 +10091,13 @@ do
   objects.undoOwes(twice.recordId, 1)
   objects.handlers.MP_ObjectSpawnRefused({ tempId = lastTemp(), reason = 'unowned' })
   check('finding 1501: a drop of what a refused take had brought does not come back', twice.moved == 0 and twice.removed == 1)
+  -- Finding 1496: money laid down is gold_005 to gold_100 by its size; the pack and the refused take know gold_001.
+  local purse = item('dropped3')
+  purse.recordId, purse.count = 'gold_025', 50
+  objects.requestSpawn(purse, { x = 0, y = 0, z = 0 }, '0,0', true)
+  objects.undoOwes('gold_001', 50)
+  objects.handlers.MP_ObjectSpawnRefused({ tempId = lastTemp(), reason = 'unowned' })
+  check('finding 1496: ...nor does money', purse.moved == 0 and purse.removed == 1, 'moveInto x' .. purse.moved)
   said = {}
   -- OT3-1063 finding 460: a PlaceAtPC the server refused (tempId 0: the engine never made a body) was said in chat
   -- as "That summons was refused" to a player who had summoned and dropped nothing (live: a sleep ambush).
@@ -28011,6 +28018,10 @@ do
         check('finding 1502: a page that dropped keeps its unheard puts, drops, takes and trades', pack.Ring_Keley == 3 and pack.gold_001 == 405,
             tostring(pack.Ring_Keley) .. '/' .. tostring(pack.gold_001))
         check('finding 1502: ...of the ids the server moved only', pack.shield == nil)
+        s.ob.send('ObjectSpawnRequest', { tempId = 8, recordId = 'Gold_025', count = 50, fromInventory = true })
+        s.ob.send('ObjectSpawnRequest', { tempId = 9, recordId = 'gold_100', count = 100, fromInventory = true })
+        pack = has(rc.withStoredPack(rec(), s.ob, 5, nil, only))
+        check('finding 1496: money laid on the ground is out of the purse, whatever the pile is called', pack.gold_001 == 255, tostring(pack.gold_001))
         s = boot() -- F5: none of them outlives the page
         pack = has(rc.withStoredPack(rec(), s.ob, 5))
         check('finding 1502: a reloaded page has the record as it is', pack.Ring_Keley == 6 and pack.gold_001 == 400, tostring(pack.Ring_Keley) .. '/' .. tostring(pack.gold_001))

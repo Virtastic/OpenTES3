@@ -808,6 +808,12 @@ function R.lateGives(gives, only, had)
     return out
 end
 
+-- Finding 1496: money laid on the ground is one pile, gold_005 to gold_100 by its size, and its count is the money
+-- (mwclass/misc.cpp createGold). Every pack and record knows it as gold_001 (the server: finding 1528).
+function R.packId(id)
+    return ({ gold_005 = true, gold_010 = true, gold_025 = true, gold_100 = true })[string.lower(tostring(id))] and 'gold_001' or id
+end
+
 -- Finding 1159: THE PACK OF A RELOADED PAGE. The record is what the server had; what a quest's line gave and took in
 -- the seconds before a page was closed on a dead link is in the outbox tail that page left (outbox.stored), beside the
 -- stage the line wrote. The stage is applied to the new engine (1157), so the reward has to be as well. `list` is
@@ -849,7 +855,7 @@ function R.withStoredPack(list, outbox, since, gives, only)
             if type(b.n) == 'number' and b.script ~= true then add(b.itemId, b.op == 'take' and b.n or b.op == 'put' and -b.n or nil) end
         end
         for _, b in ipairs(read('ObjectSpawnRequest', since)) do
-            if b.fromInventory == true and type(b.count) == 'number' then add(b.recordId, -b.count) end
+            if b.fromInventory == true and type(b.count) == 'number' then add(R.packId(b.recordId), -b.count) end
         end
         for _, b in ipairs(read('BarterDone', since)) do add('gold_001', b.gold) end
     end

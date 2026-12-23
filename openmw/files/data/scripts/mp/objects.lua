@@ -2242,7 +2242,7 @@ handlers.MP_ObjectSpawnRefused = function(data)
         local gone = false
         pcall(function()
             local n = math.max(obj.count or 1, 1)
-            local owed = objects.undoPaid(obj.recordId, n)
+            local owed = objects.undoPaid(reconcile.packId(obj.recordId), n)
             if owed > 0 then obj:remove(owed) end
             gone = owed >= n
         end)
