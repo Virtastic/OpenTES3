@@ -525,7 +525,8 @@ namespace MWMP
 
     void setAvatarCalms(ESM::RefNum avatar, std::map<ESM::RefId, int> calms)
     {
-        if (calms.empty() || avatars().find(avatar) == avatars().end())
+        // Finding 1434: a page keeps its own player's, who is no avatar there.
+        if (calms.empty() || (!isClient() && avatars().find(avatar) == avatars().end()))
             calmsOfAvatars().erase(avatar);
         else
             calmsOfAvatars()[avatar] = std::move(calms);

@@ -2024,7 +2024,14 @@ M.handlers = {
         M.movieProtect(data.id, tonumber(data.ms) or 0)
     end,
     MP_AvatarCalms = function(data) -- finding 620
-        if not mp.isSystem() or type(data) ~= 'table' then return end
+        if type(data) ~= 'table' then return end
+        if not mp.isSystem() then -- finding 1434: our own row, or none
+            local me = world.players[1]
+            local _, row = next(type(data.calms) == 'table' and data.calms or {})
+            local list = type(row) == 'table' and type(row.fight) == 'table' and row.fight or nil
+            if me and mp.setAvatarCalms then pcall(mp.setAvatarCalms, me, list) end
+            return
+        end
         avatarCalms = {}
         for _, row in pairs(type(data.calms) == 'table' and data.calms or {}) do
             if type(row) == 'table' and type(row.id) == 'number' and type(row.fight) == 'table' then

@@ -546,9 +546,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     all: (charId) => Object.entries(playerStore.getCached(charId)?.kills ?? {}),
   });
-  world.farCalm = (charId, recordId, fight) => playerStore.update(charId, (doc) => { // OT3-1063 finding 620
-    (doc.calms ??= {})[recordId] = fight; // bounded by the content's own lines (81 in retail)
-  }, 'soon');
+  world.farCalm = (charId, recordId, fight) => { // OT3-1063 finding 620
+    playerStore.update(charId, (doc) => { (doc.calms ??= {})[recordId] = fight; }, 'soon'); // bounded by the content's own lines (81 in retail)
+    pushCalms(); // finding 1434: now, not at the next beat: the player may be at the actor's door in two seconds
+  };
   world.owedSpawns = { // OT3-1063 finding 481
     needed: (recordId) => contentTable.hasKillStage(recordId),
     killed: (charId, recordId) => !deathScenes.spawnOpen(charId, recordId)
@@ -4667,6 +4668,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if ((calmsSent.get(peer) ?? '[]') === sig) continue;
       calmsSent.set(peer, sig);
       peer.peer.sendEvent('AvatarCalms', { calms });
+    }
+    // Finding 1434: and each page its own row (its engine asks who near the player is an enemy: rest, travel).
+    for (const p of roster.humansInWorld()) {
+      if (p.bot) continue;
+      const own = calms.filter((c) => c.id === p.id), sigOwn = JSON.stringify(own);
+      if ((calmsSent.get(p) ?? '[]') === sigOwn) continue;
+      calmsSent.set(p, sigOwn);
+      p.peer.sendEvent('AvatarCalms', { calms: own });
     }
   };
   world.ownCalm = (p, recordId, fight) => { // finding 1444

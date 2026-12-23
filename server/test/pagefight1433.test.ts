@@ -69,3 +69,12 @@ test('finding 1433: the engine asks the rule before every aggression check, and 
   srcMatch(lua, /api\["endFightWithUs"\][\s\S]{0,900}?getTypeId\(\) == MWMechanics::AiPackageTypeId::Combat && package->targetIs\(player\);/); // a friend's fight stays
   srcMatch(lua, /api\["fightSaid"\]/);
 });
+
+test('finding 1434: on the page the character\'s own calms and clan count for the player, as on the simulator for their body', src, () => {
+  const read = (p: string) => readFileSync(join(ENG, p), 'utf8');
+  const cc = read('mwmechanics/combat.cpp');
+  srcMatch(cc, /const bool ownPage = MWMP::isClient\(\) && target == getPlayer\(\);/);
+  srcMatch(cc, /avatar \|\| ownPage \? target/);
+  srcMatch(cc, /if \(ownPage \|\| \(target != getPlayer\(\) && MWMP::isAvatar\(target\.getCellRef\(\)\.getRefNum\(\)\)\)\)/);
+  srcMatch(read('mwmp/puppets.cpp'), /calms\.empty\(\) \|\| \(!isClient\(\) && avatars\(\)\.find\(avatar\) == avatars\(\)\.end\(\)\)/);
+});

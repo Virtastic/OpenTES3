@@ -21903,6 +21903,17 @@ do
         okI and type(laid.b3) == 'table' and laid.b3['brerama selas'] == 40 and laid.b4 == 'none')
       av.handlers.MP_AvatarCalms({ calms = {} })
       check('AvatarCalms: an empty table clears it', laid.b3 == 'none')
+      -- Finding 1434: the page is told its own row, and lays it on its player (the engine's rest check).
+      local wS, sysWas = package.loaded['openmw.world'], mpS.isSystem
+      local hadPlayers = wS.players
+      wS.players = { { id = 'me', isValid = function() return true end } }
+      mpS.isSystem = function() return false end
+      av.handlers.MP_AvatarCalms({ calms = { { id = 3, fight = { ['remasa othril'] = 40 } } } })
+      check('AvatarCalms on the page: our player gets the list, no friend\'s body does',
+        type(laid.me) == 'table' and laid.me['remasa othril'] == 40 and laid.b3 == 'none' and laid.b4 == 'none')
+      av.handlers.MP_AvatarCalms({ calms = {} })
+      check('AvatarCalms on the page: over', laid.me == 'none')
+      mpS.isSystem, wS.players = sysWas, hadPlayers
       mpS.setAvatarCalms = saved
     end
 

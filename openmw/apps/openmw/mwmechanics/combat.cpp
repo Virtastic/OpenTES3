@@ -638,6 +638,8 @@ namespace MWMechanics
     int getFightTerm(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
     {
         const auto mechanicsManager = MWBase::Environment::get().getMechanicsManager();
+        // Finding 1434: on a page the player's own calms count for the player, as the avatar's on the peer.
+        const bool ownPage = MWMP::isClient() && target == getPlayer();
         // Backlog 145: toward the avatar itself when the target is one, not the peer's dummy.
         const bool avatar = target.getClass().isNpc() && MWMP::isAvatar(target.getCellRef().getRefNum());
         int disposition = actor.getClass().isNpc()
@@ -648,7 +650,9 @@ namespace MWMechanics
         // Finding 620: this avatar's character calmed the actor from afar (mwmp/puppets.hpp avatarCalm).
         // Finding 1444: and whoever goes with that character is left alone with them (Saenus Lusius beside
         // Gualtierus Spurius).
-        const MWWorld::Ptr calmer = avatar ? target : MWMP::isSimPeer() ? getPlayerLeader(target) : MWWorld::Ptr();
+        const MWWorld::Ptr calmer = avatar || ownPage ? target
+            : MWMP::isSimPeer()                       ? getPlayerLeader(target)
+                                                      : MWWorld::Ptr();
         if (!calmer.isEmpty())
             if (const auto calm
                 = MWMP::avatarCalm(calmer.getCellRef().getRefNum(), actor.getCellRef().getRefId()))
@@ -731,7 +735,9 @@ namespace MWMechanics
 
         // OT3-1454: a clan vampire spares an avatar of its clan, and Marara any vampire (finding 980;
         // mwmp/clanlair.hpp). Their scripts read the peer's own player, so the shared Fight says 90.
-        if (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum()))
+        // Finding 1434: and on a page the player themselves: the peer's shared 90 is laid on its copies.
+        const bool ownPage = MWMP::isClient() && target == getPlayer();
+        if (ownPage || (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum())))
         {
             const ESM::RefId script = actor.getClass().getScript(actor);
             // Finding 982: the clan has cast this character out (server clanout.ts): attacked on sight.

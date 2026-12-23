@@ -92,6 +92,39 @@ test('finding 620: a far calm reaches the sim peer as the character\'s own, a st
     [{ id: w['playerId'], fight: { 'brerama selas': 40, 'remasa othril': 40 } }]);
 });
 
+test('finding 1434: the player\'s own page is told whom they (and their party) have calmed; a stranger\'s page nothing', async (t) => {
+  const { peer, join } = await rig(t);
+  const a = await join('Redoran');
+  const b = await join('Friend');
+  const s = await join('Stranger');
+  await party(a.c, b.c, 'Friend');
+  await talk(a.c);
+  far(a.c, 'brerama selas', 40);
+  assert.deepEqual(await waitCalms(a.c, (r) => r.length === 1, 'their own page'), [{ id: a.id, fight: { 'brerama selas': 40 } }]);
+  assert.deepEqual(await waitCalms(b.c, (r) => r.length === 1, 'the friend\'s page'), [{ id: b.id, fight: { 'brerama selas': 40 } }]);
+  await waitCalms(peer, (r) => r.length === 2, 'the simulator hears of both');
+  b.c.sendEvent('PartyLeave', {});
+  assert.deepEqual(await waitCalms(b.c, (r) => r.length === 0, 'the borrowed calm is over there too'), []);
+  assert.equal(calms(s.c), undefined, 'the stranger is told nothing');
+});
+
+test('finding 1434: Carecalmo is calmed before his cell is loaded: the simulator and the page both know it before the player is there', async (t) => {
+  const { peer, join } = await rig(t);
+  const a = await join('Assassin');
+  await talk(a.c);
+  await settle(1_000);
+  far(a.c, 'carecalmo', 30, '@dialogue:Eno Hlaalu');
+  a.c.sendCellChange('5,5', 5, 5, 0); // through the door with the next message
+  const row = [{ id: a.id, fight: { carecalmo: 30 } }];
+  const crossed = () => peer.inbox.events.findIndex((e) => e.name === 'PlayerCellChange' && (e.value as { cellKey?: string }).cellKey === '5,5');
+  for (let i = 0; i < 60 && crossed() < 0; i++) await settle(50);
+  assert.ok(crossed() >= 0, 'the player is there');
+  const told = peer.inbox.events.findIndex((e) => e.name === 'AvatarCalms');
+  assert.ok(told >= 0 && told < crossed(), `the simulator hears of the calm first (calm ${told}, crossing ${crossed()})`);
+  assert.deepEqual(calms(peer), row);
+  assert.deepEqual(await waitCalms(a.c, (r) => r.length === 1, 'their own page'), row);
+});
+
 test('finding 620: a dialogue result\'s own calm on a far actor counts too (Eno Hlaalu, Carecalmo); another speaker\'s does not', async (t) => {
   const { peer, join } = await rig(t);
   const a = await join('Assassin');
