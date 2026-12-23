@@ -59,6 +59,10 @@ export const ownedHomeAt = (cellKey: string): boolean => strongholdAt(cellKey) !
 /** Finding 1285: the stronghold built in this exterior cell. */
 export const siteAt = (cellKey: string): Stronghold | undefined => STRONGHOLDS.find((s) => s.site === cellKey);
 
+/** Finding 2381: exteriors a quest builds up house by house. Whoever arrives there other than on foot (a door, Recall, signing in)
+ *  may have been put where somebody else's roof or stair stands, and not theirs. */
+export const builtUp = (cellKey: string): boolean => siteAt(cellKey) !== undefined || cellKey === '-25,19' || cellKey === '-24,19';
+
 function owns(api: PluginApi, id: number, s: Stronghold): boolean {
   const j = api.journalOf?.(id);
   if (!j) return false;

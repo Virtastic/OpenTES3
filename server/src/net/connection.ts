@@ -45,6 +45,8 @@ import { unpackMove, packMoveBatch } from '../proto/movement';
 import { eventPayload } from '../proto/fanout';
 import type { MoveBroadcaster } from '../core/movement';
 import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose, withPoseEdges } from '../core/movement';
+import { builtUp } from '../plugins/builtin/strongholds';
+import { backFromTheAir, groundGone, leftInTheAir } from '../core/groundgone';
 
 /** Distinct cells one session may enter. Vanilla Morrowind is around 1,800 cells in total and
  *  a long session sees a few hundred, so this is far above honest play — it exists only to
@@ -1141,6 +1143,7 @@ export class Connection implements Peer {
       // OT3-278: hurt by the peer in the last few seconds = the body stays a while (combatlinger.ts).
       let linger = false;
       step('linger', () => { linger = !superseded && (this.ctx.combatLinger?.begin(player) ?? false); });
+      leftInTheAir(player); // finding 2381
       step('roster', () => this.ctx.roster.remove(player, linger));
       // M6: drop every conversation this player held (same teardown as authority).
       if (this.outbox) step('talks', () => this.ctx.quests.noteDroppedTalks(player)); // OT3-278: its replayed result is admitted once
@@ -2509,6 +2512,8 @@ export class Connection implements Peer {
       }
     });
     player.lastDeclared = { x, y, z, at: Date.now() };
+    if (oldCell === undefined) backFromTheAir(player); // finding 2381
+    if (builtUp(cellKey) && !cellsVisible(oldCell, cellKey)) groundGone(player);
     if (isChargenCell(oldCell) && !isChargenCell(cellKey)) player.chargenCellLeftAt = Date.now(); // finding 058
     player.teleportPose = { x, y, z, at: Date.now(), seq: player.inputSeq ?? 0, armedAt: Date.now(), // peer poses ignored until the avatar arrives (players.ts)
       rebase: oldCell !== undefined && oldCell !== cellKey };

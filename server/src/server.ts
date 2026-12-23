@@ -18,6 +18,7 @@ import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
 import { raiseOfEffects } from './core/brewlimit';
 import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
+import { groundGone } from './core/groundgone';
 import { ownedHomeAt, siteAt, strongholdAt } from './plugins/builtin/strongholds'; // OT3-1063 finding 330
 import { rollContainer, claimedRoll, seedLevStock, restockLevelled } from './core/organic-loot'; // OT3-1607, OT3-1608
 import { QuestRepair } from './core/quest-repair';
@@ -3839,6 +3840,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const facts = factsOf(charId);
     if (facts && roster.inWorld().some((p) => partyPhase.anchorCharOf(p) === charId)) leftFacts.set(charId, { facts, at: Date.now() });
   };
+  /** Finding 2381: something other than a person stands in the world they leave and not in the one they come to. */
+  const losesGround = (was: CellFacts | undefined, now: CellFacts | undefined): boolean =>
+    [...new Set([...Object.keys(was ?? {}), ...Object.keys(now ?? {})])].some((ref) => contentTable.actorHome(ref) === undefined
+      && ((!!layer(now?.[ref], 'disabled') && !layer(was?.[ref], 'disabled')) || (!!layer(was?.[ref], 'enabled') && !layer(now?.[ref], 'enabled'))));
   const deliverShift = (s: Shift): void => {
     const p = s.player;
     const from = s.from ?? p.charId, to = s.to ?? p.charId;
@@ -3855,6 +3860,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         if (refs.length) void world.pushViewShift(p, cellKey, here(a, refs), here(b, refs), SHIFT_DIFF_CAP);
         continue;
       }
+      if (losesGround(was?.[cellKey], factsOf(to)?.[cellKey])) groundGone(p); // finding 2381
       void world.pushViewShift(p, cellKey, was?.[cellKey], factsOf(to)?.[cellKey], SHIFT_DIFF_CAP);
       roster.interest.rephase(cellKey);
     }

@@ -202,6 +202,7 @@ export interface Player {
   // so that move is never refused as a jump.
   respawnAt?: number;
   wolfTurnedAt?: number; // finding 590: changed into a wolf; the avatar's kill count may still be last night's
+  groundGoneAt?: number; // finding 2381: what they stood on went with somebody else's world (or never stood in theirs): that fall costs nothing
   avatarDead?: boolean; // the peer's last bar report had hp 0 (346: the sync flush is the transition's only)
   // Wall-clock of the last sendCellStateAround: nine fat cell docs land in one burst and the
   // outbound hard ceiling is not what a healthy client crossing a city gate should die of.

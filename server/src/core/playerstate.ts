@@ -5,6 +5,7 @@
 // id, sender included, mirroring PlayerCellChange; dynamic stats -> VISIBLE only;
 // attributes/skills/level/spellbook/inventory -> store only; death -> plugin hooks).
 
+import { fallIsFree } from './groundgone';
 import { msSince } from './clock';
 import { msg, type Msg, type MsgCode } from '../l10n';
 import { CombatLinger } from './combatlinger';
@@ -880,10 +881,13 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // A FALL THE OWNER'S ENGINE MEASURED (identity.lua fallWatch). Under the WoW model the avatar
     // never falls by itself, so without this a long fall cost nothing. A LOSS only, capped at
     // the bar: the one thing a modified client can do with it is hurt itself.
-    const fallLoss = ctx.clientAuthority ? finite(tbl(body.get('hp'))?.get('fall')) : undefined;
+    const fell = ctx.clientAuthority ? tbl(body.get('hp')) : undefined;
+    // Finding 2381: the floor went with somebody else's world: that fall is nobody's fault and costs nothing.
+    const free = (finite(fell?.get('fall')) !== undefined || fell?.get('kd') === true) && fallIsFree(player);
+    const fallLoss = free ? undefined : finite(fell?.get('fall'));
     // ...and the fall knocked the owner down: lay the avatar down too (a fact about the owner's
     // own body, harmless to forge). Its own event: it may come with no bar change at all.
-    if (ctx.clientAuthority && tbl(body.get('hp'))?.get('kd') === true && player.avatarDead !== true) {
+    if (!free && fell?.get('kd') === true && player.avatarDead !== true) {
       ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, kd: true });
     }
     if (fallLoss !== undefined && fallLoss > 0 && cur?.hp && !(player.avatarDead === true && cur.hp.c <= 0)) {
