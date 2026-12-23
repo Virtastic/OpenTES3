@@ -1093,6 +1093,9 @@ local function rolledMagnitudes(sp)
     end
     return out
 end
+function M.mirroredMagnitudes(localId, indexes, sp) -- finding 1894
+    return reconcile.wearTold(magicRecordOf(localId), indexes, rolledMagnitudes(sp))
+end
 local AVATAR_EFFECTS_EVERY = 1.0
 local avatarSpellsReported = {} -- id -> { localSpellId -> true }
 local avatarSpellsPrev = {} -- id -> { obj = body id, set = { localSpellId -> true } } (finding 260)

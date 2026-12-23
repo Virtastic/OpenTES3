@@ -2643,7 +2643,7 @@ local eventHandlers = {
             local effects = localId and av.withoutBarCarried(localId, sp.effects or {}) or {}
             if localId and #effects > 0 then
                 toPlayer('MP_PeerEffect', { id = localId, on = true, effects = effects,
-                    magnitudes = av.rolledMagnitudes(sp),
+                    magnitudes = av.mirroredMagnitudes(localId, effects, sp),
                 })
             end
             -- Finding 1893: and it is seen and heard, a friend's Restore Health too, which only the bars carry.
@@ -2813,7 +2813,7 @@ local eventHandlers = {
                 end
                 local ok, err = pcall(function()
                     spells:add({ id = localId, effects = effects, caster = p.obj, stackable = stack,
-                        magnitudes = av.rolledMagnitudes(sp), elapsed = not observer and tonumber(sp.elapsed) or nil,
+                        magnitudes = av.mirroredMagnitudes(localId, effects, sp), elapsed = not observer and tonumber(sp.elapsed) or nil,
                         ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
                 end)
                 if not ok then print('[mp] avatar active effect add failed: ' .. tostring(err)) end

@@ -803,6 +803,19 @@ function R.ownerInstance(knownRecord, casterId, bodyId)
     return casterId == bodyId
 end
 
+-- Finding 1894: DISINTEGRATE WEARS ONE BODY'S THINGS. What it took off travels as the items' own state, and the lower
+-- figure stands (server playerstate.ts). Run on the second body as well, up to a second later, it went on eating after
+-- the first one's figure had come: up to twice the damage. The other body keeps the effect (its icon, its time) at a size
+-- of 0. `mags` = { [effect index] = rolled magnitude }, changed in place and returned.
+local WEARS = { disintegratearmor = true, disintegrateweapon = true }
+function R.wearTold(rec, indexes, mags)
+    for _, i in ipairs(indexes or {}) do
+        local e = rec and rec.effects and rec.effects[i + 1]
+        if e and WEARS[string.lower(tostring(e.id))] then mags[i] = 0 end
+    end
+    return mags
+end
+
 -- OT3-1063 (finding 264): ABSORB, THE CASTER'S HALF, AS THE PEER SEES IT. A player's Absorb hit on
 -- a peer NPC (or a friend) is applied on the peer with the player's AVATAR as caster, so the
 -- caster's gain lands on the avatar. The peer reports what its instances hold and the owner mirrors

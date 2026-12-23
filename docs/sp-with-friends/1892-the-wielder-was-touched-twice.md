@@ -12,6 +12,6 @@
 - **Fix (OT3-2985):** the page's strike at such a body leaves the wielder alone; what the simulator's blow does comes back up to a second later, as
   everything else that is laid on a player does (finding 1893: it flashes and sounds then). A swing at something the page itself moves,
   and single player, are as before.
-- **Proof:** Lua runner, one check on the source (failed before); syntax check gcc and clang, all ok. That both instances run side by side is
+- **Proof:** Lua runner, one check on the source (run against the code from before: fails); syntax check gcc and clang, all ok. That both instances run side by side is
   read in `ActiveSpells::addToSpells` and `MP_AvatarActiveSpells` (the mirror is added stackable). Not played.
 - **Needs:** engine rebake. The live build 8093645c has the fault.
