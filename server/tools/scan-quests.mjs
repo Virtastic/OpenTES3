@@ -2667,14 +2667,43 @@ function writtenLocals(body, locals) {
   return out;
 }
 
+/** Finding 2281: A TWO-WAY LEVER KEEPS ITS DOOR'S WAY IN A NUMBER AND SHOWS IT WITH A GROUP. SothaLever1 to 11 play idle2 (it opens) or idle3
+ *  (it shuts) on the door and write the door's `state` 1 or 0 beside it. A page that has just loaded shows every door shut; a `state` 1
+ *  that came back made the first pull shut the shut door. Such a number is the pose's, not the character's. Only for scripts that do
+ *  nothing else: every line is a question, a group, a sound, a write of a plain number; and only for what goes both ways (the oil lever's
+ *  1 is for good, and what it opened is held open: finding 1450). Returns own locals and, by record id, those of other objects. */
+export function groupToggles(text) {
+  const own = {}, others = {};
+  if (!text || !/^\s*(?:"[^"]+"\s*->\s*|\w+\s*->\s*)?playgroup\b/im.test(text)) return { own, others };
+  const locals = new Set(), wrote = new Map(); // "id|local" -> values
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.replace(/;.*$/, '').trim();
+    if (l === '' || /^(?:begin|end|endif|else|return)\b/i.test(l) || /^(?:else)?if\b/i.test(l) || /^(?:"[^"]+"\s*->\s*|\w+\s*->\s*)?(?:playgroup|playsound|playsound3d)\b/i.test(l)) continue;
+    const d = /^(?:short|long|float)\s+(\w+)$/i.exec(l);
+    if (d) { locals.add(d[1].toLowerCase()); continue; }
+    const w = /^set\s+(?:(?:"([^"]+)"|(\w+))\s*\.\s*)?(\w+)\s+to\s+(-?\d+)$/i.exec(l);
+    if (!w || (w[1] ?? w[2]) === undefined && !locals.has(w[3].toLowerCase())) return { own: {}, others: {} };
+    const k = `${(w[1] ?? w[2] ?? '').toLowerCase()}|${w[3].toLowerCase()}`;
+    wrote.set(k, (wrote.get(k) ?? new Set()).add(Number(w[4])));
+  }
+  for (const [k, vs] of wrote) {
+    if (!vs.has(0) || vs.size < 2) continue;
+    const [id, name] = k.split('|'), into = id === '' ? own : (others[id] ??= {});
+    into[name] = [...vs].filter((v) => v !== 0);
+  }
+  return { own, others };
+}
+
 /** finding 171: menu-locals.json -- cellKey -> refKey -> {local: [menu-wait values]} for every
  *  placed object whose script has them (menuLocals). The server never files or replays them. */
 export function menuLocalRefs(placed, scripts, attached) {
   const byObj = new Map();
   for (const [sid, objs] of attached) {
     const m = menuLocals(scripts.get(sid));
-    if (Object.keys(m).length === 0) continue;
-    for (const o of objs) byObj.set(o, m);
+    const pose = groupToggles(scripts.get(sid)); // finding 2281
+    const add = (o, t) => { if (Object.keys(t).length > 0) byObj.set(o, { ...byObj.get(o), ...t }); };
+    for (const o of objs) add(o, { ...pose.own, ...m });
+    for (const [o, t] of Object.entries(pose.others)) add(o, t);
   }
   const out = {};
   for (const [refKey, p] of placed) {
