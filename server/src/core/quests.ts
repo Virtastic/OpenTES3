@@ -2057,7 +2057,7 @@ export class Quests {
       // of two), and a guard asks for exactly 80, or the 100 that is paid on it, before he honours the writ. The friend who only stood
       // there writes 90 (85) from the same script, and it was the killer's too: no pardon, 1000 gold or jail, and at 85 the 80 of
       // the second death came too late. The friend's page may also be the first to say it: the simulator has told us of the crime by
-      // then (finding 398), and the killer's own page writes their stage. Both finish from where they stand (80 -> 100, 90 -> 110).
+      // then (finding 398), and the killer's own page writes their stage. Both finish from where they stand (80 -> 100, 90 -> 110 or 100).
       if (ql.startsWith('mt_writ') && (idx === 85 || idx === 90) && (have === 75 || have === 80 || (have < 75 && this.crimeJustSeen(m)))) {
         log('info', 'quest.party_credit_crime', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);

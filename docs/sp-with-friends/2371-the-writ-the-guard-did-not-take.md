@@ -2,11 +2,13 @@
 
 - **Where:** `server/src/core/quests.ts`, `creditMember`; rule 8b of [party-credit-rules.md](party-credit-rules.md).
 - **What the original does:** a Morag Tong writ makes a murder legal. When the target dies, its script looks at your bounty: stage 80 if it rose (somebody saw you), 90 if it did not. A guard
-  who arrests you takes the writ for a murder at exactly stage 80, or at 100, which is what 80 becomes when you report it. At 90 there is no crime to excuse, and 90 becomes 110.
+  who arrests you takes the writ for a murder at exactly stage 80, or at 100, which is what 80 becomes when you report it. At 90 there is no crime to excuse. Reported, 90 becomes 110 on four writs (Sadus, Saren, Vendu, Yasalmibaal) and 100 on the
+  other twelve.
 - **What happened:** you strike the last blow and are seen: 1000 gold on your head, stage 80. Your friend has the same writ and only stood there: their page writes 90 for them.
   Party credit then moved you from 80 to 90, because 90 is the higher number. The same happened when the friend's page spoke first: you were at 90 before your own page said 80, and
   the journal does not go back.
-- **What you lost:** the writ no longer counts at the arrest. You pay 1000 gold or go to jail for an honourable murder, and after the report (110) it never counts again.
+- **What you lost:** the writ no longer counts at the arrest. You pay 1000 gold or go to jail for an honourable murder. On the four writs that end at 110 it never
+  counts again; on the others it does once you have reported the kill, if no guard meets you first.
 - **Two targets on one writ** (Ethal Seloth and Idroso Vendu; Navil and Ranes Ienith) have a stage for the first death, 75 seen and 85 unseen. There you were moved from 75 to 85, and
   the 80 your own second kill writes is lower than 85, so the journal does not take it. At 85 nobody pays, and the next writs ask for this one: unless a friend's 90 came along, the
   Morag Tong's line stood still.
