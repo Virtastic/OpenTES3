@@ -3632,3 +3632,4 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Also:** no red flash for whoever's computer asks for reduced motion (OT3-3070); Brave no longer lands on low by chance (OT3-3356).
 - **Pictures that compare** (`light-looks.mjs`, the dives of s2215) name the new switches as off, so a pair still shows one change and the limits of `under-water.md` still hold.
 - **Still off:** `lowfog`, `lavalight`, and `wind`, which waits for tonight's measurement on low.
+- **Tested, 19:53 UTC:** the seven page commits, 59 test files, 467 pass, 0 fail, 16 skipped for tools that a copy does not have. Not seen in the game with the new defaults: the final build shows that.

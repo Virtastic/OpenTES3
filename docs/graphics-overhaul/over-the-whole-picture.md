@@ -42,7 +42,7 @@ Without Bloodmoon's file the game would use Morrowind's own picture, which is fa
 
 ## Proposals
 
-1. **Done on 23 December (`1e3b5cbe8`; not yet seen on a screen): the page asks the system (P2, OT3-3070).** When the browser reports `prefers-reduced-motion`, the page writes `hit fader = false` into its defaults. A blow is still heard and still seen in the health bar. Three lines, page only, no bake, no cost; what a player has chosen in Options wins. **Risk:** somebody who only wanted calm menus loses the flash without knowing why. That is why 2 belongs to it.
+1. **Done on 23 December (not yet seen on a screen): the page asks the system (P2, OT3-3070).** When the browser reports `prefers-reduced-motion`, the page writes `hit fader = false` into its defaults. A blow is still heard and still seen in the health bar. Three lines, page only, no bake, no cost; what a player has chosen in Options wins. **Risk:** somebody who only wanted calm menus loses the flash without knowing why. That is why 2 belongs to it.
 2. **A checkbox in the game's Options, beside "Subtitles" (P2, OT3-3070).** The widget exists; it needs one new text in each language and an engine bake, so after Christmas. It is in the Options window, not on the HUD.
 3. **Calmer lamps and lightning for the same players (P3, idea).** One factor in `LightController` that narrows the swing, one on the strike. A bake; the original's look stays the default.
 4. **Not proposed:** a warning at the start, a weaker flash for everybody, or a flash at low health. The look is the original's, and the HUD stays as it is.
