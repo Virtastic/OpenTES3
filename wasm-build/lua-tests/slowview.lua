@@ -23,6 +23,7 @@ end
 
 -- What the NPC does on the peer: path(t) -> x, y, yaw, running.
 M.WALK, M.RUN = 140, 300
+M.SWIM, M.SWIMFLAG = 162, true
 M.paths = {
   -- a townsperson: 4 s straight, 1.5 s standing, on again
   walk = function(t) local k = math.floor(t / 5.5); return 0, M.WALK * (4 * k + math.min(t - 5.5 * k, 4)), 0, false end,
@@ -53,6 +54,15 @@ M.paths = {
     y = k * (M.RUN * 1.5 + M.WALK * 3) + M.RUN * math.min(u, 1.5) + M.WALK * math.max(0, math.min(u - 1.5, 3))
     return 0, y, 0, u < 1.5
   end,
+  -- finding 1971: 4 s sideways at a run past somebody they look at, 1.5 s standing, back again (the engine's sidestep: 3/4 of the run)
+  strafe = function(t)
+    local k = math.floor(t / 5.5)
+    local d = 0.75 * M.RUN * math.min(t - 5.5 * k, 4)
+    return k % 2 == 0 and d or 0.75 * M.RUN * 4 - d, 0, 0, true
+  end,
+  -- after somebody through the water, with a rest: o.swims says how much slower than on land, `flag` what the peer's pose calls it
+  swim = function(t) local k = math.floor(t / 5.5); return 0, M.SWIM * (4 * k + math.min(t - 5.5 * k, 4)), 0, M.SWIMFLAG end,
+  wolf = function(t) local k = math.floor(t / 5.5); return 0, 1.3 * M.RUN * (4 * k + math.min(t - 5.5 * k, 4)), 0, true end,
   -- walks to a door, and is posed at the other side of it from then on (a step of 900 u)
   door = function(t) local k = math.floor(t / 6); local u = t - 6 * k; return 0, k * (M.WALK * 4 + 900) + M.WALK * math.min(u, 4) + (u > 5 and 900 or 0), 0, false end,
 }
@@ -89,14 +99,15 @@ function M.sim(o)
       if name == 'mpPuppetDrift' and d.steps then for k, v in pairs(d.steps) do M.told[k] = (M.told[k] or 0) + v end end end }
   package.loaded['openmw.self'] = me
   package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, setStance = function() end,
-    getRunSpeed = function() return M.RUN end, getWalkSpeed = function() return M.WALK end,
+    getRunSpeed = function() return (o.athletic or 1) * M.RUN * (o.wolfTold and 1.3 or 1) end,
+    getMaxSpeed = function() return (c.run and (o.athletic or 1) * M.RUN * (o.wolf and 1.3 or 1) or M.WALK) * (o.swims or 1) end, getWalkSpeed = function() return M.WALK end,
     EQUIPMENT_SLOT = { CarriedRight = 16 }, getEquipment = function() return nil end },
     Creature = { objectIsInstance = function() return false end }, Weapon = { objectIsInstance = function() return false end, TYPE = {} } }
   package.loaded['openmw.interfaces'] = {}
   package.loaded['openmw.animation'] = { PRIORITY = { Weapon = 5, WeaponLowerBody = 1 }, BONE_GROUP = {}, hasGroup = function() return false end }
   package.loaded['openmw.nearby'] = { actors = {}, players = {} }
   package.loaded['openmw.mp'] = setmetatable({
-    puppetState = function() return shown.x, shown.y, 0, yaw, 0, false, 0, false,
+    puppetState = function() return shown.x, shown.y, 0, yaw, 0, o.swims ~= nil, 0, false,
       stage >= 1 and (o.told or physLag) or nil, stage >= 3 and frameReal or nil end,
     puppetAtRest = function(_, x, y) return shown.x == x and shown.y == y end,
     puppetControls = function(_, f, s, dyaw, _, _, run, _, gf, gs)
@@ -150,7 +161,8 @@ function M.sim(o)
         stretch = math.max(1, frameReal / frameGame)
       end
       local len2 = math.sqrt(c.vf * c.vf + c.vs * c.vs)
-      local cap = math.min(len2, 1.25) * (c.run and M.RUN or M.WALK) * stretch * (o.slope or 1)
+      local cap = math.min(len2, 1.25) * (c.run and (o.athletic or 1) * M.RUN * (o.wolf and 1.3 or 1) or M.WALK) * (o.swims or 1) * stretch
+        * (math.abs(c.vs) > 2 * math.abs(c.vf) and 0.75 or 1) -- character.cpp mIsStrafing, actor.cpp getCurrentSpeed * (o.slope or 1)
       if len2 > 0 then c.vf, c.vs = c.vf / len2 * cap, c.vs / len2 * cap end
     else c.vf, c.vs = 0, 0 end
     local vx = math.sin(yaw) * c.vf + math.cos(yaw) * c.vs
@@ -195,7 +207,7 @@ function M.sim(o)
           if cosv < -0.5 then r.backs = r.backs + 1; r.back = r.back + d end
         end
         -- a jump: a step more than 24 u (a body's half width) past what the NPC could have run in that time
-        local top = ((o.path == 'run' or o.path == 'companion') and M.RUN or M.WALK) * dt
+        local top = (o.path == 'wolf' and 1.3 * M.RUN or (o.path == 'run' or o.path == 'companion' or o.path == 'strafe' or o.path == 'swim') and M.RUN or M.WALK) * dt
         if d > top * 1.25 + 24 then r.jumps = r.jumps + 1; r.worstJump = math.max(r.worstJump, d - top) end
         -- how uneven: this step's pace against the NPC's own, while it walks
         local wx, wy = path(at - 1.2); local w2x, w2y = path(at)
@@ -325,6 +337,27 @@ function M.checks(check)
     check(string.format('1407: %s%s after a pause of 1 s: placed at once, once', c[2] and 'a friend, ' or '', c[1]),
       r7.p95 < c[3] and r7.snapN <= 20 and r7.back / r7.min < 90, M.line(r7))
   end
+  -- Finding 1971: a werewolf runs 1.3 times faster than its run speed said, and its copy than it was told. Before: 153, 235
+  -- and 364 u back a minute; a runner's copy 11, 59 and 87, and this is 1.3 times the pace.
+  for _, c in ipairs({ { 60, 40 }, { 30, 105 }, { 12, 160 } }) do
+    b, r = backOf('wolf', { fps = c[1], jitter = 0.2 }, { friend = true, wolf = true, wolfTold = true, secs = 60 })
+    check(string.format('1971: a friend runs as a werewolf, %d fps: the copy stops where they stop', c[1]), b < c[2] and r.jumps == 0, M.line(r))
+  end
+  -- Finding 1972: somebody swims after you. Before: 45, 52 and 73 u behind (a friend's copy: 25, 29, 46). Sent as walking, as the
+  -- simulator did below Athletics 25 or so (puppetpace.test.ts): 60, 66 and 78 u, and a change of stroke twice a second.
+  for _, c in ipairs({ { 60, 34 }, { 30, 45 }, { 12, 66 } }) do
+    for _, w in ipairs({ { 162, 0.54, 1 }, { 132, 0.51, 0.863 } }) do
+      M.SWIM = w[1]
+      local strokes, run = 0, nil
+      b, r = backOf('swim', { fps = c[1], jitter = 0.2 }, { swims = w[2], athletic = w[3], secs = 60, trace = function(at)
+        local now = package.loaded['openmw.self'].controls.run == true
+        if at % 5.5 > 1 and at % 5.5 < 3.8 then if run ~= nil and now ~= run then strokes = strokes + 1 end; run = now else run = nil end
+      end })
+      check(string.format('1972: a swimmer of %d u a second, %d fps: close behind, one stroke', w[1], c[1]), r.p50 < c[2] and strokes == 0 and b < 60,
+        M.line(r) .. string.format(', %d changes of stroke', strokes))
+    end
+  end
+  M.SWIM = 162
   -- Finding 1754: a body turns in every picture, not once per pose. Before: 0.24 rad at once, then none in two pictures of three.
   for _, c in ipairs({ { 60, 0.13 }, { 30, 0.2 }, { 12, 0.55 } }) do
     local t = M.turning(c[1])

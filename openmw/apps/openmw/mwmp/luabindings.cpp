@@ -7,6 +7,7 @@
 #include "puppetmotion.hpp"
 #include "puppets.hpp"
 #include "puppetgait.hpp" // OT3-1082
+#include "puppetpace.hpp" // findings 1971, 1972
 #include "streamstamp.hpp"
 
 #include <algorithm>
@@ -1839,7 +1840,8 @@ namespace MWMP
         };
         // Finding 618: WHAT THE ACTOR STREAM ASKS OF AN ACTOR EVERY FRAME, IN ONE CALL (actors.lua
         // readBody). One property at a time it was 26 crossings from Lua into the engine and more, for
-        // every actor of every held cell. Each value is the one the single property gives (heldcost.lua).
+        // every actor of every held cell. Each value is the one the single property gives (heldcost.lua), but
+        // the walk speed of a person in the water, which is their walk there (finding 1972).
         // -> a number that stands for the object (nil: it is gone), where (0 no cell, 1 interior,
         //    2 exterior), grid x, grid y, count, x, y, z, yaw, pitch, walk speed, current speed, dead,
         //    stance, attacking or casting, attack kind, and actorStamp's three
@@ -1867,8 +1869,12 @@ namespace MWMP
             const ESM::Position& pos = ptr.getRefData().getPosition();
             const osg::Vec3f angles = actorAnglesXZ(pos);
             const auto [bars, gear, mind] = streamStamps(ptr);
+            float walk = cls.getWalkSpeed(ptr);
+            if (cls.isNpc() && MWBase::Environment::get().getWorld()->isSwimming(ptr)) // finding 1972
+                walk = walkInWater(cls.getMaxSpeed(ptr), walk, cls.getRunSpeed(ptr),
+                    MWBase::Environment::get().getMechanicsManager()->isRunning(ptr));
             return { number, where, gridX, gridY, ptr.getCellRef().getCount(), pos.pos[0], pos.pos[1], pos.pos[2],
-                angles.z(), angles.x(), cls.getWalkSpeed(ptr), cls.getCurrentSpeed(ptr), stats.isDead(),
+                angles.z(), angles.x(), walk, cls.getCurrentSpeed(ptr), stats.isDead(),
                 static_cast<int>(stats.getDrawState()), stats.getAttackingOrSpell(), attackKindOf(stats), bars, gear,
                 mind };
         };

@@ -64,7 +64,9 @@ test('finding 618: mp.streamBody returns what the single properties return, in t
   const at = cpp.indexOf('api["streamBody"]');
   assert.ok(at > 0, 'mp.streamBody is missing');
   const body = cpp.slice(at, cpp.indexOf('\n        };', at));
-  srcMatch(body, /return \{ number, where, gridX, gridY, ptr\.getCellRef\(\)\.getCount\(\), pos\.pos\[0\], pos\.pos\[1\], pos\.pos\[2\],\s+angles\.z\(\), angles\.x\(\), cls\.getWalkSpeed\(ptr\), cls\.getCurrentSpeed\(ptr\), stats\.isDead\(\),\s+static_cast<int>\(stats\.getDrawState\(\)\), stats\.getAttackingOrSpell\(\), attackKindOf\(stats\), bars, gear,\s+mind \};/);
+  // walk: getWalkSpeed, but for a person in the water the walk of the water (finding 1972, puppetpace.test.ts).
+  srcMatch(body, /float walk = cls\.getWalkSpeed\(ptr\);/, 'the walk speed');
+  srcMatch(body, /return \{ number, where, gridX, gridY, ptr\.getCellRef\(\)\.getCount\(\), pos\.pos\[0\], pos\.pos\[1\], pos\.pos\[2\],\s+angles\.z\(\), angles\.x\(\), walk, cls\.getCurrentSpeed\(ptr\), stats\.isDead\(\),\s+static_cast<int>\(stats\.getDrawState\(\)\), stats\.getAttackingOrSpell\(\), attackKindOf\(stats\), bars, gear,\s+mind \};/);
   srcMatch(body, /ptr\.isInCell\(\) && ptr\.getCell\(\) != &[^\n]*getDraftCell\(\)/);
   const lua = readFileSync(ACTORS, 'utf8');
   srcMatch(lua, /local ok, num, place, gx, gy, count, x, y, z, yaw, pitch, walk, speed, dead, stance, using, kind, bars, gear, mind\n\s+= pcall\(mp\.streamBody, obj\)/);

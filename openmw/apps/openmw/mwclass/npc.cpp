@@ -12,6 +12,7 @@
 #include <components/misc/rng.hpp>
 
 #include <components/debug/debuglog.hpp>
+#include "../mwmp/puppetpace.hpp"
 #include "../mwmp/puppets.hpp"
 #include <components/esm3/loadbody.hpp>
 #include <components/esm3/loadclas.hpp>
@@ -79,6 +80,16 @@ namespace
         if (MWMP::isPuppet(ptr.getCellRef().getRefNum()))
             return 0.f;
         return cls.getNormalizedEncumbrance(ptr);
+    }
+
+    // MULTIPLAYER, finding 1971 (mwmp/puppetpace.hpp).
+    float werewolfRunFactor(
+        const MWWorld::Ptr& ptr, const MWMechanics::NpcStats& stats, const ESM::GameSetting& mult, bool forRunSpeed)
+    {
+        if (!stats.isWerewolf())
+            return 1.f;
+        return MWMP::werewolfRun(MWMP::isPuppet(ptr.getCellRef().getRefNum()), forRunSpeed, true,
+            stats.getDrawState() == MWMechanics::DrawState::Nothing, mult.mValue.getFloat());
     }
 
     struct NpcParts
@@ -1065,8 +1076,8 @@ namespace MWClass
         else
             moveSpeed = getWalkSpeed(ptr);
 
-        if (stats.isWerewolf() && running && stats.getDrawState() == MWMechanics::DrawState::Nothing)
-            moveSpeed *= gmst.fWereWolfRunMult->mValue.getFloat();
+        if (running)
+            moveSpeed *= werewolfRunFactor(ptr, stats, *gmst.fWereWolfRunMult, false);
 
         return moveSpeed;
     }
@@ -1560,7 +1571,8 @@ namespace MWClass
         const GMST& gmst = getGmst();
         return getWalkSpeed(ptr)
             * (0.01f * getSkill(ptr, ESM::Skill::Athletics) * gmst.fAthleticsRunBonus->mValue.getFloat()
-                + gmst.fBaseRunMultiplier->mValue.getFloat());
+                + gmst.fBaseRunMultiplier->mValue.getFloat())
+            * werewolfRunFactor(ptr, getNpcStats(ptr), *gmst.fWereWolfRunMult, true);
     }
 
     float Npc::getSwimSpeed(const MWWorld::Ptr& ptr) const

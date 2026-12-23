@@ -1190,8 +1190,8 @@ local function onUpdate(dt)
     local speedOf = run and types.Actor.getRunSpeed or types.Actor.getWalkSpeed
     if gaitScale.creature == nil then gaitScale.creature = types.Creature ~= nil and types.Creature.objectIsInstance(self) end
     if types.Actor.getMaxSpeed and gaitScale.creature then speedOf = types.Actor.getMaxSpeed end
-    -- A friend's swimming or flying copy too (finding 456): its run speed is about twice its swim speed.
-    if types.Actor.getMaxSpeed and flying and actorKey == nil then speedOf = types.Actor.getMaxSpeed end
+    -- Whoever swims or flies too (findings 456 and 1972): a run speed is about twice a swim speed.
+    if types.Actor.getMaxSpeed and flying then speedOf = types.Actor.getMaxSpeed end
     local okT, top = pcall(speedOf, self)
     if not okT or type(top) ~= 'number' or top <= 0 then top = 150 end
     -- OT3-1082: ...AND ITS GAIT'S. A creature's run covers its formula speed x the run animation's
