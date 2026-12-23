@@ -120,7 +120,7 @@ test('1680: a session says how it ended, once for each time it is left', opts, (
 
 test('the page feeds it and sends it', opts, () => {
   assert.match(html, /print: \(t\)=>\{ console\.log\(t\); append\(t\); omwMissing\.line\(t\);/);
-  assert.match(html, /printErr: \(t\)=>\{ console\.warn\(t\); append\(t,'err'\); omwMissing\.line\(t\); \}/);
+  assert.match(html, /printErr: \(t\)=>\{ console\.warn\(t\); append\(t,'err'\); omwMissing\.line\(t\);/);
   assert.match(html, /omwMissing\.watch\(ctx\)/);
   assert.match(html, /\+ omwMissing\.field\(\)/, 'on [telemetry]');
   assert.match(html, /\^\\\[\(boot\|sfs\|renderer\|gpu\|tier\|miss\)\\\]/, 'the line is one of those the page sends');

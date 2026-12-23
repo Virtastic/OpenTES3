@@ -35,7 +35,7 @@ function show(call: string, online: boolean): Shown | null {
   if (/^\w+\((title|msg)\b/.test(call)) return null;
   const left: string[] = [];
   let seen: Shown | null = null;
-  const known: Record<string, unknown> = { String, Object, Number, window: { __omwMPEnabled: online, __omwLoading: null }, mem: null, w: 'RuntimeError: Aborted(Assertion failed)',
+  const known: Record<string, unknown> = { String, Object, Number, window: { __omwMPEnabled: online, __omwLoading: null }, M: { peakMb: 1536 }, online: () => online, w: 'RuntimeError: Aborted(Assertion failed)',
     e: { message: 'HTTP 500', reason: { message: 'streamfs: read timeout x.bsa@0' } }, neededFailed: 'HTTP 500', missingReq: [{ name: 'Morrowind.esm' }], append: () => {},
     __rj: 'Network Error: https://x/e/abc/openmw.data', __ENGINE_DIR: 'e/abc/', __DEMO_DIR: 'demo/abc/', location: { set href(v: string) { left.push(v); }, reload: () => left.push('reload') },
     setTimeout: (f: () => void) => f(),

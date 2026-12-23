@@ -1477,7 +1477,16 @@ function omwStateDump(s){
          var b = document.createElement('button');
          b.type = 'button'; b.className = 'mw-button'; b.textContent = online() ? 'Rejoin now' : 'Reload now';
          b.setAttribute('data-t', 'mem-rejoin'); b.style.marginLeft = '12px';
-         b.addEventListener('click', function(){ window.__omwAllowLeave = true; try { if (window.__omwSync) window.__omwSync(); } catch(e){} location.reload(); });
+         b.addEventListener('click', function(){
+           window.__omwAllowLeave = true;
+           // Finding 2086: single player goes back to the last save, so the game is saved first, as before the reload for a lost
+           // graphics card (1086). Its way to the browser's store takes a moment.
+           var saved = 0, mod = window.Module;
+           try { if (!online() && mod && mod.__omwRuntimeUp && mod._omw_rescue_save) saved = mod._omw_rescue_save(); } catch(e){}
+           try { if (window.__omwSync) window.__omwSync(); } catch(e){}
+           if (saved) { append('[mem] saved as Autosave before the reload'); setTimeout(function(){ location.reload(); }, 1500); }
+           else location.reload();
+         });
          noteEl.appendChild(b);
        }
        noteEl.style.display = 'block';
@@ -1508,6 +1517,24 @@ function omwStateDump(s){
        catch(e){ M.growFailed++; say('oom', 'growth to ' + Math.round(beforeMb + addMb) + ' MB failed: ' + (e && e.message || e), 'err'); throw e; }
      };
    } catch(e){}
+   // Finding 2085: A GROWTH REFUSED ON ANOTHER THREAD (the ones that load places) is not seen above. The engine then writes
+   // bad_alloc and goes on, with that place or that frame half done: the first such line counts as the refusal it was.
+   M.line = function(t){
+     if (M.growFailed || typeof t !== 'string' || t.indexOf('bad_alloc') < 0) return;
+     M.growFailed = 1; M.heapMb = heapNow(); say('oom', 'the engine was refused memory: ' + t.slice(0, 120), 'err');
+   };
+   // Was this the memory (a trap or an abort)? Then the panel says that, not "crashed", and the way on: true. Finding 2085.
+   M.over = function(why){
+     if (!M.growFailed && !/memory(?! access)|\bOOM\b|enlarge|bad_alloc/i.test(why)) return false;
+     try { append('[mem] oom heapMb=' + M.heapMb + ' peakMb=' + M.peakMb + ' tier=' + tier() + ' abort: ' + why.slice(0, 120), 'err'); } catch(e){}
+     fatalOverlay('The game ran out of memory',
+       'Your browser could not give the game more memory'
+       + (M.peakMb ? ' (it was using ' + (M.peakMb / 1024).toFixed(1) + ' GB)' : '') + '. '
+       + (online() ? 'Rejoin to carry on: you come back where you were. ' : 'Your saves are safe. ')
+       + 'Closing other tabs and apps first gives it more room.',
+       true, { actionLabel: online() ? 'Rejoin' : 'Reload', reset: true });
+     return true;
+   };
    function slope(){
      var now = (Date.now() - t0) / 1000, pts = M.samples.filter(function(x){ return x.t >= now - 3600; });
      if (pts.length < 3) return null;
@@ -1521,6 +1548,11 @@ function omwStateDump(s){
        budgetMb: M.budgetMb, level: M.level, grows: M.grows, growFailed: M.growFailed, minutes: Math.round((Date.now() - t0) / 60000),
        slopeLastHourMbPerHour: slope(), samples: M.samples.length };
    };
+   function offer(){
+     M.offered = true;
+     note('The game is close to running out of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). '
+       + (online() ? 'Rejoin at a safe moment: you come back where you stand, with the memory freed.' : 'Save, then reload to free it.'), true);
+   }
    function sample(){
      var now = Date.now();
      M.heapMb = heapNow();
@@ -1544,6 +1576,8 @@ function omwStateDump(s){
      var level = M.growFailed > 0 || M.judgedMb >= M.budgetMb * 1.5 ? 'critical' : (M.judgedMb >= M.budgetMb ? 'warn' : 'ok');
      // OT3-1655: usage-only levels are log lines, also while the allocator has no reading (finding 424).
      var shown = !(window.Module && (window.Module._sbrk || window.Module._mi_process_info)) || M.growFailed > 0; // OT3-1819: _sbrk replaced the other export
+     // Finding 2084: the page may have been at "critical" for its use alone, which is a log line; the refusal itself is still said, once.
+     if (M.growFailed > 0 && !M.offered) offer();
      if (level === M.level) return;
      var rank = { ok: 0, warn: 1, critical: 2 };
      var worse = rank[level] > rank[M.level];
@@ -1554,8 +1588,7 @@ function omwStateDump(s){
        if (shown) note('The game is using a lot of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). If it slows down, close other tabs.');
      } else if (level === 'critical' && !M.said.critical){
        say('critical', '', 'err');
-       if (shown) note('The game is close to running out of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). '
-         + (online() ? 'Rejoin at a safe moment: you come back where you stand, with the memory freed.' : 'Save, then reload to free it.'), true);
+       if (shown && !M.offered) offer();
      }
    }
    M.sample = sample;
@@ -8801,32 +8834,21 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      window.__omwPaintArmed = true;
      if (window.__omwDepsLeft === 1) Module.monitorRunDependencies(1);
    }],
-   print: (t)=>{ console.log(t); append(t); omwMissing.line(t);
+   print: (t)=>{ console.log(t); append(t); omwMissing.line(t); window.__omwMem.line(t);
      // OT3-1787: an unbaked world-geometry shader on WebGPU: those meshes would stay invisible.
      if (t && t.charCodeAt(0) === 91 && t.indexOf('wgsl miss') > 0) {
        var miss = omwWgslMissFatal(t);
        if (miss && window.omwWebGpuFail) window.omwWebGpuFail('wgsl-miss', miss);
      }
    },
-   printErr: (t)=>{ console.warn(t); append(t,'err'); omwMissing.line(t); },
+   printErr: (t)=>{ console.warn(t); append(t,'err'); omwMissing.line(t); window.__omwMem.line(t); },
    onAbort: function(w){
      append('ABORT: '+w,'err');
      omwHangUp('engine aborted');
      try { if (window.__omwSync) window.__omwSync(); } catch(e){}
      // OT3-642: OUT OF MEMORY is not a crash to stare at. Said as such, counted ([mem] oom), and
      // the one button rejoins (a reload rejoins in place in multiplayer; saves are safe in single).
-     var mem = window.__omwMem;
-     if (/memory|\bOOM\b|enlarge|bad_alloc/i.test(String(w || '')) || (mem && mem.growFailed > 0)){
-       try { append('[mem] oom heapMb=' + (mem ? mem.heapMb : '?') + ' peakMb=' + (mem ? mem.peakMb : '?')
-         + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' abort: ' + String(w || '').slice(0, 120), 'err'); } catch(e){}
-       fatalOverlay('The game ran out of memory',
-         'Your browser could not give the game more memory'
-         + (mem && mem.peakMb ? ' (it was using ' + (mem.peakMb / 1024).toFixed(1) + ' GB)' : '') + '. '
-         + (window.__omwMPEnabled ? 'Rejoin to carry on: you come back where you were. ' : 'Your saves are safe. ')
-         + 'Closing other tabs and apps first gives it more room.',
-         true, { actionLabel: window.__omwMPEnabled ? 'Rejoin' : 'Reload', reset: true });
-       return;
-     }
+     if (window.__omwMem && window.__omwMem.over(String(w || ''))) return;
      fatalOverlay('The game hit a fatal error', window.__omwMPEnabled
        ? 'Reload to keep playing. Your progress is saved on the server.'
        : 'Reload to keep playing. Your saves are kept in this browser.', true, { reset: true });
@@ -8996,7 +9018,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              try { console.error('EXC: [pump] frame threw: ' + window.__omwPumpTrap); } catch(_){}
              showLogOnce();
              omwHangUp('engine crashed');
-             if (typeof fatalOverlay === 'function') fatalOverlay('The game engine crashed', window.__omwMPEnabled
+             if (!(window.__omwMem && window.__omwMem.over(String(e && e.message || e))) && typeof fatalOverlay === 'function') fatalOverlay('The game engine crashed', window.__omwMPEnabled
                ? 'Reload to keep playing. Your progress is saved on the server.'
                : 'Reload to keep playing. Your saves are kept in this browser.', true, { reset: true });
            }

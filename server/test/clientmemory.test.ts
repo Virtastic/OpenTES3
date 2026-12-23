@@ -53,20 +53,21 @@ function page(search: string, tier: string, mp = true, used?: { mb: number | nul
   const logs: [string, string | undefined][] = [];
   const body = fakeEl();
   let reloaded = 0;
+  const later: (() => void)[] = [], panels: [string, string, boolean, { actionLabel: string }][] = [];
   const win: Record<string, unknown> = {
     __omwTier: { tier }, __omwMPEnabled: mp, Module: { wasmMemory: new Memory(), ...(used ? { _sbrk() {} } : {}) },
     omw: { state: { puppets: JSON.stringify({ 1: {}, 2: {}, 3: {} }) } },
   };
   const ctx = {
     window: win, location: { search, reload: () => { reloaded++; } }, performance: { memory: { usedJSHeapSize: 50 * 1048576 } },
-    document: { body, createElement: () => fakeEl() }, setInterval: () => 0, setTimeout: () => 0, clearTimeout: () => {},
+    document: { body, createElement: () => fakeEl() }, setInterval: () => 0, setTimeout: (f: () => void) => later.push(f), fatalOverlay: (...a: unknown[]) => { panels.push(a as (typeof panels)[number]); }, clearTimeout: () => {},
     WebAssembly: { Memory }, Date: { now: () => now }, append: (t: string, c?: string) => logs.push([t, c]),
     ...(used ? { omwUsedHeapTelemetry: () => (used.mb === null ? '' : ' usedMb=' + used.mb) } : {}),
   };
   new Function(...Object.keys(ctx), m[1]!)(...Object.values(ctx));
   const M = win.__omwMem as { sample(): void; report(): Record<string, unknown>; level: string; heapMb: number; budgetMb: number;
-    growFailed: number; grows: number; puppets: number; samples: unknown[]; peakMb: number };
-  return { M, heap, logs, note: () => body.children[0], advance: (ms: number) => { now += ms; }, mem: win.Module as { wasmMemory: Memory }, reloaded: () => reloaded };
+    growFailed: number; grows: number; puppets: number; samples: unknown[]; peakMb: number; line(t: string): void; over(why: string): boolean };
+  return { M, heap, logs, later, panels, note: () => body.children[0], advance: (ms: number) => { now += ms; }, mem: win.Module as { wasmMemory: Memory }, reloaded: () => reloaded };
 }
 
 test('page: heap measured; past the tier budget a note and one [mem] warn; past 1.5x a rejoin offer', opts, () => {
@@ -119,12 +120,69 @@ test('page: an out-of-memory abort says so and offers a rejoin; other aborts unc
   const at = html.indexOf('onAbort: function(w){');
   assert.ok(at > 0);
   const fn = html.slice(at, html.indexOf('setStatus:', at));
-  srcMatch(fn, /\/memory\|\\bOOM\\b\|enlarge\|bad_alloc\/i\.test/);
-  srcMatch(fn, /mem && mem\.growFailed > 0/);
-  srcMatch(fn, /'The game ran out of memory'/);
-  srcMatch(fn, /actionLabel: window\.__omwMPEnabled \? 'Rejoin' : 'Reload'/);
-  srcMatch(fn, /append\('\[mem\] oom heapMb=/);
+  srcMatch(fn, /__omwMem\.over\(String\(w \|\| ''\)\)\) return;/);
   srcMatch(fn, /'The game hit a fatal error'/);
+  for (const [mp, label] of [[true, 'Rejoin'], [false, 'Reload']] as const) {
+    const p = page('', 'low', mp);
+    p.M.sample();
+    assert.equal(p.M.over('Aborted(native code called abort())'), false, 'not the memory');
+    assert.equal(p.M.over('memory access out of bounds'), false, 'a trap of its own kind');
+    assert.equal(p.panels.length, 0);
+    assert.equal(p.M.over('Aborted(OOM)'), true);
+    assert.equal(p.panels[0]![0], 'The game ran out of memory');
+    srcMatch(p.panels[0]![1], /it was using 1\.5 GB/);
+    assert.equal(p.panels[0]![3].actionLabel, label);
+    srcMatch(p.logs.at(-1)![0], /^\[mem\] oom heapMb=1536 peakMb=1536 tier=low abort: Aborted\(OOM\)/);
+  }
+});
+
+// Finding 2084: the use alone had put the page at "critical" (a log line), and the refusal that followed was no change of level.
+test('finding 2084: a refused growth is said also when the page was at critical for its use before', opts, () => {
+  const used = { mb: 1700 }, p = page('?memcap=2000', 'low', true, used);
+  p.M.sample();
+  assert.equal(p.M.level, 'critical'); assert.equal(p.note(), undefined, 'use alone is a log line');
+  assert.throws(() => p.mem.wasmMemory.grow(8192));
+  p.M.sample();
+  srcMatch(p.note()!.textContent, /close to running out of memory/);
+  assert.equal(p.note()!.children.length, 1, 'with its button');
+  p.note()!.style.display = 'none';
+  p.M.sample();
+  assert.equal(p.note()!.style.display, 'none', 'once');
+});
+
+// Finding 2085: the threads that load places ask for memory themselves; the page's own watch does not see their refusal.
+test('finding 2085: bad_alloc from the engine counts as a refused growth, and the crash after it is called what it is', opts, () => {
+  const p = page('', 'low', true, { mb: 900 });
+  p.M.sample();
+  p.M.line('[12:00:00.000 E] Error loading cell: something else');
+  p.M.line(undefined as unknown as string);
+  assert.equal(p.M.growFailed, 0);
+  for (let i = 0; i < 3; i++) p.M.line('[12:00:01.000 E] Error in frame: std::bad_alloc');
+  assert.equal(p.M.growFailed, 1);
+  assert.equal(p.logs.filter(([t]) => t.startsWith('[mem] oom')).length, 1, 'one line, not one a frame');
+  p.M.sample();
+  srcMatch(p.note()!.textContent, /close to running out of memory/);
+  assert.equal(p.M.over('memory access out of bounds'), true);
+  assert.equal(p.panels[0]![0], 'The game ran out of memory');
+  const trap = html.slice(html.indexOf('if (!window.__omwPumpTrap){'), html.indexOf("fatalOverlay('The game engine crashed'"));
+  srcMatch(trap, /__omwMem\.over\(/, 'the frame that threw asks first');
+  assert.equal(html.match(/omwMissing\.line\(t\); window\.__omwMem\.line\(t\);/g)?.length, 2, 'both of the engine\'s outputs');
+});
+
+test('finding 2086: "Reload now" saves a single-player game first; online it only rejoins', opts, () => {
+  for (const [mp, answer, wait] of [[false, 1, true], [false, 0, false], [true, 1, false]] as const) {
+    const p = page('?memcap=2000', 'low', mp, { mb: 900 }), mod = p.mem as unknown as Record<string, unknown>;
+    let asked = 0;
+    mod.__omwRuntimeUp = true; mod._omw_rescue_save = () => { asked++; return answer; };
+    p.M.sample();
+    assert.throws(() => p.mem.wasmMemory.grow(8192));
+    p.M.sample();
+    p.later.length = 0;
+    p.note()!.children[0]!.click!();
+    assert.equal(asked, mp ? 0 : 1);
+    assert.equal(p.reloaded(), wait ? 0 : 1);
+    if (wait) { p.later[0]!(); assert.equal(p.reloaded(), 1); }
+  }
 });
 
 // OT3-1655: the old judgement read heapMb, the fixed 1.5 GiB reservation, so a low-tier tab holding
