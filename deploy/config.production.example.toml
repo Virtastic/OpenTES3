@@ -133,6 +133,7 @@ killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outsi
 scriptClasses = true
 
 # [limits] coalesceWrites = true  [C1] one socket write per loop iteration (OT3-525); open, ships on.
+# [limits] crowdWriteMs = 0  16 = with 150 or more online, news of others waits up to 16 ms for more, never in a fight (OT3-2245).
 
 # =============================================================================== LEAVE
 # Shipping defaults that are right for the release; listed so nobody changes them by accident.

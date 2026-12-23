@@ -506,6 +506,19 @@ function uncorkAll(): void {
   const list = corkedConns.splice(0);
   for (const c of list) c.uncorkTurn();
 }
+/** Finding 1037: from so many online on, what a player hears about OTHERS (poses, bars, looks, effects, chat) waits up to
+ *  [limits] crowdWriteMs for more of it: at 256 players everyone got 54 writes a second, a quarter of the server's work.
+ *  Everything not named here goes in its own turn as before and takes along what waits, so the order holds; and nothing at
+ *  all waits for a player who has a weapon or a spell ready or was hurt in the last ARMED_MS, nor for the simulator. */
+export const CROWD_WRITE_FROM = 150;
+const ARMED_MS = 5_000;
+const MAY_WAIT: ReadonlySet<string> = new Set(['PlayerStatsDynamic', 'ActorStatsDynamic', 'AvatarActiveSpells', 'PlayerAppearance',
+  'PlayerEquipment', 'PlayerLeaveView', 'PlayerTitles', 'PresenceDelta', 'ChatMessage']);
+const crowdConns: Connection[] = [];
+function uncorkCrowd(): void {
+  const list = crowdConns.splice(0);
+  for (const c of list) if (c.waits) c.uncorkTurn(); // not waiting: something that could not wait took it along
+}
 
 /** Is this player's area simulated? Remembered, so that a later pass can correct it (finding 861). */
 export function tellSimReady(p: Player, ready: boolean): void {
@@ -626,6 +639,9 @@ export class Connection implements Peer {
   // lossy writes; whether they are in flight is known only after the uncork.
   private corked = false;
   private corkBase = 0;
+  /** @internal finding 1037: corked for the crowd's write, not for this turn's. */
+  waits = false;
+  private armedAt = 0;
   private corkLossy: { waiting: boolean; done: boolean }[] = [];
   private readonly turn: TurnWriter;
   // The page reported its tab hidden (ClientVisibility): lossy streams wait in `held` until it
@@ -690,10 +706,10 @@ export class Connection implements Peer {
   // login, so everybody got the last part of their own only when the last of them was through.
   private plainUntil = Infinity;
 
-  private wsSend(frame: string | Buffer, opts?: { compress: boolean }): void {
+  private wsSend(frame: string | Buffer, opts?: { compress: boolean }, mayWait = false): void {
     if (opts === undefined && Date.now() < this.plainUntil) opts = PLAIN;
     if (peerFrameCapture && this.player?.system === true) peerFrameCapture.record(frame); // OT3-745: harness only
-    const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn();
+    const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn(mayWait);
       if (this.corked && typeof frame !== 'string' && this.turn.add(frame, opts?.compress !== false)) return; // finding 1021
       this.turn.flush();
       this.ws.send(frame, opts ?? {}); } };
@@ -715,20 +731,35 @@ export class Connection implements Peer {
     return (this.ws as unknown as { _socket?: Socket })._socket;
   }
 
-  private corkTurn(): void {
+  private corkTurn(mayWait: boolean): void {
+    if (this.corked && this.waits && !(mayWait && this.calm())) { this.waits = false; this.uncorkSoon(); }
     if (this.corked || this.ctx.config.limits.coalesceWrites === false) return;
     const s = this.sock();
     if (!s || s.destroyed || s.writableEnded) return;
     s.cork();
     this.corked = true;
     this.corkBase = s.writableLength;
+    const gather = this.ctx.config.limits.crowdWriteMs ?? 0;
+    if (gather > 0 && mayWait && this.ctx.roster.count >= CROWD_WRITE_FROM && this.calm()) {
+      this.waits = true;
+      crowdConns.push(this);
+      if (crowdConns.length === 1) guardedTimeout('uncork_crowd', uncorkCrowd, gather);
+    } else this.uncorkSoon();
+  }
+
+  private uncorkSoon(): void {
     corkedConns.push(this);
     if (corkedConns.length === 1) guardedImmediate('uncork', uncorkAll);
   }
 
+  private calm(): boolean {
+    const p = this.player, since = Date.now() - ARMED_MS;
+    return p !== undefined && p.system !== true && this.armedAt < since && (p.lastHurtAt ?? 0) < since;
+  }
+
   /** @internal uncorkAll only. */
   uncorkTurn(): void {
-    this.corked = false;
+    this.corked = this.waits = false;
     this.turn.flush();
     const s = this.sock();
     if (s && s.writableCorked > 0) s.uncork();
@@ -750,7 +781,7 @@ export class Connection implements Peer {
     // OT3-81: a custom record travels once, ahead of the first event that mentions it.
     if (this.player && name !== 'RecordsSync' && name !== 'RecordCreateAck') this.ctx.m7.deliverRecords(this.player, body);
     // OT3-452: a shared() body is encoded once per fan-out; only the envelope is per recipient.
-    this.wsSend(packEnvelope(MSG_EVENT, ++this.outSeq, eventPayload(name, body)));
+    this.wsSend(packEnvelope(MSG_EVENT, ++this.outSeq, eventPayload(name, body)), undefined, MAY_WAIT.has(name));
   }
 
   // Bytes `ws` is holding for this client because it has not read them yet. Read through a
@@ -828,7 +859,7 @@ export class Connection implements Peer {
       return false;
     }
     if (this.held.size === 0 && this.inflight === 0 && !this.hidden && buffered <= maxBufferedBytes) {
-      this.sendLossy(frame);
+      this.sendLossy(frame, type !== MSG_PLAYER_STATE_BATCH);
       return true;
     }
     const key = type === MSG_ACTOR_MOVE_BATCH ? `${type}:${frame.readUInt32LE(6)}` : String(type);
@@ -849,7 +880,7 @@ export class Connection implements Peer {
     return true;
   }
 
-  private sendLossy(frame: Buffer): void {
+  private sendLossy(frame: Buffer, mayWait = false): void {
     if (peerFrameCapture && this.player?.system === true) peerFrameCapture.record(frame); // OT3-745: harness only
     const go = () => {
       if (this.ws.readyState !== this.ws.OPEN) return;
@@ -858,7 +889,7 @@ export class Connection implements Peer {
       // of peer frames is still every frame). The callback always runs later (next tick).
       const rec = { waiting: false, done: false };
       metrics.bytesOut.inc({}, frame.length);
-      this.corkTurn();
+      this.corkTurn(mayWait);
       const done = (): void => {
         rec.done = true;
         if (rec.waiting && --this.inflight === 0) this.flushHeld();
@@ -1777,6 +1808,7 @@ export class Connection implements Peer {
     if (player.inputSeq !== undefined && seq <= player.inputSeq) return; // stale/replayed
     player.inputSeq = seq;
     player.lastInputAt = Date.now();
+    if ((payload.readUInt8(9) & (8 | 16 | 32)) !== 0) this.armedAt = player.lastInputAt; // finding 1037: attacking, weapon drawn, spell ready
     // OT3-278: movement, strafe, jump or the attack bit = the player is acting (not busy).
     this.ctx.busy?.input(player, payload.readInt8(4) !== 0 || payload.readInt8(5) !== 0 || (payload.readUInt8(9) & (4 | 8)) !== 0);
     // OT3-204: EVERY PEER THAT LOADS THE PLAYER'S SURROUNDINGS DRIVES AN AVATAR OF THEM. Near a

@@ -785,6 +785,9 @@ maxBufferedBytesHard = 1048576    # 1 MB
 # On by default since gate 08 at 200 bots (movement window loop p99 82 -> 12 ms, 24.5 -> 9.3 ms
 # with the tick rewrite); neutral at 80 in one cell.
 # coalesceWrites = true
+# Finding 1037: with 150 or more online, what a player hears about others (poses, bars, looks, chat) waits up to this many ms for more of
+# it and leaves in one socket write. Nothing else waits, and nothing at all for a player in a fight. 0 = off; 16 is the value meant.
+# crowdWriteMs = 0
 # Per source IP. The target audience is friends, and friends share a NAT: a LAN party of four
 # is four sockets from one address, and a reconnect after a wifi blip briefly makes it five
 # while the dying socket drains. 3 refused the fourth friend with conn.ip_cap_refused and
