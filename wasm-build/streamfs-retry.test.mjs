@@ -18,7 +18,8 @@ const src = readFileSync(new URL('../play/streamfs.js', import.meta.url), 'utf8'
   assert.ok(!tpl.slice(0, tpl.indexOf('`;')).includes('${'), 'no interpolation inside the worker source');
 }
 const bytesOf = /async function bytesOf\([\s\S]*?\n      \}\n/.exec(src)[0]; // above the part cut out here (finding 1340)
-const body = bytesOf + src.slice(src.indexOf('const ATTEMPTS'), src.indexOf('onmessage = async'));
+// `ctrl` is declared above the cut (the store counts its unsettled pieces in it, finding 1543): without it every opfsPut threw and said "not stored".
+const body = 'let ctrl;' + bytesOf + src.slice(src.indexOf('const ATTEMPTS'), src.indexOf('onmessage = async'));
 assert.ok(body.includes('async function rangeFetch'), 'rangeFetch is where this test expects it');
 
 function load(fetchImpl, attemptMs) {
@@ -338,7 +339,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
 {
   const src3 = body.slice(0, body.indexOf('onmessage = async'));
   const mk = (caches, fetchImpl) => new Function('fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'caches', 'postMessage', 'Response',
-    'let ctrl = null; ' + src3 + '; return readChunk;')(fetchImpl, AbortController, setTimeout, clearTimeout, caches, () => {}, Response);
+    src3 + '; return readChunk;')(fetchImpl, AbortController, setTimeout, clearTimeout, caches, () => {}, Response);
   const bytes = (v) => ({ body: new Blob([new Uint8Array([v, v])]).stream() });
   const later = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
   let fetches = 0;
