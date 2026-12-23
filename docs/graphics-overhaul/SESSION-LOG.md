@@ -3550,3 +3550,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Next gaps: the own figure in third person, then a fight as one picture.
 - Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
 - Three small test files and the syntax gate were run on the drafts; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 354 (your own figure in third person)
+
+- `own-figure-third-person.md` (new): seven things ranked, the figure part by part against the original and upstream, first person against third, and what a friend sees. Read and computed; no picture exists.
+- New: the own shadow on low (512 units from the eye, 229 of them used up by the camera), with a table by hour and by zoom; two page values to try, neither proposed for the release.
+- Checked and dropped: the camera inside the head with a wall behind (it stays about 24 units from the body's middle).
+- Next: a fight as one picture. Tonight's pictures go first when they are there; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
