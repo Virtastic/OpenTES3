@@ -41,6 +41,8 @@ export interface ChatContext {
   strangerWhispers?: Map<string, Budget>;
   /** Who whispered to whom, and when (`from>to`). */
   whispered?: Map<string, number>;
+  /** Finding 2290: a whisper went out (account keys): the writer sees them in any crowd. */
+  onWhisper?(from: string, to: string): void;
   /** Friends, or in one party or fellowship. */
   knowEachOther?(a: string, b: string): boolean;
   // OT3-67: may this player read and post on the Novice channel? Absent = nobody may.
@@ -375,6 +377,7 @@ function deliverWhisper(
     return;
   }
   if (whisperRefused(ctx, player, target.accountKey, line)) return; // finding 1835
+  ctx.onWhisper?.(player.accountKey, target.accountKey);
   recordChat(mod, player, 'whisper', line);
   const muted = ctx.isMuted?.(target.accountKey, player.accountKey) === true;
   if (!muted) {

@@ -174,6 +174,12 @@ export class Trades {
     }
   }
 
+  /** Finding 2290: who sits at the table with them. */
+  partnerOf(id: number): Player | undefined {
+    const t = this.byPlayer.get(id);
+    return t && (t.a.p.id === id ? t.b.p : t.a.p);
+  }
+
   /** OT3-1063 finding 103: p's cell changed to `at`. The trade ends 'moved' only when the two
    *  no longer stand together: a step across an exterior border beside the other keeps it. */
   cellChanged(p: Player, at: { cellKey: string; x: number; y: number }): void {

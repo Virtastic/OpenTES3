@@ -373,10 +373,14 @@ export class MoveBroadcaster {
     private readonly roster: Roster,
     private readonly intervalMs = BATCH_INTERVAL_MS,
     settings?: InterestSettings,
-    /** Party mates are never cut by the display cap (OT3-197): the recipient's party, as account
+    /** Party mates, and whoever the recipient has to do with (finding 2290, company.ts), are never cut by the display
+     *  cap (OT3-197): as account
      *  keys. Asked once per recipient per tick and only when the cap bites (OT3-527: a predicate
      *  per pair was two SQLite reads per pair per tick, the one-cell wall above 50 players). */
     private readonly partyOf?: (recipient: Player) => ReadonlySet<string> | undefined,
+    /** Finding 2290: `recipient` is about to get the first pose of `sender`, whom it was not told of (noteTold): it hears
+     *  first where they stand. Without that cell a page behind a door built the bodies of the room it had left (OT3-1066). */
+    private readonly introduce?: (recipient: Player, sender: Player) => void,
   ) {
     // No settings = culling off, everything near tier: the M1 behaviour, so a caller that
     // does not opt in cannot silently lose peers.
@@ -635,6 +639,10 @@ export class MoveBroadcaster {
       // the low-rate tiers across ticks instead of bunching every far peer onto one frame.
       if (view.version >= 0 && st > 1 && (tickNo + sender.id) % st !== 0) continue;
       if (this.entries.length >= MAX_BATCH) break;
+      if (!view.sent && this.introduce && recipient.system !== true) {
+        this.introduce(recipient, sender);
+        view.sent = true;
+      }
       this.entries.push(sender);
       // Staged, NOT committed: the send below can be shed under backpressure, and marking
       // a pose delivered that never left leaves this recipient stale until the sender
@@ -711,6 +719,38 @@ export class MoveBroadcaster {
       // — the map entry is gone, so a re-entry starts from scratch.
       if (view.sent) recipient.peer.sendEvent('PlayerLeaveView', { id });
     }
+  }
+
+  // Finding 2290: A BODY MADE BY A CELL CHANGE IS A BODY IN VIEW. A client builds the copy of whoever a PlayerCellChange
+  // puts near it, and this class knew only of those it had sent a pose of: past the display cap or the radius nobody
+  // moved such a copy and nobody took it away. In a square of 100 each screen held 99 bodies, 49 of them standing where
+  // their players had come in, and at every cell border one more was left. So whoever tells a client says so here (the
+  // next tick shows them or sends the leave), and tells nothing of somebody that client is not shown.
+  /** `recipient` was told where `sender` stands: the next tick carries their pose, or takes the copy away. */
+  noteTold(recipient: Player, sender: Player): void {
+    if (recipient.system === true || recipient.id === sender.id) return; // the peer has no view
+    let views = this.perRecipient.get(recipient.id);
+    if (!views) this.perRecipient.set(recipient.id, (views = new Map()));
+    const view = views.get(sender.id);
+    if (view) { view.sent = true; return; }
+    views.set(sender.id, { version: -1, seenTick: -1, sent: true, near: false });
+    let w = this.watchers.get(sender.id);
+    if (!w) this.watchers.set(sender.id, (w = new Set()));
+    w.add(recipient.id);
+  }
+
+  /** `recipient` has as many others in view as it is sent, and `sender` is none of them: whether they are to be shown is
+   *  the next tick's to say, with their pose. */
+  isFull(recipient: Player, sender: Player): boolean {
+    const views = this.perRecipient.get(recipient.id);
+    return this.s.maxVisible > 0 && recipient.system !== true && recipient.id !== sender.id
+      && views !== undefined && views.size >= this.s.maxVisible && !views.has(sender.id);
+  }
+
+  /** Those of `near` (all in view by the cell rule) that `recipient` is shown where it stands now: the tick's own choice. */
+  shownOf(recipient: Player, near: Player[]): Set<number> {
+    this.selectPeers(recipient, near, parseExterior(recipient.cellKey ?? '') !== null, this.perRecipient.get(recipient.id) ?? new Map());
+    return new Set(this.inSet.map((p) => p.id));
   }
 
   private unwatch(senderId: number, recipientId: number): void {

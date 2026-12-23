@@ -83,6 +83,9 @@ export class PvpConsent {
     return duel !== undefined && this.d.now() < duel.until;
   }
 
+  /** Finding 2290: whom they are in a running duel with. */
+  duelWith(id: number): number | undefined { return this.inDuel(id) ? this.duels.get(id)!.with : undefined; }
+
   /** OT3-525: everything consent() reads about `id` besides the two cells (the Arena): the duel
    *  partner and whether it is still running now, and the flag. pvp-pairs.ts re-asks a player's
    *  pairs when this changes, so it must change whenever consent() could answer differently. */

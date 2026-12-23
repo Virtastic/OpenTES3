@@ -733,6 +733,15 @@ export class Downed {
     this.checkWipe();
   }
 
+  /** Finding 2290: whom they are reviving, or who is reviving them. */
+  holdWith(id: number): number | undefined {
+    if (this.downed.size === 0) return undefined;
+    const by = this.downed.get(id)?.hold?.byId;
+    if (by !== undefined) return by;
+    for (const s of this.downed.values()) if (s.hold?.byId === id) return s.id;
+    return undefined;
+  }
+
   /** Late joiner / cell entry: the downed states this player can now see. */
   syncTo(viewer: Player): void {
     // A sim peer (join, restart, a region flip) gets every down: it may hold, or come to hold,

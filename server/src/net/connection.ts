@@ -43,6 +43,7 @@ import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH
 import { MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH, MSG_PLAYER_STATE_BATCH, INPUT_PAYLOAD_BYTES, POSE_OBSERVER_BIT, packInputForward, unpackAvatarMoveBatch, packPlayerStateBatch, type AvatarMoveEntry } from '../proto/input';
 import { unpackMove, packMoveBatch } from '../proto/movement';
 import { eventPayload } from '../proto/fanout';
+import type { MoveBroadcaster } from '../core/movement';
 import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose, withPoseEdges } from '../core/movement';
 
 /** Distinct cells one session may enter. Vanilla Morrowind is around 1,800 cells in total and
@@ -276,6 +277,7 @@ export interface ServerCtx {
   peersNear?(cellKey?: string): Player[];
   worldPeer(): Player | undefined; // the default region's peer
   relayPose?(p: Player): void; // an accepted pose, to near observers now (MoveBroadcaster.relayNow)
+  crowdView?: Pick<MoveBroadcaster, 'noteTold' | 'isFull' | 'shownOf'>; // finding 2290: who of a crowd a client is shown
   config: Config;
   accounts: AccountStore;
   roster: Roster;
@@ -2175,6 +2177,8 @@ export class Connection implements Peer {
     // OT3-509: the 3x3 from the interest index, not a walk of the whole roster per arrival.
     const near: Player[] = [];
     if (player.cellKey !== undefined) this.ctx.roster.interest.near(player.cellKey, (p) => near.push(p));
+    const seen = near.filter((p) => p.id !== player.id && p.system !== true && cellsVisible(p.cellKey, player.cellKey));
+    const shown = this.ctx.crowdView?.shownOf(player, seen); // finding 2290
     for (const p of near) {
       // Same rule as the live fan-out: never hand a joiner the SIM PEER's position, or their
       // very first act in the world is to spawn a puppet of the server's simulator.
@@ -2190,8 +2194,13 @@ export class Connection implements Peer {
       // which is what happened before this sync existed at all.
       if (!p.pose) continue;
       sendBars(this.ctx.players, player, p); // finding 2289: first, the copy is built with them
-      player.peer.sendEvent('PlayerCellChange',
-        { id: p.id, cellKey: p.cellKey, x: p.pose.x, y: p.pose.y, z: p.pose.z });
+      // Finding 2290: past the display cap or the radius no copy is made that nothing would move or take away. How they
+      // look is told all the same: their first pose, when they are shown, brings neither.
+      if (!shown || shown.has(p.id)) {
+        player.peer.sendEvent('PlayerCellChange',
+          { id: p.id, cellKey: p.cellKey, x: p.pose.x, y: p.pose.y, z: p.pose.z });
+        this.ctx.crowdView?.noteTold(player, p);
+      } // the others are introduced with their first pose (server.ts moveBroadcaster)
       sendLooks(this.ctx.players, player, p); // OT3-59: and how they look
     }
     this.ctx.downed?.syncTo(player); // OT3-294: who is lying downed where they now stand
@@ -2573,7 +2582,12 @@ export class Connection implements Peer {
       const met = p.id !== player.id && p.system !== true && player.system !== true
         && cellsVisible(p.cellKey, cellKey) && !cellsVisible(p.cellKey, oldCell);
       if (met) sendBars(this.ctx.players, p, player); // finding 2289: first, the copy is built with them
-      p.peer.sendEvent('PlayerCellChange', phase === undefined ? { id: player.id, cellKey, x, y, z, ...lone } : { id: player.id, cellKey, x, y, z, phase, ...lone });
+      // Finding 2290: a full screen is not told of one more; the next tick shows them there if they are to be.
+      const inSight = cellsVisible(p.cellKey, cellKey);
+      if (!(inSight && this.ctx.crowdView?.isFull(p, player))) {
+        p.peer.sendEvent('PlayerCellChange', phase === undefined ? { id: player.id, cellKey, x, y, z, ...lone } : { id: player.id, cellKey, x, y, z, phase, ...lone });
+        if (inSight && player.system !== true) this.ctx.crowdView?.noteTold(p, player);
+      }
       // OT3-59: whoever the mover has just come into view of learns how they look now (looks
       // are not broadcast world-wide).
       if (met) sendLooks(this.ctx.players, p, player);
@@ -3643,6 +3657,7 @@ export class Connection implements Peer {
         if (!pose) continue;
         if (p.id !== this.player.id && p.system !== true && !cellsVisible(p.cellKey, cellKey)) continue;
         p.peer.sendEvent('PlayerCellChange', { id: this.player.id, cellKey, x: pose.x, y: pose.y, z: pose.z });
+        if (this.player.system !== true) this.ctx.crowdView?.noteTold(p, this.player); // finding 2290
       }
       this.ctx.world.sendCellStateAround(this.player, cellKey);
       this.ctx.world.authorityEnter(this.player, cellKey);

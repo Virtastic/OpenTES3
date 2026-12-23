@@ -204,6 +204,8 @@ export interface StateCtx {
   clientAuthority?: boolean;
   // Who simulates a cell (core/authority.ts). Absent = every report is taken (unit ctxs).
   holderOf?(cellKey: string): number | undefined;
+  /** Finding 2290: one player's blow struck another: each is shown the other in any crowd. */
+  fought?(a: Player, b: Player): void;
 }
 
 function recordId(v: LValue | undefined): string | undefined {
@@ -2872,6 +2874,8 @@ export function handleAvatarBlow(ctx: StateCtx, sender: Player, value: LValue | 
   // owner's swing met last. A verdict without it (an actor nobody has named yet) is passed on as it is.
   const struck = parseObjRef(e);
   const pid = finite(e.get('pid'));
+  const foe = ok && pid !== undefined ? ctx.roster.get(pid) : undefined;
+  if (foe && foe.system !== true) ctx.fought?.(p, foe); // finding 2290
   // Finding 2061: a critical blow: 1 the original's words, 2 its sound, 3 both.
   const crit = finite(e.get('crit'));
   p.peer.sendEvent('SelfBlow', { ok, ...(ok && (crit === 1 || crit === 2 || crit === 3) ? { crit } : {}), ...(pid !== undefined ? (ctx.roster.get(pid) ? { pid } : {}) : struck ? objRefToJs(struck) : {}) });

@@ -79,6 +79,7 @@ import { Trades, TradeLedger, AWAY_GRACE_MS } from './core/trade';
 import { OwnPairs, PvpPairsTable, PVP_POLICY_EVENT, partyTable, pvpRule } from './core/pvp-pairs';
 import { StoryLicenceRows } from './core/storylicence';
 import { PvpConsent } from './core/pvp-consent';
+import { Company } from './core/company';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
 import { Protection } from './core/protection';
@@ -783,6 +784,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   /** Friends, or in one party or fellowship (account keys): no stranger's limits hold between them. */
   const knowEachOther = (a: string, b: string): boolean => socialStore.areFriends(a, b)
     || (socialStore.partyOf(a)?.members.includes(b) ?? false) || (socialStore.fellowshipOf(a)?.members.includes(b) ?? false);
+  const company = new Company(); // finding 2290
   const pvpConsent = new PvpConsent({ // OT3-163
     findByName: (name) => roster.findByName(name),
     byId: (id) => roster.get(id),
@@ -1139,6 +1141,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     partyMembers: (accountKey) => socialStore.partyOf(accountKey)?.members ?? [],
     fellowshipMembers: (accountKey) => socialStore.fellowshipOf(accountKey)?.members ?? [], // OT3-650
     knowEachOther, // finding 1835
+    onWhisper: (from, to) => company.whispered(from, to), // finding 2290
     // Opt-in per deployment: a crowded public world wants proximity say, a co-op session
     // very much does not (friends spread across the map must still be able to talk).
     sayProximity: config.rules.sayScope === 'proximity',
@@ -1703,6 +1706,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     store: playerStore,
     harness: config.limits.harness,
     clientAuthority: config.limits.clientAuthority, // the WoW model: the owner's fall damage (hp.fall) is taken
+    fought: (a, b) => company.fought(a.accountKey, b.accountKey), // finding 2290
     holderOf: (cellKey) => world.holderOf(cellKey), // bars only from an avatar the peer simulates
     constantRanges: (id) => { // finding 916: a player-made item's constant enchantment
       const ench = (recordStore.get(id)?.data as { enchant?: unknown } | undefined)?.enchant;
@@ -1813,8 +1817,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     cappedHides: (p, cellKey, refKey) => world.cappedHides(p, cellKey, refKey), // OT3-400
     variantRouteFor: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-268
     ghostFight: (p, cellKey, refKey, vphase) => world.engageGhost(p, 'fight', cellKey, refKey, { vphase }), // OT3-274
-    allowPlayerHit: (attacker, victimId, name) =>
-      hooks.playerHit({ id: attacker.id, name: attacker.name, rank: attacker.rank }, victimId, name),
+    allowPlayerHit: (attacker, victimId, name) => {
+      const may = hooks.playerHit({ id: attacker.id, name: attacker.name, rank: attacker.rank }, victimId, name);
+      const victim = may ? roster.get(victimId) : undefined;
+      if (victim && attacker.system !== true) company.fought(attacker.accountKey, victim.accountKey); // finding 2290
+      return may;
+    },
     revive: (healer, victimId) =>
       hooks.playerRevive({ id: healer.id, name: healer.name, rank: healer.rank }, victimId),
     // OT3-584: what a cast's record really does (a revive needs a real Restore Health).
@@ -5509,8 +5517,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-509/OT3-525/OT3-527: the display cap reads each recipient's party once per tick (the
   // broadcaster asks per recipient, only when the cap bites), never once per pair.
   const moveBroadcaster = new MoveBroadcaster(roster, undefined, interest,
-    (recipient) => { const party = socialStore.partyOf(recipient.accountKey); return party ? new Set(party.members) : undefined; });
+    (recipient) => { // finding 2290: and whom they trade, duel, talk or fight with
+      const foe = pvpConsent.duelWith(recipient.id);
+      return company.shownTo(recipient.accountKey, socialStore.partyOf(recipient.accountKey)?.members,
+        [trades.partnerOf(recipient.id)?.accountKey, ...[foe, downed?.holdWith(recipient.id)].map((id) => (id === undefined ? undefined : roster.get(id)?.accountKey))]);
+    },
+    (recipient, sender) => {
+      if (sender.cellKey !== undefined && sender.pose) recipient.peer.sendEvent('PlayerCellChange', { id: sender.id, cellKey: sender.cellKey, x: sender.pose.x, y: sender.pose.y, z: sender.pose.z });
+    });
   moveBroadcaster.start();
+  ctx.crowdView = moveBroadcaster; // finding 2290
   ctx.relayPose = (p) => { moveBroadcaster.relayNow(p); downed?.onPose(p); }; // OT3-294: revive range
   m7.start(); // clock ticking + cell-reset sweep before plugins register schedules
   hooks.serverStart();
