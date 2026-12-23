@@ -38693,6 +38693,48 @@ do
   end
 end
 
+print('finding 1466: a blow on a body the simulator rules, before its puppet script is on it, does nothing here')
+do
+  -- The game's own two combat scripts, and nothing of ours in front of them: the moment between a script's Enable and the
+  -- first pose. The engine's registry has the body already (premarkDisabled, OT3-1478); only the weapon did not ask it.
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.util', 'openmw_aux.util', 'openmw.storage' }
+  local saved, landed, heard, marked = {}, 0, 0, {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local any = setmetatable({}, { __index = function(_, k) return k end })
+  local no = { objectIsInstance = function() return false end }
+  local body = { id = '0x3007367' }
+  package.loaded['openmw.core'] = { getGMST = function() return 1 end, sendGlobalEvent = function() heard = heard + 1 end,
+    sound = { playSound3d = function() heard = heard + 1 end } }
+  package.loaded['openmw.self'] = { object = body }
+  package.loaded['openmw.types'] = { Player = { objectIsInstance = function(o) return o.id == 'me' end }, Creature = no,
+    Armor = { TYPE = any, objectIsInstance = no.objectIsInstance }, Actor = { EQUIPMENT_SLOT = any, _onHit = function() landed = landed + 1 end } }
+  package.loaded['openmw.interfaces'] = {}
+  package.loaded['openmw.util'] = { makeStrictReadOnly = function(t) return t end }
+  package.loaded['openmw_aux.util'] = dofile('./openmw/files/data/openmw_aux/util.lua')
+  package.loaded['openmw.storage'] = { globalSection = function() return { get = function() return false end } end }
+  package.loaded['openmw.mp'] = { isPuppet = function(o) return marked[o.id] == true end }
+  local iface = dofile('./openmw/files/data/scripts/omw/combat/interface.lua')
+  package.loaded['openmw.interfaces'].Combat = iface.interface
+  dofile('./openmw/files/data-mw/scripts/omw/combat/local.lua')
+  local function blow(ok)
+    landed, heard = 0, 0
+    iface.eventHandlers.Hit({ attacker = { id = 'me' }, successful = ok, sourceType = 'melee', damage = { health = 1000 }, ignoreArmor = true, ignoreDifficulty = true })
+    return landed, heard
+  end
+  local n, h = blow(true)
+  check('a body this engine rules is hurt, as in the original', n == 1 and h == 1, n .. ' / ' .. h)
+  marked[body.id] = true
+  n, h = blow(true)
+  check('...one the simulator rules is not, and no blow is heard', n == 0 and h == 0, n .. ' / ' .. h)
+  n, h = blow(false)
+  check('...nor is a miss', n == 0 and h == 0, n .. ' / ' .. h)
+  marked[body.id] = nil
+  check('...and is again once the mark is off', blow(true) == 1)
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+  local cpp = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('...the engine has the question', cpp:find('api["isPuppet"]', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

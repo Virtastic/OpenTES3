@@ -5328,6 +5328,16 @@ export class WorldState {
         return;
       }
     }
+    if (name === 'ActorStatsDynamic' && !ofCopy) {
+      // Finding 1466: ...and as with the revive (finding 1482), the health of the copy that stands again is not told to whoever
+      // killed it: it filled the bar of their dead one, and a bar that comes later than 1.5 s stands a body up (actors.lua).
+      const bar = (out['hp'] as Record<string, JsLike> | undefined)?.['c'];
+      if (typeof bar === 'number' && bar > 0) {
+        this.relayActor(cellKey, player.id, name, out, ref.key, cellKey,
+          { body: null, to: (p) => this.factsFor(p, this.phaseStream.judgeCell(cellKey, ref.key))?.[ref.key]?.t === 'dead' });
+        return;
+      }
+    }
     this.relayActor(cellKey, player.id, name, out, ref.key);
   }
 
