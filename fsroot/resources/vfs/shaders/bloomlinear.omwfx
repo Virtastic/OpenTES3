@@ -79,6 +79,10 @@ shared {
         return vec4(0.5) - vec4(fwup, fwup);
     }
     
+    // The blurs read RT_NoMipmap and RT_Horizontal, a quarter of the screen's size, unfiltered: one of their texels a
+    // step. Steps of one screen pixel read every texel four times, for the same picture.
+    const float BLUR_STEP = 4.0; // 1 / width_ratio
+
     float gauss(float x)
     {
         return exp(-x*x);
@@ -163,14 +167,14 @@ fragment horizontal(target=RT_Horizontal, rt1=RT_NoMipmap) {
     {
         // gaussian blur, horizontal step
         float radius = calculate_radius(omw_TexCoord);
-        int radius_i = int(ceil(radius));
+        int radius_i = int(ceil(radius / BLUR_STEP));
         vec3 sum = vec3(0.0);
         float normalize = 0.0;
         for(int x = -radius_i; x <= radius_i; x += 1)
         {
-            float strength = gauss(float(x)/radius*2.0);
+            float strength = gauss(float(x)*BLUR_STEP/radius*2.0);
             normalize += strength;
-            vec2 coord = omw_TexCoord + vec2(float(x), 0.0) / omw.resolution.xy;
+            vec2 coord = omw_TexCoord + vec2(float(x), 0.0) * BLUR_STEP / omw.resolution.xy;
             vec3 texel = textureLod(RT_NoMipmap, coord, 0.0).rgb; // OT3-1498: level 0, no derivative in a per-pixel loop (FXC)
             sum += strength * texel;
         }
@@ -187,14 +191,14 @@ fragment vertical(target=RT_Vertical, rt1=RT_Horizontal) {
     {
         // gaussian blur, vertical step
         float radius = calculate_radius(omw_TexCoord);
-        int radius_i = int(ceil(radius));
+        int radius_i = int(ceil(radius / BLUR_STEP));
         vec3 sum = vec3(0.0);
         float normalize = 0.0;
         for(int y = -radius_i; y <= radius_i; y += 1)
         {
-            float strength = gauss(float(y)/radius*2.0);
+            float strength = gauss(float(y)*BLUR_STEP/radius*2.0);
             normalize += strength;
-            vec2 coord = omw_TexCoord + vec2(0.0, float(y)) / omw.resolution.xy;
+            vec2 coord = omw_TexCoord + vec2(0.0, float(y)) * BLUR_STEP / omw.resolution.xy;
             vec3 texel = textureLod(RT_Horizontal, coord, 0.0).rgb; // OT3-1498: level 0, no derivative in a per-pixel loop (FXC)
             sum += strength * texel;
         }
