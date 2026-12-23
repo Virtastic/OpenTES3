@@ -2115,13 +2115,10 @@ export class WorldState {
       // script undoes; only the cell state sends it as the corpse it is (OT3-1481).
       const corpse = this.corpseFor(p, doc, cellKey); // finding 1140: and for a body of their own fight
       const corpseGained = refs.some((r) => after?.[r]?.t === 'dead' && before?.[r]?.t !== 'dead' && corpse(r) !== false);
-      // Finding 779: whom they have killed in a fight that still goes on (finding 771) lies there too.
-      const fell = refs.filter((r) => { const f = after?.[r]; return f?.t === 'forked' && f.fell === true; });
-      if (refs.length > cap || corpseGained || fell.length > 0) {
+      if (refs.length > cap || corpseGained) {
         const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, corpse,
           rows !== this.viewerOf(p, cellKey));
-        if (fell.length > 0) body['deaths'] = [...new Set([...((body['deaths'] as string[] | undefined) ?? []), ...fell])];
         this.holdView(p, cellKey, doc, body); // finding 812
         p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, body))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
         this.noteViewFrame(p, cellKey); // OT3-993

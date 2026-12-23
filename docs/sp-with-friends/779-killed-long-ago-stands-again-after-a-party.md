@@ -10,8 +10,8 @@
 - **Root cause:** from "in a fight" to "dead" nothing is sent, because the copy has just died on that screen (OT3-269). A change of party goes from one
   character's record to another's by the same rule, and there he stood alive. While his body is kept the whole cell is sent, and that was right.
   A death that waits for the end of the fight (finding 771) is still filed as a fight, and read as one who stands.
-- **Fix:** on a change of world the fight of the world that is left does not count as a death seen, and with a death that waits in
-  the world that is entered the whole cell is sent, with him dead.
-- **Proof:** `server/test/questmpleft779.test.ts` (real server, 3 cases, all failed before the fix); found by `questmpmix.test.ts`, seeds 803
+- **Fix:** on a change of world the fight of the world that is left does not count as a death seen. The death that waits
+  was fixed by the second part of finding 771.
+- **Proof:** `server/test/questmpleft779.test.ts` (real server, 3 cases; the first two failed before this fix, the third before 771's second part); found by `questmpmix.test.ts`, seeds 803
   and 858.
   Server rebuild only. Not run in a browser.
