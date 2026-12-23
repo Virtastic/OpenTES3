@@ -115,6 +115,7 @@ namespace MWBase
 
         // Added by Virtastic (OpenTES3 MP): apply a networked shared kill tally.
         virtual void setDeaths(const ESM::RefId& id, int count) = 0;
+        virtual void deathCounted(const MWWorld::Ptr& body) = 0; // finding 1465 (Actors::deathCounted)
 
         /// MP (OT3-505): the stolen-items registry (what makes an owner recognise their goods),
         /// flattened for the multiplayer scripts: ids in RefId::serializeText form.

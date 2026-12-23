@@ -881,6 +881,16 @@ namespace MWMP
                 [id, count] { MWBase::Environment::get().getMechanicsManager()->setDeaths(id, count); },
                 "MPSetDeadCount");
         };
+        // Finding 1465: the server's number holds the death of this body (Actors::deathCounted). Queued like the number.
+        api["deathCounted"] = [luaManager = context.mLuaManager](const sol::object& who) {
+            if (!who.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr body = who.as<MWLua::Object>().ptrOrEmpty();
+            if (body.isEmpty() || !body.getClass().isActor() || body == MWMechanics::getPlayer())
+                return;
+            luaManager->addAction(
+                [body] { MWBase::Environment::get().getMechanicsManager()->deathCounted(body); }, "MPDeathCounted");
+        };
         // OT3-505: the STOLEN-ITEMS registry (MechanicsManager::mStolenItems: item id -> owner
         // -> count), which only a save game carried: after a relog an owner no longer knew
         // their goods, and a traded stolen item was clean. An array of {item=, owner=,

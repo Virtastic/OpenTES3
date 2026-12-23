@@ -691,6 +691,13 @@ namespace MWMechanics
         mActors.setDeaths(id, count);
     }
 
+    void MechanicsManager::deathCounted(const MWWorld::Ptr& body)
+    {
+        // A fall that has ended is counted: the mark would wait for its next death.
+        if (!body.getClass().getCreatureStats(body).isDeathAnimationFinished())
+            mActors.deathCounted(body.getCellRef().getRefNum());
+    }
+
     void MechanicsManager::getPersuasionDispositionChange(
         const MWWorld::Ptr& npc, PersuasionType type, bool& success, int& tempChange, int& permChange)
     {

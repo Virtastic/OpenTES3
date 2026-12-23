@@ -23211,6 +23211,29 @@ do
       check('OT3-2679: control: a body dead here already is left as it lies', table.concat(order, ', ') == 'MP_Kill 0x1043133', table.concat(order, ', '))
       envD.mp.layDead = nil
     end
+    -- Finding 1465: the number names the body whose death it holds, and the engine adds none at the end of that fall.
+    do
+      local order = {}
+      envD.mp.setDeadCount = function(id, n) order[#order + 1] = id .. '=' .. n end
+      envD.mp.getDeadCount = function() return 5 end -- the ticks below mirror the last record's count
+      envD.mp.deathCounted = function(o) order[#order + 1] = 'holds ' .. o.id end
+      envD.mp.layDead = function(o) order[#order + 1] = 'laid ' .. o.id end
+      local function said() local s = table.concat(order, ', '); order = {}; return s end
+      local first, other, laid = body('0x1043141'), body('0x1043142'), body('0x1043143')
+      actorsD.handlers.MP_KillNotCounted({ ref = other })
+      check('finding 1465: a record without a number is the engine\'s to count', said() == '')
+      actorsD.handlers.MP_WorldKillCount({ refId = 'odaishah yasalmibaal', count = 3 })
+      check('finding 1465: a number at join names no body', said() == 'odaishah yasalmibaal=3')
+      actorsD.handlers.MP_WorldKillCount({ refId = 'odaishah yasalmibaal', count = 4, ref = first })
+      check('finding 1465: a number with a death names its body', said() == 'odaishah yasalmibaal=4, holds 0x1043141')
+      actorsD.handlers.MP_KillNotCounted({ ref = other })
+      check('finding 1465: somebody else\'s kill adds none', said() == 'holds 0x1043142')
+      actorsD._killRecorded1(laid, 'o:0x1043143')
+      check('finding 1465: nor does a body laid down on arrival, marked before it lies', said() == 'holds 0x1043143, laid 0x1043143')
+      local gone = pcall(actorsD.handlers.MP_WorldKillCount, { refId = 'odaishah yasalmibaal', count = 5, ref = { isValid = function() return false end } })
+      check('finding 1465: a body that is not here: the number alone', gone and said() == 'odaishah yasalmibaal=5')
+      envD.mp.deathCounted, envD.mp.layDead = nil, nil
+    end
     -- An older engine without the binding: the kill still lands.
     envD.mp.muteOnDeath = nil
     local n0 = #kills

@@ -68,7 +68,7 @@ namespace MWMechanics
         ///
         /// \note Ignored, if \a ptr is not a registered actor.
 
-        void resurrect(const MWWorld::Ptr& ptr) const;
+        void resurrect(const MWWorld::Ptr& ptr);
 
         void castSpell(const MWWorld::Ptr& ptr, const ESM::RefId& spellId, bool scriptedSpell = false) const;
 
@@ -125,12 +125,11 @@ namespace MWMechanics
 
         // Added by Virtastic (OpenTES3 MP): set the shared kill tally for a record id so a
         // networked WorldKillCount can satisfy GetDeadCount quest gates on every client.
-        // Finding 1465: from then on this record is the server's to count (notifyDied).
-        void setDeaths(const ESM::RefId& id, int count)
-        {
-            mDeathCount[id] = count;
-            mServerCounted.insert(id);
-        }
+        void setDeaths(const ESM::RefId& id, int count) { mDeathCount[id] = count; }
+        // Finding 1465: the server has spoken for the death of this body (its number holds it, or it is not this
+        // character's): the end of its fall adds none (notifyDied). By body, not by record: a fall whose number is
+        // late, or that the server never hears of, still counts here.
+        void deathCounted(ESM::RefNum body) { mCountedBodies.insert(body); }
 
         bool isAttackPreparing(const MWWorld::Ptr& ptr) const;
         std::string animStateProbe(const MWWorld::Ptr& ptr) const;
@@ -203,7 +202,7 @@ namespace MWMechanics
 
     private:
         std::map<ESM::RefId, int> mDeathCount;
-        std::set<ESM::RefId> mServerCounted; // finding 1465: records whose number the server has said
+        std::set<ESM::RefNum> mCountedBodies; // finding 1465: falling, and in the server's number already
         std::list<Actor> mActors;
         mutable AvatarIndex<Actor> mAvatarIndex; // listChanged() with every node added or erased
         std::map<const MWWorld::LiveCellRefBase*, std::list<Actor>::iterator> mIndex;

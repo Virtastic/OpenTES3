@@ -3291,13 +3291,13 @@ export class WorldState {
     // OT3-549: the holder's engine bumped its own death counter for the copy's record, and the
     // peer's GetDeadCount is the WORLD's tally (its scripts read it). The world lost nobody: the
     // unchanged tally goes back, and actors.lua (authKills) holds the peer to it.
-    if (recordId) player.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.cells.killCount(recordId) });
+    if (recordId) player.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.cells.killCount(recordId), ...objRefToJs(ref), vphase });
     const witnesses: number[] = [];
     for (const p of present) {
       if (looksOn(p)) continue;
       witnesses.push(p.id);
       // Per-character tallies only: the shared tally (and the peer's) did not lose that NPC.
-      if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.tallyKill(p, cellKey, ref.key, recordId) });
+      if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.tallyKill(p, cellKey, ref.key, recordId), ...objRefToJs(ref) });
     }
     // OT3-269/292: OnDeath for the phase's credited only; before onKill, which forgets the fights.
     this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, vkill);
@@ -5839,16 +5839,19 @@ export class WorldState {
         if (witness) witnesses.push(p.id);
         if (witness && !this.charKills) credited.push(p.id);
         if (p.system || !this.charKills) {
-          if (p.system || inPhase) p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count });
+          if (p.system || inPhase) p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count, ...objRefToJs(ref) });
           continue;
         }
         if (p.bot || !inPhase || (p.id !== killer && !cellsVisible(p.cellKey, cellKey))) continue;
         // OT3-319: a "kill N of X" gate (GetDeadCount, a Dead dialogue filter) is the killer's
         // and their party's, not every stranger's in sight -- unless nobody human killed it.
         if (this.tallyCredit && !this.tallyCredit(p, { recordId: killedRecordId.toLowerCase(), cellKey, refKey: ref.key,
-          ...(killer !== undefined ? { killerId: killer } : {}), ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) })) continue;
+          ...(killer !== undefined ? { killerId: killer } : {}), ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) })) {
+          p.peer.sendEvent('KillNotCounted', objRefToJs(ref)); // finding 1465: their engine sees the fall too
+          continue;
+        }
         credited.push(p.id);
-        p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.tallyKill(p, cellKey, ref.key, killedRecordId) });
+        p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.tallyKill(p, cellKey, ref.key, killedRecordId), ...objRefToJs(ref) });
       }
       const kill = { recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
         refKey: ref.key, ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) };

@@ -279,6 +279,8 @@ test('wired: request -> the peer stands it up; hits, claims, reports, stream and
   await peer.waitUntil(() => evs(peer, 'WorldKillCount').length > 0, 'the holder is told the world tally');
   assert.deepEqual(evs(peer, 'WorldKillCount').map((e) => [e['refId'], e['count']]), [['smuggler', 0]],
     'the peer is held to the world tally (0), once: a private kill is not the world\'s GetDeadCount');
+  // Finding 1465: the number names the body: the copy to its holder, to its player the one actor they see.
+  assert.deepEqual([peer, a.c].map((c) => evs(c, 'WorldKillCount').map((e) => [e['ref'], e['vphase']])), [[[R(50), K]], [[R(50), undefined]]]);
   assert.deepEqual(deaths.map((d) => [d.refKey, d.phase, d.recordId, d.witnesses]), [[ORIG, K, 'smuggler', [a.id]]], 'exposed as original refKey + phase');
   assert.deepEqual(kills, [[a.id]]);
   const after = await resync();

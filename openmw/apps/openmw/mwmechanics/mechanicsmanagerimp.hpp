@@ -101,6 +101,7 @@ namespace MWMechanics
         ///< Return the number of deaths for actors with the given ID.
 
         void setDeaths(const ESM::RefId& id, int count) override;
+        void deathCounted(const MWWorld::Ptr& body) override;
 
         std::vector<StolenItem> getStolenItems() const override;
         void setStolenItems(const std::vector<StolenItem>& items) override;

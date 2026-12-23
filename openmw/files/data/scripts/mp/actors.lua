@@ -402,6 +402,12 @@ local recordedDead = {} -- refKey -> true: killed here by the world's record (no
 -- guard) has forgotten that death, so the puppet stands up. Only network deaths: a content
 -- corpse (an NPC placed dead) is no one's death to forget.
 local netDeadAt = {} -- refKey -> realtime this engine's copy was killed by the network
+-- Server-authoritative kill tallies, re-asserted every mirror tick (MP_WorldKillCount): record id -> count.
+local authKills = {}
+-- Finding 1465: the server has spoken for this body's death; the end of its fall adds none to a record it counts.
+function actors.deathCounted(obj)
+    if obj and mp.deathCounted and authKills[obj.recordId] then pcall(mp.deathCounted, obj) end
+end
 local lastRecord = {} -- cellKey -> { listed = refKey set, at = realtime }: the last state send (viewer cells)
 local function killRecorded1(obj, key)
     killedAt[key] = core.getRealTime()
@@ -411,7 +417,10 @@ local function killRecorded1(obj, key)
     if okD and not dead and not sawDie[key] and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
     -- OT3-2679: nor is it seen or heard: the body lies there. Before, everybody who had died in a place cried
     -- out and fell once more at every page load, and in front of every friend who came later.
-    if okD and not dead and not sawDie[key] and mp.layDead then pcall(mp.layDead, obj) end
+    if okD and not dead and not sawDie[key] then
+        actors.deathCounted(obj)
+        if mp.layDead then pcall(mp.layDead, obj) end
+    end
     pcall(function() obj:sendEvent('MP_Kill', {}) end)
 end
 actors._killRecorded1 = killRecorded1
@@ -3451,6 +3460,7 @@ actors.handlers.MP_ActorDeath = function(data)
         if data.mute == true then
             sawDie[refKeyOf(obj)] = nil
             if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
+            actors.deathCounted(obj) -- not this character's
         else
             sawDie[refKeyOf(obj)] = true
             if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
@@ -3748,7 +3758,7 @@ actors.handlers.MP_ActorReroll = function(data)
     mp.sendEvent('ActorRerolled', { cellKey = data.cellKey, epoch = data.epoch, net = data.net, ok = did or nil })
 end
 
--- Server-authoritative kill tallies, re-asserted every mirror tick.
+-- THE KILL TALLIES (authKills, above).
 --
 -- A single setDeadCount on arrival is NOT enough: a non-holder ALSO increments its own
 -- engine death counter when its puppet dies, and that local bump can land after the
@@ -3756,15 +3766,16 @@ end
 -- non-holder=2). Since the shared tally is owned by the server, converging on it
 -- continuously is both correct and idempotent — the holder's own count already agrees,
 -- and any death the server hasn't counted yet arrives as a fresh WorldKillCount.
-local authKills = {}
-
+-- Finding 1465: the number names the body whose death it holds, so the end of that fall adds no second one.
 actors.handlers.MP_WorldKillCount = function(data)
     if data.refId and data.count then
         authKills[data.refId] = data.count
         mp.setDeadCount(data.refId, data.count)
+        if data.ref ~= nil or data.net ~= nil then actors.deathCounted(actorOf(data)) end
         watchKillRecord = data.refId -- mirror this record's tally for the scenarios
     end
 end
+actors.handlers.MP_KillNotCounted = function(data) actors.deathCounted(actorOf(data)) end -- seen, and somebody else's
 
 -- Test hook (holder side): damage a specific cell NPC to death so the death edge, the
 -- ActorDeath relay and the shared kill tally can be asserted end to end.

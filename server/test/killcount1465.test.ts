@@ -30,7 +30,7 @@ test('finding 1465: the engine does not count a death again that the server has 
   const dir = mkdtempSync(join(tmpdir(), 'killcount-'));
   try {
     writeFileSync(join(dir, 'actors.inc'), [
-      cut(cpp, '    void Actors::notifyDied(', '    void Actors::resurrect('),
+      cut(cpp, '    void Actors::notifyDied(', '    void Actors::killDeadActors()'),
       cut(cpp, '    int Actors::countDeaths(', '    void Actors::forceStateUpdate('),
       cut(cpp, '    void Actors::clear()', '    void Actors::updateMagicEffects('),
     ].join('\n'));

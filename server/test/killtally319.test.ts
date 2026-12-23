@@ -50,6 +50,11 @@ test('enforce: the NPC\'s combat target gets the tally, a witness who never foug
   assert.equal(tallies(s.killer), 1);
   assert.equal(tallies(s.watcher), 0);
   assert.equal(tallies(s.far), 0);
+  // Finding 1465: every engine that plays the fall is told whether its number holds this death already.
+  const named = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name && (e.value as { ref?: unknown }).ref !== undefined).map((e) => (e.value as { ref: unknown }).ref);
+  assert.deepEqual([named(s.killer, 'WorldKillCount'), named(s.watcher, 'KillNotCounted')], [[REF], [REF]]);
+  assert.deepEqual([named(s.killer, 'KillNotCounted'), named(s.watcher, 'WorldKillCount'), named(s.far, 'KillNotCounted')], [[], [], []]);
+  assert.deepEqual(named(s.peer, 'WorldKillCount'), [REF], 'and the simulator, whose engine counts the fall too');
 });
 
 test('observe (default): the witness is not counted either (OT3-1452: the tally is the server\'s own delivery)', async (t) => {
