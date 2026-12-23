@@ -303,7 +303,7 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
           if (got()?.['ok'] !== true) say(`${id} in ${r.cell} was not there to take: ${JSON.stringify(got() ?? 'no answer')}`);
         }
       }
-      // (Where a script would have moved the speaker is not played: they are spoken to at their own place.)
+      // (Where a script would have moved the speaker, Carnius Magius in CO_9, is the last test's: here they are spoken to at their own place.)
       const where = (s.act === 'talk' ? there(lc(s.npc), s.cell)?.cell : undefined) ?? lc(s.cell);
       if (where && where !== x.u.cell) { x.u.go(where); await fence(x.u.c); }
       if (s.loot) await x.u.settle(); // what lay on the body
@@ -445,4 +445,47 @@ for (const [name, sh] of Object.entries(SHRINES)) test(`${sh.name}: ten stranger
   }
   for (const u of [idle, ...us.map((x) => x.u)]) u.c.close();
   assert.equal(wrong.length, 0, `${wrong.length}: ${wrong.slice(0, 8).join('\n')}`);
+});
+
+/** CO_9: the page's ColonyReportTimer rolls one of three places and sets Carnius Magius down there, and home again at 60. */
+const ROLLS: [string, number, number, number][] = [['-23,20', -182810.047, 170592.203, 999.986], ['-27,21', -215704.859, 178240.875, 455.276], ['-19,20', -151707.906, 164880.609, 205.601]];
+test('Raven Rock: Carnius Magius is away for some and at the fort for the others: strangers on CO_9, each with a roll of their own, beside strangers who need him at his desk', { skip }, async () => {
+  const id = 'carnius magius', fort = 'fort frostmoth, imperial cult shrine', home = placedAt(id, fort), wrong: string[] = [];
+  const us = await Promise.all(Array.from({ length: N }, async (_, i) => {
+    const u = new Soul(world, `Colonist${String.fromCharCode(65 + i)}`), b = fresh(), roll = i < 6 ? ROLLS[i % 3] : undefined; // 6 to 8 are on other jobs, 9 on none
+    if (roll) { b.journal.set('co_9', 10); b.globals.set('colonyside', 1); } else if (i < 9) { b.journal.set(['co_5', 'co_7', 'co_12a'][i - 6]!, 10); b.globals.set('colonyside', 2); }
+    await u.create(HOME); u.become(b, HOME); await fence(u.c);
+    return { u, roll };
+  }));
+  const place = (u: Soul): string => { const f = (world.server.world.viewerFacts?.(u.charId, fort) as Record<string, { t: string; cell?: string }> | undefined)?.[home.key]; return f === undefined ? 'home' : f.t === 'moved' ? f.cell! : f.t; };
+  /** The script on `u`'s page sets him down. */
+  const put = async (u: Soul, [cell, x, y, z]: typeof ROLLS[number]): Promise<void> => { u.awake(); u.c.sendEvent('ScriptEffect', { ref: wire(home), cellKey: fort, kind: 'move', script: 'ColonyReportTimer', args: { x, y, z, rotZ: 0, destCellKey: cell } }); await fence(u.c); };
+  const talks = async (u: Soul, cell: string): Promise<boolean> => {
+    if (u.cell !== cell) { u.go(cell); await fence(u.c); }
+    const a = await speak(u, { ...home, cell });
+    if (a?.['granted'] === true) { u.c.sendEvent('DialogueLock', { ref: wire(home), cellKey: cell, want: false }); await fence(u.c); }
+    return a?.['granted'] === true;
+  };
+  const look = async (when: string, away: boolean): Promise<void> => {
+    await Promise.all(us.map(async ({ u, roll }) => {
+      const at = away && roll ? roll[0] : 'home', cell = at === 'home' ? fort : at, say = (w: string): void => { wrong.push(`${when}, ${u.name}: ${w}`); };
+      if (place(u) !== at && !(at === 'home' && place(u) === fort)) say(`he is at ${place(u)}, not ${at}`);
+      if (!await talks(u, cell)) say(`he does not talk at ${cell}`);
+      // What the page is told when it comes into the fort.
+      u.go('-18,17'); await fence(u.c);
+      const n = u.c.inbox.events.length;
+      u.go(fort); await fence(u.c);
+      const told = u.c.inbox.events.slice(n).find((e) => e.name === 'WorldCellState')?.value as { disabled?: string[] } | undefined;
+      if (!told) say('no state of the fort'); else if ((told.disabled ?? []).includes(home.key) !== (at !== 'home')) say(`the page ${at === 'home' ? 'hides' : 'still shows'} him at his desk`);
+    }));
+  };
+  await look('before', false);
+  for (const { u, roll } of us) if (roll) await put(u, roll);
+  await look('sent away', true);
+  for (const { u } of us) { await u.gone(); await u.back(true); }
+  await look('after a lost link', true);
+  for (const { u, roll } of us) if (roll) { u.c.sendEvent('JournalEntry', { questId: 'co_9', index: 60 }); await put(u, [fort, 3514.625, 4643.781, 16470.652]); }
+  await look('the report is handed in', false);
+  for (const { u } of us) u.c.close();
+  assert.equal(wrong.length, 0, wrong.slice(0, 12).join('\n'));
 });
