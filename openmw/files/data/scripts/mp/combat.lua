@@ -722,9 +722,8 @@ landSpell = function(victim, data)
                 -- Finding 965: a Dispel is not flagged harmful: a friend's lands (combat.ts FRIENDS_ONLY).
                 print(string.format('[mp] %s: %s of %s from player %s withheld, another player\'s companion',
                     tostring(victim.recordId), tostring(e and e.id), tostring(spellId), tostring(data.attackerId)))
-            elseif data.strike then
-                allowed[#allowed + 1] = i -- the peer's own avatar struck: nothing came over the wire
-            elseif e and never[string.lower(tostring(e.id))] then
+            elseif e and never[string.lower(tostring(e.id))] and not (data.strike and variants.isVariant(victim)) then
+                -- (Finding 1891: a strike keeps these rules too. A private copy takes it whole, as the engine lands the next one.)
                 print(string.format('[mp] spell %s: effect %s refused on this target', tostring(spellId), tostring(e.id)))
             elseif mindWhy then
                 print(string.format('[mp] spell %s: mind effect %s from player %s refused on shared %s (%s)',

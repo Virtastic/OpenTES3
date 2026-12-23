@@ -19393,6 +19393,37 @@ do
     for _ = 1, 6 do step(0.3) end
     check('a story actor spared the blow is spared the enchantment', #cast == 0, #cast)
     combat.handlers.MP_StoryLicense({ actors = {}, players = {} })
+    -- OT3-1063 finding 1891: A STRIKE IS NO WAY ROUND THE RULES ON MIND AND KIND SPELLS (169, 881, 964, 1790). The
+    -- strike was let through before they were asked: a blade with Levitate or Command on strike did to somebody
+    -- everybody shares what the same spell may not.
+    do
+      print('finding 1891 -- an enchantment that casts when it strikes keeps the rules on whom a spell may touch')
+      local ench, fx = env.core.magic.enchantments.records['viper_en'], env.core.magic.effects.records
+      local was, kind0, mind0 = ench.effects, combat.kindRefusal, combat.mindRefusal
+      fx.levitate, fx.commandhumanoid, fx.calmhumanoid = { harmful = false }, { harmful = false }, { harmful = false }
+      ench.effects = { { id = 'levitate' }, { id = 'commandhumanoid' }, { id = 'calmhumanoid' }, { id = 'poison' } }
+      local asked = {}
+      combat.kindRefusal = function(v, by, id) asked[#asked + 1] = v.id .. '|' .. by .. '|' .. id; return id == 'levitate' and v.id == 'o43' and 'everybody shares them' or nil end
+      combat.mindRefusal = function(v, by, id) return id == 'calmhumanoid' and v.id == 'o43' and 'fights another player' or nil end
+      local ai0 = env.types.Actor.stats.ai
+      env.types.Actor.stats.ai = { fight = function() return { modified = 90 } end } -- the blow lands on the original
+      cast, clock = {}, clock + 100
+      variants.applyCellState('3,4', nil)
+      land(5, origs[43], 'viper', { 0, 1, 2, 3 })
+      check('finding 1891: on the one everybody shares only the poison of the blade lands', #cast == 1 and cast[1].on == 'o43'
+        and #cast[1].a.effects == 1 and cast[1].a.effects[1] == 3, #cast .. '/' .. (cast[1] and #cast[1].a.effects or 0))
+      check('finding 1891: ...asked with who struck', asked[1] == 'o43|5|levitate', tostring(asked[1]))
+      env.types.Actor.stats.ai = ai0
+      cast, clock = {}, clock + 100
+      land(5, origs[42], 'viper', { 0, 1, 2, 3 })
+      variants.applyCellState('3,4', row('c:42:1'))
+      for _ = 1, 6 do step(0.3) end
+      variants.applyCellState('3,4', nil)
+      check('finding 1891: a private copy takes all of it, as it does from the next blow', #cast == 1 and cast[1].on == 'v' .. n and #cast[1].a.effects == 4,
+        #cast .. '/' .. (cast[1] and #cast[1].a.effects or 0))
+      combat.kindRefusal, combat.mindRefusal, ench.effects = kind0, mind0, was
+      cast, clock = {}, clock + 100
+    end
     -- OT3-1063 finding 967: OT3-644 lets a player without a quest licence fight a story actor in their own
     -- world, by blow or by spell. The spell was refused before the fork rule was asked, by the record's
     -- name, so neither the original forked nor the copy a blow had opened took it.
