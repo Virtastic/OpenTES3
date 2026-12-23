@@ -316,6 +316,7 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       for (const id of s.items) extra += await haveOne(ctx, c, id);
       await goTo(ctx, c, cells, s.cell, s.pos);
       await c.eval('window.omw.state.chestAdopted = window.omw.state.chestPut = ""; 1');
+      if (s.lock) await c.cmd(`mwscript:${s.container}:Unlock`); // Jeanne's chest: a player picks it
       await c.cmd(`chest:adopt:${s.container}`);
       await c.waitFor('String(window.omw.state.chestAdopted||"") !== ""', 20_000, `${c.name}: seam ${label}: ${s.container} is here`);
       await c.cmd('chest:open');
@@ -369,7 +370,18 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       for (const until = Date.now() + 20_000; Date.now() < until && !String((await factionOf(c, s.faction)) ?? '').endsWith('|true');) await ctx.sleep(PACE.poll);
       break;
     case 'disposition': await c.cmd(`mwscript:${s.npc ?? step.npc}:ModDisposition ${s.value}`); break;
-    case 'local': await c.cmd(`mvar:${s.npc ?? step.npc}:${s.name}:${s.value}`); break;
+    case 'local': {
+      const who = s.npc ?? step.npc, reads = async () => Number((await localsOf(c, who, 10_000).catch(() => null))?.vars?.[s.name]);
+      if (s.beat) { // fists until their own script says it is enough (Hroldar the Strange: 50 points of breath left)
+        let blows = 0;
+        for (; blows < 30 && await reads() !== s.value; blows++) { await c.cmd(`hitnfat:${who}:40`); await ctx.sleep(PACE.global); }
+        const won = await reads() === s.value;
+        extra += `; ${blows} blow(s) with the fist, and the script ${won ? 'set it' : 'did not: written by mvar:'}`;
+        if (won) { await clearWindows(ctx, c, `after ${who} gave up`); break; }
+      }
+      await c.cmd(`mvar:${who}:${s.name}:${s.value}`);
+      break;
+    }
     case 'clothes': { // hh_crassius wants nothing on, Neminda's door costly clothes
       if (s.value > COSTLY.worth) break;
       if (s.value > 0) await c.cmd(`equip:${COSTLY.id}:${COSTLY.slot}`);
@@ -439,8 +451,8 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       // ("mpTestHit: no victim"). Each cell is visited in turn and as many bodies as stand there
       // are killed, until the count is reached.
       let k = await deadCount(c, s.npc);
-      const spots = killSpots(s);
-      for (const spot of spots) {
+      const spots = killSpots(s), route = [...spots]; // a place where all of them lie dead for this character comes last (a friend's kill: fg_rathunt)
+      for (const spot of route) {
         if (k >= n) break;
         // OT3-889: the cell's hostiles can kill the character mid-kill (Navil Ienith in Dren's villa,
         // b6_omanihort pair A: 12 blows from Seyda Neen, "no victim"): the spot is visited again, once.
@@ -462,6 +474,10 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
             // (A script the story just started may be bringing them: colonyAssassin takes some seconds for Capiton Popillius.)
             if (s.hidden) for (const until = Date.now() + HIDDEN_MS; Date.now() < until && !(await c.eval(standing(s.npc)));) await ctx.sleep(500);
             if (s.hidden && !(await c.eval(standing(s.npc)))) { await runLine(`${JSON.stringify(s.npc)}->Enable`); extra += '; ENABLED by mwscript: (hidden from the start of the game)'; }
+            if (!spot.later && route.indexOf(spot) < route.length - 1) {
+              for (const until = Date.now() + 10 * PACE.global; Date.now() < until && !(await c.eval(standing(s.npc)));) await ctx.sleep(PACE.poll);
+              if (!(await c.eval(standing(s.npc))) && await c.eval(lyingDead(s.npc))) { route.push({ ...spot, later: true }); extra += `; PASSED BY ${spot.cell}: dead there already`; break; }
+            }
             // The probe keeps one row per record (the holder's first body), so only a cell's first kill
             // waits for a standing one; mpTestHit itself picks the nearest living body each time.
             // OT3-933: a body another character killed lies dead until the 2 h shared reset.
@@ -542,6 +558,7 @@ async function killThroughHolder(ctx, c, rec, want, label, died0 = deathCount(ct
 
 /** A living actor of that record in this client's probe. */
 const standing = (rec) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return !!r&&r.dead!==true;})()`;
+const lyingDead = (rec) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return !!r&&r.dead===true;})()`;
 /** This client's GetDeadCount for the record, as actors.lua mirrors it (killCountOf "<rec>=<n>"). */
 async function deadCount(c, rec) {
   const m = /^(.*)=(\d+)$/.exec(String(await c.eval('window.omw.state.killCountOf||""')));
@@ -692,6 +709,35 @@ async function fellAll(ctx, c, cells, step) {
   }
   return said;
 }
+/** OT3-2308: the character goes where the script runs on them, activates the thing or fights its owner, and the
+ *  script writes the stage. Whatever goes wrong here is said, and the step goes on to its hook as before. */
+async function reachScript(ctx, c, cells, step, done) {
+  const r = step.reach, said = [`WENT to ${r.npc} for ${step.script}`];
+  try {
+    await goTo(ctx, c, cells, r.cell, r.pos);
+    if (r.strike) {
+      const up = await c.waitFor(standing(r.npc), 60_000, `${c.name}: ${r.npc} standing for ${step.script}`).then(() => true, () => false);
+      if (!up) said.push('nobody standing there');
+      else if (r.strike.dead) said.push(`KILLED by ${await killThroughHolder(ctx, c, r.npc, (await deadCount(c, r.npc)) + 1, `${step.script}: ${r.npc}`)} blow(s)`);
+      else { // down to the points its script asks, never past them: a blow is a little less than what is left there
+        const blow = r.strike.fatigue ? `hitnfat:${r.npc}:400` : `hitn:${r.npc}:${Math.max(1, Math.floor(r.strike.below * 0.9))}`;
+        let hits = 0;
+        for (const until = Date.now() + 60_000; Date.now() < until && !(await done()); hits++) { await c.cmd(blow); await ctx.sleep(PACE.poll * 2); }
+        said.push(`${hits} blow(s) of ${blow.slice(blow.lastIndexOf(':') + 1)}${r.strike.fatigue ? ' to the breath' : ''}`);
+      }
+    } else if (r.touch && !(await done())) {
+      await c.cmd(`activate:${r.npc}`);
+      said.push('activated it');
+      await ctx.sleep(PACE.global);
+    }
+    for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll);
+    if (r.touch || r.strike) await clearWindows(ctx, c, `after ${r.npc}`);
+    if (r.takes) said.push(await haveOne(ctx, c, r.npc) ? 'it did not come into the pack: given' : 'it is in the pack');
+  } catch (e) {
+    said.push(`stopped: ${String(e.message).slice(0, 160)}`);
+  }
+  return `${said.join(', ')}${await done() ? `: it wrote ${(step.oneOf ?? [step.stage]).join(' or ')}` : ''}`;
+}
 async function playStepHere(ctx, c, cells, plan, step, side) {
   const seams = [];
   const fail = (why) => { throw new Blocked(why); };
@@ -709,7 +755,7 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     return { seams };
   }
   if (step.act === 'script') {
-    const done = () => c.eval(stageExpr(questOf(plan), step.stage));
+    const ends = step.oneOf ?? [step.stage], done = () => c.eval(ends.map((n) => stageExpr(questOf(plan), n)).join(' || ')); // one death, two ends (co_9a)
     for (const s of step.seams ?? []) seams.push(await applySeam(ctx, c, cells, s, step)); // whom the thing works for (the scroll: a werewolf)
     // An item's own script writes it: the item is carried, and used or put on when the script asks for that.
     if (step.item) {
@@ -718,6 +764,7 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
       if (step.use && !(await done())) await c.cmd(`use:${step.item}`);
       seams.push(`${step.use ? 'USED' : 'CARRIED'} ${step.item}${how}: ${step.script} runs on it`);
     }
+    if (step.reach && !(await done())) seams.push(await reachScript(ctx, c, cells, step, done));
     // Everybody whose third death it waits for: each is killed, and killed again when their script has raised them.
     if (step.falls) seams.push(...await fellAll(ctx, c, cells, step));
     // It counts the days itself (the stronghold is built in six): they pass by rest, and the script is seen to run.

@@ -341,6 +341,41 @@ test('OT3-2599: a script that counts days gets them by rest; when a hook must st
   assert.ok(!p.sent.some((x) => /^(quest|gvar):/.test(x)));
 });
 
+test('OT3-2308: a script step goes where its script runs, fights down to the points it asks and never past them, activates a note, and says what a hook still did', { skip }, async () => {
+  let hp = 900;
+  const fight = page({ cell: 'here', probe: { ulfgar: body() }, on: (x, w) => { const m = /^hitn:ulfgar:(\d+)$/.exec(x); if (!m) return; hp -= Number(m[1]); if (hp <= 50) w.set('q', 90); } });
+  const strike = { act: 'script', stage: 90, script: 'ulf', reach: { npc: 'ulfgar', ...HERE, strike: { below: 50 } }, seams: [] };
+  assert.match((await play(fight, strike)).join(' | '), /^WENT to ulfgar for ulf, 19 blow\(s\) of 45: it wrote 90$/);
+  assert.ok(hp > 0 && !fight.sent.some((x) => /^quest:/.test(x)));
+  const note = page({ cell: 'here', on: (x, w) => { if (x === 'activate:note') w.set('q', 50); } });
+  assert.match((await play(note, { act: 'script', stage: 50, script: 'n', reach: { npc: 'note', ...HERE, touch: true }, seams: [] })).join(' | '), /^WENT to note for n, activated it: it wrote 50$/);
+});
+
+test('OT3-2308: a man to be beaten with fists is, until his own script says so; only then is the local written for him (co_2 50)', { skip }, async () => {
+  for (const gives of [true, false]) {
+    let blows = 0;
+    const p = page({ cell: 'here', probe: { hroldar: body() }, on: (x, w) => {
+      if (x === 'hitnfat:hroldar:40') blows++;
+      const m = /^lscript:hroldar:(.+)$/.exec(x);
+      if (m) w.state['localScript'] = JSON.stringify({ nonce: m[1], present: true, scripted: true, vars: { beaten: gives && blows >= 3 ? 1 : 0 } });
+      if (x.startsWith('quest:') || x.startsWith('mvar:') || (gives && blows >= 3)) w.set('q', 50);
+    } });
+    const said = (await play(p, { act: 'script', stage: 50, script: 'x', seams: [{ k: 'local', npc: 'hroldar', name: 'beaten', value: 1, beat: true }] })).join(' | ');
+    assert.equal(p.sent.some((x) => x.startsWith('mvar:')), !gives);
+    assert.match(said, gives ? /3 blow\(s\) with the fist, and the script set it/ : /did not: written by mvar:/);
+  }
+});
+
+test('OT3-2599: a place whose body a friend has killed already is passed by while another place is left (fg_rathunt)', { skip }, async () => {
+  const p = page({ cell: 'here', probe: { rat: body({ dead: true }), clerk: body() }, on: (x, w) => {
+    if (/PositionCell .* 510 0 "there"/.test(x)) { w.state['cell'] = 'there'; w.probe['rat'] = body(); }
+    if (x.startsWith('hitn:rat') && !w.probe['rat']!['dead']) { w.probe['rat']!['dead'] = true; w.state['killCountOf'] = 'rat=1'; w.set('q', 5); }
+  } });
+  const far = { cell: 'there', pos: [500, 500, 500] };
+  const said = (await play(p, { act: 'script', stage: 5, script: 'x', seams: [{ k: 'dead', npc: 'rat', n: 1, ...HERE, spots: [HERE, far] }] })).join(' | ');
+  assert.match(said, /PASSED BY here: dead there already/);
+});
+
 test('OT3-2599: two for one writ: the one the first calls in dies too, and 80 or 90 is the end, 85 is not (mt_writnavil 100)', { skip }, async () => {
   const dead: string[] = [];
   const on = (end: number) => (x: string, w: World) => {
@@ -675,7 +710,7 @@ test('OT3-881: a kill is blows through the holder (hitn:), never a client-side k
   // never move a quest).
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   srcNoMatch(src, /c\.cmd\(`killnpc:/);
-  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 6); // and whom the first victim's script calls in, and one more when a death was counted twice
+  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 7); // and whom a script waits to see dead, whom the first victim's script calls in, and one more when a death was counted twice
   srcMatch(src, /await c\.cmd\(killHit\(rec\)\)/);
   srcMatch(src, /afterHit\(\{ tally: await deadCount\(c, rec\), want/);
 });
@@ -723,7 +758,7 @@ test('OT3-884: a dead seam over several cells kills cell by cell, as many as sta
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
   srcMatch(dead, /const spots = killSpots\(s\)/);
-  srcMatch(dead, /for \(const spot of spots\)/);
+  srcMatch(dead, /for \(const spot of route\)/);
   srcMatch(dead, /goTo\(ctx, c, cells, spot\.cell, spot\.pos\)/);
 });
 
@@ -1370,14 +1405,14 @@ test('OT3-645: ci/jenkins/run-quest-matrix.sh plays every slice solo then pair, 
 });
 
 const MW645 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
-test('OT3-645: on the retail masters the slices hold every plan exactly once: 772 of the game and 381 for its other endings (OT3-2308)', { skip: skip || (MW645 ? false : 'no play/mwdata') }, async () => {
+test('OT3-645: on the retail masters the slices hold every plan exactly once: 772 of the game and 405 for its other endings (OT3-2308)', { skip: skip || (MW645 ? false : 'no play/mwdata') }, async () => {
   const { PRESET_NAMES, presetsOf, soloSeconds } = await load();
   // @ts-expect-error plain ESM tool, no types
   const { buildPlans } = await import('../tools/quest-plans.mjs');
   // @ts-expect-error plain ESM tool, no types
   const { defaultContentList } = await import('../tools/content-args.mjs');
   const plans: Plan[] = buildPlans(defaultContentList(MW645!), { endings: true }).plans;
-  assert.deepEqual([plans.filter((p) => !p.quest).length, plans.filter((p) => p.quest).length], [772, 381]);
+  assert.deepEqual([plans.filter((p) => !p.quest).length, plans.filter((p) => p.quest).length], [772, 405]);
   assert.equal(new Set(plans.map((p) => p.id)).size, plans.length);
   const by: Record<string, Plan[]> = Object.fromEntries(PRESET_NAMES!.map((n) => [n, []]));
   const wrong: string[] = [];
@@ -1388,7 +1423,7 @@ test('OT3-645: on the retail masters the slices hold every plan exactly once: 77
   }
   assert.deepEqual(wrong.slice(0, 10), [], `every plan in exactly one slice (${wrong.length} not)`);
   const counts = Object.fromEntries(PRESET_NAMES!.map((n) => [n, by[n]!.length]));
-  assert.deepEqual(counts, { main: 118, guilds: 203, houses: 180, imperial: 182, tribunal: 113, bloodmoon: 125, misc: 232 });
+  assert.deepEqual(counts, { main: 123, guilds: 204, houses: 186, imperial: 183, tribunal: 113, bloodmoon: 133, misc: 235 });
   for (const n of PRESET_NAMES!) {
     const h = by[n]!.reduce((a, p) => a + soloSeconds!(p), 0) / 3600;
     assert.ok(h < 4.5, `${n}: ${h.toFixed(2)} h solo by the f8a771dc fit`);
@@ -1489,7 +1524,7 @@ test('OT3-1030: run-quest-matrix.sh --presets fullgame plays every slice solo th
 });
 
 const MW1030 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
-test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2528 steps, about 11 h solo and 23 h pair, one plan to a character', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
+test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2523 steps, about 11 h solo and 23 h pair, one plan to a character', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
   const { presetFilter, estimatePresets, PRESET_NAMES } = await load();
   // @ts-expect-error plain ESM tool, no types
   const { buildPlans } = await import('../tools/quest-plans.mjs');
@@ -1501,7 +1536,7 @@ test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estima
   assert.equal(plans.length, 772);
   const e = estimatePresets!(plans, ['fullgame']);
   assert.deepEqual(e.slices.map((r) => [r.preset, r.plans]), PRESET_NAMES!.map((n) => [n, { main: 104, guilds: 160, houses: 133, imperial: 144, tribunal: 59, bloodmoon: 67, misc: 105 }[n]]));
-  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 757, 2528]);
+  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 757, 2523]);
   assert.ok(e.total.soloH > 10.5 && e.total.soloH < 12, `solo ${e.total.soloH.toFixed(2)} h`);
   assert.ok(e.total.pairH > 21 && e.total.pairH < 24, `pair ${e.total.pairH.toFixed(2)} h`);
   for (const r of e.slices) assert.ok(r.pairH < 12, `${r.preset}: ${r.pairH.toFixed(2)} h pair fits one 720-minute s710 budget`);
