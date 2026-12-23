@@ -1317,7 +1317,7 @@ return guard.script(waking({
             pcall(mp.notePcHit, self.object, id, true, true)
         end,
         mpBlowMissed = function()
-            swungLeft = swungLeft - 1
+            swungLeft = math.max(0, swungLeft - 1) -- finding 2022
             if swungLeft <= 0 then swungObject = nil end
             pcall(function() core.sound.playSound3d('miss', self) end)
             blowMissedCount = blowMissedCount + 1

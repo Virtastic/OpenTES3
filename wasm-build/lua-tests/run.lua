@@ -18681,6 +18681,12 @@ do
   pup.eventHandlers.mpBlowLanded({}); now = now + 0.5; pup.eventHandlers.mpBlowLanded({}); pup.eventHandlers.mpBlowLanded({})
   check('finding 1918: two swings before the first verdict: both hits land for HitOnMe, and no third', #notes == 4
     and notes[3].ok == true and notes[4].ok == true, #notes)
+  -- Finding 2022: a miss of a swing that met nobody here must not take the place of a later swing.
+  notes = {}; now = now + 5
+  swing(player); pup.eventHandlers.mpBlowLanded({}); pup.eventHandlers.mpBlowMissed({})
+  now = now + 0.5; swing(player); now = now + 0.5; swing(player)
+  pup.eventHandlers.mpBlowLanded({}); pup.eventHandlers.mpBlowLanded({})
+  check('finding 2022: after a miss that met nobody here, the next two hits both land for HitOnMe', #notes == 6, #notes)
   notes = {}; now = now + 5
   onHit({ attacker = player, successful = false, damage = { health = 10 }, sourceType = 'melee', weapon = { recordId = 'iron dagger' } })
   check('OT3-1167: a local miss the peer rolled as a hit still lands it', (pup.eventHandlers.mpBlowLanded({}) or true) and #notes == 2 and notes[2].ok == true)
@@ -18774,7 +18780,7 @@ do
   reset()
   pup.eventHandlers.mpBlowMissed({})
   check('OT3-1093: the peer\'s miss plays vanilla\'s miss cue on the body we struck', count(sounds, 'miss') == 1 and #flinches == 0
-    and mirrors.blowMissed == '2')
+    and mirrors.blowMissed == '3')
   flag = true
   -- A remote PLAYER's puppet (PvP) is out of scope: untouched.
   local fr = load({ playerId = 7 })
