@@ -12,7 +12,7 @@ const NAME = 's2224-what-live-players-could-not-see.mjs', FILE = join(SCEN_DIR, 
 const PAGE = join(SCEN_DIR, '..', '..', 'play', 'index.html');
 const opts = { skip: !existsSync(FILE) };
 const CONTENT = ['Morrowind', 'Tribunal', 'Bloodmoon'];
-const retail = { skip: !existsSync(FILE) || !MW || !CONTENT.every((n) => existsSync(join(MW, `${n}.bsa`))) };
+const retail = { skip: !existsSync(FILE) || !MW || !CONTENT.every((n) => existsSync(join(MW!, `${n}.bsa`))) };
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 const key = (t: Any): string => `${JSON.stringify(t.maps)} ${t.alphaFunc} ${!!t.blend} ${!!t.additive} ${!!t.particle}`;
