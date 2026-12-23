@@ -23,6 +23,7 @@
 #include <components/misc/constants.hpp>
 
 #include "../mwmp/areaprefetch.hpp"
+#include "../mwmp/walkahead.hpp"
 #include "../mwmp/kithold.hpp"
 
 namespace osg
@@ -207,7 +208,8 @@ namespace MWWorld
         // page is told which model files the nearby door destinations and exterior cells will need,
         // and fetches their bytes in the background; the cell is still built when it is entered.
         std::set<ESM::RefId> mPrefetchedCells;
-        void prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);
+        void prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos, float dt);
+        MWMP::WalkAhead mWalkAhead; // finding 1662
         // urgent (OT3-482): the cell being loaded now; named again even if named before.
         void prefetchCellFiles(CellStore& cell, bool urgent = false);
         // OT3-762: every cell a grid load around `pos` reads (the grid, then the cells the distant

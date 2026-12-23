@@ -1255,6 +1255,7 @@ namespace MWWorld
         // cells within the viewing distance is named too (the same load reads its statics). One
         // message, the grid first, so the nearest cells' chunks lead.
         mAreaPrefetch.clear(); // the area behind a door not taken, or this one, named in full now
+        mWalkAhead.reset();
         mBootRoom = false;
         try
         {
@@ -1862,7 +1863,7 @@ namespace MWWorld
         mLastPlayerPos = playerPos;
 
 #ifdef __EMSCRIPTEN__
-        prefetchNearbyFiles(playerPos, predictedPos);
+        prefetchNearbyFiles(playerPos, predictedPos, dt);
         mPlayerTimer -= dt;
         if (mPlayerTimer <= 0.f)
             prefetchPlayer(); // sets the timer
@@ -1926,7 +1927,7 @@ namespace MWWorld
     // -- teleport doors within reach, the ring of exterior cells past the loaded grid -- are named
     // to the page once per cell, as model paths; it fetches their bytes (and the textures those
     // models name) into the chunk store without blocking anything.
-    void Scene::prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos)
+    void Scene::prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos, float dt)
     {
         // Further than the preloader's reach: a download needs more lead time than a parse.
         const float reach = std::max(mPreloadDistance, 3000.f);
@@ -2001,6 +2002,16 @@ namespace MWWorld
                 }
             }
         }
+
+        // Finding 1662: the distant cells that come into the terrain's reach on the way. ?pfwalk=0: as before.
+        static const bool sWalk
+            = EM_ASM_INT({ return new RegExp('[?&]pfwalk=0(?:&|#|$)').test(location.search) ? 0 : 1; }) != 0;
+        if (!sWalk || ESM::isEsm4Ext(worldspace))
+            return;
+        for (const MWMP::GridLoadCell& c : mWalkAhead.look(playerPos.x(), playerPos.y(), dt, mCurrentGridCenter.x(),
+                 mCurrentGridCenter.y(), mHalfGridSize, cellSize,
+                 [&] { return mRendering.getTerrainReach(worldspace, mRendering.getViewDistance()); }))
+            mAreaPrefetch.add(ESM::ExteriorCellLocation(c.mX, c.mY, worldspace), c.mRing);
     }
 
     // OT3-1697: A TRIP LANDS IN THE FRAME IT IS CHOSEN. A door's area is named while the player walks up to it; the
