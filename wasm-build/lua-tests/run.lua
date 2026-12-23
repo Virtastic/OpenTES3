@@ -34959,6 +34959,38 @@ do
   package.loaded['scripts.mp.stageanims'] = nil
 end
 
+-- OT3-1063 (finding 1450): the same loss where only the script's own local knows that the group was played.
+print('stageanims.lua / quests.lua -- finding 1450: the oil bridge stays down and the cave-in stays blown after a relog')
+do
+  package.loaded['scripts.mp.stageanims'] = nil
+  local e, q = questEnv()
+  local cell = { isExterior = false, name = 'Sotha Sil, Dome of Udok' }
+  local function obj(id, script)
+    local o = { id = id, recordId = id, cell = cell, script = script, vars = {}, added = {}, isValid = function() return true end }
+    function o:hasScript() return #self.added > 0 end
+    function o:addScript(_, d) self.added[#self.added + 1] = d.group end
+    function o:sendEvent(_, d) self.added[#self.added + 1] = d.group end
+    return o
+  end
+  local lever, bridge, other = obj('act_sotha_lever_bridge', 'sothaoillever'), obj('Act_Sotha_Oilbridge', 'localstate'), obj('act_sotha_lever1a', 'sothalever1')
+  local rocks = obj('act_dwe_cavein00', 'cavein_script')
+  cell.getAll = function() return { lever, bridge, other } end
+  e.world.mwscript.getLocalScript = function(o) return { recordId = o.script, variables = o.vars } end
+  local function back(o, value, live) q.handlers.MP_MemberVarUpdate({ ref = o, name = 'state', value = value, replay = not live or nil }) end
+  back(lever, 0)
+  check('finding 1450: a lever nobody pulled leaves the bridge up', #bridge.added == 0)
+  back(lever, 1, true)
+  check('finding 1450: a live write is no login', #bridge.added == 0)
+  back(lever, 1)
+  check('finding 1450: the lever this character pulled before the relog has the bridge down', table.concat(bridge.added, ',') == 'death1' and lever.vars.state == 1, table.concat(bridge.added, ','))
+  check('finding 1450: and touches nothing else', #lever.added == 0 and #other.added == 0)
+  back(rocks, 2)
+  check('finding 1450: a charge still counting down blows by itself', #rocks.added == 0)
+  back(rocks, 4)
+  check('finding 1450: the rocks this character blew away are out of the way', table.concat(rocks.added, ',') == 'death1', table.concat(rocks.added, ','))
+  package.loaded['scripts.mp.stageanims'] = nil
+end
+
 -- OT3-1676: crossState= -- cell change to the server's WorldCellState for that cell, applied.
 do
   local env = stubs.install({ system = false })

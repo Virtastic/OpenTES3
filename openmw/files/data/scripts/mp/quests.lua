@@ -2214,6 +2214,9 @@ handlers.MP_MemberVarUpdate = function(data)
     end
     if own then own[data.name] = data.value end
     memberApplied[obj.recordId .. '.' .. data.name] = data.value
+    if data.replay and not mp.isSystem() then -- finding 1450: what the script had played by then
+        guard.entry('stageanims.localRestored', require('scripts.mp.stageanims').localRestored, obj, script.recordId, data.name, data.value)
+    end
 end
 
 -- Our own dialogue or script wrote stage `i` of `q` (or a later one): on this engine, or on the page before a reload (still unheard).
