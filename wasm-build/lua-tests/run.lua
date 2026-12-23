@@ -27424,7 +27424,7 @@ end
 -- a peer-only line); a wire or bar value goes through guard.int. A NEW %d fails here until it is
 -- reviewed and the count below raised.
 do
-  local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['drift.lua'] = 1, ['global.lua'] = 4, ['outbox.lua'] = 2,
+  local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['drift.lua'] = 1, ['global.lua'] = 5, ['outbox.lua'] = 2,
     ['json.lua'] = 1, ['net.lua'] = 9, ['objects.lua'] = 2, ['puppet.lua'] = 1, ['quests.lua'] = 4, ['reconcile.lua'] = 3,
     ['world.lua'] = 1 }
   local over = {}
