@@ -335,7 +335,8 @@ end
 -- potion is a local rise it takes away. Health claims gains only (damage is the peer's);
 -- magicka claims the net local change. Fatigue is measured only WHILE RESTING: both engines
 -- regenerate it, so claiming our regen on top of the avatar's would double the recovery rate,
--- but a rest is hours of game time the avatar never lives (restOnly; the sleep: hook banks it).
+-- but a rest is hours of game time the avatar never lives (restOnly; the sleep: hook banks it);
+-- a lesson, a paid trip and a sentence are such hours as well (finding 1701).
 -- NOT CLAIMED, because the avatar does it too (it wears the same items and runs a mirrored copy
 -- of every Fortify/Drain): a move of the stat's MODIFIER (Fortify/Drain Health or Magicka, cast
 -- or worn -- a Fortify Health potion healed its magnitude for free), and what worn constant-effect
@@ -544,7 +545,14 @@ end
 trackLocalChange = function()
     local simNow = (core.getSimulationTime or core.getRealTime)()
     local resting = false
-    if tracked.ft.restOnly then pcall(function() resting = I.UI.getMode() == 'Rest' end) end
+    -- Finding 1701: a lesson, a paid trip and a sentence rest the player too, in the very call that closes their window
+    -- (trainingwindow.cpp, travelwindow.cpp, jailscreen.cpp): the measurement after it holds the hours' fatigue. While such
+    -- a window stands open nothing has passed yet, and what comes back by itself comes back to the avatar as well.
+    if tracked.ft.restOnly then pcall(function()
+        local mode, was = I.UI.getMode(), tracked.ft.window
+        tracked.ft.window = mode
+        resting = mode == 'Rest' or (was ~= mode and (was == 'Rest' or was == 'Training' or was == 'Travel' or was == 'Jail'))
+    end) end
     for _, t in pairs(tracked) do
         local ok, cur, base = pcall(function()
             local s = Actor.stats.dynamic[t.stat](self)

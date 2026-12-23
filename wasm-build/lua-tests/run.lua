@@ -1117,6 +1117,46 @@ do
   rawset(ui, 'UI', old)
 end
 
+-- OT3-1063 finding 1701: THE HOURS A TRAINER, A STRIDER OR A CELL TAKES REST THE PLAYER, and the window's own
+-- engine code gives the fatigue back (trainingwindow.cpp rest(2), travelwindow.cpp, jailscreen.cpp). Only the
+-- Rest window's was claimed: the simulator's next report, a quarter of a second later, took it off again.
+print('identity.lua -- the rest that comes with a lesson, a paid trip or a sentence is claimed (finding 1701)')
+for _, window in ipairs({ 'Training', 'Travel', 'Jail' }) do
+  fresh()
+  env = stubs.install({})
+  identity = require('scripts.mp.identity')
+  identity.markBaselineReady()
+  local mode = nil
+  local ui = package.loaded['openmw.interfaces']
+  local old = rawget(ui, 'UI')
+  rawset(ui, 'UI', setmetatable({ getMode = function() return mode end }, { __index = old }))
+  local ft = env.dyn.fatigue
+  local function claimed()
+    local d = 0
+    for _, b in ipairs(dynEvents(env.calls)) do d = d + ((b.ft and b.ft.d) or 0) end
+    return d
+  end
+  local now = 0
+  local function frame(gain) env.advance(0.3); now = now + 0.3; ft.current = math.min(ft.base, ft.current + (gain or 0)); identity.tick(now) end
+  ft.base, ft.current = 100, 20
+  identity.notePeerBars(50, 50, 20); identity.tick(0)
+  env.calls.events = {}
+  frame(1)
+  mode = window
+  for _ = 1, 10 do frame(1) end -- the window stands open: both engines recover, nothing to claim
+  check(window .. ': what comes back by itself is not claimed', claimed() == 0, tostring(claimed()))
+  -- The hours pass and the window goes, in one call of the engine.
+  ft.current = 100
+  mode = nil
+  identity.notePeerBars(50, 50, 31); ft.current = 31 -- and a report in the same frame that knows nothing of it
+  frame(0)
+  check(window .. ': the fatigue the hours gave back is claimed', claimed() == 69, tostring(claimed()))
+  env.calls.events = {}
+  for _ = 1, 5 do frame(1) end
+  check(window .. ': once', claimed() == 0, tostring(claimed()))
+  rawset(ui, 'UI', old)
+end
+
 -- OT3-175 follow-up (s631): a weakened respawn's refill (the corpse's 0 -> 17) was banked as a
 -- +17 heal and claimed (d); the body ended at 34 of 35. After MP_DoResurrect's rebase the refill
 -- and the halved magicka are no gain and no spend.
