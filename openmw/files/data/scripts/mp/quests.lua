@@ -2011,6 +2011,29 @@ do
         return true
     end
 
+    -- Finding 2410: these scripts alone put their global back to 0, once the piece is taken off. One given away
+    -- while worn (a trade, a letter) takes its script with it: every guard and Ordinator went on attacking for the
+    -- uniform the character no longer had, for good. A piece still worn says 1 again the next frame.
+    local WORN_SAYS = { ordinatoruniform = 'wearingordinatoruni', legionuniform = 'wearinglegionuni', glovescript = 'tgglove' }
+    local function undress()
+        local ok, eq = pcall(types.Actor.getEquipment, playerObj())
+        if not ok or type(eq) ~= 'table' then return end
+        local on = {}
+        for _, obj in pairs(eq) do
+            local okS, script = pcall(world.mwscript.getLocalScript, obj)
+            if not okS then return end
+            if script then on[string.lower(script.recordId)] = true end
+        end
+        local store = globalStore()
+        for script, name in pairs(WORN_SAYS) do
+            local key = globalName[name] or name
+            if not on[script] and store[key] == 1 then
+                store[key] = 0
+                print('[mp] ' .. key .. ' back to 0: nothing worn says it')
+            end
+        end
+    end
+
     function quests.itemVarsTick(now)
         if mp.isSystem() then return end
         if next(pending) and not eager then eager = now + 30 end
@@ -2037,6 +2060,7 @@ do
         if now < nextAt then return end
         nextAt = shared.nextBeat(now, 'itemVars')
         if not ready then return end
+        undress()
         -- Finding 172: a script that waits for an answer has filed nothing yet.
         if mp.messageBox then
             local okB, box = pcall(mp.messageBox)

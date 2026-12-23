@@ -17461,6 +17461,32 @@ do
     ac:find('const bool cleared = locals.getIntVar(script, "onpcequip") == -1;', 1, true) ~= nil
     and ac:find('locals.setVarByInt(script, "onpcequip", cleared ? 0 : 1);', 1, true) ~= nil)
 
+  -- Finding 2410: A UNIFORM GIVEN AWAY WHILE WORN. Its script alone says WearingOrdinatorUni 0 again, and it went with the piece.
+  e, q, sent, item, me = boot('char-u')
+  local gv = { WearingOrdinatorUni = 1, WearingLegionUni = 1, TGglove = 0, Other = 1 }
+  e.world.mwscript.getGlobalVariables = function() return gv end
+  local eq = { [0] = item('u1', 'indoril helmet', { onpc = 1, onpcequip = 1 }), [1] = item('u2', 'imperial_chain_cuirass', { onpc = 1, onpcequip = 1 }), [2] = item('u3', 'iron_greaves') }
+  -- the script's own id, as the content file writes it
+  local names = { u1 = 'OrdinatorUniform', u2 = 'LegionUniform' }
+  local gls = e.world.mwscript.getLocalScript
+  e.world.mwscript.getLocalScript = function(o) local s = gls(o) if s and names[o.id] then s.recordId = names[o.id] end return s end
+  e.types.Actor.getEquipment = function() return eq end
+  e.types.Actor.hasEquipped = function(_, o) for _, w in pairs(eq) do if w.id == o.id then return true end end return false end
+  e.setInventory({ eq[0], eq[1], eq[2] })
+  q.tick(0)
+  q.itemVarsReady()
+  q.tick(5)
+  check('finding 2410: worn, the uniforms say so', gv.WearingOrdinatorUni == 1 and gv.WearingLegionUni == 1)
+  eq[0] = nil
+  e.setInventory({ eq[1], eq[2] })
+  q.tick(10)
+  check('finding 2410: the helmet given away off the head: the character no longer wears the uniform', gv.WearingOrdinatorUni == 0, tostring(gv.WearingOrdinatorUni))
+  check('finding 2410: the Legion cuirass still on still says so, and no other global is touched', gv.WearingLegionUni == 1 and gv.Other == 1)
+  gv.WearingOrdinatorUni = 1
+  e.types.Actor.getEquipment = function() error('no player') end
+  q.tick(15)
+  check('finding 2410: what is worn cannot be read: nothing is said', gv.WearingOrdinatorUni == 1)
+
   -- The sim peer keeps none.
   fresh()
   package.loaded['scripts.mp.quests'] = nil
