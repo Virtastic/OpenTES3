@@ -38,7 +38,8 @@ difference cannot be seen ([`people-up-close.md`](people-up-close.md), section 5
 
 Pipeline facts that matter for the proposals:
 
-- **Stabilisation is already done.** OT3-1415 snaps the base ortho on the world coordinate along a fixed light basis,
+- **Stabilisation is already done** (for a sun at rest; for the moving sun see finding 2162, `docs/sp-with-friends/2162-*.md`,
+  which carries the grid with the eye). OT3-1415 snaps the base ortho on the world coordinate along a fixed light basis,
   sized by the bounding sphere so yaw does not change it; each cascade crop is a latched power-of-two square snapped to
   whole texels. The fixed web cascade split (`webCascadeSplit`, OT3-1048) and the `CASCADE_BLEND = 0.1` band in
   `shadows_fragment.glsl` remove the split-line pop. "Texel snapping to stop shimmer" is therefore not a new win; what

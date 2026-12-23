@@ -2217,16 +2217,22 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
             // is the frustum's bounding sphere (unchanged by turning), pow2 and grow-only latched
             // per VIEW camera (main / water-reflection / local-map each keep their own, or the
             // auxiliary passes would inflate the main view's every frame). The texel snap is taken
-            // on frustum.center's WORLD coordinate along the fixed light basis: the old snap was
-            // relative to frustum.center, which moves when the player only turns, so the grid slid
-            // sub-texel with every degree of yaw (the swim the maintainer saw on release 8).
+            // on frustum.center's coordinate on a grid that the player's turning does not move: the
+            // old snap was relative to frustum.center, which moves when the player only turns, so
+            // the grid slid sub-texel with every degree of yaw (the swim the maintainer saw on
+            // release 8). Finding 2162: the light's axes turn with the sun, so the grid is carried
+            // with the eye (WebShadowFit::Grid); from the world's zero point it raced over the ground.
             {
                 double radius = 0.0;
                 for (const osg::Vec3d& corner : frustum.corners)
                     radius = osg::maximum(radius, (corner - frustum.center).length());
                 static std::map<const osg::Camera*, double> sStableBaseHalf;
                 double& stableBase = sStableBaseHalf[_emsLatchViewCamera];
-                const SceneUtil::WebShadowFit::Ortho o = SceneUtil::WebShadowFit::fit(frustum.center * lightSide, frustum.center * lightUp, 0.0, 0.0,
+                static std::map<const osg::Camera*, SceneUtil::WebShadowFit::Grid<osg::Vec3d>> sGrid;
+                SceneUtil::WebShadowFit::Grid<osg::Vec3d>& grid = sGrid[_emsLatchViewCamera];
+                grid.follow(frustum.eye, lightSide, lightUp);
+                const osg::Vec3d ahead = frustum.center - frustum.eye;
+                const SceneUtil::WebShadowFit::Ortho o = SceneUtil::WebShadowFit::fit(grid.side + ahead * lightSide, grid.up + ahead * lightUp, 0.0, 0.0,
                     radius, static_cast<double>(settings->getTextureSize().x()), stableBase);
 #ifdef OMW_TEST_HOOKS
                 _webBaseHalf = o.half; // OT3-1105: window.__omwShadowStats width/texel

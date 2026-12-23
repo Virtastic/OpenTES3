@@ -85,9 +85,9 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
   srcMatch(hpp, /std::floor\(c \/ texel\) \* texel/);
   srcMatch(hpp, /case GL_DEPTH_COMPONENT24:/);
   // OT3-1415: the base ortho is the shared webshadowfit.hpp (one fit for both renderers, snapped on
-  // the world-anchored light coordinate); the crop stays mirrored above, and the mirror says so.
+  // the light coordinate of a grid carried with the eye, finding 2162); the crop stays mirrored above, and the mirror says so.
   srcMatch(src, /#include "webshadowfit\.hpp"/);
-  srcMatch(src, /SceneUtil::WebShadowFit::fit\(frustum\.center \* lightSide, frustum\.center \* lightUp,/);
+  srcMatch(src, /SceneUtil::WebShadowFit::fit\(grid\.side \+ ahead \* lightSide, grid\.up \+ ahead \* lightUp,/);
   const fit = readFileSync(join(ROOT, 'openmw', 'components', 'sceneutil', 'webshadowfit.hpp'), 'utf8');
   srcMatch(fit, /const double wx = std::floor\(\(originSide \+ boxCx\) \/ o\.texel\) \* o\.texel;/);
   srcNoMatch(fit, /osg/);
