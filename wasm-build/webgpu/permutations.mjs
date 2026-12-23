@@ -20,7 +20,7 @@
 // Needs g++ and the GLES headers fetch-shader-tools.sh puts in .tools/gles. Never part of a build.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_HOST_CORPUS, NOT_ON_WEB, OMWFX_DIR, SHADER_DIR, ROOT, TOOLS_DIR, hashSource, templateOfKey } from './wgsl-bake.mjs';
@@ -782,10 +782,12 @@ export function buildExpander({ force = false } = {}) {
   if (!osgInclude) throw new Error('no OSG headers (deps/wasm64/include): see CLAUDE.md "Gitignored build inputs"');
   if (!existsSync(join(GLES_INCLUDE, 'GLES2', 'gl2.h'))) throw new Error('no GLES headers: run wasm-build/webgpu/fetch-shader-tools.sh');
   mkdirSync(dirname(EXPAND_BIN), { recursive: true });
+  const fresh = `${EXPAND_BIN}.${process.pid}`; // renamed into place: another process may be running the old one, or building too
   const r = spawnSync('g++', ['-std=c++20', '-O1', '-w', '-I', join(HERE, 'tools', 'stub'), '-I', GLES_INCLUDE,
-    '-I', join(ROOT, 'openmw'), '-I', join(ROOT, 'openmw', 'components'), '-I', osgInclude, EXPAND_SRC, '-o', EXPAND_BIN,
+    '-I', join(ROOT, 'openmw'), '-I', join(ROOT, 'openmw', 'components'), '-I', osgInclude, EXPAND_SRC, '-o', fresh,
     '-no-pie', '-Wl,--unresolved-symbols=ignore-all'], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`shader_expand build failed:\n${(r.stderr || '').slice(0, 4000)}`);
+  if (r.status !== 0) { rmSync(fresh, { force: true }); throw new Error(`shader_expand build failed:\n${(r.stderr || '').slice(0, 4000)}`); }
+  renameSync(fresh, EXPAND_BIN);
   return EXPAND_BIN;
 }
 

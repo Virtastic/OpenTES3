@@ -57,7 +57,7 @@ export const dirHash = (head) => createHash('sha256').update(head).digest('hex')
 export function currentStamp(root) {
   const parts = [];
   for (const [, rel] of ARCHIVES) {
-    const p = join(root, rel);
+    const p = rel.startsWith('play/mwdata/') && process.env.OMW_MWDATA ? join(process.env.OMW_MWDATA, rel.slice(12)) : join(root, rel);
     if (!existsSync(p)) return null;
     parts.push(`${rel.slice(rel.lastIndexOf('/') + 1)}:${dirHash(bsaHead(p))}`);
   }
