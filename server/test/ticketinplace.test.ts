@@ -83,3 +83,14 @@ test('1718: while the page still asks, the game\'s own 10 s limit neither ends t
   vm.runInContext(cut("    var mpSt = (m.state || '');", "state.worldQueue = ''; } catch (e) {} }\n      }\n    }"), ctx);
   assert.deepEqual(held, []);
 });
+
+test('1830: while the connection is away its screen takes the clicks, not a button of a window behind it', opts, () => {
+  const cls = new Set<string>();
+  const ctx = vm.createContext({ window: { omw: { state: { serverRestarting: '1' } }, __omwLoading: { show() {}, up: () => true, hide() {} } }, uiHold() {}, setStatus() {}, everJoinedOnce: true, netHold: false, m: { state: 'Reconnecting' }, lineShown: '', String,
+    document: { getElementById: (id: string) => ({ classList: { toggle: (c: string, on: boolean) => { assert.equal(id, 'loading'); if (on) cls.add(c); else cls.delete(c); } } }) } });
+  const poll = cut("    var mpSt = (m.state || '');", "state.worldQueue = ''; } catch (e) {} }\n      }\n    }");
+  vm.runInContext(poll, ctx); assert.deepEqual([...cls], ['held']);
+  (ctx as { m: { state: string } }).m.state = 'Joined'; vm.runInContext(poll, ctx); assert.deepEqual([...cls], [], 'and lets go when the player is back');
+  const css = readFileSync(PAGE, 'utf8'), at = (t: string) => { const i = css.indexOf(t); assert.ok(i > 0, t); return i; };
+  assert.ok(at(' #loading{pointer-events:none}') < at(' #loading.held{pointer-events:auto}') && at(' #loading.held{pointer-events:auto}') < at(' #loading.hide{opacity:0;pointer-events:none}'));
+});

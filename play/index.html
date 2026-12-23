@@ -89,6 +89,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
     pointer events for its own controls; the backdrop does not. */
  #loading{pointer-events:none}
  #loading .ld-box,#loading .ld-credit{pointer-events:auto} /* OT3-702: not .ld-inner, which is now the full-height column */
+ /* ...except while the connection is away (finding 1830): the screen is not see-through, and a click on it pressed
+    whatever button of an open Social window lay behind it. */
+ #loading.held{pointer-events:auto}
  #loading.hide{opacity:0;pointer-events:none}
  /* A DOOR THAT MAY NOT LOAD. Up at activation (a load freezes the page, so the overlay must be on
     screen before it), but transparent: the compositor runs this fade even while the main thread
@@ -12487,6 +12490,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (wantHold !== netHold) {
       netHold = wantHold;
       uiHold(wantHold);
+      try { document.getElementById('loading').classList.toggle('held', wantHold); } catch(e){}
       // "Connection lost" is a LIE before the first join. A world is spawned when the
       // launcher asks for it, and the client dials while it is still coming up, so the very
       // first dial is routinely refused and retried — which greeted every new game with
