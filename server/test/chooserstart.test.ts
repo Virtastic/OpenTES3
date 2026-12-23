@@ -36,6 +36,7 @@ function chooser(answer: () => Answer, abortSignal: unknown, search = '', sessio
   const location = { pathname: '/', search, hash: '', origin: 'https://x', set href(u: string) { went.push(u); } };
   const fetch = (u: string): Promise<unknown> => {
     if (!u.startsWith('/worlds')) return Promise.reject(new TypeError('Failed to fetch'));
+    asked++;
     const a = answer();
     if (a === 'silent') return new Promise(() => {});
     if (a === 'down') return Promise.reject(new TypeError('Failed to fetch'));
@@ -43,12 +44,14 @@ function chooser(answer: () => Answer, abortSignal: unknown, search = '', sessio
   };
   const win: Record<string, unknown> = { __omwChooserMode: true, addEventListener() {} };
   let threw: unknown;
+  const timers: { f: () => void; ms: number }[] = [], on: Record<string, () => void> = {}, doc = { visibilityState: 'visible' };
+  let asked = 0;
   try {
     new Function('window', 'document', 'location', 'history', 'fetch', 'sessionStorage', 'localStorage', 'AbortSignal', 'setInterval', 'bootSingle', `${ask}\n${logic}\n${wiring}`)(
-      win, { getElementById: el, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], createElement: () => el('new' + els.size), visibilityState: 'visible' },
-      location, { replaceState() {} }, fetch, store, store, abortSignal, () => 0, (_s: string, o: unknown) => { boots.push(o); return true; });
+      win, Object.assign(doc, { getElementById: el, addEventListener(t: string, f: () => void) { on[t] = f; }, querySelector: () => null, querySelectorAll: () => [], createElement: () => el('new' + els.size) }),
+      location, { replaceState() {} }, fetch, store, store, abortSignal, (f: () => void, ms: number) => timers.push({ f, ms }), (_s: string, o: unknown) => { boots.push(o); return true; });
   } catch (e) { threw = e; }
-  return { el, went, threw, boots };
+  return { el, went, threw, boots, doc, on, asked: () => asked, tick: () => { for (const t of timers) t.f(); }, every: () => timers.map((t) => t.ms) };
 }
 const settle = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const signal = { timeout: () => undefined };
@@ -122,4 +125,37 @@ test('1717: a signed-in player whose files the server did not vouch for in time 
   assert.equal(p.el('src-hosted').hidden, false); assert.equal(p.el('src-verify').hidden, true);
   p.el('src-hosted').click!();
   assert.equal((p.boots[0] as { lockerToken?: string }).lockerToken, 'tok', 'and the check behind the button decides');
+});
+
+// Finding 1949: the word on the Online card was asked for once. "Restarting, back in a moment" stayed until the player reloaded.
+test('1949: a server that is away, restarting, full or closed is asked again by itself, and the card says when it is open', opts, async () => {
+  const one = (w: object, more: object = {}): Answer => ({ status: 200, body: { worlds: [{ up: true, playerCount: 1, maxPlayers: 256, ...w }], ...more } });
+  const cases: [string, Answer, RegExp][] = [
+    ['restarting', one({ up: false }), /Restarting/], ['proxy 502', { status: 502 }, /reach the server/], ['no line', 'down', /reach the server/],
+    ['maintenance', one({}, { maintenance: true }), /maintenance/], ['recovering', one({ recovering: true }), /Recovering/],
+    ['full', one({ playerCount: 256 }), /Full right now\. You can wait in line\./]];
+  for (const [what, bad, words] of cases) {
+    let now = bad;
+    const p = chooser(() => now, signal);
+    await settle();
+    assert.match(p.el('online-st').textContent, words, what);
+    assert.ok(p.every().some((ms) => ms >= 10_000 && ms <= 30_000), `${what}: asked again within half a minute, not more often than every 10 s`);
+    now = one({});
+    p.tick(); await settle();
+    assert.equal(p.el('online-st').textContent, 'Open · 1 playing', what);
+    assert.match(String(p.el('online-st').className), /up/, what);
+    const n = p.asked(); p.tick(); await settle();
+    assert.equal(p.asked(), n, `${what}: and no longer once it is open`);
+  }
+});
+
+test('1949: a tab nobody looks at does not ask; coming back to it does, at once', opts, async () => {
+  let now: Answer = { status: 502 };
+  const p = chooser(() => now, signal);
+  await settle();
+  p.doc.visibilityState = 'hidden';
+  const n = p.asked(); p.tick(); await settle();
+  assert.equal(p.asked(), n);
+  now = up; p.doc.visibilityState = 'visible'; p.on.visibilitychange?.(); await settle();
+  assert.match(p.el('online-st').textContent, /^Open/);
 });

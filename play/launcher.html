@@ -1105,7 +1105,7 @@
      if (w && w.up === false && !w.abandoned) return { state: 'restarting', text: 'Restarting, back in a moment' };
      // OT3-278: the server is up but nothing simulates the world; joins wait and get in by themselves.
      if (w && w.recovering === true) return { state: 'recovering', text: 'Recovering, back shortly' };
-     if (w && w.maxPlayers > 0 && w.playerCount >= w.maxPlayers) return { state: 'full', text: 'Full right now' };
+     if (w && w.maxPlayers > 0 && w.playerCount >= w.maxPlayers) return { state: 'full', text: 'Full right now. You can wait in line.' };
      var n = w && w.playerCount > 0 ? w.playerCount : 0;
      return { state: 'up', text: n ? 'Open · ' + n + ' playing' : 'Open' };
    }
@@ -1280,20 +1280,26 @@
 
    // Live status and the singlePlayer switch, from the one public listing. Neither blocks the
    // page: a gateway that is down leaves the Morrowind card working and says so on Online.
-   fetch('/worlds', { cache: 'no-store', signal: within(6000) })
+   const askStatus = () => fetch('/worlds', { cache: 'no-store', signal: within(6000) })
      .then((r) => r.json().then((body) => ({ ok: r.ok, body }), () => ({ ok: false, body: null })))
      .catch(() => null)
      .then((res) => {
        worldsRes = res;
        C.keepRenderer(res); // OT3-258
        const st = C.worldStatus(res), el = $('online-st');
-       el.textContent = st.text;
+       if (el.textContent !== st.text) el.textContent = st.text; // the same words are not read out again
        el.className = 'st ' + (st.state === 'up' ? 'up' : 'bad');
        if (!C.singlePlayerOn(res)) {
          $('li-sp').hidden = true;
          if (!step.hidden) showChooser();
        }
      });
+   askStatus();
+   // Finding 1949: "back in a moment" was the last word until the player reloaded the page. While Online is anything but
+   // open the page asks again, and once more when the player comes back to its tab.
+   const askAgain = () => { if (document.visibilityState === 'visible' && / bad/.test($('online-st').className)) askStatus(); };
+   setInterval(askAgain, 20000);
+   document.addEventListener('visibilitychange', askAgain);
    // A verified owner gets the hosted copy offered automatically. HEAD: no bytes, and the
    // gateway answers 200 only to a session whose ESMs verified (mwdata-routes mayServe).
    decide('/mwdata-manifest.json', { method: 'HEAD', cache: 'no-store' }, [6000, 20000])
