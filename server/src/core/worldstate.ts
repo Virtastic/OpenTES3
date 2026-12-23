@@ -1737,7 +1737,7 @@ export class WorldState {
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
   onQuestItemTaken?: (p: Player, cellKey: string, refKey: string, itemId: string) => void;
   /** OT3-386: has this character already taken this quest item from this ref (questloot.ts ledger)? */
-  questItemTakenBefore?: (p: Player, cellKey: string, refKey: string, itemId: string) => boolean;
+  questItemTakenBefore?: (p: Pick<Player, 'charId'>, cellKey: string, refKey: string, itemId: string) => boolean;
   /** OT3-270: does this unique actor matter to a story (phase-relevant ref or story actor)? Unset = no. */
   storyRelevant?: (cellKey: string, refKey: string, recordId: string | undefined) => boolean;
   /** OT3-272: a ref's lock in the content files (content-table.ts phaseLock, phase-locks.json).
@@ -10432,7 +10432,14 @@ export class WorldState {
     const left = (items: ContainerItems): ContainerItems => items.filter((i) => !paid.has(i.id.toLowerCase())).map((i) => ({ ...i }));
     const row = { items: left(shared.items), stateSeq: shared.stateSeq + 1, origin: left(shared.origin ?? shared.items), chars, at: Date.now(),
       ...(fell ? { fell: { ...fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
-    for (const c of chars) { const v = shared.views?.[c]; if (v) (row.views ??= {})[c] = { ...v, items: left(v.items), stateSeq: v.stateSeq + 1 }; }
+    // Finding 2390: his own quest things are paid once and so taken off, but not the one a killer has had already and laid back on him, nor what
+    // lies there over his own.
+    const his = (id: string): number => shared.items.reduce((n, i) => n + (i.id.toLowerCase() === id ? i.n : 0), 0);
+    const theirs = (c: string, items: ContainerItems): ContainerItems => items.map((i) => {
+      const id = i.id.toLowerCase();
+      return !paid.has(id) || this.questItemTakenBefore?.({ charId: c }, cellKey, refKey, id) === true ? { ...i } : { ...i, n: i.n - his(id) };
+    }).filter((i) => i.n > 0);
+    for (const c of chars) { const v = shared.views?.[c]; if (v) (row.views ??= {})[c] = { ...v, items: theirs(c, v.items), stateSeq: v.stateSeq + 1 }; }
     this.putForkCorpse(doc, cellKey, refKey, row);
     this.cells.markDirty(cellKey);
     return chars;
