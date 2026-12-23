@@ -12,14 +12,15 @@
 // makes a new object as the inventory window does; drop: moves the thing itself, which keeps the number of the shelf it came
 // from, and the page takes it for what always lay there and tells nobody (the run on 60271e3a, finding 1530). setskill:sneak:100 makes it likely (about 3 in 4), not
 // certain, that closing the pocket is not noticed; Arrille (Alarm 100, Fight 30) attacks over a theft he sees, so
-// sethp: refills both. The peer has to see A sneaking when it grants the talk: the 2 s before activate: are for that.
+// A gets 180 more health first and sethp: refills both (35 were gone between two refills on 60271e3a; who dies
+// wakes outside with the goods, and then 1302 is NOT JUDGED). The peer has to see A sneaking when it grants the talk: the 2 s before activate: are for that.
 // LIMITS: whether a round meets 1302's gap (a theft not yet reported when the server's list comes) is a matter of
 // timing; three rounds with three delays try for it. The check is true whatever the timing. The takes out of the pocket
 // itself are clicks in the engine's window and are not played (finding 1301 is the Lua runner's).
 // NEEDS: retail data, the managed peer, TEST_HOOKS=1, engine and peer with OT3-2432 and OT3-2444. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { countOf } from './_journey.mjs';
-import { BOOT, RETAIL, SEYDA, STEP } from './_phase.mjs';
+import { countOf, toughen } from './_journey.mjs';
+import { BOOT, RETAIL, SEYDA, STEP, srvEvents } from './_phase.mjs';
 import { keepAliveHp } from './_qmrun.mjs';
 import { markAs, nameOf, noiseFor, recordUntil } from './_systems.mjs';
 import { seam } from './_trib.mjs';
@@ -133,9 +134,13 @@ export default async function run(ctx) {
       const left = await mode(a);
       if (left) await a.cmd(`svc:close:${left}`);
       await ctx.sleep(4_000); // closing it is one more chance to be caught
+      seam(ctx, a, 'more health: Arrille, his summoned skeleton and the guests go for a thief');
+      await toughen(ctx, a, 3);
       const before = await wanted(a);
+      const deaths = () => srvEvents(ctx, 'player.death', 1e9).map((e) => e.name);
+      const diedBefore = deaths().length;
 
-      await v.beat([1302], 'the goods', async () => {
+      const goods = async () => {
         let held = GOODS[0];
         await steal(a, held);
         await markIs(ctx, MA, held, 1, 'after the first theft, A');
@@ -159,7 +164,14 @@ export default async function run(ctx) {
         ctx.log(`bounties: A ${await wanted(a)} (${before} after the pocket), B ${await wanted(b)}; ${refills} health refills`);
         assert.equal(await wanted(b), 0, 'B took nothing off a shelf and is wanted');
         assert.ok(await wanted(a) > before, `A stole four things beside ${VICTIM} and is wanted for no more than before (${before})`);
-      }, { ms: 240_000 });
+      };
+      // Who dies wakes outside with the goods in the pack: no fault of the marks, and nothing is proved about them.
+      let failed = null;
+      const inTime = new Promise((_, no) => { setTimeout(() => no(new Error('not done in 240 s')), 240_000).unref(); });
+      await Promise.race([goods(), inTime]).catch((e) => { failed = e; });
+      const died = deaths().slice(diedBefore);
+      if (failed && died.length > 0) v.skip(1302, `${died.join(', ')} died (${String(failed.message).split('\n')[0].slice(0, 200)})`);
+      else await v.beat([1302], 'the goods', async () => { if (failed) throw failed; });
     } finally { on = false; await alive; }
 
     const noise = noiseFor(ctx, [nameOf(ctx, 'tt-a'), nameOf(ctx, 'tt-b')]);
