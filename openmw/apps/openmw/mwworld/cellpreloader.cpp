@@ -401,7 +401,7 @@ namespace MWWorld
         }
 
 #ifdef __EMSCRIPTEN__
-        if (mTerrainPreloadItem)
+        if (terrainInSteps() && mTerrainPreloadItem)
             mTerrainPreloadItem->step(sTerrainStepMs);
 #endif
 
@@ -428,10 +428,10 @@ namespace MWWorld
     }
 
 #ifdef __EMSCRIPTEN__
-    // Nobody else works on it, so nobody may wait for it.
+    // In steps nobody else works on it, so nobody may wait for it.
     void CellPreloader::dropTerrainPreload()
     {
-        if (mTerrainPreloadItem && !mTerrainPreloadItem->isDone())
+        if (terrainInSteps() && mTerrainPreloadItem && !mTerrainPreloadItem->isDone())
             mTerrainPreloadItem = nullptr;
     }
 #endif
@@ -439,7 +439,7 @@ namespace MWWorld
     void CellPreloader::syncTerrainLoad(Loading::Listener& listener)
     {
 #ifdef __EMSCRIPTEN__
-        while (mTerrainPreloadItem != nullptr && !mTerrainPreloadItem->isDone())
+        while (terrainInSteps() && mTerrainPreloadItem != nullptr && !mTerrainPreloadItem->isDone())
             mTerrainPreloadItem->step(std::numeric_limits<double>::infinity());
 #endif
         if (mTerrainPreloadItem != nullptr && !mTerrainPreloadItem->isDone())
