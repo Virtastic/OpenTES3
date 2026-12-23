@@ -448,9 +448,11 @@ namespace MWMechanics
             return true;
         }
 
+        // Finding 1892: nor is what it does to the wielder: the avatar's strike puts it on the body and the peer tells
+        // the owner. From here as well it was there twice, and on blows that missed on the peer too.
         if (isProjectile)
             inflict(mTarget, enchantment->mEffects, ESM::RT_Self);
-        else
+        else if (!strikeIsPeers)
             inflict(mCaster, enchantment->mEffects, ESM::RT_Self);
 
         if (isProjectile || !mTarget.isEmpty())

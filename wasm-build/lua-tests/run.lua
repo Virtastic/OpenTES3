@@ -4683,6 +4683,15 @@ do
     check("412: the owner's strike on a puppet drains no charge (the avatar's copy does)",
       sc:find('&& !strikeIsPeers', 1, true) ~= nil
       and sc:find('MWMP::isPuppet(mTarget.getCellRef().getRefNum())', 1, true) ~= nil)
+    -- Finding 1892: what the weapon does to its WIELDER (18 retail ones) is the avatar's strike's too. Every place that
+    -- puts it on the caster of an item's cast is either the simulator's or not a strike at somebody else's body.
+    local item = sc:match('bool CastSpell::cast%(const MWWorld::Ptr& item, bool launchProjectile%)(.-)\n    }\n')
+    local bare = 0
+    for before in tostring(item):gmatch('([^\n]*\n)%s*inflict%(mCaster, enchantment%->mEffects, ESM::RT_Self%);') do
+      if not (before:find('!strikeIsPeers', 1, true) or before:find('if (!isProjectile)', 1, true)) then bare = bare + 1 end
+    end
+    check('finding 1892: the page does not put the effects "on self" of a strike on the player a second time', item ~= nil and bare == 0
+      and item:find('else if (!strikeIsPeers)', 1, true) ~= nil, bare)
   end
   check('global.lua sends the use to the server as AvatarSkillUse with the owner id',
     g:find("mp.sendEvent('AvatarSkillUse', { id = id, skill = data.skill, useType = data.useType or 0 })", 1, true) ~= nil)
