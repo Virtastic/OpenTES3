@@ -55,6 +55,8 @@ test('finding 636 wired: a living hunter the quest counts waits for its owner; a
   assert.deepEqual(await standing(), ['ambusher', 'skaal_hunter', 'skaal_hunter']);
   peer.sendEvent('ActorDeath', { net: dead, cellKey: CELL, epoch: (grant.value as { epoch: number }).epoch, deathNo: 1, killedRecordId: 'skaal_hunter', killerPlayerId: me.id, hitters: [me.id] });
   await settle();
+  a.sendEvent('GlobalVarUpdate', { name: 'huntercount', value: -1 }); // their script counted it; uncounted it would be owed to them (finding 1555)
+  await settle();
   a.close();
   await settle(600);
   server.world.sweepPrivateSpawns();
