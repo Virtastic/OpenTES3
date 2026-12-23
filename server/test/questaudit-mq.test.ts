@@ -13,6 +13,7 @@ import { Quests } from '../src/core/quests';
 import type { Player, Roster } from '../src/core/players';
 import { PlayerStore } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
+import { ContentTable } from '../src/core/content-table';
 import { tmpDataDir } from './helpers';
 
 const mw = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))]
@@ -200,6 +201,10 @@ test('strangers and a relog cannot take a plan\'s people, kills or scripts away'
   const kept = new Set(Object.values(t.clientLocals as Record<string, Record<string, string>>).flatMap((c) => Object.keys(c)));
   const placed = new Map<string, string[]>();
   for (const [k, p] of db.placed) placed.set(String(p.id).toLowerCase(), [...(placed.get(String(p.id).toLowerCase()) ?? []), k]);
+  // What the server itself takes for a story death, the counted ones of finding 691 with it (the eight Grahl of BM_FrostGiant1).
+  const table = await ContentTable.load(tmpDataDir());
+  table.setStoryKills(t.storyKills); table.setPhaseRefs(t.refs); table.setScriptClasses(t.scriptClasses);
+  const guarded = (npc: string): boolean => { const refs: string[] = placed.get(npc) ?? []; return refs.length > 0 && refs.every((k) => table.storyRelevant(db.placed.get(k).cell, k, npc)); };
   const plans = (await allPlans()).filter((p) => ['main', 'tribunal', 'bloodmoon'].includes(presetsOf(p)[0]));
   assert.ok(plans.length > 200, `only ${plans.length} plans`);
   const mortal: string[] = [], shared: string[] = [], wrongEngine: string[] = [], lost: string[] = [];
@@ -207,7 +212,7 @@ test('strangers and a relog cannot take a plan\'s people, kills or scripts away'
     for (const npc of [s.npc, ...(s.seams ?? []).filter((x: any) => x.k === 'dead').map((x: any) => x.npc)]) {
       const a = npc ? actors.get(npc) : undefined;
       if (!a) continue;
-      if (a.fight >= 80 && !relevant.has(npc) && !t.storyKills[npc]) mortal.push(`${p.id} ${npc}`);
+      if (a.fight >= 80 && !relevant.has(npc) && !t.storyKills[npc] && !guarded(npc)) mortal.push(`${p.id} ${npc}`);
       if (a.respawns) shared.push(`${p.id} ${npc}`);
     }
     if (s.act !== 'script' && s.act !== 'kill') continue;
@@ -215,12 +220,12 @@ test('strangers and a relog cannot take a plan\'s people, kills or scripts away'
     if (!c || c.run === 'world') { wrongEngine.push(`${p.id}:${s.stage} ${s.script} ${c?.run}`); continue; }
     if (c.run === 'client') for (const o of c.attachedTo ?? []) for (const k of placed.get(o) ?? []) if (!kept.has(k)) lost.push(`${p.id} ${s.script}@${k}`);
   }
-  // BM_Rumors: any Mournhold or Vvardenfell townsman with rumors says it; the plan only names the first speaker it found.
-  assert.deepEqual([...new Set(mortal)], ['bm_rumors a shady smuggler'], 'a hostile speaker or kill nobody protects');
+  assert.deepEqual([...new Set(mortal)], [], 'a hostile speaker or kill nobody protects');
   // Respawn-flagged guards die for everyone and come back: each of these lines has more than one speaker
   // (four High Fane ordinators; any royal guard, any Hand, or anyone in Mournhold for TR_MHAttack 100/105).
   // Gindrala's dreamer is enabled by each character's own quest: he dies in the phase that holds him (OT3-817).
-  assert.deepEqual([...new Set(shared)].sort(), ['a1_sleeperdreamer02 dreamer_talker02', 'b8_meetvivec ordinator_high fane', 'tr_mhattack guard_helseth_attack', 'tr_mhattack guard_highord_attack']);
+  // So are the first riekling at the Good Beast and the rats of the plague hall: shown and hidden by each character's journal.
+  assert.deepEqual([...new Set(shared)].sort(), ['a1_sleeperdreamer02 dreamer_talker02', 'b8_meetvivec ordinator_high fane', 'bm_beasts bm_riekling_be_unique1', 'ms_crimsonplague rat_plague_hall1', 'ms_crimsonplague rat_plague_hall1a', 'tr_mhattack guard_helseth_attack', 'tr_mhattack guard_highord_attack']);
   assert.equal(wrongEngine.length, 0, first(wrongEngine));
   assert.equal(lost.length, 0, first(lost));
 });

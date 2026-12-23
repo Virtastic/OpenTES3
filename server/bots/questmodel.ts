@@ -39,7 +39,7 @@ import type { ManifestEntry } from '../src/proto/session';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 type Row = Record<string, unknown>;
-export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; falls?: { npc: string; n: number }[]; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[]; means?: string[] };
+export type Step = { act: string; stage?: number; npc?: string; cell?: string; pos?: number[]; topic?: string | null; seams?: Row[]; script?: string; follower?: string; led?: string; activate?: boolean; laid?: boolean; then?: string; oneOf?: number[]; days?: number; falls?: { npc: string; n: number }[]; follows?: boolean; beside?: string; within?: number; also?: { npc?: string; name: string; value: number }[]; spots?: Place2[]; means?: string[]; reach?: Place2 & { npc: string; touch?: boolean; takes?: boolean; strike?: { dead?: boolean; below?: number; fatigue?: boolean } } };
 type Place2 = { cell: string; pos: number[] };
 /** `quest`: the quest of a plan that is another way through it ("hh_bankfraud+100"). */
 export type Plan = { id: string; quest?: string; kind: string; steps: Step[] };
@@ -403,8 +403,11 @@ export class ModelClient {
       case 'count': this.state['count'] = String(this.me.items[lc(arg)] ?? 0); return;
       case 'lscript': { const near = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'led' && lc(x['npc']) === lc(head)); if (near) this.setLocal(lc(head), lc(near['name']), Number(near['value'])); }
         this.state['localScript'] = JSON.stringify({ nonce: tail, present: true, scripted: true, vars: { follownow: 1, ...(this.playing?.step.led ? { [this.playing.step.led]: 1 } : {}), ...(this.me.locals.get(lc(head)) ?? {}) } }); return; // it follows as soon as it is told to
-      case 'activate': { const s = this.playing?.step; if (s?.activate && lc(s.npc) === lc(arg) && (s.laid || this.me.dead[lc(arg)])) this.setStage(questOf(this.playing!.plan), s.stage!, null); return; } // SadriTadera: her body looked at
-      case 'hitn': return this.hit(lc(head));
+      case 'activate': { const s = this.playing?.step; if (s?.reach?.touch && lc(s.reach.npc) === lc(arg)) { if (s.reach.takes) this.addItem(lc(arg), 1); return this.asScript(); } if (s?.activate && lc(s.npc) === lc(arg) && (s.laid || this.me.dead[lc(arg)])) this.setStage(questOf(this.playing!.plan), s.stage!, null); return; } // SadriTadera: her body looked at
+      case 'hitnfat': case 'hitn': {
+        const r = this.playing?.step.reach; // fought down to where its script speaks, not to the death
+        return r?.strike && !r.strike.dead && lc(r.npc) === lc(head) ? this.asScript() : op === 'hitn' ? this.hit(lc(head)) : undefined;
+      }
       case 'castspellat': { // spell:record; the script lets them die once all it asks for are on them
         const rec = lc(tail), means = (this.playing?.step.means ?? []) as string[];
         this.onThem.add(`${rec}|${lc(head)}`);
@@ -432,6 +435,8 @@ export class ModelClient {
       this.version++;
     }
     this.tc.sendMove({ x: pos[0]!, y: pos[1]!, z: pos[2]! });
+    const r = this.playing?.step.reach;
+    if (r && r.cell === cell && !r.touch && !r.strike && Math.hypot(r.pos[0]! - pos[0]!, r.pos[1]! - pos[1]!) < 400) this.asScript(); // it runs on whoever comes near
   }
   private around(): string[] {
     const m = /^(-?\d+),(-?\d+)$/.exec(this.cell);
@@ -504,6 +509,7 @@ export class ModelClient {
       return;
     }
     if (s?.act === 'kill' && s.then && lc(s.npc) === rec) { this.brought.set(lc(s.then), this.cell); this.version++; return; } // Navil calls Ranes in; the second death writes the stage
+    if (s?.act === 'script' && s.reach?.strike?.dead && lc(s.reach.npc) === rec && (this.me.dead[rec] ?? 0) > 0) return this.asScript();
     if (s?.act !== 'kill' || lc(s.then ?? s.npc) !== rec || s.activate || !((this.me.dead[rec] ?? 0) > 0)) return;
     // One death, two endings (a Morag Tong contract: 80 when it was seen, 90 when not): nobody saw it.
     this.also();
@@ -686,7 +692,7 @@ export class ModelClient {
       case 'sethealth': if (who && who !== 'player' && num(0) === 0) { for (const p of this.w.data.at.get(who) ?? []) this.deadRefs.add(p.refKey); this.version++; } return;
       case 'enable': case 'disable': if (who) this.show(who, op === 'enable', self); return;
       case 'positioncell': { // the name of an outdoor cell only says outdoors: x and y say where
-        const name = lc(a.slice(4).join(' ')), p = [num(0), num(1), num(2)], inside = name === this.playing?.step.cell || [...this.w.data.at.values()].some((all) => all.some((x) => x.cell === name)), cell = inside ? name : cellAt(p[0]!, p[1]!);
+        const name = lc(a.slice(4).join(' ')), p = [num(0), num(1), num(2)], inside = name === this.playing?.step.cell || name === this.playing?.step.reach?.cell || [...this.w.data.at.values()].some((all) => all.some((x) => x.cell === name)), cell = inside ? name : cellAt(p[0]!, p[1]!);
         if (ref === 'player') await this.go(cell, p); else if (who) { this.movedTo.set(who, { cell, pos: p }); this.version++; } return; }
       case 'position': { // whoever is indoors, but for the player, is moved about in there
         const p = [num(0), num(1), num(2)], now = who ? this.movedTo.get(who)?.cell ?? this.w.data.at.get(who)?.[0]?.cell ?? '' : '', cell = ref === 'player' || !now || /^-?\d+,-?\d+$/.test(now) ? cellAt(p[0]!, p[1]!) : now;
@@ -947,7 +953,7 @@ export async function playMode(w: World, libs: Any, o: { plans: Plan[]; cells: R
     },
     playOne: async (cx: Any, c: ModelClient, cells: Any, plan: Plan, step: Step, side: number) => {
       c.playing = { plan, step };
-      if (step.act === 'script') c.asScript();
+      if (step.act === 'script' && !step.reach) c.asScript(); // with a `reach` the script answers when the character has gone there
       if (step.spots) c.asPlaced();
       return libs.s710.playStep(cx, c, cells, plan, step, side);
     },
