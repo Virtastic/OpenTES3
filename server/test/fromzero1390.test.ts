@@ -87,12 +87,12 @@ test('findings 1390 and 1391 on the retail masters', { skip }, async () => {
   table.setClientLocalRefs(scanned.clientLocals);
   table.setScriptClasses(c as never);
   const named = ownLocalScriptIds(table.scriptClasses, table.scriptsToKeep());
-  // 131: Hircine's opening speech; 787 and 1270: the bear's pack; 887: the statues of the maze; 1390: Maryn's chest; 1410: Azura, twice, and the riekling; 1411: Uryn's door; 1457: Taren Andoren; 1458: Hircine's question; 1459: the trackers; 2124: the Skaal stones, the horker, Malacath.
+  // 131: Hircine's opening speech; 787 and 1270: the bear's pack; 887: the statues of the maze; 1390: Maryn's chest; 1410: Azura, twice, and the riekling; 1411: Uryn's door; 1457: Taren Andoren; 1458: Hircine's question; 1459: the trackers; 2124: the Skaal stones, the horker, Malacath; 2126: the Ristaag.
   const days = new Set(table.dayKeeperScripts); // finding 1280
   assert.ok(named.includes('expelledmg'), 'the day keepers stay');
   assert.deepEqual(named.filter((id) => !days.has(id)).sort(), ['azuraend', 'beastbearscript', 'colony_door_uryn', 'colonychestmaryn', 'daedraboethiah2', 'daedramalacath', 'forcefieldscript', 'glenmorilravencave', 'hircine1script', 'hircine2script',
     'karrodguardscript', 'lorkhanheart', 'powerboxscript', 'prisonerscript', 'puzzlecanal', 'redorancouncilor', 'rockslide', 'sotha_sothasil', 'spuriousscript',
-    'stonebeastsscript', 'stoneearthscript', 'stonesunscript', 'stonetreesscript', 'stonewaterscript', 'stonewindscript', 'swimmerscript', 'tarenscript', 'therdonscript',
+    'stonebeastsscript', 'stoneearthscript', 'stonesunscript', 'stonetreesscript', 'stonewaterscript', 'stonewindscript', 'swimmerscript', 'tarenscript', 'therdonscript', 'trackerscript',
     'treesriekscript', 'tribend', 'ulfgarghostscript', 'weatherpowerscript', 'werestatue1script', 'werestatue2script', 'weretrackerscript'], 'filed with script classes off');
   assert.ok(!named.includes('lookoutscript'), 'not every script');
   const canal = Object.entries(scanned.clientLocals['vivec, puzzle canal, center'] ?? {}).find(([, id]) => id === 'puzzlecanal')![0];
@@ -102,7 +102,7 @@ test('findings 1390 and 1391 on the retail masters', { skip }, async () => {
   assert.equal(taren.length, 1);
   for (const l of ['doonce', 'enabled', 'walkstate']) assert.ok(table.memberRestoreOf(taren[0]![0])?.has(l), l);
   // Findings 1458, 1459: each stands in one place, and its memory is on the page before its first frame could act.
-  for (const [id, cell, locals] of [['hircine2script', "solstheim, mortrag glacier: huntsman's hall", ['speech', 'aspect']], ['weretrackerscript', '-22,23', ['doonce']]] as const) {
+  for (const [id, cell, locals] of [['hircine2script', "solstheim, mortrag glacier: huntsman's hall", ['speech', 'aspect']], ['weretrackerscript', '-22,23', ['doonce']], ['trackerscript', '-22,23', ['state', 'moving', 'sattirdone']]] as const) {
     const at = table.clientLocalPlace(id);
     assert.equal(at?.cellKey, cell, id);
     for (const l of locals) assert.ok(table.memberRestoreOf(at!.refKey)?.has(l), `${id} ${l}`);

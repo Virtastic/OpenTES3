@@ -16,7 +16,7 @@
   row, so this also holds when the server restarts while the hunter is owed.
 - **Not covered:** a server that stops within those seconds. After a restart, a late report that comes before the server has read the hunter's cell again: the hunter stands once
   too often. A character already stuck: the count of living hunters is not in the record in a way that proves it; staff
-  `/quest set <player> BM_Ceremony2 50` or `BM_BearHunt2 30`, with the player's own account.
+  `/quest set <player> BM_Ceremony2 50` or `BM_BearHunt2 30`, with the player's own account. Except a character of the live build at their first login: [2125](2125-hunters-that-were-taken-away-are-waited-for.md).
 - **Proof:** `server/test/hunterwithoutowner890.test.ts` (closed before the count: it stands again, failed without the fix; closed after the count: it is gone; the count comes with the next session: nothing stands
   again). Not played.
 - **Needs:** server rebuild only. In the live build 8093645c: yes.

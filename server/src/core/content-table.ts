@@ -335,8 +335,12 @@ export function ownLocalScriptIds(table: ScriptClassLists | undefined, patterns:
  *  Finding 1457: Taren Andoren (MS_Adulterer) hides while his memory is empty and shows himself at stage 10 only: a login
  *  during his walk, at stage 20, hid him for good.
  *  Finding 1458: Hircine in the Huntsman's Hall begins at BM_WildHunt 82 only, and writes 85 before he asks his question.
- *  Finding 1459: the trackers' marker (BM_BearHunt2) sets trackercount to 3 once, at the start of the hunt. */
-const FORGETFUL: ReadonlySet<string> = new Set(['tarenscript', 'hircine2script', 'weretrackerscript']);
+ *  Finding 1459: the trackers' marker (BM_BearHunt2) sets trackercount to 3 once, at the start of the hunt.
+ *  Finding 2126: the marker that leads the Ristaag (BM_BearHunt1) goes from one scene to the next by its `state` alone. */
+const FORGETFUL: ReadonlySet<string> = new Set(['tarenscript', 'hircine2script', 'weretrackerscript', 'trackerscript']);
+/** What the page has to know before such a script's first frame, where the scanner does not say. */
+const BEFORE_FIRST_FRAME: Readonly<Record<string, readonly string[]>> = {
+  trackerscript: ['state', 'moving', 'sattirdone', 'greriddone', 'rolfdone', 'statereset', 'movingreset', 'paused', 'wolfcount'] };
 
 const MOVE_OPS = new Set(['positioncell', 'position', 'setpos', 'setatstart', 'moveworld']);
 
@@ -565,7 +569,7 @@ export class ContentTable {
       const why0 = Array.isArray(row?.why) ? row.why[0] : undefined;
       if (run === 'world' || run === 'client') census.set(id.toLowerCase(), run);
       else if (run === 'both') census.set(id.toLowerCase(), why0 === 'unreferenced' || why0 === 'ambient' ? why0 : 'both');
-      const zero = (row?.analysis as { actsFromZero?: unknown } | undefined)?.actsFromZero;
+      const zero = (row?.analysis as { actsFromZero?: unknown } | undefined)?.actsFromZero ?? BEFORE_FIRST_FRAME[id.toLowerCase()];
       if (run === 'client' && Array.isArray(zero)) this.fromZero.set(id.toLowerCase(), new Set(zero.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase())));
       const rw = row?.analysis?.refWrites;
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());

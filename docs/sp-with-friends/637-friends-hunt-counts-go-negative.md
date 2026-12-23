@@ -18,7 +18,7 @@
   The placement remembers that character, through a restart too. What no quest counts (an assassin) is
   shared by the party as before, and the hunters who stand in the tomb from the start still count for
   both.
-- **Existing characters:** a count that already went negative is not repaired. No live case was looked for.
+- **Existing characters:** a count that already went negative is put right at the first login since [2125](2125-hunters-that-were-taken-away-are-waited-for.md).
 - **Proof:** `server/test/bloodmoon-hunttogether.test.ts` (wired; both halves seen failing on their own).
   Needs a peer rebuild (server). Not played. Plane OT3-2091.
 - **With script classes off** none of this ran until finding [1552](1552-trolls-shared-out-never-eight.md) (2026-12-23).

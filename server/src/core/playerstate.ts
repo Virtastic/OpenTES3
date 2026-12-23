@@ -411,6 +411,7 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
   const nightfall = appearance.isWerewolf === true && ctx.store.getCached(player.charId)?.appearance?.isWerewolf !== true;
   if (nightfall) player.wolfTurnedAt = Date.now();
   ctx.store.update(player.charId, (doc) => {
+    if (doc.appearance === undefined) doc.huntsSeen = true; // a new character: nothing of theirs is from before (finding 2125)
     doc.appearance = appearance;
     if (nightfall && doc.stats) delete doc.stats.werewolfKills;
   });

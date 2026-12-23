@@ -10,7 +10,7 @@
 - **Fix (OT3-2746):** the script is always named for filing. Who is in the middle of the hunt at the update is not counted once more: only this script
   gives the count its first value, so a stored count of 0 or more says that it ran.
 - **Not repaired:** a count that is wrong already. How many trackers stand is not in the record. Staff: `/quest set <player> BM_BearHunt2 30`
-  (docs/PLAYTEST-OPS.md, the row of 636 and 637).
+  (docs/PLAYTEST-OPS.md, the row of 636 and 637). A record of the live build does prove it: [2125](2125-hunters-that-were-taken-away-are-waited-for.md).
 - **Looked at beside it:** `hunterScript` (`BM_Ceremony2`) counts from what is stored and has no such first time.
 - **Proof:** `server/test/hunthall1458.test.ts` plays the script; `fromzero1390.test.ts` on the retail files, failed before. Read and tested, not played.
 - **Needs:** server rebuild. In the live build 8093645c: yes.

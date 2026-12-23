@@ -61,6 +61,12 @@ export const RITUALS = ['bm_water', 'bm_earth', 'bm_trees', 'bm_beasts', 'bm_sun
 export const STONE_OF: Readonly<Record<string, string>> = { bm_water: 'stonewaterscript', bm_earth: 'stoneearthscript', bm_trees: 'stonetreesscript', bm_beasts: 'stonebeastsscript',
   bm_sun: 'stonesunscript', bm_wind: 'stonewindscript' };
 
+/** Finding 2125: the two hunts a werewolf ends by a count of the dead and a count of nobody standing. `placed`: who stands there from the start. */
+export const WAVES = [
+  { quest: 'bm_ceremony2', below: 50, dead: 'huntersdead', count: 'huntercount', need: 12, placed: ['skaal_hunter2'], cells: ['solstheim, tombs of skaalara'], counted: false },
+  { quest: 'bm_bearhunt2', below: 30, dead: 'trackersdead', count: 'trackercount', need: 10, placed: ['skaal_tracker', 'skaal_tracker2', 'skaal_tracker3'], cells: ['-21,23', '-22,23'], counted: true },
+] as const;
+
 /** Finding 481: where Navil Ienith stands (Morrowind.esm). His script places Ranes beside whoever hits him. */
 export const NAVIL = { cellKey: "dren plantation, dren's villa", index: 269206, x: 3807, y: 3409, z: 15448 } as const;
 
@@ -366,6 +372,34 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     malacath.set({ state: 10 });
     out.push({ finding: 1618, what: 'malacath remembers' });
   }
+  // Finding 2125: every hunter a script had placed was taken away when the live build closed, and it kept none while their player was away: the
+  // count of who stands is who the place has of its own. The stage is written by one of them: with enough dead and nobody standing, one more has to come.
+  if (doc.huntsSeen === undefined) for (const w of WAVES) {
+    const at = stage(w.quest);
+    if (at >= w.below) continue;
+    const refs = w.placed.flatMap((id) => t.phaseRefsOf(id)).filter((r) => (w.cells as readonly string[]).includes(r.cellKey));
+    if (refs.length === 0) continue; // a place the tables do not know: no repair
+    const fell = refs.filter((r) => doc.facts?.[r.cellKey]?.[r.refKey]?.t === 'dead').length, left = w.counted ? refs.length - fell : 0;
+    const count = ci(doc.globals, w.count), dead = ci(doc.globals, w.dead) ?? 0;
+    if (count === undefined && dead === 0) continue; // it has not begun
+    const dead2 = at < 10 ? Math.min(dead, fell) : left === 0 ? Math.min(dead, w.need - 1) : dead, count2 = at < 10 ? 0 : left;
+    if ((count ?? 0) === count2 && dead === dead2) continue;
+    const globals = (doc.globals ??= {});
+    if (at < 10) { // nothing of the hunt is their own yet: what a friend's had counted for them (637). No count at all, or 1459 takes it for begun.
+      for (const k of Object.keys(globals)) if (k.toLowerCase() === w.count) delete globals[k];
+    } else putDocGlobal(globals, w.count, count2);
+    putDocGlobal(globals, w.dead, dead2);
+    out.push({ finding: 2125, what: `${w.count} ${count ?? 0} -> ${count2}, ${w.dead} ${dead} -> ${dead2}` });
+  }
+  // Finding 2126: the Ristaag. The marker's script leads all of it by its `state`, and an empty memory begins with the walk of three who are dead by now.
+  const ristaag = stage('bm_bearhunt1'), hunt1 = ristaag >= 30 && ristaag < 80 ? memory('trackerscript') : undefined;
+  if (hunt1 && hunt1.get('state') === 0) {
+    const state = ristaag >= 70 ? 90 : ristaag >= 60 ? 60 : ristaag >= 50 ? 50 : 20;
+    hunt1.set({ state, moving: 0, statereset: 0, movingreset: 0, paused: 0, sattirdone: 1, greriddone: state >= 50 ? 1 : 0, rolfdone: 0, ...(state === 60 ? { wolfcount: 128 } : {}) });
+    putDocGlobal((doc.globals ??= {}), 'trackerpause', 0);
+    if (state === 60) putDocGlobal(doc.globals, 'werebdead', 0);
+    out.push({ finding: 2126, what: `the ristaag goes on at ${state}` });
+  }
   // Finding 2124: a friend was given the beginning of a ritual, and not that their stone had spoken.
   for (const [quest, script] of Object.entries(STONE_OF)) {
     const stone = stage(quest) >= 10 && stage(quest) < 100 ? memory(script) : undefined;
@@ -415,15 +449,16 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
 
 /** The login step: judge a copy, write only when something is proved, and say so in one line without names. */
 export function stuckRepairAtLogin(mode: StuckRepairMode, t: StuckRepairTables, charId: string, doc: PlayerDoc, nowH: number,
-  write: (fn: (d: PlayerDoc) => void) => void, logFn: (event: string, fields: Record<string, unknown>) => void): StuckRepair[] {
+  write: (fn: (d: PlayerDoc) => void, soon?: boolean) => void, logFn: (event: string, fields: Record<string, unknown>) => void): StuckRepair[] {
   if (mode === 'off') return [];
   let repairs: StuckRepair[];
   try { repairs = repairStuck(t, structuredClone(doc), nowH); } catch (err) {
     logFn('players.stuck_repair_failed', { charId, error: (err as Error).message }); // a repair must never cost the login
     return [];
   }
+  const first = doc.huntsSeen === undefined;
+  if (mode === 'apply' && (first || repairs.length > 0)) write((d) => { repairStuck(t, d, nowH); d.huntsSeen = true; }, repairs.length === 0);
   if (repairs.length === 0) return repairs;
-  if (mode === 'apply') write((d) => { repairStuck(t, d, nowH); });
   logFn('players.stuck_repair', { charId, applied: mode === 'apply', repairs: repairs.slice(0, 32), n: repairs.length });
   return repairs;
 }

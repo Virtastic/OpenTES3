@@ -485,8 +485,8 @@ test('alternative order: repair + migrate before the first boot ends in the same
   await b.close();
   const altP = players(dir);
   assert.equal(altP.size, finalPlayers.size);
-  // (positions: E's logins stamped a fresh `at` on the main path)
-  const facty = (d: PlayerDoc) => { const { positions: _p, ...r } = withoutKeyspace(d); return r; };
+  // (positions: E's logins stamped a fresh `at` on the main path; huntsSeen: set by a login, finding 2125)
+  const facty = (d: PlayerDoc) => { const { positions: _p, huntsSeen: _h, ...r } = withoutKeyspace(d); return r; };
   for (const [k, d] of finalPlayers) assert.deepEqual(facty(altP.get(k)!), facty(d), `${k}`);
   sameBig(cells(dir), finalCells, 'cell docs');
 });

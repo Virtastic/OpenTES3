@@ -3457,7 +3457,7 @@ export class Connection implements Peer {
     if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.stuckRepair?.(this.player.charId, doc);
     creditListed(this.player, this.ctx.players.getCached(this.player.charId)?.gives ?? doc?.gives); // finding 1381
     const record = doc && (doc.appearance || forceRecord)
-      ? { ...doc, ...(doc.stats ? { stats: settledBars(doc.stats) } : {}), // finding 1126
+      ? { ...doc, huntsSeen: undefined /* the server's own, 2125 */, ...(doc.stats ? { stats: settledBars(doc.stats) } : {}), // finding 1126
           bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
           // OT3-278: what the server changed since the last declaration, [] = nothing; only
           // an outbox client reads it (warm-resume inventory reconcile, global.lua restoreTick).
