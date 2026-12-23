@@ -16,6 +16,8 @@
 - **A Command that makes it fight for me:** no healing while it follows a player, whoever else has gone. If it fought for me, the old fight is
   forgotten (as before this fix), so it keeps its wounds afterwards; if it only followed, it heals once everybody has gone.
 - **Calmed again and again:** the same every time: no healing in between, one healing when everybody has gone.
+- **Left (by reading):** a Command also ends the fight of the commanded one's allies (`AiSequence::stack`). No Calm holds them and they follow
+  nobody, so they still heal to full, as before.
 - **Unchanged:** an enemy also heals when a script ends its fight (`StopCombat`). The game's scripts that do so at a low health
   (the Redoran duels, Karrod, Giras Indaram) have written their quest stage by then, so nothing is lost there.
 - **Proof:** all of the above but the last half of the Command line by the host test of the table (`aggro_test.cpp`, run by `aggro.test.ts`); its place
