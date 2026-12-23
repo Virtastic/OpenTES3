@@ -6083,7 +6083,11 @@ export class WorldState {
 
   private async spawn(player: Player, body: LTable): Promise<void> {
     const tempId = finite(body.get('tempId'));
-    const recordId = str(body.get('recordId'), MAX_RECORD_ID);
+    // Finding 1528: a purse on the ground is one pile, gold_005 to gold_100 by its size, and its count is the money
+    // (mwclass/misc.cpp createGold). In every pack and record it is gold_001: by the pile's name the pack held none,
+    // and each drop of five gold or more was refused.
+    const named = str(body.get('recordId'), MAX_RECORD_ID);
+    const recordId = named !== undefined && /^gold_(005|010|025|100)$/i.test(named) ? GOLD : named;
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const x = coord(body.get('x'));
     const y = coord(body.get('y'));
