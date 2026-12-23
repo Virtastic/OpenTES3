@@ -133,6 +133,7 @@ The rollback puts the old images on the data the new ones wrote. Rehearsed again
 - **Given back afterwards** by `server/tools/after-rollback.mjs`: `--copy` at the rollback, after the clean stop and before the old images
   start; then, with the release back and stopped, a dry run and `--apply`. Commands, conditions and the undo: `docs/RELEASE-2026-12-25.md` 5.6. On the
   live server only with the maintainer's go-ahead.
+- **A werewolf's hunt** (BM_Ceremony2, BM_BearHunt2, BM_BearHunt1): the old build takes away the hunters that were already counted. The same tool has the hunt counted anew (finding 2127).
 - **Unseen until the release runs again** (kept in the record, not deleted): items in a companion's pack, an open
   dialogue choice, a waiting escort, a quest target still owed, saved states of scripted items, places marked on the
   world map, what somebody had laid on a body that stood up again (1721). Whoever a quest's script killed is hidden instead of lying there as a body (finding 1490).

@@ -19,7 +19,7 @@ stored row, and every message each player was sent. Made-up characters on the se
 | muted, banned, with time left | silent and refused, for the same time | the same | the same |
 | a script's assassin beside a sleeper | gone, on both builds (the live build takes it away as it stops) | - | - |
 | on the way with a guide | where they set out, the time not passed; as on live | nothing | as before |
-| in a werewolf's hunt, a hunter standing (2125) | the live build took the hunter away and kept the count: counted anew, once | nothing; a hunter placed here still stands | taken away again as they sign out, or as anybody enters the place |
+| in a werewolf's hunt, a hunter standing (2125) | the live build took the hunter away and kept the count: counted anew, once | nothing; a hunter placed here still stands | taken away again as they sign out, or as anybody enters the place; the release then needs `after-rollback.mjs` ([2127](2127-rolled-back-and-released-again-the-hunt-stands-still.md)) |
 | the world's own dead (a crab, a bandit, a levelled one) | up again at the same time | nothing | as before |
 
 The same with resumed sessions instead of new logins, and with four days on the world's clock in between: the same results.
@@ -30,7 +30,7 @@ The same with resumed sessions instead of new logins, and with four days on the 
 the record id of a death, no death row left of a levelled creature that is gone, and a merchant whose goods were never heard of keeps their purse (1899).
 
 **A server that was killed, not stopped:** a folder copied from the running live server nine seconds after the last of all this, without a stop, was opened by both builds: the same stored rows and the same messages, but for a dead levelled
-crab the live build goes on showing (its engine is gone, and here such a body goes with it). What was done in the seconds before the kill is missing in both. The deploy says
+crab the live build goes on showing (its engine is gone, and here such a body goes with it). What was done in the seconds before the kill is missing in both. A hunter who still stands then is counted (2125). The deploy says
 after its stop whether the game was killed ([2128](2128-was-the-old-game-stopped-or-killed.md)).
 
 **Killed in the middle of the first login's repair:** the repaired counts and the mark `huntsSeen` are one write of one row. The folder was copied from the running server 0, 20, 100, 400,

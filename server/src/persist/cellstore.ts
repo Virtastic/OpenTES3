@@ -932,6 +932,18 @@ export class CellStore {
     }
   }
 
+  /** Finding 2125: how many of `records` that this character's script placed live anywhere in the world. Parses only the
+   *  cells on disk that name both: the server waits meanwhile, and on a release night every login is a first one. */
+  standingFor(charId: string, records: readonly string[]): number {
+    const count = (doc: CellDoc): number => Object.entries(doc.placed ?? {}).filter(([k, p]) => p.owner !== undefined && (p.owner.by ?? p.owner.charId) === charId
+      && records.includes(p.recordId.toLowerCase()) && (p.owner.owed === true || doc.actorDeaths?.[k] === undefined)).length;
+    let n = 0;
+    for (const doc of this.cache.values()) n += count(doc);
+    for (const row of this.db.prepare(`SELECT cellKey, doc FROM cells WHERE instr(doc, ?) > 0 AND (${records.map(() => 'instr(lower(doc), ?) > 0').join(' OR ')})`).all(charId, ...records) as { cellKey: string; doc: string }[]) {
+      if (!this.cache.has(row.cellKey)) n += count(JSON.parse(row.doc) as CellDoc);
+    }
+    return n;
+  }
   getCached(cellKey: string): CellDoc | undefined {
     return this.cache.get(cellKey);
   }

@@ -10,7 +10,7 @@
 - **Root cause:** credit hands on a script's local only where the table names it. The table named locals that another script reads (394), that stop a second reward (786), and
   `companion` (787). It did not name a local that the same script asks for before its next stage.
 - **Fix (OT3-3237):** the scanner names a local that a script sets with a stage and asks for before another one, when nothing sets it any more once the stage is written.
-  On the retail files: the six stones, and `moving` of the horker that shows the way to the cave (BM_Water 50).
+  On the retail files: the six stones, `moving` of the horker that shows the way to the cave (BM_Water 50), and `state` of Malacath's statue (DA_Malacath 10).
 - **Characters from before:** a ritual between 10 and 99 with nothing remembered by its stone is put right at the login. Only the stone writes the 10, always with the local, so
   nobody else can look like this.
 - **Proof:** `scriptlocalcredit786.test.ts` "2124" (the rule; on the retail files the friend's own stone, played, takes the errand), `stuckrepair942.test.ts` for the login. Failed before. Not played with two browsers.

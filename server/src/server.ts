@@ -2725,7 +2725,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     stuckRepair: (charId, doc) => { stuckRepairAtLogin(config.persist.stuckRepair, {
       stageAsked: (q, i) => contentTable.effectTables?.stageAsked?.get(`${q}:${i}`), stageTopics: (q, i) => contentTable.effectTables?.stageTopics?.get(`${q}:${i}`),
       phaseRefId: (c, r) => contentTable.phaseRefId(c, r), phaseRefsOf: (id) => contentTable.phaseRefsOf(id),
-      killedOnce: contentTable.killedOnce, respawnQuestActors: contentTable.respawnQuestActors, scriptPlace: (s) => contentTable.clientLocalPlace(s),
+      killedOnce: contentTable.killedOnce, respawnQuestActors: contentTable.respawnQuestActors, scriptPlace: (s) => contentTable.clientLocalPlace(s), standing: (records) => cellStore.standingFor(charId, records),
     }, charId, doc, absGameHours(cellStore.worldM7().time), (fn, soon) => playerStore.update(charId, fn, soon ? 'sweep' : 'now'), (ev, f) => log('info', ev, f)); },
     worldPeer: () => worldPeerImpl(),
     peerFor: (ck) => peerForImpl(ck),

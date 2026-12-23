@@ -28,6 +28,8 @@ export interface StuckRepairTables {
   respawnQuestActors: ReadonlySet<string>;
   /** Where the one object with this page script stands (ContentTable.clientLocalPlace). */
   scriptPlace?(script: string): { cellKey: string; refKey: string } | undefined;
+  /** Finding 2125: how many of these records that a script placed for them live in the world (CellStore.standingFor). */
+  standing?(records: readonly string[]): number;
 }
 
 /** Finding 1458: stage of BM_WildHunt -> the answer it stands for (hircine2Script's `aspect`) and who comes then. */
@@ -61,11 +63,15 @@ export const RITUALS = ['bm_water', 'bm_earth', 'bm_trees', 'bm_beasts', 'bm_sun
 export const STONE_OF: Readonly<Record<string, string>> = { bm_water: 'stonewaterscript', bm_earth: 'stoneearthscript', bm_trees: 'stonetreesscript', bm_beasts: 'stonebeastsscript',
   bm_sun: 'stonesunscript', bm_wind: 'stonewindscript' };
 
-/** Finding 2125: the two hunts a werewolf ends by a count of the dead and a count of nobody standing. `placed`: who stands there from the start. */
+/** Finding 2125: the two hunts a werewolf ends by a count of the dead and a count of nobody standing. `placed`: who stands there from the start; `comes`: whom the script adds. */
 export const WAVES = [
-  { quest: 'bm_ceremony2', below: 50, dead: 'huntersdead', count: 'huntercount', need: 12, placed: ['skaal_hunter2'], cells: ['solstheim, tombs of skaalara'], counted: false },
-  { quest: 'bm_bearhunt2', below: 30, dead: 'trackersdead', count: 'trackercount', need: 10, placed: ['skaal_tracker', 'skaal_tracker2', 'skaal_tracker3'], cells: ['-21,23', '-22,23'], counted: true },
+  { quest: 'bm_ceremony2', below: 50, dead: 'huntersdead', count: 'huntercount', need: 12, placed: ['skaal_hunter2'], comes: ['skaal_hunter'], cells: ['solstheim, tombs of skaalara'], counted: false },
+  { quest: 'bm_bearhunt2', below: 30, dead: 'trackersdead', count: 'trackercount', need: 10, placed: ['skaal_tracker', 'skaal_tracker2', 'skaal_tracker3'], comes: ['skaal_tracker', 'skaal_tracker2', 'skaal_tracker3'], cells: ['-21,23', '-22,23'], counted: true },
 ] as const;
+const ownOf = (t: StuckRepairTables, w: (typeof WAVES)[number]): { cellKey: string; refKey: string }[] => w.placed.flatMap((id) => t.phaseRefsOf(id)).filter((r) => (w.cells as readonly string[]).includes(r.cellKey));
+/** Can the hunts of this character be judged with these tables? Without a hunt's place in them (a content list that lacks Bloodmoon) a later login has to. */
+const huntsJudged = (t: StuckRepairTables, doc: PlayerDoc): boolean => WAVES.every((w) => (ci(doc.journal, w.quest) ?? 0) >= w.below
+  || (ci(doc.globals, w.count) === undefined && (ci(doc.globals, w.dead) ?? 0) === 0) || ownOf(t, w).length > 0);
 
 /** Finding 481: where Navil Ienith stands (Morrowind.esm). His script places Ranes beside whoever hits him. */
 export const NAVIL = { cellKey: "dren plantation, dren's villa", index: 269206, x: 3807, y: 3409, z: 15448 } as const;
@@ -373,16 +379,17 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     out.push({ finding: 1618, what: 'malacath remembers' });
   }
   // Finding 2125: every hunter a script had placed was taken away when the live build closed, and it kept none while their player was away: the
-  // count of who stands is who the place has of its own. The stage is written by one of them: with enough dead and nobody standing, one more has to come.
+  // count is who really stands: who the place has of its own, and whom a server that was killed left there. The stage is written by one of them: with enough dead and nobody standing, one more has to come.
   if (doc.huntsSeen === undefined) for (const w of WAVES) {
     const at = stage(w.quest);
     if (at >= w.below) continue;
-    const refs = w.placed.flatMap((id) => t.phaseRefsOf(id)).filter((r) => (w.cells as readonly string[]).includes(r.cellKey));
+    const refs = ownOf(t, w);
     if (refs.length === 0) continue; // a place the tables do not know: no repair
-    const fell = refs.filter((r) => doc.facts?.[r.cellKey]?.[r.refKey]?.t === 'dead').length, left = w.counted ? refs.length - fell : 0;
+    const fell = refs.filter((r) => doc.facts?.[r.cellKey]?.[r.refKey]?.t === 'dead').length;
     const count = ci(doc.globals, w.count), dead = ci(doc.globals, w.dead) ?? 0;
     if (count === undefined && dead === 0) continue; // it has not begun
-    const dead2 = at < 10 ? Math.min(dead, fell) : left === 0 ? Math.min(dead, w.need - 1) : dead, count2 = at < 10 ? 0 : left;
+    const left = at < 10 ? 0 : (w.counted ? refs.length - fell : 0) + (t.standing?.(w.comes) ?? 0); // the one read of the world: only for who is in the hunt
+    const dead2 = at < 10 ? Math.min(dead, fell) : left === 0 ? Math.min(dead, w.need - 1) : dead, count2 = left;
     if ((count ?? 0) === count2 && dead === dead2) continue;
     const globals = (doc.globals ??= {});
     if (at < 10) { // nothing of the hunt is their own yet: what a friend's had counted for them (637). No count at all, or 1459 takes it for begun.
@@ -452,12 +459,14 @@ export function stuckRepairAtLogin(mode: StuckRepairMode, t: StuckRepairTables, 
   write: (fn: (d: PlayerDoc) => void, soon?: boolean) => void, logFn: (event: string, fields: Record<string, unknown>) => void): StuckRepair[] {
   if (mode === 'off') return [];
   let repairs: StuckRepair[];
+  const seen = new Map<readonly string[], number>(); // the world is read once, for the copy and for the write
+  if (t.standing) t = { ...t, standing: ((read) => (records) => seen.get(records) ?? (seen.set(records, read(records)), seen.get(records)!))(t.standing.bind(t)) };
   try { repairs = repairStuck(t, structuredClone(doc), nowH); } catch (err) {
     logFn('players.stuck_repair_failed', { charId, error: (err as Error).message }); // a repair must never cost the login
     return [];
   }
-  const first = doc.huntsSeen === undefined;
-  if (mode === 'apply' && (first || repairs.length > 0)) write((d) => { repairStuck(t, d, nowH); d.huntsSeen = true; }, repairs.length === 0);
+  const first = doc.huntsSeen === undefined && huntsJudged(t, doc);
+  if (mode === 'apply' && (first || repairs.length > 0)) write((d) => { repairStuck(t, d, nowH); if (first) d.huntsSeen = true; }, repairs.length === 0);
   if (repairs.length === 0) return repairs;
   logFn('players.stuck_repair', { charId, applied: mode === 'apply', repairs: repairs.slice(0, 32), n: repairs.length });
   return repairs;

@@ -20,6 +20,9 @@
 //   note    the same place, over 256 bytes in the copy, and now exactly what the old page's cut leaves of it.
 //   corprus the count of worsenings whose Strength and Endurance stay after the cure (finding 1782), if none is there now. The old
 //           build does not know it and drops it at the login.
+// AND SET RIGHT (finding 2127):
+//   hunt    the old build takes the hunters away that a werewolf's hunt had placed and counted (BM_Ceremony2, BM_BearHunt2, BM_BearHunt1), and keeps
+//           the count. Whoever is in such a hunt is counted anew at their next login (core/stuckrepair.ts): who still stands of theirs, and who the place has of its own.
 // Left out, with a line that says why: a character or a potion's record that is gone, and what looks touched since.
 //
 // ONCE: the copy is marked when it has been applied, and a marked copy is refused: the potions may have been drunk since.
@@ -79,6 +82,23 @@ export function giveBack(before, now, potions) {
     else { now.corprus = { ...now.corprus, k: kept }; given.push({ corprus: kept }); }
   }
   return { given, left };
+}
+
+const val = (o, k) => Object.entries(o ?? {}).find(([n]) => n.toLowerCase() === k)?.[1];
+/** The hunts of `now` that the first login has to look at again; `now` is changed so that it does. */
+export function huntsAgain(now) {
+  const at = (q) => val(now.journal, q) ?? 0, hunts = [];
+  if (now.huntsSeen === undefined) return hunts;
+  for (const [quest, end] of [['bm_ceremony2', 50], ['bm_bearhunt2', 30]]) if (at(quest) >= 10 && at(quest) < end) hunts.push(quest);
+  if (hunts.length > 0) delete now.huntsSeen;
+  // The Ristaag at 60 with its three werewolves placed (`state` 70 or 80): from the walk before them again, as rule 2126 begins it with an empty memory.
+  if (at('bm_bearhunt1') === 60) for (const refs of Object.values(now.memberVars ?? {})) for (const vars of Object.values(refs)) {
+    const state = Object.keys(vars).find((k) => k.toLowerCase() === 'state');
+    if (state === undefined || val(vars, 'sattirdone') === undefined || !(vars[state] >= 70)) continue;
+    vars[state] = 0;
+    hunts.push('bm_bearhunt1');
+  }
+  return hunts;
 }
 
 class Refused extends Error {}
@@ -145,6 +165,7 @@ export function main(argv) {
       const old = JSON.parse(doc), row = get.get(key);
       const now = row === undefined ? {} : JSON.parse(row.doc);
       const { given, left } = giveBack(old, now, potions);
+      if (row !== undefined) for (const hunt of huntsAgain(now)) given.push({ hunt });
       if (row === undefined) { // deleted since: say so only where there was something to give
         if (given.length + left.length > 0) characters.push({ charId: key, given: [], left: [{ why: 'the character is gone' }] });
         continue;
