@@ -30,7 +30,7 @@
 
 | Point | Can it be met by 12-25 22:00 as planned on 12-23? | Verdict |
 |---|---|---|
-| A | **stays open on the night.** Gate and quiet loading: yes. The full sweep runs on the released commit from 12-26 | `____` |
+| A | gate and quiet loading: yes. The full sweep and the waiting tickets: no | **open, sweep from 26 December** |
 | B | solo and party: if they fit their slots. Two strangers: 234 of 772 plans. Coverage: **no** | `____` |
 | C | speed and isolation: yes. Quests in a crowd, blockers and killers: a run is written, for the server's part, never run. Thieves: **no run** | `____` |
 | D | Chrome: mostly. Firefox: joining only. Edge: **no run** | `____` |
@@ -47,13 +47,21 @@
 | s1246, stolen goods keep their owner | 12-24 14:15, alone, 5 min | `PASS  s1246-` | never run | `____` |
 | Full sweep | on the released commit from 12-26 (the coordinator, 12-23); one lane needs days | `==> n passed, m failed over ...`, and a reason beside every FAIL | `2cdbf4ea` (12-02): 392 passed, 75 failed, from 40 scenarios | `____` |
 | No urgent or high defect open under OT3-1063 | Plane count on the day | open = every state but Merged, Shipped, Cancelled | 12-23 06:35: 358 awaiting a run, 6 in progress, 3 waiting for a decision | `____` |
-| Urgent defects that need a run of their own | s1719 (OT3-1842), s2033 (OT3-1908), s723 (OT3-2776), party rows eb_pest co_10 tr_shrinedead (OT3-2872), `swarm.ts` with 100 bots (OT3-2244); asked for on the release list, hours open | their PASS; `KILLS <plan> <record> A <a> B <b> of <n>` for the rows (being written; without it a green row does not show it); `swarm.ts`: main thread at most 110 % of a core with the fixed probe at most 2,000 us, `onRivalBusiness` under 5 % | s1719 PASS `2e333f58`; s2033 FAIL `60271e3a` (one of six verdicts not judged); s723 FAIL with classes on, PASS off, `1152f3dc` | `____` |
+| Urgent defects that need a run of their own | s1719 (OT3-1842), s2033 (OT3-1908), s723 (OT3-2776), party rows eb_pest co_10 tr_shrinedead (OT3-2872), `swarm.ts` with 100 bots (OT3-2244); on the release list (12-25 08:30, `rc-final-goal.txt`); s723 in the class proof; the rows on 12-24 20:45; `swarm.ts` after the crowd slot of 12-24 | their PASS; `KILLS <plan> <record> A <a> B <b> of <n>` for the rows (being written; without it a green row does not show it); `swarm.ts`: main thread at most 110 % of a core with the fixed probe at most 2,000 us, `onRivalBusiness` under 5 % | s1719 PASS `2e333f58`; s2033 5 of 6 verdicts on `60271e3a`, 550 and 652 among them; s723 FAIL with classes on, PASS off, `1152f3dc` | `____` |
 | Loading in is quiet: no fight | s1713, 2 min; 12-25 08:30, first in `rc-final-goal.txt` | `PASS  s1713-quiet-join` | `2e333f58` (12-22) | `____` |
 | Loading in is quiet: no sound | s1831, 2 min; the same slot | `PASS  s1831-` | `0bc4bf81` (12-22) | `____` |
 
 Until 2026-12-23 06:33 `gate40.sh` set neither the renderer nor the classes, so it played WebGL2 without them. The older gates in this file
 are such gates unless they say otherwise. The rehearsal on `fa9f1157` took 94.7 min for the 40 scenarios on WebGPU (machine not idle) and
 8 min for s170 and s241.
+
+**Point A is open, sweep from 26 December.** The waiting tickets on 12-23 at 07:10 UTC ([TICKETS-TO-RUNS.md](TICKETS-TO-RUNS.md)): 358 urgent and high.
+114 of them have no scenario; for 96 of these nobody has been asked for a beat. 70 more have a scenario that is on no list. Nobody has said that these will close.
+Finding 1360 (scripted walks) is not proven before s184, s2156 and s2065 pass: s2065 failed on `60271e3a`, and its cause is being mended (1474, 1475).
+
+**s2033 on `60271e3a`** (`rc-60271e3a/m2restart-on.out`, lines 53 to 87; WebGPU, classes on, 440 s): `VERDICTS: 5 of 6 pass`. 550, 552, 652, 743 and 903 PASS; 746 NOT
+JUDGED, for the server never heard that the pack rat was told to stay. For 550 the character had 2 quests, 3 topics, one kill and a bounty of 40 to lose, and
+had them all on the second computer. That build proves nothing for the release head.
 
 The three decisions: OT3-2331 (urgent, 20 invite codes an hour for the whole server), OT3-2804 (sneaking forward is Ctrl+W),
 OT3-2032 (party members away from the leader do not share a world).
@@ -150,10 +158,10 @@ game script writes is written as the plan says. Tribunal, Bloodmoon's own story 
 | Default in Firefox | s98 and s80, `HARNESS_BROWSER=firefox`, both renderers; 12-25 02:40; 20 min: joins and resumes, no more | PASS, and the client's renderer line says webgpu | first run on the card planned 12-23 15:10 | `____` |
 | Default in Edge | **no run before the release: unproven.** 12-26, runbook 7.3: a person opens the game in their own Edge (its terms for Linux do not clearly allow it in an image), and the live log is counted | `[renderer] boot to=webgpu why=... fam=edge` | none. Our own half, choosing WebGPU for Edge's name, has a unit test (`edgedefault.test.ts`). The live build writes no browser family, so 12-10 to 12-23 cannot be counted |  `____` |
 | Zero wgsl misses, no GPU error | count over all WebGPU logs of this head | 0 lines `[gpu] wgsl miss`, and `[WebGPU errors: <client> 0; ...]` behind every verdict | `fa9f1157`: 0 misses in its kept logs | `____` |
-| Nothing missing, nothing black: the picture set | asked for: s1716 s2002 s1010, 34 min, the three no build has ever judged. The other five (s1001 s1002 s1012 s1000 s1013, 42 min) only with the sweep. None of the eight has a verdict on a build after `8093645c` | 8 PASS | s1001 s1012 s1000 `bada13b8`, s1002 `16cdd7c5`, s1013 `b7c67860`; s2002 s1716 never run; s1010 never passed | `____` |
+| Nothing missing, nothing black: the picture set | 12-25 08:30, `rc-final-goal.txt`: s1716 early, s2002 and s1010 at its end, so these two may fall off; 34 min; the three no build has ever judged. The other five (s1001 s1002 s1012 s1000 s1013, 42 min) only with the sweep. None of the eight has a verdict on a build after `8093645c` | 8 PASS | s1001 s1012 s1000 `bada13b8`, s1002 `16cdd7c5`, s1013 `b7c67860`; s2002 s1716 never run; s1010 never passed | `____` |
 | No freeze over 1 s after loading | s2093 (it fails on a frame over 1 s) and s2094 (doors), about 10 min; 12-25 08:30 | `PASS: no freeze and no lasting hole on a first visit` | never run | `____` |
 | Prepared shaders | `pipeline-list.mjs check`; 12-24 14:15 | no WARN | not looked up | `____` |
-| WebGL2 only as the last step | ordered for the release list (12-25 08:30), hour open: s1613 (the step down, 4 min) and s1997 (the GPU comes back, 2 min). s118 s206 s207 s425 show only that WebGL2 plays | 2 PASS | s1613 never run; s1997 FAIL on `2e333f58`, the script's own reading, mended since (`f91e860bf`) | `____` |
+| WebGL2 only as the last step | 12-25 08:30, right after quiet loading: s1613 (the step down, 4 min) and s1997 (the GPU comes back, 2 min). s118 s206 s207 s425 show only that WebGL2 plays | 2 PASS | s1613 never run; s1997 FAIL on `2e333f58`, the script's own reading, mended since (`f91e860bf`) | `____` |
 
 ### E. Low-end machines
 

@@ -29,8 +29,8 @@ OT3-2756 has no commit on the branch at all.
 
 | Ticket | The run asked for |
 |---|---|
-| OT3-1842, the first visit froze | s1719, 1.5 min; asked for on the release list |
-| OT3-1908, a second computer | s2033 judges finding 550; about 10 min; tonight, and asked for on the release list |
+| OT3-1842, the first visit froze | s1719, 1.5 min; on the release list |
+| OT3-1908, a second computer | s2033 judges finding 550; about 10 min; tonight, and on the release list |
 | OT3-2776, quest actors nobody hides with classes on | s723, tonight and in the class proof of 12-25 |
 | OT3-2872, kills counted for two friends | party rows eb_pest, co_10, tr_shrinedead of the matrix; today such a row can pass with the fault in it; a line `KILLS <plan> <record> A <a> B <b> of <n>` is being written (`_qmcrew.mjs`), and without it a green row proves nothing here |
 | OT3-2244, journals read at every NPC frame | `server/bots/swarm.ts` with 100 bots on the release commit, about 5 min; the crowd steps begin with new characters and hardly show it. Red: main thread above 110 % of a core with the fixed probe at most 2,000 us, or `onRivalBusiness` at 5 % or more. With the fix 64 to 80 %, with the fault 178 to 194 % |
@@ -43,25 +43,25 @@ one who writes it may choose a closer one.
 | Ticket | Proposed place | Asked |
 |---|---|---|
 | OT3-2816 1720: four minutes after the kill a quest's enemy stood up for the others and what was left on his body was lost ... | s1934: written, 653de440a, unrun | ab68586fe524b168b |
-| OT3-2482 735: a quest item from a killed NPC's body (and a helper's gold, a plugin's reward, a staff gift) was lost for ... | s2022 | ad0558f420e3eebcf |
-| OT3-2111 900: goods stored on a bought pack animal are thrown away after two in-game days, and what was taken out of its ... | s2033 | ad0558f420e3eebcf |
-| OT3-2864 1534: a fine paid after more than two minutes in the arrest window was refused: gold and stolen goods gone, still ... | s1811 | a1d0646c2371c4d4e |
-| OT3-2649 1440: a fine paid on a line that died: gold and stolen goods gone, and still wanted | s1811 | a1d0646c2371c4d4e |
-| OT3-2882 1536: a thief arrested with more than 64 different stolen things found 64 of them in the evidence chest, the ... | s654 | a1d0646c2371c4d4e |
-| OT3-2825 1505: a quest stage written after the line had dropped was forgotten while the page redialled, and the engine ... | s2175 | a547c3fed60da5031 |
+| OT3-2482 735: a quest item from a killed NPC's body (and a helper's gold, a plugin's reward, a staff gift) was lost for ... | s2022: written, unrun (a staff gift; the quest item off a body goes through the same function) | ad0558f420e3eebcf |
+| OT3-2111 900: goods stored on a bought pack animal are thrown away after two in-game days, and what was taken out of its ... | none: two days of the world clock are 96 min of play, and no hook moves that clock | ad0558f420e3eebcf |
+| OT3-2864 1534: a fine paid after more than two minutes in the arrest window was refused: gold and stolen goods gone, still ... | s1811: written, 67bffb791, unrun | a1d0646c2371c4d4e |
+| OT3-2649 1440: a fine paid on a line that died: gold and stolen goods gone, and still wanted | s1811: written, 67bffb791, unrun | a1d0646c2371c4d4e |
+| OT3-2882 1536: a thief arrested with more than 64 different stolen things found 64 of them in the evidence chest, the ... | s654: written, b9ad44e96, unrun | a1d0646c2371c4d4e |
+| OT3-2825 1505: a quest stage written after the line had dropped was forgotten while the page redialled, and the engine ... | s2175: written, af097ff0f, unrun | a547c3fed60da5031 |
 | OT3-2818 1691: the second player to make the same spell under the same name lost it at the next login | s1335 | ae660afb79c994de7 |
 | OT3-2817 1690: a made Light or Night Eye spell with a range was refused and lost, its gold paid | s1335 | ae660afb79c994de7 |
-| OT3-2158 1120: a strong brewed potion (Night Eye, Light or Fortify Fatigue from Alchemy 21 up, any potion of an alchemy ... | s2022 | ad0558f420e3eebcf |
-| OT3-2533 771: whoever you had killed stood there again when you left, or the server restarted, before the other opponent of ... | s1604 | a547c3fed60da5031 |
-| OT3-2720 1453: after one player's failed fight, Almalexia of the Clockwork City struck the next one during her speech; the ... | s718 and s1941 play the fight tonight; nobody plays the NEXT player | ad0558f420e3eebcf |
-| OT3-2771 1468: a quest target killed away from its home cell stands at home again for its killer | s1108, s2177 or s2192 | adf0a3cd3eb5412a3 |
-| OT3-2541 1187: the leader logs out and their world stays on the friend's screen (people missing, doors locked) | s2035 | ad0558f420e3eebcf |
-| OT3-2540 1186: who leaves the party in the middle of an escort loses the quest NPC to the others | s2035 | ad0558f420e3eebcf |
+| OT3-2158 1120: a strong brewed potion (Night Eye, Light or Fortify Fatigue from Alchemy 21 up, any potion of an alchemy ... | s2022: written, unrun | ad0558f420e3eebcf |
+| OT3-2533 771: whoever you had killed stood there again when you left, or the server restarted, before the other opponent of ... | s1604: written, af097ff0f, unrun (look for VERDICT 771: the scenario can pass without it) | a547c3fed60da5031 |
+| OT3-2720 1453: after one player's failed fight, Almalexia of the Clockwork City struck the next one during her speech; the ... | none yet: s718 and s1941 play the fight, not the next player after one who gave up | ad0558f420e3eebcf |
+| OT3-2771 1468: a quest target killed away from its home cell stands at home again for its killer | s2177: written, 966f40e05, unrun | adf0a3cd3eb5412a3 |
+| OT3-2541 1187: the leader logs out and their world stays on the friend's screen (people missing, doors locked) | s437: written, unrun | ad0558f420e3eebcf |
+| OT3-2540 1186: who leaves the party in the middle of an escort loses the quest NPC to the others | s1630: written, unrun | ad0558f420e3eebcf |
 | OT3-2962 1832: "Back to sign-in" did not sign out: the next person got the last one's characters, and after their own ... | s448 or s449 | a3ea0b511ba90ca35 |
 | OT3-2950 1831: after Exit the next character, or the next account in the same tab, found the last one's chat, whispers included | s448 | a3ea0b511ba90ca35 |
 | OT3-2901 1717: a server that did not answer in time sent an invited player to the ownership check, and a new one past the ... | s2147 | a3ea0b511ba90ca35 |
-| OT3-2550 1393: a start that stands still at "100%" for ever because one engine worker never started | s2147 | a547c3fed60da5031 |
-| OT3-1772 361: a level-up after a refused quick one (level_rate) read as level_jump and quarantined an honest player | s453 | ad0558f420e3eebcf |
+| OT3-2550 1393: a start that stands still at "100%" for ever because one engine worker never started | s2147: written, af097ff0f, unrun | a547c3fed60da5031 |
+| OT3-1772 361: a level-up after a refused quick one (level_rate) read as level_jump and quarantined an honest player | none: only an old page or a broken message brings it about; levelrefusedjump.test.ts sends it to the real server | ad0558f420e3eebcf |
 
 ## 1. On a list for the release head
 
