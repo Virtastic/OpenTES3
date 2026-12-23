@@ -15,9 +15,9 @@ interface Plan {
   CLAIMS: Record<string, string>; HALL: string; PLATES: string; CALDERA: string; TEMPLE: string; STREET: string; GUIDES: Record<'balmora' | 'caldera', string>; ITERMEREL: string; ITERMEREL_REF: number; FOE: string;
   JOB: { npc: string; topic: string; info: string; before: [string, number] }; TRAVEL: { topic: string; ask: string[]; follow: { choice: number; info: string }; wait: { choice: number; info: string } };
   AT: Record<'hallDoor' | 'hallMid' | 'hallFar' | 'platesDoor' | 'streetPlates' | 'streetHall' | 'calderaDoor' | 'calderaFar' | 'depotFar' | 'courtHall' | 'templeGate', P> & { walk: P[] };
-  VIA: Record<string, string>; NEAR: number; BESIDE: number; APART: number; STAYED: number; SOLO_MS: number; LAST_MS: number;
+  VIA: Record<string, string>; NEAR: number; BESIDE: number; APART: number; STAYED: number; SOLO_MS: number; LAST_MS: number; timeoutMs: number;
   cameAlong(s: { to: string; crossed: boolean; row: Row | null; me: P }): void; leftBehind(s: { to: string; crossed: boolean; row: Row | null }): void;
-  foundAgain(s: { before: P; row: Row | null; me: P }): void; fought(s: { who: string; dead: boolean; hits: string[]; others: string[] }): [string, string]; hitsOn(lines: string[], foe: string): string[];
+  foundAgain(s: { before: P; row: Row | null; me: P }): void; endOf(seen: { t: number; row: { hp: number; dead?: boolean } | null }[]): string; fought(s: { who: string; end: string; hits: string[]; others: string[] }): [string, string]; hitsOn(lines: string[], foe: string): string[];
 }
 const plan = async () => await import(FILE) as Plan;
 const noScen = !existsSync(FILE) ? 'wasm-build/ is not part of the server image' : false;
@@ -41,12 +41,19 @@ test('s2222: what counts as coming along, as left behind and as a fight', { skip
   const hits = p.hitsOn(['L@0x1[x]:\t[mp] hit on peer: scamp by calvus horatius ok=true health=4', '[mp] hit on peer: Generated:0x10 by scamp ok=true'], 'scamp');
   assert.deepEqual(hits, ['calvus horatius']);
   const how = (s: Parameters<Plan['fought']>[0]) => p.fought(s)[0];
-  assert.equal(how({ who: 'calvus horatius', dead: true, hits, others: ['itermerel'] }), 'ok');
-  assert.equal(how({ who: 'itermerel', dead: true, hits, others: ['calvus horatius'] }), 'skip');
-  assert.equal(how({ who: 'itermerel', dead: true, hits: [], others: [] }), 'ok', 'his spells leave no line');
-  assert.equal(how({ who: 'itermerel', dead: true, hits: ['ernand thierry'], others: [] }), 'skip', 'somebody else killed it');
-  assert.equal(how({ who: 'itermerel', dead: false, hits: ['itermerel'], others: [] }), 'bad');
-  assert.ok(p.LAST_MS <= 11 * 60_000 && p.SOLO_MS < p.LAST_MS);
+  assert.equal(how({ who: 'calvus horatius', end: 'dead', hits, others: ['itermerel'] }), 'ok');
+  assert.equal(how({ who: 'itermerel', end: 'dead', hits, others: ['calvus horatius'] }), 'skip');
+  assert.equal(how({ who: 'itermerel', end: 'dead', hits: [], others: [] }), 'ok', 'his spells leave no line');
+  assert.equal(how({ who: 'itermerel', end: 'dead', hits: ['ernand thierry'], others: [] }), 'skip', 'somebody else killed it');
+  assert.equal(how({ who: 'itermerel', end: 'stands', hits: ['itermerel'], others: [] }), 'bad');
+  assert.equal(how({ who: 'itermerel', end: 'vanished', hits: [], others: [] }), 'skip', 'a scamp that vanished is nobody\'s kill');
+  const at = (t: number, hp: number | null, dead = false) => ({ t: t * 1000, row: hp === null ? null : { hp, dead } });
+  assert.equal(p.endOf([at(0, 45), at(1, 45), at(2, 0, true)]), 'dead');
+  assert.equal(p.endOf([at(0, 45), at(1, 20), at(2, null), at(3, null)]), 'stands', 'a gap of a second is no death');
+  assert.equal(p.endOf([at(0, 45), at(1, 20), at(2, null), at(6, null)]), 'dead', 'hurt, and gone for five seconds');
+  assert.equal(p.endOf([at(0, 45), at(1, 45), at(2, null), at(9, null)]), 'vanished', 'never hurt');
+  assert.equal(p.endOf([at(0, 45), at(1, null), at(2, 45)]), 'stands');
+  assert.ok(p.LAST_MS <= 15 * 60_000 && p.SOLO_MS < p.LAST_MS && p.timeoutMs >= p.LAST_MS + 5 * 60_000);
   const src = readFileSync(FILE, 'utf8');
   for (const n of Object.keys(p.CLAIMS)) assert.ok(src.split(n).length > 2, `point ${n} is judged somewhere`);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2222 | ${NAME} |`));

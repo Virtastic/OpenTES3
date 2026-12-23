@@ -12,13 +12,14 @@
 // "Comes along" = the server moved him (phase.escort_crossed) AND he stands near on the player's own screen. "Left behind" = neither, as in the original after
 // Recall and Intervention (finding 025), AND he is found where he was and comes along again.
 // NOT JUDGED: the door, the guide or the spell did not take the player anywhere; they were lost at an earlier point (which FAILS there); no time left; in the
-// party's fight, whoever did not get to the scamp before the other one had killed it.
+// party's fight, whoever did not get to the scamp before the other one had killed it; a scamp that vanished unhurt. A companion who is gone is never
+// "not judged": it FAILS the point it is found out in, also between two points (at the party, back into the hall).
 // NOT SHOWN: silt strider and boat (the guide is the same window and the same code); Itermerel's arrival (s1430); that they walk every yard: indoors a jump of
 // the player carries them, only the street of Balmora is walked. The party's scamp is the party's: a friend stands in the leader's world.
 // SEAMS (logged): guild rank, MG_StopCompetition 100, gold, health, spells and skill; PositionCell into the Eight Plates, back to Caldera, B's journey from
 // Mournhold; snapto: inside a cell; the scamps as a script's PlaceAtPC (scriptspawn:). REAL: every talk, the doors, the guide and the fares, the casts, the relogs.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Itermerel fights (a mage, Fight 30); a script line finds Balmora's doors from the temple.
-// RETAIL DATA (with Tribunal) + managed peer + phase tables + TEST_HOOKS. Peer image with CL (OT3-3200, OT3-3201). Two clients. Stops by itself after 12 minutes.
+// RETAIL DATA (with Tribunal) + managed peer + phase tables + TEST_HOOKS. Peer image with CL (OT3-3200, OT3-3201). Two clients. Stops by itself after 17 minutes.
 // Unrun at commit. server/test/s2222plan.test.ts holds the lines, doors, places and the marker to the retail data.
 import assert from 'node:assert/strict';
 import { closeAll, dialogueOf, goodbye, openService, talkTo, travelTo } from './_dialogue.mjs';
@@ -33,9 +34,9 @@ import { AT as PALACE, COURT, DEPOT, HIRE, PLAN, REC as CALVUS, REF as CALVUS_RE
 export const managedPeer = true;
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 16 * 60_000;
-/** From the first launch: the two alone are done by SOLO_MS, no new point begins after LAST_MS, and the run is over by 12 minutes. */
-export const SOLO_MS = 6.5 * 60_000, LAST_MS = 11 * 60_000;
+export const timeoutMs = 20 * 60_000;
+/** From the first launch: the two alone are done by SOLO_MS, no new point begins after LAST_MS, and the run is over by about 17 minutes. */
+export const SOLO_MS = 9 * 60_000, LAST_MS = 15 * 60_000;
 
 export const CLAIMS = {
   222201: 'alone: the escort comes out of the house with their player',
@@ -77,7 +78,7 @@ export const AT = {
   depotFar: { x: 97, y: 224, z: -128 },
   courtHall: { x: 907, y: 217, z: 3780 }, templeGate: { x: 0, y: -4704, z: 220 },
 };
-export const NEAR = 800, BESIDE = 300, APART = 330, STAYED = 400, FIGHT_MS = 90_000;
+export const NEAR = 800, BESIDE = 300, APART = 330, STAYED = 400, FIGHT_MS = 90_000, GONE_MS = 5_000;
 /** Something that stands in each cell, for a script's line (the move of the player). */
 export const VIA = { [HALL]: JOB.npc, [PLATES]: 'in_hlaalu_door', [CALDERA]: GUIDES.caldera, [COURT]: 'ex_mh_palace_gate', [TEMPLE]: 'ex_mh_palace_gate', [DEPOT]: 'in_mh_door_02', [STREET]: 'hlaalu_loaddoor_ 02' };
 
@@ -105,10 +106,19 @@ export function foundAgain({ before, row, me }) {
   // Out of doors they may be on their way to their player already.
   assert.ok(dist(before, row) <= STAYED || dist(row, me) < dist(before, me), `they stood at ${say(before)} and are at ${say(row)}`);
 }
+/** What became of the scamp. `seen`: [{ t, row }] in order. Dead only when a row said so, or when it was hurt and has been off the screen for 5 s: a missing row alone is no death. */
+export function endOf(seen) {
+  if (seen.some((x) => x.row?.dead === true)) return 'dead';
+  const rows = seen.filter((x) => x.row), last = seen.at(-1);
+  if (!rows.length || last.row) return 'stands';
+  if (last.t - rows.at(-1).t < GONE_MS) return 'stands';
+  return Math.min(...rows.map((x) => x.row.hp)) < rows[0].row.hp ? 'dead' : 'vanished';
+}
 /** The fight. `hits`: the simulator's lines about blows at the foe, by whom. ['ok' | 'bad' | 'skip', why] */
-export function fought({ who, dead, hits, others }) {
+export function fought({ who, end, hits, others }) {
   const his = hits.filter((h) => h === who).length, strangers = hits.some((h) => h !== who), said = `${his} blows by ${who}${others.map((o) => `, ${hits.filter((h) => h === o).length} by ${o}`).join('')}`;
-  if (!dead) return ['bad', `the scamp still stands after ${FIGHT_MS / 1000} s (${said})`];
+  if (end === 'vanished') return ['skip', `the scamp vanished without having been hurt (${said})`];
+  if (end !== 'dead') return ['bad', `the scamp still stands after ${FIGHT_MS / 1000} s (${said})`];
   if (his > 0 || (others.length === 0 && !strangers)) return ['ok', said]; // alone: spells leave no such line, and nobody else was there
   return ['skip', `the scamp was dead before ${who} struck it (${said})`];
 }
@@ -117,7 +127,7 @@ export const hitsOn = (lines, foe) => lines.map((l) => new RegExp(`hit on peer: 
 
 // ---------------------------------------------------------------- a player and their companion
 class Pair {
-  constructor(ctx, v, c, label, rec, ref) { Object.assign(this, { ctx, v, c, label, rec, ref, lost: null }); }
+  constructor(ctx, v, c, label, rec, ref) { Object.assign(this, { ctx, v, c, label, rec, ref, lost: null, left: null }); }
   row() { return rowOf(this.c, this.rec); }
   snap(p) { return this.c.cmd(`snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z + 8)}`); }
   /** The server's word that they came to `to`, said since then. */
@@ -127,6 +137,12 @@ class Pair {
   async until(fn, ms) { for (const end = Date.now() + ms; ; await this.ctx.sleep(500)) { const x = await fn(); if (x || Date.now() > end) return x; } }
   async beside(ms) {
     return this.until(async () => { const [me, row] = [await poseOf(this.c), await this.row()]; return !!me && !!row && row.dead !== true && dist(me, row) <= BESIDE; }, ms);
+  }
+  /** Their row; gone from the screen for 30 s is a loss, not a step that could not be made. */
+  async there(when) {
+    const row = await this.until(() => this.row(), 30_000);
+    assert.ok(row, `they are gone from their player's screen ${when}`);
+    return row;
   }
   /** Goes to them where they stand on the screen, as a player walks over. */
   async goTo() {
@@ -163,8 +179,9 @@ class Pair {
   }
   /** From `at`, with them beside, through the door. */
   async doorWith(at, to, re) {
-    if (!await this.beside(3_000)) await this.goTo();
-    await this.snap(at);
+    const row = await this.there('before the door');
+    if (dist(row, at) > APART) await this.comesTo(at); // several tries: a follow may just have begun
+    else { if (!await this.beside(3_000)) await this.goTo(); await this.snap(at); }
     assert.ok(await this.beside(20_000), `they do not come to the door with their player (${say(await this.row())}, the player at ${say(await poseOf(this.c))})`);
     await this.ctx.sleep(1_500);
     const since = Date.now();
@@ -221,20 +238,28 @@ class Pair {
   /** Casts the player away to `to`; they stay. Returns where they stood. */
   async castAway(spell, to) {
     if (!await this.beside(3_000)) await this.goTo();
-    const before = await this.row(), from = await cellOf(this.c), since = Date.now();
-    if (!before || !await this.beside(5_000)) throw new NotMade('they were not beside their player before the cast');
+    const before = await this.there('before the cast'), from = await cellOf(this.c), since = Date.now();
+    if (!await this.beside(5_000)) throw new NotMade('they were not beside their player before the cast');
     await this.cast(spell, async () => await cellOf(this.c) !== from);
     const now = await cellOf(this.c);
     if (now.toLowerCase() !== to.toLowerCase()) throw new NotMade(`${spell} put the player into ${now}, not ${to}`);
+    this.left = { to, since };
     await this.ctx.sleep(7_000);
     leftBehind({ to, crossed: this.crossed(to, since), row: await this.row() });
     return before;
+  }
+  /** Nor were they brought after their player later on, while the player was away. */
+  stayed() {
+    const left = this.left;
+    this.left = null;
+    if (left) assert.ok(!this.crossed(left.to, left.since), `they were brought to ${left.to} after their player, only later`);
   }
   /** Back in their cell: they are where they were. */
   async found(before) {
     await this.until(() => this.row(), 40_000);
     await this.ctx.sleep(2_000);
     const row = await this.row();
+    this.stayed();
     this.ctx.log(`  ${this.rec}: stood at ${say(before)}, found at ${say(row)}`);
     foundAgain({ before, row, me: await poseOf(this.c) });
   }
@@ -246,13 +271,19 @@ class Pair {
   async point(n, what, fn, { until, after } = {}) {
     if (this.lost) return this.v.skip(n, this.lost);
     if (Date.now() > until) return this.v.skip(n, 'no time left');
+    const began = await cellOf(this.c).catch(() => null);
+    let made = true;
     try { await fn(); this.v.ok(n, what); return; } catch (e) {
       const why = String(e?.message ?? e).split('\n')[0];
-      if (e instanceof NotMade) this.v.skip(n, `${what}: ${why}`); else this.v.fail(n, `${what}: ${why}`);
+      if (e instanceof NotMade) { made = false; this.v.skip(n, `${what}: ${why}`); } else this.v.fail(n, `${what}: ${why}`);
     }
+    this.left = null; // of a step that broke off: they may well be brought there later
     await closeAll(this.c).catch(() => {});
     if (after) await after().catch((e) => this.ctx.log(`  ${this.c.name}: could not get back to them after "${what}": ${String(e.message).split('\n')[0]}`));
-    if (!(await this.goTo().catch(() => false) && await this.beside(20_000).catch(() => false))) this.lost = `they were not with their player any more after "${what}"`;
+    if (this.lost) return; // their player did not come back
+    if (await this.goTo().catch(() => false) && await this.beside(20_000).catch(() => false)) return;
+    this.lost = `they were not with their player any more after "${what}"`;
+    if (!made && began && await cellOf(this.c).catch(() => null) === began) this.v.fail(n, `${what}: the step was not made, and they are gone: their player is where it began and cannot reach them`);
   }
 }
 
@@ -261,11 +292,13 @@ async function fight(ctx, v, who, nums) {
   const c = who[0].c, since = Date.now();
   await c.cmd(`scriptspawn:${FOE}`);
   if (!await c.waitFor(standingExpr(FOE), 30_000, 'the scamp stands there').then(() => true, () => false)) { for (const n of nums) v.skip(n, 'the scamp never came'); return; }
-  let dead = false;
-  for (const end = Date.now() + FIGHT_MS; !dead && Date.now() < end; await ctx.sleep(1_000)) { const r = await rowOf(c, FOE); dead = !r || r.dead === true; }
+  const seen = [];
+  for (const until = Date.now() + FIGHT_MS + GONE_MS; Date.now() < until && endOf(seen.length ? seen : [{ t: 0, row: null }]) === 'stands'; await ctx.sleep(1_000)) seen.push({ t: Date.now(), row: await rowOf(c, FOE) });
+  const end = endOf(seen), hp = seen.filter((x) => x.row).map((x) => Math.round(x.row.hp));
+  ctx.log(`  ${FOE}: ${end} after ${Math.round((Date.now() - since) / 1000)} s, health ${hp.filter((h, i) => h !== hp[i - 1]).join(' ')}`);
   const hits = hitsOn(srvEvents(ctx, 'simpeer.output', 1e9).filter((e) => Date.parse(e.ts) >= since).map((e) => String(e.text ?? '')), FOE);
   who.forEach((p, i) => {
-    const [how, why] = fought({ who: p.rec, dead, hits, others: who.filter((q) => q !== p).map((q) => q.rec) });
+    const [how, why] = fought({ who: p.rec, end, hits, others: who.filter((q) => q !== p).map((q) => q.rec) });
     if (how === 'ok') v.ok(nums[i], why); else if (how === 'skip') v.skip(nums[i], why); else v.fail(nums[i], why);
   });
 }
@@ -379,16 +412,17 @@ export default async function run(ctx) {
 
     /** Told to wait at `at`; the player goes out by the door at `door` into `out` and back in; told to come. */
     async function waits(p, at, door, out, cell, lines, others = []) {
-      if (dist(await p.row(), at) > APART) await p.comesTo(at);
+      if (dist(await p.there('before they were told to wait'), at) > APART) await p.comesTo(at);
       await p.talk([{ topic: lines.topic, expectInfo: lines.ask }, { choice: lines.wait.choice, expectInfo: lines.wait.info }]);
       await ctx.sleep(3_000);
-      const before = await p.row();
-      if (!before || dist(before, door) > NEAR - 50) throw new NotMade(`told to wait at ${say(before)}, too far from the door to be taken along by anybody's mistake`);
+      const before = await p.there('after they were told to wait');
+      if (dist(before, door) > NEAR - 50) throw new NotMade(`told to wait at ${say(before)}, too far from the door to be taken along by anybody's mistake`);
       await p.snap(door);
       await ctx.sleep(2_000);
       const since = Date.now(), at0 = await cellOf(p.c);
       await p.door(new RegExp(`^(?!${at0.replace(/[^a-z0-9 ]/gi, '.')}$)`, 'i'), out);
       await Promise.all(others.map((f) => f()));
+      p.left = { to: out, since };
       await ctx.sleep(6_000);
       leftBehind({ to: out, crossed: p.crossed(out, since), row: await p.row() });
       await p.door(new RegExp(`^${cell.replace(/[^a-z0-9 ]/gi, '.')}$`, 'i'), cell);
@@ -399,7 +433,7 @@ export default async function run(ctx) {
     }
     /** A full logout and a fresh browser; they are where they were, and come to `spot`. */
     async function relogs(p, spot) {
-      const before = await p.row(), cell = await cellOf(p.c);
+      const before = await p.there('before the relog'), cell = await cellOf(p.c);
       try {
         p.c = await relogFresh(ctx, p.c, p.label, BOOT);
         await waitInCell(p.c, cell, 60_000, `${p.label} is back in ${cell}`);
@@ -418,9 +452,14 @@ export default async function run(ctx) {
       const since = Date.now();
       if (!await inCaldera(b.c)) await moveTo(b.c, CALDERA, AT.calderaDoor, 'the way from Mournhold');
       if (!b.lost && !await b.until(() => b.crossed(CALDERA, since), 30_000)) b.lost = 'he did not come from Mournhold with B (a script moved them, no point of this run)';
+      // A party puts both into another world: whoever is gone here is a loss, and FAILS the first point of theirs in the party.
+      const gone = async (when) => {
+        for (const p of [a, b]) if (!p.lost && !(await p.goTo() && await p.beside(20_000))) { p.lost = `they were not with their player ${when}`; v.fail(p === a ? 222221 : 222231, p.lost); }
+      };
+      await gone('before the party was made');
       await partyUp(ctx, a.c, [[b.c, 'road-b']]);
       await ctx.sleep(5_000);
-      for (const p of [a, b]) if (!p.lost && !(await p.goTo() && await p.beside(20_000))) p.lost = 'they were not with their player when the party met';
+      await gone('once the party was made');
     });
 
     await a.point(222221, 'the guide back to Balmora', () => a.ride(GUIDES.caldera, HALL), { ...last });
@@ -442,13 +481,17 @@ export default async function run(ctx) {
       await a.until(() => a.row(), 40_000);
       const row = await a.row();
       assert.ok(row && row.dead !== true, 'they are gone from beside the friend');
+      a.stayed();
       ctx.log(`  ${ITERMEREL}: stood at ${say(before)}, found at ${say(row)}`); // may have gone a few steps with the friend: that is meant so (findings 210, 296)
       await a.goTo();
       await a.doorWith(AT.streetHall, HALL, inside);
     }, { ...last, after: () => goOut(a) });
 
     // Back into the hall, Calvus with B.
-    if (!b.lost && out.test(await cellOf(b.c))) await b.doorWith(AT.streetHall, HALL, inside).catch((e) => { ctx.log(`  Calvus on the way in: ${String(e.message).split('\n')[0]}`); });
+    if (!b.lost && out.test(await cellOf(b.c))) await b.doorWith(AT.streetHall, HALL, inside).catch((e) => {
+      const why = `back into the hall: ${String(e.message).split('\n')[0]}`;
+      if (e instanceof NotMade) ctx.log(`  ${CALVUS}: ${why}`); else v.fail(222232, why);
+    });
     for (const p of [a, b]) await goIn(p).catch(() => {});
     if (!b.lost && !(await b.goTo() && await b.beside(20_000))) b.lost = 'he was not with B in the guild hall';
 
