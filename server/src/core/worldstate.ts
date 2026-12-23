@@ -3314,7 +3314,7 @@ export class WorldState {
     const guest = (p: Player): boolean => this.variantGuest?.(p, cellKey, ref.key, vphase, recordId) === true || spared.includes(p.id);
     const present: Player[] = [];
     for (const p of this.roster.inWorld()) {
-      if (p.system === true || p.bot || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== vphase) continue;
+      if (p.system === true || p.bot || !actorStreamed(p) || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== vphase) continue;
       if (p.id !== killer && !cellsVisible(p.cellKey, cellKey)) continue;
       if (!guest(p)) present.push(p);
     }
@@ -5728,7 +5728,7 @@ export class WorldState {
       // already absent for the follower and they dropped out: the friend who landed the killing
       // blows on the anchor's Hircine aspect was no witness (no death on their screen, no OnDeath
       // judgement, so finding 066's quest.ondeath_not_own_world never named them).
-      const sees = this.roster.inWorld().filter((p) => p.system !== true && p.bot !== true && !!p.charId && this.refPresentFor(p, cellKey, ref.key));
+      const sees = this.roster.inWorld().filter((p) => p.system !== true && p.bot !== true && actorStreamed(p) && !!p.charId && this.refPresentFor(p, cellKey, ref.key));
       // Finding 631: and so is whether a follower's own world has the copy too. Compared after the
       // anchor's `dead` fact was written, the friend's untouched fact no longer matched it: whenever
       // the leader had joined the server before the friend, the friend took no death and no OnDeath
@@ -5888,7 +5888,8 @@ export class WorldState {
       const credited: number[] = [];
       for (const p of this.roster.inWorld()) {
         // OT3-267: a human whose phase lacks the actor neither saw it die nor gets credit for it.
-        const inPhase = copyDeathSeen.has(p.id) || this.refPresentFor(p, cellKey, ref.key); // OT3-814: they saw it die
+        // Finding 1506: nor has a character in creation, who runs these actors on their own page and is not told (actorStreamed).
+        const inPhase = actorStreamed(p) && (copyDeathSeen.has(p.id) || this.refPresentFor(p, cellKey, ref.key)); // OT3-814: they saw it die
         const witness = !p.system && !p.bot && inPhase && (p.id === killer || cellsVisible(p.cellKey, cellKey));
         if (witness) witnesses.push(p.id);
         if (witness && !this.charKills) credited.push(p.id);
@@ -9521,12 +9522,12 @@ export class WorldState {
   private wantersOf(cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string]): Player[] {
     const rec = typeof d === 'object' && refKey.startsWith('c:') ? d.rec ?? this.contentRefId?.(cellKey, refKey) : undefined;
     if (!rec || !this.stillToKill || Date.now() - (this.fellNow.get(`${cellKey}|${refKey}`) ?? 0) < WorldState.WANTED_RISE_MS) return [];
-    return this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && cellsVisible(p.cellKey, cellKey) && !d.by?.includes(p.charId)
+    return this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !d.by?.includes(p.charId)
       && this.stillToKill!(p.charId, rec) && this.refPresentFor(p, cellKey, refKey));
   }
   /** The shared body becomes its killers' own, with what each of them has left in it. */
   private keepKillersBody(doc: CellDoc, cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string], wanters: Player[]): void {
-    const others = this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && cellsVisible(p.cellKey, cellKey) && !wanters.includes(p)
+    const others = this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !wanters.includes(p)
       && !d.by?.includes(p.charId) && this.refPresentFor(p, cellKey, refKey));
     const lent = others.length ? this.lendDeath?.(cellKey, refKey, others, wanters) ?? [] : [];
     const chars = [...new Set([...(d.by ?? []), ...lent])].slice(0, WorldState.MAX_FORK_CORPSE_CHARS), shared = doc.containers[refKey];
