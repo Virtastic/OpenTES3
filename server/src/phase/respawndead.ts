@@ -15,10 +15,14 @@ import { without } from './layers';
 /** Vanilla's fCorpseRespawnDelay, in game hours. */
 export const RESPAWN_DEAD_HOURS = 72;
 
+/** A shared story death's, in game hours (worldstate.ts UNIQUE_RESET_HOURS). */
+export const LENT_UNTIL_HOURS = 2;
+
 /** `was` (finding 1956): a lent death only: what the character's own quests had left on the actor (a thing given or taken, a place).
  *  `home` (finding 2230): the same for the cell he lives in, when he died in another: he is dead there as well (finding 1468).
- *  `also` (finding 2230): cells of earlier such deaths that had not ended yet when he died again in this one. They all end together. */
-export interface RespawnDue extends DeadAt { atH: number; home?: { cell: string; was: Fact }; also?: DeadAt[] }
+ *  `also` (finding 2230): cells of earlier such deaths that had not ended yet when he died again in this one. They all end together.
+ *  `until` (finding 2450): a lent death that ends at `atH`, whether they are there or not: their quest has him speak. */
+export interface RespawnDue extends DeadAt { atH: number; home?: { cell: string; was: Fact }; also?: DeadAt[]; until?: true }
 interface DeadAt { cell: string; was?: Fact }
 
 export interface RespawnDeadDeps {
@@ -52,12 +56,12 @@ export class RespawnDead {
 
   /** Finding 1180: a death that is not theirs (fork.ts `spared`): due at once, so it goes when they have left the place.
    *  Finding 1956: called BEFORE the `dead` fact is written, which ends every layer below it: what lay there comes back with him. */
-  loan(charIds: string[], cellKey: string, refKey: string): void {
+  loan(charIds: string[], cellKey: string, refKey: string, until = false): void {
     for (const c of charIds) {
       const now = this.deps.facts(c, cellKey)?.[refKey], r = this.running(c, refKey), passing = this.deps.due(c)?.[refKey] !== undefined;
       const was = now?.t === 'dead' ? r?.cells.find((x) => x.cell === cellKey)?.was : without(now, 'forked');
       const home = r ? r.home : now?.t === 'dead' ? undefined : this.atHome(c, cellKey, refKey, passing);
-      this.put(c, refKey, [{ cell: cellKey, ...(was ? { was } : {}) }, ...this.others(r, cellKey)], Math.max(this.deps.nowH(), r?.atH ?? 0), home);
+      this.put(c, refKey, [{ cell: cellKey, ...(was ? { was } : {}) }, ...this.others(r, cellKey)], Math.max(this.deps.nowH() + (until ? LENT_UNTIL_HOURS : 0), r?.atH ?? 0), home, until || r?.until);
     }
   }
 
@@ -65,7 +69,7 @@ export class RespawnDead {
   own(charIds: string[], cellKey: string, refKey: string): void {
     for (const c of charIds) {
       const r = this.running(c, refKey), cell = this.deps.homeOf?.(refKey);
-      if (r) this.put(c, refKey, this.others(r, cellKey).map((x) => (x.cell === cell ? { cell } : x)), r.atH, cell === undefined ? undefined : { cell, was: { t: 'dead' } });
+      if (r) this.put(c, refKey, this.others(r, cellKey).map((x) => (x.cell === cell ? { cell } : x)), r.atH, cell === undefined ? undefined : { cell, was: { t: 'dead' } }, r.until);
     }
   }
 
@@ -76,8 +80,8 @@ export class RespawnDead {
     return d && cells.length > 0 ? { ...d, cells } : undefined;
   }
   private others(r: { cells: DeadAt[] } | undefined, cellKey: string): DeadAt[] { return r?.cells.filter((x) => x.cell !== cellKey) ?? []; }
-  private put(charId: string, refKey: string, [first, ...also]: DeadAt[], atH: number, home: RespawnDue['home']): void {
-    this.deps.setDue(charId, refKey, first && { ...first, atH, ...(home ? { home } : {}), ...(also.length > 0 ? { also } : {}) });
+  private put(charId: string, refKey: string, [first, ...also]: DeadAt[], atH: number, home: RespawnDue['home'], until?: boolean): void {
+    this.deps.setDue(charId, refKey, first && { ...first, atH, ...(home ? { home } : {}), ...(also.length > 0 ? { also } : {}), ...(until ? { until: true as const } : {}) });
   }
 
   /** What lies on him at home, his own earlier death too (`passing`: one that would have ended by itself does not come back for good). */
@@ -96,7 +100,7 @@ export class RespawnDead {
       if (p.system === true || p.bot === true) continue;
       for (const [refKey, d] of Object.entries(this.deps.due(p.charId) ?? {})) {
         const cells = this.running(p.charId, refKey)?.cells ?? []; // none: a staff reset, or a quest's own fact since
-        if (cells.length > 0 && (now < d.atH || cells.some((x) => this.deps.near(p.charId, x.cell)))) continue;
+        if (cells.length > 0 && (now < d.atH || (d.until !== true && cells.some((x) => this.deps.near(p.charId, x.cell))))) continue;
         this.deps.setDue(p.charId, refKey, undefined);
         if (cells.length === 0) continue;
         for (const x of cells) this.deps.writeFacts([p.charId], x.cell, refKey, x.was);

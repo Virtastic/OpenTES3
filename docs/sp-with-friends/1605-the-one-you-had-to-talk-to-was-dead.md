@@ -17,6 +17,7 @@
   and has begun a quest that stands where he has the line that moves it on (`story-talk.json`, which the server already loads).
   - The killers and the bystanders whose quest does not need him keep the body, as before.
   - Not for a quest that is not begun, or stands before or after his lines: nobody can start a quest with a dead man this way.
+  - Not at once for the friends of a killer who stood by: for them after two game hours ([2450](2450-a-friend-killed-the-one-you-must-talk-to.md)).
 - **Left alone:** somebody to whom the death was lent first, and whose quest only then comes to his lines: he is back when they have left the place.
 - **Proof:** `wantedrise1470.test.ts`, all 11 tests: the first of the two new ones failed before the mend ("timed out: they stand up") and passes with it: somebody who was
   there, and somebody who came later; the second holds back a quest not begun, before and after the lines, and the killer's own. Not played in a running game.

@@ -1733,9 +1733,11 @@ export class WorldState {
   stillToKill?: (charId: string, recordId: string) => boolean;
   /** Finding 1605: or has it a word to say in one, right now? */
   stillToHear?: (charId: string, recordId: string) => boolean;
+  /** Finding 2450: the friends of these characters, whose kill it is, who are here and to whom it does not count (finding 1180). */
+  stoodBy?: (by: readonly string[], cellKey: string) => string[];
   /** ... and it rises for `wanters`: for the others who see it (but not who is in a party with one of them) it stays dead
    *  until they have left. Returns the characters who keep it dead. */
-  lendDeath?: (cellKey: string, refKey: string, others: Player[], wanters: Player[]) => string[];
+  lendDeath?: (cellKey: string, refKey: string, others: Player[], wanters: Player[], waits: readonly Player[]) => string[]; // `waits` (2450): he comes back to them after two hours, there or not
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
   onQuestItemTaken?: (p: Player, cellKey: string, refKey: string, itemId: string) => void;
   /** OT3-386: has this character already taken this quest item from this ref (questloot.ts ledger)? */
@@ -6509,6 +6511,9 @@ export class WorldState {
           if (fell) deaths[ref.key]!.fell = fell; // finding 1720: kept, a restart may lie in between
           this.clearBody(by, cellKey, ref.key); // a body of his earlier life is not theirs any more
         }
+        // Finding 2450: not from `by`: who has him dead already (he stood up for the one they follow, and they killed him again) is not in it.
+        const mates = this.stoodBy?.(storiedCredit.map((id) => this.roster.get(id)?.charId ?? ''), cellKey) ?? [];
+        if (mates.length > 0) deaths[ref.key]!.mates = mates.slice(0, MAX_HITTERS);
         this.noteFellNow(cellKey, ref.key);
       }
       // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
@@ -10448,8 +10453,14 @@ export class WorldState {
   private wantersOf(cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string]): Player[] {
     const rec = typeof d === 'object' && refKey.startsWith('c:') ? d.rec ?? this.contentRefId?.(cellKey, refKey) : undefined;
     if (!rec || !this.stillToKill || Date.now() - (this.fellNow.get(`${cellKey}|${refKey}`) ?? 0) < WorldState.WANTED_RISE_MS) return [];
-    return this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !d.by?.includes(p.charId)
+    return this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !d.by?.includes(p.charId) && !this.waitsForHim(p, d)
       && (this.stillToKill!(p.charId, rec) || this.stillToHear?.(p.charId, rec) === true) && this.refPresentFor(p, cellKey, refKey));
+  }
+  /** Finding 2450: THEIR OWN FRIEND KILLED HIM BESIDE THEM, and the death is not theirs (finding 1180). Whoever follows them sees their
+   *  world: he stood up before his killer too, attacked again, fell again with a full pack, every few seconds for as long as they stood
+   *  there. For them he comes after the ordinary two hours; strangers' quests still get him at once. */
+  private waitsForHim(p: Player, d: NonNullable<CellDoc['actorDeaths']>[string]): boolean {
+    return d.mates?.includes(p.charId) === true && absGameHours(this.cells.worldM7().time) - d.atH < UNIQUE_RESET_HOURS;
   }
   /** Finding 1720: nobody has looked at his killers' body yet, and nobody holds the cell who could say what is on it: he stays down
    *  until the sim peer has it (the next 2 s passes), but for seconds only: somebody may be waiting for him (finding 1470). */
@@ -10473,7 +10484,7 @@ export class WorldState {
   private keepKillersBody(doc: CellDoc, cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string], wanters: Player[]): string[] {
     const others = wanters.length === 0 ? [] : this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !wanters.includes(p)
       && !d.by?.includes(p.charId) && this.refPresentFor(p, cellKey, refKey));
-    const lent = others.length ? this.lendDeath?.(cellKey, refKey, others, wanters) ?? [] : [];
+    const lent = others.length ? this.lendDeath?.(cellKey, refKey, others, wanters, others.filter((p) => this.waitsForHim(p, d))) ?? [] : [];
     const chars = [...new Set([...(d.by ?? []), ...lent])].slice(0, MAX_HITTERS), shared = doc.containers[refKey];
     if (chars.length === 0 || shared?.gold !== undefined) return [];
     const spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0], fell = d.fell ?? (spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 });

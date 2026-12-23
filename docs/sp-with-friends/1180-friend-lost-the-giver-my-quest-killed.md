@@ -35,4 +35,6 @@
 - **Limits:** who strikes a blow owns the kill, whatever they stood to lose, as in the original. While the party stands in the
   spared friend's world (they lead), the killer sees the NPC alive there again after they have left once; in the killer's
   own world they stay dead. Characters who lost somebody this way before the fix keep that (staff can reset the ref).
+- **Later:** whom the spared friend still has to talk to stood up again within seconds, before the killer as well, if the friend led; now after two
+  game hours ([2450](2450-a-friend-killed-the-one-you-must-talk-to.md)).
 - **Ships with:** a peer image build (server and tables). No engine rebake. Without the new table the server shares as before.

@@ -4407,11 +4407,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       || (carries && have === 0 && contentTable.thingAhead(recordId, journal, (item) => doc?.inventory?.some((i) => i.id.toLowerCase() === item && i.n > 0) === true));
   };
   world.stillToHear = (charId, recordId) => contentTable.hasStoryTalk(recordId) && contentTable.talkAhead(recordId, lowerJournal(playerStore.getCached(charId)?.journal)); // finding 1605
-  world.lendDeath = (cellKey, refKey, others, wanters) => {
+  world.stoodBy = (by, cellKey) => { // finding 2450
+    const accounts = new Set(by.flatMap((c) => { const a = roster.activeForChar(c)?.accountKey; return a ? social.partyMembers(a) : []; }));
+    return roster.inWorld().filter((p) => !!p.charId && !!p.accountKey && accounts.has(p.accountKey) && !by.includes(p.charId) && cellsVisible(p.cellKey, cellKey)).map((p) => p.charId);
+  };
+  world.lendDeath = (cellKey, refKey, others, wanters, waits) => {
     const mates = new Set(wanters.flatMap((w) => (w.accountKey ? social.partyMembers(w.accountKey) : [])));
     return others.filter((p) => {
       if (p.accountKey && mates.has(p.accountKey)) return false;
-      respawnDead.loan([p.charId], cellKey, refKey); // first: it keeps what `dead` ends (finding 1956); without the fact its sweep drops it
+      respawnDead.loan([p.charId], cellKey, refKey, waits.includes(p)); // first: it keeps what `dead` ends (finding 1956); without the fact its sweep drops it
       return changeFact(p.charId, cellKey, refKey, () => setFact(playerStore, p.charId, cellKey, refKey, { t: 'dead' }, factCapOf(cellKey)), p.id); // p.id: their screen shows the body already
     }).map((p) => p.charId);
   };

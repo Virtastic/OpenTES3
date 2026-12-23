@@ -284,3 +284,83 @@ test('finding 1605: nobody stands up for a quest not begun, before its talk, pas
   await settle(5000);
   assert.equal(s.revives(), 0);
 });
+
+// Finding 2450: THE KILLER IS YOUR OWN FRIEND, AND YOU LEAD. He stood by, so the death was not his (finding 1180): he counted as one who waits for the dead man.
+// The killer sees the leader's world: he stood up before both of them, attacked, and fell again with a full pack, for as long as the leader stood there.
+const full = (w: GroupWorld): void => { w.peer.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: CELL, contents: [{ id: 'iron dagger', n: 1 }] }); };
+const friends = async (t: T, tables: Record<string, unknown> = TALKS) => {
+  const s = await scene(t, tables), { w } = s, p = await w.join('Talker'), k = await w.join('Killer');
+  w.party(p, k);
+  await s.quest(p, 40, 'parley');
+  await settle(2500); // the party stands in the leader's world
+  await s.kill([k]);
+  full(w);
+  assert.ok(await take(k, 'iron dagger'), 'the first body is the killer\'s');
+  return { s, w, p, k };
+};
+const stands = (w: GroupWorld, f: Friend) => w.server.world.refPresentFor(f.me, CELL, KEY) && (w.server.world as unknown as { cells: { getCached(c: string): { actorDeaths?: Body } | undefined } }).cells.getCached(CELL)?.actorDeaths?.[KEY] === undefined;
+
+test('finding 2450: a friend you lead kills the one you have to talk to: he stays down for two hours, not four seconds, and then he is there', async (t) => {
+  const { s, w, p, k } = await friends(t);
+  await settle(7000);
+  assert.equal(s.revives(), 0, 'nobody stands up again and again');
+  assert.deepEqual([fact(w, p), fact(w, k)], [undefined, 'dead']);
+  w.server.api.world.advanceTime(1.8);
+  await settle(3000);
+  assert.equal(s.revives(), 0, 'not before the two hours');
+  w.server.api.world.advanceTime(0.3);
+  await until(() => s.revives() > 0 && stands(w, p), 'he is there for the talk', 8000);
+  // He attacks, and the friend kills him again: no quicker than the first time.
+  for (let i = 0; i < 2; i++) {
+    const had = s.revives();
+    await s.kill([k]);
+    await settle(5000);
+    assert.equal(s.revives(), had, `down again, time ${i + 2}`);
+    w.server.api.world.advanceTime(2.1);
+    await until(() => s.revives() > had && stands(w, p), 'and there again after two hours', 8000);
+  }
+});
+
+for (const how of ['leaves the party', 'logs out'] as const) test(`finding 2450: the killer ${how}: he comes for the leader within the usual two hours, and not at once`, async (t) => {
+  const { s, w, p, k } = await friends(t);
+  if (how === 'logs out') k.c.close(); else w.server.social.partyLeave(k.me.accountKey);
+  await settle(7000);
+  assert.equal(s.revives(), 0, 'or leaving and coming back would be a way to a new body every few seconds');
+  w.server.api.world.advanceTime(2.1);
+  await until(() => s.revives() > 0 && stands(w, p), 'he is there for the talk', 8000);
+});
+
+test('finding 2450: a stranger waits as well: he stands up for the stranger at once, and for the leader after the two hours, who need not go away for it', async (t) => {
+  const s = await scene(t, TALKS), { w } = s, p = await w.join('Talker'), k = await w.join('Killer'), other = await w.join('Other');
+  w.party(p, k);
+  await s.quest(p, 40, 'parley'); await s.quest(other, 40, 'parley');
+  await settle(2500);
+  await s.kill([k]);
+  full(w);
+  await until(() => s.revives() > 0 && stands(w, other), 'for the stranger', 8000);
+  await settle(500);
+  assert.deepEqual([stands(w, p), stands(w, k)], [false, false], 'and does not attack the killer again');
+  w.server.api.world.advanceTime(1.8);
+  await settle(3000);
+  assert.equal(stands(w, p), false);
+  w.server.api.world.advanceTime(0.3);
+  await until(() => stands(w, p), 'he is there for the leader, who stood there all the time', 8000);
+  assert.equal(w.server.playerStore.getCached(p.charId)?.respawnDue, undefined);
+  assert.deepEqual([fact(w, k), stands(w, other)], ['dead', true]);
+});
+
+test('finding 2450: strangers at the same stage, no party: each is served at once, as before', async (t) => {
+  const s = await scene(t, TALKS), { w } = s, p = await w.join('Talker'), k = await w.join('Killer');
+  await s.quest(p, 40, 'parley');
+  await s.kill([k]);
+  s.answer();
+  await until(() => s.revives() > 0 && stands(w, p), 'he stands up', 8000);
+  assert.equal(stands(w, k), false);
+});
+
+test('finding 2450: the same for what he carries: the report your quest asks for, and a word he has for it', async (t) => {
+  const { s, w, p } = await friends(t, { ...TALKS, 'content-table.json': { questItems: ['old_bow'], questCarriers: { outlaw: ['old_bow'] }, itemAsks: { old_bow: [['parley', 45, 40]] } } });
+  const mine = fact(w, p);
+  await settle(7000);
+  assert.equal(s.revives(), 0, `the leader's: ${String(mine)}`);
+});
