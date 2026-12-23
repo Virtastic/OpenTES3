@@ -119,11 +119,11 @@ namespace MWRender::WaterLook
         return open;
     }
 
-    /// The swamp's share with the open sea in view taken into account: none from two open directions on.
+    /// The swamp's share where the camera is. OT3-2984: a harbour with the open sea in view keeps it too. Without it
+    /// (OT3-2416) the creek of Seyda Neen, the first water a new player meets, was as turquoise as a tropical bay.
     inline float swampAt(float swampinessOfRegion, const bool* land, int rings, int dirs)
     {
-        const float shut = 1.f - 0.5f * float(std::min(openDirections(land, rings, dirs), 2));
-        return swampBlend(swampinessOfRegion, enclosureOf(land, rings * dirs)) * shut;
+        return swampBlend(swampinessOfRegion, enclosureOf(land, rings * dirs));
     }
 
     /// OT3-2417: the scene's fog as the mirror draws it: complete at the distance the mirror ends at.
