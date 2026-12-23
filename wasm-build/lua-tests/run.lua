@@ -4060,9 +4060,9 @@ do
     g:find("pcall%(function%(%)%s+if types.NPC.objectIsInstance%(obj%) and types.NPC.record%(obj%).isEssential then%s+notice%(core.getGMST%('sKilledEssential'%)%)") ~= nil)
   check('quests.onActorDeath closes the window on the lock holder and releases the lock',
     q:find("function quests.onActorDeath(obj)", 1, true) ~= nil
-    and q:find("lockHeld:isValid%(%) and lockHeld.id == obj.id%) then return end%s+local player = playerObj%(%)%s+if player then pcall%(function%(%) player:sendEvent%('MP_CloseDialogue', {}%) end%) end%s+quests.releaseLock%('dead'%)") ~= nil)
+    and q:find("return%s+end%s+if player then pcall%(function%(%) player:sendEvent%('MP_CloseDialogue', {}%) end%) end%s+quests.releaseLock%('dead'%)") ~= nil)
   check('player.lua removes the Dialogue mode on MP_CloseDialogue',
-    pl:find("MP_CloseDialogue = function()", 1, true) ~= nil and pl:find("pcall(shared.closeConversation, I.UI)", 1, true) ~= nil)
+    pl:find("MP_CloseDialogue = function(data)", 1, true) ~= nil and pl:find("pcall(shared.closeConversation, I.UI)", 1, true) ~= nil)
   check('the lock grant arms an open-ended member-var watch and the release flushes it',
     q:find('until_ = math.huge', 1, true) ~= nil and q:find('armLockWatch(obj)', 1, true) ~= nil
     and q:find('local okf, errf = pcall(flushMemberVars, watch)', 1, true) ~= nil)
@@ -8603,6 +8603,24 @@ do
     open({})
     arrest({ target = guard })
     check('finding 1305: ...and once that window is closed he makes his arrest', #pushes > 0 and pushes[#pushes][2] == guard)
+    -- Finding 2373: the guard is killed while his window waits for an answer.
+    local cfn = pl:match('MP_CloseDialogue = (function%(.-%).-\n        end),')
+    local cchunk = cfn and loadstring('return ' .. cfn)
+    check('finding 2373: the MP_CloseDialogue handler is where this test expects it', cchunk ~= nil)
+    if cchunk then
+      setfenv(cchunk, env)
+      local close = cchunk()
+      open({ 'Interface', 'Dialogue' })
+      env.dialogueWith = 'g1'
+      close({ with = 'g2' })
+      check('finding 2373: another guard died: the window stays', table.concat(engine, '+') == 'Interface+Dialogue', table.concat(engine, '+'))
+      close({ with = 'g1' })
+      check('finding 2373: the arresting guard died: his window closes, the map stays', table.concat(engine, '+') == 'Interface', table.concat(engine, '+'))
+      open({ 'Dialogue', 'Barter' })
+      close({})
+      check('...closed by the server or by the one we hold: as before', #engine == 0, table.concat(engine, '+'))
+      env.dialogueWith = nil
+    end
     check('finding 1305: player.lua keeps whether the conversation is with a guard',
       pl:find('dialogueGuard = isGuard(data.arg)', 1, true) ~= nil)
     local gfn = pl:match('local function isGuard%(npc%)(.-)\nend\n')
@@ -12899,6 +12917,24 @@ do
     q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = false, reason = 'busy_combat' })
     check('refused: the fight is real and stays', #order == 0, table.concat(order, ','))
     mpQ.endFightWithUs, yagrum.activateBy = was, run
+  end
+  -- Finding 2373: a guard's arrest takes no lock, and his death closes its window all the same.
+  do
+    local told = {}
+    player.sendEvent = function(_, name, d) told[#told + 1] = name .. ':' .. tostring(d and d.with) end
+    q.releaseLock('windowclosed')
+    e.advance(10); q.tick(e.now())
+    local before = #locks()
+    q.onActorDeath(crea('0xguard', 'a guard'))
+    check('finding 2373: somebody we hold no lock on died: the page is told who, and no lock is touched',
+      told[1] == 'MP_CloseDialogue:0xguard' and #told == 1 and #locks() == before, table.concat(told, ' '))
+    creaH(yagrum, player)
+    q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = true })
+    told = {}
+    q.onActorDeath(yagrum)
+    check('...the one we talk to died: as before, the window and the lock', told[1] == 'MP_CloseDialogue:nil' and #told == 1
+      and locks()[#locks()].want == false, table.concat(told, ' '))
+    player.sendEvent = nil
   end
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua reports a forced Dialogue window on a creature too',

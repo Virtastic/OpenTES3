@@ -1526,8 +1526,14 @@ end
 -- The one we are talking to died (a friend's blow, reported by the holder): the window would
 -- stay open on the corpse and its results still execute (backlog 228). Close it, let go.
 function quests.onActorDeath(obj)
-    if not (lockHeld and obj and lockHeld:isValid() and lockHeld.id == obj.id) then return end
+    if not obj then return end
     local player = playerObj()
+    if not (lockHeld and lockHeld:isValid() and lockHeld.id == obj.id) then
+        -- Finding 2373: a guard's arrest takes no lock, so his death went unnoticed here: the page of the one
+        -- he was arresting went on asking for the fine, and a dead man took it. player.lua knows whom the window is on.
+        if player then pcall(function() player:sendEvent('MP_CloseDialogue', { with = obj.id }) end) end
+        return
+    end
     if player then pcall(function() player:sendEvent('MP_CloseDialogue', {}) end) end
     quests.releaseLock('dead')
 end

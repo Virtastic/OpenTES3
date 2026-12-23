@@ -2848,7 +2848,8 @@ local script = {
         -- @testhook end
         -- The NPC we are talking to died, or someone else holds the conversation we were
         -- forced into: shut the window (quests.lua releases the lock).
-        MP_CloseDialogue = function()
+        MP_CloseDialogue = function(data)
+            if data and data.with and data.with ~= dialogueWith then return end -- finding 2373: somebody else died
             pcall(shared.closeConversation, I.UI) -- finding 243: and the service window over it
         end,
         -- OT3-307: a world script's MessageBox ("This door is blocked.") the sim peer ran for us.
