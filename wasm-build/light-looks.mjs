@@ -118,7 +118,7 @@ export const VIEWS = {
 
 /** The looks that became defaults on 2026-12-23. Every side of a pair names them, all off but the pair's own (`own`), so a pair
  *  still differs in one switch. The boots that show a computer as a player has it (laptop, mid..., ...all) leave them alone. */
-const SINCE = ['daycolour', 'peoplecap', 'roomshape'];
+const SINCE = ['daycolour', 'peoplecap', 'roomshape', 'suncap'];
 const since = (own) => SINCE.map((n) => `&${n}=${n === own ? 1 : 0}`).join('');
 const ROOM = `&lampamb=1&lampshadow=1&skin=1${since()}`;
 /** Every look of the release that costs time, off: what the live build 8093645c draws, on the new engine, and the colours and
@@ -142,8 +142,8 @@ export const BOOTS = {
   room: { query: `&tier=high&wet=0${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
   quada: { query: `&tier=high&wet=0${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   quadb: { query: `&tier=high&wet=0${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
-  low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
-  lowcap: { query: `&tier=low${ROOM}&indoorshadow=1&suncap=1`, cfg: { 'Shaders/web sun cap': 'true' } },
+  low: { query: `&tier=low${ROOM}&indoorshadow=1`, cfg: { 'Shaders/web sun cap': null, 'Shadows/enable indoor shadows': null, 'Shaders/actor skin': 'true', 'Shaders/web lamp shadow': 'true' } },
+  lowcap: { query: `&tier=low&lampamb=1&lampshadow=1&skin=1${since('suncap')}&indoorshadow=1`, cfg: { 'Shaders/web sun cap': 'true' } },
   lowflat: { query: `&tier=low${ROOM}&indoorshadow=0`, cfg: { 'Shadows/enable indoor shadows': 'false', 'Shaders/actor skin': 'true' } },
   grainoff: { query: `&tier=high&wet=0${ROOM}&grain=0`, cfg: { 'Shaders/web self grain': null } },
   grainon: { query: `&tier=high&wet=0${ROOM}&grain=1`, cfg: { 'Shaders/web self grain': 'true' } },
@@ -160,9 +160,9 @@ export const BOOTS = {
   midall: { query: '&tier=mid&wet=0', cfg: { 'Post Processing/chain': 'ssao,bloomlinear,adjustments', 'Post Processing/web float scene': 'true', 'Post Processing/web contact shadows': 'true' } },
   // What a laptop with built-in graphics, 8 GB and more than four threads runs: tier high under the built-in cap. a88801509b9586efd compared the settings.cfg this
   // query writes on a card of its own with an Iris Xe boot's (2026-12-23). Chrome never picks mid: deviceMemory is 2, 4 or 8 there.
-  laptop: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0',
-    cfg: { 'Fog/web aerial haze': 'true', 'Shaders/web moon light': 'true', 'Camera/viewing distance': '12288.0', 'Shadows/maximum shadow map distance': '4096' } },
-  laptopnear: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0&shadowdist=3072',
+  laptop: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0&suncap=1',
+    cfg: { 'Fog/web aerial haze': 'true', 'Shaders/web sun cap': 'true', 'Shaders/web moon light': 'true', 'Camera/viewing distance': '12288.0', 'Shadows/maximum shadow map distance': '4096' } },
+  laptopnear: { query: '&tier=high&wet=0&wind=0&vd=12288&shadowres=2048&godrays=0&pbr=0&gennormals=0&genmaps=0&bloom=0&ssao=0&hdr=0&contact=0&grain=0&smaa=0&distland=0&suncap=1&shadowdist=3072',
     cfg: { 'Camera/viewing distance': '12288.0', 'Shadows/maximum shadow map distance': '3072' } },
   // Medium as a player gets it, and without the haze and the moon's light (main, 2026-12-23: no picture of medium was there for the release notes).
   midbare: { query: '&tier=mid&wet=0&wind=0&volfog=0&moonlight=0', cfg: { 'Fog/web aerial haze': 'false', 'Shaders/web moon light': null } },
@@ -182,7 +182,7 @@ export const LOOKS = [
     what: 'night light from Masser (?moonlight=1)', look: 'Shadows point away from the moon one sees, and at 21:00 there are none. The night must not be darker.' },
   { name: 'indoorshadow', ticket: 'OT3-1672', on: false, a: 'low', b: 'lowflat', views: ['arrille', 'mages'], shadow: 'none',
     what: 'low tier: no shadows indoors (?tier=low&indoorshadow=0)', look: 'What is lost: the shadow under a person within 7 m.' },
-  { name: 'suncap', ticket: 'OT3-2456', on: false, a: 'low', b: 'lowcap', views: ['seyda-noon', 'skaal-noon'],
+  { name: 'suncap', ticket: 'OT3-2456', on: true, a: 'low', b: 'lowcap', views: ['seyda-noon', 'skaal-noon'],
     what: "low tier: by day the light stops where the original's did (?tier=low&suncap=1)", look: 'Faces, snow and pale walls show their texture instead of burning out; everything in the sun is darker, the shade is as it was. Is it too dark?' },
   { name: 'daycolour', ticket: 'OT3-2529', on: true, a: 'after', b: 'colour', views: ['docks-noon', 'balmora-noon', 'balmora-moon', 'mages'],
     what: 'colours as strong as the original draws them (?daycolour=1)', look: 'By day a bluer sky and greener moss, no brighter glare on pale stone. By night and in the room: is it still light enough, and are lamps too orange?' },

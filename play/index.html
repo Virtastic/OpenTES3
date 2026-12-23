@@ -3573,7 +3573,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // ?x=1 on, for one boot), tiers = where it is on by default ('' = nowhere until the maintainer has seen
  // the A/B pair), igpu = whether an integrated GPU whose
  // tier was capped (omwTierGpuCap) gets it too, cfg = the settings.cfg line it writes, which is how
- // fx= on [telemetry] tells it is on. All of them can be on the [fx] off list. A function, not a var,
+ // fx= on [telemetry] tells it is on, capped = a tier it is on for only when that cap is on. All of them can be on the [fx] off list. A function, not a var,
  // so the tests' cut of the page (server/test/pagecut.ts) carries it.
  function omwOutdoorLooks(){
    return {
@@ -3583,7 +3583,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      lavalight:  { q: /[?&]lavalight=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web lava light = true$/m },
      peoplecap:  { q: /[?&]peoplecap=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web people cap = true$/m },
      moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web moon light = true$/m },
-     suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sun cap = true$/m },
+     suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: 'low mid', igpu: true, capped: 'high', cfg: /^web sun cap = true$/m },
      lampcolour: { q: /[?&]lampcolour=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp colour = true$/m },
      daycolour:  { q: /[?&]daycolour=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web day colour = true$/m },
      contact:    { q: /[?&]contact=([01])(?:&|#|$)/, tiers: 'mid high', igpu: false, cfg: /^web contact shadows = true$/m },
@@ -3618,7 +3618,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  }
  function omwOutdoorLook(name, tier, igpuCapped, search){
    var l = omwOutdoorLooks()[name], m = l.q.exec(String(search || ''));
-   return m ? m[1] === '1' : l.tiers.split(' ').indexOf(tier) >= 0 && (l.igpu || !igpuCapped);
+   return m ? m[1] === '1' : l.tiers.split(' ').indexOf(tier) >= 0 && (l.igpu || !igpuCapped) || !!igpuCapped && l.capped === tier;
  }
  OMW_FX_EFFECTS = OMW_FX_EFFECTS.concat(Object.keys(omwOutdoorLooks()));
  function omwFxOffNorm(fx){
@@ -6648,7 +6648,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // On for mid and high, an integrated GPU too (the maintainer, 2026-12-22). ?moonlight=0 = the old night.
            (__outdoor('moonlight') ? 'web moon light = true\n' : '') +
            // OT3-2456: by day the light sum stops at 1 where no display curve holds it (low, an integrated GPU, no float
-           // scene; the engine leaves it alone with one). No pass, no shader more. Off until the maintainer has seen the pair (s2005).
+           // scene; the engine leaves it alone with one). No pass, no shader more. On for low,
+           // medium and built-in graphics (the maintainer, 2026-12-23), which are a capped high and burnt Solstheim's snow white as low did.
            (__outdoor('suncap') ? 'web sun cap = true\n' : '') +
            (__outdoor('plume') ? 'web plume light = true\n' : '') + // OT3-1296: chimney smoke takes the light of the hour
            // OT3-1065 C1: actor skin wrap + rim (TIER.skin: every tier; a uniform branch on actor

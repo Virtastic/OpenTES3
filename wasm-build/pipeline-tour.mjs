@@ -13,7 +13,7 @@ export const VARIANTS = [
   { id: 'high-hdr', name: 'maps=2 pbr=1 hdr=1', query: '&tier=high&hdr=1' },
   { id: 'high', name: 'maps=2 pbr=1 hdr=0', query: '&tier=high&hdr=0' },
   // an integrated GPU on mid or high: the caps the page puts on it, asked for one by one
-  { id: 'igpu', name: 'maps=2 pbr=0 hdr=0', query: '&tier=high&pbr=0&hdr=0&gennormals=0&contact=0&distland=0&godrays=0&ssao=0&bloom=0&vd=12288&shadowres=2048&smaa=0&grain=0' },
+  { id: 'igpu', name: 'maps=2 pbr=0 hdr=0', query: '&tier=high&pbr=0&hdr=0&gennormals=0&contact=0&distland=0&godrays=0&ssao=0&bloom=0&vd=12288&shadowres=2048&smaa=0&grain=0&suncap=1' },
   { id: 'low', name: 'maps=1 pbr=0 hdr=0', query: '&tier=low' },
 ];
 export function variantsOf(ids) {

@@ -14,14 +14,14 @@ const opts = hasPage ? {} : { skip: 'play/ is not part of the server image' };
 const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 
 /** name -> the setting it writes, its value when on, the tiers it is on for, and whether a capped iGPU keeps it. */
-const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean; only?: string }> = {
+const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean; only?: string; capped?: boolean }> = {
   lampamb: { key: 'Shaders/web lamp ambient', on: '0.08', tiers: ['low', 'mid', 'high'], igpu: true }, // no GPU name here: no HDR scene
   lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: [], igpu: true }, // off for Christmas: next to nothing to see in s2005's rooms
   roomshape: { key: 'Shaders/web room shape', on: 'true', tiers: ['low', 'high'], igpu: true }, // low and high: the maintainer, 2026-12-23; medium has no picture
   lavalight: { key: 'Shaders/web lava light', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   peoplecap: { key: 'Shaders/web people cap', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true }, // the maintainer, 2026-12-23
   moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: ['mid', 'high'], igpu: true }, // the maintainer's yes, 2026-12-22
-  suncap: { key: 'Shaders/web sun cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  suncap: { key: 'Shaders/web sun cap', on: 'true', tiers: ['low', 'mid'], igpu: true, capped: true }, // and a capped high, not a card's (the maintainer, 2026-12-23)
   lampcolour: { key: 'Post Processing/web lamp colour', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true }, // does nothing where the filmic curve is off
   daycolour: { key: 'Post Processing/web day colour', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true }, // the maintainer, 2026-12-23
   contact: { key: 'Post Processing/web contact shadows', on: 'true', tiers: ['mid', 'high'], igpu: false },
@@ -67,7 +67,8 @@ for (const [name, l] of Object.entries(LOOKS)) {
     }
     // deviceMemory 8 is high; the same machine with an integrated GPU is capped (omwTierGpuCap).
     assert.equal(boot('?stream').fx[name], l.tiers.includes('high'));
-    assert.equal(boot('?stream', { gl: IGPU }).fx[name], l.igpu && l.tiers.includes('high'), 'integrated GPU');
+    assert.equal(boot('?stream', { gl: IGPU }).fx[name], !!l.capped || (l.igpu && l.tiers.includes('high')), 'integrated GPU');
+    assert.equal(boot('?stream', { gl: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060)', off: ['hdr'] }).fx[name], l.tiers.includes('high'), 'a card without the float scene');
     assert.match(lib().omwFxTelemetry({ [name]: true }, 'chrome'), new RegExp(` fx=${name} `));
   });
 }
