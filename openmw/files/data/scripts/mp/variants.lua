@@ -717,7 +717,7 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                 end
                 local dead = types.Actor.isDead(v.obj)
                 if t.floored and deps.stoodUp then deps.stoodUp(v.obj, t) end -- finding 1977
-                if recorded and not dead and (not t.nextStats or now >= t.nextStats) then
+                if recorded and not dead and (not t.nextStats or now >= t.nextStats or deps.isStruck and deps.isStruck(v.obj)) then
                     local okB, bars = pcall(barsOf, v.obj)
                     if okB then
                         local fp = bars.hp.c .. '/' .. bars.mp.c .. '/' .. bars.ft.c

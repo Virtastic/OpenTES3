@@ -80,18 +80,22 @@ actors._refKeyOf = refKeyOf -- test handle
 -- carries it (`hit`) so the watchers' puppets bleed there. Consumed once, stale after 0.5 s.
 local hitPosOf, hitPosN = {}, 0
 local HIT_POS_S = 0.5
+-- Finding 2101: refKey -> true: a blow landed and nobody has been told yet. Its report does not wait for the quarter of a second
+-- between two (the fatigue of somebody in a fight always moves, and had taken the turn): 100 ms on average, 250 at worst.
+actors.struck = {}
 -- Finding 633: `by` = the record id of what an NPC struck with (nil for a player's blow). Ingmar's
 -- quest asks the draugr `HitOnMe Solvistapp` on the player's own engine, where nobody strikes it.
 -- Two blows in one report name a weapon only when both were the same NPC weapon's.
 function actors.noteHitPos(actor, x, y, z, by)
     if not (actor and type(x) == 'number' and type(y) == 'number' and type(z) == 'number') then return end
-    if hitPosN >= 2048 then hitPosOf, hitPosN, actors.lastBy = {}, 0, {} end
+    if hitPosN >= 2048 then hitPosOf, hitPosN, actors.lastBy, actors.struck = {}, 0, {}, {} end
     local key = refKeyOf(actor)
     if not hitPosOf[key] then hitPosN = hitPosN + 1 end
     by = type(by) == 'string' and by ~= '' and string.lower(string.sub(by, 1, 64)) or nil
     local prev = hitPosOf[key]
     if prev and prev.by ~= by and core.getRealTime() - prev.t <= HIT_POS_S then by = nil end
     actors.lastBy[key] = by
+    actors.struck[key] = true
     hitPosOf[key] = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5), t = core.getRealTime(), by = by }
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     print(string.format('[mp] OT3-1220 hitpos %.0f,%.0f,%.0f', hitPosOf[key].x, hitPosOf[key].y, hitPosOf[key].z)) -- s1580's contact check
@@ -114,7 +118,9 @@ actors._takeHitPos = takeHitPos -- the Lua runner's handle (OT3-1220)
 -- their own, a block and running cost it too.
 actors.punched = {} -- refKey -> when
 function actors.notePunch(obj)
-    if obj then actors.punched[refKeyOf(obj)] = core.getRealTime() end
+    if not obj then return end
+    actors.punched[refKeyOf(obj)] = core.getRealTime()
+    actors.struck[refKeyOf(obj)] = true
 end
 -- Finding 2100: the armour a blow met (`arm`), by the engine's own roll here, so that everybody hears the same piece.
 actors.ARMOUR = { lightarmor = 'Light Armor Hit', mediumarmor = 'Medium Armor Hit', heavyarmor = 'Heavy Armor Hit' }
@@ -133,7 +139,7 @@ function actors.blowNews(obj, t, body)
     t.floored = down or nil
     local key = refKeyOf(obj)
     local at = actors.punched[key]
-    actors.punched[key] = nil
+    actors.punched[key], actors.struck[key] = nil, nil
     if at and core.getRealTime() - at <= HIT_POS_S then body.pn = true end
     local met = actors.armourMet[key]
     actors.armourMet[key] = nil
@@ -1066,7 +1072,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- Poses are harmless (a dead puppet ignores them); the bars wait for the record.
         local barStamp, gearStamp, mindStamp = nil, nil, nil
         if r then barStamp, gearStamp, mindStamp = r.bars, r.gear, r.mind elseif stampOf then barStamp, gearStamp, mindStamp = stampOf(obj) end
-        if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats)
+        if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats or actors.struck[key])
             and (barStamp == nil or barStamp ~= tracked.barStamp) then
             tracked.barStamp = barStamp
             local dyn = dynSnapshot(obj)
@@ -4967,6 +4973,7 @@ function actors.init(d)
         follow = followVariant, -- OT3-271
         takeHitPos = takeHitPos, -- finding 633
         blowNews = actors.blowNews, stoodUp = actors.stoodUp, -- finding 1977
+        isStruck = function(obj) return actors.struck[refKeyOf(obj)] == true end, -- finding 2101
         lastBlowBy = actors.lastBlowBy, -- finding 639
         effectsOf = effectsDelta, applyEffects = function(obj, fx) applyScriptState(obj, { fx = fx }) end, -- finding 864
         standPose = function(orig, p, cellKey) return actors.grantPose(orig, p, cellKey) end,

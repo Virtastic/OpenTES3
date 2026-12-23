@@ -8078,7 +8078,7 @@ print('#431 a fresh holder streams no bars for a cell until the world record has
 do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('broadcastCell gates ActorStatsDynamic on cell.recorded',
-    ac:find('if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats)\n            and (barStamp == nil or barStamp ~= tracked.barStamp) then', 1, true) ~= nil)
+    ac:find('if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats or actors.struck[key])\n            and (barStamp == nil or barStamp ~= tracked.barStamp) then', 1, true) ~= nil)
   check('noteCellDeaths marks the cell recorded only after the post-load ResyncRequest',
     ac:find('if held[cellKey] and held[cellKey].resynced then held[cellKey].recorded = true end', 1, true) ~= nil)
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
@@ -19832,7 +19832,8 @@ do
   end
   local mind = { cm = { fh = 0, att = true, al = false }, ap = { t = 1, tp = 5 } }
   local hitTaker -- finding 633
-  variants.init({ takeHitPos = function(o, dropped) return hitTaker and hitTaker(o, dropped) end, ownIdFn = function() return 9 end, isHolderOf = function() return held end,
+  local struckNow -- finding 2101
+  variants.init({ isStruck = function() return struckNow end, takeHitPos = function(o, dropped) return hitTaker and hitTaker(o, dropped) end, ownIdFn = function() return 9 end, isHolderOf = function() return held end,
     playerObjOf = function(id) return id == 5 and { id = 'avatar5', isValid = function() return true end } or nil end,
     aiSettings = function(o) return (o.id ~= 'orig' and mind.ai) or { fight = 90, flee = 0, alarm = 0 } end,
     combatMemory = function(o) return o.id ~= 'orig' and mind.cm or nil end,
@@ -19966,6 +19967,22 @@ do
     check('finding 633: a copy\'s health drop says what struck it', b and b.vphase == 'K' and b.hit and b.hit.by == 'solvistapp')
     hitTaker = nil
     vh.current = vh.current + 7
+    -- Finding 2101: a blow that lands just after a report does not wait for the next turn.
+    local function told(at)
+      env.calls.events = {}
+      variants.broadcast('3,4', 5, at, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+      for _, e in ipairs(env.calls.events) do if e.name == 'ActorStatsDynamic' then return true end end
+      return false
+    end
+    told(9)
+    vh.current = vh.current - 1
+    local waits = told(9.05)
+    struckNow = true
+    local atOnce = told(9.1)
+    struckNow = nil
+    vh.current = vh.current - 1
+    check('finding 2101: a landed blow is told at once, anything else at its turn', not waits and atOnce and not told(9.15) and told(9.5))
+    vh.current = vh.current + 2
   end
   -- Finding 1374: the copy's magic goes out as the original's does.
   do
@@ -28773,11 +28790,19 @@ do
   local s1, s2 = news(foe, t).blk, news(foe, t).blk
   check('finding 1978: a block since the last report goes with it, once', s1 == 'Heavy Armor Hit' and s2 == nil, tostring(s1) .. ' ' .. tostring(s2))
   env.mp.takeBlock = nil
+  -- Finding 2101: a blow or a punch asks for a report at once, and the report takes the asking away.
+  if actors.struck then
+    actors.noteHitPos(foe, 1, 2, 3)
+    local one = actors.struck['o:foe']; news(foe, t)
+    local gone = actors.struck['o:foe']; actors.notePunch(foe)
+    check('finding 2101: whoever was struck is reported without waiting, once', one == true and gone == nil and actors.struck['o:foe'] == true)
+  else check('finding 2101: whoever was struck is reported without waiting, once', false) end
   env.mp.isFloored = nil
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('finding 1977: the bar report carries it, the pose loop watches for the standing up, the page hands it on',
     src:find('withAddr(actors.blowNews(obj, tracked, {', 1, true) ~= nil
     and src:find('if tracked.floored then actors.stoodUp(obj, tracked) end', 1, true) ~= nil and src:find('kd = data.kd', 1, true) ~= nil)
+  check('finding 2101: the loop asks for it', src:find('now >= tracked.nextStats or actors.struck[key])', 1, true) ~= nil)
   check('finding 1978: the page raises the shield of the copy',
     src:find("obj:sendEvent('MP_Blocked', { snd = data.blk })", 1, true) ~= nil)
   local cb = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
