@@ -86,3 +86,19 @@ test('1944: a letter stays in its window: a long word breaks, the subject is sho
   assert.equal(css('#omw-social .content')['overflow-wrap'], 'break-word');
   assert.equal(css('#omw-social .card[data-mail] .nm')['white-space'], 'normal');
 });
+
+test('1945: Escape answers "Delete this character?" with no', opts, () => {
+  const page = read('launcher.html'), at = page.indexOf('function confirmDelete(c){'), code = page.slice(at, page.indexOf('async function load()', at));
+  const el = () => ({ classList: { on: false, add() { this.on = true; }, remove() { this.on = false; } }, focus() {}, textContent: '', className: '', disabled: false, onclick: null as null | ((e: unknown) => void) });
+  const els: Record<string, ReturnType<typeof el>> = {}, $ = (id: string) => (els[id] ??= el());
+  const keys = new Set<(e: { key: string }) => void>();
+  const doc = { addEventListener: (_: string, f: never) => keys.add(f), removeEventListener: (_: string, f: never) => keys.delete(f) };
+  const open = new Function('$', 'document', `${code}; return confirmDelete;`)($, doc) as (c: { name: string; id: string }) => void;
+  const key = (k: string) => [...keys].forEach((f) => f({ key: k }));
+  open({ name: 'Ann', id: '1' });
+  key('a'); assert.ok($('cd-bd').classList.on);
+  key('Escape'); assert.ok(!$('cd-bd').classList.on, 'closed, nothing deleted');
+  open({ name: 'Bob', id: '2' });
+  $('cd-bd').onclick!({ target: $('cd-bd') }); assert.ok(!$('cd-bd').classList.on, 'a click beside it too');
+  assert.equal(keys.size, 0, 'and it stops listening');
+});

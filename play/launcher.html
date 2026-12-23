@@ -703,8 +703,12 @@
        $('cd-name').textContent = c.name;
        cnote.textContent = ''; cnote.className = 'note';
        ok.disabled = false;
-       const close = () => { cbd.classList.remove('show'); ok.onclick = null; cancel.onclick = null; };
+       const esc = (e) => { if (e.key === 'Escape') close(); };
+       const close = () => { cbd.classList.remove('show'); document.removeEventListener('keydown', esc); ok.onclick = null; cancel.onclick = null; };
        cancel.onclick = close;
+       // Finding 1945: Escape and a click beside the box are "no", as in the other boxes here.
+       cbd.onclick = (e) => { if (e.target === cbd) close(); };
+       document.addEventListener('keydown', esc);
        ok.onclick = async () => {
          ok.disabled = true; cnote.textContent = 'Deleting…'; cnote.className = 'note muted';
          let r;
