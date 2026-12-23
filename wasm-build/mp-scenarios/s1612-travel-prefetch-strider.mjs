@@ -29,6 +29,7 @@ import { num, writeResult } from './_measure.mjs';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { draftMissing } from './_draft.mjs';
 import { cellOf, dist, give, poseOf } from './_journey.mjs';
+import { clickGui, travelRow } from './_guiclick.mjs';
 
 export const CARAVANER = 'darvame hleran', PURSE = 200; // Seyda Neen's silt strider
 export const PASSES = ['pf', 'nopf'];
@@ -95,13 +96,9 @@ async function onePass(ctx, pass) {
         await c.waitFor(`window.omw.state.uiMode === 'Travel'`, 15_000, `${pass}: the Travel window reopened`);
         await ctx.sleep(600);
       }
-      const at = await c.eval(`(function(){ var c = document.getElementById('canvas'), r = c.getBoundingClientRect();
-        var sx = r.width / c.width, sy = r.height / c.height;
-        var top = (c.height - 250) / 2, y = top + 40 + ${attempt} * 5;
-        return { x: r.left + (c.width / 2) * sx, y: r.top + y * sy }; })()`);
       await c.eval(`document.getElementById('canvas').focus()`);
       await c.eval(SCREEN_WATCH);
-      await c.clickAt(at.x, at.y);
+      await clickGui(c, travelRow(attempt));
       await ctx.sleep(2_500);
       const p = await poseOf(c);
       if ((await cellOf(c)) !== cell0 || (p && dist(p, pose0) > 4096)) travelled = true;

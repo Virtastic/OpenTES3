@@ -31,7 +31,7 @@ test('s1612: one scenario of that id; window, dwell, click, T0 line, verdict on 
   srcMatch(s, /T0 not in this build/);
   const pass = s.slice(s.indexOf('async function onePass'));
   const at = (x: string) => pass.indexOf(x);
-  const order = [at('svc:open:Travel'), at('DWELL_S * 1000'), at('clickAt('), at('cellLoadsOf('), at('StreamFS.missLog(')];
+  const order = [at('svc:open:Travel'), at('DWELL_S * 1000'), at('clickGui('), at('cellLoadsOf('), at('StreamFS.missLog(')];
   assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1]!)), `out of order: ${order}`);
   srcMatch(s.slice(s.indexOf('export default async function run')), /p\.pass === 'pf'[\s\S]*verdict\(pf\)/);
 });

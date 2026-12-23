@@ -39,6 +39,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { RETAIL } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
+import { EXIT_YES, clickExit, clickGui } from './_guiclick.mjs';
 
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 26 * 60_000;
@@ -57,7 +58,6 @@ export const CLAIMS = {
 const STEP = 60_000, BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Warehouse' };
 export const CAP_MS = 180_000, IN_TIME_MS = 150_000, SILENT_NTH = 10, HOLD_MS = 45_000, COVER_MS = 700;
 const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
-const EXIT_BUTTON = [0.49, 0.68], CONFIRM_YES = [0.455, 0.54]; // s174: the menu's own widgets at 640x360
 
 // ---------------------------------------------------------------- the judges: what was seen, in; an error, out
 export const JUDGE = {
@@ -333,11 +333,10 @@ export default async function run(ctx) {
       const shot = (n) => b.screenshot(`/repo/wasm-build/harness-out/s2147-exit-${n}.png`).catch(() => {});
       ctx.log(`the menu: uiMode ${await state(b, 'uiMode').catch(() => '?')}`);
       await shot('menu');
-      ctx.log(`Exit at ${JSON.stringify(await b.clickCanvas(...EXIT_BUTTON))}`);
-      await ctx.sleep(1_500);
+      ctx.log(`Exit at ${JSON.stringify(await clickExit(b).catch(async (e) => { await shot('covered'); throw e; }))}`);
       await shot('asked');
       const gone = () => b.eval("!/index\\.html/.test(location.pathname)").catch(() => false);
-      for (let i = 0; i < 4 && !await gone(); i++) { await b.clickCanvas(...CONFIRM_YES).catch(() => {}); await ctx.sleep(4_000); }
+      for (let i = 0; i < 4 && !await gone(); i++) { await clickGui(b, EXIT_YES).catch(() => {}); await ctx.sleep(4_000); }
       await b.waitFor("!/index\\.html/.test(location.pathname) && document.readyState === 'complete'", 30_000, 'the character screen').catch(() => {});
       if (!await gone()) await shot('stayed');
       const h = await b.cdp('Page.getNavigationHistory'), kept = await b.eval("localStorage.getItem('s2147.kept')");

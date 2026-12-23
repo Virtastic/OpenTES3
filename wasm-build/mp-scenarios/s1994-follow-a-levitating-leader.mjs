@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, partyUp } from './_phase.mjs';
 import { GOLD, STEP, LONG, drinkLevitation, cellOf, countOf, countUntil, dist, mirror, poseOf } from './_journey.mjs';
+import { clickGui, travelRow } from './_guiclick.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -50,11 +51,8 @@ async function strider(ctx, a) {
       assert.notEqual(await a.eval('window.omw.state.barterGold'), 'no-npc', `no living ${CARAVANER} near the leader`);
       await ctx.sleep(600);
     }
-    const at = await a.eval(`(function(){ var c = document.getElementById('canvas'), r = c.getBoundingClientRect();
-      var top = (c.height - 250) / 2, y = top + 40 + ${i} * 5;
-      return { x: r.left + r.width / 2, y: r.top + y * r.height / c.height }; })()`);
     await a.eval(`document.getElementById('canvas').focus()`);
-    await a.clickAt(at.x, at.y);
+    await clickGui(a, travelRow(i));
     await ctx.sleep(2_500);
     const p = await poseOf(a);
     if ((await cellOf(a)) !== cell0 || (p && dist(p, pose0) > 4096)) return;
