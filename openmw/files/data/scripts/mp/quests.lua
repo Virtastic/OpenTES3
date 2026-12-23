@@ -1009,6 +1009,7 @@ end
 -- rarely the object's.
 local HELD_WATCH_POLL = 1.0
 local heldScanAt = 0
+local heldDone -- finding 1034: the cells this round has looked through; nil between two rounds
 -- Arm an open-ended watch on every scripted, addressable object in `cell` not already watched.
 local function armCellWatches(cell, now, poll, dialogue)
     local cellKey = cellKeyOf(cell)
@@ -1034,9 +1035,25 @@ local function armCellWatches(cell, now, poll, dialogue)
 end
 
 local function armHeldWatches(now)
-    if now < heldScanAt or not (mp.isSystem()) or not deps.heldCellsFn then return end
-    heldScanAt = now + SCRIPTED_SCAN_INTERVAL
-    for _, cell in ipairs(deps.heldCellsFn()) do armCellWatches(cell, now, HELD_WATCH_POLL) end
+    if not (mp.isSystem()) or not deps.heldCellsFn or (heldDone == nil and now < heldScanAt) then return end
+    if heldDone == nil then
+        heldDone = {}
+        heldScanAt = now + SCRIPTED_SCAN_INTERVAL
+    end
+    -- Finding 1034: every object of every held cell in one frame (72 cells, some 10,000 objects) made the whole world stop for
+    -- it each five seconds. Eight cells a frame. Asked anew each time: a cell released meanwhile would be loaded again.
+    local cells = deps.heldCellsFn()
+    local left = math.max(8, math.ceil(#cells / 40))
+    for _, cell in ipairs(cells) do
+        local key = cellKeyOf(cell) or ''
+        if not heldDone[key] then
+            if left == 0 then return end
+            left = left - 1
+            heldDone[key] = true
+            armCellWatches(cell, now, HELD_WATCH_POLL)
+        end
+    end
+    heldDone = nil
 end
 
 -- OT3-153: A CLIENT-CLASS SCRIPT'S LOCALS ARE THIS CHARACTER'S, AND THEY MOVE ON THEIR OWN. Only

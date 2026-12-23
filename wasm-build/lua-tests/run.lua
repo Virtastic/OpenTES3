@@ -5477,6 +5477,48 @@ do
     c:find('if (pending.mKind == "aidone" && pending.mRef == note.mRef)', 1, true) ~= nil)
 end
 
+print('OT3-1063 finding 1034: the look for scripted objects in 72 held cells is spread over some frames')
+do
+  local held, scans = {}, {}
+  for i = 1, 72 do held[i] = { key = 'c' .. i } end
+  local isSystem = true
+  local names = { SCRIPTED_SCAN_INTERVAL = 5, HELD_WATCH_POLL = 1, mp = { isSystem = function() return isSystem end },
+    deps = { heldCellsFn = function() return held end }, cellKeyOf = function(c) return c.key end,
+    armCellWatches = function(c) scans[#scans + 1] = c.key; if c.bad then error('boom') end end }
+  local src = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
+  local from = src:find('local function armHeldWatches(now)\n', 1, true)
+  local to = src:find('\n-- OT3-153: A CLIENT-CLASS SCRIPT', from, true)
+  local chunk = loadstring(src:sub((src:find('local heldScanAt = 0\n', 1, true)), (src:find('\n-- Arm an open-ended watch', 1, true)))
+    .. src:sub(from, to) .. '\nreturn armHeldWatches')
+  setfenv(chunk, setmetatable(names, { __index = _G }))
+  local arm = chunk()
+  local most, frames = 0, 0
+  for f = 0, 99 do -- five seconds at 20 frames
+    local before = #scans
+    arm(100 + f * 0.05)
+    most = math.max(most, #scans - before)
+    if #scans > before then frames = frames + 1 end
+  end
+  local seen, twice = {}, false
+  for _, k in ipairs(scans) do twice = twice or seen[k] == true; seen[k] = true end
+  check('no frame looks through more than 8 cells', most <= 8 and frames == 9, most .. ' in ' .. frames .. ' frames')
+  check('...every cell once in five seconds', #scans == 72 and not twice, tostring(#scans))
+  scans = {}
+  for f = 0, 99 do arm(105 + f * 0.05) end
+  check('...and again in the next five', #scans == 72, tostring(#scans))
+  scans = {}
+  arm(110)
+  table.remove(held, 72); table.remove(held, 71) -- released in the middle of a round: not looked into (that would load it)
+  held[70].bad = true
+  for f = 1, 99 do pcall(arm, 110 + f * 0.05) end
+  local gone = false
+  for _, k in ipairs(scans) do gone = gone or k == 'c71' or k == 'c72' end
+  check('a cell released meanwhile is left alone, one that throws does not stop the round', #scans == 70 and not gone, tostring(#scans))
+  isSystem, scans = false, {}
+  arm(200)
+  check('a page does none of it', #scans == 0)
+end
+
 print('#414 armHeldWatches probes script.variables with pairs, never next')
 do
   local q = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
