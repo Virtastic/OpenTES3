@@ -2764,9 +2764,9 @@ local script = {
                 -- A corpse waiting out its death keeps an empty bar (no living sliver under the notice).
                 local hpNow = d.health(self).current
                 d.health(self).current = (okd and isDead == true) and (waitingDeath and 0 or data.hp.c)
-                    or identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())
+                    or identity.shownBar('hp', identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime()), hpNow, core.getRealTime())
                 identity.wroteBar(d.health(self).current)
-                if mpB then d.magicka(self).current = mpB.c end
+                if mpB then d.magicka(self).current = identity.shownBar('mp', mpB.c, d.magicka(self).current, core.getRealTime()) end -- finding 1924
                 if ftB then d.fatigue(self).current = ftB.c end
             end)
         end,

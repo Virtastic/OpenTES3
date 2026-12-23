@@ -520,10 +520,38 @@ function identity.notePeerBars(hp, mpv, ft, bases)
     local v = { hp = hp, mp = mpv, ft = ft }
     for k, t in pairs(tracked) do
         if v[k] ~= nil then
+            t.before = t.peer -- finding 1924
             t.peer = v[k]
             t.prev = v[k] -- a report's own write is neither a local gain nor a loss
         end
     end
+end
+-- Finding 1924: WHAT WE SPENT OR DRANK STAYS ON THE BAR UNTIL THE SIMULATOR HAS HEARD OF IT. A report made before our claim
+-- arrived put the bar back: a cast's magicka was there again for the claim's step and the way there and back (a second at 500 ms),
+-- and paid for one more spell; a potion's health went and came again. `t.own` = our changes already claimed, `t.delta` the one
+-- not claimed yet. A move of the peer's bar the same way is a claim that landed and is taken off, oldest first; what is left
+-- after OWN_HOLD_S was refused, and the report rules. Written between the report and the bar as it stands, never past either.
+local OWN_HOLD_S = 2 -- as SCRIPT_LOSS_HOLD_S
+function identity.shownBar(k, report, localNow, now)
+    local t = tracked[k]
+    if not t or type(report) ~= 'number' or type(localNow) ~= 'number' or (k == 'hp' and report <= 0) then return report end
+    local own = t.own or {}
+    local moved = (t.peer or report) - (t.before or t.peer or report)
+    local held = t.delta
+    while own[1] and now - own[1].at > OWN_HOLD_S do table.remove(own, 1) end
+    while own[1] and moved * own[1].n > 0 do
+        local take = math.min(math.abs(moved), math.abs(own[1].n)) * (moved > 0 and 1 or -1)
+        own[1].n, moved = own[1].n - take, moved - take
+        if math.abs(own[1].n) >= 0.6 then break end -- the server's rounding is no rest
+        table.remove(own, 1)
+    end
+    t.before = t.peer -- one report's move is counted once
+    for _, e in ipairs(own) do held = held + e.n end
+    local v = report
+    if held > 0 then v = math.max(report, math.min(localNow, report + held))
+    elseif held < 0 then v = math.min(report, math.max(localNow, report + held)) end
+    t.prev = v -- measured already: neither a gain nor a spend
+    return v
 end
 -- OT3-532: a stand-up this engine did on the peer's word (resurrect, then the peer's bar): the
 -- resurrect's refill to the base is not a heal of ours. The measurement restarts from whatever
@@ -536,7 +564,7 @@ end
 -- forgets any gain banked before the death: it belonged to a body that is gone.
 function identity.rebaseBars(skip)
     for _, t in pairs(tracked) do
-        t.prev = nil
+        t.prev, t.own = nil, nil
         restHeal.n = 0 -- finding 984: that healing was the last body's
         if skip then t.skip = skip; t.skipUntil = core.getRealTime() + 0.3; t.delta = 0 end -- two reads AND past this frame
     end
@@ -1485,6 +1513,10 @@ function identity.tick(now)
                         claim[k] = { c = math.min(dyn[k].b, math.floor(math.max(0, t.peer + t.delta) + 0.5)), b = dyn[k].b,
                             d = math.floor(t.delta * 10 + 0.5) / 10 }
                         any = true
+                        if math.abs(t.delta) > 0.5 then -- finding 1924: on its way
+                            t.own = t.own or {}
+                            t.own[#t.own + 1] = { n = t.delta, at = core.getRealTime() }
+                        end
                     end
                     t.baseSaid = dyn[k].b
                     t.delta = 0

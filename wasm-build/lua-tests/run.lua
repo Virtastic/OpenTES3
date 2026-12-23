@@ -1125,6 +1125,68 @@ do
   rawset(ui, 'UI', old)
 end
 
+-- Finding 1924: over a slow line a report made before our claim got there put spent magicka back on the bar (and it paid for
+-- another spell), and took a potion's health off again. The real identity.lua against a server and a simulator of the sums.
+print('identity.lua -- what we spent or drank stays on the bar until the simulator has heard of it (finding 1924)')
+do
+  -- o: lag (one way), hp/mp start, act(t, health, magicka) once a frame, hits = { {at, n} }, refuse = the server drops claims
+  local function live(o)
+    fresh()
+    local env = stubs.install({})
+    local identity = require('scripts.mp.identity')
+    identity.markBaselineReady()
+    local H, M = env.dyn.health, env.dyn.magicka
+    H.base, H.current, M.base, M.current = 100, o.hp or 100, 100, o.mp or 100
+    local sim, up, down, seen, lastRep = { hp = H.current, mp = M.current }, {}, {}, 0, -1
+    local worst, function_, last = { hp = 0, mp = 0 }, o.act, nil
+    local t = 0
+    while t < (o.secs or 6) do
+      while up[1] and up[1].at <= t do
+        local b = table.remove(up, 1).body
+        for _, k in ipairs({ 'hp', 'mp' }) do if b[k] and b[k].d and not o.refuse then sim[k] = math.max(0, math.min(100, sim[k] + b[k].d)) end end
+      end
+      for _, h in ipairs(o.hits or {}) do if not h.done and t >= h[1] then h.done = true; sim.hp = sim.hp - h[2] end end
+      if t - lastRep >= 0.25 then lastRep = t; down[#down + 1] = { at = t + o.lag, hp = sim.hp, mp = sim.mp } end
+      while down[1] and down[1].at <= t do
+        local r = table.remove(down, 1)
+        identity.notePeerBars(r.hp, r.mp, 100, { hp = 100, mp = 100 })
+        local show = identity.shownBar or function(_, v) return v end -- MP_SelfStats
+        H.current = show('hp', identity.heldBar('hp', r.hp, H.current, t), H.current, t)
+        M.current = show('mp', r.mp, M.current, t)
+      end
+      if t > 1 and function_ then function_(t, H, M) end
+      env.calls.events = {}
+      identity.tick(t)
+      for _, b in ipairs(dynEvents(env.calls)) do up[#up + 1] = { at = t + o.lag, body = b } end
+      if o.each then o.each(t, H.current, M.current, sim) end
+      env.advance(1 / 30); t = t + 1 / 30
+    end
+    return H.current, M.current, sim
+  end
+  for _, lag in ipairs({ 0.05, 0.125, 0.25 }) do
+    local name = string.format('%.0f ms there and back', lag * 2000)
+    -- A spell of 50 from a bar of 60, and the key held for another: it must not be paid by magicka that is spent.
+    local casts, at, back = 0, 0, 0
+    local _, m, sim = live({ lag = lag, mp = 60, act = function(t, _, M)
+      if casts > 0 and M.current > 10.5 then back = back + 1 end
+      if M.current >= 50 and t - at > 0.5 then casts, at, M.current = casts + 1, t, M.current - 50 end
+    end })
+    check('finding 1924: ' .. name .. ': magicka for one spell casts one', casts == 1 and back == 0 and math.abs(m - 10) < 1 and math.abs(sim.mp - 10) < 1,
+      string.format('%d casts, %d frames with it back, %.0f / %.0f', casts, back, m, sim.mp))
+    -- A potion of 30 at once from 50, and a blow of 20 while the word of it is on its way: the blow shows, the healing stays.
+    local drunk, low = false, 200
+    local h
+    h, _, sim = live({ lag = lag, hp = 50, hits = { { 1.1, 20 } }, act = function(_, H) if not drunk then drunk = true; H.current = 80 end end,
+      each = function(t, H) if drunk then low = math.min(low, H) end end })
+    check('finding 1924: ' .. name .. ': a potion heals once and a blow meanwhile shows', low >= 59 and math.abs(h - 60) < 1 and math.abs(sim.hp - 60) < 1,
+      string.format('lowest %.0f, end %.0f / %.0f', low, h, sim.hp))
+    -- What the server refuses goes after the hold.
+    drunk = false
+    h = live({ lag = lag, hp = 50, refuse = true, act = function(_, H) if not drunk then drunk = true; H.current = 80 end end })
+    check('finding 1924: ' .. name .. ': a heal the server refused is gone after the hold', math.abs(h - 50) < 1, tostring(h))
+  end
+end
+
 -- OT3-1063 finding 1701: THE HOURS A TRAINER, A STRIDER OR A CELL TAKES REST THE PLAYER, and the window's own
 -- engine code gives the fatigue back (trainingwindow.cpp rest(2), travelwindow.cpp, jailscreen.cpp). Only the
 -- Rest window's was claimed: the simulator's next report, a quarter of a second later, took it off again.
@@ -11525,7 +11587,7 @@ do
   check('OT3-1031: a non-lethal health loss is shown locally too', se:find('if (index == 0 && after > 0.f)', 1, true) ~= nil
     and se:find('MWMP::recordSelfScriptLossShown(index, loss);', 1, true) ~= nil)
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
-  check('OT3-1031: MP_SelfStats writes the held health bar', pl:find("or identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())", 1, true) ~= nil)
+  check('OT3-1031: MP_SelfStats writes the held health bar', pl:find("identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())", 1, true) ~= nil)
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   check('mp.takeSelfScriptLoss is bound', lb:find('api["takeSelfScriptLoss"]', 1, true) ~= nil)
   check('mp.takeSelfScriptLossShown is bound (OT3-1031)', lb:find('api["takeSelfScriptLossShown"]', 1, true) ~= nil)
@@ -22053,7 +22115,7 @@ do
   check('wired: standUpTick runs every frame and rebases the bar tracker',
     pl:find("step('standUpTick', standUpTick)", 1, true) ~= nil and pl:find('identity.rebaseBars()', 1, true) ~= nil)
   local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
-  check('identity.rebaseBars forgets prev and banks nothing', id:find('function identity.rebaseBars(skip)\n    for _, t in pairs(tracked) do\n        t.prev = nil', 1, true) ~= nil)
+  check('identity.rebaseBars forgets prev and banks nothing', id:find('function identity.rebaseBars(skip)\n    for _, t in pairs(tracked) do\n        t.prev, t.own = nil, nil', 1, true) ~= nil)
   package.loaded['scripts.mp.downed'] = nil
 end
 
