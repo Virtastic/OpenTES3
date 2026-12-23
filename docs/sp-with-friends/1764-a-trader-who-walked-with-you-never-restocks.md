@@ -11,7 +11,8 @@
 - **Not affected:** the purse, which returns after a day on the player's own clock. A hired companion gets nothing new from this: none of them has goods
   marked as returning.
 - **Fix (OT3-3329):** the pack remembers which goods return, by the same rule as the shared shelf, and fills up the shortfall a day of world
-  time later, when it is opened. The friends on the same walk and the body on the simulator are told. What a player gave the NPC stays. A pack
+  time later, when it is opened. The friends on the same walk are told, and
+  the body on the simulator while the NPC still walks (as for everything else put into or taken from the pack). What a player gave the NPC stays. A pack
   made by an earlier build does not know its returning goods and stays as it is.
 - **Proof:** `server/test/packrestock1764.test.ts`, red before; the companion, escort and trader tests beside it. Real server, not played.
 - **Ships with:** a peer image build (server only). The live build (8093645c) has no such packs, so it does not have the fault.
