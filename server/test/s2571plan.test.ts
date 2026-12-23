@@ -14,6 +14,7 @@ type Row = { t: number; x: number; y: number };
 type Made = { who: string; group: string; t: number };
 interface Plan {
   finishedOf(made: Made[], from: number, end: number): Record<string, { begun: number; finished: number }>;
+  strollers(w: { made: Made[]; places: Record<string, Row[]> }): string[];
   dancesOf(made: Made[], from: number): Record<string, number>; judgeDances(n: Record<string, number>): void;
   farOf: (places: Record<string, Row[]>) => Record<string, number>; judgeStill: (on: Record<string, number>, off: Record<string, number>) => void;
   gestureOf(line: string): { who: string; group: string } | null; walked(rows: Row[]): boolean; judge4(made: Made[], places: Record<string, Row[]>): Made[];
@@ -44,6 +45,15 @@ test('s2571: a gesture in the middle of a walk is found, one after 0.3 s of stan
   // Stands for 0.35 s in the middle of a walk, wherever the half seconds fall.
   for (let s = 2000; s < 2500; s += 50) assert.equal(judge4(g(s + 320), { snorri: at(s, 6000, s + 350) }).length, 0, `stood from ${s}`);
   assert.equal(judge4(g(3100), {}).length, 0, 'nobody known by that name');
+});
+
+test('s2571: the street counts somebody who walked and made a gesture, and no guard', { skip: gone }, async () => {
+  const { strollers, judge4 } = await plan();
+  const way: Row[] = Array.from({ length: 9 }, (_, i) => ({ t: i * 500, x: i * 50, y: 0 })), still = way.map((r) => ({ ...r, x: 0 }));
+  const g = (who: string): Made => ({ who, group: 'idle2', t: 1_700 });
+  const places = { fargoth: way, elone: way, 'imperial guard': way, 'vodunius nuccius': still };
+  assert.deepEqual(strollers({ made: [g('fargoth'), g('imperial guard'), g('vodunius nuccius')], places }), ['fargoth']);
+  assert.deepEqual(judge4([g('fargoth'), g('imperial guard')], places).map((m) => m.who), ['fargoth']);
 });
 
 test('s2571: who moves is named, and whether the gesture or the simulator did it', { skip: gone }, async () => {

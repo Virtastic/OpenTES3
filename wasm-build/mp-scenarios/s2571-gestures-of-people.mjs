@@ -8,7 +8,8 @@
 //   VERDICT 2  NOBODY IS CARRIED OFF: who stands still by their record is where they were, and no copy was put back. The line says whether
 //              they move with the switch off as well: then it is the simulator that moves them.
 //   VERDICT 3  NOT WHILE TALKING: Desele begins none in the 20 s A talks with her, while others go on.
-//   VERDICT 4  NOT WHILE WALKING: nobody begins one in the middle of a walk (judge4). Watched until somebody walked.
+//   VERDICT 4  NOT WHILE WALKING: nobody begins one in the middle of a walk (judge4). On the street of Seyda Neen, before the house, until
+//              somebody both walked and made a gesture: in the house every way is one or two steps, too short for places twice a second.
 //   VERDICT 5  NOT WHILE FIGHTING: Daric Bielle, struck once, fights A (the peer's "aggro target" line) and begins none.
 //   VERDICT 6  THE SWITCH: with ?idlegestures=0 (what "idlegestures" on the server's [fx] off list does) nobody begins any,
 //              and the same people stand there. Judged only when 1 saw gestures: else the engine may just not say them.
@@ -19,7 +20,7 @@
 // a blow ends one at once is held by server/test/puppetgesture.test.ts). Three pictures of the stage are written for the eye:
 // wasm-build/harness-out/s2571/on-1.png to on-3.png, two seconds apart.
 // SEAMS (logged): PositionCell into the house, toughen, one blow by hitn:.
-// IMAGES: engine with 0d85cd789 and TEST_HOOKS=1. Retail data, managed peer. Two clients, one after the other; 8 to 12 minutes.
+// IMAGES: engine with 0d85cd789 and TEST_HOOKS=1. Retail data, managed peer. Two clients, one after the other; 9 to 13 minutes.
 // Pinned to the retail master by server/test/s2571plan.test.ts. First run 60271e3a: 1 3 5 6 PASS.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -41,7 +42,7 @@ export const TALKS = 'helviane desele', FIGHTS = 'daric bielle';
 /** Who has no way to walk in their record (wander distance 0), and who has. */
 export const STILL = [...DANCERS, TALKS, FIGHTS, 'khinjarsi'], WALKERS = ['snorri', 'muvis moran', 'tirnur thirano'];
 export const PEOPLE = 5, GROUPS = 3;
-const WATCH_MS = 120_000, WALK_WAIT_MS = 300_000, OFF_MS = 90_000, TALK_MS = 20_000, FIGHT_MS = 12_000, DRIFT = 40;
+const WATCH_MS = 120_000, TOWN_MS = 60_000, TOWN_MAX_MS = 240_000, OFF_MS = 90_000, TALK_MS = 20_000, FIGHT_MS = 12_000, DRIFT = 40;
 const OUT = join(dirname(dirname(fileURLToPath(import.meta.url))), 'harness-out', 's2571');
 
 /** One line of the engine's: { who, group }, or null. */
@@ -62,10 +63,14 @@ export const walked = (rows) => legs(rows).some((l, i, all) => l.full && all[i +
  *  asks for 0.3 s of standing first, which would show as a short step in one of the three. */
 export function judge4(made, places) {
   return made.filter((g) => {
+    if (/guard/.test(g.who)) return false;
     const all = legs(places[g.who] ?? []), i = all.findIndex((l) => l.from <= g.t && g.t < l.to);
     return i > 0 && all[i - 1].full && all[i].full && all[i + 1]?.full === true;
   });
 }
+
+/** Who both walked and made a gesture in a watch. Guards share one record, and the page keeps one place a record: they are left out. */
+export const strollers = ({ made, places }) => Object.keys(places).filter((who) => !/guard/.test(who) && walked(places[who]) && made.some((g) => g.who === who));
 
 const probe = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 
@@ -73,6 +78,9 @@ async function enter(ctx, name, query) {
   const c = await ctx.launchClient(name, query, BOOT);
   await c.waitFor('window.omw.state.state === "Joined"', 300_000, 'joined');
   await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'settled');
+  return c;
+}
+async function intoHouse(ctx, c, name) {
   ctx.log(`SEAM (${name}): into Desele's house by PositionCell`);
   await c.cmd(`mwscript:fargoth:Player->PositionCell ${AT.join(' ')} 90 ${JSON.stringify(CELL)}`);
   await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(CELL.toLowerCase())}`, 60_000, "in Desele's house");
@@ -145,15 +153,27 @@ export default async function run(ctx) {
   await v.play(async () => {
     // The plain house first: the fight at the end leaves nobody standing about.
     const off = await v.need('the house with the switch off', async () => {
-      const c = await enter(ctx, 'plain', '&idlegestures=0');
+      const c = await intoHouse(ctx, await enter(ctx, 'plain', '&idlegestures=0'), 'plain');
       const s = await watch(ctx, c, lasts(OFF_MS));
       ctx.log(`  switch off, ${OFF_MS / 1000} s: ${tally(s.made)}`);
       await c.close();
       return s;
     });
-    const a = await v.need('the house with the gestures', () => enter(ctx, 'gestures', ''));
+    const a = await v.need('the join with the gestures', () => enter(ctx, 'gestures', ''));
+    // --- people who walk: the start of the game, Seyda Neen, where they have room to. In the house every way is one or two steps.
+    const town = await v.need('the street', async () => {
+      const s = await watch(ctx, a, (w) => (lasts(TOWN_MS)(w) && strollers(w).length > 0) || lasts(TOWN_MAX_MS)(w));
+      ctx.log(`  on the street, ${Math.round((Date.now() - s.from) / 1000)} s: walked and made a gesture: ${strollers(s).join(', ') || 'nobody'}; ${tally(s.made)}`);
+      return s;
+    });
+    if (!strollers(town).length) v.skip(4, `nobody on the street both walked and made a gesture in ${TOWN_MAX_MS / 1000} s`);
+    else await v.beat([4], 'the walkers', () => {
+      const bad = judge4(town.made, town.places);
+      assert.equal(bad.length, 0, `begun in the middle of a walk: ${tally(bad)}`);
+    });
+    await v.need('the house with the gestures', () => intoHouse(ctx, a, 'gestures'));
     const on = await v.need('the watch', async () => {
-      const s = await watch(ctx, a, (w) => lasts(WATCH_MS)(w) && (WALKERS.some((p) => walked(w.places[p] ?? [])) || lasts(WALK_WAIT_MS)(w)));
+      const s = await watch(ctx, a, lasts(WATCH_MS));
       ctx.log(`  switch on, ${Math.round((Date.now() - s.from) / 1000)} s: ${tally(s.made)}`);
       return s;
     });
@@ -167,7 +187,7 @@ export default async function run(ctx) {
     if (on.made.length === 0) v.skip(6, 'no gesture was said with the switch on either: does this engine have test hooks?');
     else await v.beat([6], 'switched off', () => assert.equal(off.made.length, 0, `begun with the switch off: ${tally(off.made)}`));
 
-    if (on.made.length === 0) for (const n of [2, 3, 4, 5, 7]) v.skip(n, 'nobody made a gesture at all');
+    if (on.made.length === 0) for (const n of [2, 3, 5, 7]) v.skip(n, 'nobody made a gesture at all');
     else {
       await v.beat([7], 'the dances', () => { const n = dancesOf(on.made, on.from); ctx.log(`  dances in ${DANCE_MS / 1000} s: ${Object.entries(finishedOf(on.made, on.from, on.end)).map(([d, k]) => `${d} begun ${k.begun} finished ${k.finished}`).join(', ')}`); judgeDances(n); });
       await v.beat([2], 'where they stand', () => {
@@ -178,11 +198,8 @@ export default async function run(ctx) {
         assert.deepEqual(on.snaps.filter((l) => STILL.some((w) => l.toLowerCase().includes(w))).slice(0, 3), [], 'somebody who stands still was put back into place');
         if (on.snaps.length) ctx.log(`  walkers put back into place: ${on.snaps.length}`);
       });
-      if (!WALKERS.some((p) => walked(on.places[p] ?? []))) v.skip(4, `nobody walked in ${WALK_WAIT_MS / 1000} s`);
-      else await v.beat([4], 'the walkers', () => {
-        const bad = judge4(on.made, on.places);
-        assert.equal(bad.length, 0, `begun in the middle of a walk: ${tally(bad)}`);
-      });
+      // No verdict: the guests who may walk 128 units have one path point in reach or none. Do they move at all?
+      for (const who of WALKERS) ctx.log(`  the way of ${who} (may walk), on: ${wayOf(on.places[who])}`);
 
       mkdirSync(OUT, { recursive: true });
       await a.dismissTour(3_000).catch(() => {}); // the panel of the first login covers the people
