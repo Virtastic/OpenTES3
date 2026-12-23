@@ -420,6 +420,8 @@ end
 objects.relocate = relocate
 -- Finding 1460: a body a cell state held off at home is in our world after all: its copy walks in (actors.lua).
 function objects.showBody(obj) applyEnabled(obj, true) end
+-- Finding 2157: told to switch on, and not on yet: the engine does it after this frame's events (actors.standsHere).
+function objects.comesOn(obj) return enablePending[obj.id] ~= nil and enablePending[obj.id].want == true end
 
 -- Finding 773: IT STANDS AT HOME AGAIN. The world we see changed (we left the party whose leader's quest had
 -- brought it here, or lost the leader) or a quest took the move back. The object went back to its place only at

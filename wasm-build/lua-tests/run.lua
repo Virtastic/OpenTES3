@@ -2790,6 +2790,25 @@ do
     order2001.n == 1 and order2001.stats ~= nil and order2001.said > order2001.stats and so.heldCount() == 0,
     tostring(order2001.stats) .. '/' .. tostring(order2001.said) .. '/' .. so.heldCount())
   check('finding 2001: ...and to one the server had said nothing about', (got(fresh1, 'MP_ScriptOrderSelf') or {}).kind == 'aisetting')
+  do -- Finding 2157: the word to switch somebody on and an order for them come in one batch; the engine switches after it.
+    local on, asked, up = false, nil, false
+    local late = npc('late', 95)
+    function late:hasScript(path) return up and path == 'scripts/mp/companion.lua' end
+    function late:sendEvent(n, d) if up then self.events[#self.events + 1] = { n = n, d = d } end end
+    setmetatable(late, { __index = function(_, k) if k == 'enabled' then return on end end,
+      __newindex = function(o, k, v) if k == 'enabled' then asked = v else rawset(o, k, v) end end })
+    calm(late, 40)
+    check('finding 2157: control: an order to somebody switched off waits for nothing', so.heldCount() == 0 and #late.events == 0)
+    require('scripts.mp.objects').showBody(late)
+    calm(late, 41); calm(late, 42)
+    check('finding 2157: an order right behind the switch waits until they are on', asked == true and so.heldCount() == 2, so.heldCount())
+    on = true; tick()
+    check('finding 2157: ...and until they can hear it', so.heldCount() == 2, so.heldCount())
+    up = true; tick()
+    local said = {}
+    for _, e in ipairs(late.events) do if e.n == 'MP_ScriptOrderSelf' then said[#said + 1] = e.d.args.value end end
+    check('finding 2157: ...then both come, once and in their order', so.heldCount() == 0 and #said == 2 and said[1] == 41 and said[2] == 42, table.concat(said, ','))
+  end
   for _, o in ipairs({ hurt, fresh1 }) do for i = #o.events, 1, -1 do if o.events[i].n == 'MP_ScriptOrderSelf' then table.remove(o.events, i) end end end
   check('one that died after its last snapshot lies there, and is not given its health back', #slain.moves == 1 and slain.moves[1].pos.x == 800 and got(slain, 'mpSetStats') == nil)
   check('an actor the snapshot does not name is left alone', #fresh1.moves == 0 and got(fresh1, 'mpSetStats') == nil)

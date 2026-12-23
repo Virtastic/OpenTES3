@@ -1524,7 +1524,10 @@ function actors.standsHere(data)
     local obj = actorOf(data)
     if not obj then return false end
     local ok, on = pcall(actors.readEnabled, obj)
-    if ok and on == false then return true end -- disabled: nothing will be put on it
+    if ok and on == false then -- disabled: nothing will be put on it, unless the word to switch it on came just before
+        local okO, comes = pcall(function() return require('scripts.mp.objects').comesOn(obj) end)
+        return not (okO and comes) -- finding 2157
+    end
     local cell = held[data.cellKey or '']
     return actors.scriptsUp(obj) and not (cell and cell.waiting and cell.waiting[obj.id])
 end
