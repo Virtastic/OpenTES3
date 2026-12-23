@@ -29,6 +29,8 @@ The questions themselves, with good and bad signs, are in `~/opentes3-work/pictu
 | 5e torch in the hand | `peoplecap`, off | all | high, about 15:15; low only computed: half of the holder's skin is burnt out there as well | 0: one shared uniform (read) |
 | 5f wind | `wind`, off | all | films on low, about 16:50 | GPU 0.1 to 0.15 ms on mid and high (estimate); low is timed in the same run |
 
+**Seen on 23 December (`65b8c54f`): in two tombs high came out exactly as bright as low** (middle 35 to 31 and 33 to 30 of 255 on both), so the lift named in the next lines did not show there.
+
 **Why low needed pairs of its own for 5c and 5d.** High on a graphics card with its own memory has the filmic curve and eye adaptation, which lifts a dark room by up to a third. Low has neither, and **an integrated card has neither on any tier** (read). So only the low pair shows whether the side turned from the light is still light enough, and whether the crust of the lava is too bright. The step is called `lowrooms`. **If it does not run, limit a yes:** `tiers: 'mid high', igpu: false` in the page, and low waits.
 
 **Stronger colours on low** ([`day-paler-than-the-original.md`](day-paler-than-the-original.md)): low has no curve, so the change can be worked out from a finished picture (the last pass is known; its dither and the smoothing of edges are left out). Three pictures: the colours are 9 to 15% stronger, the mean brightness falls by 1 to 2 levels of 255, no channel moves by more than 17. The sky is bluer and the moss greener, nothing glares (seen on the noon pair). Smaller than on high, where noon is also dimmed less. Night on low was not worked out: there is no picture of it yet.

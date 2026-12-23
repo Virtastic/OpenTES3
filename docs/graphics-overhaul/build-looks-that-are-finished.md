@@ -35,10 +35,10 @@ Change them first, see them fail, then change the page.
 | `daycolour` | s2005 `S2005_LOOKS=daycolour`: `docks-noon`, `balmora-noon` | bluer sky, greener moss | pale stone glares; the night or a room gets darker |
 | `suncap` | s2005 `S2005_LOOKS=suncap`: `seyda-noon`, `skaal-noon`, low | snow and faces show their texture | the sunny side looks flat |
 | `peoplecap` | s2005 `S2005_LOOKS=peoplecap` | the holder's skin has detail beside the torch | the torch looks weak |
-| `roomshape` | taken on low, two tombs, `65b8c54f`: median 35 to 31 and 33 to 30, bright end 50 to 56 and 47 to 54 (of 255); `light2` has high | edges and corners read | the dark side is lost. **On low one of three judges said no for that reason**, so ship mid and high first if high is a clear yes |
+| `roomshape` | taken on low, two tombs, `65b8c54f`: median 35 to 31 and 33 to 30, bright end 50 to 56 and 47 to 54 (of 255); **high (step `light2`): the same middle values, the lit wall 21 to 27% brighter, the dark side 20 to 24% darker, a yes from me** | edges and corners read | the dark side is lost. **On low one of three judges said no for that reason**, so ship mid and high first |
 | `lowfog` | s2009 `OUTDOOR_LOOKS=lowfog OUTDOOR_TIERS=low`: `lowfog-coast`, `lowfog-cloudy` | hills fade over a distance | haze lies over the village in cloudy weather, which is 60 of 100 rolls there |
 
-- **Numbers to hold:** frame time the same within the scatter of the run. `roomshape` on low: 1.0 to 1.0 and 1.1 to 1.1 ms of card (measured, test card). The others are read, not measured: 0.
+- **Numbers to hold:** frame time the same within the scatter of the run. `roomshape`: low 1.0 to 1.0 and 1.1 to 1.1 ms of card, high 2.4 to 2.4, 2.7 to 2.7, 3.4 to 3.3 (measured, test card). The others are read, not measured: 0.
 - **Must not change:** `lowfog-fog` (thick fog) has to be alike before and after; indoors nothing from `lowfog` or `suncap`.
 - **Smallest version worth shipping alone:** any one of the five. They do not depend on each other. If only one: `daycolour`, everybody sees it all day.
 - **Fifteen minutes of work each**, after the yes.
