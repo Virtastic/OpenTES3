@@ -96,6 +96,8 @@ export function canHold([key, cmp, value], doms, globals) {
 const FN_KEY = (fn, npc) => (fn === 6 ? 'level' : fn === 5 ? 'reputation' : fn === 10 ? 's:strength' : fn >= 11 && fn <= 37 ? `s:${SKILLS[fn - 11]}`
   : fn >= 51 && fn <= 57 ? `s:${ATTRIBUTES[fn - 50]}` : fn === 63 ? `t:${npc.id}` : fn === 39 && npc.faction ? `x:${npc.faction}` : fn === 43 ? 'crime' : null);
 
+/** The values by key, copied. */
+const copyOf = (dom) => new Map([...dom].map(([k, vs]) => [k, new Set(vs)]));
 /** See the top of the file. */
 export function footprints(plans, src) {
   const { db, ex, fights } = Array.isArray(src) ? { db: load(src), ex: loadExtras(src), fights: fightsOf(src) } : src;
@@ -147,7 +149,7 @@ export function footprints(plans, src) {
         else if (c.kind === 'dead') conds.push([`d:${c.name}`, c.cmp, c.value]);
         else if (c.kind === 'local') { if (declaresLocal(text, c.name)) conds.push([`l:${npc.id}:${c.name}`, c.cmp, c.value]); else never = true; }
         else if (c.kind === 'func') {
-          if (c.fn === 50) choice = true;
+          if (c.fn === 50) choice = [c.cmp, c.value];
           else if (c.fn === 46 && npc.faction) conds.push([`f:${npc.faction}`, compare(1, c.cmp, c.value) ? 'ge' : 'lt', 1]);
           else { const k = FN_KEY(c.fn, npc); if (k) conds.push([k, c.cmp, c.value]); }
         }
@@ -184,9 +186,12 @@ export function footprints(plans, src) {
         else if (s.k === 'pcreputation') add(dom, 'reputation', s.value);
         else if (s.k === 'disposition') add(dom, `o:${s.npc ?? step.npc}`, s.value);
         else if (s.k === 'local') add(dom, `l:${s.npc ?? step.npc}:${s.name}`, s.value);
+        else if (s.k === 'put') { add(dom, `l:${s.npc}:${s.name}`, 1); cells.add(s.cell); }
+        else if (s.k === 'worn') { if (s.name) add(dom, s.npc ? `l:${s.npc}:${s.name}` : `g:${s.name}`, 1); add(dom, `i:${s.id}`, 1); last ??= 'it changes what the character wears'; }
         else if (s.k === 'clothes') last ??= 'it changes what the character wears';
         else if (s.k === 'hour') last ??= 'it moves the character\'s clock';
         else if (s.k === 'dead') { kill(s.npc, Math.max(1, Number(s.n ?? 1))); for (const o of [s, ...(s.spots ?? [])]) if (o.cell) cells.add(o.cell); }
+        else if (s.k === 'spell') { add(dom, `l:${s.npc}:${s.name}`, 1); last ??= `it has the spell ${s.id}`; }
         else if (s.k === 'soul') { add(dom, `l:${s.npc}:${s.name}`, s.value); add(dom, 'i:misc_soulgem_grand', s.n); }
         else if (s.k === 'talk') { // the line that brings a victim out
           const by = ex.npcs.get(s.npc);
@@ -196,7 +201,12 @@ export function footprints(plans, src) {
           if (by) for (const [k, v] of resultKeys(infoById.get(s.expectInfo), by)) add(dom, k, v);
         }
       }
+      if (step.beside) needs.add(step.beside);
+      if (step.days) last ??= 'it moves the character\'s clock';
+      for (const x of step.also ?? []) if (x.npc) add(dom, `l:${x.npc}:${x.name}`, x.value); else add(dom, `g:${x.name}`, x.value);
       if (step.act === 'kill') kill(step.npc);
+      for (const v of step.falls ?? []) kill(v.npc, v.n);
+      if (step.then) { add(dom, `d:${step.then}`, 1); add(dom, `n:${step.then}`, 1); needs.add(step.then); } // a copy of this character's own: nobody else waits for it
       if (step.act !== 'talk') continue;
       const npc = ex.npcs.get(step.npc);
       if (!npc) { last ??= `no NPC record ${step.npc}`; continue; }
@@ -205,6 +215,7 @@ export function footprints(plans, src) {
       // What lifts the speaker's opinion before the line: not what the line itself gives (IC10's "alms for the
       // poor" at 30 gives 10, and a Redoran councillor's 24 is not enough for it).
       const lifts = [...(dom.get(`o:${npc.id}`) ?? [])], up = lifts.includes(ANY) ? 100 : lifts.reduce((a, v) => a + Math.max(0, v), 0);
+      const own = copyOf(dom); // what this plan itself has done by now: a rank its LATER step gives is not here yet
       for (const i of expect) for (const [k, v] of resultKeys(i, npc)) add(dom, k, v);
       add(dom, `t:${npc.id}`, 1);
       // The lines ahead of the one the step expects: every greeting, then the topic's up to it.
@@ -214,13 +225,20 @@ export function footprints(plans, src) {
       const at = step.topic === null ? greets.findIndex((l) => l.id === String(step.expectInfo)) : -1;
       for (const l of at >= 0 ? greets.slice(0, at) : greets) if (!l.choice && (step.topic === null || l.heavy)) before.push(l);
       if (step.topic !== null) for (const i of linesOf.get(step.topic) ?? []) { if (i.id === String(step.expectInfo)) break; const l = lineFor(npc, i, step.cell); if (l && !l.choice) before.push(l); }
+      // An answer has lines ahead of it too: Brara Morvayn's for a Redoran of rank 4 comes before the one for an
+      // outsider (b5_morvaynhort 20 after b5_llethrihort).
+      for (const x of [step, ...(step.before ?? [])]) for (const ch of x.choices ?? []) for (const l of x.topic === null ? greets : (linesOf.get(x.topic) ?? []).map((i) => lineFor(npc, i, step.cell)).filter(Boolean)) {
+        if (l.id === String(ch.expectInfo)) break;
+        if ((l.choice ? compare(ch.n, ...l.choice) : false) && !(ch.sameInfo ?? []).includes(l.id)) before.push(l);
+      }
       // The greeting a global seam is there for (OT3-2186: Tienius talks because "you say you've been
       // attacked by assassins" opens, once a character): the plan stands on it and leaves what it writes.
       const opened = new Set((step.seams ?? []).filter((s) => s.k === 'global').map((s) => `g:${s.name}`));
       const opener = opened.size && step.topic !== null ? greets.find((l) => l.conds.some((c) => opened.has(c[0])) && l.conds.every((c) => canHold(c, [dom], globals).yes)) : null;
       if (opener) for (const [k, v] of opener.wrote) add(dom, k, v);
-      talks.push({ npc, up, before: before.filter((l) => l !== opener), expect: [...expect.map((i) => lineFor(npc, i, step.cell)), opener].filter(Boolean) });
+      talks.push({ npc, up, own, before: before.filter((l) => l !== opener), expect: [...expect.map((i) => lineFor(npc, i, step.cell)), opener].filter(Boolean) });
     }
+    const bySteps = copyOf(dom);
     // The scripts of the cells it visits, and the global ones, whose tests its values newly pass.
     const running = new Set(globalScripts);
     for (const c of cells) for (const s of scriptsIn.get(c) ?? []) running.add(s);
@@ -234,6 +252,7 @@ export function footprints(plans, src) {
         if (add(dom, e.k[0], e.k[1])) grew = true;
       }
     }
+    for (const [k, vs] of dom) for (const v of vs) if (!bySteps.get(k)?.has(v)) for (const t of talks) add(t.own, k, v);
     for (const k of dom.keys()) if (k.startsWith('j:')) sets.add(k.slice(2));
     rows.set(plan.id, { plan, dom, needs, kills, talks, watch, last, sets });
   }
@@ -278,7 +297,7 @@ export function footprints(plans, src) {
         const touched = l.conds.some((c) => q.dom.has(c[0])) || (disp && l.disp > disp.own.high && l.disp <= disp.both.high);
         if (!touched) continue;
         const holds = (doms, range) => l.conds.every((c) => canHold(c, doms, globals).yes) && !(range && l.disp > range.high);
-        if (holds([p.dom, q.dom], disp?.both) && !holds([p.dom], disp?.own)) return `line ${l.id} answers first`;
+        if (holds([t.own, q.dom], disp?.both) && !holds([t.own], disp?.own)) return `line ${l.id} answers first`;
       }
     }
     return null;

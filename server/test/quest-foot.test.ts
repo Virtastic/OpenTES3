@@ -132,3 +132,11 @@ test('OT3-2186: a line for people the speaker likes is not reached by what that 
   const lifted = plan('qa', [talk('ann', 'alpha', '11', 10, { seams: [{ k: 'disposition', npc: 'ann', value: 30 }] })]);
   assert.equal((footprints([lifted, guest], w) as Foot).qa!.clash.qr, undefined, 'a lift before the line still counts');
 });
+
+test('OT3-2186: an answer that another rank takes over clashes with the plan that left the rank, even when this plan asks for the rank later (b5_morvaynhort 20 after b5_llethrihort)', () => {
+  const choice = (n: number) => ({ type: '1', fn: '50', cmp: '0', name: '', value: n });
+  const w = world({ alpha: [info('13', { actor: 'ann', pcFaction: 'redoran', conds: [choice(2)] as never, result: 'Journal qa 60' }), info('12', { actor: 'ann', conds: [choice(2)] as never, result: 'Journal qa 20' }), info('11', { actor: 'ann', result: 'Choice "Yes" 2' })] });
+  const me = plan('qa', [talk('ann', 'alpha', '11', 20, { choices: [{ n: 2, expectInfo: '12' }] }), talk('ann', 'alpha', '11', 60, { choices: [{ n: 2, expectInfo: '13' }], seams: [{ k: 'faction', id: 'redoran', rank: 5 }] })]);
+  const member = plan('qr', [talk('bob', 'beta', '21', 10, { seams: [{ k: 'faction', id: 'redoran', rank: 5 }] })]);
+  assert.match((footprints([me, member], w) as Foot).qa!.clash.qr ?? '', /line 13 answers first/);
+});
