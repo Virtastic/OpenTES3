@@ -27,7 +27,7 @@ local NPC = types.NPC
 -- active 0.1, not 0.5: movement effects (Levitate, Slowfall, Water Walking, Fortify
 -- Acrobatics) must reach and leave the avatar within a tick, or the owner hangs after the
 -- expiry and dips on the cast while the peer catches up (#201).
-local INTERVALS = { appearance = 1.0, equipment = 0.5, dynamic = 0.25, progression = 1.0, inventory = 2.0, active = 0.1, activesSave = 10.0 }
+local INTERVALS = { dynamic = 0.25, active = 0.1, activesSave = 10.0 } -- the others: BEAT below
 local INVENTORY_CAP = 4096 -- the server's MAX_INVENTORY; 512 silently dropped a collector's later record ids from every declaration and restore
 -- ACQUISITION REPORTING, and why it is a separate faster pass rather than a smaller INTERVAL.
 --
@@ -48,6 +48,9 @@ local identity = {}
 
 local last = { appearance = nil, equipment = nil, dynamic = nil, progression = nil, spells = nil, inventory = nil, active = nil }
 local lastLook = nil -- the avatar-rebuilding part of the last appearance sent (identity.tick)
+-- Finding 2025: these four came due in the first frame together and stayed together, every 1 or 2 s: the look, the gear, the
+-- numbers with the books and the spells, and the pack. Each has its own moment now (shared.BEATS).
+local BEAT = { appearance = 'look', equipment = 'gear', progression = 'numbers', inventory = 'pack' }
 local nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
 -- recordId -> count, as of the last acquisition pass. Separate from `last.inventory` because
 -- that one only advances on the slow cadence, and comparing against it would re-report the same
@@ -1361,7 +1364,7 @@ end
 -- registry is global-only — world.createRecord is).
 local function diffSend(kind, eventName, snapFn, now, sender)
     if now < nextAt[kind] then return end
-    nextAt[kind] = now + INTERVALS[kind]
+    nextAt[kind] = shared.nextBeat(now, BEAT[kind])
     local snap = snapFn()
     local fp = fingerprint(snap)
     if fp ~= last[kind] then
@@ -1585,7 +1588,7 @@ end
 
 -- The numbers, the level, the books and the spells: each only when it is another than last time.
 function identity.progressionTick(now)
-    nextAt.progression = now + INTERVALS.progression
+    nextAt.progression = shared.nextBeat(now, 'numbers')
     if bodyUntil == 0 then bodyUntil = now + 1 end
     if bodyUntil and now < bodyUntil then nextAt.progression = now + 0.1 else bodyUntil = nil end -- finding 987
     talkedToTick()
@@ -1786,7 +1789,7 @@ function identity.packTick(now)
             if now < nextAt.inventory then return end
             local seen = identity.packSeen
             if identity.packLook(seen) and last.inventory ~= nil and last.inventory == seen.fp then -- finding 2023
-                nextAt.inventory = now + INTERVALS.inventory
+                nextAt.inventory = shared.nextBeat(now, 'pack')
                 return
             end
             local whole = seen.whole

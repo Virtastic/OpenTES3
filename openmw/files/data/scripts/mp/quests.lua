@@ -153,6 +153,11 @@ local function notShared(name)
     local l = string.lower(name)
     return TIME_GLOBALS[l] == true or LOCAL_GLOBALS[l] == true
 end
+-- Finding 2024: the names of the variables in lower case, once each and not three times a second for each. false: not shared.
+quests.globalKey = setmetatable({}, { __index = function(t, name)
+    t[name] = not notShared(name) and string.lower(name)
+    return t[name]
+end })
 
 -- --- state -------------------------------------------------------------------------------
 
@@ -513,8 +518,8 @@ local function diffGlobals()
     -- 1. Notice every change and ENQUEUE it. Detection is not rate limited; only sending is,
     --    so a change can never be missed just because the tick's budget was already spent.
     for engineName, value in pairs(store) do
-        if not notShared(engineName) then
-            local name = string.lower(engineName)
+        local name = quests.globalKey[engineName]
+        if name then
             globalName[name] = globalName[name] or engineName
             if globals[name] ~= value then
                 globals[name] = value
@@ -716,10 +721,17 @@ local appliedTopics = {}
 local testLearned = {}
 
 local topicReadFailed = false -- topicSet's failure is printed once, not every diff
-local function topicSet()
+-- Finding 2024: `had`: the set of the last look; `asked`: how many topics the journal has. Topics are never unlearned: as many as
+-- then in the engine's list and in the journal, and nothing is read or made (nil, as where nothing can be read).
+quests.topicCount = {} -- { of = the set, known =, asked = }
+local function topicSet(had, asked)
     local player = playerObj()
     if not player then return nil end
     local out = {}
+    local okN, known = pcall(function() return #mp.knownTopics() end)
+    local was = quests.topicCount
+    if okN and had and asked and was.of == had and was.known == known and was.asked == asked and next(testLearned) == nil then return nil end
+    quests.topicCount = { of = okN and had or nil, known = known, asked = asked }
     -- 1.7.1: the engine's KNOWN topics (DialogueManager::mKnownTopics, mp.knownTopics) -- an
     -- AddTopic unlock lands there and nowhere else, so diffing only the journal's asked-about
     -- topics never sent one. The journal set stays for an engine baked before the binding.
@@ -768,24 +780,34 @@ end
 -- baseline: the only entries in a fresh session are the replayed ones, marked seen first.
 local seenTopicEntries = {} -- topic .. '\0' .. info -> true
 local MAX_TOPIC_ENTRIES_PER_EVENT = 64
+-- Finding 2024: every answer ever heard was read again every second, each with a text made of its topic and its id. A topic with
+-- as many as at the last look is not read. ClearInfoActor takes one out, and with a new one in the same second the number is
+-- the same: every tenth look asks for the newest as well. Emptied where the journal is another's.
+quests.topicRead, quests.topicLast, quests.topicLooks = {}, {}, 0 -- topic -> how many were read, the id of the newest
 local function freshTopicEntries()
     local player = playerObj()
     if not player then return nil end
-    local out = nil
-    pcall(function()
+    local out, read, last, topics = nil, quests.topicRead, quests.topicLast, 0
+    quests.topicLooks = (quests.topicLooks + 1) % 10
+    local whole = pcall(function()
         for tid, topic in pairs(types.Player.journal(player).topics) do
-            for _, e in ipairs(topic.entries) do
+            local entries = topic.entries
+            local n = #entries
+            topics = topics + 1
+            local same = read[tid] == n and (quests.topicLooks ~= 0 or n == 0 or entries[n].id == last[tid])
+            for _, e in ipairs(same and {} or entries) do
                 local key = string.lower(tostring(tid)) .. '\0' .. tostring(e.id)
                 if not seenTopicEntries[key] then
-                    if out and #out >= MAX_TOPIC_ENTRIES_PER_EVENT then return end
+                    if out and #out >= MAX_TOPIC_ENTRIES_PER_EVENT then topics = nil return end
                     seenTopicEntries[key] = true
                     out = out or {}
                     out[#out + 1] = { t = string.lower(tostring(tid)), i = tostring(e.id), a = string.sub(tostring(e.actor or ''), 1, 64) }
                 end
             end
+            if not same then read[tid], last[tid] = n, n > 0 and entries[n].id or nil end
         end
     end)
-    return out
+    return out, whole and topics or nil
 end
 quests._freshTopicEntries = freshTopicEntries -- test handle
 -- Finding 599: the engine fills %PCName, %PCRace, %PCClass and %PCRank as an entry is added, and keeps
@@ -803,6 +825,7 @@ end
 function quests.applyTopicEntries(list)
     if type(list) ~= 'table' then return 0 end
     local n = 0
+    quests.topicRead = {}
     for _, e in ipairs(list) do
         if type(e) == 'table' and type(e.t) == 'string' and type(e.i) == 'string' then
             seenTopicEntries[e.t .. '\0' .. e.i] = true
@@ -824,7 +847,6 @@ end
 -- console runner (mp.runConsole: there is no Lua setter).
 local reactionBase = nil -- 'a|b' -> value first seen this session
 local reactionSent = {}  -- 'a|b' -> value last sent
-local REACTION_EVERY = 10
 local nextReactionAt = 0
 local function readReactions()
     local out = {}
@@ -839,7 +861,7 @@ end
 -- seconds later the page may be closed. Through the outbox like the stage: said into a dead line it was never said again.
 function quests.diffReactions(now, withStage)
     if mp.isSystem() or (now < nextReactionAt and not withStage) then return end
-    nextReactionAt = now + REACTION_EVERY
+    nextReactionAt = shared.nextBeat(now, 'reactions')
     local cur = readReactions()
     if not cur then return end
     if reactionBase == nil then reactionBase = cur; return end
@@ -873,9 +895,10 @@ function quests.applyReactions(list, since)
 end
 
 local function diffTopics()
-    local entries = journalSynced and freshTopicEntries() or nil
+    local entries, asked
+    if journalSynced then entries, asked = freshTopicEntries() end
     if entries then outbox.send('TopicsLearned', { topics = {}, entries = entries }) end -- finding 608: said once, so kept until it is acknowledged
-    local now = topicSet()
+    local now = topicSet(knownTopics, asked)
     if not now then return end
     -- FIRST SNAPSHOT IS A BASELINE, never a broadcast. A character logs in already knowing
     -- every topic they have ever learned; announcing all of them would hand the whole set to
@@ -921,7 +944,7 @@ function quests.applyTopics(list)
                 -- Recorded, not mirrored here; the mirror below publishes it on the ordinary beat.
                 appliedTopics[#appliedTopics + 1] = id
             else
-                knownTopics[key] = nil
+                knownTopics[key], quests.topicCount = nil, {}
                 print('[mp] topics: addTopic "' .. id .. '" failed: ' .. tostring(err))
             end
         end
@@ -1816,7 +1839,6 @@ end
 -- made vampirism unreachable. Diffed every few seconds against the last report and sent as
 -- started/stopped; the campaign doc keeps the union and hands it back at join.
 -- Nil-guarded: an engine baked before mp.runningGlobalScripts keeps the vanilla behaviour.
-local SCRIPTS_INTERVAL = 5.0
 local nextScriptsAt = 0
 local reportedScripts = nil -- name -> true, as last told to the server
 local scriptsReadFailed = false
@@ -2013,7 +2035,7 @@ do
             end
         end
         if now < nextAt then return end
-        nextAt = now + SCRIPTS_INTERVAL
+        nextAt = shared.nextBeat(now, 'itemVars')
         if not ready then return end
         -- Finding 172: a script that waits for an answer has filed nothing yet.
         if mp.messageBox then
@@ -2949,6 +2971,7 @@ function quests.reset()
     syncEpoch = nil
     knownTopics = nil -- re-baseline on the next world; never replay a set across a switch
     topicLogDue = nil -- finding 599: the next sync brings it again
+    quests.topicRead = {} -- finding 2024
     journal = {}
     applied = {}
     journalSent = 0

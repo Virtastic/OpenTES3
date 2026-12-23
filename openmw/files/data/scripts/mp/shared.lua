@@ -217,6 +217,9 @@ end
 shared.BEATS = { -- name -> { period, moment } in seconds, two frames apart at 20 fps
     poll = { 1, 0 }, mirror = { 0.5, 0.1 }, attach = { 1, 0.22 }, plates = { 0.5, 0.35 }, diffs = { 1, 0.47 },
     scripts = { 5, 0.72 },
+    -- Finding 2025: the character's own looks, and the two long ones beside them, between those.
+    pack = { 2, 1.66 }, numbers = { 1, 0.92 }, look = { 1, 0.53 }, gear = { 0.5, 0.28 },
+    itemVars = { 5, 1.16 }, reactions = { 10, 3.41 },
 }
 function shared.nextBeat(now, name)
     local period, moment = shared.BEATS[name][1], shared.BEATS[name][2]

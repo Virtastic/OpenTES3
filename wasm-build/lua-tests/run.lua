@@ -394,11 +394,12 @@ local function creditBeforeDeclaration(id)
   return credit ~= nil and decl ~= nil and credit < decl, tostring(credit) .. ' vs ' .. tostring(decl)
 end
 identity.markBaselineReady() -- the reset above shut the gate
-identity.tick(9.0)   -- seeds the acquire baseline; declares (inventory next due 11.0)
-identity.tick(10.9)  -- acquire pass only (next due 11.15)
+identity.tick(9.0)   -- seeds the acquire baseline; declares (the pack's moments: 9.66, 11.66, finding 2025)
+identity.tick(9.7)
+identity.tick(11.5)  -- acquire pass only (next due 11.75)
 env.setInventory({ { recordId = 'ebony_shield', count = 1 }, { recordId = 'Generated:0x0', count = 1 } })
-identity.tick(11.0)  -- declaration due, acquire not
-identity.tick(11.2)
+identity.tick(11.67) -- declaration due, acquire not
+identity.tick(11.9)
 local okOrder, why = creditBeforeDeclaration('Generated:0x0')
 check('the credit precedes the declaration (else the logout fold doubles it)', okOrder, why)
 
@@ -32811,6 +32812,7 @@ end
 
 dofile('./wasm-build/lua-tests/wired.lua')(check) -- finding 2020
 dofile('./wasm-build/lua-tests/packcost.lua')(check, stubs, fresh)
+dofile('./wasm-build/lua-tests/lumps.lua')(check, stubs, fresh)
 dofile('./wasm-build/lua-tests/peerstream.lua')(check, stubs, fresh)
 dofile('./wasm-build/lua-tests/heldcost.lua')(check, stubs, fresh)
 dofile('./wasm-build/lua-tests/handshare.lua')(check, stubs)

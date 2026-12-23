@@ -252,9 +252,11 @@ function M.beats(check)
   check('...no two of them ever in one frame', together == 0, together .. ' frames of 20000')
   check('...and none later than its period', gap <= 1.0001, tostring(gap))
   local n = 0
-  for name, file in pairs({ poll = 'objects', mirror = 'actors', attach = 'actors', diffs = 'quests', scripts = 'quests', plates = 'global' }) do
+  for name, file in pairs({ poll = 'objects', mirror = 'actors', attach = 'actors', diffs = 'quests', scripts = 'quests', plates = 'global',
+    pack = 'identity', numbers = 'identity', look = 'identity', gear = 'identity', itemVars = 'quests', reactions = 'quests' }) do
     local src = io.open('./openmw/files/data/scripts/mp/' .. file .. '.lua'):read('*a')
-    if shared.BEATS[name] and src:find("= shared.nextBeat(now, '" .. name .. "')", 1, true) then n = n + 1 end
+    if shared.BEATS[name] and (src:find("= shared.nextBeat(now, '" .. name .. "')", 1, true)
+      or src:find('shared.nextBeat(now, BEAT[kind])', 1, true) and src:find("= '" .. name .. "'", 1, true)) then n = n + 1 end
   end
   for _ in pairs(shared.BEATS) do n = n - 1 end
   check('...and each is used where it says', n == 0, tostring(n))
