@@ -6,7 +6,7 @@
 // The same with Hircine's maze. Whoever died in there before finding 692 was mended is outside in the same way.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { QuestPlaceReturn, sentButOutside } from '../src/core/questplace';
+import { missingKey, QuestPlaceReturn, sentButOutside } from '../src/core/questplace';
 import type { Player } from '../src/core/players';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -26,6 +26,24 @@ test('finding 1557: who was sent in, is not done and stands outside', () => {
     ['Mournhold Temple: High Chapel', { TR_SothaSil: 100 }], ['0,0', {}],
     ['Sotha Sil, Dome of Udok', { TR_SothaSil: 50 }], ['Sotha Sil, Dome of Udok', { TR_SothaSil: 50, BM_WildHunt: 40 }], ['Magas Volar', { TR_SothaSil: 20 }], [undefined, { TR_SothaSil: 20 }],
   ] as [string | undefined, Record<string, number>][]) assert.equal(to(cell, journal, 20), undefined, `${cell} ${JSON.stringify(journal)}`);
+});
+
+test('finding 1557: nobody is locked into the maze: who took a key of its gates and has it no more stays outside', () => {
+  const lacks = (at: number, pack: string[], took: string[] = [], owed: string[] = []) => missingKey(GLACIER, { journal: { BM_WildHunt: at },
+    inventory: pack.map((id) => ({ id, n: 1 })), questLoot: took.map((k) => `cell|c:1:2|${k}`), questLootOwed: [{ items: owed }] });
+  const K = (n: number) => `key_hircine${n}`;
+  assert.equal(lacks(20, []), undefined, 'just sent: every key is still in there');
+  assert.equal(lacks(50, ['Key_Hircine1'], [K(1)]), undefined);
+  assert.equal(lacks(50, [], [K(1)]), K(1), 'put away at home');
+  assert.equal(lacks(70, [K(1)]), K(2), 'Heart-Fang is dead, and his key is not in the pack');
+  assert.equal(lacks(93, [K(1), K(2)]), K(3));
+  assert.equal(lacks(93, [K(1), K(2)], [], [K(3)]), undefined, 'still owed: it is paid when they are in the world');
+  assert.equal(lacks(93, [K(1), K(2), K(3)], [K(1), K(2), K(3)]), undefined);
+  assert.equal(missingKey(CITY, { journal: { TR_SothaSil: 70 } }), undefined, 'the City asks for none');
+  const moved: string[] = [], p = { id: 1, charId: 'c', cellKey: '0,0', inWorld: true } as unknown as Player;
+  new QuestPlaceReturn({ same: () => true, doc: () => ({ journal: { BM_WildHunt: 20 }, questLoot: ['x|c:1:2|key_hircine1'] }), busy: () => false,
+    move: (_p, at) => { moved.push(at.cellKey); }, after: (fn) => { fn(); } }).watch(p);
+  assert.deepEqual(moved, []);
 });
 
 test('finding 1557: not while they are talking or down, not if they are inside by then, and once', () => {

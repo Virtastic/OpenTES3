@@ -19,12 +19,15 @@ import type { Player } from './players';
 
 export interface QuestPoint { cellKey: string; x: number; y: number; z: number }
 /** `sent`: the steps that are written only by going in. */
-export interface QuestPlace { prefix: string; quest: string; from: number; done: number; entry: QuestPoint; sent: readonly number[] }
+export interface QuestPlace { prefix: string; quest: string; from: number; done: number; entry: QuestPoint; sent: readonly number[];
+  /** What its gates ask for. `by`: from this step on it can only be in the pack (its bearer is dead); none: a chest keeps it for who never took it. */
+  keys?: readonly { item: string; by?: number }[] }
 
 export const QUEST_PLACES: readonly QuestPlace[] = [
   { prefix: 'sotha sil, ', quest: 'tr_sothasil', from: 20, done: 100, sent: [20],
     entry: { cellKey: 'Sotha Sil, Outer Flooded Halls', x: -50, y: -124, z: -37 } },
   { prefix: 'solstheim, mortrag glacier: ', quest: 'bm_wildhunt', from: 20, done: 100, sent: [20, 25],
+    keys: [{ item: 'key_hircine1' }, { item: 'key_hircine2', by: 70 }, { item: 'key_hircine3', by: 92 }],
     entry: { cellKey: 'Solstheim, Mortrag Glacier: Entry', x: -11.328, y: -134.609, z: -107.016 } },
 ];
 
@@ -66,7 +69,18 @@ export function sentButOutside(cellKey: string | undefined, doc: JournalDoc | un
   return QUEST_PLACES.filter((q) => q.sent.some((i) => has(q.quest, i))).map((q) => questPlaceEntry(q.prefix, journal)).find((at) => at !== undefined);
 }
 
-interface JournalDoc { journal?: Record<string, number>; journalLog?: readonly { q: string; i: number }[] }
+interface JournalDoc { journal?: Record<string, number>; journalLog?: readonly { q: string; i: number }[];
+  inventory?: readonly { id: string; n: number }[]; questLoot?: readonly string[]; questLootOwed?: readonly { items: readonly string[] }[] }
+
+/** From the arrival spot on they need every gate again. Who took a key and has it no more (sold, put away at home after a Recall out of
+ *  there) could neither finish nor leave: the key that is missing, or undefined. */
+export function missingKey(cellKey: string, doc: JournalDoc | undefined): string | undefined {
+  const place = QUEST_PLACES.find((q) => q.entry.cellKey === cellKey);
+  const at = Math.max(0, ...Object.entries(doc?.journal ?? {}).filter(([q]) => q.toLowerCase() === place?.quest).map(([, i]) => i));
+  return place?.keys?.find(({ item, by }) => !doc?.inventory?.some((i) => i.n > 0 && i.id.toLowerCase() === item)
+    && !doc?.questLootOwed?.some((o) => o.items.some((i) => i.toLowerCase() === item))
+    && ((by !== undefined && at >= by) || doc?.questLoot?.some((k) => k.toLowerCase().endsWith(`|${item}`)) === true))?.item;
+}
 
 export interface QuestPlaceReturnDeps {
   /** Still in the world, and the same session. */
@@ -92,6 +106,8 @@ export class QuestPlaceReturn {
       const at = sentButOutside(p.cellKey, this.d.doc(p));
       if (!at && p.cellKey !== undefined) return;
       if (!at || this.d.busy(p)) { this.watch(p); return; }
+      const key = missingKey(at.cellKey, this.d.doc(p));
+      if (key !== undefined) { log('warn', 'quest.place_return_no_key', { charId: p.charId, from: p.cellKey, key }); return; }
       log('info', 'quest.place_return', { charId: p.charId, from: p.cellKey, to: at.cellKey });
       this.d.move(p, at);
     });
