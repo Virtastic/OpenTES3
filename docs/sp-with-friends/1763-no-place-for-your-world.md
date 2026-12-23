@@ -19,7 +19,8 @@ run in the shared world until a place is free. Their screen stays right: it show
 - **Fix:** who waits for a place is judged by their own story, which the server knows, not by the shared world. No limit changed.
 - **Proof:** `server/test/fullplace1763.test.ts` on a real server with the shipped limits: 18 strangers fill the cell, the 19th comes. Red before.
   The simulator is a bot; no engine ran.
-- **Still so while they wait:** somebody hostile who stands there only for them does not move and cannot be fought. Somebody who is dead for them stands
+- **Still so while they wait:** somebody hostile who stands there only for them does not move and cannot be fought, as long as nobody at that
+  step has a place; if somebody has, their blows go to that one's (played by the second reader). Somebody who is dead for them stands
   there for the simulator, and could attack them unseen (read in `budget.ts`, not played).
 - **Who is served first:** a private fight or walk, then a quest person of one's own, then somebody who only misses somebody; among equals the world with most
   players near, then who has waited longest. Nobody is pushed out while they are near, also not when they sleep at the keyboard. A place of somebody who
