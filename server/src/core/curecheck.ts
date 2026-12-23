@@ -67,7 +67,7 @@
 //             false-positives F6) a potion drunk whose effects restore it: an instant Restore
 //             potion may never show up as an active spell. An item the table cannot describe
 //             explains a mid-fight cure only when no effect table is loaded at all;
-//   protected (H2, spells) a curse, ability, vampirism, lycanthropy or corprus a bare
+//   protected (H2, spells) a curse, ability, vampirism, lycanthropy (not their blood disease: 1783) or corprus a bare
 //             declaration removes (playerstate.ts spellRemovable; only a journal write lets one go).
 // In `enforce` also: a cure with no cause (`*_nocause`) or only causes that cure something else
 // (`*_mismatch`: a Restore Strength for an Agility cure, a Restore effect for a disease). In

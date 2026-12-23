@@ -1929,7 +1929,7 @@ export const CURE_RACE_MS = 5_000;
 
 // OT3-322 (H2): what a bare PlayerSpellbook removal may take out of the record. SPDT types
 // (gen-content-table.mjs): 0 spell, 1 ability, 2 blight, 3 disease, 4 curse, 5 power.
-// PROTECTED (abilities, curses, vampirism, lycanthropy, corprus): never by a bare declaration,
+// PROTECTED (abilities, curses, vampirism and lycanthropy once broken out, corprus): never by a bare declaration,
 // whoever added it -- only right after a journal write (the vampire/werewolf/corprus cures are
 // quest dialogue results that write the journal in the same exchange; curecheck 'quest').
 // OT3-328: ...or the retail transformation scripts, which write no journal (transformationRemoval).
@@ -1938,11 +1938,16 @@ export const CURE_RACE_MS = 5_000;
 // (curecheck.spell: observe lets an unmatched one through, enforce refuses it).
 // Anything else (an ordinary spell or power): the client's own book to manage.
 const PROTECTED_SPELL_ID = /^(vampire|werewolf|lycanthrop)|corprus|^bm_(wolf|were)/i;
+const BLOOD_DISEASE = /^(vampire blood .+|werewolf blood)$/i; // without the table's types
 const SPELL_ABILITY = 1, SPELL_BLIGHT = 2, SPELL_DISEASE = 3, SPELL_CURSE = 4;
 export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: 'c' | 'p' | undefined,
   adding: readonly string[] = []): boolean | 'curable' {
   const t = ctx.spellType?.(id);
-  const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || PROTECTED_SPELL_ID.test(id);
+  // Finding 1783: a vampire's or a werewolf's BLOOD is a common disease until it breaks out, and a Cure Common Disease ends
+  // it, as in the game. Protected by its name, it was handed back whatever had cured it: only the change itself took it.
+  const blood = t !== undefined ? t === SPELL_DISEASE : BLOOD_DISEASE.test(id);
+  if (blood && transformationRemoval(ctx.store?.getCached(player.charId), id, src, adding)) return true;
+  const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || (!blood && PROTECTED_SPELL_ID.test(id));
   if (isProtected) {
     // OT3-1509 (finding 075): CHARACTER CREATION SWAPS ABILITIES. A race or birthsign changed
     // (the review dialog in the Census and Excise Office, or going back a step) takes the old

@@ -332,7 +332,7 @@ test('OT3-328 dishonest canary: a repair with no cause is still unexplained (and
 
 // ---------------------------------------------------------------- wire: a server with a content table
 const TABLE = {
-  items: ['gold_001'],
+  items: ['gold_001', 'p_cure_common_s'],
   spells: {
     'restore strength': { mag: 20, dur: 30, t: 0 },
     'companion restore': { mag: 20, dur: 30, t: 0 },
@@ -348,6 +348,7 @@ const TABLE = {
     corprus: { mag: 0, dur: 0, t: 2 },
   },
   effects: {
+    p_cure_common_s: [[69, -1]], // 1783
     'restore strength': [[74, 0]], 'companion restore': [[74, 0]],
     'vampire blood aundae': [[17, 0]], 'vampire attributes': [[79, 0]], 'werewolf blood': [[17, 0]],
     'werewolf vision': [[43, -1]], 'werewolf regeneration': [[75, -1]],
@@ -648,8 +649,7 @@ test('OT3-328 wire: becoming a vampire takes the disease out (Vampire_Aundae_PC)
   a.inbox.events.length = 0;
   // Canary first: a bare removal is refused and handed back.
   a.sendEvent('PlayerSpellbook', { add: [], remove: ['vampire blood aundae'] });
-  await sleep(300);
-  assert.ok(givenBack(a, 'vampire blood aundae'), 'a bare removal of vampirism stays refused');
+  await a.waitEvent('SelfSpells', (v) => ((v as { add?: string[] }).add ?? []).includes('vampire blood aundae'), 6000); // refused after the grace (1783)
   a.inbox.events.length = 0;
   peer.inbox.events.length = 0;
   // The script's frame: remove the blood, add the vampire's spells.
@@ -658,6 +658,25 @@ test('OT3-328 wire: becoming a vampire takes the disease out (Vampire_Aundae_PC)
   await sleep(200);
   assert.ok(!givenBack(a, 'vampire blood aundae'), 'not handed back');
 });
+
+// OT3-1063 finding 1783: THE BLOOD OF A VAMPIRE OR A WEREWOLF IS A COMMON DISEASE for its first three days (SPDT 3): a Cure
+// Common Disease ends it in the game. Protected by its name, it was handed back whatever had cured it.
+for (const blood of ['vampire blood aundae', 'werewolf blood']) {
+  test(`finding 1783 wire: a Cure Common Disease ends "${blood}" in its first three days`, async (t) => {
+    const { peer, a } = await world(t);
+    let shift = 0;
+    cureCheck.now = () => Date.now() + shift;
+    a.sendEvent('PlayerInventory', { items: [{ id: 'p_cure_common_s', n: 1 }] });
+    await diseased(peer, a, [blood]);
+    shift = 6_000; // past the fight in which it was caught
+    a.sendEvent('PlayerInventory', { items: [] }); // drunk
+    await sleep(150);
+    a.sendEvent('PlayerSpellbook', { add: [], remove: [blood] });
+    await cureOf(peer, blood);
+    await sleep(CURE_GRACE_MS + 800);
+    assert.ok(!givenBack(a, blood), 'not handed back');
+  });
+}
 
 // OT3-1063 finding 988: cured in the middle of the fight with the sick animal, and bitten again within 5 s. The report
 // was dropped as one from before the cure, and the sim peer says a spell once: the body that fights stayed sick, with
