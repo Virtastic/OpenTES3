@@ -2477,6 +2477,20 @@ function omwStateDump(s){
    fatalOverlay(title, detail, false, opts);
  }
  /*END PREFLIGHT*/
+ /*ISOWHY*/
+ // Finding 2065: one log line that says on whose side it is: what this page's address answers with when it is asked again.
+ function omwIsolationWhy(){
+   var here = ' isolated=' + !!self.crossOriginIsolated + ' sab=' + (typeof SharedArrayBuffer !== 'undefined')
+     + ' framed=' + (self.top !== self) + ' worker=' + !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+   function say(answer){ try { append('[preflight] not-isolated: ' + answer + here, 'err'); } catch (e) {} }
+   try {
+     fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }).then(function(r){
+       say('answer=' + r.status + ' coop=' + (r.headers.get('cross-origin-opener-policy') || 'none')
+         + ' coep=' + (r.headers.get('cross-origin-embedder-policy') || 'none'));
+     }, function(){ say('answer=none'); });
+   } catch (e) { say('answer=none'); }
+ }
+ /*END ISOWHY*/
  // LAUNCHER GATE. Reaching the game page with no boot parameters at all means nobody chose
  // anything: no demo, no folder, no sign-in. Send them to the chooser instead of booting into
  // whatever data the host happens to serve — on a host that stages retail Morrowind under
@@ -2552,10 +2566,13 @@ function omwStateDump(s){
        + 'Open this page there (Safari is not supported yet).'),
      { actionLabel: 'Back', actionHref: '/' });
  } else if (!self.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined'){
-   // Chromium on a secure page without isolation is the server's headers, not the player.
-   omwPreflightFail('not-isolated', 'This server is not set up to run the game',
-     'The page did not arrive the way the game needs it, so the game cannot start here. Nothing on '
-     + 'your side will fix it: tell whoever runs this server.', { actionLabel: 'Back', actionHref: '/' });
+   // Finding 2065: this said "nothing on your side will fix it, tell whoever runs this server" to five visitors of a server that
+   // sends what it must with every page. An add-on, a school's or firm's network, or a phone with little memory takes it away.
+   omwPreflightFail('not-isolated', 'The game cannot start in this browser window',
+     'Something between you and the game took away a protection that the game needs. Most often that is an add-on in the browser, '
+     + 'or the network of a school or an office. Try a private window without add-ons, then another browser or another network. '
+     + 'If it is the same everywhere, tell whoever runs this server.', { actionLabel: 'Back', actionHref: '/' });
+   omwIsolationWhy();
  }
  // MEMORY64. The engine is a wasm64 build -- it addresses more than the 4 GiB a 32-bit wasm
  // module can reach, which is what makes a Tamriel Rebuilt load order fit at all. A browser
