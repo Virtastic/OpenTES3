@@ -751,7 +751,19 @@ function omwBootResourceMarks(entries){
    out.sort(function(x, y){ return y[1] - x[1]; });
    return out.length ? ' phases=' + out.map(function(p){ return p[0] + ':' + p[1].toFixed(1); }).join(',') : '';
  }
- // OT3-1825: ' long=1240/wrld:1100,lua:90,gc:61', the parts of the longest frame (100 ms or more) since the
+ // OT3-2911: the telemetry line's once-per-load state. Only keys that never hold what a person is called or wrote: the
+// roster, the nameplates, the party's frame and the compass all carry names, so a key is named here or stays on the page.
+var OMW_STATE_DUMP = ('state netstate simReady baselineReady selfId playerId cell isHolder authorityHolder clientAuthority actorCount '
+  + 'activeActorsRaw puppetedActors actorBatchesIn chargenDone chargenSealed restoreFired restoreMode restoreHold rejoinKept reconnecting '
+  + 'reconnectAttempt silence outboxDepth outboxNext viewDistance viewDistanceWhy timeScale skyHour skyLag uiMode pvp authMode authPath '
+  + 'inspectMode presenceMode worldFlags bounty mapExploredIn localSpawns touchActions hud_party hud_compass hud_revive platesOn platesShown '
+  + 'platesCostMs platesBoxesPerFrame platesShowsPerFrame sessionReset').split(' ');
+function omwStateDump(s){
+  var keep = {};
+  OMW_STATE_DUMP.forEach(function(k){ if (s[k] !== undefined && String(s[k]).length <= 60) keep[k] = String(s[k]); });
+  return ' state=' + JSON.stringify(keep);
+}
+// OT3-1825: ' long=1240/wrld:1100,lua:90,gc:61', the parts of the longest frame (100 ms or more) since the
  // last line, in ms. gc is the Lua collector's step, a part of lua. '' when no frame was long.
  function omwLongFrame(f){
    if (!f || !(f.t > 0)) return '';
@@ -1894,17 +1906,8 @@ function omwBootResourceMarks(entries){
        + ' raw=' + JSON.stringify({ abi: s.actorBatchesIn, isHolder: s.isHolder, puppetRx: s.puppetRx,
            puppetMark: s.puppetMark, simReady: s.simReady, snap: s.selfSnap, stale: s.selfStale })
        + omwCensusTelemetry(globalThis.__omwCensus); // OT3-2819: last, so that a line cut at 2,000 characters loses only this
-     // Once per load, the short state keys: what the scripts believe (holder, sim, chargen).
-     // Personal fields (profile*, email, characters, chat) never leave the page.
-     if (!dumped) {
-       dumped = true;
-       var keep = {};
-       Object.keys(s).forEach(function(k){
-         if (/profile|email|character|chat|friend|invite|token|journal|topics/i.test(k)) return;
-         var v = String(s[k]); if (v.length <= 60) keep[k] = v;
-       });
-       line += ' state=' + JSON.stringify(keep);
-     }
+     // Once per load: what the scripts believe (holder, sim, chargen).
+     if (!dumped) { dumped = true; line += omwStateDump(s); }
      frames = 0; worstGap = 0; div = []; snaps = 0; wsRx = {}; npcGap = []; npcPath = []; npcWorst = { d2: -1 }; npcLocalFar = 0; npcFacingN = 0; npcFacingBad = 0; npcFacingWhy = [];
      npcNoPose = 0; npcNoPoseRec = {}; wasHidden = false;
      if (mouse) { mouse.big = 0; mouse.max = 0; mouse.drop = 0; mouse.free = 0; }
