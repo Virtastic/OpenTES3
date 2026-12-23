@@ -10,7 +10,8 @@
 //   903  A buys the pack rat from Rerlas Mon and puts three potions on it; the sim peer dies and comes back: the rat is
 //        there and carries them. Before: rat and goods are deleted with the peer's session.
 //   746  told to "Stay", older than a private creature's time (30 s here, 15 min live): it stands there and the rest
-//        comes back off it. Before: swept two seconds after the word, goods and all.
+//        comes back off it. Before: swept two seconds after the word, goods and all. And until then it is A's: on 60271e3a
+//        A's claim on it was gone 1.2 s after the purchase, so it stood in the bazaar and "Stay" had nothing to end.
 //   743  Calvus Horatius, hired, given two potions, dies: A opens his body and has them back. Before: every open of the
 //        body is refused ("not in your world") and the potions are gone.
 //   550  A's character is opened on a second computer while the first still plays: journal, topics, kills and bounty are
@@ -184,6 +185,9 @@ export default async function run(ctx) {
     const petKey = async () => Object.entries(await mirror(a, 'netObjects')).find(([, r]) => String(r).toLowerCase() === RAT.rec)?.[0] ?? null;
     const claimed = (net, on, since) => srvEvents(ctx, 'actor.follow_claim', 1e9)
       .some((e) => e.key === `n:${net}` && (e.follow != null) === on && Date.parse(e.ts) >= since);
+    /** Does the server hold the rat as A's now? The last word counts: on 60271e3a the claim came and was taken back 1.2 s later. */
+    const heldNow = (net) => srvEvents(ctx, 'actor.follow_claim', 1e9).filter((e) => e.key === `n:${net}`).at(-1)?.follow != null;
+    const stillHeld = async (when) => { if (!heldNow(await petKey())) v.fail(746, `the rat follows nobody ${when}, and nobody told it to stay`); };
     const nearRat = () => moveNear(ctx, a, RAT.rec, { reach: 180 });
     const onRat = (want, act) => shareHolds(ctx, a, RAT.rec, POTION, want, { act });
     /** A rat of A's own, placed as her line places it. */
@@ -217,6 +221,7 @@ export default async function run(ctx) {
       else ctx.log(`bought: ${gold - await countOf(a, GOLD)} gold for ${RAT.rec} n:${net}`);
       full = await load(ON_RAT);
       carries = ON_RAT;
+      await stillHeld('after the purchase');
     } catch (e) { v.skip(903, `no loaded pack rat to begin with: ${String(e.message).split(NL)[0]}`); }
     if (carries) {
       const held = await v.beat([903], 'the rat and its load after the restart', async () => {
@@ -227,6 +232,7 @@ export default async function run(ctx) {
         assert.equal(await countUntil(ctx, a, POTION, (x) => x === full - ON_RAT + 1), full - ON_RAT + 1, 'one potion taken back off it');
       });
       carries = held ? ON_RAT - 1 : 0;
+      if (held) await stillHeld('after the restart');
     }
 
     // --- 746. "Stay".

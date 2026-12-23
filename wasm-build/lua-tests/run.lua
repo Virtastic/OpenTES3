@@ -6254,8 +6254,26 @@ do
   check('...the follow of a buyer\'s avatar still goes out', #ai() == 1, 'n=' .. #ai())
   actors.noteFollow(pet, nil)
   check('...and a real dismissal too', #ai() == 2, 'n=' .. #ai())
-  package.loaded['scripts.mp.quests'] = nil
+  -- s2033 on 60271e3a: the buyer's claim starts Follow on their avatar, which is no Player, so the pet's own script then says "nobody".
+  actors.noteFollow(pet, dummy)
+  actors.noteFollow(pet, nil)
+  check('...the end of the dummy\'s is as silent: it stripped the buyer\'s pet of its follow 0.4 s after the claim', #ai() == 2, 'n=' .. #ai())
+  actors.noteFollow(pet, avatar)
+  actors.noteFollow(pet, nil)
+  check('...and what the avatar\'s ends with is said again', #ai() == 4, 'n=' .. #ai())
+  -- The buyer's page: "Stay" is its word, and it still goes out.
+  fresh()
   package.loaded['scripts.mp.actors'] = nil
+  stubs.install({})
+  local said = {}
+  package.loaded['scripts.mp.outbox'] = { send = function(name, body) said[#said + 1] = { name, body.follow } end }
+  actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 3 end, netIdOf = function() return 42 end, playerIdOf = function(o) return o == avatar and 3 or nil end })
+  actors.noteFollow(pet, avatar)
+  actors.noteFollow(pet, nil)
+  actors.noteFollow(pet, nil)
+  check('...the buyer\'s page says the claim and its end, once each', #said == 2 and said[1][2] == 3 and said[2][1] == 'ActorAI' and said[2][2] == nil, 'n=' .. #said)
+  for _, m in ipairs({ 'quests', 'actors', 'outbox' }) do package.loaded['scripts.mp.' .. m] = nil end
 end
 
 print('OT3-278 state F8: script-made AI state rides the actor snapshot and comes back on a grant')

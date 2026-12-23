@@ -24,3 +24,12 @@
   (`OMW_PRIVATE_SPAWN_TTL_MS` seam in server.ts, 20 s) not run yet. Needs an **engine rebake** (actors.lua)
   and a **peer rebuild** (server). Not covered by s1684: storing an item in the pack rat (chest:adopt adopts
   Containers only).
+- **Second half (OT3-2951), seen in s2033 on 60271e3a:** the claim was filed and gone again 1.2 s after the purchase.
+  The simulator was silent about the pet following its dummy player, but not about the end of that: the claim starts Follow on
+  the buyer's avatar, which is an NPC to the pet's own script (`companion.lua` counts players only), so the script reports
+  "nobody". That was sent, the buyer's puppet lost its Follow, and the buyer's page ended its own claim. The rat stood where it
+  was bought, "Stay" had nothing to end, and 270's sweep could take it with its load. `noteFollow` now keeps the end of a
+  dummy's follow silent too, once, and only on the simulator. A real "stay" travels from the owner's page and is unchanged.
+  Live (8093645c) has neither half: there the claim is refused outright.
+  **Proof:** Lua runner, block "finding 271" (two checks fail before; one pins the page's "stay"). Not played yet: s2033
+  now fails 746 when the rat follows nobody after the purchase or after the restart. Engine and peer rebuild.

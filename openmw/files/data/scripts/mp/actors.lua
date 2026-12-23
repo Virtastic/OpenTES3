@@ -2201,6 +2201,7 @@ end
 -- Holder-only, like every other actor fact: two clients both announcing the same follower
 -- would fight over it, and the holder is the one whose simulation is authoritative anyway.
 local claimedFollow = {} -- refKey -> true: actors we told the server follow US while not holding
+actors.followsDummy = {} -- refKey -> true: on the peer, who last said they follow its own dummy player
 
 function actors.noteFollow(obj, target, escort)
     if not (obj and obj:isValid()) then return end
@@ -2213,7 +2214,14 @@ function actors.noteFollow(obj, target, escort)
     -- for a buyer) resolves to the peer's parked dummy player, which names nobody. Sent, it read
     -- as "follows nobody" and stripped the Follow off the buyer's puppet before the buyer's client
     -- could file its claim. The owner's claim (worldstate.ts followClaim) is what starts it here.
-    if target ~= nil and followId == nil and mp.isSystem() then return end
+    -- And its end is as silent. The claim starts Follow on the buyer's avatar, an NPC to the pet's own script, which then
+    -- reports "nobody": sent, it took the follow off the buyer's puppet, and that page ended its own claim (s2033).
+    if mp.isSystem() then
+        local key = refKeyOf(obj)
+        local ofDummy = actors.followsDummy[key]
+        actors.followsDummy[key] = (target ~= nil and followId == nil) or nil
+        if followId == nil and (target ~= nil or ofDummy) then return end
+    end
     local epoch = actors.epochOf(cellKey)
     if not actors.isHolderOf(cellKey) then
         -- RECRUITING IS A DIALOGUE ACTION, and dialogue runs on the recruiting player's own
