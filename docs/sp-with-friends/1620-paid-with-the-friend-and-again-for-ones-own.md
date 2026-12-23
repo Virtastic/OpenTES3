@@ -17,5 +17,30 @@
   or the speaker is gone (`IC25`, `IC26`), or it is a second key to the same chest (`BM_Retribution` 100, left alone). Of the 16 scripts that take
   something and write a stage none pays a friend twice; the shrine at Koal Cave pays for every wax in the original too.
 - **Left open:** a friend who lays the book or deed down before the credit is paid with it, and can pick it up and hand it in afterwards.
-- **Proof:** `server/test/handin1620.test.ts` (all failed before but one: Rovone first and Crassius after was right, because the journal does not go back). Not played.
+- **Proof:** `server/test/handin1620.test.ts` (all failed before but one: Rovone first and Crassius after was right, because the journal does not go back), and
+  `friendreward.test.ts`: the friend talks to Trebonius after the credit and is paid once. Not played.
 - **Needs:** the peer image (server and tables). **Ticket:** OT3-3086.
+
+## Every hand-in and every gift, so that nobody has to ask again
+
+Two questions, for the friend who is credited beside the one who hands in or is given something. Quests of all three games.
+
+**1. Can they be paid a second time?** *By reading:* the conditions of every line, in the order in which the game tries them, for a
+friend who stands at the credited stage with their own copy. Not run, but for the rows that say so.
+
+| What takes a thing and pays | How many | Second pay? | How known |
+|---|---|---|---|
+| Lines closed from the credited stage on: by their own condition, or because another line answers first. Among them the greetings of `IC11`, `IC12`, `IC15` and `IC28`, Yagrum Bagarn (`CX_BackPath` 65), Vivec (`B8_MeetVivec` 50), the Crimson Plague and the White Guar, where the friend's own copy stays a keepsake | 248 lines | no | read |
+| `MS_Apologies` 10; `HH_ReplaceDocs` 50, 55 | 3 lines | yes, mended here | run: `handin1620.test.ts` |
+| `MV_BanditVictim` 100, 105, 110; `HH_BankFraud` 50, 55, 60, 65 | 7 lines | only the gold, which credit never gives: paid once | read |
+| `IC25` 5, `IC26` 5 (a captive set free) | 2 lines | no: the captive leaves the credited friend's world too | run on the server with two players |
+| `BM_Retribution` 100 | 1 line | a second key to the same chest: left alone | read |
+| Scripts and shrines that take something and write a stage | 16 scripts | no; Koal Cave pays for every wax, as in the original | read |
+
+**2. Can they be left without something?** *Run through the credit code* (`creditserver.ts` on the retail tables), not played.
+
+| What gives | How many | Left without? | How known |
+|---|---|---|---|
+| Lines that give an item and write a stage | 445 pairs of stage and gift | none. One came up (`TT_GalomDeus` 100) and is right: that line is for who never had the quest, and a friend at 10 has the hammer and the ring already | run through the credit code |
+| Scripts (shrines, bodies, chests) | 34 | the dust of the clans' vampires, for everybody: [1621](1621-a-slain-vampire-left-no-dust.md), with its own table | see there |
+| Gold | every line that pays it | always: credit gives no gold, by rule | the rule |

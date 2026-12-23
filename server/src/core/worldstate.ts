@@ -8252,6 +8252,17 @@ export class WorldState {
     const row = doc?.forkCorpses?.[refKey];
     if (row?.chars.includes(charId)) this.giveToCorpse(cellKey, refKey, row, charId, item, n);
     else if (this.followerPacks?.gift(charId, refKey, item, n)) log('info', 'phase.fork_corpse_gift', { cellKey, refKey, item, n }); // finding 743
+    else {
+      // Finding 1621: a body everybody shares (the clans' vampires are Fight 90): nobody had the dust he turns to. It waits for
+      // this character's own copy (openBody), once for this death.
+      const d = doc?.actorDeaths?.[refKey];
+      if (typeof d !== 'object') return;
+      const mine = ((d.gifts ??= {})[charId] ??= {});
+      if (Object.hasOwn(mine, item) || Object.keys(mine).length >= MAX_INV_DELTA_ITEMS) return;
+      mine[item] = n;
+      this.cells.markDirty(cellKey);
+      log('info', 'world.shared_corpse_gift', { cellKey, refKey, item, n });
+    }
   }
   /** Findings 645, 743: the home cell of an NPC whose body lies in `cellKey` (or is being asked for) since it
    *  died walking with this character: the `dead` fact is filed there, and the ref may be no phase ref here. */
@@ -9459,7 +9470,25 @@ export class WorldState {
       delete (d as { paid?: unknown }).paid;
       any = true;
     }
+    any = this.applyGifts(d, cellKey, refKey, cont) || any;
     return (!player.system && !!player.charId && this.withoutTaken(cont, player.charId, cellKey, refKey)) || any;
+  }
+
+  /** Finding 1621: what his own death script puts on him, into each killer's copy of the shared body. */
+  private applyGifts(d: NonNullable<CellDoc['actorDeaths']>[string] | undefined, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
+    if (typeof d !== 'object' || !d.gifts || cont.gold !== undefined) return false;
+    let any = false;
+    for (const [c, items] of Object.entries(d.gifts)) for (const [item, n] of Object.entries(items)) {
+      if (n <= 0) continue;
+      items[item] = 0; // laid: the same report again adds nothing
+      any = true;
+      // Finding 646: with script classes off the holder's body ran the same script and holds it already.
+      if ((cont.origin ?? cont.items).reduce((sum, i) => sum + (i.id.toLowerCase() === item ? i.n : 0), 0) >= n) continue;
+      const view = this.bodyCopy(cont, c, cellKey, refKey), stack = view.items.find((i) => i.id.toLowerCase() === item && !i.st);
+      if (stack) stack.n += n; else view.items.push({ id: item, n });
+      view.stateSeq += 1;
+    }
+    return any;
   }
 
   /** Finding 294: the stuck arrows waiting for this corpse, into each shooter's own copy. */
@@ -10116,8 +10145,13 @@ export class WorldState {
     const chars = [...new Set([...(d.by ?? []), ...lent])].slice(0, MAX_HITTERS), shared = doc.containers[refKey];
     if (chars.length === 0 || shared?.gold !== undefined) return [];
     const spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0], fell = d.fell ?? (spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 });
-    if (!shared) { this.seedCopyCorpse(cellKey, refKey, chars, d.rec, fell); return chars; } // nobody has looked yet: the holder is asked before it stands
+    if (!shared) { // nobody has looked yet: the holder is asked before it stands
+      this.seedCopyCorpse(cellKey, refKey, chars, d.rec, fell);
+      for (const [c, items] of Object.entries(d.gifts ?? {})) for (const [item, n] of Object.entries(items)) if (n > 0) void this.deathGift(c, cellKey, refKey, item, n); // finding 1621
+      return chars;
+    }
     this.applyStuck(doc, cellKey, refKey, shared); // finding 294
+    this.applyGifts(d, cellKey, refKey, shared); // finding 1621
     for (const c of chars) this.withoutTaken(shared, c, cellKey, refKey); // finding 1722
     const paid = new Set((d.rec !== undefined && this.questItemsCarriedBy?.(d.rec)) || []);
     const left = (items: ContainerItems): ContainerItems => items.filter((i) => !paid.has(i.id.toLowerCase())).map((i) => ({ ...i }));

@@ -18,9 +18,9 @@ type Item = { id: string; n: number };
 const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 const LOOT: Item[] = [{ id: CRESCENT, n: 1 }, { id: 'gold_001', n: 30 }];
 
-async function hall(t: test.TestContext, dir = tmpDataDir(), peerName = 'simpeer-one') {
+async function hall(t: test.TestContext, dir = tmpDataDir(), peerName = 'simpeer-one', refs: Body = {}) {
   writeFileSync(pathJoin(dir, 'content-table.json'), JSON.stringify({ questItems: [NOTE], questCarriers: { [BOSS]: [NOTE] } }));
-  writeFileSync(pathJoin(dir, 'phase-refs.json'), JSON.stringify({}));
+  writeFileSync(pathJoin(dir, 'phase-refs.json'), JSON.stringify(refs));
   writeFileSync(pathJoin(dir, 'story-kills.json'), JSON.stringify({ [BOSS]: [{ quest: 'hall_quest', index: 100 }] }));
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;
@@ -285,4 +285,20 @@ test('finding 1841: ... also when nobody had looked at the body before', async (
   await settle(300);
   assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001']);
   assert.deepEqual(await w.open(b), [CRESCENT, 'gold_001', NOTE], 'nobody has handed it to B');
+});
+
+for (const looked of [true, false]) test(`finding 1621: what his own death script put on him is on his killer's body after he stands again (${looked ? 'somebody had' : 'nobody had'} looked at him)`, async (t) => {
+  const w = await hall(t, tmpDataDir(), 'simpeer-one', { [CELL]: { 'c:61:0': { id: BOSS, ops: ['additem'], stages: [] } } });
+  const a = await w.join('Avis');
+  await w.kill(1, [a], looked ? LOOT : null);
+  a.c.sendEvent('ScriptEffect', { kind: 'additem', ref: REF, cellKey: CELL, script: 'bossscript', args: { item: 'ingred_vampire_dust_01', count: 1 } });
+  await settle(300);
+  w.peer.inbox.events.length = 0;
+  const up = w.standsAgain();
+  if (!looked) {
+    const ask = (await w.peer.waitEvent('ContainerSeedAsk', () => true, 12_000)).value as Body;
+    w.peer.sendEvent('ContainerOpen', { ref: REF, cellKey: CELL, contents: LOOT, corpse: ask['corpse'] as number });
+  }
+  await up;
+  assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001', 'ingred_vampire_dust_01']);
 });

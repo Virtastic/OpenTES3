@@ -14,7 +14,8 @@
 - **Severity:** medium: rewards and quest gold lost; no stage is blocked for good.
 - **Fix:** the item goes on that killer's own copy of the body, or waits for the holder's answer when the script ran
   first. One gift per item, killer and body, because `OnDeath` runs once; a bystander gets nothing.
-- **Not covered:** a body everybody shares (AI Fight 80 or more, for example the vampires' `ingred_vampire_dust_01`): read only.
+- **Not covered:** a body everybody shares (AI Fight 80 or more, for example the vampires' `ingred_vampire_dust_01`): mended by
+  [1621](1621-a-slain-vampire-left-no-dust.md).
 - **Proof:** `server/test/phasefork.test.ts` "finding 482 wired", both orders: 2 fail before, pass after; the file is 66/66.
   Not played yet. Needs a server rebuild.
 - **Ticket:** OT3-1877.
