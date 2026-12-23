@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// s2177 judges findings 1482 and 1483 from what A's screen showed: a good run passes, each fault fails by name; the places, the
+// s2177 judges findings 1482, 1483 and 1468 from what the screens showed: a good run passes, each fault fails by name; the places, the
 // answer and the ring are the retail ones; the lines it reads are the ones the page and the server write.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,9 @@ const NAME = 's2177-your-quest-kill-stays-down.mjs', FILE = join(SCEN_DIR, NAME)
 const opts = { skip: !existsSync(FILE) };
 type At = { x: number; y: number; z: number };
 interface Plan { staysDown: (k: object) => void; staysThere: (k: object) => void; UP_AGAIN: RegExp; WATCH_MS: number; timeoutMs: number;
-  ENO: string; ORAN: string; JOIN: string; JOINED: string; HALL: string; CLUB: string; VIA: string; RING: string; AT_ENO: At; AT_ORAN: At }
+  ENO: string; ORAN: string; JOIN: string; JOINED: string; HALL: string; CLUB: string; VIA: string; RING: string; AT_ENO: At; AT_ORAN: At;
+  COW: string; BULL: string; COW_REF: string; COW_QUEST: string; BORDER_Y: number; COW_HOME: string; COW_FELL: string; AT_OVER: At; AT_COW: At;
+  deadAtHomeToo: (k: { fell: string[]; b: (object | null)[]; a: (object | null)[] }) => { skip?: string } }
 const plan = async () => await import(FILE) as Plan;
 
 test('s2177: passes on a good run, fails on each fault', opts, async () => {
@@ -27,9 +29,19 @@ test('s2177: passes on a good run, fails on each fault', opts, async () => {
   assert.throws(() => p.staysThere(hid), /gone from A's screen 8000 ms/, 'finding 1483');
   p.staysThere({ ...good, seen: [{ s: 'dead', ms: 0 }, { s: 'gone', ms: 4000 }, { s: 'dead', ms: 4400 }] });
   assert.throws(() => p.staysThere({ ...good, seen: [{ s: 'dead', ms: 0 }, { s: 'up', ms: 300 }] }), /is "up"/);
-  assert.ok(p.WATCH_MS > 12_000 && p.timeoutMs <= 10 * 60_000);
+  assert.ok(p.WATCH_MS > 12_000 && p.timeoutMs <= 24 * 60_000);
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => f.startsWith('s2177-')), [NAME]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2177 | ${NAME} |`), 'a row in JOURNEY.md');
+});
+
+test('s2177, finding 1468: judged only when she died over the border and stands at home for the other', opts, async () => {
+  const p = await plan(), up = { dead: false, y: 32568, hp: 45 }, body = { dead: true, y: 33100, hp: 0 }, fell = [p.COW_HOME, p.COW_FELL];
+  assert.deepEqual(p.deadAtHomeToo({ fell, b: [null, up], a: [null, null] }), {});
+  assert.deepEqual(p.deadAtHomeToo({ fell, b: [up], a: [body] }), {}, 'her body over the border may be on the screen');
+  assert.throws(() => p.deadAtHomeToo({ fell, b: [up], a: [null, up, null] }), /stands at home for A/, 'the fault');
+  assert.match(p.deadAtHomeToo({ fell: [p.COW_HOME], b: [up], a: [null] }).skip!, /did not die over the border/);
+  assert.match(p.deadAtHomeToo({ fell: [], b: [up], a: [up] }).skip!, /no cell/);
+  assert.match(p.deadAtHomeToo({ fell, b: [null, body, { ...up, y: 33000 }], a: [null] }).skip!, /never stood at home/);
 });
 
 const LUA = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'actors.lua');
@@ -50,6 +62,13 @@ test('s2177 on the retail master', { skip: opts.skip || !MW }, async () => {
     if (spot) { const d = Math.hypot(all[0]!.pos[0]! - spot.x, all[0]!.pos[1]! - spot.y); assert.ok(d > 100 && d < 200 && Math.abs(all[0]!.pos[2]! - spot.z) < 30, `${id}: ${Math.round(d)}`); }
   };
   at(p.ORAN, p.CLUB, p.AT_ORAN); at(p.ENO, p.HALL, p.AT_ENO); at(p.VIA, p.CLUB);
+  // Finding 1468: she stands within a few steps of the border, A waits beyond it, and both come back to her place.
+  at(p.COW, p.COW_HOME, undefined); at(p.BULL, p.COW_FELL);
+  const cow = f.refs.find((r) => r.id === p.COW)!, cellAt = (q: At) => `${Math.floor(q.x / 8192)},${Math.floor(q.y / 8192)}`;
+  assert.ok(p.BORDER_Y - cow.pos[1]! > 0 && p.BORDER_Y - cow.pos[1]! < 300);
+  assert.deepEqual([cellAt(p.AT_OVER), cellAt(p.AT_COW)], [p.COW_FELL, p.COW_HOME]);
+  assert.ok(p.AT_OVER.y - p.BORDER_Y >= 450, 'far enough in that she crosses with her whole body (s1320)');
+  assert.ok(f.infos.some((i) => new RegExp(`Journal "?${p.COW_QUEST}"? 10\\b`, 'i').test(i.result)), 'the order');
   const yes = f.infos.find((i) => i.id === p.JOINED);
   assert.deepEqual([yes?.topic, yes?.actor], [p.JOIN, p.ENO]);
   assert.match(yes!.result, /Journal MT_WritOran 10[\s\S]*"Feruren Oran"->Enable/i, 'the answer brings him in');

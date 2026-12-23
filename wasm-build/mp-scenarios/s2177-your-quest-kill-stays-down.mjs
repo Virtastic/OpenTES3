@@ -7,34 +7,43 @@
 //      The body lies there after 12 s, opens, and gives up its ring (1483).
 //   3. A leaves, comes back, and the body lies there and opens again (1483).
 // Before the fixes: Oran got up on A's screen a moment after he fell, and his body went away after 8 s.
+//   4. LAST, finding 1468: the breeding netch cow of Il_GiantNetch stands 200 units from a cell border and attacks on sight. She follows A over
+//      it and dies there. Two hours of the game later she stands at home again for the others: B, who comes only now, must see her
+//      (the control). A, who comes home too, must not. Before the fix she stood there alive for A as well.
 // THE LINES: "[mp] revive applied: feruren oran" in A's CONSOLE is fault 1482. The same line in the server log (simpeer.output) is the
 // simulator's own copy and is right.
 // NOT JUDGED instead of a verdict: his death was not booked as A's alone (no phase.phase_copy_death), or, for 1482, the simulator never
 // stood its copy up (no world.revive_done): then the old code would pass too.
-// SEAMS (logged): the ways by PositionCell, the blows by hitn:, more health. The join, the opening and the taking are played.
+// The same for 1468 when she did not die over the border (A's own record says where), or never stood at home for B.
+// SEAMS (logged): the ways by PositionCell and Position, the blows by hitn:, more health, Il_GiantNetch 10 by quest:. The join, the opening and the taking are played.
 // RETAIL DATA + managed peer + TEST_HOOKS + phase tables; script classes ON or OFF. Images: server with "CL (OT3-2693)" and
-// "CL (OT3-2694)". About 5 minutes. Unrun at commit.
+// "CL (OT3-2694)"; for 1468 "CL (OT3-2771)". About 5 minutes, and 7 more for step 4 (4 of them are the two hours). Unrun at commit.
 import assert from 'node:assert/strict';
-import { converse, scriptMove } from './_contract.mjs';
+import { MARK, converse, scriptMove } from './_contract.mjs';
 import { stageOf } from './_dialogue.mjs';
 import { countOf, toughen } from './_journey.mjs';
 import { keepFull, maxHp, noDeath } from './_bm2.mjs';
 import { BOOT, RETAIL, SEYDA, realTables, srvEvents, standingExpr } from './_phase.mjs';
-import { stageWithin } from './_trib.mjs';
+import { MARKS, stageByHook, stageWithin, stored } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 10 * 60_000;
+export const timeoutMs = 24 * 60_000;
 
 export const ENO = 'eno hlaalu', ORAN = 'feruren oran', QUEST = 'mt_writoran', JOIN = 'join the morag tong', JOINED = '205646955323927419';
 export const HALL = 'Vivec, Arena Hidden Area', CLUB = 'Vivec, Elven Nations Cornerclub', VIA = 'brethas deras', RING = 'common_ring_05';
 /** Beside Eno, and beside Oran. */
 export const AT_ENO = { x: 540, y: 298, z: 25 }, AT_ORAN = { x: -374, y: -160, z: -506 };
+/** Finding 1468: the cow, her place, and where A waits for her over the border (y 32768) and B and A look for her at home. */
+export const COW = 'netch_betty_ilgn', BULL = 'netch_bull_ilgn', COW_REF = 'c:287783:0', COW_QUEST = 'il_giantnetch', BORDER_Y = 32768;
+export const COW_HOME = '-8,3', COW_FELL = '-8,4', AT_OVER = { x: -58703, y: 33250, z: 0 }, AT_COW = { x: -58703, y: 32250, z: 170 };
+const RESET_H = 2.1; // worldstate.ts UNIQUE_RESET_HOURS, and a little
 export const WATCH_MS = 13_000, BLIP_MS = 1_000;
 export const CLAIMS = {
   1482: 'whom you killed does not get up again on your screen',
   1483: 'the body stays where it fell, opens, and lies there when you come back',
+  1468: 'whom you killed away from their home does not stand at home again for you',
 };
 export const UP_AGAIN = /\[mp\] revive applied(?: \(queued\))?: feruren oran/i;
 
@@ -52,6 +61,16 @@ export function staysThere({ seen, until }) {
     assert.ok(x.s !== 'gone' || end - x.ms <= BLIP_MS, `the body was gone from A's screen ${x.ms} ms after the death`);
   }
   assert.equal(seen.at(-1)?.s, 'dead', `${until} ms after the death he is "${seen.at(-1)?.s}" on A's screen`);
+}
+
+/** Finding 1468. `fell`: the cells in which A's record has her dead. `b`, `a`: her rows on each screen at her home, in order (null: not there).
+ *  Throws when she stands there for A; `skip` = not judged, the old code could pass too. */
+export function deadAtHomeToo({ fell, b, a }) {
+  if (!fell.includes(COW_FELL)) return { skip: `she did not die over the border (dead in ${fell.join(' and ') || 'no cell'} for A)` };
+  if (!b.some((x) => x && x.dead !== true && Number(x.y) < BORDER_Y)) return { skip: 'she never stood at home again for B' };
+  const up = a.find((x) => x && x.dead !== true);
+  assert.ok(!up, `she stands at home for A, who killed her (${JSON.stringify(up && { x: up.x, y: up.y, hp: up.hp })})`);
+  return {};
 }
 
 const isCell = (cell) => new RegExp(`^${cell}$`, 'i');
@@ -73,12 +92,14 @@ export default async function run(ctx) {
       await c.waitFor(standingExpr(ENO), 120_000, `A sees ${ENO}`);
       ctx.log(`SEAM (${c.name}): more health`);
       maxHp[c.name] = await toughen(ctx, c, 2);
+      await c.cmd(`gvar:${MARK}:${MARKS.a}`);
       await converse(ctx, c, ENO, [{ topic: JOIN }, { choice: 1, expectInfo: JOINED }]);
       assert.ok(await stageWithin(c, QUEST, 10, 30_000), `${QUEST} is not 10`);
       return c;
     });
-    const stop = keepFull(ctx, a);
-    try {
+    const stops = [keepFull(ctx, a)];
+    let b = null;
+    const oran = async () => {
       const lines = () => a.logMatches(UP_AGAIN).length;
       const mode = async () => String(await a.eval('window.omw.state.uiMode||""'));
       const opens = async (when) => {
@@ -140,8 +161,67 @@ export default async function run(ctx) {
         assert.equal(row.dead, true, 'he stands there alive');
         await opens('after coming back');
       });
-    } finally { await stop(); }
-    const errs = a.luaErrors();
+    };
+    const rowIn = async (c, rec) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec] ?? null;
+    const hours = async () => Number(JSON.parse(String(await a.eval('window.omw.state.gameTime||"{}"')) || '{}').abs);
+    const ground = (p) => `Player->Position ${p.x} ${p.y} ${p.z} 0`;
+    const cow = async () => {
+      await stageByHook(ctx, a, COW_QUEST, 10, 'the order to kill the breeding netches');
+      const via = await a.eval(standingExpr(ENO)) ? ENO : VIA;
+      ctx.log(`SEAM (${a.name}): over the border from ${COW} by Position`);
+      await scriptMove(ctx, a, via, ground(AT_OVER), isCell(COW_FELL), 'over the border from her');
+      await a.waitFor(standingExpr(COW), 60_000, `A sees ${COW}`);
+      let row = null;
+      for (let blow = 0; blow < 3 && !(Number(row?.y) > BORDER_Y + 100); blow++) { // she comes on sight; a scratch if she does not
+        for (const end = Date.now() + 20_000; Date.now() < end && !(Number((row = await rowIn(a, COW))?.y) > BORDER_Y + 100);) await ctx.sleep(500);
+        if (!(Number(row?.y) > BORDER_Y + 100)) await a.cmd(`hitn:${COW}:1`);
+      }
+      ctx.log(`  she stands at ${JSON.stringify(row && { x: row.x, y: row.y, hp: row.hp })}; the border is y ${BORDER_Y}`);
+      if (!(Number(row?.y) > BORDER_Y + 100)) { v.skip(1468, 'she never followed A over the border'); return; }
+      const fell = async () => Object.entries((await stored(ctx, MARKS.a)).facts ?? {}).filter(([, f]) => f?.[COW_REF]?.t === 'dead').map(([cell]) => cell);
+      let cells = [];
+      for (let blow = 0; blow < 5 && !cells.length; blow++) {
+        await a.cmd(`hitn:${COW}:400`);
+        for (const end = Date.now() + 8_000; Date.now() < end && !(cells = await fell()).length;) await ctx.sleep(500);
+      }
+      const died = await hours();
+      ctx.log(`  she is dead for A in ${JSON.stringify(cells)}, at game hour ${died}`);
+      if (!cells.includes(COW_FELL)) { v.skip(1468, deadAtHomeToo({ fell: cells, b: [], a: [] }).skip); return; }
+      ctx.log(`SEAM (${a.name}): away by PositionCell, until the two hours are over`);
+      await scriptMove(ctx, a, BULL, lineTo(AT_ENO, HALL), isCell(HALL), 'away from her');
+      b = await ctx.launchClient('other', '', { ...BOOT, startCell: HALL });
+      await b.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'B is settled');
+      await b.waitFor(standingExpr(ENO), 120_000, `B sees ${ENO}`);
+      maxHp[b.name] = await toughen(ctx, b, 2);
+      stops.push(keepFull(ctx, b));
+      for (const end = Date.now() + 8 * 60_000; Date.now() < end && !(await hours() >= died + RESET_H);) await ctx.sleep(2_000);
+      const seen = { fell: cells, b: [], a: [] };
+      const atHome = (x) => x && x.dead !== true && Number(x.y) < BORDER_Y;
+      for (let trip = 0; trip < 2 && !seen.b.some(atHome); trip++) { // she rises when somebody comes, and goes home
+        if (trip) await scriptMove(ctx, b, BULL, lineTo(AT_ENO, HALL), isCell(HALL), 'B away again');
+        ctx.log(`SEAM (${b.name}): to her home by Position`);
+        await scriptMove(ctx, b, ENO, ground(AT_COW), isCell(COW_HOME), 'B at her home');
+        for (const end = Date.now() + 40_000; Date.now() < end && !atHome(seen.b.at(-1));) { await ctx.sleep(500); seen.b.push(await rowIn(b, COW)); }
+      }
+      ctx.log(`  B, who had no part in it, sees at her home: ${JSON.stringify(seen.b.at(-1) ?? null)}, game hour ${await hours()}`);
+      if (seen.b.some(atHome)) {
+        ctx.log(`SEAM (${a.name}): to her home by Position`);
+        await scriptMove(ctx, a, ENO, ground(AT_COW), isCell(COW_HOME), 'A at her home');
+        await a.waitFor(standingExpr(BULL), 60_000, `A sees ${BULL}, so whoever is there is on the screen`);
+        for (const end = Date.now() + 10_000; Date.now() < end; await ctx.sleep(500)) seen.a.push(await rowIn(a, COW));
+        ctx.log(`  A sees: ${JSON.stringify(seen.a.at(-1))}; B now: ${JSON.stringify(await rowIn(b, COW))}; dead for A in ${JSON.stringify(await fell())}`);
+      }
+      const { skip } = deadAtHomeToo(seen);
+      if (skip) v.skip(1468, skip); else v.ok(1468, 'not at her home for A; B sees her there');
+    };
+    try {
+      await oran();
+      try { await cow(); } catch (e) {
+        if (e?.code === 'ERR_ASSERTION' && /stands at home for A/.test(e.message)) v.fail(1468, e.message);
+        else v.skip(1468, `the way there failed: ${String(e?.message ?? e).split('\n')[0].slice(0, 300)}`);
+      }
+    } finally { for (const stop of stops) await stop(); }
+    const errs = a.luaErrors().concat(b?.luaErrors() ?? []);
     assert.equal(errs.length, 0, 'Lua errors:\n' + errs.slice(0, 5).join('\n'));
   });
 }
