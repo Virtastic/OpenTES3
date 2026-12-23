@@ -1486,6 +1486,7 @@ return guard.script(waking({
                     hitPredictedAt = 0
                 elseif hpDrop then
                     core.sound.playSound3d('Health Damage', self)
+                    if type(data.arm) == 'string' then core.sound.playSound3d(data.arm, self) end -- finding 2100: it met armour
                     flinch()
                     if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then
                         I.Combat.spawnBloodEffect(lastSwingPos)

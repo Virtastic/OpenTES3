@@ -200,6 +200,10 @@ local function applyArmor(attack)
             if attack.muteSound then
                 return
             end
+            -- OpenTES3 finding 2100: the simulator rolled which piece was met; every page plays that one.
+            if not isPlayer and mp.isSystem() then
+                core.sendGlobalEvent('mpActorHitPos', { actor = self.object, arm = skillid })
+            end
             if skillid == 'lightarmor' then
                 core.sound.playSound3d('Light Armor Hit', self)
             elseif skillid == 'mediumarmor' then

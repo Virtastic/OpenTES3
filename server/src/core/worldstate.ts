@@ -396,11 +396,13 @@ function coord(v: LValue | undefined): number | undefined {
 // OT3-1220: where the holder's actor took the blow that this bar report carries, so a watcher's
 // puppet bleeds at the contact point. Cosmetic: only a finite in-world x/y/z, in whole units,
 // travels; anything else is stripped and the bars relay without it.
+const ARMOUR_SOUNDS = new Set(['Light Armor Hit', 'Medium Armor Hit', 'Heavy Armor Hit']); // omw/combat/local.lua applyArmor
 function boundHitPos(out: Record<string, JsLike>): void {
   const was = out['was']; // finding 639: what an NPC last wounded it with
   if (was !== undefined && !(typeof was === 'string' && was.length > 0 && was.length <= 64)) delete out['was'];
   if (out['kd'] !== undefined && out['kd'] !== true) delete out['kd']; // finding 1977: the blow threw it down
   if (out['pn'] !== undefined && out['pn'] !== true) delete out['pn']; // finding 1979: a punch landed
+  if (out['arm'] !== undefined && !ARMOUR_SOUNDS.has(out['arm'] as string)) delete out['arm']; // finding 2100: the armour it met
   const h = out['hit'];
   if (h === undefined) return;
   const t = h !== null && typeof h === 'object' && !Array.isArray(h) ? h as Record<string, JsLike> : undefined;

@@ -19075,6 +19075,18 @@ do
       punches() .. ' thuds, ' .. #flinches .. ' flinches')
     flag = true
   end
+  -- Finding 2100: the armour a blow met rings by the simulator's word, once.
+  do
+    reset(); now = now + 5; hp.current = 100
+    local foe = load({ actorKey = 'plated' })
+    foe.eventHandlers.MP_Stats({ hp = { c = 100, b = 100 }, ft = { c = 90, b = 100 } })
+    foe.eventHandlers.MP_Stats({ hp = { c = 90, b = 100 }, ft = { c = 90, b = 100 }, hit = { x = 1, y = 2, z = 3 }, arm = 'Heavy Armor Hit' })
+    check('finding 2100: a blow on an armoured enemy rings on the armour, once, beside the wound',
+      count(sounds, 'Heavy Armor Hit') == 1 and count(sounds, 'Health Damage') == 1, table.concat(sounds, ','))
+    reset()
+    foe.eventHandlers.MP_Stats({ hp = { c = 80, b = 100 }, ft = { c = 90, b = 100 }, hit = { x = 1, y = 2, z = 3 } })
+    check('finding 2100: control: without the word there is only the wound', #sounds == 1, table.concat(sounds, ','))
+  end
   -- Finding 1511: a friend past the distance at which bodies are drawn loses health (drowning). A hidden body has no box: it
   -- came back as min = FLT_MAX, max = -FLT_MAX, and the blood 1.4e38 units down froze the page for good (finding 1398).
   do
@@ -28747,6 +28759,14 @@ do
   local p3 = news(foe, t).pn
   check('finding 1979: a landed punch goes with the next report, once, and never late', p1 == true and p2 == nil and p3 == nil,
     tostring(p1) .. ' ' .. tostring(p2) .. ' ' .. tostring(p3))
+  if actors.noteArmour then actors.noteArmour(foe, 'heavyarmor') end -- finding 2100
+  local m1, m2 = news(foe, t).arm, news(foe, t).arm
+  if actors.noteArmour then actors.noteArmour(foe, 'unarmored') end
+  check('finding 2100: the armour met goes with the next report, once; bare skin does not', m1 == 'Heavy Armor Hit' and m2 == nil and news(foe, t).arm == nil,
+    tostring(m1) .. ' ' .. tostring(m2))
+  local lc = io.open('./openmw/files/data-mw/scripts/omw/combat/local.lua'):read('*a')
+  check('finding 2100: the engine script tells the piece it rolled, on the simulator only',
+    lc:find("if not isPlayer and mp.isSystem() then\n                core.sendGlobalEvent('mpActorHitPos', { actor = self.object, arm = skillid })", 1, true) ~= nil)
   env.mp.isFloored = nil
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('finding 1977: the bar report carries it, the pose loop watches for the standing up, the page hands it on',

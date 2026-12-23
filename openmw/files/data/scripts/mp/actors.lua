@@ -116,6 +116,12 @@ actors.punched = {} -- refKey -> when
 function actors.notePunch(obj)
     if obj then actors.punched[refKeyOf(obj)] = core.getRealTime() end
 end
+-- Finding 2100: the armour a blow met (`arm`), by the engine's own roll here, so that everybody hears the same piece.
+actors.ARMOUR = { lightarmor = 'Light Armor Hit', mediumarmor = 'Medium Armor Hit', heavyarmor = 'Heavy Armor Hit' }
+actors.armourMet = {} -- refKey -> { sound, when }
+function actors.noteArmour(obj, skill)
+    if obj and actors.ARMOUR[skill] then actors.armourMet[refKeyOf(obj)] = { actors.ARMOUR[skill], core.getRealTime() } end
+end
 function actors.stoodUp(obj, t) -- asked only of a body that lay at its last report
     local ok, down = pcall(mp.isFloored, obj)
     if not (ok and down == true) then t.floored = nil end
@@ -129,6 +135,9 @@ function actors.blowNews(obj, t, body)
     local at = actors.punched[key]
     actors.punched[key] = nil
     if at and core.getRealTime() - at <= HIT_POS_S then body.pn = true end
+    local met = actors.armourMet[key]
+    actors.armourMet[key] = nil
+    if met and core.getRealTime() - met[2] <= HIT_POS_S then body.arm = met[1] end
     return body
 end
 -- Finding 639: what an NPC last wounded this actor with (nil: a player, or nobody). Every report of a wounded
@@ -1972,7 +1981,7 @@ actors.handlers.MP_ActorStatsDynamic = function(data)
                 actors.reviveLocal(obj)
             end
         end
-        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was, kd = data.kd, pn = data.pn }) end)
+        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was, kd = data.kd, pn = data.pn, arm = data.arm }) end)
     end
 end
 
