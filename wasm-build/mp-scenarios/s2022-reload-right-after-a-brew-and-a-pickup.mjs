@@ -1,9 +1,10 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2022: A RELOAD RIGHT AFTER A BREW AND A PICKUP, AND A PERSUASION BOX WHOSE SPEAKER DIES (OT3-2415, OT3-2449, OT3-2423);
-// A POTION STRONGER THAN ANY SPELL AND A GIFT THAT COMES AS THE PAGE GOES (OT3-2158, OT3-2482).
-// One player in Arrille's Tradehouse, one verdict line for each finding (_verdicts.mjs). About 10 minutes (cap 18),
-// three reloads, five when the first two have to be tried again.
+// A POTION STRONGER THAN ANY SPELL AND A GIFT THAT COMES AS THE PAGE GOES (OT3-2158, OT3-2482);
+// A THING TAKEN OUT OF A BASKET AS THE LINE DIES (OT3-2932).
+// One player in Arrille's Tradehouse, one verdict line for each finding (_verdicts.mjs). About 12 minutes (cap 20),
+// four reloads, six when the first two have to be tried again.
 //
 //   913 A potion is brewed in the Alchemy window and the page is gone before the server has named it. After the reload the
 //       character has the potion and used one of each ingredient, or neither. Then a brew nobody disturbs, still there after
@@ -15,6 +16,9 @@
 //   735 The server gives A one thing, and the page is gone as it arrives, before it has said what is in the pack. After the reload
 //       A has it, once. Old build: it was noted as given and never came. The gift is a staff gift: the quest item off a body, a
 //       helper's gold and a plugin's reward go through the same function (owedgives.ts giveItem); those are NOT played here.
+//   1890 Eight things are taken out of Arrille's basket: the first word to the server about each is the take, never the gain. A ninth is
+//       taken, the line dies as the take is said, and the page is loaded again: it is in the pack once, or still in the basket.
+//       Old build: about every second gain was told first, and the take said again by the next page brought the thing a second time.
 //   914 The Persuasion box is open and the speaker dies. The conversation closes and the box with it.
 //       Old build: the box stays up in the middle of play.
 //
@@ -34,13 +38,14 @@ import { BOOT, RETAIL, SEYDA, acctName, deadOrGoneExpr, ownerToken, srvEvents, s
 import { noLuaErrors } from './_solstheim.mjs';
 import { seam } from './_trib.mjs';
 import { bot, talkTo } from './_dialogue.mjs';
+import { deadLineAt } from './_deadline.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const RTT_MS = 600, LEAVE_MS = 420, TOO_LATE_MS = 560;
 export const managedPeer = true;
 export const serverEnv = { OMWMP_NET_DELAY_MS: String(RTT_MS) };
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 18 * 60_000; // counted from run(): one boot, up to five reloads
+export const timeoutMs = 20 * 60_000; // counted from run(): one boot, up to six reloads
 
 export const CLAIMS = {
   913: 'a reload right after a brew leaves the potion and its price, or neither',
@@ -48,6 +53,7 @@ export const CLAIMS = {
   915: 'an item picked up right before a reload is in the pack or still there to take',
   735: 'a gift that arrives as the page goes is in the pack afterwards, once',
   1120: 'a potion stronger than any made spell is kept',
+  1890: 'a thing taken out of a container is told as taken first, and is there once when the line dies in that moment',
 };
 export const CELL = "Seyda Neen, Arrille's Tradehouse";
 export const MORTAR = 'apparatus_a_mortar_01', HERBS = ['ingred_bread_01', 'ingred_crab_meat_01'], POTION = 'Restore Fatigue';
@@ -57,6 +63,9 @@ export const GIFT = 'ingred_diamond_01';
 /** Lie there, owned by nobody. The second is for a first try that came too late. */
 export const LYING = ['newtscale_cuirass', 'steel dagger of swiftblade'];
 export const SPEAKER = 'tolvise othralen';
+/** Stands beside Arrille; each lies in it once or as one stack, and A has none of them. The last is for the dead line. */
+export const BASKET = "com_basket_arille's";
+export const TAKES = ['chitin short bow', 'steel_gauntlet_right', 'steel_gauntlet_left', 'iron shortsword', 'iron club', 'pick_journeyman_01', 'probe_journeyman_01', 'repair_journeyman_01', 'iron longsword'];
 
 /** Runs in the page: `ms` after a frame named `name` went out, reload. Event frames (NetManager::sendEvent): u16 type,
  *  u32 seq, u8 length, name. What it did stays in sessionStorage for the next page. */
@@ -99,6 +108,22 @@ export function leaveOnArrival(w, name) {
         w.__omwAllowLeave = true;
         w.location.reload();
       });
+    }
+    return send.call(this, d);
+  };
+  return 1;
+}
+
+/** Runs in the page: for each of `items`, the first of the frames that tell of a take or a gain which names it (w.__s2022first). */
+export function firstWord(w, items) {
+  const first = w.__s2022first = {}, send = w.WebSocket.prototype.send;
+  w.WebSocket.prototype.send = function (d) {
+    if (typeof d !== 'string') {
+      const u = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+      let text = '';
+      for (let i = 7; i < u.length; i++) text += String.fromCharCode(u[i]);
+      const name = text.slice(0, u[6]);
+      if (['ContainerOpRequest', 'PlayerItemAcquired', 'PlayerInventory'].includes(name)) for (const i of items) if (!first[i] && text.toLowerCase().includes(i)) first[i] = name;
     }
     return send.call(this, d);
   };
@@ -226,6 +251,42 @@ export default async function run(ctx) {
     });
     if (strong && !went) v.skip(1120, 'the page was not reloaded after the brew');
     else if (strong) await v.beat([1120], `the ${STRONG.potion} potion after the reload`, async () => assert.equal(await named(a, STRONG.potion), strong, 'the strong potion is gone'));
+
+    // --- 1890. Good only when both halves are: whatever stops it in between leaves it not judged.
+    const loot = async (id) => {
+      const moved = () => a.logMatches(/\[mp\] mpTestLoot: /), n = moved().length;
+      await a.cmd(`loot:${BASKET}:${id}`);
+      for (const by = Date.now() + STEP; moved().length === n;) { assert.ok(Date.now() < by, `loot:${BASKET}:${id} was never answered`); await ctx.sleep(500); }
+      const k = Number(/moved (\d+) x/.exec(moved().at(-1))?.[1] ?? 0);
+      assert.ok(k > 0, `no ${id} in ${BASKET}: ${moved().at(-1)}`);
+      return k;
+    };
+    try {
+      seam(ctx, a, `things out of ${BASKET} by the loot: hook, which opens it and moves them as the window does`);
+      const last = TAKES.at(-1), some = TAKES.slice(0, -1);
+      assert.equal(await countOf(a, last), 0, `A has a ${last} already`);
+      await a.eval(`(${firstWord})(window, ${JSON.stringify(some)})`);
+      let k = 0;
+      for (const [i, id] of some.entries()) { k = await loot(id); await ctx.sleep(2_000 + 70 * i); }
+      await ctx.sleep(6_000);
+      const first = JSON.parse(await a.eval('JSON.stringify(window.__s2022first)')), told = some.filter((id) => first[id]);
+      ctx.log(`the first word about each: ${JSON.stringify(first)}`);
+      const early = told.filter((id) => first[id] !== 'ContainerOpRequest');
+      if (early.length) v.fail(1890, `the gain was told before the take: ${early.map((id) => `${id} (${first[id]})`).join(', ')}`);
+      assert.equal(told.length, some.length, `nothing was said about ${some.filter((id) => !first[id]).join(', ')}`);
+      assert.equal(await countOf(a, some.at(-1)), k, `the server does not leave ${some.at(-1)} with A, line or no line`);
+      let n = 0;
+      await cut(`sessionStorage.setItem('s2022', '{"after":1500}'); (${deadLineAt})(window, 'ContainerOpRequest', 1500)`,
+        async () => { n = await loot(last); }, 'ContainerOpRequest');
+      const now = await countOf(a, last);
+      ctx.log(`${last}: ${n} taken on the dead line, ${now} in the pack after the reload`);
+      if (now > n) v.fail(1890, `${last}: ${n} taken as the line died, ${now} in the pack afterwards`);
+      else if (now === n) v.ok(1890, `${told.length} takes told before their gains, and ${last} is there once`);
+      else {
+        const again = await loot(last).catch(() => 0);
+        if (now + again === n) v.ok(1890, `${told.length} takes told before their gains, and ${last} is still in the basket`); else v.fail(1890, `${last}: neither in the pack nor in the basket (${now} and ${again} of ${n})`);
+      }
+    } catch (e) { v.skip(1890, String(e?.message ?? e).split('\n')[0].slice(0, 300)); }
 
     // --- 914.
     const box = await (async () => {

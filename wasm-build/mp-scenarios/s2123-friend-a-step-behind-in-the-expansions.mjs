@@ -32,6 +32,7 @@ import { clearWindows } from './_dialogue.mjs';
 import { STEP, deadOrGoneExpr, killUntil, partyUp, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
 import { goInto, goOut } from './_solstheim.mjs';
 import { MARKS, globalByHook, pair, reaches, skipped, stageByHook, stageNow, stageWithin, stored, storedHas } from './_trib.mjs';
+import { deadLineAt } from './_deadline.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
@@ -65,23 +66,6 @@ export const CLAIMS = {
   1562: 'the friend who is back later than the leader after a restart of the server has the step taken meanwhile',
 };
 const low = (s) => String(s ?? '').toLowerCase();
-
-/** Runs in the page: the first frame named `name` and everything after it goes nowhere (a line that is dead and says nothing), and
- *  `ms` later the page is loaded again. Event frames (NetManager::sendEvent): u16 type, u32 seq, u8 length, name. */
-export function deadLineAt(w, name, ms) {
-  const send = w.WebSocket.prototype.send;
-  let dead = false;
-  w.WebSocket.prototype.send = function (d) {
-    if (dead) return undefined;
-    if (typeof d === 'string') return send.call(this, d);
-    const u = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
-    if (u.length < 7 || String.fromCharCode(...u.slice(7, 7 + u[6])) !== name) return send.call(this, d);
-    dead = true;
-    w.setTimeout(() => { w.__omwAllowLeave = true; w.location.reload(); }, ms);
-    return undefined;
-  };
-  return 1;
-}
 
 /** The part could not be put to the test: neither a pass nor a fail. */
 class Unjudged extends Error {}

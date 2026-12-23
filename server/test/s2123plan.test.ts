@@ -6,7 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { creditServer } from './creditserver';
 import { srcMatch } from './srcassert';
 import { buildEffectTables } from '../src/phase/effectcheck';
@@ -69,7 +70,7 @@ test("s2123: what is the leader's own stays theirs, and every other step it play
 });
 
 test('s2123: the dead line swallows the step and all that follows, and the page is loaded again once', { skip: gone }, async () => {
-  const m = await scenarioExports(file!) as unknown as Beats;
+  const m = await import(pathToFileURL(join(dirname(file!), '_deadline.mjs')).href) as unknown as Pick<Beats, 'deadLineAt'>;
   const sent: unknown[] = [], timers: [() => void, number][] = [];
   let reloads = 0;
   const w = { WebSocket: { prototype: { send(d: unknown) { sent.push(d); } } }, setTimeout: (fn: () => void, ms: number) => timers.push([fn, ms]), location: { reload: () => { reloads++; } } };

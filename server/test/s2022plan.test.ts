@@ -15,14 +15,15 @@ type Pack = { herbs: number[]; potions: number };
 type M = { managedPeer: boolean; serverEnv: Record<string, string>; CLAIMS: Record<string, string>; RTT_MS: number; LEAVE_MS: number; TOO_LATE_MS: number;
   CELL: string; MORTAR: string; HERBS: string[]; POTION: string; LYING: string[]; SPEAKER: string;
   STRONG: { mortar: string; herbs: string[]; potion: string }; GIFT: string; leaveOnArrival(w: unknown, name: string): number;
-  leaveAfter(w: unknown, name: string, ms: number): number; brewWrong(was: Pack, now: Pack): string };
+  leaveAfter(w: unknown, name: string, ms: number): number; brewWrong(was: Pack, now: Pack): string;
+  BASKET: string; TAKES: string[]; firstWord(w: unknown, items: string[]): number };
 const load = async () => await scenarioExports(FILE!) as unknown as M;
 
-test('s2022: a JOURNEY.md row, five findings, and a reload between the ask and the answer', { skip: gone }, async () => {
+test('s2022: a JOURNEY.md row, six findings, and a reload between the ask and the answer', { skip: gone }, async () => {
   const m = await load();
   assert.equal(m.managedPeer, true);
   srcMatch(journeyText(), journeyRow('s2022'), 'JOURNEY.md has the row');
-  assert.deepEqual(Object.keys(m.CLAIMS), ['735', '913', '914', '915', '1120']);
+  assert.deepEqual(Object.keys(m.CLAIMS), ['735', '913', '914', '915', '1120', '1890']);
   assert.equal(Number(m.serverEnv.OMWMP_NET_DELAY_MS), m.RTT_MS);
   assert.ok(m.LEAVE_MS > m.RTT_MS / 2 + 50 && m.LEAVE_MS < m.TOO_LATE_MS && m.TOO_LATE_MS < m.RTT_MS);
 });
@@ -105,4 +106,26 @@ test('s2022: Morrowind.esm has the shared effect, the two things that lie there 
   assert.equal(effects.length, 2);
   assert.deepEqual(effects.map((e) => e[0]), [77, 77], 'Restore Fatigue is the first effect of both');
   for (const id of [...m.LYING, m.SPEAKER]) assert.equal(here.get(id), false, `${id} is there, owned by nobody`);
+});
+
+test('s2022: the first word about a thing is kept, whatever is said after it', { skip: gone }, async () => {
+  const m = await load(), sent: unknown[] = [];
+  const w = { WebSocket: { prototype: { send(d: unknown) { sent.push(d); } } } } as unknown as { WebSocket: { prototype: { send(d: unknown): void } }; __s2022first: Record<string, string> };
+  const say = (name: string, body: string) => { const b = Buffer.alloc(7 + name.length + body.length); b[6] = name.length; b.write(name + body, 7, 'latin1'); w.WebSocket.prototype.send(b); };
+  m.firstWord(w, ['iron club', 'iron_shield', 'iron spear']);
+  say('PlayerPose', 'iron club'); say('ContainerOpRequest', '..Iron Club..'); say('PlayerItemAcquired', 'iron club'); say('PlayerInventory', 'iron club, iron_shield');
+  say('ContainerOpRequest', 'iron_shield'); w.WebSocket.prototype.send('iron spear');
+  assert.equal(sent.length, 6, 'everything goes out');
+  assert.deepEqual(w.__s2022first, { 'iron club': 'ContainerOpRequest', iron_shield: 'PlayerInventory' });
+});
+
+test("s2022: what is taken lies in Arrille's basket", { skip }, async () => {
+  const m = await load();
+  const { readRecords, zstr, sub } = await import('../tools/esm-reader.mjs' as string) as {
+    readRecords: (f: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; zstr: (b?: Buffer) => string; sub: (r: unknown, n: string) => Buffer | undefined };
+  let lies: string[] = [];
+  for (const r of readRecords(join(MW!, 'Morrowind.esm'))) if (r.type === 'CONT' && zstr(sub(r, 'NAME')).toLowerCase() === m.BASKET)
+    lies = r.subs.filter((x) => x[0] === 'NPCO').map((x) => zstr(x[1].subarray(4)).toLowerCase());
+  for (const id of m.TAKES) assert.equal(lies.filter((x) => x === id).length, 1, id);
+  assert.equal(new Set(m.TAKES).size, 9);
 });
