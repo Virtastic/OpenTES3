@@ -8,6 +8,27 @@ it shows *where* something changed, never whether it is better. Frame times on t
 
 **If a run is marked FAILED,** read the reason first: many failures are about one view, and the other pictures are still good. A page can also hold rows of an earlier run: go by the date and the build.
 
+## Every open question in one row (pass 343, checked on `46ba4f8fb`)
+
+The questions themselves, with good and bad signs, are in `~/opentes3-work/picture-checklist.md`; this table only says whether each can be answered. **Every question has its switch in the build and its pair on today's card list.** "Read" = from the code, "computed" = from a model, "estimate" = a guess from similar passes. The pages also print frame times, but those of a fast desktop card.
+
+| question | switch, on today | asked for | pair | cost a frame |
+|---|---|---|---|---|
+| 1 contact shadows | `contact`, **on** for mid and high, not on integrated graphics | mid, high | high, about 15:10 (same shader on mid) | GPU 0.3 ms mid, 0.5 ms high (estimate) |
+| 2 stronger colours | `daycolour`, off | all | high, about 15:10. **Low: worked out**, below | 0 or less: one power instead of three in a pass that runs anyway (read) |
+| 3 no people's shadows indoors | `indoorshadow=0`, shadows on | low | low, about 15:10 | saves 0.2 to 0.4 ms of main thread (estimate) |
+| 4 sunlight as in the original | `suncap`, off | low | low, about 15:10 | 0: another value in a uniform (read) |
+| 5 fewer rings in rain | `rainlite`, off | low | low, about 16:45 | saves 7 ms of GPU with half a screen of sea in rain (computed, UHD 620) |
+| 5b earlier haze | `lowfog`, off | low | low, about 19:25 | 0: a few additions (read) |
+| 5c dark rooms keep their shape | `roomshape`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | 0: two colours when a room loads (read) |
+| 5d lava lights the rock | `lavalight`, off | all | high, about 15:15; **low, about 15:55 (was missing)** | 0 outside 47 rooms; in them a few more light sums, **not measured** (the low pair prints a frame time) |
+| 5e torch in the hand | `peoplecap`, off | all | high, about 15:15; low only computed: half of the holder's skin is burnt out there as well | 0: one shared uniform (read) |
+| 5f wind | `wind`, off | all | films on low, about 16:50 | GPU 0.1 to 0.15 ms on mid and high (estimate); low is timed in the same run |
+
+**Why low needed pairs of its own for 5c and 5d.** High on a graphics card with its own memory has the filmic curve and eye adaptation, which lifts a dark room by up to a third. Low has neither, and **an integrated card has neither on any tier** (read). So only the low pair shows whether the side turned from the light is still light enough, and whether the crust of the lava is too bright. The step is called `lowrooms`. **If it does not run, limit a yes:** `tiers: 'mid high', igpu: false` in the page, and low waits.
+
+**Stronger colours on low** ([`day-paler-than-the-original.md`](day-paler-than-the-original.md)): low has no curve, so the change can be worked out from a finished picture (the last pass is known; its dither and the smoothing of edges are left out). Three pictures: the colours are 9 to 15% stronger, the mean brightness falls by 1 to 2 levels of 255, no channel moves by more than 17. The sky is bluer and the moss greener, nothing glares (seen on the noon pair). Smaller than on high, where noon is also dimmed less. Night on low was not worked out: there is no picture of it yet.
+
 ## A. Needs your answer (about 35 minutes)
 
 "Off unless yes" means that silence keeps it off. "On unless no" means that it ships unless you stop it.

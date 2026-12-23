@@ -11,6 +11,7 @@ OT3-1065, notes only, 2026-12-23. Pictures: `.claude/worktrees/rc-next/wasm-buil
 - **Cause:** `a9d80d70e` (OT3-2416) gives a place with two or more open ways to the sea the clear coast's water, not the swamp's. That was the design of OT3-1306, but nobody had judged it in a picture.
 - **Who:** mid and high. The live build has the old water.
 - **Choices:** keep it; or the murky water back in the harbour (`swampAt` in `waterlook.hpp` without the factor `shut`: one line, engine rebake, no shader bake, no cost a frame); or the simpler colour everywhere by `[fx] off = ["uwcolor"]`, no bake, never seen in a picture. **Recommended: the murky water.** Licence, memory, download: nothing changes in any of them.
+- **Settled at 06:35 UTC: the murky water is back** (`24030d7ac`), for the next build; step `snow` takes a picture of it.
 
 ## 2. The Arena Pit: WebGPU is a third brighter than WebGL2 (OT3-2730, known)
 
@@ -28,7 +29,7 @@ Eye adaptation lifts a dark room by 0.5 stops at most; through the page's bright
 
 - **Seen:** "-2,-9" under the friend's name outdoors (s2189, `on-there-1.png`), "balmora, lucky lockup" in small letters indoors (s2187, `live.png`). Everybody in a party, every setting, both renderers, also the live build (`8093645c`, same line in the code).
 - **Cause (read):** the server sends its cell key and `partyui.lua` (`M.rows`) draws it.
-- **Mend (not built):** the client looks up the name (the cell's, else its region's) and draws that; the key stays for comparing. Client Lua, engine rebake, no cost a frame if the name is kept per key.
+- **Mended at 06:52 UTC** (`9aa3f6bcc`), not seen yet. The client looks up the name (the cell's, else its region's) and draws that. Client Lua, engine rebake.
 
 ## 4. Looked at and in order
 
@@ -39,6 +40,7 @@ Eye adaptation lifts a dark room by 0.5 stops at most; through the page's bright
 | Creek | s2003, s2205 | no surf on still water (OT3-2528) |
 | Leaves | s2003, s2205 | no black cards (OT3-1542); edges still hard |
 | Hills behind the village | s2003 | no veil |
+| Trunk, crown and posts in front of the sky | s2003, WebGPU against WebGL2 | no grey veil (OT3-2522): the darkest tenth differs by 6 of 255 at most in nine places, and WebGL2 has no bloom |
 | Long room on a slow machine | s2003, `*-pit-4096` | fades into haze, no hard patch (OT3-2729) |
 | A friend 4,600 units off, low | s2189 | drawn: in a narrow strip (1,300 pixels) 80 change with them there, 5 without; with "far players = 0" it is 1 and 4. The scenario said "not judged" because its box also takes in the pier's posts and the haze |
 | Seyda Neen from the rise, low | s2189 | land, trees, houses and haze whole; no hole, no seam |
