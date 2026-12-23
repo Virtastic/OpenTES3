@@ -20,6 +20,7 @@ test('s2127: the wall, the door and the merchant are where the scenario looks, a
   const here = (cell: string, id: string) => f.refs.filter((r) => r.cell.toLowerCase() === cell.toLowerCase() && r.id.toLowerCase() === id).length;
   assert.ok(here(site, one(/WALL = '([^']+)'/)) > 0, 'the wall');
   assert.equal(here(site, one(/DOOR = '([^']+)'/)), 1, 'the street door');
+  assert.ok(here(site, one(/GROUND = '([^']+)'/)) > 0, 'the rock B goes in from');
   assert.equal(here(hall, one(/STAFF = '([^']+)'/)), 1, 'the merchant');
   assert.ok(here(hall, one(/HALL = .*via: '([^']+)'/)) > 0, 'a door in the hall');
   assert.ok(STRONGHOLDS.some((s) => s.site === site && s.cell.test(hall)), 'the site and the hall are one stronghold');

@@ -6,7 +6,7 @@
 //   2. B invites A, and A follows B's world (phaseShift says "party"): without that the run judges nothing.
 //   3. 1285: for 15 s A's wall and street door still stand, though B's client is there with its own scripts taking them down,
 //      and B still sees none. Before the fix the leader's bare ground came over A's manor with the party.
-//   4. 1285: A goes in: the merchant A has hired (Ienas Nadus, there from Stronghold 2 on) stands in the hall.
+//   4. 1285: A goes in, and B too (whoever is apart from the leader is back in their own world): the merchant A has hired (Ienas Nadus, there from Stronghold 2 on) stands in the hall.
 //   5. 1285: A comes out again: the wall and the door are there (this is the state the server sends for the cell, not a
 //      change it leaves out).
 // The door: hook takes a disabled door as well, so walking in proves nothing about it. A wall or a door is judged by whether
@@ -30,6 +30,7 @@ export const serverEnv = scriptClassesEnv;
 const START = { name: "Seyda Neen, Arrille's Tradehouse", via: 'arrille' };
 const SITE = { cell: '-5,9', x: -34765, y: 78685, z: 1950 };
 const HALL = { name: 'Indarys Manor', at: { x: 124, y: 7, z: -940 }, via: 'in_r_s_door_01' };
+const GROUND = 'terrain_ashland_rock_11'; // near the site, there for B too
 const WALL = 'ex_r_pcfort_01', DOOR = 'ex_r_pcfort_d_01', STAFF = 'ienas nadus';
 const BUILT = 6;
 
@@ -66,6 +67,9 @@ export default async function run(ctx) {
     });
     await v.beat([1285], 'the people in the house', async () => {
       await jump(ctx, a, WALL, HALL.name, HALL.at, 'the step through the street door is not played');
+      // Who is apart from the leader sees their own world again (phase.party_shift "apart"): B has to come in as well.
+      await jump(ctx, b, GROUND, HALL.name, HALL.at, 'B has no door to go through');
+      await a.waitFor(follows, STEP, "in the hall A does not follow B's world again");
       await comes(ctx, a, STAFF, true);
       await ctx.sleep(5_000);
       assert.equal(await standing(a, STAFF), true, `${STAFF} left the hall`);
@@ -73,6 +77,8 @@ export default async function run(ctx) {
     });
     await v.beat([1285], 'out again', async () => {
       await toSite(ctx, a, HALL.via, 0);
+      await toSite(ctx, b, HALL.via, 60);
+      await a.waitFor(follows, STEP, "back on the site A does not follow B's world");
       for (const rec of [WALL, DOOR]) await comes(ctx, a, rec, true);
       await ctx.sleep(5_000);
       for (const rec of [WALL, DOOR]) assert.equal(await standing(a, rec), true, `A's own ${rec} is gone after coming home`);
