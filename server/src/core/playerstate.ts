@@ -3696,11 +3696,14 @@ function dropWorldEffect(p: Player, id: string): NonNullable<Player['worldEffect
 // Silence from a hostile caster). Spells are persisted -- a disease is a fact about the
 // character -- and both halves go to the owner's client, which applies them to the body the
 // player is actually looking at. World peer only: a client saying this would be cursing others.
+// Finding 1873: an entry a player with news. The simulator says a thing once, so a report cut off is news lost: 32 was from
+// before a world held hundreds. A bound on a message, not a rule.
+const MAX_BATCH_PLAYERS = 1024;
 export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: LValue | undefined): void {
   if (sender.system !== true || !ctx.isPeer(sender)) return;
   const body = tbl(value);
   const entries = body ? tbl(body.get('entries')) : undefined;
-  if (!entries || entries.size > MAX_ACTIVE_SPELL_OPS) return;
+  if (!entries || entries.size > MAX_BATCH_PLAYERS) return;
   for (const [, ev] of entries) {
     const e = tbl(ev);
     if (!e) continue;
