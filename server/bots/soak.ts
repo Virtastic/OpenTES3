@@ -49,6 +49,8 @@
 //                        --attach (a server without the table shares the refs).
 //   --iso-quests a,b     quest ids to use from --iso-tables (default: the 3 with most refs here).
 //   --iso-journal a,b    more quests, journal and story global only, for bots whose cell has no quest refs.
+//   --dressed            (needs a server with retail data) each bot has a race, a face and clothes or armour, as a player has.
+//                        Without it a browser draws the bare template body: fewer parts, so a crowd looks cheaper than it is.
 //   --admin-token <t>    admin API bearer token for the facts listing under --attach
 //                        (standalone creates the first-run owner itself).
 //   --layout with --cellkeys/--mixed: cluster = every bot within 1800 of its cell centre,
@@ -91,7 +93,7 @@ import { fileURLToPath } from 'node:url';
 import { MANIFEST, TestClient } from '../test/helpers';
 import { containerCycle, dropOp, pickOp } from './soak-ops';
 import { assignGroups, detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, parseGroups, peerRegions, questPlan, SOAK_MEMBER_VAR,
-  type PlacementGroup, type QuestPlan, type RegionSample } from './soak-plan';
+  outfit, type PlacementGroup, type QuestPlan, type RegionSample } from './soak-plan';
 import { MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
 import { formatViolation, IsoSession, withJournalQuests, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
 import { unpackActorMoveBatch, unpackMoveBatch, type ActorEntry } from '../src/proto/movement';
@@ -144,6 +146,7 @@ const LAYOUT = (() => {
   if (v !== 'cluster' && v !== 'spread') throw new Error(`--layout must be cluster|spread, got ${String(v)}`);
   return v;
 })();
+const DRESSED = flag('dressed');
 const LAYOUT_EXPLICIT = process.argv.includes('--layout');
 const CLUSTER_RADIUS = 1800; // max pairwise 3600 < lodNearRadius 4096
 const SPREAD_PITCH = 6000; // neighbours mid-tier, diagonals far-tier, corners culled
@@ -874,6 +877,12 @@ async function main(): Promise<void> {
       client.simulatesActors = !ATTACH;
       const { playerId } = await client.joinAsNew(name, undefined, CONTENT_MANIFEST);
       const welcomeMs = Date.now() - t;
+      if (DRESSED) { // the pack first: the server takes off what it does not hold
+        const o = outfit(i);
+        client.sendEvent('PlayerAppearance', { ...o.appearance, name });
+        client.sendEvent('PlayerInventory', { items: o.worn.map(([, id]) => ({ id, n: 1 })) });
+        client.sendEvent('PlayerEquipment', { slots: new Map<number, string>(o.worn) });
+      }
       // Laid out against the FINAL fleet size so positions never shift as the ramp grows —
       // a moving layout would change every pairwise distance mid-run and make the LOD tier
       // mix incomparable between steps.
