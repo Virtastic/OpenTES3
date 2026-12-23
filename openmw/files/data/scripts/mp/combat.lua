@@ -502,7 +502,13 @@ local function resolveVictim(data)
         -- Applied to the avatar it lands once, and travels back as AvatarStatsBatch.
         if mp.isSystem() then
             local obj = deps.puppetObjOf(target.playerId)
-            return (obj and obj:isValid()) and obj or nil
+            if not (obj and obj:isValid()) then return nil end
+            -- Finding 1926: a player's corpse too (OT3-1163, below). The engine puts a spell on a body that is still
+            -- falling: a friend's heal that came just after the death gave it health, the server took the death for
+            -- over, and the body stayed down here after its owner had stood up. Reviving has its own way (downed.ts).
+            local okD, dead = pcall(types.Actor.isDead, obj)
+            if okD and dead then return nil, 'dead' end
+            return obj
         end
         return target.playerId == deps.ownIdFn() and deps.playerFn() or nil
     end

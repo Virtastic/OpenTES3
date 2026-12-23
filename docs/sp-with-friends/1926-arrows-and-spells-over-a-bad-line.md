@@ -20,5 +20,13 @@ What was looked at besides, by reading only, and found right:
 - A spell, by touch, at a target or over an area, is judged on the caster's own screen, each struck body by itself. So it takes in whom you saw in it, not who had walked in on the simulator.
 - A scroll used up before its bolt lands still counts (finding 007). A spell or a blow that reaches a dead body does nothing.
 - Death is told before the bars that go with it, on the same connection, so an enemy does not stand up again on your screen for an older report. Its body can be searched once it is dead on your screen.
-- Open: a heal on a friend who has died and waits for the respawn is passed on to their dead body on the simulator (`combat.ts` `resolveOwner` and `combat.lua` `resolveVictim` ask a player's body nothing about it). What that body makes of it was
-  not followed to its end. Nor was a summoning cast twice because the first creature came late.
+- A summoning cast twice, because the first creature came late, leaves one creature: the engine keeps one for each effect and the second cast replaces the first, as in the original (finding 1522 for the way to the other screens). Both casts cost
+  their magicka, as in the original.
+
+**A friend's heal that came just after your death. Mended (OT3-3149).**
+
+- **What was wrong:** the simulator put it on the dead body. The engine applies a spell to a body that is still falling, so the body had health and stayed dead. The server took the death for over; when the owner's page had told it twice more, 5 s
+  apart, it stood the owner up, and the body on the simulator went on lying there until the next respawn. Enemies left them alone and their blows did nothing.
+- **Who:** a player who dies as a friend's or a stranger's heal is on its way; the slower the line, the more often. Where a fallen player waits for help (`[rules] downed`), the server revives them by its own way and this did not come up for the party. **Severity:** medium.
+- **Now:** a player's dead body takes no spell and no blow, as any other dead body (OT3-1163). The death runs its course.
+- **How sure:** `wasm-build/lua-tests/run.lua` ("1926") runs the drop; without the mend the heal lands on the dead body. What the engine and the server then do is read from their code. Not seen in a running game. **Needs:** the peer image.

@@ -35805,6 +35805,33 @@ do
   check('...nor a spell', #hits == 0 and said('dropped: body dead'))
   combat.handlers.MP_CombatHit({ target = { ref = live, cellKey = '-2,-9', epoch = 7 }, damage = { health = 1 }, successful = true, attackerId = 3 })
   check('a blow on a live body lands as before', #hits == 1 and hits[1].obj == live and hits[1].name == 'Hit')
+  -- Finding 1926: a player's body too. A friend's heal that came just after a death gave the dead body health: the
+  -- server took the death for over, and the body lay on the simulator while its owner stood up.
+  do
+    local touched = 0
+    local function player(id)
+      return { recordId = 'player', id = id, enabled = true, cell = {}, isValid = function() touched = touched + 1 return true end,
+        sendEvent = function(self, name) hits[#hits + 1] = { obj = self, name = name } end }
+    end
+    local fallen, up = player('@0x81'), player('@0x82')
+    deadOnes[fallen] = true
+    local healed = {}
+    env.types.Actor.activeSpells = function(o) return { add = function(_, s) healed[#healed + 1] = { obj = o, id = s.id } end } end
+    env.core.magic.effects = { records = { restorehealth = { harmful = false } } }
+    env.core.magic.spells = { records = { ['hearth heal'] = { id = 'hearth heal', effects = { { id = 'restorehealth', range = 1 } } } } }
+    combat.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end,
+      puppetObjOf = function(id) return id == 81 and fallen or id == 82 and up or nil end, epochOf = function() return 7 end,
+      isHolderOf = function() return true end, cellKeyOfObj = function() return '-2,-9' end, isPvpEnabled = function() return false end })
+    local function heal(id) combat.handlers.MP_CombatSpellHit({ target = { playerId = id }, spellId = 'hearth heal', attackerId = 3, casterId = 3, beneficial = true }) end
+    hits = {}
+    heal(82)
+    check('1926: a friend\'s heal lands on a player who lives', #healed + #hits == 1, #healed .. ' ' .. #hits)
+    healed, hits = {}, {}
+    heal(81)
+    check('1926: ...and never on one who has just died', #healed + #hits == 0, #healed .. ' ' .. #hits)
+    combat.handlers.MP_CombatHit({ target = { playerId = 81 }, damage = { health = 1 }, successful = true, attackerId = 3 })
+    check('1926: ...nor a blow', #hits == 0, tostring(#hits))
+  end
 
   -- A client: the death of a copy that is not a puppet this moment (just past an ActorCellChange,
   -- or a neighbour cell's actor with no pose yet) is kept and applied when the next pose puppets it.
