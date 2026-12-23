@@ -15,6 +15,7 @@ const IGPU = 'ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.6)';
 const LOOKS: Record<string, { key: string; on: string | Record<string, string>; tiers: string[]; igpu: boolean; only?: string }> = {
   lampamb: { key: 'Shaders/web lamp ambient', on: '0.08', tiers: ['low', 'mid', 'high'], igpu: true }, // no GPU name here: no HDR scene
   lampshadow: { key: 'Shaders/web lamp shadow', on: 'true', tiers: [], igpu: true }, // off for Christmas: next to nothing to see in s2005's rooms
+  roomshape: { key: 'Shaders/web room shape', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   moonlight: { key: 'Shaders/web moon light', on: 'true', tiers: ['mid', 'high'], igpu: true }, // the maintainer's yes, 2026-12-22
   suncap: { key: 'Shaders/web sun cap', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   daycolour: { key: 'Post Processing/web day colour', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)

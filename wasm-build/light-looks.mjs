@@ -4,7 +4,7 @@
 // mp-scenarios/s2005-light-looks-ab.mjs, the test server/test/lightlooks.test.ts.
 //
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
-// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and fourteen cover all.
+// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and fifteen cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
 import { meshListErrors } from './harness-loglines.mjs';
 
@@ -62,6 +62,24 @@ export const VIEWS = {
     interior: { cell: 'Solstheim, Eddard Barrow', outsideCell: '-23,21', outside: { x: -185223, y: 176670, z: 889 } }, stand: { x: 78, y: -2760, z: -128 }, yaw: 339, pitch: -40, dim: true,
     what: 'Eddard Barrow on Solstheim, the round room, up at the vault over the way in: rock with its grain on every face; before, one face in the middle was grey streaks',
   },
+  // OT3-2791, dark places: their only light with a direction is the cell's own. The nearest body or spawn point
+  // in the retail files is 1,525 units away or more.
+  'tomb-hall': {
+    interior: { cell: 'Salothan Ancestral Tomb', outsideCell: '-8,10', outside: { x: -58313, y: 87550, z: 1146 } }, stand: { x: -2456, y: -5739, z: 1000 }, yaw: 0, pitch: 8,
+    what: 'Salothan Ancestral Tomb, down the passage to the next door, a torch on its left: the walls, the ledges along them, the corner where the roof begins',
+  },
+  'mine-pillar': {
+    interior: { cell: 'Vansunalit Egg Mine', outsideCell: '8,-7', outside: { x: 69760, y: -53356, z: 874 } }, yaw: 90, pitch: 4,
+    what: 'Vansunalit Egg Mine from the door: a pillar of rock 200 units ahead, a wooden prop, the round walls of the tunnel',
+  },
+  'shrine-gate': {
+    interior: { cell: 'Ashunartes, Shrine', outsideCell: '3,-3', outside: { x: 30201, y: -22259, z: 1688 } }, yaw: -92, pitch: 4,
+    what: 'Ashunartes, Shrine, from the door: the carved blocks on both sides and the lit gate at the end',
+  },
+  dwemer: {
+    interior: placeNamed('arkngthand').interior, yaw: 180, pitch: 4,
+    what: 'Arkngthand, Hall of Centrifuge, from the door: rails, the round column, the rock behind',
+  },
 };
 
 const ROOM = '&lampamb=1&lampshadow=1&skin=1';
@@ -73,6 +91,7 @@ export const BOOTS = {
   after: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0',
     cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': 'true', 'Post Processing/web contact shadows': 'true', 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': null } },
   colour: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&daycolour=1', cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
+  shape: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&roomshape=1', cfg: { 'Shaders/web wind sway': null, 'Shaders/web room shape': 'true' } },
   room: { query: `&tier=high&wet=0${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
   quada: { query: `&tier=high&wet=0${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   quadb: { query: `&tier=high&wet=0${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
@@ -100,6 +119,8 @@ export const LOOKS = [
     what: 'colours as strong as the original draws them (?daycolour=1)', look: 'By day a bluer sky and greener moss, no brighter glare on pale stone. By night and in the room: is it still light enough, and are lamps too orange?' },
   { name: 'lowmoonlight', ticket: 'OT3-1142', on: false, a: 'lownight', b: 'lowmoon', views: ['balmora-moon', 'docks-moon', 'canton-moon', 'balmora-moonless'], shadow: 'moon',
     what: 'low tier: night light from Masser (?tier=low&moonlight=1)', look: 'Shadows point away from the moon one sees, and at 21:00 there are none. The night must not be darker, and a frame not longer.' },
+  { name: 'roomshape', ticket: 'OT3-2791', on: false, a: 'after', b: 'shape', views: ['tomb-hall', 'mine-pillar', 'shrine-gate', 'dwemer'],
+    what: 'caves, tombs and ruins keep their shape (?roomshape=1)', look: 'Corners, ledges and round rock stand out, and the picture is as bright as before. Is a side turned from the light too dark?' },
   { name: 'lampshadow', ticket: 'OT3-1178', on: false, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',
     what: 'indoor shadows fall away from the lamps (?lampshadow=0|1)', look: 'The shadow lies on the far side of the lamp. Look for a hard line across a face turned from the lamp.' },
   { name: 'lampamb', ticket: 'OT3-2059', on: true, a: 'before', b: 'after', views: ['arrille', 'mages', 'waistworks'],

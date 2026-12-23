@@ -679,7 +679,10 @@ namespace MWRender
         needsAdjusting = isInterior && (!Settings::shaders().mClassicFalloff || Settings::shaders().mClusteredLighting);
 
         osg::Vec4f ambient = SceneUtil::colourFromRGB(cell.getMood().mAmbiantColor);
+        osg::Vec4f diffuse = SceneUtil::colourFromRGB(cell.getMood().mDirectionalColor);
+        const osg::Vec4f specular = diffuse;
         float fogBoost = 1.f; // OT3-1194 F2
+        mRoomFill = osg::Vec3f();
 
         if (needsAdjusting)
         {
@@ -700,15 +703,28 @@ namespace MWRender
                 else
                     ambient *= minimumAmbientLuminance / relativeLuminance;
                 fogBoost = SceneUtil::WebClamps::interiorFogBoost(relativeLuminance, minimumAmbientLuminance);
+
+                // OT3-2791: the light with a direction takes its part of the lift, so a dark room keeps its shape.
+                if (Settings::shaders().mWebRoomShape)
+                {
+                    const SceneUtil::WebClamps::RoomLight share = SceneUtil::WebClamps::roomShape(relativeLuminance,
+                        pR * diffuse.r() + pG * diffuse.g() + pB * diffuse.b(),
+                        std::max({ diffuse.r(), diffuse.g(), diffuse.b() }), minimumAmbientLuminance);
+                    // What metal mirrors is the whole room: that light moved, it did not go.
+                    mRoomFill = osg::Vec3f(ambient.r(), ambient.g(), ambient.b()) * (1.f - share.mAmbient);
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        ambient[i] *= share.mAmbient;
+                        diffuse[i] *= share.mDirectional;
+                    }
+                }
             }
         }
         mFog->setInteriorFogBoost(fogBoost);
 
         setAmbientColour(ambient);
 
-        osg::Vec4f diffuse = SceneUtil::colourFromRGB(cell.getMood().mDirectionalColor);
-
-        setSunColour(diffuse, diffuse, 1.f);
+        setSunColour(diffuse, specular, 1.f);
         // OT3-1175: an interior's sun is its own light, never a weather's veiled one (the weather
         // update does not run indoors, so nothing else resets the uniform).
         mSharedUniformStateUpdater->setSunDirectness(1.f);
@@ -1111,14 +1127,15 @@ namespace MWRender
         // the fog colour at the horizon, the ambient at half below; indoors all three from the ambient.
         // Under water the fog there is all there is to mirror, above too (OT3-2556).
         const osg::Vec3f ambient(mAmbientColor.r(), mAmbientColor.g(), mAmbientColor.b());
-        const osg::Vec3f horizon = exposed ? osg::Vec3f(fogColor.r(), fogColor.g(), fogColor.b()) : ambient;
+        const osg::Vec3f room = ambient + mRoomFill; // OT3-2791: read indoors only, where configureAmbient has set it
+        const osg::Vec3f horizon = exposed ? osg::Vec3f(fogColor.r(), fogColor.g(), fogColor.b()) : room;
         const osg::Vec3f sky = !exposed
-            ? ambient
+            ? room
             : underwater ? horizon
                          : osg::Vec3f(mSky->getSkyColor().r(), mSky->getSkyColor().g(), mSky->getSkyColor().b());
         const osg::Vec4f state(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, wet,
             Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f);
-        mSharedUniformStateUpdater->setPbr(state, sky, horizon, ambient * 0.5f);
+        mSharedUniformStateUpdater->setPbr(state, sky, horizon, (exposed ? ambient : room) * 0.5f);
     }
 
     // OT3-1306 / OT3-1335 / OT3-1315 / OT3-1147 / OT3-1356: the water at the camera (its class from the
@@ -1840,7 +1857,8 @@ namespace MWRender
             {
                 mWater->processChangedSettings(changed);
             }
-            else if (it->first == "Shaders" && it->second == "minimum interior brightness")
+            else if (it->first == "Shaders"
+                && (it->second == "minimum interior brightness" || it->second == "web room shape"))
             {
                 if (MWMechanics::getPlayer().isInCell())
                     configureAmbient(*MWMechanics::getPlayer().getCell()->getCell());

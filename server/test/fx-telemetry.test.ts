@@ -43,6 +43,7 @@ test('omwFxFromSettings reads what the defaults layer turns on', opts, () => {
   assert.deepEqual(one('[Shaders]\nweb lamp ambient = 0.08\n'), ['lampamb']);
   assert.deepEqual(one('[Shaders]\nweb lamp ambient = 0\n'), []);
   assert.deepEqual(one('[Shaders]\nweb lamp shadow = true\n'), ['lampshadow']);
+  assert.deepEqual(one('[Shaders]\nweb room shape = true\n'), ['roomshape']);
   assert.deepEqual(one('[Shaders]\nweb moon light = true\n'), ['moonlight']);
   assert.deepEqual(one('[Shaders]\nweb sun cap = true\n'), ['suncap']);
   assert.deepEqual(one('[Post Processing]\nenabled = true\nweb day colour = true\n'), ['daycolour']);

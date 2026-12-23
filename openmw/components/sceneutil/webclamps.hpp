@@ -31,6 +31,32 @@ namespace SceneUtil::WebClamps
         return std::min(minimumLuminance / luminance, 3.f);
     }
 
+    // OT3-2791: what the lift to the minimum interior brightness leaves of a dark room's shape. The lift raises only the
+    // ambient light, so a cave recorded at ambient 0.06 and directional 0.10 had a third of its light without a direction
+    // and now has two thirds: evenly grey. This hands part of the lifted ambient to the directional light. A wall takes a
+    // quarter of the directional light on average over all directions, so that mean stays where the lift put it.
+    // In: the recorded ambient's luminance, the directional light's luminance and its strongest channel, the minimum.
+    // Out: a factor for each, the ambient's for the lifted one. 1, 1 for a room that was not lifted or has no such light.
+    struct RoomLight
+    {
+        float mAmbient;
+        float mDirectional;
+    };
+    constexpr float sRoomKeep = 0.7f; // the ambient never falls below this share: what faces away stays readable
+    constexpr float sRoomBeam = 0.5f; // the directional light is not raised above this, nor any channel above 1
+    inline RoomLight roomShape(float ambient, float directional, float strongest, float minimum)
+    {
+        if (!(directional > 0.f) || !(minimum > 0.f) || ambient >= minimum)
+            return RoomLight{ 1.f, 1.f };
+        const float mean = directional / 4.f;
+        // The ambient's share of the light, recorded over lifted: the lifted ambient times this has the recorded share.
+        const float recorded = std::max(ambient, 0.f) / (std::max(ambient, 0.f) + mean);
+        const float keep = std::max(recorded * (minimum + mean) / minimum, sRoomKeep);
+        const float most = std::max(directional, std::min(sRoomBeam, directional / std::max(strongest, directional)));
+        const float beam = std::min(directional + 4.f * minimum * (1.f - keep), most);
+        return RoomLight{ 1.f - (beam - directional) / (4.f * minimum), beam / directional };
+    }
+
     // OT3-1326 U1: Morrowind's underwater visibility, the formula upstream keeps for "use distant
     // fog = false": the view distance capped at 7168, starting at (1 - underwaterFog) of it.
     // underwaterFog is the weather's hourly value outdoors, Water_UnderwaterIndoorFog indoors.
