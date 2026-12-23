@@ -98,6 +98,26 @@ test("snow and blizzard name Bloodmoon's cloud pictures, and every weather's pic
   }
 });
 
+// OT3-1065 pass 332: the cfgs said "Blizzard", which is no Sound record: every blizzard was silent. Bloodmoon's is "BM Blizzard".
+test('every ambient loop and rain sound of a weather is a Sound record of the retail files', opts, (t) => {
+  const esms = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((e) => join(ROOT, 'play', 'mwdata', e));
+  for (const cfg of CFGS) assert.equal(fallbacks(readFileSync(join(ROOT, cfg), 'utf8')).get('Weather_Blizzard_Ambient_Loop_Sound_ID'), 'BM Blizzard', cfg);
+  if (!esms.every((p) => existsSync(p))) return t.diagnostic('no retail files here: only the name was checked');
+  const sounds = new Set<string>();
+  for (const p of esms) {
+    const b = readFileSync(p);
+    for (let o = 0; o + 16 <= b.length; o += 16 + b.readUInt32LE(o + 4)) { // a record: type, size, 8 bytes, then its fields
+      if (b.toString('latin1', o, o + 4) !== 'SOUN' || b.toString('latin1', o + 16, o + 20) !== 'NAME') continue;
+      sounds.add(b.toString('latin1', o + 24, o + 24 + b.readUInt32LE(o + 20)).replace(/\0.*$/, '').toLowerCase());
+    }
+  }
+  assert.ok(sounds.size > 300, `${sounds.size} Sound records read`);
+  for (const cfg of CFGS) for (const [k, v] of fallbacks(readFileSync(join(ROOT, cfg), 'utf8'))) {
+    if (!/^Weather_.*_Sound_ID(_\d)?$/.test(k) || v === 'None' || v === '') continue;
+    assert.ok(sounds.has(v.toLowerCase()), `${cfg}: ${k} is "${v}", which is no Sound record`);
+  }
+});
+
 test('the three cfgs carry the same weather fallbacks', opts, () => {
   const weather = (cfg: string) => [...fallbacks(readFileSync(join(ROOT, cfg), 'utf8'))].filter(([k]) => k.startsWith('Weather_')).sort().map(([k, v]) => `${k}=${v}`);
   const [a, ...rest] = CFGS.map(weather);
