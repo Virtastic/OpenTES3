@@ -8426,6 +8426,7 @@ do
   now = now + 0.05; pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.05)
   check('press and release in separate frames: one whole bite, not cut by the release', #played == 2 and played[2] == 'attack1:start>stop', table.concat(played, ' '))
   -- A blow the holder applied: the puppet flinches, as the holder's actor did; the kill does not.
+  pup.eventHandlers.MP_Stats({ hp = { c = 20, b = 20 } }) -- finding 1900: the first word on a body is no blow
   pup.eventHandlers.MP_Stats({ hp = { c = 12, b = 20 } })
   check('a landed hit (hp drop) plays a hit reaction on the puppet', #played == 3 and played[3] == 'hit1:nil>nil', table.concat(played, ' '))
   pup.eventHandlers.MP_Stats({ hp = { c = 0, b = 20 } })
@@ -18343,6 +18344,26 @@ do
   hp.current = 100
   late.eventHandlers.MP_Stats({ hp = { c = 60, b = 100 }, ft = { c = 90, b = 100 }, was = 'solvistapp' })
   check('finding 639: the first health this body hears of names what wounded it', #notes == 1 and notes[1].id == 'solvistapp' and notes[1].hpAt == 100, #notes)
+  -- Finding 1900: we arrive (a login, a reload, a door) and hear of an old wound at the body's next report.
+  do
+    reset(); now = now + 5; hp.current = 100
+    local met = load({ actorKey = 'met' })
+    met.eventHandlers.MP_Stats({ hp = { c = 40, b = 100 }, ft = { c = 90, b = 100 }, was = 'solvistapp' })
+    check('finding 1900: an old wound of somebody we have just met makes no sound and no flinch',
+      hp.current == 40 and #sounds == 0 and #flinches == 0 and #bloods == 0, table.concat(sounds, ','))
+    met.eventHandlers.MP_Stats({ hp = { c = 30, b = 100 }, ft = { c = 90, b = 100 } })
+    check('finding 1900: ...the next loss of health is heard as ever', count(sounds, 'Health Damage') == 1 and #flinches == 1)
+    reset(); now = now + 5; hp.current = 100
+    load({ actorKey = 'struck' }).eventHandlers.MP_Stats({ hp = { c = 90, b = 100 }, ft = { c = 90, b = 100 }, hit = { x = 1, y = 2, z = 3 } })
+    check('finding 1900: a blow that lands now is heard, though it is the first we hear of them',
+      count(sounds, 'Health Damage') == 1 and #flinches == 1, #sounds)
+    reset(); now = now + 5; hp.current = 100; flag = false
+    local ours = load({ actorKey = 'ours' })
+    swing(player); now = now + 0.25
+    ours.eventHandlers.MP_Stats({ hp = { c = 90, b = 100 }, ft = { c = 90, b = 100 } })
+    check('finding 1900: ...and so is our own first blow at them', count(sounds, 'Health Damage') == 1 and #flinches == 1, #sounds)
+    flag = true
+  end
   -- Finding 1511: a friend past the distance at which bodies are drawn loses health (drowning). A hidden body has no box: it
   -- came back as min = FLT_MAX, max = -FLT_MAX, and the blood 1.4e38 units down froze the page for good (finding 1398).
   do

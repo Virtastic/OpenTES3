@@ -1388,7 +1388,11 @@ return guard.script(waking({
             local hpDrop = apply(d.health(self), data.hp)
             local resync = not statsSeen
             statsSeen = true
-            if resync and playerId then hpDrop = false end -- OT3-2718: a friend's old wound is no blow: no thud, no flinch
+            -- OT3-2718, finding 1900: the first bars after we came: an old wound is no blow, no thud and no flinch. For an
+            -- NPC it is one when the holder names the contact (`hit`: this moment's), when we struck just now ourselves, or
+            -- when it is their death (who was dead before we came is in the cell's record).
+            if resync and (playerId or not (type(data.hit) == 'table' or data.hp and (data.hp.c or 1) <= 0
+                or core.getRealTime() - lastSwingAt <= SWING_FEEL_WINDOW_S)) then hpDrop = false end
             apply(d.magicka(self), data.mp)
             local ftDrop = apply(d.fatigue(self), data.ft)
             -- THE FEEL OF THE BLOW (backlog 310): the bar drop is what actually landed on the
