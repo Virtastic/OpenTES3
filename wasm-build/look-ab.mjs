@@ -1047,6 +1047,7 @@ const r2 = (x) => Math.round(x * 100) / 100;
  *   vanity orbit, a third-person offset). A mirror with no pitch or no cam is an engine baked
  *   before the mirror had them: not a pose that can be checked, so never ok.
  */
+/** `want.slip`: a place on a slope, where the player comes to rest that many units off at most. */
 export function poseCheck(want, got, tol = POSE_TOL) {
   const off = [];
   if (!got || !Number.isFinite(got.x) || !Number.isFinite(got.y) || !Number.isFinite(got.z)) {
@@ -1056,7 +1057,7 @@ export function poseCheck(want, got, tol = POSE_TOL) {
   const cam = got.cam && typeof got.cam === 'object' ? { mode: String(got.cam.mode ?? ''), yaw: deg(got.cam.yaw), pitch: deg(got.cam.pitch) } : null;
   const measured = { x: Math.round(got.x), y: Math.round(got.y), z: Math.round(got.z), yaw: deg(got.yaw), pitch: deg(got.pitch), cam };
   const dxy = Math.hypot(got.x - want.x, got.y - want.y);
-  const moved = dxy > tol.xy;
+  const moved = dxy > Math.max(tol.xy, want.slip ?? 0);
   if (moved) off.push(`${Math.round(dxy)} u from ${Math.round(want.x)},${Math.round(want.y)}`);
   let turned = false;
   if (measured.yaw === null || measured.pitch === null) {
