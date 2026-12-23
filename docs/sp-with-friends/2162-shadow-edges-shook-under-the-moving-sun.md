@@ -1,7 +1,7 @@
 # 2162: every sun and moon shadow edge shook while the player stood still
 
 - **Where:** engine, `components/sceneutil/webshadowfit.hpp` and its caller `MWShadowTechnique::computeShadowCameraSettings` (web build only).
-  **Ticket:** OT3-3264 (OT3-1065). **Status:** fixed, unbaked (engine rebuild). Counted in a host test, not seen in a running game.
+  **Ticket:** OT3-3264 (OT3-1065). **Status:** fixed, unbaked (engine rebuild). The fault was measured in a running game, the mend only in a host test.
 - **What:** the shadow map lies on a grid of whole texels, so that it does not swim when the player turns (OT3-1415). That grid was counted from the
   world's zero point along the light's side and up axes. The axes turn with the sun, in every frame, and Seyda Neen lies some 72,000 units from zero:
   the grid ran through the ground under the player, and each shadow edge landed on another part of a texel in every frame.
@@ -22,3 +22,8 @@
 - **What stays:** round noon an edge a few metres off still steps once or twice a second (finding 2167). The grid still turns, so 1,000 units away it moves by up to 0.085 texel a frame at noon. That comes with a map whose axes follow the sun.
 - **For who compares pictures:** a door, a teleport or a step over 2,048 units lays the grid out from zero again, so the same place under the same sun gives the
   same map. After walking about under a moving sun the edges of two page loads may differ by a part of a texel.
+- **Seen on the old build** (65b8c54f, no mend; `s2226`, WebGPU high, sixteen pictures 0.2 s apart round 16:12): the edge of a shadow on the ground moves right with the sun, but on the way it jumps
+  back by 1 to 5 pixels, in the same pictures on all eight rows measured. One row: 1154, 1153, 1154, 1156, 1153, 1155, 1156, 1158, 1159, 1156, 1158, 1156, 1159, 1161, 1156, 1158. The ground beside
+  it does not move by one pixel in all sixteen, so it is neither the camera nor the measuring. The run's own line says "0.00 %": light and shadow differ by only 7 to 11 of 255 there, under its limit.
+- **What the final build has to show** in the same series: the edge goes one way, about 4 pixels to the right in the 3 seconds. **Right:** no step back of more than 1 pixel on any row.
+  **Wrong:** steps back of 2 pixels or more, in the same pictures on several rows. Round 13:00 a step now and then is finding 2167, which is not mended.
