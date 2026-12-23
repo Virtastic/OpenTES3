@@ -83,14 +83,25 @@ The order is my judgement.
 |---|---|---|
 | Ship, deck, dock, yard, office, captain | s2165, `S2165_BOOTS=high,low`, about 27 minutes (computed) | tonight, firm place, before 08:00 UTC. It never ran: first time it may stumble. Clear weather only |
 | Character creation | s1011 | 13:30 today |
-| Cloudy weather | step `lowfog`, one pair on low | 19:20 today. **Mid and high: none** |
+| Cloudy weather | step `lowfog`, one pair on low; `together`, low | 19:20 and this afternoon. **Mid and high: none**, see below |
 | Night on low | step `lowmoon` | this evening |
 | Night on mid | nothing booked | |
 | Rain, storm on high and mid | s2198, `storm-out`: out of a cave into rain, high only (low gets an ash storm) | tonight, near the end of the list. **Mid: none** |
 | Balmora from the strider port, by day | step `smaa`, `edge-roofs`, high | today |
-| The road by day | nothing booked | |
+| The road by day | low: `together` (open hills north of the village). **Mid and high: none**, see below | |
 | Andrano's tomb | nothing booked. `tomb-hall` and `tomb-stair` in step `light` are two other tombs lit much the same way | |
 | Guild of Fighters, South Wall, Caius | nothing booked | |
+
+**Do the four without a booking matter? (pass 347)**
+
+| gap | does it matter | what it would cost |
+|---|---|---|
+| **Cloudy weather on high** | **yes, the one worth booking.** Six newcomers in ten arrive in it, and the haze that is new for mid and high is whitest there (226 to 238 of 255 with stronger colours, computed). Nobody has seen it, and "stronger colours" gets its answer from clear pairs only | about 9 minutes of the card (as `together` on low, an estimate) |
+| **The road by day on mid** | a little: mid is high with a shorter view, and it was seen at the dock, in the street and in Balmora | comes with the same run: 9 minutes more |
+| **Andrano's tomb** | no. `tomb-hall` and `tomb-stair` are lit much the same way | - |
+| **Guild of Fighters** | no. The Guild of Mages is seen, and none of the open switches changes this room (computed) | - |
+
+For the first two a draft is ready (`ot3-1065-s2009-cloudyday.diff` in `~/opentes3-work/gfx-diffs-combined/`, scenario only; its plan was printed, it has not run): `MEASURE_ON=1 OUTDOOR_TIERS=high,mid OUTDOOR_LOOKS=cloudyday SCENARIOS="s2009"`. Its "before" side is the release as it is; its "after" side adds wind and stronger colours. If time is short, high alone.
 
 ## 5. The five changes that would do most
 
