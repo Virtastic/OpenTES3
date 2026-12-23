@@ -4,8 +4,9 @@
 // scripts order Resurrect after the first and the second death, and the quest goes on only when all four are down for the third
 // time. One client; the run's own switch decides what is asked (two lines of a list):
 // HARNESS_SCRIPT_CLASSES=1 (ON), about 8 minutes, judged:
-//   VERDICT 6301  SHE RISES TWICE BY HER OWN SCRIPT: each of the four falls, stands up again twice (server log phase.risen, two for each
-//                 ref, none of them the server's own rescue 15 s after a death, quest.risen_late, finding 1464), and stays down after
+//   VERDICT 6301  SHE RISES TWICE BY HER OWN SCRIPT: each of the four falls and is seen standing again twice, each time after a
+//                 Resurrect order of her own script (world.script_effect; phase.risen is not written while another fight goes on). A
+//                 rise by the server's rescue 15 s after a death (quest.risen_late, finding 1464) does not count. She stays down after
 //                 the third death.
 //   VERDICT 6302  THE QUEST GOES ON: ColonySpriggan4 writes CO_10 30, if need be after a SECOND ROUND: whoever stands up later (the
 //                 rescue) is struck as well, for at most 150 s. So a 6301 FAIL with a 6302 PASS is a delay, and both FAIL is a stop.
@@ -15,7 +16,9 @@
 //   how often she stood up again on the screen and on the server, how many orders were refused, and what CO_10 reads after the same
 //   second round.
 //   The server refuses the Resurrect then (server/test/bloodmoon-rises.test.ts with the switch off), so 20 is expected.
-// PACE: a blow falls only when she has stood on the screen for 5 s, as with a player; one second after the rise is no normal game.
+// PACE: a blow falls only when she has stood on the screen for 5 s, as with a player; one second after the rise is no normal game. The
+//   first one stands 12 s: the page dropped an order equal to one it had sent less than 10 s before (finding 2424, OT3-3429), so without
+//   that mend the second Resurrect of the other three is lost and hers is not. The lines "GAP" say the time between her two orders.
 // Lines "TIME" at the end: every rise (and who ordered it), death, Resurrect order and blow of the four, by the clock. The page's own
 //   log goes to harness-out/s2172/page.log (without its [gpu] lines), the server's beside it: two runs one after the other keep both.
 // The order is the scripts' own: the second waits for the first one's death, the third and the fourth for the second's.
@@ -49,14 +52,19 @@ export const SPRIGGANS = [
   { id: 'bm_spriggan_co3', at: { x: -195708, y: 163004, z: 1027 } }, { id: 'bm_spriggan_co4', at: { x: -195868, y: 158534, z: 701 } },
 ];
 /** She is struck when she has stood so long; the first round waits so long for a rise; the second round lasts so long at most. */
-export const PACE = 5_000, PATIENCE = 25_000, ROUND2 = 150_000;
+export const PACE = 5_000, FIRST_PACE = 12_000, PATIENCE = 25_000, ROUND2 = 150_000;
 const OUT = join(dirname(dirname(fileURLToPath(import.meta.url))), 'harness-out', 's2172');
-/** Rises of one ref: `own` by her script's order, `rescued` by the server's (a quest.risen_late of the same ref within 1 s before). */
-export function whoRaised(risen, late, key) {
-  const at = (e) => Date.parse(e.ts), mine = risen.filter((e) => e.refKey === key);
-  const rescued = mine.filter((e) => late.some((l) => l.key === key && Math.abs(at(e) - at(l)) < 1_000));
-  return { own: mine.length - rescued.length, rescued: rescued.length };
+/** Who raised her: `lives` [{ up, down }] as the page showed them, `orders` her world.script_effect resurrects. The server's rescue writes
+ *  the script's name in lower case, her own script as the game files do. An order counts for the life it stands before. */
+export function whoRaised(lives, orders) {
+  const n = { own: 0, rescued: 0, unasked: 0 };
+  for (let i = 1; i < lives.length; i++) {
+    const o = orders.filter((e) => Date.parse(e.ts) > lives[i - 1].down - 1_500 && Date.parse(e.ts) < lives[i].up + 500).at(-1);
+    n[!o ? 'unasked' : isRescue(o) ? 'rescued' : 'own']++;
+  }
+  return n;
 }
+export const isRescue = (e) => e.script === String(e.script).toLowerCase();
 export const UNEL = { npc: 'unel lloran', cell: 'Raven Rock, Bar', at: { x: 20, y: 440, z: 100 }, topic: 'grove', info: '1953925123536530804' };
 
 export default async function run(ctx) {
@@ -69,7 +77,8 @@ export default async function run(ctx) {
     6303: 'Unel Lloran talks about the grove, CO_10 40',
   });
   const all = (event) => srvEvents(ctx, event, 1e9), keyOf = (id) => refsOf(GROVE, id)[0];
-  const rises = (id) => whoRaised(all('phase.risen'), all('quest.risen_late'), keyOf(id));
+  const orders = (id) => all('world.script_effect').filter((e) => e.kind === 'resurrect' && e.key === keyOf(id));
+  const pace = (id) => (id === SPRIGGANS[0].id ? FIRST_PACE : PACE);
   const times = [], note = (id, what) => times.push({ t: Date.now(), id, what });
   await v.play(async () => {
     const a = await v.need('into the grove', async () => {
@@ -87,11 +96,12 @@ export default async function run(ctx) {
       const row = await rowOf(a, id), up = await a.eval(standingExpr(id)), now = Date.now();
       let x = last.get(id);
       if (!x || x.up !== up) {
-        x = { up, since: now, blow: 0, stood: (x?.stood ?? 0) + (up ? 1 : 0), blows: x?.blows ?? 0 };
+        x = { up, since: now, blow: 0, lives: x?.lives ?? [], stood: (x?.stood ?? 0) + (up ? 1 : 0), blows: x?.blows ?? 0 };
+        if (up) x.lives.push({ up: now, down: Infinity }); else if (x.lives.length) x.lives.at(-1).down = now;
         last.set(id, x);
         note(id, `page: ${up ? `stands, health ${Math.round(row?.hp ?? NaN)}` : row ? 'dead' : 'not there'}`);
       }
-      if (up && now - x.since >= PACE && now - x.blow >= PACE) { await a.cmd(`hitn:${id}:900`); x.blow = now; x.blows++; note(id, 'a blow of 900'); }
+      if (up && now - x.since >= pace(id) && now - x.blow >= PACE) { await a.cmd(`hitn:${id}:900`); x.blow = now; x.blows++; note(id, 'a blow of 900'); }
       return x;
     };
     try {
@@ -105,10 +115,13 @@ export default async function run(ctx) {
           x = await watch(id);
           if (!x.up && Date.now() - x.since > (x.stood >= 3 ? 6_000 : PATIENCE)) break;
         }
-        const r = rises(id), refused = all('world.script_order_forged').filter((e) => e.kind === 'resurrect' && e.key === keyOf(id)).length;
-        const said = `stood up again ${x.stood - 1} times on the screen; on the server ${r.own} times by her script, ${r.rescued} times by the rescue; ${x.blows} blows; ${refused} Resurrect orders refused; ${x.up ? 'still standing' : `down for ${Math.round((Date.now() - x.since) / 1000)} s`}`;
+        const r = whoRaised(x.lives, orders(id)), own = orders(id).filter((e) => !isRescue(e)).map((e) => Date.parse(e.ts));
+        const refused = all('world.script_order_forged').filter((e) => e.kind === 'resurrect' && e.key === keyOf(id)).length;
+        const said = `stood up again ${x.stood - 1} times: ${r.own} by her own script, ${r.rescued} by the server's rescue, ${r.unasked} without an order; ${x.blows} blows; ${refused} Resurrect orders refused; ${x.up ? 'still standing' : `down for ${Math.round((Date.now() - x.since) / 1000)} s`}`;
+        const sec = (ms) => `${(ms / 1000).toFixed(1)} s`;
+        ctx.log(`GAP ${id}: ${own.length > 1 ? `her second order came ${sec(own[1] - own[0])} after the first` : own.length ? `no second order; her second death was seen ${x.lives[1] && x.lives[1].down < Infinity ? `${sec(x.lives[1].down - own[0])} after the first order` : 'never'}` : 'no order of her own script'}`);
         ctx.log(`${ON ? '' : 'REPORT OFF '}${id}: ${said}`);
-        if (ON) assert.ok(r.own === 2 && r.rescued === 0 && !x.up, `${id} did not rise twice by her own script: ${said}`);
+        if (ON) assert.ok(r.own === 2 && x.stood === 3 && !x.up, `${id} did not rise twice by her own script: ${said}`);
       };
       let good = true;
       for (const s of SPRIGGANS) {
@@ -133,7 +146,7 @@ export default async function run(ctx) {
       }
       const thirty = await v.beat([6302], 'CO_10 30', async () => assert.ok(await stageWithin(a, QUEST, 30, STEP),
         `${QUEST} reads ${await stageNow(a, QUEST)}, not 30, also after the second round`));
-      if (good) await v.beat([6301], 'nobody rose a third time', async () => assert.deepEqual(SPRIGGANS.map((s) => rises(s.id).own + rises(s.id).rescued), [2, 2, 2, 2]));
+      if (good) await v.beat([6301], 'nobody rose a third time', async () => assert.deepEqual(SPRIGGANS.map((s) => last.get(s.id)?.stood), [3, 3, 3, 3]));
       noDeath(ctx, a.name, 'in the grove');
       if (!thirty) v.skip(6303, 'CO_10 never came to 30');
       else {
@@ -147,9 +160,9 @@ export default async function run(ctx) {
       }
     } finally {
       await stop();
-      const say = { 'phase.risen': (e) => `server: rises (${all('quest.risen_late').some((l) => l.key === e.refKey && Math.abs(Date.parse(l.ts) - Date.parse(e.ts)) < 1_000) ? 'the rescue' : 'her script'})`,
+      const say = { 'phase.risen': (e) => `server: rises (${isRescue(e) ? 'the rescue' : 'her script'})`,
         'phase.variant_death': () => 'server: dies (own copy)', 'phase.phase_copy_death': () => 'server: dies', 'phase.fork_killed': (e) => `server: her death is ${e.held ? 'held until the fight is over' : 'written'}`,
-        'world.script_effect': (e) => (e.kind === 'resurrect' ? 'server: a Resurrect order arrives' : null) };
+        'world.script_effect': (e) => (e.kind === 'resurrect' ? `server: a Resurrect order (${isRescue(e) ? 'the rescue' : 'her script'})` : null) };
       for (const { id } of SPRIGGANS) {
         for (const [event, words] of Object.entries(say)) for (const e of all(event)) {
           const what = (e.refKey ?? e.key) === keyOf(id) ? words(e) : null;

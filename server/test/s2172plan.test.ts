@@ -17,13 +17,14 @@ test('s2172: on the managed peer, by the switch of the run, one client, with a J
   srcMatch(journeyText(), journeyRow('s2172'), 'JOURNEY.md has the s2172 row');
 });
 
-test('s2172: a rise counts as her script\'s own, unless the server\'s rescue of the same ref stands beside it', { skip: gone }, async () => {
-  const { whoRaised } = await scenarioExports(file!) as unknown as { whoRaised: (r: object[], l: object[], key: string) => { own: number; rescued: number } };
-  const at = (s: number) => new Date(1_800_000_000_000 + s * 1000).toISOString();
-  const risen = [{ ts: at(1), refKey: 'a' }, { ts: at(30), refKey: 'a' }, { ts: at(30), refKey: 'b' }];
-  assert.deepEqual(whoRaised(risen, [{ ts: at(30), key: 'a' }], 'a'), { own: 1, rescued: 1 });
-  assert.deepEqual(whoRaised(risen, [{ ts: at(30), key: 'a' }], 'b'), { own: 1, rescued: 0 });
-  assert.deepEqual(whoRaised(risen, [], 'c'), { own: 0, rescued: 0 });
+test('s2172: a rise counts as her own script\'s only when that script ordered it', { skip: gone }, async () => {
+  const { whoRaised } = await scenarioExports(file!) as unknown as { whoRaised: (lives: object[], orders: object[]) => object };
+  const T = 1_800_000_000_000, at = (s: number) => T + s * 1000, order = (s: number, script: string) => ({ ts: new Date(at(s)).toISOString(), script });
+  const lives = [{ up: at(0), down: at(5) }, { up: at(7), down: at(12) }, { up: at(28), down: at(33) }];
+  assert.deepEqual(whoRaised(lives, [order(6, 'ColonySpriggan2'), order(27, 'colonyspriggan2')]), { own: 1, rescued: 1, unasked: 0 });
+  assert.deepEqual(whoRaised(lives, [order(6, 'ColonySpriggan2'), order(13, 'ColonySpriggan2')]), { own: 2, rescued: 0, unasked: 0 });
+  assert.deepEqual(whoRaised(lives, [order(13, 'ColonySpriggan2'), order(27, 'colonyspriggan2')]), { own: 0, rescued: 1, unasked: 1 }, 'the later order raised her');
+  assert.deepEqual(whoRaised([lives[0]!], []), { own: 0, rescued: 0, unasked: 0 });
 });
 
 test('s2172: each spriggan rises twice by her own script, the fourth writes 30, and Unel says 40', { skip: retailSkip(file) }, async () => {
