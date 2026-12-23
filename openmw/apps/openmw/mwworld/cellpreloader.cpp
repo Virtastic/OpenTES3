@@ -1,5 +1,9 @@
 #include "cellpreloader.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <limits>
@@ -19,6 +23,7 @@
 #include <components/resource/keyframemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/terrain/preloadsteps.hpp>
 #include <components/terrain/view.hpp>
 #include <components/terrain/world.hpp>
 #include <components/vfs/manager.hpp>
@@ -189,17 +194,65 @@ namespace MWWorld
             mLoadingReporter.complete();
         }
 
+#ifdef __EMSCRIPTEN__
+        /// doWork() for `ms` milliseconds, at least one piece of it; done when nothing is left.
+        void step(double ms)
+        {
+            if (isDone())
+                return;
+            if (mIndex < mTerrainViews.size() && mIndex < mPreloadPositions.size())
+            {
+                if (!mSteps.begun())
+                    mTerrainViews[mIndex]->reset();
+                const PositionCellGrid& position = mPreloadPositions[mIndex];
+                if (mWorld->preloadSome(
+                        mTerrainViews[mIndex], position.mPosition, position.mCellBounds, mSteps, ms, mLoadingReporter))
+                {
+                    ++mIndex;
+                    mSteps = Terrain::PreloadSteps();
+                }
+            }
+            if (mIndex < mTerrainViews.size() && mIndex < mPreloadPositions.size())
+                return;
+            mLoadingReporter.complete();
+            signalDone();
+        }
+#endif
+
         void abort() override { mAbort = true; }
 
         void wait(Loading::Listener& listener) const { mLoadingReporter.wait(listener); }
 
     private:
+#ifdef __EMSCRIPTEN__
+        std::size_t mIndex = 0;
+        Terrain::PreloadSteps mSteps;
+#endif
         std::atomic<bool> mAbort;
         std::vector<osg::ref_ptr<Terrain::View>> mTerrainViews;
         Terrain::World* mWorld;
         std::vector<PositionCellGrid> mPreloadPositions;
         Loading::Reporter mLoadingReporter;
     };
+
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // OT3-3248: A FRAME'S SHARE OF THE GROUND AND THE STATICS AHEAD, in ms; a piece begun is finished. In the browser
+        // a work item runs in the frame that adds it (WorkQueue::addWorkItem), so all that the next grid needs, a dozen
+        // chunks of merged statics, was made in the one frame in which the point a second ahead of the player crossed
+        // the border. ?terrainsteps=0: as before.
+        constexpr double sTerrainStepMs = 4.0;
+
+        bool terrainInSteps()
+        {
+            static const bool on = EM_ASM_INT({
+                return new RegExp('[?&]terrainsteps=0(?:&|#|$)').test(location.search) ? 0 : 1;
+            }) != 0;
+            return on;
+        }
+    }
+#endif
 
     /// Worker thread item: update the resource system's cache, effectively deleting unused entries.
     class UpdateCacheItem : public SceneUtil::WorkItem
@@ -347,6 +400,11 @@ namespace MWWorld
             mLastResourceCacheUpdate = timestamp;
         }
 
+#ifdef __EMSCRIPTEN__
+        if (mTerrainPreloadItem)
+            mTerrainPreloadItem->step(sTerrainStepMs);
+#endif
+
         if (mTerrainPreloadItem && mTerrainPreloadItem->isDone())
         {
             mLoadedTerrainPositions = mTerrainPreloadPositions;
@@ -369,8 +427,21 @@ namespace MWWorld
         mWorkQueue = workQueue;
     }
 
+#ifdef __EMSCRIPTEN__
+    // Nobody else works on it, so nobody may wait for it.
+    void CellPreloader::dropTerrainPreload()
+    {
+        if (mTerrainPreloadItem && !mTerrainPreloadItem->isDone())
+            mTerrainPreloadItem = nullptr;
+    }
+#endif
+
     void CellPreloader::syncTerrainLoad(Loading::Listener& listener)
     {
+#ifdef __EMSCRIPTEN__
+        while (mTerrainPreloadItem != nullptr && !mTerrainPreloadItem->isDone())
+            mTerrainPreloadItem->step(std::numeric_limits<double>::infinity());
+#endif
         if (mTerrainPreloadItem != nullptr && !mTerrainPreloadItem->isDone())
             mTerrainPreloadItem->wait(listener);
     }
@@ -379,6 +450,9 @@ namespace MWWorld
     {
         if (exceptPos != nullptr && contains(mTerrainPreloadPositions, *exceptPos, Constants::CellSizeInUnits))
             return;
+#ifdef __EMSCRIPTEN__
+        dropTerrainPreload();
+#endif
         if (mTerrainPreloadItem && !mTerrainPreloadItem->isDone())
         {
             mTerrainPreloadItem->abort();
@@ -393,6 +467,9 @@ namespace MWWorld
         {
             mTerrainPreloadPositions.clear();
             mLoadedTerrainPositions.clear();
+#ifdef __EMSCRIPTEN__
+            dropTerrainPreload(); // indoors, or what it has made so far is out of date (Scene::reloadTerrain)
+#endif
         }
         else if (contains(mTerrainPreloadPositions, positions, 128.f))
             return;
@@ -412,6 +489,10 @@ namespace MWWorld
             if (!positions.empty())
             {
                 mTerrainPreloadItem = new TerrainPreloadItem(mTerrainViews, mTerrain, positions);
+#ifdef __EMSCRIPTEN__
+                if (terrainInSteps())
+                    return; // updateCache and syncTerrainLoad work it off
+#endif
                 mWorkQueue->addWorkItem(mTerrainPreloadItem);
             }
         }
@@ -434,6 +515,9 @@ namespace MWWorld
 
     void CellPreloader::clearAllTasks()
     {
+#ifdef __EMSCRIPTEN__
+        dropTerrainPreload();
+#endif
         if (mTerrainPreloadItem)
         {
             mTerrainPreloadItem->abort();

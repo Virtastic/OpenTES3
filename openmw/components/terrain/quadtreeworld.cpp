@@ -24,6 +24,7 @@
 #include "chunkmanager.hpp"
 #include "compositemaprenderer.hpp"
 #include "heightcull.hpp"
+#include "preloadsteps.hpp"
 #include "quadtreenode.hpp"
 #include "storage.hpp"
 #include "terraindrawable.hpp"
@@ -621,6 +622,31 @@ namespace Terrain
             loadRenderingNode(entry, vd, cellWorldSize, grid, true);
             reporter.addProgress(1);
         }
+    }
+
+    bool QuadTreeWorld::preloadSome(View* view, const osg::Vec3f& viewPoint, const osg::Vec4i& grid,
+        PreloadSteps& steps, double ms, Loading::Reporter& reporter)
+    {
+        if (!Misc::usable3(viewPoint)) // finding 1398, as above
+            return true;
+
+        ensureQuadTreeBuilt();
+        const float cellWorldSize = mStorage->getCellWorldSize(mWorldspace);
+
+        ViewData* vd = static_cast<ViewData*>(view);
+        if (!steps.begun())
+        {
+            vd->setViewPoint(viewPoint);
+            vd->setActiveGrid(grid);
+            DefaultLodCallback lodCallback(mLodFactor, mMinSize, mViewDistance, grid, static_cast<int>(cellWorldSize));
+            mRootNode->traverseNodes(vd, viewPoint, &lodCallback);
+            reporter.addTotal(vd->getNumEntries());
+        }
+
+        return steps.run(vd->getNumEntries(), ms, [&](std::size_t i) {
+            loadRenderingNode(vd->getEntry(static_cast<unsigned int>(i)), vd, cellWorldSize, grid, true);
+            reporter.addProgress(1);
+        });
     }
 
     void QuadTreeWorld::reportStats(unsigned int frameNumber, osg::Stats* stats)

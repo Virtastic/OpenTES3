@@ -37,6 +37,7 @@ namespace Terrain
     class CompositeMapRenderer;
     class View;
     class HeightCullCallback;
+    class PreloadSteps;
 
     /**
      * @brief The basic interface for a terrain world. How the terrain chunks are paged and displayed
@@ -94,6 +95,14 @@ namespace Terrain
         virtual void preload(View* view, const osg::Vec3f& viewPoint, const osg::Vec4i& cellgrid,
             std::atomic<bool>& abort, Loading::Reporter& reporter)
         {
+        }
+
+        /// preload() a few pieces at a time, for where there is no other thread to do it: at least one, and no new one
+        /// after `ms` milliseconds. True when all is loaded. `steps` is new for every view point.
+        virtual bool preloadSome(View* view, const osg::Vec3f& viewPoint, const osg::Vec4i& cellgrid,
+            PreloadSteps& steps, double ms, Loading::Reporter& reporter)
+        {
+            return true;
         }
 
         virtual void rebuildViews() {}
