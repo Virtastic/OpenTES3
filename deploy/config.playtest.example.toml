@@ -94,6 +94,7 @@ webgpuFor = []
 # wgfadehold (the black after a door waits for a whole picture),
 # wgkeep (an unchanged object's draw is taken from the frame before; off = every one worked out anew, slower),
 # wgshipped (a browser without a list of its own prepares the shipped pipelines).
+# startbytes: the first start waits only for the bytes it reads (finding 1930; off = for whole pieces and the intro, 250 MB, as before).
 # off = []
 
 [auth]

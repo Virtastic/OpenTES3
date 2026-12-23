@@ -7,7 +7,48 @@ on OpenTES3 `d1c55352a`. No harness run, no bake (the hotfix 13 proof was runnin
 `archive/loading-first-look.md` (what is on screen), `archive/loading-boot-and-streaming.md` (OT3-1072/1118/1124, the
 demo split), `perf-memory-loading-caches.md` and `webgl2-program-link-stalls.md` (OT3-1649).
 
-## The boot path today, with the live numbers
+## The first visit as the Christmas release plays it (2026-12-23, after findings 1930 and 1931)
+
+From the click to the ship, a new online character, empty browser, tier low, the server's files. Seconds are the line's own time at 25 Mbit/s
+(0.32 s a MB). The megabytes and the times marked * were measured in Chromium on a busy laptop with software drawing, without a world server.
+
+| step | MB | seconds | what the player sees | waits for |
+|---|---|---|---|---|
+| sign-in page, then Google or Discord | under 1 | the player's | the sign-in | - |
+| name, character, Play | 0 (now up to 50 come meanwhile) | the player's | the characters | - |
+| game page | 0.4 | 0.2, then up to 2 for the server's word and the choice of renderer | "Preparing" | - |
+| engine: `openmw.wasm` 6.1, `openmw.data` 9.0 | 15.0 | 4.8, none if it came during the characters | "Downloading the game engine", MB | page. Compiled while it comes: ready 0.25 s* after its last byte |
+| content files (3) | 35.4 | 11.3, none if they came before | "Downloading the game data", MB and % | file list |
+| the bytes the load reads | 22 (was 160) | 7 | the same | content files |
+| the engine loads | 0 of its own | 10 to 19*, 29* with the main thread three times slower | "Loading Morrowind"; the page stands still, the bar creeps by the clock | all of the above |
+| meanwhile: intro 26, guide 2, sounds 10 | 38 | 12 | - | - |
+| the intro | - | 58, Esc skips it | the film | the load |
+| meanwhile: menus of the creation 24, first sounds, then the pieces around the start | about 100* by its end | - | - | - |
+| the ship, name, race | 0 waited for | the player's | the game | - |
+| the hatch, Seyda Neen | fetched while the ship is played | findings 1214, 1766 to 1768 | the game | - |
+
+- **Before the engine starts: 74 MB, 24 s** (was 251 MB, 80 s); 23 MB, 8 s, for somebody who spends 16 s on the characters.
+- **All of the first two and a half minutes: 340 MB***.
+- **Does the bar tell the truth?** Since finding 1930 it goes by bytes during the download. In "Loading Morrowind" it is a clock, because the page
+  cannot be told anything while the engine loads.
+- **Second visit:** engine and data come from the device. Chromium also keeps the compiled engine; how much that saves was not measured.
+- **Own files:** in single player the archives and content files are read from the player's folder, only the engine is downloaded. Online the
+  player shows ownership with the content files and then plays with the server's.
+- **Shaders (WebGPU):** the shipped list is prepared during the intro (finding 1669). Not measured here.
+
+**The CDN keeping `openmw.wasm` and `openmw.data`** (the maintainer's question) takes 15.0 MB a visitor off our server's line. A visitor
+alone gains nothing: their own line is the limit. It counts when our line is full. How fast that is was never measured; at 1 Gbit/s
+40 newcomers with 25 Mbit/s fill it.
+
+| newcomers | GB off our line | of all they load in the first minutes | sooner, if all come at once and our line has 1 Gbit/s |
+|---|---|---|---|
+| 100 | 1.5 | 34 | 12 s (59 -> 47) |
+| 256 | 3.8 | 87 | 31 s (152 -> 121) |
+| 1000 | 15 | 340 | 2 min (9.9 -> 7.9) |
+
+The same table for finding 1930: 251 -> 74 MB before the start, so 256 at once wait 152 s instead of 514.
+
+## The boot path on 2026-12-04, with the live numbers
 
 | step | warm (returning, same engine) | cold, new character | source |
 |---|---|---|---|
@@ -102,7 +143,7 @@ Proof for each: a cold new-character boot (fresh profile, throttled to 25 Mbit/s
 
 ## Tickets
 
-Filed as Backlog, children of OT3-1065: **F1 = OT3-1683** (stale boot set), **F2 = OT3-1684** (split the 277 MB hold), **F3 = OT3-1685** (actor animation prefetch for Seyda Neen).
+Filed as Backlog, children of OT3-1065: **F1 = OT3-1683** (stale boot set), **F2 = OT3-1684** (split the 277 MB hold; done as finding 1930, OT3-3036), **F3 = OT3-1685** (actor animation prefetch for Seyda Neen).
 
 ## OT3-1683: re-recording the new-game boot set (pass 227)
 

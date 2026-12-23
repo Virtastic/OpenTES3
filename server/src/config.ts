@@ -1069,7 +1069,7 @@ export const OUTDOOR_FX = [
   'idlegestures', // the gestures of people who stand about
 ] as const;
 /** Findings 827, 829, 830, 1420: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
-export const WEBGPU_FX = ['wgappear', 'wgfadehold', 'wgkeep', 'wgshipped'] as const;
+export const WEBGPU_FX = ['startbytes', 'wgappear', 'wgfadehold', 'wgkeep', 'wgshipped'] as const; // startbytes: finding 1930, either renderer
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
 export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...WEBGPU_FX, ...OUTDOOR_FX] as const;
 

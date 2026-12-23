@@ -745,16 +745,23 @@
         const jobs = [], wholes = [];
         files.forEach((f, fi) => {
           if (f.whole && !f.offs) { wholes.push({ f, fi }); return; }
+          for (const [a, b] of f.spans || []) if (b <= f.size) jobs.push({ f, s: a, e: b, fi }); // finding 1930
           const offs = f.offs || [];
-          if (!f.offs) for (let s = 0; s < f.size; s += chunk) offs.push(s);
+          if (!f.offs && !f.spans) for (let s = 0; s < f.size; s += chunk) offs.push(s);
           for (const s of offs) if (s < f.size) jobs.push({ f, s, fi });
         });
         // bytes: fetched over the network; have: every chunk ready, from this device's store too.
         let done = 0, bytes = 0, have = 0, next = 0;
         const total = jobs.length + wholes.reduce((n, w) => n + Math.ceil(w.f.size / chunk), 0);
+        // Finding 1930: how far, in bytes of the line (part, 0 to 1). A sound of 20 KB counted like a piece of 2 MB. A content file
+        // comes compressed, about 0.38 of its size.
+        const sizeOf = (j) => (j.e || Math.min(j.s + chunk, j.f.size)) - j.s;
+        let line = 0;
+        const lineAll = jobs.reduce((n, j) => n + sizeOf(j), 0) + wholes.reduce((n, w) => n + w.f.size * 0.38, 0);
+        const far = () => (lineAll > 0 ? Math.min(1, line / lineAll) : 1);
         const give = (fi, s, buf) => {
           const copy = buf.slice(); // its own buffer, transferred; the store keeps the original
-          postMessage({ preload: id, done, total, bytes, have, fi, s, buf: copy }, [copy.buffer]);
+          postMessage({ preload: id, done, total, bytes, have, part: far(), fi, s, buf: copy }, [copy.buffer]);
         };
         // Whole only when most of the file is missing: a returning player's stored chunks are not
         // downloaded again. Whatever is left afterwards is a range job like any other.
@@ -772,18 +779,32 @@
               await wholeFetch(f, chunk, async (s, buf) => {
                 bytes += buf.length; have += buf.length;
                 if (!(await opfsPut(f.pkey, s, buf, chunk))) await cachePut('https://sfs.chunk/' + encodeURIComponent(f.pkey) + '/' + s, buf);
-                left.delete(s); done++; give(fi, s, buf);
+                left.delete(s); done++; line += buf.length * 0.38; give(fi, s, buf);
               });
             } catch (err) { /* the rest by range */ }
           }
           for (const s of left) jobs.push({ f, s, fi, first: true });
         };
+        const stored = async (pkey, from, end) => {
+          const out = new Uint8Array(end - from);
+          for (let s = Math.floor(from / chunk) * chunk; s < end; s += chunk) {
+            const a = Math.max(from, s), b = Math.min(end, s + chunk);
+            let p = (await opfsHas(pkey, s, chunk)) ? await opfsGet(pkey, a, b, chunk) : undefined;
+            if (!p) { p = await cacheRead('https://sfs.chunk/' + encodeURIComponent(pkey) + '/' + s); if (p) p = p.subarray(a - s, b - s); }
+            if (!p || p.length !== b - a) return undefined;
+            out.set(p, a - from);
+          }
+          return out;
+        };
         const one = async (j) => {
           const ckey = 'https://sfs.chunk/' + encodeURIComponent(j.f.pkey) + '/' + j.s;
           let buf;
           try {
-            const end = Math.min(j.s + chunk, j.f.size);
-            buf = await opfsGet(j.f.pkey, j.s, end, chunk);
+            const end = j.s + sizeOf(j);
+            if (j.e) { // a span: from the store when every piece it touches is there, else from the line, and not kept
+              buf = await stored(j.f.pkey, j.s, end);
+              if (!buf) { buf = await rangeFetch(j.f.url, j.s, end); bytes += buf.length; }
+            } else buf = await opfsGet(j.f.pkey, j.s, end, chunk);
             if (!buf) {
               buf = await cacheRead(ckey);
               if (buf) await opfsAdopt(j.f.pkey, ckey, j.s, buf, chunk);
@@ -794,21 +815,28 @@
               if (!(await opfsPut(j.f.pkey, j.s, buf, chunk))) await cachePut(ckey, buf);
             }
           } catch (err) { buf = undefined; /* the engine's own read fetches it */ }
-          done++;
+          done++; line += j.first ? sizeOf(j) * 0.38 : sizeOf(j);
           if (buf) have += buf.length;
-          if (!buf) { postMessage({ preload: id, done, total, bytes, have }); return; }
+          if (!buf) { postMessage({ preload: id, done, total, bytes, have, part: far() }); return; }
           give(j.fi, j.s, buf);
         };
         // Finding 668: as many at once as the line completes in their time, one at least. The first goes
         // alone until its speed is known (one chunk, or a second of it): four at once on 1 Mbit/s all
         // ran out of time, and so did the next four, to the end of the list.
         let since = 0;
-        const may = (k) => !k || (slowness ? k < room(chunk) : Date.now() - since > 1200);
+        // Finding 1930: most spans are of 4 to 200 KB, and four at a time spent the time waiting for answers: eight, as long as what is
+        // under way with them is half a megabyte, or what the line carries in 6 s.
+        let air = 0;
+        const light = (j) => !!j.e && (air + sizeOf(j) < 524288 || (slowness > 0 && (air + sizeOf(j)) * slowness < 6000));
+        const may = (k) => !k || light(jobs[next]) || (k < LANES && (slowness ? k < room(chunk) : Date.now() - since > 1200));
         const lane = async (k) => {
           for (;;) {
             while (next < jobs.length && !may(k)) await nap(25);
             if (next >= jobs.length) return;
-            await one(jobs[next++]);
+            const j = jobs[next++];
+            air += sizeOf(j);
+            await one(j);
+            air -= sizeOf(j);
           }
         };
         // The content files FIRST, as when they led the job list: their chunks take the page's LRU
@@ -818,8 +846,8 @@
           jobs.sort((a, b) => (b.first ? 1 : 0) - (a.first ? 1 : 0)); // stable: order kept within each
         }
         since = Date.now();
-        await Promise.all(Array.from({ length: LANES }, (_, k) => lane(k)));
-        postMessage({ preload: id, end: true, done, total, bytes, have });
+        await Promise.all(Array.from({ length: jobs.some((j) => j.e) ? 2 * LANES : LANES }, (_, k) => lane(k)));
+        postMessage({ preload: id, end: true, done, total, bytes, have, part: 1, line: Math.round(line) });
       }
       // THE NEXT CELL'S FILES, BEFORE IT IS ENTERED (Scene::prefetchNearbyFiles via the page).
       // Two lanes, standing aside while the game waits on a read of its own. Every chunk lands in
@@ -1573,11 +1601,42 @@
     return part;
   }
 
+  // Finding 1930: THE START'S OWN BYTES. The first load reads 20 MB of files that lie all over the archives, and the game waited for
+  // the 160 MB of pieces around them. preload() can fetch just those bytes (`spans`). They lie here, not in the store and not in the
+  // cache, until the loading screen goes (started()); what is not among them is read as ever. key -> [[at, bytes]], by place.
+  const bits = new Map();
+  function putBits(key, at, buf) {
+    const l = bits.get(key) || [];
+    let i = l.length;
+    while (i && l[i - 1][0] > at) i--;
+    l.splice(i, 0, [at, buf]);
+    bits.set(key, l);
+  }
+  function bitsAt(key, pos) {
+    const l = bits.get(key);
+    if (!l) return null;
+    let lo = 0, hi = l.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (l[m][0] <= pos) lo = m; else hi = m - 1; }
+    return l[lo] && l[lo][0] <= pos && pos < l[lo][0] + l[lo][1].length ? l[lo] : null;
+  }
+  let startOver = false; // the loading screen is gone
+  const startReads = /[?&]startrec=1\b/.test(_q) ? [] : null; // ?startrec=1: every read of an archive, for wasm-build/start-bytes.mjs
+  const inBits = (key, off, size) => { const b = bitsAt(key, off); return !!b && off + size <= b[0] + b[1].length; };
+
   function readSync(src, keyPrefix, size, buffer, offset, length, position) {
     let done = 0;
+    if (startReads && !startOver && /\.bsa(\?|$)/i.test(src.url || '')) startReads.push([src, position, length]);
     while (done < length && position + done < size) {
       const pos = position + done;
       const cs = Math.floor(pos / CHUNK) * CHUNK;
+      const bit = bits.size ? bitsAt(keyPrefix, pos) : null;
+      if (bit) {
+        const at = pos - bit[0], n = Math.min(length - done, bit[1].length - at);
+        buffer.set(bit[1].subarray(at, at + n), offset + done);
+        if (S.rec) S.rec.add(keyPrefix + ':' + cs);
+        ST.hits++; done += n;
+        continue;
+      }
       const ce = Math.min(cs + CHUNK, size);
       const part = S.partsOn && src.pkey ? partSync(src, keyPrefix + ':' + cs, cs, ce, pos) : null;
       const chunk = part || fetchChunkSync(src, keyPrefix + ':' + cs, cs, ce, size, pos, length - done);
@@ -1719,6 +1778,7 @@
       const hit = resolveVfs(raw);
       if (!hit || !hit.src.pkey) continue;
       const { src, off, size } = hit;
+      if (inBits(src.key, off, size)) continue; // the start holds this file: no need for the 2 MB around it
       let fi = at.get(src.key);
       if (fi === undefined) { fi = files.length; at.set(src.key, fi); files.push({ url: src.url, pkey: src.pkey, key: src.key, size: src.size, offs: [] }); }
       for (let s = Math.floor(off / CHUNK) * CHUNK; s < off + size; s += CHUNK) {
@@ -2043,18 +2103,18 @@
     },
 
     // Fill the persistent store with `items` ([{path, offs?}]: offs = chunk offsets, or every chunk
-    // when absent) before the engine reads them. onProgress({done, total, bytes}) per chunk. Resolves
+    // when absent; spans = [[from, to]]: only those bytes, for the start alone, finding 1930) before the engine reads them. onProgress({done, total, bytes}) per chunk. Resolves
     // when finished, or after maxMs regardless: a boot never waits on this longer than that.
     // Persistable files only (same origin, unsigned); nothing on Save-Data or without a store.
     preload(items, onProgress, maxMs) {
       const files = [];
       let content = 0; // pieces of content files, all of which the start reads twice (startMax)
       for (const it of items) {
-        const src = S.urlSrcs.get(it.path), whole = !it.offs && /\.(esm|esp|omwaddon)$/i.test(it.path);
+        const src = S.urlSrcs.get(it.path), whole = !it.offs && !it.spans && /\.(esm|esp|omwaddon)$/i.test(it.path);
         if (src && src.pkey && whole) content += Math.ceil((src.size || 0) / CHUNK);
         // OT3-523: a content file asked for whole is downloaded whole, compressed (wholeFetch in the
         // worker). Same origin only: a data origin (OT3-44) is a bucket that sends raw bytes.
-        if (src && src.pkey && src.size) files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: it.offs || null, key: src.key,
+        if (src && src.pkey && src.size) files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: it.offs || null, spans: it.spans, key: src.key,
           content: whole, whole: whole && new URL(src.url).origin === location.origin });
       }
       if (!S.worker || !files.length || typeof caches === 'undefined' || (navigator.connection && navigator.connection.saveData)) return Promise.resolve(null);
@@ -2068,10 +2128,11 @@
         // Into the LRU in arrival order while it has room (the content files come first in `items`),
         // under the key readSync looks up. What does not fit stays in the store.
         S.preloads.set(id, (d) => {
-          if (d.buf && heldPieces() < lruMax() - 8) { hold(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
+          if (d.buf && files[d.fi].spans) { if (!startOver) { putBits(files[d.fi].key, d.s, d.buf); ST.startBits = (ST.startBits || 0) + 1; } }
+          else if (d.buf && heldPieces() < lruMax() - 8) { hold(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
           delete d.buf;
           if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { contentLast(files); clearTimeout(timer); end(d); } });
-        tell({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
+        tell({ preload: files.map(({ url, pkey, size, offs, spans, whole }) => ({ url, pkey, size, offs, spans, whole })), chunk: CHUNK, id });
       });
     },
     // Finding 1088: a save did not fit into the browser's storage. The stored pieces of the game's files, which
@@ -2164,8 +2225,9 @@
 
     /** Finding 1348: pieces of mounted files, [{path, offs?}] as preload() takes them, for a game that may begin soon.
      *  `now`: at once, several at a time beside the game's own reads; else after all other fetching. How many are asked for. */
+    canFetchAhead() { return !!S.worker && !(navigator.connection && navigator.connection.saveData) && !ST.full && !(ST.cacheSlow && ST.store !== 'file'); },
     fetchAhead(items, now) {
-      if (!S.worker || (navigator.connection && navigator.connection.saveData) || ST.full || (ST.cacheSlow && ST.store !== 'file')) return 0;
+      if (!this.canFetchAhead()) return 0;
       const files = [];
       for (const it of items) {
         const src = S.urlSrcs.get(it.path);
@@ -2189,6 +2251,10 @@
     // Which chunks the engine read while recording, as [{path, offs}] -- the list preload() takes.
     // Recording starts at init and ends with record(false) (index.html: when the boot is released).
     get chunk() { return CHUNK; },
+    /** Finding 1930: the size of a mounted file (undefined: not mounted, or not the server's). */
+    sizeOf(path) { const s = S.urlSrcs.get(path); return s && s.pkey ? s.size : undefined; },
+    /** With ?startrec=1: [[path, position, length]] of every archive read so far. */
+    startReads() { const at = new Map([...S.urlSrcs].map(([p, s]) => [s, p])); return (startReads || []).map(([s, pos, len]) => [at.get(s), pos, len]); },
     mounted(re) { return [...S.urlSrcs.keys()].filter((p) => re.test(p)); },
     // The same for the files inside the mounted archives, by VFS path (what prefetchPaths takes).
     // After the boot only: it reads the archives' directories, which the engine's start made local.
@@ -2199,12 +2265,13 @@
     },
     record(on) { if (on) S.rec = S.rec || new Set(); else if (S.rec) { S.recDone = S.rec; S.rec = null; } },
     /** Finding 925: the game has started (index.html, the loading screen goes): the content files' room is given back. */
-    started() { startMax = 0; S.partsOn = PART > 0 && (LRU_MAX <= 48 || !!PART_SET); evict(); if (S.worker && !/[?&]storeflush=1\b/.test(_q)) tell({ inPlay: 1 }); },
+    started() { startMax = 0; S.partsOn = PART > 0 && (LRU_MAX <= 48 || !!PART_SET); evict(); startOver = true; bits.clear(); if (S.worker && !/[?&]storeflush=1\b/.test(_q)) tell({ inPlay: 1 }); },
     /** Finding 1210: the page is going away (index.html, pagehide): the memory of every piece is given back now, not at
      *  the browser's next collection. A page the browser brings back reads what it needs again. */
     release() {
       const held = [...S.cache.values()];
-      S.cache.clear(); S.held = 0;
+      for (const l of bits.values()) for (const b of l) held.push(b[1]);
+      S.cache.clear(); S.held = 0; bits.clear();
       for (const s of S.slots) if (s.key) tell({ bite: s.gen, drop: 1 });
       S.slots = [];
       if (S.worker) {

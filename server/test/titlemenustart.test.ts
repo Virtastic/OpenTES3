@@ -21,8 +21,8 @@ const html = () => readFileSync(page, 'utf8');
 /** What the page's list blocks ask for when only `flag` is set: archive -> pieces. */
 function asked(flag: string): Map<string, number[]> {
   const s = html(), pre: { path: string; offs: number[] }[] = [], window: Record<string, boolean> = { [flag]: true };
-  for (const m of s.matchAll(/if \(window\.(__omw(?:NewGame|BootRoom|TitleMenu))\) (\[\s*\['\/mwdata\/Morrowind\.bsa'[\s\S]*?\]\s*\]\.forEach\(function\(f\)\{[^\n]*\}\);)/g))
-    vm.runInNewContext(`if (window.${m[1]}) ${m[2]}`, { window, pre, StreamFS: { chunk: MB2 } });
+  for (const m of s.matchAll(/if \(window\.(__omw(?:NewGame|BootRoom|TitleMenu))\) (startSet\('\w+', \[\s*\['\/mwdata\/Morrowind\.bsa'[\s\S]*?\]\s*\]\.map\([^\n]*\.forEach\(function\(f\)\{[^\n]*\}\);)/g))
+    vm.runInNewContext(`if (window.${m[1]}) ${m[2]}`, { window, pre, startSet: (_: string, l: unknown[]) => l, StreamFS: { chunk: MB2 } });
   return new Map(pre.map((p) => [p.path, p.offs.map((o) => o / MB2)]));
 }
 

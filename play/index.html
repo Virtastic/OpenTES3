@@ -3368,6 +3368,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
  var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass',
+   'startbytes', // no look (finding 1930): the start's download in whole pieces again
    'wgappear', 'wgfadehold', 'wgkeep', 'wgshipped']; // no look (finding 827): the off switches of the WebGPU path (omwGpuSwitches)
  // The engine reads its own switches from the address or from these flags (?wgappear=1 in the address wins), so
  // the kill list reaches it through them.
@@ -3455,6 +3456,45 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    for (var name in looks) fx[name] = looks[name].cfg.test(t);
    return fx;
  }
+ /*START BYTES*/
+ // Finding 1930 (OT3-3036): WHAT THE FIRST LOAD READS FROM THE ARCHIVES, TO THE BYTE. The files of one place lie all over an archive,
+ // so the boot fetched 160 MB of 2 MB pieces for 20 MB of files before the engine could start. Per kind of start and archive: its size
+ // when this was recorded, then pairs "gap.length" in units of 4 KB, base 36, gap from the end of the last one. An archive of another
+ // size is fetched in whole pieces as before. Recorded and written by wasm-build/start-bytes.mjs; startbytes1930.test.ts checks it.
+ var OMW_START_BYTES = {
+   'new': {
+     '/mwdata/Morrowind.bsa': [310420368, '0.66 zj.75 lb.32 1v.m ol.b5 1jq.ij fol.2 3p.5 15.n 1r.2 4u.3 1i.3 5o.17 16.3 eb7.j a9.3 1g.5 180.b sl.l 5f.3 ks.8 12.10 t2.1d y.m 18.2 40.f 16.6 1c.7 1y.5 1u.9 om.h os.a 1d.16 52.k 2l.ks sp.1 4w.1l xe.b a9.h ra.7 1r.7 1i.2 y.z x.q w0.4j 50.1l 10.2i 80.2 8t.d cg.4 4s.k mp.37 8c.2w 2i.y 17.1b 1d.2 2k.b 16.2 186.4 8k.4m 47.4 8i.3 1j.i av.4 2h.1 kk.2d t7.b 28.4 s9.4 22a.2 vq.c 1j.6 16.4 1o.2 1b.8 13.6 mb.c q6.u'],
+     '/mwdata/Tribunal.bsa': [64986032, '0.g a28.3 c7.o 1sf.g'],
+     '/mwdata/Bloodmoon.bsa': [118425318, '0.l 3z.4 gbq.5 1su.5 14d.h 1ju.h 7h.1d 11v.1t'],
+     '/mods/openmw-web-assets.bsa': [119415247, '0.18 33.7 zh.4 k2.1o le.18 s7.5 2y.1a dl.5 y5.3 47.w 65.c 23.4 2o.a z.7 2t.6 a1.6 3r.3 48n.2 5u0.c9 1bz.3 1ob.x 7z.5 2d.3 1od.12 te.1x 70.1 1n.2'] },
+   'room': {
+     '/mwdata/Morrowind.bsa': [310420368, '0.66 zj.75 lb.32 1v.m ol.b5 1jq.ij u1v.1 v0.2 229.l qa.8 20.2 119.f 2o.7 1y.4 1v.9 1dv.a 1v.o 52.k 2l.ks sp.4 4t.1l xe.b 15n.2 y.z x.o 15q.1g 22.1g 80.2 1dr.37 8i.2 18.1d 2l.c 1q.4 1nm.4m dr.c bp.1 n5.18 10.3 3qj.2 w3.7 1b.6 5m.6 mb.c q6.u'],
+     '/mwdata/Tribunal.bsa': [64986032, '0.g aei.n 1ss.4'],
+     '/mwdata/Bloodmoon.bsa': [118425318, '0.l 3z.4 gbq.5 1su.5 14d.h 1ju.9 7p.1d 11v.1t'],
+     '/mods/openmw-web-assets.bsa': [119415247, '0.18 29z.18 s7.5 2y.1a dl.5 19g.c 94.s 8bb.a 1s7.g 3oi.x'] },
+   'menu': {
+     '/mwdata/Morrowind.bsa': [310420368, '0.66 zj.75 lb.32 1v.m ol.b5 1jq.ij wz7.l qa.8 20.2 119.f 2o.7 1y.4 1fz.a 1v.o 52.k 2l.ks sp.1 4w.3 yw.b 15n.2 y.z x.o 15q.1g 22.m 8u.2 1dr.37 23i.4m ps.1 n5.18 3rm.2 xl.6 5m.6 mb.c q6.u'],
+     '/mwdata/Tribunal.bsa': [64986032, '0.g'],
+     '/mwdata/Bloodmoon.bsa': [118425318, '0.l 3z.4 gbq.5 1su.5 14d.h 1ju.9 7p.1d 11v.1t'],
+     '/mods/openmw-web-assets.bsa': [119415247, '0.18 33e.5 2y.1a dl.5 19g.c e2m.x'] } };
+ // { spans: for StreamFS.preload, whole(list): what of the old list of pieces is still needed: an archive that is not the recorded one }
+ function omwStartBytes(kind, sizeOf, search){
+   var out = { spans: [], whole: null }, t = OMW_START_BYTES[kind];
+   if (!t || /[?&]startbytes=0(?:&|#|$)/.test(search || '')) return null;
+   out.whole = function(list){ return list.filter(function(f){ return !out.spans.some(function(s){ return s.path === f.path; }); }); };
+   for (var path in t) {
+     if (sizeOf(path) !== t[path][0]) continue;
+     var at = 0, spans = [];
+     t[path][1].split(' ').forEach(function(pair){
+       var p = pair.split('.'), from = at + parseInt(p[0], 36) * 4096;
+       at = from + parseInt(p[1], 36) * 4096;
+       spans.push([from, Math.min(at, t[path][0])]);
+     });
+     out.spans.push({ path: path, spans: spans });
+   }
+   return out.spans.length ? out : null;
+ }
+ /*END START BYTES*/
  // Finding 830: a browser that never played has no list of WebGPU pipelines to prepare, so a release ships
  // some (gpu-pipelines.txt, docs/WEBGPU.md). Which part of it fits: the settings that go into the baked
  // shaders (wasm-build/webgpu/permutations.mjs GLOBAL_DEFINE_SETS) and the scene's target.
@@ -8421,27 +8461,34 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    ['/mwdata/Sound/Fx/envrn/boat_waves.wav', [0]],
                    ['/mwdata/Sound/Vo/Misc/chargenname1.mp3', [0]]
                  ].map(function(f){ return { path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }; });
-                 if (window.__omwNewGame) pre = pre.concat(NEW_GAME_SET);
+                 // Finding 1930: only the bytes the start reads, where they are known; the pieces come behind the start (startLater).
+                 var startSet = function(kind, list){
+                   var b = omwStartBytes(kind, StreamFS.sizeOf, omwFxSearch(location.search, (window.__omwFx || {}).off));
+                   if (!b) return list;
+                   startLater = list.filter(function(f){ return /\.bsa$/i.test(f.path); });
+                   return b.whole(list).concat(b.spans);
+                 }, startLater = null;
+                 if (window.__omwNewGame) pre = pre.concat(startSet('new', NEW_GAME_SET));
                  // Finding 924: A RETURNING PLAYER'S START, TOO. These pieces were fetched ahead for a new character
                  // only; on a device that did not hold them the start read each one with the page frozen (first
                  // frame after 32 to 75 s, live 2026-12). The archives' directories, the sky, water, weather,
                  // menus and the body, as the slow reads of live returning starts named them, and the room the
                  // player waits in (mwmp/bootroom.hpp). returningstart.test.ts checks it against the archives.
-                 if (window.__omwBootRoom) [
+                 if (window.__omwBootRoom) startSet('room', [
                    ['/mwdata/Morrowind.bsa', [0,2,3,7,11,12,13,89,91,98,101,105,106,107,109,112,118,119,122,123,124,129,130,132,141,144]],
                    ['/mwdata/Tribunal.bsa', [0,26,30]],
                    ['/mwdata/Bloodmoon.bsa', [0,41,46,49,53,56]],
                    ['/mods/openmw-web-assets.bsa', [0,5,7,12,13,34,38,48]]
-                 ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
+                 ].map(function(f){ return { path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }; })).forEach(function(f){ pre.push(f); });
                  // Finding 1347: AND A SINGLE-PLAYER START TO THE TITLE MENU. It had neither list and read these one after the
                  // other with the page frozen (71 s in Firefox, live 2026-12). Recorded with StreamFS.bootSet() from such a
                  // start (Firefox 162, 2026-12-23, with the asset pack); titlemenustart.test.ts checks it against the archives.
-                 if (window.__omwTitleMenu) [
+                 if (window.__omwTitleMenu) startSet('menu', [
                    ['/mwdata/Morrowind.bsa', [0,2,3,4,5,7,11,12,13,96,98,101,105,106,107,109,112,115,118,119,122,123,128,130,132,141,144,146,147,148]],
                    ['/mwdata/Tribunal.bsa', [0]],
                    ['/mwdata/Bloodmoon.bsa', [0,41,46,49,53,56]],
                    ['/mods/openmw-web-assets.bsa', [0,7,8,9,12,48]]
-                 ].forEach(function(f){ pre.push({ path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }); });
+                 ].map(function(f){ return { path: f[0], offs: f[1].map(function(i){ return i * StreamFS.chunk; }) }; })).forEach(function(f){ pre.push(f); });
                  // ...and every line the chargen guide speaks on the boat, the dock and in the census
                  // office: 35 files, 1.9 MB, each a 0.4-0.6 s stall when it played cold (prod
                  // 2026-10-21, [sfs] slow read CharGen Class2.mp3, chargenboat1.mp3, ...).
@@ -8457,14 +8504,30 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  // The title menu's own background movie, read cold behind the menu (prod 2026-10-19..26:
                  // menu_background.bik in the slow reads 12 times). Only when the menu is shown.
                  if (!window.__omwSkipMenu) StreamFS.mounted(/\/video\/menu_background\.bik$/i).forEach(function(p){ pre.push({ path: p }); });
-                 StreamFS.preload(pre, function(d){
+                 // Finding 1930: AND WHAT THE LOAD DOES NOT READ WAITS FOR NOTHING. The intro (26 MB) plays after the load, the guide speaks
+                 // after the intro, and no step, wind or door is heard before that: they are fetched while the engine loads. The title
+                 // menu's own films play at once and stay.
+                 var behind = !startLater ? [] : pre.filter(function(f){ return !f.offs && !f.spans && (/^\/mwdata\/sound\//i.test(f.path) || window.__omwNewGame && /\.bik$/i.test(f.path)); });
+                 pre = pre.filter(function(f){ return behind.indexOf(f) < 0; });
+                 var rank = function(f){ return /\.bik$/i.test(f.path) ? 0 : /\/vo\//i.test(f.path) ? 1 : 2; }, began = Date.now();
+                 behind.sort(function(a, b){ return rank(a) - rank(b); });
+                 var progress = function(d){
                    if (!LD || !d.total) return;
                    // The MB counts every chunk ready, not only the fetched ones: on a return visit they
                    // come from this device and the bar read "0 MB" while the percent rose (2026-10-26).
                    LD.set(null, d.bytes ? 'Downloading the game data' : 'Loading the game data from this device',
-                     Math.round((d.have || d.bytes) / 1048576) + ' MB · ' + Math.round(d.done * 100 / d.total) + '%');
-                   LD.step(22 + Math.floor(23 * d.done / d.total));
-                 }, 180000).then(function(d){
+                     Math.round((d.have || d.bytes) / 1048576) + ' MB · ' + Math.round((d.part === undefined ? d.done / d.total : d.part) * 100) + '%');
+                   LD.step(22 + Math.floor(23 * (d.part === undefined ? d.done / d.total : d.part)));
+                 };
+                 StreamFS.preload(pre, progress, 180000).then(function(d){
+                   // The intro is 26 MB for its minute: on a line under about 6 Mbit/s it would stop and start, so there it is waited for as
+                   // before. So is all of it in a browser that can keep nothing, or saves data: there nothing is fetched ahead.
+                   var slow = d && d.line / Math.max(1, Date.now() - began) < 800;
+                   var first = !StreamFS.canFetchAhead() ? behind : slow ? behind.filter(function(f){ return !rank(f); }) : [];
+                   if (!first.length) return d;
+                   return StreamFS.preload(first, progress, Math.max(1000, 180000 - (Date.now() - began))).then(function(){ return d; });
+                 }).then(function(d){
+                   if (behind.length) try { StreamFS.fetchAhead(behind, true); } catch (e) {}
                    window.__omwPreload = d;
                    if (d) append('[mw] preloaded ' + d.done + '/' + d.total + ' chunks, ' + Math.round(d.bytes / 1048576) + ' MB fetched of ' + Math.round((d.have || 0) / 1048576) + ' MB, ' + (StreamFS.stats().preMem || 0) + ' in memory');
                    // THE EXPLORE MUSIC (18 MB), AFTER THE BOOT'S OWN DATA: a track starts on arrival and read cold
@@ -8490,7 +8553,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    // of their own, and the class and birthsign menus a picture each. The boot set holds one
                    // race; the others froze the game at each click (prod 2026-12: Morrowind.bsa@16-20, @204,
                    // @232MB). About 24 MB beyond it, fetched while the ship is played.
-                   var newGameMenus = function(){ StreamFS.prefetchPaths(StreamFS.packed(/^(meshes\/(x?base_animkna\.(nif|kf)|b\/b_n_[^/]*\.nif)|textures\/(levelup|birthsigns)\/[^/]*\.dds)$/)); };
+                   // Finding 1930: and the small icons of the effects on the player (one piece): the first is drawn as the intro ends.
+                   var newGameMenus = function(){ StreamFS.prefetchPaths(StreamFS.packed(/^(icons\/s\/tx_s_[^/]*\.dds|meshes\/(x?base_animkna\.(nif|kf)|b\/b_n_[^/]*\.nif)|textures\/(levelup|birthsigns)\/[^/]*\.dds)$/)); };
                    try { if (window.__omwNewGame) newGameMenus(); } catch (e) {}
                    // Finding 1768: and what the first blow is heard by (a miss, a swing, a fist, armour, a wound), diving and a torch
                    // put out: 0.4 MB, in 926's list. The voices of the creatures (13 MB) in idle time, behind what the engine names there (mode 9).
@@ -8498,7 +8562,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    // spells, items (7 MB). The fill after the release got to the rain after 24 to 35 MB at a quarter
                    // of the line, so the first drop stopped the game (live 2026-12: rainHVY.wav 1.5 s).
                    try { StreamFS.prefetchPaths(StreamFS.mounted(/^\/mwdata\/sound\/fx\/((envrn\/(rain(hvy)?|wind_(lt|hvy)|blight|thndr_(cls3|far2)|undrwatr|trch_out)|_thunder[01]|miss|swoosh \d|punch \d|body hit|criticaldmg|(light|medium|heavy) armor hit|drown|disarm)\.wav$|(trans|item|magic(?!\/old))\/)/i).map(function(p){ return p.slice(8); }), false); } catch (e) {}
-                   try { StreamFS.prefetchPaths(StreamFS.mounted(/^\/mwdata\/music\/explore\//i).map(function(p){ return p.slice(8); }), false); } catch (e) {}
+                   // Finding 1930: the pieces around the start's bytes are fetched too: the next place shares many of their files. A new character
+                   // hears no such music before the dock, so for them the pieces come first.
+                   var music = StreamFS.mounted(/^\/mwdata\/music\/explore\//i);
+                   try { if (startLater && window.__omwNewGame) StreamFS.fetchAhead(startLater.concat(music.map(function(p){ return { path: p }; })), false);
+                     else { StreamFS.prefetchPaths(music.map(function(p){ return p.slice(8); }), false); if (startLater) StreamFS.fetchAhead(startLater, false); } } catch (e) {}
                    try { Module.__omwPrefetch(StreamFS.mounted(/^\/mwdata\/sound\/cr\/(?!_old\/|were\/|silt\/)/i).map(function(p){ return p.slice(8); }).join(String.fromCharCode(10)), 9); } catch (e) {}
                    // Finding 1667: no voice and no track stops the game since 920 and 921, but where nothing had named it, it began
                    // late: a cry half a second after the blow, a battle track once all of it was here. The cries of every people

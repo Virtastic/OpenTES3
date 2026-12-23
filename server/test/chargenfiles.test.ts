@@ -24,8 +24,8 @@ async function streamfs(files: Record<string, Uint8Array>) {
 
 const B = new Uint8Array(8);
 const WANTED = ['meshes/base_animkna.nif', 'meshes/xbase_animkna.nif', 'meshes/xbase_animkna.kf', 'meshes/b/b_n_argonian_f_head_01.nif',
-  'meshes/b/b_n_wood elf_m_hair_03.nif', 'textures/levelup/knight.dds', 'textures/birthsigns/tx_birth_mage.dds'];
-const NOT = ['meshes/base_anim.nif', 'meshes/base_animkna.1st.nif', 'meshes/x/ex_de_oar.nif', 'textures/tx_vine_01.dds', 'meshes/b/b_v_dark elf_m_head_01.nif'];
+  'meshes/b/b_n_wood elf_m_hair_03.nif', 'textures/levelup/knight.dds', 'textures/birthsigns/tx_birth_mage.dds', 'icons/s/tx_s_rst_fire.dds'];
+const NOT = ['meshes/base_anim.nif', 'meshes/base_animkna.1st.nif', 'meshes/x/ex_de_oar.nif', 'textures/tx_vine_01.dds', 'meshes/b/b_v_dark elf_m_head_01.nif', 'icons/s/b_tx_s_rst_fire.dds'];
 
 test('finding 662: a new character\'s menus are fetched ahead: every race\'s body, the beast skeleton, the class and birthsign pictures', { skip }, async () => {
   const page = readFileSync(join(PLAY, 'index.html'), 'utf8');

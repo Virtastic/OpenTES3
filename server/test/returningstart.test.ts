@@ -27,10 +27,10 @@ const roomName = () => /kBootRoom = "([^"]+)"/.exec(read(`${CPP}/mwmp/bootroom.h
 /** The page's list for a returning start: archive -> piece numbers. */
 function startList(): Map<string, number[]> {
   const html = read('play/index.html');
-  const at = html.indexOf('if (window.__omwBootRoom) [');
+  const at = html.indexOf('if (window.__omwBootRoom) startSet(');
   assert.ok(at > 0, 'the page has no list for a returning start');
   const out = new Map<string, number[]>();
-  for (const m of html.slice(at, html.indexOf('].forEach(', at)).matchAll(/\['([^']+)',\s*\[([\d,\s]*)\]\]/g)) out.set(m[1]!, m[2]!.split(',').map(Number));
+  for (const m of html.slice(at, html.indexOf('].map(', at)).matchAll(/\['([^']+)',\s*\[([\d,\s]*)\]\]/g)) out.set(m[1]!, m[2]!.split(',').map(Number));
   return out;
 }
 

@@ -41,8 +41,8 @@ test('OT3-2654: with the start\'s lists every weather\'s clouds are fetched ahea
     return Array.from({ length: Math.floor((f.off + f.size - 1) / MB2) - Math.floor(f.off / MB2) + 1 }, (_, i) => Math.floor(f.off / MB2) + i);
   };
   const list = (flag: string, a: string) => {
-    const at = html.indexOf(flag === '__omwNewGame' ? 'var NEW_GAME_SET = [' : `if (window.${flag}) [`);
-    return new RegExp(`'/mwdata/${a}', \\[([\\d,]+)\\]`).exec(html.slice(at, html.indexOf('].forEach(', at)))![1]!.split(',').map(Number);
+    const at = html.indexOf(flag === '__omwNewGame' ? 'var NEW_GAME_SET = [' : `if (window.${flag}) startSet(`);
+    return new RegExp(`'/mwdata/${a}', \\[([\\d,]+)\\]`).exec(html.slice(at, html.indexOf('].map(', at)))![1]!.split(',').map(Number);
   };
   const after = /prefetchPaths\(\[('scroll'[\s\S]*?)\]\.map/.exec(html)![1]!.replace(/\/\/.*$/gm, '');
   const clouds = [...after.matchAll(/'(tx_sky_\w+)'/g)].map((m) => `textures/${m[1]}.dds`);

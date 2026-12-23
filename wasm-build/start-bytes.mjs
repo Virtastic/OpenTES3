@@ -1,0 +1,49 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// Finding 1930: the table OMW_START_BYTES in play/index.html: which bytes of the archives a start reads before its first picture.
+// Record: start the game with ?startrec=1 (retail files, an empty profile, the asset pack that ships), and once the first picture is
+// there save JSON.stringify(StreamFS.startReads()) to a file. Kinds: new (online, new character), room (online, a character that exists),
+// menu (single player, hosted files, to the title menu). Several files of a kind are put together; an old table is replaced per kind.
+//   node wasm-build/start-bytes.mjs <data dir with mwdata/ and moddata/> new=a.json new=b.json room=c.json ... [--write]
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { bsaHead } from './mp-scenarios/_bootset.mjs';
+
+export const UNIT = 4096;
+/** Two ranges closer than this are asked for as one: on 25 Mbit/s 128 KB take as long as one more request. */
+export const GAP = 128 * 1024;
+const FILES = { '/mwdata/Morrowind.bsa': 'mwdata/Morrowind.bsa', '/mwdata/Tribunal.bsa': 'mwdata/Tribunal.bsa', '/mwdata/Bloodmoon.bsa': 'mwdata/Bloodmoon.bsa', '/mods/openmw-web-assets.bsa': 'moddata/openmw-web-assets.bsa' };
+
+/** [[from, to]] of any order -> whole units, sorted, close ones joined. */
+export function join1(ranges, gap = GAP) {
+  const out = [];
+  for (const [a, b] of ranges.map(([x, y]) => [Math.floor(x / UNIT) * UNIT, Math.ceil(y / UNIT) * UNIT]).sort((x, y) => x[0] - y[0])) {
+    const l = out[out.length - 1];
+    if (l && a - l[1] <= gap) l[1] = Math.max(l[1], b); else out.push([a, b]);
+  }
+  return out;
+}
+export function encode(ranges) {
+  let at = 0;
+  return ranges.map(([a, b]) => { const s = `${((a - at) / UNIT).toString(36)}.${((b - a) / UNIT).toString(36)}`; at = b; return s; }).join(' ');
+}
+/** reads: [[path, position, length]] -> { path: [size, code] } */
+export function table(reads, dataDir) {
+  const by = new Map();
+  for (const [p, pos, len] of reads) if (FILES[p]) { if (!by.has(p)) by.set(p, []); by.get(p).push([pos, pos + len]); }
+  const out = {};
+  for (const [p, rel] of Object.entries(FILES)) if (by.has(p)) out[p] = [statSync(join(dataDir, rel)).size, encode(join1([[0, bsaHead(join(dataDir, rel)).length], ...by.get(p)]))];
+  return out;
+}
+export const print = (t) => 'var OMW_START_BYTES = {\n' + Object.entries(t).map(([k, v]) => `   '${k}': {\n` + Object.entries(v).map(([p, [n, c]]) => `     '${p}': [${n}, '${c}']`).join(',\n') + ' }').join(',\n') + ' };';
+export const TABLE = /var OMW_START_BYTES = \{[\s\S]*?\};/;
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const [, , dir, ...rest] = process.argv, page = join(import.meta.dirname, '..', 'play', 'index.html'), html = readFileSync(page, 'utf8'), kinds = {};
+  for (const a of rest.filter((x) => x.includes('='))) { const [k, f] = a.split('='); (kinds[k] ??= []).push(...JSON.parse(readFileSync(f, 'utf8'))); }
+  const t = /\/\*TABLE\*\//.test(html) ? {} : new Function(`${TABLE.exec(html)[0]} return OMW_START_BYTES;`)();
+  for (const [k, r] of Object.entries(kinds)) t[k] = table(r, dir);
+  for (const [k, v] of Object.entries(t)) console.log(k, Object.entries(v).map(([p, [, c]]) => `${basename(p)} ${c.split(' ').length} ranges ${(c.split(' ').reduce((n, x) => n + parseInt(x.split('.')[1], 36), 0) * UNIT / 1e6).toFixed(1)} MB`).join(', '));
+  if (rest.includes('--write')) writeFileSync(page, html.replace(TABLE, () => print(t)));
+}
