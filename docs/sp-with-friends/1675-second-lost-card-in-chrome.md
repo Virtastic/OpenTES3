@@ -25,5 +25,7 @@
   - The panel asks for WebGPU as well as for WebGL 2.
   - After five minutes without an answer the panel stops promising and says to open the browser again. The five minutes are
     counted in questions, so a sleeping laptop does not use them up.
+  - Second part (review): where the server's switch keeps WebGPU off, the panel does not ask for WebGPU. It worked there, so the
+    page reloaded itself three times and stood on the same panel again.
 - **Proof:** `server/test/gpulostwalk1675.test.ts` (three of five failed first). `server/test/gpulostwalk.ts` runs the real page code over
   as many page loads as it takes, in a made-up browser that does what was measured. Not run with the game itself.

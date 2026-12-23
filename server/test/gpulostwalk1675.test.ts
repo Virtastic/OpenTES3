@@ -63,3 +63,12 @@ test('no network when the card is lost (a laptop that wakes): the reload waits f
   w.network(true);
   assert.ok(await w.until('webgpu', 10) > 0);
 });
+
+test('WebGPU switched off on the server and no WebGL 2 here: one panel, not a page that reloads itself three times', opts, async () => {
+  for (const setting of ['', 'webgpu']) {
+    const w = walk({ webgl: false, policy: { webgpu: 'off', webgpuFor: [] }, ls: new Map(setting ? [['opentes3.renderer', setting]] : []) });
+    await w.start(); await w.pass(60);
+    assert.deepEqual([w.sees(), w.loads()], ['panel', 1], setting);
+    assert.match(w.panel().title, /turned off/);
+  }
+});

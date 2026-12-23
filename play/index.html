@@ -2440,7 +2440,9 @@ function omwBootResourceMarks(entries){
    };
    var ask = function(){
      if (omwGlCheck(function(){ return document.createElement('canvas'); }).ok) return answer('WebGL 2');
-     if (failed || !navigator.gpu || typeof omwWebGpuProbe !== 'function') return answer('');
+     // Not where the server's switch keeps WebGPU off: the next page would stand here again.
+     var r = window.__omwRenderer, off = !!r && r.server === 'off' && r.source !== 'url';
+     if (failed || off || !navigator.gpu || typeof omwWebGpuProbe !== 'function') return answer('');
      omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, !!window.__omwAllowSoftwareGpu, true).then(function(r){ answer(r.ok ? 'WebGPU' : ''); }, function(){ answer(''); });
    };
    setTimeout(ask, 2000);
