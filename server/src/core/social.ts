@@ -162,6 +162,8 @@ export const FOLLOW_TTL_MS = 60_000;
 export const PARTY_TRAVEL_WINDOW_MS = 15_000;
 /** Finding 2000: how long after the move a trip may still be told, by a session that has just come back. */
 export const TRIP_RETOLD_MS = 120_000;
+const besidePort = (cell: string, from: string): boolean => cell === from
+  || (parseExterior(cell) !== null && parseExterior(from) !== null && cellsVisible(cell, from));
 /** Finding 082: the most game hours one trip takes. Vvardenfell's longest strider or boat leg is
  *  well under 12 h at the retail fTravelTimeMult (16000 u per hour); a claim beyond is clamped. */
 export const MAX_TRAVEL_HOURS = 24;
@@ -1584,6 +1586,7 @@ export class Social {
       }
     }
     if (player.system || player.bot) return;
+    this.lateToPort(player, to);
     if (!from || !isChargenCell(from) || isChargenCell(to)) return;
     if ((this.d.levelOf?.(player) ?? 1) >= NOVICE_MAX_LEVEL) return;
     if (this.d.store.partyOf(player.accountKey)) return;
@@ -1756,12 +1759,27 @@ export class Social {
       const p = this.onlinePlayer(m);
       const there = p?.cellKey;
       if (!p || !there) continue;
-      const near = there === from
-        || (parseExterior(there) !== null && parseExterior(from) !== null && cellsVisible(there, from));
-      if (!near) continue;
-      this.follows.set(m, { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}), ...(dest ? { dest } : {}) });
+      const offer = { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}), ...(dest ? { dest } : {}) };
+      this.lateRides.delete(m);
+      if (!besidePort(there, from)) { this.lateRides.set(m, { from, offer }); continue; }
+      this.follows.set(m, offer);
       p.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(me), leaderName: player.name, fare });
     }
+  }
+
+  /** Finding 2204: the leader was at the guide and gone while a friend's page still loaded the hall. For the server they stood in
+   *  the street, and nobody asked them. Whoever comes to the place the trip began, in the minute an offer lasts, is asked then. */
+  private readonly lateRides = new Map<AccountKey, { from: string; offer: { leader: AccountKey; fare: number; expires: number; hours?: number; dest?: { cellKey: string; x: number; y: number; z: number } } }>();
+  private lateToPort(player: Player, to: string): void {
+    const me = player.accountKey, late = this.lateRides.get(me);
+    if (!late) return;
+    const now = this.d.now();
+    if (late.offer.expires < now) { this.lateRides.delete(me); return; }
+    if (!besidePort(to, late.from)) return;
+    this.lateRides.delete(me);
+    this.follows.set(me, { ...late.offer, expires: now + FOLLOW_TTL_MS });
+    log('info', 'social.ride_offered_late', { acct: me, from: late.from });
+    this.offerAgain(player); // asks whether they are in one party still
   }
 
   /** A member said yes: send them to where the leader is NOW (the server's copy, as with
