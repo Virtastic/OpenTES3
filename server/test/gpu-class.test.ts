@@ -176,9 +176,9 @@ test('finding 1666: a hidden name without a WebGPU adapter keeps the picture it 
   assert.equal(omwGpuClass(null, 'ANGLE (Qualcomm, Qualcomm(R) Adreno(TM) X1-45 GPU (0x37314430) Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'igpu');
   assert.equal(omwGpuClass({ vendor: 'qualcomm', architecture: 'adreno-7xx' }, ''), 'igpu');
   assert.equal(omwGpuClass(null, 'Brave'), '');
-  const looks = (r?: object, q = '') => {
-    RENDERERS.hidden = 'Brave';
-    const c = bootCfg('hidden', 8, q, [], 8, {}, r);
+  const looks = (r?: object, q = '', name = 'Hidden', mem = 8) => {
+    RENDERERS.hidden = name;
+    const c = bootCfg('hidden', mem, q, [], 8, {}, r);
     return [c.get('Camera/viewing distance'), c.get('Shaders/pbr lite'), c.get('Shaders/web generated normal maps') ?? '0',
       /ssao|godrays|bloom/.test(c.get('Post Processing/chain') ?? ''), c.get('Shadows/shadow map resolution')];
   };
@@ -186,8 +186,14 @@ test('finding 1666: a hidden name without a WebGPU adapter keeps the picture it 
   const held = looks(none), full = looks({ chosen: 'webgpu', fellBack: false, reason: '', adapterInfo: { vendor: '', architecture: '' } });
   assert.equal(held[0], '16384.0'); assert.notEqual(held[1], 'true'); assert.equal(held[2], '0'); assert.equal(held[3], false);
   assert.equal(held[4], full[4], 'the shadows stay as they were');
-  assert.deepEqual([full[0], full[1], full[3]], ['24576.0', 'true', true], 'the same browser with WebGPU: everything');
+  assert.deepEqual([full[0], full[1], full[3]], ['24576.0', 'true', true], 'another browser that hides the name, with WebGPU: everything');
   assert.deepEqual(looks(none, '?igpucap=0'), full, 'the switch lifts it');
+  // OT3-3356: Brave gives no name on any path (live: 30 of 47 sessions on WebGPU), so its laptops cannot be told from its cards.
+  const webgpu = { chosen: 'webgpu', fellBack: false, reason: '', adapterInfo: { vendor: '', architecture: '' } };
+  assert.deepEqual(looks(webgpu, '', 'Brave'), held, 'Brave with WebGPU: the view and the shadows of the live build');
+  assert.deepEqual(looks(webgpu, '?igpucap=0', 'Brave'), full, 'and the switch lifts it');
+  assert.equal(looks(webgpu, '', 'Brave', 4)[0], '12288.0', 'Brave saying 4 GB is a lot drawn, not a small machine');
+  assert.equal(looks(webgpu, '', 'Hidden', 4)[0], '8192.0', 'anybody else saying 4 GB is one');
   for (const g of ['dgpu', 'apple', 'sw']) assert.equal(omwTierGpuCap(HIGH, g, '', true).tier, HIGH, g + ': a name speaks for it');
 });
 const look = (c: Map<string, string>) => ({

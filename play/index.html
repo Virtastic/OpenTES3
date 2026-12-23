@@ -6103,7 +6103,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The rule is omwDeviceTier (OT3-1837: a weak integrated GPU is low whatever its memory).
          var __gpuClass = '', __gpuCap = '';
          try { __gpuClass = omwGpuClass((window.__omwRenderer && window.__omwRenderer.adapterInfo) || null, window.__omwGlRenderer || ''); } catch(e){}
-         var __devTier = omwDeviceTier(__devMem, __cores, __gpuClass, location.search);
+         // OT3-3356: Brave hides both hints. Its graphics are called 'Brave', whatever they are, and its memory is any step
+         // from 4 GB up to the true one, drawn by lot: 4 says nothing there, and was low for every second player. Medium then.
+         var __brave = window.__omwGlRenderer === 'Brave';
+         var __devTier = omwDeviceTier(__brave && __devMem === 4 ? 6 : __devMem, __cores, __gpuClass, location.search);
          var __tier = __devTier.tier;
          // Only the knobs whose cost scales with the scene. Everything else stays common.
          // lru = streamfs chunk slots (2MB each), i.e. the JS-side cache ceiling on top of the
@@ -6127,7 +6130,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          try { window.__omwFx = { off: __fxOff }; omwGpuSwitches(__fxQ, window); } catch(e){}
          try {
            var __rr = window.__omwRenderer;
-           var __capped = omwTierGpuCap(TIER, __gpuClass, location.search, !!__rr && __rr.fellBack === true && __rr.reason === 'no-adapter');
+           var __capped = omwTierGpuCap(TIER, __gpuClass, location.search, __brave || !!__rr && __rr.fellBack === true && __rr.reason === 'no-adapter');
            // omwTierGpuCap hands back the same object when it leaves the tier alone.
            if (__capped.tier !== TIER) window.__omwFx.igpucap = true;
            TIER = __capped.tier; __gpuCap = __capped.cap;
