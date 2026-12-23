@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-2791 (?roomshape=1): a dark room's lift to the minimum interior brightness goes to its directional light too, so it
-// keeps the shape it was recorded with. The engine's own function (sceneutil/webclamps.hpp) is compiled for the host.
+// keeps the shape it was recorded with. OT3-2792 (?lavalight=1): lava indoors lights the rock around it. The engine's own function (sceneutil/webclamps.hpp) is compiled for the host.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -71,4 +71,24 @@ test('the engine: only in a room it lifts, highlights and what metal mirrors as 
   srcMatch(fn, /const osg::Vec4f specular = diffuse;\s[\s\S]*mRoomFill = osg::Vec3f\(\);[\s\S]*setSunColour\(diffuse, specular, 1\.f\);/);
   srcMatch(rm, /const osg::Vec3f room = ambient \+ mRoomFill;[\s\S]*?!exposed\s*\? room[\s\S]*?\(exposed \? ambient : room\) \* 0\.5f\)/);
   srcMatch(read('files', 'settings-default.cfg'), /\nweb room shape = false\n/);
+});
+
+test('OT3-2792: from a quarter of its radius on, a lava light is nearer to the original\'s than the clamp for model-less lights leaves it', opts, (t) => {
+  const at = [0.25, 0.3, 0.4, 0.5, 0.7]; // distance in radii; interior lamps fall off with 3 / radius
+  const out = host('webclamps.hpp', 'int main(){ float x; while(std::cin>>x) std::printf("%.4f %.4f\\n",1.f/(SceneUtil::WebClamps::sLavaConstantAttenuation+3.f*x),1.f/(SceneUtil::WebClamps::sModellessConstantAttenuation+3.f*x)); }', at.join('\n'));
+  if (!out) return t.skip('no host C++ compiler');
+  out.forEach((l, i) => {
+    const [now, before] = l.split(' ').map(Number), original = Math.min(1, 1 / (3 * at[i]!));
+    assert.ok(now! <= original && now! >= original * 0.76, `${at[i]}: ${now}, the original ${original}`);
+    assert.ok(Math.abs(now! - original) < Math.abs(before! - original), `${at[i]}: nearer than ${before}`);
+  });
+});
+
+test('OT3-2792: only the lights for molten rock, only indoors, only with the look on', opts, () => {
+  const s = read('components', 'sceneutil', 'lightutil.cpp');
+  srcMatch(s, /return esmLight\.mLava && !esmLight\.mNegative && !isExterior && Settings::shaders\(\)\.mWebLavaLight;/);
+  srcMatch(s, /if \(isLavaLamp\(esmLight, isExterior\)\)\s*light->setConstantAttenuation\(WebClamps::sLavaConstantAttenuation\);\s*else if \(esmLight\.mModelless/);
+  srcMatch(s, /\(!esmLight\.mModelless \|\| isLavaLamp\(esmLight, isExterior\)\)/);
+  srcMatch(read('components', 'sceneutil', 'lightcommon.cpp'), /mLava = mModelless && light\.mId\.contains\("lava"\);/);
+  srcMatch(read('files', 'settings-default.cfg'), /\nweb lava light = false\n/);
 });

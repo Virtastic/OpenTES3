@@ -76,6 +76,11 @@ namespace SceneUtil::WebClamps
     }
     constexpr float sModellessConstantAttenuation = 1.f;
 
+    // OT3-2792: the game's lights for molten rock indoors, which are model-less too. With the constant 1 above, a third of
+    // the way out they give half of what the original does (its light was 1 there, the sum's stop). This constant gives
+    // 0.77 there and 0.9 of the original's at the radius. They keep a lamp's reach.
+    constexpr float sLavaConstantAttenuation = 0.3f;
+
     // OT3-1269 MD3+LE1: the exterior point-light day cap, the scalar twin of dayCapPoint in
     // files/shaders/lib/light/clamp.glsl. Headroom is what the sun and ambient leave below 1; the
     // point lights' sum rolls off into it (soft knee) instead of adding on top of full daylight.

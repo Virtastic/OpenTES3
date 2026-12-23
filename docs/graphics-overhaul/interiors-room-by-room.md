@@ -1,8 +1,8 @@
-# Interiors, kind by kind: what is flat, and one look for dark rooms (2026-12-23)
+# Interiors, kind by kind: what is flat, and two looks (2026-12-23)
 
-OT3-1065, with code: `?roomshape=1` (OT3-2791), **off until the maintainer has seen a picture**. Original textures and meshes, no added pass.
+OT3-1065, with code: `?roomshape=1` (OT3-2791) and `?lavalight=1` (OT3-2792), **both off until the maintainer has seen a picture**. Original textures and meshes, no added pass.
 **How sure.** *Seen*: in pictures of the game. *Counted*: from the retail files. *Computed*: drawn by a host program with our light sums, the room's real meshes, textures and lamps
-(no shadows, normal maps, bloom or exposure). *Read*: in the code. **It has not run in the game.**
+(no shadows, normal maps, bloom or exposure). *Read*: in the code. **Neither look has run in the game.**
 
 ## 1. Room by room
 
@@ -34,15 +34,25 @@ the directional light is not raised above 0.5, so a wall turned away stays reada
 - **Cost: 0 on every tier and both renderers** (read): two colours worked out when a cell loads. No shader, no pass, no WebGPU key, no memory.
 - Where it shows most: tombs, strongholds, caves with pillars. Least: sewers, Telvanni towers.
 
-## 3. Pictures to take
+## 3. The look: lava lights the rock around it (`?lavalight=1`, OT3-2792)
+
+The game hangs its own lights without a model over lava: 141 of them indoors, in 47 rooms (counted). Since OT3-1171 every such light has a constant falloff term of 1, so that sea glow and mushrooms do not blind. A third of the way out that is **half of the original's light**, and unlike a lamp it
+gives no bounce. In the lifted ambient the walls beside a pool are then grey; in the original they are red (computed). With the look these lights have a constant of 0.3 (0.77 of the original a third of the way out, 0.9 of it at the radius), a lamp's reach (1.75 of the record) and a lamp's bounce.
+
+- **How it looks (computed):** clearly redder walls in Assemanu and Shushishi, a small change in Subdun and Maran-Adon, hardly any in Berandas. The crust right under a light gets brighter: to be judged on low, which has no display curve.
+- **Cost:** nothing in a room without such a light. In those 47 rooms no light more, but each reaches more things: a few more light sums on the surfaces between one and 1.75 times its radius, on every tier. **Not measured.** No shader, no pass, no WebGPU key.
+- Only indoors. Other red lights over lava (`red_1000` and the like) stay as they are: they hang in rooms without lava too.
+
+## 4. Pictures to take
 
 s2005 with `S2005_LOOKS=roomshape`: Salothan Ancestral Tomb, Vansunalit Egg Mine, Ashunartes' shrine, Arkngthand; two boots. The nearest creature or spawn point is at least 1,525 units from each camera (counted).
+`S2005_LOOKS=lavalight`: Subdun (small change) and Assemanu (clear change); two boots, one of them shared. The nearest spawn point in Assemanu is 1,093 units away: if something walks into the picture, take Subdun's.
 **What to ask of them:** do corners and round rock stand out, is the picture as bright as before, is a side turned from the light too dark?
 
-## 4. Looked at and left alone
+## 5. Looked at and left alone
 
 - **Glowing mushrooms, pods, Sixth House pieces, Dwemer lights:** with two exceptions each has a light within 800 units (counted). Nothing to add.
-- **A lamp over every lava pool no light reaches** (76 planes in 26 rooms, counted): about half of those pools cannot be seen from anywhere people walk, and by the others it is a faint blush (computed). Not worth more lights.
+- **A lamp over every lava pool no light reaches** (76 planes in 26 rooms, counted): in the 14 rooms checked 29 of 58 cannot be seen from anywhere on the path grid within 2,500 units, and by the others it is a faint blush (computed). Not worth more lights.
 - **Wet cave rock:** the wet term of the material classes on cave floors gives orange smears under lamps (computed). It needs a texture that says where the water is.
 - **A softer second light from above** instead of the directional one: weaker shape (computed).
 - **Dust in a beam:** windows inside do not glow in the original, so there is no beam. Halos round lamps are a pass or a shader more; after the rebuild of the WebGPU engine.

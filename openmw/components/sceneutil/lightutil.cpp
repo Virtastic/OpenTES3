@@ -95,15 +95,22 @@ namespace SceneUtil
         light->setQuadraticAttenuation(quadraticAttenuation);
     }
 
+    /// OT3-2792: [Shaders] web lava light: indoors the game's lights for molten rock light the rock around like a lamp.
+    static bool isLavaLamp(const SceneUtil::LightCommon& esmLight, bool isExterior)
+    {
+        return esmLight.mLava && !esmLight.mNegative && !isExterior && Settings::shaders().mWebLavaLight;
+    }
+
     /// OT3-2059: the light an interior lamp gives without regard to a surface's direction, as if it came back from the
     /// room: [Shaders] web lamp ambient of its colour. The shaders already add this term for every point light. Negative
-    /// lights and glows without a model give none. A flame's own brightness moves between 0.25 and 1
+    /// lights and glows without a model give none, lava with its look on does. A flame's own brightness moves between 0.25 and 1
     /// (LightController), so it gives the share of its mean: the bounce does not flicker.
     static osg::Vec4f lampAmbient(const SceneUtil::LightCommon& esmLight, bool isExterior)
     {
         osg::Vec4f ambient(0, 0, 0, 1);
         const float share = Settings::shaders().mWebLampAmbient;
-        if (share > 0.f && !isExterior && !esmLight.mNegative && !esmLight.mModelless)
+        if (share > 0.f && !isExterior && !esmLight.mNegative
+            && (!esmLight.mModelless || isLavaLamp(esmLight, isExterior)))
         {
             const bool moves = esmLight.mFlicker || esmLight.mFlickerSlow || esmLight.mPulse || esmLight.mPulseSlow;
             ambient = esmLight.mColor * (moves ? share * 0.625f : share);
@@ -151,7 +158,9 @@ namespace SceneUtil
         // OT3-1171 SG1+SG2+MD4: a model-less glow light is never brighter than its colour and reaches
         // its record radius (the light manager multiplies radii by "light radius multiplier").
         // Negative lights are MD1's, left alone. configureLight keeps the attenuation on the record radius.
-        if (esmLight.mModelless && !esmLight.mNegative && Settings::shaders().mWebModellessLightClamp)
+        if (isLavaLamp(esmLight, isExterior))
+            light->setConstantAttenuation(WebClamps::sLavaConstantAttenuation);
+        else if (esmLight.mModelless && !esmLight.mNegative && Settings::shaders().mWebModellessLightClamp)
         {
             light->setConstantAttenuation(WebClamps::sModellessConstantAttenuation);
             lightSource->setRadius(

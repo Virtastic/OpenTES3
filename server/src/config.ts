@@ -1056,7 +1056,7 @@ export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'f
 
 /** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
-  'lampamb', 'lampshadow', 'roomshape', 'moonlight', 'suncap', 'daycolour', 'contact', // lamps, moon and shadows
+  'lampamb', 'lampshadow', 'roomshape', 'lavalight', 'moonlight', 'suncap', 'daycolour', 'contact', // lamps, moon and shadows
   'smaa', // edges
   'distland', 'seastate', 'shore',
   'ghosts', // people at another stage of a quest

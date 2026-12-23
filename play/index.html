@@ -3112,6 +3112,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      lampamb:    { q: /[?&]lampamb=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web lamp ambient = 0\.\d*[1-9]/m },
      lampshadow: { q: /[?&]lampshadow=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web lamp shadow = true$/m },
      roomshape:  { q: /[?&]roomshape=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web room shape = true$/m },
+     lavalight:  { q: /[?&]lavalight=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web lava light = true$/m },
      moonlight:  { q: /[?&]moonlight=([01])(?:&|#|$)/, tiers: 'mid high', igpu: true, cfg: /^web moon light = true$/m },
      suncap:     { q: /[?&]suncap=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web sun cap = true$/m },
      daycolour:  { q: /[?&]daycolour=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web day colour = true$/m },
@@ -5842,6 +5843,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // nothing to see in the s2005 pictures of 2026-12-22, and passing a lamp swings every shadow in about a second.
            (__outdoor('lampshadow') ? 'web lamp shadow = true\n' : '') +
            (__outdoor('roomshape') ? 'web room shape = true\n' : '') + // OT3-2791: dark rooms keep their shape (off until the maintainer's yes)
+           (__outdoor('lavalight') ? 'web lava light = true\n' : '') + // OT3-2792: lava lights the rock around it (off until the maintainer's yes)
            // OT3-1142: by night the light comes from Masser. No pass more; with no moon up, the shadow pass less.
            // On for mid and high, an integrated GPU too (the maintainer, 2026-12-22). ?moonlight=0 = the old night.
            (__outdoor('moonlight') ? 'web moon light = true\n' : '') +

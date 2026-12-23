@@ -28,6 +28,8 @@ namespace SceneUtil
         bool mOffDefault;
         // OT3-1171: a light record with no model (a glow fill light); false for ESM4.
         bool mModelless = false;
+        // OT3-2792: one of the game's own lights for molten rock (lava_light_*, light_lava); false for ESM4.
+        bool mLava = false;
 
         osg::Vec4 mColor;
         float mRadius;

@@ -69,7 +69,7 @@ test('OT3-2059: interior lamps carry an ambient share, smaller where no tone cur
 
 test('OT3-2059: only an interior lamp one can see, at the flame\'s mean brightness; off outside the page', engine, () => {
   const s = read('openmw', 'components', 'sceneutil', 'lightutil.cpp');
-  srcMatch(s, /if \(share > 0\.f && !isExterior && !esmLight\.mNegative && !esmLight\.mModelless\)/);
+  srcMatch(s, /if \(share > 0\.f && !isExterior && !esmLight\.mNegative\s*&& \(!esmLight\.mModelless \|\| isLavaLamp\(/); // lava with its look on (OT3-2792)
   srcMatch(s, /createLightSource\(esmLight, lightMask, isExterior, lampAmbient\(esmLight, isExterior\)\)/);
   srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb lamp ambient = 0\.0\n/);
   // A lamp fades out with distance whole. Its ambient has no controller to write it again each frame, so the fade starts

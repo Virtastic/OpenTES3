@@ -4,7 +4,7 @@
 // mp-scenarios/s2005-light-looks-ab.mjs, the test server/test/lightlooks.test.ts.
 //
 // A look is a page switch, so one side of a pair is one boot. The looks act in different places (moonlight outdoors by
-// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and fifteen cover all.
+// night, contact shadows outdoors by day, the lamp looks indoors), so one boot serves several pairs and sixteen cover all.
 import { HOURS, placeNamed } from './drawup.mjs';
 import { meshListErrors } from './harness-loglines.mjs';
 
@@ -80,6 +80,15 @@ export const VIEWS = {
     interior: placeNamed('arkngthand').interior, yaw: 180, pitch: 4,
     what: 'Arkngthand, Hall of Centrifuge, from the door: rails, the round column, the rock behind',
   },
+  // OT3-2792: a lava pool with one of the game's lava lights over it. The nearest spawn points are 2,647 and 1,093 units away.
+  'lava-column': {
+    interior: { cell: 'Subdun', outsideCell: '-11,8', outside: { x: -87113, y: 69660, z: 184 } }, stand: { x: -2012, y: -1993, z: 145 }, yaw: -117, pitch: 14,
+    what: 'Subdun, over a lava pool to the column of rock and the wall behind it',
+  },
+  'lava-wall': {
+    interior: { cell: 'Assemanu', outsideCell: '0,-11', outside: { x: 1495, y: -86637, z: 184 } }, stand: { x: -870, y: 1764, z: -935 }, yaw: 109, pitch: 22,
+    what: 'Assemanu, a lava pool at one\'s feet, a pillar in it and the wall on the left',
+  },
 };
 
 const ROOM = '&lampamb=1&lampshadow=1&skin=1';
@@ -92,6 +101,7 @@ export const BOOTS = {
     cfg: { 'Shaders/web wind sway': null, 'Shaders/web moon light': 'true', 'Post Processing/web contact shadows': 'true', 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': null } },
   colour: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&daycolour=1', cfg: { 'Shaders/web wind sway': null, 'Post Processing/web day colour': 'true' } },
   shape: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&roomshape=1', cfg: { 'Shaders/web wind sway': null, 'Shaders/web room shape': 'true' } },
+  lava: { query: '&tier=high&wet=0&wind=0&moonlight=1&contact=1&lampamb=1&lampshadow=0&lavalight=1', cfg: { 'Shaders/web wind sway': null, 'Shaders/web lava light': 'true' } },
   room: { query: `&tier=high&wet=0${ROOM}`, cfg: { 'Shaders/web lamp ambient': /^0\.(08|12)$/, 'Shaders/web lamp shadow': 'true' } },
   quada: { query: `&tier=high&wet=0${ROOM}&lightquad=A`, cfg: { 'Shaders/web lamp shadow': 'true' } },
   quadb: { query: `&tier=high&wet=0${ROOM}&lightquad=B`, cfg: { 'Shaders/web lamp shadow': 'true' } },
@@ -121,6 +131,8 @@ export const LOOKS = [
     what: 'low tier: night light from Masser (?tier=low&moonlight=1)', look: 'Shadows point away from the moon one sees, and at 21:00 there are none. The night must not be darker, and a frame not longer.' },
   { name: 'roomshape', ticket: 'OT3-2791', on: false, a: 'after', b: 'shape', views: ['tomb-hall', 'mine-pillar', 'shrine-gate', 'dwemer'],
     what: 'caves, tombs and ruins keep their shape (?roomshape=1)', look: 'Corners, ledges and round rock stand out, and the picture is as bright as before. Is a side turned from the light too dark?' },
+  { name: 'lavalight', ticket: 'OT3-2792', on: false, a: 'after', b: 'lava', views: ['lava-column', 'lava-wall'],
+    what: 'lava lights the rock around it (?lavalight=1)', look: 'The walls beside the pool are red, as in the original. Is the crust of the lava itself too bright?' },
   { name: 'lampshadow', ticket: 'OT3-1178', on: false, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',
     what: 'indoor shadows fall away from the lamps (?lampshadow=0|1)', look: 'The shadow lies on the far side of the lamp. Look for a hard line across a face turned from the lamp.' },
   { name: 'lampamb', ticket: 'OT3-2059', on: true, a: 'before', b: 'after', views: ['arrille', 'mages', 'waistworks'],

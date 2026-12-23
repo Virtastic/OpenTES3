@@ -88,6 +88,8 @@ namespace Settings
         SettingValue<float> mWebLampAmbient{ mIndex, "Shaders", "web lamp ambient", makeClampSanitizerFloat(0, 0.5f) };
         // OT3-1178: interior shadows fall away from the lamps (renderingmanager.cpp updateLampShadows). Not a define.
         SettingValue<bool> mWebLampShadow{ mIndex, "Shaders", "web lamp shadow" };
+        // OT3-2792: indoors the game's lights for molten rock light the rock around like a lamp (lightutil.cpp). Not a define.
+        SettingValue<bool> mWebLavaLight{ mIndex, "Shaders", "web lava light" };
         // OT3-2791: a dark room's lift goes to its directional light too (webclamps.hpp roomShape). Not a define.
         SettingValue<bool> mWebRoomShape{ mIndex, "Shaders", "web room shape" };
         // OT3-1142: by night the light comes from Masser (mwworld/nightlight.hpp). Read every frame; not a define.
