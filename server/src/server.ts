@@ -4297,6 +4297,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     orderedHere: (charId, home, refKey) => effectCheck.orderedHere(home, refKey, charId), // finding 1928
     ahead: (a, b, home, refKey) => effectCheck.aheadOnWalk(home, refKey, a, b, contentTable.phaseRefQuests(home, refKey)), // finding 1600
+    letsIn: (home, refKey) => contentTable.phaseRefId(home, refKey) === 'bm_riekling_krish_uniqu', // finding 2211: karstaagdoor2script
     guests: (charId) => playerStore.getCached(charId)?.escortGuests,
     setGuest: (charId, refKey, g) => playerStore.update(charId, (doc) => {
       if (g) { (doc.escortGuests ??= {})[refKey] = g; return; }

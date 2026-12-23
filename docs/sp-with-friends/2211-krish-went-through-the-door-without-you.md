@@ -1,0 +1,18 @@
+# 2211: Krish went through the castle's door with one friend, and the other stood before a dead door
+
+- **Where:** `server/src/phase/escort.ts` (`letsIn`, `partWays`, `resumeWaits`), `server/src/server.ts`. Bloodmoon's main quest, `BM_FrostGiant1` 80, Castle Karstaag.
+- **What:** the door from the caverns up into the castle opens only while Krish stands within 512 units of you. Otherwise a click does nothing and says
+  nothing. Friends share him on the walk. He goes through with the first of them, and the second cannot follow. And whoever leaves the castle again
+  (a death, a Recall, an Intervention), alone too, finds the door shut for good, because Krish waits behind it.
+- **In the original** he walks through the door beside the only player there is, and whoever dies loads a saved game.
+- **How to reproduce:** kill the trolls, walk up with Krish, let one friend go through; or go through and use Almsivi Intervention.
+- **Who:** the slower one of every party, and everybody who dies in the castle. **Severity:** high: the front door opens only for a werewolf, so the main quest
+  of Bloodmoon ends there.
+- **Fix:** whoever has the quest and still stands before the door gets Krish back beside them after three seconds and goes through with him. That goes for the whole cavern: a friend still fighting
+  at its entrance has him back where they last stood beside him, and walks up with him. Whoever is out
+  again finds him where he was at first, in the caverns, and walks up with him once more.
+- **Proof:** `server/test/krishdoor2211.test.ts` on the real server, both orders, with another escort as the control (red before). Not played in a browser.
+- **Together with [2450](2450-a-friend-killed-the-one-you-must-talk-to.md) and strangers:** two parties at the door in the same moment each keep their own; a friend who kills
+  the one at the door takes nothing from whoever is upstairs; a stranger who kills the one everybody shares takes nothing from either.
+- **If Krish is killed:** [2212](2212-krish-is-killed-and-the-castle-stays-shut.md).
+- **Ships with:** a server rebuild only. **Ticket:** OT3-3374.

@@ -73,6 +73,9 @@
 // the escort: back in the world they are a member again, with the NPC where it is now (rejoin), and
 // the copy follows its owner again once they are beside it (rebindFollow).
 //
+// WHO LETS THEM IN (OT3-1063 finding 2211). A door opens only beside Krish (`letsIn`). He goes through it with whoever is
+// first; for a friend still at the door he comes back to it (partWays), and for whoever is out again he waits at home.
+//
 // WHERE IT STANDS (OT3-1063 finding 745). A crossing is the only place an escort's facts are written at,
 // so "wait here", an abandonment or a relog put the NPC back at the door it last came in by. The sim
 // peer's own stream says where it is (worldstate.ts notes a copy's pose once a second): the end of
@@ -112,6 +115,8 @@ export const BEHIND_MS = 10_000;
 export const LEAD_AWAY_MS = 15_000;
 /** Finding 1186: how long somebody who left the party may be out of reach of the walk before it is no longer theirs. */
 export const PARTED_MS = 8_000;
+/** Finding 2211: how long somebody stands before a door that the NPC has gone through with a friend, before it is back beside them. */
+export const DOOR_MS = 3_000;
 const CONTENT_REF = /^c:\d+:\d+$/;
 
 export type Pose = { x: number; y: number; z: number; rotZ: number };
@@ -215,6 +220,8 @@ export interface EscortDeps {
   orderedHere?(charId: string, home: string, refKey: string): boolean;
   /** Finding 1600: has a quest that moves this NPC, which both hold, gone further for `a` than for `b`? */
   ahead?(a: string, b: string, home: string, refKey: string): boolean;
+  /** Finding 2211: does a door open only for who stands beside this NPC? */
+  letsIn?(home: string, refKey: string): boolean;
   /** Finding 496: the character's guest marks, and the write of one (undefined = drop it). */
   guests?(charId: string): Record<string, EscortGuest> | undefined;
   setGuest?(charId: string, refKey: string, g: EscortGuest | undefined): void;
@@ -332,6 +339,13 @@ export class EscortForks {
           ? f?.t === 'moved' && f.cell === w.at.cell && f.pos[0] === w.at.x && f.pos[1] === w.at.y && f.pos[2] === w.at.z
           : stands(w.home, f); // findings 708, 762: given something, brought in or set down there, it still waits
         if (!still) { this.dropWait(p.charId, refKey); continue; } // the quest moved it on, or it died
+        if (w.at && !this.deps.near(p.charId, w.at.cell) && this.deps.letsIn?.(w.home, refKey)) { // finding 2211: behind the door that opens only beside it
+          this.deps.writeFacts([p.charId], w.home, refKey, 'home', false);
+          this.deps.setWait?.(p.charId, refKey, { home: w.home, ...(w.escortTo ? { escortTo: w.escortTo } : {}) });
+          this.count('back_at_the_door');
+          log('info', 'phase.escort_back_at_door', { charId: p.charId, home: w.home, refKey, was: w.at.cell });
+          continue;
+        }
         if (this.sameWalk(p.charId, refKey, w.walk)) { n++; continue; }
         const at = w.aside ? p.cellKey : w.at?.cell ?? w.home;
         const k = `${p.charId} ${refKey}`;
@@ -856,16 +870,17 @@ export class EscortForks {
     for (const c of near) { if (at) (e.beside ??= new Map()).set(c, at); e.partedAt?.delete(c); }
     for (const c of along) {
       if (near.includes(c)) continue;
-      if (near.some((n) => this.deps.together!(n, c))) { e.partedAt?.delete(c); continue; }
+      const shut = this.shutOut(e, c);
+      if (!shut && near.some((n) => this.deps.together!(n, c))) { e.partedAt?.delete(c); continue; }
       const since = e.partedAt?.get(c);
       if (since === undefined) { (e.partedAt ??= new Map()).set(c, this.now()); continue; }
-      if (this.now() - since < PARTED_MS) continue;
+      if (this.now() - since < (shut ? DOOR_MS : PARTED_MS)) continue;
       const stood = e.beside?.get(c), w = this.deps.waits?.(c)?.[e.refKey], own = this.walks(e, c);
       e.members = e.members.filter((m) => m !== c);
       e.partedAt!.delete(c);
       this.mark(c, e.refKey, undefined);
-      const place = own && stood && stood.cell !== e.home ? stood : undefined;
-      this.deps.writeFacts([c], e.home, e.refKey, place ? { t: 'moved', cell: place.cell, pos: [place.x, place.y, place.z], rot: [0, 0, place.rotZ] } : own ? undefined : 'home', false);
+      const place = own && stood && stood.cell !== e.home && !shut ? stood : undefined;
+      this.deps.writeFacts([c], e.home, e.refKey, place ? { t: 'moved', cell: place.cell, pos: [place.x, place.y, place.z], rot: [0, 0, place.rotZ] } : own && !shut ? undefined : 'home', false);
       if (own && w) {
         this.deps.setWait?.(c, e.refKey, { home: w.home, ...(place ? { at: { cell: place.cell, x: place.x, y: place.y, z: place.z, rotZ: place.rotZ } } : {}),
           ...(w.escortTo ? { escortTo: w.escortTo } : {}), ...(stood ? { last: stood } : {}) });
@@ -873,6 +888,11 @@ export class EscortForks {
       this.count('parted');
       log('info', 'phase.escort_parted', { id: e.id, refKey: e.refKey, charId: c, own, at: place?.cell ?? 'home' });
     }
+  }
+
+  /** Finding 2211: the NPC went through the door that opens only beside it, and `c`, whose quest it is as well, stands before it. */
+  private shutOut(e: Escort, c: string): boolean {
+    return e.cellKey !== e.home && this.deps.letsIn?.(e.home, e.refKey) === true && this.deps.near(c, e.home) && this.walks(e, c);
   }
 
   /** Finding 683: the one whose quest it is is done with the walk (their quest put the NPC somewhere),
