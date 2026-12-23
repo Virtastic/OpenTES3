@@ -265,6 +265,29 @@ fast matrix has been made in a browser yet. State: the branch of about 05:45 UTC
   others), `questinventory.test.ts` and `crowdquests.test.ts` (a quest's gift is the character's own), `guildhouseplans.test.ts`
   (everything a guild or house quest moves, shows or fills is listed as the character's own; it reads the tables and plays nothing).
 
+### All 750 playable plans with four strangers at the same quests: the same model, no browser (2026-12-23, OT3-3050)
+
+**This was not played either.** The limits above hold here too: a stand-in for the simulator, nobody walks, fights or draws. State: `b6c79d5aa`
+(the tip of 08:28 UTC with `questcrowd.ts` of `7ddf55ea0`), tables scanned from the same state, script classes on, no other players. The six rows
+finding 2094 changed later that morning (`44b30227c`) are not in it.
+
+One character plays each plan alone, and then again while four strangers are at it: at each step a stranger takes the same quest and goes to that
+place, talks to the same person, or strikes the same victim.
+
+| | plans | ended |
+|---|---|---|
+| Alone | 750 | 750 |
+| With the four strangers | 750 | 750 |
+
+- **Finished differently: 0. Leaks between characters: 0.** The strangers landed 777 blows that killed (788 more met nobody they could strike) and had
+  357 conversations (39 more did not come about).
+- **Time:** 1,293 s with the strangers, 1,272 s alone, added over all plans (shortened waits; no measure of the game's own pace).
+- **Played in ten pieces of 75. Nine are plain passes. The tool marks the tenth NOT A RESULT:** all its 75 plans ended, but the machine's test memory was
+  full and held the connections back (answers after 2 s while the server's loop was never held up for more than 0.27 s). That can stop a plan and
+  cannot finish one, so its plans are counted here; its seconds say nothing.
+- **Command:** `bots/questcrowd.ts --all --part 1/10 --bots 0 --rivals 4 --modes solo` (`server/bots/README.md`), 1/10 to 10/10.
+- **Not covered:** 100 and 200 players around the plans, and two characters side by side among the strangers, for all plans.
+
 ### The same in the original
 
 Stages the matrix cannot reach because retail Morrowind cannot either. They are no gap of ours, and a plan that writes one by a
