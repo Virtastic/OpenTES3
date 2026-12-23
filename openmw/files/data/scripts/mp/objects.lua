@@ -2038,6 +2038,8 @@ function objects.takeOrderDrop(item, now)
     return false
 end
 
+local guardianCame -- below, with the items' own state
+
 -- GLOBAL onItemActive: an item object appeared in the world. Content items fire this on
 -- cell load (contentFile ~= nil -> ignore) and network spawns are pre-marked — what is
 -- left is a runtime item near OUR player = the local player dropped it from inventory.
@@ -2094,6 +2096,7 @@ function objects.onItemActive(item)
     -- SAID: this is the line that turned a corpse's crab meat into a 'drop' on prod (2026-10-15,
     -- the take credited, then a world.spawn by the player debited it). clientlog ships it.
     print(string.format('[mp] drop: %d x %s appeared %.0f u from us, reported as dropped from our pack', item.count or 1, tostring(item.recordId), dist))
+    guardianCame(item)
     objects.requestSpawn(item, nil, nil, true) -- came OUT of our inventory: conservation applies
 end
 
@@ -2134,6 +2137,18 @@ local function applyItemState(obj, st)
         if type(st.condition) == 'number' then d.condition = st.condition end
         if type(st.charge) == 'number' then d.enchantmentCharge = st.charge end
         if type(st.soul) == 'string' and st.soul ~= '' then d.soul = st.soul end
+    end)
+end
+
+-- Finding 1447: picked up from its shrine or tomb, a cursed thing brings its guardian (PlaceAtPC), once: its script's `done`.
+-- One that came out of a pack has been picked up before, but on the page of whoever finds it, and on its owner's after a new
+-- login, a chest or a trade, it is a new object with done = 0: every hand-over brought another Dremora Lord. Only these three:
+-- a quest book's own first time is each character's (finding 053).
+local GUARDED = { bill_marksdaedrasummon = true, bill_marksdwvghostsummon = true, bill_marksspiritsummon = true }
+guardianCame = function(obj)
+    pcall(function()
+        local script = world.mwscript.getLocalScript(obj)
+        if script and GUARDED[string.lower(script.recordId)] then script.variables.done = 1 end
     end)
 end
 
@@ -2378,6 +2393,7 @@ handlers.MP_ObjectPlace = function(data)
         return
     end
     if ok then applyItemState(obj, data.state) end -- the dropper's wear/charge/soul, not a fresh copy's
+    if ok then guardianCame(obj) end
     netToObj[data.netId] = obj
     objIdToNet[obj.id] = data.netId
     netSpawned[obj.id] = true

@@ -28875,6 +28875,61 @@ do
       and lb:find('api["setScriptsGatingRefs"]', 1, true) ~= nil and lb:find('setScriptGatesRef(*pair);', 1, true) ~= nil)
 end
 
+-- OT3-1063 finding 1447: the thing from a daedric shrine whose first pick-up brings a Dremora Lord. Laid down and picked up
+-- again (by a friend: a new object on their page, script locals at 0) it brought another one, each time.
+print('objects.lua -- finding 1447: a cursed thing that came out of a pack has brought its guardian already')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty, ut = package.loaded['openmw.types'], package.loaded['openmw.util']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Item.objectIsInstance = function(o) return o.isItem == true end
+  ut.transform = ut.transform or { rotateZ = function() return {} end }
+  local scriptOf = { ingred_dae_cursed_pearl_01 = 'BILL_MarksDaedraSummon', misc_dwrv_cursed_coin00 = 'BILL_MarksDwvGhostSummon',
+    ['silver dagger_hanin cursed'] = 'BILL_MarksSpiritSummon', bk_brownbook426 = 'brownBookScript' }
+  local n = 0
+  local function thing(rec)
+    n = n + 1
+    local o = { id = 'c' .. n, recordId = rec, isItem = true, count = 1, position = { x = 1, y = 2, z = 3 }, locals = { done = 0 } }
+    o.isValid = function() return true end
+    o.remove = function() end
+    o.teleport = function() end
+    return o
+  end
+  env.world.createObject = thing
+  env.world.mwscript = env.world.mwscript or {}
+  local before = env.world.mwscript.getLocalScript
+  env.world.mwscript.getLocalScript = function(o)
+    local id = scriptOf[o.recordId]
+    return id and { recordId = id, variables = o.locals } or nil
+  end
+  local objects = require('scripts.mp.objects')
+  local me = { position = setmetatable({}, { __sub = function() return { length = function() return 5 end } end }) }
+  objects.init({ playerFn = function() return me end, ownCellKeyFn = function() return '0,0' end,
+    placeholderItemFn = function() return 'mp_placeholder' end, noticeFn = function() end })
+  local function placed(net, rec)
+    objects.handlers.MP_ObjectPlace({ netId = net, recordId = rec, cellKey = '0,0', x = 1, y = 2, z = 3, count = 1 })
+    return objects.objOfNet(net).locals.done
+  end
+  check('the friend who picks it up brings no second one (all three scripts)', placed(1, 'ingred_dae_cursed_pearl_01') == 1
+    and placed(2, 'misc_dwrv_cursed_coin00') == 1 and placed(3, 'silver dagger_hanin cursed') == 1)
+  check('a quest book keeps its own first time for the friend (finding 053)', placed(4, 'bk_brownbook426') == 0)
+  local mine = thing('ingred_dae_cursed_pearl_01') -- out of a chest or a trade: its locals are new in this pack
+  mine.position = setmetatable({}, { __sub = function() return { length = function() return 5 end } end })
+  mine.position.x, mine.position.y, mine.position.z = 1, 2, 3
+  objects.onItemActive(mine)
+  check('nor does whoever lays it down and takes it back', mine.locals.done == 1)
+  local shrine = thing('ingred_dae_cursed_pearl_01')
+  shrine.contentFile = 'morrowind.esm'
+  objects.onItemActive(shrine)
+  check('the one on the shrine still brings it', shrine.locals.done == 0)
+  env.world.mwscript.getLocalScript = before
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-611 (s426): a reconnect keeps the net objects it had. objects.reset() used to forget them while
 -- they stayed in the world, so the rejoin's cell state placed a second copy of each. An author's own
 -- chest of a dynamic record came back as a placeholder item, with the real chest orphaned beside it,
