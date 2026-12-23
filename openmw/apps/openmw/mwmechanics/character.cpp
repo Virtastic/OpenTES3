@@ -1391,7 +1391,10 @@ namespace MWMechanics
 
         // Finding 1902: a copy that had its weapon out before this player came stands with it in the hand, as the constructor
         // has a body that is loaded so. Arriving beside a fight, everybody in it drew their weapon anew, with the sound.
-        if (weaptype != ESM::Weapon::None && mWeaponType == ESM::Weapon::None && mUpperBodyState == UpperBodyState::None
+        // Put away, or refused by the engine: the note goes, so that it cannot swallow a real drawing later.
+        if (weaptype == ESM::Weapon::None)
+            MWMP::takeStandsReady(mPtr.getCellRef().getRefNum());
+        else if (mWeaponType == ESM::Weapon::None && mUpperBodyState == UpperBodyState::None
             && cls.hasInventoryStore(mPtr) && !isKnockedOut() && !isKnockedDown() && !isRecovery()
             && MWMP::takeStandsReady(mPtr.getCellRef().getRefNum()))
         {

@@ -1256,6 +1256,7 @@ return guard.script(waking({
         onActive = function()
             activeSince = core.getRealTime()
             glowShown, glowCheckAt = {}, 0 -- OT3-1063: a body coming back into view shows its glows again
+            friend.armsSeen = nil -- finding 1902: what they took out while we were away was out before we came
             interp:clear()
             placed = false
             -- Finding 1910: a player who stands still sends no pose (an NPC's holder streams on), and the last one came

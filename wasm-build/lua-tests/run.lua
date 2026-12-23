@@ -7169,14 +7169,20 @@ do
         end
       end
       pose(flags, 0.5)
-      return pose
+      return pose, p
     end
     meet(16)
     check('finding 1902: a weapon that was out when we came is in the hand at once', table.concat(said, ',') == 'ready,stance 1', table.concat(said, ','))
-    local pose = meet(0)
+    local pose, body = meet(0)
     check('finding 1902: nothing is said of one who stands at ease', #said == 0, table.concat(said, ','))
     pose(16, 0.5)
     check('finding 1902: ...and the weapon they take out later is drawn, as ever', table.concat(said, ',') == 'stance 1', table.concat(said, ','))
+    pose(0, 0.5)
+    said = {}
+    body.engineHandlers.onInactive() -- we were two cells away
+    body.engineHandlers.onActive()
+    pose(16, 0.5)
+    check('finding 1902: ...and what they took out while we were away is in the hand', table.concat(said, ',') == 'ready,stance 1', table.concat(said, ','))
     act.getStance, act.setStance, mpT.standReady = realGet, realSet, nil
   end
   -- a FRIEND's puppet (playerId, no actorKey) is never far-snapped: on a slow link it trails farther

@@ -17,7 +17,10 @@ A body the engine loads with the weapon already out (a saved game) stands ready 
 
 At a body's first pose `puppet.lua` says that it stands ready (`mp.standReady`), right before it sets the stance. The engine then puts the weapon in the
 hand as it does for a loaded body: no drawing, no sound. This happens once for each copy. Who draws later, draws as ever, and is heard. The same holds
-for bare fists and a readied spell. Creatures without an inventory are as before.
+for bare fists and a readied spell. Creatures without an inventory are as before. A body that comes back into view after you were away counts as new.
+
+The note cannot stay and swallow a later drawing: it is used up at the first weapon in the hand, and dropped as soon as the engine sees the
+body with nothing out (a stance it refused, a weapon put away again) or the body is a copy no more.
 
 A body that draws its weapon in the very moment you arrive has it in the hand at once: the two cannot be told apart.
 
