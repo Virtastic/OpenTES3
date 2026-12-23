@@ -10295,6 +10295,16 @@ do
   send, back = objects.barterSettle(5, { { op = 'take', value = 10, refused = true }, { op = 'put', value = 4, refused = true },
     { op = 'put', value = 3, refused = true } })
   check('a swap refused whole (bought 10, sold 4 and 3, paid 5): 5 back, no purse op', back == 5 and send == 0, send .. ' / ' .. back)
+  -- Finding 1693: loot worth 5000 sold for 3000 and a dagger worth 2500 bought for 3200 in one trade, 200 gold on top.
+  send, back = objects.barterSettle(200, { { op = 'take', value = 2500, refused = true }, { op = 'put', value = 5000 } })
+  check('finding 1693: somebody else bought it first: the loot that paid for it is not lost (old: 200 back)',
+    back > 2800 and back < 3600 and send == 0, send .. ' / ' .. back)
+  send, back = objects.barterSettle(-500, { { op = 'take', value = 100, refused = true }, { op = 'put', value = 1000 } })
+  check('...and a sale that also bought something: refunded, the purse falls by what the trade said (old: refused by the server)',
+    back > 100 and back < 200 and send == -500, send .. ' / ' .. back)
+  send, back = objects.barterSettle(80, { { op = 'take', value = 100 }, { op = 'put', value = 100, refused = true } })
+  check('...and a refused sale beside a purchase: its price goes back, the purse rises by what the trade said',
+    back < 0 and back >= -100 and send == 80, send .. ' / ' .. back)
   local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   local h = o:sub((o:find('handlers.MP_ContainerSeedAsk', 1, true)))
   check('only the peer answers a seed ask, with a one-shot first-opener read',

@@ -1865,7 +1865,7 @@ end
 -- the gold and the items at once; the server answers each item op on its own, and a refused one
 -- is undone (a bought item leaves the pack again, a sold one comes back). Its price is the
 -- trade's own: the delta split over the record values of what moved (exact for a buy-only or
--- sell-only trade, up to rounding; a mixed trade assumes one factor for both sides).
+-- sell-only trade, up to rounding; a mixed one: barterSettle).
 local BARTER_SETTLE_S = 10
 local barterOpen = {} -- watch -> true: closed trades waiting for their ops
 local function recordValue(id)
@@ -1885,27 +1885,39 @@ function objects.barterSettle(delta, moved)
     for _, m in ipairs(moved) do
         if m.op == 'take' then vb = vb + m.value else vs = vs + m.value end
     end
-    local f = 1
-    if vs == 0 and vb > 0 then f = delta / vb
-    elseif vb == 0 and vs > 0 then f = -delta / vs
-    elseif vb ~= vs then f = delta / (vb - vs) end
-    if not (f > 0) then f = 1 end -- also NaN
-    f = math.min(f, 10)
+    -- `fb`, `fs`: what the merchant asked and paid per gold of value.
+    local fb, fs = 1, 1
+    if vs == 0 and vb > 0 then fb = delta / vb
+    elseif vb == 0 and vs > 0 then fs = -delta / vs
+    elseif vb > 0 then
+        -- Finding 1693: BOTH SIDES AT ONCE. Merchants ask more than a thing is worth and pay less, by about the same part
+        -- `m`: delta = (1 + m) vb - (1 - m) vs. One factor for both sides, with the refund held to what was paid on
+        -- top, gave 200 back for a dagger of 3,200 that 3,000 of loot had paid for.
+        local m = math.max(-0.9, math.min(1, (delta - vb + vs) / (vb + vs)))
+        fb, fs = 1 + m, 1 - m
+    end
+    if not (fb > 0) then fb = 1 end -- also NaN
+    if not (fs >= 0) then fs = 1 end
+    fb, fs = math.min(fb, 10), math.min(fs, 10)
     -- OT3-1063 finding 030: ROUNDED ONCE, for the refused value as a whole. Rounded per item, a
     -- sale refused whole came back a coin short or over: live on release 3c (2026-12-01 11:45:18,
     -- Ra'Virr) a new account's 14-item sale, every put refused (containment), left a purse op of
     -- -1 that the server refused as exceeds_sold and noted against the honest player as a
     -- merchant_gold_refused anomaly. Rounded once, a trade refused whole is undone exactly.
-    local refusedNet = 0
+    local refused, kept = 0, false
     for _, m in ipairs(moved) do
-        if m.refused then
-            if m.op == 'take' then refusedNet = refusedNet + m.value else refusedNet = refusedNet - m.value end
-        end
+        if not m.refused then kept = true
+        elseif m.op == 'take' then refused = refused + m.value * fb
+        else refused = refused - m.value * fs end
     end
-    local player = math.floor(refusedNet * f + 0.5)
-    -- Never refund more than the trade paid in, nor claw back more than it paid out.
-    if delta >= 0 then player = math.min(player, delta) else player = math.max(player, delta) end
-    return delta - player, player
+    local player = math.floor(refused + 0.5)
+    if #moved > 0 and not kept then player = delta end -- nothing of it stands
+    -- One side only: never refund more than the trade paid in, nor claw back more than it paid out.
+    if vs == 0 or vb == 0 then
+        if delta >= 0 then player = math.min(player, delta) else player = math.max(player, delta) end
+    end
+    -- The purse moves no further than the trade said (BarterDone): the server refuses the whole op past that.
+    return math.max(math.min(delta, 0), math.min(math.max(delta, 0), delta - player)), player
 end
 local function settleBarter(w)
     barterOpen[w] = nil
