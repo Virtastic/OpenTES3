@@ -55,6 +55,7 @@ The last results are:
   leaks 0. Every block had a runner cause (OT3-933 to OT3-936), and each was fixed afterwards. No
   pair run has measured those fixes, and the matrix has never run Tribunal, Bloodmoon, or any
   faction past its first contract except the Fighters Guild.
+  (All 772 plans have since been run for two on a model without browsers, which is no play: see "Two players, all 772 plans" below.)
 - **Never run** when this was written: s494, s495 and s496 (all three passed since). s996 (the main-quest party playtest).
 
 Sources:
@@ -234,6 +235,27 @@ times solo):
 
 The fit comes from main-quest and Fighters Guild plans. Tribunal and Bloodmoon plans have more
 script and kill steps, so they may run slower.
+
+### Two players, all 772 plans: model on the real server, no browser (2026-12-23)
+
+**This was not played.** The real server ran with the retail tables and script classes on. The game's own part (dialogue filters, scripts,
+deaths) was a stand-in, waits were shortened, and nobody walked, fought or drew anything. It finds faults of the server's rules and of the
+runner. It says nothing about the engine, the simulator's bodies, the picture or how long anything takes. No run of two players through the
+fast matrix has been made in a browser yet. State: the branch of about 05:45 UTC with the script class list of finding 1572 merged in.
+
+| Model, no browser | passed | stops in the original too | passed only when replayed alone | defects |
+|---|---|---|---|---|
+| Two friends (party) | 737 | 15 | 18 | 2 (fg_rathunt 100, co_13 20) |
+| Two strangers | 755 | 15 | 2 (b8_meetvivec 25, ht_monopoly 10) | 0 |
+
+- **The two defects:** fg_rathunt 100 is the runner's (it waited at a place whose rats lay dead already). co_13 20 is most likely the runner's
+  timing (the friend came a tenth of a second after the line); it passed when the stopped plans were replayed. Neither has been replayed on the
+  newest state.
+- **Passed only when replayed alone:** two characters who had played other plans before stopped, and two fresh ones did not. For the friends
+  most came from who began the plan. One, tr_shrinedead 50, was a fault of the server: finding 1648.
+- **Leaks between the strangers:** none found in journals, gold and the stored facts of people and objects (5064 comparisons). 56 facts changed
+  while their owner did nothing; all 56 are of a quest that character had taken a step of. In a second run of 303 plans six false facts were planted
+  (two shown, two dead, two hidden), and all six were reported. Items, moved people and copies of a fight were compared, but none was planted.
 
 ### The same in the original
 
