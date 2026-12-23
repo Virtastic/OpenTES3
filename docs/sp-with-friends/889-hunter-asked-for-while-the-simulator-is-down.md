@@ -28,6 +28,8 @@
   whether local spawns are on. An actor a script places there is always asked for, and the server keeps the ask. Things
   that are no actors, single player and the simulator are as before. Falls, drowning, summons and levelled lists keep the
   switch. The answer 'unsimulated' places nothing on the page (`MP_ObjectSpawnRefused`, tempId 0: one log line).
+- **What stays:** the server keeps an ask for 15 minutes. In a longer outage the actor never comes, while before the page
+  at least had a body of its own.
 - **Log:** a script's ask that finds no simulator now writes `world.actor_spawn_unsimulated` (`kept`: given to the next one).
 - **Script classes** have no part in it: `hunterScript` and `weretrackerScript` are of class client, and run on the page
   with classes on and with them off.
