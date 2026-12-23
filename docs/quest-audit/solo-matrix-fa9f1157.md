@@ -152,7 +152,7 @@ Stopped once and passed when played again:
 | il_talostreason | 10 | Runner: the trip never began. Its script line needs a thing in the cell that is switched on, and the one it chose is off until a later stage: the mine door of Raven Rock | 6b2ff3fcb |
 | mg_paydues | 100 | Plan: another line answered and writes the same stage | 42f4ce705 |
 | ms_battlebots1 | 60 | Runner: the character had 1000 gold, so the bet itself was taken; the plan expects the line for too little gold | 42f4ce705 |
-| ms_trerayna_bounty | 50 | Runner: its victim was already dead by another character in the crowded world | none needed: passed alone |
+| ms_trerayna_bounty | 50 | Runner: the corpse was the character's own kill. The last blow had landed and counted, the character fell in the same fight, and the second try waited for another living Trerayna (from the row and the code) | 6628397ba |
 | mt_db_assernerairan | 10 | Runner: the trip never began. Its script line needs a thing in the cell that is switched on, and the one it chose at Lake Fjalding (`lairdoor`, BM_Trial 100) is off | 6b2ff3fcb |
 | mt_grandmaster | 20 | Runner: the trip never began. Its script line needs a thing in the cell that is switched on, and the one it chose at Lake Fjalding (`lairdoor`, BM_Trial 100) is off | 6b2ff3fcb |
 | tg_ss_generosity2 | 55 | Runner: what the plans before it had left behind (judged from the row) | 42f4ce705 |
