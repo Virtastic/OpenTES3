@@ -6,14 +6,14 @@
 //   1. He has been at the tree and is on his way to the wall.
 //   2. The peer is killed like a crash and comes back.
 //   3. The server gives the order once more, and only once ("world.script_order_again").
-//   4. He goes on from about where he was, not from his own door, and does the other six legs in order.
+//   4. He goes on from where he was, not from home, and does the other six legs in order.
 // The real question is 3 and 4 on a real engine: the new peer may still be loading Seyda Neen when the order comes, and keeps it.
 // NOT JUDGED when he was not on the screen, or at the wall already, as the peer was killed.
 // Not here: a restart of the SERVER (finding 1476).
 // SEAMS (logged): those of s184 (the errand by the quest: hook, the way up by snapto, the night by rest:), the kill.
 // RETAIL DATA + managed peer + TEST_HOOKS. Script classes ON or OFF. Needs the peer image (server and peer Lua) with
 // "CL (OT3-3083)"; no engine bake of its own. About 8 minutes. Unrun at commit.
-import { ARRIVED, LEGS, climb, d2, fargothFrom } from './_lookout.mjs';
+import { ARRIVED, LEGS, cameFromHome, climb, d2, fargothFrom, keepWatching } from './_lookout.mjs';
 import { restartPeer } from './_peerdown.mjs';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
@@ -26,10 +26,8 @@ export const serverEnv = scriptClassesEnv;
 
 /** After the tree he stands for 3 s and then sets out for the wall, some 550 units away: that long after the tree he is on his way. */
 export const ON_HIS_WAY_MS = 5_000;
-/** From his own door it is more than this to any place between the tree and the wall. */
-export const NEAR = 1_500;
-/** So long after the order he is watched for a jump home. The shore, his third place, is too far to reach in it. */
-export const STAYS_MS = 12_000;
+/** So long after the order his places are looked at: from HOME he would be past the ring by then. */
+export const LOOK_MS = 12_000;
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -60,6 +58,7 @@ export default async function run(ctx) {
     // Without a place on the way to compare with, nothing after this could count.
     if (!before) { v.skip(2001, 'he was not on the screen before the peer was killed'); return; }
     if (d2(before, LEGS[1][1]) < ARRIVED) { v.skip(2001, 'he was at the wall before the peer was killed'); return; }
+    const eye = keepWatching(ctx, a);
     const { stillMs } = await restartPeer(ctx, a, { settleMs: 1_000 });
     ctx.log(`he was at ${JSON.stringify(before)}; ${Math.round(stillMs / 1000)} s without a simulator`);
     await v.beat([2001], 'he is sent on', async () => {
@@ -69,19 +68,12 @@ export default async function run(ctx) {
       }
       ctx.log(`given again: ${JSON.stringify(said()[0])}`);
     });
-    // The page may still hold the body from before the kill: the first reading proves nothing. All of STAYS_MS must be near.
-    await v.beat([2001], 'from about where he was', async () => {
-      let seen = 0;
-      for (const end = Date.now() + STAYS_MS; Date.now() < end;) {
-        const f = await fargothFrom(a);
-        if (f) {
-          seen++;
-          ctx.log(`he is at ${JSON.stringify(f)}`);
-          if (d2(f, before) > NEAR) throw new Error(`he is ${Math.round(d2(f, before))} units from where he was`);
-        }
-        await ctx.sleep(1_000);
-      }
-      if (seen < 3) throw new Error(`he was on the screen in ${seen} readings only`);
+    await v.beat([2001], 'from where he was, not from home', async () => {
+      await ctx.sleep(LOOK_MS);
+      const seen = await eye.stop(), bad = cameFromHome(seen);
+      ctx.log(`${seen.length} readings since: ${seen.map((f) => `${Math.round(f.x)},${Math.round(f.y)}`).filter((x, i, l) => x !== l[i - 1]).join(' ')}`);
+      if (bad) throw new Error(`he came from home: seen at ${JSON.stringify(bad)}`);
+      if (seen.length < 10) throw new Error(`he was on the screen in ${seen.length} readings only`);
     });
     await v.beat([2001], 'and does the rest of his way', () => walk(LEGS.length, 300_000));
     await v.beat([2001], 'one order for one restart', async () => {

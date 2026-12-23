@@ -29,6 +29,27 @@ export async function fargothFrom(c) {
   return p.length === 7 && Number.isFinite(p[4]) ? { x: p[4], y: p[5] } : null;
 }
 
+/** Where the game puts him (Morrowind.esm): everybody's Fargoth stands there while a watcher's own copy walks. */
+export const HOME = { x: -10511, y: -71218 };
+/** Whoever walks from HOME to the tree, the wall or the shore crosses this ring; his way over the seven legs never does. */
+export const RING = [500, 850];
+/** Of readings of his place after a restart: the first that shows him on his way from HOME, or undefined. Readings AT home
+ *  say nothing: that is everybody's Fargoth, on the screen until the watcher's own is back. */
+export const cameFromHome = (seen) => seen.find((f) => d2(f, HOME) > RING[0] && d2(f, HOME) < RING[1]);
+/** Reads his place twice a second until stop(), which returns the readings. */
+export function keepWatching(ctx, c) {
+  const seen = [];
+  let on = true;
+  const eye = (async () => {
+    while (on) {
+      const f = await fargothFrom(c).catch(() => null); // the page is between two connections
+      if (f) seen.push(f);
+      await ctx.sleep(500);
+    }
+  })();
+  return { seen, stop: async () => { on = false; await eye; return seen; } };
+}
+
 /** Night on `a`, MS_Lookout at 20, and `a` on the gallery: from here lookoutScript walks Fargoth on its own.
  *  `errand` false: the caller gives MS_Lookout 20 itself, later. */
 export async function climb(ctx, a, { errand = true } = {}) {
