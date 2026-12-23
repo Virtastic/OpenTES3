@@ -90,6 +90,8 @@ export interface PartyPhaseDeps {
   /** Finding 1802: does a quest of `who` still ask for the death of somebody who stands where `who` is in their own world,
    *  and not in the world of `than`? Unset = rooms are never lent. */
   needsHere?: (who: Player, than: Player) => boolean;
+  /** Finding 1802: have they just killed the one they came for, and not searched the body yet? */
+  searching?: (p: Player) => boolean;
   /** Finding 1802: neither fighting nor talking: their world may change now. */
   settled?: (p: Player) => boolean;
   /** Finding 2098: holds a talk with somebody now. Whoever does begins to follow when it is over. */
@@ -201,8 +203,11 @@ export class PartyPhase {
       else {
         delete cur.lostAt;
         if (needs(h, a)) { cur.cell = h.cellKey!; return; }
+        if (this.deps.searching?.(h)) return; // the next friend's turn comes when they have looked, or gone, or after two minutes
         keep = h.cellKey === cur.cell; // it is done: they may search the body before the room is the leader's again
       }
+      // Whoever is in the middle of a talk ends it first: the one they speak to may be dead in the leader's own world.
+      if (!keep) keep = party.members.some((m) => { const p = here(m); return p !== undefined && partyNear(p, a) && this.deps.talking?.(p) === true; });
     }
     const near = party.members.map(here).filter((m): m is Player => m !== undefined && partyNear(m, a));
     const next = near.find((m) => m !== a && needs(m, a) && !needs(a, m)); // never at the cost of the leader's own quarry
@@ -217,7 +222,7 @@ export class PartyPhase {
     const party = this.deps.partyOf(p.accountKey), l = party && this.lent.get(party.id);
     if (!l) return undefined;
     if (p.accountKey === l.acct || p.accountKey === l.anchor) return l.acct;
-    const h = this.deps.online(l.acct);
+    const h = this.deps.online(l.lostAt === undefined ? l.acct : l.anchor); // they have just gone: with the leader, until it is taken back
     return h && partyNear(p, h) ? l.acct : undefined;
   }
 
@@ -248,7 +253,7 @@ export class PartyPhase {
     if (anchorAcct === p.accountKey) return { reason: 'you_anchor' };
     const a = this.deps.online(anchorAcct);
     if (!a || a.system === true || !a.inWorld || !a.charId || a.inChargen === true) return { reason: 'anchor_offline' };
-    if (partyNear(p, a)) return { next: { anchorId: a.id, anchorChar: a.charId }, reason: 'joined' };
+    if (partyNear(p, a) || this.lentTo(p) === anchorAcct) return { next: { anchorId: a.id, anchorChar: a.charId }, reason: 'joined' }; // lent: `lend` says how long
     // Apart: keep following the same anchor for GRACE_MS (hysteresis), then let go.
     if (cur && cur.anchorChar === a.charId) {
       const lostAt = cur.lostAt ?? now;

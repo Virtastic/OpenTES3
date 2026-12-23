@@ -124,14 +124,14 @@ test('1802: two who need him: the first, then the second, one death each', async
 
 test('1802: not begun while anybody there fights or talks; it outlasts a doorway, not a longer way; no switch, no change', () => {
   const run = (on: boolean) => {
-    let now = 1_000_000, busy = '';
+    let now = 1_000_000, busy = '', looks = '', talks = '', hut = 'hut';
     const wants = new Set(['b']);
     const mk = (acct: string, id: number): Player => ({ id, name: acct, accountKey: acct, charId: `char-${acct}`, inWorld: true, cellKey: 'hut' }) as unknown as Player;
     const ps = [mk('a', 1), mk('b', 2), mk('c', 3)], party = { id: 1, leader: 'a', members: ['a', 'b', 'c'] };
     const pp = new PartyPhase({ players: () => ps, partyOf: () => party, anchorOf: () => 'a', online: (x) => ps.find((p) => p.accountKey === x), viewAs: () => undefined, now: () => now,
-      ...(on ? { needsHere: (p: Player) => wants.has(p.accountKey) && p.cellKey === 'hut', settled: (p: Player) => p.accountKey !== busy } : {}) });
+      ...(on ? { needsHere: (p: Player) => wants.has(p.accountKey) && p.cellKey === hut, settled: (p: Player) => p.accountKey !== busy, searching: (p: Player) => p.accountKey === looks, talking: (p: Player) => p.accountKey === talks } : {}) });
     const look = (ms = 0): string => { now += ms; pp.refresh(); return ps.map((p) => pp.worldOf(p, p.cellKey!)!.slice(5)).join(''); };
-    return { ps, wants, look, busy: (x: string) => { busy = x; } };
+    return { ps, wants, look, busy: (x: string) => { busy = x; }, looks: (x: string) => { looks = x; }, talks: (x: string) => { talks = x; }, here: (x: string) => { hut = x; } };
   };
   const w = run(true);
   w.busy('c');
@@ -144,6 +144,34 @@ test('1802: not begun while anybody there fights or talks; it outlasts a doorway
   assert.equal(w.look(1000)[0], 'b', 'one step out of the door');
   assert.equal(w.look(2000), 'aba', 'gone: the leader\'s room again');
   assert.equal(run(false).look(), 'aaa');
+  // The friend walks out while somebody is in a talk: it is taken back when the talk is over.
+  for (const who of ['a', 'c']) {
+    const u = run(true);
+    assert.equal(u.look(), 'bbb');
+    u.talks(who);
+    (u.ps[1] as { cellKey: string }).cellKey = 'yard';
+    assert.equal(u.look(1000), 'bbb');
+    assert.equal(u.look(30_000), 'bbb', `${who} is talking`);
+    u.talks('');
+    assert.equal(u.look(100), 'aba', 'the talk is over');
+  }
+  // Outdoors: they have him, and step over the next cell border, still near.
+  const o = run(true);
+  for (const p of o.ps) (p as { cellKey: string }).cellKey = '0,0';
+  o.here('0,0');
+  assert.equal(o.look(), 'bbb');
+  o.wants.delete('b'); o.talks('a');
+  (o.ps[1] as { cellKey: string }).cellKey = '1,0';
+  assert.equal(o.look(30_000), 'bbb', 'the leader is talking');
+  o.talks('');
+  assert.equal(o.look(100), 'aaa', 'the talk is over');
+  // Two who need him: the first keeps the room until they have searched him, or gone.
+  const v = run(true);
+  assert.equal(v.look(), 'bbb');
+  v.wants.delete('b'); v.wants.add('c'); v.looks('b');
+  assert.equal(v.look(60_000), 'bbb', 'not searched yet');
+  v.looks('');
+  assert.equal(v.look(), 'ccc', 'searched');
 });
 
 test('1802: an enemy who attacks everybody (no private fight): one kill for the friend, none again for the leader, and nothing for them on the body', async (t) => {
@@ -164,6 +192,84 @@ test('1802: an enemy who attacks everybody (no private fight): one kill for the 
   }), GEAR);
   assert.deepEqual([await open(third), await open(lead)], [GEAR, []]);
   for (const f of [lead, friend, third]) assert.equal(fact(w, f) === 'dead', true, f.name);
+});
+
+/** The simulator as it is: says what lies on a body when it is asked, and stands up whom it is told to. */
+const simulator = (t: T, w: GroupWorld, gear = GEAR): { stoodUp: () => number } => {
+  let up = 0;
+  const timer = setInterval(() => {
+    const box = w.peer.inbox.events;
+    for (let i = box.length - 1; i >= 0; i--) {
+      const e = box[i]!, v = e.value as { cellKey?: string; vphase?: string; corpse?: number };
+      if (v?.cellKey !== CELL || (e.name !== 'ContainerSeedAsk' && e.name !== 'ActorRevive')) continue;
+      box.splice(i, 1);
+      if (e.name === 'ActorRevive') { up++; w.peer.sendEvent('ActorRevive', { ref: contentRef(50), cellKey: CELL, epoch: w.epoch }); }
+      else w.peer.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: CELL, contents: gear, ...(v.vphase ? { vphase: v.vphase } : {}), ...(v.corpse !== undefined ? { corpse: v.corpse } : {}) });
+    }
+  }, 20);
+  t.after(() => clearInterval(timer));
+  return { stoodUp: () => up };
+};
+/** Leader (killed him before), One and Two; the room is One's, and One kills him while Two is not at the keyboard (no credit). */
+const twoWhoNeedHim = async (t: T) => {
+  const w = await world(t, 'needed');
+  const lead = await w.join('Lead'), one = await w.join('One'), two = await w.join('Two'), all = [lead, one, two];
+  killedBefore(w, lead); await quest(w, one); await quest(w, two);
+  w.party(lead, one, two);
+  await until(() => all.every((f) => seen(w, f) === one.charId), 'the first one\'s');
+  for (const f of all) w.awake(f);
+  w.awake(two, false);
+  die(w, [one]);
+  await until(() => kills(w, one) === 1, 'the first one\'s kill');
+  assert.deepEqual([kills(w, two), fact(w, two)], [0, undefined], 'the second is not credited');
+  return { w, lead, one, two, all };
+};
+
+test('1802: two who need him, only the first is credited: the room is theirs until they have searched him, then the second one\'s; a ring each', async (t) => {
+  const { w, lead, one, two, all } = await twoWhoNeedHim(t), sim = simulator(t, w);
+  await settle(4000);
+  assert.deepEqual(all.map((f) => seen(w, f)), all.map(() => one.charId), 'they have not searched him yet');
+  assert.deepEqual(await open(one), GEAR, 'the first one\'s body, with the ring');
+  await until(() => all.every((f) => seen(w, f) === two.charId), 'now the second one\'s');
+  await until(() => sim.stoodUp() > 0, 'he stands up for the second');
+  for (const f of all) w.awake(f);
+  await settle(300);
+  die(w, [two, lead]);
+  await until(() => kills(w, two) === 1, 'the second one\'s kill');
+  await settle(500);
+  assert.deepEqual([kills(w, one), kills(w, lead)], [1, 1]);
+  assert.deepEqual([await open(two), await open(lead)], [GEAR, []], 'theirs; nothing a second time for the leader');
+  assert.deepEqual(await open(one), GEAR, 'the first one took nothing: it still lies there');
+});
+
+test('1802: the first friend goes without searching him: the room is the second one\'s, and the first one\'s body waits', async (t) => {
+  const { w, lead, one, two } = await twoWhoNeedHim(t), sim = simulator(t, w);
+  await w.walk(one, FAR);
+  await until(() => [lead, two].every((f) => seen(w, f) === two.charId), 'the second one\'s');
+  await until(() => sim.stoodUp() > 0, 'he stands up for the second');
+  for (const f of [lead, two]) w.awake(f);
+  await settle(300);
+  die(w, [two, lead]);
+  await until(() => kills(w, two) === 1, 'the second one\'s kill');
+  assert.deepEqual([await open(two), await open(lead)], [GEAR, []]);
+  await w.walk(one, CELL);
+  await settle(500);
+  assert.deepEqual(await open(one), GEAR, 'what they came for');
+});
+
+test('1802: killed again before the first friend had looked and before he was their own: that body is not emptied for them', async (t) => {
+  const { w, lead, one, two, all } = await twoWhoNeedHim(t);
+  await w.walk(one, FAR); // out of the door and in again: the room is the second one's now
+  await until(() => [lead, two].every((f) => seen(w, f) === two.charId), 'the second one\'s');
+  await w.walk(one, CELL);
+  await until(() => seen(w, one) === two.charId, 'the first one is back');
+  for (const f of all) w.awake(f);
+  die(w, [two, lead]); // the simulator's second death with no rising in between
+  await until(() => kills(w, two) === 1, 'the second one\'s kill');
+  simulator(t, w);
+  await settle(300);
+  assert.deepEqual([await open(two), await open(one), await open(lead)], [GEAR, GEAR, []]);
+  assert.equal(kills(w, one), 1);
 });
 
 const { victimRefs, scan } = await import(new URL('../tools/scan-quests.mjs', import.meta.url).href) as {

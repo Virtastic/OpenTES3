@@ -3659,7 +3659,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }) === true;
   });
   const partyPhase = new PartyPhase({
-    ...(config.rules.partyTarget === 'needed' ? { needsHere, settled: (p: Player) => !busy.inCombat(p.id) && !quests.holdsDialogue(p.id) } : {}),
+    ...(config.rules.partyTarget === 'needed' ? { needsHere, searching: (p: Player) => world.awaitsSearch(p, (r) => contentTable.victimId(r) !== undefined), settled: (p: Player) => !busy.inCombat(p.id) && !quests.holdsDialogue(p.id) } : {}),
     talking: (p) => quests.holdsDialogue(p.id), // finding 2098
     players: () => roster.inWorld(),
     partyOf: (acct) => socialStore.partyOf(acct),
@@ -4365,7 +4365,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (respawns) respawnDead.due(chars, cellKey, refKey); // finding 985
     return chars;
   };
-  world.lentRoom = (p) => { const to = partyPhaseRef?.lentTo(p); return to !== undefined && to !== p.accountKey; }; // finding 1802
+  if (config.rules.partyTarget === 'needed') world.lentRoom = (p) => { const to = partyPhaseRef?.lentTo(p); return to !== undefined && to !== p.accountKey; }; // finding 1802
   world.stillToKill = (charId, recordId) => { // finding 1470
     const carries = contentTable.questItemsCarriedBy(recordId).length > 0; // finding 1849: his death is no stage, what he carries is
     if (!carries && !contentTable.hasKillStage(recordId)) return false;

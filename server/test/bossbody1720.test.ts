@@ -269,7 +269,8 @@ test('finding 1841: what a killer was handed is not on their copy of the body an
   await w.kill(1, [a, b], [...LOOT, { id: NOTE, n: 1 }]);
   assert.equal(await w.take(b, NOTE), true);
   assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001', NOTE]);
-  await settle(1200);
+  await a.c.waitUntil(() => w.evs(a.c, 'AdminGive').some((e) => e['recordId'] === NOTE), 'A is handed it'); // not 1.2 s: a loaded machine takes longer
+  await settle(300);
   assert.deepEqual([a, b].map((x) => w.evs(x.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length), [1, 0]);
   assert.ok(w.evs(a.c, 'ContainerUpdate').some((e) => (e['delta'] as Body)['itemId'] === NOTE && (e['delta'] as Body)['dn'] === -1), 'A\'s open window is told');
   assert.equal(await w.take(a, NOTE), 'gone');

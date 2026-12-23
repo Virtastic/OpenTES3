@@ -1286,11 +1286,28 @@ export class WorldState {
    *  `dead` fact written within the capture window is THIS death (a script's kill arrives first). */
   /** Finding 1802: is `p` in a room lent to a friend whose quest needs a kill there (partyphase.ts)? */
   lentRoom?: (p: Player) => boolean;
+  /** Finding 1802: whom they killed and have not searched yet, `charId|cellKey|refKey` -> when. Memory only, and only with `lentRoom`. */
+  static UNSEARCHED_MS = 120_000;
+  private readonly unsearched = new Map<string, number>();
+  /** Finding 1802: did they kill somebody `of` here just now, whom they have not searched yet? The room stays theirs for that long. */
+  awaitsSearch(p: Player, of: (refKey: string) => boolean): boolean {
+    const now = Date.now();
+    for (const [k, at] of this.unsearched) {
+      if (now - at > WorldState.UNSEARCHED_MS) { this.unsearched.delete(k); continue; }
+      const [c, cellKey, refKey] = k.split('|') as [string, string, string];
+      if (c === p.charId && cellsVisible(p.cellKey, cellKey) && of(refKey)) return true;
+    }
+    return false;
+  }
   private tallyKill(p: Player, cellKey: string, refKey: string, recordId: string): number {
     const home = this.refHome(p, cellKey, refKey) ?? cellKey;
     if (this.viewerFacts?.(p.charId, home)?.[refKey]?.t === 'dead' && this.phaseCapture?.fresh(home, refKey, 'death', p.charId) !== true) {
       const have = this.charKills!.all(p.charId).find(([id]) => id === recordId)?.[1] ?? 0;
       if (have > 0) { if (this.lentRoom?.(p)) this.noShare(p.charId, cellKey, refKey); return have; }
+    }
+    if (this.lentRoom && refKey.startsWith('c:')) {
+      if (this.unsearched.size >= 1024) this.unsearched.delete(this.unsearched.keys().next().value!);
+      this.unsearched.set(`${p.charId}|${cellKey}|${refKey}`, Date.now());
     }
     return this.charKills!.bump(p.charId, recordId);
   }
@@ -8851,6 +8868,7 @@ export class WorldState {
     const forkCorpse = vphase === undefined ? this.forkCorpseOf(player, doc, cellKey, ref.key) : undefined;
     if (forkCorpse) {
       const view = containerView(forkCorpse, player.charId, false, false);
+      this.unsearched.delete(`${player.charId}|${cellKey}|${ref.key}`); // finding 1802
       player.peer.sendEvent('ContainerState', { ...objRefToJs(ref), items: wireItems(view.items), stateSeq: view.stateSeq });
       log('info', 'phase.fork_corpse_open', { player: player.name, cellKey, key: ref.key });
       return;
@@ -9627,11 +9645,15 @@ export class WorldState {
       this.cells.markDirty(cellKey);
     }, cellKey);
   }
-  /** Finding 1802: they killed this one before and searched that body. This one is their friends': their own copy of it is empty. */
+  /** Finding 1802: they killed this one before and searched that body. This one is their friends': their own copy of it is empty.
+   *  Not when that was just now, nobody has given them a body of their own (keepKillersBody) and they have not looked: then this is it. */
   private noShare(charId: string, cellKey: string, refKey: string): void {
     this.enqueue(async () => {
       const doc = await this.cells.get(cellKey), d = doc.actorDeaths?.[refKey], cont = doc.containers[refKey];
       if (typeof d !== 'object' || cont?.gold !== undefined) return;
+      const own = doc.forkCorpses?.[refKey]?.chars.includes(charId) === true
+        || [...this.forkCorpseAsks].some(([k, ask]) => k.startsWith(`${cellKey}|${refKey}|`) && ask.chars.includes(charId));
+      if (!own && Date.now() - (this.unsearched.get(`${charId}|${cellKey}|${refKey}`) ?? 0) <= WorldState.UNSEARCHED_MS) return;
       if (cont) this.emptyCopy(cont, charId, cellKey, refKey); else (d.had ??= []).push(charId);
       this.cells.markDirty(cellKey);
     }, cellKey);
@@ -9647,6 +9669,7 @@ export class WorldState {
     return ++view.stateSeq;
   }
   private openBody(player: Player, doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
+    if (!player.system) this.unsearched.delete(`${player.charId}|${cellKey}|${refKey}`); // finding 1802
     let any = this.applyStuck(doc, cellKey, refKey, cont);
     const d = doc.actorDeaths?.[refKey], paid = typeof d === 'object' ? d.paid : undefined;
     if (paid && cont.gold === undefined) {
