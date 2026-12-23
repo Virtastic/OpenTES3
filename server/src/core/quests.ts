@@ -357,6 +357,8 @@ export interface QuestCtx {
    *  script's. */
   /** `stored` (finding 1556): an earlier page left it behind, with nothing else its line did. */
   stageReached?(player: Player, questId: string, idx: number, via?: 'dialogue' | 'script', stored?: boolean): void;
+  /** Finding 2320: a script's number that a closed page had left behind is on the character's record now. */
+  memberStored?(player: Player): void;
   /** Finding 1560: the steps the party took while this member's page was away are theirs now. */
   stepsCaughtUp?(player: Player): void;
   /** Finding 1430: a human's page reports this stage, whatever becomes of it. */
@@ -3073,6 +3075,7 @@ export class Quests {
     }
     log('info', 'quest.member_stored', { name, ref: ref.key, cellKey, from: player.name, value });
     this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
+    this.ctx.memberStored?.(player);
     const live = { ...objRefToJs(ref), name, value, cellKey };
     this.noteOwnLocal(player, cellKey, ref, name, value, live, Date.now());
     if (body.get('cross') === true) return; // finding 130: the world's copy is not this character's

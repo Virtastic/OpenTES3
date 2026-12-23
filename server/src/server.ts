@@ -42,7 +42,7 @@ import { passwordReset } from './net/admin/reset';
 import { deleteAccount } from './persist/erase';
 import { MAX_CLAIMS, PlayerStore, newJournalEpoch, repairBases, type ItemStateDoc } from './persist/playerstore';
 import { abilityRepairAtLogin } from './core/abilityrepair';
-import { stuckRepairAtLogin } from './core/stuckrepair';
+import { owedByScenes, stuckRepairAtLogin } from './core/stuckrepair';
 import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
@@ -1943,6 +1943,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     log('info', 'phase.view_mirror', { charId: p.charId, cells: Object.keys(cells).length, off: n, memberCells: nm });
     p.peer.sendEvent('PhaseView', { full: true, cells, ...(nm > 0 ? { members } : {}) } as unknown as JsLike);
   };
+  /** Finding 2320: what a scene showed or took away on a page that could not say so. */
+  const endScenes = (p: Player): void => {
+    if (!config.sharing.stageEnables) return;
+    for (const r of owedByScenes({ phaseRefsOf: (id) => contentTable.phaseRefsOf(id), scriptPlace: (s) => contentTable.clientLocalPlace(s) }, playerStore.getCached(p.charId))) {
+      log('info', 'quest.scene_ended', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, show: r.show, script: r.script });
+      if (r.show) world.stageEnable(p, r.cellKey, r.refKey, r.script); else world.stageHide(p, r.cellKey, r.refKey, r.script);
+    }
+  };
   const quests = new Quests({
     clockOffsetOf: (hours) => clockOffsetHours(hours, config.rules.restSky, config.rules.restClock ?? 'character'), // OT3-1063 finding 100
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
@@ -2076,6 +2084,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         for (const h of r.hides ?? []) world.stageHide(p, h.cellKey, h.refKey, `${r.stage} gated started`);
       }
     },
+    memberStored: (p) => endScenes(p), // finding 2320
     stepsCaughtUp: (p) => { // finding 1560: whom those lines sent elsewhere or took away: the leader's page told it to whoever was there
       if (!config.sharing.stageEnables) return;
       for (const r of missedStageActs(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), playerStore.getCached(p.charId))) world.stageAct(p, r, true);
@@ -2092,6 +2101,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         world.stageEnable(p, r.cellKey, r.refKey, r.stage);
       }
       for (const r of missedStageActs(contentTable.effectTables, refsOf, doc)) world.stageAct(p, r, true); // finding 1556
+      endScenes(p); // finding 2320
       for (const r of missedGatedEnables(contentTable.effectTables, refsOf, runsFor(doc), doc)) {
         log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage, gated: true });
         world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated`);

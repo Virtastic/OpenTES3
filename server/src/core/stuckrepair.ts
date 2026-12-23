@@ -35,6 +35,30 @@ export interface StuckRepairTables {
 /** Finding 1458: stage of BM_WildHunt -> the answer it stands for (hircine2Script's `aspect`) and who comes then. */
 export const HIRCINE_ANSWER: Readonly<Record<number, readonly [number, string]>> = { 87: [1, 'bm_hircine_straspect'], 88: [2, 'bm_hircine_spdaspect'], 89: [3, 'bm_hircine_huntaspect'] };
 
+/** Finding 2320: THE SCRIPT SAYS IT IS DONE, AND THE SERVER NEVER HEARD OF IT. Three scenes go on by themselves for some seconds and end by
+ *  showing or taking away what the quest needs, once. On a page whose line is dead the script's number is kept for the next page (1162);
+ *  what it showed is not. From `done` on the script does nothing more, so it is shown or taken away for the character here. */
+const SCENES: readonly { script: string; local: string; done: number; show?: readonly string[]; hide?: readonly string[] }[] = [
+  { script: 'hircine2script', local: 'speech', done: 16 }, // whom: by the answer they gave
+  { script: 'puzzlecanal', local: 'state', done: 100, show: ['puzzle canal bridge a', 'puzzle canal bridge b'], hide: ['puzzle canal glow', 'puzzle canal force field', 'puzzle canal stairs'] },
+  { script: 'forcefieldscript', local: 'goaway', done: 3, hide: ['bm_aesliipforcefield'] },
+];
+export interface OwedRef { cellKey: string; refKey: string; show: boolean; script: string }
+export function owedByScenes(t: Pick<StuckRepairTables, 'phaseRefsOf' | 'scriptPlace'>, doc: Pick<PlayerDoc, 'journal' | 'memberVars' | 'facts'> | undefined): OwedRef[] {
+  const out: OwedRef[] = [];
+  if (doc?.memberVars === undefined) return out;
+  for (const s of SCENES) {
+    const at = t.scriptPlace?.(s.script);
+    if (!at || (ci(doc.memberVars[at.cellKey]?.[at.refKey], s.local) ?? 0) < s.done) continue;
+    const answer = s.script === 'hircine2script' ? HIRCINE_ANSWER[ci(doc.journal, 'bm_wildhunt') ?? -1]?.[1] : undefined;
+    for (const [show, ids] of [[true, answer === undefined ? s.show ?? [] : [answer]], [false, s.hide ?? []]] as const) for (const id of ids) {
+      const ref = t.phaseRefsOf(id)[0], fact = ref && doc.facts?.[ref.cellKey]?.[ref.refKey];
+      if (ref && !layer(fact, 'dead') && !layer(fact, show ? 'enabled' : 'disabled')) out.push({ cellKey: ref.cellKey, refKey: ref.refKey, show, script: s.script });
+    }
+  }
+  return out;
+}
+
 /** Finding 469: the scripts that give orders without naming the NPC, and the one speaker who starts each.
  *  Not MirisaTeleport: a dying monster starts it, and it has moved Mirisa before it needs a target. Karrod's own
  *  script can start KarrodMovement too (bribed); all it does without a name is stand somebody still. */

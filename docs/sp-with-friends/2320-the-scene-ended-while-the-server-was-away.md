@@ -1,0 +1,46 @@
+# 2320. A scene ended while the server was away, and what it showed never came
+
+- **Where:** `server/src/core/stuckrepair.ts` (`owedByScenes`), called from `server/src/server.ts` (`endScenes`).
+- **Who is affected:** anybody, alone or with friends, whose line is dead in the last seconds of one of three scenes and whose page is then loaded anew.
+  After a stop of the server the line is dead for as long as the server is away; if a new version comes with it, every page is loaded anew.
+- **Severity:** high for whoever it hits (Bloodmoon's main quest cannot be ended), and rare: the window is some seconds long.
+- **Ticket:** OT3-3354. **Live build 8093645c:** not looked into; its pages do not keep these numbers for the next one (1162), and 1458 repairs its Hircine.
+
+## What
+
+While the line is dead the player's keys are held, but the scripts of the place go on. Three scenes end by themselves:
+
+| Scene | What it does last, once | Without it |
+|---|---|---|
+| Huntsman's Hall: Hircine has heard the answer (`BM_WildHunt` 87 to 89) and says his last words | shows the aspect that was chosen | an empty hall, nobody to fight, and no way out of the glacier |
+| Puzzle Canal: the player lets themselves drown | shows two bridges, takes the force field away | the pilgrimage's shrine cannot be reached |
+| Aesliip's lair, `BM_Draugr` 70 or 90 | takes the barrier away, 2.5 seconds after somebody comes near | the barrier stays |
+
+The script's own number is kept for the next page and says "done". That it showed or took away somebody is said to the server too, but this report is not
+kept over a reload. So the next page has a script that does nothing more, and a place that looks as before.
+
+The login repair of [1458](1458-hircine-never-asked-again.md) looks at Hircine only while his number is below 10.
+
+## Fix
+
+For these three scripts the server compares the number with what it knows of the place: at the login, and when a number arrives that a closed page had
+left behind. If the scene is over and the server has nothing on record about whom it showed or took away, it does that for this character. Somebody who is
+dead or was shown already is left alone. The log says `quest.scene_ended`.
+
+## How the three were found
+
+The 111 scripts of the three games that show, hide, lock, move or raise something and also count seconds or wait for a voice were played 300 times each: some random
+steps, then a while in which only the journal and the script's numbers are kept, then a visit. Not in the table, because something else mends them or nothing
+depends on them: the spriggans (1464), what a line of
+the journal shows by itself (OT3-676), the ogrim and the golden saints of Velas Manor (the quest ends without them), smoke, steam, light.
+
+## Proof
+
+`server/test/hunthall1458.test.ts`: the three retail scripts are played to their end, and what the server gives is the same as what the script showed or took away; not before the end, not twice,
+not for a dead aspect. Then on the real server: a stop, a new page, the kept number arrives, and the character's aspect is there (red without the mend). 56 of 56 with the
+neighbouring tests, type check clean. Not played in a browser. Server only.
+
+## Not covered
+
+An order to somebody (a walk, a mood, a spell) that a script gives on a dead line before a reload. A general cure would keep such reports in the page's store as
+well; that needs the engine and is not for the week of the release.

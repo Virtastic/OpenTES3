@@ -7,10 +7,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { repairStuck, type StuckRepairTables } from '../src/core/stuckrepair';
+import { owedByScenes, repairStuck, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { MW, ROOT } from './esmfacts';
-import { groupWorld, settle } from './partygroup';
+import { groupWorld, contentRef, settle, until } from './partygroup';
 import { TestClient } from './helpers';
 import { frame, newWorld, parse, type Script, type World } from './scriptplay';
 // @ts-ignore -- a plain .mjs tool, no types
@@ -63,6 +63,69 @@ test('finding 1458: Hircine asks his question, and the aspect comes, after a rel
   healthy('the aspect stands there', { journal: { bm_wildhunt: 88 }, facts: { 'the hall': { 'c:31422:2': { t: 'enabled' } } } });
   healthy('his scene goes on by itself', { journal: { bm_wildhunt: 88 }, memberVars: { 'the hall': { 'c:31424:2': { speech: 13, aspect: 2 } } } });
   healthy('the aspect is dead', { journal: { bm_wildhunt: 93 } });
+});
+
+test('finding 2320: the server is away while Hircine says his last words, and the page is loaded anew: the aspect they chose is there', { skip }, async () => {
+  const s = await script('hircine2script'), ASPECT = 'bm_hircine_spdaspect';
+  const w = newWorld(), own = new Map([['speech', 12], ['aspect', 2]]);
+  w.journal.set('bm_wildhunt', 88); w.shown.set('self', true); w.shown.set(ASPECT, false); w.inputs.set('getdistance player', 300);
+  play(s, own, w, 40); // on a dead line: his last words, he goes, the aspect comes
+  assert.deepEqual([w.shown.get(ASPECT), own.get('speech')], [true, 16]);
+  w.shown.set(ASPECT, false); w.entered = true; // the next page: what he remembers is kept (1162), what he showed was never heard of
+  play(s, own, w, 200);
+  assert.equal(w.shown.get(ASPECT), false, 'he does not do it twice');
+
+  const doc = (stage: number, speech: number, fact?: object): PlayerDoc => ({ journal: { BM_WildHunt: stage }, memberVars: { 'the hall': { 'c:31424:2': { speech, aspect: 2 } } },
+    ...(fact ? { facts: { 'the hall': { 'c:31422:2': fact } } } : {}) }) as PlayerDoc;
+  assert.deepEqual(owedByScenes(T, doc(88, 16)), [{ cellKey: 'the hall', refKey: 'c:31422:2', show: true, script: 'hircine2script' }]);
+  for (const [why, d] of [['he is still speaking', doc(88, 13)], ['it stands there', doc(88, 16, { t: 'enabled' })], ['it is dead', doc(88, 16, { t: 'dead' })],
+    ['the hunt is over', doc(100, 16)], ['nobody', undefined]] as const) assert.deepEqual(owedByScenes(T, d), [], why);
+
+});
+
+test('finding 2320: the same in the Puzzle Canal and at Aesliip\'s barrier', { skip }, async () => {
+  const at: Record<string, string> = { puzzlecanal: 'puzzle canal stairs', forcefieldscript: 'bm_aesliipforcefield' };
+  const t2: StuckRepairTables = { ...T, phaseRefsOf: (id) => [{ cellKey: 'there', refKey: id }], scriptPlace: (s) => (at[s] ? { cellKey: 'there', refKey: at[s] } : undefined) };
+  const canal = ['puzzle canal bridge a', 'puzzle canal bridge b', 'puzzle canal glow', 'puzzle canal force field'];
+  for (const [id, local, before, begin] of [
+    ['puzzlecanal', 'state', 10, (w: World) => { w.inputs.set('player -> gethealth', 5); for (const x of canal.slice(0, 2)) w.shown.set(x, false); }],
+    ['forcefieldscript', 'goaway', 0, (w: World) => { w.journal.set('bm_draugr', 70); w.inputs.set('getdistance player', 300); }]] as const) {
+    const s = await script(id), w = newWorld(), own = new Map([[local, before]]), self = at[id]!;
+    begin(w);
+    const was = new Map(w.shown);
+    for (let i = 0; i < 400; i++) frame(s, own, w, self);
+    const after = new Map(w.shown), changed = [...after].filter(([k, v]) => (was.get(k) ?? true) !== v).sort();
+    assert.ok(changed.length > 0, `${id}: the scene has ended`);
+    w.shown = new Map(was);
+    for (let i = 0; i < 400; i++) frame(s, own, w, self);
+    assert.deepEqual([...w.shown].filter(([k, v]) => (was.get(k) ?? true) !== v), [], `${id}: once`);
+    const doc = (v: number) => ({ memberVars: { there: { [self]: { [local]: v } } } }) as PlayerDoc;
+    assert.deepEqual(owedByScenes(t2, doc(own.get(local)!)).map((r) => [r.refKey, r.show]).sort(), changed, `${id}: the same is shown and taken away`);
+    assert.deepEqual(owedByScenes(t2, doc(own.get(local)! - 1)), [], `${id}: not before its end`);
+    const facts = { there: Object.fromEntries(changed.map(([k, v]) => [k, { t: v ? 'enabled' : 'disabled' }])) };
+    assert.deepEqual(owedByScenes(t2, { ...doc(own.get(local)!), facts } as PlayerDoc), [], `${id}: the server knows`);
+  }
+});
+
+test('finding 2320, wired: the last number comes with what the closed page had left behind, and the aspect is there', async (t) => {
+  const PLACE = '30,30', HE = 'c:31:1', IT = 'c:32:1', ASPECT = 'bm_hircine_spdaspect';
+  const world = (again?: string) => groupWorld(t, { sharing: { scriptClasses: true } }, { [PLACE]: { 'c:31:0': { id: 'bm_hircine2', ops: ['enable'], stages: ['bm_wildhunt:82'] }, 'c:32:0': { id: ASPECT, ops: ['enable'], stages: ['bm_wildhunt:88'] } } }, {
+    'script-classes.json': { hircine2script: { run: 'client', why: ['reads-player'], attachedTo: ['bm_hircine2'], analysis: { journalRead: ['bm_wildhunt'], refWrites: ['enable', 'disable'] } } },
+    'client-local-refs.json': { [PLACE]: { 'c:31:0': 'hircine2script' } } }, again);
+  const g = await world(), a = await g.join('Avis');
+  g.peer.sendCellChange(PLACE, 30 * 8192 + 4096, 30 * 8192 + 4096, 0);
+  await g.peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === PLACE);
+  g.peer.sendEvent('ObjectEnabled', { ref: contentRef(32), cellKey: PLACE, enabled: false, script: 'startup' });
+  g.server.playerStore.update(a.charId, (d) => { d.journal = { bm_wildhunt: 88 }; d.memberVars = { [PLACE]: { [HE]: { speech: 12, aspect: 2 } } }; });
+  await settle();
+  a.c.close();
+  await g.stop();
+  const g2 = await world(g.dataDir), back = await g2.join('Avis', true);
+  const fact = () => g2.server.playerStore.getCached(a.charId)?.facts?.[PLACE]?.[IT]?.t;
+  await settle(500);
+  assert.equal(fact(), undefined, 'not before his last words');
+  back.c.sendEvent('MemberVarUpdate', { key: HE, name: 'speech', value: 16, cellKey: PLACE }); // what the closed page had left behind
+  await until(() => fact() === 'enabled', 'the aspect is there for them');
 });
 
 test('finding 1459: a reload in the hunt for the trackers does not count three of them anew', { skip }, async () => {
