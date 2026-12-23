@@ -39,6 +39,7 @@ import type { KillEffects } from './killeffects';
 import { GreetOwners, type FoughtRow } from './greetowners';
 import { addShown } from './mapshown';
 import type { SkyRow } from './weather';
+import { lawTalkBefore, noteLawTalk } from './lawtalk';
 import { metrics, census } from '../metrics';
 import { TokenBucket } from '../net/ratelimit';
 import { fanOut } from '../proto/fanout';
@@ -3123,14 +3124,18 @@ export class Quests {
     const arrested = player.arrestBy !== undefined && now - player.arrestBy.at <= Quests.FORCED_DIALOGUE_MS;
     const talked = this.holdsDialogue(player.id)
       || (player.lastDialogueAt !== undefined && now - player.lastDialogueAt <= Quests.GUEST_WRITE_GRACE_MS);
+    // Finding 1440: ...or was when the line died: the session before this one knew.
+    const cutShort = player.system !== true && !arrested && !talked && bounty < (player.bounty ?? 0)
+      ? lawTalkBefore(this.ctx.players.getCached(player.charId), player.joinedWorldAt, now) : undefined;
+    const spokenTo = cutShort?.key ?? player.lastTalkKey;
     let nonGuard = false;
-    if (player.system !== true && !arrested && talked && bounty < (player.bounty ?? 0)
-        && !(player.lastTalkKey !== undefined && this.isGuard(player.lastTalkKey))) {
+    if (player.system !== true && !arrested && (talked || cutShort) && bounty < (player.bounty ?? 0)
+        && !(spokenTo !== undefined && this.isGuard(spokenTo))) {
       nonGuard = true;
-      log('warn', 'quest.crime_drop_nonguard', { from: player.name, have: player.bounty ?? 0, got: bounty, npc: player.lastTalkKey ?? null, mode: this.fineGuardCheck });
+      log('warn', 'quest.crime_drop_nonguard', { from: player.name, have: player.bounty ?? 0, got: bounty, npc: spokenTo ?? null, mode: this.fineGuardCheck });
       this.ctx.noteAnomaly?.(player.accountKey, 'crime_drop_nonguard');
     }
-    if (player.system !== true && ((!talked && !arrested) || (nonGuard && this.fineGuardCheck === 'enforce')) && bounty < (player.bounty ?? 0)) {
+    if (player.system !== true && ((!talked && !arrested && !cutShort) || (nonGuard && this.fineGuardCheck === 'enforce')) && bounty < (player.bounty ?? 0)) {
       const have = player.bounty ?? 0;
       log('warn', 'quest.crime_drop_refused', { from: player.name, have, got: bounty });
       this.ctx.noteAnomaly?.(player.accountKey, 'crime_drop');
@@ -3155,7 +3160,8 @@ export class Quests {
       // Finding 153: a sentence's release (the jail screen, after the window closes) may follow.
       if (player.system !== true) player.sentenceAt = now;
     }
-    this.ctx.players.update(player.charId, (doc) => (doc.bounty = bounty));
+    const lowered = bounty < before && player.system !== true;
+    this.ctx.players.update(player.charId, (doc) => { doc.bounty = bounty; if (lowered) delete doc.lawTalk; });
     player.bounty = bounty;
     player.bountyClaimed = claimed;
     (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player), ...(typeof kind === 'string' ? { kind } : {}) });
@@ -3288,7 +3294,7 @@ export class Quests {
     // buy the same-cell jump or bounty-drop passes.
     if (!want) {
       if (talkers?.has(player.id)) {
-        if (!player.system) { player.lastDialogueAt = Date.now(); cureCheck.noteTalk(player, undefined); } // OT3-322
+        if (!player.system) { player.lastDialogueAt = Date.now(); cureCheck.noteTalk(player, undefined); this.lawTalk(player, ref.key, Quests.GUEST_WRITE_GRACE_MS); } // OT3-322
         this.endTalk(ref.key, player.id);
         // A dialogue's consequences land AFTER the window closes -- a taunted NPC or a guard
         // whose arrest was resisted starts combat on "Goodbye" -- and the client's report of
@@ -3341,7 +3347,7 @@ export class Quests {
       player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false, reason: 'busy_combat' });
       return;
     }
-    if (!player.system) { this.releaseDialogueLocks(player.id); player.lastDialogueAt = Date.now(); player.lastTalkKey = ref.key; }
+    if (!player.system) { this.releaseDialogueLocks(player.id); player.lastDialogueAt = Date.now(); player.lastTalkKey = ref.key; this.lawTalk(player, ref.key); }
     let map = this.dialogueLocks.get(ref.key);
     if (!map) this.dialogueLocks.set(ref.key, (map = new Map()));
     const now = Date.now();
@@ -3593,6 +3599,13 @@ export class Quests {
     player.arrestBy = { key: guardKey, at: now, ...(others.length > 0 ? { others } : {}) };
     if (this.knownGuards.size >= 50_000) this.knownGuards.clear(); // ponytail: bounded
     this.knownGuards.add(guardKey);
+    this.lawTalk(player, guardKey, Quests.FORCED_DIALOGUE_MS);
+  }
+  /** Finding 1440: a wanted character's conversation, on their record (core/lawtalk.ts). `ms`: how long it stands; none: it is open. */
+  private lawTalk(player: Player, key: string, ms?: number): void {
+    if (!((player.bounty ?? 0) > 0)) return;
+    const now = Date.now();
+    this.ctx.players.update(player.charId, (doc) => noteLawTalk(doc, key, now, ms === undefined ? undefined : now + ms));
   }
   private readonly knownGuards = new Set<string>();
   /** OT3-780: a placed NPC of class Guard in the content files (ContentTable.isGuardRef, wired in

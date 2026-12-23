@@ -4,6 +4,7 @@
 // CONNECTED -> (Hello <= timeout) -> HELLO_OK -> (auth) -> AUTHED -> (Ready) -> IN_WORLD.
 // Text frames = JSON session tier; binary frames = enveloped event tier.
 
+import { lawTalkLeft } from '../core/lawtalk';
 import { peerFrameCapture } from './framecapture';
 import { msg } from '../l10n';
 import { inbound, type PeerQuarantine } from '../core/peerquarantine';
@@ -992,6 +993,7 @@ export class Connection implements Peer {
           }
           const raised = pendingRaises(this.player!, this.lastInAt);
           if (raised.length > 0) { doc.raises = listMore(doc.raises, raised); forgetRaises(this.player!); }
+          lawTalkLeft(doc, this.lastInAt); // finding 1440
           // Finding 915: a pickup whose item the client never showed did not happen.
           delete doc.openTakes;
           const takes = closeTakes(this.player!, () => (doc.inventory ??= []));

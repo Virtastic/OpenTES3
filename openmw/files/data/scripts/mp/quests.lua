@@ -214,6 +214,7 @@ local globalQueued = {} -- name -> true while it is in globalQueue
 local factions = {} -- factionId -> fingerprint string
 local factionsSeeded = false
 local bounty = nil -- last seen crime level
+local nextCrimeAt = 0 -- finding 1440
 local serverBounty = nil -- crime-law F7: the server total we know of: the last it said, or our last claim (finding 560); sent as `base`
 local peerLevel = {} -- peer only: last level per avatar id (or 'shared'), backlog 140
 
@@ -2783,11 +2784,15 @@ function quests.tick(now)
         if player then pcall(function() player:sendEvent('MP_BodyNow', {}) end) end -- finding 987
         for _, watch in pairs(memberWatch) do watch.nextPoll = 0 end -- finding 1162
     end
+    -- Finding 1440: ten times a second. The gold of a fine goes out at once; a page closed before the bounty did stayed wanted.
+    if now >= nextCrimeAt or nextCrimeAt - now > 1 then
+        nextCrimeAt = now + 0.1
+        guard.step('quests.diffCrime', diffCrime)
+    end
     if now >= nextDiffAt then
         nextDiffAt = shared.nextBeat(now, 'diffs')
         guard.step('quests.diffGlobals', diffGlobals)
         guard.step('quests.diffFactions', diffFactions)
-        guard.step('quests.diffCrime', diffCrime)
         guard.step('quests.diffTopics', diffTopics)
         guard.step('quests.tellWrittenEntries', tellWrittenEntries)
     end
@@ -2817,6 +2822,7 @@ end
 function quests.reset()
     -- Finding 1385: a promotion of the last second has not been looked at, and the record would take it back at the reconnect.
     if factionsSeeded and not mp.isSystem() then guard.step('quests.diffFactions', diffFactions) end
+    if bounty ~= nil and not mp.isSystem() then guard.step('quests.diffCrime', diffCrime) end -- finding 1440: nor a fine
     -- OT3-454: what this session's engine had, for the rejoin's sync. Only from a synced
     -- session (reset runs on every non-Joined state; the later ones carry nothing new).
     if journalSynced then

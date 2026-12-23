@@ -1319,6 +1319,9 @@ gave that). A cold boot adds nothing: the record counts them. A `PlayerItemAcqui
 stage took out and no `PlayerSpellbook` has named since. A client that keeps its own book over the record's takes them off and
 reports them as removed, which ends the entry.
 
+**A paid fine (finding 1440).** A `CrimeUpdate` that lowers the bounty stands only out of a conversation or an arrest. In the first minute
+of a session the one the session before was cut in counts too, once (`lawTalk` on the character's record).
+
 **Faction credits (finding 1385).** `FactionUpdate.add` (S→C) carries a name, `k`. `playerRecord.standings`
 (`[{k, at, factionId, rank, add}]`) lists the credits of friends' steps until a `PlayerInventory` is accepted ten seconds after them.
 A client with an unheard `FactionUpdate` of its own for that faction keeps its numbers over the record's, lays on the credits it has

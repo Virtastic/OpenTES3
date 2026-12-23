@@ -17,6 +17,7 @@ import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 import { eraseMapTiles } from '../core/maptiles';
 import { takeKey } from '../core/opentakes';
 import type { StandingGift } from '../core/standinggifts';
+import type { LawTalk } from '../core/lawtalk';
 
 const PLAYER_MIGRATIONS = [
   {
@@ -484,6 +485,8 @@ export interface PlayerDoc {
   spellsGone?: string[];
   // Finding 1385: faction credits of friends' steps the page may not have had (core/standinggifts.ts).
   standings?: StandingGift[];
+  // Finding 1440: the last conversation of a wanted character, for a fine paid on a line that died (core/lawtalk.ts).
+  lawTalk?: LawTalk;
   // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
   // restart resumes the time left from it.

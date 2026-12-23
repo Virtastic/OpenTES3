@@ -28312,6 +28312,17 @@ do
     -- ...and a fine paid in the same second is not undone by the raise.
     lv = 0
     check('finding 560: a fine paid just before a raise leaves only the raise', q2.levelAfterRaise(lv, 90) == 40)
+    -- Finding 1440: the fine is said within a tenth of a second (the gold goes at once), and by a line that drops.
+    q2.handlers.MP_CrimeUpdate({ bounty = 70 }); tick2(); e2.calls.events = {}
+    lv = 0; t2 = t2 + 0.12; e2.advance(0.12); q2.tick(t2)
+    s2 = sentCrimes()
+    check('finding 1440: a paid fine does not wait for the look once a second', #s2 == 1 and s2[1].bounty == 0 and s2[1].base == 70, tostring(#s2))
+    q2.handlers.MP_CrimeUpdate({ bounty = 70 }); tick2(); e2.calls.events = {}
+    lv = 0; q2.reset()
+    s2 = sentCrimes()
+    check('finding 1440: a fine paid in the moment the line is given up is said', #s2 == 1 and s2[1].bounty == 0 and s2[1].base == 70, tostring(#s2))
+    q2.reset()
+    check('finding 1440: ...once', #sentCrimes() == 1)
     package.loaded['scripts.mp.quests'] = nil
   end
 
