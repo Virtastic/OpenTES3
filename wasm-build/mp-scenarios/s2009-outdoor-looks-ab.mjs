@@ -11,6 +11,7 @@
 //   todease (?todease=)      dawn and dusk without bends
 //   mirror (?mirror=)        the banks, houses and trees in the water, not the sky alone
 //   farlamps (?farlamps=)    a town's lamp posts from afar
+//   farhills (?farhills=)    distant hills with their true shape
 //   shore (?shore=)          lighter shallows, a soft waterline
 //   blizzard (?blizzard=)    a blizzard's flakes hold their place while the player runs (`run` scenes)
 // then what ships on: stars, distland, smaa, ownstage, plume, grain, relief (and what the plan lists after them). Clients are shared:

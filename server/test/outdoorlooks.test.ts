@@ -36,6 +36,7 @@ const LOOKS: Record<string, { key: string; on: string | Record<string, string>; 
   blizzard: { key: 'Game/web blizzard anchor', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
   mirror: { key: 'Water/web reflection distance', on: '8192', tiers: [], igpu: false }, // off until the maintainer's yes (A/B first)
   farlamps: { key: 'Terrain/object paging lamps', on: 'true', tiers: [], igpu: true }, // off until the maintainer's yes (A/B first)
+  farhills: { key: 'Terrain/vertex lod mod', on: '0', tiers: [], igpu: false }, // off until the maintainer's yes (A/B first)
   plume: { key: 'Shaders/web plume light', on: 'true', tiers: ['low', 'mid', 'high'], igpu: true },
   watercut: { key: 'Water/web refraction sky', on: 'false', tiers: [], igpu: true }, // a saving; off until its pictures are alike
   rainlite: { key: 'Water/rain ripple detail', on: '1', tiers: [], igpu: true, only: 'low' }, // a saving on low; off until its picture is judged
@@ -76,6 +77,11 @@ test('relief (OT3-2511): ?relief=old is the relief before, and maps can be made 
   const v = (q: string, k: string) => boot(q).cfg.get(`Shaders/${k}`);
   assert.deepEqual(['', '&relief=old', '&relief=0', '&relief=1'].map((q) => v(`?stream&tier=high${q}`, 'web new relief')), ['true', 'false', 'false', 'true']);
   assert.deepEqual(['', '&genframems=200', '&genframems=x'].map((q) => v(`?stream&tier=high${q}`, 'web generated maps frame ms')), ['18', '200', '18']);
+});
+
+test('farhills (OT3-1128): ?vlod= still wins, and without either the land is thinned as before', opts, () => {
+  const v = (q: string) => boot(`?stream&tier=mid${q}`).cfg.get('Terrain/vertex lod mod');
+  assert.deepEqual([v(''), v('&farhills=1'), v('&farhills=1&vlod=-1')], ['-1', '0', '-1']);
 });
 
 test('distland (OT3-2065): the three values move together, the QA switches win, the other tiers keep theirs', opts, () => {

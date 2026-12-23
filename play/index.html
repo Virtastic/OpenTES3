@@ -3138,6 +3138,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      blizzard: { q: /[?&]blizzard=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web blizzard anchor = true$/m },
      mirror: { q: /[?&]mirror=([01])(?:&|#|$)/, tiers: '', igpu: false, cfg: /^web reflection distance = [1-9]/m },
      farlamps: { q: /[?&]farlamps=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^object paging lamps = true$/m },
+     farhills: { q: /[?&]farhills=([01])(?:&|#|$)/, tiers: '', igpu: false, cfg: /^vertex lod mod = 0$/m },
      plume: { q: /[?&]plume=([01])(?:&|#|$)/, tiers: 'low mid high', igpu: true, cfg: /^web plume light = true$/m },
      watercut: { q: /[?&]watercut=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^web refraction sky = false$/m },
      rainlite: { q: /[?&]rainlite=([01])(?:&|#|$)/, tiers: '', igpu: true, cfg: /^rain ripple detail = 1$/m },
@@ -5640,7 +5641,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // assume. 'vertex lod mod' exists for exactly this: it thins terrain vertex density at
            // range, and the far LOD is already behind distant fog from 12288 out, so there is
            // little there to see. Negative = fewer vertices. ?vlod=N / ?lodfactor=N to sweep (QA).
-           'vertex lod mod = ' + ((/[?&]vlod=(-?\d+)/.exec(location.search)||[])[1] || '-1') + '\n' +
+           // OT3-1128 (?farhills=1, off until its pictures and a frame time are seen): 0 = every point of the land out to 20,480 units.
+           // With -1 a cell of land 8,192 units ahead (mid; 10,240 on high) gets its missing points in one frame, and the hill jumps.
+           'vertex lod mod = ' + ((/[?&]vlod=(-?\d+)/.exec(location.search)||[])[1] || (__outdoor('farhills') ? '0' : '-1')) + '\n' +
            'lod factor = ' + ((/[?&]lodfactor=([0-9.]+)/.exec(location.search)||[])[1] || (__distland ? '1.25' : '1.0')) + '\n' +
            // OT3-917 A/B (QA only; nothing is written without the parameter, so the engine
            // defaults stand): a terrain chunk of 2^complevel cells or more draws one composite map

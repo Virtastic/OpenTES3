@@ -69,6 +69,14 @@ export const LOOKS = {
       { name: 'mirror-pond', ...from('bc-pond'), hour: 12, weather: 'clear', region: BC, what: 'a pond in the Bitter Coast swamp under trees' },
     ],
   },
+  farhills: {
+    ticket: 'OT3-1128', decides: true, line: 'vertex lod mod = 0', off: 'vertex lod mod = -1', what: 'distant hills keep their true shape; before, their land is drawn from every second point and more, and jumps to its true shape in one frame when you come within 8,192 units (mid) or 10,240 (high)',
+    scenes: [
+      { name: 'hills-jump', x: 4096, y: 33000, z: 3100, yaw: 0, pitch: -4, hour: 12, weather: 'clear', region: ASH, what: 'the Ashlands, cell 0,4, north to the hill in cell 0,5: the place on mid where the hill grows by 22 pixels in one frame (computed)' },
+      { name: 'hills-ash', ...from('ash-vista'), hour: 12, weather: 'clear', region: ASH, what: 'from the slope of Red Mountain west over the Ashlands: ridge behind ridge' },
+      { name: 'hills-coast', ...from('hill-coast'), hour: 12, weather: 'clear', region: AI, what: 'from the hill near Seyda Neen, south-west over the coast' },
+    ],
+  },
   farlamps: {
     ticket: 'OT3-1406', decides: true, line: 'object paging lamps = true', what: 'the lamp posts and lanterns of a town are there from afar; before, they appear one cell at a time as you come near. They give no light until then',
     scenes: [
