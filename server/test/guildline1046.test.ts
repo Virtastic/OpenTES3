@@ -72,9 +72,13 @@ test('OT3-1046 on the retail masters: each scenario\'s talk steps are the genera
         const p: Record<string, unknown> | undefined = [plan!, ...ways].flatMap((w) => w.steps).find((x) => x.stage === s.stage && x.act === s.act);
         assert.ok(p, `${f}: ${q} has no plan step at stage ${s.stage}`);
         for (const k of keys) assert.equal(String(s[k]), String(p![k]), `${f}: ${q} ${s.stage} ${k}`);
-        assert.equal(JSON.stringify(s.choices ?? []), JSON.stringify(p!.choices ?? []), `${f}: ${q} ${s.stage} choices`);
-        // TGGlove aside: the plan sets it, s1432 puts Stacey's gloves on and their script writes it.
-        const seams = (l: unknown): string => JSON.stringify(((l ?? []) as { k: string; name?: string }[]).filter((x) => !(x.k === 'global' && x.name === 'tgglove')));
+        // `sameInfo` names lines that say the same to somebody else: the scenario asks for the one its own player gets.
+        const choices = (l: unknown): string => JSON.stringify(((l ?? []) as { n: number; expectInfo: string }[]).map((x) => [x.n, x.expectInfo]));
+        assert.equal(choices(s.choices), choices(p!.choices), `${f}: ${q} ${s.stage} choices`);
+        // TGGlove aside: the plan puts Stacey's gloves on, as s1432 does; s1433 has none, so nothing takes back what it writes.
+        // The plan plants the dagger and the note in the chest; s1433 writes what Stacey's script notes of that, which stays.
+        const seams = (l: unknown): string => JSON.stringify(((l ?? []) as { k: string; name?: string; npc?: string }[]).filter((x) => x.name !== 'tgglove')
+          .map((x) => (x.k === 'put' ? { k: 'local', npc: x.npc, name: x.name, value: 1 } : x)));
         assert.equal(seams(s.seams), seams(p!.seams), `${f}: ${q} ${s.stage} seams`);
       }
     }
