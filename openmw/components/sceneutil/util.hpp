@@ -32,6 +32,9 @@ namespace SceneUtil
 
         bool isDone();
 
+        /// Take a temporary glow off its node for good: at its end, and when the node is about to be replaced (OT3-2751).
+        void finish(osg::StateSet* stateset);
+
         void setColor(const osg::Vec4f& color);
 
         void setDuration(float duration);

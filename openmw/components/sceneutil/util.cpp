@@ -139,13 +139,7 @@ namespace SceneUtil
         {
             if (mOriginalDuration >= 0) // if this glowupdater was a temporary glow since its creation
             {
-                removeTexture(stateset);
-                this->reset();
-                mDone = true;
-                // normally done in StateSetUpdater::operator(), but needs doing here so the shader visitor sees the
-                // right StateSet
-                mNode->setStateSet(stateset);
-                mResourceSystem->getSceneManager()->recreateShaders(mNode);
+                finish(stateset);
             }
             if (mOriginalDuration < 0) // if this glowupdater was originally a permanent glow
             {
@@ -161,6 +155,17 @@ namespace SceneUtil
     bool GlowUpdater::isPermanentGlowUpdater()
     {
         return (mDuration < 0);
+    }
+
+    void GlowUpdater::finish(osg::StateSet* stateset)
+    {
+        removeTexture(stateset);
+        this->reset();
+        mDone = true;
+        // normally done in StateSetUpdater::operator(), but needs doing here so the shader visitor sees the
+        // right StateSet
+        mNode->setStateSet(stateset);
+        mResourceSystem->getSceneManager()->recreateShaders(mNode);
     }
 
     bool GlowUpdater::isDone()

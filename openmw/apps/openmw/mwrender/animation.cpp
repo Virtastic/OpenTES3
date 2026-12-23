@@ -1778,6 +1778,18 @@ namespace MWRender
                 mObjectRoot->removeCullCallback(mLightListCallback);
             if (mTransparencyUpdater)
                 mObjectRoot->removeCullCallback(mTransparencyUpdater);
+            // OT3-2751: the new root takes this state over, but not the callback that would end a cast's glow: its last
+            // picture stayed on the body for good, and with mGlowUpdater never done, no cast glowed on this one again.
+            for (osg::Callback* cb = mObjectRoot->getUpdateCallback(); cb != nullptr; cb = cb->getNestedCallback())
+            {
+                auto* glow = dynamic_cast<SceneUtil::GlowUpdater*>(cb);
+                if (glow == nullptr || glow->isDone() || mObjectRoot->getStateSet() == nullptr)
+                    continue;
+                osg::ref_ptr<osg::StateSet> stateset
+                    = new osg::StateSet(*mObjectRoot->getStateSet(), osg::CopyOp::SHALLOW_COPY);
+                glow->finish(stateset);
+            }
+            mGlowUpdater = nullptr; // on the old root or on a part of it; updateParts gives a new one for enchanted gear
             previousStateset = mObjectRoot->getStateSet();
             mObjectRoot->getParent(0)->removeChild(mObjectRoot);
         }
