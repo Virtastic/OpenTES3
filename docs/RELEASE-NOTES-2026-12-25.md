@@ -24,7 +24,7 @@ Left out as open: 1214, 1740, 684.
 
 # OpenTES3 update: Christmas night, 25 December 2026
 
-This is the biggest update since the playtest began. It is about one thing: playing Morrowind from start to
+This is the biggest update since the playtest began. It is about playing Morrowind from start to
 finish, alone or with friends, without the online part getting in your way.
 
 **If you have the game open when the update arrives,** the page reloads itself once and you are back in. If a box says
@@ -46,7 +46,8 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 7. **People walk like people.** Townsfolk, companions and other players slide about, get stuck behind a crate or fall
    out of the world far less often. <!-- PROVEN in part by s2166; 519-523, 1231, 1405-1407, 1754, 1917; run s2115, s2118 -->
 8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- NOT PROVEN YET: 429, 1918 -->
-9. **A better picture:** green leaves in the shade, land that fades into haze, and shadows by moonlight. <!-- see "Looks" -->
+9. **A better picture:** green leaves in the shade for everybody; on medium and high also land that fades into haze, and
+   shadows by moonlight. <!-- see "Looks" -->
 10. **Room for more:** the world can hold 256 players instead of 30, and the server does much less work for each of them.
     <!-- NOT PROVEN YET: OT3-535, 1020-1024, 1027, 1028, 1030-1036, 1040, 1951; TONIGHT crowd run; wording hangs on it and the opening cap -->
 
@@ -153,7 +154,6 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - Firefox: if your graphics card or its driver restarts while you play, the game now comes back by itself within seconds
   instead of showing a frozen picture until you close the tab. <!-- NOT PROVEN YET: 1773 -->
 - **Other browsers too** come back after a graphics fault, on the better graphics system. <!-- 820, 821, 823, 825, 1310-1316, 1319, 1515, 1774; PROVEN in part by s2137; TONIGHT s1997, s2135; run s1998 -->
-- **Firefox** gives you the mouse at the first click. <!-- NOT PROVEN YET: 1341; tried by hand -->
 - **Single player:** a lost graphics card, a full disk or a failed save no longer costs you your progress, and the game
   waits while its tab is hidden. <!-- PROVEN in part by s2146; 1081, 1086-1090, 1093, 1677; run s2077 -->
 - **Messages you can read:** the page says what happened and what to do next, and the front page notices
@@ -164,13 +164,14 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 The game chooses low, medium or high quality for your computer.
 
 - **Shade is no longer black.** Trees have green leaves again, and you can see faces and clothes in the shade. <!-- seen on 60271e3a, low and high; OT3-1542; TONIGHT s2205 -->
-- **The sea follows the wind** and gets rough in an ash storm. <!-- seen on high only; OT3-2066; TONIGHT s2009 -->
+- **The sea follows the wind.** On high it gets rough in an ash storm. <!-- seen on high only; OT3-2066; TONIGHT s2009 -->
 - **Medium and high:** the land fades into haze, bit by bit, and by night shadows fall away from the moon. <!-- seen; OT3-1186, OT3-1142; TONIGHT s2145, s2005 -->
 - **Medium and high with a separate graphics card:** cups and jugs catch the candlelight, candles have a soft glow, and in
   dark halls your eyes get used to the dark. <!-- seen, measured; glow and halls only on WebGPU, and out if [fx] hdr goes off; TONIGHT s2145 -->
-- **High with a separate graphics card:** you see half as far again, up to the hills behind Balmora. <!-- seen; OT3-1768; TONIGHT s2145 -->
-- **Built-in graphics** see less far than before: up to a quarter less, small laptops up to half. That is the
-  price of smoother play. <!-- NOT PROVEN YET: OT3-1499, OT3-1837; open question OT3-3170 -->
+- **High with a separate graphics card:** you see half as far again, to the hills behind Balmora and the trees
+  across the bay of Seyda Neen. <!-- seen; OT3-1768; TONIGHT s2145 -->
+- **Built-in graphics** see less far than before: up to a quarter less, small laptops up to half. A precaution: on a
+  few of these chips the game stopped. <!-- NOT PROVEN YET: OT3-1499, OT3-1837; open question OT3-3170 -->
 - **Magic is seen:** glowing hands, summoning flashes, shields and enchanted armour, on everybody. <!-- NOT PROVEN YET: 906, 1374, OT3-2680, OT3-2681, OT3-2684; run s2021, s2197 -->
 - **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PROVEN in part by s1911; 669, OT3-2056, OT3-3074; TONIGHT s1011 -->
 - **The world map** remembers where you were. <!-- PROVEN in part by s2003; 558, 723, OT3-2081, OT3-2084 -->
