@@ -82,6 +82,7 @@ the main thread. **Not measured: frame time, the length of a crossing, memory.**
 ## 5. The new engine
 
 - **Step 1 changes nothing.** It draws object paging's merged pieces, so it inherits the size setting. Do steps 1 to 4 above anyway.
+- **Correction (pass 358):** the rebuild's lead does not promise the next line. `object paging min size` still decides what a far piece holds at all, and there is no plan to drop it. So mid at 0.003 stays useful: [`build-land-ahead-stays.md`](build-land-ahead-stays.md).
 - **Step 2 (distant objects) ends the problem.** Things are kept apart and each is tested by its size on screen every frame (`docs/webgpu-engine/cull.md`: 3 of OSG's pixels, about 2.3 real ones). What appears is then 2 pixels high, wherever the player came from.
 - **The cost there:** a part is 64 bytes, and a thing that shares its material adds no draw once textures sit in arrays. The far things of 0.003 are 836 copies on average, all round, against 662 today: some tens of kilobytes (computed).
 - **A fade is then a line of shader:** the last part between 2 and 4 pixels is dithered in by its size; no second copy, no state. The group's spare numbers for a fade are reserved (`GpuGroupMatrices.normal[7]` and `[11]`). Use it for low too,

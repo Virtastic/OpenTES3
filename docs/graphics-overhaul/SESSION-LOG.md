@@ -3583,3 +3583,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Not done:** the state of the 203 tickets was not checked in the code one by one. Most costs are computed or estimated, as each line says; the days are my own guess.
 - **Pictures `lowrooms`** (`65b8c54f`, low, WebGPU): `roomshape` in two tombs, `lavalight` in two caves. Result in section 6 of `claims-sheet.md`. The step is marked FAIL only because its check of the repaired meshes met a fern file that was not the original. In the second picture of Assemanu the bot was being attacked, as `interiors-room-by-room.md` had warned; Subdun's pair counts.
 - **Still open:** the pictures `light2`, `rainlite`, `roughsea`, `shadowedge/s2226`, and the five dives on the final build against 33, 48, 24.
+
+## 2026-12-23, 18:05 UTC: pass 358, notes to build from (branch ot3-fan-gfx1065-p348)
+
+- **Asked for the first three rows of the January plan.** Rows 1 and 3 have nothing to build: they are finished and off. So one short note says how to switch them on, and rows 5 and 7 were taken instead. Row 2 is written with a condition: a week of live `pictureMs` decides whether it is worth it.
+- **New:** `build-looks-that-are-finished.md`, `build-shaders-made-during-the-first-load.md`, `build-land-ahead-stays.md`, `build-movements-eased.md`.
+- **Corrected in `plan-january.md`:** the list of prepared shaders is recorded this night, not in January; the rebuild carries the wind over; its step 2 does not make `minSize` and `farlamps` pointless (its lead, by reading, `3140684c5`).
+- **Counted:** far pieces on mid at 0.01, 0.005 and 0.003 in three towns, with the rebuild's `scene-count.mjs` on the retail meshes. Everything else in the four notes was read in the code; nothing has run.
+- **Plane:** OT3-2571 back to Ready (its two mends are not written), OT3-3339 new.
