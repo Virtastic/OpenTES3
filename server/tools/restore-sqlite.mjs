@@ -94,6 +94,12 @@ try {
     mkdirSync(aside, { mode: 0o700 });
     for (const e of current) { renameSync(join(data, e.name), join(aside, e.name)); moved++; }
     for (const n of incoming) { renameSync(join(stage, n), join(data, n)); restored++; }
+    // Finding 1810: the simulator's navmesh is in no backup; what it had computed is still right, so it goes back.
+    for (const w of existsSync(join(aside, 'worlds')) ? readdirSync(join(aside, 'worlds')) : []) {
+      const from = join(aside, 'worlds', w, 'peer-userdata', 'navmesh.db'), to = join(data, 'worlds', w, 'peer-userdata', 'navmesh.db');
+      if (!existsSync(join(data, 'worlds', w)) || !existsSync(from) || existsSync(to)) continue;
+      mkdirSync(join(data, 'worlds', w, 'peer-userdata'), { recursive: true }); renameSync(from, to);
+    }
   }
 } catch (err) {
   // Before the first move nothing in the data dir has changed. After it, say exactly where things are.

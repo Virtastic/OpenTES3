@@ -12,6 +12,9 @@
 // Usage (hourly cron, inside the container or on the host):
 //   node server/tools/backup-sqlite.mjs --data /data --out /data/backups \
 //        [--keep 48] [--ship 'rclone copy {} offsite:openmw-backups/']
+// Finding 1810: navmesh.db and the simulator's log are left out. The navmesh was 97 % of the databases' size, and the
+// simulator does not wait for a lock: a write that meets the backup's makes it stop keeping new tiles until it is
+// started again. It computes what is missing.
 // `{}` in --ship is replaced by the archive path. Exit nonzero = no good backup this hour.
 //
 // OT3-397: is the newest archive OFF the box recent enough?
@@ -70,6 +73,8 @@ function walk(dir) {
     const p = join(dir, e.name);
     if (e.isSymbolicLink()) { console.warn(`skipped symlink ${relative(data, p)}`); continue; }
     if (!e.isDirectory() && !e.isFile()) continue;
+    // Finding 1810: what the simulator can make again, and its log.
+    if (e.isFile() && (e.name === 'navmesh.db' || /^openmw[.]log([.]1)?$/.test(e.name))) continue;
     // pre-restore-*: the data a restore moved aside (tools/restore-sqlite.mjs); .restore-*: its staging dir.
     if (e.isDirectory()) { if (e.name !== 'gamedata' && resolve(p) !== out && !(dir === data && /^(pre-restore-|[.]restore-)/.test(e.name))) found.push(...walk(p)); }
     else if (!/[.](db|sqlite)-(wal|shm|journal)$/.test(e.name) && e.name !== 'backup-status.json' && e.name !== 'erasures.jsonl') found.push(p); // OT3-396: shipped on its own

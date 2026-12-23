@@ -796,7 +796,7 @@ Hourly cron on the host (installed manually, one-time). `tools/backup-sqlite.mjs
 `VACUUM INTO` snapshot of every `.db` and `.sqlite` (social.sqlite) under the data dir while the server keeps writing
 (one transaction-consistent image per store, no SIGUSR1 needed), checks each copy with
 `PRAGMA integrity_check`, copies the other files (chat logs, JSON stores) as-is, skips
-`gamedata/`, and tars the set into `data/backups/sqlite-<time>.tar.gz`, keeping the newest
+`gamedata/` and what the simulator can make again (`navmesh.db`, its `openmw.log`), and tars the set into `data/backups/sqlite-<time>.tar.gz`, keeping the newest
 48. `--ship` runs your own command on the archive to move it off the box; its credentials
 stay in your rclone/aws config, never in this repo. The container is `openmw-web` for the
 self-hosting `docker-compose.yml`:
