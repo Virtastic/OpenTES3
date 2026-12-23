@@ -49,7 +49,9 @@ export const LEGS = [
     // Where chargen_shipdoor puts a new character (Morrowind.esm): live, 39 to 60 pipelines were made in one frame there.
     { name: 'ship-door', drive: 'offShip', yaw: 45 },
   ] },
-  { id: '2-tour', camera: 'fargoth', stops: [
+  // OT3-1253: with ?wind=1 a plant's vertex carries one number more, so its pipelines are others. The first leg keeps the
+  // page as it ships, this one bends the plants: whichever way the maintainer answers, both sorts are in the list.
+  { id: '2-tour', query: '&wind=1', camera: 'fargoth', stops: [
     { ...STREET, name: 'seyda-noon', hour: noon, weather: WEATHER.clear, acts: ['windows', 'torch', 'weapon', 'spell'],
       sky: [['Bitter Coast Region', WEATHER.clear], ['Ascadian Isles Region', WEATHER.clear], ['West Gash Region', WEATHER.clear],
         ['Ashlands Region', WEATHER.ash], ['Hirstaang Forest Region', WEATHER.snow], ['Moesring Mountains Region', WEATHER.blizzard], ['Felsaad Coast Region', WEATHER.clear]] },
