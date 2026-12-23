@@ -17,6 +17,8 @@
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: that he joins A's fight, those numbers, and that he finds his way down the
 // reception area to A. If he uses nothing the run says "nothing was tested".
 // If he only drinks, or only shoots, it says so and the count still has to be right for what he used.
+// FOUND BY IT on 60271e3a (2026-12-23): finding 2104 (A is alone, so the courtyard is let go behind them and he lost his row at the first door)
+// and 2105 (the scamp is A's private enemy, and he stood by). Both need the peer image that has them.
 // SEAMS: the 400 gold is a script's AddItem, his things are given by hook and moved by the share: hooks, the scamp is
 // placed as a script's PlaceAtPC is (scriptspawn:), A's health.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Peer (server and Lua) with finding 751. About 9

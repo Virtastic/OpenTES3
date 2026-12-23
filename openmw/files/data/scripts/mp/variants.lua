@@ -143,6 +143,55 @@ local function unregisterReaders(obj)
     if mp.setVariantOf and obj then pcall(mp.setVariantOf, obj, nil) end
 end
 
+-- Finding 2104: A COPY ON ITS WAY THROUGH A DOOR. A companion crosses with its leader's body, a frame or more after the leader; alone in
+-- the place, the leader's step has the server let it go at once, and the copies of a place not held here are torn down (tick below).
+-- His body, in the air at count 0, got away from its row: nobody's companion, a public body in the next room, given up by the server
+-- two minutes later. So for the grace of finding 068 (actors.lua departing) who follows somebody, or is in the air, is waited for.
+local leaving = {} -- cellKey -> { epoch, untilT }: places let go a moment ago
+local clock = 0 -- variants.tick's now
+local FILE_GRACE = 3 -- s: a cell state asked for before he came does not name him; the server's word on him (VariantRehome) is on its way
+function variants.cellLeft(cellKey, epoch, untilT)
+    for k, d in pairs(leaving) do if clock > d.untilT then leaving[k] = nil end end
+    leaving[cellKey] = { epoch = epoch, untilT = untilT }
+end
+
+local function inTheAir(obj) -- alive at count 0: the engine's teleport has not landed (bodyGone above)
+    local ok, air = pcall(function() return obj:isValid() and obj.count == 0 end)
+    return ok and air == true
+end
+
+-- OT3-271: it walked out (an escort through a door or over a border). Said once per crossing, for the place it left; re-filed under the
+-- new cell at once (same slot until VariantRehome).
+local function crossOver(v, here, epoch)
+    local from = v.cellKey
+    v.leftTo = here
+    local pos = v.obj.position
+    local okR, rz = pcall(function() return v.obj.rotation:getYaw() end)
+    mp.sendEvent('ActorCellChange', { cellKey = from, epoch = epoch, ref = v.orig, vphase = v.phase,
+        toCellKey = here, x = pos.x, y = pos.y, z = pos.z, rotZ = okR and rz or 0 })
+    print(string.format('[mp] variant %s|%s left %s for %s', v.refKey, v.phase, from, tostring(here)))
+    local slot, cell = slotOf(v.refKey, v.phase), byCell[from]
+    if cell then
+        cell[slot] = nil
+        if next(cell) == nil then byCell[from] = nil end
+    end
+    v.cellKey = here
+    v.from = v.from or from
+    v.fileT = clock + FILE_GRACE
+    byCell[here] = byCell[here] or {}
+    byCell[here][slot] = v
+end
+
+-- Its place is not held here. -> true: leave the body alone; and where it is, when that is another place.
+local function travels(v, now)
+    local d = leaving[v.cellKey]
+    if not d or now > d.untilT then return v.landT ~= nil and now <= v.landT end -- there, and the place is not given yet
+    if not valid(v.obj) then return inTheAir(v.obj) end
+    local here = shared.cellKeyOf(v.obj.cell)
+    if here and here ~= v.cellKey and valid(v.orig) then return true, here, d end
+    return v.follow ~= nil
+end
+
 -- The body goes; the row may stay (pending) when the server still wants it.
 local function removeBody(v, why)
     if v.obj then
@@ -151,6 +200,8 @@ local function removeBody(v, why)
         if valid(v.obj) then
             pcall(mp.setRefPhases, v.obj, {})
             retry.remove(v.obj)
+        elseif why == 'cell no longer held here' and inTheAir(v.obj) then
+            retry.remove(v.obj) -- finding 2104: refused now, done when it has landed
         end
         print(string.format('[mp] variant %s|%s torn down (%s)', v.refKey, v.phase, tostring(why)))
     end
@@ -429,7 +480,11 @@ function variants.applyCellState(cellKey, rows)
     end
     local cell = byCell[cellKey] or {}
     for slot, v in pairs(cell) do
-        if not want[slot] then retire(v, 'not in the cell state') end
+        if not want[slot] then
+            if v.fileT and clock <= v.fileT then v.unnamed = true else retire(v, 'not in the cell state') end -- finding 2104
+        else
+            v.unnamed = nil
+        end
     end
     for slot, r in pairs(want) do
         local v = (byCell[cellKey] or {})[slot]
@@ -491,7 +546,7 @@ function variants.rehome(data)
     byCell[v.cellKey] = byCell[v.cellKey] or {}
     byCell[v.cellKey][slotOf(v.refKey, v.phase)] = v
     if valid(v.obj) then pcall(mp.setRefPhases, v.obj, { v.phase }) end
-    v.tracked = {}
+    v.tracked, v.fileT, v.unnamed = {}, nil, nil
     print(string.format('[mp] variant %s re-homed to %s as %s', v.refKey, v.cellKey, v.phase))
 end
 
@@ -643,23 +698,7 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
         if (v.state == 'ready' or v.state == 'dead') and valid(v.obj) and valid(v.orig) then
             local here = shared.cellKeyOf(v.obj.cell)
             if here ~= cellKey then
-                -- OT3-271: it walked out (an escort through a door or over a border). Said once per
-                -- crossing; re-filed under the new cell at once (same slot until VariantRehome).
-                if here and v.leftTo ~= here then
-                    v.leftTo = here
-                    local pos = v.obj.position
-                    local okR, rz = pcall(function() return v.obj.rotation:getYaw() end)
-                    mp.sendEvent('ActorCellChange', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
-                        toCellKey = here, x = pos.x, y = pos.y, z = pos.z, rotZ = okR and rz or 0 })
-                    print(string.format('[mp] variant %s|%s left %s for %s', v.refKey, v.phase, cellKey, tostring(here)))
-                    local slot = slotOf(v.refKey, v.phase)
-                    cell[slot] = nil
-                    if next(cell) == nil then byCell[cellKey] = nil end
-                    v.cellKey = here
-                    v.from = v.from or cellKey
-                    byCell[here] = byCell[here] or {}
-                    byCell[here][slot] = v
-                end
+                if here and v.leftTo ~= here then crossOver(v, here, epoch) end
             else
                 v.leftTo = nil
                 local t = v.tracked
@@ -782,14 +821,20 @@ end
 -- ------------------------------------------------------------------ tick
 
 function variants.tick(now)
+    clock = now
     if not next(byCell) then return end
+    local over -- finding 2104: re-filed after the walk over the tables
     for _, cell in pairs(byCell) do
         for _, v in pairs(cell) do
             if v.state ~= 'pending' and bodyGone(v, now) then
                 removeBody(v, 'body gone') -- removed by the engine (cell reset): stand it up again
             end
             if v.state ~= 'pending' and deps and deps.isHolderOf and not deps.isHolderOf(v.cellKey) then
-                removeBody(v, 'cell no longer held here') -- the holder of the cell stands it up
+                local stays, here, d = travels(v, now)
+                if here then over = over or {}; over[#over + 1] = { v = v, here = here, d = d } end
+                if not stays then removeBody(v, 'cell no longer held here') end -- the holder of the cell stands it up
+            else
+                v.landT = nil
             end
             if v.state == 'pending' then
                 if now >= (v.nextTry or 0) then trySpawn(v, now) end
@@ -814,7 +859,12 @@ function variants.tick(now)
                 if valid(v.obj) then startFight(v, now) end
             end
             if v.state == 'ready' and valid(v.obj) and valid(v.orig) then usedUp(v, now) end -- finding 751
+            if v.unnamed and now > v.fileT then retire(v, 'not in the cell state') end
         end
+    end
+    for _, o in ipairs(over or {}) do
+        if o.v.leftTo ~= o.here or o.v.cellKey ~= o.here then crossOver(o.v, o.here, o.d.epoch) end
+        o.v.landT = o.d.untilT
     end
 end
 
@@ -829,7 +879,7 @@ function variants.reset()
             if v.obj then pcall(mp.setRefPhases, v.obj, {}); unregisterReaders(v.obj) end
         end
     end
-    byCell, byObj = {}, {}
+    byCell, byObj, leaving = {}, {}, {}
 end
 
 return variants

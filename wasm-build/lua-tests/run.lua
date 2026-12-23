@@ -37203,6 +37203,162 @@ for _, order in ipairs({ 'the next cell was held already', 'the next cell is gra
 end
 
 
+-- Finding 2104: A HIRED COMPANION OF A PLAYER WHO IS ALONE WAS LOST AT THE FIRST DOOR. He is the player's own copy (variants.lua);
+-- nobody else is in the place, so the simulator lets it go as the player's body walks out, and the copies of a place that is not
+-- held were torn down: his was in the middle of the same door. The body went on without its row: a public one, and nobody's.
+print('finding 2104 -- a companion\'s copy comes through the door when its place is let go behind it')
+do
+  local HOME, HALL = 'mournhold, royal palace: courtyard', 'mournhold, royal palace: reception area'
+  local home = { isExterior = false, name = 'Mournhold, Royal Palace: Courtyard' }
+  local hall = { isExterior = false, name = 'Mournhold, Royal Palace: Reception Area' }
+  local street = { isExterior = true, gridX = 3, gridY = 4 }
+  local function stage(refs)
+    fresh()
+    for _, m in ipairs({ 'scripts.mp.actors', 'scripts.mp.variants', 'scripts.mp.retry' }) do package.loaded[m] = nil end
+    local env = stubs.install({ system = true })
+    local W = package.loaded['openmw.world']
+    env.types.Player.objectIsInstance = function() return false end
+    env.types.NPC.objectIsInstance = function() return false end
+    env.types.Actor.objectIsInstance = function() return true end
+    env.types.Actor.inventory = function() return { getAll = function() return {} end } end
+    env.types.Actor.getEquipment = function() return {} end
+    env.types.Actor.isDead = function() return false end
+    package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+    env.mp.sendActorMoveBatch = function() end
+    local s = { env = env, tags = {}, gone = {}, made = {}, now = 10, n = 0 }
+    env.mp.refPhases = function(o) return s.tags[o.id] or {} end
+    env.mp.setRefPhases = function(o, keys) s.tags[o.id] = #keys > 0 and keys or nil end
+    local function body(id, rid, extra)
+      local o = { id = id, recordId = rid, count = 1, cell = home, position = { x = 1, y = 2, z = 3 }, heard = {},
+        rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+      for k, v in pairs(extra or {}) do o[k] = v end
+      function o:isValid() return not s.gone[self.id] end
+      function o:addScript() end
+      function o:sendEvent(name, data) self.heard[#self.heard + 1] = { name = name, data = data } end
+      function o:teleport() end
+      function o:remove() if self.count == 0 then error("Can't remove 0 of 0 items") end; s.gone[self.id] = true end
+      return o
+    end
+    local origs = {}
+    for i, rid in ipairs(refs) do origs[i] = body('orig' .. i, rid, { contentFile = 'tribunal.esm', index = i }) end
+    env.core.getFormId = function(_, index) return index end
+    env.core.getRealTime = function() return s.now end
+    W.getObjectByFormId = function(i) return origs[i] end
+    W.createObject = function(rid) s.n = s.n + 1; local o = body('copy' .. s.n, rid); s.made[#s.made + 1] = o; return o end
+    W.activeActors = {}
+    s.leader = body('avatar5', 'a player')
+    s.actors = require('scripts.mp.actors')
+    s.variants = require('scripts.mp.variants')
+    s.actors.init({ ownIdFn = function() return 1 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      isMpPuppetFn = function() return false end, ownCellKeyFn = function() return nil end,
+      playerObjOf = function(id) return id == 5 and s.leader or nil end })
+    function s.tick(dt) s.now = s.now + (dt or 0.05); s.actors.tick(s.now) end
+    function s.sent(name)
+      local out = {}
+      for _, e in ipairs(env.calls.events) do if e.name == name then out[#out + 1] = e.body end end
+      return out
+    end
+    function s.followers()
+      local n = 0
+      for _, f in pairs(s.actors.followersOf(5)) do if f.obj:isValid() then n = n + 1 end end
+      return n
+    end
+    s.actors.handlers.MP_ActorAuthorityGrant({ cellKey = HOME, epoch = 3 })
+    local rows = {}
+    for i in ipairs(refs) do rows[i] = { ref = 'c:' .. i .. ':1', phase = 'K', follow = 5 } end
+    s.variants.applyCellState(HOME, rows)
+    s.tick(); s.tick(); s.tick(0.6); s.tick()
+    return s
+  end
+  local rowsOf = function(s, key) return s.variants.dump(key) end
+
+  local s = stage({ 'calvus horatius' })
+  local calvus = s.made[1]
+  check('2104: he follows', rowsOf(s, HOME) == HOME .. ': c:1:1|K=ready' and s.followers() == 1, rowsOf(s, HOME))
+  -- The order of the log of 2026-12-23: the leader lands, the old place goes, the next is given, he is in the air for a frame.
+  local function leave(st) st.actors.handlers.MP_ActorAuthorityRevoke({ cellKey = HOME }) end
+  local function given(st, e) st.actors.handlers.MP_ActorAuthorityGrant({ cellKey = HALL, epoch = e or 4 }) end
+  leave(s); given(s)
+  calvus.count = 0
+  s.tick()
+  calvus.count, calvus.cell, calvus.position = 1, hall, { x = -254, y = -220, z = -383 }
+  s.tick(); s.tick()
+  local said = s.sent('ActorCellChange')
+  check('2104: he is still the player\'s own copy, in the next room', s.variants.isVariant(calvus) and rowsOf(s, HALL) == HALL .. ': c:1:1|K=ready'
+    and s.n == 1 and not s.gone.copy1, rowsOf(s, HALL) .. ' / ' .. rowsOf(s, HOME) .. ' made ' .. s.n)
+  check('2104: his crossing is said once, for the place he left, under its last epoch', #said == 1 and said[1].cellKey == HOME and said[1].epoch == 3
+    and said[1].toCellKey == HALL and said[1].vphase == 'K' and said[1].x == -254, #said)
+  check('2104: nobody asks a public name for him', #s.sent('ObjectSpawnRequest') == 0, #s.sent('ObjectSpawnRequest'))
+  s.variants.rehome({ ref = 'c:1:1', phase = 'K', toCellKey = HALL, toPhase = 'J' })
+  s.variants.applyCellState(HALL, { { ref = 'c:1:1', phase = 'J', follow = 5, from = HOME } })
+  s.tick(6)
+  check('2104: ...and he stays it when the server has filed him there', rowsOf(s, HALL) == HALL .. ': c:1:1|J=ready' and s.n == 1
+    and s.tags.copy1 and s.tags.copy1[1] == 'J' and s.followers() == 1, rowsOf(s, HALL))
+  -- And through the next door, back again at once.
+  s.actors.handlers.MP_ActorAuthorityRevoke({ cellKey = HALL })
+  s.actors.handlers.MP_ActorAuthorityGrant({ cellKey = HOME, epoch = 5 })
+  calvus.cell = home
+  s.tick()
+  said = s.sent('ActorCellChange')
+  check('2104: the second door is as good as the first', #said == 2 and said[2].cellKey == HALL and said[2].epoch == 4 and said[2].vphase == 'J'
+    and said[2].toCellKey == HOME and s.variants.isVariant(calvus), #said)
+
+  -- He is there before the old place goes.
+  s = stage({ 'calvus horatius' }); calvus = s.made[1]
+  given(s); calvus.cell = hall
+  s.tick(); leave(s); s.tick(); s.tick(6)
+  check('2104: arrived first, let go afterwards: once, and still his own', #s.sent('ActorCellChange') == 1 and s.variants.isVariant(calvus) and s.n == 1, #s.sent('ActorCellChange'))
+  s = stage({ 'calvus horatius' }); calvus = s.made[1]
+  given(s); calvus.cell = hall
+  leave(s); s.tick(); s.tick()
+  check('2104: both in the same frame', #s.sent('ActorCellChange') == 1 and s.variants.isVariant(calvus) and s.n == 1, #s.sent('ActorCellChange'))
+
+  -- The next place is given late, or never.
+  s = stage({ 'calvus horatius' }); calvus = s.made[1]
+  leave(s); calvus.cell = street
+  s.tick(); s.tick(2)
+  check('2104: a place nobody holds yet: he waits there with his row', s.variants.isVariant(calvus) and s.n == 1 and rowsOf(s, '3,4') == '3,4: c:1:1|K=ready', rowsOf(s, '3,4'))
+  s.tick(6)
+  check('2104: ...and is taken away when nobody takes it', s.gone.copy1 == true and not s.variants.isVariant(calvus))
+
+  -- Two of them, one carried a second later than the other.
+  s = stage({ 'calvus horatius', 'pack rat' })
+  leave(s); given(s)
+  s.made[1].cell = hall
+  s.tick(); s.tick(1)
+  s.made[2].cell = hall
+  s.tick(); s.tick()
+  check('2104: two companions', #s.sent('ActorCellChange') == 2 and s.variants.isVariant(s.made[1]) and s.variants.isVariant(s.made[2]) and s.n == 2, #s.sent('ActorCellChange'))
+
+  -- Told to wait as the player goes: he stays, and his body goes with the place, as anybody's in a place nobody is in.
+  s = stage({ 'calvus horatius' })
+  s.variants.applyCellState(HOME, { { ref = 'c:1:1', phase = 'K' } })
+  leave(s); given(s); s.tick()
+  check('2104: who waits is no traveller', s.gone.copy1 == true and #s.sent('ActorCellChange') == 0)
+  -- ...told so while he is in the door: he arrives, and the server decides.
+  s = stage({ 'calvus horatius' }); calvus = s.made[1]
+  calvus.count = 0
+  s.variants.applyCellState(HOME, { { ref = 'c:1:1', phase = 'K' } })
+  leave(s); given(s); s.tick()
+  calvus.count, calvus.cell = 1, hall
+  s.tick()
+  check('2104: told to wait in the middle of the door: still nobody\'s public body', #s.sent('ActorCellChange') == 1 and s.variants.isVariant(calvus) and #s.sent('ObjectSpawnRequest') == 0)
+
+  -- Left behind (a Recall): gone after the grace. In the air when the time is up: gone too, not loose.
+  s = stage({ 'calvus horatius' })
+  leave(s); s.tick(); s.tick(2)
+  local waited = not s.gone.copy1
+  s.tick(6)
+  check('2104: left behind, he goes with the place after the grace', waited and s.gone.copy1 == true and rowsOf(s, HOME) == HOME .. ': c:1:1|K=pending', rowsOf(s, HOME))
+  s = stage({ 'calvus horatius' }); calvus = s.made[1]
+  s.variants.applyCellState(HOME, { { ref = 'c:1:1', phase = 'K', follow = 5 } })
+  leave(s); s.tick(4.9); calvus.count = 0; s.tick(0.3)
+  calvus.count, calvus.cell = 1, hall
+  s.tick(1.1); require('scripts.mp.retry').tick(s.now); s.tick()
+  check('2104: no body gets away from its row', s.gone.copy1 == true or s.variants.isVariant(calvus))
+end
+
+
 -- OT3-1063 (finding 084): an avatar's summons cross a door with it on the peer.
 print('OT3-1063 finding 084 -- a player\'s summons come through the door with their avatar')
 do
@@ -37470,6 +37626,7 @@ do
     g:find('avatarPhase[data.id] = nil\n        avatarOwn[data.id] = nil', 1, true) ~= nil)
   -- Finding 704: the server names a list when a world's private spawns stand under several keys.
   local env = { type = type, ipairs = ipairs, string = string, pcall = pcall, tags = {}, av = { pvpAble = {} },
+    actors = { tagDuelCompanions = function() end },
     puppets = { [7] = { obj = { isValid = function() return true end } } } }
   env.mp = { isSystem = function() return true end, setRefPhases = function(_, keys) env.tags = keys end }
   local src = 'local avatarPhase, avatarOwn = { [7] = "k1" }, {}\nlocal function applyAvatarPhase(id)' .. apply
@@ -37577,8 +37734,26 @@ do
   check('finding 976: the key goes with the duel', of('quest') == 'kA', of('quest'))
   tag({ ['1'] = true }); follows[1] = {}; tag({ ['1'] = true })
   check('finding 976: ...and with the companion who leaves', of('quest') == 'kA', of('quest'))
+  -- Finding 2105: the enemy only its leader has (an assassin in the night, a script's ambush) stands under the leader's `own:` key.
+  tags = { quest = { 'kA' }, plain = {}, other = { 'kC' }, pet = { 'own:c1' } }
+  follows = { [1] = { a = { obj = body('quest') }, b = { obj = body('plain') }, d = { obj = body('pet') } }, [3] = { c = { obj = body('other') } } }
+  tag({}, { [1] = { 'own:c1' } })
+  check('finding 2105: a companion meets the private enemy of its leader', of('quest') == 'kA own:c1', of('quest'))
+  check('finding 2105: ...one in every version meets it already', of('plain') == '', of('plain'))
+  check('finding 2105: ...a stranger\'s companion does not', of('other') == 'kC', of('other'))
+  check('finding 2105: ...it is still streamed to its own world', actors.actorTagId(ps, {}, body('quest'), 20) == 3)
+  tag({ ['1'] = true, ['3'] = true }, { [1] = { 'own:c1' }, [3] = { 'own:c3' } })
+  check('finding 2105: with a duel, and beside a stranger who has an enemy of their own', of('quest') == 'kA pvp own:c1' and of('other') == 'kC pvp own:c3', of('quest') .. ' | ' .. of('other'))
+  tag({}, { [3] = { 'own:c3' } })
+  check('finding 2105: the key goes with the enemy', of('quest') == 'kA' and of('other') == 'kC own:c3', of('quest') .. ' | ' .. of('other'))
+  check('finding 2105: ...but a key that was its own stays', of('pet') == 'own:c1', of('pet'))
+  mp.summonerOf = function() return body('quest') end
+  tag({}, { [1] = { 'own:c1' } })
+  local inherited = actors.inheritSpawnerPhases({ id = 'summon', recordId = 'skeleton' }, 30)
+  check('finding 2105: what the companion summons is not taken for a private spawn', inherited ~= nil and table.concat(inherited, ' ') == 'kA', inherited and table.concat(inherited, ' '))
+  mp.summonerOf = nil
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
-  check('finding 976: global.lua keeps it up', gl:find('actors.tagDuelCompanions(av.pvpAble)', 1, true) ~= nil)
+  check('finding 976: global.lua keeps it up', gl:find('actors.tagDuelCompanions(av.pvpAble, avatarOwn)', 1, true) ~= nil)
   package.loaded['scripts.mp.actors'] = nil
 end
 

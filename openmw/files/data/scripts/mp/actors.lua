@@ -788,8 +788,10 @@ local function spawnerPhases(obj)
     local ok, keys = pcall(mp.refPhases, master)
     if not ok then return false end -- a summoner no longer resolvable: keep what the summon has
     if type(keys) ~= 'table' or #keys == 0 then return true, nil end
+    -- Finding 2105: a key lent to a companion for its leader's private enemy would make its summon a private spawn at the server.
+    local given = actors.lentKeys and actors.lentKeys(master) or {}
     local sorted = {}
-    for i, k in ipairs(keys) do sorted[i] = k end
+    for _, k in ipairs(keys) do if not (given[k] and k:sub(1, 4) == 'own:') then sorted[#sorted + 1] = k end end
     table.sort(sorted)
     return true, sorted, master
 end
@@ -1750,6 +1752,7 @@ actors.handlers.MP_ActorAuthorityRevoke = function(data)
     local was = held[cellKey]
     held[cellKey] = nil
     actors.departing[cellKey] = { epoch = was.epoch, actors = was.actors, untilT = core.getRealTime() + actors.DEPART_GRACE_S }
+    variants.cellLeft(cellKey, was.epoch, core.getRealTime() + actors.DEPART_GRACE_S) -- finding 2104
     -- The peer walked its avatar out of a cell it still occupies via another anchor; the
     -- server re-grants at once (there is nobody else to hand it to). Attach in the gap.
     attachActorPuppets(cellKey)
@@ -2881,39 +2884,43 @@ end
 -- version of the place only had none, so it and the opponent walked through each other's blows. `able`
 -- = avatars.lua pvpAble, {[player id string] = true}. Again each second: a cell's tags are set whole
 -- (objects.lua applyPhaseRefs), and companions come and go. An untagged one meets everybody already.
-local duelTagged = {} -- obj.id -> the actor
-function actors.tagDuelCompanions(able)
+-- Finding 2105: AND THE ENEMY ONLY ITS LEADER HAS IS THE COMPANION'S TOO. An assassin in the night, a script's ambush stand under
+-- `own:<world>` (finding 120), which the leader's body carries while one lives; the companion stood by and watched. `owns` =
+-- global.lua avatarOwn, {[player id] = {keys}}. Only its own leader's: a stranger's private enemy it still never meets.
+local lent = {} -- obj.id -> { obj, keys = { [key] = true } }: what was added here, and nothing that was the body's own
+function actors.tagDuelCompanions(able, owns)
     if not (mp.isSystem() and mp.refPhases and mp.setRefPhases) then return end
-    if next(able) == nil and next(duelTagged) == nil then return end
+    owns = owns or {}
+    if next(able) == nil and next(owns) == nil and next(lent) == nil then return end
     local now = {}
-    for pid in pairs(able) do
-        for _, f in pairs(actors.followersOf(tonumber(pid))) do
-            pcall(function()
-                if not f.obj:isValid() then return end
-                local keys, out = mp.refPhases(f.obj), {}
-                if type(keys) ~= 'table' or #keys == 0 then return end
-                now[f.obj.id] = f.obj
-                for _, k in ipairs(keys) do
-                    if k == 'pvp' then return end
-                    out[#out + 1] = k
-                end
-                out[#out + 1] = 'pvp'
-                mp.setRefPhases(f.obj, out)
-            end)
-        end
+    local function tag(obj, add)
+        pcall(function()
+            if not obj:isValid() then return end
+            local keys, had, out, has = mp.refPhases(obj), lent[obj.id] and lent[obj.id].keys or {}, {}, {}
+            if type(keys) ~= 'table' or #keys == 0 then return end
+            for _, k in ipairs(keys) do if not had[k] then out[#out + 1] = k; has[k] = true end end
+            if #out == 0 then return end
+            local given
+            for _, k in ipairs(add) do
+                if not has[k] then out[#out + 1] = k; given = given or {}; given[k] = true end
+            end
+            if given then now[obj.id] = { obj = obj, keys = given } end
+            if table.concat(out, ' ') ~= table.concat(keys, ' ') then mp.setRefPhases(obj, out) end
+        end)
     end
-    for id, obj in pairs(duelTagged) do
-        if not now[id] then
-            pcall(function()
-                if not obj:isValid() then return end
-                local out = {}
-                for _, k in ipairs(mp.refPhases(obj)) do if k ~= 'pvp' then out[#out + 1] = k end end
-                mp.setRefPhases(obj, out)
-            end)
-        end
+    local leaders = {}
+    for pid in pairs(able) do leaders[tonumber(pid) or pid] = true end
+    for pid in pairs(owns) do leaders[tonumber(pid) or pid] = true end
+    for pid in pairs(leaders) do
+        local add = able[string.format('%.0f', pid)] and { 'pvp' } or {}
+        for _, k in ipairs(owns[pid] or {}) do add[#add + 1] = k end
+        for _, f in pairs(actors.followersOf(pid)) do tag(f.obj, add) end
     end
-    duelTagged = now
+    for id, l in pairs(lent) do if not now[id] then tag(l.obj, {}) end end
+    lent = now
 end
+
+function actors.lentKeys(obj) return lent[obj.id] and lent[obj.id].keys end
 
 -- OT3-1063 (finding 200): object id -> the player id each tracked companion follows or escorts.
 function actors.followerLeaders()

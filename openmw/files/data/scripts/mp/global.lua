@@ -2561,6 +2561,7 @@ local eventHandlers = {
         end
         avatarOwn[data.id] = #own > 0 and own or nil
         applyAvatarPhase(data.id)
+        actors.tagDuelCompanions(av.pvpAble, avatarOwn) -- finding 2105: with its leader, not a second later
     end,
 
     MP_AvatarResurrect = function(data)
@@ -5270,7 +5271,7 @@ return guard.script({
                 tickStep('actors.tick', function() actors.tick(now) end)
                 if now - (av.duelTagsAt or 0) >= 1 then -- finding 976
                     av.duelTagsAt = now
-                    tickStep('actors.tagDuelCompanions', function() actors.tagDuelCompanions(av.pvpAble) end)
+                    tickStep('actors.tagDuelCompanions', function() actors.tagDuelCompanions(av.pvpAble, avatarOwn) end)
                 end
                 if peer then
                     tickStep('actors.knockoutTick', actors.knockoutTick) -- OT3-451: OnKnockout for the fighters only

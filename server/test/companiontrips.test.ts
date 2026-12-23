@@ -42,6 +42,28 @@ async function relog(t: { after(fn: () => unknown): void }, w: GroupWorld, f: Fr
   f.id = f.me.id;
 }
 
+// Finding 2104: the simulator says it a moment after the place was taken from it, since its leader was the only one in there.
+test('alone through a door: the companion the simulator reports after the old place was let go is still its owner\'s', async (t) => {
+  const w = await groupWorld(t, {}, REFS);
+  const a = await w.join('Avis');
+  await settle(300);
+  assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  await w.walk(a, HALL);
+  await carried(w, CELL, HALL);
+  await holds(w, HALL);
+  const epoch = w.server.world['authority'].currentEpoch(HALL)!, K = live(w, HALL)[0]!.phase;
+  await w.walk(a, AWAY_HALL);
+  await holds(w, AWAY_HALL); // the peer's body went with its leader: nobody is in HALL
+  assert.equal(w.server.world.holderOf(HALL), undefined, 'the old place is let go');
+  w.peer.sendEvent('ActorCellChange', { cellKey: HALL, epoch, ref: contentRef(50), vphase: K, toCellKey: AWAY_HALL, ...spot(AWAY_HALL), rotZ: 0 });
+  await until(() => live(w, AWAY_HALL).length === 1, 'he is on record in the next room');
+  await settle(2300);
+  assert.equal(live(w, AWAY_HALL)[0]!.follow, a.id, 'he follows his own player');
+  assert.equal(live(w, HALL).length, 0, 'nobody is left behind');
+  assert.equal(tag(w, a, AWAY_HALL), live(w, AWAY_HALL)[0]!.phase, 'who sees him');
+});
+
 const TRIPS = [
   { by: 'silt strider', from: CELL, to: '-3,6' },
   { by: 'boat', from: CELL, to: '20,-10' },
