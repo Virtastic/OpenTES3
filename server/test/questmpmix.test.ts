@@ -61,6 +61,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       { storyKills: { [`npc${TARGET}`]: [{ quest: 'mt_writ', index: 90, source: 'script:bill_mt_writ' } as { quest: string; index: number }] },
         tables: { ...(TABLE ? { 'phase-refs.json': { [CELL]: Object.fromEntries([...NPCS, HOST].map((i) => [`c:${i}:0`, { id: `npc${i}`, ops: HIDDEN.has(i) ? ['disable', 'enable'] : ['disable'] }])) } } : {}), 'script-classes.json': { bill_mt_writ: { run: 'client' } }, 'client-local-refs.json': { [CELL]: { [`c:${TARGET}:0`]: 'bill_mt_writ' } }, 'actor-homes.json': { [CELL]: Object.fromEntries(NPCS.map((i) => [`c:${i}:0`, 1])) } },
         config: { sharing: { scriptClasses: CLASSES }, limits: { harness: true, maxConnsPerIp: 64, loginPerMinPerIp: 10_000 } }, ...(dataDir ? { dataDir, peerName: `simpeer-${++runs}` } : {}) });
+    w.server.world.peerHolds = () => true; // the stand-in sends no anchors: without this it is told of no change of the phases (seed 1013)
     const doc = await (w.server.world as unknown as { cells: { get(k: string): Promise<{ enabled?: Record<string, boolean> }> } }).cells.get(CELL);
     for (const i of HIDDEN) (doc.enabled ??= {})[K(i)] = false;
     seen = read = asks = 0;
@@ -182,7 +183,9 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     const came = await w.peer.waitUntil(() => evs(w.peer, 'QuestSpawn').filter((v) => v['forId'] === p.id).length > asked, `the assassin for ${p.name}`, maybe ? 1500 : undefined).then(() => true, (e) => { if (!maybe) throw e; return false; });
     if (!came) return;
     sent.set(n, Date.now());
-    const world = worldOf(n);
+    // Whose world the server sends him into: a leader who has just gone counts as there until its 2 s pass (seed 1049).
+    const phase = String(evs(w.peer, 'QuestSpawn').filter((v) => v['forId'] === p.id).at(-1)!['phase']), world = who.findIndex((q) => phase === `own:${q.charId}`);
+    assert.ok(world === worldOf(n) || (party[0] === world && back.has(world)), `whose world the assassin for ${p.name} is in (${names[world]}): seed ${seed0}, ${log.join(' ')}`);
     w.peer.sendEvent('ObjectSpawnRequest', { ...at, tempId, forId: p.id });
     await w.peer.waitUntil(() => evs(w.peer, 'ObjectSpawnAck').some((v) => v['tempId'] === tempId), 'its name');
     foes.push({ net: evs(w.peer, 'ObjectSpawnAck').find((v) => v['tempId'] === tempId)!['netId'] as number, by: n, world });
@@ -229,6 +232,9 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       // the one everybody sees is asked for a private fight first.
       const v = solo[worldOf(n)]!.get(i)!;
       const copy = () => { const k = phase(n) ?? 'base'; return w.server.world.variants.get(CELL, K(i), k)?.state === 'live' ? k : undefined; };
+      // Whom a quest of theirs set down stands there as their own copy, which the simulator is told of a moment after a login. The one at home is
+      // not in that world: the simulator has nobody to strike before.
+      if (v.x !== undefined && !HIDDEN.has(i)) for (let left = 60; left > 0 && !copy(); left--) await settle(100);
       if (!copy() && !HIDDEN.has(i)) { const how = await w.blow(p, i); assert.ok(how === 'forked' || (friends && how === 'already'), `${p.name}'s blow on npc${i}: ${how}, seed ${seed0}, ${log.join(' ')}`); await settle(60); }
       // They parted from the others in the middle of the fight: it stays with whoever is in its world, and at the server's 2 s pass he
       // stands in theirs again, or the fight itself has come to theirs. Until then he is on no screen of theirs, and the simulator lands no blow: they strike him after it.
