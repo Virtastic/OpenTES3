@@ -17,7 +17,7 @@ const IO = { ...fs, join };
 /** A shared victim stands again after 2 game hours: 4 minutes at the game's 30-fold clock. */
 export const STANDS_AGAIN_MS = 245_000;
 /** What only a dead or stuck browser says: the character is given up, not the plan. */
-const GONE = /Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|tab was killed|net::ERR|Protocol error/i;
+const GONE = /could not be moved from "|Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|tab was killed|net::ERR|Protocol error/i;
 
 /** What a launch says when the picture is not drawn by what the run asked for. A software adapter is the
  *  machine's fault, not a plan's: the run stops at once. A fallback stops it too when no browser has come up

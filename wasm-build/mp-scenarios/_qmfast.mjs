@@ -166,7 +166,7 @@ export class SeatPlay {
 // ---- WHAT A RESULT MEANS ------------------------------------------------------------------------
 
 /** The machine, the browser or the harness, not the game. */
-const INFRA = /Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|never became healthy|ECONN|Protocol error|CDP|tab was killed|journal synced|the peer holds the start cell|net::ERR|no ref to run a script line|stopped by the time box/i;
+const INFRA = /moved from "[^"]*" to "|Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|never became healthy|ECONN|Protocol error|CDP|tab was killed|journal synced|the peer holds the start cell|net::ERR|no ref to run a script line|stopped by the time box/i;
 export const isRunnerFault = (row) => !!row?.blocked && (/^runner:/.test(row.why ?? '') || INFRA.test(row.why ?? ''));
 
 // ---- A BROWSER THAT LEFT WEBGPU: a fault of the picture, never of the quest ----------------------

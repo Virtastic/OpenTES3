@@ -91,6 +91,20 @@ test('a browser that dies gives back what it had not finished; the plan it died 
   assert.equal(r.file('a').attempts.length, 1, 'what was finished stays finished');
 });
 
+test('OT3-2599: a character that cannot be moved plays nothing more, and its plan was not played', { skip }, async () => {
+  const { classOf } = await load('_qmfast.mjs');
+  const dir = tmpDir('qm-crew-'), plans = ['a', 'b', 'c'].map((i) => plan(i));
+  const why = 'x could not be moved from "-19,23" to "solstheim, thirsk": no ref took the line (window none)';
+  // bm_meadhall 100 stood at -19,23, and ht_odirniran 10 after it, with the same character.
+  const r = await crew(plans, dir, { seats: 1 }, (c, p) => { if (p.id === 'b') throw new Error(why); });
+  const stuck = r.all.filter((c) => c.played.at(-1)?.startsWith('a') || !c.played.length);
+  assert.ok(stuck.every((c) => !c.played.some((x) => x.startsWith('c'))), 'nobody who stood stuck in b played c');
+  assert.equal(r.file('c').attempts.at(-1).row.verdict, 'played');
+  assert.equal(classOf(plans[1], r.file('b').attempts).cls, 'runner', 'twice at the same step is still no defect of the game');
+  const old = (id: string) => ({ before: [], row: { id, blocked: true, blockedAt: 20, why: 'runner: [x] timeout (90000ms) waiting for: x moved from "-25,19" to "fort frostmoth, imperial cult shrine"' } });
+  assert.equal(classOf(plans[1], [old('b'), old('b')]).cls, 'runner');
+});
+
 test('a pair: both characters play every step, each leads, and nothing moves the other', { skip }, async () => {
   const dir = tmpDir('qm-crew-'), plans = ['a', 'b', 'c', 'd'].map((i) => plan(i));
   const r = await crew(plans, dir, { mode: 'pair', seats: 2 });

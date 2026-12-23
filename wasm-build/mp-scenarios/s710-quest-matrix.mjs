@@ -72,7 +72,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf, hasExpr } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor, questOf } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, seamWhen, viasFor, leaveAhead, matrixPath, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, questOf } from './_qmrun.mjs';
 import { localsOf } from './_mwread.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
@@ -179,15 +179,31 @@ export function loadPlans(ctx) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-/** A content ref of the cell the client stands in, to run a script line on: the plan's door or
- *  object for that cell, outdoors a neighbouring cell's, else a content actor the probe lists there
- *  (OT3-891, _qmrun.mjs viaFor: never a hidden marker, never a leveled spawn). */
-async function viaHere(c, cells) {
-  const here = await cellNow(c);
-  const pick = viaFor(here, cells, JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}'));
-  if (pick) return pick;
-  throw new Error(`no ref to run a script line on in "${here}" (no via in the plans, no content actor in the probe)`);
+/** Run one MWScript line on a ref of the current cell: the first of _qmrun.mjs viasFor (OT3-891:
+ *  never a hidden marker, never a leveled spawn) the hook finds. It says
+ *  "no ref of X" for one switched off for this character (or gone), and the next is asked at once. */
+async function runVia(ctx, c, cells, line, not = null) {
+  const here = await cellNow(c), vias = viasFor(here, cells, JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}'));
+  if (!vias.length && !not) throw new Error(`no ref to run a script line on in "${here}" (no via in the plans, no content actor in the probe)`);
+  c.qmNoRef ??= new Set();
+  const open = vias.filter((v) => !c.qmNoRef.has(`${here}|${v}`) && !not?.includes(v));
+  for (const via of open.length || not ? open : vias) {
+    const said = () => c.logMatches(/mpTestRunScript: /).map((l) => l.toLowerCase()).filter((l) => l.includes(`: ${via} id=`) || l.includes(`no ref of ${via}`));
+    const had = said().length;
+    await c.cmd(`mwscript:${via}:${line}`);
+    let got = [];
+    for (const until = Date.now() + VIA_MS; Date.now() < until && !(got = said().slice(had)).length;) await ctx.sleep(100);
+    if (!got.some((l) => l.includes(`no ref of ${via}`))) return via;
+    c.qmNoRef.add(`${here}|${via}`);
+    ctx.log(`  (${c.name}: no ref of ${via} in "${here}" for this character: the line goes to another)`);
+  }
+  if (not) return null; // the mover has another way
+  return vias.at(-1);
 }
+const MOVE_MS = 10_000; // a move takes 3 s on the busy box
+/** What the page says a character that does not move is doing: a window up, a conversation, its health. */
+const pageSays = async (c) => String(await c.eval('(() => { const s = window.omw.state; return "window " + (s.uiMode || "none") + ", conversation " + (s.dialogueLock || "none") + ", health " + (s.selfStats || "?") + ", restarting " + (s.serverRestarting || "no"); })()').catch((e) => `the page did not answer: ${e.message}`));
+const VIA_MS = 6_000; // the hook looks for 3 s before it says so (global.lua retry.again)
 
 /** Stand at `pos` in cell `key`: a snap inside the same worldspace, else a script move. */
 export async function goTo(ctx, c, cells, key, pos, side = 0) {
@@ -200,13 +216,33 @@ export async function goTo(ctx, c, cells, key, pos, side = 0) {
     await settle(ctx, c, PACE.snap);
     return 'snap';
   }
-  const via = await viaHere(c, cells);
   const line = target.interior ? `Player->PositionCell ${x} ${y} ${z + 10} 0 ${JSON.stringify(target.name)}` : `Player->Position ${x} ${y} ${z + 10} 0`;
-  await c.cmd(`mwscript:${via}:${line}`);
-  // OT3-891: the console is read after the wait, not before the line was sent (2771453d: "console: "
-  // while the client had said "mpTestRunScript: no ref of prisonmarker").
-  await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, 90_000, `${c.name} moved from "${here}" to "${key}"`)
-    .catch((e) => { e.message += ` (mwscript:${via}:${line}; console: ${c.logMatches(/mpTestRunScript|nearestContentRef/).slice(-2).join(' | ')})`; throw e; });
+  // The line runs on something beside the character, and that can be switched off for them (co_9 20 stood
+  // 90 s at the Raven Rock mine, whose door is not built yet). So: another ref after MOVE_MS without a move,
+  // and when none is left, out through the nearest load door (door:enter asks no ref to be on) and on from there.
+  const there = `String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, tried = [], said = [];
+  const within = (expr, ms, what) => c.waitFor(expr, ms, what).then(() => true, () => false);
+  for (let doors = 0; ;) {
+    const via = await runVia(ctx, c, cells, line, tried), last = !via && doors > 0;
+    if (via) tried.push(via);
+    if (via && await within(there, MOVE_MS, `${c.name} moved to "${key}"`)) break;
+    if (await cellNow(c) === key) break; // it was only slow
+    said.push(`${via ? `${via} ran the line` : 'no ref took the line'} (${await pageSays(c)})`);
+    if (last || tried.length > 4) {
+      if (said.some((x) => x.includes('ran the line')) && await within(there, 3 * MOVE_MS, `${c.name} moved to "${key}"`)) break;
+      throw new Error(`${c.name} could not be moved from "${here}" to "${key}": ${said.join('; ')} (${line}; console: ${c.logMatches(/mpTestRunScript|nearestContentRef|door:enter/).slice(-2).join(' | ')})`);
+    }
+    await clearWindows(ctx, c, `before the next way to "${key}"`);
+    if (!via) {
+      doors++;
+      const from = await cellNow(c);
+      await c.cmd('door:enter');
+      await within(`String(window.omw.state.cell||"").toLowerCase() !== ${JSON.stringify(from)}`, MOVE_MS, `${c.name} left "${from}"`);
+      ctx.log(`  (${c.name}: nothing in "${from}" takes the line: out through the nearest load door, now in "${await cellNow(c)}")`);
+      if (await cellNow(c) !== key) tried.length = 0;
+      else { await c.cmd(`snapto:${x},${y},${z + 10}`); break; }
+    }
+  }
   await settle(ctx, c, PACE.move); // the cell's actors arrive in the probe
   return 'move';
 }
@@ -215,7 +251,7 @@ export async function goTo(ctx, c, cells, key, pos, side = 0) {
 async function applySeam(ctx, c, cells, s, step, held = {}) {
   const label = JSON.stringify(s);
   let extra = ''; // what happened on the way (a death during the kill: OT3-889)
-  const runLine = async (line, onRec) => c.cmd(`mwscript:${onRec ?? await viaHere(c, cells)}:${line}`);
+  const runLine = async (line) => runVia(ctx, c, cells, line);
   switch (s.k) {
     case 'journal': {
       // A journal never goes back: a stage this character is already past is met, and the line decides.
@@ -266,6 +302,22 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       break;
     }
     case 'level': await c.cmd(`setlevel:${s.value}`); break;
+    case 'soul': { // Llunela Hleran's greeting counts the strong souls carried: the gems, not her local
+      const gem = 'misc_soulgem_grand', had = await countOf(c, gem);
+      for (let i = 0; i < s.n; i++) await runLine(`Player->AddSoulGem ${JSON.stringify(s.id)} ${JSON.stringify(gem)}`);
+      for (const until = Date.now() + 20_000; Date.now() < until && (await countOf(c, gem)) < had + s.n;) await ctx.sleep(PACE.poll);
+      break;
+    }
+    case 'talk': { // the line that brings a victim out (Athyn Sarethi's greeting: Arsyn Salas and Gragus Lleran)
+      await goTo(ctx, c, cells, s.cell, s.pos);
+      for (const x of await bringNpc(ctx, c, cells, s)) extra += `; ${x}`;
+      if (s.topic) await teachTopic(c, s.topic);
+      let r = await talkTo(ctx, c, s.npc, { side: 0 });
+      if (s.topic) r = await pickTopic(c, s.topic, { allowFail: true });
+      if (!answered(r, s.expectInfo)) throw new Blocked(`seam ${label}: answered by INFO ${r.info}`);
+      await closeAll(c);
+      break;
+    }
     case 'hour': {
       // OT3-888: a local the speaker's script sets from GameHour (sleeperScript's sleeperOn): rest
       // this character's clock there, and the script writes the local the line wants.
@@ -308,6 +360,8 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
             if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
             // A victim only a line of the game brings (the pack rats Rerlas Mon sells): brought the same way.
             if (s.bring) for (let i = k; i < n; i++) await runLine(`PlaceAtPC ${JSON.stringify(s.npc)} 1 256 1`);
+            // One the game hides from the start and no line of the plan's path brings (planner: `hidden`).
+            if (s.hidden && !(await c.eval(standing(s.npc)))) { await runLine(`${JSON.stringify(s.npc)}->Enable`); extra += '; ENABLED by mwscript: (hidden from the start of the game)'; }
             // The probe keeps one row per record (the holder's first body), so only a cell's first kill
             // waits for a standing one; mpTestHit itself picks the nearest living body each time.
             // OT3-933: a body another character killed lies dead until the 2 h shared reset.
@@ -421,12 +475,12 @@ async function bringNpc(ctx, c, cells, step) {
     }
     tried.push(act);
     if (act === 'enable') {
-      await c.cmd(`mwscript:${await viaHere(c, cells)}:${JSON.stringify(step.npc)}->Enable`);
+      await runVia(ctx, c, cells, `${JSON.stringify(step.npc)}->Enable`);
       seams.push(`ENABLE ${step.npc} by mwscript: (not seen; a script or line enables it)`);
     } else if (act === 'fetch') {
       const target = cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) };
       const line = fetchLine(step.npc, target, step.pos);
-      await c.cmd(`mwscript:${await viaHere(c, cells)}:${line}`);
+      await runVia(ctx, c, cells, line);
       seams.push(`FETCH ${step.npc} to ${step.cell} by mwscript: (enabled but not here: moved by a line or a script, or a follower left elsewhere)`);
     } else if (act === 'disabled') {
       throw new Blocked(`${step.npc} is disabled in ${step.cell} for this character (actorProbeOff) and no line of the data enables it`);
@@ -532,10 +586,11 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
       seams.push(`OTHER ENDING of the death of ${step.npc}: ${step.script} wrote ${await stageOf(c, questOf(plan))}, not ${step.stage}`);
       return { seams };
     }
+    const todo = new Set(seamOrder(step.seams)); // what the death's script asks besides the death: once, whatever tries it takes
     for (let again = 0; ; again++) {
       const died0 = deathCount(ctx, c);
       try {
-        await killStep(ctx, c, cells, step, side, seams, died0);
+        await killStep(ctx, c, cells, step, side, seams, died0, todo);
         break;
       } catch (e) {
         if (again >= 1 || !(e.died || diedSince(died0, deathCount(ctx, c)))) {
@@ -560,7 +615,8 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
 
 /** A kill step's trip and blows (OT3-892: split out so a death travels again). Throws Blocked, or
  *  killThroughHolder's error ({ died: true } when the character died). */
-async function killStep(ctx, c, cells, step, side, seams, died0) {
+async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set()) {
+  const apply = async (...when) => { for (const s of [...todo]) if (when.includes(seamWhen(s))) { seams.push(await applySeam(ctx, c, cells, s, step)); todo.delete(s); } };
   const fail = (why) => { throw new Blocked(why); };
   // OT3-910: a follower still beside us (solo: the recruit's cell) is left only once it follows:
   // a hostile there pulls it into a fight, and the package our puppet holds when we leave is the
@@ -569,15 +625,28 @@ async function killStep(ctx, c, cells, step, side, seams, died0) {
     const l = await followerWait(ctx, c, step.follower, 30_000);
     if (!followerReady(l)) seams.push(`FOLLOWER ${step.follower} not following before the trip (${followerNote(l)} after 30 s)`);
   }
+  await apply('before');
+  await apply('trip');
   await goTo(ctx, c, cells, step.cell, step.pos, side);
+  await apply('here');
   seams.push(...await bringNpc(ctx, c, cells, step));
+  await apply('speaker');
+  // A death that counts only for somebody who has been led (rabinna_death: hasfollowed): it follows first.
+  if (step.led) {
+    const led = async (ms) => { for (const until = Date.now() + ms; ;) { const l = await localsOf(c, step.npc, 10_000).catch(() => null); if (Number(l?.vars?.[step.led]) >= 1) return true; if (Date.now() >= until) return false; await ctx.sleep(1_000); } };
+    if (!(await led(3_000))) {
+      await c.cmd(`mwscript:${step.npc}:AiFollow Player 0 0 0 0 0 0 0 0 0`);
+      seams.push(`FOLLOW ${step.npc} ordered again by mwscript: (${step.script} counts its death only once it has followed: ${step.led})`);
+      if (!(await led(20_000))) seams.push(`FOLLOW ${step.npc}: ${step.led} still not set on this client after a new AiFollow`); // the stage says whether the peer saw it
+    }
+  }
   // OT3-871: what the stage's script tests besides the death. A GetPCCell: the player must stand
   // there (bolvynScript writes B5_VenimHort 50 only in the Arena Pit, RedoranMurdered elsewhere).
   if (step.pcCell && !(await cellNow(c)).startsWith(step.pcCell)) fail(`the stage needs the player in "${step.pcCell}" at ${step.npc}'s death (${step.script}); we stand in "${await cellNow(c)}"`);
   // A follower (ulyneFollow writes FG_Vas 70 only while Ulyne Henim follows): our travel is a
   // teleport she cannot follow, so she is fetched beside us before the kill (a seam).
   if (step.follower) {
-    await c.cmd(`mwscript:${await viaHere(c, cells)}:${fetchLine(step.follower, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)}`);
+    await runVia(ctx, c, cells, fetchLine(step.follower, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos));
     seams.push(`FETCH follower ${step.follower} to ${step.cell} by mwscript: (the stage needs it following)`);
     await c.waitFor(standing(step.follower), 30_000, `${c.name}: follower ${step.follower} here`).catch(() => fail(`follower ${step.follower} not seen in ${step.cell} after the fetch`));
     // OT3-910: and it must FOLLOW on this client, or the death is spent on a script that takes its
@@ -595,6 +664,8 @@ async function killStep(ctx, c, cells, step, side, seams, died0) {
   // saw the death, so bolvynScript's OnDeath and ulyneFollow's GetDeadCount never ran there).
   if (!seams.includes(`KILL ${step.npc} by hitn: through the holder`)) seams.push(`KILL ${step.npc} by hitn: through the holder`);
   await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`, died0);
+  // SadriTadera writes MS_Thief 60 when the body is looked at.
+  if (step.activate) { await ctx.sleep(1_000); await c.cmd(`activate:${step.npc}`); await ctx.sleep(1_500); await closeAll(c).catch(() => {}); }
 }
 
 /** OT3-910: the follower's local script on this client (lscript:), or null when the hook did not
@@ -617,7 +688,7 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   // talk. The seams that travel (a `dead` seam walks to its victim) first, then the speaker's
   // cell, then the rest: the 349d6da7 run talked in the victim's cell ("not seen", OT3-865).
   const ordered = seamOrder(step.seams);
-  const trips = ordered.filter((s) => s.k === 'dead' && s.cell && s.pos);
+  const trips = ordered.filter((s) => seamWhen(s) === 'trip');
   // OT3-935: a first conversation that can open on its own as we come near (a Hello line's
   // ForceGreeting) lists only the topics known when it opens: teach the plan's topic before the trip.
   const taughtEarly = teachBeforeTrip(step)
@@ -629,6 +700,10 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   const held = {}; // the step's items before its kills
   if (trips.length) for (const s of ordered) if (s.k === 'item' && s.id !== 'gold_001') held[s.id] = await countOf(c, s.id);
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
+  // What can decide who stands where comes before anybody is looked for (_qmrun.mjs seamWhen).
+  const after = ordered.slice(trips.length);
+  for (const s of after) if (seamWhen(s) === 'before') seams.push(await applySeam(ctx, c, cells, s, step, held));
+  let inCell = after.filter((s) => seamWhen(s) === 'here');
   // A speaker a script puts at one of several places (CO_9: Carnius Magius waits in one of three): each
   // is looked at until he stands there; when he is at none, the last one's bringNpc says so or fetches him.
   for (const spot of step.spots ?? []) {
@@ -646,6 +721,7 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
     let brought = null, err = null;
     try {
       await goTo(ctx, c, cells, step.cell, step.pos, side);
+      for (; inCell.length; inCell = inCell.slice(1)) seams.push(await applySeam(ctx, c, cells, inCell[0], step, held));
       brought = await bringNpc(ctx, c, cells, step);
     } catch (e) { err = e; }
     const now = deaths();
@@ -660,7 +736,7 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
     arrived = now;
     break;
   }
-  for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step, held));
+  for (const s of after) if (seamWhen(s) === 'speaker') seams.push(await applySeam(ctx, c, cells, s, step, held));
   // OT3-936: an escort is kept alive as the character is: the cell's hostiles die first.
   if (clearsFor(step, KEEPALIVE)) { const cleared = await clearAround(ctx, c, plan, step); if (cleared) seams.push(cleared); }
   // OT3-911: back to the speaker after a death or a move since the arrival (solo a1_sleepers_neldris
@@ -823,7 +899,7 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
       if (!fetched && /could not get within/.test(e.message) && offSpot(row, step.pos)) {
         fetched = true;
         const target = cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) };
-        await c.cmd(`mwscript:${await viaHere(c, cells)}:${fetchLine(step.npc, target, step.pos)}`);
+        await runVia(ctx, c, cells, fetchLine(step.npc, target, step.pos));
         seams.push(`FETCH ${step.npc} back to its spot by mwscript: (drawn at z ${Math.round(row.z)}${Number.isFinite(row.hz) ? `, its holder's at z ${Math.round(row.hz)}` : ''}, placed at ${Math.round(step.pos[2])}: another floor)`);
         await ctx.sleep(3_000);
         continue;

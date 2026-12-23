@@ -24,11 +24,12 @@ const OFF = /^(0|false|off|no|run)$/i;
 export const freshPerPlan = (env) => !OFF.test(String(env.QUEST_FRESH ?? '1'));
 
 /** The step's seams in the order the runner meets them: the ones that travel (a `dead` seam with
- *  a cell walks to the victim) first, so the step's own cell and its NPC-side seams (disposition,
- *  local, both run on the speaker's ref) come after the last trip. Stable otherwise. */
+ *  a cell walks to the victim, a `talk` seam to the speaker) first, so the step's own cell and its
+ *  NPC-side seams (disposition, local, both run on the speaker's ref) come after the last trip. Stable
+ *  otherwise; seamWhen says which of the rest wait for the speaker. */
 export function seamOrder(seams) {
   const list = Array.isArray(seams) ? seams : [];
-  const travels = (s) => s && s.k === 'dead' && !!s.cell && Array.isArray(s.pos);
+  const travels = (s) => seamWhen(s) === 'trip';
   return [...list.filter(travels), ...list.filter((s) => !travels(s))];
 }
 
@@ -434,26 +435,40 @@ export const HIDDEN_MARKERS = new Set(['prisonmarker', 'divinemarker', 'templema
 const usable = (id) => typeof id === 'string' && id !== '' && !HIDDEN_MARKERS.has(id.toLowerCase());
 const GRID = /^(-?\d+),(-?\d+)$/;
 
-/** The record to run a script line on from cell `here`: the plan's via for it; outdoors, a via of a
- *  neighbouring cell (the hook searches the 3x3 around the player); else an actor the probe lists
- *  that is a content ref (its id is not a generated "@0x..."), alive. null when there is none. */
-export function viaFor(here, cells, probe) {
-  const own = cells?.[here]?.via;
-  if (usable(own)) return own;
+/** The records a script line can run on from cell `here`, best first: the plan's via for it; outdoors, a
+ *  via of a neighbouring cell (the hook searches the 3x3 around the player); then the actors the probe
+ *  lists that are content refs (an id that is not a generated "@0x..."), alive. More than one, because the
+ *  first can be switched off for this character: co_9 20 stood 90 s at the Raven Rock mine door, which its
+ *  own quest had not built yet (fa9f1157: "nearestContentRef ex_colony_minedoor ... enabled=false"). */
+export function viasFor(here, cells, probe) {
+  const out = [];
+  const add = (id) => { if (usable(id) && !out.includes(id)) out.push(id); };
+  add(cells?.[here]?.via);
   const g = GRID.exec(String(here ?? ''));
   if (g) {
     const [x, y] = [Number(g[1]), Number(g[2])];
     for (const [key, row] of Object.entries(cells ?? {})) {
       const h = GRID.exec(key);
-      if (h && Math.abs(Number(h[1]) - x) <= 1 && Math.abs(Number(h[2]) - y) <= 1 && usable(row?.via)) return row.via;
+      if (h && Math.abs(Number(h[1]) - x) <= 1 && Math.abs(Number(h[2]) - y) <= 1) add(row?.via);
     }
   }
   for (const [rec, row] of Object.entries(probe ?? {})) {
-    if (rec.includes(':') || !row || row.dead === true || !usable(rec)) continue;
+    if (rec.includes(':') || !row || row.dead === true) continue;
     if (typeof row.id === 'string' && row.id.startsWith('@')) continue; // a leveled spawn or a copy: no content ref
-    return rec;
+    add(rec);
   }
-  return null;
+  return out;
+}
+/** The first of them, or null. */
+export const viaFor = (here, cells, probe) => viasFor(here, cells, probe)[0] ?? null;
+
+/** When a talk or kill step's seam is applied: 'trip' (it walks to its victim, or to somebody whose line
+ *  brings the victim out), 'before' (it can decide who stands where, and needs nobody: bm_moonsugar 10
+ *  looked for Severia Gratius, whom BM_Morale 100 brings, before it was set), 'here' (in the cell, before
+ *  the speaker is looked for) or 'speaker' (on the speaker, or once they are there). */
+export function seamWhen(s) {
+  if (s && (s.k === 'dead' || s.k === 'talk') && !!s.cell && Array.isArray(s.pos)) return 'trip';
+  return ['journal', 'faction', 'vampire'].includes(s?.k) ? 'before' : s?.k === 'global' ? 'here' : 'speaker';
 }
 
 /** The INFO a conversation opened with: the first response of the report that is not a voice bark.

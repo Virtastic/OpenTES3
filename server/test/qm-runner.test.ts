@@ -12,6 +12,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createContext, runInContext } from 'node:vm';
 import { tmpDir } from './tmpdirs';
 
 const DIR = join(process.cwd(), '..', 'wasm-build', 'mp-scenarios');
@@ -56,6 +57,7 @@ interface Lib {
   emptyVerdict: (plan: { orphan?: boolean } | null) => string;
   unofferedTopic: (step: { firstTalk?: boolean } | null, taughtBefore: boolean) => string;
   HIDDEN_MARKERS: Set<string>;
+  seamWhen: (s: Seam) => string;
   viaFor: (here: string, cells: Record<string, { via?: string | null }>, probe: Record<string, { id?: string; dead?: boolean } | null>) => string | null;
   greetingInfo: (r: { info?: string; responses?: { type: string; info: string }[] } | null) => string;
   adoptOpenTalk: (o: { mode: unknown; lock: { ref?: string; granted?: boolean } | null; npc: string; firstTalk?: boolean; helloGreets?: string }) => boolean;
@@ -126,6 +128,89 @@ test('OT3-865: a dead seam travels first, so the talk happens in the speaker\'s 
   const nowhere = { k: 'dead', npc: 'x' };
   assert.deepEqual(seamOrder([journal, nowhere]), [journal, nowhere]);
   assert.deepEqual(seamOrder(undefined), []);
+});
+
+test('OT3-2599: what can decide who stands where is set before anybody is looked for', { skip }, async () => {
+  const { seamWhen } = await load();
+  // bm_moonsugar 10 looked for Severia Gratius, whom BM_Morale 100 brings; tr_assassins 10 for Helseth.
+  assert.equal(seamWhen({ k: 'journal', quest: 'bm_morale', value: 100 }), 'before');
+  for (const k of ['faction', 'vampire']) assert.equal(seamWhen({ k }), 'before', k);
+  assert.equal(seamWhen({ k: 'global', name: 'x', value: 1 }), 'here');
+  for (const k of ['dead', 'talk']) assert.equal(seamWhen({ k, npc: 'x', cell: 'c', pos: [0, 0, 0] }), 'trip', k);
+  for (const k of ['dead', 'disposition', 'local', 'item', 'hour', 'soul']) assert.equal(seamWhen({ k, npc: 'x' }), 'speaker', k);
+});
+
+// A page that answers the step player: `off` are the refs switched off for this character, `brings` the
+// people a journal stage brings into the cell they are looked for in.
+function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string; brings?: Record<string, string> }) {
+  const state: Record<string, unknown> = { cell: o.cell, uiMode: 'none', selfStats: '40/40', actorProbeOff: '{}', journalEngine: '{}', pose: '{"x":0,"y":0,"z":0}' };
+  const journal: Record<string, number> = {}, sent: string[] = [], logs: string[] = [];
+  Object.defineProperty(state, 'actorProbe', { get: () => JSON.stringify(Object.fromEntries(Object.entries(o.brings ?? {}).filter(([, q]) => (journal[q] ?? 0) > 0).map(([n]) => [n, { x: 0, y: 0, z: 0, dead: false, hp: 50, n: 1 }]))) });
+  const vm = createContext({ window: { omw: { state } } });
+  const ev = async (x: string) => runInContext(x, vm);
+  const c = { name: 'A', sent, eval: ev, logMatches: (re: RegExp) => logs.filter((l) => re.test(l)),
+    waitFor: async (x: string, _ms?: number, what?: string) => { for (let n = 0; n < 40; n++) { if (await ev(x)) return; await new Promise((r) => setTimeout(r, 1)); } throw new Error(`timeout: ${what ?? x}`); },
+    cmd: async (x: string) => {
+      sent.push(x);
+      if (x === 'door:enter' && o.door) state['cell'] = o.door;
+      const q = /^quest:([^:]+):(\d+)$/.exec(x), m = /^mwscript:([^:]+):(.*)$/s.exec(x);
+      if (q) { journal[q[1]!] = Number(q[2]); state['journalEngine'] = JSON.stringify(journal); }
+      if (!m) return;
+      if (o.off?.includes(m[1]!)) { logs.push(`[log] [mp] mpTestRunScript: no ref of ${m[1]}`); return; }
+      logs.push(`[log] [mp] mpTestRunScript: ${m[1]} id=0x1 line=${m[2]}`);
+      const to = /PositionCell .* "(.*)"$/.exec(m[2]!);
+      if (to && !o.deaf?.includes(m[1]!)) state['cell'] = to[1]!.toLowerCase();
+    } };
+  return { c, sent, logs, ctx: { log: () => {}, sleep: () => new Promise((r) => setTimeout(r, 1)), serverLogSince: () => ({ text: '', mark: 0 }) } };
+}
+const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1 }); return m; };
+
+test('OT3-2599: a script line whose door is switched off for this character goes to the next ref at once (co_9 20 stood 90 s at the Raven Rock mine)', { skip }, async () => {
+  const { goTo } = await s710();
+  const cells = { '-25,19': { via: 'ex_colony_minedoor' }, '-25,18': { via: 'ex_nord_door_01' } };
+  const p = page({ cell: '-25,19', off: ['ex_colony_minedoor'] });
+  assert.equal(await goTo(p.ctx, p.c, cells, 'raven rock, bar', [1, 2, 3]), 'move');
+  assert.deepEqual(p.sent.filter((x) => x.startsWith('mwscript:')).map((x) => x.split(':')[1]), ['ex_colony_minedoor', 'ex_nord_door_01']);
+  // It is not asked again there.
+  p.sent.length = 0;
+  await p.c.eval('window.omw.state.cell = "-25,19"');
+  await goTo(p.ctx, p.c, cells, 'raven rock, bar', [1, 2, 3]);
+  assert.deepEqual(p.sent.filter((x) => x.startsWith('mwscript:')).map((x) => x.split(':')[1]), ['ex_nord_door_01']);
+});
+
+test('OT3-2599: where no ref takes the move, the character leaves through a load door and is moved from there; stuck for good, the row says what the page shows', { skip }, async () => {
+  const { goTo } = await s710();
+  const cells = { '-19,23': { via: 'ex_s_door_double_fixing' }, 'solstheim, thirsk': { name: 'Solstheim, Thirsk', interior: true, via: 'in_thirsk_door' } };
+  const p = page({ cell: '-19,23', off: ['ex_s_door_double_fixing'], door: 'solstheim, thirsk' });
+  assert.equal(await goTo(p.ctx, p.c, cells, "tel vos, aryon's chambers", [1, 2, 3]), 'move');
+  assert.deepEqual(p.sent.map((x) => x.split(':').slice(0, 2).join(':')), ['mwscript:ex_s_door_double_fixing', 'door:enter', 'mwscript:in_thirsk_door']);
+  // The door itself leads where we are going.
+  const q = page({ cell: '-19,23', off: ['ex_s_door_double_fixing'], door: 'solstheim, thirsk' });
+  await goTo(q.ctx, q.c, cells, 'solstheim, thirsk', [1, 2, 3]);
+  assert.match(q.sent.at(-1)!, /^snapto:/);
+  // A ref that takes the line and moves nobody: the next one, at once.
+  const r = page({ cell: '-19,23', deaf: ['ex_s_door_double_fixing'] });
+  await goTo(r.ctx, r.c, { ...cells, '-19,22': { via: 'barrel' } }, 'solstheim, thirsk', [1, 2, 3]);
+  assert.deepEqual(r.sent.map((x) => x.split(':')[1]), ['ex_s_door_double_fixing', 'barrel']);
+  const s = page({ cell: '-19,23', off: ['ex_s_door_double_fixing'] });
+  await s.c.eval('window.omw.state.dialogueLock = "svenja"');
+  await assert.rejects(goTo(s.ctx, s.c, cells, 'solstheim, thirsk', [1, 2, 3]), /could not be moved from "-19,23" to "solstheim, thirsk": no ref took the line \(window none, conversation svenja, health 40\/40/);
+});
+
+test('OT3-2599: a stage the plan takes for granted is set before the speaker is looked for, and what a death needs before the kill', { skip }, async () => {
+  const { playStep } = await s710();
+  const sent = async (step: object, brings: Record<string, string>) => {
+    const p = page({ cell: 'here', brings });
+    await playStep(p.ctx, p.c, {}, { id: 'q', steps: [step] }, step, 0).catch(() => {});
+    return p.sent;
+  };
+  const seams = [{ k: 'journal', quest: 'bm_morale', value: 100 }], at = { npc: 'severia gratius', cell: 'fort', pos: [0, 0, 0] };
+  for (const act of ['talk', 'kill']) {
+    const s = await sent({ act, stage: 10, ...at, seams, script: 'x' }, { 'severia gratius': 'bm_morale' });
+    const set = s.indexOf('quest:bm_morale:100'), looked = s.findIndex((x) => /^mwscript:.*PositionCell|^snapto:|^bot:|^hitn:/.test(x));
+    assert.ok(set >= 0, `${act}: the stage is set (${s.join(' | ')})`);
+    assert.ok(looked < 0 || set < looked, `${act}: before anybody is looked for (${s.join(' | ')})`);
+  }
 });
 
 test('OT3-865: a stage an earlier line already passed is not a block', { skip }, async () => {
@@ -519,7 +604,7 @@ test('OT3-892: a death before the first blow or before the victim is seen travel
   srcMatch(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1, `seam \$\{label\}`, died0\)/);
   // A kill step travels again after a death too, once.
   const step = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('async function killStep('));
-  srcMatch(step, /const died0 = deathCount\(ctx, c\);\s*try \{\s*await killStep\(ctx, c, cells, step, side, seams, died0\);/);
+  srcMatch(step, /const died0 = deathCount\(ctx, c\);\s*try \{\s*await killStep\(ctx, c, cells, step, side, seams, died0, todo\);/);
   srcMatch(step, /if \(again >= 1 \|\| !\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\)\)/);
   srcMatch(step, /DIED at the kill of/);
   // keepAlive runs around every step and its seam rides the row (or the block).
@@ -549,8 +634,8 @@ test('OT3-891: a script line runs on a ref the hook can find: never a hidden mar
   // the move's console is read after the wait, not before the line was sent
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   const go = src.slice(src.indexOf('async function goTo('), src.indexOf('/** Meet one seam'));
-  srcMatch(go, /\.catch\(\(e\) => \{ e\.message \+= ` \(mwscript:\$\{via\}:\$\{line\}; console: \$\{c\.logMatches/);
-  srcMatch(src, /const pick = viaFor\(here, cells,/);
+  srcMatch(go, /within\([\s\S]*throw new Error\([^\n]*console: \$\{c\.logMatches/);
+  srcMatch(src, /viasFor\(here, cells,/);
 });
 
 test('OT3-891: the greeting is the first response that is no voice bark; a first conversation already open is the talk', { skip }, async () => {
