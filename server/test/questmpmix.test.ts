@@ -5,17 +5,25 @@
 // quest effect of theirs (show, hide, give, set down), a blow, a kill, "follow me", "wait here", a talk
 // (the same quest at different stages, a topic, a disposition), an assassin sent for them, a relog; in the
 // second test also a walk to a far cell and back, a party joined or left, and a restart of the server. After each round everybody must have what their own game
-// (in a party: the leader's) would show them: on their record, on their screen, and as exactly one body on
+// (in a party: the leader's) would show them: on their record, on their screen (a dead one lies there only for who
+// saw him fall), and as exactly one body on
 // the sim peer in their phase, at the place the quest put it.
-// QMP_SEEDS=1,2,3 runs other seeds, QMP_ROUNDS=14 longer ones, QMP_ONLY=strangers|friends one of the two.
+// Between the rounds, in the second test, one of four scenes: a friend joins a fight in which one lies dead already (brawl); a
+// line dies in a shared fight and is back while the party changes; one friend's story calms somebody who attacks on sight
+// while the others fight him; a party is joined and left while a quest kill waits for its script to read the death.
+// QMP_CLASSES=off runs them without script classes; QMP_SEEDS=1,2,3 runs other seeds, QMP_ROUNDS=14 longer ones, QMP_ONLY=strangers|friends one of the two.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CELL, K, R, evs, questWorld, settle, type Body } from './questmpworld';
 import { WorldState } from '../src/core/worldstate';
+import { DeathScenes } from '../src/core/deathscene';
 import { applyViewerFacts, type CellFacts } from '../src/phase/facts';
 import { itemsOf } from '../src/phase/layers';
 
 const FAR = '40,40';
+const CLASSES = process.env.QMP_CLASSES !== 'off'; // [sharing] scriptClasses, on as the game ships
+const HOST = 90, TARGET = 80; // attacks everybody on sight (finding 1444); its own script writes a stage at its death (finding 1430)
+const SHOW_MS = 900;
 const NPCS = [80, 81, 82, 83]; // the last two are brought in by a quest: their own scripts hide them
 const HIDDEN = new Set([82, 83]);
 type World = Awaited<ReturnType<typeof questWorld>>;
@@ -24,7 +32,7 @@ interface Solo { on: boolean; dead: boolean; x?: number; items: Record<string, n
 interface Mind { stage: number; topics: Set<string>; likes: Map<number, number> } // what only the character knows
 type Op = 'on' | 'off' | 'give' | 'place' | 'hit' | 'kill' | 'follow' | 'wait' | 'talk' | 'ambush';
 interface Foe { net: number; by: number; world: number } // the assassin a character's script placed, and whose world they saw then
-interface Seen { at: number; on: Map<number, boolean>; dead: Set<number>; x: Map<number, number>; hold: Map<number, boolean>; foes: Set<number> }
+interface Seen { at: number; fell: Map<number, number>; on: Map<number, boolean>; dead: Set<number>; x: Map<number, number>; hold: Map<number, boolean>; foes: Set<number> }
 
 const SPOTS = [4200, 4300, 4400];
 const can = (s: Solo, op: Op): boolean => {
@@ -40,25 +48,36 @@ const can = (s: Solo, op: Op): boolean => {
 
 async function mix(t: test.TestContext, seed0: number, rounds: number, friends: boolean): Promise<void> {
   let seed = seed0;
+  // As in the game files: the tables know that a script brings these two in, and then a body lies there for everybody in whose world
+  // they are dead (finding 071). In every other run nobody but a character's own record knows it, and it is only the killers' (780).
+  const TABLE = seed0 % 2 === 1;
   const rnd = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
-  let w!: World, seen = 0, read = 0, runs = 0;
+  let w!: World, seen = 0, read = 0, runs = 0, asks = 0;
   const bodies = new Map<string, number>(); // the bodies the simulator holds (variants.lua applyCellState and rehome): slot -> number of the body
   const held = new Map<string, number>(); // who|npc -> the body they walk with or fight
   const boot = async (dataDir?: string): Promise<void> => {
-    w = await questWorld(t, Object.fromEntries(NPCS.map((i) => [i, `npc${i}`])),
-      { tables: { 'actor-homes.json': { [CELL]: Object.fromEntries(NPCS.map((i) => [`c:${i}:0`, 1])) } },
-        config: { limits: { harness: true, maxConnsPerIp: 64, loginPerMinPerIp: 10_000 } }, ...(dataDir ? { dataDir, peerName: `simpeer-${++runs}` } : {}) });
+    w = await questWorld(t, Object.fromEntries([...NPCS, HOST].map((i) => [i, `npc${i}`])),
+      { storyKills: { [`npc${TARGET}`]: [{ quest: 'mt_writ', index: 90, source: 'script:bill_mt_writ' } as { quest: string; index: number }] },
+        tables: { ...(TABLE ? { 'phase-refs.json': { [CELL]: Object.fromEntries([...NPCS, HOST].map((i) => [`c:${i}:0`, { id: `npc${i}`, ops: HIDDEN.has(i) ? ['disable', 'enable'] : ['disable'] }])) } } : {}), 'script-classes.json': { bill_mt_writ: { run: 'client' } }, 'client-local-refs.json': { [CELL]: { [`c:${TARGET}:0`]: 'bill_mt_writ' } }, 'actor-homes.json': { [CELL]: Object.fromEntries(NPCS.map((i) => [`c:${i}:0`, 1])) } },
+        config: { sharing: { scriptClasses: CLASSES }, limits: { harness: true, maxConnsPerIp: 64, loginPerMinPerIp: 10_000 } }, ...(dataDir ? { dataDir, peerName: `simpeer-${++runs}` } : {}) });
     const doc = await (w.server.world as unknown as { cells: { get(k: string): Promise<{ enabled?: Record<string, boolean> }> } }).cells.get(CELL);
     for (const i of HIDDEN) (doc.enabled ??= {})[K(i)] = false;
-    seen = read = 0;
+    seen = read = asks = 0;
+    w.peer.sendEvent('ActorDisposition', { ref: R(HOST), cellKey: CELL, epoch: w.epoch, ai: { fight: 100, flee: 30, alarm: 0 } });
     bodies.clear(); held.clear();
   };
   await boot();
   // The simulator stands up what it is asked to.
+  let observe = (): void => {};
   const answer = setInterval(() => {
     const asked = evs(w.peer, 'ActorRevive');
     for (const b of asked.slice(seen)) if (b['vphase'] === undefined) w.peer.sendEvent('ActorRevive', { ...b, epoch: w.epoch } as never);
     seen = asked.length;
+    // ...and says what lies on a body: unanswered, the server hides the body after 8 s.
+    const looted = evs(w.peer, 'ContainerSeedAsk');
+    for (const v of looted.slice(asks)) w.peer.sendEvent('ContainerOpen', { ...v, contents: [{ id: 'exquisite_ring_01', n: 1 }] } as never);
+    asks = looted.length;
+    observe();
   }, 40);
   t.after(() => clearInterval(answer));
   let made = 0;
@@ -94,13 +113,17 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
   const party: number[] = []; // who is in it, the leader first
   const afar = new Set<number>();
   let foes: Foe[] = [];
+  // Who saw whom fall, ever; and who has not looked away since (another world, a cell change, a login), so that he must still lie there.
+  const saw = names.map(() => new Set<number>()), looking = names.map(() => new Set<number>()), stood = names.map((_, n) => n);
   /** Whose world they stand in. */
   const worldOf = (n: number): number => (party.includes(n) && !afar.has(n) && !afar.has(party[0]!) ? party[0]! : n);
   const phase = (n: number): string | undefined => w.server.world.avatarPhaseKey(w.server.roster.get(who[n]!.id)!, CELL);
   let deaths = 0, gifts = 0;
+  const log: string[] = [];
+  const calm = new Set<number>(); // whose own story has calmed the one who attacks on sight
 
   // The screens (objects.lua): what the server sent, over what their own scripts did.
-  const blank = (): Seen => ({ at: 0, on: new Map(), dead: new Set(), x: new Map(), hold: new Map(), foes: new Set() });
+  const blank = (): Seen => ({ at: 0, fell: new Map(), on: new Map(), dead: new Set(), x: new Map(), hold: new Map(), foes: new Set() });
   const screens = names.map(blank);
   const idx = (v: Body): number | undefined => (v['ref'] as { __refnum?: { index: number } } | undefined)?.__refnum?.index;
   const watch = (n: number): Seen => {
@@ -122,14 +145,27 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       else if (i === undefined || v['cellKey'] !== CELL) continue;
       else if (e.name === 'ObjectEnabled') {
         s.on.set(i, v['enabled'] === true);
-        if (v['enabled'] === true) s.dead.delete(i);
+        if (v['enabled'] === true && v['revive'] === true) s.dead.delete(i); // shown alone, a body stays one (objects.lua)
         if (v['own'] === undefined) s.hold.delete(i); else s.hold.set(i, v['own'] === true);
       } else if (e.name === 'ObjectMove') s.x.set(i, v['x'] as number);
-      else if (e.name === 'ActorDeath') s.dead.add(i);
+      else if (e.name === 'ActorDeath') { s.dead.add(i); if (v['mute'] === true) s.fell.delete(i); else s.fell.set(i, Date.now()); }
       else if (e.name === 'ActorRevive') s.dead.delete(i);
     }
     s.at = all.length;
     return s;
+  };
+
+  // A quest kill counts as read by its script only when the body has lain on that screen, uninterrupted, for as long as a death is shown.
+  const lay = names.map(() => ({ from: 0, best: 0, done: false })), unread: string[] = [];
+  const scene = (n: number) => (w.server.playerStore.getCached(who[n]!.charId) as { deathScenes?: { ref: string; done?: true }[] } | undefined)?.deathScenes?.find((s) => s.ref === K(TARGET));
+  observe = () => {
+    for (let n = 0; n < who.length; n++) {
+      const eyes = watch(n), l = lay[n]!, fell = eyes.fell.get(TARGET), lies = eyes.on.get(TARGET) !== false && eyes.dead.has(TARGET) && fell !== undefined;
+      if (!lies) { l.from = 0; if (!eyes.dead.has(TARGET)) eyes.fell.delete(TARGET); } else { l.from = Math.max(l.from || Date.now(), fell); l.best = Math.max(l.best, Date.now() - l.from); }
+      if (l.done || scene(n)?.done !== true) continue;
+      l.done = true;
+      if (l.best < SHOW_MS / 2) unread.push(`${names[n]}'s kill counts as read after ${l.best} ms on the screen: ${log.join(' ')}`);
+    }
   };
 
   /** Friends have an errand each (one of the same quest is credited: party-credit-rules.md), strangers the same one. */
@@ -204,15 +240,22 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       }
     }
   };
+  const oneFight = (q: number, n: number, i: number): boolean => {
+    const [a, b] = [factsOf(q)?.[K(i)], factsOf(n)?.[K(i)]];
+    return a?.t === 'forked' && b?.t === 'forked' && a.id === b.id && phase(q) === phase(n);
+  };
   /** Whose NPC fell: the world's they stood in, and every friend's there for whom it stood as it stood in that world. */
   const killed = (n: number, i: number): void => {
     const lead = worldOf(n), place = solo[lead]!.get(i)!.x;
     for (let q = 0; q < who.length; q++) {
+      if (!afar.has(q) && worldOf(q) === lead) { saw[q]!.add(i); looking[q]!.add(i); }
       const s = solo[q]!.get(i)!;
       // Strangers for whom only their quests show the NPC have one body as long as their stories agree: a kill they both fought for is both's.
-      const helped = worldOf(q) !== lead && HIDDEN.has(i) && s.fight && struck.get(i)?.has(q) === true;
+      // So have two who part from the party in the middle of a fight, while their stories agree: they fight on side by side.
+      const helped = worldOf(q) !== lead && ((HIDDEN.has(i) && s.fight && struck.get(i)?.has(q) === true) || oneFight(q, n, i));
       if (q !== lead && ((worldOf(q) !== lead && !helped) || afar.has(q) || !s.on || s.dead || s.x !== place)) continue;
       Object.assign(s, { dead: true, fight: false });
+      if (helped) saw[q]!.add(i);
     }
   };
   let seed2 = seed0 ^ 0x5bd1e995;
@@ -227,21 +270,25 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     const facts = factsOf(n);
     const body: Body = { enabled: [], disabled: HIDDEN.has(i) ? [K(i)] : [], deaths: [], moved: {}, locks: {}, containers: {}, doors: {} };
     applyViewerFacts(CELL, body, facts);
-    return say({ on: !(body['disabled'] as string[]).includes(K(i)), dead: facts?.[K(i)]?.t === 'dead' || (solo[n]!.get(i)!.dead && fell(n, i)), x: (body['moved'] as Record<string, { x: number }>)[K(i)]?.x, items: itemsOf(facts?.[K(i)]) ?? {} });
+    return say({ on: !(body['disabled'] as string[]).includes(K(i)), dead: facts?.[K(i)]?.t === 'dead' || (facts?.[K(i)] as { fell?: true } | undefined)?.fell === true || (solo[n]!.get(i)!.dead && fell(n, i)), x: (body['moved'] as Record<string, { x: number }>)[K(i)]?.x, items: itemsOf(facts?.[K(i)]) ?? {} });
   };
   /** The last things their game heard about it. */
   const lately = (n: number, i: number): string => who[n]!.c.inbox.events.filter((e) => idx(e.value as Body) === i || e.name === 'WorldCellState' || e.name === 'CellSnapshotReplace').slice(-7)
     .map((e) => { const v = e.value as Body; return `${e.name}${v['enabled'] === undefined ? '' : `=${v['enabled']}`}${Array.isArray(v['deaths']) ? `(${(v['deaths'] as string[]).includes(K(i)) ? 'dead' : ''}${((v['disabled'] ?? []) as string[]).includes(K(i)) ? 'gone' : ''})` : ''}`; }).join(' ');
   /** The place the one everybody sees was last sent to: in a fight on an NPC only quests show, that one is moved. */
   const ordered = (i: number): Body | undefined => evs(w.peer, 'ActorAI').filter((b) => b['position'] && b['vphase'] === undefined && JSON.stringify(b['ref']) === JSON.stringify(R(i))).at(-1)?.['position'] as Body | undefined;
-  const log: string[] = [];
   const compare = async (): Promise<void> => {
     await w.reread();
     follow();
     const state = w.peerState()!;
     const tags = (state['phaseRefs'] as Record<string, string[]> | undefined) ?? {}, rows = (state['variants'] as Body[] | undefined) ?? [];
+    assert.deepEqual(unread, [], `seed ${seed0}`);
+    const calms = (evs(w.peer, 'AvatarCalms').at(-1)?.['calms'] ?? []) as { id: number; fight: Record<string, number> }[];
+    assert.deepEqual(who.map((p) => calms.find((c) => c.id === p.id)?.fight[`npc${HOST}`]), who.map((_, n) => (calm.has(n) || (party.includes(n) && party.some((m) => calm.has(m))) ? 30 : undefined)),
+      `toward whom he is calm (${names.join(', ')}): seed ${seed0}, after ${log.join(' ')}`);
     for (let n = 0; n < who.length; n++) {
       const p = who[n]!, k = phase(n) ?? 'base', lead = worldOf(n), eyes = watch(n), all = log.join(' ');
+      if (stood[n] !== lead || afar.has(n)) { stood[n] = lead; looking[n]!.clear(); }
       {
         const doc = w.server.playerStore.getCached(p.charId) as { journal?: Record<string, number>; topics?: string[]; dispositions?: Record<string, { d: number }> } | undefined;
         const m = mind[n]!, told = `seed ${seed0}, ${p.name} after ${all}`;
@@ -260,6 +307,11 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
         if (afar.has(n)) continue;
         const s = solo[lead]!.get(i)!, stands = s.on && !s.dead;
         assert.equal(eyes.on.get(i) !== false && !eyes.dead.has(i), stands, `on the screen (${eyes.dead.has(i) ? 'dead' : eyes.on.get(i) ? 'shown' : 'hidden'}, last told ${lately(n, i)}): ${told}`);
+        if (s.dead) {
+          const lies = eyes.on.get(i) !== false && eyes.dead.has(i);
+          if (!saw[n]!.has(i) && !(TABLE && HIDDEN.has(i))) assert.equal(lies, false, `a body they never saw fall (last told ${lately(n, i)}): ${told}`);
+          else if (looking[n]!.has(i) && (solo[n]!.get(i)!.dead || TABLE || !HIDDEN.has(i))) assert.equal(lies, true, `the body they saw fall is gone (last told ${lately(n, i)}): ${told}`);
+        }
         if (stands && s.x !== undefined && !s.walk && !s.fight) assert.equal(eyes.x.get(i), s.x, `where the screen has it: ${told}`);
         const shared = tags[K(i)] ? tags[K(i)]!.includes(k) : !(state['disabled'] as string[]).includes(K(i)) && !(state['deaths'] as string[]).includes(K(i));
         const body = bodies.get(`${K(i)}|${k}`), id = `${lead}|${i}`;
@@ -284,6 +336,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     await settle(250);
     who[n] = await join(names[n]!, true);
     screens[n] = blank();
+    looking[n]!.clear();
     scatter(n); // nobody there: the simulator puts the copy away (their fight goes on, groupreturn689.test.ts)
   };
   const restart = async (): Promise<void> => {
@@ -293,18 +346,19 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     const dir = w.dataDir;
     await w.close();
     await boot(dir);
-    for (let n = 0; n < who.length; n++) { who[n] = await join(names[n]!, true); screens[n] = blank(); back.add(n); for (const i of NPCS) solo[n]!.get(i)!.fight = false; if (afar.has(n)) await go(n, FAR); }
+    for (let n = 0; n < who.length; n++) { who[n] = await join(names[n]!, true); screens[n] = blank(); looking[n]!.clear(); back.add(n); for (const i of NPCS) solo[n]!.get(i)!.fight = false; if (afar.has(n)) await go(n, FAR); }
     // Who walked with somebody takes a second or two to walk on (escort.ts resumeWaits); nobody talks to them before.
     const walks = who.flatMap((_, n) => (afar.has(n) || worldOf(n) !== n ? [] : NPCS.filter((i) => solo[n]!.get(i)!.walk).map((i) => ({ n, i }))));
     for (let left = 40; left > 0 && !walks.every(({ n, i }) => w.server.world.variants.get(CELL, K(i), phase(n) ?? 'base')?.follow !== undefined); left--) await settle(200);
   };
   const go = async (n: number, cell: string): Promise<void> => {
     const p = who[n]!;
+    looking[n]!.clear();
     if (cell === CELL) screens[n] = { ...blank(), at: p.c.inbox.events.length };
     p.c.sendCellChange(cell, 4096, 4096, 0);
     await p.c.waitUntil(() => w.server.roster.get(p.id)?.cellKey === cell, `${p.name} in ${cell}`);
   };
-  const meet = (n: number): (() => Promise<void>) | undefined => {
+  const meet = (n: number, first?: number): (() => Promise<void>) | undefined => {
     const of = (m: number) => w.server.roster.get(who[m]!.id)!;
     if (party.includes(n)) {
       log.push(`${names[n]}:leaves`);
@@ -314,7 +368,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       scatter(...was);
       return async () => { assert.equal(w.server.social.partyLeave(of(n).accountKey), 'ok'); };
     }
-    const lead = party[0] ?? [0, 1, 2].find((m) => m !== n)!;
+    const lead = party[0] ?? first ?? [0, 1, 2].find((m) => m !== n)!;
     if (NPCS.some((i) => solo[n]!.get(i)!.walk)) return undefined; // their own walk in the leader's world: finding 683's tests
     log.push(`${names[n]}:joins:${names[lead]}`);
     if (!party.length) party.push(lead);
@@ -326,6 +380,149 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       assert.equal(w.server.social.partyAccept(of(n), of(lead).accountKey), 'ok');
     };
   };
+  // Who follows somebody that logged in again is handed over by the server's 2 s pass (finding 741). Tries, not
+  // seconds: on a loaded machine this process stands still for seconds, the server in it too.
+  const agree = async (tries: number): Promise<void> => {
+    for (let left = tries; ; await settle(200)) {
+      try { await compare(); break; } catch (e) { if (--left <= 0) throw e; }
+    }
+    log.push('|');
+    // Whose fight it still is, the party settles by its own rules (fork.ts): only what the next blow may do hangs on it.
+    if (friends) for (let n = 0; n < who.length; n++) for (const i of NPCS) {
+      const f = factsOf(n)?.[K(i)];
+      // One only this world has is fought as he is, without a copy: the server knows him as fighting (nobody can talk to him).
+      const on = w.server.world.variants.get(CELL, K(i), phase(n) ?? 'base')?.fighting === true || w.server.world.combatTargetOf(K(i)) !== undefined;
+      if (!afar.has(n)) solo[n]!.get(i)!.fight = !solo[n]!.get(i)!.walk && (f?.t === 'forked' || on) || (solo[n]!.get(i)!.fight && !party.includes(n));
+      else solo[n]!.get(i)!.fight = f?.t === 'forked' && !solo[n]!.get(i)!.walk;
+    }
+  };
+  let brawls = 0;
+  const scenes = { line: 0, truce: 0, unread: 0 };
+  let seed3 = seed0 ^ 0x2545f491;
+  const rnd3 = (n: number): number => { seed3 = (seed3 * 1103515245 + 12345) & 0x7fffffff; return (seed3 >> 8) % n; };
+  /** One fights two and kills the first; a friend joins them now, or they join the friend; then the second falls, and another friend
+   *  comes after the fight (findings 771 and 779). */
+  const brawl = async (): Promise<void> => {
+    const n = rnd3(3), [b, c] = rnd3(2) ? [(n + 1) % 3, (n + 2) % 3] : [(n + 2) % 3, (n + 1) % 3];
+    if (party.length || [0, 1, 2].some((m) => afar.has(m) || NPCS.some((i) => solo[m]!.get(i)!.walk))) return;
+    const two = NPCS.filter((i) => can(solo[n]!.get(i)!, 'hit')).slice(0, 2);
+    if (two.length < 2) return;
+    back.clear();
+    const step = async (m: number, i: number, op: Op): Promise<void> => { log.push(`${names[m]}:${op}${i}`); await act(m, i, op, 0); };
+    log.push('BRAWL');
+    brawls++;
+    await step(n, two[0]!, 'hit'); await step(n, two[1]!, 'hit'); await step(n, two[0]!, 'kill');
+    await settle(700);
+    await agree(16);
+    const leads = rnd3(3) > 0;
+    await (leads ? meet(b!, n) : meet(n, b))!();
+    await settle(400);
+    await agree(30);
+    if (can(solo[worldOf(n)]!.get(two[1]!)!, 'kill')) { await step(n, two[1]!, 'kill'); await settle(700); await agree(30); }
+    await meet(c!)!();
+    await settle(400);
+    await agree(30);
+  };
+  /** Nobody in a party, nobody away or walking with somebody. */
+  const quiet = (): boolean => !party.length && ![0, 1, 2].some((m) => afar.has(m) || NPCS.some((i) => solo[m]!.get(i)!.walk));
+  const order = (): [number, number, number] => { const n = rnd3(3), up = rnd3(2); return [n, (n + 1 + up) % 3, (n + 2 - up) % 3]; };
+  const change = async (f: (() => Promise<void>) | undefined): Promise<void> => { if (f) await f(); };
+  /** Two friends fight; one's line dies, and the third joins or one leaves before it is back, on the old session or a new one. */
+  const deadLine = async (): Promise<void> => {
+    const [n, b, c] = order();
+    const two = NPCS.filter((i) => can(solo[n]!.get(i)!, 'hit')).slice(0, 2);
+    if (!quiet() || !two.length) return;
+    back.clear();
+    log.push('LINE'); scenes.line++;
+    await change(rnd3(2) ? meet(b, n) : meet(n, b));
+    await settle(400);
+    await agree(30);
+    for (const i of two) if (can(solo[worldOf(n)]!.get(i)!, 'hit')) { log.push(`${names[n]}:hit${i}`); await act(n, i, 'hit', 0); }
+    await settle(300);
+    await agree(16);
+    const lost = rnd3(2) ? n : b, resumed = rnd3(2) === 0, joins = rnd3(2) === 0 && party[0] !== lost; // only the leader asks somebody in
+    log.push(`${names[lost]}:${resumed ? 'line' : 'relog'}`);
+    const old = who[lost]!;
+    old.c.ws.terminate();
+    await settle(rnd3(3) * 150);
+    const changed = change(joins ? meet(c) : meet(lost === n ? b : n));
+    await settle(rnd3(3) * 200);
+    foes = foes.filter((f) => f.by !== lost || f.world !== lost);
+    who[lost] = await w.join(names[lost]!, true, resumed ? old.token : undefined);
+    w.server.roster.get(who[lost]!.id)!.inChargen = false;
+    w.server.roster.get(who[lost]!.id)!.lastActivityAt = Date.now();
+    screens[lost] = blank();
+    looking[lost]!.clear();
+    for (const m of [n, b, c]) { back.add(m); scatter(m); }
+    await changed;
+    await settle(400);
+    await agree(40);
+    const i = two.find((x) => can(solo[worldOf(lost)]!.get(x)!, 'kill'));
+    if (i !== undefined) { back.clear(); log.push(`${names[lost]}:kill${i}`); await act(lost, i, 'kill', 0); await settle(700); await agree(30); }
+  };
+  /** He attacks on sight and is fought by a friend and a stranger; the other friend's line calms him, for the party as it is now and
+   *  for nobody else; then the party changes. Now and then the story turns him on them again. */
+  const truce = async (): Promise<void> => {
+    const [n, b, c] = order();
+    if (!quiet()) return;
+    back.clear();
+    log.push('TRUCE'); scenes.truce++;
+    await change(rnd3(2) ? meet(b, n) : meet(n, b));
+    await settle(300);
+    const at = { ref: R(HOST), cellKey: CELL }, foe = rnd3(2) ? 3 : b;
+    for (const m of [b, 3]) w.peer.sendEvent('ActorHitBy', { ...at, epoch: w.epoch, by: who[m]!.id });
+    w.peer.sendEvent('ActorAI', { ...at, epoch: w.epoch, combat: who[foe]!.id });
+    await w.peer.waitUntil(() => w.server.world.combatTargetOf(K(HOST)) === who[foe]!.id, 'he fights');
+    const p = who[n]!, from = evs(w.peer, 'ScriptOrder').length, value = calm.has(n) ? 100 : 30, spared = foe !== 3 && ![...party].some((m) => calm.has(m));
+    log.push(`${names[n]}:${value === 30 ? 'calms' : 'angers'}, he fights ${names[foe]}`);
+    p.c.sendEvent('DialogueLock', { ...at, want: true, forced: true, rid: `npc${HOST}` });
+    await settle(80);
+    p.c.sendEvent('ActorDisposition', { ...at, epoch: 0, disposition: 40, mod: 0, ai: { fight: value, flee: 30, alarm: 0 } });
+    if (value === 30) calm.add(n); else calm.delete(n);
+    await settle(80);
+    p.c.sendEvent('DialogueLock', { ...at, want: false });
+    await settle(300);
+    await agree(16);
+    const told = evs(w.peer, 'ScriptOrder').slice(from).filter((o) => o['kind'] === 'combat').map((o) => o['by']);
+    if (value === 30 && spared) assert.ok(told.includes(who[foe]!.id), `he lets go of the friend he fights: seed ${seed0}, ${log.join(' ')}`);
+    assert.equal(told.includes(who[3]!.id), false, `and not of the stranger: seed ${seed0}, ${log.join(' ')}`);
+    w.peer.sendEvent('ActorAI', { ...at, epoch: w.epoch, combat: false });
+    await change(rnd3(2) ? meet(c) : meet(rnd3(2) ? n : b));
+    await settle(300);
+    await agree(30);
+  };
+  /** A quest kill, and within the time its death takes, and while it is played again, parties are joined and left, and the place too. */
+  const unreadDeath = async (): Promise<void> => {
+    const [n, b] = order(), s = solo[n]!.get(TARGET)!;
+    if (!quiet() || !can(s, 'hit') || s.x !== undefined) return;
+    back.clear();
+    log.push('UNREAD'); scenes.unread++;
+    if (rnd3(2)) { await change(rnd3(2) ? meet(b, n) : meet(n, b)); await settle(400); await agree(30); }
+    if (!can(solo[worldOf(n)]!.get(TARGET)!, 'kill')) return;
+    log.push(`${names[n]}:kill${TARGET}`);
+    await act(n, TARGET, 'kill', 0);
+    for (let k = 1 + rnd3(4); k > 0; k--) {
+      await settle(60 + rnd3(6) * 150);
+      if (rnd3(3) === 0) {
+        const home = afar.has(n);
+        log.push(`${names[n]}:${home ? 'returns' : 'away'}`);
+        if (home) afar.delete(n); else afar.add(n);
+        await go(n, home ? CELL : FAR);
+      } else await change(party.includes(n) ? meet(n) : rnd3(2) ? meet(b, n) : meet(n, b));
+      for (const m of [n, b]) { back.add(m); scatter(m); }
+    }
+    if (afar.has(n)) { log.push(`${names[n]}:returns`); afar.delete(n); await go(n, CELL); }
+    await settle(600);
+    await agree(30);
+  };
+  /** In their own world, or where the leader has him dead too, a kill still unread is played until it is read. */
+  const settled = async (): Promise<void> => {
+    const open = (): string[] => names.filter((_, n) => scene(n) && scene(n)!.done !== true && !afar.has(n) && solo[worldOf(n)]!.get(TARGET)!.dead);
+    for (let left = 60; left > 0 && open().length; left--) await settle(200);
+    assert.deepEqual(open(), [], `whose kill is never played to its end: seed ${seed0}, ${log.join(' ')}`);
+    assert.deepEqual(unread, [], `seed ${seed0}`);
+  };
+  if (friends) for (const k of [0, 1]) await [brawl, unreadDeath, deadLine, truce][(seed0 + k) % 4]!();
   for (let r = 0; r < rounds; r++) {
     const todo: (() => Promise<void>)[] = [];
     let slow = false, moved = false;
@@ -367,7 +564,9 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
         const s = solo[n]!.get(i)!, v = solo[lead]!.get(i)!;
         if (op === 'hit' || op === 'kill') { if (!can(v, op) || busy.has(n)) return false; } else if (op === 'talk') { if (!can(v, op)) return false; } else if (!can(s, op)) return false;
         if (party.length && party.includes(n) && (op === 'follow' || op === 'wait') && lead !== n) return false;
-        if (busy.has(n) && (op === 'follow' || op === 'wait' || op === 'talk')) return false; // whose world they see is on its way
+        // Whose world they see is on its way. (Somebody set down in that very moment stands right on the record and on the simulator,
+        // whose poses move the one on the screen; the picture of the new world, made just before, does not name the place.)
+        if (busy.has(n) && (op === 'follow' || op === 'wait' || op === 'talk' || op === 'place')) return false;
         if (lead !== n && v.fight && op !== 'hit' && op !== 'kill') return false; // a script of theirs at the NPC the party fights
         return op !== 'kill' || rnd(4) === 0;
       }).map((op) => ({ i, op })));
@@ -380,21 +579,11 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     }
     await Promise.all(todo.map((f) => f()));
     await settle(slow ? 700 : 400);
-    // Who follows somebody that logged in again is handed over by the server's 2 s pass (finding 741). Tries, not
-    // seconds: on a loaded machine this process stands still for seconds, the server in it too.
-    for (let left = back.size || moved ? 30 : 16; ; await settle(200)) {
-      try { await compare(); break; } catch (e) { if (--left <= 0) throw e; }
-    }
-    log.push('|');
-    // Whose fight it still is, the party settles by its own rules (fork.ts): only what the next blow may do hangs on it.
-    if (friends) for (let n = 0; n < who.length; n++) for (const i of NPCS) {
-      const f = factsOf(n)?.[K(i)];
-      // One only this world has is fought as he is, without a copy: the server knows him as fighting (nobody can talk to him).
-      const on = w.server.world.variants.get(CELL, K(i), phase(n) ?? 'base')?.fighting === true || w.server.world.combatTargetOf(K(i)) !== undefined;
-      if (!afar.has(n)) solo[n]!.get(i)!.fight = !solo[n]!.get(i)!.walk && (f?.t === 'forked' || on) || (solo[n]!.get(i)!.fight && !party.includes(n));
-      else solo[n]!.get(i)!.fight = f?.t === 'forked' && !solo[n]!.get(i)!.walk;
-    }
+    await agree(back.size || moved ? 30 : 16);
+    if (friends && rnd3(3) === 0) await [brawl, deadLine, truce, unreadDeath][rnd3(4)]!();
   }
+  await settled();
+  if (friends) t.diagnostic(`scenes: brawl ${brawls} ${JSON.stringify(scenes)}`);
 }
 
 const seeds = (process.env.QMP_SEEDS ?? '760').split(',').map(Number), only = process.env.QMP_ONLY;
@@ -403,7 +592,9 @@ for (const s of seeds) for (const friends of [false, true]) {
   test(`${friends ? 'three friends and a stranger, parties, talks, walks away and a restart' : 'four strangers, one room'}, anything in any order: each has their own game (seed ${s})`, async (t) => {
     const was = WorldState.REST_RISE_MS;
     WorldState.REST_RISE_MS = 150;
-    t.after(() => { WorldState.REST_RISE_MS = was; });
+    const shown = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
+    [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [SHOW_MS, 150, 90];
+    t.after(() => { WorldState.REST_RISE_MS = was; [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = shown; });
     await mix(t, s, Number(process.env.QMP_ROUNDS ?? 10), friends);
   });
 }

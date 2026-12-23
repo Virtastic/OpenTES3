@@ -43,14 +43,23 @@ export async function questWorld(t: test.TestContext, actors: Record<number, str
   t.after(() => peer.close());
   peer.sendCellChange(CELL, 4096, 4096, 0);
   const epoch = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as Body)['cellKey'] === CELL)).value as { epoch: number }).epoch;
-  const join = async (name: string, existing = false) => {
+  /** `token`: the page is back on its old session (SessionResume). */
+  const join = async (name: string, existing = false, token?: string) => {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
-    if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+    const back = async () => {
+      c.hello();
+      await c.waitJson('SessionHelloOk');
+      c.sendJson({ t: 'SessionResume', token });
+      const w = await c.waitJson('SessionWelcome');
+      c.sendJson({ t: 'SessionReady' });
+      return w;
+    };
+    const hi = token !== undefined ? await back() : existing ? await c.joinExisting(name) : (await c.joinAsNew(name)).welcome;
     c.sendCellChange(CELL, 4096, 4096, 0);
     await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), `${name} arrived`);
     const me = server.roster.inWorld().find((p) => p.name === name)!;
-    return { c, charId: me.charId, id: me.id, name };
+    return { c, charId: me.charId, id: me.id, name, token: hi['sessionToken'] as string };
   };
   type Who = Awaited<ReturnType<typeof join>>;
   let hits = 0;
