@@ -109,5 +109,23 @@ test('OT3-1089: collectCellFiles names a levelled creature ref\'s creatures and 
   srcMatch(fn, /kf \+= "\.kf"/);
   srcMatch(fn, /vfs->exists\(/);
   // The levelled expansion is after the paged-only return: a ring cell names no actors.
-  srcMatch(scene.slice(scene.indexOf('void Scene::collectCellFiles(')), /if \(pagedOnly[\s\S]{0,400}return true;\s*collectRefModels\(store, ptr, models\);[\s\S]{0,80}nameModels\(models, seen, out\);/);
+  srcMatch(scene.slice(scene.indexOf('void Scene::collectCellFiles(')), /if \(pagedOnly[\s\S]{0,400}return true;\s*collectRefModels\(store, ptr, models\);[\s\S]{0,140}nameModels\(models, seen, out\);/);
+});
+
+test('finding 1766: the gear a levelled list may give is named too, after the cell itself', existsSync(SCENE) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+  const scene = readFileSync(SCENE, 'utf8');
+  const at = scene.indexOf('void collectRolledGear('), fn = scene.slice(at, scene.indexOf('void nameModels(', at));
+  assert.ok(at > 0, 'no rule for rolled gear');
+  srcMatch(fn, /getCustomData\(\)\)\s*return;/); // rolled already
+  srcMatch(fn, /ESM::NPC::sRecordId\)[\s\S]{0,400}forEachLevelledLeaf\([\s\S]{0,120}addWornModels\(store, id, female, models\)/);
+  srcMatch(fn, /ESM::Creature::Weapon[\s\S]{0,900}add\(item\.mItem\);\s*MWMP::forEachLevelledLeaf\(item\.mItem, items, add\)/);
+  srcMatch(fn, /ESM::CreatureLevList::sRecordId\)[\s\S]{0,700}addCreature\(/);
+  const cell = scene.slice(scene.indexOf('void Scene::collectCellFiles('));
+  srcMatch(cell, /if \(pagedOnly[\s\S]{0,600}collectRolledGear\(store, ptr, mGearModels\);/);
+  srcMatch(scene, /void Scene::postCellFiles\([\s\S]{0,60}\{\s*postPrefetch\(files, mode\);[\s\S]{0,200}mGearNamed[\s\S]{0,80}postPrefetch\(gear, 8\);/);
+  // Whoever lists a cell posts it so: gear left behind would go out with some other cell.
+  for (const name of ['prefetchCellFiles(CellStore', 'prefetchGridArea(const', 'prefetchQueuedCells()']) {
+    const from = scene.indexOf(`void Scene::${name}`), body = scene.slice(from, scene.indexOf('\n    }\n', from));
+    assert.ok(from > 0 && body.includes('postCellFiles(') && !body.includes('postPrefetch('), name);
+  }
 });

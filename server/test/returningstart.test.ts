@@ -124,7 +124,7 @@ test('finding 924: the three spellings of the room agree, and a data set without
 test('finding 924: nothing round the boot room is fetched, and home is named as the load will read it', { skip }, () => {
   const s = read(`${CPP}/mwworld/scene.cpp`);
   srcMatch(s, /void Scene::preloadCells\(float dt\)\s*\{\s*if \(dt <= 1e-06\)\s*return;[\s\S]{0,300}if \(mBootRoom\)\s*return;/);
-  srcMatch(s, /void Scene::prefetchArrival\([\s\S]{0,900}postPrefetch\(out, 4\)[\s\S]{0,400}prefetchGridArea\([\s\S]{0,200}, 4\)/);
+  srcMatch(s, /void Scene::prefetchArrival\([\s\S]{0,900}postCellFiles\(out, 4\)[\s\S]{0,400}prefetchGridArea\([\s\S]{0,200}, 4\)/);
   srcMatch(s, /const bool now = mode == 1 \|\| mode == 4;/);
   assert.ok((s.match(/mBootRoom = false;/g) ?? []).length >= 2, 'both kinds of cell load end it');
   const l = read(`${CPP}/mwmp/luabindings.cpp`);

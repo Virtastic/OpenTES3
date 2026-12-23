@@ -242,6 +242,10 @@ namespace MWWorld
             const AreaCell& location, bool ring, bool remember, std::set<std::string>& seen, std::string& out);
         // Appends the files a cell's load reads to `out`, one per line, each once (`seen`).
         void collectCellFiles(CellStore& cell, bool pagedOnly, std::set<std::string>& seen, std::string& out);
+        // Finding 1766: these go to the page, and after them the gear their people may have rolled, each file once.
+        void postCellFiles(const std::string& files, int mode);
+        std::vector<std::string_view> mGearModels;
+        std::set<std::string> mGearNamed;
 #endif
         void preloadTeleportDoorDestinations(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);
         void preloadExteriorGrid(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);

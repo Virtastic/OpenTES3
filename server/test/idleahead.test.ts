@@ -123,3 +123,17 @@ test('a browser that has no room left to keep files fetches nothing in idle time
   p.M.__omwPrefetch(list('house'), 1); // what a load waits for goes on as before
   assert.equal(p.order(), 'bolt house');
 });
+
+test('finding 1766: rolled gear comes after the cells around the player, before a far area, never urgent; ?gearahead=0 drops it', { skip }, () => {
+  const p = page();
+  p.M.__omwPrefetch(list('bolt'), 0); // on its way
+  p.M.__omwPrefetch(list('wolf'), 2);
+  p.M.__omwPrefetch(list('helm'), 8);
+  p.M.__omwPrefetch(list('house'), 0);
+  for (let i = 0; i < 3; i++) p.done(p.sent[i]!);
+  assert.equal(p.order(), 'bolt house helm wolf');
+  assert.ok(p.sent.every((m) => !m.urgent));
+  const off = page('?gearahead=0');
+  off.M.__omwPrefetch(list('helm'), 8);
+  assert.equal(off.sent.length, 0);
+});

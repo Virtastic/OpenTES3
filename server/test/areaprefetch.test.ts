@@ -97,7 +97,7 @@ test('OT3-1697: a trip\'s names go to the page as such to the last cell, or ?pft
   const tick = between(scene, 'void Scene::prefetchQueuedCells(', '\n    }\n');
   srcMatch(tick, /const bool trip = mAreaPrefetch\.nextIsTrip\(\);/);
   srcMatch(tick, /while \([^;]*mAreaPrefetch\.nextIsTrip\(\) == trip/);
-  srcMatch(tick, /postPrefetch\(out, trip \? 3 : 2\);/);
+  srcMatch(tick, /postCellFiles\(out, trip \? 3 : 2\);/);
 });
 
 test('OT3-1697: an NPC\'s skeleton is named for its sex and race: only the common one was', here, () => {

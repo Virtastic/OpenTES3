@@ -448,7 +448,8 @@ namespace
     // character is about to be put in (OT3-2220; Module.__omwArrived says when all of it is here); 5: urgent, a
     // body about to be shown (Scene::prefetchBodies; Module.__omwBodyHere); 6: idle, after everything else and one
     // file at a time, what the player may need any moment; 7: idle too, but first: it lies in an open window
-    // (OT3-2369; ?idleahead=0 drops both).
+    // (OT3-2369; ?idleahead=0 drops both); 8: background, what a levelled list may give to those who stand in a cell
+    // named before it (Scene::postCellFiles; ?gearahead=0 drops these).
     void postPrefetch(const std::string& files, int mode)
     {
         if (!files.empty())
@@ -536,6 +537,61 @@ namespace
             for (const ESM::ContItem& item : npc->mInventory.mList)
                 addWornModels(store, item.mItem, female, models);
         }
+    }
+
+    // Finding 1766: WHAT A LEVELLED LIST MAY PUT ON THEM, and the weapon and shield of a creature. addWornModels passes a
+    // list over, and what was rolled was read by the frame that showed it. Every leaf: the roll is the simulator's.
+    void collectRolledGear(
+        const MWWorld::ESMStore& store, const MWWorld::ConstPtr& ptr, std::vector<std::string_view>& models)
+    {
+        if (ptr.getRefData().getCustomData())
+            return; // rolled already: getModelsToPreload has named what it was
+        const auto& lists = store.get<ESM::ItemLevList>();
+        const auto items = [&](const ESM::RefId& id, const auto& visit) {
+            const ESM::ItemLevList* list = lists.search(id);
+            if (list == nullptr)
+                return false;
+            for (const auto& item : list->mList)
+                visit(item.mId);
+            return true;
+        };
+        const auto addCreature = [&](const ESM::Creature* creature) {
+            if (creature == nullptr || !(creature->mFlags & ESM::Creature::Weapon))
+                return;
+            const auto add = [&](const ESM::RefId& id) {
+                const ESM::Armor* armor = store.get<ESM::Armor>().search(id);
+                if (armor != nullptr ? armor->mData.mType == ESM::Armor::Shield
+                                     : store.get<ESM::Weapon>().search(id) != nullptr)
+                    addWornModels(store, id, false, models);
+            };
+            for (const ESM::ContItem& item : creature->mInventory.mList)
+            {
+                add(item.mItem);
+                MWMP::forEachLevelledLeaf(item.mItem, items, add);
+            }
+        };
+        if (ptr.getType() == ESM::NPC::sRecordId)
+        {
+            const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
+            const bool female = npc->mFlags & ESM::NPC::Female;
+            for (const ESM::ContItem& item : npc->mInventory.mList)
+                MWMP::forEachLevelledLeaf(
+                    item.mItem, items, [&](const ESM::RefId& id) { addWornModels(store, id, female, models); });
+        }
+        else if (ptr.getType() == ESM::Creature::sRecordId)
+            addCreature(ptr.get<ESM::Creature>()->mBase);
+        else if (ptr.getType() == ESM::CreatureLevList::sRecordId)
+            MWMP::forEachLevelledLeaf(
+                ptr.getCellRef().getRefId(),
+                [&](const ESM::RefId& id, const auto& visit) {
+                    const ESM::CreatureLevList* list = store.get<ESM::CreatureLevList>().search(id);
+                    if (list == nullptr)
+                        return false;
+                    for (const auto& item : list->mList)
+                        visit(item.mId);
+                    return true;
+                },
+                [&](const ESM::RefId& id) { addCreature(store.get<ESM::Creature>().search(id)); });
     }
 
     // Their files, one a line, for the page; an actor's animation beside its model.
@@ -2063,7 +2119,7 @@ namespace MWWorld
             std::set<std::string> seen;
             std::string out;
             collectCellFiles(*cell, false, seen, out);
-            postPrefetch(out, 4);
+            postCellFiles(out, 4);
         }
         else
             prefetchGridArea(pos, record.getExteriorCellLocation(),
@@ -2353,6 +2409,15 @@ namespace MWWorld
         postPrefetch(out, 6);
     }
 
+    void Scene::postCellFiles(const std::string& files, int mode)
+    {
+        postPrefetch(files, mode);
+        std::string gear;
+        nameModels(mGearModels, mGearNamed, gear);
+        mGearModels.clear();
+        postPrefetch(gear, 8);
+    }
+
     void Scene::prefetchCellFiles(CellStore& cell, bool urgent)
     {
         if (!mPrefetchedCells.insert(cell.getCell()->getId()).second && !urgent)
@@ -2360,7 +2425,7 @@ namespace MWWorld
         std::set<std::string> seen;
         std::string out;
         collectCellFiles(cell, false, seen, out);
-        postPrefetch(out, urgent ? 1 : 0);
+        postCellFiles(out, urgent ? 1 : 0);
     }
 
     void Scene::prefetchGridArea(const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid,
@@ -2389,7 +2454,7 @@ namespace MWWorld
         std::string out;
         for (const MWMP::GridLoadCell& c : cells)
             collectAreaCell(ESM::ExteriorCellLocation(c.mX, c.mY, centre.mWorldspace), c.mRing, false, seen, out);
-        postPrefetch(out, mode);
+        postCellFiles(out, mode);
     }
 
     void Scene::prefetchQueuedCells()
@@ -2407,7 +2472,7 @@ namespace MWWorld
         } while (!mAreaPrefetch.empty() && mAreaPrefetch.nextIsTrip() == trip
             && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
                 < kAreaPrefetchBudgetMs);
-        postPrefetch(out, trip ? 3 : 2);
+        postCellFiles(out, trip ? 3 : 2);
     }
 
     void Scene::collectAreaCell(
@@ -2443,6 +2508,7 @@ namespace MWWorld
                 && !(ptr.getType() == ESM::Light::sRecordId && Settings::terrain().mObjectPagingLamps)) // OT3-1406
                 return true;
             collectRefModels(store, ptr, models);
+            collectRolledGear(store, ptr, mGearModels);
             return true;
         });
         nameModels(models, seen, out);
