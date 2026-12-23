@@ -253,6 +253,21 @@ test('OT3-2809: a party: they go to a step together, a credited stage is the fri
   assert.ok(!r.trips.some((t) => t.who === made[0]![1] && t.cell === 'c'), '... not into a greeting that is said once');
 });
 
+test('OT3-2809: a party of which nobody is ever credited stops after ten plans, and the server\'s line is waited for', { skip }, async () => {
+  const together = async () => {}, ten = Array.from({ length: 12 }, (_, i) => plan(`q${i}`));
+  const r = await crew(ten, tmpDir('qm-crew-'), { mode: 'party', together });
+  assert.match(String(r.out.halt), /not one stage of the first 10 plans was credited/);
+  const { creditedIn } = await load('_qmfast.mjs');
+  const line = JSON.stringify({ level: 'info', event: 'quest.party_credit', questId: 'EB_Pest', index: 30, from: 'a', to: 'b' });
+  assert.deepEqual([creditedIn(line, 'b', 'eb_pest', 30), creditedIn(line, 'a', 'eb_pest', 30), creditedIn(line, 'b', 'eb_pest', 3)], [true, false, false]);
+});
+
+test('OT3-2809: a death that begins the quest is each one\'s own: the friend does not come along, and the first is gone when the friend kills', { skip }, async () => {
+  const { comesAlong } = await load('_qmfast.mjs');
+  const kill = { act: 'kill', stage: 1, npc: 'x', cell: 'c', pos: [0, 0, 0] };
+  assert.deepEqual([comesAlong(kill), comesAlong(kill, true), comesAlong({ ...kill, act: 'talk' }, true), comesAlong({ ...kill, act: 'talk', firstTalk: true })], [true, false, true, false]);
+});
+
 test('another character\'s quest in this journal is named with who was playing it', { skip }, async () => {
   const plans = [plan('a', 4), plan('b', 4)];
   const r = await crew(plans, tmpDir('qm-crew-'), { seats: 2, size: 1 }, (c, p, s, all) => { if (p.id === 'a' && s.stage === 20) for (const o of all) if (o !== c) o.journal['a'] = 20; });

@@ -8,12 +8,13 @@
 // people, the clock and the files. QUESTBOT.md "The fast matrix".
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { DeathTally, SeatPlay, actorsOf, comesAlong, diedPrivately, fell, logExcerpt, needs, nextBundle, pack, paidAlike, readResults, gpuNotes, keepGpu, saveAttempt, sharedVictims, strays, waitAt, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
+import { DeathTally, SeatPlay, actorsOf, comesAlong, creditedIn, deadly, diedPrivately, fell, logExcerpt, needs, nextBundle, pack, paidAlike, readResults, gpuNotes, keepGpu, saveAttempt, sharedVictims, strays, waitAt, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
 import { keepAliveHp, questOf, splitWhy, stepPassed } from './_qmrun.mjs';
 import { Blocked, PACE, goTo, pageSays, playStep, verdictOf } from './s710-quest-matrix.mjs';
 import { closeAll, countOf, stageOf } from './_dialogue.mjs';
 
 const IO = { ...fs, join };
+const W = { key: 'w', code: 'KeyW', keyCode: 87 };
 /** Where nothing of a quest happens: Seyda Neen, s710's own START. */
 const HOME = { cell: '-2,-9', pos: [-12288, -69632, 77] };
 /** While a character waits nobody else looks after it (s710's keepAlive runs inside a step only). */
@@ -22,6 +23,20 @@ async function heal(c) {
   if (hp !== null) await c.cmd(`sethp:${hp}`, 10_000).catch(() => {});
 }
 const valueIn = (j, quest) => Number(Object.entries(j ?? {}).find(([q]) => q.toLowerCase() === quest)?.[1] ?? NaN);
+const whereIs = async (c) => { try { const d = JSON.parse(String(await c.eval('JSON.stringify({ c: String(window.omw.state.cell || "").toLowerCase(), p: window.omw.state.pose || "null" })'))), p = JSON.parse(d.p); return { cell: d.c, pos: p && [p.x, p.y, p.z].map(Math.round) }; } catch { return null; } };
+/** Of the seams of steps a character was credited with, those they have not: each once. */
+async function lacking(c, seams) {
+  if (!seams.length) return [];
+  const read = async (key) => { try { return JSON.parse(String(await c.eval(`window.omw.state.${key}||"{}"`))) ?? {}; } catch { return {}; } };
+  const j = await read('journalEngine'), g = await read('globalVars'), out = new Map();
+  for (const s of seams) {
+    if (s.k === 'item' && (s.id === 'gold_001' || (await countOf(c, s.id).catch(() => 0)) >= (s.total ?? s.n ?? 1))) continue;
+    if (s.k === 'journal' && valueIn(j, String(s.quest).toLowerCase()) >= s.value) continue;
+    if (s.k === 'global' && valueIn(g, String(s.name).toLowerCase()) === s.value) continue;
+    out.set(`${s.k} ${s.id ?? s.quest ?? s.name ?? s.npc}`, s);
+  }
+  return [...out.values()];
+}
 /** A shared victim stands again after 2 game hours: 4 minutes at the game's 30-fold clock. */
 export const STANDS_AGAIN_MS = 245_000;
 /** ... and at once for somebody there whose own quest still asks for that death (finding 1470: 4 s after it, on a 2 s pass).
@@ -132,7 +147,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
   };
 
   const active = [], dead = new Map(), leaks = [], setBy = new Map(); // quest -> { name, at }: who set it last
-  let played = 0;
+  let played = 0, credits = 0;
   const others = (name) => new Map([...setBy].filter(([, x]) => x.name !== name && Date.now() - x.at < 120_000).map(([q, x]) => [q, x.name]));
 
   const save = (st, bundle) => {
@@ -150,16 +165,18 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
     if (!w.webgpu) played++;
     leaks.push(...st.leaks.map((l) => `${plan.id}: ${l}`));
     const n = needs(r.attempts);
-    log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${b ? ` B=${row.b.verdict}` : ''} ${attempt.seconds} s${st.before.length ? ` after ${st.before.length}` : ' alone'}${w.blocked || w.webgpu ? ` why (${w.by}): ${w.why}` : ''}${n ? ` -> to be played again (${n})` : ''}`);
+    log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${b ? ` B=${row.b.verdict}` : ''} ${attempt.seconds} s${party ? `, ${attempt.credits} credited` : ''}${st.before.length ? ` after ${st.before.length}` : ' alone'}${w.blocked || w.webgpu ? ` why (${w.by}): ${w.why}` : ''}${n ? ` -> to be played again (${n})` : ''}`);
     if (w.webgpu) {
       log(`WEBGPU ${webgpuLine(plan.id, w)}`);
       for (const x of w.webgpu.trail) log(`    ${x.ago} s before: ${x.cell} ${x.pos?.join(', ') ?? ''}`);
       for (const x of [...w.webgpu.errors, ...w.webgpu.tail]) log(`    | ${x}`);
     }
     if (n) queue.unshift(solo1(plan, n));
+    credits += attempt.credits ?? 0;
     if (first.length < early && first.push(w.blocked || w.webgpu ? `${plan.id} ${row.verdict}${row.b ? `/${row.b.verdict}` : ''}: ${String(w.why ?? '').slice(0, 160)}` : null) === early) {
       const bad = first.filter(Boolean);
-      log(`FIRST ${early} PLANS: ${early - bad.length} played to the end, ${bad.length} stopped${bad.length ? `: ${bad.join(' | ')}` : ''}`);
+      log(`FIRST ${early} PLANS: ${early - bad.length} played to the end, ${bad.length} stopped${bad.length ? `: ${bad.join(' | ')}` : ''}${party ? `; ${credits} stages credited to the friend` : ''}`);
+      if (party && !credits) halt ??= `not one stage of the first ${early} plans was credited to the friend: the two are no party or never stood together, and the run would prove nothing`;
     }
   };
 
@@ -172,6 +189,9 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
     const readJournal = async (c) => JSON.parse(String(await c.eval('window.omw.state.journalEngine||"{}"')) || '{}');
     for (const [i, c] of chars.entries()) journal[i] = await readJournal(c).catch(() => ({}));
     const saved = new Set();
+    // What this character's own count says of each record: the page shows the last one only.
+    const kills = chars.map(() => new Map());
+    const tally = party ? setInterval(() => chars.forEach((c, i) => void c.eval('window.omw.state.killCountOf||""').then((x) => { const m = /^(.*)=(\d+)$/.exec(String(x)); if (m) kills[i].set(m[1].toLowerCase(), Number(m[2])); }, () => {})), 200) : null;
     let broken = false;
 
     const doStep = async (t, who) => {
@@ -183,6 +203,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         book.set(plan.id, st);
       }
       const r = leader ? st.a : st.b;
+      if (!leader) st.passing = null; // not known yet
       // What the plan before left on this character: a bounty of 1,000 and more has a greeting of its own at nearly
       // everybody (tt_compassion 10 after b8_meetvivec's ordinator, ic1_marshmerrow 1). A new plan starts clean.
       if (r.name !== c.name && seat.rows.some((x) => x.lead !== null && x !== row)) await c.cmd('bounty:0').catch(() => {});
@@ -190,15 +211,38 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       if (!st.names.includes(c.name)) st.names.push(c.name);
       const k = row.at[who], from = Date.now(), logAt = logMark();
       const theirs = pair ? await stageOf(o, questOf(plan)).catch(() => null) : null;
-      const had = pair ? await stageOf(c, questOf(plan)).catch(() => null) : null;
+      let had = pair ? await stageOf(c, questOf(plan)).catch(() => null) : null;
+      if (party && !leader && had !== step.stage && creditedIn(logFrom(st.began?.[k] ?? logAt), c.name, questOf(plan), step.stage)) {
+        for (const end = Date.now() + 10_000; had !== step.stage && Date.now() < end; await ctx.sleep(100)) had = await stageOf(c, questOf(plan)).catch(() => null);
+      }
+      if (party && leader) {
+        (st.began ??= {})[k] = logAt;
+        // Both stand at the first place of the step before anything is said or struck: who comes after a death has no share in it.
+        const spot = (step.seams ?? []).find((s) => s.k === 'dead' && s.cell && s.pos) ?? step;
+        if (comesAlong(step, k === 0)) {
+          await travel(my, c, cells, spot.cell, spot.pos, 0).catch(() => {});
+          for (const end = Date.now() + 25_000; Date.now() < end && (await whereIs(o))?.cell !== (await whereIs(c))?.cell;) await ctx.sleep(200);
+        }
+      }
       // In a party: the friend's step gave this one the stage as well since its own last step (creditParty). It is not played again.
       const credited = party && !leader && had !== null && had === step.stage && had !== (st.last ?? null);
       const past = credited || (pair && stepPassed(had, step)); // an earlier line did this one too: nothing is said or paid now
       const purse = pair && !past ? await countOf(c, 'gold_001').catch(() => null) : null;
+      st.passing = credited;
       let blocked = false, clean = true;
       const trail = follow(c);
       try {
-        const got = credited ? { seams: [`CREDITED ${step.stage} by ${o.name}'s step`] } : await playOne(my, c, cells, plan, step, who === 0 ? 0 : Math.PI);
+        // What the harness put into the other's hands for a credited step (Alen's note, another quest's stage) this one has not:
+        // a player fetches it, here it comes with the first step they play themselves.
+        if (credited) (st.missed ??= []).push(...(step.seams ?? []).filter((s) => ['item', 'journal', 'global', 'faction', 'dead'].includes(s.k)));
+        // The page shows the count of the last record that fell only; the friend had their share of an earlier one (Remasa Othril, then a rat).
+        const shared = !credited && party && !leader ? (step.seams ?? []).filter((s) => s.k === 'dead' && (kills[who].get(String(s.npc).toLowerCase()) ?? 0) >= (s.n ?? 1)) : [];
+        r.seams.push(...shared.map((s) => `SHARED ${s.npc}: died for this character too, with ${o.name}`));
+        const need = !credited && party && !leader ? await lacking(c, st.missed ?? []) : [];
+        if (!credited && !leader) st.missed = [];
+        const short = credited && st.purse[k] > 0 ? Math.min(10, Math.ceil(st.purse[k] / 100)) : 0;
+        for (let i = 0; i < short; i++) await c.cmd('give:gold_100').catch(() => {}); // the stage is credited, the money is not: a player has some
+        const got = credited ? { seams: [`CREDITED ${step.stage} by ${o.name}'s step${short ? `; ${short * 100} gold given, as the step paid the other ${st.purse[k]}` : ''}`] } : await playOne(my, c, cells, plan, need.length || shared.length ? { ...step, seams: [...need, ...(step.seams ?? [])].filter((s) => !shared.includes(s) && !(s.k === 'dead' && (kills[who].get(String(s.npc).toLowerCase()) ?? 0) >= (s.n ?? 1))) } : step, who === 0 ? 0 : Math.PI);
         r.seams.push(...got.seams);
         clean = paidAlike(got.seams);
         r.stage = step.stage ?? r.stage;
@@ -249,8 +293,10 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
           const after = await countOf(c, 'gold_001').catch(() => null);
           if (!blocked && clean && purse !== null && after !== null) {
             const d = after - purse;
-            if (st.purse[k] === undefined) st.purse[k] = d;
-            else if (st.purse[k] !== null && st.purse[k] !== d) st.leaks.push(`the same step ${step.act} ${step.stage ?? ''} moved one purse by ${st.purse[k]} and the other by ${d}`);
+            if (st.purse[k] === undefined) { st.purse[k] = d; if (after === 0) (st.poor ??= {})[k] = true; }
+            else if (party) { /* the credit, the helper's gold and the share of a body come on top */ }
+            // A line that takes more than there is takes what there is.
+            else if (st.purse[k] !== null && st.purse[k] !== d && !(Math.min(d, st.purse[k]) < 0 && (after === 0 || st.poor?.[k]))) st.leaks.push(`the same step ${step.act} ${step.stage ?? ''} moved one purse by ${st.purse[k]} and the other by ${d}`);
           } else st.purse[k] = null;
         }
         // And nobody else's quest may arrive in this character's journal.
@@ -297,7 +343,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
     };
 
     const act = async (who) => {
-      let ahead = null, healed = 0;
+      let ahead = null, with_ = '', healed = 0, stirred = 0;
       while (!seat.over && !broken && !halt) {
         const late = timeUp() && seat.rows.every((r) => r.lead === null || r.done);
         if (late || Date.now() > until + 15 * 60_000) return;
@@ -307,19 +353,33 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         // (OT3-898), and nowhere where waiting would begin the next step too early (waitAt).
         const parked = (r) => r.busy === null && r.readyAt > Date.now() && seat.who(r) === 1 - who;
         const mineNext = pair ? seat.rows.find((r) => r.lead !== null && !r.done && (r.busy === 1 - who || parked(r)) && !r.stopped[who] && r.at[who] > r.at[1 - who]) : null;
+        if (mineNext && party && book.get(mineNext.plan.id)?.passing === null) { await ctx.sleep(100); continue; }
         if (mineNext && ahead !== mineNext) {
           ahead = mineNext;
-          const { steps } = mineNext.plan, next = steps[mineNext.at[who]], where = waitAt(steps[mineNext.at[who] - 1], next, { parked: parked(mineNext) });
+          const { steps } = mineNext.plan, next = steps[mineNext.at[who]], their = steps[mineNext.at[1 - who]], withUs = [their, next].some((s) => s && (s.escort || s.follows || s.follower || s.beside || s.led));
+          // What was not credited the friend plays alone: together they see the world of the one who leads the party, where the
+          // victim is dead by now, or the speaker gone (Bedal Alen, warned, has left).
+          const where = party && !withUs && !book.get(mineNext.plan.id)?.passing ? 'home' : waitAt(steps[mineNext.at[who] - 1], next, { parked: parked(mineNext) });
           const spot = where === 'next' ? next : where === 'home' ? HOME : null;
           if (spot) await travel(my, chars[who], cells, spot.cell, spot.pos, who ? Math.PI : 0).catch(() => {});
         }
         const theirs = party ? seat.rows.find((r) => r.busy === 1 - who && !r.stopped[who] && r.at[who] === r.at[1 - who]) : null, step = theirs?.plan.steps[theirs.at[who]];
-        if (step && ahead !== step) { ahead = step; if (comesAlong(step)) await travel(my, chars[who], cells, step.cell, step.pos, who ? Math.PI : 0).catch(() => {}); }
+        // They go together: where the step is, and before that wherever the other goes for it (a victim in another cell).
+        if (step && comesAlong(step, theirs.at[who] === 0)) {
+          const at = await whereIs(chars[1 - who]), place = at?.cell && at.pos ? at : { cell: String(step.cell).toLowerCase(), pos: step.pos };
+          if (ahead !== step || (place.cell !== with_ && place.cell !== HOME.cell)) {
+            const first = ahead !== step && (step.seams ?? []).every((s) => !s.cell || !s.pos), to = first ? { cell: step.cell, pos: step.pos } : place;
+            ahead = step; with_ = String(to.cell).toLowerCase();
+            if ((await whereIs(chars[who]))?.cell !== with_) await travel(my, chars[who], cells, to.cell, to.pos, who ? Math.PI : 0).catch(() => {});
+          }
+        }
+        // Party credit asks for a friend at the keyboard within 5 minutes (quests.ts PARTY_CREDIT_AFK_MS): a real key, now and then.
+        if (party && Date.now() - stirred > 90_000) { stirred = Date.now(); await chars[who].keyHold?.(W, 250).catch(() => {}); }
         if (Date.now() - healed > 1_000) { healed = Date.now(); await heal(chars[who]); }
         await ctx.sleep(seat.rows.some((r) => r.busy !== null) ? 100 : 1_000);
       }
     };
-    await Promise.all(chars.map((_, i) => act(i)));
+    await Promise.all(chars.map((_, i) => act(i))).finally(() => clearInterval(tally));
     // What a lost browser left goes back to the queue, to new characters; what the end of the time
     // left has no file yet, and the next run finds it.
     const left = bundle.plans.filter((p) => !saved.has(p.id));

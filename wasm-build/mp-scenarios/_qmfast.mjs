@@ -100,8 +100,15 @@ export function waitAt(step, next, { parked = false } = {}) {
 }
 
 /** A friend in the party goes along to the step the other plays, and is credited there or plays it after: not
- *  where arriving would begin the friend's own greeting before what the plan sets first. */
-export const comesAlong = (step) => !!step?.cell && Array.isArray(step.pos) && (step.act === 'kill' || !stirs(step));
+ *  where somebody speaks to whoever arrives, or waits at one of several places, and not to a death that begins the
+ *  quest: the friend has no quest to be credited in, and stands before a body that is not theirs (finding 1180). */
+export const comesAlong = (step, begins = false) => !!step?.cell && Array.isArray(step.pos) && !(begins && deadly(step))
+  && !(step.forced || step.firstTalk || step.helloGreets || step.forceGreets || step.spots);
+/** Does somebody have to die for this step? */
+export const deadly = (step) => step?.act === 'kill' || (step?.seams ?? []).some((s) => s.k === 'dead');
+/** Did the server credit `name` with this stage (quests.ts creditParty)? Its line is there before the page knows. */
+export const creditedIn = (text, name, quest, stage) => String(text ?? '').split('\n').some((l) => l.includes('"quest.party_credit"')
+  && l.includes(`"to":${JSON.stringify(name)}`) && l.includes(`"index":${stage},`) && lower(/"questId":"([^"]*)"/.exec(l)?.[1]) === lower(quest));
 
 /** Was this victim's death the character's own? The server says so for a copy in its phase
  *  (phase.phase_copy_death) and for a private fight (phase.fork_killed): nobody waits for that body. */
