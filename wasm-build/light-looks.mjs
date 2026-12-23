@@ -74,29 +74,35 @@ export const VIEWS = {
   // here at once; door:enter does not mind the lock.
   'barrow-rock': {
     interior: { cell: 'Solstheim, Eddard Barrow', outsideCell: '-23,21', outside: { x: -185223, y: 176670, z: 889 } }, stand: { x: 78, y: -2760, z: -128 }, yaw: 339, pitch: -40, dim: true,
+    foes: true,
     what: 'Eddard Barrow on Solstheim, the round room, up at the vault over the way in: rock with its grain on every face; before, one face in the middle was grey streaks',
   },
   // OT3-2791, dark places, whose only light with a direction is the cell's own: tombs and Dwemer ruins, where the look shows most (in caves,
   // shrines and strongholds it is slight). The nearest body or spawn point is 1,525, 1,677 and 1,045 units away.
   'tomb-hall': {
     interior: { cell: 'Salothan Ancestral Tomb', outsideCell: '-8,10', outside: { x: -58313, y: 87550, z: 1146 } }, stand: { x: -2456, y: -5739, z: 1000 }, yaw: 0, pitch: 8,
+    foes: true,
     what: 'Salothan Ancestral Tomb, down the passage to the next door, a torch on its left: with the look the right wall is lit and the left one and the roof are darker',
   },
   'tomb-stair': {
     interior: { cell: 'Norvayn Ancestral Tomb', outsideCell: '-5,0', outside: { x: -37522, y: 1410, z: 142 } }, stand: { x: -1118, y: -1797, z: 1664 }, yaw: 90, pitch: 6,
+    foes: true,
     what: 'Norvayn Ancestral Tomb, from the way in down to the door: with the look one wall is lit and the roof stands off from it',
   },
   'dwemer-hall': {
     interior: { cell: 'Mzuleft', outsideCell: '6,21', outside: { x: 54208, y: 175968, z: 1344 } }, stand: { x: -1220, y: 1960, z: -992 }, yaw: 0, pitch: 5,
+    foes: true,
     what: 'Mzuleft, a Dwemer ruin, along the hall to the round door: the floor, the pipes and the columns on both sides',
   },
   // OT3-2792: a lava pool with one of the game's lava lights over it. The nearest spawn points are 2,647 and 1,093 units away.
   'lava-column': {
     interior: { cell: 'Subdun', outsideCell: '-11,8', outside: { x: -87113, y: 69660, z: 184 } }, stand: { x: -2012, y: -1993, z: 145 }, yaw: -117, pitch: 14,
+    foes: true,
     what: 'Subdun, over a lava pool to the column of rock and the wall behind it',
   },
   'lava-wall': {
     interior: { cell: 'Assemanu', outsideCell: '0,-11', outside: { x: 1495, y: -86637, z: 184 } }, stand: { x: -870, y: 1764, z: -935 }, yaw: 109, pitch: 22,
+    foes: true,
     what: 'Assemanu, a lava pool at one\'s feet, a pillar in it and the wall on the left',
   },
 };

@@ -18,6 +18,8 @@
 // SPELLS (OT3-2749): S2005_LOOKS=...,spells has the boot `after` cast a fire shield (seen from behind) and Firebloom on the ground ahead at the
 // docks at noon and in the dark barrow, for real (_spell.mjs), several pictures each: spells-<renderer>-<view>-<shield|area>-<n>.png. Fire must
 // be orange, not yellow. FAILS when no magicka was spent.
+// ROOMS WITH FOES (light-looks.mjs `foes`): the player gets 180 more health for the boot, the bar is filled before each such room, and a view whose
+// player is no longer in the room when the sample ends (dead, back in Seyda Neen) is taken once more; after that it FAILS, never a picture of the docks.
 // And no jump: a 6 s walk in the waistworks with the lamp shadows on; the shadow light may not turn faster than its own
 // ease (light-looks.mjs turnAllowed). How good it looks is for the eye.
 //
@@ -45,7 +47,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { measuring } from './_measure.mjs';
-import { enterDoor } from './_journey.mjs';
+import { enterDoor, toughen } from './_journey.mjs';
 import { comparePngs, errMsg } from './_abrun.mjs';
 import { forceWeather, pinHour, poseNow, reachPose, setupCamera } from './_fixedpose.mjs';
 import { awaitSky, envNum, openPass } from './_webgpuab.mjs';
@@ -154,12 +156,18 @@ export default async function run(ctx) {
       await setupCamera(ctx, c);
       const start = placeNamed('seyda-street');
       let hour = null, home = null; // home: where the last door put one
+      const health = boot.views.some((n) => VIEWS[n].foes) ? await toughen(ctx, c, 3) : 0;
       for (const name of boot.views) {
         const v = VIEWS[name];
-        try {
+        for (let go = 1; go <= 2; go++) try {
           // A stop with a place of its own needs no second way in when the view before it was in the same room.
           const here = v.stand && home && String(await c.eval('window.omw.state.cell||""').catch(() => '')).toLowerCase() === v.interior.cell.toLowerCase();
           if (!here) await toOutdoors(c);
+          if (v.foes) {
+            await c.cmd(`sethp:${health}`);
+            // A death leaves the camera behind the player, and the line that puts it back runs on Fargoth: before the door, not in the room.
+            if ((await poseNow(c))?.cam?.mode !== 'FirstPerson') { await reachPose(ctx, c, { ...start.spot, yaw: start.yaw, pitch: start.pitch }, { snap: true }); await setupCamera(ctx, c); }
+          }
           let want;
           if (v.interior) {
             // The shadow light eases to the lamps in these 3 s; a stop with a place of its own waits there, not at the door (Eddard Barrow's
@@ -189,6 +197,7 @@ export default async function run(ctx) {
             await ctx.sleep(2000); // the arm comes up
           }
           const { shot } = await pass.shot(c, `${boot.name}-${name}`, { what: `${boot.query}: ${v.what}`, night: !!v.night, dim: !!v.interior });
+          if (v.interior && shot.cell.toLowerCase() !== v.interior.cell.toLowerCase()) throw new Error(`the player is in ${shot.cell}, not in ${v.interior.cell}: killed or moved while the picture was taken`);
           const first = await stats(c);
           await ctx.sleep(1500);
           const second = await stats(c);
@@ -214,7 +223,13 @@ export default async function run(ctx) {
           }
           if (PLAN.spells.some(([n, w]) => n === boot.name && w === name)) await castHere(c, name, fail);
           if (v.interior) { await c.cmd(snapCommand(home)).catch(() => {}); await ctx.sleep(1500); } // back at the door
-        } catch (e) { fail(`${name}: ${errMsg(e)}`); }
+          break;
+        } catch (e) {
+          if (!v.foes || go === 2) { fail(`${name}: ${errMsg(e)}`); break; }
+          ctx.log(`  ${boot.name} ${name}: ${errMsg(e)}; once more`);
+          await c.waitFor('/^[1-9]/.test(String(window.omw.state.selfStats||""))', 90_000, 'the player alive again').catch(() => {});
+          await ctx.sleep(5000);
+        }
         // Whatever went wrong above: a torch left in the hand would light every later picture of this boot, so without this the boot ends here.
         if (v.holds) {
           await c.cmd(`unequip:${CARRIED_LEFT}`);

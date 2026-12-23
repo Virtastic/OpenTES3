@@ -86,7 +86,7 @@ test('a reading of several windows: the median, without the one long frame of ea
 
 test('a torch lit for a picture is put away before the next view, or the boot ends there (OT3-2871)', opts, () => {
   srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'),
-    /\} catch \(e\) \{ fail\(`\$\{name\}: \$\{errMsg\(e\)\}`\); \}[^{}]*if \(v\.holds\) \{\s*await c\.cmd\(`unequip:\$\{CARRIED_LEFT\}`\);\s*await c\.waitFor\([^\n]*< 0`, 30_000/);
+    /\} catch \(e\) \{\n[^\n]*\{ fail\(`\$\{name\}: \$\{errMsg\(e\)\}`\); break; \}[\s\S]{0,500}?if \(v\.holds\) \{\s*await c\.cmd\(`unequip:\$\{CARRIED_LEFT\}`\);\s*await c\.waitFor\([^\n]*< 0`, 30_000/);
 });
 
 test('the repaired meshes: three single pictures in boots that go there anyway, each at a place of its own (OT3-2480)', opts, async () => {
@@ -107,6 +107,16 @@ test('the repaired meshes: three single pictures in boots that go there anyway, 
   srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'), /v\.stand \? 500 : 3000[\s\S]*reachPose\(ctx, c, want, \{ snap: !!v\.stand \}\);\n\s*if \(!here && v\.stand\) await ctx\.sleep\(3000\);/);
   const html = m.lookSheet([{ look: 'meshes', view: 'mages-stairs', renderer: 'webgpu', a: null, b: 'm.png', diff: null, notes: [] }], 'T');
   assert.match(html, /Repaired meshes/); assert.match(html, /src="m\.png"/);
+});
+
+test('rooms with foes: every tomb, ruin and lava room is marked, and a view whose player died is never a picture of the place he woke in (2026-12-23)', opts, async () => {
+  const m = await lib();
+  const rooms = m.LOOKS.filter((l: Any) => /roomshape|lavalight/.test(l.name)).flatMap((l: Any) => l.views);
+  assert.ok(rooms.length >= 5);
+  for (const v of [...rooms, 'barrow-rock']) assert.ok(m.VIEWS[v].foes, v);
+  const src = readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8');
+  srcMatch(src, /VIEWS\[n\]\.foes\) \? await toughen\(/);
+  srcMatch(src, /shot\.cell\.toLowerCase\(\) !== v\.interior\.cell\.toLowerCase\(\)\) throw/);
 });
 
 test('the spells: cast in a boot that stands there anyway, at noon and in a dark room, the room last (OT3-2749)', opts, async () => {
