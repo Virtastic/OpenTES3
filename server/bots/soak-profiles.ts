@@ -96,7 +96,7 @@ export const QUEST30 = 'seyda:15,questcells:15';
 export const QUEST100 = 'seyda:40,balmora:30,questcells:30';
 export const QUEST200 = 'seyda:70,balmora:60,vivecfq:40,questcells:30';
 /** The quests with refs in Seyda Neen and the quest cells: left to itself soak.ts picks three, and one cell has none. */
-const QUEST_IDS = 'ms_fargothring,da_boethiah,bm_smugglers,c3_destroydagoth';
+const QUEST_IDS = 'ms_fargothring,da_boethiah,bm_smugglers,c3_destroydagoth,co_6,bm_skaalattack';
 const quests = (name: string, spec: string, n: number, m: number): SoakStep =>
   ({ name, kind: 'isolation', bots: n, args: ['--isolation', '--iso-quests', QUEST_IDS, '--groups', spec, '--layout', 'cluster', '--bots', String(n), '--minutes', String(m), '--no-join-probe', '--admin-token', 'auto'] });
 
@@ -104,8 +104,10 @@ const quests = (name: string, spec: string, n: number, m: number): SoakStep =>
  *  and not measured: 30 % where everybody arrives, 28 % in two towns and at quest places, 42 % over 25 separate areas. */
 export const XMAS_TOWNS: Readonly<Record<number, string>> = { 100: 'seyda:40,balmora:32,vivecfq:22,questcells:6', 200: 'seyda:80,balmora:64,vivecfq:44,questcells:12', 256: 'seyda:104,balmora:82,vivecfq:55,questcells:15' };
 export const XMAS_EVENING: Readonly<Record<number, string>> = { 100: 'seyda:30,balmora:15,vivecfq:8,questcells:5,spread25:42', 200: 'seyda:60,balmora:30,vivecfq:16,questcells:10,spread25:84', 256: 'seyda:77,balmora:38,vivecfq:21,questcells:12,spread25:108' };
-/** Christmas night's first hour: everybody new stands in Seyda Neen or has just walked to Balmora. `o` is the worst case, one cell. */
-export const XMAS_START: Readonly<Record<string, string>> = { s100: 'seyda:60,balmora:40', s200: 'seyda:120,balmora:80', o200: 'seyda:200' };
+/** Christmas night's first hour: everybody new stands in Seyda Neen or has just walked to Balmora. `o` is the worst case, one cell.
+ *  Twelve of `s` are elsewhere (storycells): in the two towns nobody locks, kills or hides anything by a quest, so a leak of
+ *  that would not show. They cost 19 more held cells (18 before): two outdoor places and one hall. */
+export const XMAS_START: Readonly<Record<string, string>> = { s100: 'seyda:53,balmora:35,storycells:12', s200: 'seyda:113,balmora:75,storycells:12', o200: 'seyda:200' };
 /** One quest of the main story, each guild, house, temple and cult, the writs, the vampires, both expansions and the colony. */
 export const FACTION_QUESTS = ['a1_6_addhiranirrinformant', 'b1_unifyurshilaku', 'fg_khajiitbounty', 'mg_stopcompetition', 'tg_ss_greedyslaver', 'il_gnisisblight',
   'tt_falseincarnate', 'ic15_missing_limeware', 'eb_shipment', 'hh_disguisedarmor', 'hr_calderacorrupt', 'ht_theranaclothes', 'mt_writyasalmibaal',

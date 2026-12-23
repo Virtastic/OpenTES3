@@ -470,9 +470,13 @@ test('xmas (OT3-2245): the groups add up, the live cap and valve, a quest of eve
   for (const s of steps) assert.equal(parseGroups(s.args[s.args.indexOf('--groups') + 1]!).reduce((a, g) => a + g.count, 0), s.bots, s.name);
   for (const s of steps.filter((x) => x.kind === 'isolation')) assert.equal(s.args[s.args.indexOf('--iso-journal') + 1]!.split(',').length, 19, s.name);
   assert.ok(steps.find((s) => s.name === 'eq256')!.args.includes('--admit-retry'));
-  // Everybody where new players start: no other place, or the frame of the peer is not the crowd's.
+  // Where new players start, and twelve where a quest locks, kills and hides (OT3-2912): more, and the peer's frame is not the crowd's.
   const placesOf = (n: string) => { const a = steps.find((s) => s.name === n)!.args; return parseGroups(a[a.indexOf('--groups') + 1]!).map((g) => g.name); };
-  assert.deepEqual([placesOf('s100'), placesOf('s200'), placesOf('o200')], [['seyda', 'balmora'], ['seyda', 'balmora'], ['seyda']]);
+  assert.deepEqual([placesOf('s100'), placesOf('s200'), placesOf('o200')], [['seyda', 'balmora', 'storycells'], ['seyda', 'balmora', 'storycells'], ['seyda']]);
+  for (const n of ['s100', 's200']) {
+    const args = steps.find((s) => s.name === n)!.args;
+    for (const q of ['da_boethiah', 'co_6', 'bm_skaalattack']) assert.ok(args[args.indexOf('--iso-quests') + 1]!.split(',').includes(q), `${n} plays ${q}`);
+  }
   const c = getProfile('xmas').overrides!;
   assert.deepEqual([c['server']!['maxPlayers'], c['simPeer']!['admitHeldCellsPerPeer'], c['simPeer']!['admitMinSimReal']], [256, 72, 0.9]);
 });

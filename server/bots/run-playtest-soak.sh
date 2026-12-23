@@ -40,7 +40,8 @@
 #                t100 t200 t256   the towns and the quest cells, quests of every faction   (54 held cells: one peer)
 #                e100 e200 e256   an evening over 28 areas, the same quests                (about 260: --cluster only)
 #                eq256            the evening without quests, refused bots queue: one peer with --expect-queue
-#                s100 s200        60 % in Seyda Neen, 40 % in Balmora, one square each, the same quests (18 held cells)
+#                s100 s200        60 % in Seyda Neen, 40 % in Balmora, one square each, the same quests; 12 of them where
+#                                 a quest locks a door, leaves a body or hides somebody (37 held cells)
 #                o200             all 200 in Seyda Neen: the most one area can be asked to do (9 held cells)
 #   Every profile's isolation step is iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 min.
 #

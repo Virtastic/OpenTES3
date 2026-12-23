@@ -79,6 +79,10 @@ test('retail-shaped tables: single-stage refs with one supported op, re-keyed in
   const t = isoTableFromPhaseDir(dir, ['-2,-9'], ['builtin.omwscripts', 'Morrowind.esm'])!;
   assert.deepEqual(t.quests, [{ id: 'q1', stages: [10, 20] }]);
   assert.deepEqual(t.refs.map((r) => `${r.refKey} ${r.op} ${r.quest}:${r.stage}`).sort(), ['c:100:1 kill q1:10', 'c:101:1 lock q1:20']);
+  // A room: the tables have it in small letters, the bot goes there by its own name, as a player does.
+  w('phase-refs.json', { 'skaal village, the greathall': { 'c:100:0': { id: 'npc_a', stages: ['q1:10'] } } });
+  const hall = isoTableFromPhaseDir(dir, ['Skaal Village, The Greathall'], ['builtin.omwscripts', 'Morrowind.esm'])!;
+  assert.deepEqual(hall.refs.map((r) => `${r.cellKey} ${r.op}`), ['Skaal Village, The Greathall kill']);
   assert.equal(isoTableFromPhaseDir(join(dir, 'nope'), ['-2,-9'], NAMES), null);
   assert.throws(() => isoTableFromPhaseDir(dir, ['-2,-9'], undefined), /content list is unknown/);
 });

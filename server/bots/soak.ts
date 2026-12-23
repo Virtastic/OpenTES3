@@ -323,6 +323,8 @@ const IN_CELL_RADIUS = !LAYOUT_EXPLICIT ? 2500 : LAYOUT === 'cluster' ? CLUSTER_
 function spreadPos(cellKey: string, i: number): { x: number; y: number } {
   const [cx, cy] = cellKey.split(',').map(Number) as [number, number];
   const th = i * 2.399963229728653;
+  // A room (its key is a name) has no place on the map: they stand round its middle.
+  if (!/^-?\d+,-?\d+$/.test(cellKey)) return { x: 40 * Math.sqrt(i % 16) * Math.cos(th), y: 40 * Math.sqrt(i % 16) * Math.sin(th) };
   const r = IN_CELL_RADIUS * Math.sqrt((i % 16) / 16);
   return { x: (cx + 0.5) * CELL_SIZE + r * Math.cos(th), y: (cy + 0.5) * CELL_SIZE + r * Math.sin(th) };
 }

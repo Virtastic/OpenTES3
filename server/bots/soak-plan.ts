@@ -175,6 +175,9 @@ export const GROUP_PRESETS: Readonly<Record<string, readonly string[]>> = Object
   // The exteriors whose quest refs the isolation bots can act on (retail tables: 16, 8 and 7 refs of
   // Boethiah's shrine, the East Empire smugglers and the road to Dagoth Ur). Seyda Neen has 3.
   questcells: ['-9,4', '-22,17', '2,4'],
+  // A lock (Uryn's door in Raven Rock, co_6 10), a body (the guard in the Greathall, bm_skaalattack 20) and hidden people
+  // (Boethiah's shrine, da_boethiah 60), each only in the story of who did it: the towns' quests have none of the three.
+  storycells: ['-25,19', 'Skaal Village, The Greathall', '-9,4'],
   spread25: [
     '-2,6', // Ald-ruhn
     '17,4', // Sadrith Mora

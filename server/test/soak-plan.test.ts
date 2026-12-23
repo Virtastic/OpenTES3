@@ -147,10 +147,13 @@ test('groups: exact totals, every prefix in proportion, stable, group-local roun
 });
 
 test('placement presets: real exterior keys, 25 spread areas, every area a separate 3x3 grid from every other and from the towns', () => {
-  const { questcells, spread25, ...towns } = GROUP_PRESETS;
+  const { questcells, spread25, storycells, ...towns } = GROUP_PRESETS;
+  // storycells goes with the towns only: its two outdoor places are also in the other two lists.
+  const outdoors = storycells!.filter((k) => /^-?\d+,-?\d+$/.test(k));
+  assert.equal(outdoors.length, 2);
   assert.equal(new Set(spread25).size, 25);
   // questcells overlaps spread25 (the quest refs decide it), so the two are not used together.
-  for (const all of [[...Object.values(towns).flat(), ...spread25!], [...Object.values(towns).flat(), ...questcells!]]) {
+  for (const all of [[...Object.values(towns).flat(), ...spread25!], [...Object.values(towns).flat(), ...questcells!], [...Object.values(towns).flat(), ...outdoors]]) {
     for (const k of all) srcMatch(k, /^-?\d+,-?\d+$/);
     assert.equal(new Set(all).size, all.length, 'no key twice');
     for (let i = 0; i < all.length; i++) {

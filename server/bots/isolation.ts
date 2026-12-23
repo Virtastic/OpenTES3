@@ -155,10 +155,12 @@ export function isoTableFromPhaseDir(dir: string, cellKeys: readonly string[], c
       s.add(e.op.toLowerCase() === 'delete' ? 'disable' : e.op.toLowerCase());
     }
   }
-  const wanted = new Set(cellKeys.map((k) => k.toLowerCase()));
+  // The tables spell an interior in small letters; the bots go to the cell by its real name, as a player does.
+  const wanted = new Map(cellKeys.map((k) => [k.toLowerCase(), k]));
   const byQuest = new Map<string, IsoRef[]>();
-  for (const [cellKey, refs] of Object.entries(pr)) {
-    if (!wanted.has(cellKey.toLowerCase())) continue;
+  for (const [tableKey, refs] of Object.entries(pr)) {
+    const cellKey = wanted.get(tableKey.toLowerCase());
+    if (cellKey === undefined) continue;
     for (const [scanKey, row] of Object.entries(refs ?? {})) {
       const id = row.id?.toLowerCase();
       const m = /^c:(\d+):(\d+)$/.exec(scanKey);
