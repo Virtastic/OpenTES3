@@ -288,10 +288,11 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      'A road walked with friends is shorter. Other outlanders are on the island with you.'
    ];
    // The line under the name says which game is loading, as the page before this one did, when
-   // the address says so plainly (it is read here before any later script tidies the hash).
+   // the address says so plainly (it is read here before any later script tidies the hash). Online: the tab's own name
+   // knows it, after F5 too, which comes without a hash (finding 2129).
    var title = document.getElementById('ld-title');
    if (title) {
-     if (/[#&](mp|mpticket)=/.test(location.hash || '')) title.textContent = 'Morrowind Online';
+     if (document.title === 'Morrowind Online' || /[#&](mp|mpticket)=/.test(location.hash || '')) title.textContent = 'Morrowind Online';
      else if (/[?&](nomw|src=)/.test(location.search || '')) title.textContent = 'Morrowind';
    }
    var i = Math.floor(Math.random() * TIPS.length);

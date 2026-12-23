@@ -35,6 +35,24 @@ function boot() {
   return { ld, els, lines, p, window, tick: () => tick() };
 }
 
+// Finding 2129: F5 in the shared world comes without a fragment (the tab keeps it). The tab's name knew that, the
+// line under the big title did not, and called the shared world by the single-player game's name.
+test('2129: the loading screen and the tab name the same game, after a reload too', opts, () => {
+  const tab = /<script>(\/\* Lock the tab title:[\s\S]*?)<\/script>/.exec(html)![1]!;
+  const line = /   var title = document\.getElementById\('ld-title'\);\n   if \(title\) \{[\s\S]*?\n   \}/.exec(html)![0];
+  const names = (hash: string, search = '', kept: string | null = null): string[] => {
+    const title = { textContent: 'The Elder Scrolls III: Morrowind' }, t = { textContent: '' };
+    const document = { getElementById: () => title, getElementsByTagName: () => [t] } as { title?: string };
+    new Function('document', 'location', 'sessionStorage', 'window', `${tab}\n${line}`)(document, { hash, search }, { getItem: () => kept }, {});
+    return [t.textContent, title.textContent];
+  };
+  assert.deepEqual(names('', '', 'mp=wss%3A%2F%2Fx&mplocker=t'), ['Morrowind Online', 'Morrowind Online'], 'F5 in the shared world');
+  assert.deepEqual(names('#mwdata=1&mphome=x&mp=x'), ['Morrowind Online', 'Morrowind Online']);
+  assert.deepEqual(names('', '?nomw', 'mp=x'), ['Morrowind', 'Morrowind'], 'single player beside it');
+  assert.deepEqual(names('#mwdata=1', '?src=hosted'), ['Morrowind', 'Morrowind']);
+  assert.deepEqual(names(''), ['Morrowind', 'The Elder Scrolls III: Morrowind']);
+});
+
 // WRITTEN IS NOT SENT. The page ships only warnings, errors and a list of prefixes to the server;
 // the [boot] line was written on every boot and dropped there (prod 2026-10-20: none arrived).
 test('the boot timeline line is one the page ships to the server', opts, () => {
