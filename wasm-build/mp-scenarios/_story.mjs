@@ -56,6 +56,15 @@ export const spot = (at, i) => ({ x: Math.round(at[0] + 60 + 45 * i), y: Math.ro
 /** Outside, the cell the spot really lies in: Rolf stands 44 units from the edge of -22,23, so whoever is put beside him stands in -21,23 (s2066 on 65b8c54f). */
 export const placeCell = (cell, { x, y }) => (isExt(cell) ? `${Math.floor(x / 8192)},${Math.floor(y / 8192)}` : cell);
 
+/** Where friend `i` of two stands beside `p`: 45 units apart, or, near an outdoor cell's edge, one on each side of it. */
+export function borderSpot(p, i, outside) {
+  for (const axis of outside ? ['x', 'y'] : []) {
+    const edge = Math.round(p[axis] / 8192) * 8192;
+    if (Math.abs(p[axis] - edge) <= 250) return { x: p.x, y: p.y, [axis]: edge + (i ? 70 : -70), wide: true };
+  }
+  return { x: p.x + 45 * i, y: p.y };
+}
+
 /** The two friends and everything a beat's `run` uses. */
 class Story {
   constructor(ctx, spec, f) { Object.assign(this, { ctx, spec, f, last: { a: {}, b: {} }, stirred: 0, seen: new Set() }); }
@@ -139,27 +148,34 @@ class Story {
     });
   }
   /** `cs` behind the walking `rec`, on ground it has passed, never nearer than `gap` and never much farther than `far`, until `done()`.
-   *  Returns where it was seen on the way and the seconds that took. */
+   *  Returns where it was seen on the way and the seconds that took.
+   *  actorProbe holds only the actors of the player's OWN cell: missing in it means "not in my cell", never "gone" (s2066 on 65b8c54f: he stood
+   *  there, drawn, on the friend's screen). So both pages are read, near a border the friends stand on either side of it, and where nobody
+   *  has him they are put there. The same trap lies in every wait for somebody "seen" across a cell's edge. */
   async trail(cs, rec, done, { gap = 200, far = gap + 230, ms = 600_000, beside = [] } = {}) {
     const who = [cs].flat(), path = [], t0 = Date.now(), d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
-    let at = null, told = 0;
+    let at = null, told = 0, seenAt = Date.now();
+    const outside = isExt(await this.cell(who[0])), probes = async () => Object.assign({}, ...(await Promise.all(who.map((c) => mirror(c, 'actorProbe')))).reverse());
+    const beside2 = (p, i) => borderSpot(p, i, outside && who.length > 1);
     for (; !(await done()); await this.ctx.sleep(700)) {
-      const r = (await mirror(who[0], 'actorProbe'))[rec];
-      if (r) { at = r; if (!path.length || d(path.at(-1), r) > 40) path.push({ x: r.x, y: r.y, z: r.z }); }
+      const probe = await probes(), r = probe[rec];
+      if (r) { at = r; seenAt = Date.now(); if (!path.length || d(path.at(-1), r) > 40) path.push({ x: r.x, y: r.y, z: r.z }); }
       if (Date.now() - t0 > ms) throw new Error(`${rec} walked ${path.length} steps in ${ms / 1000} s and stands at ${JSON.stringify(at && [at.x, at.y, at.z].map(Math.round))}`);
       const poses = await Promise.all(who.map(async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'))));
       if (Date.now() - told > 30_000) {
         told = Date.now();
-        const probe = await mirror(who[0], 'actorProbe'), spotOf = (p) => (p ? JSON.stringify([p.x, p.y, p.z].map(Math.round)) : 'null');
-        this.log(`   ${rec} at ${spotOf(at)}, ${path.length} steps seen; the friends stand ${poses.map((m) => (at && m ? Math.round(d(m, at)) : '?')).join(' and ')} from him${beside.map((o) => `; ${o} ${probe[o]?.dead ? 'dead ' : ''}at ${spotOf(probe[o])}`).join('')}`);
+        const spotOf = (p) => (p ? JSON.stringify([p.x, p.y, p.z].map(Math.round)) : 'null');
+        this.log(`   ${rec} at ${spotOf(at)}, ${path.length} steps seen${r ? '' : ` (in nobody's cell for ${Math.round((Date.now() - seenAt) / 1000)} s)`}; the friends stand ${poses.map((m) => (at && m ? Math.round(d(m, at)) : '?')).join(' and ')} from him${beside.map((o) => `; ${o} ${probe[o]?.dead ? 'dead ' : ''}at ${spotOf(probe[o])}`).join('')}`);
         await this.stir();
       }
       // No way behind him was seen (he had walked before the page showed him): beside him then, or nobody ever follows.
       const back = at && ([...path].reverse().find((p) => d(p, at) >= gap) ?? at);
+      const lost = at && Date.now() - seenAt > 6_000;
       for (const [i, c] of who.entries()) {
-        const me = poses[i];
-        if (back && me && d(me, at) > far) await c.cmd(`snapto:${Math.round(back.x + 45 * i)},${Math.round(back.y)},${Math.round(back.z + 10)}`);
+        const me = poses[i], to = lost ? at : back;
+        if (to && me && (lost || d(me, at) > far)) { const p = beside2(to, i); await c.cmd(`snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(to.z + (p.wide ? 25 : 10))}`); }
       }
+      if (lost) seenAt = Date.now();
     }
     const secs = (Date.now() - t0) / 1000;
     this.log(`   ${rec} took ${Math.round(secs)} s over this way`);

@@ -39,3 +39,11 @@ for (const id of IDS) {
     assert.match(journeyText(), journeyRow(id), `JOURNEY.md has the ${id} row`);
   });
 }
+
+test('a walk along a cell edge: the two friends stand on either side of it, elsewhere side by side', { skip: skipWithout(scenarioFile('s2066')) }, async () => {
+  const { borderSpot } = await import(pathToFileURL(join(dirname(scenarioFile('s2066')!), '_story.mjs')).href) as { borderSpot: (p: object, i: number, outside: boolean) => { x: number; y: number } };
+  const rolf = { x: -172008, y: 195049, z: 802 }, cell = (p: { x: number; y: number }) => `${Math.floor(p.x / 8192)},${Math.floor(p.y / 8192)}`;
+  assert.deepEqual([0, 1].map((i) => cell(borderSpot(rolf, i, true))), ['-22,23', '-21,23']);
+  assert.deepEqual([0, 1].map((i) => borderSpot({ x: -169000, y: 193000 }, i, true).x), [-169000, -168955]);
+  assert.equal(borderSpot({ x: 10, y: 10 }, 0, false).x, 10, 'indoors there is no edge');
+});
