@@ -34,8 +34,8 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 | Shadows of people | 7 m | 58 m | 44 m | 58 m | read |
 | Shadows of houses and trees | - | yes, coarser | yes | yes | seen |
 | Skies are bluer, moss is greener | yes | yes | yes | yes | seen on low, medium and high |
-| A torch no longer bleaches whoever holds it, indoors | yes | yes | yes | yes | seen on high |
-| In tombs one can make out walls and corners | yes | yes | yes | yes | seen on low and high; medium runs the same lines of the engine (read) |
+| Indoors, a torch in the hand glares less | yes | yes | yes | yes | seen on high, round the flame; that the holder's face and hand keep their colour is computed only, **so not for the notes** |
+| Tombs and ruins show more of their shape; their dark sides are about a fifth darker | yes | yes | yes | yes | seen on low and high; medium runs the same lines of the engine (read) |
 | Snow on Solstheim no longer burns to plain white at noon | yes | yes | only without HDR | only without HDR | seen on low and on a laptop's settings |
 | Fewer drop rings on the sea in rain (it saves time, nobody misses them) | yes | - | - | - | seen |
 | No red flash when hit, if the computer asks for reduced motion | yes | yes | yes | yes | read and tested, no picture |
