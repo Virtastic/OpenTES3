@@ -41,6 +41,10 @@ test('s2215: a run cut short keeps its page; a part of the boots can be asked fo
   assert.match(html, /other: &lt;x>/);
   assert.deepEqual(p.planOf({ S2215_BOOTS: 'now,mournhold', S2215_MINUTES: '12' }).boots.map((b: any) => b.name), ['now', 'mournhold']);
   assert.equal(p.planOf({ S2215_MINUTES: '12' }).minutes, 12);
+  // OT3-3301: the dives alone, only when they are named, and their row stands on the page only then
+  assert.deepEqual(p.planOf({}).boots.map((b: any) => b.name), ['now', 'mournhold', 'other']);
+  assert.deepEqual(p.planOf({ S2215_BOOTS: 'dive' }).boots.map((b: any) => b.name), ['dive']);
+  assert.ok(!html.includes('under water')); assert.match(p.pageOf(new Set(['dive-dive-clear.png'])), /under water[\s\S]*src="dive-dive-clear\.png"/);
   assert.throws(() => p.planOf({ S2215_BOOTS: 'nwo' }), /none of/);
   assert.throws(() => p.planOf({ S2215_MINUTES: 'x' }), /no number/);
 });

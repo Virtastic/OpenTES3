@@ -14,7 +14,8 @@
 // Judged: that every picture was taken, where it should be and in its weather, and is not empty. NOT judged: how it looks.
 // Out, in wasm-build/harness-out/s2215/: index.html (written again after every boot: a run cut short keeps what it has), <boot>-<shot>.png.
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s2215 ... bash ci/jenkins/run-harness.sh
-//   -e S2215_BOOTS=now,mournhold (HARNESS_DOCKER_ARGS): only these.   -e S2215_MINUTES=12: no boot is begun later than that.
+//   S2215_BOOTS=now,mournhold: only these.   S2215_BOOTS=dive: under water alone (OT3-3301), 9:00, noon and rain, one boot; it plays only when it is named.
+//    -e S2215_MINUTES=12: no boot is begun later than that.
 // RETAIL DATA + managed peer + TEST_HOOKS. WRITTEN, NOT RUN (2026-12-23): server/test/s2215plan.test.ts has the plan.
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -55,6 +56,7 @@ const SHOTS = {
   'dive-clear': { pose: poseOf('dive-floor'), dive: true },
   'bank-rain': { pose: BANK, wet: true },
   'dive-rain': { pose: poseOf('dive-floor'), dive: true, wet: true },
+  'dive-nine': { pose: poseOf('dive-floor'), dive: true },
   'pool-sun': { pose: POOL },
   'pool-away': { pose: { ...POOL, x: 1731, y: 684, yaw: 285 } },
 };
@@ -74,6 +76,12 @@ export const BOOTS = [
     { hour: 12, weather: 'clear', shots: ['figure-torch', 'wall-bare', 'wall-weapon'] },
     { hour: 12, weather: 'cloudy', shots: ['clouds'] },
   ] },
+  // OT3-3301: is the water of Seyda Neen rust-brown from below, and too dark at 9:00 and in rain? Only when asked for by name.
+  { name: 'dive', asked: true, query: '&tier=high&wind=0', lines: [], rec: 'fargoth', regions: [BC], groups: [
+    { hour: 9, weather: 'clear', shots: ['dive-nine'] },
+    { hour: 12, weather: 'clear', shots: ['dive-clear'] },
+    { hour: 12, weather: 'rain', shots: ['dive-rain'] },
+  ] },
 ];
 export { SHOTS };
 
@@ -87,6 +95,8 @@ export const ROWS = [
     pictures: [['now', 'clouds', 'as it is now'], ['other', 'clouds', 'the control: the weakest filter there is (the old picture was a little softer still; the clouds have drifted)']] },
   { change: 'seabed', ticket: 'OT3-2556', good: 'the floor is as light and as dull in rain as in clear weather, allowing for the darker day', bad: 'a floor that shines like wet stone, or is much darker',
     pictures: [['now', 'dive-clear', 'diving, clear'], ['now', 'dive-rain', 'diving, rain'], ['now', 'bank-clear', 'from the bank, clear'], ['now', 'bank-rain', 'from the bank, rain']] },
+  { change: 'under water', ticket: 'OT3-3301', good: 'blue-green or olive water, and at 9:00 nearly as light as at noon', bad: 'rust-brown water; or 9:00 and rain so dark that the floor is lost',
+    pictures: [['dive', 'dive-clear', 'noon, clear'], ['dive', 'dive-nine', '9:00, clear'], ['dive', 'dive-rain', 'noon, rain']] },
   { change: 'figure', ticket: 'OT3-2527, OT3-1519', good: 'the breastplate is the same at midnight and at noon, and the outline is smooth', bad: 'brighter or bluer armour at noon; stairs along the shoulders',
     pictures: [['now', 'figure-midnight', 'midnight'], ['now', 'figure-noon', 'noon']] },
   { change: 'figure with a torch', ticket: 'OT3-2871 (off until the maintainer says yes)', good: 'with the switch the skin and the steel still show their texture', bad: 'white skin with it on as well; or the whole figure dark',
@@ -98,14 +108,14 @@ export function planOf(env = process.env) {
   for (const n of only) if (!BOOTS.some((b) => b.name === n)) throw new Error(`S2215_BOOTS: ${n} is none of ${BOOTS.map((b) => b.name).join(', ')}`);
   const minutes = env.S2215_MINUTES ? Number(env.S2215_MINUTES) : 30;
   if (!(minutes > 0)) throw new Error(`S2215_MINUTES: ${env.S2215_MINUTES} is no number of minutes`);
-  return { boots: BOOTS.filter((b) => !only.length || only.includes(b.name)), minutes };
+  return { boots: BOOTS.filter((b) => (only.length ? only.includes(b.name) : !b.asked)), minutes };
 }
 
 export const fileOf = (boot, shot) => `${boot}-${shot}.png`;
 const text = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 /** `have`: the files that were taken. `problems`: what went wrong, said on the page. */
 export function pageOf(have, problems = []) {
-  const rows = ROWS.map((r) => `<h2>${text(r.change)} <small>${text(r.ticket)}</small></h2><p><b>Good:</b> ${text(r.good)}. <b>Fault:</b> ${text(r.bad)}.</p><div>`
+  const rows = ROWS.filter((r) => !r.pictures.every(([b]) => BOOTS.find((x) => x.name === b).asked) || r.pictures.some(([b, s]) => have.has(fileOf(b, s)))).map((r) => `<h2>${text(r.change)} <small>${text(r.ticket)}</small></h2><p><b>Good:</b> ${text(r.good)}. <b>Fault:</b> ${text(r.bad)}.</p><div>`
     + r.pictures.map(([b, s, what]) => (have.has(fileOf(b, s)) ? `<figure><a href="${fileOf(b, s)}"><img src="${fileOf(b, s)}"></a><figcaption>${text(what)}</figcaption></figure>`
       : `<figure class="none">not taken: ${text(what)}</figure>`)).join('') + '</div>').join('\n');
   return '<!doctype html><meta charset="utf-8"><title>s2215: five changes nobody has seen</title><style>body{font:16px sans-serif;margin:16px;background:#fff;color:#111}'
