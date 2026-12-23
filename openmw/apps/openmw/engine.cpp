@@ -698,6 +698,30 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     }
 #endif
 
+#ifdef __EMSCRIPTEN__
+    // OT3-2819: what the engine's memory is made of, every 10 s, for the page's [telemetry] line (census=) and the
+    // grand tours: the counters of the statistics screen, whether it is on or not, and what nothing counted so far.
+    static double sNextCensus = 0;
+    if (const double now = emscripten_get_now(); now >= sNextCensus && mResourceSystem && mWorld && mLuaManager)
+    {
+        sNextCensus = now + 10000;
+        osg::ref_ptr<osg::Stats> census = new osg::Stats("census", 1);
+        mResourceSystem->reportStats(0, census);
+        mWorld->reportStats(0, *census);
+        mLuaManager->reportStats(0, *census);
+        const MWWorld::WorldModel& model = mWorld->getWorldModel();
+        census->setAttribute(0, "Cell Count", static_cast<double>(model.getCellCount()));
+        census->setAttribute(0, "Ref Count", static_cast<double>(model.getPtrCount()));
+        census->setAttribute(0, "Image Bytes", static_cast<double>(mResourceSystem->getImageManager()->getCachedBytes()));
+        census->setAttribute(0, "LeftBehind Count", static_cast<double>(SceneUtil::leftBehind().getSize()));
+        std::string json = "{";
+        for (const auto& [name, value] : census->getAttributeMap(0))
+            json += (json.size() > 1 ? ",\"" : "\"") + name + "\":" + std::to_string(static_cast<long long>(value));
+        json += '}';
+        EM_ASM({ globalThis.__omwCensus = JSON.parse(UTF8ToString($0)); }, json.c_str());
+    }
+#endif
+
     return true;
 }
 

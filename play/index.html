@@ -597,6 +597,15 @@ function omwBootResourceMarks(entries){
      return ' usedMb=' + Math.round(top / 1048576);
    } catch (e) { return ''; }
  }
+ // OT3-2819: ' census=cells:212,refs:61022,luaMb:41,pics:803,picMb:120,models:640,shapes:310,ground:90,solid:1450,left:0', what
+ // the engine's memory is made of (globalThis.__omwCensus, every 10 s; engine.cpp). cells and refs only ever grow: a
+ // visited cell stays loaded. left: what waits to be deleted (finding 1660). '' on an engine without it.
+ function omwCensusTelemetry(c){
+   if (!c) return '';
+   var mb = function(k){ return Math.round((c[k] || 0) / 1048576); }, n = function(k){ return c[k] || 0; };
+   return ' census=cells:' + n('Cell Count') + ',refs:' + n('Ref Count') + ',luaMb:' + mb('Lua UsedMemory') + ',pics:' + n('Image Count') + ',picMb:' + mb('Image Bytes')
+     + ',models:' + n('Node Count') + ',shapes:' + n('Shape Count') + ',ground:' + n('Terrain Chunk Count') + ',solid:' + n('Physics Objects') + ',left:' + n('LeftBehind Count');
+ }
  // OT3-1137: GRAPHICS MEMORY, WebGPU only. No browser says how much a page holds, so this counts what the
  // page asked the device for and has not destroyed (every object of the engine is made through these two
  // calls). An estimate: the driver's padding and the canvas's own textures are not in it, and an object
@@ -1835,7 +1844,8 @@ function omwBootResourceMarks(entries){
        + ' npcFacing bad=' + npcFacingBad + ' n=' + npcFacingN + (npcFacingWhy.length ? ' why=' + npcFacingWhy.join(',') : '')
        + ' wsRx=' + JSON.stringify(wsRx)
        + ' raw=' + JSON.stringify({ abi: s.actorBatchesIn, isHolder: s.isHolder, puppetRx: s.puppetRx,
-           puppetMark: s.puppetMark, simReady: s.simReady, snap: s.selfSnap, stale: s.selfStale });
+           puppetMark: s.puppetMark, simReady: s.simReady, snap: s.selfSnap, stale: s.selfStale })
+       + omwCensusTelemetry(globalThis.__omwCensus); // OT3-2819: last, so that a line cut at 2,000 characters loses only this
      // Once per load, the short state keys: what the scripts believe (holder, sim, chargen).
      // Personal fields (profile*, email, characters, chat) never leave the page.
      if (!dumped) {

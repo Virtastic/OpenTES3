@@ -77,6 +77,10 @@ namespace MWWorld
 
         std::size_t getPtrRegistryRevision() const { return mPtrRegistry.getRevision(); }
 
+        /// Every object of every cell visited so far, and the cells: none of them is ever let go of (OT3-2819).
+        std::size_t getPtrCount() const { return mPtrRegistry.getSize(); }
+        std::size_t getCellCount() const { return mCells.size(); }
+
         void registerPtr(const Ptr& ptr);
 
         void deregisterLiveCellRef(LiveCellRefBase& ref) noexcept;

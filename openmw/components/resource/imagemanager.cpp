@@ -506,4 +506,15 @@ namespace Resource
         Resource::reportStats("Image", frameNumber, mCache->getStats(), *stats);
     }
 
+    std::size_t ImageManager::getCachedBytes() const
+    {
+        std::size_t bytes = 0;
+        mCache->call([&](const auto&, osg::Object* object) {
+            const auto* const image = static_cast<const osg::Image*>(object);
+            if (image != nullptr && image->data() != nullptr)
+                bytes += image->getTotalSizeInBytesIncludingMipmaps();
+        });
+        return bytes;
+    }
+
 }

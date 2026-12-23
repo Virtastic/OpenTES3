@@ -42,7 +42,7 @@ const SAMPLE = `(function(){
   var M = window.__omwMem, r = M && M.sample ? (M.sample(), M.report()) : {};
   var g = globalThis.__omwWgpuPerf || window.__omwGlPerf || {};
   return JSON.stringify({ frameMs: Number(window.__frameMs), draws: g.draws, jsMb: r.jsMb, usedMb: r.usedMb, heapMb: r.heapMb,
-    budgetMb: r.budgetMb, growFailed: r.growFailed, cell: String(window.omw.state.cell || '') });
+    budgetMb: r.budgetMb, growFailed: r.growFailed, census: typeof omwCensusTelemetry === 'function' ? omwCensusTelemetry(globalThis.__omwCensus) : '', cell: String(window.omw.state.cell || '') });
 })()`;
 
 // The cell now, and the engine's longest frame of 100 ms or more since the last look (globalThis.__omwLong, OT3-1825; taken, so the next is new).
@@ -90,9 +90,9 @@ export async function grandTour(ctx, renderer) {
       await ctx.sleep(1_500);
     }
     if (samples.at(-1).cell) seen.add(samples.at(-1).cell);
-    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, cells: seen.size, long };
+    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, cells: seen.size, long, census: samples.at(-1).census || '' };
     rows.push(row);
-    ctx.log(tourLine(row));
+    ctx.log(tourLine(row) + (row.census ? `;${row.census}` : '')); // OT3-2819: what the engine's memory is made of
     return row;
   };
   while (homes.length < 3 || minutes() < TOUR_MIN) {

@@ -60,6 +60,9 @@ namespace Resource
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
 
+        /// OT3-2819: the bytes of the pictures the cache holds (those whose bytes were freed count as nothing).
+        std::size_t getCachedBytes() const;
+
         /// OT3-1070: [General] build missing mipmaps (the page's ?mipgen=). On the web, a world
         /// texture stored block-compressed without mips (Resource::buildsMissingMips) is decoded
         /// to RGB(A)8 at load, so the renderer gives it a mip chain instead of sampling one level.
