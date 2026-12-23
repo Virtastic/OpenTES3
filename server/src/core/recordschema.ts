@@ -154,15 +154,22 @@ function check(rule: Rule, v: unknown, enchantOk: EnchantCheck | undefined): str
   }
 }
 
-// The vanilla spellmaker floor (#360): Σ(magnitudeMax x max(duration,1)) / 100, at least 1.
-function minSpellCost(effects: Record<string, unknown>[]): number {
-  let sum = 0;
+// What the spellmaker charges for these effects (#360, finding 1690): spellcreationdialog.cpp notifyEffectsChanged with
+// spellutil.cpp calcEffectCost(PlayerSpell). Without the content's table every effect counts as the cheapest there is,
+// Light and Night Eye at 0.2. The old floor took the largest magnitude for the average one: a Light of 5 to 20 costs less.
+const CHEAPEST_EFFECT = 0.2, F_EFFECT_COST_MULT = 0.5;
+export function spellmakerCost(effects: Record<string, unknown>[], magic?: MagicCosts): number {
+  let y = 0;
   for (const e of effects) {
-    const mag = typeof e['magnitudeMax'] === 'number' ? e['magnitudeMax'] : 0;
-    const dur = typeof e['duration'] === 'number' ? Math.max(1, e['duration']) : 1;
-    sum += (mag * dur) / 100;
+    const n = (k: string) => (typeof e[k] === 'number' ? e[k] as number : 0);
+    const id = String(e['id']).toLowerCase();
+    const base = magic && Object.hasOwn(magic.costs, id) ? magic.costs[id]! : CHEAPEST_EFFECT;
+    const x = 0.5 * (Math.max(1, n('magnitudeMin')) + Math.max(1, n('magnitudeMax'))) * 0.1 * base * (1 + n('duration'))
+      + 0.05 * Math.max(1, n('area')) * base;
+    y += Math.max(1, x * (magic?.fEffectCostMult ?? F_EFFECT_COST_MULT));
+    if (e['range'] === RANGE_TARGET) y *= 1.5;
   }
-  return Math.max(1, Math.floor(sum));
+  return Math.floor(y);
 }
 
 /** OT3-581: what the content says magic costs (content-table.json `magic`, from the MGEF records
@@ -254,7 +261,7 @@ export function validateRecord(kind: string, data: unknown, enchantOk?: EnchantC
     }
   }
   if (kind === 'spell' && d['isAutocalc'] !== true && Array.isArray(d['effects']) && d['effects'].length > 0
-    && typeof d['cost'] === 'number' && d['cost'] < minSpellCost(d['effects'] as Record<string, unknown>[])) {
+    && typeof d['cost'] === 'number' && d['cost'] < spellmakerCost(d['effects'] as Record<string, unknown>[], limits?.magic) - 1) { // 1: the engine adds in float
     return { why: 'cost below the spellmaker floor', beyondCaps: true };
   }
   // OT3-581: an enchantment costs what the enchanting window charges; a cast cost under that
