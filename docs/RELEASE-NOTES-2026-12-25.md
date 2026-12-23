@@ -170,7 +170,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 The game chooses the quality. Low is for about 4 GB of memory, and for small laptops with built-in graphics.
 
 - **Shade is no longer black.** Trees have green leaves again, and you can see faces and clothes in the shade. <!-- seen on 65b8c54f, low and high; OT3-1542 -->
-- **The sea follows the wind.** Except on low, it gets rough in an ash storm. <!-- seen on 65b8c54f, high and medium; OT3-2066 -->
+- **The sea follows the wind.** Except on low, the waves are stronger in an ash storm. <!-- seen on 65b8c54f, high and medium; OT3-2066 -->
 - **Except on low:** by night shadows fall away from the moon, and distant land looks a little softer in the haze.
   <!-- seen on 65b8c54f: high, medium, laptop settings; OT3-1186, OT3-1142 -->
 - **With a separate graphics card, except on low:** metal cups and jugs catch the candlelight, candles have a soft glow, and
