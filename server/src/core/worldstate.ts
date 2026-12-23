@@ -173,6 +173,8 @@ const REACH_FAR = 3000;
 const ACTOR_REF_TTL_MS = 10 * 60_000;
 /** Finding 1757: how long an honest page may still show an actor in the cell it left. */
 const ACTOR_LEFT_MS = 5_000;
+/** Finding 1759: the horker of BM_Water: the only actor placed by the three masters whose record has a package about the player. */
+const RECORD_ESCORTS_PLAYER = 'bm_horker_swim_unique';
 // #363: scripted "this NPC is now there" claims per player per minute (a Heart-chamber
 // script fires once; a modified client teleporting every quest NPC into the void does not).
 const MAX_POSITION_CLAIMS_PER_MIN = 5;
@@ -4806,6 +4808,12 @@ export class WorldState {
       if (this.privateSpawns.has(ref.key)) {
         log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'somebody else\'s private spawn', key: ref.key });
         player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: 'follower_owned' });
+        return;
+      }
+      // Finding 1759: the one placed actor whose own record escorts the player: every page that sees it reads that and says so. Its
+      // script's order (swimmerscript) is what starts the swim; this is refused as before, but it is no forged claim.
+      if (body.has('escort') && this.contentRefId?.(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key) === RECORD_ESCORTS_PLAYER) {
+        log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'the escort of its own record', key: ref.key });
         return;
       }
       // Named so a red like s123 says WHICH conversation was missing: the claim's key against
