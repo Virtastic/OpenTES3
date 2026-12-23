@@ -104,6 +104,8 @@ export default async function run(ctx) {
   if (lacks.length) halt(`the page setting ${lacks.join(' ')} asks WebGPU for shaders the bake does not hold: every browser would end on WebGL2 (S2073_PARAMS)`);
   const launch = async (label) => {
     const c = await ctx.launchClient(label, params, BOOT);
+    // The page's word on its renderer goes to its own log only; in the console it outlives the reload.
+    await c.eval('(() => { const f = window.__omwShipLog; window.__omwShipLog = function (t, k) { if (String(t).indexOf("[renderer]") === 0) console.log(t); return f && f(t, k); }; return 1; })()');
     await c.waitFor('window.omw.state.journalSynced === "true"', 60_000, `${c.name}: journal synced`);
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name}: the peer holds the start cell`);
     return c;
@@ -113,6 +115,7 @@ export default async function run(ctx) {
   fs.writeFileSync(join(dir, `report-${MODE}.md`), rep.text);
   fs.writeFileSync(join(dir, `report-${MODE}.json`), JSON.stringify({ mode: MODE, totals: rep.totals, leaks: rep.leaks, rows: rep.rows.map(({ attempts, ...r }) => ({ ...r, tries: attempts.length })) }, null, 1) + '\n');
   ctx.log(`MATRIX TOTALS ${JSON.stringify(rep.totals)}; leaks ${rep.leaks.length}; ${got.played} attempts in ${Math.round(got.seconds / 60)} min; ${join(dir, `report-${MODE}.md`)}`);
+  for (const l of rep.webgpu) ctx.log(`LEFT WEBGPU ${l}`);
   if (got.halt) halt(got.halt);
   for (const l of got.leaks) ctx.log(`LEAK ${l}`);
   for (const f of got.failed) ctx.log(`RUNNER ${f}`);

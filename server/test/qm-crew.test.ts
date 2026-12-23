@@ -150,20 +150,21 @@ test('a software renderer stops the run at once, a browser that changed renderer
   const seen: string[] = [];
   const lost = await crew(plans.slice(0, 4), tmpDir('qm-crew-'), { seats: 1, check: async (c: Toy) => { if (c.played.length === 2 && !seen.includes(c.name) && !seen.length) { seen.push(c.name); return 'the client fell back to webgl2 (device-lost)'; } return null; } });
   assert.equal(lost.out.halt, null);
-  assert.equal(lost.all.length, 2, 'one new browser for that plan and what was left');
+  assert.equal(lost.all.length, 3, 'one for that plan alone, one for what was left');
   for (const p of plans.slice(0, 4)) assert.equal(lost.file(p.id).attempts.at(-1).row.verdict, 'played');
 
   // Every browser leaves the renderer after its first step (?noshadow=1 on 2026-12-22: 755 plans "blocked@10").
   const fell = 'webgpu-gpu: the client fell back to webgl2 (failed-this-tab:wgsl-miss)', dir = tmpDir('qm-crew-');
   const all = await crew(plans, dir, { check: async () => fell });
-  assert.match(all.out.halt, /^3 browsers in a row left the renderer this run is for .*wgsl-miss/);
+  assert.match(all.out.halt, /^3 plans in a row in which a browser left the renderer this run is for .*wgsl-miss/);
   assert.equal(all.out.played, 0, 'no plan is judged by it');
   assert.ok(all.all.length <= 6, `${all.all.length} browsers for a run that is void`);
   assert.equal((await crew(plans, dir)).out.played, 60, 'the same folder plays them all afterwards');
   // One plan that does it every time is a finding about that plan, and the rest is played.
   const one = await crew(plans.slice(0, 9), tmpDir('qm-crew-'), { seats: 1, check: async (c: Toy) => (c.played.at(-1)?.startsWith('q4:') ? fell : null) });
   assert.equal(one.out.halt, null);
-  assert.match(one.file('q4').attempts.at(-1).row.why, /^runner: .*wgsl-miss/);
+  assert.deepEqual(one.file('q4').attempts.map((a: Any) => a.row.verdict), ['webgpu', 'webgpu'], 'twice, then it is left alone');
+  assert.match(one.file('q4').attempts.at(-1).row.why, /wgsl-miss/);
   for (const i of [0, 3, 5, 8]) assert.equal(one.file(`q${i}`).attempts.at(-1).row.verdict, 'played');
 
   class Slow extends Toy { override async eval(e: string) { return e.startsWith('window.__fps') ? 4 : super.eval(e); } }
@@ -174,6 +175,51 @@ test('a software renderer stops the run at once, a browser that changed renderer
   const text = report(plans, slow.out.results, { mode: 'solo' }).text;
   assert.match(text, /Renderer: \*\*webgpu adapter=intel\/gen-12hp\*\* \(60 plans\)/);
   assert.match(text, /lowest 4, middle 4/);
+});
+
+test('OT3-2655: a browser that fell back to WebGL2 leaves what its page said: the shader, the errors, the place, the last 40 lines; never a quest fault', { skip }, async () => {
+  // ms_blackdart on 2026-12-23: a shader missing in Old Mournhold's sewers; the page had reloaded, and the row said "wgsl-miss" only.
+  class Page extends Toy {
+    lines: string[] = Array.from({ length: 80 }, (_, i) => `[log] before ${i}`);
+    fell = false;
+    override state() { return { ...super.state(), cell: this.fell ? '' : 'old mournhold: temple sewers west', pose: '{"x":-6524.4,"y":-1050,"z":-871}' }; }
+    override logMatches(re?: RegExp) { return this.lines.filter((l) => re!.test(l)) as never[]; }
+    fall() {
+      this.fell = true;
+      this.lines.push('[log] [gpu] error type=2: Invalid BindGroup', '[log] [gpu] wgsl miss: compatibility/objects.frag 0123456789abcdef', '[log] [gpu] wgsl miss: compatibility/objects.frag 0123456789abcdef',
+        '[log] [renderer] webgpu failed: wgsl-miss (compatibility/objects.frag 0123456789abcdef) -- reloading on webgl2', ...Array.from({ length: 60 }, (_, i) => `[log] the new page ${i}`));
+    }
+  }
+  const { classOf, report } = await load('_qmfast.mjs');
+  const plans = [plan('a'), plan('sewers'), plan('z')], dir = tmpDir('qm-crew-');
+  let falls = 1;
+  // The page is gone in the middle of a step: the step stops with words of its own.
+  const rule: Rule = (c, p, s) => { if (p.id === 'sewers' && s.stage === 20 && falls-- > 0) { (c as Page).fall(); throw new Error('timeout: the speaker is here'); } };
+  const r = await crew(plans, dir, { seats: 1, launch: async (n: string) => new Page(n) }, rule);
+  const [first, second] = r.file('sewers').attempts, g = first.row.webgpu;
+  assert.deepEqual([first.row.verdict, first.row.blocked ?? null, first.row.blockedAt, second.row.verdict], ['webgpu', null, 20, 'played']);
+  assert.deepEqual(g.misses, ['compatibility/objects.frag 0123456789abcdef (x2)']);
+  assert.match(g.errors.join(), /Invalid BindGroup/);
+  assert.match(g.failed.join(), /webgpu failed: wgsl-miss \(compatibility/);
+  assert.deepEqual(g.at, { cell: 'old mournhold: temple sewers west', pos: [-6524, -1050, -871] });
+  assert.equal(g.tail.length, 40);
+  assert.ok(g.tail.some((l: string) => /before 79/.test(l)) && g.tail.some((l: string) => /webgpu failed/.test(l)), 'the lines before the failure, not those of the page after it');
+  assert.ok(r.said.some((l) => /^WEBGPU sewers@20 .*temple sewers west" at -6524, -1050, -871: .*wgsl-miss.*missing: compatibility/.test(l)) && r.said.some((l) => /\| .*before 79/.test(l)));
+  assert.equal(r.out.played, 3, 'it is not counted as an attempt at the quest');
+  assert.equal(classOf(plans[1], r.file('sewers').attempts).cls, 'pass');
+  const rep = report(plans, r.out.results, { mode: 'solo' });
+  assert.equal(rep.webgpu.length, 1);
+  assert.match(rep.text, /## The browser left WebGPU[^]*sewers@20/);
+  assert.deepEqual([rep.totals.pass, rep.totals.defect, rep.totals.webgpu], [3, 0, 0]);
+  // Every time: a class of its own.
+  falls = 9;
+  const again = await crew([plan('sewers')], tmpDir('qm-crew-'), { seats: 1, launch: async (n: string) => new Page(n) }, rule);
+  const last = report([plan('sewers')], again.out.results, { mode: 'solo' });
+  assert.deepEqual([last.totals.webgpu, last.totals.defect, last.totals.runner, last.webgpu.length], [1, 0, 0, 2]);
+  // A row of the run of 2026-12-22, in words only, is listed too.
+  const old = { ...first, row: { id: 'sewers', blocked: true, blockedAt: 100, why: 'runner: webgpu-gpu: the client fell back to webgl2 (failed-this-tab:wgsl-miss) -- ...', name: 'x' } };
+  assert.equal(classOf(plans[1], [old]).cls, 'open');
+  assert.equal(classOf(plans[1], [old, old]).cls, 'webgpu');
 });
 
 test('the scenario: the tiers and filters choose the plans, off without QUEST_MATRIX', { skip }, async () => {

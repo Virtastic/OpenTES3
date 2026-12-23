@@ -8,7 +8,7 @@
 // people, the clock and the files. QUESTBOT.md "The fast matrix".
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { DeathTally, SeatPlay, actorsOf, logExcerpt, needs, nextBundle, pack, readResults, saveAttempt, strays, worst } from './_qmfast.mjs';
+import { DeathTally, SeatPlay, actorsOf, logExcerpt, needs, nextBundle, pack, readResults, gpuNotes, saveAttempt, strays, webgpuFailed, webgpuLine, worst } from './_qmfast.mjs';
 import { questOf, splitWhy } from './_qmrun.mjs';
 import { Blocked, PACE, goTo, playStep, verdictOf } from './s710-quest-matrix.mjs';
 import { closeAll, countOf, stageOf } from './_dialogue.mjs';
@@ -22,10 +22,29 @@ const GONE = /Target closed|Session closed|WebSocket|page (?:was )?(?:closed|cra
 /** What a launch says when the picture is not drawn by what the run asked for. A software adapter is the
  *  machine's fault, not a plan's: the run stops at once. A fallback stops it too when no browser has come up
  *  right yet; later it is one more browser that did not come up. A browser that changes renderer while it plays
- *  gives its plan back unjudged; three in a row, with no plan played to its end between them, stop the run. */
+ *  gives its plan back unjudged ("webgpu" in its file, with what the page said, _qmfast.mjs gpuNotes); three
+ *  plans in a row, with none played to its end between them, stop the run. */
 const SOFTWARE = /software (?:adapter|one)|no Vulkan ICD|software GL/i;
 const WRONG = /fell back to|made no renderer decision|chose webgpu|HARNESS_GPU=\w+ but/i;
 export const stopsTheRun = (message, upBefore) => SOFTWARE.test(message) || (!upBefore && WRONG.test(message));
+
+/** Where a character is, twice a second while it plays a step, until its page leaves WebGPU: the reload
+ *  takes the page's own word for it away. */
+function follow(c) {
+  const seen = [];
+  const read = async () => {
+    const d = JSON.parse(String(await c.eval('JSON.stringify({ c: window.omw.state.cell || "", p: window.omw.state.pose || "null", r: (window.__omwRenderer || {}).chosen || "" })')));
+    const p = JSON.parse(d.p), pos = p && [p.x, p.y, p.z].map(Math.round);
+    if (!d.c || d.r === 'webgl2') return;
+    const last = seen.at(-1);
+    if (last && last.cell === d.c && String(last.pos) === String(pos)) last.t = Date.now(); else seen.push({ cell: d.c, pos, t: Date.now() });
+    if (seen.length > 8) seen.shift();
+  };
+  const timer = setInterval(() => { read().catch(() => {}); }, 500);
+  timer.unref?.();
+  read().catch(() => {});
+  return { seen, timer };
+}
 
 /** Memory another browser may use, in GB (the machine's, inside a container too). */
 export function availableGB(read = () => fs.readFileSync('/proc/meminfo', 'utf8')) {
@@ -47,8 +66,8 @@ export function availableGB(read = () => fs.readFileSync('/proc/meminfo', 'utf8'
 export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 6, minutes = 110, size = 10, dir, launch, tierOf = () => 1, head = '', freeGB = 8, clientGB = 1.5, minFps = 8, check = async () => null, stopAfterFaults = 3, early = 10, log = ctx.log, playOne = playStep, standsAgainMs = STANDS_AGAIN_MS }) {
   const pair = mode === 'pair', teams = pair ? Math.max(1, Math.floor(seats / 2)) : Math.max(1, seats), hands = pair ? 2 : 1;
   const t0 = Date.now(), until = t0 + minutes * 60_000;
-  let halt = null, up = 0, most = 0, now = 0, teamsNow = teams, lows = 0, changed = 0;
-  const changedIn = new Map(), first = []; // plan -> how often a browser left the renderer in it
+  let halt = null, up = 0, most = 0, now = 0, teamsNow = teams, lows = 0;
+  const changed = new Set(), first = []; // the plans in a row in which a browser left the renderer
   const timeUp = () => halt !== null || Date.now() >= until;
   const results = readResults(dir, mode, IO);
   const solo1 = (p, why) => ({ tier: 0, plans: [p], why, ...actorsOf([p], foot) });
@@ -96,22 +115,27 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
 
   const save = (st, bundle) => {
     const { plan, a, b } = st;
-    const row = { ...a, verdict: verdictOf(a), ...(b ? { b: { ...b, verdict: verdictOf(b) } } : {}) };
+    const said = (r) => (r.webgpu ? 'webgpu' : verdictOf(r)), row = { ...a, verdict: said(a), ...(b ? { b: { ...b, verdict: said(b) } } : {}) };
     const w = worst(row);
     const attempt = { at: new Date().toISOString(), head, names: st.names, before: st.before, bundle: bundle.why ?? 'bundle', seconds: Math.round((Date.now() - st.t0) / 1000), stepSeconds: st.secs, ...(st.renderer ? { renderer: st.renderer } : {}), ...(st.fps ? { fps: st.fps, browsers: st.browsers } : {}), row, ...(st.leaks.length ? { leaks: st.leaks } : {}), ...(st.notes.length ? { notes: st.notes } : {}) };
-    if (w.blocked) {
+    if (w.blocked || w.webgpu) {
       const step = plan.steps.find((s) => (s.stage ?? s.act) === w.blockedAt);
       attempt.serverLog = logExcerpt(logFrom(st.mark), { names: st.names, words: [plan.id, step?.npc] });
-      attempt.clientLog = st.tail;
+      attempt.clientLog = w.webgpu ? w.webgpu.tail.join('\n') : st.tail;
     }
     const r = saveAttempt(dir, mode, plan, attempt, IO);
     results.set(plan.id, r);
-    played++;
+    if (!w.webgpu) played++;
     leaks.push(...st.leaks.map((l) => `${plan.id}: ${l}`));
     const n = needs(r.attempts);
-    log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${b ? ` B=${row.b.verdict}` : ''} ${attempt.seconds} s${st.before.length ? ` after ${st.before.length}` : ' alone'}${w.blocked ? ` why (${w.by}): ${w.why}` : ''}${n ? ` -> to be played again (${n})` : ''}`);
+    log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${b ? ` B=${row.b.verdict}` : ''} ${attempt.seconds} s${st.before.length ? ` after ${st.before.length}` : ' alone'}${w.blocked || w.webgpu ? ` why (${w.by}): ${w.why}` : ''}${n ? ` -> to be played again (${n})` : ''}`);
+    if (w.webgpu) {
+      log(`WEBGPU ${webgpuLine(plan.id, w)}`);
+      for (const x of w.webgpu.trail) log(`    ${x.ago} s before: ${x.cell} ${x.pos?.join(', ') ?? ''}`);
+      for (const x of [...w.webgpu.errors, ...w.webgpu.tail]) log(`    | ${x}`);
+    }
     if (n) queue.unshift(solo1(plan, n));
-    if (first.length < early && first.push(w.blocked ? `${plan.id} ${row.verdict}${row.b ? `/${row.b.verdict}` : ''}: ${String(w.why ?? '').slice(0, 160)}` : null) === early) {
+    if (first.length < early && first.push(w.blocked || w.webgpu ? `${plan.id} ${row.verdict}${row.b ? `/${row.b.verdict}` : ''}: ${String(w.why ?? '').slice(0, 160)}` : null) === early) {
       const bad = first.filter(Boolean);
       log(`FIRST ${early} PLANS: ${early - bad.length} played to the end, ${bad.length} stopped${bad.length ? `: ${bad.join(' | ')}` : ''}`);
     }
@@ -142,7 +166,8 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       const k = row.at[who], from = Date.now();
       const theirs = pair ? await stageOf(o, questOf(plan)).catch(() => null) : null;
       const purse = pair ? await countOf(c, 'gold_001').catch(() => null) : null;
-      let blocked = false, clean = true, unjudged = false;
+      let blocked = false, clean = true;
+      const trail = follow(c);
       try {
         const got = await playOne(my, c, cells, plan, step, who === 0 ? 0 : Math.PI);
         r.seams.push(...got.seams);
@@ -155,16 +180,18 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         blocked = true;
         if (GONE.test(e.message)) broken = true; else await closeAll(c).catch(() => {});
       }
-      if (!broken) {
-        const wrong = await check(c).catch(() => null);
-        if (wrong) { // the run's fault, not the plan's, unless it is this plan that does it every time
-          broken = true;
-          changedIn.set(plan.id, (changedIn.get(plan.id) ?? 0) + 1);
-          unjudged = changedIn.get(plan.id) < 2;
-          if (++changed >= stopAfterFaults) { halt ??= `${changed} browsers in a row left the renderer this run is for (${plan.id} last): ${wrong}`; unjudged = true; }
-          if (!unjudged) { Object.assign(r, { blocked: true, blockedAt: r.blockedAt ?? step.stage ?? step.act, why: `runner: ${wrong}` }); blocked = true; }
-          log(`  (${c.name}, ${plan.id}: ${wrong}: this browser goes${unjudged ? ', the plan is not judged' : ''})`);
-        }
+      clearInterval(trail.timer);
+      // The page says it in its console a moment before it reloads: whatever the step stopped at is that then.
+      const wrong = webgpuFailed(c) ?? (broken ? null : await check(c).catch(() => null));
+      if (wrong) { // the picture's fault, not the plan's
+        blocked = broken = true;
+        changed.add(plan.id);
+        const places = trail.seen.slice(-4), ago = (x) => Math.round((Date.now() - x.t) / 1000);
+        const where = places.at(-1) ?? { cell: step.cell ?? '', pos: step.pos };
+        delete r.blocked;
+        Object.assign(r, { blockedAt: step.stage ?? step.act, why: wrong, webgpu: { ...gpuNotes(c.logMatches(/^/)), at: { cell: where.cell, pos: where.pos }, trail: places.map((x) => ({ cell: x.cell, pos: x.pos, ago: ago(x) })) } });
+        if (changed.size >= stopAfterFaults) halt ??= `${changed.size} plans in a row in which a browser left the renderer this run is for (${plan.id} last): ${wrong}`;
+        log(`  (${c.name}, ${plan.id}: ${wrong}: this browser goes, the plan is not judged)`);
       }
       st.secs.push([leader ? 'A' : 'B', step.act, Math.round((Date.now() - from) / 100) / 10]);
       if (!broken) {
@@ -193,11 +220,10 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
       const shared = new Set((foot[plan.id]?.kills ?? []).filter((x) => x.shared).map((x) => x.npc));
       const killed = [step.act === 'kill' ? step.npc : null, ...(step.seams ?? []).filter((s) => s.k === 'dead').map((s) => s.npc)].filter((n) => n && shared.has(n));
       for (const n of killed) dead.set(n, Date.now() + standsAgainMs);
-      if (unjudged) return; // no file: the plan goes back with what the bundle has left
       const over = seat.finish(t, who, { blocked, readyAt: killed.length && leader && pair ? Date.now() + standsAgainMs : 0 });
       // Every other plan these characters have begun, also the one the pair's other half leads meanwhile (OT3-2186).
       st.before = seat.rows.filter((r) => r.lead !== null && r !== row).map((r) => r.plan.id);
-      if (over && !broken) changed = 0;
+      if (over && !broken) changed.clear();
       if (over || (blocked && broken)) {
         st.renderer = c.renderer?.tag;
         st.fps = broken ? 0 : Math.round(Number(await c.eval('window.__fps||0').catch(() => 0)) || 0);

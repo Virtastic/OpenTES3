@@ -673,8 +673,12 @@ renderer on the first browsers. A browser that changes to another renderer later
 again. Under 8 frames a second (`S2073_MIN_FPS`) at the end of three plans in a row, there is one browser (or pair)
 fewer. Another browser starts only with `S2073_CLIENT_GB` (2.5 on WebGPU, assumed, not measured) to spare over 8 GB.
 The report's head names the renderer, the most browsers at once, the lowest and middle frame rate and every plan
-that ended under 8. Later, a browser that changes renderer gives its
-plan back unjudged, and three in a row stop the run with one line and exit 1. A page setting the WebGPU bake
+that ended under 8. A browser that leaves WebGPU while it plays gives
+its plan back: the row is `webgpu`, never `blocked`, and the plan is played again alone (twice so: the class
+"the browser left WebGPU there twice"). The row, the slice log and the report keep what its console said, from the
+harness's own buffer: the page's `[renderer] webgpu failed` line, every `wgsl miss` with its key, the `[gpu]`
+errors, the cell and position and the last 40 lines before the reload; `LEFT WEBGPU` lines at the end of the run
+list them all. Three plans in a row stop the run with one line and exit 1. A page setting the WebGPU bake
 has no shaders for (`S2073_PARAMS` with `&noshadow=1`; the first WebGPU run, 2026-12-22, was void for it) is
 refused at the start. The verdicts of a slice's first ten plans are printed as they come, then one line for
 all ten (`FIRST 10 PLANS: ...`): a void run is seen in minutes.

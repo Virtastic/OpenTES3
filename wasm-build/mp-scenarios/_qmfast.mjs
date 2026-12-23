@@ -169,8 +169,38 @@ export class SeatPlay {
 const INFRA = /Target closed|Session closed|WebSocket|page (?:was )?(?:closed|crashed)|MAIN THREAD IS BLOCKED|never became healthy|ECONN|Protocol error|CDP|tab was killed|journal synced|the peer holds the start cell|net::ERR|no ref to run a script line|stopped by the time box/i;
 export const isRunnerFault = (row) => !!row?.blocked && (/^runner:/.test(row.why ?? '') || INFRA.test(row.why ?? ''));
 
-/** The row that says it for both characters: a pass only when neither blocked. */
-export const worst = (row) => (row?.blocked ? { ...row, by: row.name ?? 'A' } : row?.b?.blocked ? { ...row.b, by: row.b.name ?? 'B' } : row);
+// ---- A BROWSER THAT LEFT WEBGPU: a fault of the picture, never of the quest ----------------------
+
+/** Did this character's browser leave the renderer? (Rows written before 2026-12-23 say it in words only.) */
+export const leftWebgpu = (row) => !!row?.webgpu || /^runner: webgpu-\w+: the client fell back to/.test(row?.why ?? '');
+const FAILED = /\[renderer\] webgpu failed: /, MISS = /\[gpu\] wgsl miss: (\S+) (\S+)/, GPU_ERROR = /\[gpu\].*(?:error|invalid|lost|refused|fail)/i;
+/** The page's own word that WebGPU is over in this tab, or null (s2073 hands its page log on to the console). */
+export const webgpuFailed = (c) => { try { return c.logMatches(FAILED).at(-1) ?? null; } catch { return null; } };
+/** What the browser's console says about it. `lines` is the harness's own buffer, oldest first: it outlives
+ *  the page's reload onto WebGL2. The tail ends just after the failure, or the new page's start would fill it. */
+export function gpuNotes(lines, { tail = 40, max = 60 } = {}) {
+  const once = (xs) => { const n = new Map(); for (const x of xs) n.set(x, (n.get(x) ?? 0) + 1); return [...n].map(([x, k]) => (k > 1 ? `${x} (x${k})` : x)); };
+  const cut = (l) => String(l).replace(/\s+/g, ' ').slice(0, 400), at = lines.findLastIndex((l) => FAILED.test(l));
+  const upTo = (at < 0 ? lines : lines.slice(0, at + 6)).filter((l) => !/Local map: /.test(l)).map(cut);
+  return {
+    failed: once(lines.filter((l) => FAILED.test(l)).map(cut)),
+    misses: once(lines.map((l) => MISS.exec(l)).filter(Boolean).map((m) => `${m[1]} ${m[2]}`)).slice(0, max),
+    errors: once(lines.filter((l) => GPU_ERROR.test(l) && !MISS.test(l)).map(cut)).slice(0, max),
+    tail: upTo.slice(-tail),
+  };
+}
+const spot = (x) => (x?.cell ? `"${x.cell}"${x.pos ? ` at ${x.pos.join(', ')}` : ''}` : 'a place nobody read');
+/** One line for a list: the plan, the step, the place, what the page said, the shaders. */
+export function webgpuLine(id, row, at = '') {
+  const g = row.webgpu && typeof row.webgpu === 'object' ? row.webgpu : null;
+  return `${id}@${row.blockedAt} (${row.by ?? row.name ?? 'A'}${at ? `, ${at}` : ''}) in ${spot(g?.at)}: ${g?.failed?.at(-1) ?? row.why}${g?.misses?.length ? `; missing: ${g.misses.join(', ')}` : ''}`;
+}
+
+/** The row that says it for both characters: a browser that left WebGPU first (whatever else stopped
+ *  there proves nothing), then the one that blocked; a pass only when neither did. */
+export const worst = (row) => (leftWebgpu(row) ? { ...row, blocked: false, webgpu: row.webgpu ?? true, by: row.name ?? 'A' }
+  : leftWebgpu(row?.b) ? { ...row.b, blocked: false, webgpu: row.b.webgpu ?? true, by: row.b.name ?? 'B' } : worstOf(row));
+const worstOf = (row) => (row?.blocked ? { ...row, by: row.name ?? 'A' } : row?.b?.blocked ? { ...row.b, by: row.b.name ?? 'B' } : row);
 
 /** What a plan still needs: 'first' (never played), 'retry' (once, after a runner fault), 'alone'
  *  (it blocked for a character that had played other plans), or null. `attempts`: oldest first. */
@@ -178,6 +208,7 @@ export function needs(attempts) {
   const last = attempts?.at(-1);
   if (!last) return 'first';
   const w = worst(last.row);
+  if (w.webgpu) return attempts.filter((a) => worst(a.row).webgpu).length < 2 ? 'retry' : null;
   if (!w.blocked) return null;
   if (isRunnerFault(w)) return attempts.filter((a) => isRunnerFault(worst(a.row))).length < 2 ? 'retry' : null;
   return last.before?.length ? 'alone' : null;
@@ -203,12 +234,18 @@ export function stopOf(why) {
  *    plan       the plan asks for what the original game's own rules do not give: questmodel, which
  *               has no engine, is answered at the same step with the same line (mend quest-plans.mjs)
  *    runner     the browser, the machine or the runner failed twice
+ *    webgpu     the browser left WebGPU there twice: a fault of the picture, the plan is not judged
  *    open       it is not finished (needs() says what is missing)
  *  `model`: questmodel's row for the plan, when there is one. */
 export function classOf(plan, attempts, model = null) {
   if (!(plan.steps ?? []).length) return { cls: 'original', why: plan.orphan ? 'nothing in the game data writes this journal' : 'no line, script or death of the game data reaches a stage' };
-  const last = attempts?.at(-1);
-  if (!last) return { cls: 'open', why: 'not played yet' };
+  if (!attempts?.length) return { cls: 'open', why: 'not played yet' };
+  if (worst(attempts.at(-1).row).webgpu) {
+    const w = worst(attempts.at(-1).row);
+    return needs(attempts) ? { cls: 'open', why: `its browser left WebGPU, to be played again: ${w.why}` } : { cls: 'webgpu', why: w.why };
+  }
+  attempts = attempts.filter((a) => !worst(a.row).webgpu);
+  const last = attempts.at(-1);
   const w = worst(last.row);
   if (!w.blocked) {
     const failed = attempts.slice(0, -1).map((a) => ({ a, w: worst(a.row) })).find((x) => x.w.blocked && !isRunnerFault(x.w));
@@ -312,7 +349,7 @@ export function measuredPace(plans, results, min = 10) {
   let real = 0, assumed = 0, n = 0;
   for (const p of plans) {
     for (const a of results.get(p.id)?.attempts ?? []) {
-      if (worst(a.row)?.blocked || !a.stepSeconds?.length) continue;
+      if (worst(a.row)?.blocked || worst(a.row)?.webgpu || !a.stepSeconds?.length) continue;
       real += a.stepSeconds.filter(([who]) => who === 'A').reduce((x, [, , s]) => x + s, 0);
       assumed += planSeconds(p);
       n++;
@@ -325,8 +362,8 @@ export function measuredPace(plans, results, min = 10) {
 
 // ---- THE REPORT ---------------------------------------------------------------------------------
 
-export const CLASSES = ['defect', 'company', 'runner', 'plan', 'original', 'open', 'pass'];
-const TITLE = { defect: 'Defects: blocked for a new character', company: 'Blocked only after other plans', runner: 'Runner faults (failed twice)',
+export const CLASSES = ['defect', 'company', 'webgpu', 'runner', 'plan', 'original', 'open', 'pass'];
+const TITLE = { defect: 'Defects: blocked for a new character', company: 'Blocked only after other plans', runner: 'Runner faults (failed twice)', webgpu: 'Not judged: the browser left WebGPU there twice',
   plan: 'Faults of the plan: the original game answers with that line too', original: 'Blocked in the original game too', open: 'Not finished', pass: 'Passed' };
 /** What drew the picture, how many browsers there were and how fast: the lines under the report's table. */
 export function playedOn(rows, { minFps = 8 } = {}) {
@@ -347,6 +384,9 @@ export function report(plans, results, { mode, models = new Map(), leaks = [] } 
   const out = [`# Quest matrix, ${mode}: ${plans.length} plans`, '', '| class | plans |', '|---|---|', ...CLASSES.map((c) => `| ${TITLE[c]} | ${totals[c]} |`), `| Leaks (one character moved another's state) | ${all.length} |`, ''];
   out.push(...playedOn(rows), '');
   for (const l of all) out.push(`- LEAK ${l}`);
+  // Every time a browser left WebGPU, also where the plan was played later: a real player's page does the same.
+  const webgpu = rows.flatMap((r) => r.attempts.map((a) => ({ a, w: worst(a.row) })).filter((x) => x.w.webgpu).map((x) => ({ line: webgpuLine(r.id, x.w, x.a.at), w: x.w })));
+  if (webgpu.length) out.push('', '## The browser left WebGPU (no fault of the quest)', '', ...webgpu.flatMap(({ line, w }) => [`- ${line}`, ...(w.webgpu.errors ?? []).slice(0, 6).map((e) => `  - \`${e.replace(/`/g, "'")}\``)]));
   for (const c of CLASSES.filter((x) => x !== 'pass')) {
     const mine = rows.filter((r) => r.cls === c);
     if (!mine.length) continue;
@@ -359,5 +399,5 @@ export function report(plans, results, { mode, models = new Map(), leaks = [] } 
     }
     if (c === 'open') { const n = mine.filter((r) => !r.attempts.length).length; if (n) out.push(`- ${n} plans not played yet`); }
   }
-  return { totals, leaks: all, rows, text: out.join('\n') + '\n' };
+  return { totals, leaks: all, webgpu: webgpu.map((x) => x.line), rows, text: out.join('\n') + '\n' };
 }

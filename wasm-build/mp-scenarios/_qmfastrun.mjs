@@ -44,7 +44,7 @@ function main(argv, env) {
   if (what === 'estimate') return estimateText(mode, estimateMode({ plans, foot, tierOf, results, mode, seats, size, minutes }), seats);
   const rep = report(plans, results, { mode, models: modelRows(opt('--model', null), mode) });
   fs.writeFileSync(join(dir, `report-${mode}.md`), rep.text);
-  return `MATRIX ${mode} fast: ${JSON.stringify(rep.totals)}; leaks ${rep.leaks.length}; ${join(dir, `report-${mode}.md`)}`;
+  return `MATRIX ${mode} fast: ${JSON.stringify(rep.totals)}; leaks ${rep.leaks.length}; ${join(dir, `report-${mode}.md`)}` + rep.webgpu.map((l) => `\nLEFT WEBGPU ${l}`).join('');
 }
 // By its real path: a checkout reached through a link must not make this print nothing.
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {

@@ -130,7 +130,7 @@ if [ -n "$FAST" ]; then
   plansLeft() { local n; n="$(helper left "$1")" || exit 2; case "$n" in ''|*[!0-9]*) echo "run-quest-matrix.sh: cannot tell what is left to play in $OUT ($1): \"$n\"" >&2; exit 2 ;; esac; echo "$n"; }
   # The verdicts of a slice's first ten plans as they come: a run that is void for all is seen in minutes.
   early() {
-    local n=0 k last="" pat='MATRIX (played|seams|blocked)|FIRST [0-9]+ PLANS|the run stops'
+    local n=0 k last="" pat='MATRIX (played|seams|blocked|webgpu)|FIRST [0-9]+ PLANS|the run stops'
     while [ -z "$last" ]; do
       if [ -e "$1.end" ]; then last=1; else sleep 1; fi
       k="$(grep -cE "$pat" "$1" || true)"
@@ -181,7 +181,8 @@ if [ -n "$FAST" ]; then
   [ -n "$DRY" ] && exit 0
   : > "$OUT/summary.txt"
   for mode in $MODES; do helper report "$mode" | tee -a "$OUT/summary.txt"; done
-  if grep -qv 'leaks 0;' "$OUT/summary.txt"; then fails=$((fails + 1)); fi
+  # A browser that left WebGPU is listed there ("LEFT WEBGPU") and is no fault of a quest.
+  if grep '^MATRIX' "$OUT/summary.txt" | grep -qv 'leaks 0;'; then fails=$((fails + 1)); fi
   [ "$fails" -eq 0 ]
   exit
 fi
