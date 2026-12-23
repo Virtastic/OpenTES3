@@ -319,8 +319,7 @@ export class ModelClient {
     if (again) c.playerId = (await c.tc.joinExisting(name, 'hunter22', MANIFEST))['playerId'] as number;
     else c.playerId = (await c.tc.joinAsNew(name, 'hunter22', MANIFEST)).playerId;
     for (const until = Date.now() + 15_000; !c.charId && Date.now() < until; await nap(5)) c.charId = w.server.roster.get(c.playerId)?.charId ?? '';
-    // The opening is behind them: whoever leaves without a word of it is taken for somebody still being made, and gets no credit (1586).
-    if (!again) c.tc.sendEvent('ChargenComplete', {});
+    c.tc.sendEvent('ChargenComplete', {}); // as every page does at each login (finding 1586: somebody still in creation is credited nothing)
     await c.go(START.cell, START.pos);
     return c;
   }

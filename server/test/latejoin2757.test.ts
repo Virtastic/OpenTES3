@@ -14,7 +14,7 @@ const LINES: Record<string, { before: Leg[]; after: Leg[] }> = {
     before: all('a1_1_findspymaster', 'a1_2_antabolisinformant', 'a1_4_muzgobinformant'),
     after: [{ id: 'a1_v_vivecinformants', to: 1 }, ...all('a1_6_addhiranirrinformant', 'a1_7huleeyainformant', 'a1_10_mehramilo', 'a1_v_vivecinformants', 'a1_11_zainsubaniinformant',
       'a2_1_meetsulmatuul', 'a2_2_6thhouse', 'a2_3_corpruscure', 'a2_4_milogone', 'a2_6_incarnate', 'b1_unifyurshilaku', 'b2_ahemmusasafe', 'b3_zainabbride', 'b4_killwarlovers',
-      'b5_ramoranhort', 'b5_morvaynhort', 'b5_llethrihort', 'b5_arobarhort', 'b5_sarethihort', 'b5_venimhort', 'b5_redoranhort',
+      'b5_ramoranhort'), { id: 'b5_morvaynhort', to: 20 }, ...all('b5_llethrihort', 'b5_arobarhort', 'b5_sarethihort', 'b5_morvaynhort', 'b5_venimhort', 'b5_redoranhort',
       'b6_curiohort', 'b6_omanihort', 'b6_uleshort', 'b6_berohort', 'b6_ynglinghort', 'b6_hlaaluhort',
       'b7_aryonhort', 'b7_baladashort', 'b7_drathahort', 'b7_theranahort', 'b7_nelothhort', 'b7_gothrenhort', 'b7_telvannihort',
       'b8_all_hortator', 'b8_all_nerevarine', 'b8_meetvivec', 'c3_destroydagoth')],
@@ -69,6 +69,21 @@ test('three friends: one drops out and comes back, or the leader leaves for good
       t.diagnostic(`${name}, ${how}${how === 'drops' ? ` ${r.drops} times` : ` before ${line[line.length >> 1]!.id}`}: when they parted somebody was behind in ${JSON.stringify(r.stood)}`);
       bad.push(...r.bad.map((w) => `${name}, ${how}, ${w}`));
       if (how === 'drops' && r.bad.length === 0) assert.ok(r.drops > 1, `${name}: nobody was ever away`);
+    })));
+    assert.deepEqual(bad, []);
+  } finally { await table.world.close(); }
+});
+
+// LATE_LEAVES=12: the leader leaves for good in the middle of a quest, at that many places of each line.
+test('the leader leaves in the middle of a quest and never comes back', { skip: skip || !process.env.LATE_LEAVES, timeout: 7_200_000 }, async (t) => {
+  const { lines, table } = await opened(), many = Number(process.env.LATE_LEAVES);
+  try {
+    const bad: string[] = [];
+    await Promise.all(lines.flatMap(([name, { before, after }]) => Array.from({ length: many }, async (_, k) => {
+      const line = [...before, ...after], at = Math.floor(((k + 0.5) * line.length) / many), mid = 1 + (k % 4);
+      const r = await table.threeFriends(line, 'leader leaves', at, mid), how = `${name}, the leader gone in ${line[at]!.id} before step ${mid + 1}`;
+      t.diagnostic(`${how}: when they parted somebody was behind in ${JSON.stringify(r.stood)}`);
+      bad.push(...r.bad.map((w) => `${how}, ${w}`));
     })));
     assert.deepEqual(bad, []);
   } finally { await table.world.close(); }

@@ -42,7 +42,6 @@ const BEFORE: Record<string, Record<number, string[]>> = {
   // Falx Carius's officer is one or the other (the game rolls it).
   bm_smugglers: { 45: ['gvar:luciuschosen:0'] },
   // luciusscript: he has walked up to them and had his say about the captain (each player's own page runs it).
-  bm_cariusgone: { 10: ['gvar:luciuschosen:2'] }, // his greeting ends in Goodbye from then on: Gaea has the next line
   // The trial comes after the stones: Tharsten speaks of nothing else before them.
   bm_trial: { 10: ['quest:bm_stones:100'] },
   // The bride's presents: whoever was credited past Savile Imayn's two questions buys their own for her, as she asks.
@@ -92,7 +91,7 @@ export function carniusRoad(all: Plan[]): Plan[] {
 /** One quest of a line, or the part of it between two stages. */
 export type Leg = { id: string; from?: number; to?: number };
 export type Table = { lineAlone(line: Leg[]): Promise<string[]>; joinsLate(line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }>;
-  threeFriends(line: Leg[], how: 'drops' | 'leader leaves', at?: number): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }>; world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean, got?: (lead: Record<string, number>, mate: Record<string, number>) => void): Promise<string[]>; tables: string; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
+  threeFriends(line: Leg[], how: 'drops' | 'leader leaves', at?: number, mid?: number): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }>; world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean, got?: (lead: Record<string, number>, mate: Record<string, number>) => void): Promise<string[]>; tables: string; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
 
 /** `scriptClasses`: as the game ships (on), unless a test asks for the other setting. `startup`: the world's own rows of whom the start of the
  *  game hides are there (as on the live world), so a friend sees them exactly when somebody's story has brought them. */
@@ -135,6 +134,10 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     for (const until = Date.now() + 2_000; !fact() && Date.now() < until;) await nap(5);
   };
   const stageOf = (c: ModelClient, plan: Plan): number => c.me.journal[lc(plan.id)] ?? -1;
+  /** Whoever writes a stage by taking a thing has it (the Dwemer cube, the Mazed Band): the stage stands here already, so the runner does not go for it. */
+  const fetched = async (c: ModelClient, s: Step): Promise<void> => {
+    if (s.reach?.takes && !((c.me.items[lc(s.reach.npc)] ?? 0) > 0)) await c.cmd(`give:${lc(s.reach.npc)}`);
+  };
   /** One step of the quest by `c`: null, or why it cannot be played. */
   const step = async (c: ModelClient, plan: Plan, s: Step): Promise<string | null> => {
     awake(c);
@@ -144,7 +147,12 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
         const g = table[lc(plan.id)]?.globals?.[String(s.stage)];
         for (const [k, v] of Object.entries(g?.set ?? {})) await c.cmd(`gvar:${k}:${v}`);
         for (const [k, v] of Object.entries(g?.add ?? {})) await c.cmd(`gvar:${k}:${(c.me.globals[k] ?? 0) + v}`);
-        if (s.act === 'script') c.asScript();
+        if (s.act === 'script') { c.asScript(); await fetched(c, s); }
+      }
+      // A friend's kills that are theirs too were counted by the dead one's script on this player's page as well (Karstaag's trolls, finding 1552).
+      for (const e of plan.steps.find((x) => x.stage === s.stage && x.act === s.act)?.seams ?? []) {
+        const sum = e['k'] === 'dead' && (c.me.dead[lc(e['npc'])] ?? 0) >= Number(e['n'] ?? 1) ? e['counts'] as { npc?: string; name: string; value: number } | undefined : undefined;
+        if (sum && !sum.npc && (c.me.globals[lc(sum.name)] ?? 0) < sum.value) await c.cmd(`gvar:${lc(sum.name)}:${sum.value}`);
       }
       for (const cmd of BEFORE[lc(plan.id)]?.[s.stage ?? 0] ?? []) {
         const own = /^own:(.+)$/.exec(cmd)?.[1];
@@ -198,6 +206,8 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     let stuck: string | null = null;
     await answer(c, plan);
     for (const s of plan.steps) {
+      // Credited with the find and with nothing after it: the thing still lies there for them (finding 784).
+      if (s.stage !== undefined && stageOf(c, plan) === s.stage) await fetched(c, s);
       if (s.stage !== undefined && stageOf(c, plan) >= s.stage) continue;
       if (stuck && s.act !== 'talk') continue;
       const from = stageOf(c, plan), why = await step(c, plan, s);
@@ -344,9 +354,8 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
     // After a whole story they have gold, rank and enemies the plan knows nothing of: another line that moves the quest as far is as good
     // (Curio's with 500 gold in the purse).
     const choices = ((s as Any).choices ?? []) as { n: number }[];
-    // Deaths that are theirs already are not died again; the dead one's script counted them on this player's page too.
+    // Deaths that are theirs already are not died again.
     const dead = (s.seams ?? []).filter((e) => e['k'] === 'dead' && (c.me.dead[lc(e['npc'])] ?? 0) >= Number(e['n'] ?? 1));
-    for (const e of dead) if (e['name']) c.me.globals[lc(e['name'])] = Math.max(c.me.globals[lc(e['name'])] ?? 0, Number(e['value'] ?? 0));
     const sameInfo = s.act === 'talk' ? linesOf(s.topic ? lc(s.topic) : null) : [];
     return { ...s, sameInfo, choices: choices.map((ch) => ({ ...ch, sameInfo })), seams: (s.seams ?? []).filter((e) => !dead.includes(e) && (e['k'] !== 'journal' || (c.me.journal[lc(e['quest'])] ?? -1) < Number(e['value']))) } as unknown as Step;
   };
@@ -354,11 +363,13 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   const lineStep = async (c: ModelClient, plan: Plan, s: Step): Promise<string | null> => {
     if (s.npc && c.keptMenu(lc(s.npc))) await answer(c, plan);
     if (s.stage !== undefined && stageOf(c, plan) >= s.stage) return null;
+    // Saenus's own script lets him go once the smugglers are done (luciusscript); his greeting ends in Goodbye from then on, and Gaea has the next line.
+    if (lc(plan.id) === 'bm_cariusgone' && s.stage === 10) await c.cmd('gvar:luciuschosen:2');
     let why = await step(c, plan, s);
     if (why && s.npc && c.keptMenu(lc(s.npc))) await answer(c, plan);
     // Anybody can win somebody over, but only who must: some lines are for those who are not liked (Kaushad's first).
-    if (why && s.act === 'talk' && s.npc && (c.me.liked[lc(s.npc)] ?? 0) < 40 && !(s.stage !== undefined && stageOf(c, plan) >= s.stage)) {
-      c.me.liked[lc(s.npc)] = 40;
+    if (why && s.act === 'talk' && s.npc && (c.me.liked[lc(s.npc)] ?? 0) < 100 && !(s.stage !== undefined && stageOf(c, plan) >= s.stage)) {
+      c.me.liked[lc(s.npc)] = 100; // the Archcanon asks for 70
       why = await step(c, plan, inLine(c, s));
       if (why && c.keptMenu(lc(s.npc))) await answer(c, plan);
     }
@@ -367,23 +378,37 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   const leg = (l: Leg): Plan => {
     const plan = plans.find((p) => lc(p.id) === l.id);
     if (!plan) throw new Error(`no plan ${l.id}`);
-    return { ...plan, steps: plan.steps.filter((s) => (s.stage ?? 0) >= (l.from ?? -Infinity) && (s.stage ?? 0) <= (l.to ?? Infinity)) };
+    // Brara Morvayn's word is 60 from somebody of the house and 50 from anybody else, once Sarethi has given his.
+    const steps = l.id === 'b5_morvaynhort' ? plan.steps.map((s) => (s.stage === 60 ? { ...s, stage: 50 } : s)) : plan.steps;
+    return { ...plan, steps: steps.filter((s) => (s.stage ?? 0) >= (l.from ?? -Infinity) && (s.stage ?? 0) <= (l.to ?? Infinity)) };
   };
-  const wholeLine = async (c: ModelClient, line: Leg[], who: string): Promise<string[]> => {
-    const bad: string[] = [];
-    for (const l of line) {
-      const plan = leg(l);
-      let stuck: string | null = null;
-      await answer(c, plan);
-      for (const s of plan.steps) {
-        if (s.stage !== undefined && stageOf(c, plan) >= s.stage) continue;
-        if (stuck && s.act !== 'talk') continue;
-        const from = stageOf(c, plan), why = await lineStep(c, plan, inLine(c, s));
-        if (!why || (s.stage !== undefined && stageOf(c, plan) >= s.stage)) { if (s.stage !== undefined) stuck = null; } else stuck ??= `${who}: ${l.id} stands at ${from} and cannot play ${s.act} ${s.stage ?? ''} (${s.npc ?? s.script ?? ''}): ${why}`;
-      }
-      await taken(c, plan);
-      if (stuck) bad.push(stuck);
+  /** One leg played by one character: null, or the first step that did not go. */
+  const oneLeg = async (c: ModelClient, l: Leg, who: string): Promise<string | null> => {
+    const plan = leg(l);
+    let stuck: string | null = null;
+    await answer(c, plan);
+    for (const s of plan.steps) {
+      // Credited with the find and with nothing after it: the thing still lies there for them (finding 784).
+      if (s.stage !== undefined && stageOf(c, plan) === s.stage) await fetched(c, s);
+      if (s.stage !== undefined && stageOf(c, plan) >= s.stage) continue;
+      if (stuck && s.act !== 'talk') continue;
+      const from = stageOf(c, plan), why = await lineStep(c, plan, inLine(c, s));
+      if (!why || (s.stage !== undefined && stageOf(c, plan) >= s.stage)) { if (s.stage !== undefined) stuck = null; } else stuck ??= `${who}: ${l.id} stands at ${from} and cannot play ${s.act} ${s.stage ?? ''} (${s.npc ?? s.script ?? ''}): ${why}`;
     }
+    await taken(c, plan);
+    return stuck;
+  };
+  /** The whole line. A leg that did not go is tried again after each later one: a line may be shut only for a while. (From the draugr's
+   *  end until Tharsten has called the hunt nobody in the village asks about the fort, and after the Wild Hunt nobody does any more:
+   *  the original's rules, the same for somebody who goes there alone without asking first.) */
+  const wholeLine = async (c: ModelClient, line: Leg[], who: string): Promise<string[]> => {
+    let shut: { l: Leg; why: string }[] = [];
+    for (const l of line) {
+      const why = await oneLeg(c, l, who), still: typeof shut = [];
+      for (const x of shut) if (x.l.id !== l.id) { const w = await oneLeg(c, x.l, who); if (w) still.push({ l: x.l, why: w }); }
+      shut = why ? [...still, { l, why }] : still;
+    }
+    const bad = shut.map((x) => x.why);
     return bad;
   };
   const who = (c: ModelClient) => world.server.roster.get(c.playerId)!;
@@ -461,7 +486,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   /** Three friends from the first line on. 'drops': the third logs out in the middle of a quest and is back one or two steps later, over
    *  and over (each time at another point of a quest). 'leader leaves': the leader leaves the party for good before leg `at`, the second leads on.
    *  In the end each of those who stayed plays alone whatever is left of the line. */
-  const threeFriends = async (line: Leg[], how: 'drops' | 'leader leaves', at = 0): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }> => {
+  const threeFriends = async (line: Leg[], how: 'drops' | 'leader leaves', at = 0, mid = 0): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }> => {
     const id = ++n, all = [await joined(`first${id}`), await joined(`second${id}`), await joined(`third${id}`)];
     const team: Mate[] = all.map((c) => ({ c, late: false }));
     let step = 0, drops = 0, gone: ModelClient | null = null;
@@ -474,9 +499,21 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       await c.cameBack(was);
       team.push({ c, late: true });
     };
+    // For good, before step `mid` of leg `at` (0: before the leg).
+    let leg = -1, left = false;
+    const parted: Record<string, string> = {}; // where a friend stood behind the one who left, at that moment
+    const leaves = async (): Promise<void> => {
+      const was = team.shift()!.c;
+      left = true;
+      for (const { c } of team) for (const [q, w] of Object.entries(behind(line, was, c))) parted[`${c.name} ${q}`] = w;
+      world.server.social.partyLeave(who(was).accountKey);
+      await was.go(AWAY.cell, AWAY.pos);
+      was.close();
+      await was.tc.closed;
+    };
     const before = async (): Promise<void> => {
+      if (how !== 'drops') { if (leg === at && step++ === mid) await leaves(); return; }
       const k = step++ % 11; // one step at 3; two at 7 and 8
-      if (how !== 'drops') return;
       if ((k === 3 || k === 7) && !gone) { gone = team.pop()!.c; drops++; gone.close(); await gone.tc.closed; }
       else if (k === 4 || k === 9) await comesBack();
     };
@@ -484,22 +521,20 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       inParty(all[0]!, all[1]!);
       inParty(all[0]!, all[2]!);
       for (const [i, l] of line.entries()) {
+        leg = i;
+        let stuck = await legTogether(team, l, before);
         if (how === 'leader leaves' && i === at) {
-          const was = team.shift()!.c;
-          world.server.social.partyLeave(who(was).accountKey);
-          await was.go(AWAY.cell, AWAY.pos);
-          was.close();
-          await was.tc.closed;
+          if (!left) await leaves(); // the leg has fewer steps
+          stuck = await legTogether(team, l); // the next one leads now, from where their own quest stands
         }
-        const stuck = await legTogether(team, l, before);
-        if (stuck) return { bad: [stuck], stood: {}, drops };
+        if (stuck) return { bad: [stuck], stood: parted, drops };
       }
       await comesBack();
       const lead = team[0]!.c, stood = Object.assign({}, ...team.slice(1).map(({ c }) => behind(line, lead, c))) as Record<string, string>;
       const bad: string[] = [];
       for (const { c } of team.slice(1)) world.server.social.partyLeave(who(c).accountKey);
       for (const { c } of team.slice(1)) bad.push(...await goesBack(c, line, c.name));
-      return { bad, stood, drops };
+      return { bad, stood: how === 'drops' ? stood : { ...parted, ...stood }, drops };
     } finally { for (const c of all) if (!c.closed) c.close(); }
   };
   /** One character plays the line alone: what does not go here is not the party's doing. */
