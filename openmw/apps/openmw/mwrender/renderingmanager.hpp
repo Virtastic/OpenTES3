@@ -151,6 +151,7 @@ namespace MWRender
         const osg::Vec4f& getSunLightPosition() const { return mSunLight->getPosition(); }
         void setSunDirection(const osg::Vec3f& direction);
         void setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis);
+        void setWaterDaylight(float share) { mWaterDaylight = share; } ///< Finding 2076: 0 by night, 1 by day
         // OT3-1187: the weather's interpolated Glare_View, for the sunless-weather shadow skip
         void setSunDirectness(float directness);
         /// OT3-1142: after setSunDirection and setSunColour, at night: the light stands at `toMoon` (unit length), and
@@ -411,7 +412,7 @@ namespace MWRender
         bool mUpdateProjectionMatrix = false;
         // OT3-1306 / OT3-1335 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water's per-frame state.
         void updateWaterLook(float dt, const osg::Vec3f& cameraPos);
-        float mWaterSunVis = 1.f;
+        float mWaterDaylight = 1.f;
         float mWaterEnclosureTimer = 0.f;
         float mWaterSwampTarget = 0.f;
         bool mWaterLookInit = false;

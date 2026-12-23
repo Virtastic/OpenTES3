@@ -167,15 +167,17 @@ namespace MWRender::WaterLook
         return cur + (target - cur) * (1.f - std::exp(-dt / tau));
     }
 
-    /// U2: how much of the sun reaches the water. Noon in the clear = 1; the sun's visibility (weather)
-    /// times its height (0 at the horizon, 1 from 30 degrees up), never under the night floor, so the
-    /// midnight sea is about as bright as the night fog above it. Interiors: 1 (no sun).
+    /// U2: how much of the original's light under water there is: the hour's daylight (0 by night, 1 from the end of
+    /// sunrise to the start of sunset) times the sun's height (0 at the horizon, 1 from 30 degrees up), never under
+    /// the night floor, so the midnight sea is about as bright as the night fog above it. Interiors: 1 (no sun).
+    /// Finding 2076: the weather has no part in it (the original's colour under water holds the weather's fog
+    /// already), and by night the height is Masser's, so the height alone would not do.
     constexpr float kNightFloor = 0.3f;
-    inline float underwaterLightScale(float sunVisibility, float sunHeight, bool interior)
+    inline float underwaterLightScale(float daylight, float sunHeight, bool interior)
     {
         if (interior)
             return 1.f;
-        const float lit = std::clamp(sunVisibility, 0.f, 1.f) * smoothstep(-0.05f, 0.5f, sunHeight);
+        const float lit = std::clamp(daylight, 0.f, 1.f) * smoothstep(-0.05f, 0.5f, sunHeight);
         return std::max(lit, kNightFloor);
     }
 

@@ -93,17 +93,17 @@ test('OT3-2417: the mirror ends in haze: its fog is complete at the distance lim
   srcMatch(readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8'), /setFogColor\(fogColor\);\n\s+mWater->setSceneFog\(fogStart, fogEnd, fogColor\);/);
 });
 
-test('OT3-1335: the underwater light -- noon 1, midnight at the floor (>= 2x darker), overcast dimmer, interiors untouched', host, () => {
+test('OT3-1335: the underwater light -- noon 1, midnight at the floor (>= 2x darker), less as the day fades, interiors untouched', host, () => {
   const out = runHost(`
   std::printf("%g %g %g %g %g\\n", underwaterLightScale(1.f, 1.f, false), underwaterLightScale(1.f, -0.6f, false),
     underwaterLightScale(0.f, 1.f, false), underwaterLightScale(0.f, -1.f, true), underwaterLightScale(0.6f, 1.f, false));`);
-  const [noon, midnight, overcast, interior, hazy] = out[0]!.split(' ').map(Number);
+  const [noon, midnight, masser, interior, fading] = out[0]!.split(' ').map(Number);
   assert.equal(noon, 1);
   assert.equal(midnight, 0.3, 'the night floor');
   assert.ok(noon! / midnight! >= 2, 'a night dive at least 2x darker than noon (the ticket\'s pass line)');
-  assert.equal(overcast, 0.3);
+  assert.equal(masser, 0.3, 'by night with Masser overhead, where the sun was: still night');
   assert.equal(interior, 1);
-  assert.ok(Math.abs(hazy! - 0.6) < 1e-6);
+  assert.ok(Math.abs(fading! - 0.6) < 1e-6);
 });
 
 test('OT3-1335 / OT3-1306: the region tint -- clear coast 1, swamp olive (G > B), each channel held in [0.35, 2]; borders ease over ~3 s', host, () => {
@@ -141,7 +141,7 @@ function original() {
     const fog = hour < from || hour > dark ? N : hour <= to ? leg(N, R, D, 2 * (hour - from) / (to - from)) : hour < down ? D : leg(D, S, N, 2 * (hour - down) / (dark - down));
     return fog.map((f, i) => water[i]! * weight + f * (1 - weight));
   };
-  return { weathers, colour, glare: (w: string) => one(`Weather_${w}_Glare_View`) };
+  return { weathers, colour, times: [rise, dayStart, dayEnd, night] };
 }
 
 test('finding 2076 (OT3-3301): no water is brown or mauve for a diver, and none is brighter than the original, in every weather at every hour', host, () => {
@@ -163,6 +163,37 @@ test('finding 2076 (OT3-3301): no water is brown or mauve for a diver, and none 
         if (c === 0 && swamp === 0) assert.deepEqual(tint, [1, 1, 1], 'the clear coast is the original');
       }
   }
+});
+
+test('finding 2076 (OT3-3301): the light under water goes by the hour: the original\'s by day in every weather, the night as it was, never more', host, () => {
+  const weather = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp'), 'utf8');
+  const body = /float WeatherManager::getSunPercentage\(float hour\) const\n( {4}\{[\s\S]*?\n {4}\})/.exec(weather)?.[1];
+  assert.ok(body, 'WeatherManager::getSunPercentage');
+  srcMatch(weather, /mRendering\.setWaterDaylight\(getSunPercentage\(time\.getHour\(\)\)\);/);
+  const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8');
+  srcMatch(rm, /underwaterLightScale\(mWaterDaylight, sunHeight, interior\)/);
+  assert.ok(!rm.includes('mWaterDaylight ='), 'the sun\'s colour and glare do not reach it');
+  const { weathers, colour, times: [rise, dayStart, dayEnd, night] } = original();
+  // every minute: the engine's share of daylight, the sun's height as RenderingManager::setSunDirection puts it, and the scale by day and
+  // with Masser straight overhead by night
+  const out = runHost(`
+  static const struct { float mNightEnd, mDayStart, mDayEnd, mNightStart; } mTimeSettings{ ${rise}.f, ${dayStart}.f, ${dayEnd}.f, ${night}.f };
+  static const float mSunriseDuration = ${dayStart! - rise!}.f, mSunsetDuration = ${night! - dayEnd!}.f;
+  struct S { static float share(float hour) ${body} };
+  for (int i = 0; i < 24 * 60; ++i) { const float h = i / 60.f, share = S::share(h), x = std::abs(400.f * (1.f - 2.f * (h - ${rise}.f) / ${night! - rise!}.f));
+    const bool day = h >= ${rise}.f && h <= ${night}.f;
+    const float height = day ? (400.f - x) / std::sqrt(x * x + 75.f * 75.f + (400.f - x) * (400.f - x)) : 1.f;
+    std::printf("%.5f ", underwaterLightScale(share, height, false)); }`);
+  const scale = out[0]!.trim().split(' ').map(Number);
+  assert.equal(scale.length, 1440);
+  scale.forEach((v, i) => {
+    const h = i / 60;
+    assert.ok(v >= 0.3 && v <= 1, `${h}: between the night's and the original's`);
+    if (h <= rise! || h >= night!) assert.equal(v, 0.3, `${h}: the night as it was`);
+    if (h >= 8.75 && h <= 17.25) assert.equal(v, 1, `${h}: the original's light`);
+    assert.ok(Math.abs(v - scale[(i + 1) % 1440]!) < 0.02, `${h}: no jump`);
+  });
+  for (const w of weathers) for (const h of [9, 13]) assert.deepEqual(colour(w, h).map((v) => v * scale[h * 60]!), colour(w, h), `${w} ${h}:00 on the clear coast: the original`);
 });
 
 test('finding 2076: the view from above keeps its colours: the tint reaches the fog of the diver alone', eng, () => {
@@ -233,7 +264,6 @@ test('OT3-1306/1335: the engine wiring -- define, uniforms, the fog colour and t
   const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8');
   const i = rm.indexOf('updateWaterLook(paused ? 0.f : dt, mCamera->getPosition());');
   assert.ok(i > 0 && i < rm.indexOf('osg::Vec4f fogColor = mFog->getFogColor(isUnderwater);'), 'the look is set before the frame reads the fog colour');
-  srcMatch(rm, /mWaterSunVis = sunVis;/);
   srcMatch(rm, /if \(colour >= 1\)\s*mFog->setUnderwaterLook\(WaterLook::underwaterLightScale/);
   srcMatch(rm, /look\.mAbsorb = osg::Vec3f\(mWaterK\[0\], mWaterK\[1\], mWaterK\[2\]\) \/ WaterLook::sUnitsPerMetre;/);
   const cfg = readFileSync(join(ROOT, 'openmw', 'files', 'settings-default.cfg'), 'utf8');

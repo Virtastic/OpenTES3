@@ -763,7 +763,6 @@ namespace MWRender
         // need to wrap this in a StateUpdater?
         mSunLight->setDiffuse(diffuse);
         mSunLight->setSpecular(osg::Vec4f(specular.x(), specular.y(), specular.z(), specular.w() * sunVis));
-        mWaterSunVis = sunVis; // OT3-1335: the underwater light follows the weather's sun
 
         mPostProcessor->getStateUpdater()->setSunColor(diffuse);
         mPostProcessor->getStateUpdater()->setSunVis(sunVis);
@@ -1220,7 +1219,7 @@ namespace MWRender
         const osg::Vec3f sunDir = osg::Vec3f(sunPos.x(), sunPos.y(), sunPos.z());
         const float sunHeight = sunDir.length() > 0.f ? sunDir.z() / sunDir.length() : 1.f;
         if (colour >= 1)
-            mFog->setUnderwaterLook(WaterLook::underwaterLightScale(mWaterSunVis, sunHeight, interior),
+            mFog->setUnderwaterLook(WaterLook::underwaterLightScale(mWaterDaylight, sunHeight, interior),
                 osg::Vec3f(WaterLook::regionTint(now, 0), WaterLook::regionTint(now, 1), WaterLook::regionTint(now, 2)));
         else
             mFog->setUnderwaterLook(1.f, osg::Vec3f(1.f, 1.f, 1.f));

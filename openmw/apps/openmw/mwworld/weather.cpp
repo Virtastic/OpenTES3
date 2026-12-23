@@ -942,6 +942,9 @@ namespace MWWorld
         mRendering.configureAerialHaze(mResult.mFogDepthRatio, mResult.mAerialHeight); // OT3-1186
         mRendering.setAmbientColour(mResult.mAmbientColor);
         mRendering.setSunColour(mResult.mSunColor, mResult.mSunColor, mResult.mGlareView * glareFade);
+        // Finding 2076: the light under water. Not the glare: that is full at 13:00 alone and none in rain, and a dive at
+        // nine or in the rain was as dark as at night.
+        mRendering.setWaterDaylight(getSunPercentage(time.getHour()));
         float directness = mResult.mGlareView;
         if (Settings::shaders().mWebMoonLight) // OT3-1142: nightlight.hpp
         {
