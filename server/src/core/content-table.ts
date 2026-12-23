@@ -101,7 +101,7 @@ interface ContentTableDoc {
   // OT3-9 (same tool): spell id -> its record's largest magnitude and duration; race base
   // attributes per sex and skill bonuses; class favoured attributes, specialization (0 combat,
   // 1 magic, 2 stealth) and skills. Keys are OpenMW Lua ids. Absent = unchecked, as items.
-  spells?: Record<string, { mag: number; dur: number; t?: number }>; // t: SPDT type (OT3-322; absent in older tables)
+  spells?: Record<string, { mag: number; dur: number; t?: number; free?: boolean }>; // t: SPDT type (OT3-322; absent in older tables)
   races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number>; spells?: string[] }>;
   /** OT3-1090: birthsign id -> its spell ids (BSGN NPCS). */
   birthsigns?: Record<string, string[]>;
@@ -1592,6 +1592,11 @@ export class ContentTable {
   spellType(id: string): number | undefined {
     const t = this.doc.spells?.[id.toLowerCase()]?.t;
     return typeof t === 'number' ? t : undefined;
+  }
+
+  /** Casting it spends no magicka: a power, or (finding 1874) a spell the game gives the cost 0. */
+  castsFree(id: string): boolean {
+    return this.spellType(id) === 5 || this.doc.spells?.[id.toLowerCase()]?.free === true;
   }
 
   // OT3-322: what an id's magic does ([effect, attribute] pairs). undefined = the table does not

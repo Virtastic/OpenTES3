@@ -7,7 +7,7 @@
 // CombatCast of a known spell (combat.ts). A modified client can cast every spell at 100 % for
 // free. The server cannot roll the cast (it does not load skills against the content table's
 // spell costs), so this only WATCHES two things and counts them:
-//   unpaid   a CombatCast of a spell (not a power) with no magicka spend (a PlayerStatsDynamic
+//   unpaid   a CombatCast of a spell that costs something (not a power, not Eye of Night) with no magicka spend (a PlayerStatsDynamic
 //            claim whose `mp.d` is negative) within UNPAID_WINDOW_MS either side of it.
 //   rate     more than RATE_MAX casts inside RATE_WINDOW_MS (the cast animation alone is ~1 s).
 // HONEST PATHS THAT LOOK LIKE "unpaid": pressing cast with too little magicka (the client still
@@ -41,8 +41,8 @@ const stateOf = (p: Player): State => {
 
 export const castCheck = {
   mode: 'observe' as CastCheckMode,
-  /** Powers cost nothing (SPEL type 5); unknown = treated as a spell. */
-  isPower: (_id: string): boolean => false,
+  /** Costs nothing to cast (ContentTable.castsFree: powers, Eye of Night); unknown = treated as a spell that does. */
+  isFree: (_id: string): boolean => false,
 
   noteCast(p: Player, spellId: string, now = Date.now()): void {
     if (this.mode === 'off' || p.system === true) return;
@@ -55,7 +55,7 @@ export const castCheck = {
       this.flag(p, s, 'rate', { casts: s.casts.length, windowMs: RATE_WINDOW_MS }, now);
     }
     const id = spellId.toLowerCase();
-    if (!this.isPower(id) && s.pending.length < 64) s.pending.push({ id, at: now });
+    if (!this.isFree(id) && s.pending.length < 64) s.pending.push({ id, at: now });
   },
 
   /** A magicka spend the client claimed (playerstate.ts spend, `mp.d` < 0). */

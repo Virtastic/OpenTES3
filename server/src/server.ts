@@ -1598,7 +1598,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const loopHold = new LoopHold(config.server.holdJoinsLoopMs), stopLoopHold = loopHold.watch(() => roster.humanCount); // finding 1026
   const simHold = new SimHold(config.server.holdJoinsSimReal, HOLD_WINDOW_MS); // finding 1038
   castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
-  castCheck.isPower = (id) => contentTable.spellType(id) === 5;
+  castCheck.isFree = (id) => contentTable.castsFree(id);
   progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
   progressCheck.spellMode = config.limits.spellCheck; // OT3-383, observe only
   const itemSourceTick = guardedInterval('item_sources', beat({

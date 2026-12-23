@@ -284,7 +284,9 @@ function scan(path) {
       // OT3-322: the type decides what a client may drop from its own book (playerstate.ts).
       const spdt = sub(rec, 'SPDT');
       const t = spdt && spdt.length >= 4 ? spdt.readInt32LE(0) : undefined;
-      spells[id] = t === undefined ? { mag, dur } : { mag, dur, t };
+      // Finding 1874: a cost of 0 that is not worked out by the game (flag 1): casting it spends nothing (Eye of Night).
+      const free = t === 0 && spdt.length >= 12 && spdt.readInt32LE(4) <= 0 && (spdt.readInt32LE(8) & 1) === 0;
+      spells[id] = t === undefined ? { mag, dur } : { mag, dur, t, ...(free ? { free } : {}) };
       effects[id] = enamEffects(rec);
       if (t === 1) delete raises[id]; else noteRaise(raises, id, rec); // an ability's points are in the numbers already
     } else if (type === 'RACE') {
