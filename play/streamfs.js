@@ -2039,7 +2039,7 @@
   /** Finding 2074: the exact bytes of `paths`, before any piece (nearFiles in the worker). The number the worker answers with, or 0.
    *  `soft`: a place further on (the area behind a door, a trip): only as far as there is room, nothing is let go for it. */
   function sendNear(paths, urgent, soft) {
-    if (!EXACT) return 0;
+    if (!EXACT || window.__omwExact === false) return 0; // the second: `exact` on the server's [fx] off (index.html omwGpuSwitches)
     const files = [], at = new Map(), meshes = [], others = [], seen = new Set();
     let loose = 0;
     for (const raw of paths) {

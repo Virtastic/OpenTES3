@@ -3510,10 +3510,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
  var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass',
    'startbytes', // no look (finding 1930): the start's download in whole pieces again
+   'exact', // no look (finding 2074): the files of a place in whole pieces again (streamfs.js sendNear)
    'wgappear', 'wgfadehold', 'wgkeep', 'wgshipped']; // no look (finding 827): the off switches of the WebGPU path (omwGpuSwitches)
  // The engine reads its own switches from the address or from these flags (?wgappear=1 in the address wins), so
  // the kill list reaches it through them.
  function omwGpuSwitches(search, g){
+   if (/[?&]exact=0(?:&|#|$)/.test(search)) g.__omwExact = false; // finding 2074, either renderer
    if (/[?&]wgappear=0(?:&|#|$)/.test(search)) g.__omwWgpuAppear = false;
    if (/[?&]wgfadehold=0(?:&|#|$)/.test(search)) g.__omwFadeHold = false; // finding 829
    if (/[?&]wgkeep=0(?:&|#|$)/.test(search)) g.__omwWgpuKeep = false; // finding 1420: every draw in full, none kept from the frame before

@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORLD_ID, WorldSupervisor, reapOrphanWorlds } from './worlds';
-import { rendererPolicy, startDirectory } from './directory';
+import { fxPolicy, rendererPolicy, startDirectory } from './directory';
 import { layerRouterFrom, releaseCrashedLayer } from './layers';
 import { LeaseStore } from '../persist/leasestore';
 import { readCharacterCards } from '../persist/playerstore';
@@ -247,8 +247,8 @@ const directory = await startDirectory({
   singlePlayer: () => config.setup.singlePlayer,
   // OT3-258: the WebGPU rollout ([renderer]) and its live kill switch (<sharedDir>/webgpu-off).
   renderer: rendererPolicy(config.renderer, sharedDir),
-  // OT3-1743: [fx] off, the per-effect kill list (edit + restart; no rebake).
-  fx: () => ({ off: [...config.fx.off] }),
+  // OT3-1743: [fx] off, the per-effect kill list (edit + restart; no rebake), and <sharedDir>/exact-off (finding 2074; no restart).
+  fx: fxPolicy(config.fx.off, sharedDir),
   metricsToken: config.metrics.enabled ? config.metrics.token : '',
   frontDoor: frontDoor.route,
   // The operator's uploaded game files, from the SHARED dir — the same one the dashboard

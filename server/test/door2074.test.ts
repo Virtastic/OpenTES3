@@ -6,6 +6,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { FX_EFFECTS } from '../src/config';
+import { EXACT_OFF_FILE, fxPolicy } from '../src/gateway/directory';
 import { bsa, game, skip as noPage, until } from './streamfsgame';
 import { CHUNK, line, skip } from './streamfsline';
 import { game as whole } from './streamfsreal';
@@ -166,4 +170,47 @@ for (const search of ['', '?exact=0']) test(`2074: the whole reader, blocked in 
     if (search) assert.equal(g.SF.stats().exact, undefined);
     else { assert.ok(g.SF.stats().exact >= 6, 'answered from the exact bytes'); assert.ok(ms < 1500, `${ms.toFixed(0)} ms`); }
   } finally { await g.close(); }
+});
+
+// What gave way to a list came back at once, for its wait looked at the game's own reads only, and was cut again 20 ms later: 755 times.
+test('2074: a sound and the rest of a bite wait for the list, they do not ask again and again', async () => {
+  const list = { near: 60, urgent: 0, meshes: [], others: Array.from({ length: 90 }, (_, i) => [0, i * CHUNK + 900_000, 100_000]), chunk: CHUNK, cap: 24 << 20 };
+  for (const bite of [false, true]) {
+    const l = line(5, []);
+    await l.read(399 * CHUNK);
+    if (bite) await l.readAt(300 * CHUNK + 900_000, 11_000);
+    l.post({ ...list, files: [l.file] });
+    if (!bite) { await l.wait(200); l.soon([300 * CHUNK]); }
+    await l.run(() => l.said.some((m) => bite ? m.nearIn === 60 : m.soon !== undefined && m.end));
+    if (bite) await l.wait(5000);
+    const n = l.requests.filter((r) => r.start >= 300 * CHUNK && r.start < 301 * CHUNK).length;
+    assert.ok(n <= 6, `${bite ? 'the rest of a bite' : 'a sound'}: ${n} requests`);
+  }
+});
+
+test('2074: `exact` on the server\'s [fx] off list turns it off for everybody', { skip: noPage, timeout: 20_000 }, async () => {
+  assert.ok((FX_EFFECTS as readonly string[]).includes('exact'), 'the server takes the name');
+  const html = readFileSync(join(process.cwd(), '..', 'play', 'index.html'), 'utf8');
+  assert.match(html, /OMW_FX_EFFECTS = \[[^\]]*'exact'/, 'and so does the page');
+  const w: Record<string, unknown> = {};
+  new Function('g', `${/function omwGpuSwitches\(search, g\)\{[\s\S]*?\n \}/.exec(html)![0]}\nomwGpuSwitches('?a=1&exact=0', g);`)(w);
+  assert.equal(w.__omwExact, false);
+  const g = game(archive().files);
+  await g.SF.preload([{ path: '/mwdata/Morrowind.bsa', offs: [0] }]);
+  g.window.__omwExact = false;
+  g.fetched.length = 0;
+  g.SF.prefetchPaths(['meshes/x/dock.nif'], undefined, true);
+  await until('the pieces', () => g.fetched.length >= 2);
+  assert.ok(g.fetched.every((f) => Number(f.split('@')[1]) % CHUNK === 0), g.fetched.join(' '));
+});
+
+test('2074: the file exact-off turns it off without a restart, and back on', () => {
+  let there = false;
+  const fx = fxPolicy(['ssao'], '/shared', (p) => { assert.ok(p.endsWith(EXACT_OFF_FILE)); return there; });
+  assert.deepEqual(fx().off, ['ssao']);
+  there = true;
+  assert.deepEqual(fx().off, ['ssao', 'exact']);
+  assert.deepEqual(fxPolicy(['exact'], '/shared', () => true)().off, ['exact'], 'once');
+  there = false;
+  assert.deepEqual(fx().off, ['ssao']);
 });

@@ -57,7 +57,7 @@ export function game(files: Record<string, Uint8Array>) {
   const SF = window.StreamFS;
   SF.init();
   for (const [p, b] of Object.entries(files)) SF.mount('/mwdata/' + p, 'mwdata/' + p, b.length);
-  return { SF, fetched, store, blocked, unblock };
+  return { SF, window, fetched, store, blocked, unblock };
 }
 export const until = async (what: string, ok: () => boolean, ms = 4000) => {
   for (const by = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > by) assert.fail(`timed out: ${what}`);

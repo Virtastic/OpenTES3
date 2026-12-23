@@ -39,7 +39,8 @@ for trips. The place a returning player is put in counts as here when its exact 
 - **A file of its own** (not in an archive) is left as it was: its pieces are its exact bytes.
 - **A request that is refused or cut off** (404, 429, 503, no line) is tried once more, or not at all after a 404; then the game reads that file with its piece, as it always did. After three
   in a row the rest of the place is not asked for by its exact bytes. The engine is never told that a file is missing because of this.
-- **Off:** `?exact=0`.
+- **Off:** `?exact=0`, for everybody by an empty file `exact-off` in the shared data dir (beside `webgpu-off`): no restart, it counts from
+  each player's next page load, and removing it turns the mend on again. `exact` on `[fx] off` does the same for good and needs a restart. Log: `gateway.exact_switch`.
 
 ## How many requests that is
 
