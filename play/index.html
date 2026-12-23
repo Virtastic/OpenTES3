@@ -2364,17 +2364,20 @@ function omwBootResourceMarks(entries){
  /*END GLCHECK*/
  /*GLWAIT*/
  // Finding 822: a refusal can be a moment's: the browser's GPU process is starting again, or the browser holds
- // 3D back from a page whose GPU was lost twice (Chromium: 2 minutes, or until the player loads the page).
+ // 3D back from a page whose GPU was lost twice (Chromium: until the first loss is 2 minutes old).
  // So the panel asks again behind itself and reloads when WebGL 2 is there, 3 times in 10 minutes at most.
+ // Finding 1675: measured in Chromium 159: only the browser's own reload (F5) ends that sooner, no button of a page does. And
+ // it asks for WebGPU too: a browser without WebGL 2 waited here for something that never comes.
  var OMW_GL_WAIT_MS = 5 * 60 * 1000;
  // failed: why WebGPU, the only way to draw here, stopped (finding 1346).
  function omwGlRefused(failed){
-   var t0 = Date.now(), lostAt = 0, back = [];
+   var t0 = Date.now(), lostAt = 0, back = [], asked = 0;
    try { lostAt = Number(sessionStorage.getItem('opentes3.gpuReloadAt')) || 0; } catch (e) {}
    if (!failed && t0 - lostAt < OMW_GL_WAIT_MS)
      omwPreflightFail('no-webgl2', 'The graphics card is not ready yet',
        'The browser lost the graphics card and has not given it back to this page. The game starts again by '
-       + 'itself as soon as it does. Your game is safe.', { actionLabel: 'Try again' });
+       + 'itself as soon as it does, within about two minutes. To go on at once, reload the page with the browser\'s own '
+       + 'button or F5. Your game is safe.', { actionLabel: 'Try again' });
    else if (!failed)
      omwPreflightFail('no-webgl2', 'Graphics are turned off in this browser',
        'This game needs WebGL 2, and this browser would not start it. Turn on hardware '
@@ -2384,17 +2387,26 @@ function omwBootResourceMarks(entries){
      omwPreflightFail('no-webgl2', 'Graphics stopped working',
        'WebGPU stopped working in this browser, and WebGL 2, the other way to draw the game, is not available here. '
        + 'Your game is safe. Try again, or allow WebGL in the browser\'s settings.', { actionLabel: 'Try again' });
-   var ask = function(){
-     if (!omwGlCheck(function(){ return document.createElement('canvas'); }).ok) {
-       if (Date.now() - t0 < OMW_GL_WAIT_MS) setTimeout(ask, 2000);
+   var answer = function(what){
+     if (!what) {
+       if (++asked * 2000 < OMW_GL_WAIT_MS) { setTimeout(ask, 2000); return; } // counted, not timed: the computer may sleep
+       var never = 'The browser lost the graphics card and has not given it back in five minutes. Close the browser, open it again and '
+         + 'start the game from there. Your game is safe.';
+       var d = document.getElementById('omw-fatal-d');
+       if (d && /starts again by itself/.test(d.textContent)) d.textContent = never;
        return;
      }
      try { back = JSON.parse(sessionStorage.getItem('opentes3.glBack') || '[]').filter(function(t){ return Date.now() - t < 600000; }); } catch (e) {}
      if (back.length >= 3) return;
      try { sessionStorage.setItem('opentes3.glBack', JSON.stringify(back.concat(Date.now()))); } catch (e) { return; }
-     append('[preflight] WebGL 2 is back after ' + Math.round((Date.now() - t0) / 1000) + ' s -- reloading', 'err');
+     append('[preflight] ' + what + ' is back after ' + Math.round((Date.now() - t0) / 1000) + ' s -- reloading', 'err');
      window.__omwAllowLeave = true;
      setTimeout(function(){ location.reload(); }, 300);
+   };
+   var ask = function(){
+     if (omwGlCheck(function(){ return document.createElement('canvas'); }).ok) return answer('WebGL 2');
+     if (failed || !navigator.gpu || typeof omwWebGpuProbe !== 'function') return answer('');
+     omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, !!window.__omwAllowSoftwareGpu, true).then(function(r){ answer(r.ok ? 'WebGPU' : ''); }, function(){ answer(''); });
    };
    setTimeout(ask, 2000);
  }
@@ -2423,6 +2435,7 @@ function omwBootResourceMarks(entries){
    var omwGl = omwGlCheck(function(){ return document.createElement('canvas'); });
    // OT3-1499 IG1: the WebGL renderer string, for omwGpuClass when no WebGPU probe ran.
    try { window.__omwGlRenderer = omwGl.renderer || ''; } catch (e) {}
+   if (omwGl.ok) try { sessionStorage.setItem('opentes3.glSeen', '1'); } catch (e) {} // finding 1675: a refusal later in this tab is a moment's
    if (!omwGl.ok) {
      // Finding 1346: WebGPU may work all the same (omwSelectRenderer asks, and refuses when it does not).
      if (navigator.gpu) window.__omwNoGl = true; else omwGlRefused();
@@ -3615,6 +3628,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        if (waiting >= 30) { waiting = -1; window.omwWebGpuFail('start-failed', 'the graphics card did not answer in 30 s'); }
      }, 1000);
    };
+   // Finding 1675: no WebGL 2 in this browser, as against one that gave it to this tab before and holds it back for a moment.
+   var OMW_GPU_AGAIN = /^(device-lost|rt-oom|gpu-oom|gpu-stuck)/;
+   var glNone = function(){ return !!window.__omwNoGl && !sess('get', 'opentes3.glSeen'); };
    var lostCount = function(){ return Number(sess('get', 'opentes3.gpuLost')) || 0; };
    var engineVer = function(){ return typeof __ENGINE_VER === 'string' ? __ENGINE_VER : ''; }; // finding 821
    window.__omwRendererTelemetry = function(){ return omwRendererTelemetry(window.__omwRenderer); };
@@ -3757,6 +3773,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt');
      }
      var tabFailed = sess('get', 'opentes3.gpuFallback') || '';
+     // Finding 1675: with nothing to change over to, a lost card is WebGPU again without a click; __omwGpuReload ends it when it goes on.
+     if (tabFailed && glNone() && OMW_GPU_AGAIN.test(tabFailed)) {
+       append('[renderer] webgpu failed in this tab (' + tabFailed + ') and there is no WebGL 2: trying it again');
+       sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); tabFailed = '';
+     }
      if (!tabFailed && req.want === 'webgpu' && req.source === 'policy' && !window.__omwNoGl) {
        var remembered = omwGpuFailRemembered(store('get', 'opentes3.gpuFailed'), Date.now(), engineVer());
        if (remembered) tabFailed = 'browser:' + remembered;
@@ -3789,8 +3810,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        if (req.want === 'webgpu') append(omwRendererLine(dec, probe), dec.fellBack ? 'err' : undefined);
        if (window.__omwNoGl && dec.chosen !== 'webgpu') {
          tellStep('boot', 'panel', dec.reason);
-         sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); // the player's next try is WebGPU again
-         omwGlRefused(tabFailed ? dec.reason : '');
+         // The player's next try is WebGPU again, unless WebGL 2 is only held back (finding 1675): then it is what this tab goes on with.
+         if (glNone()) { sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); }
+         omwGlRefused(tabFailed && glNone() ? dec.reason : '');
          return new Promise(function(){}); // the engine is not loaded
        }
        tellStep('boot', dec.chosen, dec.reason);
@@ -3869,12 +3891,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        else if (verdict === 'strike') store('set', 'opentes3.gpuLostStrike', JSON.stringify({ at: nowMs, ver: engineVer() }));
      }
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
+     var none = glNone(), to = !none ? 'webgl2' : OMW_GPU_AGAIN.test(why) ? 'webgpu' : 'panel';
      append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
-       + ' -- reloading on webgl2', 'err');
-     tellStep('step', 'webgl2', why);
-     omwGpuOverlay(title || (window.__omwNoGl ? 'Graphics stopped working' : 'Switching graphics to WebGL2'),
+       + ' -- ' + (to === 'panel' ? 'no WebGL 2 here, a panel' : 'reloading on ' + to), 'err');
+     tellStep('step', to, why);
+     omwGpuOverlay(title || (none ? 'Graphics stopped working' : 'Switching graphics to WebGL2'),
        'WebGPU stopped working in this browser (' + why + '). Your game is safe. '
-       + (window.__omwNoGl ? 'Reloading…' : 'Reloading with WebGL2 for this tab…'));
+       + (none ? 'Reloading…' : 'Reloading with WebGL2 for this tab…'));
      setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 2500); // OT3-1063 finding 168
      return true;
    };

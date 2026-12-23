@@ -15,3 +15,4 @@
   the panel says that instead, with "Try again": Chromium lifts its block when the player loads the page.
 - **Proof:** `server/test/webgpu-nogl.test.ts` (failed first). The block itself was read in Chromium's source
   (`gpu_data_manager_impl_private.cc`), not provoked.
+- **Later (finding 1675):** provoked in Chromium 159: "Try again" does not lift the block, only the browser's own reload (F5) does.
