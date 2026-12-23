@@ -12,11 +12,18 @@
 // side by side (cell-webgl2.png, cell-webgpu.png) with its ssim. Out: wasm-build/harness-out/s2003/.
 //
 // INDOORS (OT3-2145), on the same clients after the noon sky: from the east gate of the Arena Pit in Vivec to its
-// west gate, 3500 units away with ?vd=3600. fog.glsl fades what is beyond 0.9 of the viewing distance into the
+// west gate, 3500 units away with the view distance held at 3600. fog.glsl fades what is beyond 0.9 of the viewing distance into the
 // sky's picture, which has nothing in it indoors: GL clears it to the room's fog colour, WebGPU kept the noon sky,
 // so the far wall was sky blue. FAILS when the far wall's mean colour differs by more than WALL_TOL between the
 // renderers, each measured against the floor of its own picture: on fa9f1157 the whole WebGPU picture was a quarter
 // brighter (floor 45,30,9 against 37,24,7) and the wall with it (99,78,56 against 77,61,44), the same brown.
+// That brightness is no fault to fail for: WebGL2 never gets the float scene, so it has no filmic curve and no eye adaptation
+// (OT3-2730, after the release).
+//
+// A LONG ROOM ON A SLOW MACHINE (OT3-2729), at the same place on both renderers: the dynamic view distance goes down to 4096 on the
+// low setting, and the room's fog still began at 5376: clear up to the last tenth, then a flat patch with hard edges. Now the fog
+// ends where that tenth begins (3686). Judged on the far wall, 3500 away, at 8192 (clear, as before) and at 4096: it must have
+// gone into the haze, by HAZE_MIN or more, measured against the floor before the player's feet. Pictures: *-pit-clear.png, *-pit-4096.png.
 // The world map's clear() has the same cause and no hook: by hand, in the single-player game, a new game after
 // another one must start with a world map without explored cells.
 //   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s2003 ... bash ci/jenkins/run-harness.sh
@@ -30,6 +37,7 @@ import { REGIONS, SERVER_RULES, WEATHER, poseOf } from '../look-ab.mjs';
 import { cropImage, mapBox, mapToggled, worldButtonPoints } from '../webgpu-accept.mjs';
 import { RENDERERS, acceptSkip, atPose, bootClient, faultLines, sameWorld } from './_abrun.mjs';
 import { scriptMove } from './_contract.mjs';
+import { pinViewDistance } from './_fixedpose.mjs';
 import { lines } from './_wgproof.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -43,7 +51,7 @@ export const DEFAULT_PROGRAM = ['e99c0390334dd4ab', '089591c421cc5b5a'];
 
 /** Vivec, Arena Pit: inside the east gate (Morrowind.esm's door target), looking at the west gate. */
 export const PIT = { cell: 'Vivec, Arena Pit', x: 1751, y: 2, z: -14, yaw: 270, pitch: 0 };
-export const VIEW_DISTANCE = 3600;
+export const VIEW_DISTANCE = 3600, CLEAR_DISTANCE = 8192, SLOW_DISTANCE = 4096, HAZE_MIN = 6;
 export const WALL = { fx: 0.45, fy: 0.44, fw: 0.1, fh: 0.08 };
 export const FLOOR = { fx: 0.3, fy: 0.8, fw: 0.4, fh: 0.15 };
 export const WALL_TOL = 16;
@@ -61,6 +69,13 @@ export function wallProblem(gl, gpu, floors) {
   const sum = (c) => c[0] + c[1] + c[2], k = sum(floors.webgpu) / Math.max(1, sum(floors.webgl2));
   const off = Math.max(...gl.map((v, i) => Math.abs(v - gpu[i] / k)));
   return off > WALL_TOL ? `the far wall of the Arena Pit is rgb(${gpu}) on WebGPU and rgb(${gl}) on WebGL2 (the floor ${k.toFixed(2)} times as bright): it fades into something else than the room's fog` : '';
+}
+
+/** What is wrong with a long room at the short view distance: '' when its far wall stands in the haze. Each picture is { wall, floor }. Pure. */
+export function hazeProblem(clear, slow) {
+  const sum = (c) => c[0] + c[1] + c[2], k = sum(slow.floor) / Math.max(1, sum(clear.floor));
+  const off = Math.max(...clear.wall.map((v, i) => Math.abs(v - slow.wall[i] / k)));
+  return off < HAZE_MIN ? `the far wall of the Arena Pit is as clear at a view distance of ${SLOW_DISTANCE} as at ${CLEAR_DISTANCE} (rgb(${slow.wall}) and rgb(${clear.wall})): the room's fog does not end before the far plane's blend begins` : '';
 }
 
 /** The most draws a 'GlobalMap' pass of the client's log had, or null when it reports none. Pure. */
@@ -84,7 +99,7 @@ export default async function run(ctx) {
   mkdirSync(OUT, { recursive: true });
   const failures = [], cells = {}, walls = {}, floors = {};
   for (const renderer of RENDERERS) {
-    const c = await bootClient(ctx, renderer, `map-${renderer}`, `&vd=${VIEW_DISTANCE}`);
+    const c = await bootClient(ctx, renderer, `map-${renderer}`, `&vd=${CLEAR_DISTANCE}`);
     failures.push(...await sameWorld(ctx, c, { hour: 12, regions: REGIONS.slice(0, 1), weather: WEATHER.clear }));
     await atPose(ctx, c, poseOf('street'));
     const shot = async (name) => { const path = join(OUT, `${renderer}-${name}.png`); await c.screenshot(path); return decodePng(readFileSync(path)); };
@@ -116,10 +131,20 @@ export default async function run(ctx) {
 
     await scriptMove(ctx, c, 'fargoth', `Player->PositionCell ${PIT.x} ${PIT.y} ${PIT.z} ${PIT.yaw} "${PIT.cell}"`, /^vivec, arena pit$/i, 'at the east gate of the Arena Pit');
     await atPose(ctx, c, PIT, { rec: 'vilyn rervam' });
-    const pit = await shot('pit');
-    const mean = (b) => meanColour(cropImage(pit, { x: b.fx * pit.width, y: b.fy * pit.height, w: b.fw * pit.width, h: b.fh * pit.height }));
-    walls[renderer] = mean(WALL); floors[renderer] = mean(FLOOR);
-    ctx.log(`INDOORS ${renderer}: the far wall is rgb(${walls[renderer]}), the floor rgb(${floors[renderer]}), viewing distance ${await c.eval('String(window.omw.state.viewDistance||"")')}`);
+    const pitAt = async (vd, name) => {
+      const pin = await pinViewDistance(ctx, c, { to: vd });
+      if (!pin.ok) failures.push(`${renderer}: ${pin.problem}`);
+      await ctx.sleep(5_000); // the fog glides for 1.5 s, the eye adaptation a little longer
+      const pit = await shot(name);
+      const mean = (b) => meanColour(cropImage(pit, { x: b.fx * pit.width, y: b.fy * pit.height, w: b.fw * pit.width, h: b.fh * pit.height }));
+      const seen = { wall: mean(WALL), floor: mean(FLOOR) };
+      ctx.log(`INDOORS ${renderer}: the far wall is rgb(${seen.wall}), the floor rgb(${seen.floor}), viewing distance ${await c.eval('String(window.omw.state.viewDistance||"")')}`);
+      return seen;
+    };
+    const clear = await pitAt(CLEAR_DISTANCE, 'pit-clear'), slow = await pitAt(SLOW_DISTANCE, 'pit-4096');
+    const haze = hazeProblem(clear, slow);
+    if (haze) failures.push(`${renderer}: ${haze}`);
+    ({ wall: walls[renderer], floor: floors[renderer] } = await pitAt(VIEW_DISTANCE, 'pit'));
     c.close();
   }
   if (cells.webgl2 && cells.webgpu) {
@@ -129,5 +154,5 @@ export default async function run(ctx) {
   const wall = walls.webgl2 && walls.webgpu ? wallProblem(walls.webgl2, walls.webgpu, floors) : 'no shot of the Arena Pit from both renderers';
   if (wall) failures.push(wall);
   if (failures.length) assert.fail(failures.join('\n'));
-  ctx.log('PASS: the explored cell is copied into the world map on WebGPU, and a far wall indoors fades into the fog');
+  ctx.log('PASS: the explored cell is copied into the world map on WebGPU, a far wall indoors fades into the fog, and a long room at a short view distance does so in time');
 }

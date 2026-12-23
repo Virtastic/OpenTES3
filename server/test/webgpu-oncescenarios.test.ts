@@ -86,6 +86,20 @@ test('s2001: only the doll is compared, and a missing pair of boots is over the 
   assert.ok(diff(frame([110, 580, 40, 25]), frame()) > m.SAME); // the boots
 });
 
+test('s2003: a long room that stays clear up to the blend fails, one in the haze passes (OT3-2729)', opts, async () => {
+  type Seen = { wall: number[]; floor: number[] };
+  const m = await import(join(DIR, 's2003-webgpu-world-map-explored.mjs')) as { hazeProblem: (clear: Seen, slow: Seen) => string;
+    PIT: { x: number }; VIEW_DISTANCE: number; SLOW_DISTANCE: number; CLEAR_DISTANCE: number };
+  const clear = { wall: [40, 32, 24], floor: [37, 24, 7] };
+  assert.match(m.hazeProblem(clear, { wall: [41, 33, 24], floor: [37, 24, 7] }), /as clear at a view distance of 4096/);
+  assert.match(m.hazeProblem(clear, { wall: [50, 40, 30], floor: [46, 30, 9] }), /as clear/, 'the eye adapted, the wall did not change');
+  assert.equal(m.hazeProblem(clear, { wall: [70, 55, 40], floor: [37, 24, 7] }), '');
+  // The wall is clear at both distances with the room's own fog (5376 to 7168), and hazy at the short one with the fog brought in.
+  const wall = 3500, fog = (k: number) => (wall - 5376 * k) / (1792 * k);
+  assert.ok(wall < m.SLOW_DISTANCE * 0.9 && wall < 5376 && m.CLEAR_DISTANCE * 0.9 > 7168 && m.VIEW_DISTANCE * 0.9 < wall);
+  assert.ok(fog((m.SLOW_DISTANCE * 0.9) / 7168) > 0.6);
+});
+
 test('s2003: a far wall that fades into the noon sky fails, one in the fog colour of its room passes', opts, async () => {
   const m = await import(join(DIR, 's2003-webgpu-world-map-explored.mjs')) as {
     meanColour: (i: Img) => number[]; wallProblem: (gl: number[], gpu: number[], floors: { webgl2: number[]; webgpu: number[] }) => string;
