@@ -345,14 +345,23 @@ namespace MWMP::Aggro
         mTables.erase(actor);
     }
 
-    bool Registry::endFight(Key actor)
+    End Registry::endFight(Key actor, bool calmed, bool led, const std::function<bool(Key)>& stays)
     {
         const auto it = mTables.find(actor);
         if (it == mTables.end())
-            return false;
-        const bool ended = !it->second.empty() && it->second.fought();
+            return End::None;
+        Table& table = it->second;
+        const bool ended = !table.empty() && table.fought();
+        if (ended && !table.spared() && (calmed || led))
+        {
+            table.noteSpared();
+            return End::Spell;
+        }
+        if (ended && table.spared()
+            && (led || std::any_of(table.entries().begin(), table.entries().end(), [&](const auto& e) { return stays(e.first); })))
+            return End::None;
         mTables.erase(it);
-        return ended;
+        return ended ? End::Left : End::None;
     }
 
     int Registry::support(Key healer, Key ally, float amount, const Tunables& t)

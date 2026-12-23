@@ -61,7 +61,7 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     const glue = readFileSync(join(MECH, 'threat.cpp'), 'utf8');
     // Finding 531: out of combat, only a fight the actor fought resets (heals) it.
     srcMatch(glue, /if \(!sides\.empty\(\)\)\s+table\.noteFight\(\);/, 'a Combat package for a player side marks the fight');
-    srcMatch(glue, /const bool ended = reg\.endFight\(self\);[\s\S]{0,400}?if \(ended && !seq\.isInPursuit\(\)/, 'idle resets only an ended fight');
+    srcMatch(glue, /end = reg\.endFight\(self, calmed, [\s\S]{0,400}?if \(end != MWMP::Aggro::End::None && !seq\.isInPursuit\(\)/, 'idle resets only an ended fight');
     // Vanilla stands for guards, pursuit and crime fights; a fork's copy is its own table.
     srcMatch(glue, /isInPursuit\(\) \|\| actor\.getClass\(\)\.isClass\(actor, "Guard"\)/);
     srcMatch(glue, /!victim\.getClass\(\)\.isClass\(victim, "Guard"\)/, 'no table is kept for a guard');
@@ -82,6 +82,8 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     srcMatch(glue, /keyOf\(targets\[i\]\) != owner && d < s\.pet && fights\(targets\[i\]\)\s+&& targets\[i\]\.getClass\(\)\.getCreatureStats\(targets\[i\]\)\.getAiSequence\(\)\.isInCombat\(actor\)\)/, 'a creature that does not fight holds nobody');
     srcMatch(glue, /fights\(body\) && !isTargetMagicallyHidden\(body\) && canFight\(actor, body\)/, 'no roll of the dice in the order of the bodies');
     srcMatch(glue, /betterBody\(can == 1, d, s\.fightable == 1, s\.dist\)/);
+    // Finding 2251: a Calm or a Command ends the fight and leaves the wounds, as in the original.
+    srcMatch(glue, /const bool calmed = [^;]*CalmHumanoid[^;]*CalmCreature[^;]*;[\s\S]{0,900}?reset\(actor, seq, end == MWMP::Aggro::End::Left\);/);
     const cmake = read('CMakeLists.txt');
     srcMatch(cmake, /inbounddecode aggro/);
     srcMatch(cmake, /summoning\s+threat/);

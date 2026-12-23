@@ -116,6 +116,14 @@ namespace MWMP::Aggro
         return fightable != bestFightable ? fightable : distance < bestDistance;
     }
 
+    /** Finding 2251: how a fight ended that ended under the table (Registry::endFight). */
+    enum class End
+    {
+        None, // no fight, or its players are still there
+        Spell, // a Calm or a Command took the actor out of it: it forgives and keeps its wounds
+        Left, // nobody of it is there any more: it forgives and heals
+    };
+
     enum class Drop
     {
         Disconnect,
@@ -181,15 +189,22 @@ namespace MWMP::Aggro
         std::size_t size() const { return mEntries.size(); }
         /** The actor really fights a player side in this table (it has a Combat package for one).
          *  Only such a fight can end: see Registry::endFight. */
-        void noteFight() { mFought = true; }
+        void noteFight()
+        {
+            mFought = true;
+            mSpared = false;
+        }
         bool fought() const { return mFought; }
+        /** Finding 2251: a spell ended the fight, and its players have not gone yet. */
+        void noteSpared() { mSpared = true; }
+        bool spared() const { return mSpared; }
         Key current() const { return mCurrent; }
         void setCurrent(Key who) { mCurrent = who; }
         void clear()
         {
             mEntries.clear();
             mCurrent = 0;
-            mFought = false;
+            mFought = mSpared = false;
             mIdleFor = mProbeIn = 0.f;
         }
         const std::unordered_map<Key, Entry>& entries() const { return mEntries; }
@@ -200,6 +215,7 @@ namespace MWMP::Aggro
         std::unordered_map<Key, Entry> mEntries;
         Key mCurrent = 0;
         bool mFought = false;
+        bool mSpared = false;
         float mIdleFor = 0.f; // since its last blow
         float mProbeIn = 0.f;
     };
@@ -214,8 +230,12 @@ namespace MWMP::Aggro
         /** `actor` is out of combat: its table is forgotten. True when a fight it really fought
          *  ended under it (its last target vanished): the actor then resets. False for one that
          *  took a blow and never fought back, or that an effect over time still burns after its
-         *  reset: healing those made them impossible to kill (finding 531). */
-        bool endFight(Key actor);
+         *  reset: healing those made them impossible to kill (finding 531).
+         *  Finding 2251: A FIGHT SOMEBODY'S SPELL HAS ENDED IS NOT ONE THE PLAYERS LEFT. Calm and Command take the actor
+         *  out of combat with everybody still there, and it healed to full: a friend's Calm gave a nearly dead enemy all
+         *  its health back. The original leaves the wounds. So with `calmed` (a Calm holds it) or `led` (it follows a
+         *  player) the table is kept, and the fight ends for good, with the healing, once none of its players `stays`. */
+        End endFight(Key actor, bool calmed, bool led, const std::function<bool(Key)>& stays);
         void clear() { mTables.clear(); }
         std::size_t size() const { return mTables.size(); }
 

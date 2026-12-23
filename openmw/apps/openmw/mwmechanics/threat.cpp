@@ -179,7 +179,7 @@ namespace MWMechanics::Threat
                 && MWMP::avatarBounty(front.getCellRef().getRefNum()) > 0;
         }
 
-        void reset(const MWWorld::Ptr& actor, AiSequence& seq)
+        void reset(const MWWorld::Ptr& actor, AiSequence& seq, bool heal = true)
         {
             CreatureStats& stats = actor.getClass().getCreatureStats(actor);
             const bool fights = seq.isInCombat();
@@ -190,7 +190,7 @@ namespace MWMechanics::Threat
                 stats.setAttacked(false);
                 stats.setHitAttemptActor(ESM::RefNum{});
                 stats.resetFriendlyHits();
-                if (tunables().resetHeal)
+                if (heal && tunables().resetHeal)
                 {
                     DynamicStat<float> health = stats.getHealth();
                     if (health.getCurrent() < health.getModified())
@@ -459,16 +459,29 @@ namespace MWMechanics::Threat
         if (reg.size() == 0)
             return;
         const Key self = keyOf(actor);
+        if (reg.find(self) == nullptr)
+            return;
         // The fight ended under the table (its last target vanished, died, or the engine gave
         // up the chase): the table has emptied, so the actor resets as it does after a drop.
         // Finding 531: only a fight it fought. An actor that takes blows and does not fight back
         // (Fight 0 with an OnPCHitMe local) is out of combat with its attacker in the table every
         // frame: resetting it healed it to full after each blow, and it could not be killed.
-        const bool ended = reg.endFight(self);
+        // Finding 2251: a Calm or a Command ended it: the wounds stay for as long as one of its players is there.
+        const MagicEffects& magic = actor.getClass().getCreatureStats(actor).getMagicEffects();
+        const bool calmed = magic.getOrDefault(ESM::MagicEffect::CalmHumanoid).getMagnitude() > 0.f
+            || magic.getOrDefault(ESM::MagicEffect::CalmCreature).getMagnitude() > 0.f;
+        const auto stays = [&](Key k) {
+            const MWWorld::Ptr body = ptrOf(k);
+            return isAvatarPtr(body) && body.isInCell() && body.getRefData().isEnabled()
+                && body.getCellRef().getCount() > 0 && !body.getClass().getCreatureStats(body).isDead()
+                && MWMP::phasesMeet(actor.getCellRef().getRefNum(), body.getCellRef().getRefNum())
+                && MWMP::roomsMeet(actor, body) && distance(actor, body) <= tunables().leash;
+        };
+        const MWMP::Aggro::End end = reg.endFight(self, calmed, !getPlayerLeader(actor).isEmpty(), stays);
         // Never a guard or a pursuer: their fights are vanilla (no table is kept for them; this
         // only guards a table left from before the actor turned to pursuit).
-        if (ended && !seq.isInPursuit() && !actor.getClass().isClass(actor, "Guard"))
-            reset(actor, seq);
+        if (end != MWMP::Aggro::End::None && !seq.isInPursuit() && !actor.getClass().isClass(actor, "Guard"))
+            reset(actor, seq, end == MWMP::Aggro::End::Left);
     }
 
     std::string describe(const MWWorld::Ptr& actor)

@@ -267,6 +267,11 @@ static void testPlayerIds()
 // vampire cattle, Hroldar) is out of combat on its next AI frame with the attacker still in its table:
 // it was healed to full after every blow and could not be killed. Live 2026-12-18: a dead player's
 // spark enchantment re-entered the bear's table each frame, 15 resets in a row.
+static bool leaves(Registry& reg, Key actor)
+{
+    return reg.endFight(actor, false, false, [](Key) { return true; }) == End::Left;
+}
+
 static void testIdleReset()
 {
     Tunables t;
@@ -276,23 +281,23 @@ static void testIdleReset()
     {
         reg.get(NPC).hit(A, 100.f, t);
         reg.get(NPC).damage(A, 8.f, false, t);
-        CHECK(!reg.endFight(NPC));
+        CHECK(!leaves(reg, NPC));
         CHECK(reg.find(NPC) == nullptr);
     }
     // A fight that ended under the table (its last target vanished) still resets, once.
     reg.get(NPC).hit(A, 100.f, t);
     reg.get(NPC).noteFight();
-    CHECK(reg.endFight(NPC));
-    CHECK(!reg.endFight(NPC));
+    CHECK(leaves(reg, NPC));
+    CHECK(!leaves(reg, NPC));
     // An effect over time that outlives the reset pulls again, and heals nothing.
     reg.get(NPC).damage(A, 0.4f, true, t);
-    CHECK(!reg.endFight(NPC));
+    CHECK(!leaves(reg, NPC));
     // A fought table that emptied on its own was reset where it emptied (chooseTarget).
     reg.get(NPC).hit(A, 100.f, t);
     reg.get(NPC).noteFight();
     reg.get(NPC).remove(A);
-    CHECK(!reg.endFight(NPC));
-    CHECK(!reg.endFight(0));
+    CHECK(!leaves(reg, NPC));
+    CHECK(!leaves(reg, 0));
 }
 
 static void testParse()
@@ -419,6 +424,50 @@ static Presence near0()
     p.distance = 100.f;
     return p;
 }
+// Finding 2251: a Calm or a Command ends the fight: no healing while one of its players is there, and all of it once
+// nobody is, as after any other fight.
+static void testSpellEndedFight()
+{
+    const Tunables t;
+    Registry reg;
+    std::vector<Key> here{ A, B };
+    const auto stays = [&](Key k) { return std::find(here.begin(), here.end(), k) != here.end(); };
+    const auto idle = [&](bool calmed, bool led) { return reg.endFight(NPC, calmed, led, stays); };
+    const auto fight = [&] {
+        reg.get(NPC).hit(A, 100.f, t);
+        reg.get(NPC).hit(B, 100.f, t);
+        reg.get(NPC).noteFight();
+    };
+    // B calms it while A still fights: forgiven once, never healed, not when the Calm runs out either.
+    fight();
+    CHECK(idle(true, false) == End::Spell);
+    CHECK(idle(true, false) == End::None);
+    CHECK(idle(false, false) == End::None);
+    // It fights on and is calmed again, and again: the same each time.
+    for (int i = 0; i < 3; ++i)
+    {
+        fight();
+        CHECK(idle(true, false) == End::Spell);
+        CHECK(idle(false, false) == End::None);
+    }
+    // One goes, one stays; then nobody is left: it heals, once, with the Calm still on or not.
+    here = { B };
+    CHECK(idle(false, false) == End::None);
+    here.clear();
+    CHECK(idle(true, false) == End::Left);
+    CHECK(idle(true, false) == End::None);
+    CHECK(reg.find(NPC) == nullptr);
+    // Commanded: it follows a player, and does not heal for as long as it does, whoever has gone.
+    fight();
+    CHECK(idle(false, true) == End::Spell);
+    CHECK(idle(false, true) == End::None);
+    CHECK(idle(false, false) == End::Left);
+    // Struck and never fighting back (finding 531): a Calm changes nothing.
+    reg.get(NPC).hit(A, 100.f, t);
+    CHECK(idle(true, false) == End::None);
+    CHECK(reg.find(NPC) == nullptr);
+}
+
 static void testPetGoesOn()
 {
     const Tunables t;
@@ -505,6 +554,7 @@ static void testPetGoesOn()
 
 int main()
 {
+    testSpellEndedFight();
     testPetGoesOn();
     testPullAndSwitch();
     testHysteresisRangeMatters();
