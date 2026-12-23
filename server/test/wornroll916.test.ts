@@ -99,5 +99,8 @@ test('the engine uses the told size for that slot, item and effect, within its o
 
 test('the roll of a worn item asks for the told size first', here ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   const fx = readFileSync(join(ENGINE, 'mwmechanics', 'spelleffects.cpp'), 'utf8');
-  assert.match(fx, /if \(const auto told = MWMechanics::toldWornRoll\(target, spellParams, effect\)\)[^\n]*\n\s*return \*told;\n\s*return roll\(effect\);/);
+  const from = fx.indexOf('if (const auto told = MWMechanics::toldWornRoll(target, spellParams, effect))');
+  const body = from < 0 ? '' : fx.slice(from, fx.indexOf('\n    }\n', from)); // to the end of rollFor
+  assert.ok(/^[^\n]*\n\s*return \*told;/.test(body), 'the told size is returned');
+  assert.ok(body.includes('return roll(effect);'), '...before anything is rolled'); // finding 1520 keeps a curse's roll between the two
 });
