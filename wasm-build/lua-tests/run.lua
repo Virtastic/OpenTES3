@@ -25945,6 +25945,87 @@ do
   check('the peer has no drift', peerActors._unrecordedDrift(nar, 'c:1:morrowind.esm') == 0)
 end
 
+print('finding 1703: the character\'s old standing with an NPC, told again in the middle of a talk, does not take back what the talk has changed')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({})
+  local me = { id = 'player', isValid = function() return true end }
+  env.world.players = { me }
+  local engine, talking = {}, false
+  env.types.NPC.getBaseDisposition = function(o) return engine[o.id] end
+  env.types.NPC.setBaseDisposition = function(o, _, v) engine[o.id] = v end
+  env.types.NPC.record = function() return { baseDisposition = 40 } end
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return talking end }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local guard = { id = 'hlaalu guard', contentFile = 'morrowind.esm', isValid = function() return true end, cell = { isExterior = true, gridX = -3, gridY = -2 } }
+  local function told(personal) actors.handlers.MP_ActorDisposition({ ref = guard, cellKey = '-3,-2', disposition = 40 + personal, own = 40 + personal, personal = personal }) end
+  local function lastSent()
+    local last
+    for _, c in ipairs(env.calls.events) do if c.name == 'ActorDisposition' then last = c.body end end
+    return last and last.mod
+  end
+  engine[guard.id] = 40
+  actors.handlers.MP_ActorDisposition({ ref = guard, cellKey = '-3,-2', disposition = 40 })
+  -- He has walked over the line since the last talk (quests.ts tellHolderOfNpc): the bribe is paid first, the old +20 is told after it.
+  talking = true
+  engine[guard.id] = 50 -- a bribe: +10
+  actors.handlers.MP_ActorDisposition({ ref = guard, cellKey = '-3,-2', disposition = 40 }) -- the holder's beat in between
+  engine[guard.id] = engine[guard.id] + 5 -- and a kind word
+  told(20)
+  told(20)
+  check('the bribe stays, on top of the old standing, however often that is told (40 + 20 + 15)', engine[guard.id] == 75, 'engine=' .. tostring(engine[guard.id]))
+  actors.noteDisposition(guard, engine[guard.id], nil, 40)
+  check('the end of the talk sends both', lastSent() == 35, tostring(lastSent()))
+  -- The server's older word, sent before it had heard the end of the talk.
+  told(20)
+  check('a standing told before the server heard the end of the talk does not undo it', engine[guard.id] == 75, 'engine=' .. tostring(engine[guard.id]))
+  talking = false
+  env.advance(10)
+  told(30)
+  check('later the server\'s word is the character\'s standing', engine[guard.id] == 70, 'engine=' .. tostring(engine[guard.id]))
+  engine[guard.id] = 72
+  told(30)
+  check('outside a talk nothing is added to it', engine[guard.id] == 70, 'engine=' .. tostring(engine[guard.id]))
+  package.loaded['scripts.mp.quests'] = nil
+end
+
+print("finding 1703: a taunt is not taken back by the holder's word on Fight, Flee and Alarm in the middle of the talk")
+do
+  local e, q = questEnv()
+  local out = {}
+  local thug = { id = 'thug', recordId = 'thug', contentFile = 'morrowind.esm', ai = { fight = 30, flee = 30, alarm = 0 }, isValid = function() return true end, activateBy = function() end,
+    cell = { isExterior = false, name = 'Balmora, Council Club' } }
+  -- What the actor's own script does with the event (companion.lua mpSetStats).
+  function thug:sendEvent(name, d) if name == 'mpSetStats' and d.ai then for k, v in pairs(d.ai) do self.ai[k] = v end end end
+  local function aiOf(o) return { fight = o.ai.fight, flee = o.ai.flee, alarm = o.ai.alarm } end
+  e.world.players = { { id = 'player', isValid = function() return true end } }
+  e.types.NPC.getBaseDisposition = function() return 40 end
+  e.types.NPC.setBaseDisposition = function() end
+  q.init({ playerFn = function() return { id = 'player' } end, ownCellKeyFn = function() return 'balmora, council club' end, aiSettingsFn = aiOf,
+    dispositionOutFn = function(_, _, ai) out[#out + 1] = ai or false end })
+  package.loaded['scripts.mp.actors'] = nil
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local function told(fight) actors.handlers.MP_ActorDisposition({ ref = thug, cellKey = 'balmora, council club', disposition = 40, ai = { fight = fight, flee = 30, alarm = 0 } }) end
+  local function talk(line)
+    q.onNpcActivate(thug, { id = 'player' })
+    q.handlers.MP_DialogueLockResult({ ref = thug, granted = true })
+    line()
+    q.releaseLock('goodbye')
+  end
+  talk(function() thug.ai.fight = 50; told(30) end)
+  check('the taunt stands', thug.ai.fight == 50, thug.ai.fight)
+  check('... and is told at the end of the talk', #out == 1 and out[1] and out[1].fight == 50, tostring(#out))
+  talk(function() told(60) end)
+  check("a change of the holder's own is taken in a talk", thug.ai.fight == 60, thug.ai.fight)
+  check('... and is not told back as ours', #out == 1, tostring(#out))
+  told(20)
+  check('outside a talk it is taken as before', thug.ai.fight == 20, thug.ai.fight)
+  package.loaded['scripts.mp.actors'], package.loaded['scripts.mp.quests'] = nil, nil
+end
+
 print("finding 732: a merchant's Mercantile set by a line is told at the talk's end and set again at the next visit")
 do
   -- The talk: Elbert Nermarc's "stolen book" is SetMercantile 5 and ModDisposition 40.

@@ -2004,6 +2004,9 @@ local personalFor = {} -- holder only: refKey -> { [playerId] = modifier } (for 
 -- OT3-883: refKey -> the engine value as this client last left it on purpose (applyPersonal's
 -- write, a conversation's end). Kept across reset like dispApplied: the engine still holds it.
 local dispWritten = {}
+actors.dispSaidAt = {} -- finding 1703: refKey -> when a talk's end was last sent
+actors.DISP_SAID_S = 3 -- a round trip with room
+actors.dispUnsaid = {} -- finding 1703: refKey -> what the open talk has changed and a base told since has taken into our modifier
 local function clampDisp(v) return math.max(0, math.min(100, math.floor(v + 0.5))) end
 -- Finding 909: the ENGINE's value is not 0 to 100. It leaves out race, Personality, faction, disease
 -- and crime; whoever these count against (the Nerevarine with a Temple priest: -24) is liked by 100
@@ -2145,8 +2148,20 @@ actors.handlers.MP_ActorDisposition = function(data)
     -- The engine always ends up holding base + our modifier.
     local key = refKeyOf(obj)
     if type(data.personal) == 'number' then
-        dispMod[key], actors.dispUnheard[key] = data.personal, nil
-        applyPersonal(obj)
+        -- Finding 1703: he has walked into another cell since we last talked, and the server tells us our standing
+        -- with him again in the middle of a talk (quests.ts tellHolderOfNpc): the bribe just paid was written over
+        -- and never sent. What the talk has changed so far goes on top. And its word from before it had heard the
+        -- end of the talk is older than ours.
+        local said = actors.dispSaidAt[key]
+        if not (said and core.getRealTime() - said < actors.DISP_SAID_S) then
+            local ours = 0
+            if actors.inTalkWith(obj) then
+                ours = (actors.dispUnsaid[key] or 0) + unrecordedDrift(obj, key)
+                actors.dispUnsaid[key] = ours
+            end
+            dispMod[key], actors.dispUnheard[key] = math.max(-100, math.min(100, data.personal + ours)), nil
+            applyPersonal(obj)
+        end
     elseif type(data.own) == 'number' then
         local base = actors.sharedDispositionOf(obj)
         if base then
@@ -2156,7 +2171,10 @@ actors.handlers.MP_ActorDisposition = function(data)
     elseif type(data.disposition) == 'number' then
         -- OT3-883: what we changed since our last write stays ours, under the new base.
         local drift = unrecordedDrift(obj, key)
-        if drift ~= 0 then dispMod[key] = math.max(-100, math.min(100, (dispMod[key] or 0) + drift)) end
+        if drift ~= 0 then
+            dispMod[key] = math.max(-100, math.min(100, (dispMod[key] or 0) + drift))
+            actors.dispUnsaid[key] = actors.inTalkWith(obj) and (actors.dispUnsaid[key] or 0) + drift or nil -- finding 1703
+        end
         dispBase[key] = data.disposition
         applyPersonal(obj)
     end
@@ -2171,7 +2189,7 @@ actors.handlers.MP_ActorDisposition = function(data)
             local v = tonumber(data.ai[k])
             if v then ai[k] = math.floor(v) end
         end
-        if next(ai) then pcall(function() obj:sendEvent('mpSetStats', { ai = ai }) end) end
+        if next(ai) and actors.takesAi(obj, ai) then pcall(function() obj:sendEvent('mpSetStats', { ai = ai }) end) end -- finding 1703
     end
 end
 
@@ -2260,7 +2278,7 @@ function actors.noteDisposition(obj, disposition, ai, before, mercantile)
         mod = math.max(-100, math.min(100, math.floor(disposition - base + 0.5)))
         dispBase[key], dispMod[key], dispApplied[key], actors.dispUnheard[key] = base, mod, mod, nil
     end
-    dispWritten[key] = engineDisp(disposition) -- OT3-883: recorded now (the engine holds it)
+    dispWritten[key], actors.dispUnsaid[key] = engineDisp(disposition), nil -- OT3-883: recorded now (the engine holds it)
     local body = withAddr({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
         disposition = clampDisp(disposition), -- absolute: what an older server stores
@@ -2270,7 +2288,7 @@ function actors.noteDisposition(obj, disposition, ai, before, mercantile)
     }, obj)
     -- OT3-278: through the outbox. Replayed after a reconnect, the server admits it once for the
     -- conversation the dropped session was in (quests.ts noteDroppedTalks).
-    if body then outbox.send('ActorDisposition', body) end
+    if body then outbox.send('ActorDisposition', body); actors.dispSaidAt[key] = core.getRealTime() end
 end
 
 -- OT3-451: A SCRIPT CHANGED HOW THIS NPC FEELS, OUTSIDE ANY CONVERSATION (ScriptNote
@@ -2327,6 +2345,11 @@ local function talkingTo(obj)
     return ok and type(quests) == 'table' and quests.isTalkingTo ~= nil and quests.isTalkingTo(obj) == true
 end
 actors.inTalkWith = talkingTo
+function actors.takesAi(obj, ai)
+    if mp.isSystem() then return true end
+    local ok, quests = pcall(require, 'scripts.mp.quests')
+    return not (ok and type(quests) == 'table' and quests.takesAiOf and quests.takesAiOf(obj, ai) == false)
+end
 
 function actors.inCombat(obj)
     return inCombat[refKeyOf(obj)] == true
@@ -4685,7 +4708,7 @@ function actors.reset()
     variants.reset() -- OT3-268
     -- OT3-278: the modifiers were the session's character's; the server replays them on entry.
     -- dispApplied stays: it is what the engine value still carries.
-    dispMod, personalFor, actors.dispUnheard = {}, {}, {}
+    dispMod, personalFor, actors.dispUnheard, actors.dispSaidAt, actors.dispUnsaid = {}, {}, {}, {}, {}
     actors.personalOf, actors.personalBody = {}, {} -- finding 564
     held = {}
     holderOfCell = {}

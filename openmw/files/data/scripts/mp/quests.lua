@@ -1337,6 +1337,17 @@ function quests.isTalkingTo(obj)
     return releasedId == obj.id and core.getRealTime() - releasedAt <= RELEASED_GRACE_S
 end
 
+-- Finding 1703: may the holder's word on Fight, Flee and Alarm be written on `obj`? Not over what the open talk has
+-- changed (a taunt, a line's ModFight), which is told at its end: the end found nothing changed and told nothing. A
+-- change of the holder's own is what the talk is measured against from here on.
+function quests.takesAiOf(obj, ai)
+    if lockHeld == nil or lockAi == nil or lockHeld.id ~= obj.id or not deps.aiSettingsFn then return true end
+    local now = deps.aiSettingsFn(obj)
+    if now and (now.fight ~= lockAi.fight or now.flee ~= lockAi.flee or now.alarm ~= lockAi.alarm) then return false end
+    for k, v in pairs(ai) do lockAi[k] = v end
+    return true
+end
+
 function quests.releaseLock(why)
     lockGrantedAt = nil
     local obj = lockHeld
