@@ -471,6 +471,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   if (!cfg.phases.requireMatchingTables) add('phases.matching_tables', '[phases] requireMatchingTables', 'WARN',
     'false: players are admitted while the table set was built for another content list (content_table.stamp_mismatch); per-character facts are then keyed against the wrong data', 'requireMatchingTables = true (the default outside the harness)');
   add('limits.coalesce', '[limits] coalesceWrites', 'INFO', `${cfg.limits.coalesceWrites ?? true ? 'on' : 'off'} (OT3-525 open decision: on saved no CPU at 80 bots, cut p99; bench at 200+ bots, then decide)`);
+  if (cfg.limits.compressMessages === false) add('limits.compress', '[limits] compressMessages', 'INFO', 'off: messages to players go out as they are (finding 1950: in a crowd answers wait behind the compressor; more bytes for each player)');
   if (cfg.persist.viewIdleDays === 0) add('persist.view_idle', '[persist] viewIdleDays', 'INFO', '0: idle characters\' per-cell copies are kept forever (cell docs grow with every character that ever played)');
   if ((cfg.moderation.appealContact ?? '') === '') add('moderation.appeal', '[moderation] appealContact', o.profile === 'production' ? 'WARN' : 'INFO',
     'empty: a banned player is told to contact the operators but not how (net/connection.ts banDetail)', 'appealContact = "<an email, Discord invite or URL>"');

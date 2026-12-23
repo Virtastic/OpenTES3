@@ -614,6 +614,9 @@ export interface Config {
      *  in one socket write (cork, uncork in the check phase) instead of one system call per frame.
      *  WebSocket messages and their bytes are unchanged. Absent = on; false turns it off. */
     coalesceWrites?: boolean;
+    /** Finding 1950: messages of 512 bytes and more to a player, and all that a Chromium browser sends, are (un)compressed ten at a time for
+     *  the whole server; in a crowd everybody's answers wait behind them. false = never offered to a client that connects, all goes as it is. Absent = on. Read at the start. */
+    compressMessages?: boolean;
     /** Finding 1037: with 150 or more online, what a player hears about others waits up to this many ms for more of it
      *  (net/connection.ts MAY_WAIT); nothing waits in a fight. 0 = off; at most 50. */
     crowdWriteMs?: number;
@@ -1527,6 +1530,7 @@ function validate(t: Tree): Config {
       cellLoadKickAfter: optNonNeg(t, 'limits', 'cellLoadKickAfter', 30),
       harness: optBool(t, 'limits', 'harness', false),
       coalesceWrites: optBool(t, 'limits', 'coalesceWrites', true),
+      compressMessages: optBool(t, 'limits', 'compressMessages', true),
       crowdWriteMs: Math.min(50, optNonNeg(t, 'limits', 'crowdWriteMs', 0)),
       mwdataMbit: optNonNeg(t, 'limits', 'mwdataMbit', 0),
       maxMsgBytes: reqNum(t, 'limits', 'maxMsgBytes'),

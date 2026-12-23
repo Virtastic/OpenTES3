@@ -5580,7 +5580,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     connections.add(conn);
     log('info', 'conn.open', { ip });
     metrics.connOpened.inc();
-  }, config.authority.rttProbeSec * 1000);
+  }, config.authority.rttProbeSec * 1000, undefined, config.limits.compressMessages !== false);
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);

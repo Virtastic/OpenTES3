@@ -83,6 +83,7 @@ export function attachWss(
   onSocket: (ws: WebSocket, ip: string) => void,
   probeIntervalMs = DEFAULT_PROBE_MS,
   deadlineMs = PONG_DEADLINE_MS,
+  compress = true, // [limits] compressMessages
 ): WebSocketServer {
   const probeMs =
     Number.isFinite(probeIntervalMs) && probeIntervalMs >= 1_000 ? probeIntervalMs : DEFAULT_PROBE_MS;
@@ -92,7 +93,7 @@ export function attachWss(
     handleProtocols: (protocols) =>
       protocols.has(SUBPROTOCOL) ? SUBPROTOCOL : false,
     maxPayload: maxMsgBytes,
-    perMessageDeflate: {
+    perMessageDeflate: compress && {
       threshold: 512,
       serverNoContextTakeover: true,
       clientNoContextTakeover: true,

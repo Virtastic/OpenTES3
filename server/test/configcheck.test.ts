@@ -279,7 +279,7 @@ test('OT3-327: every key config.default.toml states is a known key (none reporte
 });
 
 test('OT3-327: code-only keys and nested tables are known keys', () => {
-  const r = run({ limits: { coalesceWrites: 'false' }, 'gateway.layers': { enabled: 'false', leaseSec: '900' },
+  const r = run({ limits: { coalesceWrites: 'false', compressMessages: 'false' }, 'gateway.layers': { enabled: 'false', leaseSec: '900' },
     'simPeer.cluster': { enabled: 'false', peers: '4' }, simPeer: { wsUrl: '""' }, presence: { busyRenewSec: '60', afkMin: '15', arrivalCapSec: '20' },
     phases: { requireMatchingTables: 'true' }, content: { dataOrigin: '""' } });
   assert.deepEqual(r.findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key), []);

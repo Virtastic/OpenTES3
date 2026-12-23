@@ -796,6 +796,10 @@ maxBufferedBytesHard = 1048576    # 1 MB
 # On by default since gate 08 at 200 bots (movement window loop p99 82 -> 12 ms, 24.5 -> 9.3 ms
 # with the tick rewrite); neutral at 80 in one cell.
 # coalesceWrites = true
+# Finding 1950: messages of 512 bytes and more to a player, and all that a Chromium browser sends, are (un)compressed ten at a time for the
+# whole server, and what comes next for that player waits:
+# with 256 players in three towns answers came many seconds late. false = nothing is compressed, either way: more bytes for each player. Needs a restart.
+# compressMessages = true
 # Finding 1037: with 150 or more online, what a player hears about others (poses, bars, looks, chat) waits up to this many ms for more of
 # it and leaves in one socket write. Nothing else waits, and nothing at all for a player in a fight. 0 = off; 16 is the value meant.
 # crowdWriteMs = 0
