@@ -361,6 +361,16 @@ namespace MWRender
             fog->setEnd(10000000);
             camera->getOrCreateStateSet()->setAttributeAndModes(
                 fog, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+#ifdef __EMSCRIPTEN__
+            // The web's shaders read these and not the osg::Fog above (OT3-1541), and the haze is a uniform of its own:
+            // the bottom was fogged here and again with the water's surface.
+            const auto force = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_start", 10000000.f), force);
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_end", 10000000.f), force);
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_scale", 0.f), force);
+            camera->getOrCreateStateSet()->addUniform(
+                new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)), force);
+#endif
 
             // OT3-2556: everything in this picture lies under the surface, where no rain falls: dry, and else as
             // RenderingManager::updatePbrLite tells the scene.
@@ -476,8 +486,14 @@ namespace MWRender
             SceneUtil::ShadowManager::instance().disableShadowsForStateSet(*camera->getOrCreateStateSet());
 
             if (mDistance > 0.f)
-                camera->getOrCreateStateSet()->setAttributeAndModes(
-                    mFog, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+            {
+                const auto force = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
+                camera->getOrCreateStateSet()->setAttributeAndModes(mFog, force);
+                // The web's shaders read these and not the osg::Fog.
+                camera->getOrCreateStateSet()->addUniform(mFogStart, force);
+                camera->getOrCreateStateSet()->addUniform(mFogEnd, force);
+                camera->getOrCreateStateSet()->addUniform(mFogScale, force);
+            }
         }
 
         void apply(osg::Camera* camera) override
@@ -497,6 +513,9 @@ namespace MWRender
             mFog->setStart(start);
             mFog->setEnd(end);
             mFog->setColor(color);
+            mFogStart->set(start);
+            mFogEnd->set(end);
+            mFogScale->set(end - start > 1e-4f ? 1.f / (end - start) : 0.f);
         }
 
         void setInterior(bool isInterior)
@@ -555,6 +574,9 @@ namespace MWRender
         bool mInterior;
         float mDistance = Settings::water().mWebReflectionDistance; // OT3-2417: 0 = no limit
         osg::ref_ptr<osg::Fog> mFog{ new osg::Fog };
+        osg::ref_ptr<osg::Uniform> mFogStart{ new osg::Uniform("osg_Fog_start", 0.f) };
+        osg::ref_ptr<osg::Uniform> mFogEnd{ new osg::Uniform("osg_Fog_end", 100000.f) };
+        osg::ref_ptr<osg::Uniform> mFogScale{ new osg::Uniform("osg_Fog_scale", 0.f) };
     };
 
     /// DepthClampCallback enables GL_DEPTH_CLAMP for the current draw, if supported.
