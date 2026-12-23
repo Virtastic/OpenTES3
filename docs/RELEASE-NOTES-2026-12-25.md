@@ -9,10 +9,10 @@ The mark at the end of a line says what stands behind it; bare numbers are findi
 - run sNNNN: not on tonight's list. UNPROVEN without either, and UNIT: unit tests only. UNIT lines say no more than those show.
 - GOES UNLESS sNNNN PASSES: delete the line on 25 December if it has not.
 - OLD sNNNN: passed, but the code changed since (RELEASE-2026-12-25.md section 3): no proof.
-- PROVEN by sNNNN: passed in a browser on a build up to 60271e3a; must pass again on the release images. "In part": some of
+- PROVEN by sNNNN: passed on a build up to 60271e3a; must pass again on the release images. "In part": some of
   the line's findings.
 - CLASSES: only with [sharing] scriptClasses on. sNNNN* turns them on by itself.
-- Failed at their last run and named below: s1886, s1935, s1982, s1983, s2017, s2033, s2065, s2077, s2085, s2123, s2133, s2134,
+- Red at their last run: s1886, s1935, s1982, s1983, s2017, s2033, s2065, s2077, s2085, s2123, s2133, s2134,
   s2156, s2187, s2188, s2189, s2200, s2201, s2205.
 
 "Looks" follows graphics-overhaul/claims-sheet.md. Out until a picture or run shows it: light on the bottom and foam;
@@ -21,8 +21,7 @@ archers aiming (s2187); no shining smoke at night; people who stretch and dance 
 (s2170). Judged and out: soft shade in corners, sharp walls, more stars.
 Repaired meshes stay out until the maintainer has decided about OT3-2480.
 
-Left out as off: release-look.md section 3, several simulators, the memory saver, the newcomers' line in a slow world.
-Left out as open: 1214, 1740, 684.
+Out as off: release-look.md section 3, several simulators, the memory saver, the line in a slow world. Open: 1214, 1740, 684.
 -->
 
 # OpenTES3 update: Christmas night, 25 December 2026
@@ -49,7 +48,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 7. **People walk like people.** Townsfolk, companions and other players slide about, get stuck behind a crate or fall
    out of the world far less often. <!-- PROVEN in part by s2166; 519-523, 1231, 1405-1407, 1754, 1917; run s2115, s2118 -->
 8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- UNPROVEN: 429, 1918 -->
-9. **A better picture:** green leaves in the shade for everybody; on medium and high also land that fades into haze, and
+9. **A better picture:** green leaves in the shade for everybody; except on low, also land that fades into haze, and
    shadows by moonlight. <!-- see "Looks" -->
 10. **Room for more:** the world can hold 256 players instead of 30, and the server does much less work for each of them.
     <!-- UNPROVEN: OT3-535, 1020-1024, 1027, 1028, 1030-1036, 1040, 1951; TONIGHT crowd run; wording hangs on it and the opening cap -->
@@ -168,12 +167,12 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 
 ## Looks
 
-The game chooses low, medium or high quality for your computer.
+The game chooses the quality. Low is for about 4 GB of memory, and for small laptops with built-in graphics.
 
 - **Shade is no longer black.** Trees have green leaves again, and you can see faces and clothes in the shade. <!-- seen on 65b8c54f, low and high; OT3-1542 -->
 - **The sea follows the wind.** On high it gets rough in an ash storm. <!-- seen on high only; OT3-2066; TONIGHT s2009 -->
-- **Medium and high:** the land fades into haze, bit by bit, and by night shadows fall away from the moon. <!-- seen on 65b8c54f, high only; OT3-1186, OT3-1142 -->
-- **Medium and high with a separate graphics card:** metal cups and jugs catch the candlelight, candles have a soft glow, and
+- **Except on low:** the land fades into haze, bit by bit, and by night shadows fall away from the moon. <!-- seen on 65b8c54f, high; medium, laptop TONIGHT s2005; OT3-1186, OT3-1142 -->
+- **With a separate graphics card, except on low:** metal cups and jugs catch the candlelight, candles have a soft glow, and
   in dark halls your eyes get used to the dark. <!-- cups, glow: seen on 65b8c54f, high; halls: measured, TONIGHT s2145; both WebGPU only, need [fx] hdr -->
 - **High with a separate graphics card:** you see up to half as far again, to the hills behind Balmora and
   the trees across the bay of Seyda Neen. <!-- seen on 65b8c54f, view pinned; OT3-1768 -->
