@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
+import { guardedTimeout } from '../core/beat';
 import { log } from '../log';
 
 /** The live setting: a file in the shared dir with a number in it (Mbit/s, 0 = no ceiling). While it exists it counts instead of
@@ -58,7 +59,7 @@ export class SharedLine {
   private saidTight = -Infinity;
 
   constructor(private readonly mbit: () => number,
-    private readonly clock: Clock = { now: () => performance.now(), after: (f, ms) => { setTimeout(f, ms); } }) {}
+    private readonly clock: Clock = { now: () => performance.now(), after: (f, ms) => { guardedTimeout('mwdata_line', f, ms); } }) {}
 
   on(): boolean { return this.mbit() > 0; }
 
