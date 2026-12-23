@@ -126,10 +126,32 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
   // per boot. Cached until the folder's own mtime moves, so a dashboard upload invalidates it
   // without anything having to remember to.
   let cache: { at: number; body: string; etag: string } | undefined;
+  // Finding 1638: one walk for everybody who asks while it is made. After a restart each visitor started their own over
+  // all 7000 files, and none was ready for many seconds.
+  let making: { at: number; made: Promise<{ at: number; body: string; etag: string }> } | undefined;
+  const manifest = async (): Promise<{ at: number; body: string; etag: string }> => {
+    // BOTH directories. Creating gamedata/mods bumps gamedata's mtime once, when the folder
+    // first appears; every install after that bumps gamedata/mods and leaves the parent
+    // untouched — so a single-stat cache serves a stale manifest from the SECOND mod onwards,
+    // with a dashboard that looks right and a browser that never sees the files.
+    let at = 0;
+    try { at = (await stat(deps.gameDataDir)).mtimeMs; } catch { /* missing folder = empty */ }
+    try { at += (await stat(join(deps.gameDataDir, MODS_SUBDIR))).mtimeMs; } catch { /* no mods yet */ }
+    if (cache?.at === at) return cache;
+    if (making?.at === at) return making.made;
+    const mine = { at, made: walk(deps.gameDataDir, deps.gameDataDir, [], MODS_SUBDIR).then((files) => {
+      const body = JSON.stringify(files);
+      log('info', 'mwdata.manifest_built', { files: files.length });
+      return { at, body, etag: `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"` };
+    }) };
+    making = mine;
+    try { return cache = await mine.made; } finally { if (making === mine) making = undefined; }
+  };
   // The mod sidecar is its own walk over every installed mod's tree. Tamriel Rebuilt is around
   // 40,000 files, and this was rebuilt from scratch on every request — the client asks once per
   // boot, but nothing stops anything else asking. Same mtime key as the manifest above.
   let modCache: { at: string; body: string } | undefined;
+  let modMaking: { at: string; made: Promise<string> } | undefined; // finding 1638, as above
   let compressing = 0;
   // Finding 1631: file -> its brotli form (undefined while it is made). Made one after the other: the zlib work
   // shares four threads with every file read of this process.
@@ -159,6 +181,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
   const versionOf = (st: { size: number; mtimeMs: number }): string => `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
   // Ready before the first visitor is: a restart is when most of them come at once.
   if (deps.packAtStart) void (async () => {
+    await manifest();
     for (const f of await readdir(deps.gameDataDir)) {
       if (!RETAIL.test(f)) continue;
       const path = resolve(deps.gameDataDir, f), st = await stat(path);
@@ -194,19 +217,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
     }
 
     if (isManifest) {
-      // BOTH directories. Creating gamedata/mods bumps gamedata's mtime once, when the folder
-      // first appears; every install after that bumps gamedata/mods and leaves the parent
-      // untouched — so a single-stat cache serves a stale manifest from the SECOND mod onwards,
-      // with a dashboard that looks right and a browser that never sees the files.
-      let mtime = 0;
-      try { mtime = (await stat(deps.gameDataDir)).mtimeMs; } catch { /* missing folder = empty */ }
-      try { mtime += (await stat(join(deps.gameDataDir, MODS_SUBDIR))).mtimeMs; } catch { /* no mods yet */ }
-      if (!cache || cache.at !== mtime) {
-        const files = await walk(deps.gameDataDir, deps.gameDataDir, [], MODS_SUBDIR);
-        const body = JSON.stringify(files);
-        cache = { at: mtime, body, etag: `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"` };
-        log('info', 'mwdata.manifest_built', { files: files.length });
-      }
+      const cache = await manifest();
       // OT3-48: an unchanged library is a 304, and the client's per-file ?v= keys (index.html)
       // then hit its own cache: a returning player refetches nothing.
       const mh: Record<string, string> = { 'content-type': 'application/json', 'cache-control': noCache, etag: cache.etag };
@@ -263,6 +274,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
         return true;
       }
 
+      if (modMaking?.at !== key) modMaking = { at: key, made: (async () => {
       const stack = resolveMods(doc, { allowStockSwap: allowSwap });
       // A mod refused for shadowing a stock file is not mounted at all: its folder would still
       // be a data= root, and the engine would resolve the stock name to it.
@@ -292,6 +304,11 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       const body = JSON.stringify({ v: 2, mods, content: stack.content, groundcover: stack.groundcover, archives: stack.archives, disabled,
         swaps: stack.swaps, ...(engine ? { engine } : {}) });
       modCache = { at: key, body };
+      return body;
+      })() };
+      const mine = modMaking;
+      let body: string;
+      try { body = await mine.made; } finally { if (modMaking === mine) modMaking = undefined; }
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': noCache });
       res.end(req.method === 'HEAD' ? undefined : body);
       return true;
