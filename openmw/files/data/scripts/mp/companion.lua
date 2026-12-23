@@ -746,6 +746,11 @@ return guard.script({
                     local v = a.op == 'mod' and stat.base + (a.value or 0) or (a.value or 0)
                     stat.base = math.max(0, math.min(100, v))
                 end)
+            elseif data.kind == 'stat' and require('scripts.mp.shared').resistOrder(a.stat, a.op, a.value) then
+                pcall(function() -- finding 1572: ModResist<effect>, as the opcode does it
+                    local id, v = require('scripts.mp.shared').resistOrder(a.stat, a.op, a.value)
+                    types.Actor.activeEffects(self):modify(v, id)
+                end)
             elseif data.kind == 'stat' and require('scripts.mp.shared').baseStatOrder(a.stat, a.op, a.value, 0) then
                 -- Finding 065: Set/Mod<Attribute> or <Skill> (karrodScript, ColonyAssassin, mastriusScript).
                 pcall(function()

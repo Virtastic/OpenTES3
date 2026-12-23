@@ -132,6 +132,9 @@ export const BASE_STATS = new Set(['strength', 'intelligence', 'willpower', 'agi
   'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy', 'unarmored',
   'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand']);
 const MAX_BASE_STAT = 1_000;
+// Finding 1572: ModResist<effect> on a shared actor (the spriggans, at each rising). The scripts change it by 100 at most.
+const RESISTS = new Set(['fire', 'frost', 'shock', 'magicka', 'poison', 'paralysis', 'normalweapons', 'commondisease', 'blightdisease', 'corprusdisease'].map((x) => `resist${x}`));
+const isResist = (kind: string, stat: unknown): boolean => kind === 'stat' && typeof stat === 'string' && RESISTS.has(stat);
 /** OT3-1659: the most one Drop order may name (retail drops 1). */
 const MAX_DROP = 100;
 
@@ -150,6 +153,7 @@ export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
     case 'spell':
       return id(a.spell) && (a.added === undefined || typeof a.added === 'boolean');
     case 'stat':
+      if (isResist(kind, a.stat)) return a.op === 'mod' && fin(a.value) && Number.isInteger(a.value) && Math.abs(a.value) <= 100;
       if (typeof a.stat === 'string' && BASE_STATS.has(a.stat)) {
         return (a.op === 'set' || a.op === 'mod') && fin(a.value) && Number.isInteger(a.value)
           && (a.op === 'set' ? a.value >= 0 && a.value <= MAX_BASE_STAT : Math.abs(a.value) <= MAX_BASE_STAT);
@@ -544,7 +548,8 @@ export class ScriptOrders {
     // paid-for Karrod kept his Fatigue and the restore lost a stat. The per-character bound stands.
     const rateKind = kind === 'stat' && typeof args.stat === 'string' ? `stat:${args.stat}` : kind;
     if (!this.withinRate(`k|${player.charId}|${ref.key}|${rateKind}`, ScriptOrders.perRef(kind), at)
-      || !this.withinRate(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
+      // Finding 1572: four spriggans rising twice are 50 of these in a minute; they never cost a Resurrect its place.
+      || !this.withinRate(`${isResist(kind, args.stat) ? 'r' : 'p'}|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
     if (wkey !== undefined) {
       if (this.werewolf.size >= ScriptOrders.MAX_REMEMBERED && !this.werewolf.has(wkey)) this.werewolf.clear();
       this.werewolf.set(wkey, args.on === true);

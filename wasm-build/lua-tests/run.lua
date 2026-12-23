@@ -20287,7 +20287,15 @@ do
       and bso('speed', 'modcurrent', 5, 0) == nil and bso('speed', 'set', 0/0, 0) == nil and bso('speed', 'set', 5000, 0) == nil)
     check('finding 065: companion.lua applies base-stat orders before the dynamic branch',
       h:find("data.kind == 'stat' and require('scripts.mp.shared').baseStatOrder(a.stat, a.op, a.value, 0)", 1, true) ~= nil)
+    local ro = require('scripts.mp.shared').resistOrder
+    local id, by = ro('resistpoison', 'mod', 100)
+    check('finding 1572: a spriggan\'s ModResistPoison 100 is carried out by the holder', id == 'resistpoison' and by == 100
+      and bso('resistpoison', 'mod', 100, 0) == nil)
+    check('finding 1572: nothing else is a resistance order', ro('resistpoison', 'set', 100) == nil and ro('resistpoison', 'mod', 101) == nil
+      and ro('resistpoison', 'mod', 0/0) == nil and ro('strength', 'mod', 5) == nil and ro(nil, 'mod', 5) == nil)
+    check('finding 1572: companion.lua applies it to its own actor', h:find('types.Actor.activeEffects(self):modify(v, id)', 1, true) ~= nil)
     local cpp = io.open('./openmw/apps/openmw/mwscript/statsextensions.cpp'):read('*a')
+    check('finding 1572: the opcode orders it', cpp:find('orderResist(ptr, mPositiveEffect, arg);', 1, true) ~= nil)
     local n = 0
     for _ in cpp:gmatch('orderBaseStat%(ptr, "[a-z]+", m[IdIndex]+, value%);') do n = n + 1 end
     check('finding 065: the four attribute and skill opcodes order a puppet\'s change (statsextensions.cpp)', n == 4)

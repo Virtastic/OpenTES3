@@ -152,6 +152,21 @@ test('ScriptOrders: finding 124 a clan vampire\'s ModRestoration 75 (Vampire_Aun
   assert.equal(await r.orders.handle(b, g(2000)), 'mod_applied');
 });
 
+test('ScriptOrders: finding 1572 a risen spriggan has its resistances on the simulator, once however many are there, again at its next rising, and they never crowd out its Resurrect', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Brin');
+  const res = (stat: string, value = 100, op = 'mod') => o('stat', { op, stat, value }, REF, 'colonyspriggan1');
+  for (const s of ['resistpoison', 'resistparalysis', 'resistfire']) assert.equal(await r.orders.handle(a, res(s)), 'forwarded', s);
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, res('resistpoison')), 'mod_applied', 'the friend\'s page says the same');
+  r.orders.forgetActor(REF.key);
+  assert.equal(await r.orders.handle(a, res('resistpoison')), 'forwarded', 'the second rising');
+  assert.ok(orderArgsOk('stat', res('resistpoison').args as never));
+  for (const bad of [res('resistpoison', 101), res('resistpoison', 0.5), res('resistpoison', 50, 'set'), res('resisteverything')]) assert.ok(!orderArgsOk('stat', bad.args as never), JSON.stringify(bad.args));
+  for (let i = 0; i < 80; i++) { await r.orders.handle(b, o('stat', { op: 'mod', stat: ['resistfire', 'resistfrost', 'resistshock', 'resistmagicka'][i % 4]!, value: 1 + i }, { kind: 'ref', key: `c:${100 + (i >> 2)}:1` } as ObjRef, 'spriggan')); }
+  assert.equal(await r.orders.handle(b, o('resurrect', {}, REF2, 'spriggan')), 'forwarded', 'its rising is not refused for their number');
+});
+
 test('ScriptOrders: finding 1454 Gedna Relvel has the health the strongest visitor gives her, never the sum of all of them', async () => {
   const r = rig();
   const visit = async (id: number, level: number): Promise<void> => {

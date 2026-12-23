@@ -713,6 +713,16 @@ shared.BASE_SKILLS = { block = true, armorer = true, mediumarmor = true, heavyar
     illusion = true, conjuration = true, mysticism = true, restoration = true, alchemy = true, unarmored = true,
     security = true, sneak = true, acrobatics = true, lightarmor = true, shortblade = true, marksman = true,
     mercantile = true, speechcraft = true, handtohand = true }
+-- Finding 1572: a client-class script's ModResist<effect> (the spriggans, at each rising), carried out by the holder,
+-- where a spell lands. Returns the effect id and the change, nil for anything else.
+shared.RESISTS = { resistfire = true, resistfrost = true, resistshock = true, resistmagicka = true, resistpoison = true,
+    resistparalysis = true, resistnormalweapons = true, resistcommondisease = true, resistblightdisease = true,
+    resistcorprusdisease = true }
+function shared.resistOrder(stat, op, value)
+    local s, v = string.lower(tostring(stat or '')), tonumber(value)
+    if not shared.RESISTS[s] or op ~= 'mod' or not v or v ~= v or v == 0 or math.abs(v) > 100 then return nil end
+    return s, math.floor(v)
+end
 function shared.baseStatOrder(stat, op, value, base)
     local s = string.lower(tostring(stat or ''))
     local group = shared.BASE_ATTRIBUTES[s] and 'attributes' or (shared.BASE_SKILLS[s] and 'skills') or nil

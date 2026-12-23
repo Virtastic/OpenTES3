@@ -118,6 +118,22 @@ namespace
             MWMP::deferOrder(std::move(note));
     }
 
+    // OT3-1063 finding 1572: a client-class script's ModResist<effect> on a puppet (the spriggans, at each rising) changed
+    // this engine's copy only. The holder decides what a spell or an enchanted blow does to it: the same `stat` order.
+    void orderResist(const MWWorld::Ptr& ptr, const ESM::RefId& effect, int value)
+    {
+        if (effect.empty())
+            return;
+        const std::string id = Misc::StringUtils::lowerCase(effect.getRefIdString());
+        if (!id.starts_with("resist") || !MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+            return;
+        MWMP::ScriptNote note = MWMP::effectNote("stat", ptr);
+        note.mOrder = true;
+        note.mRecordId = "mod:" + id;
+        note.mValue = static_cast<float>(value);
+        MWMP::recordScriptNote(std::move(note));
+    }
+
     // OT3-622: A CLIENT SCRIPT HURTING ITS OWN PLAYER (Player->ModCurrentHealth -X: Keening /
     // Sunder wielded without Wraithguard, a scripted trap, a curse). While the peer rules the body
     // (mwmp/puppets.hpp peerRulesBody, the fall's and drowning's gate) a local drop was erased by
@@ -1653,6 +1669,7 @@ namespace MWScript
                 if (!ptr.getClass().isActor())
                     return;
 
+                orderResist(ptr, mPositiveEffect, arg);
                 MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
                 if (!mPositiveEffect.empty())
                     stats.getMagicEffects().modifyBase(mPositiveEffect, arg);
