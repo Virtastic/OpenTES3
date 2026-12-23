@@ -20,6 +20,8 @@
 | the beginner leads, the hero strikes every blow (186 plans with a fight) | 4 | the same 4 |
 
 With `"leader"`, by line: side quests 45, main quest 41, Thieves Guild 32, Telvanni 21, East Empire Company 20, Blades 7, Fighters Guild 6, Morag Tong 5, Redoran 3, Imperial Legion 2, Temple, Hlaalu and Imperial Cult 1 each.
+The six that did not finish after the parting with `"leader"` (B4_HeartFire, B4_WarAxe, B4_Robe, BM_SkaalAttack, CO_13, TG_SS_Generosity1) were replayed and read: no real player loses them. The driver goes on after a failed step and
+sets up what the later talks need (a werewolf before Korst has spoken, CO_9 left at 10, the locket given away before Stacey has given the gloves); Han-Ammu was persuaded, only not at the plan's last stage.
 The six with `"story"` also stop with `"leader"`: B2_AhemmusaKill and B4_WarLoverKill (murders no quest asks for), MS_BattleBots2, BM_BearHunt2, CO_9a, CO_13a.
 CO_13a is the one that did not finish after the parting with `"story"`, and did with `"leader"`: the other five Nords never came for the beginner. By reading, that is the model's doing (it lets Toralf come by his talk;
 in the game all six come by their own scripts, at stage 10, between 20 and 22 o'clock). It has not been played.
