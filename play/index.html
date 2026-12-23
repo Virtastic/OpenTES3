@@ -10049,6 +10049,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return { friend: (friends || []).some(isP), reqIn: (reqs || []).some(isP) };
   }
   /*END PLAYERREL*/
+  /*PLAYERROWS*/
+  // Finding 1709: this list is the only way to trade with, challenge, mute, block or report somebody, and it
+  // stopped at the first 100 who had joined: in a world of 256 the one beside you could be missing from it.
+  // Everybody is in it now, and by name, so that one of 255 can be found.
+  var OMW_PLAYER_ROWS = 300; // above the largest world; only a bound on what a broken roster can draw
+  function omwPlayerRows(list){
+    return list.map(function(p){ return [String(p.name || '').toLowerCase(), p]; })
+      .sort(function(a, b){ return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; })
+      .slice(0, OMW_PLAYER_ROWS).map(function(x){ return x[1]; });
+  }
+  /*END PLAYERROWS*/
   /*PANELFIELDS*/
   // Finding 1106: renderSocial builds the panel anew whenever something it shows changes (the other side's
   // offer, a friend in another cell), and what was being typed went with the old fields. A field gets a name
@@ -10331,13 +10342,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (!others.length) {
         sec.appendChild(el('div','empty', pageT(me ? 'page.social.alone_me' : 'page.social.alone')));
       }
-      // The pane scrolls, but the render is capped so a crowded cell cannot build thousands of
-      // rows every poll. Say so rather than silently showing a truncated list.
-      var PLAYER_ROWS = 100;
-      if (others.length > PLAYER_ROWS) {
-        sec.appendChild(el('div','note',pageT('page.social.capped', { n: PLAYER_ROWS, total: others.length })));
+      if (others.length > OMW_PLAYER_ROWS) {
+        sec.appendChild(el('div','note',pageT('page.social.capped', { n: OMW_PLAYER_ROWS, total: others.length })));
       }
-      others.slice(0, PLAYER_ROWS).forEach(function(p){
+      omwPlayerRows(others).forEach(function(p){
         // WHERE YOU STAND, so a friend is not offered "add friend" and a waiting request can be
         // accepted here (finding 1104). A request already sent is not known: asking again is answered.
         var acts = [], rel = omwPlayerRel(p, friends, reqs);
