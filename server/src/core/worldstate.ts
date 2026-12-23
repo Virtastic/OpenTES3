@@ -1810,6 +1810,13 @@ export class WorldState {
     if (t === 'forked') return undefined;
     return !refKey.startsWith('c:') && this.cells.getCached(cellKey)?.actorDeaths?.[refKey] !== undefined;
   }
+  /** Finding 1481: does `p` stand in somebody else's world here (a party's leader's), in which `refKey` is alive? */
+  livesInTheirWorld(p: Player, cellKey: string, refKey: string): boolean {
+    const viewer = this.viewerOf(p, cellKey);
+    return viewer !== undefined && viewer !== p.charId && this.deadFor(viewer, cellKey, refKey) === false
+      && this.cells.getCached(cellKey)?.actorDeaths?.[refKey] === undefined
+      && this.variants.get(cellKey, refKey, this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE)?.state !== 'dead';
+  }
   /** Finding 1430 (deathscene.ts): `p`'s own kill dies once more on their page, so that its script reads the death. The body is
    *  shown and stood up, dies unmuted, and is hidden again after DEATH_SHOW_MS unless it lies there for them anyway.
    *  false: they see somebody else's world here (a party's leader's), and there it is not dead. */

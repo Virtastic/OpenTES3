@@ -2135,6 +2135,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     near: (p, cellKey, at) => p.cellKey?.toLowerCase() === cellKey.toLowerCase()
       && (at === undefined || p.pose === undefined || Math.hypot(p.pose.x - at.x, p.pose.y - at.y) < 5000),
     at: (p) => (p.pose ? { x: p.pose.x, y: p.pose.y } : undefined),
+    livesThere: (p, cellKey, ref) => world.livesInTheirWorld(p, cellKey, ref), // finding 1481
     stagesOf: (rec) => contentTable.deathStagesOf(rec),
     deadIn: (charId, cellKey) => Object.entries(playerStore.getCached(charId)?.facts?.[cellKey] ?? {}).flatMap(([ref, f]) => {
       const stages = f.t === 'dead' ? contentTable.deathStagesAt(ref) : undefined;

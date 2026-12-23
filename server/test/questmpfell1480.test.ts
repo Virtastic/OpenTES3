@@ -4,6 +4,8 @@
 // 682). He is alive there: the leader has their own, on the simulator too, to talk to and to fight; dead he is for who was there.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { WorldState } from '../src/core/worldstate';
+import { DeathScenes } from '../src/core/deathscene';
 import { CELL, K, R, evs, questWorld, settle, type Body } from './questmpworld';
 
 const FIRST = 80, SECOND = 81, THIRD = 82;
@@ -170,4 +172,41 @@ for (const along of [false, true]) test(`finding 1480: a third one was in that f
   assert.deepEqual([bo, cy].map((p) => w.fact(p, FIRST)?.t), ['dead', 'dead'], 'it was the kill of both');
   assert.equal(shows(cy), along ? 'stands' : 'lies');
   assert.equal(doc(w, cy).kills?.['thug'], 1);
+});
+
+test('finding 1481: the script had not read the death yet: it is played for them once they are out of the leader\'s world', async (t) => {
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [1500, 200, 100];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = was; });
+  const w = await start(t);
+  const ada = await w.join('Ada'), bo = await w.join('Bo');
+  bo.c.sendEvent('JournalEntry', { questId: QUEST, index: 10 });
+  await oneDown(w, bo);
+  await w.party(ada, bo); // within the time the death takes: he stands up on Bo's screen
+  await settle(2500);
+  assert.notEqual(scene(w, bo)?.done, true, 'nobody has read it');
+  const n = evs(bo.c, 'ActorDeath').length;
+  await settle(800);
+  assert.equal(evs(bo.c, 'ActorDeath').length, n, 'not in her world, where he lives');
+  await part(w, bo);
+  await bo.c.waitUntil(() => evs(bo.c, 'ActorDeath').length > n, 'he dies for Bo once more', 6000);
+  assert.equal(evs(bo.c, 'ActorDeath').at(-1)!['mute'], undefined);
+  assert.equal(scene(w, ada), undefined);
+});
+
+test('finding 1481: the same with one opponent alone', async (t) => {
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [2500, 200, 100];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = was; });
+  const w = await start(t);
+  const ada = await w.join('Ada'), bo = await w.join('Bo');
+  assert.equal(await w.blow(bo, FIRST), 'forked');
+  await kill(w, bo, FIRST, 'thug');
+  await w.party(ada, bo);
+  await settle(3000);
+  assert.notEqual(scene(w, bo)?.done, true, 'nobody has read it');
+  const n = evs(bo.c, 'ActorDeath').length;
+  await part(w, bo);
+  await bo.c.waitUntil(() => evs(bo.c, 'ActorDeath').length > n, 'he dies for Bo once more', 6000);
+  await bo.c.waitUntil(() => scene(w, bo)?.done === true, 'and that one is seen to its end', 6000);
 });

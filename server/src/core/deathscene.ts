@@ -36,6 +36,8 @@ export interface DeathSceneDeps<P extends Who> {
   /** Is `p` in `cell` itself, near enough to `at` for the engine to play an animation there? */
   near(p: P, cell: string, at?: { x: number; y: number }): boolean;
   at(p: P): { x: number; y: number } | undefined;
+  /** Finding 1481: does `p` look at a friend's world now, in which it is alive? Then it stood up again on their page. */
+  livesThere?(p: P, cell: string, ref: string): boolean;
   stagesOf(rec: string): DeathStages | undefined;
   /** The refs of `cell` that are dead for this character alone, and what the script on each of them writes at its death. */
   deadIn(charId: string, cell: string): { ref: string; stages: DeathStages }[];
@@ -96,6 +98,13 @@ export class DeathScenes<P extends Who> {
       if (!this.d.sees(p, seenIn)) {
         this.watched.delete(k);
         if (this.row(p.charId, cell, ref)?.done === undefined) log('info', 'quest.death_scene_left', { charId: p.charId, cellKey: cell, refKey: ref });
+        return;
+      }
+      if (this.d.livesThere?.(p, cell, ref) === true) { // finding 1481: played when they see their own world again
+        this.watched.delete(k);
+        if (this.row(p.charId, cell, ref)?.done !== undefined || this.waiting.has(`${k}|${p.id}`)) return;
+        this.waiting.add(`${k}|${p.id}`);
+        this.d.schedule(() => this.tryPlay(p, cell, ref), 4 * DeathScenes.TICK_MS);
         return;
       }
       if (--left > 0) { this.d.schedule(tick, DeathScenes.TICK_MS); return; }
