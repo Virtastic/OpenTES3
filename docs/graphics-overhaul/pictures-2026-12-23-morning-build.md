@@ -40,8 +40,17 @@ Eye adaptation lifts a dark room by 0.5 stops at most; through the page's bright
 | Leaves | s2003, s2205 | no black cards (OT3-1542); edges still hard |
 | Hills behind the village | s2003 | no veil |
 | Long room on a slow machine | s2003, `*-pit-4096` | fades into haze, no hard patch (OT3-2729) |
-| A friend 4,600 units off, low | s2189 | drawn: 80 of 1,800 pixels in a narrow strip change with them there, 5 without. The scenario said "not judged" because its box also takes in the pier's posts and the haze |
+| A friend 4,600 units off, low | s2189 | drawn: in a narrow strip (1,300 pixels) 80 change with them there, 5 without; with "far players = 0" it is 1 and 4. The scenario said "not judged" because its box also takes in the pier's posts and the haze |
 | Seyda Neen from the rise, low | s2189 | land, trees, houses and haze whole; no hole, no seam |
+
+**What friends far off cost on low (OT3-2725, measured in s2189, never measured before):** nine other players between 3,584 and 8,192 units, up to eight of them drawn.
+
+| far places | median frame | p95 | draws | GPU |
+|---|---|---|---|---|
+| 8 (as shipped) | 39.3 ms | 59.2 ms | 872 | 2.75 ms |
+| 0 | 34.5 ms | 51.1 ms | 700 | 2.46 ms |
+
+That is 4.8 ms for a crowd of eight, nearly all of it on the processor, and about 21 draws a person. One friend alone: about 0.6 ms (divided, not measured). One run each, on a busy machine (load 27 to 33), so the difference counts and not the frame time itself. One draw for each body (OT3-1114) would take most of it away.
 
 **Not to be judged:** the three pictures of s2187. Two show only the welcome tour, one the ceiling. The scenario is mended for the next run.
 
