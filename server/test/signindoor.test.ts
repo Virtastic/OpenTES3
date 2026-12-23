@@ -32,7 +32,7 @@ class El {
   focus() { this.focused = true; }
 }
 
-interface Opts { hash?: string; search?: string; session?: Record<string, string>; local?: Record<string, string>; cookies?: boolean; auth?: Record<string, unknown> }
+interface Opts { hash?: string; search?: string; session?: Record<string, string>; local?: Record<string, string>; cookies?: boolean; auth?: Record<string, unknown>; answer?: (u: string) => 'hang' | { ok: boolean; status: number; json: () => Promise<unknown> } | undefined }
 export async function door(o: Opts = {}) {
   const top = new El(); for (const id of ['note', 'name', 'options', 'noclient', 'needPapers']) { const e = new El(); e.id = id; top.children.push(e); }
   const store = (init: Record<string, string>) => { const m = new Map(Object.entries(init)); return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, String(v)), removeItem: (k: string) => void m.delete(k) }; };
@@ -45,7 +45,12 @@ export async function door(o: Opts = {}) {
     navigator: { userAgent: 'Chrome/140', userAgentData: { brands: [{ brand: 'Chromium' }] }, maxTouchPoints: 0, cookieEnabled: true },
     matchMedia: () => ({ matches: false }), innerWidth: 1280, innerHeight: 900, isSecureContext: true,
     WebAssembly: { Memory: class {} }, history: { replaceState() {} },
-    fetch: async (u: string) => ({ ok: true, json: async () => (u.includes('/auth/providers') ? auth : {}) }),
+    AbortSignal: { timeout: (ms: number) => ({ ms }) },
+    fetch: async (u: string, f: { signal?: unknown } = {}) => {
+      const a = o.answer?.(u);
+      if (a === 'hang') { if (f.signal) throw new Error('timed out'); return new Promise(() => {}); }
+      return a ?? { ok: true, status: 200, json: async () => (u.includes('/auth/providers') ? auth : {}) };
+    },
   };
   g.window = g; g.self = g;
   // A browser told to refuse cookies refuses storage with them: reading the property throws (seen in Chromium,
@@ -53,13 +58,13 @@ export async function door(o: Opts = {}) {
   for (const [k, v] of [['sessionStorage', session], ['localStorage', local]] as const)
     Object.defineProperty(g, k, { enumerable: true, get() { if (o.cookies === false) throw new Error('SecurityError'); return v; } });
   await vm.runInNewContext(src.replace('(async () => {', 'globalThis.done = (async () => {'), g);
-  await (g as { done?: Promise<void> }).done;
+  await Promise.race([(g as { done?: Promise<void> }).done, new Promise((r) => setTimeout(r, 200))]); // a page that waits for good is looked at as it stands
   const by = (id: string) => top.all().find((e) => e.id === id);
   const links = () => top.all().filter((e) => e.className.split(' ').includes('prov')).map((e) => e.href);
   return {
     session: session.m, local: local.m, went, links, field: () => by('inviteCode'),
     note: () => (by('note')!.hidden ? '' : by('note')!.html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')),
-    html: () => by('note')!.html,
+    html: () => by('note')!.html, options: () => by('options')!.html,
     type: (v: string) => { const f = by('inviteCode')!; f.value = v; f.fire('input'); },
     sent: () => links().map((h) => new URL(h).searchParams.get('invite')),
   };
@@ -145,4 +150,17 @@ test('1712: back from the characters to change accounts: the provider is told to
   assert.doesNotMatch(d.note(), /did not finish|ended/);
   const plain = await door();
   assert.deepEqual(plain.links().map((h) => new URL(h).searchParams.get('pick')), [null, null], 'everybody else keeps the single click');
+});
+
+test('1713: a request that is never answered does not hold up the sign-in, and no answer about it has a button', async () => {
+  for (const which of ['/index.html', '/admin/api/state']) {
+    const d = await door({ answer: (u) => (u.includes(which) ? 'hang' : undefined) });
+    assert.equal(d.links().length, 2, `${which}: the sign-ins are there`);
+  }
+  const refusal = { ok: false, status: 429, json: async () => ({ error: 'rate' }) };
+  for (const a of ['hang', refusal] as const) {
+    const d = await door({ answer: (u) => (u.includes('/auth/providers') ? a : undefined) });
+    assert.match(d.options(), /no_providers_answer|Could not reach the server/);
+    assert.match(d.options(), /id="tryAgain">Try again</);
+  }
 });

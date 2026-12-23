@@ -57,11 +57,16 @@
     el.hidden = !msg;
   };
 
-  // The player app is served from the same origin. Absent means no release has been staged,
-  // which is the operator's problem to fix and not something to hide from them.
-  let hasClient = false;
-  try { hasClient = (await fetch('/index.html', { method: 'HEAD' })).ok; } catch { /* stays false */ }
-  $('#noclient').hidden = hasClient;
+  // Finding 1713: every request ends, and what only decorates the page does not hold up the sign-in. The three
+  // below went one after another with no limit: one that was never answered left "Checking how this server signs
+  // people in…" for good.
+  const ask = (url, opts, ms) => fetch(url, { ...opts,
+    ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {}) });
+
+  // The player app is served from the same origin. Absent (404) means no release has been staged,
+  // which is the operator's problem to fix and not something to hide from them. No answer says nothing about it.
+  const client = ask('/index.html', { method: 'HEAD' }, 8000).then((r) => r.status !== 404, () => true);
+  client.then((there) => { $('#noclient').hidden = there; });
 
   // PLAIN HTTP cannot run the game: the engine needs cross-origin isolation, which browsers
   // grant only to https://. Say it here, before they sign in, rather than on the game page after.
@@ -69,12 +74,11 @@
     note(T('page.door.insecure'), 'err');
   }
 
-  try {
-    // no-store, like the dashboard's api(): a browser that once cached a 308 for this URL
-    // (a proxy's redirect loop) replayed it forever.
-    const s = await (await fetch('/admin/api/state', { cache: 'no-store' })).json();
+  // no-store, like the dashboard's api(): a browser that once cached a 308 for this URL
+  // (a proxy's redirect loop) replayed it forever.
+  ask('/admin/api/state', { cache: 'no-store' }, 8000).then((r) => r.json()).then((s) => {
     if (s.serverName) { $('#name').textContent = s.serverName; document.title = s.serverName; }
-  } catch { /* keep the default heading */ }
+  }).catch(() => { /* keep the default heading */ });
 
   // CHROME, EDGE OR FIREFOX ON A COMPUTER, SAID BEFORE SIGN-IN. The engine is a wasm64 build that
   // Chromium and Firefox 134+ run; a Safari player used to sign in, wait for a download and only then
@@ -121,10 +125,16 @@
   const cookiesBlocked = (() => { try { return !sessionStorage || !navigator.cookieEnabled; } catch { return true; } })();
 
   let auth = null;
-  try { auth = await (await fetch('/auth/providers', { cache: 'no-store' })).json(); } catch { /* handled below */ }
+  // Only an answer with a list is one: a refusal in JSON read as "no sign-in method switched on".
+  try {
+    auth = await (await ask('/auth/providers', { cache: 'no-store' }, 20000)).json();
+    if (!auth || !Array.isArray(auth.providers)) auth = null;
+  } catch { /* handled below */ }
   const box = $('#options');
   if (!auth) {
-    box.innerHTML = '<div class="note">' + T('page.door.no_providers_answer') + '</div>';
+    box.innerHTML = '<div class="note" role="alert">' + T('page.door.no_providers_answer') + '</div>'
+      + '<button class="btn mw-button" type="button" id="tryAgain">Try again</button>';
+    $('#tryAgain').onclick = () => location.reload(); // the reason in the address (#mperror) is still there
     return;
   }
 
@@ -277,7 +287,7 @@
     const acct = /[#&]mpaccount=([^&]+)/.exec(hash);
     const lock = /[#&]mplocker=([^&]+)/.exec(hash);
     history.replaceState(null, '', location.pathname);
-    if (hasClient) {
+    if (await client) {
       enterGame({
         ticket: decodeURIComponent(tk[1]),
         account: acct ? decodeURIComponent(acct[1]) : '',

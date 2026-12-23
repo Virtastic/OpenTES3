@@ -99,10 +99,11 @@ test('1084: with scripts blocked the front page says what it needs', opts, () =>
 
 test('1084: Play while the server restarts names the reason, not the parser\'s words', opts, async () => {
   const page = html();
+  const ASK = page.slice(page.indexOf('function ask('), page.indexOf('/*BACKTODOOR*/')); // the time limit (finding 1713)
   const boot = page.slice(page.indexOf('async function bootGame('), page.indexOf('// Exit from the game lands on'));
   const said = async (fetch: () => Promise<unknown>): Promise<string> => {
     const out: string[] = [];
-    const bootGame = new Function('window', 'fetch', 'location', 'launcherError', 'signInEnded', 'CapacityError', `${boot}; return bootGame;`)(
+    const bootGame = new Function('window', 'fetch', 'location', 'launcherError', 'signInEnded', 'CapacityError', `${ASK}; ${boot}; return bootGame;`)(
       {}, fetch, { protocol: 'https:', host: 'x' }, (_t: string, m: string) => out.push(m), () => {}, class extends Error {}) as (...a: unknown[]) => Promise<void>;
     await bootGame({ gwHttp: '', gwUrl: 'wss://x/ws', lockerToken: 'tok', account: 'a' }, '', { id: 'c-1', name: 'n' });
     return out.join('|');

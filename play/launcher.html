@@ -445,6 +445,13 @@
  // "/" knew the session and led straight back to the same characters, so nobody could change accounts.
  function backToSignIn(){ location.href = '/play#pick=1'; }
 
+ // Finding 1713: every request of these screens ends. A server that takes one and does not answer left "Opening
+ // the world…" with Play greyed out, or an empty page. Nothing is asked again by itself: the player presses.
+ function ask(url, opts, ms){
+   const limit = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms || 20000) } : {};
+   return fetch(url, { ...opts, ...limit });
+ }
+
  /*BACKTODOOR*/
  // Finding 1082: Back out of the game. The browser brings this page back exactly as it was left: on
  // "Opening the world…" with Play greyed out, and the one answer the screen gives already given. So it
@@ -546,7 +553,7 @@
        btn.disabled = true; note.textContent = 'Saving…'; note.className = 'note muted';
        let r;
        try {
-         const res = await fetch(gwHttp + '/auth/profile', { method:'POST',
+         const res = await ask(gwHttp + '/auth/profile', { method:'POST',
            headers: { 'content-type':'application/json', authorization: 'Bearer ' + token },
            body: JSON.stringify({ username, email }) });
          if (res.status === 401) return signInEnded(); // finding 1711
@@ -567,7 +574,7 @@
  // and a reload of the username screen led round it. False: the player went back without a name.
  async function ensureProfile(gwHttp, token){
    const read = async () => {
-     const res = await fetch(gwHttp + '/auth/profile', { headers: { authorization: 'Bearer ' + token } });
+     const res = await ask(gwHttp + '/auth/profile', { headers: { authorization: 'Bearer ' + token } });
      return res.ok ? res.json() : null; // the character list says what is wrong, an ended sign-in included
    };
    try {
@@ -630,7 +637,7 @@
        note.textContent = 'Creating…'; note.className = 'note muted';
        let r;
        try {
-         const res = await fetch(gwHttp + '/auth/characters', { method:'POST',
+         const res = await ask(gwHttp + '/auth/characters', { method:'POST',
            headers:{ ...auth, 'content-type':'application/json' }, body: JSON.stringify({}) });
          if (res.status === 401) return signInEnded();
          r = await res.json();
@@ -651,7 +658,7 @@
          ok.disabled = true; cnote.textContent = 'Deleting…'; cnote.className = 'note muted';
          let r;
          try {
-           const res = await fetch(gwHttp + '/auth/characters?id=' + encodeURIComponent(c.id),
+           const res = await ask(gwHttp + '/auth/characters?id=' + encodeURIComponent(c.id),
              { method: 'DELETE', headers: auth });
            if (res.status === 401) return signInEnded(); // finding 1711
            r = await res.json();
@@ -672,7 +679,7 @@
        // on to make a new one.
        let data;
        try {
-         const res = await fetch(gwHttp + '/auth/characters', { headers: auth });
+         const res = await ask(gwHttp + '/auth/characters', { headers: auth });
          if (res.status === 401) return signInEnded();
          data = await res.json();
          if (!res.ok || !Array.isArray(data.characters)) throw new Error('http ' + res.status);
@@ -746,7 +753,7 @@
      $('cs-export').onclick = async () => {
        note.textContent = 'Preparing your data…'; note.className = 'note muted';
        try {
-         const r = await fetch(gwHttp + '/auth/account/export', { headers: auth });
+         const r = await ask(gwHttp + '/auth/account/export', { headers: auth }, 60000);
          if (r.status === 401) return signInEnded(); // finding 1711
          if (!r.ok) throw new Error('http ' + r.status);
          const a = document.createElement('a');
@@ -761,8 +768,8 @@
        note.textContent = 'Deleting…'; note.className = 'note muted';
        let r;
        try {
-         const res = await fetch(gwHttp + '/auth/account/delete', { method:'POST',
-           headers:{ ...auth, 'content-type':'application/json' }, body: JSON.stringify({ confirm: typed }) });
+         const res = await ask(gwHttp + '/auth/account/delete', { method:'POST',
+           headers:{ ...auth, 'content-type':'application/json' }, body: JSON.stringify({ confirm: typed }) }, 60000);
          if (res.status === 401) return signInEnded(); // finding 1711
          r = await res.json();
        }
@@ -798,9 +805,9 @@
      // The locker token is what identifies us: the server resolves the account from this
      // header and ignores any account in the body. There is one world (OT3-28), so the body
      // names nothing; the POST only makes sure it is running.
-     const open = () => fetch(sess.gwHttp + '/worlds', { method:'POST',
+     const open = () => ask(sess.gwHttp + '/worlds', { method:'POST',
        headers:{ 'content-type':'application/json', authorization: 'Bearer ' + sess.lockerToken },
-       body: '{}' });
+       body: '{}' }, 30000);
      let r = await open();
      // A tab left on the character screen overnight: Play is the first thing it asks (finding 1711).
      if (r.status === 401) return signInEnded();
@@ -821,7 +828,7 @@
      // A capacity refusal is a complete sentence on its own; do not append the "unreachable" guess.
      if (e instanceof CapacityError) { launcherError('The server is busy', e.message); return; }
      // No answer, or one that is not the server's (the proxy's 502 page while it restarts): finding 1084.
-     if (e instanceof TypeError || e instanceof SyntaxError) { launcherError('Could not open the world', 'The server did not answer. It may be restarting. Try again in a minute.'); return; }
+     if (e instanceof TypeError || e instanceof SyntaxError || (e && e.name === 'TimeoutError')) { launcherError('Could not open the world', 'The server did not answer. It may be restarting. Try again in a minute.'); return; }
      launcherError('Could not open the world', (e && e.message || e) + '. The multiplayer server may be unreachable, please try again in a moment.'); return;
    }
  // Every world is its own process on an internal port that NOTHING publishes, so the only
@@ -850,14 +857,14 @@
    // The manifest answers only an account that has proved ownership with its three ESMs, so
    // its status IS the question; before that, index.html's locker gate runs the ESM upload.
    let hosted = false;
-   try { hosted = (await fetch('/mwdata-manifest.json', { method: 'HEAD' })).ok; } catch(e){}
+   try { hosted = (await ask('/mwdata-manifest.json', { method: 'HEAD' }, 8000)).ok; } catch(e){}
    // MINT THE BOOT TICKET LAST. A ticket lives 15 minutes from the SSO callback, and a player
    // who idled on the character tiles that long booted the game with a dead one: AUTH_FAILED,
    // then the expensive rescue reload. Every boot path ends here, so this is the one place a
    // fresh ticket is minted right before navigating. The ticket we were handed is only the
    // fallback for a mint that fails (server down, older server); a 401 means the sign-in ran out.
    try {
-     const r = await fetch(sess.gwHttp + '/auth/ticket', { method: 'POST',
+     const r = await ask(sess.gwHttp + '/auth/ticket', { method: 'POST',
        headers: { authorization: 'Bearer ' + sess.lockerToken } });
      if (r.status === 401) return signInEnded();
      ticket = (r.ok && (await r.json()).ticket) || ticket;

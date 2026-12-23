@@ -103,3 +103,26 @@ test('1712: "Back to sign-in" goes to the sign-in, on both ways in and from the 
     assert.deepEqual(q.went, ['/play#pick=1'], `${way}, username`);
   }
 });
+
+test('1713: a server that does not answer is said so, and there is a next press: Play, the list, the username, Delete', opts, async () => {
+  const p = page(AGAIN, { 'POST /worlds': 'hang' }); await p.settle(); p.$('cs-play').click(); await p.settle();
+  assert.ok(p.open('modal-bd'));
+  assert.match(p.$('modal-body').textContent, /The server did not answer\. It may be restarting\. Try again in a minute\./);
+  assert.ok(Math.max(...p.limits) === 30000 && Math.min(...p.limits) >= 8000, 'no limit is short enough to cut an honest answer');
+
+  const t = page(AGAIN, { 'POST /auth/ticket': 'hang' }); await t.settle(); t.$('cs-play').click(); await t.settle();
+  assert.match(t.$('modal-body').textContent, /did not answer/);
+
+  const l = page(AGAIN, { 'GET /auth/characters': 'hang' }); await l.settle();
+  assert.equal(l.$('cs-play').textContent, 'Try again'); assert.equal(l.$('cs-play').disabled, false);
+
+  const n = page(SIGNED_IN, { 'GET /auth/profile': 'hang' }); await n.settle();
+  assert.ok(n.open('cs-bd'), 'a name check without an answer does not leave the page empty');
+
+  const u = page(SIGNED_IN, { 'GET /auth/profile': NAMELESS, 'POST /auth/profile': 'hang' }); await u.settle();
+  u.$('ob-username').value = 'Tester1'; u.$('ob-continue').click(); await u.settle();
+  assert.match(u.$('ob-note').textContent, /Could not reach the server/); assert.equal(u.$('ob-continue').disabled, false);
+
+  const d = page(AGAIN, { 'DELETE /auth/characters': 'hang' }); await d.settle(); d.trash(); d.$('cd-confirm').click(); await d.settle();
+  assert.match(d.$('cd-note').textContent, /Could not reach the server/); assert.equal(d.$('cd-confirm').disabled, false);
+});

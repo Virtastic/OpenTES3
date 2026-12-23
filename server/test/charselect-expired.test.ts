@@ -17,6 +17,7 @@ const cut = (from: string, to: string) => {
   assert.ok(i >= 0 && j > i, `found ${from}`);
   return html.slice(i, j);
 };
+const ASK = html === '' ? '' : cut('function ask(', '/*BACKTODOOR*/'); // the time limit (finding 1713)
 
 class El {
   children: El[] = []; attrs: Record<string, string> = {}; className = ''; disabled = false; title = ''; tabIndex = 0; type = '';
@@ -44,7 +45,7 @@ function screen(answer: (method: string) => { status: number; body: unknown } | 
   };
   const src = cut('function runCharacterSelect(', '// Distinguishes "the platform is full');
   const run = new Function('$', 'document', 'fetch', 'location', 'sessionStorage', 'localStorage', 'prompt',
-    `${src}; return runCharacterSelect;`)($, { createElement: () => new El(), body: new El() }, fetch,
+    `${ASK}; ${src}; return runCharacterSelect;`)($, { createElement: () => new El(), body: new El() }, fetch,
     { replace: (u: string) => went.push(u), reload: () => {} }, { removeItem: (k: string) => store.delete(k) }, {}, () => null) as (h: string, t: string) => Promise<unknown>;
   const chosen: { v?: unknown } = {};
   void run('', 'tok').then((v) => { chosen.v = v; });
@@ -100,7 +101,7 @@ test('583: Play with an expired sign-in goes to the sign-in page; a server that 
     const location = { protocol: 'https:', host: 'x', set href(u: string) { went.push(u.slice(0, 12)); } };
     const fetch = async (u: string) => u.endsWith('/auth/ticket')
       ? { ok: status < 400, status, json: async () => ({ ticket: 't' }) } : { ok: true, status: 200, json: async () => ({ wsPath: '/w/v' }) };
-    const bootGame = new Function('window', 'fetch', 'location', 'launcherError', 'signInEnded', 'CapacityError', `${boot}; return bootGame;`)(
+    const bootGame = new Function('window', 'fetch', 'location', 'launcherError', 'signInEnded', 'CapacityError', `${ASK}; ${boot}; return bootGame;`)(
       {}, fetch, location, (t: string) => said.push(t), () => went.push('sign-in'), class extends Error {}) as (...a: unknown[]) => Promise<void>;
     await bootGame({ gwHttp: '', gwUrl: 'wss://x/ws', lockerToken: 'tok', account: 'a' }, '', { id: 'c-1', name: 'n' });
     return { went, said };
