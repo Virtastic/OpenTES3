@@ -8693,6 +8693,28 @@ export class WorldState {
     ask.timer.unref?.();
     return ask;
   }
+  /** OT3-126: of a trader's first-seen goods, those its record marks as restocking (never a quest or bound item). */
+  private restockingOf(items: ContainerItems, body: LTable): ContainerItems {
+    const ids = parseIdList(body.get('restocking'));
+    if (!ids?.size) return [];
+    return items.filter((i) => i.id.toLowerCase() !== GOLD && ids.has(i.id.toLowerCase())
+      && !this.questItems.has(i.id.toLowerCase()) && !this.binding?.isBound(i.id)).map((i) => ({ ...i }));
+  }
+  /** Finding 1764: the 24 h restock of a trader who walked with a player and sells from that player's pack since. Only
+   *  the restocking goods: what a player gave them stays. The purse has its own clock (purseOf). */
+  private restockPack(by: Player, v: PackOf, ref: ObjRef, pack: FollowerPack): void {
+    if (!pack.restock || pack.goldRestockAt === undefined || pack.dead !== undefined) return;
+    const nowH = absGameHours(this.cells.worldM7().time);
+    if (nowH < pack.goldRestockAt) return;
+    pack.goldRestockAt = nowH + GOLD_RESTOCK_HOURS;
+    for (const g of pack.restock) {
+      const dn = restockStock(pack.items, [g]);
+      if (dn === 0) continue;
+      pack.stateSeq += 1;
+      this.relayFollowerPack(by, v, ref.key, { ...objRefToJs(ref), delta: { itemId: g.id, dn }, stateSeq: pack.stateSeq });
+    }
+    this.followerPacks!.touch(v.owner);
+  }
   private async followerPackAnswered(cellKey: string, refKey: string, phase: string, body: LTable): Promise<boolean> {
     const e = this.followerPacks?.walkAt(cellKey, refKey, phase);
     const ask = e && this.packAsks.get(`${e.owner}|${refKey}`);
@@ -8703,8 +8725,10 @@ export class WorldState {
     this.packAsks.delete(`${e.owner}|${refKey}`);
     const gold = finite(body.get('gold'));
     if (!this.followerPacks!.row(e.owner, refKey)) {
+      const restock = gold === undefined ? [] : this.restockingOf(items, body);
       this.followerPacks!.open(e, refKey, { home: e.home, items, stateSeq: 1,
-        ...(gold !== undefined && gold >= 0 ? { gold: Math.floor(gold), goldOrigin: Math.floor(gold) } : {}) });
+        ...(gold !== undefined && gold >= 0 ? { gold: Math.floor(gold), goldOrigin: Math.floor(gold) } : {}),
+        ...(restock.length ? { restock, goldRestockAt: absGameHours(this.cells.worldM7().time) + GOLD_RESTOCK_HOURS } : {}) });
       log('info', 'world.follower_pack_seeded', { key: refKey, owner: e.owner, cellKey, stacks: items.length });
     }
     for (const w of ask.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
@@ -8919,6 +8943,7 @@ export class WorldState {
     if (packOf) {
       const pack = this.followerPacks!.row(packOf.owner, ref.key);
       if (!pack) { this.askFollowerPack(packOf, ref).waiters.push({ player, body }); return; }
+      this.restockPack(player, packOf, ref, pack);
       const purse = pack.gold === undefined ? undefined : this.purseOf(player, pack, cellKey);
       player.peer.sendEvent('ContainerState', { ...objRefToJs(ref), items: wireItems(pack.items), stateSeq: pack.stateSeq, ...(purse ? { gold: purse.gold } : {}) });
       return;
@@ -9065,13 +9090,8 @@ export class WorldState {
           // first-seen counts. Trusted on the same first-opener rule as the stock it names, and
           // intersected with it: an id the merchant was not seen holding never restocks, and a
           // quest or bound (notable) item never does, whatever the client claims.
-          const restocking = parseIdList(body.get('restocking'));
-          if (restocking?.size) {
-            const restock = items.filter((i) => i.id.toLowerCase() !== GOLD && restocking.has(i.id.toLowerCase())
-              && !this.questItems.has(i.id.toLowerCase()) && !this.binding?.isBound(i.id))
-              .map((i) => ({ ...i }));
-            if (restock.length) cont.restock = restock;
-          }
+          const restock = this.restockingOf(items, body);
+          if (restock.length) cont.restock = restock;
           // OT3-1608 (finding 138): the record's restocking LEVELLED entries (the tables'), and
           // which first-seen units each spawned: the 24h restock rolls the sold ones again.
           const lev = this.merchantLevEntries?.(cellKey, ref.key);
