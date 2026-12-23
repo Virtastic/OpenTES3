@@ -1,4 +1,4 @@
-# Where our picture and sound differ from the original by mistake (pass 333)
+# Where our picture and sound differ from the original by mistake (passes 333 and 334)
 
 OT3-1065, notes only, 2026-12-23. The records of all three retail games and all 7,481 meshes were read by script and held against our code,
 to find what a normal desktop OpenMW shows and we do not. Changes made on purpose are not faults and are not here. The first half of this search,
@@ -9,14 +9,16 @@ the names and numbers in `openmw.cfg`, is pass 332: [`names-that-must-exist.md`]
 ## The pattern: what gets lost between the server's game and the screen
 
 Online, people and creatures live in one game without a screen (the peer). What a player sees are copies: they stand and walk where the peer says, and
-their own will is switched off. So something disappears without any error message in two cases:
+their own will is switched off. So something goes wrong without any error message in four cases:
 
 1. **It was started by the will of the body**, and nobody sends it. (Gestures.)
 2. **It was decided once "for the player"**, and the peer's own player is a dummy that stands outdoors at one spot, in Seyda Neen or where the
    first player was. (Torches.)
 
-And in a third, on the way in: **what a body does to itself is taken for something done to it** by somebody else. (Ghosts.)
-Single player has none of the three.
+3. **What a body does to itself is taken for something done to it** by somebody else, on the way in. (Ghosts.)
+4. **What happened before you came is played as if it happened now.** (The dead, pass 334.)
+
+Single player has none of them.
 
 ## What was lost, and is mended
 
@@ -33,11 +35,31 @@ said tombs too; that was before I had read the mesh.
 
 **The cost of the gestures:** 0.6 to 0.9 dice rolls a frame for 40 people at 60 fps, at most 15.6 in one frame (computed). The frame time on low has not been measured.
 
+## Found in pass 334: four drafts, not merged yet
+
+All *read*, none seen in the game. Each has a test that fails without it. The four apply to `ot3-fan-hf15scen` alone or together, in any order.
+They lie in `~/opentes3-work/gfx-diffs-combined/`. All need an engine build, none a new server or peer. Nothing is drawn or computed while nothing happens.
+
+| what a player sees | who, where | mend | how to see it |
+|---|---|---|---|
+| **The dead die again.** After a page load, or on coming to a place where a friend has fought, everybody recorded dead stands for a moment, cries out and falls. For an essential person the message about their death can come again. The original shows them lying there | everybody online, wherever somebody died; not on walking back within one visit | OT3-2679, `ot3-2679-the-dead-lie-there.diff` (engine C++ and client Lua) | kill somebody, reload the page beside the body, watch the first two seconds |
+| **Summoned creatures come and go without their flash of light** | everybody online, the caster too | OT3-2680, `ot3-2680-summon-flash.diff` (client Lua) | summon a scamp, wait until it goes |
+| **A friend's potion, healing or strengthening lands unseen and unheard.** Only six effects were shown landing on others, besides the lasting glows | everybody who plays with a friend | OT3-2684, `ot3-2684-own-spell-lands.diff` (client Lua) | a friend drinks a healing potion beside you |
+| **No glow on a caster's hands, and only the first casting picture of a spell with several effects** (left over from finding 538) | friends and enemies on your screen; your own cast is right | OT3-2681, `ot3-2681-cast-hands.diff` (client Lua) | a friend casts any spell |
+
+**How a summon is recognised.** The client is only told "a creature was placed" and "a creature is gone". *Counted* in the three ESMs: the Summon effects make 19 creatures with records of
+their own. None is placed in a cell or stands in a levelled list; three are named by scripts, which only look for them. So the record alone tells. Two of the 22 settings
+(`sMagicCreature04ID`, `05ID`) name no creature.
+
+**What the drafts leave.** One that was there before you came gets no flash. When two players' quest worlds meet or part, a summon that appears or goes for that reason does flash.
+Effects shorter than about a tenth of a second (a cure, a dispel) can still be missed. A spell another player casts on a friend is not shown twice: the copy shows a landing only for a potion, food, or a spell it saw that friend cast in the last 5 seconds.
+
 ## What is left
 
 | what | who sees it | state |
 |---|---|---|
-| **A werewolf's wide view is missing** in first person: `General_Werewolf_FOV` (100) is not in `openmw.cfg`, and the function that should return it returns "1" | players who are werewolves | OT3-2665, low, after the release. Look at it first |
+| **A werewolf's wide view is missing** in first person: `General_Werewolf_FOV` (100) is in no `openmw.cfg`, so the wolf keeps the normal view. Adding the line is not enough: with it, `RenderingManager::getFieldOfView` answers 1 instead of 100 (a slip in OpenMW itself), and scripts that ask for the view get that | players who are werewolves | OT3-2665, low, after the release: the setting in both `openmw.cfg` files, and the one word in the function |
+| **The flash on a friend who leaves by Recall or Intervention** (`VFX_Summon_end`) | friends beside them | small, no ticket: they vanish, as after any door |
 | **Colour-changing meshes share one colour**: two copies of the same mesh show the state of whichever moved last | six meshes have such a colour change (counted) | OT3-1540, open |
 | **A door moved by a world script** reaches the screen after it has come to rest, as one turn; a `PlaySound` without a place is heard only by who caused it | 22 doors and gates | as designed (OT3-307); not a fault |
 
@@ -68,11 +90,20 @@ I found no new mistake that is only on low. The three above are the same on ever
 
 - **Spell effects:** all 141 name shapes that exist (cast, bolt, hit, area). **A friend who is a vampire** has the face of one: the spell is sent with the looks (`global.lua`, OT3-649).
 
+**Added by pass 334** (*read*, or *counted* where it says so):
+
+- **Other players' bodies.** Race, sex, head and hair are sent; height and weight follow from the race. Hair under a helmet is hidden by OpenMW's own rule. Every one of the ten races has its two vampire heads,
+  no body part lacks its mesh (counted). A copy of a Khajiit or Argonian has the skeleton with a tail and their feet.
+- **Werewolves.** One body, four parts, all there (counted); a friend's change of form is set on the body that stands there. Claws are the wolf's own hands.
+- **First person.** OpenMW's own code for arms, shield and weapon; ours adds only that the arms do not sink into walls (OT3-1185). Every race has its hands (counted).
+- **Spells.** Colours and particles come from the records, in flight as well. A made item's enchantment is sent before the item, so it glows in its own colour on other screens.
+- **Sun and moons.** The path of the sun and the phases are OpenMW's code; the server sets the days passed together with the hour, so all players see the same moons. Bloodmoon's red moon is each player's own (finding 728).
+- **Blood.** Type from the record, pictures from the settings.
+
 ## Not looked at yet
 
-Beast races' feet and tails; a werewolf's body; hands and weapons in first person; the colours of spell effects;
-the sun's path; the water of Mournhold's five open-air cells; textures that repeat although they were packed into a shared picture.
+The water of Mournhold's five open-air cells; textures that repeat although they were packed into a shared picture.
 
 ## The tools
 
-`~/opentes3-work/gfx-diffs-combined/tools-pass333/`: readers for ESM, NIF and KF files, and one script for each count above.
+`~/opentes3-work/gfx-diffs-combined/tools-pass333/`: readers for ESM, NIF and KF files, and one script for each count above. `tools-pass334/`: `summons.py` (who is a summon), `looks.py` (races, vampire heads, first-person hands, wolf parts, scripts that change the moon or the form).
