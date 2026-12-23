@@ -5998,6 +5998,7 @@ export class WorldState {
       // A viewer of someone else's world whose own world never held the copy (finding 066) is shown
       // the death but takes no fact of it: the death is the world owner's.
       const shownOnly: Player[] = [];
+      const spared: Player[] = [];
       // OT3-1637 (finding 163): THE COPY'S DEATH IS ITS OWNERS'. Two friends NOT in a party share one
       // phase while their facts agree (TR_MHAttack: both enabled the same 8 fabricants). Every witness
       // took the `dead` fact of A's kill while only A's tally counted it (OT3-319), so a split of the
@@ -6012,7 +6013,7 @@ export class WorldState {
         // Finding 693: in sight, or its killer. A hitter who has fallen and respawned elsewhere is neither:
         // their engine runs no OnDeath for it, so the death would only take the boss from them.
         if (!(p.id === killerId || cellsVisible(p.cellKey, cellKey))) continue;
-        if (copyOwners && !copyOwners.has(p.id)) { log('info', 'phase.copy_death_bystander', { cellKey, refKey: ref.key, name: p.name }); continue; }
+        if (copyOwners && !copyOwners.has(p.id)) { spared.push(p); log('info', 'phase.copy_death_bystander', { cellKey, refKey: ref.key, name: p.name }); continue; }
         if (notTheirs.has(p)) { shownOnly.push(p); continue; }
         // OT3-814: the hide the write queues waits for the death to be shown (set before the write).
         const shown = `${p.charId}|${cellKey}|${ref.key}`;
@@ -6022,6 +6023,9 @@ export class WorldState {
           system: false, causerCharId: p.charId, derived: true });
         if (v === 'captured') { n++; took.push(p); copyTook.add(p.id); } else this.deathShown.delete(shown);
       }
+      // Finding 1955: a friend whose own story keeps him (finding 1180) stands in the leader's world here. If he is dead in that
+      // one, they see him fall there as well: told nothing, he went on standing on their screen beside the leader.
+      shownOnly.push(...spared.filter((p) => { const world = this.viewerOf(p, cellKey); return world !== p.charId && took.some((o) => o.charId === world); }));
       if (n > 0) {
         phased = true;
         log('info', 'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId: deadRecord ?? null, chars: n, names: took.map((p) => p.name) });
