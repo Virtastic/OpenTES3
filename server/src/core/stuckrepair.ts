@@ -77,7 +77,7 @@ export const RUNS_WHILE: readonly { finding: number; script: string; quest: stri
   { finding: 1550, script: 'colonynordaxe', quest: 'co_8a', at: (i) => i === 10 },                      // writes 20
   { finding: 1550, script: 'fasteddieamulet', quest: 'ht_eddieamulet', at: (i) => i === 50 },           // writes 70
   { finding: 1550, script: 'fasteddiering', quest: 'ht_eddiering', at: (i) => i === 50 },               // writes 70
-  { finding: 1550, script: 'gaenortimer', quest: 'ms_natural', at: (i) => i === 10 },                   // writes 25
+  { finding: 1550, script: 'gaenortimer', quest: 'ms_natural', at: (i) => i >= 10 && i < 25 },         // writes 25; at 15 and 20 he has fled from a blow (1494)
   { finding: 1550, script: 'drothpost', quest: 'ms_estatesale', at: (i) => i === 70 },                  // writes 80
   { finding: 1550, script: 'glathelscript', quest: 'eb_unrequited', at: (i) => i === 80 },              // never stops
   { finding: 1550, script: 'eraldilscript', quest: 'eb_unrequited', at: (i) => i === 95 },              // never stops
@@ -87,8 +87,11 @@ export const RUNS_WHILE: readonly { finding: number; script: string; quest: stri
   { finding: 1550, script: 'movemehra', quest: 'a2_4_milogone', at: (i, a) => i === 20 && a.takenTo('mehra milo') === 'ministry of truth, holding cells' },
 ];
 
-/** Finding 1551: a quest of Hircine's dreams -> WereChangeScript's `dreamcount` once its 10 is written. */
-export const DREAMS = [['bm_ceremony2', 1], ['bm_bearhunt2', 2], ['bm_frostgiant2', 3]] as const;
+/** Finding 1551: a quest of Hircine's dreams, the stage of the dream -> WereChangeScript's `dreamcount` once it is written. */
+export const DREAMS = [['bm_ceremony2', 10, 1], ['bm_bearhunt2', 10, 2], ['bm_frostgiant2', 10, 3]] as const;
+/** Finding 1494: the last dream carries the character to the Wild Hunt. At a count of 3 the next night carries them there again. */
+export const LAST_DREAM = ['bm_wildhunt', 25, 4] as const;
+const HUNT_BEGUN = 20; // BM_WildHunt: they stand in Mortrag Glacier
 
 /** Finding 987: what Vampire_<Clan>_PC gives (each beside `set PCVampire to 1`) and Vampire_Cure_PC takes (beside -1). */
 export const VAMPIRE_COMMON = ['vampire attributes', 'vampire skills', 'vampire immunities', 'vampire sun damage', 'vampire touch'] as const;
@@ -184,7 +187,11 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
       (doc.scripts ??= []).push('werechangescript');
       out.push({ finding: 1551, what: 'started werechangescript' });
     }
-    const dreams = Math.max(0, ...DREAMS.filter(([q]) => stage(q) >= 10).map(([, n]) => n)), vars = ci(doc.scriptVars, 'werechangescript'), had = ci(vars, 'dreamcount') ?? 0;
+    const vars = ci(doc.scriptVars, 'werechangescript'), had = ci(vars, 'dreamcount') ?? 0;
+    let dreams = Math.max(0, ...DREAMS.filter(([q, i]) => stage(q) >= i).map(([, , n]) => n));
+    // Only this script writes its 25. Who came there by the Skaal's way (20) and has lost count is not sent there either.
+    const [hunt, gone, last] = LAST_DREAM;
+    if (ask(hunt).heard(gone) || (had < dreams && stage(hunt) >= HUNT_BEGUN)) dreams = last;
     if (had < dreams) {
       const mine = vars ?? ((doc.scriptVars ??= {})['werechangescript'] = { firstdream: 1 });
       mine[Object.keys(mine).find((k) => k.toLowerCase() === 'dreamcount') ?? 'dreamcount'] = dreams;

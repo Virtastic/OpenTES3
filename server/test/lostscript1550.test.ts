@@ -7,10 +7,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { DREAMS, RUNS_WHILE, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
+import { DREAMS, LAST_DREAM, RUNS_WHILE, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { MW } from './esmfacts';
-import { newWorld, nextMove, parse, play, rng } from './scriptplay';
+import { frame, newWorld, nextMove, parse, play, rng } from './scriptplay';
 // @ts-expect-error plain JS tool, no types
 import * as esm from '../tools/esm-reader.mjs';
 
@@ -40,6 +40,9 @@ test('finding 1550: a stage whose script was lost gets it back, and nobody else 
   assert.deepEqual(started({ journal: { a2_4_milogone: 20 }, facts: at('holamayan monastery') }), []);
   assert.deepEqual(started({ journal: { a2_4_milogone: 20 }, facts: { [LIBRARY]: { [MEHRA]: { t: 'dead' } } } }), []);
   assert.deepEqual(started({ journal: { co_12: 10, co_12a: 0 } }), ['colonyassassin']);
+  // Finding 1494: Gaenor vanishes when he is attacked (15, 20), and he comes back by the timer of stage 10 (25).
+  for (const at of [10, 15, 20]) assert.deepEqual(started({ journal: { ms_natural: at } }), ['gaenortimer'], `MS_Natural ${at}`);
+  assert.deepEqual(started({ journal: { ms_natural: 40 } }), [], 'he was killed at the first blow');
 });
 
 test('finding 1551: a werewolf whose dream was lost dreams on', () => {
@@ -56,6 +59,48 @@ test('finding 1551: a werewolf whose dream was lost dreams on', () => {
   })) { const d = structuredClone(doc); assert.deepEqual([repairStuck(T, d, 1), d], [[], doc], why); }
 });
 
+test('finding 1494: a werewolf who has been taken to the Wild Hunt is not taken there again by the repair', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
+  let text = '';
+  for (const r of readRecords(join(MW!, 'Bloodmoon.esm'))) if (r.type === 'SCPT' && zstr(sub(r, 'SCHD')!.subarray(0, 32)).toLowerCase() === 'werechangescript') text = zstr(sub(r, 'SCTX'));
+  const s = parse('werechangescript', text);
+  /** The next night of this record after a login: is the character carried to the glacier, away from wherever they are? */
+  const taken = (doc: PlayerDoc): boolean => {
+    const d = structuredClone(doc);
+    repairStuck(T, d, 1);
+    assert.deepEqual(repairStuck(T, structuredClone(d), 1), [], 'once');
+    return night(d);
+  };
+  const night = (d: PlayerDoc): boolean => {
+    const w = newWorld(Object.entries(d.globals ?? {}).map(([k, v]) => [k.toLowerCase(), v])), own = new Map(Object.entries(d.scriptVars?.['werechangescript'] ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+    for (const [q, i] of Object.entries(d.journal ?? {})) w.journal.set(q.toLowerCase(), i);
+    w.globals.set('gamehour', 22);
+    for (let i = 0; i < 40; i++) frame(s, own, w);
+    return w.log.some((l) => /positioncell/i.test(l));
+  };
+  const wolf = (journal: Record<string, number>, dreamcount?: number, journalLog?: PlayerDoc['journalLog']): PlayerDoc => ({ globals: { pcwerewolf: 1 }, scripts: ['werechangescript'], journalLog,
+    journal: { bm_skaalattack: 100, bm_ceremony2: 100, bm_bearhunt2: 100, ...journal }, scriptVars: { werechangescript: { firstdream: 1, ...(dreamcount === undefined ? {} : { dreamcount }) } } });
+  assert.equal(taken(wolf({ bm_frostgiant2: 100 }, 3)), true, 'the night of the last dream');
+  assert.equal(taken(wolf({ bm_frostgiant2: 100, bm_wildhunt: 15 }, 3)), true, 'Korst has a plan, and nobody has slept yet: as in the original');
+  // Every dream, its count lost altogether or in part, and the hunt not begun, open, just over and long over.
+  const dreams: [number, Record<string, number>][] = [[1, { bm_ceremony2: 10 }], [1, { bm_ceremony2: 50 }], [1, { bm_ceremony2: 100 }], [2, { bm_bearhunt2: 10 }], [2, { bm_bearhunt2: 50 }],
+    [2, { bm_bearhunt2: 100 }], [3, { bm_frostgiant2: 10 }], [3, { bm_frostgiant2: 70 }], [3, { bm_frostgiant2: 100 }]];
+  const before = (n: number): Record<string, number> => ({ bm_skaalattack: 100, ...(n > 1 ? { bm_ceremony2: 100 } : {}), ...(n > 2 ? { bm_bearhunt2: 100 } : {}) });
+  const log25: PlayerDoc['journalLog'] = [{ q: 'BM_WildHunt', i: 25, d: 1, m: 1, dm: 1 }];
+  const wrong: string[] = [];
+  let n = 0;
+  for (const [count, own] of dreams) for (const hunt of [undefined, 10, 15, 20, 25, 30, 82, 85, 92, 100]) for (const log of hunt !== undefined && hunt >= 25 ? [undefined, log25] : [undefined]) {
+    const journal = { ...before(count), ...own, ...(hunt === undefined ? {} : { bm_wildhunt: hunt }) }, begun = hunt !== undefined && hunt >= 20;
+    const doc = (scriptVars: PlayerDoc['scriptVars'], scripts = ['werechangescript']): PlayerDoc => ({ globals: { pcwerewolf: 1 }, scripts, journal, scriptVars, journalLog: log });
+    const lost: [string, PlayerDoc][] = [['no memory', doc(undefined)], ['neither script nor memory', doc(undefined, [])], ['no count', doc({ werechangescript: { firstdream: 1 } })],
+      ...[...Array(count).keys()].map((had): [string, PlayerDoc] => [`count ${had}`, doc({ werechangescript: { firstdream: 1, dreamcount: had } })]),
+      ...(log || hunt === 25 ? [['count 3, the last one lost', doc({ werechangescript: { firstdream: 1, dreamcount: 3 } })] as [string, PlayerDoc]] : [])];
+    const should = !begun && night(doc({ werechangescript: { firstdream: 1, dreamcount: count } }));
+    for (const [why, d] of lost) { n++; if (taken(d) !== should) wrong.push(`${JSON.stringify(own)}, hunt ${hunt}${log ? ', 25 in the log' : ''}, ${why}: ${should ? 'not taken' : 'taken'}`); }
+  }
+  assert.ok(n > 300);
+  assert.deepEqual(wrong.slice(0, 10), []);
+});
+
 test('finding 1550 on the retail files: every line that writes the stage starts the script, and it does not stop while the stage stands', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
   const scripts = new Map<string, string>(), lines: string[] = [];
   for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) {
@@ -68,7 +113,7 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
     const ask = (g: (n: string) => number, heard: number, stage: (q: string) => number = () => 0): Asked => ({ global: g, stage, heard: (i) => i === heard, takenTo: () => PRISON });
     const stages = [...Array(400).keys()].filter((i) => r.at(i, ask(() => 0, i)));
     // Where a rule holds beyond the stage that starts it, that stage is the one it asks to have been heard.
-    const starts = r.script === 'bonescript' ? [20] : r.script === 'sleepers' ? [1] : r.script === 'karrodmovement' ? [20] : stages;
+    const starts = r.script === 'bonescript' ? [20] : r.script === 'gaenortimer' ? [10] : r.script === 'sleepers' ? [1] : r.script === 'karrodmovement' ? [20] : stages;
     for (const stage of starts) {
       const by = lines.filter((l) => new RegExp(`^\\s*journal[\\s,]+"?${r.quest}"?[\\s,]+${stage}\\s*$`, 'm').test(l));
       if (by.length === 0 || !by.every((l) => new RegExp(`^\\s*startscript[\\s,]+"?${r.script}"?\\s*$`, 'm').test(l))) wrong.push(`${r.quest} ${stage}: a line that does not start ${r.script}`);
@@ -95,10 +140,11 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
   assert.ok(!all.some((x) => /stopscript[\s,]+"?werechangescript/.test(x)));
   assert.match(scripts.get('werecheckscript')!.toLowerCase(), /startscript werechangescript\s+set pcwerewolf to 1/);
   const dream = scripts.get('werechangescript')!.toLowerCase().replace(/;.*$/gm, '');
-  for (const [q, n] of DREAMS) {
-    const after = [...dream.matchAll(new RegExp(`journal ${q} 10\\s+set dreamcount to (\\d)`, 'g'))].map((m) => Number(m[1]));
+  assert.equal(all.filter((x) => /journal[\s,]+"?bm_wildhunt"?[\s,]+25\b/.test(x)).length, 2, 'this script and WereChange2Script, which nobody starts');
+  for (const [q, at, n] of [...DREAMS, LAST_DREAM]) {
+    const after = [...dream.matchAll(new RegExp(`journal ${q} ${at}\\s+(?:(?:player|startscript)[^\\r\\n]*\\s+)*set dreamcount to (\\d)`, 'g'))].map((m) => Number(m[1]));
     assert.ok(after.length > 0 && after.every((x) => x === n), q);
-    assert.equal(after.length, dream.match(new RegExp(`journal ${q} 10\\b`, 'g'))!.length);
+    assert.equal(after.length, dream.match(new RegExp(`journal ${q} ${at}\\b`, 'g'))!.length);
   }
   assert.match(scripts.get('movemehra')!.toLowerCase(), /== 20 \)[\s\S]*cellchanged == 1[\s\S]*"mehra milo"->positioncell[^\r\n]*"holamayan monastery"\s*stopscript movemehra/);
 });

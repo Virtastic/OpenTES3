@@ -14,7 +14,7 @@
 | HH, HR and HT_Stronghold 50, 90, 170, 270 (and `Stronghold` not past it) | the twelve builders |
 | CO_Estate 40; CO_4 50, 60, 70; CO_9 10; CO_11 60, 70 before the colony is at 20 | the estate, the service, Carnius on the road, the guards |
 | CO_12 10 or CO_12a 10; CO_13a 20; CO_8a 10 | the two assassins, the Nords' gear, the axe |
-| HT_EddieAmulet 50, HT_EddieRing 50, MS_Natural 10, MS_EstateSale 70 | Fast Eddie, Gaenor, the dagger |
+| HT_EddieAmulet 50, HT_EddieRing 50, MS_Natural 10 to 24 (1494), MS_EstateSale 70 | Fast Eddie, Gaenor, the dagger |
 | EB_Unrequited 80, 95; EB_Bone from 20 on | Glathel, Eraldil, Jeanne's ghost |
 | A1_2_AntabolisInformant 1 in the journal | the dreams of the Sixth House |
 | A2_4_MiloGone 20 with Mehra Milo still in the prison | her way to Holamayan |
