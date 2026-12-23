@@ -1,5 +1,7 @@
 #include "aicombat.hpp"
 
+#include <cstring>
+
 #include <components/detournavigator/navigatorutils.hpp>
 #include <components/esm3/aisequence.hpp>
 #include <components/misc/coordinateconverter.hpp>
@@ -327,7 +329,15 @@ namespace MWMechanics
             mPathFinder.buildPath(actor, vActorPos, vTargetPos, pathGridGraph, agentBounds, navigatorFlags, areaCosts,
                 storage.mAttackRange, PathType::Full);
 
-            if (!mPathFinder.isPathConstructed())
+            // Finding 1750: straight on for want of a navmesh. On the sim peer pathTo lays that leg itself, up to
+            // the first cliff (finding 144); laid here it would lead over the edge.
+            if (MWMP::isSimPeer() && mPathFinder.isPathConstructed()
+                && std::strcmp(mPathFinder.getLastPathSource(), "straight") == 0)
+            {
+                mPathFinder.clearPath();
+                storage.mUseCustomDestination = false;
+            }
+            else if (!mPathFinder.isPathConstructed())
             {
                 // If there is no path, try to find a point on a line from the actor position to target projected
                 // on navmesh to attack the target from there.

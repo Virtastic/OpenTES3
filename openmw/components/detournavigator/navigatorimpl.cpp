@@ -45,6 +45,11 @@ namespace DetourNavigator
         mNavMeshManager.setSimAnchorGrids(std::move(grids));
     }
 
+    void NavigatorImpl::setSimPlayers(const std::vector<osg::Vec3f>& positions)
+    {
+        mNavMeshManager.setSimPlayers(positions);
+    }
+
     void NavigatorImpl::setBuilding(bool building)
     {
         if (mBuilding == building)
@@ -197,6 +202,11 @@ namespace DetourNavigator
         return mNavMeshManager.hasPendingTiles(agentBounds, start, end);
     }
 
+    bool NavigatorImpl::hasTile(const AgentBounds& agentBounds, const osg::Vec3f& position) const
+    {
+        return mNavMeshManager.hasTile(agentBounds, position);
+    }
+
     std::map<AgentBounds, SharedNavMeshCacheItem> NavigatorImpl::getNavMeshes() const
     {
         return mNavMeshManager.getNavMeshes();
@@ -248,7 +258,6 @@ namespace DetourNavigator
 
     float NavigatorImpl::getMaxNavmeshAreaRealRadius() const
     {
-        const auto& settings = getSettings();
-        return getRealTileSize(settings.mRecast) * getMaxNavmeshAreaRadius(settings);
+        return getRealTileSize(getSettings().mRecast) * mNavMeshManager.getAreaRadius();
     }
 }

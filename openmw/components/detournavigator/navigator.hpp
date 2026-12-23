@@ -103,6 +103,10 @@ namespace DetourNavigator
         // is single-player behaviour. Default no-op so the stub and single player are untouched.
         virtual void setSimAnchorGrids(std::vector<CellGridBounds> /*grids*/) {}
 
+        // MP (finding 1750): where the players stand that the sim peer plays for. The tiles go round them,
+        // not round its own body. An empty list is single-player behaviour. Takes effect on the next update.
+        virtual void setSimPlayers(const std::vector<osg::Vec3f>& /*positions*/) {}
+
         // MP (finding 1040): whether anybody plans paths in the place about to be loaded. Off, nothing
         // that is added is taken and no tile is built; what was added before is still removed. Call it
         // between unloading the old cells and updateBounds for the new ones. On by default; a no-op
@@ -208,6 +212,12 @@ namespace DetourNavigator
         {
             return false;
         }
+
+        /**
+         * @brief hasTile tells whether the navmesh of agentBounds has been built at position (real coordinates),
+         * be it that there is nothing to walk on. Where it has not, no plan says nothing about the ground.
+         */
+        virtual bool hasTile(const AgentBounds& /*agentBounds*/, const osg::Vec3f& /*position*/) const { return true; }
 
         /**
          * @brief getNavMeshes returns all current navmeshes

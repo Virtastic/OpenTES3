@@ -17,6 +17,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/navrooms.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "../mwphysics/raycasting.hpp"
@@ -468,6 +469,9 @@ namespace MWMechanics
         {
             mPath.push_back(endPoint);
             mLastSource = "straight";
+            // Finding 1750: planned again as soon as the tiles on the way are there (doesPathNeedRecalc).
+            mProvisional = MWBase::Environment::get().getWorld()->getNavigator()->hasPendingTiles(
+                agentBounds, startPoint, endPoint);
         }
         if (mPath.empty())
             mLastSource = "none";
@@ -483,8 +487,23 @@ namespace MWMechanics
     {
         const MWBase::World& world = *MWBase::Environment::get().getWorld();
         const DetourNavigator::Navigator& navigator = *world.getNavigator();
+        // Finding 1751: a room the sim peer only holds is not in the navmesh. What the mesh has at these
+        // coordinates is the outdoors.
+        const MWWorld::CellStore* const cell = actor.getCell();
+        if (!MWMP::inNavmesh(MWMP::isSimPeer(), cell->getCell()->isExterior(), cell))
+            return DetourNavigator::Status::NavMeshNotFound;
+
         const DetourNavigator::Status status = DetourNavigator::findPath(
             navigator, agentBounds, startPoint, endPoint, flags, areaCosts, endTolerance, checkpoints, out);
+
+        // Finding 1750: no polygon because no tile is there (yet, or no share of the tiles reaches this far) says
+        // nothing about the ground. That is no navmesh: the path grid, or straight on where the cell has none, as
+        // in the original. Taken for "no way" it made every walker in the wilds, where most cells have no grid,
+        // cry out and run from whoever it had just attacked.
+        if ((status == DetourNavigator::Status::StartPolygonNotFound
+                || status == DetourNavigator::Status::EndPolygonNotFound)
+            && !(navigator.hasTile(agentBounds, startPoint) && navigator.hasTile(agentBounds, endPoint)))
+            return DetourNavigator::Status::NavMeshNotFound;
 
         if (pathType == PathType::Partial && status == DetourNavigator::Status::PartialPath)
             return DetourNavigator::Status::Success;

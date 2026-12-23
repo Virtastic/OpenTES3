@@ -278,6 +278,11 @@ export function buildPeerSettings(opts: { meshCleanup?: boolean; meshCollisionFi
     'enabled = false',
     '[Navigator]',
     'max nav mesh tiles cache size = 268435456',
+    // Finding 1750: the tiles a navmesh can hold, shared by everybody who is outdoors. The two go together: tile and
+    // polygon share 22 bits. 1024 x 4096 is one player's circle in single player; 2048 x 2048 is two such circles, or
+    // eight of 3,700 u. The busiest tile of a real navmesh.db (833 tiles about Seyda Neen) has 85 polygons.
+    'max polygons per tile = 2048',
+    'max tiles number = 2048',
     // PHYSICS ON THE MAIN THREAD, deliberately (#267 had moved it off for parallelism). Async
     // physics lands a body's move one frame AFTER the frame whose scripts read its position,
     // so every avatar pose the peer streams was one frame (50 ms at the 20 fps cap) behind the

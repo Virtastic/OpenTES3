@@ -16588,7 +16588,8 @@ do
     fn:find('mNavigator->removeObject(id, nullptr)', 1, true) ~= nil and fn:find('mNavigator->addObject(id,', 1, true) ~= nil
     and fn:find('wasTagged = object != nullptr && object->isPhased();', 1, true) ~= nil
     and fn:find('wasTagged == mask.any()', 1, true) ~= nil
-    and fn:find('if (mask.any())\n            mNavigator->removeObject(id, nullptr);\n        else\n            mNavigator->addObject(id,', 1, true) ~= nil)
+    and fn:find('if (mask.any())\n            mNavigator->removeObject(id, nullptr);\n        else if (MWMP::inNavmesh(MWMP::isSimPeer(), ptr.getCell()->getCell()->isExterior(), ptr.getCell()))', 1, true) ~= nil
+    and fn:find('mNavigator->addObject(id,', 1, true) ~= nil) -- (a held room is not in it: finding 1751)
   check('shots fly in their caster\'s phase', pc:find('phasesCollide(mCaster, proxy)', 1, true) ~= nil)
 end
 

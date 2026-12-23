@@ -97,6 +97,7 @@
 #include "../mwmp/nearestmarker.hpp"
 #include "../mwmp/bootroom.hpp"
 #include "../mwmp/hazard.hpp"
+#include "../mwmp/navrooms.hpp"
 #include "../mwmp/placespot.hpp"
 #include "../mwmp/onewayroom.hpp"
 #include "../mwmp/puppets.hpp"
@@ -2912,7 +2913,7 @@ namespace MWWorld
         const DetourNavigator::ObjectId id(object);
         if (mask.any())
             mNavigator->removeObject(id, nullptr);
-        else
+        else if (MWMP::inNavmesh(MWMP::isSimPeer(), ptr.getCell()->getCell()->isExterior(), ptr.getCell())) // finding 1751
             mNavigator->addObject(id,
                 DetourNavigator::ObjectShapes(object->getShapeInstance(),
                     DetourNavigator::ObjectTransform{ ptr.getRefData().getPosition(), ptr.getCellRef().getScale() }),

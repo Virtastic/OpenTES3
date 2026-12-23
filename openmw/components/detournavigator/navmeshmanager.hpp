@@ -33,6 +33,15 @@ namespace DetourNavigator
         // holds loaded. Takes effect on the next updateBounds/update. Empty in single player.
         void setSimAnchorGrids(std::vector<CellGridBounds> grids);
 
+        // Finding 1750: where the players stand whose surroundings get the tiles. Empty in single player.
+        void setSimPlayers(const std::vector<osg::Vec3f>& positions);
+
+        // How far from its middle the area with tiles reaches, in tiles: smaller while many places share them.
+        float getAreaRadius() const;
+
+        // Whether the tile under position (real coordinates) is built, or known to have no ground to walk on.
+        bool hasTile(const AgentBounds& agentBounds, const osg::Vec3f& position) const;
+
         bool addObject(const ObjectId id, const CollisionShape& shape, const btTransform& transform,
             const AreaType areaType, const UpdateGuard* guard);
 
@@ -80,8 +89,7 @@ namespace DetourNavigator
         ESM::RefId mWorldspace;
         std::optional<CellGridBounds> mCellGridBounds;
         std::vector<CellGridBounds> mSimAnchorGrids;
-        std::vector<TilesPositionsRange> mSimAnchorRanges;
-        std::vector<TilePosition> mSimAnchorTiles;
+        std::shared_ptr<const SimTileShare> mSimTileShare = std::make_shared<const SimTileShare>();
         TileCachedRecastMeshManager mRecastMeshManager;
         OffMeshConnectionsManager mOffMeshConnectionsManager;
         AsyncNavMeshUpdater mAsyncNavMeshUpdater;

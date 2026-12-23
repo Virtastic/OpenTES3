@@ -59,6 +59,7 @@
 #include "../mwmp/clientnavmesh.hpp"
 #include "../mwmp/gridloadcells.hpp"
 #include "../mwmp/levelledprefetch.hpp"
+#include "../mwmp/navrooms.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/scriptplaces.hpp"
@@ -294,6 +295,8 @@ namespace
         float& lowestPoint, bool isInterior, DetourNavigator::Navigator& navigator,
         const DetourNavigator::UpdateGuard* navigatorUpdateGuard = nullptr)
     {
+        const MWWorld::CellStore* const cell = ptr.getCell();
+        const bool inNavmesh = MWMP::inNavmesh(MWMP::isSimPeer(), cell->getCell()->isExterior(), cell); // finding 1751
         if (const auto object = physics.getObject(ptr))
         {
             // Find the lowest point of this collision object in world space from its AABB if interior
@@ -309,6 +312,9 @@ namespace
 
             const DetourNavigator::ObjectTransform objectTransform{ ptr.getRefData().getPosition(),
                 ptr.getCellRef().getScale() };
+
+            if (!inNavmesh)
+                return;
 
             if (ptr.getClass().isDoor() && !ptr.getCellRef().getTeleport())
             {
@@ -746,7 +752,10 @@ namespace MWWorld
             mPhysics->removeHeightField(cellX, cellY);
         }
 
-        if (cell->getCell()->hasWater())
+        // Finding 1751: what is not in the navmesh is not taken out of it: every room without a place on the map
+        // has the water of cell 0,0 for its own.
+        const bool inNavmesh = MWMP::inNavmesh(MWMP::isSimPeer(), cell->getCell()->isExterior(), cell);
+        if (cell->getCell()->hasWater() && inNavmesh)
             mNavigator.removeWater(osg::Vec2i(cellX, cellY), navigatorUpdateGuard);
 
         ESM::visit(ESM::VisitOverload{
@@ -910,8 +919,11 @@ namespace MWWorld
             }
         }
 
+        const bool inNavmesh = MWMP::inNavmesh(MWMP::isSimPeer(), cellVariant.isExterior(), &cell); // finding 1751
         ESM::visit(ESM::VisitOverload{
                        [&](const ESM::Cell& c) {
+                           if (!inNavmesh)
+                               return;
                            if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(c))
                                mNavigator.addPathgrid(c, *pathgrid);
                        },
@@ -946,7 +958,7 @@ namespace MWWorld
                     mNavigator.addWater(
                         osg::Vec2i(cellX, cellY), ESM::Land::REAL_SIZE, waterLevel, navigatorUpdateGuard);
             }
-            else
+            else if (inNavmesh)
             {
                 mNavigator.addWater(
                     osg::Vec2i(cellX, cellY), std::numeric_limits<int>::max(), waterLevel, navigatorUpdateGuard);
@@ -1054,6 +1066,10 @@ namespace MWWorld
         // checks, and a stale anchor position is the one thing that reintroduces frozen NPCs.
         // Idle anchors are deliberately NOT here (OT3-288): nobody is near them to see a tick.
         mSimAnchorGrid.assign(anchors);
+        // Finding 1750: the navmesh goes with the players too. Outdoors only: in a room of its own the peer's
+        // body has the mesh to itself (changeToInteriorCell).
+        if (mCurrentCell != nullptr && mCurrentCell->getCell()->isExterior())
+            mNavigator.setSimPlayers(anchors);
 
         // Grid work is gated on the DERIVED cell-coordinate set: positions change every
         // resend (players move), and rebuilding the cell grid every 5 s for no reason is
@@ -1229,14 +1245,14 @@ namespace MWWorld
         anchorGrids.reserve(mSimAnchors.size());
         for (const osg::Vec2i& a : mSimAnchors)
         {
-            // The navmesh tile pool is split evenly between the player and the anchors
-            // (shouldAddTile, backlog 483): an anchor on the player's own cell would draw the
-            // same circle twice and halve everyone's share for nothing.
+            // The player's own range covers it already.
             if (a == cellGridBounds.mCenter)
                 continue;
             anchorGrids.push_back({ .mCenter = a, .mHalfSize = halfGridSize });
         }
         mNavigator.setSimAnchorGrids(std::move(anchorGrids));
+        mNavigator.setSimPlayers(mSimAnchorGrid.positions());
+        MWMP::navigatedRoom() = nullptr; // finding 1751, and as below: what was loaded is out by now
         mNavigator.setBuilding(MWMP::plansPaths(MWMP::isClient(), true, {})); // finding 1040
 
         mNavigator.updateBounds(playerCellIndex.mWorldspace, cellGridBounds, pos, navigatorUpdateGuard.get());
@@ -1640,6 +1656,8 @@ namespace MWWorld
         // The anchor grids are exterior cells of the worldspace just left; carrying them into an
         // interior's navmesh would build tiles at exterior coordinates nobody stands on (479).
         mNavigator.setSimAnchorGrids({});
+        mNavigator.setSimPlayers({});
+        MWMP::navigatedRoom() = &cell; // finding 1751
         mNavigator.setBuilding(
             MWMP::plansPaths(MWMP::isClient(), cell.getCell()->isExterior(), cell.getCell()->getNameId())); // finding 1040
         mNavigator.updateBounds(

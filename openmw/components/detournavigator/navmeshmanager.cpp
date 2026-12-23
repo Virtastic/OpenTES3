@@ -124,29 +124,59 @@ namespace DetourNavigator
         mPlayerTile.reset();
     }
 
+    void NavMeshManager::setSimPlayers(const std::vector<osg::Vec3f>& positions)
+    {
+        std::vector<SimTile> players;
+        players.reserve(positions.size());
+        for (const osg::Vec3f& position : positions)
+        {
+            // From the network: a place that is no place gets no tiles (and must not overflow the int).
+            if (!(std::abs(position.x()) < 1e7f && std::abs(position.y()) < 1e7f))
+                continue;
+            const TilePosition tile = toNavMeshTilePosition(mSettings.mRecast, position);
+            players.push_back(SimTile{ tile.x(), tile.y() });
+        }
+        std::vector<SimTile> centres = SimTileShare::place(mSimTileShare->centres(), players);
+        if (centres == mSimTileShare->centres())
+            return;
+        mSimTileShare = std::make_shared<const SimTileShare>(std::move(centres), mSettings.mMaxTilesNumber);
+        mPlayerTile.reset(); // as above
+    }
+
+    float NavMeshManager::getAreaRadius() const
+    {
+        if (mSimTileShare->active())
+            return std::max(1.f, std::floor(mSimTileShare->radius()) - 1);
+        return getMaxNavmeshAreaRadius(mSettings);
+    }
+
+    bool NavMeshManager::hasTile(const AgentBounds& agentBounds, const osg::Vec3f& position) const
+    {
+        const SharedNavMeshCacheItem cached = getCached(agentBounds);
+        if (cached == nullptr)
+            return false;
+        const TilePosition tile = toNavMeshTilePosition(mSettings.mRecast, position);
+        {
+            const auto locked = cached->lockConst();
+            if (getTile(locked->getImpl(), tile) != nullptr)
+                return true;
+            if (!locked->isEmptyTile(tile))
+                return false;
+        }
+        // Empty is also what a tile is called whose cell was not loaded when it was looked at: wait for the next look.
+        return !mAsyncNavMeshUpdater.hasPendingTiles(agentBounds, tile, tile);
+    }
+
     // The range the recast mesh manager tracks and the navmesh is built for: the vanilla
-    // player-centred range, widened to enclose every sim anchor's grid (backlog 479). The anchor
-    // grids are also kept separately, because a bounding rectangle over anchors far apart covers
-    // cells nobody loaded, and update() must not post jobs for those.
+    // player-centred range, widened to enclose every sim anchor's grid (backlog 479). A bounding
+    // rectangle over anchors far apart covers cells nobody loaded: update() posts no jobs for those.
     TilesPositionsRange NavMeshManager::setRange(const TilePosition& playerTile, const UpdateGuard* guard)
     {
         const TilesPositionsRange playerRange
             = makeRange(mSettings, mWorldspace, mCellGridBounds, mMaxRadius, playerTile);
         TilesPositionsRange range = playerRange;
-        mSimAnchorRanges.clear();
-        mSimAnchorTiles.clear();
         for (const CellGridBounds& grid : mSimAnchorGrids)
-        {
-            const TilesPositionsRange gridRange = makeCellGridRange(mSettings.mRecast, mWorldspace, grid);
-            mSimAnchorRanges.push_back(gridRange);
-            // The grid's centre tile is the anchor's centre for the distance gate. A tile is
-            // 435 u and a cell 18.8 tiles, so a 3x3 grid is 56 tiles across and no gate covers
-            // it whole: the per-centre circle (shouldAddTile, backlog 483: 1024 / centres tiles,
-            // radius 12.8 tiles = 5556 u with two centres) is drawn from the middle of the
-            // anchored CELL, which it covers with a margin into the neighbours.
-            mSimAnchorTiles.push_back((gridRange.mBegin + gridRange.mEnd) / 2);
-            range = getUnion(range, gridRange);
-        }
+            range = getUnion(range, makeCellGridRange(mSettings.mRecast, mWorldspace, grid));
         mRecastMeshManager.setRange(range, guard);
         return playerRange;
     }
@@ -243,9 +273,9 @@ namespace DetourNavigator
         const TilesPositionsRange playerRange = setRange(playerTile, guard);
         const auto changedTiles = mRecastMeshManager.takeChangedTiles(guard);
         const TilesPositionsRange range = mRecastMeshManager.getLimitedObjectsRange();
-        // The worker threads gate on the same anchor list this update() posts by; without it they
-        // would drop every far anchor's job as "too far from player" the moment it was popped.
-        mAsyncNavMeshUpdater.setSimAnchorTiles(mSimAnchorTiles);
+        // The worker threads gate on the same tiles this update() posts by; without it they would
+        // drop every far player's job as "too far from player" the moment it was popped.
+        mAsyncNavMeshUpdater.setSimTileShare(mSimTileShare);
         for (const auto& [agentBounds, cached] : mCache)
             update(agentBounds, playerTile, playerRange, range, cached, changedTiles);
     }
@@ -257,7 +287,7 @@ namespace DetourNavigator
         std::map<osg::Vec2i, ChangeType> tilesToPost;
         const int maxTiles = mSettings.mMaxTilesNumber;
         for (const auto& [k, v] : changedTiles)
-            if (shouldAddTile(k, playerTile, maxTiles, mSimAnchorTiles))
+            if (shouldAddTile(k, playerTile, maxTiles, *mSimTileShare))
                 tilesToPost.emplace(k, v);
         {
             const auto locked = cached->lockConst();
@@ -265,23 +295,26 @@ namespace DetourNavigator
             const auto visit = [&](const TilePosition& tile) {
                 if (changedTiles.find(tile) != changedTiles.end() || locked->isEmptyTile(tile))
                     return;
-                const bool shouldAdd = shouldAddTile(tile, playerTile, maxTiles, mSimAnchorTiles);
+                const bool shouldAdd = shouldAddTile(tile, playerTile, maxTiles, *mSimTileShare);
                 const bool presentInNavMesh = navMesh.getTileAt(tile.x(), tile.y(), 0) != nullptr;
                 if (shouldAdd && !presentInNavMesh)
                     tilesToPost.emplace(tile, ChangeType::add);
                 else if (!shouldAdd && presentInNavMesh)
                     tilesToPost.emplace(tile, ChangeType::remove);
             };
-            // `range` is the recast manager's (bounding) range clipped to where objects exist;
-            // walk only the player's part of it and each anchor grid's part, never the empty
-            // span between two far anchors (backlog 479). With no anchors playerRange already
-            // encloses `range`, so this is the vanilla single walk. tilesToPost is a map, so a
-            // tile two grids share is posted once.
-            getTilesPositions(getIntersection(playerRange, range), visit);
-            for (const TilesPositionsRange& anchorRange : mSimAnchorRanges)
-                getTilesPositions(getIntersection(anchorRange, range), visit);
+            // `range` is the recast manager's (bounding) range clipped to where objects exist. With
+            // players to serve, look at their tiles and nothing else (finding 1750): this runs for
+            // every body size each time a door moves, and it used to look at every tile of every
+            // occupied 3x3 (3136 each) and at every place for each of them.
+            if (mSimTileShare->active())
+                mSimTileShare->forEach([&](int x, int y) {
+                    if (isInTilesPositionsRange(range, TilePosition(x, y)))
+                        visit(TilePosition(x, y));
+                });
+            else
+                getTilesPositions(getIntersection(playerRange, range), visit);
             locked->forEachTilePosition([&](const TilePosition& tile) {
-                if (!shouldAddTile(tile, playerTile, maxTiles, mSimAnchorTiles))
+                if (!shouldAddTile(tile, playerTile, maxTiles, *mSimTileShare))
                     tilesToPost.emplace(tile, ChangeType::remove);
             });
         }

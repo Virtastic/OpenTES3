@@ -183,12 +183,12 @@ namespace DetourNavigator
         return result;
     }
 
-    void SpatialJobQueue::update(TilePosition playerTile, int maxTiles, std::span<const TilePosition> simAnchorTiles,
+    void SpatialJobQueue::update(TilePosition playerTile, int maxTiles, const SimTileShare& share,
         std::vector<JobIt>& removing)
     {
         for (auto it = mValues.begin(); it != mValues.end();)
         {
-            if (shouldAddTile(it->first, playerTile, maxTiles, simAnchorTiles))
+            if (shouldAddTile(it->first, playerTile, maxTiles, share))
             {
                 ++it;
                 continue;
@@ -256,17 +256,17 @@ namespace DetourNavigator
         return result;
     }
 
-    void JobQueue::update(TilePosition playerTile, int maxTiles, std::span<const TilePosition> simAnchorTiles,
+    void JobQueue::update(TilePosition playerTile, int maxTiles, const SimTileShare& share,
         std::chrono::steady_clock::time_point now)
     {
-        mUpdating.update(playerTile, maxTiles, simAnchorTiles, mRemoving);
+        mUpdating.update(playerTile, maxTiles, share, mRemoving);
 
         while (!mDelayed.empty() && mDelayed.front()->mProcessTime <= now)
         {
             const JobIt job = mDelayed.front();
             mDelayed.pop_front();
 
-            if (shouldAddTile(job->mChangedTile, playerTile, maxTiles, simAnchorTiles))
+            if (shouldAddTile(job->mChangedTile, playerTile, maxTiles, share))
             {
                 mUpdating.push(job);
             }
@@ -284,6 +284,7 @@ namespace DetourNavigator
         , mRecastMeshManager(recastMeshManager)
         , mOffMeshConnectionsManager(offMeshConnectionsManager)
         , mShouldStop()
+        , mSimTileShare(std::make_shared<const SimTileShare>())
         , mNavMeshTilesCache(settings.mMaxNavMeshTilesCacheSize)
         , mDbWorker(makeDbWorker(*this, std::move(db), mSettings))
     {
@@ -314,8 +315,8 @@ namespace DetourNavigator
         if (playerTileChanged)
         {
             Log(Debug::Debug) << "Player tile has been changed to " << playerTile;
-            const std::vector<TilePosition> simAnchorTiles = *mSimAnchorTiles.lockConst();
-            mWaiting.update(playerTile, mSettings.get().mMaxTilesNumber, simAnchorTiles);
+            const std::shared_ptr<const SimTileShare> share = *mSimTileShare.lockConst();
+            mWaiting.update(playerTile, mSettings.get().mMaxTilesNumber, *share);
         }
 
         for (const auto& [changedTile, changeType] : changedTiles)
@@ -354,12 +355,12 @@ namespace DetourNavigator
             mDbWorker->update(playerTile);
     }
 
-    void AsyncNavMeshUpdater::setSimAnchorTiles(std::vector<TilePosition> tiles)
+    void AsyncNavMeshUpdater::setSimTileShare(std::shared_ptr<const SimTileShare> share)
     {
-        // Only stored here; NavMeshManager::update posts the adds/removes the new list implies,
+        // Only stored here; NavMeshManager::update posts the adds/removes the new share implies,
         // and processJob below re-checks every job against it when it runs, so a tile of a dropped
-        // anchor that is already queued is ignored rather than built.
-        *mSimAnchorTiles.lock() = std::move(tiles);
+        // place that is already queued is ignored rather than built.
+        *mSimTileShare.lock() = std::move(share);
     }
 
     void AsyncNavMeshUpdater::wait(WaitConditionType waitConditionType, Loading::Listener* listener)
@@ -593,11 +594,11 @@ namespace DetourNavigator
             return JobStatus::Done;
 
         const auto playerTile = *mPlayerTile.lockConst();
-        const std::vector<TilePosition> simAnchorTiles = *mSimAnchorTiles.lockConst();
+        const std::shared_ptr<const SimTileShare> share = *mSimTileShare.lockConst();
 
-        if (!shouldAddTile(job.mChangedTile, playerTile, mSettings.get().mMaxTilesNumber, simAnchorTiles))
+        if (!shouldAddTile(job.mChangedTile, playerTile, mSettings.get().mMaxTilesNumber, *share))
         {
-            Log(Debug::Debug) << "Ignore add tile by job " << job.mId << ": too far from player and every sim anchor";
+            Log(Debug::Debug) << "Ignore add tile by job " << job.mId << ": too far from every player";
             job.mChangeType = ChangeType::remove;
             navMeshCacheItem->lock()->removeTile(job.mChangedTile);
             return JobStatus::Done;
@@ -798,7 +799,17 @@ namespace DetourNavigator
         if (shouldStop)
             return mJobs.end();
 
-        const TilePosition playerTile = *mPlayerTile.lockConst();
+        TilePosition playerTile = *mPlayerTile.lockConst();
+
+        // Finding 1750: nearest the player first, and on the sim peer each player in turn. Measured from the
+        // peer's own body, whoever stood farthest from it waited for the tiles of all the others.
+        if (const std::shared_ptr<const SimTileShare> share = *mSimTileShare.lockConst(); share->active())
+        {
+            const SimTile& centre = share->centres()[mNextCentre++ % share->centres().size()];
+            playerTile = TilePosition(centre.mX, centre.mY);
+            if (mDbWorker != nullptr)
+                mDbWorker->update(playerTile);
+        }
 
         JobIt job = mJobs.end();
 
