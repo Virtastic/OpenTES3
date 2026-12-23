@@ -1617,8 +1617,10 @@ export class WorldState {
    *    combat with someone else still talks to you), but WALKING, never parked, so a third party's
    *    greeting cannot freeze a fight. It used to refuse with busy_combat: in s728 Arrille joined
    *    an assassin's fight against A and B could not greet him for as long as A was in the world;
-   *  - 'follow': it follows or escorts another character (talked to walking, as before). */
-  npcBusyFor(refKey: string, player: Player, copy?: { cellKey: string; vphase: string }): 'combat' | 'fighting' | 'follow' | undefined {
+   *  - 'follow': it follows or escorts another character (talked to walking, as before);
+   *  - 'chase' (finding 1863): a guard on the way to arrest another player. Parked for a talker, he stood still: whoever
+   *    greeted him, a friend of the thief's or by chance, held up the arrest for as long as they talked. */
+  npcBusyFor(refKey: string, player: Player, copy?: { cellKey: string; vphase: string }): 'combat' | 'fighting' | 'follow' | 'chase' | undefined {
     if (copy) { // finding 904: a private fight's or an escort's copy has its own foe and its own leader
       const v = this.variants.get(copy.cellKey, refKey, copy.vphase);
       if (v?.state !== 'live') return undefined;
@@ -1631,6 +1633,8 @@ export class WorldState {
     if (foe !== undefined && this.roster.get(foe)?.inWorld) return foe === player.id ? 'combat' : 'fighting';
     const f = this.followedBy.get(refKey);
     if (f && f.charId !== player.charId) return 'follow';
+    const hunted = this.roster.get(this.chaseOf.get(refKey) ?? -1);
+    if (hunted?.inWorld && hunted.id !== player.id && (hunted.bounty ?? 0) > 0 && cellsVisible(hunted.cellKey, player.cellKey)) return 'chase';
     return undefined;
   }
   /** OT3-278 (dialogue F7): refKey -> the Fight/Flee/Alarm the holder last broadcast. */

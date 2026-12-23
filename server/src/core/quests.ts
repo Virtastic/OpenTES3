@@ -228,7 +228,7 @@ export interface QuestCtx {
   /** OT3-278 (dialogue F6) / OT3-790: is this NPC fighting the talker ('combat': refused), fighting
    *  another player ('fighting') or following/escorting one ('follow': both talked to walking,
    *  never parked)? worldstate.ts npcBusyFor. */
-  npcBusyFor?(refKey: string, player: Player, copy?: { cellKey: string; vphase: string }): 'combat' | 'fighting' | 'follow' | undefined;
+  npcBusyFor?(refKey: string, player: Player, copy?: { cellKey: string; vphase: string }): 'combat' | 'fighting' | 'follow' | 'chase' | undefined;
   /** OT3-278: how long one talker may park an NPC for everyone ([sharing] dialogueParkSeconds,
    *  in ms; 0 = no cap). Not renewed by quest traffic or by asking again. */
   dialogueParkMs?(): number;
@@ -3623,7 +3623,7 @@ export class Quests {
     }
     const vphase = player.system ? undefined : this.ctx.variantRoute?.(player, cellKey, ref.key);
     // OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is
-    // fighting; one fighting ANOTHER player, or following or escorting one, is talked to WALKING:
+    // fighting; one fighting ANOTHER player, following, escorting or arresting one, is talked to WALKING:
     // never parked, so their fight or their quest does not stall.
     // Finding 904: so does the copy of it a private fight or an escort made, by its own foe and leader.
     let busy = player.system ? undefined : this.ctx.npcBusyFor?.(ref.key, player, vphase !== undefined ? { cellKey, vphase } : undefined);
