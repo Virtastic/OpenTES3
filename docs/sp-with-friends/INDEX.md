@@ -5,6 +5,7 @@ or the browser cause in a game that Morrowind made for one player on a desktop.
 
 Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 All magic effects in one table, with how far each is checked: [magic-table.md](magic-table.md). Who does what in a fight, the page or the simulator: [who-does-it-table.md](who-does-it-table.md).
+Every message that is said once between page, server and simulator, and what repairs it when it is lost: [told-once-table.md](told-once-table.md).
 Every movie, and every place where the desktop stops and the browser does not: [movies-and-other-stops.md](movies-and-other-stops.md).
 Records of the build of 16 November at every quest stage, two logins each (what is repaired, and that nothing is repaired twice): [old-records-two-logins.md](old-records-two-logins.md).
 
