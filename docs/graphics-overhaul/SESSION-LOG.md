@@ -3437,7 +3437,7 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `first-thirty-seconds-and-doors.md`, `weather-against-the-original.md`: corrected, storms do not start empty; the meshes carry their particles. New: the ground is wet on arrival (OT3-2850, `a0b47bed2`).
 - `distant-land-and-horizon.md` (new): what begins and ends where; the hills jump on mid and high (OT3-1128, `?farhills=1` alone, `7dc63298f`, off); fog against the original's rule by weather.
 - `towns-at-night.md` (new): how much ground the lamps light; lamp light that appears at once is rare and not worth a mend.
-- Pictures of `1152f3dc`: all 38 of s1481 looked at (Addamasartus, Seyda Neen outside, the lighthouse). No fault. No GPU error in any verdict line up to 04:25 UTC.
+- Pictures of `1152f3dc`: both runs of s1481 looked at up to 04:43 UTC (Addamasartus, Seyda Neen outside, the lighthouse; 38 and 25 pictures). No fault. No GPU error in any verdict line.
 - Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass341/`.
-- Next: the pictures of s2009 `farhills`; three night places for s1280; the ash storm with `?fogend=40960`; the first frame of the water's pictures and of the shadows after a door.
+- Next: the pictures of s2009 `farhills`; s1280 at the three night places (draft `ot3-1065-night-town-places.diff`); the ash storm with `?fogend=40960`; s2198.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.

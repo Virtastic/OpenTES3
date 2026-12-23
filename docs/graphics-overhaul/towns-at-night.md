@@ -48,5 +48,5 @@ Ground within 500 units of a house, a point every 64 units; clear night, no moon
 
 ## 4. Look at next
 
-No picture of Ald-ruhn, Sadrith Mora or a Vivec walk at night exists. s1280 has only a street of Balmora and a canton from the shore: it needs three new places (a street in Ald-ruhn, the way to the gate in Sadrith Mora, a walk on a canton), then one run at 23:00, with `?farlamps=1` beside it.
+No picture of Ald-ruhn, Sadrith Mora or a Vivec walk at night exists. s1280 has only a street of Balmora and a canton from the shore. Three more places are written, not run: `ot3-1065-night-town-places.diff` in `~/opentes3-work/gfx-diffs-combined/`, then `MEASURE_ON=1 SCENARIOS="s1280" DRAWUP_PLACES=aldruhn-street,sadrith-street,vivec-walk DRAWUP_HOURS=night`, once as it is and once with `DRAWUP_QUERY=&farlamps=1`.
 Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass341/townlight.mjs`, `lampwalk.mjs --models`.

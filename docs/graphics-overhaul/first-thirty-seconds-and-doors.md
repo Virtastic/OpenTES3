@@ -23,7 +23,8 @@ Before this: [`first-five-minutes.md`](first-five-minutes.md). How long a door t
 
 **In order:** sky, fog and weather are the right ones in the first picture, because the told weather is set at arrival. Distant ground is loaded behind the loading screen. Grass is off by default.
 **Corrected in pass 341: storms do not start empty.** Pass 340 said ash needs 3 to 4 s to fill up. The meshes carry saved particles, spread over their whole life, and the loader creates them at once (`handleParticleInitialState`). Counted in the retail files: ash 56 puffs and 98 small ones, blight 54 and 96, snow 1,172 of 2,000, blizzard 697 and 108. Nothing to mend.
-**Not checked:** the first frame of the water's pictures and of the shadows, and lamps beyond OT3-2669.
+**Read in pass 341, no fault found:** the pictures behind the water (what lies under it, the sky in it), the sky behind the far land and the shadow map are made in the same frame that uses them, so none shows the place before the door. Old rings on the water are dropped by the jump. Whether shadows are on is asked anew each frame.
+**Not checked:** lamps beyond OT3-2669.
 
 ## 3. Do people jump after a door? (measured in part)
 
