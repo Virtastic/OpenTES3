@@ -19,6 +19,7 @@ The mark at the end of a line says what stands behind it; bare numbers are findi
 sun rays; smooth edges; bigger moons and more stars; soft shade in corners; walls sharp up close; clear ghosts and
 archers aiming (s2187); no shining smoke at night; people who stretch and dance (s2571); torches only where it is dark
 (s2170).
+Repaired meshes stay out while the asset pack is in the release (OT3-2480): most repairs do nothing on its models.
 
 Left out as off: release-look.md section 3, several simulators, the memory saver, the newcomers' line in a slow world.
 Left out as open: 1214, 1740, 684.
