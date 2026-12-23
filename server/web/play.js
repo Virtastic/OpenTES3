@@ -83,8 +83,9 @@
   // CHROME, EDGE OR FIREFOX ON A COMPUTER, SAID BEFORE SIGN-IN. The engine is a wasm64 build that
   // Chromium and Firefox 134+ run; a Safari player used to sign in, wait for a download and only then
   // meet "Browser not supported" on the game page. The brand decides it, the probe catches an old
-  // Chromium, and the phone test is the launcher's (engineUnsupported). Insecure pages are
-  // already explained above, and they hide the brand list, so they are not judged here.
+  // Chromium, and a phone is a small touch screen with no mouse or trackpad at all, the game page's own rule
+  // (omwTouchOnly): a laptop with a touch screen has both, and in a small window it was called a phone
+  // (finding 1714). Insecure pages are already explained above, and they hide the brand list, so they are not judged here.
   const unsupported = (() => {
     // Firefox 134+ runs the engine too (measured at parity with Chromium in Seyda Neen); every other
     // non-Chromium browser is still refused.
@@ -92,7 +93,8 @@
       || (/\bFirefox\/(\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 134;
     let mem64 = true;
     try { new WebAssembly.Memory({ initial: 1n, maximum: 2n, address: 'i64' }); } catch { mem64 = false; }
-    const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    const touch = !matchMedia('(any-pointer: fine)').matches
+      && (matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0);
     const phone = touch && Math.min(innerWidth, innerHeight) < 820 && Math.max(innerWidth, innerHeight) < 1100;
     // OT3-159: say WHICH check failed, so the fix is the right one.
     if (/[?&]forceUnsupported\b/.test(location.search) || !chromium) return 'browser';
