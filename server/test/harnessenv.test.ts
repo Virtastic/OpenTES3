@@ -12,6 +12,8 @@ const RUN = join(ROOT, 'ci', 'jenkins', 'run-harness.sh');
 const SCEN = join(ROOT, 'wasm-build', 'mp-scenarios');
 /** Set inside the container, by mp-harness.mjs or run-fresh-install.sh: not the caller's. */
 const INSIDE = new Set(['HARNESS_ATTEMPT', 'OPENMW_MP_UPSTREAM']);
+/** Read by a test on the host only: the retail files lie at play/mwdata in the container, and a host path is not mounted there. */
+const HOST_ONLY = new Set(['OMW_MWDATA (_bootset.mjs)']);
 
 test('every setting a scenario reads reaches the container it runs in', { skip: existsSync(RUN) && existsSync(SCEN) ? false : 'the harness is not here' }, () => {
   const sh = readFileSync(RUN, 'utf8');
@@ -23,7 +25,7 @@ test('every setting a scenario reads reaches the container it runs in', { skip: 
     const src = readFileSync(join(SCEN, f), 'utf8');
     for (const m of src.matchAll(/process\.env(?:\.|\[['"])([A-Z][A-Z0-9_]+)|\b(?:list|num)\('([A-Z][A-Z0-9]*_[A-Z0-9_]+)'/g)) {
       const name = (m[1] ?? m[2])!;
-      if (!passed.test(name) && !INSIDE.has(name) && !new RegExp(`\\b${name}\\b`).test(sh)) lost.push(`${name} (${f})`);
+      if (!passed.test(name) && !INSIDE.has(name) && !HOST_ONLY.has(`${name} (${f})`) && !new RegExp(`\\b${name}\\b`).test(sh)) lost.push(`${name} (${f})`);
     }
   }
   assert.deepEqual([...new Set(lost)].slice(0, 12), [], 'add the family to the list in run-harness.sh');
