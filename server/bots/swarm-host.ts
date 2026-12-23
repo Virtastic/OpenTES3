@@ -42,7 +42,7 @@ const loop = monitorEventLoopDelay({ resolution: 2 });
 // the disk or for memory (neither of the two), what the collector took of it, which SQLite call was long, how full the test budget is.
 {
   const read = (f: string): string => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
-  const task = `/proc/self/task/${process.pid}`, slice = '/sys/fs/cgroup' + (/^0::(.*?omw-tests\.slice)/m.exec(read('/proc/self/cgroup'))?.[1] ?? '/none');
+  const task = `/proc/self/task/${process.pid}`, slice = '/sys/fs/cgroup' + (/^0::(.*?omw-tests\.slice|.*)/m.exec(read('/proc/self/cgroup'))?.[1] ?? '/none');
   const some = (f: string): number => Number(/some .*total=(\d+)/.exec(read(f))?.[1] ?? 0) / 1000;
   const look = () => { const [ran, waited] = read(task + '/schedstat').split(' ').map((n) => Number(n) / 1e6); const st = read(task + '/stat').split(') ')[1]?.split(' ') ?? [];
     return { ran: ran ?? 0, waited: waited ?? 0, majorFaults: Number(st[9] ?? 0), diskMs: Number(st[39] ?? 0) * 10, memPress: some(slice + '/memory.pressure'), ioPress: some('/proc/pressure/io'), cpuPress: some('/proc/pressure/cpu') }; };
@@ -89,6 +89,11 @@ const journals = (): Record<string, unknown> => Object.fromEntries(server.roster
   const d = server.playerStore.getCached(p.charId);
   return [p.name, { journal: d?.journal ?? {}, log: (d?.journalLog ?? []).map((e) => ({ q: e.q, i: e.i })) }];
 }));
+/** What the players carry, on the average: this is what a character sent to the simulator is made of. */
+const carried = (): Record<string, number> => {
+  const d = server.roster.inWorld().filter((p) => p.system !== true).map((p) => server.playerStore.getCached(p.charId)), n = Math.max(1, d.length);
+  return { packKinds: Math.round(d.reduce((a, x) => a + (x?.inventory?.length ?? 0), 0) / n), spells: Math.round(d.reduce((a, x) => a + (x?.spells?.length ?? 0), 0) / n) };
+};
 /** What waits: world operations, frames folded for slow readers, and the bytes of the fullest socket (now and since the last question). */
 interface Conn { bufferedBytes?: number; held?: Map<string, Buffer> }
 let peakBuffered = 0, peakOps = 0;
@@ -104,7 +109,7 @@ const queues = (): Record<string, number> => {
 const post = <T>(s: Session, m: string, p?: object): Promise<T> => new Promise((res, rej) =>
   (s.post as unknown as (m: string, p: object | undefined, cb: (e: Error | null, r: T) => void) => void)(m, p, (e, r) => (e ? rej(e) : res(r))));
 
-process.on('message', (m: { t: string; file?: string; hz?: number }) => {
+process.on('message', (m: { t: string; file?: string; hz?: number; spells?: number }) => {
   void (async () => {
     if (m.t === 'mark') { // the window opens
       if (m.file) {
@@ -119,6 +124,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number }) => {
     }
     if (m.t === 'age') { // characters of some thirty hours, not new ones: what is scanned or saved per character is as long as it gets
       const quests = Object.entries(JSON.parse(readFileSync(m.file!, 'utf8')) as Record<string, { stages?: number[] }>).filter(([, q]) => (q.stages ?? []).some((s) => s > 0));
+      const book = m.spells ? Object.keys((JSON.parse(readFileSync(m.file!.replace('phase-quests', 'content-table'), 'utf8')) as { spells?: object }).spells ?? {}).filter((x) => !x.startsWith('test')).slice(0, m.spells) : [];
       for (const p of server.roster.inWorld()) {
         if (p.system === true) continue;
         const mine = Array.from({ length: Math.min(120, quests.length) }, (_, k) => quests[(p.id * 17 + k * 5) % quests.length]!);
@@ -126,6 +132,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number }) => {
           // The first stages only: no finished quests, so no effect of theirs is owed.
           for (const [q, v] of mine) { const i = v.stages!.find((s) => s > 0)!; (doc.journal ??= {})[q] ??= i; for (let r = 0; r < 3; r++) (doc.journalLog ??= []).push({ q, i, d: r, m: 7, dm: 16 }); }
           doc.topics = [...new Set([...(doc.topics ?? []), ...Array.from({ length: 500 }, (_, k) => `a topic of the island ${k}`)])];
+          if (book.length) doc.spells = [...new Set([...(doc.spells ?? []), ...book])];
           doc.explored = Array.from({ length: 150 }, (_, k) => `${(k % 15) - 7},${Math.floor(k / 15) - 5}`);
           doc.topicLog = Array.from({ length: 300 }, (_, k) => ({ t: `a topic of the island ${k}`, i: `${1000000 + k}`, a: 'Caius Cosades' }));
         });
@@ -133,7 +140,7 @@ process.on('message', (m: { t: string; file?: string; hz?: number }) => {
     }
     if (m.t === 'gc') (globalThis as { gc?: () => void }).gc?.();
     if (m.t === 'close') { await server.close(); process.exit(0); }
-    if (m.t === 'mark' || m.t === 'unmark') console.log(JSON.stringify({ ts: new Date().toISOString(), event: `bench.${m.t}`, ...(prof ? { profiled: true } : {}) }));
+    if (m.t === 'mark' || m.t === 'unmark') console.log(JSON.stringify({ ts: new Date().toISOString(), event: `bench.${m.t}`, rssMb: Math.round(process.memoryUsage().rss / 1e6), heapMb: Math.round(process.memoryUsage().heapUsed / 1e6), externalMb: Math.round(process.memoryUsage().external / 1e6), ...carried(), ...(prof ? { profiled: true } : {}) }));
     const c = process.cpuUsage(), t = threadCpu?.();
     const probed = probes.reduce((a, b) => a + b, 0) / 1000;
     const answer = { t: m.t, probeUs: probes.length ? (probed * 1000) / probes.length : NaN, probedMs: probed, cpuMs: (c.user + c.system) / 1000, threadMs: t ? (t.user + t.system) / 1000 : NaN,

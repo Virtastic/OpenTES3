@@ -30,6 +30,9 @@
 //                           retail census says 1 in Balmora, 0 to 2 in the other towns, 17 to 32 in the worst dungeons
 //                           (orders to NPCs are not in it: no recording says how many a page gives). They go through the page's
 //                           outbox, numbered and acknowledged, as a real page's do; before 23 December 05:00 UTC they did not
+//   --progress S (1)        a page says how far each skill is on its way once a second (identity.lua), whenever it moved: at a run
+//                           and in a fight. Until 23 December 08:30 UTC the bots said it every 4 s and never in a fight (finding 1879)
+//   --pack N (34)           kinds of things in a player's pack besides what is worn; --spells N (0) spells known
 //   --talk S (45)           seconds between two talks of a player; each moves a quest on. 10 = everybody questing hard
 //   --classes 0|1           script classes off or on; absent = as the example config has it. The row says which
 //   --crowdwrite MS         [limits] crowdWriteMs: frames to one player wait so long for each other (150 or more online,
@@ -66,6 +69,7 @@ const num = (n: string, d: number): number => Number(str(n, String(d)));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const CELL = 8192;
 const PAGES = num('pages', 0);
+const PACK = num('pack', 34);
 /** --slow K: everybody's clock runs K times slower (slowclock.ts); every figure is per simulated second. */
 const SLOW = num('slow', 1);
 slowClock(SLOW);
@@ -416,7 +420,8 @@ export class Player {
   goTo(ck: string): void { this.cellKey = ck; this.place(ck); this.link.event('PlayerCellChange', { cellKey: ck, x: this.x, y: this.y, z: 100 }); }
   inventory(): JsLike {
     const items: { id: string; n: number }[] = [{ id: 'gold_001', n: this.gold }, ...WORN.map(([, id]) => ({ id, n: 1 })), { id: DROP, n: 5 - this.dropped }, { id: POTION, n: 9 }];
-    for (let k = 0; k < 33; k++) items.push({ id: this.world.items[(this.plan.i * 7 + k * 5) % this.world.items.length]!, n: 1 + (k % 3) });
+    const all = this.world.items, step = all.length % 5 === 0 ? 3 : 5;
+    for (let k = 0; k < Math.min(PACK - 1, all.length); k++) items.push({ id: all[(this.plan.i * 7 + k * step) % all.length]!, n: 1 + (k % 3) });
     return { items } as unknown as JsLike;
   }
   seed(): void { // what a real client declares once its record has landed
@@ -442,7 +447,7 @@ export class Player {
 const SPACING = num('spacing', 260);
 
 /** The mix: what a player does, and how often. Seconds between, per player (see docs/CAPACITY). */
-export const MIX = { walkFlip: 8, chat: 40, spells: 20, inventory: 15, progress: 4, talk: num('talk', 45), hop: 60, fight: 60, trade: 150, item: 25, actives: 10 } as const;
+export const MIX = { walkFlip: 8, chat: 40, spells: 20, inventory: 15, progress: num('progress', 1), talk: num('talk', 45), hop: 60, fight: 60, trade: 150, item: 25, actives: 10 } as const;
 
 async function runBots(): Promise<void> {
   const totals = newTotals();
@@ -537,8 +542,9 @@ async function runBots(): Promise<void> {
 
   const act = (p: Player, now: number): void => { // the slow half, twice a second per player
     if (p.every('walk', MIX.walkFlip, now)) p.walking = p.rand() < 0.6;
-    if (p.every('inventory', MIX.inventory, now)) p.link.event('PlayerInventory', p.inventory());
-    if (p.walking && p.every('progress', MIX.progress, now)) p.link.event('PlayerLevel', { level: 6, progress: Math.floor(p.rand() * 9), skillProgress: { athletics: Math.floor(p.rand() * 999) / 1000 } });
+    // In a fight the wear of a weapon and of armour changes with the blows, and the page looks every 2 s.
+    if (p.every('inventory', MIX.inventory, now) || (p.foe && p.every('wear', 2, now))) p.link.event('PlayerInventory', p.inventory());
+    if ((p.walking || p.foe) && p.every('progress', MIX.progress, now)) p.link.event('PlayerLevel', { level: 6, progress: Math.floor(p.rand() * 9), skillProgress: { [p.foe ? 'longblade' : 'athletics']: Math.floor(p.rand() * 999) / 1000 } });
     if (quiet || resting) return;
     if (p.every('chat', MIX.chat, now)) p.link.event('ChatSend', { text: `line ${Math.floor(now)} from ${p.name}, the quick brown guar` });
     if (p.every('spells', MIX.spells, now)) p.link.event('PlayerActiveSpells', { add: [{ key: `k${Math.floor(now / 1000) % 50}`, id: POTION, effects: [0] }], remove: [] });
@@ -834,7 +840,7 @@ async function main(): Promise<void> {
     await Promise.all(kids.map((k) => k.ask({ t: 'join', port }, 'joined')));
     if (peer) { const r = await peer.ask({ t: 'totals' }, 'totals'); const t = r['totals'] as Totals;
       console.log(`JOINED ${bots}: the peer got ${t.outFrames} frames, ${Math.round(t.outBytes / 1024)} KiB: ${Object.entries(t.bytes).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([k, v]) => `${k}=${Math.round(v / 1024)}`).join(' ')} ${String((r['closed'] as string[])[0] ?? '')}`); }
-    if (tables && num('age', 1) === 1) { const r = await host.ask({ t: 'age', file: resolve(tables, 'phase-quests.json') }, 'age'); for (const k of kids) k.p.send({ t: 'past', docs: r['docs'] } as never); }
+    if (tables && num('age', 1) === 1) { const r = await host.ask({ t: 'age', file: resolve(tables, 'phase-quests.json'), spells: num('spells', 0) }, 'age'); for (const k of kids) k.p.send({ t: 'past', docs: r['docs'] } as never); }
     const parties = num('quiet-world', 0) === 1 ? [] : await Promise.all(kids.map((k) => k.ask({ t: 'parties' }, 'partied')));
     await Promise.all(kids.map((k) => k.ask({ t: 'go' }, 'going')));
     await sleep(warmup * 1000);
