@@ -17,7 +17,8 @@
 - **Counted, with the file system and the package of a real build, under node:** 84.2 MB become 19.4 MB on WebGPU and
   6.1 MB on WebGL2; all 3,670 files read back unchanged; the buffer is really collected; the loader of `openmw.js` does not
   hold it either. The packing takes 0.6 s in 129 slices; most are 3 ms, the longest was 33 ms on a loaded machine.
-- **Not run in a browser.** What it saves there shows in the tab's memory, not in `usedMb`, and `jsMb` may not count it.
+- **Not run in a browser.** It should show in `jsMb`: live, 2026-12-22, `jsMb` was 198 MB in the middle on low and 452 MB on high,
+  about the streaming cache (96 and 384 MB) and this package together, so Chrome does count such buffers there.
 - **Left:** the ICU data itself. The engine uses 2 MB of its 28.6 MB (six languages, no collation, no converters), but a cut
   file crashed the engine at start (6e9d14e67, taken back by e740c9256). A cut one would save about 26 MB of the engine's
   heap and several MB of every first download. It needs a test against a native ICU 68.2 first.
