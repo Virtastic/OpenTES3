@@ -1,6 +1,7 @@
 # 889: a hunter that came due while the simulator was down never stood, and the hunt could not end
 
-- **Where:** `server/src/core/worldstate.ts` (`spawn`, `notePrivateAsk`, `replayPrivateAsks`).
+- **Where:** `server/src/core/worldstate.ts` (`spawn`, `notePrivateAsk`, `replayPrivateAsks`), and on the page
+  `openmw/apps/openmw/mwscript/transformationextensions.cpp` (`holderActorRecord`).
 - **What:** a quest script on the player's own engine places an actor with one `PlaceAtMe`, and the server
   passes that ask to the sim peer. An ask made while no peer held the cell was refused, and one the peer had
   not named before it died was forgotten. The script does not ask again.
@@ -11,8 +12,27 @@
 - **How to reproduce:** in the Tombs of Skaalara with the hunt running, kill the sim peer and wait 20 s.
 - **Who:** anyone in such a hunt during a restart of the sim peer, alone or with friends. **Severity:** medium
   (rare, but it ends the werewolf line).
-- **Fix:** the server keeps such an ask, with its place, for 15 minutes and gives it to the next peer that
+- **First fix (server):** the server keeps such an ask, with its place, for 15 minutes and gives it to the next peer that
   holds the cell, once. An ask whose peer died before naming it is given to the next one in the same way.
   Kept in memory only: a restart of the server itself in those seconds still loses it.
-- **Proof:** `server/test/spawnaskoutage889.test.ts` (both cases seen failing without the fix: the new peer is
-  asked for nothing). Scenario s2032 judges it on a real engine, not run yet. Server rebuild only. Plane OT3-2391.
+- **It was only half of it.** s2032 on 65b8c54f (2026-12-23, script classes on): the simulator was away for 18 s, a hunter
+  came due for each friend one second before its end, both counts rose, and 4 hunters stood for a count of 6. The log has
+  no trace of the two asks. The first proof (`spawnaskoutage889.test.ts`) sent the ask by hand and so never saw that a
+  page sends none.
+- **Root cause, the page's half (read in the code; it fits the log):** when the simulator goes, the server says SimReady
+  false, and `avatars.lua` `localSummonsTick` turns the engine's `localSpawns` on, so that falls, drowning and the player's
+  own summons work without a simulator. The script placements (PlaceAtMe, PlaceAtPC, PlaceItem, PlaceItemCell) read the same
+  switch: the actor was built on that page alone and no "spawn" note was written, so no ask left the page. It is not a
+  race: every ask in an outage went that way, not only one in its last second.
+- **Second fix (page, engine):** `holderActorRecord` asks whether this is a page of the shared world (`isClient`), not
+  whether local spawns are on. An actor a script places there is always asked for, and the server keeps the ask. Things
+  that are no actors, single player and the simulator are as before. Falls, drowning, summons and levelled lists keep the
+  switch. The answer 'unsimulated' places nothing on the page (`MP_ObjectSpawnRefused`, tempId 0: one log line).
+- **Log:** a script's ask that finds no simulator now writes `world.actor_spawn_unsimulated` (`kept`: given to the next one).
+- **Script classes** have no part in it: `hunterScript` and `weretrackerScript` are of class client, and run on the page
+  with classes on and with them off.
+- **Proof:** `server/test/outageplacement889.test.ts`: the two engine functions, taken from the source and compiled against
+  stand-ins, seen failing without the second fix. No host test runs the script command itself or a page in an outage.
+  `server/test/spawnaskoutage889.test.ts`: the server's half, also for two friends in one party who ask when the new peer is
+  in the world and does not hold the cell yet. **Not played with the second fix: the 889 verdict of s2032 on the
+  final build is the proof still to come.** Engine rebake and server rebuild. Plane OT3-2391.

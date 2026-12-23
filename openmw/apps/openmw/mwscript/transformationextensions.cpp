@@ -661,7 +661,10 @@ namespace MWScript
         // An empty id: the list rolled nothing. nullopt: not an actor, place it here as before.
         static std::optional<ESM::RefId> holderActorRecord(const MWWorld::Ptr& ptr, const ESM::RefId& itemID)
         {
-            if (MWMP::localSpawnsEnabled())
+            // Finding 889: ALSO WHILE THE SIMULATOR IS DOWN. localSpawnsEnabled() goes on for an outage (the body's
+            // fall damage and drowning, its own summons), and asking it here built hunterScript's hunter on this
+            // page alone: `huntercount` held one nobody else had. The server keeps the ask for the next simulator.
+            if (!MWMP::isClient())
                 return std::nullopt;
             if (ptr.getClass().isActor())
                 return itemID;
