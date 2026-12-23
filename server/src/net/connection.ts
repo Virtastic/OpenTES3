@@ -3559,6 +3559,7 @@ export class Connection implements Peer {
     }
     this.state = 'IN_WORLD';
     this.plainUntil = Date.now() + LOGIN_PLAIN_MS;
+    if (this.isSystem) { const p = this.player; p.sheetsWithLogin = true; setImmediate(() => { p.sheetsWithLogin = false; }); } // finding 1878
     // OT3-282: the script-class table goes FIRST, ahead of every sync below that can start a
     // script (GlobalScriptsSync) or feed one (JournalSync, GlobalVarSync). See PROTOCOL.md.
     this.ctx.quests.sendScriptClasses(this.player);

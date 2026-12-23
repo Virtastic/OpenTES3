@@ -4165,7 +4165,8 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
   for (const other of ctx.roster.inWorld()) {
     if (other.system === true) continue;
     const doc = ctx.store.getCached(other.charId);
-    if (doc) peer.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED, other));
+    // Finding 1878: one that took over as it logged in gets them with the login, not twice over.
+    if (doc && peer.sheetsWithLogin !== true) peer.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED, other));
     // The first pose the NEW peer streams for each player goes on record too (s69 #132: a
     // watcher ended up at the world origin after a restart, and the log had no first pose).
     other.avatarPoseLogged = false;

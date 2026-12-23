@@ -382,6 +382,8 @@ export interface Player {
   // declarations (fast motion) is measured from (connection.ts handleCellChange).
   lastDeclared?: { x: number; y: number; z: number; at: number };
   avatarPoseLogged?: boolean;
+  /** Finding 1878: a simulator in the very turn of its login, which sends it every sheet (syncStateOnJoin). */
+  sheetsWithLogin?: boolean;
   statsDropLogged?: boolean; // one simpeer.avatar_stats_gated log per streak // simpeer.avatar_first_pose emitted for this session
   peerPoseAt?: number;
   poseVersion: number;
