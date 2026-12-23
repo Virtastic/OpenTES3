@@ -1,5 +1,188 @@
 # OpenTES3 (v2): module gate evidence
 
+## The goal A to F on the Christmas release head (page prepared 2026-12-23, results still empty)
+
+`docs/GOAL-V2.md` is done when A to F all hold on **one** release head. This section is the form for that. Written on
+2026-12-23 before the head existed, from the plan, the scripts and every verdict line in `~/opentes3-work/logs`.
+**Today every line below is unproven.** `____` is a place for a result.
+
+**Rules for filling it in**
+
+- A result counts only from images baked from the release commit. The night of 12-23 plays the noon build: it finds faults,
+  it proves nothing here. The column "seen before" is history, never a result.
+- No log line, no result: write "unproven". A FLAKY pass, a SKIP and a run on a loaded machine are not a pass.
+- Give file and line number, as in the older sections. A fix after a run empties the slots of every run it can touch.
+- The release ships WebGPU and script classes ON. Each run must say so in its own log: `==> renderer: WebGPU ...` and
+  `scriptClasses = true` (harness), `script classes: ON` (crowd).
+- The goal is not shortened: a point that is not met by the 25th stays open here, and the maintainer is told so.
+- The numbers in C and E were proposed by the coordinating agent; the maintainer has not confirmed them.
+
+| The head | |
+|---|---|
+| Release commit | `____` |
+| Test images, engine hash (`TEST_HOOKS=1`; A to E run on these) | `____` |
+| Production images, engine hash (`TEST_HOOKS=0`; F, and what goes live) | `____`: another build of the same commit, so another hash |
+| Server suite and Lua runner on the commit | `____` pass, `____` fail; Lua `____` passed, `____` failed |
+
+| Point | Can it be met by 12-25 22:00 as planned on 12-23? | Verdict |
+|---|---|---|
+| A | **stays open on the night.** Gate and quiet loading: yes. The full sweep runs on the released commit from 12-26 | `____` |
+| B | solo and party: if they fit their slots. Two strangers: 234 of 772 plans. Coverage: **no** | `____` |
+| C | speed and isolation: yes. Whole quests in a crowd: a run is being built, for the server's part. Thieves and blockers: **no run** | `____` |
+| D | Chrome: mostly. Firefox: joining only. Edge: **no run** | `____` |
+| E | processor's half and memory: yes. Integrated graphics: **no machine** | `____` |
+| F | yes, with the maintainer | `____` |
+
+### A. Gameplay
+
+| Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
+|---|---|---|---|---|
+| Gate, run 1 | `gate40.sh <worktree> <name>`; 12-24 14:25; about 100 min | first line `renderer webgpu script classes 1`; `GATE <name> END ... journey=0 s170=0 s241=0`; `==> 40 passed, 0 failed over 1 lane(s)` | twice on `2dd6c723` (12-02). With classes ON on `fa9f1157`: 34 of 40 | `____` |
+| Gate, run 2 | the same, straight after, to 17:50 | the same | the same | `____` |
+| s170 with classes ON | in both gates; it can switch them on since `c2a9eb0a2` | `script classes ON: [mp] script classes: ...` for each player | with classes ON never; PASS without on `fa9f1157`, 368.8 s | `____` |
+| s1246, stolen goods keep their owner | 12-24 14:15, alone, 5 min | `PASS  s1246-` | never run | `____` |
+| Full sweep | on the released commit from 12-26 (the coordinator, 12-23); one lane needs days | `==> n passed, m failed over ...`, and a reason beside every FAIL | `2cdbf4ea` (12-02): 392 passed, 75 failed, from 40 scenarios | `____` |
+| No urgent or high defect open under OT3-1063 | Plane count on the day | open = every state but Merged, Shipped, Cancelled | 12-23 06:35: 358 awaiting a run, 6 in progress, 3 waiting for a decision | `____` |
+| Loading in is quiet: no fight | s1713, 2 min; 12-25 08:30, first in `rc-final-goal.txt` | `PASS  s1713-quiet-join` | `2e333f58` (12-22) | `____` |
+| Loading in is quiet: no sound | s1831, 2 min; the same slot | `PASS  s1831-` | `0bc4bf81` (12-22) | `____` |
+
+Until 2026-12-23 06:33 `gate40.sh` set neither the renderer nor the classes, so it played WebGL2 without them. The older gates in this file
+are such gates unless they say otherwise. The rehearsal on `fa9f1157` took 94.7 min for the 40 scenarios on WebGPU (machine not idle) and
+8 min for s170 and s241.
+
+The three decisions: OT3-2331 (urgent, 20 invite codes an hour for the whole server), OT3-2804 (sneaking forward is Ctrl+W),
+OT3-2032 (party members away from the leader do not share a world).
+
+**Script classes** (runbook section 4) decide one config line and touch every point:
+
+| Run, slot, length | The line that counts | Seen before | Result |
+|---|---|---|---|
+| `SKIP_GATE=1 HARNESS_RENDERER=webgpu scriptclasses-proof.sh <commit>`; 12-25 03:00 to 08:20; 70 scenarios. The gate's 40, s170 and s241 are left out only when both gates passed with classes on | `==> 70 passed, 0 failed` | the whole list never; s723 FAIL with them on, PASS off, on `1152f3dc` | `____` |
+| s118 s206 s207 s425 on WebGL2; 12-25 08:20; 8 min | four PASS | with classes on, on WebGL2: not looked up | `____` |
+
+### B. Every quest
+
+Two proofs by two players, both wanted (the coordinator, 12-23): **"pair" in the goal is two strangers**; the party run stands beside it.
+
+| | Solo | Two strangers (`pair`) | Two friends in a party (`party`) |
+|---|---|---|---|
+| Run | `--fast --model --modes solo` | `--modes pair --minutes 85`, blocks 1 to 4 | `--modes party --minutes 115` |
+| Slot (UTC) | 12-24 18:55 to 20:45 | 12-24 22:50 to 12-25 00:25 | 12-24 20:45 to 22:50 |
+| The line that counts | `MATRIX solo fast: {"defect":0,"company":0,...,"original":17,"open":0,"pass":755}; leaks 0` | the same for `pair`; `ROSE` on the second's rows | the same for `party`; `CREDITED` on the second's rows in the first ten plans |
+| Plans it can reach | 755 (128 min on `fa9f1157`, 108 planned) | 234; blocks 5 to 7 (521 plans) have no slot | unknown: its length was never measured |
+| Seen before | `fa9f1157`, classes OFF: 661 passed, 82 defects, 12 only after other plans, 17 original, 0 leaks | `f8a771dc` (11-23): 129 plans | never in a browser |
+| **Result** | `____` | `____` | `____` |
+| Leaks | `____` | `____` | `____` |
+| Not played (`"open"`) | `____` | `____` | `____` |
+
+| Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
+|---|---|---|---|---|
+| Every stopped row explained | nobody named | for each row: the fix and its PASS, or why the original game stops there too | 17 plans have no step the game data sets | `____` |
+| No "not covered" row in FULLGAME-COVERAGE | the party matrix fills some; nobody named to go through them | the row names a scenario or plan with a PASS on this head | 30 of 81 rows not covered | `____` |
+| Main quest and each faction line, start, middle and end for a party | party matrix; by written scenario see the table below | PASS on this head | see below | `____` |
+
+All matrix runs need `S2073_PARAMS='&tier=low'`; classes are on by default. `"open"` counts what the clock cut off: anything but 0
+means the 772 were not all played. 17 plans have no steps.
+Of 88 plans played again on `1152f3dc`, 79 passed; still stopped: mv_traderabandoned, a2_2_6thhouse, tr_showpower,
+tr_sothasil, tr_blade, bm_lycanthropycure, bm_frostgiant1, and after other plans c2_sunder and bm_tymvaul.
+
+**What the matrix does not show:** the way there, a fight at its real length, prices, any stage a hook sets (`seams` on the row).
+
+**The lines by written two-player scenario.** Every PASS here is older than the code. "Planned" = on a list for the release head.
+
+| Line | Start | End | Planned on this head | Result |
+|---|---|---|---|---|
+| Main quest | s444 s493 `bada13b8` | s446 `4af9ae17`, s963 `16cdd7c5`, s429 `bada13b8` | goal list; s492 s406 s860 s965 | `____` |
+| Fighters Guild | s489 `bada13b8` | s495 `bada13b8` | goal list; s1120 s1121 (middle) | `____` |
+| Mages Guild | s480 `bada13b8` | s496 `bada13b8` | goal list; s1430 (middle, never passed) | `____` |
+| Thieves Guild | s481 `bada13b8` | s495 `bada13b8` | goal list | `____` |
+| Imperial Legion | s482 `bada13b8` | s496 `bada13b8` | goal list | `____` |
+| Imperial Cult | s483 s977 `bada13b8` | **no scenario** | goal list (start) | `____` |
+| East Empire Company, Morrowind | s1147 `bada13b8` | **no scenario** | goal list (start) | `____` |
+| East Empire Company, Bloodmoon | s987 `8093645c`, s1142 `bada13b8` | **no scenario** | s987 s1142 s462 (start, colony) | `____` |
+| Blades | s444 s493 `bada13b8` | the main quest's | goal list | `____` |
+| Temple | s484 `bada13b8` | **no scenario** | goal list (start) | `____` |
+| Morag Tong | s485 `bada13b8` | s494 `bada13b8` | goal list (end); s485 s1162 s1163 | `____` |
+| Ashlanders | s492 `bada13b8` | s490 `bada13b8` | goal list (end); s492 (start) | `____` |
+| House Hlaalu | s488 `bada13b8` | s1182 `bada13b8` | goal list | `____` |
+| House Redoran | s486 `bada13b8` | s1180 `bada13b8` | goal list; s475 (middle) | `____` |
+| House Telvanni | s487 `bada13b8` | s1181 `bada13b8` | goal list; s1340 (middle) | `____` |
+| Tribunal | s455 `bada13b8`, s458 `f694ab05` | s718 `f694ab05`, s719 `bada13b8` | s714 to s717, s760, s1450 to s1453 | `____` |
+| Bloodmoon | s456 s720 `bada13b8` | s725 `f694ab05`, s726 `bada13b8` | s723 s725 s726 s1461 s1465 | `____` |
+
+"Goal list" = `~/opentes3-work/rc-final-goal.txt`, 12-25 08:30 to 11:00, cut from its end when it runs over: quiet loading and freezes, the six ends, the
+main quest, the first contracts. Rows with "no scenario" at the end can be proven by the matrices only.
+
+### C. Crowds
+
+| Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
+|---|---|---|---|---|
+| 256 in the towns | soak `--profile xmas --only t256`; 12-24 17:50 | `VERDICT:` line and `[peer] N=256 ... simReal= ... loopP99=` | never with a real simulator | `____` |
+| 100 and 200, the first hour | `--only s100,s200`; after it; the whole slot is 65 min | the same for `N=100` and `N=200`: mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash | never | `____` |
+| 100 and 200 in the towns | `--only t100,t200`; last in the slot | the same | never | `____` |
+| Nobody's quest state on another, 19 quests of all factions | in each of these runs; a line for each quest since `d84d63625` | `[iso] ... crossovers=0 persistence=0`; `[iso] quest <id>: bots n ..., read back after the new login n of n, crossovers 0` | OT3-306, 2026-11-17 | `____` |
+| 30 spread out | `spread30`; only 12-23 18:15, on the noon build | `[peer] N=30 frameP99=... simReal=...` | 0.61 on 2026-11-16 | does not count here |
+| Quests of every faction still complete | the quest model plays plans of every faction while 100 and 200 bots are in the world; **being built 12-23, no slot yet** | `____` (its author names the line) | never run | `____` |
+| Strangers cannot block, steal or kill | **no run in a crowd.** The two-stranger matrix shows it for shared victims | PASS of a run in which bots try it | not at 100 or 200 | `____` |
+| The player count measured | from the lines above | the highest N that kept 0.95 | 30 in one town (2026-11-16) | `____` |
+
+**What the crowd's quests are** (its author, 12-23). Each bot has a fixed target among the first four stages of one quest and
+*reports* the stages up to it to the server, again in every turn; some have not started. Nobody talks, fights, fetches, trades or steals.
+Proven by a pass: with 100 or 200 there, each character keeps its own stage, also after a new login, and nobody gets another's.
+**Not proven: that quests can be finished in a crowd, and that a stranger cannot block, steal or kill.**
+
+**What the quest model can add.** It answers a click with the line the game's own rules give that character, and the real server judges every
+stage, item, rank and kill. A pass beside 100 and 200 bots shows that the server takes and keeps whole quests under that load. It is
+no browser: it does not show the page, the way there or a fight, and in the form of 2026-12-23 a stand-in reports the deaths.
+
+### D. WebGPU
+
+| Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
+|---|---|---|---|---|
+| Default in Chrome | every harness run on WebGPU asks for it by address; the default itself: `/worlds` after the deploy | `/worlds` says `renderer ... "default"`; a client without `renderer=` in its address logs `[renderer] webgpu` | live since 2026-12-09 (hotfix 13, a config line) | `____` |
+| Default in Firefox | s98 and s80, `HARNESS_BROWSER=firefox`, both renderers; 12-25 02:40; 20 min: joins and resumes, no more | PASS, and the client's renderer line says webgpu | first run on the card planned 12-23 15:10 | `____` |
+| Default in Edge | **no run before the release: unproven.** 12-26, runbook 7.3: a person opens the game in their own Edge (its terms for Linux do not clearly allow it in an image), and the live log is counted | `[renderer] boot to=webgpu why=... fam=edge` | none. Our own half, choosing WebGPU for Edge's name, has a unit test (`edgedefault.test.ts`). The live build writes no browser family, so 12-10 to 12-23 cannot be counted |  `____` |
+| Zero wgsl misses, no GPU error | count over all WebGPU logs of this head | 0 lines `[gpu] wgsl miss`, and `[WebGPU errors: <client> 0; ...]` behind every verdict | `fa9f1157`: 0 misses in its kept logs | `____` |
+| Nothing missing, nothing black: the picture set | **not planned** (`b3gpu`, 76 min): s2002 s1716 s1001 s1002 s1012 s1000 s1010 s1013 | 8 PASS | s1001 s1012 s1000 `bada13b8`, s1002 `16cdd7c5`, s1013 `b7c67860`; s2002 s1716 never run; s1010 never passed | `____` |
+| No freeze over 1 s after loading | s2093 (it fails on a frame over 1 s) and s2094 (doors), about 10 min; 12-25 08:30 | `PASS: no freeze and no lasting hole on a first visit` | never run | `____` |
+| Prepared shaders | `pipeline-list.mjs check`; 12-24 14:15 | no WARN | not looked up | `____` |
+| WebGL2 only as the last step | **not planned:** s1613 (the step down, 4 min) and s1997 (the GPU comes back, 2 min). s118 s206 s207 s425 show only that WebGL2 plays | 2 PASS | s1613 never run; s1997 FAIL on `2e333f58` | `____` |
+
+### E. Low-end machines
+
+| Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
+|---|---|---|---|---|
+| Four places at 1080p on low | s2097, `MEASURE_ON=1`, twice; 12-25 00:25; 60 min | `S2097 <place> p50=... p95=...` for Seyda Neen, Balmora, Vivec and Arrille's; `RESULT: PASS on <GPU>` (p50 at most 33.3 ms, p95 under 50) | never run | `____` |
+| 60 minutes without running out of memory | s2069, `MEASURE_ON=1 MEASURE_TOUR_MIN=60`; 12-25 01:25; 72 min | the last `GROWTH at home, ...` and `RESULT: PASS: <n> places ... peak <x> of <y> MB` | never run | `____` |
+| The hardware | write it down | here: Arc A750, a desktop card. **s2097 says itself that a pass there proves the processor's half only** | | `____` |
+| Integrated graphics | **no machine.** Live telemetry counts, but this build has none before it is live | `gpu=igpu tier=low` windows without `hidden=1`, `settling=1`, `chargen=1`: `fps`, `worstFrameMs`, sessions of an hour without `[mem] oom` | only older builds | `____` |
+
+E can therefore close only after the release, from live sessions or on a borrowed laptop. The telemetry line gives an average over
+about 5 s and the worst frame, not p95: someone has to say what is accepted in its place.
+
+### F. Release
+
+| Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
+|---|---|---|---|---|
+| Upgrade rehearsal with the live version's code | runbook section 3; 12-24, after the suite; 2 to 5 min | `pass 5`, `skipped 0` | not looked up | `____` |
+| Production images | `deploy/build-prod.sh`; 12-25, by 19:00; 35 to 60 min | `ok   no omw_debug_* exports, no testHooks flag ...`, `ok   WebGPU: <n> baked shader files`, `ok   tables stamp: schema 3 ... tool <commit>` without `-dirty`, `build-prod: done` | hotfix 13, engine `541aa95e601e` (live) | `____` |
+| Dry run | `deploy-compose.sh ... --set-pin --dry-run`; straight after; 1 min | `ok   host pre-flight`, `--set-pin: [engine] pin 541aa95e601e -> <hash>`, `0 error(s)` | not for this release | `____` |
+| Room on the server | the maintainer clears it (runbook 1.1) | `disk ... need ... + floor 5 GiB` with room | 6.47 GiB free, 6.01 needed (12-23) | `____` |
+| Go or no-go | the maintainer, 12-25, before 22:00 | their words and the hour | | `____` |
+| It is live | runbook 5.5 | `__ENGINE_VER` = the production hash above | | `____` |
+
+### Still planned by nobody (2026-12-23)
+
+1. A full sweep before the release: it follows on the released commit from 12-26. 250 of the 795 scenarios have no verdict line in any log.
+2. 521 plans for two strangers (blocks 5 to 7).
+3. Strangers in a crowd who try to block, steal and kill; quests finished in a crowd in a browser.
+4. Edge; Firefox beyond joining on this head; the WebGPU picture set; s1613 and s1997.
+5. A machine with integrated graphics.
+6. Somebody to go through the stopped matrix rows and the 30 "not covered" rows once the runs are in.
+7. The waiting tickets that no planned run closes: `docs/TICKETS-TO-RUNS.md`.
+
+## Module gates (status of 2026-11-30)
+
 Status as of 2026-11-30 21:50 UTC, `OpenTES3` head `80ec59a4`. The newest evidence is "Evidence 2026-11-30: RC
 `88b3e8a1` (chain16)" below, which is OT3-998's release evidence so far. Gates are the pass/fail tests written in each
 Plane module description (project OT3). **No module gate is signed off**: signing one is the maintainer's call, and
