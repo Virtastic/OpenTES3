@@ -1547,9 +1547,10 @@ export class WorldState {
   onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[]; refKey?: string; foe?: number; hitters?: number[] }) => void;
   /** OT3-292: the same death and its witnesses, with the actor's address and who fought it, for
    *  OnDeath delivery (server.ts narrows the witnesses to the killer and the party sharing it).
-   *  Called BEFORE onKill: onKill forgets the actor's recent fights (killeffects noteKill). */
+   *  Called BEFORE onKill: onKill forgets the actor's recent fights (killeffects noteKill). `took` (finding 1006): who has
+   *  just taken this death as a fact of their own, so it is theirs, whatever the world they look at says by now. */
   onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[],
-    kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }) => void;
+    kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[]; took?: ReadonlySet<number> }) => void;
   /** OT3-672: [sharing] killEffectCheck = "enforce" only: the player ids among `viewers` that are
    *  bystanders of this death (killeffects.deathOwners). Their ActorDeath carries `mute`, so their
    *  engine's OnDeath reads 0 and the dead actor's script runs its consequences on the owners'
@@ -1664,7 +1665,9 @@ export class WorldState {
     const chars = new Set<string>();
     for (const p of this.roster.inWorld()) {
       if (p.system === true || p.bot === true || !p.charId) continue;
-      if (p.charId === causer || this.factsFor(p, cellKey)?.[refKey]?.t === 'dead') chars.add(p.charId);
+      // Finding 1006: their own fact as well. A party follower is shown the anchor's world, and the anchor may
+      // not hold a death the follower took (the anchor's own quest still needs the actor).
+      if (p.charId === causer || this.factsFor(p, cellKey)?.[refKey]?.t === 'dead' || this.viewerFacts?.(p.charId, cellKey)?.[refKey]?.t === 'dead') chars.add(p.charId);
     }
     if (chars.size === 0) return;
     log('info', 'quest.captured_death_loot', { cellKey, refKey, recordId: recordId.toLowerCase(), chars: chars.size, via });
@@ -5590,6 +5593,7 @@ export class WorldState {
     // fact dies in their phase as well; then only the characters holding that fact take the death
     // (a base-phase witness's world holds the ESM ref, not this copy).
     const copyDeathSeen = new Set<number>(); // OT3-814: the humans shown this phase copy's death
+    const copyTook = new Set<number>(); // finding 1006: those who took it as their own `dead` fact
     // OT3-817 (s718 on 991aa2e6): the real order leaves no `enabled` fact. Each character's Sotha_Alma
     // first writes `disable`, then A's speech writes `enable`, and capture.ts takes enable-after-disable
     // as "back to the world's state" and CLEARS the fact. So at the kill A held nothing and this branch
@@ -5621,6 +5625,9 @@ export class WorldState {
       // the leader had joined the server before the friend, the friend took no death and no OnDeath
       // of any quest-enabled actor the two of them killed (the Skaal's werewolves, the hunters...).
       const notTheirs = new Set(sees.filter((p) => this.viewerOf(p, cellKey) !== p.charId && !this.ownWorldAgrees(p, cellKey, ref.key)));
+      // Finding 1006: and so is whose world holds a copy the base holds as well: a follower's view is the anchor's,
+      // and after the anchor's `dead` fact it held none, so the friend saw no death and took neither count nor OnDeath.
+      const holds = new Set(inBase ? sees.filter(copyHeld) : sees);
       // A viewer of someone else's world whose own world never held the copy (finding 066) is shown
       // the death but takes no fact of it: the death is the world owner's.
       const shownOnly: Player[] = [];
@@ -5634,7 +5641,7 @@ export class WorldState {
         ...(this.combatOf.get(ref.key) !== undefined ? { foe: this.combatOf.get(ref.key)! } : {}), ...(hit.length ? { hitters: hit } : {}) };
       const copyOwners = this.killOwnerIds && deadRecord ? this.killOwnerIds(deathFor, sees) : undefined;
       for (const p of sees) {
-        if (inBase && !copyHeld(p)) continue;
+        if (!holds.has(p)) continue;
         // Finding 693: in sight, or its killer. A hitter who has fallen and respawned elsewhere is neither:
         // their engine runs no OnDeath for it, so the death would only take the boss from them.
         if (!(p.id === killerId || cellsVisible(p.cellKey, cellKey))) continue;
@@ -5646,7 +5653,7 @@ export class WorldState {
         this.deathShown.set(shown, Date.now() + WorldState.DEATH_SHOW_MS);
         const v = this.phaseCapture.capture({ kind: 'death', origin: 'effect', cellKey, refKey: ref.key, args: {}, fromId: player.id,
           system: false, causerCharId: p.charId, derived: true });
-        if (v === 'captured') { n++; took.push(p); } else this.deathShown.delete(shown);
+        if (v === 'captured') { n++; took.push(p); copyTook.add(p.id); } else this.deathShown.delete(shown);
       }
       if (n > 0) {
         phased = true;
@@ -5800,7 +5807,7 @@ export class WorldState {
         : undefined;
       const storiedCredit = owners ? credited.filter((id) => owners.has(id)) : credited;
       // OT3-292: before onKill, which forgets the actor's recent fights (the OnDeath credit reads them).
-      this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, kill);
+      this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, copyTook.size > 0 ? { ...kill, took: copyTook } : kill);
       this.onKill?.({ ...kill, witnesses });
       if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId, respawns); // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });

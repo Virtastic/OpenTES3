@@ -2164,7 +2164,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const asker = kill.refKey !== undefined && contentTable.countsForCharacter(kill.recordId) ? world.privateSpawnAsker(kill.refKey) : undefined;
     // Finding 890: whoever killed it, and also when they are no longer in one party. Not here: it is owed.
     const own = asker !== undefined ? seen.filter((p) => p.charId === asker)
-      : kill.refKey === undefined ? owners : owners.filter((p) => world.ownWorldAgrees(p, ck, kill.refKey!));
+      : kill.refKey === undefined ? owners : owners.filter((p) => kill.took?.has(p.id) === true || world.ownWorldAgrees(p, ck, kill.refKey!));
     if (asker !== undefined && own.length === 0) world.oweCountedKill(ck, kill.refKey!);
     const borrowed = owners.filter((p) => !own.includes(p));
     if (borrowed.length) log('info', 'quest.ondeath_not_own_world', { cellKey: ck, refKey: kill.refKey, recordId: kill.recordId, members: borrowed.map((p) => p.name) });
