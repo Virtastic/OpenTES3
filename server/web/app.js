@@ -2371,16 +2371,36 @@ async function pageReports() {
   const reports = await worldApi('/reports?limit=100');
   // The fields /admin/api/reports actually sends (server.ts): ts, reporter, target, reason.
   // This read at/by/about/text, so every column was blank whenever a report existed.
+  // Finding 2072: number, place, state and the chat before it were sent and not shown.
   const reportRows = (reports.reports || []).map((r) => html`
-    <tr><td class="small text-secondary text-nowrap">${(r.ts || '').slice(5, 16).replace('T', ' ')}</td>
-      <td>${r.reporter}</td><td>${r.target || '-'}</td><td class="small">${r.reason}</td></tr>`).join('');
+    <tr><td class="small text-secondary text-nowrap">#${r.id} ${(r.ts || '').slice(5, 16).replace('T', ' ')}</td>
+      <td>${r.reporter}</td><td>${r.target || '-'}</td><td class="small">${r.reason}</td>
+      <td class="small text-secondary">${r.cell || 'offline'}</td>
+      <td class="small">${r.status}${r.assignee ? `, ${r.assignee}` : ''}</td>
+      <td class="text-end text-nowrap">
+        <button class="btn btn-sm btn-outline-secondary" data-find="${r.target}" title="Show them on the Players page">find</button>
+        ${raw(r.status === 'open' ? html`<button class="btn btn-sm btn-outline-secondary" data-triage="claim" data-id="${r.id}">take</button>` : '')}
+        <button class="btn btn-sm btn-outline-secondary" data-triage="${r.status === 'closed' ? 'open' : 'close'}" data-id="${r.id}">${r.status === 'closed' ? 'reopen' : 'close'}</button>
+      </td></tr>
+    <tr><td></td><td colspan="6" class="small text-secondary">${raw((r.context || []).map((l) =>
+      html`<div>${(l.ts || '').slice(11, 16)} ${l.name} (${l.channel}): ${l.text}</div>`).join('') || 'No chat in the minutes before it.')}</td></tr>`).join('');
 
   view().innerHTML = html`
     <div class="card card-outline card-warning mb-3">
       <div class="table-responsive"><table class="table table-sm mb-0">
-        <thead><tr><th>When</th><th>From</th><th>About</th><th>Report</th></tr></thead>
-        <tbody>${raw(reportRows || html`<tr><td colspan="4" class="vt-empty">No reports. Good.</td></tr>`)}</tbody>
+        <thead><tr><th>When</th><th>From</th><th>About</th><th>Report</th><th>Where they were</th><th>State</th><th></th></tr></thead>
+        <tbody>${raw(reportRows || html`<tr><td colspan="7" class="vt-empty">No reports. Good.</td></tr>`)}</tbody>
       </table></div></div>`;
+  view().querySelectorAll('[data-find]').forEach((b) => { b.onclick = () => { findPlayer = b.dataset.find; go('#console'); }; });
+  view().querySelectorAll('[data-triage]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        const r = await worldApi('/command', { method: 'POST', body: { cmd: 'triage', args: [b.dataset.id, b.dataset.triage] } });
+        toast(r.message, r.ok ? 'success' : 'danger');
+        await pageReports();
+      } catch (e) { toast(e.message, 'danger'); }
+    };
+  });
 }
 
 const fmtTs = (iso) => (iso || '').slice(5, 16).replace('T', ' ');
@@ -2455,14 +2475,16 @@ async function pageSignups() {
 
 const banDetail = (span, why) => `${span} ${why.trim()}`;
 
+let findPlayer = ''; // what is typed over the list; Reports puts a name in (finding 2073: 256 rows and no way to find one)
+
 async function pageConsole() {
   setTitle('Players', 'Who is here, and everything you can do about it.');
-  const o = await worldApi('/overview');
+  let o = await worldApi('/overview');
   const owner = can('owner');
 
-  const rosterRows = o.players.length ? o.players.map((p) => html`
+  const rosterRow = (p) => html`
     <tr><td>${p.name}</td><td class="text-secondary small">${p.cellKey || '-'}</td>
-      <td class="small">${rankLabel(p.rank)}</td><td>${raw(playerFlags(p))}</td>
+      <td class="small text-nowrap">${rankLabel(p.rank)}</td><td>${raw(playerFlags(p))}</td>
       <td class="text-end text-nowrap">
         <button class="btn btn-sm btn-outline-secondary" data-act="kick" data-t="${p.account}" data-n="${p.name}"
           title="Disconnect them; they can rejoin">kick</button>
@@ -2474,19 +2496,31 @@ async function pageConsole() {
         ${raw(owner ? html`<button class="btn btn-sm btn-outline-secondary" data-act="respawnHere"
           data-t="${p.account}" data-n="${p.name}"
           title="Everyone who dies wakes up where this player is standing. Walk to the spot, then press this — it beats typing cell coordinates.">respawn here</button>` : '')}
-      </td></tr>`).join('')
-    : html`<tr><td colspan="5" class="vt-empty">Nobody is playing right now.</td></tr>`;
+      </td></tr>`;
+  const drawRoster = () => {
+    const q = $('#plFind').value.trim().toLowerCase();
+    const shown = o.players.filter((p) => [p.name, p.account, p.cellKey || ''].some((x) => x.toLowerCase().includes(q)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    $('#plCount').textContent = `In the world, ${o.players.length} of ${o.maxPlayers}${q ? `, ${shown.length} shown` : ''}`;
+    $('#plRows').innerHTML = shown.map(rosterRow).join('')
+      || html`<tr><td colspan="5" class="vt-empty">${o.players.length ? 'Nobody here is called that.' : 'Nobody is playing right now.'}</td></tr>`;
+  };
+  /** Read the list again and leave the rest of the page as it is: the search, the output, the place on the page. */
+  const again = async () => { o = await worldApi('/overview'); if ($('#plRows')) drawRoster(); };
 
   view().innerHTML = html`
     <div class="row">
       <div class="col-lg-7">
         <div class="card card-outline card-primary mb-3">
           <div class="card-header"><h3 class="card-title">
-            <i class="bi bi-people me-2"></i>In the world, ${o.players.length}
-            of ${o.maxPlayers}</h3></div>
+            <i class="bi bi-people me-2"></i><span id="plCount"></span></h3></div>
+          <div class="input-group p-2">
+            <input class="form-control" id="plFind" type="search" placeholder="find by name or place" aria-label="Find a player" value="${findPlayer}">
+            <button class="btn btn-outline-secondary" id="plAgain" title="Read the list again">refresh</button>
+          </div>
           <div class="table-responsive"><table class="table table-hover mb-0">
             <thead><tr><th>Player</th><th>Where</th><th>Rank</th><th>Flags</th><th></th></tr></thead>
-            <tbody>${raw(rosterRows)}</tbody></table></div>
+            <tbody id="plRows"></tbody></table></div>
         </div>
 
         ${raw(factsPanel())}
@@ -2578,8 +2612,12 @@ async function pageConsole() {
 
   // Roster buttons, through the same /action contract the old dashboard used. OT3-295: the
   // target is the ACCOUNT KEY (what /action looks the player up by); the name is for people.
-  view().querySelectorAll('[data-act]').forEach((b) => {
-    b.onclick = async () => {
+  drawRoster();
+  $('#plFind').oninput = () => { findPlayer = $('#plFind').value; drawRoster(); };
+  $('#plAgain').onclick = () => again().catch((e) => toast(e.message, 'danger'));
+  $('#plRows').onclick = async (ev) => {
+      const b = ev.target.closest('[data-act]');
+      if (!b) return;
       const kind = b.dataset.act, target = b.dataset.t, name = b.dataset.n || target;
       let detail;
       if (kind === 'ban') {
@@ -2613,10 +2651,9 @@ async function pageConsole() {
       try {
         const r = await worldApi('/action', { method: 'POST', body: { kind, target, ...(detail ? { detail } : {}) } });
         toast(r.message || `${kind} done.`, r.ok === false ? 'danger' : 'success');
-        if (kind === 'kick' || kind === 'ban') route();
+        if (kind !== 'respawnHere') await again();
       } catch (e) { toast(e.message, 'danger'); }
-    };
-  });
+  };
 
   $('#clGo').onclick = () => {
     const n = $('#clName').value.trim();

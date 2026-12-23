@@ -478,11 +478,11 @@ export class ReportStore {
 // OT3-188: the dashboard's row. The original four fields keep their shape; id, status,
 // assignee and context are additive (the old mapping dropped the context entirely).
 export function reportView(r: ReportRow): {
-  id: number; ts: string; reporter: string; target: string; reason: string;
+  id: number; ts: string; reporter: string; target: string; cell: string | null; reason: string;
   status: ReportStatus; assignee: string | null; context: { ts: string; name: string; channel: string; text: string }[];
 } {
   return {
-    id: r.id, ts: r.doc.ts, reporter: r.doc.reporter.name, target: r.doc.target.name, reason: r.doc.reason,
+    id: r.id, ts: r.doc.ts, reporter: r.doc.reporter.name, target: r.doc.target.name, cell: r.doc.target.cellKey ?? null, reason: r.doc.reason,
     status: r.status, assignee: r.assignee,
     context: (r.doc.context ?? []).map(({ ts, name, channel, text }) => ({ ts, name, channel, text })),
   };
