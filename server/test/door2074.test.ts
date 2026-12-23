@@ -104,6 +104,18 @@ test('2074: THE RULE: while exact bytes are under way or the game waits, nothing
   assert.ok(r.ms < 400, `${r.ms} ms`);
 });
 
+test('2137: a slow line: pieces of the place being entered wait for exact bytes under way instead of asking for the same piece over and over', { skip, timeout: 60_000 }, async () => {
+  const l = line(2, []);
+  await l.read(399 * CHUNK);
+  l.post({ near: 65, files: [l.file], meshes: [], others: models.map((m) => [0, m, SIZE]), chunk: CHUNK, cap: 24 << 20 }); // behind a door
+  await l.wait(100);
+  l.prefetch([300 * CHUNK], true); // a file of its own: no exact bytes go before it
+  await l.run(() => l.said.some((m) => m.prefetched === 1));
+  assert.ok(l.flags[300], 'the piece came');
+  const asked = l.requests.filter((r) => r.start >= 300 * CHUNK && r.start < 301 * CHUNK).length;
+  assert.ok(asked <= 3, `asked ${asked} times for one piece`);
+});
+
 test('2074: a place on the device is not asked of the network again', { skip, timeout: 60_000 }, async () => {
   const l = line(25, pieces), n = l.requests.length;
   l.post({ near: 61, urgent: 1, files: [l.file], meshes: models.map((m) => [0, m, SIZE]), others: [], chunk: CHUNK, cap: 24 << 20 });

@@ -920,7 +920,7 @@
         // run out of work and a model of another lane then named textures, nobody was, for good: this request never ended, and
         // everything in the background waits for it (hurry).
         let busy = 0;
-        const may = () => busy < (room(chunk) || 1) && (urgent ? m.exact ? fg === 0 && !nearOut : fg === 0 || room(chunk) > 0 : fg === 0 && !hurry && !nearOut);
+        const may = () => busy < (room(chunk) || 1) && (urgent ? fg === 0 && !nearOut || !m.exact && room(chunk) > 0 : fg === 0 && !hurry && !nearOut);
         const one = async (j) => {
           while (!may()) await nap(25);
           busy++;
