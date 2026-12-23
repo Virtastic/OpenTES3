@@ -47,7 +47,6 @@ const BEFORE: Record<string, Record<number, string[]>> = {
 const NOT_ONE_ROAD: Record<string, number[]> = {
   bm_smugglers: [50], // somebody else in the fort, not Gaea
   bm_retribution: [70], // the gem stolen; the road played is 60, off his body (REWORD)
-  co_11: [10], // Carnius's; the road played is Falco's
   va_vampmarara: [10], // the plan's speaker sends every vampire away; Marara begins it herself at 20
 };
 /** Stages after which the speaker talks on only in the same conversation (scan-quests.mjs SAME_TALK_STAGES): the topics of the rest. */
@@ -56,8 +55,8 @@ const TALKS_ON: Record<string, Record<number, string[]>> = { va_vampchild: { 70:
 const REWORD: Record<string, Record<number, Partial<Step> & Record<string, unknown>>> = {
   // The plan has the gem as a gift (50); here it is taken off his body: a death and its loot are what two friends share.
   bm_retribution: { 50: { act: 'kill', stage: 60, script: 'sigvatrscript', topic: null, seams: [] } },
-  // Falco's road begins here: the plan has CO_10 and the side from Carnius's step 10, which is left out.
-  co_11: { 30: { seams: [{ k: 'global', name: 'colonyside', value: 1 }, { k: 'journal', quest: 'co_10', value: 100 }] } },
+  // The plan begins with Carnius (10); the road played is Falco's, who sends you himself at 20.
+  co_11: { 10: { stage: 20, npc: 'falco galenus', cell: '-25,19', pos: [-197322, 160351, 869], expectInfo: '13854314421121627306', seams: [{ k: 'global', name: 'colonyside', value: 1 }, { k: 'journal', quest: 'co_10', value: 100 }] } },
   // His feet are on the border of the cell: whoever walks up to him stands in the next one.
   bm_bearhunt1: Object.fromEntries([45, 50, 60].map((i) => [i, { pos: [-172500, 196100, 984] }])),
 };
