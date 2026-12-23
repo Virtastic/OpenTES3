@@ -22,7 +22,7 @@ OT3-1065, pass 356, 2026-12-23, notes only. The fight has its own note: [`a-figh
 | **Turning on the spot** | in steps of 1 to 2 degrees at an ordinary pace; **trembles when slow** | OT3-3330, section 2 | model |
 | **Jumping** | the friend's own take-off speed (577); steered in the air with little Acrobatics, so a skilled friend's copy turns less in a long jump | small, known | read |
 | **Falling** | no longer falls flat after 7 m (576) | in order | read |
-| **Sneaking** | bent, slow, no footsteps | in order | read |
+| **Sneaking** | bent and slow; the steps are heard, as the sneaking movement in the game's file has them | in order | read |
 | **Swimming, levitating** | rises and sinks with them (380). A diver lies level, as in the original; in the air the legs walk, as in the original | in order | read |
 | **...with a drawn bow** | the body leans the way it moves, not where it aims | OT3-3331: straight up is 89 degrees | computed |
 | **Stairs, slopes, bridges** | the copy climbs by itself and is set right after 1 s if it is on another floor (458, 572) | in order | read |
@@ -55,7 +55,7 @@ Model, 60 pictures a second; at 30 the drops are the same and the jerks somewhat
 | **Changing weapons** | put away and drawn as the engine does it; a weapon that was out when you arrive is in the hand at once (1902) | read |
 | **Torch** | in the hand and lights the place, on every tier; goes out in water; hidden while both hands hold a weapon, as one's own | read |
 | **Torch, up close indoors** | burns out the friend's face and hand, as one's own | `?peoplecap=1` (OT3-2871), pair seen, waits for a yes |
-| **Footsteps** | by the boots they wear, bare, light, medium or heavy; water sounds in water; none in the air | read |
+| **Footsteps** | by the boots they wear, bare, light, medium or heavy, also when sneaking or turning; water sounds in water; none in the air | read |
 
 ## 4. At 2, 10 and 40 metres
 

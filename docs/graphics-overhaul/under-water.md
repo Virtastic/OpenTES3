@@ -2,7 +2,7 @@
 
 OT3-1065, notes only, 2026-12-23, 17:30 UTC. Code of `8357ca905`. Replaces the "today" part of [`archive/underwater-view-diving.md`](archive/underwater-view-diving.md), whose ideas U3, U4 and U7 still stand.
 
-**How sure.** *Read*: from the code or the game's data. *Computed*: worked out from them. **Nobody has ever seen a picture taken under water**, neither ours nor the original's; every row below waits for one.
+**How sure.** *Read*: from the code or the game's data. *Computed*: worked out from them. *Seen*: rows 1 and 2, on 23 December, in the first five pictures ever taken under water. The other rows still wait for one, and there is none of the original.
 
 **In short**
 
