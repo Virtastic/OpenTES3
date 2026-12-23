@@ -4,15 +4,22 @@
 // number (NaN), the god rays' mask multiplied them by 0, which is still none, and the 24 samples toward the light drew them
 // out. No pass that reads its neighbours takes such a pixel in any more: god rays, bloom, eye adaptation. The expressions are
 // cut from the shaders and worked out here; wasm-build/webgpu/nanpixel-check.mjs runs the real passes in a browser.
+// Finding 2335 (OT3-3422): where those pixels came from, a tangent of no length (components/shader/tangents.hpp).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { srcMatch } from './srcassert';
+import { tmpDir } from './tmpdirs';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const DIRS = [join(ROOT, 'openmw', 'files', 'data', 'shaders'), join(ROOT, 'fsroot', 'resources', 'vfs', 'shaders')];
 const fx = DIRS.every((d) => existsSync(d)) ? {} : { skip: 'openmw/ or fsroot/ is not part of the server image' };
+const visitor = join(ROOT, 'openmw', 'components', 'shader', 'shadervisitor.cpp');
+const hosttest = join(ROOT, 'wasm-build', 'tangents-hosttest', 'test.cpp');
+const engine = existsSync(visitor) && existsSync(hosttest) ? {} : { skip: 'openmw/ or wasm-build/ is not part of the server image' };
+const host = Object.keys(engine).length ? engine : spawnSync('g++', ['--version'], { stdio: 'ignore' }).status === 0 ? {} : { skip: 'no host g++' };
 
 const BAD = [NaN, Infinity, -Infinity];
 /** One expression of a shader, for one colour channel (a grey pixel: its luminance is the channel). */
@@ -56,4 +63,16 @@ test('bloom and eye adaptation: such a pixel counts as black, every other as bef
     }
     srcMatch(readFileSync(join(d, 'eyeadapt.omwfx'), 'utf8'), /float lum = dot\([^;]*, vec3\(0\.2126, 0\.7152, 0\.0722\)\);[^\n]*\n\s*sum \+=/);
   }
+});
+
+test('2335: a tangent of no length gets a direction across the normal, every other stays (tangents.hpp on the host)', host, () => {
+  const exe = join(tmpDir('tangents-'), 'tangents');
+  execFileSync('g++', ['-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-I', join(ROOT, 'openmw'), hosttest, '-o', exe], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const run1 = spawnSync(exe, [], { encoding: 'utf8' });
+  assert.equal(run1.status, 0, run1.stdout.slice(0, 1000));
+  srcMatch(run1.stdout, /^0 failure\(s\)$/m);
+});
+
+test('2335: the shader visitor mends the tangents it has just made, before a mesh gets them', engine, () => {
+  srcMatch(readFileSync(visitor, 'utf8'), /generator->generate\(&sourceGeometry[^;]*;[^;]*?if \(osg::Vec4Array\* tangents = generator->getTangentArray\(\)\)\s*mendTangents\(\*tangents, dynamic_cast<const osg::Vec3Array\*>\(sourceGeometry\.getNormalArray\(\)\)\);\s*sourceGeometry\.setTexCoordArray\(7,/);
 });

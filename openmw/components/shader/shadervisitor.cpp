@@ -41,6 +41,7 @@
 
 #include "removedalphafunc.hpp"
 #include "shadermanager.hpp"
+#include "tangents.hpp"
 
 namespace Shader
 {
@@ -993,6 +994,9 @@ namespace Shader
             {
                 osg::ref_ptr<osgUtil::TangentSpaceGenerator> generator(new osgUtil::TangentSpaceGenerator);
                 generator->generate(&sourceGeometry, reqs.mTexStageRequiringTangents);
+                // OT3-3422: a vertex without a direction on the texture must not reach the shader (tangents.hpp).
+                if (osg::Vec4Array* tangents = generator->getTangentArray())
+                    mendTangents(*tangents, dynamic_cast<const osg::Vec3Array*>(sourceGeometry.getNormalArray()));
 
                 sourceGeometry.setTexCoordArray(7, generator->getTangentArray(), osg::Array::BIND_PER_VERTEX);
                 changed = true;
