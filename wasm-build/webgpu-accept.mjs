@@ -235,6 +235,27 @@ export function pairBoxPx(step, w, h) {
   const b = step?.pairBox === 'dialogue' ? DIALOGUE_WINDOW : null;
   return b ? { x: Math.round(b.x * w), y: Math.round(b.y * h), w: Math.round(b.w * w), h: Math.round(b.h * h) } : null;
 }
+/**
+ * OT3-3074: IS THERE A FIGURE IN THE BOX. On WebGPU the player's figure was missing from the inventory window, and the pair of the
+ * whole frames passed all the same: the box is under 2 % of it. So the box is judged alone: the share of its pixels brighter than
+ * FIGURE_LUM (the empty panel stays under 13). Measured on webgpu-b7c6786's shots, both tours: WebGL2 0.21, WebGPU 0.00.
+ * Fractions of a 1280 x 633 canvas at GUI scale 1, inside the frame: the inventory's read off those shots; the race window's from
+ * its layout (640 x 433, centred), not yet seen in a shot. The WebGL2 shot is the ruler: no figure there and the box is wrong.
+ */
+export const FIGURE_BOXES = { inventory: { x: 39 / 1280, y: 412 / 633, w: 66 / 1280, h: 126 / 633 }, 'chargen-race': { x: 350 / 1280, y: 165 / 633, w: 200 / 1280, h: 185 / 633 } };
+export const FIGURE_LUM = 24, FIGURE_MIN = 0.05;
+export function figureShare(img, step) {
+  const b = FIGURE_BOXES[step], c = cropImage(img, { x: b.x * img.width, y: b.y * img.height, w: b.w * img.width, h: b.h * img.height });
+  let n = 0;
+  for (let i = 0; i < c.data.length; i += 4) if (0.2126 * c.data[i] + 0.7152 * c.data[i + 1] + 0.0722 * c.data[i + 2] > FIGURE_LUM) n++;
+  return n / (c.data.length / 4);
+}
+/** The shares on both renderers -> { pass: true | false | null (not judged), text }. */
+export function figureVerdict(gl, gpu) {
+  const pct1 = (v) => `${Math.round(v * 1000) / 10}%`, text = `the figure fills ${pct1(gl)} of its box on WebGL2, ${pct1(gpu)} on WebGPU`;
+  if (!(gl >= FIGURE_MIN)) return { pass: null, text: `${text}: none on WebGL2, so the box is in the wrong place` };
+  return { pass: gpu >= FIGURE_MIN && gpu >= gl / 2, text };
+}
 /** The file a step's pairBox crop is written to, beside its shot. */
 export const boxFile = (file) => String(file).replace(/\.png$/, '-window.png');
 

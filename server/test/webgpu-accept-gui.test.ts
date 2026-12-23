@@ -65,6 +65,28 @@ test('OT3-253: a deep-link keeps the QA auto-chargen unless the query says &auto
   assert.equal(autochargenFor('?stream&novid'), false);
 });
 
+test('OT3-3074: an inventory without the figure fails, whatever the rest of the window shows', opts, async () => {
+  const { FIGURE_BOXES, figureShare, figureVerdict } = await lib();
+  const shot = (step: 'inventory' | 'chargen-race', figure: boolean, w = 1280, h = 633) => {
+    const data = new Uint8Array(w * h * 4).fill(200), b = FIGURE_BOXES[step]; // bright all around: only the box counts
+    for (let y = Math.floor(b.y * h) - 1; y <= (b.y + b.h) * h; y++) for (let x = Math.floor(b.x * w) - 1; x <= (b.x + b.w) * w; x++) {
+      const inside = figure && Math.abs(x - (b.x + b.w / 2) * w) < b.w * w * 0.12;
+      data.fill(inside ? 90 : 10, (y * w + x) * 4, (y * w + x) * 4 + 3);
+    }
+    return { width: w, height: h, data };
+  };
+  for (const step of ['inventory', 'chargen-race'] as const) for (const [w, h] of [[1280, 633], [1920, 950]] as const) {
+    const full = figureShare(shot(step, true, w, h), step), empty = figureShare(shot(step, false, w, h), step);
+    assert.ok(full > 0.18 && full < 0.32 && empty === 0, `${step} ${w}: ${full} ${empty}`);
+    assert.equal(figureVerdict(full, full).pass, true);
+    assert.equal(figureVerdict(full, empty).pass, false);
+    assert.equal(figureVerdict(empty, full).pass, null, 'the box is wrong when WebGL2 has nobody in it');
+  }
+  assert.equal(figureVerdict(0.21, 0.08).pass, false, 'a corner of it');
+  // The shots of webgpu-b7c6786, where this was missed.
+  assert.equal(figureVerdict(0.209, 0).pass, false);
+});
+
 test('OT3-253: a chargen mode closed from outside its buttons removes its window, unapplied, once creation is over', opts, () => {
   const wm = read(WM), cc = read(CC);
   const pop = cppBody(wm, 'void WindowManager::popGuiMode(bool forceExit)');
