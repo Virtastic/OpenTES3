@@ -6354,7 +6354,11 @@ export class WorldState {
       const dupWorld = this.countsForCharacter?.(recordId) === true ? player.charId : this.viewerOf(player, cellKey) ?? player.charId;
       const dupKey = isPrivate ? `${dupWorld}|${cellKey}|${recordId}` : `${cellKey}|${recordId}`;
       for (const [k, v] of this.recentScriptSpawns) if (now - v.at > WorldState.SCRIPT_SPAWN_DEDUPE_MS) this.recentScriptSpawns.delete(k);
-      const first = this.recentScriptSpawns.get(dupKey);
+      let first = this.recentScriptSpawns.get(dupKey);
+      if (isPrivate && first && first.by !== player.id) { // finding 1777: it went with a friend who has parted from this world since
+        const by = this.roster.get(first.by);
+        if (by && by.charId !== player.charId && (this.viewerOf(by, cellKey) ?? by.charId) !== dupWorld) first = undefined;
+      }
       if (first && first.by !== player.id) {
         // Finding 704: the one body serves the party, but this friend's script has asked for the only
         // time it ever will: a target their own quest needs dead is owed to them as well.
