@@ -28,6 +28,14 @@ namespace MWMP
         return puppet || (client && !self && simulated && !creating && !openingRoom);
     }
 
+    /** Finding 1789: WHOSE BLOWS, SHOTS AND SPELLS ARE ONLY A PICTURE. A copy's (findings 1784, 1785), and with the simulator
+     *  away everybody's but our own player's: the page moves the people itself then, and whoever fought went on hurting the
+     *  player for real, while the player's own blows at them do nothing until it is back. Same exceptions as above. */
+    inline bool onlyShown(bool client, bool puppet, bool self, bool creating, bool openingRoom)
+    {
+        return hurtElsewhere(client, puppet, self, true, creating, openingRoom);
+    }
+
     /** Does this engine's aggression check speak for the actor? Not for a page's copy (finding 1433), and finding 1901: not
      *  before the mark either. The check runs in an actor's first frames, the mark comes a round trip to a second later: at
      *  every login, door and teleport whoever is hostile shouted and the battle music began, and it all stopped with the mark. */

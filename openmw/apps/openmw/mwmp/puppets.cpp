@@ -251,6 +251,20 @@ namespace MWMP
         return !puppets().empty() && puppets().find(ref) != puppets().end();
     }
 
+    namespace
+    {
+        bool isCreating()
+        {
+            return MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sCharGenState) != -1;
+        }
+
+        bool isInOpeningRoom(const MWWorld::Ptr& ptr)
+        {
+            const MWWorld::CellStore* cell = ptr.isInCell() ? ptr.getCell() : nullptr;
+            return cell != nullptr && !cell->isExterior() && isChargenCell(cell->getCell()->getNameId());
+        }
+    }
+
     bool isHurtElsewhere(const MWWorld::Ptr& target)
     {
         if (target.isEmpty())
@@ -259,11 +273,17 @@ namespace MWMP
             return true;
         if (!isClient() || !peerRulesBody()) // nearly every other question ends here: single player, the simulator
             return false;
-        const MWBase::World& world = *MWBase::Environment::get().getWorld();
-        const MWWorld::CellStore* cell = target.isInCell() ? target.getCell() : nullptr;
-        return hurtElsewhere(true, false, target == MWMechanics::getPlayer(), true,
-            world.getGlobalInt(MWWorld::Globals::sCharGenState) != -1,
-            cell != nullptr && !cell->isExterior() && isChargenCell(cell->getCell()->getNameId()));
+        return hurtElsewhere(true, false, target == MWMechanics::getPlayer(), true, isCreating(), isInOpeningRoom(target));
+    }
+
+    bool isOnlyShown(const MWWorld::Ptr& actor)
+    {
+        if (actor.isEmpty())
+            return false;
+        const bool puppet = isPuppet(actor.getCellRef().getRefNum());
+        if (puppet || !isClient())
+            return puppet;
+        return onlyShown(true, false, actor == MWMechanics::getPlayer(), isCreating(), isInOpeningRoom(actor));
     }
 
     namespace

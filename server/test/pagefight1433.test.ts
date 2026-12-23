@@ -40,6 +40,15 @@ int main()
     CHECK(judgesOwnFights(true, false, true, false, true)); // the two rooms nobody simulates
     CHECK(judgesOwnFights(false, false, true, false, false));
 
+    // Finding 1789: whose blows are only a picture. client, puppet, self, creating, openingRoom
+    using MWMP::onlyShown;
+    CHECK(onlyShown(true, true, false, false, false)); // a copy
+    CHECK(onlyShown(true, false, false, false, false)); // the simulator away, or the first moment in a cell
+    CHECK(!onlyShown(true, false, true, false, false)); // our own player
+    CHECK(!onlyShown(true, false, false, true, false)); // a character in the making
+    CHECK(!onlyShown(true, false, false, false, true));
+    CHECK(!onlyShown(false, false, false, false, false)); // single player; the simulator's own actors
+
     MWMP::OwnFights<int> own;
     own.note(7);
     own.note(8);
@@ -97,4 +106,15 @@ test('finding 1434: on the page the character\'s own calms and clan count for th
   srcMatch(cc, /avatar \|\| ownPage \? target/);
   srcMatch(cc, /if \(ownPage \|\| \(target != getPlayer\(\) && MWMP::isAvatar\(target\.getCellRef\(\)\.getRefNum\(\)\)\)\)/);
   srcMatch(read('mwmp/puppets.cpp'), /calms\.empty\(\) \|\| \(!isClient\(\) && avatars\(\)\.find\(avatar\) == avatars\(\)\.end\(\)\)/);
+});
+
+test('finding 1789: every blow, shot and spell of an actor asks the rule, also with the simulator away', src, () => {
+  const read = (p: string) => readFileSync(join(ENG, p), 'utf8');
+  const cc = read('mwmechanics/character.cpp');
+  srcMatch(cc, /const bool copy = MWMP::isOnlyShown\(mPtr\);/);
+  srcMatch(cc, /if \(!MWMP::isOnlyShown\(mPtr\)\)[^\n]*\s*world->castSpell\(mPtr\);/);
+  srcMatch(cc, /if \(mCanCast && !MWMP::isOnlyShown\(mPtr\)\)\s*world->castSpell\(mPtr,/);
+  // four hits, one shot, three casts: whoever adds a ninth must ask as well
+  assert.equal(cc.match(/world->castSpell\(|getWorld\(\)->castSpell\(|charClass\.hit\(|mAnimation->releaseArrow\(/g)?.length, 8);
+  srcMatch(read('mwmp/puppets.cpp'), /bool isOnlyShown\(const MWWorld::Ptr& actor\)[\s\S]{0,300}?if \(puppet \|\| !isClient\(\)\)\s*return puppet;/);
 });

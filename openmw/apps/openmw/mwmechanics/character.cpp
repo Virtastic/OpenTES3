@@ -1093,8 +1093,8 @@ namespace MWMechanics
 
         std::string_view action = evt.substr(groupname.size() + 2);
         // OT3-1063 finding 1785: a copy shows what its body on the simulator does. No blow, shot or spell of it is real here,
-        // also not the one it had begun before it became a copy.
-        const bool copy = MWMP::isPuppet(mPtr.getCellRef().getRefNum());
+        // also not the one it had begun before it became a copy. Finding 1789: nor anybody else's while the simulator is away.
+        const bool copy = MWMP::isOnlyShown(mPtr);
         if (action == "equip attach")
         {
             if (groupname == "shield")
@@ -1648,7 +1648,8 @@ namespace MWMechanics
                     {
                         world->breakInvisibility(mPtr);
                         // Enchanted items by default do not use casting animations
-                        world->castSpell(mPtr);
+                        if (!MWMP::isOnlyShown(mPtr)) // finding 1789
+                            world->castSpell(mPtr);
                         // Spellcasting animation needs to "play" for at least one frame to reset the aiming factor
                         animPlaying = true;
                         mUpperBodyState = UpperBodyState::Casting;
@@ -1713,7 +1714,7 @@ namespace MWMechanics
                             {
                                 startKey = "start";
                                 stopKey = "stop";
-                                if (mCanCast)
+                                if (mCanCast && !MWMP::isOnlyShown(mPtr))
                                     world->castSpell(mPtr,
                                         mCastingScriptedSpell); // No "release" text key to use, so cast immediately
                                 mCastingScriptedSpell = false;

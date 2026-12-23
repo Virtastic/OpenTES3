@@ -4,7 +4,7 @@ The living log of every defect found by the OT3-1063 standing agents: problems t
 or the browser cause in a game that Morrowind made for one player on a desktop.
 
 Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
-All magic effects in one table, with how far each is checked: [magic-table.md](magic-table.md).
+All magic effects in one table, with how far each is checked: [magic-table.md](magic-table.md). Who does what in a fight, the page or the simulator: [who-does-it-table.md](who-does-it-table.md).
 Every movie, and every place where the desktop stops and the browser does not: [movies-and-other-stops.md](movies-and-other-stops.md).
 Records of the build of 16 November at every quest stage, two logins each (what is repaired, and that nothing is repaired twice): [old-records-two-logins.md](old-records-two-logins.md).
 
@@ -1345,6 +1345,7 @@ Decision note (pass 114): [scriptclasses-live.md](scriptclasses-live.md), turnin
 | 1786 | An enemy's harmful magic was taken off the player's bars a second time by their own page: near death a corpse on that page alone (and `death_unconfirmed`), and Absorb Magicka was paid twice (150 to 600 points) | magic, combat, sim peer | high | fixed, unbaked (engine rebake; OT3-3101; ownbar1786.test.ts, Lua runner; read, not played); live | [1786](1786-the-page-hurt-once-more.md) |
 | 1787 | The proximity mines of the Forgotten Sewer (50 to 200 points) did nothing, or killed on the page alone: harm without a duration never reached the simulator | magic, traps, Tribunal | medium | fixed, unbaked (engine rebake; OT3-3102; ownbar1786.test.ts, Lua runner; read, not played); live | [1787](1787-mines-that-did-nothing.md) |
 | 1788 | A weapon near its end was put away some strokes early: the page and the simulator each wore it | combat, items | low | fixed, unbaked (engine rebake; OT3-3103; ownbar1786.test.ts; read, not played); live | [1788](1788-a-weapon-worn-on-both-sides.md) |
+| 1789 | While the simulator was away, whoever was fighting the player went on hurting them for real, and the player's blows at them did nothing | combat, sim peer restart | medium | fixed, unbaked (engine rebake; OT3-3107; pagefight1433.test.ts, Lua runner; read, not played); live | [1789](1789-hurt-by-enemies-nobody-can-hurt.md) |
 | 1910 | Another player who stood still when you came into view faced north, upright, with the weapon put away, until they moved | other players, friends, doors, looks | high | fixed, unbaked (engine, client Lua; OT3-2987; Lua runner) | [1910](1910-who-stands-still-faced-north.md) |
 | 1911 | With more than twelve players around, the others stood like statues: they never turned, sneaked or drew a weapon; a party member could be one of them, and two at the same distance stopped and ran in turns | other players, crowds, party, looks | high in a crowd | fixed, unbaked (engine, client Lua; OT3-2988; Lua runner) | [1911](1911-past-the-twelfth-a-statue.md) |
 | 1880 | A companion or escort left behind in one room (Recall, too far from the door) was pulled across the world by a door its leader took somewhere else | companions, escorts, doors, Recall | medium | fixed, unbaked (peer rebuild; OT3-2986; Lua runner; not played) | [1880](1880-a-companion-came-out-of-another-room.md) |

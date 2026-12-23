@@ -7168,7 +7168,7 @@ do
     local gate = b and cc:sub(a, b) or ''
     check('finding 1784: a copy\'s attack without a hit key strikes nobody (character.cpp handleTextKey)',
       gate:find('if (!hasHitKey && !copy)', 1, true) ~= nil
-        and cc:find('const bool copy = MWMP::isPuppet(mPtr.getCellRef().getRefNum());', 1, true) ~= nil)
+        and cc:find('const bool copy = MWMP::isOnlyShown(mPtr);', 1, true) ~= nil)
     check('finding 1784: and with one, only a swing the engine itself made ready',
       cc:find('if (mReadyToHit)\n            {\n                if (!copy)\n                    charClass.hit(', 1, true) ~= nil)
     check('finding 1784: showSwing never makes a hit ready (no controls.use on a creature\'s copy)',

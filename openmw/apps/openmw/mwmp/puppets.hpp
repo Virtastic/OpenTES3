@@ -50,6 +50,8 @@ namespace MWMP
 
     /** Finding 1467 (pagefight.hpp): a blow or a spell of this engine does nothing to this body, marked or not yet. */
     bool isHurtElsewhere(const MWWorld::Ptr& target);
+    /** Finding 1789 (pagefight.hpp onlyShown): what this actor strikes, shoots and casts here is a picture. */
+    bool isOnlyShown(const MWWorld::Ptr& actor);
 
     /** Finding 1902: this copy had its weapon (or its hands, or a spell) ready before this player came. Its next drawing is
      *  not played (CharacterController::updateWeaponState): the weapon is in the hand, as for a body loaded that way. Once. */
