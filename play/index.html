@@ -1640,6 +1640,7 @@ function omwBootResourceMarks(entries){
    if (NativeWS) {
      window.WebSocket = function(url, protocols){
        var ws = protocols === undefined ? new NativeWS(url) : new NativeWS(url, protocols);
+       window.__omwSock = ws; // omwHangUp
        lastSeq = 0; // the engine resets its cursor per connection too
        ws.addEventListener('message', function(e){
          var d = e.data;
@@ -2117,6 +2118,18 @@ function omwBootResourceMarks(entries){
      else if (Module._emscripten_pause_main_loop) Module._emscripten_pause_main_loop(); } } catch(e){}
    try { (window.__omwAudioCtxs||[]).forEach(function(c){ try { c.suspend(); } catch(e){} }); } catch(e){}
  }
+ // Finding 1676: THE ENGINE WILL NOT RUN AGAIN IN THIS PAGE, so the player leaves the world now. The browser itself answers the
+ // server's pings: with the socket open the character stood there, attacked and unattended, for as long as the panel did, and
+ // every message for it was kept in memory. As with a closed tab the server holds the place for a rejoin. What was sent
+ // is still delivered; the engine is not told (it may be dead).
+ /*HANGUP*/
+ function omwHangUp(why){
+   var s = window.__omwSock; window.__omwSock = null;
+   if (!s || s.readyState > 1) return;
+   try { s.onmessage = s.onclose = s.onerror = null; s.close(4001, why); } catch (e) {}
+ }
+ window.__omwHangUp = omwHangUp;
+ /*END HANGUP*/
  // opts: { kicker, actionLabel, actionHref } — the default is the multiplayer-styled
  // panel with a Reload button, which is what every pre-existing caller wants.
  window.__omwLog = append;
@@ -2507,6 +2520,7 @@ function omwBootResourceMarks(entries){
    var M = window.Module, playing = !window.__omwMPEnabled && !!(M && M.__omwRunning); // fatalOverlay stops the engine
    fatalOverlay(title, detail);
    window.__omwGpuGone = true; // the frame pump stops: no engine frame against a WebGL context that is gone
+   if (window.__omwHangUp) window.__omwHangUp('graphics card lost');
    if (!playing) return;
    setTimeout(function(){
      var saved = 0;
@@ -8163,6 +8177,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    printErr: (t)=>{ console.warn(t); append(t,'err'); omwMissing.line(t); },
    onAbort: function(w){
      append('ABORT: '+w,'err');
+     omwHangUp('engine aborted');
      try { if (window.__omwSync) window.__omwSync(); } catch(e){}
      // OT3-642: OUT OF MEMORY is not a crash to stare at. Said as such, counted ([mem] oom), and
      // the one button rejoins (a reload rejoins in place in multiplayer; saves are safe in single).
@@ -8344,6 +8359,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              append('[pump] frame threw: ' + window.__omwPumpTrap, 'err');
              try { console.error('EXC: [pump] frame threw: ' + window.__omwPumpTrap); } catch(_){}
              showLogOnce();
+             omwHangUp('engine crashed');
              if (typeof fatalOverlay === 'function') fatalOverlay('The game engine crashed', window.__omwMPEnabled
                ? 'Reload to keep playing. Your progress is saved on the server.'
                : 'Reload to keep playing. Your saves are kept in this browser.');

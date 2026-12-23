@@ -17,7 +17,7 @@ export interface Shown { title: string; detail: string; button: string }
 export function walk(o: { webgl?: boolean; webgpu?: boolean; chromium?: boolean; online?: boolean; policy?: Any; ls?: Map<string, string> } = {}) {
   const has = { webgl: o.webgl !== false, webgpu: o.webgpu !== false }, chromium = o.chromium !== false;
   let now = 1_800_000_000_000, awayUntil = 0, network = true, page: Any = null, loads = 0;
-  const lost: number[] = [], ss = new Map<string, string>(), ls = o.ls ?? new Map<string, string>(), logs: string[] = [];
+  const lost: number[] = [], ss = new Map<string, string>(), ls = o.ls ?? new Map<string, string>(), logs: string[] = [], closed: string[] = [];
   ls.set('opentes3.rendererPolicy', JSON.stringify(o.policy ?? { webgpu: 'default', webgpuFor: ['chrome-desktop', 'firefox'] }));
   const held = () => now < awayUntil || (chromium && lost.filter((t) => now - t < HOLD).length >= 2);
   const store = (m: Map<string, string>) => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, String(v)), removeItem: (k: string) => m.delete(k) });
@@ -50,6 +50,7 @@ export function walk(o: { webgl?: boolean; webgpu?: boolean; chromium?: boolean;
       append: (t: string) => logs.push(t), __omwMPEnabled: o.online !== false,
     };
     g.window = g.self = g;
+    me.sock = { readyState: 1, onclose() {}, onmessage() {}, onerror() {}, close(code: number, why: string) { this.readyState = 2; closed.push(`${code} ${why}`); } };
     page = me;
     vm.runInNewContext([cut('function killEngine()', '// OT3-247 (WG5)'), rendererBlock('RENDERER'), rendererBlock('RENDERER_BOOT')].join('\n'), g);
     if (nodes.some((n) => n.id === 'omw-fatal')) return; // refused at the start
@@ -57,6 +58,7 @@ export function walk(o: { webgl?: boolean; webgpu?: boolean; chromium?: boolean;
       if (me.gone || me !== page) return;
       g.Module = { canvas: 'orig', __omwRuntimeUp: true, __omwRunning: true, calledRun: true, _omw_webgpu_start: () => 1, _omw_webgpu_state: () => 2, _omw_webgpu_frames: () => 0 };
       g.omwRendererEngineReady(g.Module);
+      if (o.online !== false) g.__omwSock = me.sock;
       me.playing = d.chosen;
     });
   }
@@ -71,7 +73,10 @@ export function walk(o: { webgl?: boolean; webgpu?: boolean; chromium?: boolean;
     }
   };
   return {
-    ls, ss, logs, pass, start: async () => { await load(); await pass(1); },
+    ls, ss, logs, closed, pass,
+    /** The page's socket is open: the server has the character in the world. */
+    inWorld: () => !!page.g.__omwSock && page.sock.readyState === 1,
+    start: async () => { await load(); await pass(1); },
     /** What the player has in front of them: 'webgpu', 'webgl2' (the game drawing with it) or 'panel'. */
     sees: () => (page.g.document.getElementById('omw-fatal') ? 'panel' : page.playing), loads: () => loads,
     panel: (): Shown => { const g = page.g, b = g.document.getElementById('omw-fatal')?.children[0]?.children.find((n: Any) => n.tag === 'button');
