@@ -22728,7 +22728,7 @@ do
     local tick = pls:match('(local function downedTick%(%).-\nend\n)')
     local function world(start, revive)
       local w = { idle = 0, t = 0, dead = false, waiting = false, ready = true, held = {}, key = false, ui = nil, moves = false }
-      local mode, queued, primary = start, nil, start
+      local mode, queued, primary, tap = start, nil, start, 0
       local function set(m)
         if m == mode then queued = nil; return end
         if (m == FP or mode == FP) and not w.ready then queued = m; return end
@@ -22759,6 +22759,15 @@ do
           if not w.ui then
             if (mode == FP or mode == TP) and not queued then primary = mode end
             if mode ~= STILL and not next(w.held) then
+              if w.key then -- updatePOV
+                tap = tap + 0.05
+                if primary == TP or tap >= 0.25 then set(PV) end
+              elseif tap > 0 then
+                if tap <= 0.25 then primary = primary == FP and TP or FP end
+                set(primary)
+                if mode == PV then set(TP); set(FP) end
+                tap = 0
+              end
               if w.idle > 30 and mode ~= VAN then set(VAN) end
               if mode == VAN and w.idle == 0 then set(primary) end
             end
@@ -22782,6 +22791,7 @@ do
       w.frames(600)
       if o.menu then w.ui = 'MainMenu' end
       w.up()
+      if o.tap then w.key = true; w.frames(2); w.key = false; w.frames(3) end
       if o.again then w.dies(); w.frames(3); w.waiting = true; w.frames(1200); w.up() end
       if o.takes then w.set(TP); w.set(o.takes); w.frames(3) end
       w.ready = true; w.frames(3); w.ui = nil
@@ -22793,6 +22803,7 @@ do
     same('who had third person keeps it', life(TP) .. '/' .. life(TP, { moves = true }), 'third/third')
     same('who came back to the game lying dead is in first person, as after any login', life(FP, { seenDead = true }), 'first')
     same('the view key between the death and the stand-up is what they get', life(FP, { keys = 1 }) .. '/' .. life(TP, { keys = 1 }) .. '/' .. life(FP, { keys = 2 }), 'third/first/first')
+    same('a tap of the view key while the body is still rising', life(FP, { tap = true }) .. '/' .. life(TP, { tap = true }), 'third/first')
     same('dead again before the view was back', life(FP, { again = true }) .. '/' .. life(TP, { again = true }), 'first/third')
     same('the Escape menu open at the stand-up; a talk or a window open at the death', life(FP, { menu = true }) .. '/' .. life(FP, { ui = 'Dialogue' }), 'first/first')
     same('with [rules] downed on the same', life(FP, { revive = true }) .. '/' .. life(TP, { revive = true }), 'first/third')

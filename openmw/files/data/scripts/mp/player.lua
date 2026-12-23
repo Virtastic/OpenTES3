@@ -1156,7 +1156,8 @@ local function downedCamera(dead)
         pcall(camera.setMode, downedUi.camBack)
     elseif downedUi.camBack and not dead then
         -- Static or Vanity: something else has taken the view since, and keeps it.
-        if mode == downedUi.camBack or mode == camera.MODE.Static or mode == camera.MODE.Vanity or core.getRealTime() > downedUi.camBackTill then
+        -- Not while the view key is down: Camera.lua would take the rest of that press for one of its own and turn the view back.
+        if (mode == downedUi.camBack and not downedUi.camKey) or mode == camera.MODE.Static or mode == camera.MODE.Vanity or core.getRealTime() > downedUi.camBackTill then
             if mode == camera.MODE.Preview then pcall(camera.setMode, camera.MODE.ThirdPerson) end
             downedUi.camBack = nil
             pcall(I.Camera.enableModeControl, 'mpdowned')
