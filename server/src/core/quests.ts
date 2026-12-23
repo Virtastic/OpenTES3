@@ -42,7 +42,7 @@ import type { SkyRow } from './weather';
 import { lawTalkBefore, noteLawTalk } from './lawtalk';
 import { metrics, census } from '../metrics';
 import { TokenBucket } from '../net/ratelimit';
-import { fanOut } from '../proto/fanout';
+import { fanOut, pinPayload } from '../proto/fanout';
 // OT3-278 (wire audit): bounds for client-declared standing. Vanilla faction reputation stays in
 // the hundreds; a bounty past ten million is no crime spree a player can commit.
 const MAX_FACTION_REP = 100_000;
@@ -1299,6 +1299,15 @@ export class Quests {
       if (own && own.length > 0) player.peer.sendEvent('OwnScripts', { ids: own.slice(0, SCRIPT_CLASSES_PER_FRAME) });
       return;
     }
+    for (const body of this.classFrames(table)) player.peer.sendEvent('ScriptClasses', body);
+  }
+
+  /** Finding 1031: the parts of one class table, the same for everybody: made and encoded once, not at each join. */
+  private classFramesOf = new WeakMap<ScriptClassLists, JsLike[]>();
+  private classFrames(table: ScriptClassLists): JsLike[] {
+    const made = this.classFramesOf.get(table);
+    if (made) return made;
+    const frames: JsLike[] = [];
     // OT3-290: worldOnActivate rides in the same parts (an engine that does not know it ignores it).
     const all: [keyof ScriptClassLists, string][] = [];
     // OT3-607: and selfGates (the peer's table only); OT3-665: and refGates ("script|target").
@@ -1314,8 +1323,11 @@ export class Quests {
       if (table.selfGates) body.selfGates = [];
       if (table.refGates) body.refGates = [];
       for (const [k, id] of all.slice((part - 1) * SCRIPT_CLASSES_PER_FRAME, part * SCRIPT_CLASSES_PER_FRAME)) (body[k] ??= []).push(id);
-      player.peer.sendEvent('ScriptClasses', body);
+      pinPayload(body);
+      frames.push(body);
     }
+    this.classFramesOf.set(table, frames);
+    return frames;
   }
 
   sendScriptsSync(player: Player): void {
@@ -2859,27 +2871,37 @@ export class Quests {
     return false;
   }
 
+  private memberWritesOf?: { rows: object; body: JsLike };
   /** Finding 130 (OT3-1594): the cross-cell writes this client should watch (member-writes.json). */
   sendMemberWrites(player: Player): void {
     if (player.system === true) return;
     const rows = this.ctx.memberWriteList?.() ?? [];
     if (rows.length === 0) return;
-    const w = rows.slice(0, MAX_MEMBER_WRITE_ROWS).map((r) => ({ from: r.from, cellKey: r.cellKey, ref: r.refKey, vars: [...r.vars] }));
-    player.peer.sendEvent('MemberWrites', { w } as unknown as JsLike);
+    if (this.memberWritesOf?.rows !== rows) { // finding 1031
+      const w = rows.slice(0, MAX_MEMBER_WRITE_ROWS).map((r) => ({ from: r.from, cellKey: r.cellKey, ref: r.refKey, vars: [...r.vars] }));
+      this.memberWritesOf = { rows, body: { w } as unknown as JsLike };
+      pinPayload(this.memberWritesOf.body as object);
+    }
+    player.peer.sendEvent('MemberWrites', this.memberWritesOf!.body);
   }
 
   private storeCharMemberVar(charId: string, cellKey: string, ref: ObjRef, name: string, value: number, by: string): void {
     if (this.isMenuWait(cellKey, ref, name, value)) return; // finding 171
+    const now = this.ctx.players.getCached(charId);
+    const at = now?.facts?.[cellKey]?.[ref.key];
+    if (now?.memberVars?.[at?.t === 'moved' ? at.cell : cellKey]?.[ref.key]?.[name] === value) return; // finding 1032: nothing to write
     this.ctx.players.update(charId, (doc) => {
       const cells = (doc.memberVars ??= {});
       const f = doc.facts?.[cellKey]?.[ref.key]; // finding 742: named by its home cell, standing elsewhere for them
       const vars = (cells[f?.t === 'moved' ? f.cell : cellKey] ??= {});
       const own = (vars[ref.key] ??= {});
-      let total = 0;
-      for (const c of Object.values(cells)) for (const v of Object.values(c)) total += Object.keys(v).length;
-      if (!(name in own) && total >= MAX_CHAR_MEMBER_VARS) {
-        log('warn', 'quest.char_member_vars_full', { by, cellKey });
-        return;
+      if (!(name in own)) { // finding 1032: a value that changes adds nothing to count
+        let total = 0;
+        for (const c of Object.values(cells)) for (const v of Object.values(c)) total += Object.keys(v).length;
+        if (total >= MAX_CHAR_MEMBER_VARS) {
+          log('warn', 'quest.char_member_vars_full', { by, cellKey });
+          return;
+        }
       }
       own[name] = value;
     });
