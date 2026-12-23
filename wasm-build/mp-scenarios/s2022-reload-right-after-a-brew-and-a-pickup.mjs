@@ -292,13 +292,19 @@ export default async function run(ctx) {
     const box = await (async () => {
       await talkTo(ctx, a, SPEAKER);
       await bot(a, 'persuade');
-      seam(ctx, a, `one blow of 1000 at ${SPEAKER} through the sim peer, for the friend who kills the speaker`);
+      seam(ctx, a, `blows of 1000 at ${SPEAKER} through the sim peer, for the friend who kills the speaker`);
       const seen = () => a.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(SPEAKER)}]||null)`)
         .then((j) => { const p = JSON.parse(j); return p ? `health ${p.hp}, dead ${p.dead}` : 'not in the probe'; });
       const before = await seen();
-      await a.cmd(`hitn:${SPEAKER}:1000`);
       // Not dead: with its health unchanged the blow did not land under the open window, which says nothing about 914.
-      try { await a.waitFor(deadOrGoneExpr(SPEAKER), STEP, 'the speaker is dead'); } finally {
+      // The first blow makes A's own copy of him and leaves it 1 health (60271e3a, 12-23): up to three.
+      try {
+        for (let i = 0; i < 3 && !await a.eval(deadOrGoneExpr(SPEAKER)); i++) {
+          await a.cmd(`hitn:${SPEAKER}:1000`);
+          await a.waitFor(deadOrGoneExpr(SPEAKER), 10_000, 'the speaker is dead').catch(() => {});
+        }
+        assert.ok(await a.eval(deadOrGoneExpr(SPEAKER)), 'the speaker did not die of three blows');
+      } finally {
         ctx.log(`${SPEAKER} before the blow: ${before}; after: ${await seen().catch(() => 'no answer')}`);
       }
       await a.waitFor('String(window.omw.state.uiMode||"none") === "none"', STEP, 'the conversation closed');

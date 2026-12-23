@@ -23,6 +23,7 @@ import { frameSummary } from '../renderer-ab.mjs';
 import { forceWeather, pinHour, pinViewDistance, poseNow, setupCamera, settleScene } from './_fixedpose.mjs';
 import { BOOT, STEP, partyUp } from './_phase.mjs';
 import { snapTo } from './_dayone.mjs';
+import { awaitSky } from './_webgpuab.mjs';
 import { settingOf, settingsScript } from './_pagecfg.mjs';
 import { verdicts } from './_verdicts.mjs';
 
@@ -91,6 +92,9 @@ export default async function run(ctx) {
       assert.ok(!clock.problem, clock.problem);
       assert.equal((await forceWeather(ctx, c, REGIONS.slice(0, 1), WEATHER.clear)).length, 1, 'clear weather');
       await setupCamera(ctx, c);
+      // The rest to noon had begun fog on 60271e3a (12-23); a script's weather waits behind a change under way, and the control's pictures went white.
+      const sky = await awaitSky(ctx, c, WEATHER.clear, { reforce: () => forceWeather(ctx, c, REGIONS.slice(0, 1), WEATHER.clear) });
+      assert.ok(sky.arrived, `clear weather did not come in ${sky.waitedS} s`);
       const pin = await pinViewDistance(ctx, c, { to: 'max' });
       assert.ok(pin.ok && Number(pin.pinned.vd) >= LAND, pin.problem ?? `the land is drawn to ${pin.pinned.vd} only`);
       await snapTo(ctx, c, VIEWER, { within: 60, what: 'the rise' });
