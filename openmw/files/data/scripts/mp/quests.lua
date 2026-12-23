@@ -835,8 +835,10 @@ local function readReactions()
     end)
     return ok and out or nil
 end
-function quests.diffReactions(now)
-    if mp.isSystem() or now < nextReactionAt then return end
+-- Finding 1507: `withStage`: at once, for the line that wrote a stage may have changed one (the Nerevarine and the Temple); ten
+-- seconds later the page may be closed. Through the outbox like the stage: said into a dead line it was never said again.
+function quests.diffReactions(now, withStage)
+    if mp.isSystem() or (now < nextReactionAt and not withStage) then return end
     nextReactionAt = now + REACTION_EVERY
     local cur = readReactions()
     if not cur then return end
@@ -849,15 +851,20 @@ function quests.diffReactions(now)
             if #list < 64 then list[#list + 1] = { a = a, b = b, v = v }; reactionSent[k] = v end
         end
     end
-    if list then mp.sendEvent('FactionReactions', { list = list }) end
+    if list then outbox.send('FactionReactions', { list = list }) end
 end
-function quests.applyReactions(list)
+-- `since`: the seq the server's list includes. What we have said after it is newer than the list.
+function quests.applyReactions(list, since)
     if type(list) ~= 'table' then return 0 end
+    local newer = {}
+    for _, b in ipairs(since and outbox.pending('FactionReactions', since) or {}) do
+        for _, e in ipairs(type(b.list) == 'table' and b.list or {}) do if type(e.a) == 'string' and type(e.b) == 'string' then newer[e.a .. '|' .. e.b] = true end end
+    end
     if reactionBase == nil then reactionBase = readReactions() end -- the record's, before the replay
     local n = 0
     for _, e in ipairs(list) do
         if type(e) == 'table' and type(e.a) == 'string' and type(e.b) == 'string' and type(e.v) == 'number'
-            and not e.a:find('"', 1, true) and not e.b:find('"', 1, true) then
+            and not e.a:find('"', 1, true) and not e.b:find('"', 1, true) and not newer[e.a .. '|' .. e.b] then
             reactionSent[e.a .. '|' .. e.b] = e.v
             if pcall(mp.runConsole, string.format('SetFactionReaction "%s" "%s" %s', e.a, e.b, guard.int(math.floor(e.v)))) then n = n + 1 end
         end
@@ -1626,7 +1633,9 @@ handlers.MP_JournalSync = function(data)
         topicLogDue, restoreGone = data.topicLog, 0
         if not deps.restoreOwedFn then guard.entry('JournalSync.topicLog', topicLogTick) end
     end
-    if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions) end -- OT3-278 (state F7)
+    if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions, tonumber(data.oseq) or 0) end -- OT3-278 (state F7)
+    for _, b in ipairs(outbox.stored('FactionReactions', data.oseq)) do guard.entry('JournalSync.storedReactions', quests.applyReactions, b.list) end -- finding 1507
+    outbox.storedTaken('FactionReactions')
     journalSynced = true
     syncEpoch = epoch
     -- OT3-1669 (finding 186): objects that went active before the journal arrived (a relog into the
@@ -2878,7 +2887,7 @@ function quests.tick(now)
         guard.step('quests.diffTopics', diffTopics)
         guard.step('quests.tellWrittenEntries', tellWrittenEntries)
     end
-    if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now) end -- OT3-278 (state F7)
+    if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now, withStage) end -- OT3-278 (state F7)
     if now >= nextScriptsAt then
         nextScriptsAt = shared.nextBeat(now, 'scripts')
         guard.step('quests.diffGlobalScripts', diffGlobalScripts, withStage)
@@ -2905,6 +2914,7 @@ function quests.reset()
     -- Finding 1385: a promotion of the last second has not been looked at, and the record would take it back at the reconnect.
     if factionsSeeded and not mp.isSystem() then guard.step('quests.diffFactions', diffFactions) end
     if bounty ~= nil and not mp.isSystem() then guard.step('quests.diffCrime', diffCrime) end -- finding 1440: nor a fine
+    if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, 0, true) end -- finding 1507
     -- OT3-454: what this session's engine had, for the rejoin's sync. Only from a synced
     -- session (reset runs on every non-Joined state; the later ones carry nothing new).
     if journalSynced then

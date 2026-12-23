@@ -84,6 +84,7 @@ end
 -- events (a container take, a lock, a spawn, a script local by net id, a record net id) name
 -- things a later session (or a restarted server) may number differently: those are not stored.
 local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
+    FactionReactions = true, -- finding 1507
     TopicsLearned = true, WorldMapExplored = true, MapShown = true, ItemGain = true,
     GlobalScriptsUpdate = true, GlobalScriptVars = true, -- finding 1156: the scripts a stage's line started
     DialogueMenu = true, -- finding 436: kept with the stage it belongs to

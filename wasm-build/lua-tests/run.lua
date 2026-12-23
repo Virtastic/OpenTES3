@@ -6353,6 +6353,62 @@ do
   package.loaded['scripts.mp.quests'] = nil
 end
 
+print('finding 1507: what a line changed between two factions is said with its stage, and again after a dead line or a closed page')
+do
+  local store = {}
+  local function page()
+    fresh()
+    for _, m in ipairs({ 'quests', 'outbox' }) do package.loaded['scripts.mp.' .. m] = nil end
+    local env = stubs.install({})
+    env.mp.setOutboxJournal = function(char, str) store[char] = (str ~= '' and str) or nil end
+    env.mp.getOutboxJournal = function(char) return store[char] or '' end
+    local temple = { id = 'Temple', reactions = { nerevarine = 0 } }
+    env.core.factions = { records = { temple } }
+    env.mp.runConsole = function(line) temple.reactions.nerevarine = tonumber(line:match('(%-?%d+)$')) end
+    env.types.Player.quests = function() return setmetatable({}, { __index = function() return { addJournalEntry = function() end } end }) end
+    local q, ob = require('scripts.mp.quests'), require('scripts.mp.outbox')
+    q.init({ playerFn = function() return {} end })
+    local function said()
+      local out = {}
+      for _, ev in ipairs(env.calls.events) do if ev.name == 'FactionReactions' then out[#out + 1] = ev.body.list[1].v end end
+      return out
+    end
+    return { q = q, ob = ob, temple = temple, said = said, sync = function(v)
+      ob.onWelcome(0, 'c1')
+      q.handlers.MP_JournalSync({ quests = {}, journalLog = {}, topics = {}, epoch = 'c1:', oseq = 0,
+        factionReactions = v and { { a = 'temple', b = 'nerevarine', v = v } } or nil })
+      ob.onReady()
+    end }
+  end
+  local p = page()
+  p.sync(4)
+  p.q.diffReactions(0)
+  p.temple.reactions.nerevarine = 10
+  p.q.diffReactions(1)
+  check('(on its own it is looked at every ten seconds)', #p.said() == 0)
+  p.q.diffReactions(1, true)
+  check('finding 1507: with a stage at once', p.said()[1] == 10, tostring(p.said()[1]))
+  -- That went into a dead line. The page is back; the server still says 4.
+  p.ob.onLost()
+  p.q.reset()
+  p.sync(4)
+  check('finding 1507: said again when the line is back', p.said()[2] == 10, tostring(p.said()[2]))
+  check('finding 1507: and the older word of the server does not undo it here', p.temple.reactions.nerevarine == 10, tostring(p.temple.reactions.nerevarine))
+  -- Changed in the last seconds before the line is given up.
+  p.temple.reactions.nerevarine = 14
+  p.ob.onLost()
+  p.q.reset()
+  local held = p.ob.pending('FactionReactions')
+  check('finding 1507: one of the last seconds is not forgotten', held[#held] and held[#held].list[1].v == 14, tostring(#held))
+  -- The page is closed; a new one starts from the game files.
+  p = page()
+  p.sync(4)
+  check('finding 1507: a new page has it, and says it', p.temple.reactions.nerevarine == 14 and p.said()[#p.said()] == 14,
+    tostring(p.temple.reactions.nerevarine) .. ' / ' .. tostring(p.said()[#p.said()]))
+  p.ob._reset()
+  for _, m in ipairs({ 'quests', 'outbox' }) do package.loaded['scripts.mp.' .. m] = nil end
+end
+
 print('quests.lua -- a guild\'s good opinion earned before joining it (finding 1160)')
 do
   -- MV_MonsterDisease 60: "ModPCFacRep 5 "Imperial Legion"" to somebody who is in no Legion. The engine keeps it for
