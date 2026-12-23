@@ -23,7 +23,7 @@
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { checkpoint, checkpointSoon, openDb } from './sqlite';
+import { checkpoint, checkpointSoon, openDb, rollback } from './sqlite';
 import type { JsLike } from '../proto/lser';
 import { log } from '../log';
 import { timeFlush } from '../metrics';
@@ -182,7 +182,7 @@ export class RecordStore {
           .run(id + 1);
         this.db.exec('COMMIT');
       } catch (err) {
-        this.db.exec('ROLLBACK');
+        rollback(this.db);
         throw err;
       }
     });
@@ -204,7 +204,7 @@ export class RecordStore {
         for (const id of ids) removed += Number(del.run(id).changes);
         this.db.exec('COMMIT');
       } catch (err) {
-        this.db.exec('ROLLBACK');
+        rollback(this.db);
         removed = 0;
         throw err;
       }

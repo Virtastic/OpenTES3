@@ -17,7 +17,7 @@
 
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { openDb } from './sqlite';
+import { openDb, rollback } from './sqlite';
 
 export type RelayKind = 'whisper' | 'party';
 
@@ -85,7 +85,7 @@ export class LayerRelay {
       }
       return out;
     } catch (err) {
-      this.db.exec('ROLLBACK');
+      rollback(this.db);
       throw err;
     }
   }

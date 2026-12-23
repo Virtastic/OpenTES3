@@ -21,7 +21,7 @@
 
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { openDb } from './sqlite';
+import { openDb, rollback } from './sqlite';
 
 export type LeaseScope = 'account' | 'cell';
 
@@ -98,7 +98,7 @@ export class LeaseStore {
   // for migrations).
   private immediate<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
-    try { const out = fn(); this.db.exec('COMMIT'); return out; } catch (err) { this.db.exec('ROLLBACK'); throw err; }
+    try { const out = fn(); this.db.exec('COMMIT'); return out; } catch (err) { rollback(this.db); throw err; }
   }
 
   private row(scope: LeaseScope, key: string): Row | undefined {
