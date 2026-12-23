@@ -28,7 +28,7 @@
 |---|---|---|
 | A | **stays open on the night.** Gate and quiet loading: yes. The full sweep runs on the released commit from 12-26 | `____` |
 | B | solo and party: if they fit their slots. Two strangers: 234 of 772 plans. Coverage: **no** | `____` |
-| C | speed and isolation: yes. Whole quests in a crowd: a run is being built, for the server's part. Thieves and blockers: **no run** | `____` |
+| C | speed and isolation: yes. Quests in a crowd, blockers and killers: a run is written, for the server's part, never run. Thieves: **no run** | `____` |
 | D | Chrome: mostly. Firefox: joining only. Edge: **no run** | `____` |
 | E | processor's half and memory: yes. Integrated graphics: **no machine** | `____` |
 | F | yes, with the maintainer | `____` |
@@ -122,18 +122,20 @@ main quest, the first contracts. Rows with "no scenario" at the end can be prove
 | 100 and 200 in the towns | `--only t100,t200`; last in the slot | the same | never | `____` |
 | Nobody's quest state on another, 19 quests of all factions | in each of these runs; a line for each quest since `d84d63625` | `[iso] ... crossovers=0 persistence=0`; `[iso] quest <id>: bots n ..., read back after the new login n of n, crossovers 0` | OT3-306, 2026-11-17 | `____` |
 | 30 spread out | `spread30`; only 12-23 18:15, on the noon build | `[peer] N=30 frameP99=... simReal=...` | 0.61 on 2026-11-16 | does not count here |
-| Quests of every faction still complete | the quest model plays plans of every faction while 100 and 200 bots are in the world; **being built 12-23, no slot yet** | `____` (its author names the line) | never run | `____` |
-| Strangers cannot block, steal or kill | **no run in a crowd.** The two-stranger matrix shows it for shared victims | PASS of a run in which bots try it | not at 100 or 200 | `____` |
+| Quests of every faction still complete (the server's part) | `server/bots/questcrowd.ts`; written, **never run, no slot yet**. 100 and 200 bots, each solo and with two strangers on the same quest; up to 34 plans: the first ten of the main quest, two of each of 12 lines (three Houses, three guilds, Morag Tong, Temple, Cult, Legion, Blades, East Empire Company) | four lines `QUESTCROWD ... PASS`, and the printed list of plans. `NOT A RESULT` = the machine was too full | never run | `____` |
+| Strangers cannot block, kill or advance | the same run: four rivals hold the speaker in talk, write the same quest to its end for themselves, remove the speaker from their own world, or kill the step's victim | the same lines | never run | `____` |
+| Strangers cannot steal | **no run:** the quest model opens no containers, so nobody robs the same merchant or chest | PASS of a run in which bots try it | not at 100 or 200 | `____` |
 | The player count measured | from the lines above | the highest N that kept 0.95 | 30 in one town (2026-11-16) | `____` |
 
 **What the crowd's quests are** (its author, 12-23). Each bot has a fixed target among the first four stages of one quest and
 *reports* the stages up to it to the server, again in every turn; some have not started. Nobody talks, fights, fetches, trades or steals.
 Proven by a pass: with 100 or 200 there, each character keeps its own stage, also after a new login, and nobody gets another's.
-**Not proven: that quests can be finished in a crowd, and that a stranger cannot block, steal or kill.**
+**Not proven by these runs: that quests can be finished in a crowd, and that a stranger cannot block, steal or kill.**
 
-**What the quest model can add.** It answers a click with the line the game's own rules give that character, and the real server judges every
-stage, item, rank and kill. A pass beside 100 and 200 bots shows that the server takes and keeps whole quests under that load. It is
-no browser: it does not show the page, the way there or a fight, and in the form of 2026-12-23 a stand-in reports the deaths.
+**What the run with the quest model shows** (its author, 12-23). It answers a click with the line the game's own rules give that character, and the
+real server judges every stage. A pass shows that the server takes, keeps and gives back each stage under load, and that the four rivals change nothing.
+**Not that a fight, a script or an escort completes:** the simulator is a stand-in, one blow kills, nobody walks, no escort follows, and a stage a
+game script writes is written as the plan says. Tribunal, Bloodmoon's own story and the vampires are not among its lines.
 
 ### D. WebGPU
 
@@ -175,7 +177,7 @@ about 5 s and the worst frame, not p95: someone has to say what is accepted in i
 
 1. A full sweep before the release: it follows on the released commit from 12-26. 250 of the 795 scenarios have no verdict line in any log.
 2. 521 plans for two strangers (blocks 5 to 7).
-3. Strangers in a crowd who try to block, steal and kill; quests finished in a crowd in a browser.
+3. Strangers in a crowd who steal; quests finished in a crowd in a browser, with the real simulator. An hour for `questcrowd.ts`.
 4. Edge; Firefox beyond joining on this head; the WebGPU picture set; s1613 and s1997.
 5. A machine with integrated graphics.
 6. Somebody to go through the stopped matrix rows and the 30 "not covered" rows once the runs are in.
