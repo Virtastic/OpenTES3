@@ -30,11 +30,13 @@
 import { log } from '../log';
 import { census, metrics } from '../metrics';
 import type { CaptureEvent } from './capture';
+import { journalHolds } from './stageenable';
 
 export type EffectCheckMode = 'off' | 'observe' | 'enforce';
 export const EFFECT_CHECK_MODES: readonly EffectCheckMode[] = ['off', 'observe', 'enforce'];
 
-interface Listing { quest?: string; index?: number }
+/** `said`: finding 1646, the journal conditions of a dialogue line that is no stage of any quest. */
+interface Listing { quest?: string; index?: number; said?: JournalCond[] }
 export interface EffectTables {
   /** "op|target" -> where the tables list it (no quest = unattributed). */
   byOpTarget: Map<string, Listing[]>;
@@ -226,7 +228,7 @@ const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
   lock: ['lock'], unlock: ['unlock'], additem: ['additem'], removeitem: ['removeitem'],
 };
 
-type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; also?: unknown; via?: unknown; character?: unknown; source?: unknown; cmd?: unknown; args?: unknown };
+type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; also?: unknown; via?: unknown; character?: unknown; source?: unknown; cmd?: unknown; args?: unknown; said?: unknown };
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
@@ -386,7 +388,10 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     s.add(index);
     for (const e of Array.isArray(list) ? list : []) add(e, { quest, index });
   }
-  for (const e of Array.isArray(effects.unattributed) ? effects.unattributed : []) add(e, {});
+  for (const e of Array.isArray(effects.unattributed) ? effects.unattributed : []) {
+    const said = e?.said === undefined ? undefined : journalAlso(e.said);
+    add(e, said?.length ? { said } : {});
+  }
   for (const g of selfShown) { // finding 1414: a script that finds its own object shown leaves both lines out
     const beside = [...(hidBeside.get(besideKey(g.script, g.stage, g.when)) ?? [])].filter((x) => x !== g.target && !ownToggled.has(x));
     if (beside.length > 0) g.hides = beside;
@@ -672,13 +677,18 @@ export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target:
  *  - the causer's last step with this effect is the member's as well: level with it, and no further on than the causer. Who
  *    is further on has it behind them, and what came later in their own story (she is back, he was sent on) stands;
  *  - the step is still to be written: a member who stands just before it, unless it is one that party credit leaves to each
- *    character (an answer, a dream, a journey). Once it is written credit has spoken: who is still behind takes it later. */
+ *    character (an answer, a dream, a journey). Once it is written credit has spoken: who is still behind takes it later.
+ *  Finding 1646: a line that stands somebody up and writes no stage (Athyn Sarethi's assassins) is a member's too when their own
+ *  journal, with the quest begun, has it said as well. What such a line takes away is not shared: they may have to speak to them. */
 export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string, member: Record<string, number> | undefined, causer: Record<string, number> | undefined): boolean {
   const lower = (r: Record<string, number> | undefined) => new Map(Object.entries(r ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
   const m = lower(member), c = lower(causer);
   for (const op of KIND_OPS[kind] ?? []) {
     const byQuest = new Map<string, number[]>();
-    for (const l of t.byOpTarget.get(`${op}|${target.toLowerCase()}`) ?? []) if (l.quest !== undefined) byQuest.set(l.quest, [...(byQuest.get(l.quest) ?? []), l.index!]);
+    for (const l of t.byOpTarget.get(`${op}|${target.toLowerCase()}`) ?? []) {
+      if (l.said && op === 'enable' && l.said.some((s) => m.has(s.quest)) && journalHolds(l.said, Object.fromEntries(m))) return true;
+      if (l.quest !== undefined) byQuest.set(l.quest, [...(byQuest.get(l.quest) ?? []), l.index!]);
+    }
     for (const [q, at] of byQuest) {
       const have = m.get(q), his = c.get(q) ?? 0;
       if (have === undefined) continue; // OT3-1479: a quest they never started

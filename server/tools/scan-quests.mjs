@@ -4439,13 +4439,21 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   const attributedSites = new Set(insts.filter((i) => i.stages.length).map((i) => `${i.site}|${i.target}`));
   const seen = new Set();
   const pub = (i) => { const { root, stages, ...rest } = i; return rest; };
+  // Finding 1646: a line that stands somebody up and writes no stage goes out with the journal conditions it is said under.
+  const INFO_CMPS = { 0: 'eq', 1: 'ne', 2: 'gt', 3: 'ge', 4: 'lt', 5: 'le' };
+  const said = (i) => {
+    const m = i.op === 'enable' && !i.via && /^info:(.*):([^:]*)$/.exec(i.source);
+    const when = (m ? db.dials.get(m[1])?.infos.get(m[2])?.conds ?? [] : []).filter((c) => c.type === '4' && c.name && INFO_CMPS[c.cmp] && typeof c.value === 'number')
+      .map((c) => ({ quest: c.name.toLowerCase(), cmp: INFO_CMPS[c.cmp], value: c.value }));
+    return when.length ? { said: when } : {};
+  };
   for (const inst of insts) {
     if (!reachable(CHOSEN, inst)) continue;
     const k = `${inst.site}|${inst.target}|${inst.source}|${(inst.via ?? []).join('>')}`;
     if (seen.has(k)) continue;
     seen.add(k);
     for (const s of inst.stages) (out.stages[stageKey(s)] ??= []).push(pub(inst));
-    if (!inst.stages.length && !attributedSites.has(`${inst.site}|${inst.target}`)) out.unattributed.push(pub(inst));
+    if (!inst.stages.length && !attributedSites.has(`${inst.site}|${inst.target}`)) out.unattributed.push({ ...pub(inst), ...said(inst) });
   }
 
   // Report.
