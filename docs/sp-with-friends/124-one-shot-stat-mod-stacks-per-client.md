@@ -28,7 +28,7 @@
   `mod_applied`. The actor's death (`actorDeath` calls `forgetActor`) clears it, and so does a new
   peer session (the holder id is part of the key).
 - **Residual:** Gedna's values depend on the player's level, so two friends of different levels
-  still add one boost each (once per level, never per relog). Accepted.
+  still add one boost each (once per level, never per relog). Accepted then; closed by finding 1454.
 - **Proof:** `server/test/scriptorders.test.ts`, the two "finding 124" tests (vampire and Gedna
   once; Karrod's pairing). Both fail on the old code, and the file passes 24 of 24. Needs a peer
   rebuild (server code).

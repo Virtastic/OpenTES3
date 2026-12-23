@@ -152,6 +152,27 @@ test('ScriptOrders: finding 124 a clan vampire\'s ModRestoration 75 (Vampire_Aun
   assert.equal(await r.orders.handle(b, g(2000)), 'mod_applied');
 });
 
+test('ScriptOrders: finding 1454 Gedna Relvel has the health the strongest visitor gives her, never the sum of all of them', async () => {
+  const r = rig();
+  const visit = async (id: number, level: number): Promise<void> => {
+    const p = r.add(id, `Lv${level}`);
+    for (const times of [100, 400, 300]) await r.orders.handle(p, o('stat', { op: 'mod', stat: 'health', value: times * level }, REF2, 'Plague_Gedna'));
+    r.tick(600_000);
+  };
+  const given = () => r.toPeer().reduce((sum, s) => sum + Number((s.body.args as { value: number }).value), 0);
+  await visit(7, 20);
+  assert.equal(given(), 16_000, 'the first visitor: as in the single-player game');
+  await visit(8, 10);
+  assert.equal(given(), 16_000, 'a weaker one later adds nothing (8000 more before)');
+  await visit(9, 25);
+  assert.equal(given(), 20_000, 'a stronger one makes up the difference');
+  await visit(7, 20); // a page that forgot it had done so
+  assert.equal(given(), 20_000);
+  r.orders.forgetActor(REF2.key);
+  await visit(8, 10);
+  assert.equal(given(), 28_000, 'her next life starts from her own health');
+});
+
 test('ScriptOrders: finding 125 ModFight and ModCurrent<stat> from a one-shot script are the actor\'s once; a dialogue line is not deduped', async () => {
   const r = rig();
   const a = r.add(7, 'Avis');

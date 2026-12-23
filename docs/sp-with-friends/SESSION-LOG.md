@@ -2223,3 +2223,25 @@ All by reading, over the scripts of the three ESMs and the script-classes table.
 | ExplodeSpell from a thing | 5 | 1448 |
 | Cast from an activator on the player | about 45, page or both | on one's own page. What a friend beside a proximity mine sees was not checked |
 | Rented rooms, day counters | 62 readers of the clock | 748, 815, 1185, 1294 hold |
+
+## Pass 209 (2026-12-23): what a script does once and remembers, against what a login brings back; findings 1450 to 1454
+
+By reading, over all 1207 scripts of the three masters; what looked wrong was then shown with a test. None of it has been played.
+
+| What a script does once | Result |
+|---|---|
+| Plays a group (bridges, cave-ins, the Heart) | 1450. The levers of the Clockwork City start shut and open at the next pull or two. The ice wall in the Halls of Penumbra stands again: looks only |
+| Says "worn / not worn" every frame | 1451 |
+| Moves or turns something | 187, 817, 818, 819 hold; the plague rocks set their place every frame |
+| Moves the room's water | 1452; the cranks and trapdoors of the Forgotten Sewer shut nobody in |
+| Shows or hides something elsewhere | 21 scripts name a thing that no phase table knows: character creation, steam and lamps, trees, Nchuleftingth's wall (819), the maze's statues (887) and `startup`: nothing on a quest's way is lost |
+| Locks or unlocks | kept as the character's own fact |
+| `SetFight 100` without `StartCombat` | 1453; Almalexia, the Talos traitors, Giras's brothers. The Imperfect is left as it is |
+| Adds to somebody else's numbers | 1454; the others are 124, 125 and OT3-900 |
+| Switches teleporting, levitation or the controls off | DECISIONS OT3-651, findings 695, 696 and 808 hold |
+| Changes a region's weather | kept (OT3-278) |
+| Puts a thing down | four rings that are only a flash of light; people and creatures: 146, 180, 481 |
+| A mine or a trapped rug beside a friend | no fault: each page has its own mine, which goes off at 300 units; my blast on a friend is refused without a mark against anybody |
+
+Reloads in the middle of a trade, a training, a made spell, a level-up, a trip, a death or a message box all have findings already (040, 092,
+135, 243, 556, 738, 913, 1270) and were not played again. Not looked at: the same table with script classes off beyond what 818, 1390 and 1391 say.

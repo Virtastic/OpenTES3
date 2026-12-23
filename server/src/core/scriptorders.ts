@@ -114,6 +114,8 @@ import { guardedTimeout } from './beat';
 const MAX_RECORD_ID = 64;
 /** forkrule.lua HOSTILE_FIGHT: at or above this Fight an NPC attacks on sight. */
 const HOSTILE_FIGHT = 80;
+/** Finding 1454: scripts that make their actor stronger by an amount of the player's level (all three masters read: one). */
+const BY_LEVEL = new Set(['plague_gedna']);
 
 /** Every ScriptEffect kind that can arrive as an order. */
 export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm']);
@@ -296,6 +298,8 @@ export class ScriptOrders {
   private readonly returning = new Map<string, NodeJS.Timeout>();
   /** Finding 124: one-shot relative stat orders, key -> { net, first } (see the header). */
   private readonly modNet = new Map<string, { net: number; first: number }>();
+  /** Finding 1454: holder|copy|actor|stat -> what it was given in all, and what each character's script asked for. */
+  private readonly levelGifts = new Map<string, { has: number; of: Map<string, Set<number>> }>();
   private readonly rates = new Map<string, number[]>(); // rate key -> times
   private ratesSweepAt = ScriptOrders.MAX_REMEMBERED;
   /** OT3-1652: (holder session, phase copy, actor) -> the werewolf state last forwarded. */
@@ -550,7 +554,19 @@ export class ScriptOrders {
     // never deduped here.
     const relative = (kind === 'stat' && (args.op === 'mod' || args.op === 'modcurrent'))
       || (kind === 'aisetting' && args.op === 'mod');
-    if (relative && typeof args.value === 'number' && args.value !== 0 && !(o.script ?? '').startsWith('@dialogue:')) {
+    if (relative && kind === 'stat' && typeof args.value === 'number' && args.value > 0 && BY_LEVEL.has((o.script ?? '').toLowerCase())) {
+      // Finding 1454: 100, 400 and 300 times the player's level. The one body has the most any one visitor would give it.
+      const key = `${holder.id}|${vphase ?? ''}|${ref.key}|${String(args.stat)}`;
+      const g = this.levelGifts.get(key) ?? { has: 0, of: new Map<string, Set<number>>() };
+      const mine = g.of.get(player.charId) ?? new Set<number>();
+      mine.add(args.value);
+      if (g.of.size < 512) g.of.set(player.charId, mine);
+      this.levelGifts.set(key, g);
+      const more = [...mine].reduce((a, b) => a + b, 0) - g.has;
+      if (more <= 0) return drop('mod_applied', { stat: String(args.stat), value: args.value });
+      g.has += more;
+      args.value = more;
+    } else if (relative && typeof args.value === 'number' && args.value !== 0 && !(o.script ?? '').startsWith('@dialogue:')) {
       const what = kind === 'stat' ? `${args.op}:${String(args.stat)}` : `ai:${String(args.setting)}`;
       const key = `${holder.id}|${vphase ?? ''}|${ref.key}|${(o.script ?? '').toLowerCase()}|${what}|${Math.abs(args.value)}`;
       const sign = Math.sign(args.value);
@@ -699,6 +715,7 @@ export class ScriptOrders {
   forgetActor(refKey: string): void {
     const tag = `|${refKey}|`;
     for (const k of this.modNet.keys()) if (k.includes(tag)) this.modNet.delete(k);
+    for (const k of this.levelGifts.keys()) if (k.includes(tag)) this.levelGifts.delete(k);
     // Finding 630: nor are its next life's orders the repeats of the last one's. A spriggan killed
     // twice within ORDER_REPEAT_MS had its second Resurrect (the same bare order) dropped as a
     // duplicate, and her script, which orders it once, waited for a third death for good.
