@@ -11,6 +11,10 @@
 //            some 2 s, so there may be no control, and the line says so: then the run before the mend and the one after it are compared.
 // READ: a pixel SHIVERS when it goes lighter and darker again at least TURNS times in one series: a shadow that wanders over it, or a
 // person who walks past, turns it at most once or twice. RESULT names the share of the ground that shivers, running and frozen.
+// AND (2026-12-23, after the first run) THE EDGE ITSELF: on 65b8c54f the share was 0.00 % although the edge stepped back 4 to 5 pixels, time and again: at 16:00
+// this ground is dark and sun against shadow only 7 to 11 steps of 255, under STEP_MIN; and with a smaller step the creek counts. So the place of the
+// house's shadow edge on the dry bank is followed on eight rows. A fault is a step of BACK pixels against its own way in the same picture on two rows or more
+// (a25c730b22ff648a3 counted all eight on 65b8c54f: up to 5 px, in the same pictures, while the ground beside it stood still). This is what RESULT goes by.
 // Out: harness-out/s2226/<series>-NN.png, <series>-map.png (white: the pixels that shiver), index.json.
 // RETAIL DATA + managed peer + TEST_HOOKS. S2226_TIER (default high). About 5 minutes, a guess. Unrun at commit time.
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s2226 ... bash ci/jenkins/run-harness.sh
@@ -38,6 +42,35 @@ export const SHOTS = 16, NOON = 13, HOUR = 16, VIEW = 'ground';
 export const STEP_MIN = 10, TURNS = 3;
 /** Shivering is seen when this share of the ground does it, and MORE times what the frozen clock shows. */
 export const SEEN = 0.001, MORE = 3;
+
+/** Where the shadow edge lies near 16:00, in the clip: rows on the dry bank, and the columns it walks through. */
+export const EDGE = { rows: [10, 20, 30, 40, 50, 60, 70, 80], x0: 1050, x1: 1178 }, BACK = 2;
+/** The place of the strongest fall from light (left) to dark (right) on each row, picture by picture: { rows: [[x, ...], ...], step, back }. `step`: the least
+ *  light against dark, `back`: the furthest step against the way the edge goes that two rows (or the only one) make in the same picture. Pure. */
+export function edgeWalk(images, { rows, x0, x1 } = EDGE) {
+  const K = 6, lum = ({ width, data }, x, y) => { const i = (y * width + x) * 4; return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]; };
+  let step = Infinity;
+  const out = rows.map((y) => {
+    const xs = images.map((im) => {
+      const v = []; for (let x = x0; x < x1; x++) v.push((lum(im, x, y - 1) + lum(im, x, y) + lum(im, x, y + 1)) / 3);
+      let at = K, best = -Infinity;
+      for (let i = K; i <= v.length - K; i++) {
+        let d = 0; for (let k = 0; k < K; k++) d += v[i - 1 - k] - v[i + k];
+        if (d > best) { best = d; at = i; }
+      }
+      step = Math.min(step, best / K);
+      return x0 + at;
+    });
+    return xs;
+  });
+  const way = Math.sign(out.reduce((n, xs) => n + xs.at(-1) - xs[0], 0)) || 1;
+  let back = 0;
+  for (let k = 1; k < images.length; k++) back = Math.max(back, out.map((xs) => (xs[k - 1] - xs[k]) * way).sort((a, b) => b - a)[Math.min(1, out.length - 1)]);
+  return { rows: out, step: Math.round(step * 10) / 10, back };
+}
+/** Under 4 steps of 255 there is no edge to follow. */
+export const edgeSaid = (e) => (e.step < 4 ? `EDGE NOT JUDGED: light and shadow differ by ${e.step} of 255 only`
+  : `EDGE ${e.back >= BACK ? 'SHIVERS' : 'does not shiver'}: it steps back ${e.back} px at most in one picture (${BACK} or more on two rows is the fault), light against shadow ${e.step} of 255`);
 
 /** `images`: decoded pictures of one size. { share, n, map }: the pixels whose brightness turned at least TURNS times. Pure. */
 export function shiver(images, { step = STEP_MIN, turns = TURNS } = {}) {
@@ -92,10 +125,11 @@ export default async function run(ctx) {
     const ms = Date.now() - t0, h1 = await hour(), held = poseCheck(want, await poseNow(c));
     assert.ok(held.ok && poseCheck(want, before).ok, `${name}: the player did not stand still at the pose`);
     shots.forEach((b, i) => writeFileSync(join(OUT, `${name}-${String(i).padStart(2, '0')}.png`), b));
-    const { share, map } = shiver(shots.map((b) => decodePng(b)));
+    const pics = shots.map((b) => decodePng(b)), { share, map } = shiver(pics), edge = name === 'noon' ? null : edgeWalk(pics);
     writeFileSync(join(OUT, `${name}-map.png`), encodePng(map));
     ctx.log(`${name}: ${SHOTS} pictures in ${ms} ms, hour ${h0} to ${h1}, ${(share * 100).toFixed(3)} % of the ground shivers`);
-    return { share, ms, h0, h1 };
+    if (edge) ctx.log(`${name}: ${edgeSaid(edge)}; ${edge.rows.map((x, i) => `row ${EDGE.rows[i]}: ${x.join(' ')}`).join('; ')}`);
+    return { edge, share, ms, h0, h1 };
   };
   /** Rests until about `to`; half an hour goes by in every minute, so this comes last before a series. */
   const until = async (to) => {
@@ -116,5 +150,5 @@ export default async function run(ctx) {
   const frozen = stopped ? await series('frozen') : null;
   const said = reading(running.share, frozen?.share ?? null);
   writeFileSync(join(OUT, 'index.json'), `${JSON.stringify({ measure: 's2226', tier: TIER, noon, running, frozen, said }, null, 2)}\n`);
-  ctx.log(`RESULT ${TIER}: ${said}; near noon ${noon ? `${(noon.share * 100).toFixed(2)} %` : 'not measured'}`);
+  ctx.log(`RESULT ${TIER}: ${edgeSaid(running.edge)}; the ground: ${said}; near noon ${noon ? `${(noon.share * 100).toFixed(2)} %` : 'not measured'}`);
 }
