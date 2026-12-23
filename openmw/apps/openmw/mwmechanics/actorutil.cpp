@@ -239,6 +239,12 @@ namespace MWMechanics
         });
     }
 
+    bool finePaidFor(const MWWorld::Ptr& payer, const MWWorld::Ptr& leader)
+    {
+        return MWMP::fineEndsFight(playerSide(payer), playerSide(leader), sameParty(payer, leader),
+            MWMP::avatarBounty(leader.getCellRef().getRefNum()));
+    }
+
     bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)
     {
         if (!MWMP::isSimPeer() || attacker.isEmpty() || target.isEmpty())

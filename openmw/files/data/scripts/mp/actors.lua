@@ -3386,6 +3386,10 @@ function actors.noteCrimeFoe(obj, data)
     lists[data.combat] = lists[data.combat] or {}
     lists[data.combat][refKeyOf(obj)] = data.pursue == true or obj
     actors.mindGen = actors.mindGen + 1
+    -- Finding 1866: filed in the engine too: their paid fine ends the fight for their companions and summons as well. The
+    -- guard's walk to an arrest also: it is a fight when they resist, and that one says nothing of a crime.
+    local body = mp.noteCrimeFight and deps.playerObjOf and deps.playerObjOf(data.combat) or nil
+    if body then pcall(mp.noteCrimeFight, obj, body) end
 end
 actors.handlers.MP_ActorAI = function(data)
     if data.late ~= nil then -- finding 1442: the order it is about comes next

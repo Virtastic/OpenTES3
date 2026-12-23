@@ -794,6 +794,42 @@ namespace MWMechanics
         }
     }
 
+    // Finding 1866: ONE PLAYER'S FINE IS PAID, AND THE WITNESS LETS IT GO. Vanilla ends the whole fight there (stopCombat:
+    // the witness and its allies against everybody they fight). Here it is that player's side, the player with their
+    // companions and summons, and a friend of their party who had come to help and owes nothing (finePaidFor); both ways. A
+    // fight with anybody else goes on. Whom each remembers striking goes too, or the companion's next look round
+    // (engageCombat) begins it again.
+    void Actors::endFightWithSide(const MWWorld::Ptr& witness, const MWWorld::Ptr& foe) const
+    {
+        std::set<MWWorld::Ptr> theirs;
+        std::set<MWWorld::Ptr> ours;
+        getActorsSidingWith(foe, theirs);
+        getActorsSidingWith(witness, ours);
+        std::vector<MWWorld::Ptr> foes;
+        witness.getClass().getCreatureStats(witness).getAiSequence().getCombatTargets(foes);
+        for (const MWWorld::Ptr& other : foes)
+        {
+            const MWWorld::Ptr leader = isPlayerOrAvatar(other) ? other : getPlayerLeader(other);
+            if (!leader.isEmpty() && finePaidFor(foe, leader))
+                getActorsSidingWith(leader, theirs);
+        }
+        const auto letGo = [](const std::set<MWWorld::Ptr>& side, const std::set<MWWorld::Ptr>& others) {
+            const std::vector<MWWorld::Ptr> targets(others.begin(), others.end());
+            for (const MWWorld::Ptr& actor : side)
+            {
+                CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+                stats.getAiSequence().stopCombat(targets);
+                const ESM::RefNum struck = stats.getHitAttemptActor();
+                if (struck.isSet() && std::any_of(targets.begin(), targets.end(), [&](const MWWorld::Ptr& target) {
+                        return target.getCellRef().getRefNum() == struck;
+                    }))
+                    stats.setHitAttemptActor({});
+            }
+        };
+        letGo(ours, theirs);
+        letGo(theirs, ours);
+    }
+
     void Actors::engageCombat(
         const MWWorld::Ptr& actor1, const MWWorld::Ptr& actor2, SidingCache& cachedAllies, bool againstPlayer) const
     {
@@ -1528,9 +1564,8 @@ namespace MWMechanics
                 = MWBase::Environment::get().getWorldModel()->getPtr(MWMP::avatarBodyOf(offender));
             if (foe.isEmpty())
                 continue;
-            AiSequence& seq = creatureStats.getAiSequence();
-            seq.stopCombat(std::vector<MWWorld::Ptr>{ foe });
-            seq.erasePackagesIf([&](const auto& package) {
+            endFightWithSide(ptr, foe);
+            creatureStats.getAiSequence().erasePackagesIf([&](const auto& package) {
                 return package->getTypeId() == AiPackageTypeId::Pursue && package->getTarget() == foe;
             });
         }
@@ -1546,7 +1581,7 @@ namespace MWMechanics
         {
             const MWWorld::Ptr foe = MWBase::Environment::get().getWorldModel()->getPtr(paid);
             if (!foe.isEmpty())
-                creatureStats.getAiSequence().stopCombat(std::vector<MWWorld::Ptr>{ foe });
+                endFightWithSide(ptr, foe);
         }
     }
 

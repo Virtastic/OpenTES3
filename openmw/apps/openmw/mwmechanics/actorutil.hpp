@@ -110,6 +110,9 @@ namespace MWMechanics
     /** Findings 1615 and 1862, SIM PEER: is \a target in a fight that makes a blow of \a attacker no assault
      *  (mwmp/playersides.hpp fightExcusesBlow)? Another player's fight does not. */
     bool foughtBySideOf(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker);
+    /** Finding 1866, SIM PEER: \a payer (a player's body) has paid the fine: does a witness stop fighting \a leader (another
+     *  player's body) as well (mwmp/playersides.hpp fineEndsFight)? */
+    bool finePaidFor(const MWWorld::Ptr& payer, const MWWorld::Ptr& leader);
     /** Finding 961, SIM PEER ONLY: does a swing or a shot of `attacker` go past `target` to whoever
      *  stands behind it (mwmp/playersides.hpp strikePassesBy)? A body on another player's side that
      *  the attacker's player may not harm, and of which there is no copy for him to fight. */

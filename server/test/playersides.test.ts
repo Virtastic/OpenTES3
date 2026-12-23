@@ -78,6 +78,12 @@ int main()
     CHECK(!MWMP::fightExcusesBlow(101, 103, true, false)); // for a stranger: he is not free to beat up
     CHECK(MWMP::fightExcusesBlow(101, 0, true, false)); // for somebody of the world, as in the original
     CHECK(!MWMP::fightExcusesBlow(101, 0, false, false)); // he fights off a rat
+    // Finding 1866: player 101 has paid the fine; with whom does the witness stop fighting?
+    CHECK(MWMP::fineEndsFight(101, 101, false, 0)); // 101's companion or summons
+    CHECK(MWMP::fineEndsFight(101, 102, true, 0)); // a friend of the party who had come to help, and owes nothing
+    CHECK(!MWMP::fineEndsFight(101, 102, true, 40)); // the friend has a crime of their own to pay for
+    CHECK(!MWMP::fineEndsFight(101, 103, false, 0)); // a stranger's fight is a stranger's
+    CHECK(!MWMP::fineEndsFight(101, 0, false, 0)); // and one with somebody of the world goes on
 
     // Whose side a body is on.
     CHECK(side(1) == 101);

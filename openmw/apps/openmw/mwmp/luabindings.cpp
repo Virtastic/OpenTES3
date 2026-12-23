@@ -1385,6 +1385,12 @@ namespace MWMP
             }
             MWBase::Environment::get().getWorld()->getPlayer().recordCrimeId();
         };
+        // Finding 1866: a fight over a crime the thief's own page judged (theft, trespass, a pickpocket) is filed with
+        // that player like one judged here, so their paid fine ends it on both sides (Actors::endFightWithSide).
+        api["noteCrimeFight"] = [](const MWLua::Object& witness, const MWLua::Object& avatar) {
+            if (isAvatar(avatar.id()))
+                addAvatarGrudge(witness.id(), avatar.id(), 0);
+        };
         // The player's Mark (backlog 155). NpcStats keeps just the cell id and the position,
         // which is what the doc carries: {cell=<serialized cell id, '' when none>, x, y, z}.
         // setMark takes the same id back (an interior name, '#x,y' for an exterior); a cell this

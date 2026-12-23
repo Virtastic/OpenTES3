@@ -121,6 +121,15 @@ namespace MWMP
         return foeIsPerson && (foeSide <= 0 || foeSide == strikerSide || sameParty);
     }
 
+    // Finding 1866: `payer` has paid the fine, and a witness of the crime lets it go: with whom does he stop fighting? With the
+    // payer's whole side, as in the original, where the companions are the player's. And with a friend of the payer's
+    // party who had come to help: that was no crime (above), so they owe nothing and could never pay for peace. One who
+    // owes for a crime of their own has their own fine to pay; a stranger's fight is a stranger's.
+    inline bool fineEndsFight(int payer, int foeSide, bool sameParty, int foeBounty)
+    {
+        return foeSide > 0 && (foeSide == payer || (sameParty && foeBounty <= 0));
+    }
+
     // The server's PvpPairs {victim: attackers who may hurt them}, a whole table each time. Default
     // deny: until the first one arrives nobody may hurt another player, as in scripts/mp/avatar.lua.
     class PvpPairTable

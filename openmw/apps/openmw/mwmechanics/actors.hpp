@@ -87,6 +87,8 @@ namespace MWMechanics
 
         /// Removes an actor from combat and makes all of their allies stop fighting the actor's targets
         void stopCombat(const MWWorld::Ptr& ptr) const;
+        /// Finding 1866: ends the fight of a witness (and its allies) with one player and everybody on that player's side
+        void endFightWithSide(const MWWorld::Ptr& witness, const MWWorld::Ptr& foe) const;
 
         void playIdleDialogue(const MWWorld::Ptr& actor) const;
 

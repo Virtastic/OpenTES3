@@ -12157,6 +12157,25 @@ do
     check('the thief\'s fine stops that witness fighting the thief', actors.calmCrimeWitnesses(7, thief) == 1
       and sent[1] and sent[1][1] == 'MP_ScriptOrderSelf' and sent[1][2].kind == 'stopcombat' and sent[1][2].target == thief)
     check('...once', actors.calmCrimeWitnesses(7, thief) == 0)
+    -- Finding 1866: the thief's companion and summons were in it too. The engine files the fight with the thief, and the
+    -- paid fine ends it for everybody on their side (vanilla's stopCombat). A guard's walk to an arrest too: they may resist.
+    local filed = {}
+    env.mp.noteCrimeFight = function(w, b) filed[#filed + 1] = { w, b } end
+    actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7, crime = true, pursue = true })
+    check('finding 1866: a guard on the way to an arrest is filed with the thief', #filed == 1 and filed[1][1] == shop and filed[1][2] == thief)
+    filed = {}
+    actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7 })
+    check('finding 1866: a fight that is about no crime is not', #filed == 0)
+    actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7, crime = true })
+    check('finding 1866: a witness who fights the thief is filed in the engine with the thief', #filed == 1 and filed[1][1] == shop and filed[1][2] == thief)
+    local ac = src('openmw/apps/openmw/mwmechanics/actors.cpp')
+    local p1 = ac:find('takePaidWitnessCrimes(witnessRef', 1, true) or 0
+    local p2 = ac:find('takeSettledGrudges(', p1, true) or 0
+    check('finding 1866: both ways a paid fine calms a witness end the fight with the whole side',
+      p1 > 0 and p2 > p1 and ac:sub(p1, p2):find('endFightWithSide(ptr, foe);', 1, true) ~= nil
+      and ac:sub(p2, p2 + 400):find('endFightWithSide(ptr, foe);', 1, true) ~= nil)
+    check('finding 1866: on both sides, and nobody remembers the other',
+      ac:find('if (!leader.isEmpty() && finePaidFor(foe, leader))', 1, true) ~= nil and ac:find('letGo%(ours, theirs%);%s+letGo%(theirs, ours%);') ~= nil)
     package.loaded['scripts.mp.quests'] = nil
     package.loaded['scripts.mp.actors'] = nil
   end
@@ -12216,12 +12235,12 @@ do
       and mm:find('MWMP::addAvatarGrudge(actor.getCellRef().getRefNum(), player.getCellRef().getRefNum(),', 1, true) ~= nil)
     -- OT3-504: the vanilla calm (stopCombat(ptr): every fight) runs only for the local player's
     -- NpcStats crime id, which no avatar crime sets (checked above); a paid avatar's crime ends
-    -- the fight and the pursuit with THAT avatar's body only.
+    -- the pursuit of THAT avatar's body only, and the fight with that player's side (finding 1866).
     do
       local paidLoop = ac:find('for (const std::string& offender : paidOffenders)', 1, true)
-      local stopOne = paidLoop and ac:find('seq.stopCombat(std::vector<MWWorld::Ptr>{ foe });', paidLoop, true)
+      local stopOne = paidLoop and ac:find('endFightWithSide(ptr, foe);', paidLoop, true)
       local pursueOne = stopOne and ac:find('package->getTypeId() == AiPackageTypeId::Pursue && package->getTarget() == foe', stopOne, true)
-      check('a paid avatar crime stops the fight with that avatar only',
+      check('a paid avatar crime stops the fight with that avatar\'s side only',
         paidLoop and stopOne and pursueOne and (pursueOne - paidLoop) < 1200
         and ac:find('MWMP::takeSettledGrudges(ptr.getCellRef().getRefNum())', 1, true) ~= nil)
     end
