@@ -493,6 +493,8 @@
    return null;
  }
  const NO_ANSWER = 'The server did not answer. It may be restarting. Try again in a minute.';
+ // Finding 2046: the server's reason as the player reads it: a sentence is shown, a code word ("no_account", "bad json") is not.
+ function reason(said, plain){ return typeof said === 'string' && /^[A-Z0-9].*[.!?]$/.test(said.trim()) ? said.trim() : plain; }
 
  /*BACKTODOOR*/
  // Finding 1082: Back out of the game. The browser brings this page back exactly as it was left: on
@@ -528,7 +530,8 @@
  function launcherError(title, msg, stay){
    const body = $('modal-body');
    if (!body){ alert(title + ': ' + msg); return Promise.resolve(); }
-   body.innerHTML = '<h3 class="mw-window-title" id="modal-title">' + title + '</h3><p>' + msg + '</p>';
+   body.innerHTML = '<h3 class="mw-window-title" id="modal-title"></h3><p></p>';
+   body.querySelector('h3').textContent = title; body.querySelector('p').textContent = msg; // words somebody typed, not markup
    $('modal-bd').classList.add('show');
    try { $('modal-close').focus(); } catch(e){}
    return new Promise((go) => { modalClosed = stay ? go : null; });
@@ -612,7 +615,7 @@
        } catch(e){ note.textContent = 'Could not reach the server. Try again.'; note.className = 'note err'; btn.disabled = false; return; }
        btn.disabled = false;
        if (r && r.ok){ bd.classList.remove('show'); resolve(true); return; }
-       note.textContent = (r && r.error) || 'Could not save. Try again.'; note.className = 'note err';
+       note.textContent = reason(r && r.error, 'Could not save. Try again.'); note.className = 'note err';
      };
      $('ob-back').onclick = () => { bd.classList.remove('show'); resolve(false); };
      // Enter submits.
@@ -698,7 +701,7 @@
          if (res.status === 401) return signInEnded();
          r = await res.json();
        } catch(e){ note.textContent = 'Could not create the character. Try again in a moment.'; note.className = 'note err'; creating = false; return; }
-       if (!r.ok){ note.textContent = r.error || 'Could not create the character.'; note.className = 'note err'; creating = false; return; }
+       if (!r.ok){ note.textContent = reason(r.error, 'Could not create the character. Try again in a moment.'); note.className = 'note err'; creating = false; return; }
        done(r.character); // straight into the game; the fresh slot runs chargen there
      }
      // Confirm-then-delete. Permanent, so the modal names the character and the tile list
@@ -723,7 +726,7 @@
            if (res.status === 401) return signInEnded(); // finding 1711
            r = await res.json();
          } catch(e){ cnote.textContent = 'Could not reach the server.'; cnote.className = 'note err'; ok.disabled = false; return; }
-         if (!r.ok){ cnote.textContent = r.error || 'Could not delete.'; cnote.className = 'note err'; ok.disabled = false; return; }
+         if (!r.ok){ cnote.textContent = reason(r.error, 'Could not delete. Try again in a moment.'); cnote.className = 'note err'; ok.disabled = false; return; }
          forgetCharacter(c.id); close(); await load();
        };
        cbd.classList.add('show');
@@ -835,7 +838,7 @@
          r = await res.json();
        }
        catch(e){ note.textContent = 'Could not reach the server.'; note.className = 'note err'; return; }
-       if (!r.ok){ note.textContent = r.error || 'Could not delete.'; note.className = 'note err'; return; }
+       if (!r.ok){ note.textContent = reason(r.error, 'Could not delete. Try again in a moment.'); note.className = 'note err'; return; }
        // Finding 1833: what belongs to this account, not everything: single player keeps its books here too, and
        // other accounts what their characters still have to tell the server.
        (chars || []).forEach((c) => forgetCharacter(c.id));
@@ -888,18 +891,22 @@
        r = await open(); world = await r.json();
      }
      // A busy server is not an unreachable one: say which it was.
-     if (r.status === 503 && world && world.error === 'maintenance') throw new CapacityError(world.message || 'The server is in maintenance.');
+     if (r.status === 503 && world && world.error === 'maintenance') {
+       const said = String(world.message || '').trim(); // staff may have written why, or for how long
+       const e = new CapacityError(said && said !== 'the server is in maintenance' ? said : 'The world opens again when the work is done. Try again in a few minutes.');
+       e.title = 'Down for maintenance'; throw e;
+     }
      if (r.status === 503 && world && world.error === 'restarting') throw new CapacityError(
        'The world is restarting. Try again in a few seconds.');
      if (r.status === 503) throw new CapacityError('The server is out of room right now. Try again in a few minutes.');
      if (r.status === 429) throw new CapacityError('Too many tries. Wait a moment and try again.');
-     if (!r.ok || !world.wsPath) throw new Error(world.error || 'the server could not open the world');
+     if (!r.ok || !world.wsPath) throw new Error(world.error || '');
    } catch(e){
      // A capacity refusal is a complete sentence on its own; do not append the "unreachable" guess.
-     if (e instanceof CapacityError) { await launcherError('The server is busy', e.message, true); return 'again'; }
+     if (e instanceof CapacityError) { await launcherError(e.title || 'The server is busy', e.message, true); return 'again'; }
      // No answer, or one that is not the server's (the proxy's 502 page while it restarts): finding 1084.
      if (e instanceof TypeError || e instanceof SyntaxError || (e && e.name === 'TimeoutError')) { await launcherError('Could not open the world', NO_ANSWER, true); return 'again'; }
-     await launcherError('Could not open the world', (e && e.message || e) + '. The multiplayer server may be unreachable, please try again in a moment.', true); return 'again';
+     await launcherError('Could not open the world', reason(e && e.message, 'Something went wrong on the server. Try again in a minute.'), true); return 'again';
    }
  // Every world is its own process on an internal port that NOTHING publishes, so the only
    // reachable address is a path on this origin that the gateway splices through (/w/<id>).

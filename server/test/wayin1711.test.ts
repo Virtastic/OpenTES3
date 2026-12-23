@@ -189,3 +189,32 @@ test('1833: deleting the account takes what is this account\'s in the browser, n
   await p.$('cs-delacct').click(); await p.settle();
   assert.deepEqual([...p.local.keys()], others); assert.deepEqual([...p.session.keys()], []);
 });
+
+// Finding 2046: what the server answers a program ("no_account", "bad json", "internal") stood on the page as the reason, and
+// a server closed for work was titled "busy" with a guess about the player's line behind it.
+test('2046: a code word of the server is never the reason a player reads; a sentence of it is', opts, async () => {
+  const taken = 'That username is taken.';
+  const cases: [string, string, (p: ReturnType<typeof page>) => unknown, string][] = [
+    ['Delete a character', 'DELETE /auth/characters', (p) => { p.trash(); return p.$('cd-confirm').click(); }, 'cd-note'],
+    ['Delete my account', 'POST /auth/account/delete', (p) => p.$('cs-delacct').click(), 'cs-note'],
+    ['a new character', 'POST /auth/characters', () => undefined, 'cs-note'],
+    ['the username', 'POST /auth/profile', (p) => { p.$('ob-username').value = 'Tester1'; return p.$('ob-continue').click(); }, 'ob-note']];
+  for (const [what, key, press, note] of cases) for (const code of ['no_account', 'bad_body', 'method_not_allowed', 'internal', taken]) {
+    const p = page(AGAIN, { [key]: { status: code === taken ? 200 : 404, body: { ok: false, error: code } },
+      ...(note === 'ob-note' ? { 'GET /auth/profile': NAMELESS } : {}), ...(key === 'POST /auth/characters' ? { 'GET /auth/characters': { body: { max: 8, characters: [] } } } : {}) });
+    await p.settle(); await press(p); await p.settle();
+    const said = p.$(note).textContent.trim();
+    if (code === taken) assert.equal(said, taken, what); else assert.match(said, /^Could not [a-z ]+\. Try again( in a moment)?\.$/, `${what}: ${code} gave "${said}"`);
+  }
+});
+
+test('2046: Play says what stopped it in a sentence, and what is closed for work is not "busy"', opts, async () => {
+  const play = async (status: number, body: unknown) => {
+    const p = page(AGAIN, { 'POST /worlds': { status, body } }); await p.settle(); p.$('cs-play').click(); await p.settle();
+    return [p.$('modal-body').querySelector('h3')!.textContent.trim(), p.$('modal-body').querySelector('p')!.textContent.trim()];
+  };
+  assert.deepEqual(await play(503, { error: 'maintenance', message: 'the server is in maintenance' }), ['Down for maintenance', 'The world opens again when the work is done. Try again in a few minutes.']);
+  assert.deepEqual(await play(503, { error: 'maintenance', message: 'Back at 20:00 <3' }), ['Down for maintenance', 'Back at 20:00 <3'], 'the staff\'s own words, as text');
+  for (const error of ['bad json', 'bad request', 'internal error', 'internal', undefined])
+    assert.deepEqual(await play(error ? 500 : 400, { error }), ['Could not open the world', 'Something went wrong on the server. Try again in a minute.'], String(error));
+});

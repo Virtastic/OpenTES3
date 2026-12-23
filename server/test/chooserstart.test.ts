@@ -115,7 +115,7 @@ test('1084: Play while the server restarts names the reason, not the parser\'s w
   const plain = 'The server did not answer. It may be restarting. Try again in a minute.';
   assert.equal(await said(async () => ({ ok: false, status: 502, json: async () => JSON.parse('') as unknown })), plain);
   assert.equal(await said(async () => { throw new TypeError('Failed to fetch'); }), plain);
-  assert.match(await said(async () => ({ ok: false, status: 400, json: async () => ({ error: 'no such world' }) })), /^no such world/, 'the server\'s own reason stays');
+  assert.equal(await said(async () => ({ ok: false, status: 400, json: async () => ({ error: 'This character is locked.' }) })), 'This character is locked.', 'the server\'s own reason stays');
 });
 
 test('1717: a signed-in player whose files the server did not vouch for in time is not told their account has no invite', opts, async () => {
