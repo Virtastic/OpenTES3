@@ -17,7 +17,8 @@ const tables = (): string => {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'phase-refs.json'), '{}');
   writeFileSync(join(dir, 'phase-ref-effects.json'), JSON.stringify({ stages: {} }));
-  writeFileSync(join(dir, 'phase-quests.json'), JSON.stringify({ b8_meetvivec: { stages: [40, 50], items: { 50: { wraithguard: 1 } } } }));
+  writeFileSync(join(dir, 'phase-quests.json'), JSON.stringify({ b8_meetvivec: { stages: [40, 50], items: { 50: { wraithguard: 1 } } },
+    mg_joinus: { stages: [100], items: { 100: { p_restore_magicka_q: 2 } } } }));
   return dir;
 };
 const TABLES = tables();
@@ -126,4 +127,21 @@ test('finding 1161 with 737: the pack came first and the stage after it, and the
   ada.sendEvent('PlayerLevel', { level: 2, reputation: 3 }); // the page is heard, with nothing new in its pack
   await new Promise((r) => setTimeout(r, 2_500));
   assert.equal(count((await crash(t, dataDir, 'Ada')).w, 'wraithguard'), 1);
+});
+
+// Four lines of Ranis Athrys write MG_JoinUs 100: two give 2 potions, two give 4. The table can only say 2.
+for (const script of [true, false]) test(`finding 1161 with 1381: a line that gives more than the table says, and the server is killed right after it: all of it, once (${script ? 'a script\'s gain' : 'a plain gain'})`, async (t) => {
+  const POTION = 'p_restore_magicka_q';
+  const { dataDir, ada } = await credited(t);
+  ada.sendEvent('JournalEntry', { questId: 'mg_joinus', index: 100, oseq: 1 });
+  await ada.waitUntil(() => ada.inbox.json.some((m) => m.t === 'Ack' && Number(m['seq']) >= 1), 'Ack');
+  const first = await crash(t, dataDir, 'Ada');
+  assert.equal(count(first.w, POTION), 2, 'what the table knows');
+  first.c.sendEvent('PlayerItemAcquired', { id: POTION, n: 4, oseq: 2, ...(script ? { script } : {}) }); // the page says again what nobody heard
+  await first.c.waitUntil(() => first.c.inbox.json.some((m) => m.t === 'Ack' && Number(m['seq']) >= 2), 'Ack');
+  assert.equal(count((await crash(t, first.dir, 'Ada')).w, POTION), 4, 'killed again');
+  first.c.close();
+  await first.c.closed;
+  await new Promise((r) => setTimeout(r, 300)); // the logout's own write
+  assert.equal(count((await crash(t, first.dir, 'Ada')).w, POTION), 4, 'a closed tab');
 });
