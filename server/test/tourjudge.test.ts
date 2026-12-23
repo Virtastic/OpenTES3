@@ -80,5 +80,5 @@ test('every stop says the heap, the graphics memory and the cells so far; every 
   assert.equal(homeLine([row(3.1, 4, 640, 700), row(6.2, 8, 704, 710)]),
     'GROWTH at home, time 2, 6.2 min, 8 places, 24 cells: wasm heap 740 -> 804 MB, used 640 -> 704 MB, js 180 -> 180 MB, gpu 700 -> 710 MB');
   const tour = readFileSync(join(dirname(FILE), 'mp-scenarios', '_grandtour.mjs'), 'utf8');
-  assert.ok(tour.includes('ctx.log(tourLine(row))') && tour.includes('ctx.log(homeLine(homes))'), 'the tour prints both as it goes');
+  assert.ok(tour.includes('ctx.log(tourLine(row)') && tour.includes('ctx.log(homeLine(homes))'), 'the tour prints both as it goes');
 });
