@@ -64,6 +64,14 @@ test('the plan: shared clients, yet every picture has its pair and differs in on
   assert.notEqual(m.HOP.region, m.SPAWN_REGION);
 });
 
+test('cloudy weather on mid and high: two clients a tier, one switch apart, at the place low is shown at', opts, async () => {
+  const m = await plan(), clients = m.outdoorPlan({ looks: ['cloudyday'], tiers: ['high', 'mid'] });
+  assert.deepEqual(clients.map((c: Any) => [c.side, c.query]), ['high', 'mid'].flatMap((t) => [['before', `&tier=${t}&daycolour=0`], ['after', `&tier=${t}&daycolour=1`]]));
+  assert.deepEqual(clients[0].groups.map((g: Any) => g.weather), ['clear', 'cloudy']);
+  const at = (l: string) => m.LOOKS[l].scenes.map((s: Any) => [s.x, s.y, s.z, s.yaw, s.pitch, s.hour, s.weather]);
+  assert.deepEqual(at('cloudyday'), at('together'));
+});
+
 test('the three looks to judge: four clients, well under an hour, and stopped only long after', opts, async () => {
   const m = await plan(), three = m.outdoorPlan({ looks: ['seastate', 'grasstint', 'wind'] });
   assert.deepEqual(three.map((c: Any) => c.name), ['before grasstint', 'after grasstint', 'before wind+seastate', 'after wind+seastate']);

@@ -131,6 +131,14 @@ export const LOOKS = {
       { name: 'together-cloudy', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'cloudy', region: BC, clip: 8, what: 'the same in cloudy weather, six of ten rolls there: whiter haze, twice the wind' },
     ],
   },
+  cloudyday: { // the weather a newcomer meets most, as mid and high draw it: `daycolour` was only ever paired under a clear sky (s2005)
+    ticket: 'OT3-2529', decides: true, switches: { daycolour: 'web day colour = true' },
+    what: 'open country at noon, clear and cloudy. Before is the release as it is: is its haze too white under clouds? After has the stronger colours: does that haze glare?',
+    scenes: [
+      { name: 'cloudyday-clear', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'clear', region: BC, what: 'the hills north of Seyda Neen, north-west under a clear sky' },
+      { name: 'cloudyday-cloudy', x: -16896, y: -59872, z: 900, yaw: 315, pitch: -6, hour: 12, weather: 'cloudy', region: BC, what: 'the same in cloudy weather, six of ten rolls there' },
+    ],
+  },
   seastate: {
     ticket: 'OT3-2066', line: { mid: 'web sea state = 2', high: 'web sea state = 2', low: 'web sea state = 1' }, off: 'web sea state = 0',
     what: 'the open sea follows the wind (flat water in fog, taller and faster waves in a storm) and keeps its waves in the distance',
