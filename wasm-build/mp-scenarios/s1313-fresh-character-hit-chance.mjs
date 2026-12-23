@@ -50,12 +50,15 @@
 // connect the peer then missed. Now nothing is predicted (window.omw.state.hitPredicted stays
 // unset) and each miss the peer rolls is told to the client (SelfBlow), which plays vanilla's miss
 // cue on the body its swing met (window.omw.state.selfMiss counts them): never more cues than the
-// peer's misses, and at least one when the peer missed. Needs the engine and the peer with OT3-1093.
+// peer's misses. Needs the engine and the peer with OT3-1093.
+// VERDICT 1918: nine in ten of the peer's misses are heard, none too many; NOT JUDGED (red) under ten misses. Since finding 1918 the
+// verdict names the body it is about. The line here is good and the swings are 1.5 s apart, where the old build lost nothing
+// either: a PASS says that naming the body breaks nothing, not that a slow line is mended.
 import assert from 'node:assert/strict';
 import { focus, leashed, probeOf, swingUntil } from './_realfight.mjs';
 import { BOOT, PEACEFUL, RETAIL, SEYDA, STEP, pickShared, srvEvents } from './_phase.mjs';
 import { barsOf, closeWindows, heldByPeer, raisePool, snapTo } from './_dayone.mjs';
-import { fatigueTerm, judgeRate, pairRolls, rollFaults, rollVanilla, vanillaChance } from './_hitroll.mjs';
+import { cueVerdict, fatigueTerm, judgeRate, pairRolls, rollFaults, rollVanilla, vanillaChance } from './_hitroll.mjs';
 
 export const managedPeer = true;
 export const serverRules = 'respawnCellKey = ""';
@@ -138,7 +141,7 @@ export default async function run(ctx) {
   const segments = [];
   const missing = [];
   const mirrorN = async (k) => Number(await c.eval(`String(window.omw.state[${JSON.stringify(k)}]||"0")`)) || 0;
-  const selfMiss0 = await mirrorN('selfMiss'); // OT3-1093
+  const selfMiss0 = await mirrorN('selfMiss'), firstBlow = Date.now(); // OT3-1093
   // One mark, both kits: swing until SWINGS blows have been rolled on it, it dies, or the budget ends.
   async function fight(label, rec, getTarget) {
     for (const kit of KITS) {
@@ -240,13 +243,15 @@ export default async function run(ctx) {
   ctx.log(`HIT RATE overall: ${jAll.observed} of ${jAll.n}, expected ${f1(jAll.expected)} (z ${f1(jAll.z)}); live 2026-12-01 had 2 of 127`);
   for (const p of all.slice(0, 1)) { const v = rollVanilla(p); ctx.log(`first roll recomputed: attack ${f1(v?.attack)} defense ${f1(v?.defense)} chance ${v?.chance} (logged ${p.chance})`); }
   // OT3-1093: the feel follows the peer's roll.
-  const peerMisses = all.filter((p) => !p.success).length;
+  // Every miss of the run, also one at a body beside the mark: its cue is counted too.
+  const peerMisses = pairsSince(firstBlow).filter((p) => !p.success).length;
   const cues = (await mirrorN('selfMiss')) - selfMiss0;
   const predicted = await mirrorN('hitPredicted');
   ctx.log(`OT3-1093: the peer rolled ${peerMisses} misses; the client played ${cues} miss cues from its verdicts; local hit predictions ${predicted}`);
   if (predicted > 0) fails.push(`the client predicted ${predicted} hits from its own roll (hitPrediction must be off by default: the peer's roll is the one that lands)`);
-  if (cues > peerMisses) fails.push(`the client played ${cues} miss cues for ${peerMisses} misses the peer rolled: a cue came from something other than the peer's verdict`);
-  if (peerMisses > 0 && cues === 0) fails.push(`the peer rolled ${peerMisses} misses and the client heard none of them (no SelfBlow reached combat.lua, or no swing met a body on the client)`);
+  const [how, why] = cueVerdict(peerMisses, cues);
+  ctx.log(`VERDICT 1918 ${how}: ${why}`);
+  if (how !== 'PASS') fails.push(`VERDICT 1918 ${how}: ${why}`);
   const errs = c.luaErrors();
   if (errs.length) fails.push('Lua errors:\n' + errs.join('\n'));
   assert.ok(fails.length === 0, 'a fresh character\'s blows are not rolled as vanilla rolls them:\n  - ' + fails.join('\n  - '));
