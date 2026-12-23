@@ -127,10 +127,12 @@ The dashboard's log view and a ticket's log slice (`logWindow`) read the world's
 The rollback puts the old images on the data the new ones wrote. Rehearsed against 8093645c
 (`server/test/upgraderehearsal.test.ts`, finding 940): everybody gets in with everything the old build knows.
 
-- **Lost for good:** base attributes and skills above 110 become 110 when their owner next logs in.
-  A brewed potion past the old bounds (magnitude 100, 1440 seconds) leaves the pack of whoever logs in; an enchanted thing with a charge above 400
-  stays without its magic until the release runs again; a map note is cut to 256 characters (finding 1921). The potions can be given
-  back afterwards: `players.db`, table `snapshots`, then `/restoreitem`.
+- **Taken from whoever signs in on the old build:** made potions stronger than 100 or longer than 1440 seconds, base attributes and skills above 110,
+  the end of a map note over 256 characters, the Strength and Endurance a cured Corprus had left (finding 1921). The body of somebody they killed, once
+  it is older than 6 hours and they open it (finding 1840; only bodies a script keeps can be opened then): this one is not given back. An enchanted thing with a charge above 400 only loses its magic until the release runs again.
+- **Given back afterwards** by `server/tools/after-rollback.mjs`: `--copy` at the rollback, after the clean stop and before the old images
+  start; then, with the release back and stopped, a dry run and `--apply`. Commands, conditions and the undo: `docs/RELEASE-2026-12-25.md` 5.6. On the
+  live server only with the maintainer's go-ahead.
 - **Unseen until the release runs again** (kept in the record, not deleted): items in a companion's pack, an open
   dialogue choice, a waiting escort, a quest target still owed, saved states of scripted items, places marked on the
   world map, what somebody had laid on a body that stood up again (1721). Whoever a quest's script killed is hidden instead of lying there as a body (finding 1490).

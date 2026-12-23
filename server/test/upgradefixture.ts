@@ -292,13 +292,19 @@ export const NEW_SINCE_LIVE_FACTS = { [SN]: {
   [K(9422, 1)]: { t: 'disabled', under: { t: 'enabled' } },
   [K(9423, 1)]: { t: 'moved', cell: SN, pos: [4, 5, 6], rot: [0, 0, 2], here: true },
   [K(9424, 1)]: { t: 'enabled', lent: true },
+  [K(9425, 1)]: { t: 'dead' }, [K(9426, 1)]: { t: 'dead' },
 } } satisfies PlayerDoc['facts'];
+/** Finding 1840: a killer's body with what there is one of, ten days old. The live build gives such a row six hours. */
+function oldBody(): Record<string, unknown> {
+  return { items: [{ id: 'rh_only', n: 1 }], stateSeq: 2, origin: [{ id: 'rh_only', n: 1 }], chars: ['@ava'], at: Date.now() - 10 * 24 * 3600_000 };
+}
 export const NEW_SINCE_LIVE_CELLS: { cellKey: string; doc: Record<string, unknown> }[] = [
   { cellKey: SN, doc: {
     placed: { 'n:5003': { netId: 5003, recordId: 'iron boots', cellKey: SN, x: 1, y: 2, z: 3, rotZ: 0, count: 1, byId: 2, byAccount: 'cleo', stolen: { from: '@cleo', marks: [{ item: 'iron boots', owner: 'arrille', count: 1 }] } } },
     stuckArrows: { [K(9407, 1)]: { '@bram': { 'iron arrow': 2 } } },
     leftOn: { [K(9407, 1)]: { '@ava': [{ id: 'rh_heavy', n: 2 }] } }, // finding 1721: a rollback only leaves it waiting
-    forkCorpses: { [K(100, 1)]: { gifts: { '@ava': ['rh_gift'] } } },
+    forkCorpses: { [K(100, 1)]: { gifts: { '@ava': ['rh_gift'] } }, [K(9425, 1)]: oldBody(), [K(9426, 1)]: oldBody() }, // finding 1840
+    actorDeaths: { [K(9407, 1)]: { paid: { '@ava': ['rh_quest_item'] } } }, // finding 1841
     farBodies: { [K(9408, 1)]: { '@ava': { from: EMPTY_CELL, x: 1, y: 2, z: 3, rotZ: 0, at: 1 } } }, // finding 1143: a rollback only stops showing the body
     leftOn: { [K(9409, 1)]: { '@ava': [{ id: 'rh_glove', n: 1 }] } }, // finding 1721: a rollback only does not show what they had put on the body
     drawnOff: { [K(9425, 1)]: 1 }, // finding 1472: a rollback only leaves them where a fight drew them

@@ -799,11 +799,14 @@ test('live build put back on what this one wrote (images-only rollback): what it
     assert.ok(then.size > 50, `${file}: read ${then.size} fields`);
     for (const [k, types] of then) if (now.has(k) && [...types].some((x) => !now.get(k)!.has(x))) reshaped.push(k);
   }
-  assert.deepEqual(reshaped, [], 'a stored field changed its shape: what does the live build do with it?');
+  // corprus (finding 1782): `k` stands beside w and next, or alone. The old page (its own lines, run) takes a record without w for none and says so, and its server
+  // then forgets the k: after-rollback.mjs puts it back (the last test here).
+  assert.deepEqual(reshaped.filter((k) => k !== 'corprus'), [], 'a stored field changed its shape: what does the live build do with it?');
 
   // Back to the live build. Everybody gets in, and every field it knows reads as before.
   const old = runLive<Look>(LIVE_COMMIT, 'look', { ...liveSpecOn(root),
-    then: { bram: [['PlayerAttributes', { strength: 125, intelligence: 45 }], ['PlayerSkills', { longblade: 31, sneak: 120 }]] } });
+    then: { ava: [['ContainerOpen', { ref: { __refnum: { index: 9426, contentFile: 1 } }, cellKey: SN }]],
+      bram: [['PlayerAttributes', { strength: 125, intelligence: 45 }], ['PlayerSkills', { longblade: 31, sneak: 120 }]] } });
   const known = (r: Record<string, unknown> | null): Record<string, unknown> => { // the record without what is new, the clock-stamped position and what was planted
     const { positions: _p, creditedItems: _c, stats: _s, ...rest } = noFights(r)!;
     for (const k of [...Object.keys(NEW_SINCE_LIVE_PLAYERS.ava), 'gains', 'owed']) if (k !== 'creditedItems') delete (rest as Record<string, unknown>)[k];
@@ -839,7 +842,13 @@ test('live build put back on what this one wrote (images-only rollback): what it
   assert.ok((sn as { leftOn?: unknown }).leftOn);
   assert.deepEqual(sn.farBodies, was.farBodies); // finding 1143
   assert.deepEqual([sn.leftOn, sn.drawnOff], [was.leftOn, was.drawnOff]); // findings 1721, 1472
-  assert.deepEqual(sn.forkCorpses, was.forkCorpses);
+  // Finding 1840: a killer's body older than six hours is not swept at the start or at a login, only when that killer opens it. They do
+  // not see it (dead and hidden, above) unless a script enables it. Finding 1841: `paid` waits beside the death.
+  const { 'c:9426:1': opened, ...bodies } = was.forkCorpses!;
+  assert.ok(opened && bodies['c:9425:1']);
+  assert.deepEqual(sn.forkCorpses, bodies);
+  assert.ok(was.actorDeaths!['c:9407:1']!.paid);
+  assert.deepEqual(sn.actorDeaths!['c:9407:1'], was.actorDeaths!['c:9407:1']);
   assert.deepEqual(sn.placed['n:5003'], was.placed['n:5003']);
 
   // Forward again: the release reads its own fields back, and the last pickups are in the pack.
@@ -850,4 +859,114 @@ test('live build put back on what this one wrote (images-only rollback): what it
   assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === 'rh_glove')?.n, 1);
   assert.equal(ava()['owed'], undefined);
   assert.ok((again.seen['ava']!.cell['deaths'] as string[]).includes('c:9421:1'), 'and the body lies there again');
+});
+
+test('live build put back, and the release again: tools/after-rollback.mjs gives back what the old limits took, once, and doubles nothing', { timeout: 300_000 }, async () => {
+  const root = copyDir(live.root), keep = join(root, '..', 'kept'), copy = join(keep, 'players-before-rollback.db');
+  runLive('current', 'look', liveSpecOn(root));
+  const store = new RecordStore(root), made: Record<string, string> = {};
+  await store.ready();
+  for (const [k, [kind, data]] of Object.entries(MADE)) made[k] = (await store.create(kind, data as never, 'ava')).recordNetId;
+  await store.close();
+  const long = 'Τ' + 'here is a door behind the third barrel. '.repeat(8), cutNote = Buffer.from(long).subarray(0, 256).toString('utf8');
+  const at = { cell: '#-2,-9', x: -14000.5, y: -71000 };
+  const edit = (a: string, fn: (d: PlayerDoc) => void): void => {
+    const db = new DatabaseSync(join(root, 'players.db'));
+    try {
+      const d = JSON.parse((db.prepare('SELECT doc FROM players WHERE key = ?').get(liveChar(a)) as { doc: string }).doc) as PlayerDoc;
+      fn(d);
+      db.prepare('UPDATE players SET doc = ? WHERE key = ?').run(JSON.stringify(d), liveChar(a));
+    } finally { db.close(); }
+  };
+  // As the release leaves them: made things, high stats, long notes.
+  for (const a of LIVE_ACCOUNTS) edit(a, (d) => {
+    d.inventory = [...(d.inventory ?? []).filter((i) => !i.id.startsWith('mp_')), { id: made['long']!, n: 3 }, { id: made['plain']!, n: 5 }];
+    d.stats!.attributes!['strength'] = 125; d.stats!.skills!['sneak'] = 120;
+    d.mapNotes = [{ ...at, note: long }];
+    d.corprus = a === 'bram' ? { w: 2, next: 100, k: 4 } : { k: 3 }; // finding 1782: ill a second time, and cured
+  });
+  const tool = (...args: string[]) => {
+    const r = spawnSync(process.execPath, ['--no-warnings', join(SERVER_DIR, 'tools', 'after-rollback.mjs'), ...args], { encoding: 'utf8' });
+    return { code: r.status, err: r.stderr, out: (r.stdout ? JSON.parse(r.stdout) : undefined) as { characters: { charId: string; given: Record<string, unknown>[]; left: Record<string, unknown>[] }[]; saved?: string } | undefined };
+  };
+  const inUse = new DatabaseSync(join(root, 'players.db'));
+  inUse.prepare('SELECT count(*) FROM players').get();
+  assert.match(tool('--copy', '--data', root, '--out', copy).err, /REFUSED: .* is in use: stop the server first/);
+  inUse.close();
+  assert.equal(tool('--copy', '--data', root, '--out', copy).code, 0);
+  assert.equal(fs.statSync(copy).mode & 0o777, 0o600);
+  assert.equal(tool('--copy', '--data', root, '--out', copy).code, 1, 'a copy is never written over');
+
+  // The old build plays. Ava's page says what it could put back. Bram has also drunk, sold and found other things. Cleo stays away.
+  const gold = (n: number) => ({ id: 'gold_001', n });
+  runLive<Look>(LIVE_COMMIT, 'look', { ...liveSpecOn(root), then: {
+    ava: [['PlayerInventory', { items: [gold(225), { id: 'iron_longsword', n: 1 }, { id: made['plain'], n: 5 }] }],
+      ['PlayerAttributes', { strength: 125, intelligence: 45 }], ['PlayerSkills', { longblade: 31, sneak: 120 }], ['PlayerMapNotes', { list: [{ ...at, note: cutNote }] }], ['PlayerCorprus', {}]],
+    bram: [['PlayerInventory', { items: [gold(180), { id: made['plain'], n: 2 }, { id: 'iron dagger', n: 1 }] }],
+      ['PlayerAttributes', { strength: 90, intelligence: 45 }], ['PlayerMapNotes', { list: [{ ...at, note: 'gone by now' }] }], ['PlayerCorprus', { w: 3, next: 120 }]],
+  } });
+  const doc = (a: string): PlayerDoc => players(root).get(liveChar(a))!;
+  const pack = (a: string): Record<string, number> => Object.fromEntries((doc(a).inventory ?? []).map((i) => [i.id, i.n]));
+  assert.equal(pack('ava')[made['long']!], undefined, 'the old build has let it go');
+  assert.deepEqual([doc('ava').stats!.attributes!['strength'], doc('ava').stats!.skills!['sneak']], [110, 110]);
+  assert.equal(doc('ava').mapNotes![0]!.note, cutNote);
+  assert.deepEqual([doc('ava').corprus, doc('bram').corprus], [undefined, { w: 3, next: 120 }]);
+  // Dmitri was deleted meanwhile.
+  { const db = new DatabaseSync(join(root, 'players.db')); db.prepare('DELETE FROM players WHERE key = ?').run(liveChar('dmitri')); db.close(); }
+
+  const untouched = JSON.stringify([...players(root)]);
+  const dry = tool('--before', copy, '--data', root);
+  assert.equal(dry.code, 0, dry.err);
+  assert.equal(JSON.stringify([...players(root)]), untouched, 'the dry run writes nothing');
+  const of = (r: typeof dry, a: string) => r.out!.characters.find((c) => c.charId === liveChar(a));
+  assert.deepEqual(of(dry, 'ava'), { charId: liveChar('ava'), left: [],
+    given: [{ potion: made['long'], n: 3 }, { stat: 'strength', from: 110, to: 125 }, { stat: 'sneak', from: 110, to: 120 }, { note: at.cell, bytes: Buffer.byteLength(long) }, { corprus: 3 }] });
+  assert.deepEqual(of(dry, 'bram')!.given, [{ potion: made['long'], n: 3 }, { corprus: 4 }], 'not the potions they drank');
+  assert.deepEqual(of(dry, 'bram')!.left, [{ stat: 'strength', was: 125, now: 90, why: 'changed since' }, { note: at.cell, why: 'written anew since' }]);
+  assert.equal(of(dry, 'cleo'), undefined, 'who did not sign in has lost nothing');
+  assert.deepEqual(of(dry, 'dmitri'), { charId: liveChar('dmitri'), given: [], left: [{ why: 'the character is gone' }] });
+  for (const name of ['Ava', 'Bram', 'Dmitri']) assert.ok(!`${dry.err}${JSON.stringify(dry.out)}`.includes(name), 'no names');
+
+  const before = { ava: pack('ava'), bram: pack('bram') };
+  const busy = new DatabaseSync(join(root, 'players.db'));
+  busy.prepare('SELECT count(*) FROM players').get();
+  assert.match(tool('--before', copy, '--data', root, '--apply', '--backup-dir', keep).err, /in use/);
+  busy.close();
+  assert.equal(JSON.stringify([...players(root)]), untouched);
+  const done = tool('--before', copy, '--data', root, '--apply', '--backup-dir', keep);
+  assert.equal(done.code, 0, done.err);
+  assert.deepEqual(done.out!.characters, dry.out!.characters, 'it does what the dry run said');
+  assert.equal(fs.statSync(done.out!.saved!).mode & 0o777, 0o600);
+  for (const a of ['ava', 'bram'] as const) assert.deepEqual(pack(a), { ...before[a], [made['long']!]: 3 }, `${a}: the potions, and the rest of the pack as it is`);
+  assert.deepEqual([doc('ava').stats!.attributes!['strength'], doc('ava').stats!.skills!['sneak'], doc('ava').mapNotes![0]!.note], [125, 120, long]);
+  assert.equal(doc('bram').stats!.attributes!['strength'], 90);
+  assert.deepEqual([doc('ava').corprus, doc('bram').corprus], [{ k: 3 }, { w: 3, next: 120, k: 4 }]);
+  assert.equal(players(root).has(liveChar('dmitri')), false);
+
+  // A second time: the marked copy is refused, and even without the mark there is nothing left to give.
+  const given = JSON.stringify([...players(root)]);
+  assert.match(tool('--before', copy, '--data', root, '--apply', '--backup-dir', keep).err, /REFUSED: .* was given back already/);
+  { const db = new DatabaseSync(copy); db.exec('DROP TABLE after_rollback'); db.close(); }
+  assert.deepEqual(tool('--before', copy, '--data', root, '--apply', '--backup-dir', keep).out!.characters.filter((c) => c.given.length > 0), []);
+  assert.equal(JSON.stringify([...players(root)]), given);
+
+  // And the release shows it to them.
+  const again = runLive<Look>('current', 'look', { ...liveSpecOn(root), accounts: ['ava', 'bram'] });
+  assert.equal((again.seen['ava']!.record!['inventory'] as { id: string; n: number }[]).find((i) => i.id === made['long'])?.n, 3);
+  assert.ok(JSON.stringify(again.seen['ava']!.told['RecordsSync']).includes(made['long']!));
+});
+
+test('after-rollback.mjs: what is left out, and never lowered', async () => {
+  // @ts-ignore -- a plain .mjs tool, no types
+  const { giveBack } = await import('../tools/after-rollback.mjs');
+  const strong = { effects: [{ magnitudeMin: 5, magnitudeMax: 101, duration: 10 }] }, records: Record<string, unknown> = { mp_potion_1: strong, mp_potion_2: strong };
+  const potions = (id: string): unknown => records[id];
+  const was = { inventory: [{ id: 'mp_potion_1', n: 4 }, { id: 'mp_potion_2', n: 2 }, { id: 'mp_potion_3', n: 1 }], stats: { attributes: { luck: 111, speed: 150 }, skills: { sneak: 110 } }, corprus: { k: 5 } };
+  const now = { inventory: [{ id: 'mp_potion_2', n: 1 }], stats: { attributes: { luck: 130, speed: 110 }, skills: { sneak: 90 } }, corprus: { k: 7 } };
+  const r = giveBack(was, now, potions);
+  assert.deepEqual(r.given, [{ potion: 'mp_potion_1', n: 4 }, { stat: 'speed', from: 110, to: 150 }]);
+  assert.deepEqual(r.left, [{ potion: 'mp_potion_2', n: 2, now: 1, why: 'some are there now' }, { potion: 'mp_potion_3', n: 1, why: 'its record is gone' },
+    { stat: 'luck', was: 111, now: 130, why: 'changed since' }, { corprus: 5, now: 7, why: 'counted anew since' }]);
+  assert.deepEqual(now, { inventory: [{ id: 'mp_potion_2', n: 1 }, { id: 'mp_potion_1', n: 4 }], stats: { attributes: { luck: 130, speed: 150 }, skills: { sneak: 90 } }, corprus: { k: 7 } });
+  assert.deepEqual(giveBack(was, now, potions).given, [], 'a second time');
 });
