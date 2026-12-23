@@ -1138,17 +1138,18 @@ do
     local H, M = env.dyn.health, env.dyn.magicka
     H.base, H.current, M.base, M.current = 100, o.hp or 100, 100, o.mp or 100
     local sim, up, down, seen, lastRep = { hp = H.current, mp = M.current }, {}, {}, 0, -1
-    local worst, function_, last = { hp = 0, mp = 0 }, o.act, nil
+    local function_, rep = o.act, nil
     local t = 0
     while t < (o.secs or 6) do
       while up[1] and up[1].at <= t do
         local b = table.remove(up, 1).body
         for _, k in ipairs({ 'hp', 'mp' }) do if b[k] and b[k].d and not o.refuse then sim[k] = math.max(0, math.min(100, sim[k] + b[k].d)) end end
       end
-      for _, h in ipairs(o.hits or {}) do if not h.done and t >= h[1] then h.done = true; sim.hp = sim.hp - h[2] end end
-      if t - lastRep >= 0.25 then lastRep = t; down[#down + 1] = { at = t + o.lag, hp = sim.hp, mp = sim.mp } end
+      for _, h in ipairs(o.hits or {}) do if not h.done and t >= h[1] then h.done = true; sim.hp = sim.hp - h[2]; sim.hit = true end end
+      if t - lastRep >= 0.25 then lastRep = t; down[#down + 1] = { at = t + o.lag, hp = sim.hp, mp = sim.mp, hit = sim.hit } end
       while down[1] and down[1].at <= t do
         local r = table.remove(down, 1)
+        rep = r
         identity.notePeerBars(r.hp, r.mp, 100, { hp = 100, mp = 100 })
         local show = identity.shownBar or function(_, v) return v end -- MP_SelfStats
         H.current = show('hp', identity.heldBar('hp', r.hp, H.current, t), H.current, t)
@@ -1158,10 +1159,23 @@ do
       env.calls.events = {}
       identity.tick(t)
       for _, b in ipairs(dynEvents(env.calls)) do up[#up + 1] = { at = t + o.lag, body = b } end
-      if o.each then o.each(t, H.current, M.current, sim) end
+      if o.each then o.each(t, H.current, M.current, sim, rep) end
       env.advance(1 / 30); t = t + 1 / 30
     end
     return H.current, M.current, sim
+  end
+  -- A fight on a good line, a blow of 10 about once a second, healing 5 a second: a blow in the same report as the healing must not
+  -- leave that healing on the bar a second time.
+  do
+    local seed, longest = 5, 0
+    local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 end
+    for _ = 1, 8 do
+      local hits, at, start, run = {}, 1.2, 1.3 + rnd(), 0
+      while at < 9 do hits[#hits + 1] = { at, 10 }; at = at + 0.9 + 0.5 * rnd() end
+      live({ lag = 0.02, hp = 80, hits = hits, secs = 10, act = function(t, H) if t >= start and t < start + 6 then H.current = math.min(100, H.current + 5 / 30) end end,
+        each = function(_, H, _, now) if H - now.hp > 5 then run = run + 1 / 30; longest = math.max(longest, run) else run = 0 end end })
+    end
+    check('finding 1924: healing under blows on a good line: never more than half a second with over 5 too much', longest <= 0.5, string.format('%.1f s', longest))
   end
   for _, lag in ipairs({ 0.05, 0.125, 0.25 }) do
     local name = string.format('%.0f ms there and back', lag * 2000)
@@ -1173,13 +1187,29 @@ do
     end })
     check('finding 1924: ' .. name .. ': magicka for one spell casts one', casts == 1 and back == 0 and math.abs(m - 10) < 1 and math.abs(sim.mp - 10) < 1,
       string.format('%d casts, %d frames with it back, %.0f / %.0f', casts, back, m, sim.mp))
-    -- A potion of 30 at once from 50, and a blow of 20 while the word of it is on its way: the blow shows, the healing stays.
+    -- A potion of 30 at once from 50: the healing stays.
     local drunk, low = false, 200
     local h
-    h, _, sim = live({ lag = lag, hp = 50, hits = { { 1.1, 20 } }, act = function(_, H) if not drunk then drunk = true; H.current = 80 end end,
+    h, _, sim = live({ lag = lag, hp = 50, act = function(_, H) if not drunk then drunk = true; H.current = 80 end end,
       each = function(t, H) if drunk then low = math.min(low, H) end end })
-    check('finding 1924: ' .. name .. ': a potion heals once and a blow meanwhile shows', low >= 59 and math.abs(h - 60) < 1 and math.abs(sim.hp - 60) < 1,
+    check('finding 1924: ' .. name .. ': a potion heals once', low >= 79 and math.abs(h - 80) < 1 and math.abs(sim.hp - 80) < 1,
       string.format('lowest %.0f, end %.0f / %.0f', low, h, sim.hp))
+    -- A potion of 40, and a blow of 45 told after it was drunk, at any moment: from that report on the bar never says more health than
+    -- the simulator's last word. It cannot know whether that word already has the healing in it (5 left, not 45).
+    local most, when, wrong = 0, 0, 0
+    for i = 0, 40 do
+      local hitAt = 0.8 + i * 0.05
+      drunk = false
+      local before -- the blow was known when they drank: then the healing may show
+      h, _, sim = live({ lag = lag, hp = 50, secs = 5, hits = { { hitAt, 45 } }, act = function(_, H) if not drunk then drunk = true; H.current = 90 end end,
+        each = function(t, H, _, _, r)
+          if r and r.hit and not drunk then before = true end
+          if r and r.hit and not before and H - r.hp > most then most, when = H - r.hp, hitAt end
+        end })
+      if math.abs(h - 45) >= 1 or math.abs(sim.hp - 45) >= 1 then wrong = wrong + 1 end
+    end
+    check('finding 1924: ' .. name .. ': after a blow the bar never shows more health than the simulator last said', most < 1 and wrong == 0,
+      string.format('%.0f too much, blow at %.2f; %d ends wrong', most, when, wrong))
     -- What the server refuses goes after the hold.
     drunk = false
     h = live({ lag = lag, hp = 50, refuse = true, act = function(_, H) if not drunk then drunk = true; H.current = 80 end end })

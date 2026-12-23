@@ -531,24 +531,26 @@ end
 -- and paid for one more spell; a potion's health went and came again. `t.own` = our changes already claimed, `t.delta` the one
 -- not claimed yet. A move of the peer's bar the same way is a claim that landed and is taken off, oldest first; what is left
 -- after OWN_HOLD_S was refused, and the report rules. Written between the report and the bar as it stands, never past either.
+-- HEALTH NEVER SHOWS MORE THAN THERE MAY BE: a fallen report may have our healing in it already (5 left, not 45), so a blow is
+-- shown as it is told; and a rise takes the whole claim off, because a blow may have eaten the rest of it.
 local OWN_HOLD_S = 2 -- as SCRIPT_LOSS_HOLD_S
 function identity.shownBar(k, report, localNow, now)
     local t = tracked[k]
     if not t or type(report) ~= 'number' or type(localNow) ~= 'number' or (k == 'hp' and report <= 0) then return report end
     local own = t.own or {}
     local moved = (t.peer or report) - (t.before or t.peer or report)
-    local held = t.delta
+    local held, fell = t.delta, k == 'hp' and moved < 0
     while own[1] and now - own[1].at > OWN_HOLD_S do table.remove(own, 1) end
     while own[1] and moved * own[1].n > 0 do
         local take = math.min(math.abs(moved), math.abs(own[1].n)) * (moved > 0 and 1 or -1)
         own[1].n, moved = own[1].n - take, moved - take
-        if math.abs(own[1].n) >= 0.6 then break end -- the server's rounding is no rest
+        if math.abs(own[1].n) >= 0.6 and not (k == 'hp' and moved >= 0 and take > 0) then break end -- the server's rounding is no rest
         table.remove(own, 1)
     end
     t.before = t.peer -- one report's move is counted once
     for _, e in ipairs(own) do held = held + e.n end
     local v = report
-    if held > 0 then v = math.max(report, math.min(localNow, report + held))
+    if held > 0 and not fell then v = math.max(report, math.min(localNow, report + held))
     elseif held < 0 then v = math.min(report, math.max(localNow, report + held)) end
     t.prev = v -- measured already: neither a gain nor a spend
     return v
