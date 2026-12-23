@@ -85,6 +85,71 @@ test('finding 1360: the watcher leaves in the middle and comes back: their scrip
   assert.ok((await h.walk(back, 1))['vphase'], 'the next leg walks a copy again');
 });
 
+test('finding 1475: the copy of the last walk is gone: the next one is over when he arrives, not when the player hears of the cell again', async (t) => {
+  const h = await town(t);
+  await h.join('Bystander');
+  const a = await h.join('Watcher');
+  await h.walk(a, 0);
+  const copy = h.server.world.variants.inCell(CELL).find((v) => v.refKey === K(FARGOTH))!;
+  h.server.world.retireVariant(CELL, copy.refKey, copy.phase, 'walk_quiet');
+  h.server.forks.sweep();
+  await a.c.waitUntil(() => h.told(a) === 1, 'told that the lost walk is over', 4000);
+  const o = await h.walk(a, 1);
+  assert.ok(o['vphase'], 'the next leg walks a copy again');
+  const n = h.told(a);
+  a.c.sendCellChange('30,30', 246_000, 246_000, 0); // out of sight and back, as at any border or door
+  await settle(100);
+  a.c.sendCellChange(CELL, 100, 100, 0);
+  await a.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL).catch(() => undefined);
+  await settle(300);
+  assert.equal(h.told(a), n, 'he is still on his way');
+  const now = h.server.world.variants.inCell(CELL).find((v) => v.refKey === K(FARGOTH))!;
+  h.arrive({ ...o, vphase: now.phase });
+  await a.c.waitUntil(() => h.told(a) === n + 1, 'and now he is there', 4000);
+});
+
+test('finding 1475: an arrival is told once to a page, again after a reload, and to one who gives the order he has carried out again', async (t) => {
+  const h = await town(t);
+  await h.join('Bystander');
+  const a = await h.join('Watcher');
+  const again = async (p: typeof a): Promise<void> => { // the cell once more: a border, a door
+    p.c.sendCellChange('30,30', 246_000, 246_000, 0);
+    await settle(100);
+    p.c.inbox.events.length = 0;
+    p.c.sendCellChange(CELL, 100, 100, 0);
+    await p.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL);
+    await settle(200);
+  };
+  const o = await h.walk(a, 0);
+  h.arrive(o);
+  await a.c.waitUntil(() => h.told(a) === 1, 'there', 4000);
+  await again(a);
+  assert.equal(h.told(a), 0, 'this page has heard it: said now, it would meet the next order on its way');
+  // Their script gives the same order once more (a reload put it back a step): the page has forgotten the answer.
+  h.order(a, { package: 'travel', ...LEGS[0]! });
+  await a.c.waitUntil(() => h.told(a) === 1, 'he is there already', 4000);
+  a.c.close();
+  await settle(300);
+  const back = await h.join('Watcher', true);
+  await back.c.waitUntil(() => h.told(back) > 0, 'a new page is told', 4000);
+});
+
+test('finding 1475: two friends share his copy: the one whose order was the repeat hears of the arrival after a reload too', async (t) => {
+  const h = await town(t);
+  const a = await h.join('Ana'), b = await h.join('Bo');
+  await h.party(a, b);
+  const o = await h.walk(a, 0);
+  h.order(b, { package: 'travel', ...LEGS[0]! });
+  await settle(200);
+  assert.equal(h.orders().length, 1, 'one body, one order');
+  b.c.close();
+  await settle(200);
+  h.arrive(o);
+  await a.c.waitUntil(() => h.told(a) === 1, 'Ana hears it', 4000);
+  const back = await h.join('Bo', true);
+  await back.c.waitUntil(() => h.told(back) > 0, 'and Bo when he is back', 4000);
+});
+
 test('finding 1360: a quest fact written in the middle of the walk moves the copy to another phase: the arrival still reaches who waits', async (t) => {
   const h = await town(t);
   const a = await h.join('Watcher');

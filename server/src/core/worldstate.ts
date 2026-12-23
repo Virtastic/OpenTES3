@@ -2754,6 +2754,11 @@ export class WorldState {
       this.aiWaits.ordered(p.charId, ref, vphase);
       if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase, home); // finding 1360
     },
+    aiRepeated: (p, ref, vphase, cellKey) => { // finding 1475
+      if (p.system || !p.charId || !this.aiWaits.repeated(p.charId, ref, vphase)) return;
+      p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+      this.aiWaits.toldNow(p.charId, p.id, ref.key, vphase);
+    },
     fightBegun: (p, o) => { if (!p.system && p.charId) this.onQuestFight?.begun(p, o); }, // finding 1378
     fightOver: (p, refKey) => { if (!p.system && p.charId) this.onQuestFight?.over(p, refKey); },
     broughtIn: (p, cellKey, refKey) => { // finding 1453
@@ -2782,7 +2787,9 @@ export class WorldState {
     arrived: (charId, ref, cellKey) => {
       this.aiWaits.arrivedFor(charId, ref.key, cellKey);
       const p = this.roster.inWorld().find((x) => x.charId === charId);
-      if (p && this.hears(p, cellKey)) p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+      if (!p || !this.hears(p, cellKey)) return;
+      p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+      this.aiWaits.toldNow(charId, p.id, ref.key, undefined);
     },
   });
   /** Finding 1360 (server.ts): a walk of a character's own copy of an NPC (phase/fork.ts): begin, end, go on. */
@@ -3410,7 +3417,7 @@ export class WorldState {
         return true;
       }
       case 'ActorAI': // never the original's combatOf / handoff bookkeeping
-        if (out['done'] === true) this.aiWaits.finished(ref.key, vphase, cellKey); // finding 703
+        if (out['done'] === true) this.walkDone(ref.key, vphase, cellKey); // finding 703
         if (out['also'] !== undefined && alsoOf(body) === undefined) delete out['also'];
         this.relayActor(cellKey, player.id, name, out, ref.key);
         if (body.has('combat')) this.noteVariantFight(cellKey, ref.key, vphase, body);
@@ -3537,7 +3544,9 @@ export class WorldState {
     if (v.state === 'live' && (why === 'phase_empty' || why === 'walk_quiet' || why === 'staff')) { // finding 1360
       const waiting = new Set(this.aiWaits.lost(refKey, phase, cellKey)), ref = parseRefKey(refKey);
       if (ref && waiting.size > 0) for (const p of this.roster.inWorld()) {
-        if (p.charId && waiting.has(p.charId) && this.hears(p, cellKey)) p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+        if (!p.charId || !waiting.has(p.charId) || !this.hears(p, cellKey)) continue;
+        p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+        this.aiWaits.toldNow(p.charId, p.id, refKey, undefined);
       }
     }
     return true;
@@ -3603,10 +3612,18 @@ export class WorldState {
     }
   }
 
+  /** The holder says a walk is over: noted, and that the relay which follows tells whoever hears the cell (finding 1475). */
+  private walkDone(refKey: string, vphase: string | undefined, cellKey: string): void {
+    this.aiWaits.finished(refKey, vphase, cellKey);
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || !p.charId || !this.hears(p, cellKey)) continue;
+      if (vphase === undefined || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === vphase) this.aiWaits.toldNow(p.charId, p.id, refKey, vphase);
+    }
+  }
   /** Finding 703: the actors here that finished what this character's script told them to do. */
   private sayArrived(p: Player, cellKey: string): void {
     if (!p.charId) return;
-    for (const ref of this.aiWaits.arrived(p.charId, cellKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE)) {
+    for (const ref of this.aiWaits.arrived(p.charId, cellKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE, p.id)) {
       p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
     }
   }
@@ -5451,7 +5468,7 @@ export class WorldState {
     if (name === 'ActorEquip' && out['ww'] !== undefined && typeof out['ww'] !== 'boolean') delete out['ww'];
     // Finding 1146: the player this creature serves (a summon's caster): only the peer knows, and only a player's id travels.
     if (name === 'ActorEquip' && !(player.system === true && Number.isInteger(out['serves']) && (out['serves'] as number) > 0)) delete out['serves'];
-    if (name === 'ActorAI' && out['done'] === true) this.aiWaits.finished(ref.key, undefined, cellKey); // finding 703
+    if (name === 'ActorAI' && out['done'] === true) this.walkDone(ref.key, undefined, cellKey); // finding 703
     if (name === 'ActorAI' && body.get('combat') !== undefined) {
       const foe = finite(body.get('combat'));
       if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.fightToldBy.set(ref.key, player.id); this.onFight?.(ref.key, foe); }

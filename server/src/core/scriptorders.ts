@@ -272,6 +272,8 @@ export interface ScriptOrderDeps {
   onePerson?(script: string | undefined): boolean;
   /** Finding 703: `p`'s script gave the actor (or its phase copy) an AI package (core/aiwaits.ts). */
   aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, home: boolean): void;
+  /** Finding 1475: an `ai` order of theirs was dropped as a repeat: their script waits for that walk all the same. */
+  aiRepeated?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -533,18 +535,22 @@ export class ScriptOrders {
     const slot = stateSlot(kind, args);
     const appliedKey = slot === undefined ? undefined : `${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`;
     const anyKey = playerRelative ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
+    const repeat = (why: 'duplicate' | 'idempotent'): OrderResult => {
+      if (kind === 'ai') this.deps.aiRepeated?.(player, ref, vphase, cellKey);
+      return drop(why);
+    };
     if (!settledReturn) {
       const askKey = `${player.charId}|${ref.key}|${slot ?? ''}`;
       const since = slot === undefined ? 0 : this.turned(askKey, sig);
       const mine = this.repeated(mineKey, at), anyone = anyKey === undefined ? undefined : this.repeated(anyKey, at);
-      if (mine !== undefined && mine > since) return drop('duplicate');
+      if (mine !== undefined && mine > since) return repeat('duplicate');
       if (mine === undefined) this.remember(mineKey, at);
       if (anyone !== undefined && anyone > since) {
         // This character's script is where the other's was when it gave that order: what the other
         // asked after it is still ahead of this one (a friend's copy running a moment behind).
         const cur = slot === undefined ? undefined : this.asked.get(askKey);
         if (cur) cur.n = anyone;
-        return drop('idempotent');
+        return repeat('idempotent');
       }
       if (mine !== undefined || anyone !== undefined) {
         this.remember(mineKey, at);
@@ -552,7 +558,7 @@ export class ScriptOrders {
         return this.count(kind, 'deferred');
       }
     } else if (kind !== 'combat' && appliedKey !== undefined && this.applied.get(appliedKey) === sig) {
-      return drop('idempotent'); // it is what the actor was last told: the flicker ended where it began
+      return repeat('idempotent'); // it is what the actor was last told: the flicker ended where it began
     }
     if (anyKey !== undefined) this.remember(anyKey, at);
     // Finding 065 (s1343): a stat order is rated per STAT. Ra'tesh's bribe is seven stat orders on
