@@ -4067,6 +4067,8 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   if (!handler) return false;
   const body = tbl(value);
   refusedWhy = undefined;
+  const before = name === 'PlayerLevel' ? ctx.store.getCached(player.charId)?.stats : undefined;
+  const levelWas = before?.level, repWas = before?.reputation;
   const ok = body ? handler(ctx, player, body) : false;
   if (!ok) {
     const why = refusedWhy ?? 'shape';
@@ -4098,6 +4100,9 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   if (ok && (name === 'PlayerAttributes' || name === 'PlayerSkills' || name === 'PlayerLevel' || name === 'PlayerSpellbook')) {
     const worldPeer = ctx.peerFor(player.cellKey);
     const doc = ctx.store.getCached(player.charId);
+    // Finding 1879: how far a skill is on its way to the next point moves every second of a run or a fight, and no body fights
+    // with it: the whole sheet, pack and spells went to the simulator for it, which went through all of it again.
+    if (name === 'PlayerLevel' && doc?.stats?.level === levelWas && doc?.stats?.reputation === repWas) return true;
     sendAvatarRefresh(ctx, player);
     // OT3-278 (s118/s128): the peer rolled hits at Long Blade 5 after a setskill:longblade:100.
     // Diff-bounded (a skill map changes rarely), so one line per change.
