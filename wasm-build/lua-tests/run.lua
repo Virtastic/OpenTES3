@@ -33291,7 +33291,8 @@ do
   env.types.Weapon.TYPE = env.types.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
   local objects = require('scripts.mp.objects')
   objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end,
-    atContentHomeFn = actors.atContentHome, carryAwayFn = actors.carryAway, homeUnlessFiledFn = actors.homeUnlessFiled })
+    atContentHomeFn = actors.atContentHome, carryAwayFn = actors.carryAway, homeUnlessFiledFn = actors.homeUnlessFiled,
+    bodyCellFn = function(o) return actors.bodyCell(o) end })
   local function add(id, index) local o = npc(id, index); byIndex[index] = o; return o end
   local ROW = { cell = HOUSE, x = 3, y = 4, z = 5, rotZ = 0 }
 
@@ -33334,6 +33335,38 @@ do
   objects.handlers.MP_WorldCellState({ cellKey = HOUSE })
   check('a relayed shared crossing with no row is sent home', #walker.moves == 2 and walker.cell == street)
   check('an escort\'s phase move (`phased`) is never sent home on a state\'s silence', #escort.moves == 1 and escort.cell == house)
+
+  -- Finding 1460: the leader is back at the NPC's home before the NPC is (always: it walks behind). The home's
+  -- state still hides it, which is about the home (`elsewhere` says where it is), not about the body that walks with us.
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return '0,0' end, showBodyFn = objects.showBody })
+  local function hired(id, index, walked)
+    local o = add(id, index)
+    o.enabled = true
+    if walked then actors.handlers.MP_ActorCellChange({ ref = o, toCellKey = HOUSE, x = 1, y = 2, z = 3, phased = true }) end
+    return o
+  end
+  local function home(index, at) local k = 'c:' .. index .. ':0'
+    objects.handlers.MP_WorldCellState({ cellKey = '0,0', disabled = { k }, elsewhere = at and { [k] = at } or nil }) end
+  local back = hired('back1460', 83, true)
+  home(83, HOUSE)
+  check('finding 1460: a home that says "it is over there" leaves the body over there shown', back.enabled == true)
+  actors.handlers.MP_ActorCellChange({ ref = back, toCellKey = '0,0', x = 7, y = 8, z = 9, phased = true })
+  check('finding 1460: and it comes home with us', back.cell == street and back.position.x == 7 and back.enabled == true, #back.moves)
+  local late = hired('late1460', 85, false)
+  home(85, HOUSE)
+  check('finding 1460: one we never saw leave is hidden at home', late.enabled == false)
+  actors.handlers.MP_ActorCellChange({ ref = late, toCellKey = '0,0', x = 7, y = 8, z = 9 })
+  check('OT3-1165: a shared actor\'s move shows nobody this world holds off', late.enabled == false and #late.moves == 0)
+  actors.handlers.MP_ActorCellChange({ ref = late, toCellKey = '0,0', x = 7, y = 8, z = 9, phased = true })
+  check('finding 1460: its copy walks in (a friend at home, a login there): it is shown', late.enabled == true and late.position.x == 7)
+  local gone = hired('gone1460', 86, true)
+  home(86, nil)
+  check('finding 1460: a story that takes it out of the world wins, wherever it stands', gone.enabled == false)
+  local other = hired('other1460', 87, true)
+  home(87, 'balmora')
+  check('finding 1460: one that is somewhere else than our body is hidden: ours is an old one', other.enabled == false)
 
   -- This character's quest relocation (OT3-271) is its own.
   local moved = add('moved', 81)

@@ -1787,7 +1787,12 @@ actors.handlers.MP_ActorCellChange = function(data)
     -- a fact of that phase, never a shared away row, so no cell state's silence may send it home.
     actors.phaseMoved[key] = data.phased == true or nil
     actors.noteNpcMove(obj, 'cellchange', data) -- OT3-903 (another cell: not judged)
-    if actors.isDisabled(obj) then return end -- OT3-1165: a move never enables a body this world holds off
+    -- OT3-1165: a move never enables a body this world holds off. Finding 1460: but a private copy's move is told to its
+    -- own world only (relayVariant), and a body hidden at home as "not here" (we met the copy later, or came home first) is it.
+    if actors.isDisabled(obj) then
+        if data.phased ~= true or not (deps and deps.showBodyFn) then return end
+        deps.showBodyFn(obj)
+    end
     retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))
 end
 
@@ -4246,6 +4251,12 @@ function actors.cellKeyFor(key, obj)
     if m and (frameNo - m.frame <= 1 or retry.pendingTeleport(obj)) then return m.cellKey end
     movedTo[key] = nil
     return cellKeyOf(obj.cell)
+end
+
+-- Finding 1460: the cell a body stands in, or is on its way to.
+function actors.bodyCell(obj)
+    local ok, at = pcall(function() return actors.cellKeyFor(refKeyOf(obj), obj) end)
+    return ok and type(at) == 'string' and string.lower(at) or nil
 end
 
 -- OT3-278: each part runs isolated (guard.step / guard.entry): one throwing cell stopped the

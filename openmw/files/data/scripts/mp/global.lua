@@ -1861,6 +1861,7 @@ local function start()
         carryAwayFn = function(obj, cellKey, m, why) return actors.carryAway(obj, cellKey, m, why) end,
         homeUnlessFiledFn = function(cellKey, filed) return actors.homeUnlessFiled(cellKey, filed) end, -- OT3-1063 (finding 049)
         homeFromQuestFn = function(obj) return actors.homeFromQuest(obj) end, -- finding 773
+        bodyCellFn = function(obj) return actors.bodyCell(obj) end, -- finding 1460
     })
     -- M4 shared-NPC authority hub (see scripts/mp/actors.lua). isMpPuppetFn tells the actor
     -- sampler which active actors are remote-PLAYER puppets (driven by player move frames) so
@@ -1870,6 +1871,7 @@ local function start()
         posesAgainFn = function(cellKey) objects.scriptfx.sayAgain(cellKey) end, -- finding 817
         -- Runtime-spawned actors: named by the server through the object-sync path, addressed
         -- by net id on the actor stream (actors.lua actorAddr / actorOf).
+        showBodyFn = objects.showBody, -- finding 1460
         netIdOf = objects.netIdOf,
         objOfNet = objects.objOfNet,
         requestNetActor = function(obj, cellKey, phases) objects.requestSpawn(obj, nil, cellKey, false, true, phases) end, -- OT3-805

@@ -422,6 +422,8 @@ local function relocate(refKey, from, cellKey, m)
     return true
 end
 objects.relocate = relocate
+-- Finding 1460: a body a cell state held off at home is in our world after all: its copy walks in (actors.lua).
+function objects.showBody(obj) applyEnabled(obj, true) end
 
 -- Finding 773: IT STANDS AT HOME AGAIN. The world we see changed (we left the party whose leader's quest had
 -- brought it here, or lost the leader) or a quest took the move back. The object went back to its place only at
@@ -3249,6 +3251,9 @@ handlers.MP_WorldCellState = function(data)
             local obj = resolveRefKey(refKey)
             -- OT3-271: the home cell hides a ref we relocated: it is not here, leave it where it is.
             if relocated[refKey] ~= nil and relocated[refKey] ~= data.cellKey then obj = nil end
+            -- Finding 1460: nor one that walked there with us (a private copy's crossings are no relocation).
+            local at = sectionOf(data.elsewhere)[refKey]
+            if obj and at ~= nil and deps.bodyCellFn and deps.bodyCellFn(obj) == at then obj = nil end
             if obj and obj:isValid() then
                 sayActorEnabled(obj, false, 'cell state')
                 applyEnabled(obj, false)

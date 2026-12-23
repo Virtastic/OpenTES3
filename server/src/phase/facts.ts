@@ -541,6 +541,10 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
       case 'forked': break; // OT3-269: the viewer sees their copy of the actor, puppeting the variant
     }
   }
+  // Finding 1460: hidden here because it is in another cell. The client has ONE object for it, and that one may walk
+  // beside the player already: "not here" must not switch it off there (objects.lua).
+  const away = refs.filter((r) => crossCell(cellKey, facts[r]) && disabled.has(r));
+  if (away.length > 0) body['elsewhere'] = Object.fromEntries(away.map((r) => [r, (facts[r] as Extract<Fact, { t: 'moved' }>).cell]));
   body['enabled'] = [...enabled];
   body['disabled'] = [...disabled];
   if (corpses) body['deaths'] = [...deaths];

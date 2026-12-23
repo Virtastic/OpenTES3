@@ -243,7 +243,8 @@ local function reissueStalledFollow()
     if not okd or dist >= REISSUE_RANGE then return end -- still too far for the engine to start
     if lastReissue and now - lastReissue < REISSUE_EVERY then return end
     lastReissue = now
-    if mpapi.isSystem and mpapi.isSystem() then
+    -- Finding 1460: not said of one who stands beside a leader who stands (a Follow stops at about 200 u): it works.
+    if dist > 256 and mpapi.isSystem and mpapi.isSystem() then
         print(string.format('[mp] follow re-issue on peer: %s -> %s at %.0f u (package never activated)',
             tostring(self.object.recordId), tostring(target.recordId), dist))
     end
