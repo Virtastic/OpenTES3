@@ -157,6 +157,7 @@ namespace MWGui
         void addMessageBox(std::string_view text);
 
         void onFrame(float dt) override;
+        void onResChange(int width, int height) override;
         void clear() override { resetReference(); }
 
         void updateTopics();

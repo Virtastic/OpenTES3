@@ -41,6 +41,7 @@ namespace MWGui
             Resource::ResourceSystem* resourceSystem);
 
         void onOpen() override;
+        void onResChange(int width, int height) override;
 
         void onClose() override;
 

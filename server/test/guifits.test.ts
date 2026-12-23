@@ -67,3 +67,16 @@ test('OT3-2956: the start and a resize use the one rule', { skip }, () => {
   assert.equal(web.filter((l) => /= webGuiScale\(/.test(l)).length, 2, web.join('\n'));
   assert.equal(web.filter((l) => !/= webGuiScale\(/.test(l)).length, 1, 'the desktop keeps its own');
 });
+
+test('OT3-2957: a window that is open while the browser window changes size is laid out again', { skip }, () => {
+  const read = (f: string) => readFileSync(join(GUI, f), 'utf8');
+  const wm = read('windowmanagerimp.cpp');
+  assert.match(wm.slice(wm.indexOf('void WindowManager::windowResized(')), /^[\s\S]*?setSize\([\s\S]*?window->onResChange\(x, y\);[\s\S]*?\n    }/, 'told after the tracked windows have their new size');
+  // Every window that lays itself out when the player drags its edge does it here too: MyGUI does not call it then.
+  const dragged = readdirSync(GUI).filter((f) => f.endsWith('.cpp') && !/windowmanagerimp|postprocessorhud/.test(f) && /eventWindowChangeCoord\s*\+=/.test(read(f)));
+  assert.deepEqual(dragged.sort(), ['dialogue.cpp', 'inventorywindow.cpp', 'settingswindow.cpp', 'statswindow.cpp']);
+  for (const f of dragged) assert.match(read(f.replace('.cpp', '.hpp')), /void onResChange\(/, f);
+  assert.match(read('statswindow.hpp'), /void onResChange\(int, int\) override \{ onOpen\(\); \}/);
+  assert.match(read('dialogue.cpp'), /DialogueWindow::onResChange\([^)]*\)\s*\{[^}]*isVisible\(\)\)\s*onWindowResize\(/);
+  assert.match(read('inventorywindow.cpp'), /InventoryWindow::onResChange\([^)]*\)\s*\{[^}]*setGuiMode\(mGuiMode\);\s*updatePreviewSize\(\);/);
+});

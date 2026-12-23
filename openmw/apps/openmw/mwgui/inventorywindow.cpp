@@ -258,6 +258,13 @@ namespace MWGui
             updatePreviewSize();
     }
 
+    void InventoryWindow::onResChange(int /*width*/, int /*height*/)
+    {
+        // OT3-2957: this window is not one the window manager tracks. The figure follows the scale as well.
+        setGuiMode(mGuiMode);
+        updatePreviewSize();
+    }
+
     SortFilterItemModel* InventoryWindow::getSortFilterModel()
     {
         return mSortModel;
