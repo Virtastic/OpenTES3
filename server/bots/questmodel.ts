@@ -236,7 +236,23 @@ const silent = (tc: TestClient): void => { for (const k of ['batches', 'actorBat
 
 // ---------------------------------------------------------------- a client
 
-export type World = { data: Data; server: RunningServer; peer: Peer; notes: Map<string, number>; hours: () => number };
+type JournalCond = { quest: string; cmp: string; value: number };
+/** An object whose own script shows it at some stage: script and the journal that asks for. */
+export type SelfShown = { script: string; when: JournalCond[] };
+const holds = (have: number, c: JournalCond): boolean => ({ ge: have >= c.value, gt: have > c.value, eq: have === c.value, lt: have < c.value, le: have <= c.value }[c.cmp] ?? have !== c.value);
+/** Finding 1570: with script classes on the server hides whom their own script hides, and only the page's run of that script shows them again.
+ *  What the script asks beyond the journal (the hour in co_13a) is not kept here. */
+export function selfShownOf(tables: string): Map<string, SelfShown[]> {
+  const out = new Map<string, SelfShown[]>(), file = join(tables, 'phase-ref-effects.json');
+  if (!existsSync(file)) return out;
+  const stages = (JSON.parse(readFileSync(file, 'utf8')) as { stages: Record<string, { implicit?: boolean; op: string; source: string; target: string; via?: unknown[]; when?: JournalCond[]; also?: JournalCond[] }[]> }).stages;
+  for (const e of Object.values(stages).flat()) if (e.implicit && e.op === 'enable' && e.when?.length && e.source.startsWith('script:') && !e.via?.length) {
+    const row = { script: e.source.slice(7), when: [...e.when, ...(e.also ?? []).filter((x) => x.quest !== undefined)] };
+    out.set(e.target, [...(out.get(e.target) ?? []), row]);
+  }
+  return out;
+}
+export type World = { data: Data; server: RunningServer; peer: Peer; notes: Map<string, number>; hours: () => number; selfShown: Map<string, SelfShown[]> };
 
 export class ModelClient {
   readonly me = new Character();
@@ -293,13 +309,23 @@ export class ModelClient {
   // ---- what the server says
 
   private readonly syncs: Record<string, Row> = {};
+  /** The scripts of the cell's hidden objects run on this page and show whoever the journal shows. */
+  private showSelves(): void {
+    for (const cell of this.around()) for (const k of [...(this.offRefs.get(cell) ?? [])]) {
+      const rec = this.w.data.recOf(k), row = rec && this.w.selfShown.get(rec)?.find((x) => x.when.every((c) => holds(this.me.journal[lc(c.quest)] ?? 0, c))), m = /^c:(\d+):(\d+)$/.exec(k);
+      if (!row || !m || !this.w.server.world.baseSelfDisabledRecord?.(rec!)) continue;
+      this.offRefs.get(cell)!.delete(k);
+      this.version++;
+      this.tc.sendEvent('ObjectEnabled', { ref: { __refnum: { index: Number(m[1]), contentFile: Number(m[2]) } }, cellKey: cell, enabled: true, script: row.script });
+    }
+  }
   synced(name: string): Row | undefined { return this.syncs[name]; }
   private on(name: string, v: Row): void {
     const me = this.me;
     switch (name) {
       case 'JournalSync': this.syncs[name] = v; for (const [q, n] of Object.entries((v['quests'] ?? {}) as Record<string, number>)) me.journal[lc(q)] = n; for (const t of (v['topics'] ?? []) as string[]) me.topics.add(lc(t)); break;
       case 'GlobalVarSync': this.syncs[name] = v; break;
-      case 'JournalEntry': if (v['regress'] === true || Number(v['index']) > (me.journal[lc(v['questId'])] ?? -1)) me.journal[lc(v['questId'])] = Number(v['index']); this.lines.push(`server: journal ${String(v['questId'])} ${String(v['index'])}`); break;
+      case 'JournalEntry': if (v['regress'] === true || Number(v['index']) > (me.journal[lc(v['questId'])] ?? -1)) me.journal[lc(v['questId'])] = Number(v['index']); this.showSelves(); this.lines.push(`server: journal ${String(v['questId'])} ${String(v['index'])}`); break;
       case 'GlobalVarUpdate': me.globals[lc(v['name'])] = Number(v['value']); break;
       case 'FactionUpdate': me.factions.set(lc(v['factionId']), { rank: Number(v['rank']), reputation: Number(v['reputation'] ?? 0), expelled: v['expelled'] === true }); break;
       case 'TopicsLearned': for (const t of (v['topics'] ?? []) as string[]) me.topics.add(lc(t)); break;
@@ -319,6 +345,7 @@ export class ModelClient {
         for (const k of (v['deaths'] ?? []) as string[]) this.deadRefs.add(k);
         this.seen.add(cell);
         this.version++;
+        this.showSelves();
         break;
       }
       case 'DialogueMenus': for (const m of (v['menus'] ?? []) as Row[]) this.menus.set(lc(m['npc']), m); break;
@@ -433,6 +460,7 @@ export class ModelClient {
       if (!this.seen.has(cell)) this.note(`a cell entered whose state never came: ${cell}`);
       this.cell = cell;
       this.version++;
+      this.showSelves();
     }
     this.tc.sendMove({ x: pos[0]!, y: pos[1]!, z: pos[2]! });
     const r = this.playing?.step.reach;
@@ -529,6 +557,7 @@ export class ModelClient {
     if ((this.me.journal[q] ?? -1) >= stage) return; // the engine's journal only goes up
     this.me.journal[q] = stage;
     this.tc.sendEvent('JournalEntry', { questId: q, index: stage, ...(actor ? { actor } : {}) });
+    this.showSelves();
   }
   private setGlobal(name: string, value: number): void {
     if (this.me.globals[lc(name)] === value) return;
@@ -922,7 +951,7 @@ export async function openWorld(plans: Plan[], dataDir: string, tables: string, 
   peer.tc.sendCellChange(START.cell, START.pos[0], START.pos[1], START.pos[2]);
   const { absGameHours } = await import('../src/core/worldstate');
   const cells = (server.world as unknown as { cells: { worldM7(): { time: never } } }).cells;
-  return { data, server, peer, notes: new Map(), hours: () => absGameHours(cells.worldM7().time), close: async () => { tc.close(); await server.flush(); await server.close(); } };
+  return { data, server, peer, notes: new Map(), selfShown: scriptClasses ? selfShownOf(tables) : new Map(), hours: () => absGameHours(cells.worldM7().time), close: async () => { tc.close(); await server.flush(); await server.close(); } };
 }
 
 export async function loadLibs(): Promise<Any> {

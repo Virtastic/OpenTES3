@@ -6,11 +6,11 @@
 // output> plays them with the phase tables; without it the server runs without phases.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpDataDir } from './helpers';
-import { Character, loadLibs, ModelClient, openWorld, playMode, relogDiff, type Plan } from '../bots/questmodel';
+import { Character, loadLibs, ModelClient, openWorld, playMode, relogDiff, selfShownOf, type Plan } from '../bots/questmodel';
 
 const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => d && existsSync(join(d, 'Morrowind.esm')) && existsSync(join(d, 'Bloodmoon.esm')));
 const RUNNER = existsSync(fileURLToPath(new URL('../../wasm-build/mp-scenarios/_qmcrew.mjs', import.meta.url)));
@@ -60,4 +60,12 @@ test('questmodel plays retail plans against the real server, and its checks can 
     assert.equal(lost.length, 1, lost.join('; '));
     assert.match(lost[0]!, /ms_umbra: played to 10, back at nothing/);
   } finally { await w.close(); }
+});
+
+test('whom their own script hides and shows again: the script and the journal it asks for, read from the phase tables (finding 1570)', () => {
+  const dir = tmpDataDir(), when = [{ quest: 'tr_shrinedead', cmp: 'ge', value: 10 }], row = { op: 'enable', implicit: true, source: 'script:lichscript', target: 'lich', when };
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'phase-ref-effects.json'), JSON.stringify({ stages: { 'tr_shrinedead:10': [row, { ...row, op: 'disable' }, { ...row, target: 'bones', implicit: undefined }, { ...row, target: 'guard', source: 'info:1' }] } }));
+  assert.deepEqual([...selfShownOf(dir)], [['lich', [{ script: 'lichscript', when }]]]);
+  assert.equal(selfShownOf(join(dir, 'none')).size, 0, 'no tables: nobody');
 });
