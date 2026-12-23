@@ -2100,6 +2100,10 @@ namespace MWMechanics
             }
         }
         // Finding 1433: a page's own, until the actor is a copy (mwmp/pagefight.hpp).
+#ifdef OMW_TEST_HOOKS
+        if (MWMP::isClient() && !MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+            Log(Debug::Info) << "[mp] page fight " << ptr.getCellRef().getRefId(); // s2209
+#endif
         MWMP::noteOwnFight(ptr.getCellRef().getRefNum());
         stats.getAiSequence().stack(MWMechanics::AiCombat(target), ptr);
         // An AVATAR is a player too (the sim peer's real players; getPlayer() there is its dummy):

@@ -1390,6 +1390,10 @@ return guard.script(waking({
             -- OT3-2718: a friend whose first bars here say 0 fell before we came: laid down (as OT3-2679 does the
             -- dead of the cell's record), before the bar below would have them cry out and fall.
             if playerId and not statsSeen and data.hp and (data.hp.c or 1) <= 0 and mp.layDead then pcall(mp.layDead, self.object) end
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            local wasStat = d.health(self)
+            local wasHp = wasStat and wasStat.current or -1
+            -- @testhook end
             local hpDrop = apply(d.health(self), data.hp)
             local resync = not statsSeen
             statsSeen = true
@@ -1398,6 +1402,13 @@ return guard.script(waking({
             -- when it is their death (who was dead before we came is in the cell's record).
             if resync and (playerId or not (type(data.hit) == 'table' or data.hp and (data.hp.c or 1) <= 0
                 or core.getRealTime() - lastSwingAt <= SWING_FEEL_WINDOW_S)) then hpDrop = false end
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            if resync and data.hp then -- s2209
+                print(string.format('[mp] first bars "%s" %.1f -> %.1f %s by %s', tostring(self.object.recordId), wasHp, data.hp.c or -1,
+                    hpDrop and 'heard' or 'silent', type(data.hit) == 'table' and 'hit' or (data.hp.c or 1) <= 0 and 'death'
+                    or core.getRealTime() - lastSwingAt <= SWING_FEEL_WINDOW_S and 'us' or 'nothing'))
+            end
+            -- @testhook end
             apply(d.magicka(self), data.mp)
             local ftDrop = apply(d.fatigue(self), data.ft)
             -- THE FEEL OF THE BLOW (backlog 310): the bar drop is what actually landed on the

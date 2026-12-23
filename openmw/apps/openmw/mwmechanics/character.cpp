@@ -1407,6 +1407,9 @@ namespace MWMechanics
             if (isRealWeapon(weaptype))
                 mAnimation->showWeapons(true);
             forcestateupdate = true;
+#ifdef OMW_TEST_HOOKS
+            Log(Debug::Info) << "[mp] weapon ready " << mPtr.getCellRef().getRefId(); // s2209
+#endif
         }
 
         // We should not play equipping animation and sound during weapon->weapon transition
@@ -1497,6 +1500,10 @@ namespace MWMechanics
                             mAnimation->disable(mCurrentWeapon);
                         if (weaptype != ESM::Weapon::None)
                         {
+#ifdef OMW_TEST_HOOKS
+                            if (MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+                                Log(Debug::Info) << "[mp] weapon drawn " << mPtr.getCellRef().getRefId(); // s2209
+#endif
                             mAnimation->showWeapons(false);
                             int equipMask = MWRender::BlendMask_All;
                             mUpperBodyState = UpperBodyState::Equipping;
