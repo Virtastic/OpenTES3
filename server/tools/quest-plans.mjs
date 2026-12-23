@@ -626,6 +626,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
         // (heartfangHuntScript: fangtalk 4, and Tharsten turns werewolf and fights: nobody talks to him again.)
         if (statements(own, db.globals).some((x) => x.op === 'becomewerewolf' && !x.ref && x.unsure?.some((t) => new RegExp(`^${m[1].toLowerCase()}\\s*=+\\s*${m[2]}$`).test(t)))) state.beast.add(npc.id);
       }
+      else if ((m = /^set\s+(?:"([^"]+)"|([\w'-]+))\.(\w+)\s+to\s+(-?[\d.]+)$/i.exec(line))) { // Ignatius Flaccus: "set ignatius_flaccus.WinLose to 2"
+        const who = (m[1] ?? m[2]).toLowerCase();
+        if (ex.npcs.has(who) && declaresLocal(String(db.scripts.get(scriptOf.get(who)) ?? ''), m[3])) state.locals.set(`${who}:${m[3].toLowerCase()}`, Number(m[4]));
+      }
       else if ((m = /^(?:(?:"([^"]+)"|([\w'-]+))\s*->\s*)?(enable|disable)$/i.exec(line))) {
         const who = (m[1] ?? m[2] ?? npc?.id ?? '').toLowerCase();
         if (m[3].toLowerCase() === 'disable') state.off.add(who); else { state.off.delete(who); state.hidden.delete(who); }
@@ -834,7 +838,9 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       for (const [sid, text] of db.scripts) {
         if (!left || !new RegExp(`\\bset\\s+${x.name}\\s+to\\b`, 'i').test(text)) continue;
         const all = statements(text, db.globals);
-        if (!all.some((s) => s.op === 'set' && s.args.join(' ').replace(/[()]/g, '').replace(/ +/g, ' ').trim() === `${x.name} ${x.name} + 1` && s.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t)))) continue;
+        if (!all.some((s) => s.op === 'set' && s.args.join(' ').replace(/[()]/g, '').replace(/ +/g, ' ').trim() === `${x.name} ${x.name} + 1` && s.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t))
+          // (the vampires of three clans add to VampKills, each for another clan's quest: Dhaunayne Aundae is no victim of her own errand)
+          && s.asked.every(([k, c, v]) => !/^[jg]:/.test(k) || compare(standing(state, k), c, v)))) continue;
         const who = (db.attached.get(sid) ?? []).filter((o) => body(o).length);
         if (!who.length) continue;
         // They are out only at a value (ColonyNordAttack: ColonyState 22 on Factor Magius' side).
@@ -2092,6 +2098,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       }
       const hook = found.steps.findIndex((x) => x.act === 'hook'); // past the stage: the way ends before it
       if (hook >= 0) found.steps = found.steps.slice(0, hook);
+      // Past the stage the way ends before the first step the game answers another way there (tr09_journalist 50: whoever has
+      // Trels Varis' word cannot hear the menu again that 60 stands on): 60 is played by the plans that come without 50.
+      const reached = found.steps.findIndex((x) => x.stage === st), stop = found.steps.findIndex((x, i) => i > reached && shut(x));
+      if (stop >= 0) found.steps = found.steps.slice(0, stop);
       others.push(Object.assign(found, { id: `${q.id}+${st}`, quest: q.id }));
       const said = main.skipped.find((x) => x.stage === st);
       if (said) said.why = `another way through the quest: plan ${q.id}+${st}`; else main.skipped.push({ stage: st, why: `another way through the quest: plan ${q.id}+${st}` });
@@ -2392,7 +2402,12 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
         if (best.first) plan.steps.push(best.first);
         plan.steps.push(best.step);
         state = best.sim;
+        const came = best.step.follows && best.sim.follow.has(best.step.npc);
         if (best.result) applyLine(state, best.result, ex.npcs.get(best.step.npc));
+        // Whoever the runner fetched to a kill (`follower`) and who stops following there stays there (Ulyne Henim in the tower
+        // of Vas, fg_vas 105), not at home. Only then: other followers stay behind when the runner travels (Pemenie, MV_TraderAbandoned).
+        const beside = came && !state.follow.has(best.step.npc) && !state.moved.has(best.step.npc) ? plan.steps.findLast((x) => x.follower === best.step.npc) : null;
+        if (beside) state.moved.set(best.step.npc, { cell: beside.cell, pos: beside.pos });
         state.journal.set(q.id, Math.max(state.journal.get(q.id) ?? 0, st.index));
         settleMoves(state);
         // A line that also wrote a later stage (Journal 50 then 49) has passed the stages up to it.

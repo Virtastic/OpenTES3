@@ -143,3 +143,17 @@ This is how it is built. The maintainer has not been asked about each; every one
 | an enemy whose players have all gone (farther than 4,096 u, another room, dead, unseen for 10 s) | keeps its wounds and its anger | calms down and is whole again (`resetHeal = true`) |
 | somebody who strolls past and greets you | stops and turns to you | speaks and walks on: they are the same person for everybody. Whoever stands still turns to you, on your page only |
 | outdoors with players in about 15 places and more | every walker plans over the navmesh | beyond the players' circles they walk by the path grid or straight on (finding 1750). Twice the tiles (4,096 of 1,024 polygons) would be possible, for about 14 MB more for each body size, computed |
+
+## OT3-2308: endings that ask for a pack without the dead person's quest item (written down 2026-12-23)
+
+Whoever kills somebody with a quest item has that item in the pack at once, or after the grace of a shared body (OT3-337, OT3-338); in the
+original it lies on the body until somebody takes it. It is bound (OT3-410): the server refuses to let it go on the ground or into a
+merchant's stock. It can be laid into any chest that is no merchant's, which is the character's own copy (OT3-367, `trade-put.test.ts`). So
+the endings below stay open. Read in the game's lines and in our code; not played in a browser.
+
+| ending | what the line asks | what the player does here |
+|---|---|---|
+| `fg_debtorc` 200 | Nar gro-Shagramph dead, no juicedaw ring in the pack | lay the ring into a chest, then speak to Lorbumol; with the ring he asks for it and handing it over writes 100 |
+| `ms_apologies` 110 | Trebonius dead, his potion not in the pack | lay the potion into a chest, or drink it; with it the talk writes 100 and pays |
+| `b4_killwarlovers` 42 | the heart given last, after robe and axe | lay the heart into a chest until the axe is given: the line about the heart comes before the one about the axe |
+| `b4_killwarlovers` 43 | the axe given last | nothing: robe, heart and axe given as the lines offer them end here, in the original too |

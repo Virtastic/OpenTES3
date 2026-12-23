@@ -1302,6 +1302,26 @@ test('a count of deaths a line asks for is fought, by all whose script adds to i
   assert.deepEqual(seen('q_few'), [['global', 'few', 5]], 'not that many stand anywhere');
 });
 
+test('OT3-2308: a death is counted where the quest stands, and a speaker\'s variable another line wrote is known (va_vamphunter 100: the twelve are not her own clan, nor she herself; ms_battlebots1 70: WinLose is 2 since 20)', () => {
+  const add = (q: string, id: string) => scpt(id, `begin ${id}\nif ( OnDeath == 1 )\nif ( GetJournalIndex "${q}" == 10 )\nset vkills to ( vkills + 1 )\nendif\nendif\nend`);
+  const p = run([...quest('q_hunt', [10, 20], 20), ...quest('q_other', [10], 10), ...quest('q_bots', [20, 70], 70), glob('vkills'), add('q_other', 'ours'), add('q_hunt', 'theirs'),
+    scpt('botscript', 'begin botscript\nshort winlose\nend'),
+    dial('hunt', 0), info({ id: 'h2', actor: 'dame', conds: [['02fX3vkills', 2], ['04JX0q_hunt', 10]], result: 'Journal q_hunt 20' }), info({ id: 'h1', actor: 'dame', conds: [['04JX4q_hunt', 10]], result: 'Journal q_hunt 10' }),
+    dial('repair', 0), info({ id: 'won', actor: 'ignatius', conds: [['03sX0winlose', 0], ['04JX3q_bots', 20]], result: 'Journal q_bots 70' }), info({ id: 'fix', actor: 'ignatius', conds: [['04JX4q_bots', 20]], result: 'Journal q_bots 20\nset ignatius.WinLose to 2' }),
+    npc('dame', { script: 'ours' }), npc('v1', { script: 'theirs' }), npc('v2', { script: 'theirs' }), npc('ignatius', { script: 'botscript' }), ...hall('dame', 'v1', 'v2', 'ignatius')]).byId;
+  const seams = (id: string) => p[id].steps[1].seams.map((x: Record<string, unknown>) => [x['k'], x['npc'], x['name'] ?? '', x['value'] ?? 1]);
+  assert.deepEqual(seams('q_hunt'), [['dead', 'v1', '', 1], ['dead', 'v2', '', 1]], JSON.stringify(p.q_hunt.steps));
+  assert.deepEqual(seams('q_bots'), [['local', 'ignatius', 'winlose', 0]], JSON.stringify(p.q_bots.steps));
+});
+
+test('OT3-2308: a follower fetched to a kill who stops following there is looked for there (fg_vas 105: Ulyne Henim in the tower, not at home)', () => {
+  const p = run([...quest('q_vas', [10, 20, 30, 40], 40), dial('vas', 0), info({ id: 'v4', actor: 'boss', conds: [['06DX2ulyne', 0]], result: 'Journal q_vas 40' }), dial('fight', 0), info({ id: 'f', actor: 'ulyne', conds: [['04JX4q_vas', 10]], result: 'Journal q_vas 10\nAiFollow Player 0 0 0 0' }),
+    dial('done', 0), info({ id: 'd', actor: 'ulyne', conds: [['04JX0q_vas', 20]], result: 'Journal q_vas 30\nAiWander 128 6 0' }), scpt('ulynefollow', 'begin ulynefollow\nif ( GetCurrentAiPackage == 3 )\nif ( GetDeadCount "daris" > 0 )\nJournal q_vas 20\nendif\nendif\nend'),
+    npc('boss'), npc('ulyne', { script: 'ulynefollow' }), npc('daris'), ...hall('ulyne', 'boss'), cell('tower', [['hall_door', 0, 0, 0], ['daris', 10, 20, 30]])]).byId.q_vas;
+  assert.deepEqual(p.steps.map((s: { stage: number }) => s.stage), [10, 20, 30, 40], JSON.stringify(p.steps));
+  assert.equal(p.steps[3].seams.find((x: { k: string }) => x.k === 'dead').cell, 'tower');
+});
+
 test('what somebody felled earlier had on them is asked for in all, not on top of what the body paid (BM_MeadHall 50: one heart, not two)', () => {
   const beast = record('CREA', [['NAME', z('beast')], ['NPDT', alive], ['SCRI', z('beastdead')], ['NPCO', Buffer.concat([i32(1), Buffer.from('heart'.padEnd(32, '\0'))])]]);
   const p = run([...quest('q_hall', [40, 50, 60], 60), scpt('beastdead', 'begin beastdead\nif ( OnDeath == 1 )\nJournal q_hall 40\nendif\nend'), beast, npc('svenja'),
