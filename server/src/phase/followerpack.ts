@@ -27,10 +27,12 @@
 import type { CellDoc } from '../persist/cellstore';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { Escort } from './escort';
+import type { StolenEntry } from '../core/stolen';
 import { stands } from './relocate';
 import { variantInvDelta } from './inventory';
 import { wireItems } from '../core/containerstates';
 
+export interface StolenLot { from: string; marks: StolenEntry[] }
 export type FollowerPack = CellDoc['containers'][string] & { home: string;
   /** Finding 743: its body fell in this cell. The pack counts while the character's fact says `dead`. */
   dead?: string;
@@ -38,6 +40,8 @@ export type FollowerPack = CellDoc['containers'][string] & { home: string;
   fell?: { x: number; y: number; z: number; rotZ: number };
   /** What its own death script put on the body, each item once (finding 482). */
   gifts?: string[];
+  /** Finding 1861: the stolen marks of what lies in it, by whose hand (worldstate.ts packMarks). */
+  stolen?: StolenLot[];
   /** The holder read this body after the death: with script classes off it ran the death script too. */
   read?: true };
 /** `cellKey` and `phase`: the running copy that carries it (none: the NPC waits, or is at home). */
@@ -162,7 +166,7 @@ export class FollowerPacks {
       if (read && this.deps.doc(c)?.facts?.[e.home]?.[e.refKey]?.t !== 'dead') continue; // the answer came after a guest had left
       const mine = (c === e.owner ? body : gear).map((i) => ({ ...i }));
       this.deps.update(c, (doc) => { if (doc.followerPacks) delete doc.followerPacks[e.refKey]; });
-      this.seed(c, e.refKey, { home: e.home, dead: at, ...(fell ? { fell: { ...fell } } : {}), items: mine, stateSeq: (had?.stateSeq ?? 0) + 1, origin: mine.map((i) => ({ ...i })), ...(read ? { read: true } : {}) });
+      this.seed(c, e.refKey, { home: e.home, dead: at, ...(fell ? { fell: { ...fell } } : {}), items: mine, stateSeq: (had?.stateSeq ?? 0) + 1, origin: mine.map((i) => ({ ...i })), ...(c === e.owner && had?.stolen ? { stolen: had.stolen } : {}), ...(read ? { read: true } : {}) });
     }
     return true;
   }

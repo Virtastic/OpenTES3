@@ -42,7 +42,7 @@ import { PhaseStreamState } from '../phase/stream';
 import { RecentBlows } from './blows';
 import { CATTLE_SCRIPT, SUBMISSION } from './cattle';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
-import { layBodies, packCounts, type FollowerPacks, type PackOf } from '../phase/followerpack';
+import { layBodies, packCounts, type FollowerPack, type FollowerPacks, type PackOf, type StolenLot } from '../phase/followerpack';
 import { VariantRegistry, type Variant, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantPose, type VariantStats } from '../phase/variants';
 import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, heldOwn, canonical, type CellFacts, type Fact, type Lies, MAX_INV_DELTA_ITEMS } from '../phase/facts';
@@ -294,6 +294,7 @@ export function absGameHours(t: { gameHour: number; day: number; month: number; 
 
 /** OT3-475: Confiscated messages one player may file in a minute; finding 1536: with this many stacks in one (a page sends 100). */
 const MAX_CONFISCATED_PER_MIN = 64;
+const MAX_PACK_LOTS = 64;
 const MAX_CONFISCATED_AT_ONCE = 128;
 
 const WORLD_EVENTS = new Set([
@@ -1331,6 +1332,32 @@ export class WorldState {
       p?.peer.sendEvent('TradeApply', { id: 0, remove: [], add: [], stolen: list as unknown as JsLike });
     tell(player, taker);
     tell(this.roster.inWorld().find((p) => !p.system && p.charId === carried.from), giver);
+  }
+
+  /** Finding 1861: what goes through a companion's pack that friends share: as on the floor, the mark stays with who put the
+   *  thing in, and goes to another who takes it out. */
+  private packMarks(player: Player, pack: FollowerPack, op: 'put' | 'take', id: string, n: number): void {
+    const same = (l: StolenLot): boolean => l.marks[0]!.item.toLowerCase() === id.toLowerCase();
+    let lots = pack.stolen ?? [];
+    if (op === 'put') {
+      const sum = (l: readonly StolenEntry[]): number => l.reduce((k, e) => k + (e.item.toLowerCase() === id.toLowerCase() ? e.count : 0), 0);
+      const inside = lots.reduce((k, l) => k + (l.from === player.charId ? sum(l.marks) : 0), 0); // each mark goes in once
+      const k = Math.min(n, sum(this.stolenStore?.stolenOf(player.charId) ?? []) - inside);
+      const lot = k > 0 ? this.dropMarks(player, id, k).stolen : undefined;
+      if (lot) lots = [...lots, lot].slice(-MAX_PACK_LOTS);
+    } else {
+      let left = n;
+      for (const lot of [...lots].sort((a, b) => Number(b.from === player.charId) - Number(a.from === player.charId))) { // one's own first
+        if (left <= 0 || !same(lot)) continue;
+        const k = Math.min(left, lot.marks.reduce((sum, e) => sum + e.count, 0));
+        this.takeMarks(player, id, k, lot);
+        lot.marks = moveStolen(lot.marks, [], [{ id, n: k }]).from;
+        left -= k;
+      }
+      const gone = !pack.items.some((i) => i.id.toLowerCase() === id.toLowerCase() && i.n > 0);
+      lots = lots.filter((l) => l.marks.length > 0 && !(gone && same(l)));
+    }
+    if (lots.length) pack.stolen = lots; else delete pack.stolen;
   }
 
   setInventoryOracle(fn: (player: Player, recordId: string) => number | undefined): void {
@@ -9568,6 +9595,7 @@ export class WorldState {
       }
     }
     view.stateSeq++;
+    if (packOf && !player.system) this.packMarks(player, cont as FollowerPack, op, itemId, n);
     if (packOf) this.followerPacks!.touch(packOf.owner); else this.cells.markDirty(cellKey);
     // OT3-278: journal the move. Integration: a put prePut already took off the server's pack
     // copy (economy fix 2, at request time) is not debited a second time here; a parked op
