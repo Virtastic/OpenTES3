@@ -6877,6 +6877,9 @@ export class WorldState {
       : this.refuseDrop(player, tempId, reason, fromInventory && !actor ? { recordId, count } : undefined);
     // OT3-503 slice 7: a drop into an overflow copy of a hub cell would never be written.
     if (fromInventory && !player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy'); return; }
+    // Finding 2240: nor in the two rooms of the opening: no page shows what the server keeps there, so it was gone at the next login.
+    // During creation what is laid down stays on their own page, as before.
+    if (fromInventory && !player.system && player.inChargen !== true && isChargenCell(cellKey)) { reply(false, 'refused'); return; }
     // The world peer owns nothing and drops nothing: what it places is the world's (a missed
     // arrow, a creature's death drop, a scripted item, a named runtime actor). Never judged.
     const held = actor || player.system === true ? undefined : this.heldCount?.(player, recordId);
